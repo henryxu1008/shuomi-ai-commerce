@@ -96,3 +96,27 @@ func TestOwnHistoryRoutesRejectInvalidQueryAndBodies(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, out.Code)
 	}
 }
+
+func TestAdoptedSheinPreviewRejectsUnboundRequests(t *testing.T) {
+	router := gin.New()
+	bind := func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }
+	for _, route := range Routes(&serviceFixture{}, bind) {
+		router.Handle(route.Method, route.Path, route.Handler)
+	}
+	base := BasePath + "/items/" + uuid.NewString() + "/adopted/"
+	for _, suffix := range []string{"01/shein-preview", "7/shein-preview?publicationId=foreign"} {
+		result := httptest.NewRecorder()
+		router.ServeHTTP(result, httptest.NewRequest(http.MethodGet, base+suffix, nil))
+		require.Equal(t, http.StatusBadRequest, result.Code, suffix)
+	}
+	for _, header := range []string{"Idempotency-Key", "Content-Encoding"} {
+		req := httptest.NewRequest(http.MethodGet, base+"7/shein-preview", nil)
+		req.Header.Set(header, "identity")
+		result := httptest.NewRecorder()
+		router.ServeHTTP(result, req)
+		require.Equal(t, http.StatusBadRequest, result.Code, header)
+	}
+	result := httptest.NewRecorder()
+	router.ServeHTTP(result, httptest.NewRequest(http.MethodGet, base+"7/shein-preview", strings.NewReader("{}")))
+	require.Equal(t, http.StatusBadRequest, result.Code)
+}

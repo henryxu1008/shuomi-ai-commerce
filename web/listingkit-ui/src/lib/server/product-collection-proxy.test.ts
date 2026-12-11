@@ -56,7 +56,37 @@ describe("private product collection proxy", () => {
     const mutation=await buildWorkbenchUpstreamRequest(new Request(`http://localhost/api/workbench/collections/items/${id}/history`,{headers:{...scope,"Idempotency-Key":id}}),["collections","items",id,"history"],"server-token","actor-a");
     expect(mutation).toBeInstanceOf(Response);if(mutation instanceof Response)expect(mutation.status).toBe(400);
   });
-  it("binds writes to the verified actor and current enterprise", async () => {
+
+  it("binds a read-only SHEIN preview to the exact item and adopted version", async () => {
+    const path = ["collections", "items", id, "adopted", "7", "shein-preview"];
+    const url = `http://localhost/api/workbench/${path.join("/")}`;
+    const mapped = await buildWorkbenchUpstreamRequest(new Request(url, {headers: scope}), path, "server-token", "actor-a");
+    expect(mapped).not.toBeInstanceOf(Response);
+    if (mapped instanceof Response) return;
+    expect(mapped.sourceMutation).toBe(false);
+    expect(mapped.expectedStoreId).toBe(`${id}:7`);
+    const preview = {itemId: id, version: "7", title: "Saved title", sellingPoints: ["Saved point"], skus: [{}]};
+    const accepted = await buildWorkbenchBrowserResponse(Response.json(preview), mapped.responseContract, mapped.expectedStoreId);
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual(preview);
+    const adoptedCopy = {...preview, title: "a".repeat(4096), sellingPoints: Array.from({length: 300}, (_, i) => `Point ${i}`)};
+    const full = await buildWorkbenchBrowserResponse(Response.json(adoptedCopy), mapped.responseContract, mapped.expectedStoreId);
+    expect(full.status).toBe(200);
+    expect(await full.json()).toEqual(adoptedCopy);
+    for (const wrong of [{...preview, version: "8"}, {...preview, publicationId: id}, {...preview, skus: [{packaging:{lengthCm:0}}]}]) {
+      const rejected = await buildWorkbenchBrowserResponse(Response.json(wrong), mapped.responseContract, mapped.expectedStoreId);
+      expect(rejected.status).toBe(502);
+    }
+    for (const bad of [
+      new Request(url + "?publicationId=foreign", {headers: scope}),
+      new Request(url, {headers: {...scope, "Idempotency-Key": id}}),
+      new Request(url, {headers: {...scope, "Content-Encoding": "identity"}}),
+    ]) {
+      const rejected = await buildWorkbenchUpstreamRequest(bad, path, "server-token", "actor-a");
+      expect(rejected).toBeInstanceOf(Response);
+      if (rejected instanceof Response) expect(rejected.status).toBe(400);
+    }
+  });  it("binds writes to the verified actor and current enterprise", async () => {
     const mapped = await buildWorkbenchUpstreamRequest(request('{"action":"create_batch","name":"批次"}'), ["collections", "commands"], "server-token", "actor-a");
     expect(mapped).not.toBeInstanceOf(Response);
     if (mapped instanceof Response) return;
