@@ -33,14 +33,14 @@ it("shows the original execution task in the task tab without offering to remove
  });
  const page=render(<ProjectPage projectId={id}/>);
  expect(await screen.findByText("0 / 1 项关联任务已完成")).toBeVisible();
- fireEvent.click(screen.getByRole("button",{name:"任务",exact:true}));
- expect(screen.getByRole("link",{name:"英文标题",exact:true})).toHaveAttribute("href",href);
+ fireEvent.click(screen.getByRole("button",{name:"任务"}));
+ expect(screen.getByRole("link",{name:"英文标题"})).toHaveAttribute("href",href);
  expect(screen.queryByRole("button",{name:"移除关联"})).not.toBeInTheDocument();
  page.unmount();
  render(<ProjectPage projectId={id}/>);
  expect(await screen.findByText("0 / 1 项关联任务已完成")).toBeVisible();
- fireEvent.click(screen.getByRole("button",{name:"任务",exact:true}));
- expect(screen.getByRole("link",{name:"英文标题",exact:true})).toHaveAttribute("href",href);
+ fireEvent.click(screen.getByRole("button",{name:"任务"}));
+ expect(screen.getByRole("link",{name:"英文标题"})).toHaveAttribute("href",href);
 });
 
 it("evaluates the selected steps before confirming and opens the original Chat", async () => {

@@ -56,7 +56,7 @@ func TestProjectViewsUseTheOriginalExecutionTask(t *testing.T) {
 
 func TestProjectTaskProjectionDoesNotExposeAnUnreadableExecutionTask(t *testing.T) {
 	view := View{Execution: &ExecutionView{Steps: []ExecutionStepView{
-		{taskID: "private-id", taskUnavailable: true, TaskHref: "/workbench/ai/tasks/private-id", TaskState: "COMPLETED"},
+		{taskID: "b1111111-1111-4111-8111-111111111111", taskUnavailable: true, TaskHref: "/workbench/ai/tasks/b1111111-1111-4111-8111-111111111111", TaskState: "COMPLETED"},
 		{taskUnavailable: true},
 	}}}
 	projectTasks(&view, nil, true)
