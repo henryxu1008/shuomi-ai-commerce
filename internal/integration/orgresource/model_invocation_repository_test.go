@@ -724,7 +724,22 @@ func TestGRSaiVisionRiskIsIndependentOfText(t *testing.T) {
 }
 
 func TestGRSaiPublicVisionUsesOriginalTaskSettlement(t *testing.T) {
-	db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+	t.Run("sqlite", func(t *testing.T) {
+		db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+		testGRSaiPublicVisionUsesOriginalTaskSettlement(t, db, recorder, repo, fact)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		resource, native := rejectionPostgresDatabases(t)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		db, recorder, repo, _, fact := modelPointFixtureWithDatabases(t, resource, native, now, aicapability.OperationProductImagePlanning)
+		testGRSaiPublicVisionUsesOriginalTaskSettlement(t, db, recorder, repo, fact)
+	})
+}
+
+func testGRSaiPublicVisionUsesOriginalTaskSettlement(t *testing.T, db *gorm.DB, recorder *aistore.GormInvocationRecorder,
+	repo *GormModelInvocationRepository, fact aicapability.InvocationRecord,
+) {
+	t.Helper()
 	fact = estimatedModelInvocationFixture(t, db, fact, 86_400)
 	fact.ProviderID, fact.ModelID = "grsai", aicapability.GRSaiProductVisionModel
 	fact.PromptKey, fact.PromptVersion = aicapability.ProductImageEvidenceSchemaVersion, aicapability.GRSaiPublicProductImagePromptVersion
