@@ -46,21 +46,30 @@ type ProductImagePlanningRequest struct {
 	Brief      string
 }
 
-// PrepareProductImagePlanning attaches the complete ordered original set to
-// an existing bound invocation. It rejects missing and oversized originals
-// before a quote or a dispatch can be made.
-func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, request ProductImagePlanningRequest, input aicapability.TextInputIdentity) (aicapability.TextInputIdentity, imageagent.ProductImagePlanningBasis, error) {
-	empty := aicapability.TextInputIdentity{}
+// PreparedProductImagePlanning keeps the actual model input and the originals
+// it represents together. The planning receipt uses the original hashes when
+// later checking the image generation references.
+type PreparedProductImagePlanning struct {
+	Input               aicapability.TextInputIdentity
+	Basis               imageagent.ProductImagePlanningBasis
+	SourceContentSHA256 []string
+}
+
+// PrepareProductImagePlanning attaches every authorized original in order,
+// using a bounded analysis copy when needed. Missing or unpreparable images
+// fail before quote or dispatch.
+func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, request ProductImagePlanningRequest, input aicapability.TextInputIdentity) (PreparedProductImagePlanning, error) {
+	empty := PreparedProductImagePlanning{}
 	var basis imageagent.ProductImagePlanningBasis
 	if input.Operation != aicapability.OperationProductImagePlanning || input.BusinessTaskID == "" || input.InvocationID == "" ||
 		input.System != "" || input.Prompt != "" || input.Image != nil || len(input.ImageContent) != 0 ||
 		len(input.Images) != 0 || len(input.ImageContents) != 0 || !agentconfig.ValidSetText(request.Brief, agentconfig.MaxSetBriefBytes) ||
 		(request.Style != nil && !request.Style.Valid()) {
-		return empty, basis, imageagent.ErrValidation
+		return empty, imageagent.ErrValidation
 	}
 	source, err := r.ReadDeliverySource(ctx, request.Source)
 	if err != nil {
-		return empty, basis, err
+		return empty, err
 	}
 	if !source.OwnProduct || source.GeneratedArtwork || source.TenantID != input.OrganizationID || source.ActorID != input.ActorID ||
 		source.MemberID != input.MemberID || source.ProductKey != request.ProductKey ||
@@ -68,27 +77,27 @@ func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, requ
 		source.TargetPlatform != "product" || source.OriginalPublicationID != request.Source.OriginalPublicationID ||
 		source.OriginalSnapshotVersion != request.Source.OriginalSnapshotVersion ||
 		source.EffectiveCatalogVersion != request.Source.EffectiveCatalogVersion || source.ApplyReceiptID != request.Source.ApplyReceiptID {
-		return empty, basis, asset.ErrSourceApprovalForbidden
+		return empty, asset.ErrSourceApprovalForbidden
 	}
 	if err := r.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: request.Source, Spec: asset.ImageDeliveryBatchSpec}); err != nil {
-		return empty, basis, err
+		return empty, err
 	}
 	originals, err := r.productPlanningOriginals(ctx, source)
 	if err != nil {
-		return empty, basis, err
+		return empty, err
 	}
 	basis.Goals = append([]imageagent.ProductImageGoal(nil), request.Goals...)
 	for _, original := range originals {
 		basis.Originals = append(basis.Originals, imageagent.PlanningOriginal{ID: original.ID})
 	}
 	if !basis.Valid() {
-		return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+		return empty, imageagent.ErrValidation
 	}
 	// This reader supplies product-wide originals only. Variant-specific
 	// goals require inventory with authoritative variant identity.
 	for _, goal := range basis.Goals {
 		if goal.VariantID != "" {
-			return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+			return empty, imageagent.ErrValidation
 		}
 	}
 	prompt, err := json.Marshal(struct {
@@ -97,7 +106,7 @@ func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, requ
 		Brief string                               `json:"brief,omitempty"`
 	}{basis, request.Style, request.Brief})
 	if err != nil {
-		return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+		return empty, imageagent.ErrValidation
 	}
 	switch input.Profile.OutputSchemaVersion {
 	case "", aicapability.ProductImagePlanningSchemaVersion:
@@ -107,15 +116,15 @@ func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, requ
 	case imageagent.ProductImageObservationPlanVersion:
 		observation, err := basis.ImageObservationInput()
 		if err != nil {
-			return empty, imageagent.ProductImagePlanningBasis{}, err
+			return empty, err
 		}
 		prompt, err = json.Marshal(observation)
 		if err != nil {
-			return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+			return empty, imageagent.ErrValidation
 		}
 		input.System = productImageObservationSystem
 	default:
-		return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+		return empty, imageagent.ErrValidation
 	}
 	input.Prompt = string(prompt)
 	if basis.Goals[0].Flexible() {
@@ -125,27 +134,75 @@ Ask the customer to check any requested purpose that needs unsupported evidence.
 Allowed carousel purposes: ` + strings.Join(imageagent.SuggestedImagePurposes("carousel"), ", ") +
 			`. Allowed detail purposes: ` + strings.Join(imageagent.SuggestedImagePurposes("detail"), ", ") + "."
 	}
-	total := 0
+	input, sourceHashes, err := r.prepareProductPlanningImages(ctx, source, request, originals, input)
+	if err != nil {
+		return empty, err
+	}
+	return PreparedProductImagePlanning{Input: input, Basis: basis, SourceContentSHA256: sourceHashes}, nil
+}
+
+func (r DeliveryMaterials) prepareProductPlanningImages(ctx context.Context, source asset.SourceSelection, request ProductImagePlanningRequest, originals []asset.SourceImage, input aicapability.TextInputIdentity) (aicapability.TextInputIdentity, []string, error) {
+	empty := aicapability.TextInputIdentity{}
+	raws := make([][]byte, 0, len(originals))
+	totalBytes := 0
 	for _, original := range originals {
+		if err := ctx.Err(); err != nil {
+			return empty, nil, err
+		}
 		data, err := r.ReadDeliveryMaterial(ctx, source, asset.DeliveryMaterial{SourceID: original.ID})
 		if err != nil {
-			return empty, imageagent.ProductImagePlanningBasis{}, err
+			return empty, nil, err
 		}
-		total += len(data)
-		if len(data) > aicapability.MaximumSingleImageBytes || total > aicapability.MaximumChatImageBytes {
-			return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+		if len(data) == 0 || len(data) > asset.ImageDeliveryInputLimit {
+			return empty, nil, imageagent.ErrValidation
 		}
-		cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+		totalBytes += len(data)
+		raws = append(raws, data)
+	}
+
+	byteLimit := aicapability.MaximumSingleImageBytes
+	if totalBytes > aicapability.MaximumChatImageBytes {
+		// Reserve room for every original instead of dropping the later ones.
+		byteLimit = min(byteLimit, aicapability.MaximumChatImageBytes/len(raws))
+	}
+	maxSide := aicapability.MaximumSingleImageDimension
+	if input.Profile.ProductImageTrialProfile() {
+		maxSide = 1000 // Qualified input dimensions for the restricted trial.
+	}
+	sourceHashes := make([]string, 0, len(raws))
+	for i, raw := range raws {
+		if err := ctx.Err(); err != nil {
+			return empty, nil, err
+		}
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 		if err != nil || (format != "png" && format != "jpeg") {
-			return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+			return empty, nil, imageagent.ErrValidation
+		}
+		sourceDigest := sha256.Sum256(raw)
+		sourceHash := hex.EncodeToString(sourceDigest[:])
+		data := raw
+		var originalHash string
+		if len(raw) > byteLimit || max(cfg.Width, cfg.Height) > maxSide ||
+			int64(cfg.Width)*int64(cfg.Height) > aicapability.MaximumSingleImagePixels {
+			data, err = asset.PrepareImageAnalysisCopy(raw, min(maxSide, 1600), byteLimit)
+			if err != nil {
+				return empty, nil, imageagent.ErrValidation
+			}
+			cfg, format, err = image.DecodeConfig(bytes.NewReader(data))
+			if err != nil {
+				return empty, nil, imageagent.ErrValidation
+			}
+			originalHash = sourceHash
 		}
 		ref, err := json.Marshal(struct {
 			Source     asset.SourceSelectionRequest
 			ProductKey string
 			OriginalID string
-		}{request.Source, request.ProductKey, original.ID})
+			// Bind the source even if different originals encode to the same copy.
+			OriginalSHA256 string `json:",omitempty"`
+		}{request.Source, request.ProductKey, originals[i].ID, originalHash})
 		if err != nil {
-			return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+			return empty, nil, imageagent.ErrValidation
 		}
 		selectionDigest, contentDigest := sha256.Sum256(ref), sha256.Sum256(data)
 		meta := aicapability.SingleImageInput{
@@ -153,10 +210,11 @@ Allowed carousel purposes: ` + strings.Join(imageagent.SuggestedImagePurposes("c
 			MediaType: "image/" + format, ByteLength: len(data), Width: cfg.Width, Height: cfg.Height,
 		}
 		if !meta.Valid() {
-			return empty, imageagent.ProductImagePlanningBasis{}, imageagent.ErrValidation
+			return empty, nil, imageagent.ErrValidation
 		}
 		input.Images = append(input.Images, meta)
 		input.ImageContents = append(input.ImageContents, data)
+		sourceHashes = append(sourceHashes, sourceHash)
 	}
-	return input, basis, nil
+	return input, sourceHashes, nil
 }

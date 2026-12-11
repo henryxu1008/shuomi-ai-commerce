@@ -380,11 +380,12 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 	if !ok {
 		return aiworkbench.ErrUnavailable
 	}
-	input, basis, err := materials.PrepareProductImagePlanning(ctx, imageapp.ProductImagePlanningRequest{Source: intent.Input.Source,
+	prepared, err := materials.PrepareProductImagePlanning(ctx, imageapp.ProductImagePlanningRequest{Source: intent.Input.Source,
 		ProductKey: intent.ProductKey, Goals: intent.Autonomous.Goals, Style: intent.Style, Brief: intent.Input.Consent.Brief}, input)
 	if err != nil {
 		return err
 	}
+	input = prepared.Input
 	quote, err := aicapability.QuoteText(input)
 	if err != nil {
 		return err
@@ -408,14 +409,10 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 	executor := governed.Executor{Ledger: ledger, Resolve: r.app.imageTasks.plan.routes.Resolve, Admission: product.textAdmission,
 		BaseTransport: product.config.TextTransport, Logger: product.config.TextLogger,
 		Authorize: func(gateCtx context.Context, _ aicapability.TextInputIdentity) error { return check(gateCtx) }}
-	contentDigests := make([]string, 0, len(input.Images))
-	for _, image := range input.Images {
-		contentDigests = append(contentDigests, image.ContentSHA256)
-	}
 	_, err = executor.GenerateWithGates(ctx, input, quote, func(output string) error {
 		receipt := aiworkbench.ImagePlanningReceipt{Version: aiworkbench.ImagePlanningReceiptVersion,
 			InvocationID: receiptInvocationID, InputHash: quote.InputHash, IntentHash: task.ExecutionRequestDigest,
-			Basis: basis, Output: output, SourceContentSHA256: contentDigests}
+			Basis: prepared.Basis, Output: output, SourceContentSHA256: prepared.SourceContentSHA256}
 		if route.Profile.ProductImageTrialProfile() {
 			return persistImagePlanningReceipt(ctx, r.app.imageTasks.store, task, receipt)
 		}
