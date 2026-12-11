@@ -86,8 +86,16 @@ func (r *autonomousImageRuntime) publicPlanningAvailable(ctx context.Context, or
 
 func (r *autonomousImageRuntime) newImageTrial(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection) *imageagent.ProductImageTrialScope {
 	trial := r.matchImageTrial(scope, source)
-	if trial != nil && r.publicPlanningAvailable(ctx, scope.OrganizationID) {
+	if trial == nil {
 		return nil
+	}
+	platform := r.app.imageTasks.agent.config.PlatformChannels
+	if platform != nil {
+		// Once a public publication exists, withdrawal, lost qualification
+		// or a risk trip must never open the old trial for a new task.
+		if _, err := platform.CurrentProductImagePlanningDefault(ctx); !errors.Is(err, routeconfig.ErrNotFound) {
+			return nil
+		}
 	}
 	return trial
 }
