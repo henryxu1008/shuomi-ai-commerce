@@ -274,7 +274,8 @@ func validDeliveryJPEGMetadata(raw []byte) bool {
 			// independently identifiable standard sRGB encodings into this path.
 			switch hex.EncodeToString(profileHash.Sum(nil)) {
 			case "2b3aa1645779a9e634744faf9b01e9102b0c9b88fd6deced7934df86b949af7e", // Windows sRGB Color Space Profile, IEC 61966-2-1.
-				"384b832de3412066743b52a75ee906b6fb9fb8d9e09e936fc2c43223815c6e0a": // ICC sRGB2014 v2.
+				"384b832de3412066743b52a75ee906b6fb9fb8d9e09e936fc2c43223815c6e0a", // ICC sRGB2014 v2.
+				"674784321fec65ae80128004b27b883f020442c96f0481e525713bbf4b1a70c6": // Canon sRGB v1.31.
 				return true
 			default:
 				return false
