@@ -35,17 +35,14 @@ describe("AI Workbench BFF boundary", () => {
     expect(mapped.sourceMutation).toBe(true);
   });
 
-  it("forwards the independent quote preparation without accepting command or product overrides", async () => {
-    const make = (body: object) => new Request("http://localhost/api/workbench/chat/conversations", {
+  it("rejects retired standalone quote preparation", async () => {
+    const request = new Request("http://localhost/api/workbench/chat/conversations", {
       method: "POST", headers: {...scope, Origin:"http://localhost", "Content-Type":"application/json", "Idempotency-Key":id},
-      body: JSON.stringify(body),
+      body: JSON.stringify({prepareIndependentQuote: true}),
     });
-    const mapped = await buildWorkbenchUpstreamRequest(make({prepareIndependentQuote:true}), ["chat","conversations"], "server-token", "user-a");
-    expect(mapped).not.toBeInstanceOf(Response);
-    if (!(mapped instanceof Response)) expect(mapped.init.body).toBe('{"prepareIndependentQuote":true}');
-    const forged = await buildWorkbenchUpstreamRequest(make({prepareIndependentQuote:true, messageKey:id}), ["chat","conversations"], "server-token", "user-a");
-    expect(forged).toBeInstanceOf(Response);
-    if (forged instanceof Response) expect(forged.status).toBe(400);
+    const mapped = await buildWorkbenchUpstreamRequest(request, ["chat", "conversations"], "server-token", "user-a");
+    expect(mapped).toBeInstanceOf(Response);
+    if (mapped instanceof Response) expect(mapped.status).toBe(400);
   });
 
   it("rejects a write after the expected enterprise changes", async () => {
@@ -57,18 +54,19 @@ describe("AI Workbench BFF boundary", () => {
     if (mapped instanceof Response) expect(mapped.status).toBe(409);
   });
 
-  it("returns only the verified missing facts from quote preparation", async () => {
+  it("returns only the verified missing facts for a normal message that was not accepted", async () => {
     const gap = {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"};
-    const upstream = (sellingPointEvidenceGap: object) => Response.json({
-      code: "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING", sellingPointEvidenceGap, secret: "never forward",
+    const upstream = (sellingPointEvidenceGap: object, messageAccepted = false) => Response.json({
+      code: "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING", messageAccepted, sellingPointEvidenceGap, secret: "never forward",
     }, {status: 422});
-    const response = await buildWorkbenchBrowserResponse(upstream(gap), "ai-conversation-create");
+    const response = await buildWorkbenchBrowserResponse(upstream(gap), "ai-message");
     expect(response.status).toBe(422);
     const payload = await response.json();
-    expect(payload.sellingPointEvidenceGap).toEqual(gap);
+    expect(payload).toMatchObject({sellingPointEvidenceGap: gap, messageAccepted: false});
     expect(payload).not.toHaveProperty("secret");
-    expect((await buildWorkbenchBrowserResponse(upstream({...gap, missing: 0}), "ai-conversation-create")).status).toBe(502);
-    expect((await buildWorkbenchBrowserResponse(upstream(gap), "ai-task-read")).status).toBe(502);
+    expect((await buildWorkbenchBrowserResponse(upstream({...gap, missing: 0}), "ai-message")).status).toBe(502);
+    expect((await buildWorkbenchBrowserResponse(upstream(gap, true), "ai-message")).status).toBe(502);
+    expect((await buildWorkbenchBrowserResponse(upstream(gap), "ai-conversation-create")).status).toBe(502);
   });
 
   it.each(["recover-save", "recover-generation"])("scopes skill authoring %s and rejects substituted input", async (action) => {
@@ -153,7 +151,7 @@ describe("AI Workbench BFF boundary", () => {
     }
   });
 
-  it("forwards only the explicit single-generation confirmation body", async () => {
+  it("forwards ordinary business confirmation and rejects the retired quote command", async () => {
     const path = ["chat", "conversations", id, "proposals", id, "confirm"];
     const url = "http://localhost/api/workbench/" + path.join("/");
     const send = (body?: string, json = body !== undefined) => buildWorkbenchUpstreamRequest(new Request(url, {
@@ -162,11 +160,7 @@ describe("AI Workbench BFF boundary", () => {
     }), path, "server-token", "user-a");
     expect(await send()).not.toBeInstanceOf(Response);
     expect(await send("", true)).not.toBeInstanceOf(Response);
-    const typed = '{"confirmIndependentQuote":true}';
-    const mapped = await send(typed);
-    expect(mapped).not.toBeInstanceOf(Response);
-    if (!(mapped instanceof Response)) expect(mapped.init.body).toBe(typed);
-    for (const wrong of ['{}', '{"confirmIndependentQuote":false}', '{"confirmIndependentQuote":true,"confirmationKey":"secret"}']) {
+    for (const wrong of ['{}', '{"confirmIndependentQuote":true}', '{"confirmIndependentQuote":true,"confirmationKey":"secret"}']) {
       const rejected = await send(wrong);
       expect(rejected).toBeInstanceOf(Response);
       if (rejected instanceof Response) expect(rejected.status).toBe(400);

@@ -24,7 +24,7 @@ import { requestAIWorkbench, type AIScope, AIWorkbenchError } from "@/lib/api/ai
 import { formatMicropoints } from "@/lib/contracts/ai-points";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { WorkScopePicker, scopeLabel, scopeSelection } from "./work-scope-picker";
-import { aiChatSkillRevision, aiChatTurnBody, aiConversationCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage, type SellingPointEvidenceGap } from "@/lib/contracts/ai-workbench";
+import { aiChatSkillRevision, aiChatTurnBody, aiConversationCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage } from "@/lib/contracts/ai-workbench";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import {executionModeLabels,executionModeAdoptionText} from "../agents/execution-mode-settings";
 import {ChatSkillAuthoring, ChatSkillDrawer, ChatSkillTurn, ContinueTextSkill, GeneralSkillAuthoring, TitleSkillDraftFields, type ChatSkillRevision, type SelectedTextSkill} from "./chat-skill-authoring";
@@ -116,7 +116,14 @@ const stateText: Record<string, string> = {
   TEXT_SKILL_UNAVAILABLE: "该技能已不可用，请重新选择。输入的文字已保留。",
 };
 const revisionTooLong = "技能草稿太长。请缩短正文或 Python 代码后再让 Chat 修改。需求已保留。";
-function errorText(error: unknown) { return error instanceof AIWorkbenchError ? stateText[error.code] ?? "请求未完成，请稍后重试。" : "请求暂不可用，请稍后重试。"; }
+function errorText(error: unknown) {
+  if (error instanceof AIWorkbenchError) {
+    const gap = error.sellingPointEvidenceGap;
+    if (gap) return `已有 ${gap.available} 条有依据的卖点，还缺 ${gap.missing} 条。${gap.question}`;
+    return stateText[error.code] ?? "请求未完成，请稍后重试。";
+  }
+  return "请求暂不可用，请稍后重试。";
+}
 
 export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; conversationId?: string }) {
   const context = useWorkbenchContext();
@@ -142,56 +149,8 @@ export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; 
 }
 
 function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, mode, conversationId }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; mode: ChatMode | "detail"; conversationId?: string }) {
-  const search = useSearchParams();
-  if (mode === "new" && search.get("prepareIndependentQuote") === "1") {
-    return <IndependentContentQuoteEntry scope={scope} canUse={canUse} />;
-  }
   if (mode === "detail" && conversationId) return <ConversationDetail key={conversationId} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} id={conversationId} />;
   return <ChatCollection scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} mode={mode === "detail" ? "new" : mode} />;
-}
-
-function IndependentContentQuoteEntry({ scope, canUse }: { scope: AIScope; canUse: boolean }) {
-  const router = useRouter();
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [evidenceGap, setEvidenceGap] = useState<SellingPointEvidenceGap>();
-
-  async function openQuote() {
-    setPending(true);
-    setFailed(false);
-    setEvidenceGap(undefined);
-    try {
-      const result = await requestAIWorkbench({
-        route: "conversation-create",
-        method: "POST",
-        path: "chat/conversations",
-        scope,
-        key: crypto.randomUUID(),
-        body: { prepareIndependentQuote: true },
-      });
-      router.push(`/workbench/ai/chat/${result.conversation.ID}`);
-    } catch (error) {
-      if (error instanceof AIWorkbenchError && error.sellingPointEvidenceGap) {
-        setEvidenceGap(error.sellingPointEvidenceGap);
-      } else {
-        setFailed(true);
-      }
-      setPending(false);
-    }
-  }
-
-  return <Card className={styles.composer}>
-    <h2>商品文案试用报价</h2>
-    <p>准备这次试用的最高扣费，等待你确认后再生成。</p>
-    {evidenceGap ? <div role="status">
-      <p>已有 {evidenceGap.available} 条有依据的卖点，还缺 {evidenceGap.missing} 条。</p>
-      <p>{evidenceGap.question}</p>
-    </div> : null}
-    {failed ? <p role="alert">暂时无法读取报价，可以重试核对同一笔请求。</p> : null}
-    <Button type="button" disabled={!canUse || pending} onClick={() => void openQuote()}>
-      {pending ? "正在核对报价…" : failed ? "核对原报价" : "准备报价"}
-    </Button>
-  </Card>;
 }
 
 function planningStatus(readiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE") {
@@ -551,17 +510,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const messageStorageKey = pendingMessageStorageKey(scope, id);
   const [activeMessageKey,setActiveMessageKey] = useState(messageStorageKey);
   const confirmationStorageKey = confirmStorageKey(scope, id);
-  const [independentAttempt, setIndependentAttempt] = useState<string>();
-  const independentAttemptKey = `${confirmationStorageKey}:single-generation`;
-  useEffect(() => {
-    let active = true;
-    queueMicrotask(() => {
-      if (!active) return;
-      try { setIndependentAttempt(sessionStorage.getItem(independentAttemptKey) ?? undefined); }
-      catch { setIndependentAttempt(undefined); }
-    });
-    return () => { active = false; };
-  }, [independentAttemptKey]);
   const [historyProjectionFresh,setHistoryProjectionFresh]=useState(false);
   const focusGeneration=useRef(0);
   const verifiedGeneration=useRef(-1);
@@ -1022,7 +970,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       }
     } catch (cause) { if (!controller.signal.aborted) {
 
-      if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_POINTS_INSUFFICIENT","CONTENT_QUOTE_LIMIT"].includes(cause.code)){
+      if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_POINTS_INSUFFICIENT","CONTENT_QUOTE_LIMIT","CONFIRMED_SELLING_POINT_EVIDENCE_MISSING"].includes(cause.code)){
         const revision = "revision" in saved.body && saved.body.revision && saved.body.skill ? {skill:saved.body.skill,revision:saved.body.revision} : undefined;
         if(!preserveMessageInput(saved,false,false,revision)){setDraftSaveError("无法保存原需求，请勿刷新，检查浏览器存储后重试。");return;}
         try{sessionStorage.removeItem(activeMessageKey)}catch{setDraftSaveError("无法更新消息恢复记录，请检查浏览器存储后重试。");return;}
@@ -1052,35 +1000,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     } }
     finally { setPending(false); abort.current = null; }
   }
-  async function confirmIndependentQuote(proposal: AIProposal) {
-    if (pending || proposal.contentVerificationState !== "one_shot_ready" || proposal.confirmedTaskId || independentAttempt === proposal.id) return;
-    try {
-      if (sessionStorage.getItem(independentAttemptKey) === proposal.id) return;
-      sessionStorage.setItem(independentAttemptKey, proposal.id);
-    } catch {
-      setError("无法记录这次确认，尚未提交生成。");
-      return;
-    }
-    setIndependentAttempt(proposal.id);
-    setError("");
-    setPending(true);
-    const controller = new AbortController();
-    abort.current = controller;
-    try {
-      const receipt = await requestAIWorkbench({ route: "confirm", method: "POST",
-        path: `chat/conversations/${id}/proposals/${proposal.id}/confirm`,
-        scope, key: crypto.randomUUID(), body: { confirmIndependentQuote: true }, signal: controller.signal });
-      if (!controller.signal.aborted) router.push("/workbench/ai/tasks/" + receipt.task.id);
-    } catch {
-      if (!controller.signal.aborted) {
-        await detail.refetch();
-        setError("这次生成未能确认结果。请查看原任务记录。");
-      }
-    } finally {
-      if (!controller.signal.aborted) setPending(false);
-    }
-  }
-
   async function confirm(proposalId:string) {
     if (isPrivateConfirmation(proposalId)) return;
 
@@ -1213,8 +1132,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {activeProposal ? <ProposalCard proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
       disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
-      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)} independentAttempted={independentAttempt === activeProposal.id}
-      onConfirm={() => void (activeProposal.contentVerificationState === "one_shot_ready" ? confirmIndependentQuote(activeProposal) : confirm(activeProposal.id))} /> : null}
+      confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)}
+      onConfirm={() => void confirm(activeProposal.id)} /> : null}
     {planningUsage ? <p role="status">本次方案已用 {planningUsage.tokens.toLocaleString("zh-CN")} Token，扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p> : null}
 
     {projectTask && activeProposal && !activeProposal.confirmedTaskId && !awaitingConfirm && draftHydrated && hasUnsentDraft ? <p role="status">有新的需求草稿，请先生成新方案。</p> : null}
@@ -1326,7 +1245,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   </div>;
 }
 
-function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, independentAttempted, onConfirm }: { proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; independentAttempted?: boolean; onConfirm: () => void }) {
+function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, onConfirm }: { proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; onConfirm: () => void }) {
   const execution=useWorkbenchContext();
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
@@ -1357,15 +1276,13 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
     {!confirmedTaskId && canUse && proposal.detailsAvailable && trialState ? <p>{({
       ready: "本次试用已核对，等待确认执行。",
       unavailable: "本次试用暂不能执行，已有方案仍可查看。",
-      quote_only: "已保存最高扣费，等待单独确认。",
-      one_shot_ready: independentAttempted ? "已尝试确认，请查看原任务记录。" : "可按上方最高扣费生成一次，结果交给你审核。"
+      quote_only: "原试用记录可查看。如需生成，请从正常入口发起。",
+      one_shot_ready: "原试用记录可查看。如需生成，请从正常入口发起。"
     })[trialState]}</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness !== "AVAILABLE" ? <p>执行模型需要配置；当前方案暂不能确认。</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
     {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && !proposal.executionAuthorized ? <p>{proposal.modeUnavailableReason==="EXECUTION_LIMITS_CHANGED"?"任务执行上限已变化，请重新提出方案。":"需要当前企业的执行权限；已有方案仍可查看。"}</p> : null}
     {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
-      canUse && trialState === "one_shot_ready" && proposal.detailsAvailable ?
-        <Button disabled={disabled || independentAttempted} onClick={onConfirm}>确认单次生成</Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;
 }

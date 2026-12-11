@@ -444,12 +444,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			card.ContentVerificationState = "unavailable"
 			quoteOnly, scopeErr := a.independentQuoteConversation(ctx, p.Scope, p.ConversationID)
 			if scopeErr == nil && quoteOnly {
-				if card.ExecutionAuthorized && a.independentContentQuoteReady(ctx, p, model) {
-					card.ContentVerificationState = "quote_only"
-					if _, err := a.independentConfirmation(ctx, p, model); err == nil {
-						card.ContentVerificationState = "one_shot_ready"
-					}
-				}
+				card.ContentVerificationState = "quote_only"
 				card.ExecutionAuthorized = false
 			} else {
 				card.ExecutionProfileReady = card.ExecutionAuthorized && a.contentVerificationProposalReady(ctx, p, model)
@@ -480,7 +475,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 			}
 		}
 		displayLimits := p.ExecutionLimits
-		if card.ExecutionAuthorized && (budgetVersion == aicapability.WorkbenchTaskBudgetVersion || budgetVersion == aicapability.WorkbenchDirectContentBudgetVersion) {
+		if card.ExecutionAuthorized && (budgetVersion == aicapability.WorkbenchTaskBudgetVersion || aicapability.IsWorkbenchDirectContentBudget(budgetVersion)) {
 			displayLimits = expectedLimits
 		}
 		card.MaximumTokens = displayLimits.Tokens

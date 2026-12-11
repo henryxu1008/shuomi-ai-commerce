@@ -166,6 +166,24 @@ const AuthorizedTextBudgetVersion = "responses-authorized-budget-v1"
 const WorkbenchTaskBudgetVersion = "workbench-text-task-budget-v1"
 const WorkbenchDirectContentBudgetVersion = "workbench-direct-content-budget-v1"
 
+const workbenchDirectEvidenceVersion = "workbench-direct-content-evidence-v1/"
+
+func WorkbenchDirectEvidenceBudget(digest string) string {
+	return workbenchDirectEvidenceVersion + digest
+}
+
+func WorkbenchDirectEvidenceDigest(version string) string {
+	digest, ok := strings.CutPrefix(version, workbenchDirectEvidenceVersion)
+	if !ok || !validTextDigest(digest) {
+		return ""
+	}
+	return digest
+}
+
+func IsWorkbenchDirectContentBudget(version string) bool {
+	return version == WorkbenchDirectContentBudgetVersion || WorkbenchDirectEvidenceDigest(version) != ""
+}
+
 // WorkbenchSkillEstimateShape describes the managed model before RouteConfig
 // injects the selected tariff and exact purpose evidence.
 func (p ModelProfile) WorkbenchSkillEstimateShape() bool {
@@ -414,8 +432,8 @@ func (s TextProfileSnapshot) valid() bool {
 			!s.Budget.Capacity.UsesEstimate() &&
 			(s.Budget == (TextBudgetRequest{}) || s.Budget.Capacity.MatchesProfile(s.Profile))
 	}
-	estimateAuthorized := s.Version == AuthorizedTextBudgetVersion || s.Version == WorkbenchDirectContentBudgetVersion && s.Capacity.UsesEstimate()
-	if s.Version == WorkbenchDirectContentBudgetVersion &&
+	estimateAuthorized := s.Version == AuthorizedTextBudgetVersion || IsWorkbenchDirectContentBudget(s.Version) && s.Capacity.UsesEstimate()
+	if IsWorkbenchDirectContentBudget(s.Version) &&
 		(s.Budget != (TextBudgetRequest{}) || s.AllocationVersion != QualifiedTextAllocationV1 || !s.Capacity.MatchesProfile(s.Profile)) {
 		return false
 	}
@@ -432,14 +450,14 @@ func (s TextProfileSnapshot) contractVersion() string {
 	if s.TaskBudget != (TextTaskBudget{}) {
 		return WorkbenchTaskBudgetVersion
 	}
+	if IsWorkbenchDirectContentBudget(s.Version) {
+		return s.Version
+	}
 	if s.Capacity.UsesEstimate() || s.Budget.Capacity.UsesEstimate() {
-		if s.Version == AuthorizedTextBudgetVersion || s.Version == WorkbenchDirectContentBudgetVersion {
+		if s.Version == AuthorizedTextBudgetVersion {
 			return s.Version
 		}
 		return estimatedTextBudgetVersion
-	}
-	if s.Version == WorkbenchDirectContentBudgetVersion {
-		return s.Version
 	}
 	return dynamicTextBudgetVersion
 }

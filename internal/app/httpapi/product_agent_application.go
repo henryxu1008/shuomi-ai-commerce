@@ -55,6 +55,8 @@ import (
 // and the manager are caller-owned. Construction never installs schema, creates
 // entitlements, calls the model or edits a Product.
 type ProductAgentDependencies struct {
+	ConfirmedSellingPointScope *contentagent.ConfirmedSellingPointScope
+
 	ImagePlanningTrial       *imageagent.ProductImageTrialScope
 	ImagePlanningTrialPolicy governed.RoutePolicy
 	ScriptSandbox            *skillsandbox.Config

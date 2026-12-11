@@ -104,7 +104,7 @@ const task = z.object({
 });
 const scopedCreateBody = z.strictObject({ favorite: z.boolean().optional(), scopeSelection:workScopeSelection,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/) });
 export const aiConversationCreateBody = z.union([scopedCreateBody,z.strictObject({favorite:z.boolean().optional()})]);
-export const aiCreateBody = z.union([aiConversationCreateBody,z.strictObject({prepareIndependentQuote:z.literal(true)})]);
+export const aiCreateBody = aiConversationCreateBody;
 export const aiStoreChoice = z.discriminatedUnion("kind",[z.strictObject({kind:z.literal("none")}),z.strictObject({kind:z.literal("store"),storeId:id,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/),connectionVersion:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})]);
 const aiTitleMessageBody = z.strictObject({
   content: z.string().min(1).refine(v => new TextEncoder().encode(v).length <= 8192), operationId: id,

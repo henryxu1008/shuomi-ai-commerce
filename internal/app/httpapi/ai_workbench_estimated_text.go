@@ -150,7 +150,19 @@ func (a *aiWorkbenchApplication) readPlanningBudget(ctx context.Context, owner a
 		return command, aicapability.TextProfileSnapshot{}, aiworkbench.ErrUnavailable
 	}
 	if command.DirectContentAccepted() {
-		return command, aicapability.TextProfileSnapshot{Version: aicapability.WorkbenchDirectContentBudgetVersion}, nil
+		proposal, err := a.store.GetProposal(ctx, owner, command.ProposalID)
+		if err != nil || !command.MatchesDirectContentProposal(proposal) {
+			return command, aicapability.TextProfileSnapshot{}, aiworkbench.ErrProposalStale
+		}
+		model, err := aicapability.DecodeTextProfileSnapshot(proposal.ExecutionModelProfile)
+		if err != nil {
+			return command, aicapability.TextProfileSnapshot{}, aiworkbench.ErrProposalStale
+		}
+		version := aicapability.WorkbenchDirectContentBudgetVersion
+		if aicapability.WorkbenchDirectEvidenceDigest(model.Version) != "" {
+			version = model.Version
+		}
+		return command, aicapability.TextProfileSnapshot{Version: version}, nil
 	}
 	planned, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 	if err != nil {
@@ -170,7 +182,7 @@ func (a *aiWorkbenchApplication) proposalGenerationLimits(ctx context.Context, p
 	if err != nil {
 		return agent.Limits{}, aicapability.TextProfileSnapshot{}, err
 	}
-	if planned.Version == aicapability.WorkbenchDirectContentBudgetVersion {
+	if aicapability.IsWorkbenchDirectContentBudget(planned.Version) {
 		if !command.MatchesDirectContentProposal(p) || scheduledExecutionContext(ctx) {
 			return agent.Limits{}, planned, aiworkbench.ErrProposalStale
 		}
@@ -272,7 +284,7 @@ func remainingWorkbenchGenerationLimits(limits agent.Limits, budget aicapability
 }
 
 func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner aiworkbench.Scope, request agent.Request, firstRun bool) error {
-	direct := request.BudgetVersion == aicapability.WorkbenchDirectContentBudgetVersion
+	direct := aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion)
 	if request.EstimatedTextApproval != "" && request.BudgetVersion != aicapability.AuthorizedTextBudgetVersion && !direct {
 		return aiworkbench.ErrProposalStale
 	}
@@ -286,7 +298,7 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 	if err != nil {
 		return err
 	}
-	if direct || planned.Version == aicapability.WorkbenchDirectContentBudgetVersion {
+	if direct || aicapability.IsWorkbenchDirectContentBudget(planned.Version) {
 		if !direct || planned.Version != request.BudgetVersion || !agentconfig.DirectWorkbenchContent(request) {
 			return aiworkbench.ErrProposalStale
 		}
@@ -303,6 +315,12 @@ func (a *aiWorkbenchApplication) checkTaskBudgetStart(ctx context.Context, owner
 		proposal.ExecutionLimits = limits
 		if !proposal.MatchesExecutionLimits(request.Limits, request.BudgetVersion) {
 			return aiworkbench.ErrRevisionMismatch
+		}
+		if aicapability.WorkbenchDirectEvidenceDigest(request.BudgetVersion) != "" {
+			identity := agent.ExecutionIdentity{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID, MemberID: command.MemberID}
+			if _, err := a.agent.checkConfirmedSellingPointEvidence(ctx, identity, request.Binding, request.ContentSelection, request.BudgetVersion, false); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -350,7 +368,7 @@ func authorizeTextBudget(version string, quote aicapability.TextQuote) (string, 
 	if quote.Estimate == (aicapability.TextEstimate{}) {
 		return "", nil
 	}
-	if version != aicapability.AuthorizedTextBudgetVersion {
+	if version != aicapability.AuthorizedTextBudgetVersion && aicapability.WorkbenchDirectEvidenceDigest(version) == "" {
 		return "", aiworkbench.ErrProposalStale
 	}
 	if len(quote.ApprovalDigest) != 64 {

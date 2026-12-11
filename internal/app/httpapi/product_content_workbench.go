@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -88,7 +87,7 @@ func (a *productAgentApplication) workbenchContentContext(ctx context.Context, i
 		if json.Unmarshal(task.ExecutionRequest, &request) != nil || request.Binding != binding {
 			return nil, agent.ErrUnavailable
 		}
-		if purpose == workbenchSendContext && (ctx.Value(contentVerificationRouteKey{}) != nil || ctx.Value(independentSendRouteKey{}) != nil) {
+		if purpose == workbenchSendContext && ctx.Value(contentVerificationRouteKey{}) != nil {
 			ctx, err = a.authorizeContentVerificationRequest(ctx, agent.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID}, request)
 			if err != nil {
 				return nil, err
@@ -184,16 +183,6 @@ func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Co
 	}
 	selection := proposal.ContentSelection
 	work.DirectContentSelection = &selection
-	if trial, ok := ctx.Value(independentSendRouteKey{}).(independentSendRoute); ok {
-		quote := w.independentContentQuote()
-		if !quote.CurrentAt(time.Now()) || quote.MessageKey != ref.CommandKey || trial.confirmation.ConversationID != ref.ConversationID ||
-			trial.confirmation.ProposalID != proposal.ID || quote.MemberID != identity.MemberID ||
-			quote.OrganizationID != identity.OrganizationID || quote.ActorID != identity.ActorID {
-			return nil, agent.ErrUnavailable
-		}
-		work.ConfirmedTrialAttributes = quote.ConfirmedAttributes
-		work.ConfirmedSellingPointEvidence = quote.ConfirmedSellingPointEvidence
-	}
 	return work, nil
 }
 

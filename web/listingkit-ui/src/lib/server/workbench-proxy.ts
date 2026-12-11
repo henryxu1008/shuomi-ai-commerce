@@ -766,18 +766,7 @@ export async function buildWorkbenchUpstreamRequest(
             if (!/^[1-9][0-9]*$/.test(revision)) return protocolError(400, "INVALID_REQUEST", "If-Match is invalid");
             headers.set("If-Match", revision);
           }
-          if (action === "confirm") {
-            const raw = await readRequestBody(request, 128, "INPUT_TOO_LARGE");
-            if (raw instanceof Response) return raw;
-            if (raw.byteLength > 0) {
-              if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
-                return protocolError(400, "INVALID_REQUEST", "Content type is invalid");
-              const valid = z.strictObject({ confirmIndependentQuote: z.literal(true) }).safeParse(parseJSONBody(raw)?.payload);
-              if (!valid.success) return protocolError(400, "INVALID_REQUEST", "Request body is invalid");
-              body = JSON.stringify(valid.data);
-              headers.set("Content-Type", "application/json");
-            }
-          } else if (["message-listing-continue", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
+          if (["confirm", "message-listing-continue", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
             if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
           } else {
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
@@ -1378,8 +1367,10 @@ export async function buildWorkbenchBrowserResponse(
 
     if (code === "CONFIRMED_SELLING_POINT_EVIDENCE_MISSING") {
       const gap = aiSellingPointEvidenceGap.safeParse(payload.sellingPointEvidenceGap);
-      if (contract !== "ai-conversation-create" || !gap.success) return unavailable();
-      return new NextResponse(JSON.stringify({...await response.json(), sellingPointEvidenceGap: gap.data}),
+      if (!gap.success || contract !== "ai-message" && contract !== "ai-confirm" ||
+          contract === "ai-message" && payload.messageAccepted !== false) return unavailable();
+      return new NextResponse(JSON.stringify({...await response.json(), sellingPointEvidenceGap: gap.data,
+        ...(contract === "ai-message" ? {messageAccepted: false} : {})}),
         {status: response.status, headers: response.headers});
     }
     if (code === "CONTENT_POINTS_INSUFFICIENT" && contract !== "ai-confirm" && contract !== "ai-message") return unavailable();
