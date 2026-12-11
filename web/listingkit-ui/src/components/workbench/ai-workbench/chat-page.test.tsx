@@ -41,6 +41,51 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
 
+it("formats ordinary assistant replies without making user text or remote resources interactive", async () => {
+  const reply = [
+    "## Result", "", "- Plain **summary**", "", "| Item | Status |", "| --- | --- |", "| Title | Ready |",
+    "", "```text", "one line", "another line", "```", "",
+    "[Unsafe link](javascript:alert%281%29) [External link](https://example.com)",
+    "![Remote image](https://example.com/image.png)",
+    '<img src="https://example.com/raw.png">', "",
+    "- [x] Complete",
+  ].join("\n");
+  fixture.request.mockResolvedValue({conversation, messages: [
+    {ID: "request", ConversationID: conversationId, Sequence: 1, Author: "USER", Content: "## Literal user heading", CreatedAt: conversation.CreatedAt},
+    {ID: "reply", ConversationID: conversationId, Sequence: 2, Author: "ASSISTANT", Content: reply, CreatedAt: conversation.CreatedAt},
+  ], proposals: [], before: ""});
+  render(tree());
+
+  const history = within(await screen.findByLabelText("会话消息"));
+  expect(history.getByRole("heading", {name: "Result"})).toBeInTheDocument();
+  expect(history.getByRole("cell", {name: "Ready"})).toBeInTheDocument();
+  expect(history.getByText(/one line\s+another line/).tagName).toBe("CODE");
+  expect(history.getByText("summary").tagName).toBe("STRONG");
+  expect(history.getByText("## Literal user heading")).toBeInTheDocument();
+  expect(history.queryByRole("heading", {name: "Literal user heading"})).toBeNull();
+  expect(history.queryByRole("link")).toBeNull();
+  expect(history.queryByRole("img")).toBeNull();
+  expect(history.queryByRole("checkbox")).toBeNull();
+});
+
+it.each([false, true])("only places the existing confirmed task beside an unambiguous source message (ambiguous=%s)", async (ambiguous) => {
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1,
+    goalSummary: "Prepare an English title", confirmedTaskId: taskId, detailsAvailable: true,
+    titleProfileReady: true, executionAuthorized: true, humanReviewRequired: true};
+  fixture.request.mockResolvedValue({conversation, messages: [
+    {ID: "request", ConversationID: conversationId, Sequence: 1, Author: "USER", Content: "Original title request", CreatedAt: conversation.CreatedAt},
+    {ID: "reply", ConversationID: conversationId, Sequence: 2, Author: "ASSISTANT", Content: "Title response", CreatedAt: conversation.CreatedAt},
+  ], proposals: ambiguous ? [proposal, {...proposal, id: taskId}] : [proposal], before: ""});
+  render(tree());
+
+  const link = await screen.findByRole("link", {name: "查看已确认任务"});
+  const source = screen.getByText("Original title request").parentElement!;
+  expect(source.contains(link)).toBe(!ambiguous);
+  expect(link).toHaveAttribute("href", "/workbench/ai/tasks/" + taskId);
+  expect(screen.getAllByRole("link", {name: "查看已确认任务"})).toHaveLength(1);
+});
+
 it("shows the saved fact shortfall on the normal saved-product request and retains the message", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   const subject = {kind: "own_product", id: operationId, catalogVersion: "8", publicationId: "effective-publication"};
