@@ -2241,6 +2241,13 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		ownedProducts.denied.Store(true)
 		view := call("GET", workbenchTaskBase+"/"+secondTask.Task.ID, "", nil, 200)
 		require.NotContains(t, string(view), "整理商品内容", "a B task inherits A's history permission")
+		var protected struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(view, &protected))
+		require.True(t, protected.Task.HistoryUnavailable)
+		require.Empty(t, protected.Task.ConversationID)
+		require.Empty(t, protected.Task.ProposalID)
+		require.Nil(t, protected.Task.ChatOrigin)
+		require.False(t, protected.Task.CanStart || protected.Task.CanResume || protected.Task.CanReview)
 		notices, e := app.notificationSources()[0].ListVisible(actor, n.Scope{OrganizationID: "B", Subject: "admin"}, "", 50)
 		require.NoError(t, e)
 		var foundNotice bool

@@ -110,6 +110,7 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
     {uncertain ? <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void act(uncertain.action, uncertain.attempt)}>核实原操作结果</Button> : null}</ConsoleState> : null;
   if (!restored || task.isPending) return <>{result}<ConsoleState kind="loading" title="正在读取任务" /></>;
   if (task.isError || !item) return <>{result}<ConsoleState kind="error" title="任务不可用">{errorText(task.error)} <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void task.refetch()}>重试</Button></ConsoleState></>;
+  if (item.historyUnavailable) return <ConsoleState kind="unavailable" title="相关商品当前不可访问">此任务没有可显示的结果或可执行操作。</ConsoleState>;
   if (item.kind === "product.image.delivery") {
     if (!item.productDetailsAvailable || !item.operationId || !item.imageSource) return <ConsoleState kind="unavailable" title="商品图片当前不可访问"/>;
     return <ProductImageSetPanel kind={item.imageSourceKind??"supply"} contextId={item.operationId} ownProduct guidedReuse initialImageTaskId={item.id}

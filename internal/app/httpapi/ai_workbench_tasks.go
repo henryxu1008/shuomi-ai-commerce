@@ -44,7 +44,7 @@ type workbenchTaskView struct {
 	ImageSourceKind            string                     `json:"imageSourceKind,omitempty"`
 	ImageSource                *deliverySourceBody        `json:"imageSource,omitempty"`
 	EstimatedUsage             *workbenchEstimatedUsage   `json:"estimatedUsage,omitempty"`
-	HistoryUnavailable         bool                       `json:"-"`
+	HistoryUnavailable         bool                       `json:"historyUnavailable,omitempty"`
 	SelectedStoreName          *string                    `json:"selectedStoreName,omitempty"`
 	BusinessScope              *aiworkbench.ScopeView     `json:"businessScope,omitempty"`
 	ScopeUnavailable           bool                       `json:"scopeUnavailable,omitempty"`
