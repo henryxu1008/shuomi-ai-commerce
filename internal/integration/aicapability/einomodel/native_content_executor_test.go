@@ -15,13 +15,17 @@ import (
 
 func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		funds   bool
-		unknown bool
+		name             string
+		funds            bool
+		unknown          bool
+		revokeAfterClaim bool
+		loseClaimReply   bool
 	}{
 		{name: "actual_usage", funds: true},
 		{name: "no_spend_authority"},
 		{name: "lost_response", funds: true, unknown: true},
+		{name: "late_revocation_after_claim", funds: true, revokeAfterClaim: true},
+		{name: "lost_claim_reply", funds: true, loseClaimReply: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := testTextProfile(TitlePilotOpenAIEndpoint)
@@ -34,14 +38,22 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 			source, err := (nativeCallingFixtureTool{}).Info(t.Context())
 			require.NoError(t, err)
 			ledger := &recordingLedger{}
+			if tc.loseClaimReply {
+				ledger.claimErr = errors.New("synthetic claim acknowledgement lost")
+			}
 			sends := 0
 			executor := Executor{
 				Ledger: ledger, Admission: NewBoundedAdmission(),
 				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
 					return QualifiedRoute{Profile: p, Endpoint: TitlePilotOpenAIEndpoint, APIKey: "synthetic-only", CredentialOwner: credential.PlatformOwner}, nil
 				},
-				Authorize:           func(context.Context, aicapability.TextInputIdentity) error { return nil },
-				AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error { return nil },
+				Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error {
+					if tc.revokeAfterClaim && ledger.claimed {
+						return errors.New("synthetic late revocation")
+					}
+					return nil
+				},
 				BaseTransport: nativeCallingFixtureTransport(func(r *http.Request) (*http.Response, error) {
 					sends++
 					body, err := io.ReadAll(r.Body)
@@ -74,6 +86,23 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				require.Empty(t, ledger.records)
 				return
 			}
+			if tc.revokeAfterClaim {
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.NotErrorIs(t, err, ErrOutcomeUnknown)
+				require.Zero(t, sends)
+				require.Len(t, ledger.records, 2)
+				require.True(t, ledger.records[1].NotSent())
+				require.True(t, ledger.records[1].UsageKnown)
+				require.Zero(t, ledger.records[1].TotalTokens)
+				return
+			}
+			if tc.loseClaimReply {
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.NotErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, sends)
+				require.Len(t, ledger.records, 1)
+				return
+			}
 			require.Equal(t, 1, sends)
 			require.Equal(t, aicapability.InvocationDirectSettlementV1, ledger.records[0].SettlementVersion)
 			if tc.unknown {
@@ -89,6 +118,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 			}
 			_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, source, admit)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			require.NotErrorIs(t, err, ErrNotDispatched)
 			require.Equal(t, 1, sends)
 		})
 	}

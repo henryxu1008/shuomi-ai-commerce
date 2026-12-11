@@ -13,8 +13,8 @@ import (
 
 // GenerateNativeProductContent executes one governed model round for the
 // admitted native title path. ADK owns tool dispatch and follow-up rounds.
-// admitSpend must verify current account/member authorization and capacity to
-// spend. The caller supplies only accounts without an additional spending cap.
+// admitSpend must read current account/member authorization and capacity to
+// spend without changing any counters or creating a hold. The caller supplies only accounts without an additional spending cap.
 func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicapability.TextInputIdentity,
 	messages []*schema.Message, source *schema.ToolInfo,
 	admitSpend func(context.Context, aicapability.InvocationRecord) error,
@@ -52,25 +52,16 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		AdapterPolicyVersion: p.AdapterPolicyVersion, BillingUsageVersion: p.OfficialTariff.UsageVersion, Logger: e.Logger,
 		MaximumOutputTokens: config.MaximumOutputTokens, MaximumResponseBytes: int64(p.MaximumOutputBytes),
 		MaximumRequestBytes: min(int64(p.MaximumInputBytes), p.MaximumPromptTokens-128), Timeout: p.DeadlineBound}
-	var fact aicapability.InvocationRecord
-	claimed := false
-	message, usage, err := GenerateProductContentToolRound(ctx, config, limits, e.BaseTransport, messages, source, func(ctx context.Context, hash string) error {
+	checkCurrent := func(ctx context.Context, fact aicapability.InvocationRecord) error {
+		if !dispatchContextActive(ctx) {
+			return ErrNotDispatched
+		}
 		if err := e.Authorize(ctx, metadata); err != nil {
 			return err
 		}
 		current, err := e.Resolve(ctx, metadata)
 		if err != nil || !sameRoute(route, current) {
 			return ErrNotDispatched
-		}
-		fact = aicapability.InvocationRecord{
-			SettlementVersion: aicapability.InvocationDirectSettlementV1, BillingMode: p.BillingMode,
-			InvocationID: input.InvocationID, AgentRunID: input.AgentRunID, BusinessTaskID: input.BusinessTaskID,
-			TenantID: input.OrganizationID, UserID: input.ActorID, MemberID: input.MemberID,
-			Capability: capabilityFor(input.Operation), Operation: input.Operation, ProviderID: p.ProviderID, ModelID: p.ModelID,
-			CredentialReference: p.CredentialVersion, ConfigurationVersion: p.RoutingPolicyVersion, PolicyVersion: p.CostPricingVersion,
-			PromptKey: p.OutputSchemaVersion, PromptVersion: p.PromptVersion, PromptHash: hash, InputHash: hash, OfficialTariff: p.OfficialTariff,
-			MaximumPromptTokens: p.MaximumPromptTokens, MaximumCompletionTokens: p.MaximumCompletionTokens,
-			StartedAt: time.Now().UTC(), Attempt: 1, Outcome: aicapability.InvocationDispatched, Currency: p.Currency,
 		}
 		if err := e.AuthorizeInvocation(ctx, fact); err != nil {
 			return err
@@ -81,16 +72,35 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		if !dispatchContextActive(ctx) {
 			return ErrNotDispatched
 		}
-		claimed, err = e.Ledger.ClaimInvocation(ctx, fact)
-		if err != nil || !claimed {
-			return errors.Join(ErrOutcomeUnknown, err)
-		}
-		if !dispatchContextActive(ctx) {
-			return ErrNotDispatched
-		}
 		return nil
+	}
+	var fact aicapability.InvocationRecord
+	claimed := false
+	message, usage, err := GenerateProductContentToolRound(ctx, config, limits, e.BaseTransport, messages, source, func(ctx context.Context, hash string) error {
+		fact = aicapability.InvocationRecord{
+			SettlementVersion: aicapability.InvocationDirectSettlementV1, BillingMode: p.BillingMode,
+			InvocationID: input.InvocationID, AgentRunID: input.AgentRunID, BusinessTaskID: input.BusinessTaskID,
+			TenantID: input.OrganizationID, UserID: input.ActorID, MemberID: input.MemberID,
+			Capability: capabilityFor(input.Operation), Operation: input.Operation, ProviderID: p.ProviderID, ModelID: p.ModelID,
+			CredentialReference: p.CredentialVersion, ConfigurationVersion: p.RoutingPolicyVersion, PolicyVersion: p.CostPricingVersion,
+			PromptKey: p.OutputSchemaVersion, PromptVersion: p.PromptVersion, PromptHash: hash, InputHash: hash, OfficialTariff: p.OfficialTariff,
+			MaximumPromptTokens: p.MaximumPromptTokens, MaximumCompletionTokens: p.MaximumCompletionTokens,
+			StartedAt: time.Now().UTC(), Attempt: 1, Outcome: aicapability.InvocationDispatched, Currency: p.Currency,
+		}
+		if err := checkCurrent(ctx, fact); err != nil {
+			return err
+		}
+		acquired, err := e.Ledger.ClaimInvocation(ctx, fact)
+		if err != nil || !acquired {
+			return ErrOutcomeUnknown
+		}
+		claimed = true
+		return checkCurrent(ctx, fact)
 	})
 	if !claimed {
+		if errors.Is(err, ErrOutcomeUnknown) {
+			return nil, ErrOutcomeUnknown
+		}
 		return nil, err
 	}
 	if !usage.Known {
