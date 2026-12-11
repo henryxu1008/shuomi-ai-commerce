@@ -63,9 +63,9 @@ func TestReadAdoptedOwnVersionKeepsExactPrivateReceiptAndRechecksAuthority(t *te
 	}
 	lookup := adoptedTestReview{record: record}
 	projected := 0
-	project := func(_ context.Context, actual catalog.ProductSnapshot) error {
+	project := func(_ context.Context, actual AdoptedOwnVersion) error {
 		projected++
-		require.Equal(t, adopted.Snapshot, actual)
+		require.Equal(t, adopted.Snapshot, actual.Published.Snapshot)
 		return nil
 	}
 	require.NoError(t, service.ReadAdoptedOwnVersion(ctx, id, 2, lookup, project))
@@ -86,12 +86,12 @@ func TestReadAdoptedOwnVersionKeepsExactPrivateReceiptAndRechecksAuthority(t *te
 	require.ErrorIs(t, service.ReadAdoptedOwnVersion(ctx, id, 2, bad, project), ErrUnavailable)
 	require.Equal(t, 2, projected)
 
-	require.ErrorIs(t, service.ReadAdoptedOwnVersion(ctx, id, 2, lookup, func(context.Context, catalog.ProductSnapshot) error {
+	require.ErrorIs(t, service.ReadAdoptedOwnVersion(ctx, id, 2, lookup, func(context.Context, AdoptedOwnVersion) error {
 		auth.err = ErrForbidden
 		return nil
 	}), ErrForbidden)
 	auth.err = nil
-	require.ErrorIs(t, service.ReadAdoptedOwnVersion(ctx, id, 2, lookup, func(context.Context, catalog.ProductSnapshot) error {
+	require.ErrorIs(t, service.ReadAdoptedOwnVersion(ctx, id, 2, lookup, func(context.Context, AdoptedOwnVersion) error {
 		store.archived = true
 		return nil
 	}), ErrNotFound)

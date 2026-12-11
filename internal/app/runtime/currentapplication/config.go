@@ -70,6 +70,7 @@ type Config struct {
 	MoneyOwnerDatabase                   *DatabaseConfig                           `json:"moneyOwnerDatabase,omitempty"`
 	WalletTopUp                          topupconfig.Config                        `json:"walletTopUp,omitempty"`
 	ProductAcquisitionDatabase           *DatabaseConfig                           `json:"productAcquisitionDatabase,omitempty"`
+	AdoptedSheinDrafts                   bool                                      `json:"adoptedSheinLocalDrafts,omitempty"`
 	ProductCollections                   bool                                      `json:"productCollections,omitempty"`
 	AcquisitionPlans                     bool                                      `json:"acquisitionPlans,omitempty"`
 	SupplyCompletionDrafts               bool                                      `json:"supplyCompletionDrafts,omitempty"`
@@ -509,6 +510,9 @@ func (cfg *Config) validate() error {
 				return errors.New("membership requires a dedicated database")
 			}
 		}
+	}
+	if cfg.AdoptedSheinDrafts && (!cfg.ProductCollections || cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || cfg.Identity.TenantDirectoryToken == "") {
+		return errors.New("adopted SHEIN local drafts require current Collection and Review authority")
 	}
 	if cfg.ProductCollections && cfg.ProductAcquisitionDatabase == nil {
 		return errors.New("product collections require the current Product database")

@@ -26,6 +26,7 @@ const planPrivileges = `,('product_acquisition_plans','SELECT'),('product_acquis
  ('product_acquisition_rule_commands','SELECT'),('product_acquisition_rule_commands','INSERT')`
 
 type RuntimeCapabilities struct {
+	AdoptedSheinDrafts  bool
 	ShopifyChannelTrial bool
 	OfflineRecords      bool
 	CompletionDrafts    bool
@@ -105,6 +106,9 @@ func runtimePermissionsFor(capability RuntimeCapabilities) string {
 	}
 	if capability.ImageSets && !capability.SupplyChain && !capability.SupplyMarket {
 		admitted += ",('product_title_proposals','SELECT')"
+	}
+	if capability.AdoptedSheinDrafts {
+		admitted += ",('listing_adopted_shein_drafts','SELECT'),('listing_adopted_shein_drafts','INSERT')"
 	}
 	if capability.OfflineRecords {
 		admitted += `,('listing_shein_records','SELECT'),('listing_shein_records','INSERT'),('listing_shein_record_operations','SELECT'),('listing_shein_record_operations','INSERT')`
@@ -366,6 +370,9 @@ func GrantRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...R
 			}
 			statements = append(statements, googlePlanRuntimeGrant)
 		}
+		if len(capabilities) == 1 && capabilities[0].AdoptedSheinDrafts {
+			statements = append(statements, "GRANT SELECT,INSERT ON public.listing_adopted_shein_drafts TO source_acquisition_runtime")
+		}
 		if len(capabilities) == 1 && capabilities[0].OfflineRecords {
 			statements = append(statements, "GRANT SELECT,INSERT ON public.listing_shein_records,public.listing_shein_record_operations TO source_acquisition_runtime")
 		}
@@ -401,7 +408,7 @@ func VerifyRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...
 	if len(capabilities) == 1 {
 		capability = capabilities[0]
 	}
-	if (capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || capability.POD && !capability.SupplyMarket || capability.ShopifyChannelTrial && !capability.SupplyChain {
+	if (capability.AdoptedSheinDrafts || capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || capability.POD && !capability.SupplyMarket || capability.ShopifyChannelTrial && !capability.SupplyChain {
 		return sourcing.ErrAcquisitionUnavailable
 	}
 	var required, forbidden bool
@@ -415,6 +422,11 @@ func VerifyRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...
 }
 
 func verifyRuntimeSchema(ctx context.Context, db *gorm.DB, capability RuntimeCapabilities) error {
+	if capability.AdoptedSheinDrafts {
+		if err := recordstore.VerifyAdoptedSheinDraftSchema(ctx, db); err != nil {
+			return err
+		}
+	}
 	var schemaReady bool
 	if err := db.WithContext(ctx).Raw(publicationSchemaQuery).Scan(&schemaReady).Error; err != nil || !schemaReady {
 		return sourcing.ErrAcquisitionUnavailable

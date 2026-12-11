@@ -35,6 +35,7 @@ import (
 var acquisitionInitName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
 type acquisitionInitManifest struct {
+	AdoptedSheinDrafts  bool `json:"adoptedSheinLocalDrafts,omitempty"`
 	ShopifyChannelTrial bool `json:"shopifyChannelTrial,omitempty"`
 	OfflineRecords      bool `json:"sheinOfflineRecords,omitempty"`
 	SchemaVersion       int  `json:"schemaVersion"`
@@ -93,6 +94,11 @@ func InitializeAcquisitionDatabase(ctx context.Context, manifest, confirmedDatab
 		}
 		if cfg.Collections {
 			if err := collectionstore.InstallSchema(tx); err != nil {
+				return err
+			}
+		}
+		if cfg.AdoptedSheinDrafts {
+			if err := recordstore.InstallAdoptedSheinDraftSchema(tx); err != nil {
 				return err
 			}
 		}
@@ -183,7 +189,7 @@ func InitializeAcquisitionDatabase(ctx context.Context, manifest, confirmedDatab
 				return err
 			}
 		}
-		return acquisitionstore.GrantRuntimePermissions(ctx, tx, acquisitionstore.RuntimeCapabilities{OfflineRecords: cfg.OfflineRecords, Collections: cfg.Collections, AcquisitionPlans: cfg.AcquisitionPlans, CompletionDrafts: cfg.CompletionDrafts, SupplyChain: cfg.SupplyChain, SupplyMarket: cfg.SupplyMarket, POD: cfg.POD, ImageSets: cfg.ImageSets, GoogleMerchant: cfg.GoogleMerchant, ShopifyChannelTrial: cfg.ShopifyChannelTrial})
+		return acquisitionstore.GrantRuntimePermissions(ctx, tx, acquisitionstore.RuntimeCapabilities{AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, OfflineRecords: cfg.OfflineRecords, Collections: cfg.Collections, AcquisitionPlans: cfg.AcquisitionPlans, CompletionDrafts: cfg.CompletionDrafts, SupplyChain: cfg.SupplyChain, SupplyMarket: cfg.SupplyMarket, POD: cfg.POD, ImageSets: cfg.ImageSets, GoogleMerchant: cfg.GoogleMerchant, ShopifyChannelTrial: cfg.ShopifyChannelTrial})
 	})
 	if err != nil {
 		return unavailable
@@ -238,7 +244,7 @@ func readAcquisitionInitManifest(manifest, confirmedDatabase string, unavailable
 	var cfg acquisitionInitManifest
 	strict, err := sigjson.UnmarshalStrict(raw, &cfg, sigjson.DisallowUnknownFields, sigjson.DisallowDuplicateFields)
 	d := cfg.Database
-	if (cfg.GoogleMerchant || cfg.ShopifyChannelTrial) && !cfg.SupplyChain || cfg.SupplierReview && (!cfg.Collections || !cfg.DataServices) || (cfg.OfflineRecords || cfg.SupplyChain || cfg.SupplyMarket || cfg.POD || cfg.DataServices || cfg.AcquisitionPlans || cfg.CompletionDrafts) && !cfg.Collections || cfg.POD && !cfg.SupplyMarket {
+	if (cfg.GoogleMerchant || cfg.ShopifyChannelTrial) && !cfg.SupplyChain || cfg.SupplierReview && (!cfg.Collections || !cfg.DataServices) || (cfg.AdoptedSheinDrafts || cfg.OfflineRecords || cfg.SupplyChain || cfg.SupplyMarket || cfg.POD || cfg.DataServices || cfg.AcquisitionPlans || cfg.CompletionDrafts) && !cfg.Collections || cfg.POD && !cfg.SupplyMarket {
 		return acquisitionInitManifest{}, unavailable
 	}
 	if err != nil || len(strict) > 0 || cfg.SchemaVersion != 1 || d.Host != "127.0.0.1" || d.Port < 1 || d.Port > 65535 || !acquisitionInitName.MatchString(d.User) || !acquisitionInitName.MatchString(d.Database) || confirmedDatabase != d.Database || d.User == acquisitionstore.RuntimeRole || d.Database == "postgres" || d.Database == "template0" || d.Database == "template1" || len(d.Password) < 1 || len(d.Password) > 1024 || strings.ContainsAny(d.Password, " ='\\\t\r\n\v\f\x00") {

@@ -435,10 +435,10 @@ func buildProductAcquisitionModule(ctx context.Context, db *gorm.DB, dependencie
 	return productAcquisitionModule{routes: productAcquisitionRoutes(service, binder.Bind), noticeReader: reader, service: service, provider: provider}, nil
 }
 func collectionAcquisitionOptions(enabled []bool) (acquisitionstore.RuntimeCapabilities, []productsourcing.AcquisitionPublicationOption, error) {
-	if len(enabled) > 9 {
+	if len(enabled) > 10 {
 		return acquisitionstore.RuntimeCapabilities{}, nil, sourcing.ErrAcquisitionUnavailable
 	}
-	capability := acquisitionstore.RuntimeCapabilities{Collections: len(enabled) >= 1 && enabled[0], SupplyChain: len(enabled) >= 2 && enabled[1], SupplyMarket: len(enabled) >= 3 && enabled[2], POD: len(enabled) >= 4 && enabled[3], ImageSets: len(enabled) >= 5 && enabled[4], AcquisitionPlans: len(enabled) >= 6 && enabled[5], CompletionDrafts: len(enabled) >= 7 && enabled[6], OfflineRecords: len(enabled) >= 8 && enabled[7], ShopifyChannelTrial: len(enabled) >= 9 && enabled[8]}
+	capability := acquisitionstore.RuntimeCapabilities{Collections: len(enabled) >= 1 && enabled[0], SupplyChain: len(enabled) >= 2 && enabled[1], SupplyMarket: len(enabled) >= 3 && enabled[2], POD: len(enabled) >= 4 && enabled[3], ImageSets: len(enabled) >= 5 && enabled[4], AcquisitionPlans: len(enabled) >= 6 && enabled[5], CompletionDrafts: len(enabled) >= 7 && enabled[6], OfflineRecords: len(enabled) >= 8 && enabled[7], ShopifyChannelTrial: len(enabled) >= 9 && enabled[8], AdoptedSheinDrafts: len(enabled) >= 10 && enabled[9]}
 	if (capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || capability.POD && !capability.SupplyMarket || capability.ShopifyChannelTrial && !capability.SupplyChain {
 		return acquisitionstore.RuntimeCapabilities{}, nil, sourcing.ErrAcquisitionUnavailable
 	}
