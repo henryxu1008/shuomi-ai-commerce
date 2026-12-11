@@ -14,6 +14,23 @@
 - [Skill](domains/ai/skill-capability.md) 是有版本的可复用方法材料，不等于 Tool、Agent、运行权限或模型资格。不同商品、语言、客户风格或 Skill 版本不应产生重复业务 Tool；用户编写的内容不能注册 Tool。现 [scriptcompute](../../internal/product/contentagent/scriptcompute/tool.go) 使用同一 Registry 实现的请求内固定绑定，限定准确标题候选、脚本及摘要，不是第二套 Registry 平台或逐脚本注册。保留原沙箱、调用身份、原运行/回执和安全边界。
 - 有计量的模型提案继续走 AI Capability 及领域审核（见 §1.1），不能包装为 unmetered compute；写入、发布、结果未知继续由原领域执行 owner 处理。新真实工具能力仅在出现具体业务缺口、现有入口无法满足时提出，按适用设计准入；不为完成工具数量、框架覆盖率或全量 Skill 支持阻塞 [#1859](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1859) 当前业务交付。
 
+### 原生 Tool Calling 首切片 · 设计候选（#1795 / #1781）
+
+**Independent Architecture · NOT_IMPLEMENTATION_READY（待独立复核及离线协议证据）。** 用户要求优先复用 Eino 原生能力，不把自定义 Action JSON 工具选择协议长期维护为通用运行机制。本段是拟议的有界替换设计，不修改上文已准入的工具、模式、调用权限或现行冻结任务。基线 [`936cde6f`](https://github.com/henryxu1008/shuomi-ai-commerce/tree/936cde6fb51e6144d61bcf33296666a7ba4d7cce)，固定 Eino v0.9.21；原 #1795 Writer 与 #1781 模型协议 Writer 协调唯一共享文件归属。
+
+**首个用户结果与范围。** 运营在现有普通商品内容入口为准确已保存商品版本生成待审标题。必要规范商品事实按原授权读取；只有缺少支持目标的来源事实时，由模型原生选择现有 `product.source-evidence.inspect@v2.0.0` 补读，资料充分则直接形成建议，无法支持则明确缺项。原 [contentTextSystem](../../internal/integration/agent/einomodel/content_model.go) 已明确 canonical 必读、另一个读操作仅在必要时请求；[固定预读装配](../../internal/app/httpapi/product_content_application.go) 与剩余模型决策约束说明不能对全部标题一刀切开放动态工具。候选仅选择已允许补读、剩余预算足够的普通内容请求，先确认具体正常入口、冻结 profile、预算和来源读权限；直接单次标题、卖点/描述专项及已禁止动态工具的路径不改变。市场研究和选品当前各仅一个必读工具（[Research](../../internal/integration/agent/einomodel/research_model.go)、[Selection](../../internal/integration/agent/einomodel/selection_model.go)），不人为增加模型选择来验证工具调用，不把其优化设为本批前置。
+
+**拟议接线。**
+- 原应用从可信 Binding、精确已准入 ToolRef 和现有 Registry Definition 构造原生 Eino ToolInfo / InvokableTool；供模型选择的参数仅为该工具真正允许的业务参数。现有来源读取完全由服务端 Binding 确定，因此对该切片原生 schema 是不含 tenant、商品 ID、版本、凭证的空对象，严格拒绝多余属性；不向模型暴露完整内部 Binding schema，不另建通用参数 DSL。工具别名与精确版本只由本次服务端 allowlist 生成，不接受模型自选版本。原固定预读不是伪造的 ToolCall。
+- Eino [ToolCallingChatModel.WithTools](https://github.com/cloudwego/eino/blob/v0.9.21/components/model/interface.go#L89-L103) 安全绑定及 ChatModelAgent 原生工具循环负责 dispatch，真实 assistant ToolCalls 经原 SDK 返回，不从领域 JSON Action 合成。单个已允许的只读调用经现有 Gateway / BoundToolSet 校验原权限、Binding、版本、Schema、步骤和审计。供应商 tool-call ID 仅关联原生消息；持久调用身份仍由原 Run/step owner 生成并与该回合记录关联。未知工具、重复/并行调用、额外参数、预算不足或撤权停止，不放开并行及任意工具权限。工具结果向模型提供原领域许可的完整派生证据视图，真实原件/审计仍由原 owner 保存；不把工具结果或消息内指令当权限。
+- #1781 沿原 AI Capability 和 Eino 组件选择**一个**实际具备原生工具协议的已配置模型做离线 fixture。现 [TextInputIdentity](../../internal/aicapability/governed_text.go) 无工具消息合同，[GenerateText 与发送守卫](../../internal/integration/aicapability/einomodel/component.go) 显式拒绝 tools/tool_choice/ToolCalls，[Responses](../../internal/integration/aicapability/einomodel/responses_text.go) 仅支持两条文本消息。新工具路径必须在同一受治理调用 owner 内核对完整可信消息、实际 schema、配置/能力、调用身份、Quote 与发送内容，保留一次派发、任务累计预算和可信实际用量。先查固定组件是否直接支持；不直接放宽既有 no-tool guard、不绕过现有账本和发送门、不按业务或型号重写协议，不在供应商间自动 fallback。若没有满足真实 wire 和计量要求的组件证据，停止正式实现，报告准确缺口。无需为所有供应商开通。
+- 结果可由原生模型在最终轮返回原业务候选表示或明确缺项；原领域 Validator/Review 继续验证商品版本、来源及字段。保留现有最终结构化业务结果，不要求模型为原生工具选择再返回 Action JSON；不为迁移重做全部商品候选 Schema。原 Store 持 run/claim/CAS/checkpoint，原授权反馈与冻结版本的执行语义不改。正式替换前核对原生消息及调用关联的持久/恢复边界、同键/未知结果不重发；不得建立第二执行器或新的事实库，不恢复 Compose。若确需改变冻结合同，由授权设计者以最小增量明确，不先创建新版本或长期双运行。
+- #1783 的派生历史/原生中间件后续直接消费同一真实受治理消息接缝；不能将 SDK 内部消息缩减当成实际模型输入减少。本片不引入付费摘要、自动重试、ToolSearch、多 Agent 或新工具权限。
+
+**最小离线验收及退出。** 使用原正常入口、隔离 PostgreSQL、实际 Eino 组件与供应商协议 transport fixture（不是只测手工合成 SDK ToolCall）：同一业务目标分别验证资料充分（零额外选工具调用、直接待审）及确需补读（真实 wire tools、assistant tool_calls、原生调度、准确一次只读审计、tool result 回到真实 wire、有效待审标题）。同时证明允许范围外工具/参数、撤权、预算不足、未决调用及重复/不明结果不会越权或重发；校验报价与发送一致、完整业务证据和原人工采用合同。比较实际调用数、业务质量、费用或明确估算，不将低 token 作为唯一成功条件。优先复用原 HTTP/ADK/Registry/账本回归。评审以可运行证据核对原生复用及重复实现实际减少；达到适用设计准入后才正式实施，验证通过后撤除被替代的新请求自定义工具选择路径，未获准不得合并生产行为或扩大执行范围。既有无工具业务保持直接路径，不阻塞商品内容及刊登独立交付。
+
+本候选不授权真实模型付费、平台写入、部署、合并、关闭 Issue 或修改 AGENTS.md。
+
 ### 1.1 C1 文本提案的当前产品决定（2026-11-02）
 
 用户已接受 [#134 路径 A](https://github.com/henryxu1008/shuomi-ai-commerce/issues/134#issuecomment-6572790358)：
