@@ -40,7 +40,7 @@ type autonomousImageRuntime struct {
 	readExistingFill func(context.Context, asset.SourceSelection, asset.ManualImageReference) ([]byte, error)
 	// Runtime wiring leaves this unset until both image consumers are admitted.
 	authorizeDirectPlanning func(context.Context, aicapability.InvocationRecord) error
-	// Only scoped offline assembly supplies the route owner's payer policy.
+	// The current route owner must explicitly supply a shared payer policy.
 	sharedImagePlanningPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
 	authorizePlanningWorker   func(context.Context, collection.Scope) error
 	planningWorkerQueue       productImagePlanningQueue
@@ -49,7 +49,7 @@ type autonomousImageRuntime struct {
 
 // The task entry and the worker are enabled together by the matching image
 // runtime configuration. A prepared invocation ledger alone enables recovery.
-func (r *autonomousImageRuntime) enableDirectPlanning() error {
+func (r *autonomousImageRuntime) enableDirectPlanning(ctx context.Context, policy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)) error {
 	if !r.available() || !r.app.platformDefaultEnabled {
 		return aiworkbench.ErrUnavailable
 	}
@@ -57,6 +57,15 @@ func (r *autonomousImageRuntime) enableDirectPlanning() error {
 	ledger, ok := product.config.Ledger.(interface{ DirectSettlementPrepared() bool })
 	if !ok || !ledger.DirectSettlementPrepared() {
 		return aiworkbench.ErrUnavailable
+	}
+	if policy != nil {
+		shared, ok := product.config.Ledger.(interface {
+			aicapability.SharedPlatformDispatchClaimer
+			SharedPlatformDispatchPrepared(context.Context) bool
+		})
+		if !ok || !shared.SharedPlatformDispatchPrepared(ctx) {
+			return aiworkbench.ErrUnavailable
+		}
 	}
 	r.authorizeDirectPlanning = func(ctx context.Context, fact aicapability.InvocationRecord) error {
 		if !fact.AllowsDirectModelSettlement() || fact.Operation != aicapability.OperationProductImagePlanning {
@@ -67,6 +76,7 @@ func (r *autonomousImageRuntime) enableDirectPlanning() error {
 		}, 1, orgresource.ErrInsufficientBalance)
 		return directImagePlanningSpendError(err)
 	}
+	r.sharedImagePlanningPolicy = policy
 	return nil
 }
 

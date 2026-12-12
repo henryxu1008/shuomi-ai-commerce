@@ -687,9 +687,10 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	app.autonomous = fixture.runtime
 	payer := aicapability.SharedPlatformSendPolicy{Account: "offline-beijing-payer", Window: time.Hour,
 		ActualLimitMicropoints: 20_000_000, MaxInFlight: 1}
+	var sharedPlanningPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
 	if shared {
 		fixture.sharedUsageLimit.Store(payer.ActualLimitMicropoints)
-		fixture.runtime.sharedImagePlanningPolicy = func(ctx context.Context, input aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+		sharedPlanningPolicy = func(ctx context.Context, input aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
 			qualified, err := route.ReadPolicy(ctx, governed.RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation})
 			if err != nil || !input.DirectImagePlanning || qualified.Profile != input.Profile ||
 				qualified.CredentialOwner != credential.PlatformOwner || !qualified.Profile.BailianProductVisionProfile() {
@@ -727,7 +728,15 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 		}
 		return nil
 	}
-	require.NoError(t, fixture.runtime.enableDirectPlanning())
+	if !shared {
+		unexpectedPolicy := func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+			return payer, nil
+		}
+		require.ErrorIs(t, fixture.runtime.enableDirectPlanning(ctx, unexpectedPolicy), aiworkbench.ErrUnavailable)
+		require.Nil(t, fixture.runtime.sharedImagePlanningPolicy)
+		require.Nil(t, fixture.runtime.authorizeDirectPlanning)
+	}
+	require.NoError(t, fixture.runtime.enableDirectPlanning(ctx, sharedPlanningPolicy))
 
 	module := fullImageModule{ownProduct: true, application: app, bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	router := gin.New()
