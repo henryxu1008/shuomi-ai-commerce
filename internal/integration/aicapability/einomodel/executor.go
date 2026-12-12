@@ -62,8 +62,11 @@ type Executor struct {
 	AuthorizeInvocation func(context.Context, aicapability.InvocationRecord) error
 	// Only an explicitly assembled image consumer can use the real-time admission gate.
 	AuthorizeDirectImagePlanning func(context.Context, aicapability.InvocationRecord) error
-	BaseTransport                http.RoundTripper
-	Logger                       *logrus.Entry `json:"-"`
+	// Set only by the scoped Bailian product-image owner. A selected scope
+	// must use the shared claim, including when its policy is unavailable.
+	SharedImagePlanningPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
+	BaseTransport             http.RoundTripper
+	Logger                    *logrus.Entry `json:"-"`
 }
 
 func endpointDigest(endpoint string) string {
@@ -377,6 +380,19 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if direct && (e.AuthorizeDirectImagePlanning == nil || !p.BailianProductVisionProfile() || estimated) {
 		return TextOutput{}, ErrNotDispatched
 	}
+	var sharedClaimer aicapability.SharedPlatformDispatchClaimer
+	var payerPolicy aicapability.SharedPlatformSendPolicy
+	if e.SharedImagePlanningPolicy != nil {
+		var ok bool
+		sharedClaimer, ok = e.Ledger.(aicapability.SharedPlatformDispatchClaimer)
+		if !direct || input.Operation != aicapability.OperationProductImagePlanning || !ok {
+			return TextOutput{}, ErrNotDispatched
+		}
+		payerPolicy, err = e.SharedImagePlanningPolicy(ctx, admissionMetadata(input))
+		if err != nil || !payerPolicy.Valid() {
+			return TextOutput{}, errors.Join(ErrNotDispatched, err)
+		}
+	}
 	var cleanup func()
 	defer func() {
 		if cleanup != nil {
@@ -426,6 +442,22 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if baseTransport == nil && credential.IsRegisteredConnection(p.ConnectionID) {
 		baseTransport = NewRegisteredChannelTransport()
 	}
+	var sharedAttempted, sharedClaimed, sharedUncertain bool
+	var sharedError error
+	currentPayer := func(active context.Context) (aicapability.SharedPlatformSendPolicy, error) {
+		current, err := e.admitted(active, input, quote)
+		if err != nil || !sameRoute(route, current) {
+			return aicapability.SharedPlatformSendPolicy{}, errors.Join(aicapability.ErrSharedPlatformSendStopped, err)
+		}
+		if err := e.AuthorizeDirectImagePlanning(active, record); err != nil {
+			return aicapability.SharedPlatformSendPolicy{}, errors.Join(aicapability.ErrSharedPlatformSendStopped, err)
+		}
+		policy, err := e.SharedImagePlanningPolicy(active, admissionMetadata(input))
+		if err != nil {
+			return aicapability.SharedPlatformSendPolicy{}, errors.Join(aicapability.ErrSharedPlatformSendStopped, err)
+		}
+		return policy, nil
+	}
 	guard, err := NewGuardedClient(guardCfg, baseTransport, func(gateCtx context.Context) error {
 		// The SDK may construct its own request context. The frozen caller bound
 		// remains authoritative at the actual guarded network handoff.
@@ -435,6 +467,23 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		current, checkErr := e.admitted(ctx, input, quote)
 		if checkErr != nil || !sameRoute(route, current) {
 			return ErrNotDispatched
+		}
+		if sharedClaimer != nil {
+			// GuardedClient validated the actual request bytes before calling
+			// this gate. Claim before taking any consumer permit.
+			if sharedAttempted {
+				return ErrNotDispatched
+			}
+			sharedAttempted = true
+			if err := beforeReserve(ctx); err != nil {
+				sharedError = err
+				return err
+			}
+			sharedClaimed, sharedError = sharedClaimer.ClaimSharedPlatformDispatch(gateCtx, record, payerPolicy, currentPayer)
+			if !sharedClaimed {
+				sharedUncertain = !errors.Is(sharedError, aicapability.ErrSharedPlatformSendStopped)
+				return ErrNotDispatched
+			}
 		}
 		if beforeSend != nil {
 			var permitErr error
@@ -464,7 +513,12 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
 			return ErrNotDispatched
 		}
-		if direct {
+		if sharedClaimer != nil {
+			live, err := currentPayer(ctx)
+			if err != nil || live != payerPolicy || !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
+				return errors.Join(ErrNotDispatched, err)
+			}
+		} else if direct {
 			if err := e.AuthorizeDirectImagePlanning(ctx, record); err != nil {
 				return err
 			}
@@ -491,19 +545,21 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		diagnostic.emit(ctx, "component", "rejected_before_claim")
 		return TextOutput{}, ErrNotDispatched
 	}
-	acquired, err := e.Ledger.ClaimInvocation(ctx, record)
-	if err != nil || !acquired {
-		category := "existing"
-		if err != nil {
-			category = "claim_unconfirmed"
+	if sharedClaimer == nil {
+		acquired, err := e.Ledger.ClaimInvocation(ctx, record)
+		if err != nil || !acquired {
+			category := "existing"
+			if err != nil {
+				category = "claim_unconfirmed"
+			}
+			diagnostic.emit(ctx, "claim", category)
+			// The claim may have committed even when its response was lost. A
+			// duplicate also has an existing durable fact. Neither proves a
+			// terminal no-send outcome or permits another provider attempt.
+			return TextOutput{}, ErrOutcomeUnknown
 		}
-		diagnostic.emit(ctx, "claim", category)
-		// The claim may have committed even when its response was lost. A
-		// duplicate also has an existing durable fact. Neither proves a
-		// terminal no-send outcome or permits another provider attempt.
-		return TextOutput{}, ErrOutcomeUnknown
 	}
-	if beforeReserve != nil {
+	if beforeReserve != nil && sharedClaimer == nil {
 		if gateErr := beforeReserve(ctx); gateErr != nil {
 			record.Outcome = aicapability.InvocationFailed
 			record.FinishedAt = time.Now().UTC()
@@ -551,6 +607,14 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				output, generationErr = GenerateText(ctx, component, input.System, input.Prompt, guard)
 			}
 		}()
+	}
+	if sharedClaimer != nil && !sharedClaimed {
+		if sharedUncertain {
+			return TextOutput{}, ErrOutcomeUnknown
+		}
+		// A definite refusal or a wire rejection did not create an original
+		// invocation. Do not persist a synthetic terminal for it.
+		return TextOutput{}, errors.Join(ErrNotDispatched, sharedError, admissionErr)
 	}
 	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedGRSaiBeforeDial() {
 		diagnostic.emit(ctx, "handoff", "not_dispatched")

@@ -24,7 +24,8 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 ) (bool, error) {
 	if ctx == nil || r == nil || !r.sharedPlatformDispatch || current == nil || !policy.Valid() ||
 		fact.SettlementVersion != aicapability.InvocationDirectSettlementV1 || !fact.AllowsDirectModelSettlement() ||
-		fact.Operation != aicapability.OperationProductContentDecision && !fact.IsDirectStoreRouteDecision() {
+		fact.Operation != aicapability.OperationProductContentDecision &&
+			fact.Operation != aicapability.OperationProductImagePlanning && !fact.IsDirectStoreRouteDecision() {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
 	// Bound the transaction independently of the model's execution deadline,
