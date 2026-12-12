@@ -69,73 +69,36 @@ func (s *PlatformChannels) QualifyStoreRouteChoice(ctx context.Context, org stri
 		!b.Valid() || !slices.Contains(b.Organizations, org) || !s.Catalog.now().Before(b.ValidUntil) {
 		return empty, noPolicy, d.ErrNeedsConfiguration
 	}
-	// Refuse a payer shared with an enabled legacy connection. The dedicated
-	// connection itself must have no model published through the old text path.
-	connections, err := s.Management.RegisteredConnections(ctx, credential.PlatformOwner)
-	if err != nil {
-		return empty, noPolicy, err
-	}
-	staticConnections, err := s.Management.List(ctx, credential.PlatformOwner)
-	if err != nil {
-		return empty, noPolicy, err
-	}
-	connections = append(connections, staticConnections...)
-	provider, credentialChannel, priceChannel := "openai", credential.OfficialOpenAIChannel, credential.OfficialOpenAIChannel
-	adapter, usage := aicapability.StoreRouteDecisionAdapter, aicapability.DecisionChoiceUsageV1
+	provider, channel := "openai", credential.OfficialOpenAIChannel
+	adapter, priceChannel, usage := aicapability.StoreRouteDecisionAdapter, credential.OfficialOpenAIChannel, aicapability.DecisionChoiceUsageV1
 	if b.SystemOne != nil {
-		provider, credentialChannel, priceChannel = credential.BailianResponsesProvider, credential.BailianResponsesChannel, aicapability.BailianSystemOneChoiceAdapter
-		adapter, usage = aicapability.BailianSystemOneChoiceAdapter, aicapability.BailianSystemOneChoiceUsageV1
+		provider, channel = credential.BailianResponsesProvider, credential.BailianResponsesChannel
+		adapter, priceChannel, usage = aicapability.BailianSystemOneChoiceAdapter, aicapability.BailianSystemOneChoiceAdapter, aicapability.BailianSystemOneChoiceUsageV1
 	}
-	matched := false
-	for _, c := range connections {
-		bailianAlias := b.SystemOne != nil && (c.Provider == "qwen" || c.Account == b.Policy.Account)
-		if !c.Enabled || c.Provider != provider && !bailianAlias {
-			continue
-		}
-		if c.ConnectionID == b.ConnectionID && c.Account == b.Policy.Account && c.Provider == provider && c.Channel == credentialChannel && c.KeyPresent {
-			matched = true
-			continue
-		}
-		if c.Account == "" || c.Account == b.Policy.Account || c.ConnectionID == b.ConnectionID {
-			return empty, noPolicy, d.ErrUnavailable
-		}
-	}
-	if !matched {
-		return empty, noPolicy, d.ErrNeedsConfiguration
-	}
-	legacy, _, err := s.read(ctx, b.ConnectionID)
-	if err != nil && !errors.Is(err, d.ErrNotFound) || err == nil && (len(legacy.Organizations) != 0 || len(legacy.TextModels) != 0) {
-		return empty, noPolicy, d.ErrUnavailable
+	payer := storeRouteChoicePayer{connection: b.ConnectionID, account: b.Policy.Account, provider: provider, channel: channel}
+	if err := s.verifyStoreRouteChoicePayer(ctx, payer); err != nil {
+		return empty, noPolicy, err
 	}
 	secret, err := s.VerificationSecrets.Resolve(ctx, credential.PlatformOwner, b.ConnectionID, b.CredentialVersion)
-	meta := secret.Metadata
-	validEndpoint := meta.BaseURL == credential.OfficialOpenAIBaseURL
-	if b.SystemOne != nil {
-		validEndpoint = meta.Region == credential.BailianResponsesRegion && meta.BaseURL != "" &&
-			credential.BailianResponsesBaseURL(meta.BaseURL) == meta.BaseURL &&
-			b.SystemOne.EndpointDigest == governed.EndpointIdentityDigest(meta.BaseURL)
-	}
-	if err != nil || meta.OrganizationID != credential.PlatformOwner || meta.ConnectionID != b.ConnectionID || meta.Reference != b.CredentialVersion ||
-		!meta.Enabled || !meta.KeyPresent || meta.Account != b.Policy.Account || meta.Provider != provider || meta.Channel != credentialChannel ||
-		!validEndpoint || secret.APIKey == "" {
+	if err != nil || secret.APIKey == "" {
 		return empty, noPolicy, d.ErrNeedsConfiguration
 	}
-	publication, err := s.Catalog.Prices.Current(ctx)
+	meta := secret.Metadata
+	expectedPrice := d.PublishedModelPrice{
+		ID: b.PriceID, Model: b.Model, Provider: provider, PlatformConnectionID: b.ConnectionID,
+		Channel: priceChannel, Region: meta.Region, UsageVersion: usage,
+	}
+	if b.SystemOne != nil {
+		if !matchesSystemOneChoiceCredential(meta, payer, b.CredentialVersion, b.SystemOne.EndpointDigest) {
+			return empty, noPolicy, d.ErrNeedsConfiguration
+		}
+		expectedPrice.Version = b.SystemOne.PriceVersion
+	} else if !payer.matchesMetadata(meta, b.CredentialVersion) || meta.BaseURL != credential.OfficialOpenAIBaseURL {
+		return empty, noPolicy, d.ErrNeedsConfiguration
+	}
+	tariff, err := s.storeRouteChoiceTariff(ctx, expectedPrice)
 	if err != nil {
 		return empty, noPolicy, err
-	}
-	prices := publication.Payload.PlatformPrices
-	now := s.Catalog.now()
-	if !slices.ContainsFunc(prices.Prices, func(p d.PublishedModelPrice) bool {
-		return p.ID == b.PriceID && p.Model == b.Model && p.Provider == provider && p.PlatformConnectionID == b.ConnectionID &&
-			p.Channel == priceChannel && p.Region == meta.Region && p.UsageVersion == usage &&
-			!now.Before(p.EffectiveFrom) && now.Before(p.EffectiveUntil)
-	}) {
-		return empty, noPolicy, d.ErrNeedsConfiguration
-	}
-	tariff, err := prices.Resolve(b.PriceID, b.Model, priceChannel, now)
-	if err != nil || tariff.UsageVersion != usage || b.SystemOne != nil && tariff.PriceVersion != b.SystemOne.PriceVersion {
-		return empty, noPolicy, d.ErrNeedsConfiguration
 	}
 	profile := aicapability.ModelProfile{
 		ClientName: b.ConnectionID, ConnectionID: b.ConnectionID, ModelID: b.Model, ProviderID: provider, BillingMode: aicapability.ModelPlatformPoints,
@@ -147,4 +110,76 @@ func (s *PlatformChannels) QualifyStoreRouteChoice(ctx context.Context, org stri
 		DeadlineBound: time.Duration(b.DeadlineSeconds) * time.Second,
 	}
 	return governed.QualifiedRoute{Profile: profile, Endpoint: meta.BaseURL, APIKey: secret.APIKey, CredentialOwner: credential.PlatformOwner}, b.Policy, nil
+}
+
+type storeRouteChoicePayer struct {
+	connection, account, provider, channel string
+}
+
+func (p storeRouteChoicePayer) matchesMetadata(meta credential.Metadata, reference string) bool {
+	return meta.OrganizationID == credential.PlatformOwner && meta.ConnectionID == p.connection &&
+		meta.Reference == reference && meta.Enabled && meta.KeyPresent && meta.Account == p.account &&
+		meta.Provider == p.provider && meta.Channel == p.channel
+}
+
+func matchesSystemOneChoiceCredential(meta credential.Metadata, payer storeRouteChoicePayer, reference, endpointDigest string) bool {
+	return payer.matchesMetadata(meta, reference) && meta.Region == credential.BailianResponsesRegion &&
+		meta.BaseURL != "" && credential.BailianResponsesBaseURL(meta.BaseURL) == meta.BaseURL &&
+		governed.EndpointIdentityDigest(meta.BaseURL) == endpointDigest
+}
+
+func (s *PlatformChannels) verifyStoreRouteChoicePayer(ctx context.Context, payer storeRouteChoicePayer) error {
+	// An enabled alias on the same payer or a legacy model publication on the
+	// selected connection makes this dedicated use unavailable.
+	connections, err := s.Management.RegisteredConnections(ctx, credential.PlatformOwner)
+	if err != nil {
+		return err
+	}
+	static, err := s.Management.List(ctx, credential.PlatformOwner)
+	if err != nil {
+		return err
+	}
+	matched := false
+	for _, c := range append(connections, static...) {
+		bailianAlias := payer.provider == credential.BailianResponsesProvider && (c.Provider == "qwen" || c.Account == payer.account)
+		if !c.Enabled || c.Provider != payer.provider && !bailianAlias {
+			continue
+		}
+		if c.ConnectionID == payer.connection && c.Account == payer.account && c.Provider == payer.provider && c.Channel == payer.channel && c.KeyPresent {
+			matched = true
+			continue
+		}
+		if c.Account == "" || c.Account == payer.account || c.ConnectionID == payer.connection {
+			return d.ErrUnavailable
+		}
+	}
+	if !matched {
+		return d.ErrNeedsConfiguration
+	}
+	legacy, _, err := s.read(ctx, payer.connection)
+	if err != nil && !errors.Is(err, d.ErrNotFound) || err == nil && (len(legacy.Organizations) != 0 || len(legacy.TextModels) != 0) {
+		return d.ErrUnavailable
+	}
+	return nil
+}
+
+func (s *PlatformChannels) storeRouteChoiceTariff(ctx context.Context, expected d.PublishedModelPrice) (aicapability.OfficialModelTariff, error) {
+	publication, err := s.Catalog.Prices.Current(ctx)
+	if err != nil {
+		return aicapability.OfficialModelTariff{}, err
+	}
+	prices := publication.Payload.PlatformPrices
+	now := s.Catalog.now()
+	if !slices.ContainsFunc(prices.Prices, func(p d.PublishedModelPrice) bool {
+		return p.ID == expected.ID && p.Model == expected.Model && p.Provider == expected.Provider &&
+			p.PlatformConnectionID == expected.PlatformConnectionID && p.Channel == expected.Channel && p.Region == expected.Region &&
+			p.UsageVersion == expected.UsageVersion && !now.Before(p.EffectiveFrom) && now.Before(p.EffectiveUntil)
+	}) {
+		return aicapability.OfficialModelTariff{}, d.ErrNeedsConfiguration
+	}
+	tariff, err := prices.Resolve(expected.ID, expected.Model, expected.Channel, now)
+	if err != nil || tariff.UsageVersion != expected.UsageVersion || expected.Version != "" && tariff.PriceVersion != expected.Version {
+		return aicapability.OfficialModelTariff{}, d.ErrNeedsConfiguration
+	}
+	return tariff, nil
 }

@@ -33,6 +33,7 @@ import (
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
@@ -128,7 +129,7 @@ func (f storeChoiceClaimFixture) ClaimSharedPlatformDispatch(ctx context.Context
 	return claimed, err
 }
 
-func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChannels, binding *qualified.StoreRouteChoiceBinding) (
+func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChannels) (
 	func(string, string, string, bool, int) string, *atomic.Bool,
 ) {
 	t.Helper()
@@ -151,7 +152,7 @@ func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChann
 			return id, nil
 		}),
 		services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{
-			Service: channels, StoreRouteChoice: binding, MaintainerOrganization: maintainer, ProjectID: "project",
+			Service: channels, MaintainerOrganization: maintainer, ProjectID: "project",
 		}},
 	}
 	router := gin.New()
@@ -196,14 +197,14 @@ func (f storeChoiceFixtureLostReceipt) SettleAIInvocationUsage(ctx context.Conte
 	return errors.New("fixture lost settlement acknowledgement")
 }
 
-func storeChoiceFixtureRouteConfig(t *testing.T, owner *gorm.DB) (reader, writer *configstore.Store) {
+func storeChoiceFixtureRouteConfig(t *testing.T, owner *gorm.DB) (reader, writer *configstore.Store, metadata credential.MetadataReader) {
 	t.Helper()
 	ctx := t.Context()
 	require.NoError(t, installHTTPChannelFixture(owner))
 	require.NoError(t, configstore.InstallSchema(ctx, owner))
 	var database string
 	require.NoError(t, owner.Raw("SELECT current_database()").Scan(&database).Error)
-	openRole := func(role string, writer bool) *configstore.Store {
+	openRole := func(role string, writer bool) (*configstore.Store, *gorm.DB) {
 		require.NoError(t, owner.Exec("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='"+role+"') THEN CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; END IF; END $$").Error)
 		require.NoError(t, owner.Exec("ALTER ROLE "+role+" PASSWORD 'choice-route-config-fixture'").Error)
 		require.NoError(t, owner.Exec("GRANT CONNECT ON DATABASE "+database+" TO "+role).Error)
@@ -222,9 +223,13 @@ func storeChoiceFixtureRouteConfig(t *testing.T, owner *gorm.DB) (reader, writer
 		}
 		store, err := configstore.New(db)
 		require.NoError(t, err)
-		return store
+		return store, db
 	}
-	return openRole("product_agent_runtime", false), openRole("model_route_config_writer", true)
+	reader, runDB := openRole("product_agent_runtime", false)
+	writer, _ = openRole("model_route_config_writer", true)
+	metadata, err := channelstore.New(runDB, nil)
+	require.NoError(t, err)
+	return reader, writer, metadata
 }
 
 func storeChoiceFixtureWorkbenchDB(t *testing.T, owner *gorm.DB) *gorm.DB {
@@ -270,6 +275,155 @@ func TestStoreRouteChoiceSystemOneIntentOnlyHTTPUsesOriginalOwners(t *testing.T)
 
 func TestStoreRouteChoiceIntentOnlyWithdrawalStopsAClaimBeforeSend(t *testing.T) {
 	testStoreRouteChoiceHTTPUsesOriginalOwners(t, true, true, true)
+}
+
+func choiceApprovalFixture(org string, meta credential.Metadata, priceID, priceVersion string, until time.Time) routefacts.BailianStoreRouteChoiceApproval {
+	return routefacts.BailianStoreRouteChoiceApproval{
+		Enabled: true, OrganizationID: org, Operation: aicapability.OperationAIWorkbenchStoreRoute, Capability: aicapability.CapabilityDecision,
+		Model: aicapability.BailianSystemOneChoiceModel, Region: credential.BailianResponsesRegion,
+		Adapter: aicapability.BailianSystemOneChoiceAdapter, UsageVersion: aicapability.BailianSystemOneChoiceUsageV1,
+		ConnectionID: meta.ConnectionID, Account: meta.Account, CredentialVersion: meta.Reference,
+		EndpointDigest: governed.EndpointIdentityDigest(meta.BaseURL), PriceID: priceID, PriceVersion: priceVersion, ValidUntil: until,
+	}
+}
+
+func TestStoreRouteChoiceApprovalInConversationOnly(t *testing.T) {
+	fixture := newAcquisitionHTTPFixture(t)
+	ctx := t.Context()
+	db := storeChoiceFixtureWorkbenchDB(t, fixture.owner)
+	reader, writer, metadata := storeChoiceFixtureRouteConfig(t, fixture.owner)
+	require.NoError(t, aistore.AutoMigrateInvocationLedger(fixture.owner))
+	require.NoError(t, resourceadapter.AutoMigrate(fixture.owner))
+	const balance = int64(100_000)
+	now := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, fixture.owner.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit, organization_id, resource_type, available, allocated, reserved, consumed, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0, 0, ?, ?)", aicapability.AIPointMicrounitV1, "B", "ai_point", balance, now, now).Error)
+
+	const connection = "uc-aaaaaaaa-aaaa-8aaa-aaaa-aaaaaaaaaaaa"
+	input := credential.Command{
+		OrganizationID: credential.PlatformOwner, ActorID: "synthetic-operator", Key: uuid.NewString(), ConnectionID: connection,
+		Provider: credential.BailianResponsesProvider, Channel: credential.BailianResponsesChannel,
+		Account: "fixture-beijing-payer", Region: credential.BailianResponsesRegion,
+		BaseURL: "https://fixture-choice.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", Secret: "synthetic-never-sent", Enabled: true,
+	}
+	channelFixture := newHTTPChannelFixture(fixture.owner)
+	meta, err := channelFixture.owner.Publish(ctx, input)
+	require.NoError(t, err)
+	management, err := credential.NewManagement(metadata, nil, nil)
+	require.NoError(t, err)
+	registrations := &storeChoiceFixtureAuthority{metadata: meta}
+	prices := &routefacts.PlatformPricesService{Repository: writer}
+	const priceID = "beijing-choice"
+	priceInputs := []routefacts.PublishedModelPrice{{
+		ID: priceID, PlatformConnectionID: connection, Region: meta.Region, ServiceType: "standard-sync",
+		Provider: meta.Provider, Channel: aicapability.BailianSystemOneChoiceAdapter, Model: aicapability.BailianSystemOneChoiceModel,
+		Currency: "CNY", UsageVersion: aicapability.BailianSystemOneChoiceUsageV1,
+		SourceURL: "https://help.aliyun.com/zh/model-studio/decision-model-stable", VerifiedAt: now,
+		EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour),
+		Rates: aicapability.OfficialModelRates{InputText: 300_000},
+	}}
+	price, err := prices.Publish(ctx, "fixture-platform-owner", uuid.NewString(), routefacts.PlatformPricesInput{ExpectedRevision: routefacts.NoRevision, Prices: priceInputs})
+	require.NoError(t, err)
+	priceVersion := price.Payload.PlatformPrices.Prices[0].Version
+	channels := &qualified.PlatformChannels{
+		Reader: reader, Writer: writer, Management: management.WithRegistrations(registrations, nil),
+		Catalog: &qualified.SharedCatalog{Managed: &qualified.ManagedDefinitions{Metadata: metadata}, Prices: prices},
+	}
+
+	deps := newRouteAuthDependencies()
+	deps.workbenchVerifier = titleVerifier{}
+	grants := &conversationOnlyGrants{base: fixture.grants}
+	deps.organizationResolver = workbenchcontext.NewResolver(grants, "project", "v1", nil)
+	auth, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	auth.SetRolePolicyReader(grants)
+	deps.authorizer = auth
+	cfg := AIWorkbenchDependencies{DB: db, ConversationOnly: true, AllowedOrganizationIDs: []string{"B"}, resolver: deps.organizationResolver, authorizer: auth}
+
+	checkChatStaysClosed := func() {
+		t.Helper()
+		module, err := buildAIWorkbenchModule(ctx, cfg, nil)
+		require.NoError(t, err)
+		chat := module.(aiWorkbenchModule)
+		require.Equal(t, "UNAVAILABLE", chat.StoreRouteReadiness(ctx, "B"))
+		server := httptest.NewServer(buildCurrentApplicationHTTPServer(chat.routes, deps).Handler)
+		defer server.Close()
+		body := workbenchCreateFixtureBody(t, server, "operator", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "operator", "B", uuid.NewString(), body)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var result struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(raw, &result))
+		code, raw, err = acquisitionHTTPRequest(server, "POST", workbenchChatBase+"/"+result.Conversation.ID+"/intent", "operator", "B", uuid.NewString(), `{"content":"What stores are active?"}`)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		require.Contains(t, string(raw), "FAILED_BEFORE_DISPATCH")
+	}
+
+	checkChatStaysClosed()
+	target := choiceApprovalFixture("B", meta, priceID, priceVersion, now.Add(time.Hour))
+	publish, live := storeChoiceApprovalRequests(t, channels)
+	live.Store(true)
+	publish(uuid.NewString(), routefacts.NoRevision, "platform-member", true, http.StatusServiceUnavailable)
+
+	channels.StoreRouteChoiceApprovalTarget = &target
+	live.Store(false)
+	key := uuid.NewString()
+	publish(key, routefacts.NoRevision, "platform-member", true, http.StatusForbidden)
+	_, err = channels.CurrentBailianStoreRouteChoiceApproval(ctx)
+	require.ErrorIs(t, err, routefacts.ErrNotFound)
+	live.Store(true)
+	for _, drift := range []struct {
+		name   string
+		status int
+		change func(*routefacts.BailianStoreRouteChoiceApproval)
+	}{
+		{"numeric credential", http.StatusConflict, func(a *routefacts.BailianStoreRouteChoiceApproval) { a.CredentialVersion = "1" }},
+		{"different endpoint", http.StatusConflict, func(a *routefacts.BailianStoreRouteChoiceApproval) { a.EndpointDigest = strings.Repeat("b", 64) }},
+		{"different payer", http.StatusServiceUnavailable, func(a *routefacts.BailianStoreRouteChoiceApproval) { a.Account = "other-payer" }},
+		{"stale price version", http.StatusConflict, func(a *routefacts.BailianStoreRouteChoiceApproval) { a.PriceVersion = "stale-price" }},
+	} {
+		t.Log("reject " + drift.name)
+		invalid := target
+		drift.change(&invalid)
+		channels.StoreRouteChoiceApprovalTarget = &invalid
+		publish(uuid.NewString(), routefacts.NoRevision, "platform-member", true, drift.status)
+	}
+	channels.StoreRouteChoiceApprovalTarget = &target
+	approvalID := publish(key, routefacts.NoRevision, "platform-member", true, http.StatusOK)
+	require.Equal(t, approvalID, publish(key, routefacts.NoRevision, "platform-member", true, http.StatusOK))
+	publish(uuid.NewString(), routefacts.NoRevision, "platform-member", false, http.StatusConflict)
+	saved, err := channels.CurrentBailianStoreRouteChoiceApproval(ctx)
+	require.NoError(t, err)
+	require.Equal(t, approvalID, saved.ID)
+	require.Equal(t, target, *saved.Payload.BailianStoreRouteChoiceApproval)
+	checkChatStaysClosed()
+
+	input.Key, input.ExpectedRevision, input.Secret, input.Enabled = uuid.NewString(), 1, "", false
+	_, err = channelFixture.owner.Publish(ctx, input)
+	require.NoError(t, err)
+	priceInputs[0].EffectiveUntil = now.Add(-time.Second)
+	_, err = prices.Publish(ctx, "fixture-platform-owner", uuid.NewString(), routefacts.PlatformPricesInput{ExpectedRevision: price.ID, Prices: priceInputs})
+	require.NoError(t, err)
+	publish(uuid.NewString(), approvalID, "platform-member", true, http.StatusConflict)
+
+	// Read the original receipt even after the credential and price have changed.
+	receipt, err := channels.BailianStoreRouteChoiceApprovalReceipt(ctx, "maintainer", key)
+	require.NoError(t, err)
+	require.Equal(t, approvalID, receipt.ID)
+	require.Equal(t, target, *receipt.Payload.BailianStoreRouteChoiceApproval)
+	withdrawalID := publish(uuid.NewString(), approvalID, "platform-member", false, http.StatusOK)
+	withdrawn, err := channels.CurrentBailianStoreRouteChoiceApproval(ctx)
+	require.NoError(t, err)
+	require.Equal(t, withdrawalID, withdrawn.ID)
+	require.False(t, withdrawn.Payload.BailianStoreRouteChoiceApproval.Enabled)
+	checkChatStaysClosed()
+	var invocations int64
+	require.NoError(t, fixture.owner.Raw("SELECT count(*) FROM public.ai_invocations").Scan(&invocations).Error)
+	require.Zero(t, invocations)
+	var bucket struct{ Available, Consumed int64 }
+	require.NoError(t, fixture.owner.Raw("SELECT available, consumed FROM saas_organization_resource_buckets WHERE organization_id='B' AND resource_type='ai_point'").Scan(&bucket).Error)
+	require.Equal(t, balance, bucket.Available)
+	require.Zero(t, bucket.Consumed)
 }
 
 func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentOnly, withdrawAfterClaim bool) {
@@ -371,7 +525,7 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentO
 	}}
 	var approvalWriter routefacts.Repository
 	if intentOnly {
-		reader, writer := storeChoiceFixtureRouteConfig(t, chat.owner)
+		reader, writer, _ := storeChoiceFixtureRouteConfig(t, chat.owner)
 		authority.readStore, approvalWriter = reader, writer
 		prices := &routefacts.PlatformPricesService{Repository: writer}
 		revision, err := prices.Publish(ctx, "fixture-tariff-owner", uuid.NewString(), priceInput)
@@ -384,7 +538,7 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentO
 	}})
 	require.NoError(t, err)
 	parent.config.PlatformChannels = &qualified.PlatformChannels{Reader: authority, Writer: approvalWriter, VerificationSecrets: authority,
-		Management: management.WithRegistrations(authority, nil), Catalog: &qualified.SharedCatalog{Prices: &routefacts.PlatformPricesService{Repository: authority}}}
+		Management: management.WithRegistrations(authority, nil), Catalog: &qualified.SharedCatalog{Managed: &qualified.ManagedDefinitions{Metadata: authority}, Prices: &routefacts.PlatformPricesService{Repository: authority}}}
 	binding := &qualified.StoreRouteChoiceBinding{Organizations: []string{"B"}, ConnectionID: connection, CredentialVersion: profile.CredentialVersion,
 		Model: tariff.Model, PriceID: "fixture-choice", Qualification: "fixture-use-qualification", ValidUntil: now.Add(time.Hour),
 		MaximumTokens: profile.MaximumPromptTokens, MaximumBytes: profile.MaximumInputBytes, ResponseBytes: profile.MaximumOutputBytes, DeadlineSeconds: 10, Policy: policy}
@@ -561,7 +715,9 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentO
 		config.storeRouteChoiceOfflineTransport = nil
 		if intentOnly {
 			var live *atomic.Bool
-			publishApproval, live = storeChoiceApprovalRequests(t, parent.config.PlatformChannels, binding)
+			target := choiceApprovalFixture("B", authority.metadata, binding.PriceID, binding.SystemOne.PriceVersion, binding.ValidUntil)
+			parent.config.PlatformChannels.StoreRouteChoiceApprovalTarget = &target
+			publishApproval, live = storeChoiceApprovalRequests(t, parent.config.PlatformChannels)
 			key := uuid.NewString()
 			publishApproval(key, routefacts.NoRevision, approvalMember, true, http.StatusForbidden)
 			_, err := parent.config.PlatformChannels.CurrentBailianStoreRouteChoiceApproval(ctx)

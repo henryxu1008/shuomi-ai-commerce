@@ -21,7 +21,6 @@ import (
 
 type PlatformModelChannels struct {
 	Service                           *qualified.PlatformChannels
-	StoreRouteChoice                  *qualified.StoreRouteChoiceBinding
 	MaintainerOrganization, ProjectID string
 }
 
