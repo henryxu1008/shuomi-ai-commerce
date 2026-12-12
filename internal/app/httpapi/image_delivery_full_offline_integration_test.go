@@ -760,6 +760,7 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	require.NoError(t, fixture.runtime.enableDirectPlanning(ctx, sharedPlanningPolicy))
 	if shared {
 		fixture.runtime.imagePurposes = route.purposes
+		fixture.runtime.imagePurposeConsumer = true
 	}
 
 	module := fullImageModule{ownProduct: true, application: app, bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
@@ -799,6 +800,53 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	taskKey := uuid.NewString()
 	start := deliveryRequestBody{TaskKey: taskKey, Count: &count, Basis: &basis,
 		Consent: &aiworkbench.AutonomousImageConsent{UseAvailablePoints: true, SingleFill: true, Brief: offlineDeskDirection}}
+	if shared && explicitSelection && !t.Run("cold runtime cannot ignore saved image purposes", func(t *testing.T) {
+		policy := fixture.runtime.sharedImagePlanningPolicy
+		defer func() {
+			fixture.runtime.imagePurposeConsumer, fixture.runtime.sharedImagePlanningPolicy = true, policy
+			planningQueue.failBeforeStart.Store(false)
+		}()
+		fixture.runtime.imagePurposeConsumer, fixture.runtime.sharedImagePlanningPolicy = false, nil
+		planningQueue.failBeforeStart.Store(true)
+		denied := start
+		denied.TaskKey = uuid.NewString()
+		require.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, "/start", denied).Code)
+		var tasks int64
+		require.NoError(t, db.Table("ai_workbench.business_tasks").
+			Where("organization_id = ? AND owner_user_id = ? AND execution_request_key = ?", organization, identity.UserID, denied.TaskKey).
+			Count(&tasks).Error)
+		require.Zero(t, tasks)
+		require.Nil(t, planningQueue.unsubmitted.Load())
+		require.Zero(t, fixture.vision.Load())
+		require.Zero(t, fixture.sends.Load())
+		assertOfflineImageDebits(t, db, organization, 0, 0)
+	}) {
+		t.FailNow()
+	}
+	if shared && !explicitSelection {
+		t.Run("cold runtime keeps the original default for a tenant without choices", func(t *testing.T) {
+			policy := fixture.runtime.sharedImagePlanningPolicy
+			defer func() {
+				fixture.runtime.imagePurposeConsumer, fixture.runtime.sharedImagePlanningPolicy = true, policy
+				planningQueue.failBeforeStart.Store(false)
+				planningQueue.unsubmitted.Store(nil)
+			}()
+			fixture.runtime.imagePurposeConsumer, fixture.runtime.sharedImagePlanningPolicy = false, nil
+			planningQueue.failBeforeStart.Store(true)
+			original := start
+			original.TaskKey = uuid.NewString()
+			require.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, "/start", original).Code)
+			job := planningQueue.unsubmitted.Load()
+			require.NotNil(t, job)
+			created, err := store.ReadImageTask(ctx, aiworkbench.Scope{OrganizationID: organization, ActorID: identity.UserID}, job.TaskID)
+			require.NoError(t, err)
+			intent, _, err := aiworkbench.DecodeImageTaskIntent(created.ExecutionRequest)
+			require.NoError(t, err)
+			require.Equal(t, aiworkbench.AutonomousImageTaskIntentVersion, intent.Version)
+			require.Zero(t, fixture.vision.Load())
+			require.Zero(t, fixture.sends.Load())
+		})
+	}
 	if !t.Run("missing image purpose consumer closes new authorizations", func(t *testing.T) {
 		selectionCatalog.consumerReady.Store(false)
 		defer selectionCatalog.consumerReady.Store(true)

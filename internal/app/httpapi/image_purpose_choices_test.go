@@ -259,7 +259,8 @@ func TestImagePurposeAccessAssemblyKeepsUnreadyConsumerClosed(t *testing.T) {
 	require.NoError(t, module.attachImagePurposeAccess(app, service))
 	require.Same(t, service, module.services.Shared)
 	require.False(t, catalog.ImagePurposeChoiceEnabled())
-	require.Nil(t, app.autonomous.imagePurposes)
+	require.Same(t, service, app.autonomous.imagePurposes)
+	require.False(t, app.autonomous.imagePurposeConsumer)
 
 	app.deliveryTaskStartEnabled = false
 	require.ErrorIs(t, module.attachImagePurposeAccess(app, consumer), aiworkbench.ErrUnavailable)
@@ -273,13 +274,15 @@ func TestImagePurposeAccessAssemblyKeepsUnreadyConsumerClosed(t *testing.T) {
 	app.autonomous.planningWorkerQueue = queue
 
 	require.ErrorIs(t, module.attachImagePurposeAccess(app, consumer), aiworkbench.ErrUnavailable)
-	require.Nil(t, app.autonomous.imagePurposes)
+	require.Same(t, service, app.autonomous.imagePurposes)
+	require.False(t, app.autonomous.imagePurposeConsumer)
 	app.autonomous.sharedImagePlanningPolicy = func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
 		return aicapability.SharedPlatformSendPolicy{}, nil
 	}
 	require.NoError(t, module.attachImagePurposeAccess(app, consumer))
 	require.NotSame(t, service, module.services.Shared)
 	require.Same(t, module.services.Shared, app.autonomous.imagePurposes)
+	require.True(t, app.autonomous.imagePurposeConsumer)
 	configured := module.services.Shared.Catalog.(*qualified.SharedCatalog)
 	require.True(t, configured.ImagePurposeChoiceEnabled())
 	require.False(t, catalog.ImagePurposeChoiceEnabled())

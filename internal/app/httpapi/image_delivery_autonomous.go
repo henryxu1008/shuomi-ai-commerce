@@ -36,9 +36,10 @@ const (
 )
 
 type autonomousImageRuntime struct {
-	app              *fullImageApplication
-	imagePurposes    *routeconfig.SharedModelService
-	readExistingFill func(context.Context, asset.SourceSelection, asset.ManualImageReference) ([]byte, error)
+	app                  *fullImageApplication
+	imagePurposes        *routeconfig.SharedModelService
+	imagePurposeConsumer bool
+	readExistingFill     func(context.Context, asset.SourceSelection, asset.ManualImageReference) ([]byte, error)
 	// Runtime wiring leaves this unset until both image consumers are admitted.
 	authorizeDirectPlanning func(context.Context, aicapability.InvocationRecord) error
 	// The current route owner must explicitly supply a shared payer policy.
@@ -290,11 +291,14 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		pointCeiling = 0
 	}
 	intent.Version = aiworkbench.AutonomousImageTaskIntentVersion
-	if r.imagePurposes != nil && trial == nil && source.ContextKind == asset.ImageDeliveryCollectionSource {
-		if !direct || r.checkImagePurposeRoutes(ctx, scope.OrganizationID, profileDigest, generation) != nil {
-			return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
+	if trial == nil && source.ContextKind == asset.ImageDeliveryCollectionSource {
+		bound, err := r.checkNewImagePurposeRoutes(ctx, scope.OrganizationID, profileDigest, generation, direct)
+		if err != nil {
+			return aiworkbench.ImageTaskIntent{}, err
 		}
-		intent.Version = aiworkbench.PurposeBoundImageTaskIntentVersion
+		if bound {
+			intent.Version = aiworkbench.PurposeBoundImageTaskIntentVersion
+		}
 	}
 	intent.Autonomous = &aiworkbench.AutonomousImageExecution{PlatformPlanningDefault: route.Profile.ClientName == routeconfig.PlatformProductImagePlanningDefaultBinding, AvailablePointCeiling: pointCeiling,
 		ExistingFill: fill, GenerationKey: generationKey, Goals: goals, ProfileDigest: profileDigest,
@@ -390,7 +394,10 @@ func (r *autonomousImageRuntime) deliveryPlanningOptions(ctx context.Context, ex
 	singleFill := r.supportsDirectPlanning(route.Profile, generation) && r.planningWorkerQueue != nil && r.authorizePlanningWorker != nil
 	if r.imagePurposes != nil && binding.ContextKind == imageagent.ImageSourceOwnProduct {
 		digest, err := route.Profile.Digest()
-		if err != nil || !singleFill || r.checkImagePurposeRoutes(ctx, exec.TenantID, digest, generation) != nil {
+		if err != nil {
+			return 0, false
+		}
+		if _, err := r.checkNewImagePurposeRoutes(ctx, exec.TenantID, digest, generation, singleFill); err != nil {
 			return 0, false
 		}
 	}

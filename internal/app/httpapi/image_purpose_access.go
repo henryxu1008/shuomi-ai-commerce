@@ -23,6 +23,9 @@ type imagePurposeConsumerAccess interface {
 func (m *modelRoutePricingModule) attachImagePurposeAccess(app *fullImageApplication, policies d.SharedCategoryReader) error {
 	consumer, ok := policies.(imagePurposeConsumerAccess)
 	if !ok {
+		if m != nil && app != nil && app.autonomous != nil {
+			app.autonomous.imagePurposes = m.services.Shared
+		}
 		return nil
 	}
 	if m == nil || m.services.Shared == nil || m.organizationResolver == nil ||
@@ -49,11 +52,29 @@ func (m *modelRoutePricingModule) attachImagePurposeAccess(app *fullImageApplica
 	service.Catalog = &configuredCatalog
 	m.services.Shared = &service
 	runtime.imagePurposes = &service
+	runtime.imagePurposeConsumer = true
 	return nil
 }
 
+func (r *autonomousImageRuntime) checkNewImagePurposeRoutes(ctx context.Context, org, profileDigest string, fill imageagent.ImageRouteSelection, direct bool) (bool, error) {
+	if r.imagePurposes == nil {
+		return false, nil
+	}
+	if !r.imagePurposeConsumer {
+		selected, err := r.imagePurposes.HasImagePurposeSelections(ctx, org)
+		if err != nil || selected {
+			return false, aiworkbench.ErrUnavailable
+		}
+		return false, nil
+	}
+	if !direct {
+		return false, aiworkbench.ErrUnavailable
+	}
+	return true, r.checkImagePurposeRoutes(ctx, org, profileDigest, fill)
+}
+
 func (r *autonomousImageRuntime) checkImagePurposeRoutes(ctx context.Context, org, profileDigest string, fill imageagent.ImageRouteSelection) error {
-	if r.imagePurposes == nil || r.sharedImagePlanningPolicy == nil {
+	if !r.imagePurposeConsumer || r.imagePurposes == nil || r.sharedImagePlanningPolicy == nil {
 		return aiworkbench.ErrUnavailable
 	}
 	pair, err := r.imagePurposes.ResolveImagePurposePair(ctx, org)
