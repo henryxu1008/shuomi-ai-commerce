@@ -173,6 +173,9 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
 	}, messages, source, admit)
 	if errors.Is(err, governed.ErrNotDispatched) && !errors.Is(err, governed.ErrOutcomeUnknown) {
+		if errors.Is(err, aicapability.ErrTextInputLimit) {
+			return nil, errors.Join(agent.ErrModelNotDispatched, agent.ErrContentInputLimit, err)
+		}
 		return nil, errors.Join(agent.ErrModelNotDispatched, err)
 	}
 	return reply, err

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
@@ -22,6 +23,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 		loseClaimReply         bool
 		purposeLimit           bool
 		purposeLimitAfterClaim bool
+		oversize               bool
 	}{
 		{name: "actual_usage", funds: true},
 		{name: "no_spend_authority"},
@@ -30,6 +32,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 		{name: "lost_claim_reply", funds: true, loseClaimReply: true},
 		{name: "unsupported explicit purpose ceiling", funds: true, purposeLimit: true},
 		{name: "explicit purpose ceiling added before dispatch", funds: true, purposeLimitAfterClaim: true},
+		{name: "necessary context over the request boundary", funds: true, oversize: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := testTextProfile(TitlePilotOpenAIEndpoint)
@@ -86,7 +89,17 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				}
 				return nil
 			}
+			if tc.oversize {
+				messages[1].Content = strings.Repeat("SKU-required ", p.MaximumInputBytes)
+			}
 			message, err := executor.GenerateNativeProductContent(t.Context(), in, messages, source, admit)
+			if tc.oversize {
+				require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, sends)
+				require.Empty(t, ledger.records)
+				return
+			}
 			require.False(t, ledger.reserved)
 			if !tc.funds || tc.purposeLimit {
 				require.ErrorIs(t, err, ErrNotDispatched)

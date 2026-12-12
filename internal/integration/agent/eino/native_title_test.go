@@ -23,6 +23,7 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 		diagnosticOnly bool
 		postgres       bool
 		unknown        bool
+		oversize       bool
 	}{
 		{name: "canonical facts sufficient"},
 		{name: "source diagnostics cannot supply a missing fact", read: true, diagnosticOnly: true},
@@ -30,6 +31,7 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 		{name: "resume committed interruption with existing source", read: true, interrupt: true},
 		{name: "resume through PostgreSQL store", read: true, interrupt: true, postgres: true},
 		{name: "lost reply remains pending", unknown: true},
+		{name: "required context refused before send", oversize: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			base, request, oldModel, gateway, validator := adkRuntimeFixture(t)
@@ -50,6 +52,9 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 				nativeCalls++
 				if source == nil || source.Name != adkSourceAlias || in.InvocationID == "" || in.UpperBound != (agent.Quote{}) {
 					return nil, errors.New("invalid native model inputs")
+				}
+				if tt.oversize {
+					return nil, errors.Join(agent.ErrModelNotDispatched, agent.ErrContentInputLimit)
 				}
 				if tt.unknown {
 					return nil, errors.New("lost provider response")
@@ -129,6 +134,14 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 				require.Empty(t, got.State.Candidate.Changes)
 				require.Equal(t, 2, gateway.calls)
 				require.Equal(t, 2, nativeCalls)
+			} else if tt.oversize {
+				require.Equal(t, agent.StopContentInputLimit, got.State.StopReason)
+				require.Empty(t, got.State.PendingInvocationID)
+				require.Zero(t, got.State.Usage.Tokens)
+				require.Equal(t, 1, nativeCalls)
+				require.True(t, got.State.History[len(got.State.History)-1].NotDispatched)
+				require.Zero(t, validator.calls)
+				return
 			} else if tt.unknown {
 				require.Equal(t, agent.StopModelUnknown, got.State.StopReason)
 				require.NotEmpty(t, got.State.PendingInvocationID)

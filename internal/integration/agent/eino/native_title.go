@@ -118,7 +118,11 @@ func (d *adkExecution) generateNativeTitle(ctx context.Context, messages []*sche
 		if errors.Is(err, agent.ErrModelNotDispatched) {
 			s.State.History[len(s.State.History)-1].NotDispatched = true
 			s.State.PendingInvocationID = ""
-			s.stop(agent.StopDependency)
+			reason := agent.StopDependency
+			if errors.Is(err, agent.ErrContentInputLimit) {
+				reason = agent.StopContentInputLimit
+			}
+			s.stop(reason)
 		}
 		return nil, err
 	}

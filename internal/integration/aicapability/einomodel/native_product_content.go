@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/eino-contrib/jsonschema"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 )
 
 // GenerateProductContentToolRound uses the native SDK serializer and the
@@ -59,7 +60,10 @@ func GenerateProductContentToolRound(ctx context.Context, cfg ComponentConfig, l
 	}
 	message, err := bound.Generate(ctx, messages, openaimodel.WithRequestPayloadModifier(func(_ context.Context, _ []*schema.Message, raw []byte) ([]byte, error) {
 		digest := responseWireDigest(raw)
-		if int64(len(raw)) > limits.MaximumRequestBytes || !authorizedWire.CompareAndSwap(nil, &digest) {
+		if int64(len(raw)) > limits.MaximumRequestBytes {
+			return nil, aicapability.ErrTextInputLimit
+		}
+		if !authorizedWire.CompareAndSwap(nil, &digest) {
 			return nil, ErrNotDispatched
 		}
 		return raw, nil
