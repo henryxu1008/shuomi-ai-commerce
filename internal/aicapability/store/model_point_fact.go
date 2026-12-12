@@ -62,6 +62,53 @@ func (r *GormInvocationRecorder) ReadModelInvocation(ctx context.Context, org, i
 	return validateModelFact(row)
 }
 
+// ReadProductContentRunInvocations recovers the original provider calls when
+// the durable Run fence exists but the last ADK checkpoint did not commit.
+// Its caller verifies current access and the original task-to-run binding.
+// An empty read does not establish that the Run is safe to retry.
+func (r *GormInvocationRecorder) ReadProductContentRunInvocations(ctx context.Context, org, actor, member, task, run string) ([]aicapability.InvocationRecord, error) {
+	if r == nil || r.db == nil || ctx == nil || !r.sharedPlatformDispatch {
+		return nil, fmt.Errorf("shared product content invocation lookup is unavailable")
+	}
+	for _, id := range []string{org, actor, member, task, run} {
+		if id == "" || len(id) > 128 || strings.TrimSpace(id) != id {
+			return nil, fmt.Errorf("invalid product content run identity")
+		}
+	}
+	const maxCalls = 50
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var rows []invocationRow
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := authoritativeInvocationPrimary(tx); err != nil {
+			return err
+		}
+		return tx.Where("business_task_id = ? AND agent_run_id = ? AND tenant_id = ? AND user_id = ? AND member_id = ?",
+			task, run, org, actor, member).
+			Where("operation = ? AND billing_mode = ? AND shared_dispatch_account IS NOT NULL",
+				aicapability.OperationProductContentDecision, aicapability.ModelPlatformPoints).
+			Order("started_at, invocation_id").Limit(maxCalls + 1).Find(&rows).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) > maxCalls {
+		return nil, fmt.Errorf("original product content invocation lookup is incomplete")
+	}
+	facts := make([]aicapability.InvocationRecord, 0, len(rows))
+	for _, row := range rows {
+		fact, err := validateModelFact(row)
+		if err != nil {
+			return nil, err
+		}
+		if fact.SettlementVersion != aicapability.InvocationDirectSettlementV1 {
+			return nil, fmt.Errorf("invalid product content settlement version")
+		}
+		facts = append(facts, fact)
+	}
+	return facts, nil
+}
+
 // ReadModelPurposeInvocations reads the exact in-scope facts needed for one
 // page of usage. Unknown operations and unverified facts have no projection.
 func (r *GormInvocationRecorder) ReadModelPurposeInvocations(ctx context.Context, org, actor, member string, ids []string) ([]aicapability.InvocationRecord, error) {

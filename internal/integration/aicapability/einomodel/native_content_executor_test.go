@@ -21,6 +21,15 @@ type nativeContentTestLedger struct {
 	recordingLedger
 }
 
+func (l *nativeContentTestLedger) HasInvocationID(_ context.Context, id string) (bool, error) {
+	for _, fact := range l.records {
+		if fact.InvocationID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (l *nativeContentTestLedger) ClaimInvocation(context.Context, aicapability.InvocationRecord) (bool, error) {
 	return false, errors.New("native content must not use the legacy invocation claim")
 }
@@ -51,9 +60,11 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 		purposeLimit           bool
 		purposeLimitAfterClaim bool
 		payerChangesAfterClaim bool
+		replayAfterRouteChange bool
 		oversize               bool
 	}{
 		{name: "actual_usage", funds: true},
+		{name: "replay with changed route retains original outcome", funds: true, replayAfterRouteChange: true},
 		{name: "no_spend_authority"},
 		{name: "lost_response", funds: true, unknown: true},
 		{name: "late_revocation_after_claim", funds: true, revokeAfterClaim: true},
@@ -70,7 +81,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, "openai-direct"
 			p.Currency = "CNY"
 			in := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
-				AgentRunID: "run", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
+				AgentRunID: "run", BusinessTaskID: "task", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
 			source, err := (nativeCallingFixtureTool{}).Info(t.Context())
 			require.NoError(t, err)
 			ledger := &nativeContentTestLedger{}
@@ -78,11 +89,12 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				ledger.claimErr = errors.New("synthetic claim acknowledgement lost")
 			}
 			sends := 0
+			routeChanged := false
 			executor := Executor{
 				Ledger: ledger, Admission: NewBoundedAdmission(),
 				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
 					route := QualifiedRoute{Profile: p, Endpoint: TitlePilotOpenAIEndpoint, APIKey: "synthetic-only", CredentialOwner: credential.PlatformOwner}
-					if tc.purposeLimit || tc.purposeLimitAfterClaim && ledger.claimed {
+					if tc.purposeLimit || tc.purposeLimitAfterClaim && ledger.claimed || routeChanged {
 						route.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumMicropoints: 100}
 					}
 					return route, nil
@@ -177,6 +189,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				require.Equal(t, 35, ledger.records[1].TotalTokens)
 				require.NotNil(t, ledger.records[1].BillableUsage)
 			}
+			routeChanged = tc.replayAfterRouteChange
 			_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, source, admission)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
 			require.NotErrorIs(t, err, ErrNotDispatched)
@@ -200,7 +213,7 @@ func TestNativeBailianTitleUsesSharedClaimAndObservedUsage(t *testing.T) {
 	p.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}
 	p.OfficialTariff.UsageVersion, p.CostPricingVersion = p.UsageMappingVersion, p.OfficialTariff.PriceVersion
 	in := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
-		AgentRunID: "run", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
+		AgentRunID: "run", BusinessTaskID: "task", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
 	ledger := &nativeContentTestLedger{}
 	sends := 0
 	executor := Executor{

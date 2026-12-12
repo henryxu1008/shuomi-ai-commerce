@@ -169,7 +169,7 @@ func TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger(t *testing.T
 
 func TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger(t *testing.T) {
 	testProductAgentOwners(t, "content flow chat")
-	for _, scenario := range []string{"invalid tool", "contradictory usage", "settlement ack lost"} {
+	for _, scenario := range []string{"invalid tool", "contradictory usage", "settlement ack lost", "run checkpoint interrupted"} {
 		t.Run(scenario, func(t *testing.T) { testProductAgentOwners(t, "content flow chat") })
 	}
 }

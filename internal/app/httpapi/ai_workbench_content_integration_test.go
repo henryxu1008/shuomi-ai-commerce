@@ -19,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
@@ -2516,7 +2517,7 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	}
 	message := func(requirement string) workbenchMessageBody {
 		return workbenchMessageBody{
-			Content: requirement, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
+			Content: requirement,
 			TaskSelection: &aiworkbench.TaskSelection{
 				Subject:    aiworkbench.Subject{Kind: binding.ContextKind, ID: binding.ContextID, CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID},
 				Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
@@ -2556,6 +2557,19 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 		if scenario == "settlement_ack_lost" {
 			content.config.Ledger.SetUsageSettler(nativeTitleLostSettlementAcknowledgment{content.points})
 		}
+		if scenario == "run_checkpoint_interrupted" {
+			// Only the test database rejects the Run CAS after the real SDK
+			// rounds and Resource transactions have already completed.
+			require.NoError(t, ownerDB.Exec(
+				`CREATE FUNCTION refuse_native_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	RAISE EXCEPTION 'synthetic lost Run checkpoint';
+END;
+$$;
+CREATE TRIGGER refuse_native_checkpoint BEFORE UPDATE ON product_agent_runs
+FOR EACH ROW WHEN (OLD.phase = 'running' AND NEW.phase <> 'running')
+EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
+		}
 		chatID, proposal := newProposal("Check whether the title source resolves the missing material.")
 		key := uuid.NewString()
 		path := workbenchChatBase + "/" + chatID + "/proposals/" + proposal.ID + "/confirm"
@@ -2568,6 +2582,41 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 		run, found, err := content.store.Lookup(actor, scope, binding, task.ExecutionRequestKey)
 		require.NoError(t, err)
 		require.True(t, found)
+		if scenario == "run_checkpoint_interrupted" {
+			require.Equal(t, agent.Running, run.State.Phase)
+			require.Empty(t, run.State.History)
+			require.Empty(t, run.State.PendingInvocationID)
+			require.EqualValues(t, 2, calls.Load())
+
+			restarted, err := aistore.NewStartupInvocationRecorder(actor, ownerDB)
+			require.NoError(t, err)
+			originals, err := restarted.ReadProductContentRunInvocations(actor, owner.OrganizationID, owner.ActorID, "member-B-admin", task.ID, run.State.RunID)
+			require.NoError(t, err)
+			require.Len(t, originals, 2)
+			for _, original := range originals {
+				require.Equal(t, aicapability.InvocationSucceeded, original.Outcome)
+				require.True(t, original.UsageKnown)
+				require.NoError(t, content.points.ConfirmModelInvocationSettlement(actor, owner.OrganizationID, original.InvocationID, run.State.RunID))
+			}
+			var operations []string
+			require.NoError(t, ownerDB.Table("saas_organization_resource_operations").
+				Where("organization_id = ? AND operation_type LIKE ?", owner.OrganizationID, "model_point_%").
+				Pluck("operation_type", &operations).Error)
+			require.Equal(t, []string{"model_point_actual_finalize", "model_point_actual_finalize"}, operations)
+			var holds int64
+			require.NoError(t, ownerDB.Table("saas_model_text_risk_holds").Where("organization_id = ?", owner.OrganizationID).Count(&holds).Error)
+			require.Zero(t, holds)
+			after := snapshotOwnedChannelPointLedger(t, ownerDB)
+			require.Contains(t, string(call("POST", path, key, nil, 200)), task.ID)
+			var reloaded struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(call("GET", workbenchTaskBase+"/"+task.ID, "", nil, 200), &reloaded))
+			require.Equal(t, task.ID, reloaded.Task.ID)
+			require.False(t, reloaded.Task.CanStart)
+			require.False(t, reloaded.Task.CanReview)
+			require.EqualValues(t, 2, calls.Load())
+			require.Equal(t, after, snapshotOwnedChannelPointLedger(t, ownerDB))
+			return
+		}
 		if scenario == "invalid_tool" || scenario == "contradictory_usage" || scenario == "settlement_ack_lost" {
 			require.EqualValues(t, 1, calls.Load())
 			require.Empty(t, run.State.Candidate.Changes)
@@ -2680,8 +2729,37 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.NoError(t, err)
 	require.False(t, acceptedWithoutFunds)
 	require.NoError(t, ownerDB.Exec("UPDATE saas_organization_resource_buckets SET available = ? WHERE organization_id = ? AND resource_type = 'ai_point'", available, owner.OrganizationID).Error)
+	// Two callers confirm the same original command together. The first
+	// receipt may be returned while its Run is still executing.
+	type confirmationResult struct {
+		status int
+		body   []byte
+		err    error
+	}
+	begin := make(chan struct{})
+	results := make(chan confirmationResult, 2)
+	for range 2 {
+		go func() {
+			<-begin
+			status, body, err := acquisitionHTTPRequest(server, "POST", confirmPath, owner.ActorID, owner.OrganizationID, key, "")
+			results <- confirmationResult{status: status, body: body, err: err}
+		}()
+	}
+	close(begin)
 	var confirmed struct{ Task workbenchTaskView }
-	require.NoError(t, json.Unmarshal(call("POST", confirmPath, key, nil, 200), &confirmed))
+	for range 2 {
+		result := <-results
+		require.NoError(t, result.err)
+		require.Equal(t, http.StatusOK, result.status, string(result.body))
+		var reply struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(result.body, &reply))
+		require.NotEmpty(t, reply.Task.ID)
+		if confirmed.Task.ID != "" {
+			require.Equal(t, confirmed.Task.ID, reply.Task.ID)
+		}
+		confirmed = reply
+	}
+	require.NoError(t, json.Unmarshal(call("GET", workbenchTaskBase+"/"+confirmed.Task.ID, "", nil, 200), &confirmed))
 	require.True(t, confirmed.Task.CanReview, confirmed)
 	require.EqualValues(t, fixtureCalls, calls.Load())
 	task, err := app.store.GetTask(actor, owner, confirmed.Task.ID)
@@ -2689,6 +2767,8 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	snapshot, err := content.configuration.LoadSnapshot(actor, scope, task.ConfigurationSnapshotRef)
 	require.NoError(t, err)
 	require.Equal(t, agent.RuntimeADKNativeTitleV1, snapshot.Request.RuntimeVersion)
+	require.Empty(t, snapshot.Request.BudgetVersion)
+	require.Empty(t, snapshot.Request.EstimatedTextApproval)
 	require.Equal(t, proposal.ExecutionLimits, snapshot.Request.Limits)
 	run, found, err := content.store.Lookup(actor, scope, binding, task.ExecutionRequestKey)
 	require.NoError(t, err)
@@ -2706,6 +2786,7 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.True(t, invocation.UsageKnown)
 	require.EqualValues(t, 30, invocation.TotalTokens)
 	require.Equal(t, aicapability.InvocationDirectSettlementV1, invocation.SettlementVersion)
+	require.Equal(t, aicapability.TextEstimate{}, invocation.TextEstimate)
 	require.Equal(t, task.ID, invocation.BusinessTaskID)
 	var sharedAccount string
 	require.NoError(t, ownerDB.Table("ai_invocations").Where("tenant_id = ? AND invocation_id = ?", owner.OrganizationID, invocation.InvocationID).
@@ -2806,6 +2887,11 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	readBack, err := content.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, pending)
 	require.NoError(t, err)
 	require.Equal(t, fact, readBack)
+	restarted, err := aistore.NewStartupInvocationRecorder(actor, ownerDB)
+	require.NoError(t, err)
+	originals, err := restarted.ReadProductContentRunInvocations(actor, owner.OrganizationID, owner.ActorID, fact.MemberID, task.ID, run.State.RunID)
+	require.NoError(t, err)
+	require.Equal(t, []aicapability.InvocationRecord{fact}, originals)
 	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 	require.Equal(t, expectedSends, calls.Load())
 

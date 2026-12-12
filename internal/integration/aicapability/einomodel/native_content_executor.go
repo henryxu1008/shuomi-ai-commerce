@@ -14,7 +14,8 @@ import (
 
 // NativeProductContentAdmission supplies the trusted payer policy and the
 // Workbench checks around a single native round. AdmitSpend only reads current
-// membership, balance and limits. BeforeSend checks the original business
+// membership, balance and the authoritative absence of additional spend limits.
+// BeforeSend checks the original business
 // command outside the short payer transaction.
 type NativeProductContentAdmission struct {
 	Policy                func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
@@ -40,7 +41,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	if e == nil || e.Admission == nil || e.Resolve == nil || e.Authorize == nil || e.BaseTransport == nil ||
 		e.AuthorizeInvocation == nil || admission.Policy == nil || admission.AdmitSpend == nil ||
 		admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
-		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" || input.AgentRunID == "" ||
+		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" || input.AgentRunID == "" || input.BusinessTaskID == "" ||
 		input.OrganizationID == "" || input.ActorID == "" || input.MemberID == "" ||
 		p.BillingMode != aicapability.ModelPlatformPoints || !bailian && p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
 		bailian && admission.ValidateTitleTerminal == nil ||
@@ -58,6 +59,18 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	if err := e.Authorize(ctx, metadata); err != nil {
 		return nil, errors.Join(ErrNotDispatched, err)
 	}
+	// A changed tariff, route or balance cannot turn an earlier claim into a
+	// confirmed non-send. The shared claim still checks the key atomically.
+	original, ok := e.Ledger.(interface {
+		HasInvocationID(context.Context, string) (bool, error)
+	})
+	if !ok {
+		return nil, ErrNotDispatched
+	}
+	exists, err := original.HasInvocationID(ctx, input.InvocationID)
+	if err != nil || exists {
+		return nil, errors.Join(ErrOutcomeUnknown, err)
+	}
 	route, err := e.Resolve(ctx, metadata)
 	endpointOK := route.Endpoint == TitlePilotOpenAIEndpoint
 	if bailian {
@@ -70,6 +83,9 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	}
 	policy, err := admission.Policy(ctx, metadata)
 	if err != nil || !policy.Valid() || policy.MaxInFlight != 1 {
+		return nil, errors.Join(ErrNotDispatched, err)
+	}
+	if err := admission.AdmitSpend(ctx); err != nil {
 		return nil, errors.Join(ErrNotDispatched, err)
 	}
 	release, err := e.Admission.Acquire(ctx, metadata)
@@ -174,8 +190,9 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 			if recordErr := e.terminal(ctx, fact); recordErr != nil {
 				return nil, errors.Join(ErrOutcomeUnknown, recordErr)
 			}
+			return nil, err
 		}
-		return nil, err
+		return nil, errors.Join(ErrOutcomeUnknown, err)
 	}
 	fact.FinishedAt, fact.UsageKnown = time.Now().UTC(), true
 	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens
