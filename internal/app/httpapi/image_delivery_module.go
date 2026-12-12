@@ -51,9 +51,12 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 			(a.imageTasks.ordinaryTaskAdmission(identity.TenantID) || a.autonomous.publicPlanningAvailable(ctx, identity.TenantID)) {
 			options["taskStartSupported"] = true
 			if a.autonomous.available() {
-				if count := a.autonomous.availableCount(ctx, identity, binding); count != 0 {
+				if count, singleFill := a.autonomous.deliveryPlanningOptions(ctx, identity, binding); count != 0 {
 					options["autonomousSupported"] = true
 					options["autonomousMaxImages"] = count
+					if singleFill {
+						options["singleFillSupported"] = true
+					}
 					if trial := a.autonomous.newImageTrial(ctx, aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, source); trial != nil {
 						options["fixedTrialGoal"] = true
 						if trial.ExistingFill != nil {

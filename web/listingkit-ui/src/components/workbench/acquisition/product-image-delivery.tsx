@@ -64,6 +64,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const [requestedCount, setRequestedCount] = useState<number>();
   const [autoFill, setAutoFill] = useState(false);
   const [brief, setBrief] = useState("");
+  const [singleFill, setSingleFill] = useState(false);
+  const scopedSingleFill = autoFill && spec.singleFillSupported && singleFill;
   const [autonomous, setAutonomous] = useState<Pick<DeliveryTask, "progress" | "plan" | "needsAttention">>();
   const guided = guidedReuse && (Boolean(spec.batchSpec) || Boolean(initialImageTaskId)) && !manual;
   const [imageTaskId, setImageTaskId] = useState(initialImageTaskId);
@@ -291,6 +293,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         const consent = withAI ? {
           useAvailablePoints: true as const,
           ...(spec.planningContinuationTrial ? { reusePriorPlanning: true as const } : {}),
+          ...(scopedSingleFill ? { singleFill: true as const } : {}),
           ...(brief.trim() ? { brief: brief.trim() } : {}),
         } : undefined;
         const intent = startIntent ?? { source, basis: withAI ? "originals" as const : basis, count, taskKey: crypto.randomUUID(), ...(consent ? { consent } : {}) };
@@ -408,16 +411,22 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             {spec.fixedTrialGoal ? <p className="text-sm">{spec.planningContinuationTrial
               ? "沿用上次对这款商品原图的判断，只补已确认的一个缺位。"
               : spec.existingFillTrial ? "指定图位缺图时使用这款商品的已有成图。"
-                : "本次试用按已确认的图位整理，缺图时只补一张。"}</p> : <label className="grid grow gap-1 text-sm">图片要求（选填）
-              <Input maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy || Boolean(startIntent)} />
-            </label>}
+                : "本次试用按已确认的图位整理，缺图时只补一张。"}</p> : <>
+              <label className="grid grow gap-1 text-sm">{scopedSingleFill ? "要补的场景" : "图片要求（选填）"}
+                <Input required={Boolean(scopedSingleFill)} maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy || Boolean(startIntent)} />
+              </label>
+              {spec.singleFillSupported && <label className="flex items-center gap-2 self-center text-sm">
+                <input type="checkbox" checked={singleFill} onChange={(event) => setSingleFill(event.target.checked)} disabled={busy || Boolean(startIntent)} />
+                只补指定的一张
+              </label>}
+            </>}
           </> : <label className="grid gap-1 text-sm">整理哪些图片
             <Select value={basis} disabled={busy || Boolean(startIntent)} onChange={(event) => setBasis(event.target.value as typeof basis)}>
               <option value="originals">按商品原图顺序</option>
               <option value="approved">使用已保存的成图</option>
             </Select>
           </label>}
-          <Button type="submit" disabled={busy || !goalCount}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? (spec.planningContinuationTrial ? "授权补图" : "授权并准备图片") : "同意并准备已有图片"}</Button>
+          <Button type="submit" disabled={busy || !goalCount || Boolean(scopedSingleFill && !brief.trim())}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? (spec.planningContinuationTrial ? "授权补图" : "授权并准备图片") : "同意并准备已有图片"}</Button>
           <Button type="button" variant="ghost" disabled={busy || Boolean(startIntent)}
             onClick={() => onGeneration([], "whole-set")}>整套重做图片</Button>
           <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported

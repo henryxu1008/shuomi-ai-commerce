@@ -59,6 +59,13 @@ import (
 
 const offlineDeskDirection = "Show the actual cable clip holding two charging cables on the edge of a home-office desk."
 
+const (
+	offlinePlanDefault int32 = iota
+	offlinePlanTwoFills
+	offlinePlanDifferentScene
+	offlinePlanUncertainOriginal
+)
+
 type offlineImagePlanningQueue struct {
 	productImagePlanningQueue
 	lostStartAck    atomic.Bool
@@ -89,6 +96,7 @@ type offlineImageChain struct {
 	vision           atomic.Int32
 	workerVision     atomic.Int32
 	visionTimeout    atomic.Bool
+	planVariant      atomic.Int32
 	planningAttempts sync.Map
 	sends            atomic.Int32
 	lookups          atomic.Int32
@@ -304,6 +312,17 @@ func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error)
 		gap.Coverage = append(gap.Coverage, imageagent.PlanningCoverage{SourceID: id, Fit: "unsuitable"})
 	}
 	plan.Slots = append(plan.Slots, gap)
+	switch f.planVariant.Load() {
+	case offlinePlanTwoFills:
+		extra := gap
+		extra.GoalID, extra.Group, extra.Purpose = goals[2].ID, "carousel", "structure"
+		extra.Composition = "Add a different view of the mounting mechanism."
+		plan.Slots[2] = extra
+	case offlinePlanDifferentScene:
+		plan.Slots[3].Composition = "Show the clip in a vehicle dashboard."
+	case offlinePlanUncertainOriginal:
+		plan.Slots[2] = imageagent.PlannedImageSlot{GoalID: goals[2].ID, Action: "check", Reason: "The back is not visible."}
+	}
 	data, err := json.Marshal(plan)
 	require.NoError(f.t, err)
 	content, err := json.Marshal(string(data))
@@ -584,7 +603,7 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 	count, basis := 4, asset.DeliveryReuseOriginals
 	taskKey := uuid.NewString()
 	start := deliveryRequestBody{TaskKey: taskKey, Count: &count, Basis: &basis,
-		Consent: &aiworkbench.AutonomousImageConsent{UseAvailablePoints: true, Brief: "Three product views plus a desk-edge usage scene if needed."}}
+		Consent: &aiworkbench.AutonomousImageConsent{UseAvailablePoints: true, SingleFill: true, Brief: offlineDeskDirection}}
 	require.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, "/start", start).Code)
 	started := readView(request(http.MethodPost, "/start", start))
 	require.NotEmpty(t, started.TaskID)
@@ -691,7 +710,8 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 	require.EqualValues(t, 2, fixture.planningAttempt(task.ID), "the lost handoff must retry without a second vision send")
 	require.Equal(t, int32(1), fixture.sends.Load())
 	require.EqualValues(t, 2, fixture.lookups.Load())
-	assertOfflineImageDebits(t, db, visionCharge+generationFact.Settlement.Points)
+	total := visionCharge + generationFact.Settlement.Points
+	assertOfflineImageDebits(t, db, 2, total)
 	assertOfflineImageTaskActions(t, db, task.ID, taskKey)
 	t.Logf("task %s, image run %s, delivery %s, download SHA-256 %s", task.ID, run.Run.ID, reviewed.Delivery.ActionID, reviewed.Delivery.Manifest.SHA256)
 
@@ -713,11 +733,12 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 		}, 8*time.Second, 100*time.Millisecond)
 		require.EqualValues(t, 1, fixture.vision.Load())
 		require.EqualValues(t, 1, fixture.sends.Load())
-		assertOfflineImageDebits(t, db, visionCharge+generationFact.Settlement.Points)
+		assertOfflineImageDebits(t, db, 2, total)
 	})
 
 	t.Run("unknown vision never sends again", func(t *testing.T) {
 		fixture.visionTimeout.Store(true)
+		defer fixture.visionTimeout.Store(false)
 		start.TaskKey = uuid.NewString()
 		unknown := readView(request(http.MethodPost, "/start", start))
 		require.Eventually(t, func() bool {
@@ -727,11 +748,46 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 		require.NotEmpty(t, continued.Progress)
 		require.EqualValues(t, 2, fixture.vision.Load(), "the unknown call may send once")
 		require.EqualValues(t, 1, fixture.sends.Load())
-		assertOfflineImageDebits(t, db, visionCharge+generationFact.Settlement.Points)
+		assertOfflineImageDebits(t, db, 2, total)
 	})
+
+	for index, test := range []struct {
+		name    string
+		variant int32
+		message string
+	}{
+		{"two missing images", offlinePlanTwoFills, "未能确认只缺一张图。"},
+		{"different scene", offlinePlanDifferentScene, "补图方案与已授权场景不符。"},
+		{"uncertain original", offlinePlanUncertainOriginal, "未能确认只缺一张图。"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture.planVariant.Store(test.variant)
+			start.TaskKey = uuid.NewString()
+			started := readView(request(http.MethodPost, "/start", start))
+			attempted, err := store.ReadImageTask(ctx, scope, started.TaskID)
+			require.NoError(t, err)
+			intent, _, err := aiworkbench.DecodeImageTaskIntent(attempted.ExecutionRequest)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				state, err := queue.Read(ctx, productImagePlanningJob(attempted, intent))
+				return err == nil && state == imagetemporal.ProductImagePlanningBlocked
+			}, 8*time.Second, 100*time.Millisecond)
+			continued := readView(request(http.MethodPost, "/tasks/"+started.TaskID+"/advance", deliveryRequestBody{}))
+			require.Equal(t, "attention", continued.Progress)
+			require.Contains(t, strings.Join(continued.NeedsAttention, " "), test.message)
+			preserved, err := store.ReadImagePlanningReceipt(ctx, attempted)
+			require.NoError(t, err)
+			require.NotEmpty(t, preserved.Output)
+			_, err = service.GetPreparedImageSet(authctx, imageagent.ImageSourceOwnProduct, source.ItemID, intent.Autonomous.GenerationKey)
+			require.ErrorIs(t, err, imageagent.ErrRunNotFound)
+			require.EqualValues(t, index+3, fixture.vision.Load())
+			require.EqualValues(t, 1, fixture.sends.Load())
+			assertOfflineImageDebits(t, db, int64(index+3), total+int64(index+1)*visionCharge)
+		})
+	}
 }
 
-func assertOfflineImageDebits(t *testing.T, db *gorm.DB, total int64) {
+func assertOfflineImageDebits(t *testing.T, db *gorm.DB, debitCount, total int64) {
 	t.Helper()
 	for _, query := range []string{
 		"SELECT count(*) FROM saas_organization_resource_reservations",
@@ -744,7 +800,7 @@ func assertOfflineImageDebits(t *testing.T, db *gorm.DB, total int64) {
 	}
 	var debits, consumed int64
 	require.NoError(t, db.Raw("SELECT count(*),COALESCE(sum(consumed_delta),0) FROM saas_organization_resource_events WHERE organization_id='org' AND consumed_delta>0").Row().Scan(&debits, &consumed))
-	require.EqualValues(t, 2, debits)
+	require.Equal(t, debitCount, debits)
 	require.Equal(t, total, consumed)
 }
 

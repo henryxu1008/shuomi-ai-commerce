@@ -264,9 +264,11 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 			return aiworkbench.ImageTaskIntent{}, err
 		}
 	}
-	direct := r.authorizeDirectPlanning != nil && trial == nil && intent.Input.Consent.UseAvailablePoints &&
-		!intent.Input.Consent.ReusePriorPlanning && route.Profile.BailianProductVisionProfile() &&
-		generation.BindingID == routeconfig.PlatformGRSaiProductImageBinding
+	direct := trial == nil && intent.Input.Consent.UseAvailablePoints && !intent.Input.Consent.ReusePriorPlanning &&
+		r.supportsDirectPlanning(route.Profile, generation)
+	if intent.Input.Consent.SingleFill && !direct {
+		return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
+	}
 	if direct {
 		if r.planningWorkerQueue == nil || r.authorizePlanningWorker == nil {
 			return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
@@ -327,46 +329,53 @@ func productImageTemplateGoals(template agentconfig.Template) []imageagent.Produ
 	return goals
 }
 
-func (r *autonomousImageRuntime) availableCount(ctx context.Context, exec imageagent.ExecutionIdentity, binding imageagent.ImageSourceBinding) int {
+func (r *autonomousImageRuntime) supportsDirectPlanning(profile aicapability.ModelProfile, generation imageagent.ImageRouteSelection) bool {
+	return r.authorizeDirectPlanning != nil && profile.BailianProductVisionProfile() &&
+		generation.BindingID == routeconfig.PlatformGRSaiProductImageBinding
+}
+
+func (r *autonomousImageRuntime) deliveryPlanningOptions(ctx context.Context, exec imageagent.ExecutionIdentity, binding imageagent.ImageSourceBinding) (int, bool) {
 	trial := r.newImageTrial(ctx, aiworkbench.Scope{OrganizationID: exec.TenantID, ActorID: exec.UserID},
 		asset.SourceSelection{MemberID: exec.MemberID, ItemID: binding.OperationID, OriginalPublicationID: binding.OriginalPublicationID,
 			OriginalSnapshotVersion: binding.OriginalVersion, EffectiveCatalogVersion: binding.EffectiveVersion})
 	if trial != nil {
 		ctx = context.WithValue(ctx, imagePlanningTrialContextKey{}, imagePlanningTrialRequest{scope: trial})
 		if _, err := r.modelRoute(ctx, exec.TenantID); err != nil {
-			return 0
+			return 0, false
 		}
 		if trial.ExistingFill != nil {
 			if r.readExistingFill == nil || time.Now().Unix() >= trial.ExpiresUnix {
-				return 0
+				return 0, false
 			}
-			return len(trial.Goals)
+			return len(trial.Goals), false
 		}
 		if _, err := r.generationRoute(ctx, exec, true); err != nil {
-			return 0
+			return 0, false
 		}
-		return len(trial.Goals)
+		return len(trial.Goals), false
 	}
 	route, err := r.modelRoute(ctx, exec.TenantID)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	scope := agent.Scope{OrganizationID: exec.TenantID, ActorID: exec.UserID}
 	style, err := readProductImageStyle(ctx, r.app.memberConfiguration, scope)
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	if _, err = r.generationRoute(ctx, exec, imagePlanningUsesPlatformFlare(route.Profile)); err != nil {
-		return 0
+	generation, err := r.generationRoute(ctx, exec, imagePlanningUsesPlatformFlare(route.Profile))
+	if err != nil {
+		return 0, false
 	}
+	singleFill := r.supportsDirectPlanning(route.Profile, generation) && r.planningWorkerQueue != nil && r.authorizePlanningWorker != nil
 	if style == nil {
-		return asset.ImageDeliveryBatchMaxFiles
+		return asset.ImageDeliveryBatchMaxFiles, singleFill
 	}
 	template, err := r.exactTemplate(ctx, scope, *style)
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	return min(len(template.Image.Carousel)+len(template.Image.Detail), asset.ImageDeliveryBatchMaxFiles)
+	return min(len(template.Image.Carousel)+len(template.Image.Detail), asset.ImageDeliveryBatchMaxFiles), singleFill
 }
 
 func imagePlanningUsesPlatformFlare(profile aicapability.ModelProfile) bool {
@@ -575,7 +584,8 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		return aiworkbench.ErrUnavailable
 	}
 	prepared, err := materials.PrepareProductImagePlanning(ctx, imageapp.ProductImagePlanningRequest{Source: intent.Input.Source,
-		ProductKey: intent.ProductKey, Goals: intent.Autonomous.Goals, Style: intent.Style, Brief: intent.Input.Consent.Brief}, input)
+		ProductKey: intent.ProductKey, Goals: intent.Autonomous.Goals, Style: intent.Style, Brief: intent.Input.Consent.Brief,
+		SingleFill: intent.Input.Consent.SingleFill}, input)
 	if err != nil {
 		return err
 	}
@@ -799,6 +809,9 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 	plan, err := receipt.DecodePlan(*intent.Autonomous)
 	if err != nil {
 		return err
+	}
+	if err = intent.CheckAuthorizedSingleFill(plan); err != nil {
+		return imageagent.ErrCommandBlocked
 	}
 	var parameterDigest string
 	if intent.Style != nil {
