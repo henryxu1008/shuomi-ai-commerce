@@ -13,7 +13,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	einoruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/eino"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -270,7 +269,11 @@ type workbenchContentUsageReceipt struct {
 	NotSent             bool   `json:"notSent"`
 }
 
-func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context, task aiworkbench.BusinessTask, run agent.Record) ([]workbenchContentUsageReceipt, error) {
+// The caller supplies the current identity checked by the original task read
+// or action permission. The receipt also requires the frozen product and member.
+func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context, identity authidentity.AuthenticatedIdentity,
+	task aiworkbench.BusinessTask, run agent.Record,
+) ([]workbenchContentUsageReceipt, error) {
 	request := run.State.Request
 	scope := agent.Scope{OrganizationID: task.Scope.OrganizationID, ActorID: task.Scope.ActorID}
 	if !request.RuntimeVersion.UsesNativeContentADK() || request.Key != task.ExecutionRequestKey ||
@@ -279,9 +282,11 @@ func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context,
 		request.Binding.ProductKey != task.ProductKey || request.Binding.TargetPlatform != task.TargetPlatform {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	identity, err := a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchChatRead)
-	if err != nil || identity.TenantID != scope.OrganizationID || identity.UserID != scope.ActorID ||
-		a.workbenchAuthorizeBinding(ctx, identity, request.Binding) != nil {
+	if identity.TenantID != scope.OrganizationID || identity.UserID != scope.ActorID || !agent.ValidID(identity.EffectiveMemberID) {
+		return nil, aiworkbench.ErrNotFound
+	}
+	ctx = authidentity.WithAuthenticatedIdentity(ctx, identity)
+	if a.workbenchAuthorizeBinding(ctx, identity, request.Binding) != nil {
 		return nil, aiworkbench.ErrNotFound
 	}
 	snapshot, err := a.configuration.LoadSnapshot(ctx, scope, request.ConfigurationSnapshotRef)

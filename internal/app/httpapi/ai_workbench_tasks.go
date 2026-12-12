@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
@@ -209,7 +210,8 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			view.ExecutionMode, view.ModeRevision, view.ModeSnapshotRef = mode.Mode, mode.Revision, &ref
 		}
 	}
-	if _, err := a.agent.freshIdentity(ctx); err == nil && (task.Kind != aiworkbench.ContentTaskKind || task.AgentVersion == agentconfig.ContentAgentVersion) {
+	executionIdentity, executionErr := a.agent.freshIdentity(ctx)
+	if executionErr == nil && (task.Kind != aiworkbench.ContentTaskKind || task.AgentVersion == agentconfig.ContentAgentVersion) {
 		runnable := request.RuntimeVersion != "" && !frozen.ExecutionModelProfile.IsConfirmedChatVerification()
 		titleReady := true
 		if runnable && (projection.CanStart || projection.CanResume) {
@@ -319,11 +321,18 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 		view.Currency = run.State.Request.Limits.Currency
 		if request.RuntimeVersion.UsesNativeContentADK() && (includeDetails || view.CanResume) {
-			receipts, err := a.agent.readWorkbenchContentUsage(ctx, task, run)
+			receiptIdentity, accessErr := executionIdentity, executionErr
+			if includeDetails {
+				receiptIdentity, accessErr = a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchTaskRead)
+			}
+			var receipts []workbenchContentUsageReceipt
+			if accessErr == nil {
+				receipts, accessErr = a.agent.readWorkbenchContentUsage(ctx, receiptIdentity, task, run)
+			}
 			if includeDetails {
 				view.UsageReceipts = receipts
 			}
-			if view.CanResume && (err != nil || !canResumeWorkbenchContent(run.State, receipts)) {
+			if view.CanResume && (accessErr != nil || !canResumeWorkbenchContent(run.State, receipts)) {
 				view.CanResume = false
 				view.Reason = "EXECUTION_OUTCOME_UNKNOWN"
 			}
@@ -648,7 +657,7 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 	}
 	if input.Action == aiworkbench.TaskActionResume {
 		if request.RuntimeVersion.UsesNativeContentADK() {
-			receipts, err := a.agent.readWorkbenchContentUsage(ctx, task, run)
+			receipts, err := a.agent.readWorkbenchContentUsage(ctx, identity, task, run)
 			if err != nil || !canResumeWorkbenchContent(run.State, receipts) {
 				return false, aiworkbench.ErrUnavailable
 			}

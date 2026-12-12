@@ -523,7 +523,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return raw
 	}
 	if a.config.nativeTitleSendPolicy != nil {
-		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, app, a, server, call, binding, calls)
+		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, f.grants, app, a, server, call, binding, calls)
 		return
 	}
 	if chatImageBudgetFixture {
@@ -2496,7 +2496,7 @@ func (f nativeTitleLostSettlementAcknowledgment) ConfirmDirectModelSettlement(ct
 	return errors.New("synthetic settlement acknowledgment lost")
 }
 
-func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Context, ownerDB *gorm.DB, app *aiWorkbenchApplication,
+func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Context, ownerDB *gorm.DB, grants *titleGrants, app *aiWorkbenchApplication,
 	content *productAgentApplication, server *httptest.Server, call func(string, string, string, any, int) []byte,
 	binding agent.Binding, calls *atomic.Int32,
 ) {
@@ -2608,6 +2608,9 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 			require.Zero(t, holds)
 			after := snapshotOwnedChannelPointLedger(t, ownerDB)
 			require.Contains(t, string(call("POST", path, key, nil, 200)), task.ID)
+			grants.acquisitionOnly.Store(true)
+			t.Cleanup(func() { grants.acquisitionOnly.Store(false) })
+			call("GET", workbenchChatBase+"/"+chatID, "", nil, 403)
 			var reloaded struct{ Task workbenchTaskView }
 			require.NoError(t, json.Unmarshal(call("GET", workbenchTaskBase+"/"+task.ID, "", nil, 200), &reloaded))
 			require.Equal(t, task.ID, reloaded.Task.ID)

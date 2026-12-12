@@ -1720,7 +1720,7 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		now := time.Now()
 		if current.State.Phase == agent.Running && now.After(current.State.Deadline.Add(30*time.Second)) {
 			if request.RuntimeVersion.UsesNativeContentADK() {
-				if _, err := a.readWorkbenchContentUsage(ctx, task, current); err != nil {
+				if _, err := a.readWorkbenchContentUsage(ctx, i, task, current); err != nil {
 					return false, aiworkbench.ErrUnavailable
 				}
 			}
