@@ -438,7 +438,9 @@ func (s offlineImageDeliveryStorage) PublishDelivery(ctx context.Context, r asse
 	return s.objects.PutImmutable(ctx, objectstore.ImmutableObjectPut{Key: r.ObjectKey(), Data: b, SizeBytes: int64(len(b)), SHA256: offlineHash(b), ContentType: "application/zip"})
 }
 
-func (f *offlineImageChain) newGeneration(commercial *gorm.DB, repo imageagent.Repository, limits *resourceadapter.GormMemberLimitRepository, m imageagent.GenerationProviderMetadata) (*imageagent.GenerationExecution, imageagent.GenerationRecovery) {
+func (f *offlineImageChain) newGeneration(commercial *gorm.DB, repo imageagent.Repository, limits *resourceadapter.GormMemberLimitRepository, m imageagent.GenerationProviderMetadata,
+	beforeDirectAdmission func(),
+) (*imageagent.GenerationExecution, imageagent.GenerationRecovery) {
 	t := f.t
 	facts := repo.(imageagent.GenerationFactRepository)
 	resources, err := resourceadapter.NewGormImageGenerationRepository(commercial, resourceadapter.TransactionConfig{}, facts, f)
@@ -450,6 +452,7 @@ func (f *offlineImageChain) newGeneration(commercial *gorm.DB, repo imageagent.R
 				return err
 			}
 			identity := imageagent.ExecutionIdentity{ScopeProtocol: p.Run.ScopeProtocol, TenantID: p.Run.TenantID, UserID: p.Run.UserID, MemberID: p.Run.MemberID, BusinessTaskID: p.Run.BusinessTaskID, RunID: p.Run.ID}
+			beforeDirectAdmission()
 			if err := f.AuthorizeAutonomousImageRun(ctx, identity, p); err != nil {
 				return err
 			}
@@ -537,7 +540,8 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	require.NoError(t, assetstore.InstallSourceApprovalSchema(db))
 	require.NoError(t, assetstore.InstallImageDeliverySchema(ctx, db))
 	funding := int64(20_000_000)
-	if shared {
+	if explicitSelection {
+		// Leave enough points to prove that a changed publication stops an affordable send.
 		funding = 35_000_000
 	}
 	require.NoError(t, db.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1',?,'ai_point',?,0,0,now(),now())", organization, funding).Error)
@@ -632,7 +636,12 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	require.NoError(t, err)
 	publisher, err := assetpublication.NewImageSetPublisher(repo, selections)
 	require.NoError(t, err)
-	engine, recovery := fixture.newGeneration(db, repo, limits, metadata)
+	var replaceFillBeforeSend atomic.Bool
+	engine, recovery := fixture.newGeneration(db, repo, limits, metadata, func() {
+		if replaceFillBeforeSend.CompareAndSwap(true, false) {
+			selectionCatalog.current.Store(&replacementFill)
+		}
+	})
 	activity, err := imagetemporal.NewActivities(imagetemporal.ActivityDependencies{
 		ProductImagePlanning: func(ctx context.Context, job imagetemporal.ProductImagePlanningJob) (imagetemporal.ProductImagePlanningState, error) {
 			attempt, onImageQueue := chain1temporal.OrganizationActivityAttempt(ctx)
@@ -961,6 +970,10 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 BEGIN IF NEW.image_payload->>'version' = 'workbench-product-image-plan-v1' THEN RAISE EXCEPTION 'synthetic receipt failure'; END IF; RETURN NEW; END $$`).Error)
 				require.NoError(t, db.Exec(`CREATE TRIGGER reject_offline_image_plan BEFORE INSERT ON ai_workbench.task_action_receipts
 FOR EACH ROW EXECUTE FUNCTION ai_workbench.reject_offline_image_plan()`).Error)
+				t.Cleanup(func() {
+					require.NoError(t, db.Exec("DROP TRIGGER reject_offline_image_plan ON ai_workbench.task_action_receipts").Error)
+					require.NoError(t, db.Exec("DROP FUNCTION ai_workbench.reject_offline_image_plan()").Error)
+				})
 			}
 			fixture.planVariant.Store(test.variant)
 			start.TaskKey = uuid.NewString()
@@ -1038,6 +1051,45 @@ FOR EACH ROW EXECUTE FUNCTION ai_workbench.reject_offline_image_plan()`).Error)
 		require.Equal(t, replacementPlanning.Planning.Reference, pair.Planning.Reference)
 		verifyUnsent()
 		assertOfflineImageDebits(t, db, organization, 9, total+7*visionCharge)
+	})
+
+	t.Run("changed fill publication stops before the first generation send", func(t *testing.T) {
+		selectionCatalog.current.Store(&currentPair)
+		priorVision, priorFills, priorLookups := fixture.vision.Load(), fixture.sends.Load(), fixture.lookups.Load()
+		replaceFillBeforeSend.Store(true)
+		start.TaskKey = uuid.NewString()
+		started := readView(request(http.MethodPost, "/start", start))
+		task, err := store.ReadImageTask(ctx, scope, started.TaskID)
+		require.NoError(t, err)
+		intent, _, err := aiworkbench.DecodeImageTaskIntent(task.ExecutionRequest)
+		require.NoError(t, err)
+		require.Equal(t, currentPair.SingleFill.ProfileVersion, intent.Autonomous.Route.RevisionID)
+
+		var fact imageagent.GenerationFact
+		require.Eventually(t, func() bool {
+			run, err := service.GetPreparedImageSet(authctx, imageagent.ImageSourceOwnProduct, source.ItemID, intent.Autonomous.GenerationKey)
+			if err != nil || len(run.Plan.Slots) != 1 {
+				return false
+			}
+			fact, err = repo.(imageagent.GenerationFactRepository).ReadGenerationFact(ctx, imageagent.SlotExternalEffectIdentity{
+				RunScope: imageagent.ScopeForRun(run.Run), PlanRevision: run.Plan.Revision, SlotID: run.Plan.Slots[0].ID, Attempt: 1,
+			})
+			return err == nil && (fact.State == imageagent.GenerationNoEffect || fact.ProviderTask.ID != "")
+		}, 15*time.Second, 100*time.Millisecond)
+		require.Same(t, &replacementFill, selectionCatalog.current.Load())
+		require.Equal(t, imageagent.GenerationNoEffect, fact.State)
+		require.Empty(t, fact.ProviderTask.ID)
+		require.Zero(t, fact.Settlement.ActualMicropoints)
+		require.Equal(t, priorVision+1, fixture.vision.Load())
+		require.Equal(t, priorFills, fixture.sends.Load())
+		require.Equal(t, priorLookups, fixture.lookups.Load())
+		receipt, err := store.ReadImagePlanningReceipt(ctx, task)
+		require.NoError(t, err)
+		settled, err := points.ReadProductImagePlanningSettlement(ctx, organization, "actor", "member", task.ID,
+			aiworkbench.ImagePlanningInvocationID(task.ID), receipt.InputHash, receipt.OutputDigest())
+		require.NoError(t, err)
+		require.Equal(t, visionCharge, settled)
+		assertOfflineImageDebits(t, db, organization, 10, total+8*visionCharge)
 	})
 }
 
