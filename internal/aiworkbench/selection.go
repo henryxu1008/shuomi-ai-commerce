@@ -80,10 +80,20 @@ func (m MessageInput) WantsDirectContent() bool {
 	return m.PrepareProductContent || m.RequestedSellingPointsCount != nil
 }
 
+// NativeTitleRequest identifies the plain page request for an explicitly
+// selected acquisition title. Route and permissions are chosen by the server.
+func (m MessageInput) NativeTitleRequest() bool {
+	_, eligible := m.WorkScope().DirectSelection()
+	return eligible && m.TaskSelection.Subject.Kind == "acquisition" && !m.WantsDirectContent() &&
+		!m.UseRecentProjectHistory && m.RecentProductHistory == nil &&
+		(m.StoreChoice == nil || m.StoreChoice.Kind == "none") &&
+		(m.BudgetVersion == "" || m.BudgetVersion == aicapability.AuthorizedTextBudgetVersion)
+}
+
 func (m MessageInput) ValidSelection() bool {
 	if m.WantsDirectContent() {
 		_, valid := m.WorkScope().DirectSelection()
-		if !valid || m.RecentProductHistory != nil || m.UseRecentProjectHistory ||
+		if !valid || m.TaskSelection.Subject.Kind != "own_product" || m.RecentProductHistory != nil || m.UseRecentProjectHistory ||
 			m.RequestedSellingPointsCount != nil && (*m.RequestedSellingPointsCount <= 0 || !m.TaskSelection.Parameters.SellingPoints) {
 			return false
 		}

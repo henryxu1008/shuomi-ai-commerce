@@ -355,7 +355,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 	work := input.WorkScope()
-	if !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
+	nativeTitle := p.agent.nativeWorkbenchTitle != nil && input.NativeTitleRequest() && !projectStep &&
+		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
+	if !nativeTitle && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
 	}
 	if fixed == nil && input.StoreChoice != nil {
@@ -365,7 +367,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if err != nil {
 		return nil, err
 	}
-	if input.WantsDirectContent() {
+
+	if input.WantsDirectContent() || nativeTitle {
 		return p.acceptDirectContent(ctx, identity, input, frozen, projectStep, binding)
 	}
 	if input.ShortDescriptionPilot {

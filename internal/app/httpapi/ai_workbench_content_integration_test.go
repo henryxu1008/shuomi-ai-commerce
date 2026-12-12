@@ -2503,7 +2503,7 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 		var planned struct{ ProposalID string }
 		before := calls.Load()
 		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase+"/"+chatID+"/messages", messageKey, workbenchMessageBody{
-			Content: requirement, TaskSelection: selected, PrepareProductContent: true,
+			Content: requirement, TaskSelection: selected, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
 		}, 200), &planned))
 		require.NotEmpty(t, planned.ProposalID)
 		require.Equal(t, before, calls.Load())
@@ -2515,6 +2515,16 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 		proposal, err := app.store.GetProposal(actor, owner, planned.ProposalID)
 		require.NoError(t, err)
 		require.True(t, proposal.UsesNativeTitleExecution())
+		var page struct{ Proposals []workbenchProposalCard }
+		require.NoError(t, json.Unmarshal(call("GET", workbenchChatBase+"/"+chatID, "", nil, 200), &page))
+		require.Len(t, page.Proposals, 1)
+		card := page.Proposals[0]
+		require.Equal(t, proposal.ID, card.ID)
+		require.True(t, card.ExecutionAuthorized, card.ModeUnavailableReason)
+		require.True(t, card.ExecutionProfileReady)
+		require.Zero(t, card.MaximumCostMicros)
+		require.Zero(t, card.MaximumTokens)
+		require.Zero(t, card.MaximumModelCalls)
 		return chatID, proposal
 	}
 	chatID, proposal := newProposal("Write an English title using the saved facts. Keep the original product name.")
@@ -2620,6 +2630,33 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.Equal(t, 2, settled)
 	require.NoError(t, ownerDB.Table("saas_organization_resource_reservations").Where("organization_id = ?", owner.OrganizationID).Count(&reservations).Error)
 	require.Zero(t, reservations)
+
+	chatID, unknown := newProposal("Draft a title, then preserve this task if the provider reports no usage.")
+	unknownConfirm := workbenchChatBase + "/" + chatID + "/proposals/" + unknown.ID + "/confirm"
+	unknownKey := uuid.NewString()
+	beforeUnknown := snapshotOwnedChannelPointLedger(t, ownerDB)
+	require.NoError(t, json.Unmarshal(call("POST", unknownConfirm, unknownKey, nil, 200), &confirmed))
+	require.False(t, confirmed.Task.CanReview)
+	require.EqualValues(t, 4, calls.Load())
+	task, err = app.store.GetTask(actor, owner, confirmed.Task.ID)
+	require.NoError(t, err)
+	run, found, err = content.store.Lookup(actor, scope, binding, task.ExecutionRequestKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, agent.StopModelUnknown, run.State.StopReason)
+	pending := run.State.PendingInvocationID
+	require.NotEmpty(t, pending)
+	fact, err := content.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, pending)
+	require.NoError(t, err)
+	require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
+	require.False(t, fact.UsageKnown)
+	require.Contains(t, string(call("POST", unknownConfirm, unknownKey, nil, 200)), task.ID)
+	require.Contains(t, string(call("GET", workbenchTaskBase+"/"+task.ID, "", nil, 200)), task.ID)
+	readBack, err := content.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, pending)
+	require.NoError(t, err)
+	require.Equal(t, fact, readBack)
+	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+	require.EqualValues(t, 4, calls.Load())
 }
 
 func replyNativeTitleFixture(t *testing.T, w http.ResponseWriter, raw []byte) {
@@ -2645,6 +2682,10 @@ func replyNativeTitleFixture(t *testing.T, w http.ResponseWriter, raw []byte) {
 			message = `{"role":"assistant","content":null,"tool_calls":[{"id":"call_native_title_source","type":"function","function":{"name":"inspect_product_source","arguments":"{}"}}]}`
 			finish = "tool_calls"
 		}
+	} else if strings.Contains(string(raw), "preserve this task if the provider reports no usage") {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"native-title-unknown-fixture","object":"chat.completion","created":1,"model":"gpt-5.4-mini-2026-03-17","choices":[{"index":0,"message":%s,"finish_reason":"stop"}]}`, message)
+		return
 	} else {
 		require.Contains(t, string(raw), "Keep the original product name.")
 	}

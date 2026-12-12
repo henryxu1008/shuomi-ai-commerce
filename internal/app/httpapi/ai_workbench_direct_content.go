@@ -44,7 +44,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		return nil, aiworkbench.ErrProposalStale
 	}
 	if binding.ContextKind == "acquisition" {
-		if projectStep || input.BudgetVersion != "" || scope.Scope.TrialQuoteOnly {
+		if projectStep || !input.NativeTitleRequest() || scope.Scope.TrialQuoteOnly {
 			return nil, aiworkbench.ErrProposalStale
 		}
 		return p.acceptNativeTitle(ctx, scope, binding, selection, configuration, mode)

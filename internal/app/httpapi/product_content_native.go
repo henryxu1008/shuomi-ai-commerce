@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -25,19 +26,59 @@ func (a *productAgentApplication) isolatedNativeTitleAvailable() bool {
 	return a.config.TextTransport != nil && ok && ledger.DirectSettlementPrepared()
 }
 
+func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
+	identity authidentity.AuthenticatedIdentity, frozen aiworkbench.FrozenScope, profile aicapability.ModelProfile,
+) error {
+	if a.nativeWorkbenchTitle == nil || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
+		frozen.MemberID != identity.EffectiveMemberID ||
+		p.Scope != (aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}) {
+		return aiworkbench.ErrUnavailable
+	}
+	if p.ExecutionLimits.Steps > a.config.Limits.Steps || p.ExecutionLimits.Runtime > a.config.Limits.Runtime {
+		return agentconfig.ErrChanged
+	}
+	current, err := a.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, agentconfig.ScopedContentPromptVersion, p.WorkbenchContextRef)
+	if err != nil || current != profile || !agentconfig.NativeTitleProfile(current) {
+		return aiworkbench.ErrProposalStale
+	}
+	return nil
+}
+
+func (a *aiWorkbenchApplication) nativeTitleProposalCard(ctx context.Context, p aiworkbench.ExecutionProposal,
+	identity authidentity.AuthenticatedIdentity, profile aicapability.ModelProfile, card workbenchProposalCard,
+) workbenchProposalCard {
+	card.MaximumSteps = p.ExecutionLimits.Steps
+	card.MaximumRuntimeSeconds = int64(p.ExecutionLimits.Runtime / time.Second)
+	card.ProviderID, card.ModelID = profile.ProviderID, profile.ModelID
+	if !card.ExecutionAuthorized || card.ExecutionMode != agent.ModeDefault {
+		card.ExecutionAuthorized = false
+		return card
+	}
+	configuration, err := a.agent.configuration.ReadAgent(ctx, agent.Scope{OrganizationID: p.Scope.OrganizationID, ActorID: p.Scope.ActorID}, p.AgentID)
+	if err != nil || configuration.Activation != "ENABLED" ||
+		configuration.Revision != p.ObservedAgentRevision || configuration.ActivationEpoch != p.ObservedActivationEpoch {
+		card.ExecutionAuthorized = false
+		return card
+	}
+	frozen, err := a.authorizedFrozenScope(ctx, p.Scope, p.WorkbenchContextRef, true)
+	if err == nil {
+		err = a.agent.checkNativeTitleProposal(ctx, p, identity, frozen, profile)
+	}
+	card.ExecutionProfileReady, card.ExecutionAuthorized = err == nil, err == nil
+	if errors.Is(err, agentconfig.ErrChanged) {
+		card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
+	}
+	return card
+}
+
 func (x workbenchExecution) prepareNativeTitle(ctx context.Context, p aiworkbench.ExecutionProposal, key string,
 	identity authidentity.AuthenticatedIdentity, binding agent.Binding, frozen aiworkbench.FrozenScope, profile aicapability.ModelProfile,
 ) (aiworkbench.PreparedTask, error) {
 	a := x.agent
-	if a.nativeWorkbenchTitle == nil || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
-		frozen.MemberID != identity.EffectiveMemberID {
-		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
+	if err := a.checkNativeTitleProposal(ctx, p, identity, frozen, profile); err != nil {
+		return aiworkbench.PreparedTask{}, err
 	}
 	scope := agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}
-	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, agentconfig.ScopedContentPromptVersion, p.WorkbenchContextRef)
-	if err != nil || current != profile || !agentconfig.NativeTitleProfile(current) {
-		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
-	}
 	request := agent.Request{
 		Key: key, Binding: binding, WorkbenchContextRef: p.WorkbenchContextRef, GoalSummary: p.GoalSummary,
 		ContentSelection: p.ContentSelection, Limits: p.ExecutionLimits, ManualReviewOnly: true, RuntimeVersion: agent.RuntimeADKNativeTitleV1,
@@ -56,7 +97,7 @@ func (x workbenchExecution) prepareNativeTitle(ctx context.Context, p aiworkbenc
 	}
 	snapshot, err := a.configuration.Prepare(ctx, agentconfig.StartCommand{
 		Scope: scope, MemberID: member.MemberID, ExpectedModeRevision: p.ObservedModeRevision,
-		AgentID: p.AgentID, AgentVersion: p.AgentVersion, Request: request, ExecutionModelProfile: current,
+		AgentID: p.AgentID, AgentVersion: p.AgentVersion, Request: request, ExecutionModelProfile: profile,
 	})
 	if err != nil {
 		return aiworkbench.PreparedTask{}, err
