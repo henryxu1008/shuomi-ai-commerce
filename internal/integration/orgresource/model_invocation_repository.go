@@ -61,7 +61,7 @@ func (r *GormModelInvocationRepository) readFact(ctx context.Context, org, id st
 	if err != nil {
 		return fact, err
 	}
-	if fact.BillingMode == aicapability.ModelUsageOnly || fact.TenantID != org || fact.InvocationID != id || modelPointBusinessScope(fact) == "" || fact.MemberID == "" || fact.UserID == "" || fact.InputHash == "" || fact.StartedAt.IsZero() || !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || fact.MaximumPromptTokens <= 0 || fact.MaximumCompletionTokens <= 0 || fact.MaximumPromptTokens > math.MaxInt64-fact.MaximumCompletionTokens {
+	if fact.BillingMode == aicapability.ModelUsageOnly || fact.TenantID != org || fact.InvocationID != id || modelPointBusinessScope(fact) == "" || fact.MemberID == "" || fact.UserID == "" || fact.InputHash == "" || fact.StartedAt.IsZero() || !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || !fact.ValidPointInvocationCapacity() || fact.MaximumPromptTokens > math.MaxInt64-fact.MaximumCompletionTokens {
 		return fact, orgresource.ErrInvalidOwnerProof
 	}
 	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
@@ -95,6 +95,9 @@ func modelPointReserveTerms(fact aicapability.InvocationRecord) (tokens, quantit
 }
 
 func modelPointBusinessScope(fact aicapability.InvocationRecord) string {
+	if fact.IsDirectStoreRouteDecision() && fact.InvocationID != "" {
+		return "chat-plan:" + fact.InvocationID
+	}
 	switch fact.Operation {
 	case aicapability.OperationProductImagePlanning:
 		if fact.AgentRunID == "" && fact.BusinessTaskID != "" && fact.Capability == aicapability.CapabilityProductImageAnalysis {

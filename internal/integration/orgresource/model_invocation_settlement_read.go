@@ -260,3 +260,23 @@ func (r *GormModelInvocationRepository) confirmModelPointFinalization(ctx contex
 	}
 	return nil
 }
+
+// ReadStoreRouteDecisionSettlement verifies the original no-Run Choice fact
+// and returns the already committed customer charge. Zero is a valid receipt.
+func (r *GormModelInvocationRepository) ReadStoreRouteDecisionSettlement(ctx context.Context, org, actor, member, invocationID, inputHash, outputHash string) (int64, error) {
+	fact, err := r.readFact(ctx, org, invocationID)
+	if err != nil {
+		return 0, err
+	}
+	if !fact.IsDirectStoreRouteDecision() || fact.UserID != actor || fact.MemberID != member ||
+		inputHash == "" || fact.InputHash != inputHash || fact.OutputHash != outputHash ||
+		(fact.Outcome != aicapability.InvocationSucceeded || outputHash == "") &&
+			(fact.Outcome != aicapability.InvocationUsageObservedFailed || outputHash != "") {
+		return 0, orgresource.ErrInvalidOwnerProof
+	}
+	receipt, err := r.readDirectModelSettlement(ctx, fact)
+	if err != nil {
+		return 0, err
+	}
+	return receipt.Charged, nil
+}
