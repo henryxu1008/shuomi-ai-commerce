@@ -382,7 +382,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 	work := input.WorkScope()
-	nativeTitle := p.agent.config.nativeTitleSendPolicy != nil && input.NativeTitleRequest() && !projectStep &&
+	nativeTitle := p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
 	if !nativeTitle && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale

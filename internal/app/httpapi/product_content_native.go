@@ -29,7 +29,8 @@ import (
 func (a *productAgentApplication) isolatedNativeTitleAvailable() bool {
 	ledger, ok := a.config.Ledger.(interface{ DirectSettlementPrepared() bool })
 	_, shared := a.config.Ledger.(aicapability.SharedPlatformDispatchClaimer)
-	return a.config.TextTransport != nil && a.config.nativeTitleSendPolicy != nil && shared && ok && ledger.DirectSettlementPrepared()
+	return a.config.nativeTitle != nil && a.config.nativeTitle.sendPolicy != nil &&
+		a.config.TextTransport != nil && shared && ok && ledger.DirectSettlementPrepared()
 }
 
 func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
@@ -56,7 +57,7 @@ func nativeTitleNeedsSourceDiagnostics(in agent.ModelInput) bool {
 func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
 	identity authidentity.AuthenticatedIdentity, frozen aiworkbench.FrozenScope, profile aicapability.ModelProfile,
 ) error {
-	if a.nativeWorkbenchTitle == nil || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
+	if a.nativeWorkbenchTitle == nil || !a.isolatedNativeTitleAvailable() || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
 		frozen.MemberID != identity.EffectiveMemberID ||
 		p.Scope != (aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}) {
 		return aiworkbench.ErrUnavailable
@@ -146,7 +147,7 @@ func (p *workbenchPlanner) acceptNativeTitle(ctx context.Context, frozen *aiwork
 	selection reviewproposal.ContentSelection, config agentconfig.OrganizationAgent, mode agentconfig.ExecutionModeRecord,
 ) (aiworkbench.PlanPreparer, error) {
 	a := p.agent
-	if a.nativeWorkbenchTitle == nil || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
+	if a.nativeWorkbenchTitle == nil || !a.isolatedNativeTitleAvailable() || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	base, err := a.selectTitleProfile(ctx, frozen.Owner.OrganizationID)
@@ -246,7 +247,7 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		OrganizationID: member.OrganizationID, ActorID: member.ActorID, MemberID: member.MemberID, AgentRunID: in.AgentRunID,
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
 	}, messages, source, governed.NativeProductContentAdmission{
-		Policy: a.config.nativeTitleSendPolicy, AdmitSpend: admitSpend, BeforeSend: beforeSend,
+		Policy: a.config.nativeTitle.sendPolicy, AdmitSpend: admitSpend, BeforeSend: beforeSend,
 		ValidateTitleTerminal: einoruntime.ValidNativeTitleTerminal,
 	})
 	if errors.Is(err, governed.ErrObservedInvalidSettled) {

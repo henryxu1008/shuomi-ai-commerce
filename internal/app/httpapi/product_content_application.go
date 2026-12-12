@@ -169,7 +169,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
-	if a.config.nativeTitleSendPolicy != nil {
+	if a.config.nativeTitle != nil {
 		if !a.isolatedNativeTitleAvailable() {
 			return nil, fmt.Errorf("isolated native title requires the shared platform send gate: %w", agent.ErrUnavailable)
 		}

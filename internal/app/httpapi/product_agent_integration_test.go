@@ -863,10 +863,12 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.TextPolicies = nil
 	}
 	if nativeTitle {
-		settings.nativeTitleSendPolicy = func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
-			return aicapability.SharedPlatformSendPolicy{
-				Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
-			}, nil
+		settings.nativeTitle = &isolatedNativeTitleConfig{
+			sendPolicy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+				return aicapability.SharedPlatformSendPolicy{
+					Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
+				}, nil
+			},
 		}
 	}
 	if chatTasks && miniRuntime {

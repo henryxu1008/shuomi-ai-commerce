@@ -522,7 +522,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.Equal(t, status, code, string(raw))
 		return raw
 	}
-	if a.config.nativeTitleSendPolicy != nil {
+	if a.config.nativeTitle != nil {
 		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, f.grants, app, a, server, call, binding, calls)
 		return
 	}
@@ -2975,6 +2975,22 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	var riskHolds int64
 	require.NoError(t, ownerDB.Table("saas_model_text_risk_holds").Where("organization_id = ?", owner.OrganizationID).Count(&riskHolds).Error)
 	require.Zero(t, riskHolds)
+
+	// A selected title stays on the isolated route when its payer policy is unavailable,
+	// including the ordinary browser payload that still carries the optional budget version.
+	missingPolicy := content.config.nativeTitle
+	content.config.nativeTitle = &isolatedNativeTitleConfig{}
+	missingPolicyChat := createChat()
+	missingPolicyKey := uuid.NewString()
+	missingPolicyMessage := message("Prepare a title while the shared payment policy is unavailable.")
+	missingPolicyMessage.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
+	rejectedPolicy := call("POST", workbenchChatBase+"/"+missingPolicyChat+"/messages", missingPolicyKey, missingPolicyMessage, 503)
+	content.config.nativeTitle = missingPolicy
+	require.Contains(t, string(rejectedPolicy), "DEPENDENCY_UNAVAILABLE")
+	_, err = app.store.GetCommand(actor, owner, missingPolicyKey)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+	require.Equal(t, expectedSends, calls.Load(), "an unavailable payer policy must not reach the legacy planner")
+	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 
 	// The server still selects the isolated path even if its runtime is unavailable.
 	content.nativeWorkbenchTitle = nil
