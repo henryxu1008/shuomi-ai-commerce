@@ -2,7 +2,7 @@ import {z} from "zod";
 import {publicSearchEndpoint} from "../contracts/web-search";
 import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,
  selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader} from "../contracts/platform-model-channels";
-import {automaticFXStatus} from "../contracts/model-route-pricing";
+import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
 import {readBoundedStrictJSON} from "../api/strict-json-response";
@@ -109,7 +109,10 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
     const expectedReference=body?JSON.parse(body).verificationReference:requestedVerification;
     if(result?.mode!==sellerMode||(expectedReference&&result.verificationReference!==expectedReference))throw new Error();
    }
-   if(body&&"reference" in parsed&&JSON.stringify(parsed.reference)!==JSON.stringify(JSON.parse(body).reference))throw new Error();
+   if(body&&"reference" in parsed){
+    const sent=JSON.parse(body);
+    if(JSON.stringify(parsed.reference)!==JSON.stringify(sent.reference)||("purpose" in parsed&&parsed.purpose!==sent.purpose))throw new Error();
+   }
    return Response.json(parsed,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
   }
   if(managed){
@@ -137,7 +140,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   if((output===routeCapabilities||output===routeOptions)&&parsed.organizationId!==org)throw new Error();
   const revisions:RouteRevision[]=output===routeHistory?routeHistory.parse(parsed).revisions:output===routeCurrent?[routeCurrent.parse(parsed).revision].filter((v):v is RouteRevision=>!!v):output===routeReceipt?[routeReceipt.parse(parsed).receipt]:[];
   for(const r of revisions){if(r.scope.organizationId!==(platform?"platform-ai-models":org)||r.scope.capability!==(platform?"ai.models.official-prices":"ai.models.enterprise")||!!r.payload.platformPrices!==platform)throw new Error()}
-  if(output===routeReceipt){const r=routeReceipt.parse(parsed).receipt;if(r.key!==(publish?headers.get("Idempotency-Key"):parts[2]))throw new Error();if(publish){const input=JSON.parse(body!);if(r.actorId!==userId||r.parent!==input.expectedRevision)throw new Error();if(!platform&&JSON.stringify(r.payload.sharedModels)!==JSON.stringify(routeInput.parse(input).selection))throw new Error();if(platform){const actual=r.payload.platformPrices!;const prices=actual.prices.map(withoutPublicationVersion),fx=actual.fx.map(withoutPublicationVersion);const wanted=priceInput.parse(input);if(canonicalPriceFacts({prices,fx})!==canonicalPriceFacts(wanted))throw new Error()}}}
+  if(output===routeReceipt){const r=routeReceipt.parse(parsed).receipt;if(r.key!==(publish?headers.get("Idempotency-Key"):parts[2]))throw new Error();if(publish){const input=JSON.parse(body!);if(r.actorId!==userId||r.parent!==input.expectedRevision)throw new Error();if(!platform&&JSON.stringify(categorySelection(r.payload.sharedModels!))!==JSON.stringify(routeInput.parse(input).selection))throw new Error();if(platform){const actual=r.payload.platformPrices!;const prices=actual.prices.map(withoutPublicationVersion),fx=actual.fx.map(withoutPublicationVersion);const wanted=priceInput.parse(input);if(canonicalPriceFacts({prices,fx})!==canonicalPriceFacts(wanted))throw new Error()}}}
   if(output===routePreview){const input=routeInput.parse(JSON.parse(body!)),p=routePreview.parse(parsed);if(p.expectedRevision!==input.expectedRevision||JSON.stringify(p.selection)!==JSON.stringify(input.selection))throw new Error()}
   if(output===pricePreview){const result=pricePreview.parse(parsed),input=priceInput.parse(JSON.parse(body!));if(result.expectedRevision!==input.expectedRevision||canonicalPriceFacts(result.snapshot)!==canonicalPriceFacts(input))throw new Error()}
   return Response.json(parsed,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});

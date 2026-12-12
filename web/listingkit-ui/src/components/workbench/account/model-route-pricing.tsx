@@ -12,13 +12,13 @@ import {Card} from "@/components/ui/card";
 import {ConsolePage,ConsoleState} from "../console/console-page";
 import {useResourcePending} from "../resources/resource-pending";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,modelChannelLabel,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
+import {categorySelection,publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,modelChannelLabel,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {modelServicesHref,modelServicesPath,platformModelPricesPath,platformModelServicesPath,platformSearchServicesPath,type ModelServiceCategory,type ModelServicesNavigation} from "@/lib/contracts/model-services-navigation";
 import styles from "./model-route-pricing.module.css";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseTextChoice,PlatformChannelConfiguration,type PlatformTextPriceTarget} from "./model-channel-configuration";
+import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 const defaults:RouteInput["selection"]={schemaVersion:1,unitVersion:"ai-micropoint-v1",defaultChannel:"openai-direct",text:{id:"openai-mini",version:"approved-default-v1"},image:{id:"openai-flare",version:"approved-default-v1"},multimodal:{id:"openai-mini",version:"approved-default-v1"}};
@@ -213,7 +213,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
         }
         const current=published.data?.revision;
         const revision=current?.id??"NONE";
-        const selection=draft?.expectedRevision===revision?draft.selection:(current?.payload.sharedModels?.schemaVersion===1?current.payload.sharedModels:defaults);
+        const selection=draft?.expectedRevision===revision?draft.selection:(current?.payload.sharedModels?.schemaVersion===1?categorySelection(current.payload.sharedModels):defaults);
         setDraft({expectedRevision:revision,selection:{...selection,text:reference,defaultChannel:connection.channel}});
         openSettings({area:"enterprise",category:"text"},"text");
        }:undefined} />
@@ -226,6 +226,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
             scope={scope} target={target} canPublish={canMaintain}
             disabled={blocked} unconfirmed={!!context.error} onSaved={onSaved} onClose={onClose}/>}/>
        : <OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} />}
+   {area==="enterprise"&&published.data?.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope}
+     member={context.effectiveMemberId??""} disabled={blocked} onSaved={()=>refresh(true)}/>}
    {area !== "credentials" && area !== "search" && <details className={styles.help}>
      <summary>AI 点数如何结算</summary>
      <p>1 AI 点等于 ¥0.01。使用平台模型时，按实际记录的用量和适用的参考价与汇率结算。缺少可靠用量时，结算保留为待确认。企业自有渠道的费用由供应商结算。</p>
@@ -241,7 +243,7 @@ function usePublish(scope:ModelRouteScope,family:"enterprise"|"platform-prices",
  function verifyReceipt(receipt:RouteRevision,intent:{key:string;input:RouteInput|PriceInput}){
   const platform=family==="platform-prices";
   if(receipt.key!==intent.key||receipt.actorId!==scope.userId||receipt.parent!==intent.input.expectedRevision||receipt.scope.organizationId!==(platform?"platform-ai-models":scope.organizationId)||receipt.scope.capability!==(platform?"ai.models.official-prices":"ai.models.enterprise"))throw new ModelRouteError("OUTCOME_UNKNOWN");
-  const matches=platform?!!receipt.payload.platformPrices&&canonicalPriceFacts(receipt.payload.platformPrices)===canonicalPriceFacts(priceInput.parse(intent.input)):JSON.stringify(receipt.payload.sharedModels)===JSON.stringify(routeInput.parse(intent.input).selection);
+  const matches=platform?!!receipt.payload.platformPrices&&canonicalPriceFacts(receipt.payload.platformPrices)===canonicalPriceFacts(priceInput.parse(intent.input)):!!receipt.payload.sharedModels&&JSON.stringify(categorySelection(receipt.payload.sharedModels))===JSON.stringify(routeInput.parse(intent.input).selection);
   if(!matches)throw new ModelRouteError("OUTCOME_UNKNOWN");
  }
  async function verify(){const intent=pending.command;if(!intent)return;await run(async signal=>{const result=await modelRouteRequest(scope,"/"+family+"/receipts/"+encodeURIComponent(intent.key),routeReceipt,{signal});verifyReceipt(result.receipt,intent);if(active.current){pending.clear(intent);setReceipt(result.receipt);await refresh()}})}
@@ -271,7 +273,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
   setPreview(null);
   await (onSaved ? onSaved() : Promise.all([published.refetch(),options.refetch(),history.refetch()]));
  });
- const current=published.data?.revision,id=current?.id??"NONE",publishedChoice=current?.payload.sharedModels;
+ const current=published.data?.revision,id=current?.id??"NONE",publishedChoice=current?.payload.sharedModels&&categorySelection(current.payload.sharedModels);
  const choice=draft?.selection??(imageOnly?{unitVersion:"ai-micropoint-v1" as const,...publishedChoice,schemaVersion:2 as const}:publishedChoice??defaults);
  const editableCategories=imageOnly?categories.filter(category=>category!=="text"):categories;
  const loading=published.isPending||options.isPending;
@@ -391,7 +393,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
        <Button disabled={editingBlocked||readFailed||!validSelection} onClick={() => void state.publish(currentPreview.input)}>{imageOnly?"确认保存图片模型":"确认发布三类模型"}</Button>
      </div>
    </Card>}
-   <History rows={history.isError?[]:history.data?.revisions??[]} current={id} select={row=>{if(!imageOnly&&row.payload.sharedModels?.schemaVersion===1)choose(row.payload.sharedModels)}} disabled={editingBlocked||readFailed||loading||imageOnly} loading={history.isPending} failed={history.isError} retry={()=>void history.refetch()}/>
+   <History rows={history.isError?[]:history.data?.revisions??[]} current={id} select={row=>{if(!imageOnly&&row.payload.sharedModels?.schemaVersion===1)choose(categorySelection(row.payload.sharedModels))}} disabled={editingBlocked||readFailed||loading||imageOnly} loading={history.isPending} failed={history.isError} retry={()=>void history.refetch()}/>
  </>}
  <PublishStatus state={state} disabled={disabled}/>
  </>;

@@ -6,7 +6,7 @@ import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint} from "@/lib/contracts/platform-model-channels";
+import {currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint} from "@/lib/contracts/platform-model-channels";
 import {openAIQueryModel} from "@/lib/contracts/channel-credentials";
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
@@ -144,6 +144,40 @@ export function EnterpriseTextChoice({scope,member,focusId,onSaved}:{scope:Model
     {selected?.quote&&<Button disabled={command.blocked||stale} onClick={()=>void command.send("/enterprise/text-choice/select","/enterprise/text-choice/receipts/",{reference:selected.reference,quote:selected.quote,expectedRevision:openedRevision})}>确认切换</Button>}
    </div>
   </AccountDialog>}
+ </Card>;
+}
+
+export function EnterpriseImagePurposeChoices({scope,member,disabled,onSaved}:{scope:ModelRouteScope;member:string;disabled:boolean;onSaved:()=>Promise<unknown>}) {
+ const path="/enterprise/image-purpose-choices";
+ const query=useQuery({queryKey:["model-services",scope,"image-purpose-choices"],queryFn:({signal})=>modelRouteRequest(scope,path,currentImagePurposeChoices,{signal}),retry:false,gcTime:0});
+ const command=useConfigurationCommand(scope,member,async()=>{
+  const result=await query.refetch();
+  await onSaved();
+  if(result.error)throw result.error;
+ },"enterprise-image-purposes","当前发布或企业使用条件已变化，请重新读取。");
+ const view=query.data?.view;
+ const blocked=disabled||command.blocked||query.isFetching||query.isError;
+ return <Card className={styles.panel}>
+  <h2>按用途选择图片模型</h2>
+  {query.isError?<><p role="alert">暂时无法读取图片模型选用状态。</p><Button onClick={()=>void query.refetch()}>重新读取</Button></>:!view?<p role="status">正在读取图片模型选用状态。</p>:view.choices.map(row=>{
+   const {option,qualification}=row;
+   const canSelect=option&&qualification&&(row.unavailable||!row.selected);
+   return <section className={styles.editorRecord} key={row.purpose}>
+    <h3>{row.purpose==="product.image.planning"?"判断商品原图":"补一张缺少的商品图"}</h3>
+    {row.selected&&<p>{row.selected.model}{row.selected.channelName&&` · ${row.selected.channelName}`}</p>}
+    <p>{row.selected?row.unavailable?"当前选择已失效。":"已为本企业选用。":row.option?"本企业使用平台默认。":"此用途暂不可配置。"}</p>
+    {canSelect&&<p>可选型号 {option.model}{option.channelName&&` · ${option.channelName}`}</p>}
+    <div className={styles.actions}>
+     {canSelect&&<Button disabled={blocked}
+       onClick={()=>void command.send(path+"/select",path+"/receipts/",{purpose:row.purpose,expectedRevision:view.revision,reference:option.reference,qualification})}>为本企业选用</Button>}
+     {row.selected&&<Button disabled={blocked} variant="outline"
+       onClick={()=>void command.send(path+"/select",path+"/receipts/",{purpose:row.purpose,expectedRevision:view.revision,reference:null,clear:true})}>恢复平台默认</Button>}
+    </div>
+   </section>;
+  })}
+  {command.message&&<p role="status">{command.message}</p>}
+  {command.hasPending?<Button disabled={command.busy} onClick={command.verify}>查询本次结果</Button>
+   :command.message&&<Button variant="outline" disabled={query.isFetching} onClick={()=>void query.refetch()}>重新读取选用状态</Button>}
  </Card>;
 }
 

@@ -25,6 +25,9 @@ type SharedCatalog struct {
 	Credentials d.CredentialReader
 	Prices      *d.PlatformPricesService
 	Now         func() time.Time
+	// ImagePurposeAccess must prove both current publications are open to this tenant.
+	// The common platform defaults alone do not grant an explicit model choice.
+	ImagePurposeAccess func(context.Context, string, d.ModelBindingReference, d.ModelBindingReference) error
 }
 
 func (c *SharedCatalog) now() time.Time {

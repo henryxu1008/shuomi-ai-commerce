@@ -2,7 +2,7 @@ import {afterEach,expect,it,vi} from "vitest";
 import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
-import {EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
 import {BailianVerification} from "./bailian-verification";
 
 function prepare() {
@@ -590,5 +590,38 @@ it.each([
  await user.selectOptions(price,exact.id);
  await user.click(dialog.getByRole("button",{name:"保存"}));
  await vi.waitFor(()=>expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1));
+ client.clear();
+});
+
+it("chooses and clears one image purpose through its original receipt",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const option={reference:{id:"platform-product-image-planning-default",version:"vision-v1"},model:"qwen3.8-flash",channelName:"百炼"};
+ const purpose="product.image.planning";
+ let revision="NONE",selected=false;
+ const output=(requestKey:string)=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey,revision,
+  purpose,reference:selected?option.reference:null});
+ const fetch=vi.fn(async (url:string,init:RequestInit={})=>{
+  if(url.endsWith("/select")){
+   const input=JSON.parse(String(init.body));
+   expect(input).toEqual(selected
+    ?{purpose,expectedRevision:"saved",reference:null,clear:true,expectedMemberId:"member"}
+    :{purpose,expectedRevision:"NONE",reference:option.reference,qualification:"pair",expectedMemberId:"member"});
+   selected=!selected;
+   revision=selected?"saved":"cleared";
+   return output(new Headers(init.headers).get("Idempotency-Key")!);
+  }
+  return Response.json({organizationId:scope.organizationId,view:{revision,choices:[
+   {purpose,selected:selected?option:undefined,option,qualification:"pair",unavailable:false},
+   {purpose:"product.image.single-fill",unavailable:true},
+  ]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseImagePurposeChoices scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
+ expect(await screen.findByText("此用途暂不可配置。")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"为本企业选用"}));
+ expect(await screen.findByText("已为本企业选用。")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"恢复平台默认"}));
+ expect(await screen.findByText("本企业使用平台默认。")).toBeVisible();
+ expect(fetch.mock.calls.filter(([,req])=>req?.method==="POST")).toHaveLength(2);
  client.clear();
 });
