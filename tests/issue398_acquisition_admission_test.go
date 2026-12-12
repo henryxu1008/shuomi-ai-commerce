@@ -47,6 +47,8 @@ func issue398AcquisitionAPIViolations(sources []listingKitImageBoundarySource) (
 			"internal/app/productsourcing/acquisition_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
 			// #735: explicit nonempty owner maintenance; no serving or sibling admission.
 			"internal/app/productsourcing/listing_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
+			// #1842: explicit owner-only preparation of retained Shopify channel protection.
+			"internal/app/productsourcing/shopify_channel_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
 			// #1075: explicit SHEIN US trial ledger maintenance on the existing database.
 			"internal/app/productsourcing/shein_trial_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
 			// #1205: same explicit owner-only maintenance boundary; serving cannot install.
@@ -56,7 +58,7 @@ func issue398AcquisitionAPIViolations(sources []listingKitImageBoundarySource) (
 		}},
 		// The retired HTTP provider has no admitted APIs, including siblings.
 		{"internal/integration/acquisition/a1688", issue398HTTP, nil},
-		{"cmd/product-acquisition-init", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"cmd/product-acquisition-init/main.go": {"InitializeAcquisitionDatabase", "EnableAcquisitionPlans", "EnableCompletionDrafts", "EnableListing", "EnableSHEINUSTrialLedger", "EnableResearchAssessments", "AlignAcquisitionPriceSnapshot"}}},
+		{"cmd/product-acquisition-init", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"cmd/product-acquisition-init/main.go": {"InitializeAcquisitionDatabase", "EnableAcquisitionPlans", "EnableCompletionDrafts", "EnableListing", "PrepareShopifyChannelTrial", "EnableSHEINUSTrialLedger", "EnableResearchAssessments", "AlignAcquisitionPriceSnapshot"}}},
 		// #637: precise composition and additive explicit initializer; no sibling admission.
 		{"internal/app/httpapi/acquisition_plan_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"internal/app/httpapi/acquisition_plan_application.go": {"PlanAuthority", "NewAcquisitionPlanService", "AcquisitionPlanService", "CreatePlanInput"}}},
 		// #902/#903 frozen plugin design: only the free capture composition and
@@ -218,6 +220,9 @@ func TestIssue398CurrentLeafAndInitializerAPIGuard(t *testing.T) {
 		{"supply maintenance config", "internal/app/productsourcing/listing_initialization.go", issue398Database, "Config", true},
 		{"supply maintenance wrong API", "internal/app/productsourcing/listing_initialization.go", issue398Database, "OpenShared", false},
 		{"supply maintenance nested", "internal/app/productsourcing/child/listing_initialization.go", issue398Database, "Close", false},
+		{"Shopify channel maintenance open", "internal/app/productsourcing/shopify_channel_initialization.go", issue398Database, "OpenExistingWritableContext", true},
+		{"Shopify channel maintenance cannot share serving connection", "internal/app/productsourcing/shopify_channel_initialization.go", issue398Database, "OpenShared", false},
+		{"Shopify channel maintenance sibling", "internal/app/productsourcing/child/shopify_channel_initialization.go", issue398Database, "Close", false},
 		{"SHEIN trial maintenance open", "internal/app/productsourcing/shein_trial_initialization.go", issue398Database, "OpenExistingWritableContext", true},
 		{"SHEIN trial maintenance close", "internal/app/productsourcing/shein_trial_initialization.go", issue398Database, "Close", true},
 		{"SHEIN trial maintenance config", "internal/app/productsourcing/shein_trial_initialization.go", issue398Database, "Config", true},
@@ -279,6 +284,9 @@ func TestIssue398CurrentLeafAndInitializerAPIGuard(t *testing.T) {
 		{"supply feature initializer", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableListing", true},
 		{"supply initializer sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableListing", false},
 		{"serving cannot initialize supply", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableListing", false},
+		{"shopify channel maintenance", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "PrepareShopifyChannelTrial", true},
+		{"shopify channel maintenance sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "PrepareShopifyChannelTrial", false},
+		{"serving cannot prepare Shopify channel protection", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "PrepareShopifyChannelTrial", false},
 		{"SHEIN trial ledger initializer", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableSHEINUSTrialLedger", true},
 		{"SHEIN trial ledger initializer sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableSHEINUSTrialLedger", false},
 		{"serving cannot initialize SHEIN trial ledger", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableSHEINUSTrialLedger", false},
