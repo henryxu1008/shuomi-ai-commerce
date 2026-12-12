@@ -43,14 +43,16 @@ func (f storeChoiceFixtureTransport) RoundTrip(r *http.Request) (*http.Response,
 type storeChoiceFixtureAuthority struct {
 	routefacts.Repository
 	credential.RegistrationReader
-	metadata credential.Metadata
-	prices   routefacts.PlatformPricesSnapshot
-	legacy   atomic.Bool
-	revoked  atomic.Bool
-	alias    atomic.Bool
+	metadata    credential.Metadata
+	prices      routefacts.PlatformPricesSnapshot
+	legacy      atomic.Bool
+	revoked     atomic.Bool
+	alias       atomic.Bool
+	staticAlias atomic.Bool
 }
 
 const storeChoiceFixtureAlias = "uc-bbbbbbbb-bbbb-8bbb-bbbb-bbbbbbbbbbbb"
+const storeChoiceFixtureStaticAlias = "legacy-static-choice-fixture"
 
 func (f *storeChoiceFixtureAuthority) Current(_ context.Context, scope routefacts.Scope) (routefacts.Revision, error) {
 	if scope == routefacts.PlatformPricesScope() {
@@ -74,6 +76,10 @@ func (f *storeChoiceFixtureAuthority) Metadata(_ context.Context, _ string, conn
 	meta := f.metadata
 	if connection == storeChoiceFixtureAlias {
 		meta.ConnectionID = connection
+	}
+	if connection == storeChoiceFixtureStaticAlias {
+		meta.ConnectionID = connection
+		meta.Enabled = f.staticAlias.Load()
 	}
 	return meta, nil
 }
@@ -229,7 +235,10 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 		Provider: provider, Channel: credentialChannel, Region: region, BaseURL: endpoint,
 		Reference: profile.CredentialVersion, Enabled: true, KeyPresent: true,
 	}}
-	management, err := credential.NewManagement(authority, nil, nil)
+	management, err := credential.NewManagement(authority, nil, []credential.ConnectionDefinition{{
+		OrganizationID: credential.PlatformOwner, ConnectionID: storeChoiceFixtureStaticAlias,
+		Provider: provider, Channel: credentialChannel, Region: region, BaseURL: endpoint,
+	}})
 	require.NoError(t, err)
 	parent.config.PlatformChannels = &qualified.PlatformChannels{Reader: authority, VerificationSecrets: authority,
 		Management: management.WithRegistrations(authority, nil), Catalog: &qualified.SharedCatalog{Prices: &routefacts.PlatformPricesService{Repository: authority}}}
@@ -479,6 +488,9 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 		require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
 		authority.alias.Store(false)
 	}
+	authority.staticAlias.Store(true)
+	require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
+	authority.staticAlias.Store(false)
 	require.EqualValues(t, 3, sends.Load(), "revocation and a legacy route on the payer must stop new sends")
 
 	mode.Store(2)

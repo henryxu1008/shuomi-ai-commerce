@@ -75,16 +75,16 @@ func (s *PlatformChannels) QualifyStoreRouteChoice(ctx context.Context, org stri
 	if err != nil {
 		return empty, noPolicy, err
 	}
+	staticConnections, err := s.Management.List(ctx, credential.PlatformOwner)
+	if err != nil {
+		return empty, noPolicy, err
+	}
+	connections = append(connections, staticConnections...)
 	provider, credentialChannel, priceChannel := "openai", credential.OfficialOpenAIChannel, credential.OfficialOpenAIChannel
 	adapter, usage := aicapability.StoreRouteDecisionAdapter, aicapability.DecisionChoiceUsageV1
 	if b.SystemOne != nil {
 		provider, credentialChannel, priceChannel = credential.BailianResponsesProvider, credential.BailianResponsesChannel, aicapability.BailianSystemOneChoiceAdapter
 		adapter, usage = aicapability.BailianSystemOneChoiceAdapter, aicapability.BailianSystemOneChoiceUsageV1
-		staticConnections, err := s.Management.List(ctx, credential.PlatformOwner)
-		if err != nil {
-			return empty, noPolicy, err
-		}
-		connections = append(connections, staticConnections...)
 	}
 	matched := false
 	for _, c := range connections {
