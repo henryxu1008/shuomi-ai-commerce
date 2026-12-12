@@ -32,8 +32,7 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 	if evidence == nil {
 		return false
 	}
-	if _, ok := routeconfig.BailianVerificationReferenceScope(evidence.Reference); !ok ||
-		fact.InvocationID != aicapability.PlatformVerificationInvocationID(evidence.Reference, fact.ConfigurationVersion, fact.PromptVersion, fact.Attempt) ||
+	if fact.InvocationID != aicapability.PlatformVerificationInvocationID(evidence.Reference, fact.ConfigurationVersion, fact.PromptVersion, fact.Attempt) ||
 		!routeconfig.ValidFact(evidence.ClaimRevision, 128) || !routeconfig.ValidFact(evidence.Account, 128) ||
 		!routeconfig.ValidFact(evidence.PriceID, 128) || !credential.IsRegisteredConnection(evidence.ConnectionID) ||
 		!safeVerificationDigest(evidence.EndpointSHA) || evidence.SchemaSHA != "" && !safeVerificationDigest(evidence.SchemaSHA) {
@@ -53,16 +52,30 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 		tariff.CNYMicrosPerCurrencyUnit != 1_000_000 || fact.Currency != tariff.Currency {
 		return false
 	}
-	_, sellingPlan := routeconfig.BailianSellingPointsProbe(routeconfig.BailianSellingPointsPlanVerificationMode)
-	_, sellingContent := routeconfig.BailianSellingPointsProbe(routeconfig.BailianSellingPointsContentVerificationMode)
+	connection, reference := evidence.ConnectionID, fact.CredentialReference
+	planOperation, sellingPlan := routeconfig.BailianSellingPointsProbe(routeconfig.BailianSellingPointsPlanVerificationMode)
+	contentOperation, sellingContent := routeconfig.BailianSellingPointsProbe(routeconfig.BailianSellingPointsContentVerificationMode)
+	var operation aicapability.Operation
 	switch fact.PromptVersion {
-	case routeconfig.BailianStandardProbeVersion, routeconfig.BailianShortTaskProbeVersion:
-		return evidence.SchemaSHA == "" && (fact.Attempt == 1 || fact.Attempt == 2)
-	case routeconfig.BailianProductPlanningProbeVersion, sellingPlan, sellingContent, routeconfig.BailianSellingPointsContentFollowUpVersion:
-		return evidence.SchemaSHA != "" && fact.Attempt == 1
+	case routeconfig.BailianStandardProbeVersion:
+		return evidence.SchemaSHA == "" && (fact.Attempt == 1 || fact.Attempt == 2) &&
+			evidence.Reference == routeconfig.BailianVerificationScope(connection, reference).Capability
+	case routeconfig.BailianShortTaskProbeVersion:
+		return evidence.SchemaSHA == "" && (fact.Attempt == 1 || fact.Attempt == 2) &&
+			evidence.Reference == routeconfig.BailianShortTaskVerificationScope(connection, reference).Capability
+	case routeconfig.BailianProductPlanningProbeVersion:
+		return fact.Attempt == 1 && evidence.SchemaSHA == verificationSchemaDigest(aicapability.ProductPlanningTextFormat) &&
+			evidence.Reference == routeconfig.BailianProductPlanningVerificationScope(connection, reference).Capability
+	case sellingPlan:
+		operation = planOperation
+	case sellingContent, routeconfig.BailianSellingPointsContentFollowUpVersion:
+		operation = contentOperation
 	default:
 		return false
 	}
+	return fact.Attempt == 1 && evidence.SchemaSHA == verificationSchemaDigest(aicapability.ProjectSellingPointsFormat(operation)) &&
+		evidence.Reference == routeconfig.BailianSellingPointsVerificationScope(connection, reference, fact.PromptVersion, evidence.SchemaSHA,
+			evidence.PriceID, tariff.PriceVersion).Capability
 }
 
 func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
@@ -98,7 +111,7 @@ func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
 			u.InputImage != 0 || u.OutputImage != 0 || u.OutputImageItems != 0 ||
 			u.InputText != int64(fact.PromptTokens) || u.OutputText != int64(fact.CompletionTokens) ||
 			u.InputText+u.OutputText != int64(fact.TotalTokens) ||
-			!safeVerificationDigest(fact.ProviderRequestID) || fact.FinishedAt.Before(fact.StartedAt) {
+			fact.ProviderRequestID != "" && !safeVerificationDigest(fact.ProviderRequestID) || fact.FinishedAt.Before(fact.StartedAt) {
 			return aicapability.ErrInvalidInvocationUsage
 		}
 	default:
@@ -122,6 +135,11 @@ func decodePlatformVerificationPricing(raw []byte) (platformVerificationPricing,
 	}
 	canonical, err := json.Marshal(price)
 	return price, err == nil && bytes.Equal(raw, canonical)
+}
+
+func verificationSchemaDigest(schema string) string {
+	digest := sha256.Sum256([]byte(schema))
+	return hex.EncodeToString(digest[:])
 }
 
 func safeVerificationDigest(hash string) bool {

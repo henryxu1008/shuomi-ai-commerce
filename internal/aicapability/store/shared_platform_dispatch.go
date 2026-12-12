@@ -57,6 +57,17 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		if _, found, err := scoped.findInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash, isProbe); err != nil || found {
 			return err
 		}
+		if isProbe {
+			// A new administrator cannot treat a slot claimed under an earlier
+			// membership as unclaimed when the payer is temporarily busy.
+			var existing int64
+			if err := tx.Model(&invocationRow{}).Where("invocation_id = ?", fact.InvocationID).Count(&existing).Error; err != nil {
+				return err
+			}
+			if existing != 0 {
+				return fmt.Errorf("platform verification original invocation identity conflict")
+			}
+		}
 		live, err := current(ctx)
 		if err != nil {
 			if errors.Is(err, aicapability.ErrPlatformVerificationPayerBusy) {

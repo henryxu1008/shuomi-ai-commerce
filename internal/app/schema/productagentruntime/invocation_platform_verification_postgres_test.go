@@ -91,12 +91,22 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 	invalid.PromptVersion, invalid.Attempt = "qwen4-max-responses-product-planning-probe-v1", 2
 	_, err = ledger.ClaimSharedPlatformDispatch(ctx, invalid, policy, current)
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped)
+	borrowedReference := probe
+	borrowedReference.CredentialReference = "wrong-credential"
+	_, err = ledger.ClaimSharedPlatformDispatch(ctx, borrowedReference, policy, current)
+	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped, "a probe cannot claim another credential's original reference")
 	claimed, err := ledger.ClaimSharedPlatformDispatch(ctx, probe, policy, current)
 	require.NoError(t, err)
 	require.True(t, claimed)
 	claimed, err = ledger.ClaimSharedPlatformDispatch(ctx, probe, policy, current)
 	require.NoError(t, err)
 	require.False(t, claimed)
+	anotherAdministrator := probe
+	anotherAdministrator.UserID, anotherAdministrator.MemberID = "another-administrator", "another-maintainer-grant"
+	claimed, err = replica.ClaimSharedPlatformDispatch(ctx, anotherAdministrator, policy, current)
+	require.False(t, claimed)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, aicapability.ErrPlatformVerificationPayerBusy, "a claimed original slot may never reopen under a different administrator")
 
 	product := probe
 	product.InvocationID, product.AgentRunID = "ordinary-call", "original-run"
@@ -128,7 +138,6 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 	unknownEvidence := *probe.PlatformVerification
 	unknownEvidence.Sent = true
 	unknown.PlatformVerification = &unknownEvidence
-	unknown.ProviderRequestID = strings.Repeat("b", 64)
 	require.NoError(t, ledger.RecordInvocation(ctx, unknown))
 	require.NoError(t, ledger.RecordInvocation(ctx, unknown))
 	readUnknown, found, err := replica.FindPlatformVerificationInvocation(ctx, probe.TenantID, probe.MemberID, probe.InvocationID, probe.InputHash)
@@ -141,7 +150,7 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 	require.ErrorIs(t, err, aicapability.ErrPlatformVerificationPayerBusy)
 	observed := unknown
 	observed.Outcome, observed.FinishedAt = aicapability.InvocationUsageObservedFailed, probe.StartedAt.Add(time.Second)
-	observed.ProviderRequestID, observed.OutputHash = strings.Repeat("b", 64), strings.Repeat("c", 64)
+	observed.OutputHash = strings.Repeat("c", 64)
 	require.Error(t, ledger.RecordInvocation(ctx, observed), "unknown usage cannot release the payer")
 	observed.UsageKnown = true
 	observed.PromptTokens, observed.CompletionTokens, observed.TotalTokens = 1537, 0, 1537
