@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -132,14 +134,18 @@ func TestStoreRouteChoiceReplayPolicyKeepsChatTurnContract(t *testing.T) {
 }
 
 func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
-	testStoreRouteChoiceHTTPUsesOriginalOwners(t, false)
+	testStoreRouteChoiceHTTPUsesOriginalOwners(t, false, false)
 }
 
 func TestStoreRouteChoiceSystemOneHTTPUsesOriginalOwners(t *testing.T) {
-	testStoreRouteChoiceHTTPUsesOriginalOwners(t, true)
+	testStoreRouteChoiceHTTPUsesOriginalOwners(t, true, false)
 }
 
-func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
+func TestStoreRouteChoiceSystemOneIntentOnlyHTTPUsesOriginalOwners(t *testing.T) {
+	testStoreRouteChoiceHTTPUsesOriginalOwners(t, true, true)
+}
+
+func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentOnly bool) {
 	t.Helper()
 	chat, invocation, resource := newAcquisitionHTTPFixture(t), newAcquisitionHTTPFixture(t), newAcquisitionHTTPFixture(t)
 	ctx := t.Context()
@@ -297,7 +303,18 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 		DB: workbenchDB, ChatTurnsEnabled: true, AllowedOrganizationIDs: []string{"B"}, StoreRouteChoice: binding,
 		PlanningTextPolicies: map[string]governed.RoutePolicy{"B": {Profile: plannerProfile, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest}},
 	}
-	disabled, err := buildAIWorkbenchApplication(ctx, config, parent)
+	appParent := parent
+	if intentOnly {
+		appParent = nil
+		config.ChatTurnsEnabled = false
+		config.PlanningTextPolicies = nil
+		config.resolver, config.authorizer = deps.organizationResolver, auth
+		config.StoreRouteChoiceRuntime = &StoreRouteChoiceRuntimeDependencies{
+			Ledger: recorder, PlatformChannels: parent.config.PlatformChannels,
+		}
+		config.storeRouteChoiceAccountingDB = resource.owner
+	}
+	disabled, err := buildAIWorkbenchApplication(ctx, config, appParent)
 	require.NoError(t, err)
 	require.Equal(t, string(governed.RouteUnavailable), (aiWorkbenchModule{application: disabled}).StoreRouteReadiness(ctx, "B"))
 	var genericSends atomic.Int32
@@ -316,7 +333,7 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 		require.NoError(t, json.Unmarshal(raw, &response))
 		return server, response.Conversation
 	}
-	genericOnly, err := buildAIWorkbenchApplication(ctx, config, parent)
+	genericOnly, err := buildAIWorkbenchApplication(ctx, config, appParent)
 	require.NoError(t, err)
 	genericServer, genericConversation := openChat(genericOnly)
 	code, raw, err := acquisitionHTTPRequest(genericServer, "POST", workbenchChatBase+"/"+genericConversation.ID+"/intent", "admin", "B", uuid.NewString(), `{"content":"我有几个店铺"}`)
@@ -329,20 +346,21 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 	require.NoError(t, invocation.owner.Raw("SELECT COUNT(*) FROM public.ai_invocations").Scan(&disabledInvocations).Error)
 	require.Zero(t, disabledInvocations)
 
+	var payerAdmitted atomic.Bool
 	config.storeRouteChoiceOfflineTransport = choiceTransport
 	if systemOne {
 		unqualified := config
 		missingEvidence := *binding
 		missingEvidence.SystemOne = nil
 		unqualified.StoreRouteChoice = &missingEvidence
-		_, err := buildAIWorkbenchApplication(ctx, unqualified, parent)
+		_, err := buildAIWorkbenchApplication(ctx, unqualified, appParent)
 		require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
 
 		staleBinding, staleEvidence := *binding, *binding.SystemOne
 		staleEvidence.PriceVersion = "fixture-revoked-price-version"
 		staleBinding.SystemOne = &staleEvidence
 		unqualified.StoreRouteChoice = &staleBinding
-		staleApp, err := buildAIWorkbenchApplication(ctx, unqualified, parent)
+		staleApp, err := buildAIWorkbenchApplication(ctx, unqualified, appParent)
 		require.NoError(t, err)
 		staleServer, staleConversation := openChat(staleApp)
 		code, raw, err := acquisitionHTTPRequest(staleServer, "POST", workbenchChatBase+"/"+staleConversation.ID+"/intent", "admin", "B", uuid.NewString(), `{"content":"我有几个店铺"}`)
@@ -350,9 +368,58 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 		require.Equal(t, http.StatusOK, code, string(raw))
 		require.Contains(t, string(raw), "FAILED_BEFORE_DISPATCH")
 		require.Zero(t, sends.Load())
+		config.storeRouteChoiceOfflineTransport = nil
+		expectedEvidence := *binding.SystemOne
+		config.AuthorizeBailianStoreRouteChoice = func(_ context.Context, org string, evidence qualified.BailianSystemOneChoiceEvidence) error {
+			if !payerAdmitted.Load() || org != "B" || evidence != expectedEvidence {
+				return aiworkbench.ErrUnavailable
+			}
+			return nil
+		}
 	}
-	app, err := buildAIWorkbenchApplication(ctx, config, parent)
+	app, err := buildAIWorkbenchApplication(ctx, config, appParent)
 	require.NoError(t, err)
+	if systemOne {
+		router := app.storeRoute.Gateway.(*workbenchStoreRouter)
+		require.NotNil(t, router.choiceExecutor, "server admission installs the registered sender")
+		transport, ok := router.choiceExecutor.BaseTransport.(*http.Transport)
+		require.True(t, ok)
+		require.Nil(t, transport.Proxy)
+		require.NotNil(t, transport.DialContext)
+		require.Nil(t, transport.DialTLSContext)
+		// Keep the application-created transport and SDK. Its only dial target
+		// in the fixture is this local TLS server.
+		provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Scheme, r.URL.Host = "https", r.Host
+			res, err := choiceTransport.RoundTrip(r)
+			if err != nil {
+				http.Error(w, "invalid fixture request", http.StatusBadRequest)
+				return
+			}
+			defer res.Body.Close()
+			for name, values := range res.Header {
+				w.Header()[name] = values
+			}
+			w.WriteHeader(res.StatusCode)
+			_, _ = io.Copy(w, res.Body)
+		}))
+		t.Cleanup(provider.Close)
+		t.Cleanup(transport.CloseIdleConnections)
+		tlsConfig := provider.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+		tlsConfig.ServerName = "127.0.0.1"
+		dialer := tls.Dialer{Config: tlsConfig}
+		transport.DialTLSContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, provider.Listener.Addr().String())
+		}
+		require.Equal(t, string(governed.RouteUnavailable), (aiWorkbenchModule{application: app}).StoreRouteReadiness(ctx, "B"))
+		deniedServer, deniedConversation := openChat(app)
+		code, raw, err := acquisitionHTTPRequest(deniedServer, "POST", workbenchChatBase+"/"+deniedConversation.ID+"/intent", "admin", "B", uuid.NewString(), `{"content":"我有几个店铺"}`)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		require.Contains(t, string(raw), "FAILED_BEFORE_DISPATCH")
+		require.Zero(t, sends.Load())
+		payerAdmitted.Store(true)
+	}
 	require.Equal(t, string(governed.RouteAvailable), (aiWorkbenchModule{application: app}).StoreRouteReadiness(ctx, "B"))
 	app.scopes.storeOverview = func(context.Context, aiworkbench.Scope, storecenter.OverviewScope) (storecenter.VisibleStoreOverview, error) {
 		return storecenter.VisibleStoreOverview{}, nil
@@ -362,6 +429,23 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	const member = "member-B-admin"
 	const question = "我有几个店铺"
+	if intentOnly {
+		require.Nil(t, app.agent)
+		require.Nil(t, app.plan)
+		require.Nil(t, app.service)
+		require.False(t, (aiWorkbenchModule{application: app}).ChatTurnsReady(ctx, "B"))
+		points = app.storeRoute.Gateway.(*workbenchStoreRouter).points
+		for _, disallowed := range []string{"/turns", "/messages"} {
+			key := uuid.NewString()
+			code, raw, err := acquisitionHTTPRequest(server, "POST", path+disallowed, "admin", "B", key, `{"content":"我有几个店铺"}`)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusServiceUnavailable, code, string(raw))
+			_, found, err := app.store.ReplayStoreRoute(ctx, scope, conversation.ID, key, member, question)
+			require.NoError(t, err)
+			require.False(t, found)
+		}
+		require.Zero(t, sends.Load())
+	}
 	post := func(key string, status int) string {
 		code, body, err := acquisitionHTTPRequest(server, "POST", path+"/intent", "admin", "B", key, `{"content":"我有几个店铺"}`)
 		require.NoError(t, err)
@@ -446,15 +530,23 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 	require.Equal(t, http.StatusConflict, code, string(raw))
 	code, raw, err = acquisitionHTTPRequest(server, "POST", path+"/messages", "admin", "B", first, `{"content":"我有几个店铺"}`)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusConflict, code, string(raw))
+	if intentOnly {
+		require.Equal(t, http.StatusServiceUnavailable, code, string(raw))
+	} else {
+		require.Equal(t, http.StatusConflict, code, string(raw))
+	}
 	require.EqualValues(t, 1, sends.Load())
 
 	mode.Store(1)
 	zero := uuid.NewString()
-	code, raw, err = acquisitionHTTPRequest(server, "POST", path+"/turns", "admin", "B", zero, `{"content":"我有几个店铺"}`)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, code, string(raw))
-	require.Contains(t, string(raw), `"state":"COMPLETE"`)
+	if intentOnly {
+		require.Contains(t, post(zero, 200), `"state":"COMPLETE"`)
+	} else {
+		code, raw, err = acquisitionHTTPRequest(server, "POST", path+"/turns", "admin", "B", zero, `{"content":"我有几个店铺"}`)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		require.Contains(t, string(raw), `"state":"COMPLETE"`)
+	}
 	require.Zero(t, receipt(zero))
 	_, zeroFact := original(zero)
 	require.True(t, zeroFact.UsageKnown)
@@ -484,6 +576,11 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 	require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
 	authority.legacy.Store(false)
 	if systemOne {
+		payerAdmitted.Store(false)
+		require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
+		require.Contains(t, post(first, 200), "COMPLETE")
+		require.EqualValues(t, 3, sends.Load())
+		payerAdmitted.Store(true)
 		authority.alias.Store(true)
 		require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
 		authority.alias.Store(false)

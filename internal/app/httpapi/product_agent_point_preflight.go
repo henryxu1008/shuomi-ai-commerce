@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"gorm.io/gorm"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
@@ -19,14 +21,14 @@ func (a *productAgentApplication) checkAgentModelPoints(ctx context.Context, ide
 	if required <= 0 {
 		return agent.ErrUnavailable
 	}
-	balance, err := a.agentModelOrgPoints(ctx, identity, missingBalance)
+	balance, err := agentModelOrgPoints(ctx, a.config.PointAccountingDB, identity, missingBalance)
 	if err != nil {
 		return err
 	}
 	if balance < required {
 		return orgresource.ErrInsufficientBalance
 	}
-	member, err := a.agentModelMemberPoints(ctx, identity)
+	member, err := agentModelMemberPoints(ctx, a.config.PointAccountingDB, identity)
 	if err != nil {
 		return err
 	}
@@ -37,16 +39,20 @@ func (a *productAgentApplication) checkAgentModelPoints(ctx context.Context, ide
 }
 
 func (a *productAgentApplication) availableAgentModelPoints(ctx context.Context, identity agent.ExecutionIdentity) (int64, error) {
-	balance, err := a.agentModelOrgPoints(ctx, identity, orgresource.ErrInsufficientBalance)
+	return availableModelPoints(ctx, a.config.PointAccountingDB, identity)
+}
+
+func availableModelPoints(ctx context.Context, db *gorm.DB, identity agent.ExecutionIdentity) (int64, error) {
+	balance, err := agentModelOrgPoints(ctx, db, identity, orgresource.ErrInsufficientBalance)
 	if err != nil {
 		return 0, err
 	}
-	member, err := a.agentModelMemberPoints(ctx, identity)
+	member, err := agentModelMemberPoints(ctx, db, identity)
 	return min(balance, member), err
 }
 
-func (a *productAgentApplication) agentModelOrgPoints(ctx context.Context, identity agent.ExecutionIdentity, missingBalance error) (int64, error) {
-	repo, err := resourceadapter.NewGormRepository(a.config.PointAccountingDB, resourceadapter.TransactionConfig{})
+func agentModelOrgPoints(ctx context.Context, db *gorm.DB, identity agent.ExecutionIdentity, missingBalance error) (int64, error) {
+	repo, err := resourceadapter.NewGormRepository(db, resourceadapter.TransactionConfig{})
 	if err != nil {
 		return 0, agent.ErrUnavailable
 	}
@@ -76,8 +82,8 @@ func (a *productAgentApplication) agentModelOrgPoints(ctx context.Context, ident
 	return 0, orgresource.ErrInsufficientBalance
 }
 
-func (a *productAgentApplication) agentModelMemberPoints(ctx context.Context, identity agent.ExecutionIdentity) (int64, error) {
-	limits, err := resourceadapter.NewGormMemberLimitRepository(a.config.PointAccountingDB, resourceadapter.TransactionConfig{})
+func agentModelMemberPoints(ctx context.Context, db *gorm.DB, identity agent.ExecutionIdentity) (int64, error) {
+	limits, err := resourceadapter.NewGormMemberLimitRepository(db, resourceadapter.TransactionConfig{})
 	if err != nil {
 		return 0, agent.ErrUnavailable
 	}
