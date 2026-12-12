@@ -209,7 +209,7 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 	setAvailable := func(value int64) error {
 		return resource.owner.Exec("UPDATE saas_organization_resource_buckets SET available=? WHERE organization_id=? AND resource_type='ai_point'", value, "B").Error
 	}
-	parent.config.TextTransport = storeChoiceFixtureTransport(func(req *http.Request) (*http.Response, error) {
+	choiceTransport := storeChoiceFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		sends.Add(1)
 		raw, err := io.ReadAll(req.Body)
 		var wire map[string]json.RawMessage
@@ -247,27 +247,47 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 		DB: workbenchDB, ChatTurnsEnabled: true, AllowedOrganizationIDs: []string{"B"}, StoreRouteChoice: binding,
 		PlanningTextPolicies: map[string]governed.RoutePolicy{"B": {Profile: plannerProfile, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest}},
 	}
-	transport := parent.config.TextTransport
-	parent.config.TextTransport = nil
 	disabled, err := buildAIWorkbenchApplication(ctx, config, parent)
 	require.NoError(t, err)
 	require.Equal(t, string(governed.RouteUnavailable), (aiWorkbenchModule{application: disabled}).StoreRouteReadiness(ctx, "B"))
-	parent.config.TextTransport = transport
+	var genericSends atomic.Int32
+	parent.config.TextTransport = storeChoiceFixtureTransport(func(*http.Request) (*http.Response, error) {
+		genericSends.Add(1)
+		return nil, errors.New("general text transport must be unused")
+	})
+	openChat := func(app *aiWorkbenchApplication) (*httptest.Server, aiworkbench.Conversation) {
+		server := httptest.NewServer(buildCurrentApplicationHTTPServer(aiWorkbenchRoutes(app), deps).Handler)
+		t.Cleanup(server.Close)
+		created := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), created)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var response struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(raw, &response))
+		return server, response.Conversation
+	}
+	genericOnly, err := buildAIWorkbenchApplication(ctx, config, parent)
+	require.NoError(t, err)
+	genericServer, genericConversation := openChat(genericOnly)
+	code, raw, err := acquisitionHTTPRequest(genericServer, "POST", workbenchChatBase+"/"+genericConversation.ID+"/intent", "admin", "B", uuid.NewString(), `{"content":"我有几个店铺"}`)
+	require.NoError(t, err)
+	require.Zero(t, genericSends.Load(), "Choice must never use the general text transport")
+	require.Equal(t, http.StatusOK, code, string(raw))
+	require.Contains(t, string(raw), "FAILED_BEFORE_DISPATCH")
+	require.Equal(t, string(governed.RouteUnavailable), (aiWorkbenchModule{application: genericOnly}).StoreRouteReadiness(ctx, "B"))
+	var disabledInvocations int64
+	require.NoError(t, invocation.owner.Raw("SELECT COUNT(*) FROM public.ai_invocations").Scan(&disabledInvocations).Error)
+	require.Zero(t, disabledInvocations)
+
+	config.storeRouteChoiceOfflineTransport = choiceTransport
 	app, err := buildAIWorkbenchApplication(ctx, config, parent)
 	require.NoError(t, err)
 	require.Equal(t, string(governed.RouteAvailable), (aiWorkbenchModule{application: app}).StoreRouteReadiness(ctx, "B"))
 	app.scopes.storeOverview = func(context.Context, aiworkbench.Scope, storecenter.OverviewScope) (storecenter.VisibleStoreOverview, error) {
 		return storecenter.VisibleStoreOverview{}, nil
 	}
-	server := httptest.NewServer(buildCurrentApplicationHTTPServer(aiWorkbenchRoutes(app), deps).Handler)
-	t.Cleanup(server.Close)
-	created := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
-	code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), created)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, code, string(raw))
-	var conversation struct{ Conversation aiworkbench.Conversation }
-	require.NoError(t, json.Unmarshal(raw, &conversation))
-	path := workbenchChatBase + "/" + conversation.Conversation.ID
+	server, conversation := openChat(app)
+	path := workbenchChatBase + "/" + conversation.ID
 	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	const member = "member-B-admin"
 	const question = "我有几个店铺"
@@ -278,7 +298,7 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 		return string(body)
 	}
 	original := func(key string) (aiworkbench.StoreRouteCommand, aicapability.InvocationRecord) {
-		command, found, err := app.store.ReplayStoreRoute(ctx, scope, conversation.Conversation.ID, key, member, question)
+		command, found, err := app.store.ReplayStoreRoute(ctx, scope, conversation.ID, key, member, question)
 		require.NoError(t, err)
 		require.True(t, found)
 		fact, err := recorder.ReadModelInvocation(ctx, "B", command.InvocationID)
@@ -419,6 +439,7 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 	require.Equal(t, 200, code, string(raw))
 	require.Contains(t, string(raw), "COMPLETE")
 	require.EqualValues(t, 4, sends.Load(), "explicit store overview does not invoke Choice")
+	require.Zero(t, genericSends.Load())
 	var invocationCount int64
 	require.NoError(t, invocation.owner.Raw("SELECT COUNT(*) FROM public.ai_invocations").Scan(&invocationCount).Error)
 	require.EqualValues(t, 4, invocationCount)

@@ -20,6 +20,7 @@ type workbenchStoreRouter struct {
 	executor            *governed.Executor
 	allowed             map[string]bool
 	choice              storeRouteChoiceResolver
+	choiceExecutor      *governed.Executor
 	choiceOrganizations map[string]bool
 }
 

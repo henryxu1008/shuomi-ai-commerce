@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"sync"
 	"time"
@@ -50,8 +51,10 @@ type AIWorkbenchDependencies struct {
 	PlanningTextPolicies   map[string]governed.RoutePolicy
 	StoreRouteTextPolicies map[string]governed.RoutePolicy
 	StoreRouteChoice       *routeconfiguration.StoreRouteChoiceBinding
-	storeRouteChoice       storeRouteChoiceResolver
 	ChatIntentTextPolicies map[string]governed.RoutePolicy
+
+	// Only the isolated in-package composition supplies this sender.
+	storeRouteChoiceOfflineTransport http.RoundTripper
 }
 
 type aiWorkbenchApplication struct {
@@ -282,7 +285,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	for org := range cfg.StoreRouteTextPolicies {
 		storeRouteAllowed[org] = true
 	}
-	router := &workbenchStoreRouter{app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed, choice: cfg.storeRouteChoice}
+	router := &workbenchStoreRouter{app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed}
 	if cfg.StoreRouteChoice != nil {
 		binding := *cfg.StoreRouteChoice
 		if !binding.Valid() {
@@ -296,6 +299,11 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		}
 		router.choice = func(ctx context.Context, org string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
 			return a.config.PlatformChannels.QualifyStoreRouteChoice(ctx, org, binding)
+		}
+		if cfg.storeRouteChoiceOfflineTransport != nil {
+			router.choiceExecutor = &governed.Executor{
+				Ledger: a.config.Ledger, Admission: a.textAdmission, BaseTransport: cfg.storeRouteChoiceOfflineTransport,
+			}
 		}
 	}
 	app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: router}

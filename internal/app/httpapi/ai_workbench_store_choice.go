@@ -57,11 +57,11 @@ func (a *aiWorkbenchApplication) storeChoiceSelected(org string) bool {
 // The existing application can supply an admitted isolated route. Startup
 // does not publish a production Choice route or derive one from a text route.
 func (p *workbenchStoreRouter) resolveStoreRouteChoice(ctx context.Context, organization string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
-	if p.choice == nil || !p.choiceSelected(organization) || p.executor == nil || p.executor.Admission == nil || p.executor.BaseTransport == nil ||
+	if p.choice == nil || !p.choiceSelected(organization) || p.choiceExecutor == nil || p.choiceExecutor.Admission == nil ||
 		!p.app.admittedOrganization(organization) {
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
-	ledger, ok := p.executor.Ledger.(interface{ SharedPlatformDispatchPrepared(context.Context) bool })
+	ledger, ok := p.choiceExecutor.Ledger.(interface{ SharedPlatformDispatchPrepared(context.Context) bool })
 	if !ok || !ledger.SharedPlatformDispatchPrepared(ctx) {
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
@@ -98,7 +98,7 @@ func (p *workbenchStoreRouter) admitStoreRouteChoice(ctx context.Context, scope 
 }
 
 func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, command aiworkbench.StoreRouteCommand, profile aicapability.ModelProfile) (aiworkbench.StoreRoute, error) {
-	if p.choice == nil || p.executor == nil || p.app.agent == nil {
+	if p.choice == nil || p.choiceExecutor == nil || p.app.agent == nil {
 		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
 	}
 	scope := command.Scope
@@ -106,7 +106,7 @@ func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, comma
 	if err != nil {
 		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
 	}
-	answer, err := p.executor.GenerateStoreRouteChoice(ctx, identity, command.InputHash, governed.StoreRouteChoiceAdmission{
+	answer, err := p.choiceExecutor.GenerateStoreRouteChoice(ctx, identity, command.InputHash, governed.StoreRouteChoiceAdmission{
 		Resolve: func(ctx context.Context) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
 			return p.resolveStoreRouteChoice(ctx, scope.OrganizationID)
 		},
