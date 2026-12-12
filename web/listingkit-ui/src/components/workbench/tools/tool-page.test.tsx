@@ -327,8 +327,12 @@ it("specialists without enterprise membership record versioned progress", async 
   fireEvent.change(screen.getByLabelText("真实处理进度 / 关闭原因"), {
     target: { value: "正在核实采集范围" },
   });
+  // The textarea already contains the note; only the timeline proves it was saved.
+  const storedNote = { selector: "li > p" };
+  expect(screen.queryByText("正在核实采集范围", storedNote)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "记录进度" }));
-  await screen.findByText("正在核实采集范围");
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(await screen.findByText("正在核实采集范围", storedNote)).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(new Headers(writes[0].headers).get("If-Match")).toBe('"1"');
   expect(new Headers(writes[0].headers).get("X-Expected-Organization-ID")).toBe(
