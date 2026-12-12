@@ -30,7 +30,7 @@ for (const width of [1440, 390]) {
       if (url.pathname === "/api/workbench/context") return json({
         user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",
         selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",
-        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.task.read"],capabilities:{}}],
+        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.task.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":false}}],
       });
       if (url.pathname === "/api/workbench/tasks") return json({tasks:[task],next:""});
       if (url.pathname === `/api/workbench/tasks/${id}`) return json({task});
@@ -53,7 +53,10 @@ for (const width of [1440, 390]) {
     await expect(dialog.getByRole("heading",{name:"Original task"})).toBeVisible();
     await expect(dialog.getByRole("heading",{name:"任务详情",exact:true})).toBeFocused();
     expect(await dialog.evaluate(element=>element.matches(":modal"))).toBe(true);
-    expect(await dialog.boundingBox()).toEqual(expect.objectContaining(width===390?{x:0,y:0,width:390,height:800}:{width:920}));
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    expect(Math.round(box!.width)).toBe(width===390?390:920);
+    if (width===390) expect([box!.x,box!.y,box!.height].map(Math.round)).toEqual([0,0,800]);
     await expect(page).toHaveURL(origin+"/workbench/ai/tasks");
     const href = `/workbench/ai/chat/${conversationId}?sourceMessage=${messageId}&beforeSource=2`;
     await expect(dialog.getByRole("link",{name:"查看原消息"})).toHaveAttribute("href",href);
