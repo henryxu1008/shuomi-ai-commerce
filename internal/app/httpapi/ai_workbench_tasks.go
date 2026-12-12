@@ -115,6 +115,10 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 			return false
 		}
 	}
+	if request.RuntimeVersion.UsesNativeContentADK() && request.ContentSelection.TitleOnly() && a.formalTitleSelected(scope.OrganizationID) {
+		current, _, err := a.currentFormalTitle(ctx, scope.OrganizationID)
+		return err == nil && current == snapshot.ExecutionModelProfile
+	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
 	if request.RuntimeVersion.UsesNativeContentADK() {
 		if agentconfig.IsNativeTextWorkbenchPrompt(request.PromptVersion) {
@@ -246,6 +250,13 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 				} else if errors.Is(budgetErr, aiworkbench.ErrRevisionMismatch) || errors.Is(budgetErr, aicapability.ErrTextBudgetInsufficient) {
 					view.Reason = "EXECUTION_LIMITS_CHANGED"
 				}
+			}
+		}
+		if !request.RuntimeVersion.UsesNativeContentADK() && task.ScheduledOccurrenceID == "" && (view.CanStart || view.CanResume) {
+			retired, err := a.retiredAcquisitionTitle(ctx, scope, request.WorkbenchContextRef, request.Binding.ContextKind, request.ContentSelection)
+			if retired || err != nil {
+				view.CanStart, view.CanResume = false, false
+				view.Reason = "EXECUTION_PROFILE_UNAVAILABLE"
 			}
 		}
 		view.CanReview = projection.CanReview && view.ProductDetailsAvailable && found && agentRunReviewable(run.State)
@@ -674,6 +685,15 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 			}
 		}
 		if !request.RuntimeVersion.UsesNativeContentADK() {
+			if task.ScheduledOccurrenceID == "" {
+				retired, err := a.retiredAcquisitionTitle(ctx, scope, request.WorkbenchContextRef, request.Binding.ContextKind, request.ContentSelection)
+				if err != nil {
+					return false, err
+				}
+				if retired {
+					return false, aiworkbench.ErrProposalStale
+				}
+			}
 			if err := a.checkTaskBudgetStart(ctx, scope, request, false); err != nil {
 				return false, err
 			}

@@ -74,6 +74,10 @@ func newBailianWorkbenchFixture(t *testing.T, secrets credential.SecretReader) *
 	meta := (credential.Metadata{OrganizationID: credential.PlatformOwner, ConnectionID: id, BaseURL: endpoint + "/compatible-mode/v1",
 		Provider: credential.BailianResponsesProvider, Channel: credential.BailianResponsesChannel, Region: credential.BailianResponsesRegion,
 		Revision: 1, Enabled: true, KeyPresent: true}).WithIdentity()
+	if usesFormalAcquisitionTitleFixture(t) {
+		meta.Account = nativeTitleFixturePayer
+		meta = meta.WithIdentity()
+	}
 	price, err := d.FreezePlatformPrices(d.PlatformPricesInput{Prices: []d.PublishedModelPrice{{
 		ID: "fixture-price", PlatformConnectionID: id, Provider: "qwen", Model: credential.BailianResponsesModel,
 		Channel: meta.Channel, Region: meta.Region, ServiceType: "standard-sync", Currency: "CNY", UsageVersion: aicapability.ReferenceTextTotalsV1,

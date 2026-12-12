@@ -203,7 +203,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
 	nativeBailianDiagnostics := strings.HasPrefix(t.Name(), "TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger")
-	nativeBailianTitle := nativeBailianDiagnostics || t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger"
+	nativeBailianTitle := nativeBailianDiagnostics || t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger" || usesFormalAcquisitionTitleFixture(t)
 	nativeTitle := nativeBailianTitle || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
 	nativeSellingPoints := strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/")
 	nativeDescription := strings.HasPrefix(t.Name(), "TestNativeDescriptionUsesWorkbenchAndDirectLedger/")
@@ -864,7 +864,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.AssetDB = nil
 		settings.TextPolicies = nil
 	}
-	if nativeTitle {
+	if usesFormalAcquisitionTitleFixture(t) {
+		settings.BailianAcquisitionTitle = formalAcquisitionTitleFixtureBinding()
+	} else if nativeTitle {
 		settings.nativeTitle = &isolatedNativeContentConfig{
 			sendPolicy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
 				return aicapability.SharedPlatformSendPolicy{

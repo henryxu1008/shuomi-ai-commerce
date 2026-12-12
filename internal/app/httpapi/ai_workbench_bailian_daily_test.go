@@ -341,6 +341,21 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 			Text                json.RawMessage
 		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
+		if isAcquisitionTitleRetirementFixture(t) && strings.Contains(wire.Input, directContentFixtureMessage) {
+			n := calls.Add(1)
+			answer := `{"mode":"READY","text":"Prepare the selected saved product content for review."}`
+			if strings.Contains(wire.Instructions, "CLARIFY") {
+				if len(wire.Text) == 0 {
+					answer = `{"mode":"READY","assistant_text":"Review the English title plan.","goal_summary":"Prepare the selected saved product content for review."}`
+				}
+			} else {
+				// The negative transport response provides no usable candidate.
+				// An unintended old SDK attempt remains observable and inert.
+				answer = "Synthetic model response for an unexpected retired-route send."
+			}
+			payload := fmt.Sprintf(`{"id":"cutover-prep-%d","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":180,"output_tokens":45,"total_tokens":225}}`, n, answer)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(payload))}, nil
+		}
 		if strings.Contains(t.Name(), "/normal-confirmed-v9") && strings.Contains(wire.Input, directContentFixtureMessage) {
 			require.Equal(t, "none", wire.Reasoning.Effort)
 			require.GreaterOrEqual(t, wire.MaxOutput, 16)

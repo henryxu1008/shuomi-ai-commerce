@@ -1,0 +1,288 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	qualification "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+const formalAcquisitionTitleFixture = "TestFormalBailianAcquisitionTitleHTTP/"
+const formalAcquisitionTitleRevision = "fixture-acquisition-title-purpose"
+
+func usesFormalAcquisitionTitleFixture(t *testing.T) bool {
+	return strings.HasPrefix(t.Name(), formalAcquisitionTitleFixture) && !isAcquisitionTitleRetirementFixture(t)
+}
+
+func formalAcquisitionTitleFixtureBinding() *qualification.BailianAcquisitionTitleBinding {
+	return &qualification.BailianAcquisitionTitleBinding{OrganizationID: "B", Revision: formalAcquisitionTitleRevision}
+}
+
+func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
+	binding agent.Binding, calls, plannerCalls *atomic.Int32,
+) {
+	t.Helper()
+	org := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+	base, err := app.agent.selectTitleProfile(ctx, org.OrganizationID)
+	require.NoError(t, err)
+	channels := app.agent.config.PlatformChannels
+	fixture := channels.Reader.(*descriptionPilotFixture)
+	management, err := credential.NewManagement(fixture, nil, nil)
+	require.NoError(t, err)
+	channels.Management = management.WithRegistrations(fixture, nil)
+	scope := qualification.BailianAcquisitionTitleScope()
+	routeStore, err := routestore.New(db)
+	require.NoError(t, err)
+	reader := acquisitionTitleFixtureReader{title: routeStore, original: fixture}
+	if strings.HasSuffix(t.Name(), "/withdrawn-after-claim") {
+		reader.withdrawn = func(ctx context.Context) (bool, error) {
+			var count int64
+			err := db.WithContext(ctx).Table("ai_invocations").Where("shared_dispatch_account=?", nativeTitleFixturePayer).Count(&count).Error
+			return count != 0, err
+		}
+	}
+	channels.Reader = reader
+	expectedRevision := qualification.NoRevision
+	approval := qualification.BailianAcquisitionTitleApproval{
+		Enabled: true, OrganizationID: org.OrganizationID, Operation: aicapability.OperationProductContentDecision,
+		ContextKind: "acquisition", TargetLanguage: "en-US", TitleOnly: true, Profile: nativeTitleExecutionProfile(base),
+		PriceID: "fixture-price", ValidUntil: time.Now().Add(time.Hour),
+		Policy: aicapability.SharedPlatformSendPolicy{
+			Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
+		},
+	}
+	approve := func(approval qualification.BailianAcquisitionTitleApproval) {
+		key := uuid.NewString()
+		revision, err := routeStore.Publish(ctx, qualification.Command{
+			Scope: scope, ActorID: "synthetic-platform-maintainer", Key: key, Fingerprint: key,
+			Input:          qualification.Input{ExpectedRevision: expectedRevision},
+			AuthorizeWrite: func(context.Context) error { return nil },
+		}, func(qualification.CredentialReader, string) (qualification.Payload, error) {
+			return qualification.Payload{BailianAcquisitionTitleApproval: &approval}, nil
+		})
+		require.NoError(t, err)
+		if expectedRevision == qualification.NoRevision {
+			app.agent.config.BailianAcquisitionTitle.Revision = revision.ID
+		}
+		expectedRevision = revision.ID
+	}
+	call := func(method, path, key, body string, expected int) []byte {
+		t.Helper()
+		status, raw, err := acquisitionHTTPRequest(server, method, path, org.ActorID, org.OrganizationID, key, body)
+		require.NoError(t, err)
+		require.Equal(t, expected, status, string(raw))
+		return raw
+	}
+	create := workbenchCreateFixtureBody(t, server, org.ActorID, org.OrganizationID, aiworkbench.ScopeSelection{Kind: "general"}, false)
+	var opened struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), create, 200), &opened))
+	chatPath := workbenchChatBase + "/" + opened.Conversation.ID
+	body, err := json.Marshal(workbenchMessageBody{
+		Content:       "Write an English title using the saved facts. Keep the original product name.",
+		BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
+		TaskSelection: &aiworkbench.TaskSelection{
+			Subject:    aiworkbench.Subject{Kind: binding.ContextKind, ID: binding.ContextID, CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID},
+			Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
+		},
+	})
+	require.NoError(t, err)
+	initial := snapshotOwnedChannelPointLedger(t, db)
+	key := uuid.NewString()
+	if strings.HasSuffix(t.Name(), "/wrong-purpose") {
+		approval.Operation = aicapability.OperationAIWorkbenchStoreRoute
+		approve(approval)
+		call("POST", chatPath+"/messages", key, string(body), 503)
+		_, err := app.store.GetCommand(ctx, org, key)
+		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+		require.Zero(t, calls.Load())
+		require.Zero(t, plannerCalls.Load())
+		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+		return
+	}
+	approve(approval)
+	var planned struct {
+		ProposalID string
+		Proposal   workbenchProposalCard
+	}
+	require.NoError(t, json.Unmarshal(call("POST", chatPath+"/messages", key, string(body), 200), &planned))
+	require.True(t, planned.Proposal.ExecutionAuthorized)
+	require.Empty(t, planned.Proposal.MaximumMicropoints)
+	require.Zero(t, planned.Proposal.MaximumCostMicros)
+	cmd, err := app.store.GetCommand(ctx, org, key)
+	require.NoError(t, err)
+	require.True(t, cmd.DirectContentAccepted())
+	require.Zero(t, calls.Load())
+	require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+	confirmPath := chatPath + "/proposals/" + planned.ProposalID + "/confirm"
+	confirmation := uuid.NewString()
+	if strings.HasSuffix(t.Name(), "/withdrawn") {
+		approve(qualification.BailianAcquisitionTitleApproval{})
+		var page struct{ Proposals []workbenchProposalCard }
+		require.NoError(t, json.Unmarshal(call("GET", chatPath, "", "", 200), &page))
+		require.Len(t, page.Proposals, 1)
+		require.False(t, page.Proposals[0].ExecutionAuthorized)
+		call("POST", confirmPath, confirmation, "", 503)
+		_, found, err := app.store.LookupTask(ctx, org, opened.Conversation.ID, planned.ProposalID, confirmation)
+		require.NoError(t, err)
+		require.False(t, found)
+		require.Zero(t, calls.Load())
+		require.Zero(t, plannerCalls.Load())
+		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+		return
+	}
+	var confirmed struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(call("POST", confirmPath, confirmation, "", 200), &confirmed))
+	if reader.withdrawn != nil {
+		claimed, err := reader.withdrawn(ctx)
+		require.NoError(t, err)
+		require.True(t, claimed)
+		require.NotEmpty(t, confirmed.Task.ID)
+		require.False(t, confirmed.Task.CanReview)
+		require.Zero(t, calls.Load())
+		require.Zero(t, plannerCalls.Load())
+		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+		require.Contains(t, string(call("POST", confirmPath, confirmation, "", 200)), confirmed.Task.ID)
+		require.Zero(t, calls.Load())
+		return
+	}
+	require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
+	require.EqualValues(t, 1, calls.Load())
+	require.Zero(t, plannerCalls.Load())
+	var pointOps []string
+	require.NoError(t, db.Table("saas_organization_resource_operations").Where("organization_id=? AND operation_type LIKE 'model_point_%'", org.OrganizationID).
+		Pluck("operation_type", &pointOps).Error)
+	require.Equal(t, []string{"model_point_actual_finalize"}, pointOps)
+	after := snapshotOwnedChannelPointLedger(t, db)
+	approve(qualification.BailianAcquisitionTitleApproval{})
+	require.Contains(t, string(call("POST", confirmPath, confirmation, "", 200)), confirmed.Task.ID)
+	require.EqualValues(t, 1, calls.Load())
+	require.Equal(t, after, snapshotOwnedChannelPointLedger(t, db))
+}
+
+type acquisitionTitleFixtureReader struct {
+	title     qualification.CurrentReader
+	original  qualification.CurrentReader
+	withdrawn func(context.Context) (bool, error)
+}
+
+func (r acquisitionTitleFixtureReader) Current(ctx context.Context, scope qualification.Scope) (qualification.Revision, error) {
+	if scope == qualification.BailianAcquisitionTitleScope() {
+		if r.withdrawn != nil {
+			stopped, err := r.withdrawn(ctx)
+			if err != nil {
+				return qualification.Revision{}, err
+			}
+			if stopped {
+				return qualification.Revision{}, qualification.ErrNotFound
+			}
+		}
+		return r.title.Current(ctx, scope)
+	}
+	return r.original.Current(ctx, scope)
+}
+
+func isAcquisitionTitleRetirementFixture(t *testing.T) bool {
+	return strings.HasPrefix(t.Name(), formalAcquisitionTitleFixture) && strings.HasSuffix(t.Name(), "/legacy-confirmation")
+}
+
+func checkPendingLegacyAcquisitionTitleAtNativeCutover(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
+	acquisitionID string, calls *atomic.Int32,
+) {
+	t.Helper()
+	owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+	require.True(t, ok)
+	binding, err := app.agent.currentAcquisitionBinding(ctx, identity, acquisitionID, "product")
+	require.NoError(t, err)
+	require.Nil(t, app.agent.config.nativeTitle)
+	request := func(method, path, key, body string) (int, []byte) {
+		t.Helper()
+		status, raw, e := acquisitionHTTPRequest(server, method, path, owner.ActorID, owner.OrganizationID, key, body)
+		require.NoError(t, e)
+		return status, raw
+	}
+	type proposalResponse struct {
+		ProposalID string
+		Proposal   workbenchProposalCard
+	}
+	message, err := json.Marshal(workbenchMessageBody{
+		Content: directContentFixtureMessage, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
+		TaskSelection: &aiworkbench.TaskSelection{
+			Subject:    aiworkbench.Subject{Kind: binding.ContextKind, ID: binding.ContextID, CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID},
+			Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
+		},
+	})
+	require.NoError(t, err)
+	newLegacyProposal := func() (string, proposalResponse) {
+		t.Helper()
+		create := workbenchCreateFixtureBody(t, server, owner.ActorID, owner.OrganizationID, aiworkbench.ScopeSelection{Kind: "general"}, false)
+		status, raw := request("POST", workbenchChatBase, uuid.NewString(), create)
+		require.Equal(t, 200, status, string(raw))
+		var made struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(raw, &made))
+		path := workbenchChatBase + "/" + made.Conversation.ID
+		key := uuid.NewString()
+		status, raw = request("POST", path+"/messages", key, string(message))
+		require.Equal(t, 200, status, string(raw))
+		var plan proposalResponse
+		require.NoError(t, json.Unmarshal(raw, &plan))
+		require.NotEmpty(t, plan.ProposalID)
+		command, err := app.store.GetCommand(ctx, owner, key)
+		require.NoError(t, err)
+		require.NotEmpty(t, command.PlannerInvocationID)
+		saved, err := app.store.GetProposal(ctx, owner, plan.ProposalID)
+		require.NoError(t, err)
+		require.False(t, saved.UsesNativeContentExecution())
+		return made.Conversation.ID, plan
+	}
+
+	oldChat, oldProposal := newLegacyProposal()
+	oldKey := uuid.NewString()
+	oldPath := workbenchChatBase + "/" + oldChat + "/proposals/" + oldProposal.ProposalID + "/confirm"
+	status, raw := request("POST", oldPath, oldKey, "")
+	require.Equal(t, 200, status, string(raw))
+	var original struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(raw, &original))
+	require.NotEmpty(t, original.Task.ID)
+
+	pendingChat, pendingProposal := newLegacyProposal()
+	pendingKey := uuid.NewString()
+	pendingPath := workbenchChatBase + "/" + pendingChat + "/proposals/" + pendingProposal.ProposalID + "/confirm"
+	initialCalls := calls.Load()
+	initialLedger := snapshotOwnedChannelPointLedger(t, db)
+	// Only a test stand-in for a deliberate selection. This exposes no operator
+	// configuration and leaves the runtime and payer unavailable.
+	app.agent.config.BailianAcquisitionTitle = formalAcquisitionTitleFixtureBinding()
+	defer func() { app.agent.config.BailianAcquisitionTitle = nil }()
+
+	status, raw = request("POST", oldPath, oldKey, "")
+	require.Equal(t, 200, status, string(raw))
+	require.Contains(t, string(raw), original.Task.ID)
+	require.Equal(t, initialCalls, calls.Load())
+	require.Equal(t, initialLedger, snapshotOwnedChannelPointLedger(t, db))
+
+	status, raw = request("POST", pendingPath, pendingKey, "")
+	_, found, err := app.store.LookupTask(ctx, owner, pendingChat, pendingProposal.ProposalID, pendingKey)
+	require.NoError(t, err)
+	t.Logf("old confirmation after selection: status=%d task_created=%t sdk_delta=%d ledger_unchanged=%t", status, found, calls.Load()-initialCalls,
+		maps.Equal(initialLedger, snapshotOwnedChannelPointLedger(t, db)))
+	require.True(t, status == 409 || status == 503, "pending legacy proposal accepted: status=%d body=%s", status, raw)
+	require.False(t, found)
+	require.Equal(t, initialCalls, calls.Load())
+	require.Equal(t, initialLedger, snapshotOwnedChannelPointLedger(t, db))
+}

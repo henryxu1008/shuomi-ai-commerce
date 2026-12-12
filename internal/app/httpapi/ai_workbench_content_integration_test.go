@@ -531,6 +531,14 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.Equal(t, status, code, string(raw))
 		return raw
 	}
+	if isAcquisitionTitleRetirementFixture(t) {
+		checkPendingLegacyAcquisitionTitleAtNativeCutover(t, actor, f.owner, app, server, operationID, calls)
+		return
+	}
+	if usesFormalAcquisitionTitleFixture(t) {
+		testFormalAcquisitionTitleHTTP(t, actor, f.owner, app, server, binding, calls, planningCalls)
+		return
+	}
 	if a.config.nativeTitle != nil {
 		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, f.grants, app, a, server, call, binding, calls)
 		return

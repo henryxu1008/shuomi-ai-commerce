@@ -14,6 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	qualification "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -88,9 +89,10 @@ type ProductAgentDependencies struct {
 	TitlePilotOperator *TitlePilotOperator `json:"-"`
 	titlePilotApproval titlePilotApproval
 	// An isolated title assembly selects this route independently of payer readiness.
-	nativeTitle         *isolatedNativeContentConfig
-	nativeSellingPoints *isolatedNativeContentConfig
-	nativeDescription   *isolatedNativeContentConfig
+	BailianAcquisitionTitle *qualification.BailianAcquisitionTitleBinding
+	nativeTitle             *isolatedNativeContentConfig
+	nativeSellingPoints     *isolatedNativeContentConfig
+	nativeDescription       *isolatedNativeContentConfig
 }
 
 type isolatedNativeContentConfig struct {

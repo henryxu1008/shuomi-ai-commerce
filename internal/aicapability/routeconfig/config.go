@@ -49,7 +49,7 @@ func (s Scope) Valid() bool {
 		return false
 	}
 	if s.OrganizationID == credential.PlatformOwner {
-		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() || s == PlatformProductImagePlanningDefaultScope() || s == BailianStoreRouteChoiceApprovalScope() {
+		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() || s == PlatformProductImagePlanningDefaultScope() || s == BailianStoreRouteChoiceApprovalScope() || s == BailianAcquisitionTitleScope() {
 			return true
 		}
 		if digest, ok := strings.CutPrefix(s.Capability, bailianVerificationPrefix); ok {
@@ -166,6 +166,7 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
+	BailianAcquisitionTitleApproval     *BailianAcquisitionTitleApproval `json:"bailianAcquisitionTitleApproval,omitempty"`
 	BailianStoreRouteChoiceApproval     *BailianStoreRouteChoiceApproval `json:"bailianStoreRouteChoiceApproval,omitempty"`
 	PlatformProductImagePlanningDefault *PlatformProductImageDefault     `json:"platformProductImagePlanningDefault,omitempty"`
 	BailianVerification                 *BailianVerification             `json:"bailianVerification,omitempty"`

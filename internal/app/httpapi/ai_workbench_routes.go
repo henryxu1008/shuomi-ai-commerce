@@ -419,6 +419,11 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	if p.UsesNativeContentExecution() {
 		return a.nativeContentProposalCard(ctx, p, i, profile, card)
 	}
+	if retired, err := a.retiredAcquisitionTitle(ctx, p.Scope, p.WorkbenchContextRef, p.ContextKind, p.ContentSelection); retired || err != nil {
+		card.ExecutionAuthorized = false
+		card.ModeUnavailableReason = "PLANNING_FORMAT_RETIRED"
+		return card
+	}
 	expectedLimits := a.agent.config.Limits
 	if modelErr == nil {
 		card.SellingPointsCount = p.ContentSelection.SellingPointsCount
