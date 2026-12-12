@@ -133,15 +133,16 @@ func (s *PlatformChannels) verifySharedBailian(ctx context.Context, connection, 
 	if target.meta != meta {
 		return BailianVerificationView{}, d.ErrConflict
 	}
-	followUp := operation != "" && mode == d.BailianSellingPointsContentVerificationMode && generationV2 &&
-		scope == sellerVerificationVersionScope(target, operation, d.BailianSellingPointsContentFollowUpVersion)
-	if followUp {
-		version = d.BailianSellingPointsContentFollowUpVersion
-		previous, err := s.sellingPointsPreviousAttempt(ctx, target)
-		if err != nil || previous == nil {
-			return BailianVerificationView{}, d.ErrConflict
+	if err := s.checkLegacyBailianContentHold(ctx, target); err != nil {
+		return BailianVerificationView{}, err
+	}
+	if operation != "" && scope != sellerVerificationScope(target, mode) {
+		if mode == d.BailianSellingPointsContentVerificationMode && generationV2 &&
+			scope == sellerVerificationVersionScope(target, operation, d.BailianSellingPointsContentFollowUpVersion) {
+			// A historic v2 receipt may be read or recovered above. This isolation
+			// slice has no payer-owner migration that can close the prior v1 UNKNOWN.
+			return BailianVerificationView{}, aicapability.ErrSharedPlatformSendStopped
 		}
-	} else if operation != "" && scope != sellerVerificationScope(target, mode) {
 		return BailianVerificationView{}, d.ErrConflict
 	}
 	policy, err := shared.ResolvePolicy(ctx, connection, meta.Reference)
@@ -180,11 +181,8 @@ func (s *PlatformChannels) verifySharedBailian(ctx context.Context, connection, 
 		if readErr != nil || current.ID != revision || targetErr != nil || fresh != target {
 			return aicapability.SharedPlatformSendPolicy{}, d.ErrConflict
 		}
-		if followUp {
-			previous, err := s.sellingPointsPreviousAttempt(active, fresh)
-			if err != nil || previous == nil {
-				return aicapability.SharedPlatformSendPolicy{}, d.ErrConflict
-			}
+		if err := s.checkLegacyBailianContentHold(active, fresh); err != nil {
+			return aicapability.SharedPlatformSendPolicy{}, err
 		}
 		live, err := shared.ResolvePolicy(active, connection, meta.Reference)
 		if err != nil || live != policy {
@@ -193,7 +191,7 @@ func (s *PlatformChannels) verifySharedBailian(ctx context.Context, connection, 
 		return live, nil
 	}
 	for sharedBailianSlot(head.Payload.BailianVerification) != 0 && call.Err() == nil {
-		head, err = s.sendSharedBailian(call, head, actor, member, meta.BaseURL, secret.APIKey, policy, operation, followUp, check)
+		head, err = s.sendSharedBailian(call, head, actor, member, meta.BaseURL, secret.APIKey, policy, operation, check)
 		if errors.Is(err, aicapability.ErrPlatformVerificationPayerBusy) || errors.Is(err, d.ErrConflict) {
 			return read()
 		}
@@ -262,7 +260,7 @@ func (s *PlatformChannels) persistSharedBailian(ctx context.Context, previous d.
 }
 
 func (s *PlatformChannels) sendSharedBailian(ctx context.Context, head d.Revision, actor string, member bailianVerificationMember,
-	endpoint, apiKey string, policy aicapability.SharedPlatformSendPolicy, operation aicapability.Operation, followUp bool,
+	endpoint, apiKey string, policy aicapability.SharedPlatformSendPolicy, operation aicapability.Operation,
 	check func(context.Context, string) (aicapability.SharedPlatformSendPolicy, error),
 ) (d.Revision, error) {
 	record := head.Payload.BailianVerification
@@ -319,7 +317,7 @@ func (s *PlatformChannels) sendSharedBailian(ctx context.Context, head d.Revisio
 		return gateErr
 	}
 	observation := governed.VerifySharedBailian(ctx, endpoint, apiKey, record.Mode == d.BailianShortTaskVerificationMode,
-		record.Mode == d.BailianProductPlanningVerificationMode, slot == 2, followUp, operation, s.SharedBailianVerification.Transport, claim)
+		record.Mode == d.BailianProductPlanningVerificationMode, slot == 2, operation, s.SharedBailianVerification.Transport, claim)
 	if !acknowledged {
 		if pending.ID != "" && errors.Is(gateErr, aicapability.ErrPlatformVerificationPayerBusy) {
 			_, err := s.persistSharedBailian(ctx, pending, actor, "busy-"+pending.ID, "", func(next *d.BailianVerification, _ string) {

@@ -2,6 +2,7 @@ package productagentruntime
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -78,6 +79,21 @@ func (l *contendedVerificationLedger) RecordInvocation(ctx context.Context, fact
 }
 
 func TestBailianVerificationResumesCappedThroughSharedPostgres(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		output int
+		status string
+	}{
+		{"expected output limit", 32, "verified"},
+		{"trusted output overrun", 60, "not-verified"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testBailianVerificationResumesCapped(t, test.output, test.status)
+		})
+	}
+}
+
+func testBailianVerificationResumesCapped(t *testing.T, output int, status string) {
 	f := newPrepareFixture(t, "run")
 	ctx := t.Context()
 	_, err := PrepareRun(ctx, f.db)
@@ -154,7 +170,7 @@ func TestBailianVerificationResumesCappedThroughSharedPostgres(t *testing.T) {
 				}
 				body := `{"id":"normal-response","model":"qwen4-max","store":false,"background":false,"service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"SHUOMI-OK"}]}],"usage":{"input_tokens":77,"output_tokens":4,"total_tokens":81}}`
 				if strings.Contains(string(wire), `"max_output_tokens":32`) {
-					body = `{"id":"capped-response","model":"qwen4-max","store":false,"background":false,"service_tier":"default","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"input_tokens":77,"output_tokens":32,"total_tokens":109}}`
+					body = fmt.Sprintf(`{"id":"capped-response","model":"qwen4-max","store":false,"background":false,"service_tier":"default","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"input_tokens":77,"output_tokens":%d,"total_tokens":%d}}`, output, 77+output)
 				}
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}),
@@ -212,12 +228,48 @@ func TestBailianVerificationResumesCappedThroughSharedPostgres(t *testing.T) {
 	require.NoError(t, <-results)
 	got, err = service.BailianVerification(ctx, connection, false)
 	require.NoError(t, err)
-	require.Equal(t, "verified", got.Status)
+	require.Equal(t, status, got.Status)
 	require.EqualValues(t, 2, sends.Load())
-	require.EqualValues(t, 1730, got.Capped.ReferenceCostMicros)
+	require.EqualValues(t, output, got.Capped.OutputTokens)
+	require.EqualValues(t, 770+output*30, got.Capped.ReferenceCostMicros)
 	found, err = replica.HasInvocationID(ctx, cappedID)
 	require.NoError(t, err)
 	require.True(t, found)
+	cappedClaim, err := routes.Receipt(ctx, scope, "claim-"+blocked.ID)
+	require.NoError(t, err)
+	lease := cappedClaim.Payload.BailianVerification.SharedAttempt.Pending
+	actual, found, err := replica.FindPlatformVerificationInvocation(ctx, lease.Organization, lease.Member, cappedID, lease.WireHash)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, actual.UsageKnown)
+	require.Equal(t, output, actual.CompletionTokens)
+	require.Equal(t, status == "verified", actual.PlatformVerification.Passed)
+	var observedAt time.Time
+	require.NoError(t, f.db.Raw("SELECT shared_usage_observed_at FROM public.ai_invocations WHERE invocation_id = ?", cappedID).Scan(&observedAt).Error)
+	require.False(t, observedAt.IsZero())
+	if output > 32 {
+		fullUsage := *actual.BillableUsage
+		fullUsage.InputText += 77
+		fullUsage.OutputText += 4
+		cost, err := actual.OfficialTariff.SettlementMicropoints(fullUsage)
+		require.NoError(t, err)
+		atObservedLimit := policy
+		atObservedLimit.ActualLimitMicropoints = cost
+		next := actual
+		evidence := *actual.PlatformVerification
+		evidence.Sent, evidence.Passed = false, false
+		next.PlatformVerification = &evidence
+		next.ConfigurationVersion = "after-overrun"
+		next.InvocationID = aicapability.PlatformVerificationInvocationID(evidence.Reference, next.ConfigurationVersion, next.PromptVersion, next.Attempt)
+		next.InputHash = strings.Repeat("f", 64)
+		next.Outcome, next.FinishedAt = aicapability.InvocationDispatched, time.Time{}
+		next.UsageKnown, next.BillableUsage = false, nil
+		next.PromptTokens, next.CompletionTokens, next.TotalTokens, next.ProviderRequestID = 0, 0, 0, ""
+		claimed, err := replica.ClaimSharedPlatformDispatch(ctx, next, atObservedLimit,
+			func(context.Context) (aicapability.SharedPlatformSendPolicy, error) { return atObservedLimit, nil })
+		require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped)
+		require.False(t, claimed)
+	}
 	_, err = service.VerifyBailian(second, connection, "second-admin", 1, false, auth)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, sends.Load())

@@ -79,6 +79,29 @@ func (s *PlatformChannels) sellingPointsPreviousAttempt(ctx context.Context, tar
 	return &BailianSellingPointsPreviousAttempt{VerificationReference: scope.Capability, Status: record.Status}, nil
 }
 
+// Legacy RouteConfig receipts predate the shared Invocation gate. Do not
+// infer that one of these attempts is clear merely because the ledger is empty.
+func (s *PlatformChannels) checkLegacyBailianContentHold(ctx context.Context, target bailianVerificationTarget) error {
+	const mode = d.BailianSellingPointsContentVerificationMode
+	operation, version := d.BailianSellingPointsProbe(mode)
+	scope := sellerVerificationScope(target, mode)
+	revision, err := s.Reader.Current(ctx, scope)
+	if errors.Is(err, d.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !matchesSellingPointsRevision(revision, target, mode, operation, version) {
+		return d.ErrUnavailable
+	}
+	record := revision.Payload.BailianVerification
+	if record.SharedAttempt == nil && (record.Status == "checking" || record.Status == "unconfirmed") {
+		return aicapability.ErrSharedPlatformSendStopped
+	}
+	return nil
+}
+
 func (s *PlatformChannels) BailianSellingPointsVerification(ctx context.Context, connection, mode, reference string, generationV2 bool) (BailianVerificationView, error) {
 	if operation, _ := d.BailianSellingPointsProbe(mode); operation == "" || !credential.IsRegisteredConnection(connection) {
 		return BailianVerificationView{}, d.ErrInvalid
@@ -101,7 +124,14 @@ func (s *PlatformChannels) BailianSellingPointsVerification(ctx context.Context,
 			return BailianVerificationView{}, readErr
 		}
 		if previous != nil {
-			scope = sellerVerificationVersionScope(target, aicapability.OperationProductContentDecision, d.BailianSellingPointsContentFollowUpVersion)
+			followUp := sellerVerificationVersionScope(target, aicapability.OperationProductContentDecision, d.BailianSellingPointsContentFollowUpVersion)
+			if s.SharedBailianVerification == nil {
+				scope = followUp
+			} else if _, err := s.Reader.Current(ctx, followUp); err == nil {
+				scope = followUp
+			} else if !errors.Is(err, d.ErrNotFound) {
+				return BailianVerificationView{}, err
+			}
 		}
 	}
 	return s.sellingPointsVerificationView(ctx, connection, mode, scope, &target, generationV2)
@@ -154,7 +184,7 @@ func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, co
 		if readErr != nil && view.Status == "not-started" {
 			return BailianVerificationView{}, readErr
 		}
-		if previous != nil {
+		if previous != nil && s.SharedBailianVerification == nil {
 			quote.VerificationVersion = 2
 			view.Quote, view.PreviousAttempt = quote, previous
 		} else if view.Status == "not-started" {

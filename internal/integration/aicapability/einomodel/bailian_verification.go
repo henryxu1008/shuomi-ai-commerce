@@ -32,14 +32,17 @@ type bailianVerificationWireGateKey struct{}
 
 // VerifySharedBailian runs the existing fixed probe through the supplied transport.
 // claim runs after the guard has validated the actual SDK request bytes.
-func VerifySharedBailian(ctx context.Context, endpoint, key string, shortTask, planning, capped, followUp bool,
+func VerifySharedBailian(ctx context.Context, endpoint, key string, shortTask, planning, capped bool,
 	sellingPoints aicapability.Operation, transport http.RoundTripper, claim func(context.Context, string) error,
 ) BailianVerificationObservation {
+	if ctx == nil || claim == nil || transport == nil {
+		return BailianVerificationObservation{}
+	}
 	ctx = context.WithValue(ctx, bailianVerificationWireGateKey{}, claim)
 	gate := func(context.Context) error { return nil } // The wire gate owns this probe's final admission.
 	switch {
 	case sellingPoints != "":
-		return verifyBailianSellingPointsResponse(ctx, endpoint, key, sellingPoints, followUp, transport, gate)
+		return verifyBailianSellingPointsResponse(ctx, endpoint, key, sellingPoints, false, transport, gate)
 	case planning:
 		return verifyBailianProductPlanningResponse(ctx, endpoint, key, transport, gate)
 	default:
@@ -172,7 +175,7 @@ func runBailianVerification(ctx context.Context, endpoint, key, policy, system, 
 	guard, err := NewGuardedClient(GuardConfig{Adapter: cfg.Adapter, ProviderID: cfg.ProviderID, AdapterPolicyVersion: cfg.AdapterPolicyVersion,
 		BillingUsageVersion: aicapability.ReferenceTextTotalsV1, Endpoint: endpoint, ModelID: cfg.ModelID,
 		MaximumOutputTokens: limit, MaximumRequestBytes: requestLimit, MaximumResponseBytes: 32 << 10, Timeout: timeout,
-		ProductPlanning: productPlanning, ProjectSellingPoints: sellingPoints}, transport, gate)
+		ProductPlanning: productPlanning, ProjectSellingPoints: sellingPoints, platformProbeMetering: wireGate != nil}, transport, gate)
 	if err != nil {
 		return nil, BailianVerificationObservation{}
 	}
@@ -183,7 +186,7 @@ func runBailianVerification(ctx context.Context, endpoint, key, policy, system, 
 	if id := guard.ProviderRequestID(); len(id) <= 128 && !strings.ContainsAny(id, "\r\n\t") {
 		result.RequestID = id
 	}
-	if err != nil || !usage.Known || usage.PromptTokens < 1 || usage.PromptTokens > BailianVerificationInputBound || usage.CompletionTokens < 1 {
+	if err != nil || !usage.Known || usage.PromptTokens < 1 || usage.PromptTokens > BailianVerificationInputBound || usage.CompletionTokens < 1 || usage.CompletionTokens > limit {
 		return nil, result
 	}
 	result.UsageKnown, result.InputTokens, result.OutputTokens = true, usage.PromptTokens, usage.CompletionTokens

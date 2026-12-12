@@ -167,6 +167,7 @@ type GuardConfig struct {
 	visionText                 *boundVisionText    `json:"-"`
 	responsesInput             *boundVisionText    `json:"-"`
 	approvedResponseWireDigest string
+	platformProbeMetering      bool
 	skillAuthoringDirectOpenAI bool
 	Logger                     *logrus.Entry `json:"-"`
 	Adapter                    AdapterKind
