@@ -57,6 +57,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
 )
 
 const offlineDeskDirection = "Show the actual cable clip holding two charging cables on the edge of a home-office desk."
@@ -103,11 +104,13 @@ type offlineImageChain struct {
 	vision           atomic.Int32
 	workerVision     atomic.Int32
 	beforeVisionSend func(context.Context)
+	sharedUsageLimit atomic.Int64
 	visionTimeout    atomic.Bool
 	planVariant      atomic.Int32
 	planningAttempts sync.Map
 	sends            atomic.Int32
 	lookups          atomic.Int32
+	providerTasks    sync.Map
 	output           []byte
 }
 
@@ -202,8 +205,9 @@ func (f *offlineImageChain) AuthorizeAcceptedImageLookup(ctx context.Context, in
 		RunScope:     imageagent.RunScope{TenantID: id.TenantID, OwnerUserID: id.UserID, RunID: input.RunID},
 		PlanRevision: input.PlanRevision, SlotID: input.Slot.ID, Attempt: input.Attempt,
 	}
+	run, accepted := f.providerTasks.Load(fact.ProviderTask.ID)
 	if fact.Intent.Identity != effect || fact.Intent.MemberID != id.MemberID ||
-		fact.ProviderTask.ID != "offline-flare-desk-original" || fact.TerminalProofDigest() != "" {
+		!accepted || run != input.RunID || fact.TerminalProofDigest() != "" {
 		return imageagent.ErrRevisionConflict
 	}
 	return nil
@@ -212,8 +216,8 @@ func (f *offlineImageChain) AuthorizeAcceptedImageLookup(ctx context.Context, in
 type offlineImageConfig struct {
 	imageMemberConfigurationReader
 	interruptFirstHandoff atomic.Bool
-	snapshot              agentconfig.ImageConfigurationSnapshot
-	receipt               *agentconfig.ImageRunAdmissionReceipt
+	snapshots             sync.Map
+	receipts              sync.Map
 }
 
 func (*offlineImageConfig) ReadAgent(context.Context, agent.Scope, string) (agentconfig.OrganizationAgent, error) {
@@ -234,17 +238,22 @@ func (c *offlineImageConfig) PrepareImageConfiguration(_ context.Context, input 
 		RequestKey: input.RequestKey, ContextID: input.ContextID, RunID: input.RunID, TargetPlatform: input.TargetPlatform, SourceDigest: input.SourceDigest, InputDigest: input.InputDigest,
 		Parameters: input.Derived.Parameters, ParametersDigest: offlineHash(encoded), Epoch: "1", AgentVersion: agentconfig.ImageAgentVersion, HardLimits: input.HardLimits,
 		ExpectedModeRevision: input.ExpectedModeRevision, Derived: input.Derived, ModeSnapshotRef: agent.ModeSnapshotRef{Kind: agent.ExecutionModeSnapshotKind, ID: input.RequestKey, Digest: strings.Repeat("c", 64)}}
-	c.snapshot = snapshot
+	c.snapshots.Store(snapshot.Ref(), snapshot)
 	return snapshot, nil
 }
-func (c *offlineImageConfig) LoadImageConfiguration(context.Context, agent.Scope, agent.ConfigurationSnapshotRef) (agentconfig.ImageConfigurationSnapshot, error) {
-	return c.snapshot, nil
+func (c *offlineImageConfig) LoadImageConfiguration(_ context.Context, scope agent.Scope, ref agent.ConfigurationSnapshotRef) (agentconfig.ImageConfigurationSnapshot, error) {
+	snapshot, found := c.snapshots.Load(ref)
+	if !found || snapshot.(agentconfig.ImageConfigurationSnapshot).Scope != scope {
+		return agentconfig.ImageConfigurationSnapshot{}, agentconfig.ErrNotFound
+	}
+	return snapshot.(agentconfig.ImageConfigurationSnapshot), nil
 }
-func (c *offlineImageConfig) ReadImageRunAdmission(context.Context, agent.Scope, agent.ConfigurationSnapshotRef) (agentconfig.ImageRunAdmissionReceipt, error) {
-	if c.receipt == nil {
+func (c *offlineImageConfig) ReadImageRunAdmission(_ context.Context, scope agent.Scope, ref agent.ConfigurationSnapshotRef) (agentconfig.ImageRunAdmissionReceipt, error) {
+	receipt, found := c.receipts.Load(ref)
+	if !found || receipt.(agentconfig.ImageRunAdmissionReceipt).Command.Scope != scope {
 		return agentconfig.ImageRunAdmissionReceipt{}, agentconfig.ErrNotFound
 	}
-	return *c.receipt, nil
+	return receipt.(agentconfig.ImageRunAdmissionReceipt), nil
 }
 func (c *offlineImageConfig) AdmitImageRun(_ context.Context, cmd agentconfig.ImageRunAdmissionCommand, _ agentconfig.ImageRunLimits) (agentconfig.ImageRunAdmissionReceipt, error) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -254,8 +263,8 @@ func (c *offlineImageConfig) AdmitImageRun(_ context.Context, cmd agentconfig.Im
 		return receipt, err
 	}
 	receipt.Digest = offlineHash(raw)
-	c.receipt = &receipt
-	return receipt, nil
+	original, _ := c.receipts.LoadOrStore(cmd.Snapshot, receipt)
+	return original.(agentconfig.ImageRunAdmissionReceipt), nil
 }
 
 type offlineVisionRoute struct {
@@ -355,15 +364,20 @@ func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 func (f *offlineImageChain) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
-	f.sends.Add(1)
 	_, onImageQueue := chain1temporal.OrganizationActivityAttempt(ctx)
 	require.True(f.t, onImageQueue)
 	require.Contains(f.t, prompt, offlineDeskDirection)
 	require.Equal(f.t, [][]byte{f.photos["front"]}, sources)
-	return "offline-flare-desk-original", nil
+	id := fmt.Sprintf("offline-flare-desk-%d", f.sends.Add(1))
+	run := aiidentity.FromContext(ctx).AgentRunID
+	require.NotEmpty(f.t, run)
+	f.providerTasks.Store(id, run)
+	return id, nil
 }
-func (f *offlineImageChain) LookupProductImage(_ context.Context, id string) (imageagent.ProviderUsageImageResult, error) {
-	require.Equal(f.t, "offline-flare-desk-original", id)
+func (f *offlineImageChain) LookupProductImage(ctx context.Context, id string) (imageagent.ProviderUsageImageResult, error) {
+	run, known := f.providerTasks.Load(id)
+	require.True(f.t, known)
+	require.Equal(f.t, aiidentity.FromContext(ctx).AgentRunID, run)
 	if f.lookups.Add(1) == 1 {
 		return imageagent.ProviderUsageImageResult{}, context.DeadlineExceeded
 	}
@@ -454,7 +468,9 @@ func (f *offlineImageChain) newGeneration(commercial *gorm.DB, repo imageagent.R
 			return f.LookupProductImage(ctx, task)
 		},
 		ReadProviderOutput: func(_ context.Context, in imageagent.SlotExecutionInput, fact imageagent.GenerationFact) (imageagent.SlotGeneratedOutput, error) {
-			require.Equal(t, "offline-flare-desk-original", fact.ProviderTask.ID)
+			run, accepted := f.providerTasks.Load(fact.ProviderTask.ID)
+			require.True(t, accepted)
+			require.Equal(t, in.RunID, run)
 			require.Equal(t, imageagent.GenerationSucceeded, fact.State)
 			return imageagent.SlotGeneratedOutput{SlotID: in.Slot.ID, Attempt: in.Attempt, SourceAssetID: in.Slot.SourceAssetIDs[0],
 				Assets: []imageagent.GeneratedAsset{{Bytes: f.output, ContentType: "image/png", Width: 1024, Height: 1024,
@@ -495,10 +511,14 @@ func testProductImageOfflineFullDelivery(t *testing.T, shared bool) {
 	require.NoError(t, imagestore.AutoMigrateOrganizationScope(db))
 	require.NoError(t, assetstore.InstallSourceApprovalSchema(db))
 	require.NoError(t, assetstore.InstallImageDeliverySchema(ctx, db))
-	require.NoError(t, db.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1','org','ai_point',20000000,0,0,now(),now())").Error)
+	funding := int64(20_000_000)
+	if shared {
+		funding = 35_000_000
+	}
+	require.NoError(t, db.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1','org','ai_point',?,0,0,now(),now())", funding).Error)
 	limits, err := resourceadapter.NewGormMemberLimitRepository(db, resourceadapter.TransactionConfig{})
 	require.NoError(t, err)
-	_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{OrganizationID: "org", MemberID: "member", ActorID: "actor", OperationID: "offline-member-limit", UnitVersion: aicapability.AIPointMicrounitV1, Target: 20_000_000})
+	_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{OrganizationID: "org", MemberID: "member", ActorID: "actor", OperationID: "offline-member-limit", UnitVersion: aicapability.AIPointMicrounitV1, Target: funding})
 	require.NoError(t, err)
 	store, err := workstore.New(db)
 	require.NoError(t, err)
@@ -592,13 +612,16 @@ func testProductImageOfflineFullDelivery(t *testing.T, shared bool) {
 	payer := aicapability.SharedPlatformSendPolicy{Account: "offline-beijing-payer", Window: time.Hour,
 		ActualLimitMicropoints: 20_000_000, MaxInFlight: 1}
 	if shared {
+		fixture.sharedUsageLimit.Store(payer.ActualLimitMicropoints)
 		fixture.runtime.sharedImagePlanningPolicy = func(ctx context.Context, input aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
 			qualified, err := route.ReadPolicy(ctx, governed.RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation})
 			if err != nil || !input.DirectImagePlanning || qualified.Profile != input.Profile ||
 				qualified.CredentialOwner != credential.PlatformOwner || !qualified.Profile.BailianProductVisionProfile() {
 				return aicapability.SharedPlatformSendPolicy{}, aicapability.ErrSharedPlatformSendStopped
 			}
-			return payer, nil
+			current := payer
+			current.ActualLimitMicropoints = fixture.sharedUsageLimit.Load()
+			return current, nil
 		}
 		// Inspect the committed claim in the synthetic provider call itself.
 		fixture.beforeVisionSend = func(ctx context.Context) {
@@ -725,30 +748,7 @@ func testProductImageOfflineFullDelivery(t *testing.T, shared bool) {
 	require.Equal(t, "ready", advanced.Progress)
 	require.Equal(t, view.Plan.Slots, advanced.Plan.Slots)
 
-	var previews []string
-	for i := range view.Plan.Slots {
-		res := request(http.MethodPost, "/preview", deliveryRequestBody{Spec: asset.ImageDeliveryBatchSpec, Slots: view.Plan.Slots, Slot: &i})
-		require.Equal(t, http.StatusOK, res.Code)
-		require.Equal(t, "image/png", res.Header().Get("Content-Type"))
-		digest := res.Header().Get("X-Image-Delivery-Preview")
-		require.NotEmpty(t, digest)
-		previews = append(previews, digest)
-	}
-	reviewed := readView(request(http.MethodPost, "/tasks/"+task.ID+"/review", deliveryRequestBody{PreviewDigests: previews}))
-	require.True(t, reviewed.ReviewRecorded)
-	require.NotNil(t, reviewed.Delivery)
-	require.Equal(t, asset.DeliveryReady, reviewed.Delivery.State)
-	require.Len(t, reviewed.Delivery.Manifest.Files, 4)
-	after := readView(request(http.MethodGet, "/tasks/"+task.ID, deliveryRequestBody{}))
-	require.Equal(t, reviewed.Delivery, after.Delivery)
-	download := request(http.MethodGet, "/actions/"+reviewed.Delivery.ActionID+"/download", deliveryRequestBody{})
-	require.Equal(t, http.StatusOK, download.Code)
-	require.Equal(t, "application/zip", download.Header().Get("Content-Type"))
-	require.Equal(t, reviewed.Delivery.Manifest.SHA256, offlineHash(download.Body.Bytes()))
-	for i, id := range []string{"front", "adhesive", "size"} {
-		require.Equal(t, offlineHash(fixture.photos[id]), reviewed.Delivery.Manifest.Files[i].InputSHA256)
-	}
-	require.Equal(t, offlineHash(fixture.output), reviewed.Delivery.Manifest.Files[3].InputSHA256)
+	reviewed := reviewOfflineImageDelivery(t, task.ID, view, fixture, request, readView)
 
 	visionFact, err := ledger.ReadModelInvocation(ctx, "org", aiworkbench.ImagePlanningInvocationID(task.ID))
 	require.NoError(t, err)
@@ -761,7 +761,7 @@ func testProductImageOfflineFullDelivery(t *testing.T, shared bool) {
 	require.NoError(t, err)
 	generationFact, err := repo.(imageagent.GenerationFactRepository).ReadGenerationFact(ctx, imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(run.Run), PlanRevision: run.Plan.Revision, SlotID: slot.ID, Attempt: 1})
 	require.NoError(t, err)
-	require.Equal(t, "offline-flare-desk-original", generationFact.ProviderTask.ID)
+	require.Equal(t, "offline-flare-desk-1", generationFact.ProviderTask.ID)
 	require.EqualValues(t, 1, generationFact.Success.BillableUsage.OutputImageItems)
 	require.EqualValues(t, 621240, visionCharge)
 	require.True(t, generationFact.Intent.UsesDirectSettlement())
@@ -914,6 +914,39 @@ FOR EACH ROW EXECUTE FUNCTION ai_workbench.reject_offline_image_plan()`).Error)
 			assertOfflineImageDebits(t, db, int64(index+6), total+int64(index+4)*visionCharge)
 		})
 	}
+}
+
+func reviewOfflineImageDelivery(t *testing.T, taskID string, view imageDeliveryTaskView, fixture *offlineImageChain,
+	request func(string, string, deliveryRequestBody) *httptest.ResponseRecorder,
+	readView func(*httptest.ResponseRecorder) imageDeliveryTaskView,
+) imageDeliveryTaskView {
+	t.Helper()
+	require.Len(t, view.Plan.Slots, 4)
+	var previews []string
+	for index := range view.Plan.Slots {
+		res := request(http.MethodPost, "/preview", deliveryRequestBody{Spec: asset.ImageDeliveryBatchSpec, Slots: view.Plan.Slots, Slot: &index})
+		require.Equal(t, http.StatusOK, res.Code)
+		require.Equal(t, "image/png", res.Header().Get("Content-Type"))
+		digest := res.Header().Get("X-Image-Delivery-Preview")
+		require.NotEmpty(t, digest)
+		previews = append(previews, digest)
+	}
+	reviewed := readView(request(http.MethodPost, "/tasks/"+taskID+"/review", deliveryRequestBody{PreviewDigests: previews}))
+	require.True(t, reviewed.ReviewRecorded)
+	require.NotNil(t, reviewed.Delivery)
+	require.Equal(t, asset.DeliveryReady, reviewed.Delivery.State)
+	require.Len(t, reviewed.Delivery.Manifest.Files, 4)
+	after := readView(request(http.MethodGet, "/tasks/"+taskID, deliveryRequestBody{}))
+	require.Equal(t, reviewed.Delivery, after.Delivery)
+	download := request(http.MethodGet, "/actions/"+reviewed.Delivery.ActionID+"/download", deliveryRequestBody{})
+	require.Equal(t, http.StatusOK, download.Code)
+	require.Equal(t, "application/zip", download.Header().Get("Content-Type"))
+	require.Equal(t, reviewed.Delivery.Manifest.SHA256, offlineHash(download.Body.Bytes()))
+	for index, id := range []string{"front", "adhesive", "size"} {
+		require.Equal(t, offlineHash(fixture.photos[id]), reviewed.Delivery.Manifest.Files[index].InputSHA256)
+	}
+	require.Equal(t, offlineHash(fixture.output), reviewed.Delivery.Manifest.Files[3].InputSHA256)
+	return reviewed
 }
 
 func assertOfflineImageDebits(t *testing.T, db *gorm.DB, debitCount, total int64) {

@@ -81,23 +81,66 @@ func runSharedImagePayerCases(t *testing.T, test offlineSharedImagePayerCase) {
 	}
 	assertObserved(test.visionID)
 
-	t.Run("unresolved text stops vision before send or charge", func(t *testing.T) {
-		claimed, err := claimText(text, test.payer)
-		require.NoError(t, err)
-		require.True(t, claimed)
-		task := start()
-		waitBlocked(task)
+	assertNoNewVision := func(t *testing.T, task aiworkbench.BusinessTask) {
+		t.Helper()
 		exists, err := ledger.HasInvocationID(ctx, aiworkbench.ImagePlanningInvocationID(task.ID))
 		require.NoError(t, err)
 		require.False(t, exists, "an explicitly refused shared claim must not create a vision invocation")
 		require.EqualValues(t, 1, test.fixture.vision.Load())
 		require.EqualValues(t, 1, test.fixture.sends.Load())
 		assertOfflineImageDebits(t, test.db, 2, test.total)
+	}
+
+	t.Run("shared usage threshold ends the task without a vision claim", func(t *testing.T) {
+		test.fixture.sharedUsageLimit.Store(test.visionCharge)
+		defer test.fixture.sharedUsageLimit.Store(test.payer.ActualLimitMicropoints)
+		task := start()
+		waitBlocked(task)
+		assertNoNewVision(t, task)
+	})
+
+	t.Run("temporarily busy payer resumes the same photo delivery task", func(t *testing.T) {
+		claimed, err := claimText(text, test.payer)
+		require.NoError(t, err)
+		require.True(t, claimed)
+		task := start()
+		intent, _, err := aiworkbench.DecodeImageTaskIntent(task.ExecutionRequest)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			return test.fixture.planningAttempt(task.ID) >= 2
+		}, 8*time.Second, 100*time.Millisecond, "the same authorized task must keep waiting")
+		state, err := test.queue.Read(ctx, productImagePlanningJob(task, intent))
+		require.NoError(t, err)
+		require.Equal(t, imagetemporal.ProductImagePlanningPending, state)
+		assertNoNewVision(t, task)
 		// This synthetic sibling never reached a provider.
 		closed := text
 		closed.Outcome, closed.UsageKnown, closed.FinishedAt = aicapability.InvocationFailed, true, time.Now().UTC()
 		closed.ErrorCode = "rejected_before_dispatch"
 		require.NoError(t, ledger.RecordInvocation(ctx, closed))
+		var ready imageDeliveryTaskView
+		require.Eventually(t, func() bool {
+			ready = test.readView(test.request(http.MethodGet, "/tasks/"+task.ID, deliveryRequestBody{}))
+			return ready.Progress == "ready"
+		}, 30*time.Second, 150*time.Millisecond)
+		require.Equal(t, task.ID, ready.TaskID)
+		require.NotNil(t, ready.Plan)
+		require.Len(t, ready.Plan.Slots, 4)
+		require.NotNil(t, ready.Plan.Slots[3].Material.Candidate)
+		run, accepted := test.fixture.providerTasks.Load("offline-flare-desk-2")
+		require.True(t, accepted)
+		require.Equal(t, ready.Plan.Slots[3].Material.Candidate.RunID, run)
+		id := aiworkbench.ImagePlanningInvocationID(task.ID)
+		fact, err := ledger.ReadModelInvocation(ctx, test.scope.OrganizationID, id)
+		require.NoError(t, err)
+		require.Equal(t, task.ID, fact.BusinessTaskID)
+		require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+		assertObserved(id)
+		reviewOfflineImageDelivery(t, task.ID, ready, test.fixture, test.request, test.readView)
+		assertOfflineImageTaskActions(t, test.db, task.ID, intent.Key)
+		require.EqualValues(t, 2, test.fixture.vision.Load())
+		require.EqualValues(t, 2, test.fixture.sends.Load())
+		assertOfflineImageDebits(t, test.db, 4, 2*test.total)
 	})
 
 	t.Run("trusted bad vision output settles and counts toward the same payer", func(t *testing.T) {
@@ -116,11 +159,11 @@ func runSharedImagePayerCases(t *testing.T, test offlineSharedImagePayerCase) {
 		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 		advanced := test.readView(test.request(http.MethodPost, "/tasks/"+task.ID+"/advance", deliveryRequestBody{}))
 		require.Equal(t, task.ID, advanced.TaskID)
-		require.EqualValues(t, 2, test.fixture.vision.Load())
-		require.EqualValues(t, 1, test.fixture.sends.Load())
-		assertOfflineImageDebits(t, test.db, 3, test.total+test.visionCharge)
+		require.EqualValues(t, 3, test.fixture.vision.Load())
+		require.EqualValues(t, 2, test.fixture.sends.Load())
+		assertOfflineImageDebits(t, test.db, 5, 2*test.total+test.visionCharge)
 		atLimit := test.payer
-		atLimit.ActualLimitMicropoints = 2 * test.visionCharge
+		atLimit.ActualLimitMicropoints = 3 * test.visionCharge
 		next := text
 		next.InvocationID = "offline-shared-next-after-usage"
 		claimed, err := claimText(next, atLimit)
@@ -150,9 +193,9 @@ func runSharedImagePayerCases(t *testing.T, test offlineSharedImagePayerCase) {
 		require.False(t, claimed)
 		advanced := test.readView(test.request(http.MethodPost, "/tasks/"+task.ID+"/advance", deliveryRequestBody{}))
 		require.Equal(t, task.ID, advanced.TaskID)
-		require.EqualValues(t, 3, test.fixture.vision.Load())
-		require.EqualValues(t, 1, test.fixture.sends.Load())
-		assertOfflineImageDebits(t, test.db, 3, test.total+test.visionCharge)
+		require.EqualValues(t, 4, test.fixture.vision.Load())
+		require.EqualValues(t, 2, test.fixture.sends.Load())
+		assertOfflineImageDebits(t, test.db, 5, 2*test.total+test.visionCharge)
 
 		next := text
 		next.InvocationID = "offline-shared-next-while-unknown"
