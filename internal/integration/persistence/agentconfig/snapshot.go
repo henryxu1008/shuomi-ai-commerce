@@ -52,8 +52,8 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 		return request.ContentSelection.Absent() && request.Binding.Valid() && (request.Binding.ContextKind == "listing-target-record" || request.Binding.ContextKind == agent.CandidateRulesContextKind) && request.Binding.TargetPlatform == "shein" && request.PolicyVersion == agentconfig.MaterialsPolicyVersion && request.PromptVersion == agentconfig.MaterialsPromptVersion
 	}
 	if id == agentconfig.ContentAgentID {
-		if request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
-			return request.PolicyVersion == reviewproposal.ContentPolicyVersion && agentconfig.NativeSellingPointsWorkbenchRequest(request)
+		if agentconfig.IsNativeTextWorkbenchPrompt(request.PromptVersion) {
+			return request.PolicyVersion == reviewproposal.ContentPolicyVersion && agentconfig.NativeTextWorkbenchRequest(request)
 		}
 		return request.ContentSelection.Valid() && request.PolicyVersion == reviewproposal.ContentPolicyVersion && agentconfig.ValidContentPrompt(request.PromptVersion, request.WorkbenchContextRef) && (request.Binding.TargetPlatform == "product" || agentconfig.Platform(request.Binding.TargetPlatform))
 	}
@@ -64,7 +64,7 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 }
 
 func validProjectSellingPointsConfiguration(id string, request agent.Request, profile aicapability.ModelProfile, baseID string, template *agentconfig.TemplateRef) bool {
-	if request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
+	if agentconfig.IsNativeTextWorkbenchPrompt(request.PromptVersion) {
 		return id == agentconfig.ContentAgentID && baseID == "" && template == nil &&
 			agentconfig.NativeContentWorkbenchConfiguration(request, profile)
 	}

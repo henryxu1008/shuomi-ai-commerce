@@ -90,6 +90,7 @@ type ProductAgentDependencies struct {
 	// An isolated title assembly selects this route independently of payer readiness.
 	nativeTitle         *isolatedNativeContentConfig
 	nativeSellingPoints *isolatedNativeContentConfig
+	nativeDescription   *isolatedNativeContentConfig
 }
 
 type isolatedNativeContentConfig struct {

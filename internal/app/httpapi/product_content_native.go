@@ -33,6 +33,10 @@ func (a *productAgentApplication) isolatedNativeSellingPointsAvailable() bool {
 	return a.config.nativeSellingPoints != nil && a.config.nativeSellingPoints.sendPolicy != nil && a.isolatedNativeContentSendReady()
 }
 
+func (a *productAgentApplication) isolatedNativeDescriptionAvailable() bool {
+	return a.config.nativeDescription != nil && a.config.nativeDescription.sendPolicy != nil && a.isolatedNativeContentSendReady()
+}
+
 func (a *productAgentApplication) isolatedNativeContentSendReady() bool {
 	ledger, ok := a.config.Ledger.(interface{ DirectSettlementPrepared() bool })
 	_, shared := a.config.Ledger.(aicapability.SharedPlatformDispatchClaimer)
@@ -46,6 +50,9 @@ func (a *productAgentApplication) nativeContentAvailable(selection reviewproposa
 	if selection.SellingPointsOnly() {
 		return a.isolatedNativeSellingPointsAvailable()
 	}
+	if selection.DescriptionOnly() {
+		return a.isolatedNativeDescriptionAvailable()
+	}
 	return a.isolatedNativeTitleAvailable()
 }
 
@@ -58,15 +65,22 @@ func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.Mo
 	return profile
 }
 
-func nativeSellingPointsExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
+func nativeTextExecutionProfile(base aicapability.ModelProfile, prompt string) aicapability.ModelProfile {
 	profile := agentconfig.ScopedContentProfile(base)
 	if profile.AdapterPolicyVersion != governed.BailianResponsesPolicy ||
 		profile.PromptVersion != agentconfig.BailianScopedContentPromptVersion ||
 		profile.OutputSchemaVersion != agentconfig.ContentActionVersion {
 		return aicapability.ModelProfile{}
 	}
-	profile.PromptVersion = agentconfig.NativeSellingPointsPromptVersion
-	profile.OutputSchemaVersion = agentconfig.NativeSellingPointsOutputSchemaVersion
+	switch prompt {
+	case agentconfig.NativeSellingPointsPromptVersion:
+		profile.OutputSchemaVersion = agentconfig.NativeSellingPointsOutputSchemaVersion
+	case agentconfig.NativeDescriptionPromptVersion:
+		profile.OutputSchemaVersion = agentconfig.NativeDescriptionOutputSchemaVersion
+	default:
+		return aicapability.ModelProfile{}
+	}
+	profile.PromptVersion = prompt
 	return profile
 }
 
@@ -75,12 +89,16 @@ func (a *productAgentApplication) nativeContentProfile(ctx context.Context, org 
 	if err != nil {
 		return aicapability.ModelProfile{}, err
 	}
-	if selection.SellingPointsOnly() {
-		profile := nativeSellingPointsExecutionProfile(base)
-		if agentconfig.NativeSellingPointsProfile(profile) {
-			return profile, nil
-		}
-	} else if profile := nativeTitleExecutionProfile(base); agentconfig.NativeTitleProfile(profile) {
+	var profile aicapability.ModelProfile
+	switch {
+	case selection.SellingPointsOnly():
+		profile = nativeTextExecutionProfile(base, agentconfig.NativeSellingPointsPromptVersion)
+	case selection.DescriptionOnly():
+		profile = nativeTextExecutionProfile(base, agentconfig.NativeDescriptionPromptVersion)
+	case selection.TitleOnly():
+		profile = nativeTitleExecutionProfile(base)
+	}
+	if agentconfig.NativeTextWorkbenchProfile(profile) || agentconfig.NativeTitleProfile(profile) {
 		return profile, nil
 	}
 	return aicapability.ModelProfile{}, aiworkbench.ErrUnavailable
@@ -153,8 +171,8 @@ func (x workbenchExecution) prepareNativeContent(ctx context.Context, p aiworkbe
 	}
 	scope := agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}
 	prompt := agentconfig.ScopedContentPromptVersion
-	if p.UsesNativeSellingPointsExecution() {
-		prompt = agentconfig.NativeSellingPointsPromptVersion
+	if agentconfig.IsNativeTextWorkbenchPrompt(profile.PromptVersion) {
+		prompt = profile.PromptVersion
 	}
 	request := agent.Request{
 		Key: key, Binding: binding, WorkbenchContextRef: p.WorkbenchContextRef, GoalSummary: p.GoalSummary,
@@ -208,9 +226,13 @@ func (p *workbenchPlanner) acceptNativeContent(ctx context.Context, frozen *aiwo
 	}
 	goal := "按已选商品资料生成待审核的英文标题。"
 	assistantText := "已准备好英文标题方案。确认后生成标题，结果会先交给你审核。"
-	if selection.SellingPointsOnly() {
+	switch {
+	case selection.SellingPointsOnly():
 		goal = "按已选商品资料生成待审核的卖点。"
 		assistantText = "已准备好卖点方案。确认后生成卖点，结果会先交给你审核。"
+	case selection.DescriptionOnly():
+		goal = "按已选商品资料生成待审核的商品描述。"
+		assistantText = "已准备好商品描述方案。确认后生成描述，结果会先交给你审核。"
 	}
 	proposal := &aiworkbench.ExecutionProposal{
 		Scope: frozen.Owner, ConversationID: frozen.ConversationID, Kind: aiworkbench.ContentTaskKind, GoalSummary: goal,
@@ -292,17 +314,20 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 		return nil
 	}
 	admission := governed.NativeProductContentAdmission{AdmitSpend: admitSpend, BeforeSend: beforeSend, ValidateTerminal: validateTerminal}
-	if snap.Request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
-		if source != nil {
-			return nil, agent.ErrModelNotDispatched
-		}
+	switch snap.Request.PromptVersion {
+	case agentconfig.NativeSellingPointsPromptVersion:
 		admission.Policy = a.config.nativeSellingPoints.sendPolicy
-	} else {
+	case agentconfig.NativeDescriptionPromptVersion:
+		admission.Policy = a.config.nativeDescription.sendPolicy
+	default:
 		admission.Policy = a.config.nativeTitle.sendPolicy
 		if agentconfig.BailianNativeTitleProfile(snap.ExecutionModelProfile) &&
 			(len(messages) != 2 || !nativeTitleNeedsSourceDiagnostics(in)) {
 			source = nil
 		}
+	}
+	if agentconfig.IsNativeTextWorkbenchPrompt(snap.Request.PromptVersion) && source != nil {
+		return nil, agent.ErrModelNotDispatched
 	}
 	reply, err := executor.GenerateNativeProductContent(ctx, aicapability.TextInputIdentity{
 		OrganizationID: member.OrganizationID, ActorID: member.ActorID, MemberID: member.MemberID, AgentRunID: in.AgentRunID,
@@ -385,7 +410,7 @@ func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context,
 // its matching terminal receipt. An empty or partial owner read proves nothing.
 func canResumeWorkbenchContent(run agent.State, receipts []workbenchContentUsageReceipt) bool {
 	if run.Phase != agent.Interrupted || run.PendingInvocationID != "" || len(receipts) == 0 ||
-		nativeSellingPointsNeedsEvidence(run) {
+		nativeTextNeedsEvidence(run) {
 		return false
 	}
 	original := make(map[string]bool, len(run.History))
@@ -411,9 +436,9 @@ func canResumeWorkbenchContent(run agent.State, receipts []workbenchContentUsage
 	return sent == 0
 }
 
-// A single-round selling-points request is bound to the original saved facts.
+// Single-round text requests are bound to the original saved facts.
 // After supplying the missing facts, the seller starts from the new version.
-func nativeSellingPointsNeedsEvidence(run agent.State) bool {
-	return run.Request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion &&
+func nativeTextNeedsEvidence(run agent.State) bool {
+	return agentconfig.IsNativeTextWorkbenchPrompt(run.Request.PromptVersion) &&
 		run.Phase == agent.Interrupted && run.PendingInvocationID == "" && len(run.Unresolved) != 0
 }

@@ -209,9 +209,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if before == 0 {
 		verificationQuote = a.previewContentVerification(ctx, conversation)
 	}
-	var directContentAvailable, nativeSellingPointsAvailable bool
+	var contentAvailability directContentAvailability
 	if !quoteOnly && !controlledChat && before == 0 {
-		directContentAvailable, nativeSellingPointsAvailable = a.directProductContentAvailability(ctx, conversation)
+		contentAvailability = a.directProductContentAvailability(ctx, conversation)
 	}
 	for {
 		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
@@ -230,11 +230,14 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		if verificationConfirmationOnly {
 			page["contentVerificationConfirmationOnly"] = true
 		}
-		if directContentAvailable {
+		if contentAvailability.general {
 			page["directProductContentAvailable"] = true
 		}
-		if nativeSellingPointsAvailable {
+		if contentAvailability.sellingPoints {
 			page["nativeSellingPointsAvailable"] = true
+		}
+		if contentAvailability.description {
+			page["nativeDescriptionAvailable"] = true
 		}
 		if failure != nil {
 			for _, message := range projected {

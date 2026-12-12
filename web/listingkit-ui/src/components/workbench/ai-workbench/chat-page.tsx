@@ -555,6 +555,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     current?.businessScope?.kind === "general" && conversationStore.choice?.kind !== "store";
   const nativeSellingPoints = nativeSellingPointsAvailable && subject?.kind === "own_product" &&
     !templateId && !knowledgeBaseId && !parameters.title && !parameters.description && !parameters.seoKeywords;
+  const nativeDescriptionAvailable = canUse && contentTasks && newest?.nativeDescriptionAvailable === true &&
+    current?.businessScope?.kind === "general" && conversationStore.choice?.kind !== "store";
+  const nativeDescription = nativeDescriptionAvailable && subject?.kind === "own_product" && parameters.description &&
+    !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords && !templateId && !knowledgeBaseId;
   const canSpecifySellingPoints = (explicitOwnContent || nativeSellingPoints) && parameters.sellingPoints;
   const invalidSellingPoints = Boolean(canSpecifySellingPoints && sellingPointsCount &&
     (!/^[1-9][0-9]*$/.test(sellingPointsCount) || !Number.isSafeInteger(Number(sellingPointsCount))));
@@ -870,14 +874,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     projectOrCreationBlocksSend || !draftHydrated || messageChecked !== messageStorageKey || Boolean(messageRecoveryError) ||
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
     Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory);
-  const requiresPlanning = !pendingMessage && !canPlan && Boolean(subject) && !canSendChatTurn && !directCount;
-  const showDirectContentAction = Boolean(explicitContentWithoutSellingPoints && !pendingMessage && !offerRecentHistory &&
+  const requiresPlanning = !pendingMessage && !canPlan && Boolean(subject) && !canSendChatTurn && !directCount && !(nativeDescription && !offerRecentHistory && !productHistoryOffer);
+  const showDirectContentAction = Boolean((explicitContentWithoutSellingPoints || nativeDescription) && !pendingMessage && !offerRecentHistory &&
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false) {
 
     const originalMessage = pendingMessage;
-    if (prepareContentDirectly && !explicitContentWithoutSellingPoints) return;
+    if (prepareContentDirectly && !explicitContentWithoutSellingPoints && !nativeDescription) return;
     if (!useDescriptionPilot && requiresPlanning && !prepareContentDirectly) return;
     if(imageDraftLocked || useRecentProjectHistory && !offerRecentHistory || confirmedProductHistory && (confirmedProductHistory !== productHistoryOffer || !canConfirmProductHistory))return;
     if(!originalMessage&&(conversationImages.pictures.length||conversationImages.pending)){
@@ -1215,9 +1219,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {!pendingMessage && <Button type="button" variant="ghost" onClick={()=>setTextSkill(undefined)}>取消选用</Button>}
       </div>
     </Card> : null}
-    {current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
+    {current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
       {contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
-      {contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||pilotOffer)?<ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onSubject={value=>{invalidateProposal();setSubject(value);}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null}
+      {contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||pilotOffer)?<ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onSubject={value=>{invalidateProposal();setSubject(value);}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null}
       {canSpecifySellingPoints ? (
         <label className={styles.promptLabel}>
           卖点条数（选填）

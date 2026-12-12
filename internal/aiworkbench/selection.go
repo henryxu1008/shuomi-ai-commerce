@@ -90,6 +90,16 @@ func (m MessageInput) NativeTitleRequest() bool {
 		(m.BudgetVersion == "" || m.BudgetVersion == aicapability.AuthorizedTextBudgetVersion)
 }
 
+// NativeDescriptionRequest identifies both ordinary page actions for an
+// explicit description of a saved own product.
+func (m MessageInput) NativeDescriptionRequest() bool {
+	selection, eligible := m.WorkScope().DirectSelection()
+	return eligible && m.TaskSelection.Subject.Kind == "own_product" && selection.DescriptionOnly() &&
+		!m.UseRecentProjectHistory && m.RecentProductHistory == nil &&
+		(m.StoreChoice == nil || m.StoreChoice.Kind == "none") &&
+		(m.BudgetVersion == "" || m.BudgetVersion == aicapability.AuthorizedTextBudgetVersion)
+}
+
 func (m MessageInput) ValidSelection() bool {
 	if m.WantsDirectContent() {
 		_, valid := m.WorkScope().DirectSelection()
@@ -171,8 +181,13 @@ func (p ExecutionProposal) usesNativeTitleLimits() bool {
 	return agentconfig.NativeTitleWorkbenchRequest(p.nativeContentRequest(agentconfig.ScopedContentPromptVersion))
 }
 
-func (p ExecutionProposal) usesNativeSellingPointsLimits() bool {
-	return agentconfig.NativeSellingPointsWorkbenchRequest(p.nativeContentRequest(agentconfig.NativeSellingPointsPromptVersion))
+func (p ExecutionProposal) usesNativeTextLimits(prompt string) bool {
+	return agentconfig.NativeTextWorkbenchRequest(p.nativeContentRequest(prompt))
+}
+
+func (p ExecutionProposal) hasNativeTextLimits() bool {
+	return p.usesNativeTextLimits(agentconfig.NativeSellingPointsPromptVersion) ||
+		p.usesNativeTextLimits(agentconfig.NativeDescriptionPromptVersion)
 }
 
 // UsesNativeTitleExecution derives the execution contract from the frozen
@@ -188,17 +203,25 @@ func (p ExecutionProposal) UsesNativeTitleExecution() bool {
 }
 
 func (p ExecutionProposal) UsesNativeSellingPointsExecution() bool {
-	if !p.usesNativeSellingPointsLimits() || p.TemplateID != "" || p.TemplateRevision != "" ||
+	return p.usesNativeTextExecution(agentconfig.NativeSellingPointsPromptVersion)
+}
+
+func (p ExecutionProposal) UsesNativeDescriptionExecution() bool {
+	return p.usesNativeTextExecution(agentconfig.NativeDescriptionPromptVersion)
+}
+
+func (p ExecutionProposal) usesNativeTextExecution(prompt string) bool {
+	if !p.usesNativeTextLimits(prompt) || p.TemplateID != "" || p.TemplateRevision != "" ||
 		p.KnowledgeBaseID != "" || p.KnowledgeRevisionSetDigest != "" {
 		return false
 	}
 	snapshot, err := aicapability.DecodeTextProfileSnapshot(p.ExecutionModelProfile)
 	return err == nil && snapshot == (aicapability.TextProfileSnapshot{Profile: snapshot.Profile}) &&
-		agentconfig.NativeSellingPointsProfile(snapshot.Profile)
+		snapshot.Profile.PromptVersion == prompt && agentconfig.NativeTextWorkbenchProfile(snapshot.Profile)
 }
 
 func (p ExecutionProposal) UsesNativeContentExecution() bool {
-	return p.UsesNativeTitleExecution() || p.UsesNativeSellingPointsExecution()
+	return p.UsesNativeTitleExecution() || p.UsesNativeSellingPointsExecution() || p.UsesNativeDescriptionExecution()
 }
 
 func (p ExecutionProposal) validCapability(readingRecordedTask bool) bool {
@@ -222,17 +245,17 @@ func (p ExecutionProposal) MatchesTaskRequest(r agent.Request, historical bool) 
 
 func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, taskFields bool) bool {
 	if r.RuntimeVersion.UsesNativeContentADK() {
-		title, sellingPoints := p.UsesNativeTitleExecution(), p.UsesNativeSellingPointsExecution()
+		title, text := p.UsesNativeTitleExecution(), p.usesNativeTextExecution(r.PromptVersion)
 		if taskFields {
 			// A task row stores the already validated, digested request.
-			title, sellingPoints = p.usesNativeTitleLimits(), p.usesNativeSellingPointsLimits()
+			title, text = p.usesNativeTitleLimits(), p.usesNativeTextLimits(r.PromptVersion)
 		}
 		admitted := title && agentconfig.NativeTitleWorkbenchRequest(r) ||
-			sellingPoints && agentconfig.NativeSellingPointsWorkbenchRequest(r)
+			text && agentconfig.NativeTextWorkbenchRequest(r)
 		return admitted && r.WorkbenchContextRef == p.WorkbenchContextRef && r.Binding.ContextKind == p.ContextKind &&
 			r.ContentSelection == p.ContentSelection && r.Limits == p.ExecutionLimits
 	}
-	if !p.validCapability(readingRecordedTask) || p.usesNativeTitleLimits() || p.usesNativeSellingPointsLimits() {
+	if !p.validCapability(readingRecordedTask) || p.usesNativeTitleLimits() || p.hasNativeTextLimits() {
 		return false
 	}
 	if p.Kind == ContentTaskKind {
