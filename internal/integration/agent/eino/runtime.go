@@ -229,8 +229,13 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 		frozen := struct {
 			SystemPrompt string
 			OutputSchema json.RawMessage
+			PreReadTool  commercetool.ToolRef
 			SourceTool   commercetool.ToolRef
-		}{SystemPrompt: nativeSkill.SystemPrompt, OutputSchema: nativeSkill.OutputSchema}
+		}{
+			SystemPrompt: nativeSkill.SystemPrompt,
+			OutputSchema: nativeSkill.OutputSchema,
+			PreReadTool:  r.config.PreReadTools[0],
+		}
 		if nativeSkill.UseSourceTool {
 			frozen.SourceTool = r.config.ADKSourceTool
 		}

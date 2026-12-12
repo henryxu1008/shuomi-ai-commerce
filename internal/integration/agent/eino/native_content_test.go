@@ -23,6 +23,10 @@ func (f nativeContentValidator) Validate(ctx context.Context, request agent.Requ
 func TestNativeContentSkillsUseTheSameADKRuntime(t *testing.T) {
 	base, request, oldModel, gateway, _ := adkRuntimeFixture(t)
 	config := base.config
+	alternate := canonicalinspect.Definition()
+	alternate.Ref.ID = "product.fixture-alternate.inspect"
+	config.Tools = append(config.Tools, alternate)
+	config.Definition.AllowedTools = append(config.Definition.AllowedTools, alternate.Ref)
 	open := postgresRuntimeStore(t)
 	config.Store = open()
 	validationCalls := 0
@@ -135,6 +139,15 @@ func TestNativeContentSkillsUseTheSameADKRuntime(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, agent.Interrupted, paused.State.Phase, paused.State.StopReason)
 	require.NotEmpty(t, paused.Checkpoint)
+	require.Equal(t, 2, roundsByRun[paused.State.RunID])
+
+	wrongPreRead := config
+	wrongPreRead.Store = open()
+	wrongPreRead.PreReadTools = []commercetool.ToolRef{alternate.Ref}
+	changedPreRead, err := New(wrongPreRead)
+	require.NoError(t, err)
+	_, err = changedPreRead.Resume(t.Context(), request, paused.State.Revision, "Use the recorded material.")
+	require.ErrorIs(t, err, agent.ErrConflict)
 	require.Equal(t, 2, roundsByRun[paused.State.RunID])
 
 	config.Store = open()
