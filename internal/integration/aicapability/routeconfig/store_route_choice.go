@@ -160,6 +160,18 @@ func (s *PlatformChannels) verifyStoreRouteChoicePayer(ctx context.Context, paye
 	if err != nil && !errors.Is(err, d.ErrNotFound) || err == nil && (len(legacy.Organizations) != 0 || len(legacy.TextModels) != 0) {
 		return d.ErrUnavailable
 	}
+	if payer.provider == credential.BailianResponsesProvider {
+		// The image planning publication has its own scope. A connection
+		// without legacy text models can still send vision outside this gate.
+		r, err := s.CurrentProductImagePlanningDefault(ctx)
+		if err != nil && !errors.Is(err, d.ErrNotFound) {
+			return err
+		}
+		if err == nil && r.Payload.PlatformProductImagePlanningDefault.Enabled &&
+			r.Payload.PlatformProductImagePlanningDefault.ConnectionID == payer.connection {
+			return d.ErrUnavailable
+		}
+	}
 	return nil
 }
 
