@@ -2657,6 +2657,18 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.Equal(t, fact, readBack)
 	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 	require.EqualValues(t, 4, calls.Load())
+	var purposes []string
+	require.NoError(t, ownerDB.Table("ai_invocations").Where("tenant_id = ?", owner.OrganizationID).Pluck("operation", &purposes).Error)
+	purpose := string(aicapability.OperationProductContentDecision)
+	require.ElementsMatch(t, []string{purpose, purpose, purpose, purpose}, purposes)
+	var pointOperations []string
+	require.NoError(t, ownerDB.Table("saas_organization_resource_operations").
+		Where("organization_id = ? AND operation_type LIKE ?", owner.OrganizationID, "model_point_%").Pluck("operation_type", &pointOperations).Error)
+	const actualFinalize = "model_point_actual_finalize"
+	require.ElementsMatch(t, []string{actualFinalize, actualFinalize, actualFinalize}, pointOperations)
+	var riskHolds int64
+	require.NoError(t, ownerDB.Table("saas_model_text_risk_holds").Where("organization_id = ?", owner.OrganizationID).Count(&riskHolds).Error)
+	require.Zero(t, riskHolds)
 }
 
 func replyNativeTitleFixture(t *testing.T, w http.ResponseWriter, raw []byte) {

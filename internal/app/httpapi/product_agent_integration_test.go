@@ -334,7 +334,8 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			raw, e := io.ReadAll(r.Body)
 			require.NoError(t, e)
 			r.Body = io.NopCloser(strings.NewReader(string(raw)))
-			if nativeTitle && strings.Contains(string(raw), "Draft only the English title of the exact saved product") {
+			if nativeTitle {
+				require.Contains(t, string(raw), "Draft only the English title of the exact saved product", "this isolated Chat entry must never fall back to the legacy planner or executor")
 				calls.Add(1)
 				require.Contains(t, string(raw), "inspect_product_source")
 				replyNativeTitleFixture(t, w, raw)
