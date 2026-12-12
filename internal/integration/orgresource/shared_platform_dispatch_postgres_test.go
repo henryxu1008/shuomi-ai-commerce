@@ -82,12 +82,12 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 		Rates:        aicapability.OfficialModelRates{InputText: 20_000, CachedInputText: 5_000, CacheWriteInputText: 40_000},
 	}
 	profile := aicapability.ModelProfile{
-		BillingMode: aicapability.ModelPlatformPoints, ConnectionID: "fixture-alias-a", ProviderID: "openai", ModelID: tariff.Model,
+		BillingMode: aicapability.ModelPlatformPoints, ClientName: "fixture-choice", ConnectionID: "fixture-alias-a", ProviderID: "openai", ModelID: tariff.Model,
 		AdapterKind: aicapability.StoreRouteDecisionAdapter, EndpointIdentityDigest: governed.EndpointIdentityDigest(credential.OfficialOpenAIBaseURL),
 		CredentialVersion: "test-credential", RoutingPolicyVersion: "test-route-version", AdapterPolicyVersion: "test-adapter",
 		PromptVersion: einorouter.DecisionPromptVersion, OutputSchemaVersion: einorouter.DecisionSchemaVersion,
 		UsageMappingVersion: tariff.UsageVersion, CostPricingVersion: tariff.PriceVersion, OfficialTariff: tariff, Currency: tariff.Currency,
-		MaximumPromptTokens: 16_384, MaximumInputBytes: 8192, MaximumOutputBytes: 8192, DeadlineBound: 10 * time.Second,
+		MaximumPromptTokens: 16_384, MaximumInputBytes: 8192, MaximumOutputBytes: 8192, DeadlineBound: 20 * time.Second,
 	}
 	policy := aicapability.SharedPlatformSendPolicy{Account: "fixture-same-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1}
 	input := func(org, id, alias string) aicapability.DecisionChoiceIdentity {
@@ -142,7 +142,7 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	handoff, release := make(chan struct{}), make(chan struct{})
 	var hold atomic.Bool
 	hold.Store(true)
-	leftRuntime := governed.Executor{Ledger: left, BaseTransport: sharedChoiceTestTransport(func(req *http.Request) (*http.Response, error) {
+	leftRuntime := governed.Executor{Ledger: left, Admission: governed.NewBoundedAdmission(), BaseTransport: sharedChoiceTestTransport(func(req *http.Request) (*http.Response, error) {
 		sends.Add(1)
 		raw, err := io.ReadAll(req.Body)
 		if err != nil || !json.Valid(raw) || req.URL.Path != "/v1/decisions" {
@@ -154,9 +154,46 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 		}
 		return response(validAnswer, validUsage), nil
 	})}
-	rightRuntime := governed.Executor{Ledger: right, BaseTransport: leftRuntime.BaseTransport}
+	rightRuntime := governed.Executor{Ledger: right, Admission: governed.NewBoundedAdmission(), BaseTransport: leftRuntime.BaseTransport}
 	first, other := input("org", "store-choice-first", "fixture-alias-a"), input("other-org", "store-choice-other", "fixture-alias-b")
 	firstHash := digest(first)
+	undersized := first
+	undersized.Profile.MaximumPromptTokens = 1
+	_, err = governed.PrepareStoreRouteChoice(undersized)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+	disabled := leftRuntime
+	disabled.Admission = nil
+	_, err = disabled.GenerateStoreRouteChoice(ctx, first, firstHash, admission(first, policy))
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
+	admissionInput := aicapability.TextInputIdentity{OrganizationID: first.OrganizationID, Profile: first.Profile}
+	var releases []func()
+	for range 10 {
+		release, err := leftRuntime.Admission.Acquire(ctx, admissionInput)
+		require.NoError(t, err)
+		releases = append(releases, release)
+	}
+	shortCtx, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	_, denied := leftRuntime.GenerateStoreRouteChoice(shortCtx, first, firstHash, admission(first, policy))
+	cancel()
+	for _, release := range releases {
+		release()
+	}
+	require.ErrorIs(t, denied, governed.ErrNotDispatched)
+
+	slow := input("org", "store-choice-timed-admission", "fixture-alias-b")
+	slowAdmission := admission(slow, policy)
+	slowAdmission.Authorize = func(bounded context.Context) error {
+		<-bounded.Done()
+		return bounded.Err()
+	}
+	began := time.Now()
+	_, err = rightRuntime.GenerateStoreRouteChoice(ctx, slow, digest(slow), slowAdmission)
+	require.Error(t, err)
+	require.Less(t, time.Since(began), 5*time.Second)
+	slowClaimed, err := right.HasInvocationID(ctx, slow.InvocationID)
+	require.NoError(t, err)
+	require.False(t, slowClaimed)
+	require.Zero(t, sends.Load())
 	unapprovedParallelism := policy
 	unapprovedParallelism.MaxInFlight = 2
 	_, err = leftRuntime.GenerateStoreRouteChoice(ctx, first, firstHash, admission(first, unapprovedParallelism))
@@ -167,10 +204,55 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 		err    error
 	}
 	done := make(chan result, 1)
+	locked, allowCommit := make(chan struct{}), make(chan struct{})
+	firstAdmission := admission(first, policy)
+	var firstCheck atomic.Bool
+	firstAdmission.Authorize = func(ctx context.Context) error {
+		if firstCheck.CompareAndSwap(false, true) {
+			close(locked)
+			select {
+			case <-allowCommit:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return admission(first, policy).Authorize(ctx)
+	}
 	go func() {
-		answer, err := leftRuntime.GenerateStoreRouteChoice(ctx, first, firstHash, admission(first, policy))
+		answer, err := leftRuntime.GenerateStoreRouteChoice(ctx, first, firstHash, firstAdmission)
 		done <- result{answer, err}
 	}()
+	select {
+	case <-locked:
+	case premature := <-done:
+		close(release)
+		t.Fatalf("first runtime did not obtain the scope lock: %v", premature.err)
+	case <-time.After(6 * time.Second):
+		close(allowCommit)
+		close(release)
+		t.Fatal("first runtime did not obtain the scope lock")
+	}
+	type processResult struct {
+		output []byte
+		err    error
+	}
+	processDone := make(chan processResult, 1)
+	processIdentity := input("other-org", "store-choice-separate-process", "fixture-alias-b")
+	go func() {
+		output, err := runSharedChoiceProcess(ctx, native, resource, processIdentity, policy)
+		processDone <- processResult{output, err}
+	}()
+	var waitingForScope bool
+	waitDeadline := time.Now().Add(2500 * time.Millisecond)
+	for time.Now().Before(waitDeadline) && !waitingForScope {
+		err = native.Raw("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND application_name = ? AND wait_event_type = 'Lock' AND wait_event = 'advisory')",
+			sharedChoiceProbeAppName).Scan(&waitingForScope).Error
+		if err != nil || waitingForScope {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(allowCommit)
 	select {
 	case <-handoff:
 	case premature := <-done:
@@ -180,9 +262,8 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 		close(release)
 		t.Fatal("original invocation did not reach transport before expiry")
 	}
+	process := <-processDone
 	_, busyErr := rightRuntime.GenerateStoreRouteChoice(ctx, other, digest(other), admission(other, policy))
-	processIdentity := input("other-org", "store-choice-separate-process", "fixture-alias-b")
-	processOutput, processErr := runSharedChoiceProcess(ctx, native, resource, processIdentity, policy)
 	product.Operation, product.BillingMode = aicapability.OperationProductContentDecision, aicapability.ModelPlatformPoints
 	product.SettlementVersion = aicapability.InvocationDirectSettlementV1
 	product.TenantID, product.InvocationID, product.InputHash = "other-org", "shared-ordinary-title", "title-input"
@@ -191,8 +272,9 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	})
 	close(release)
 	require.ErrorIs(t, busyErr, governed.ErrNotDispatched)
-	require.NoError(t, processErr, "%s", processOutput)
-	require.Contains(t, string(processOutput), "cross-process shared account stopped before SDK handoff")
+	require.NoError(t, process.err, "%s", process.output)
+	require.Contains(t, string(process.output), "cross-process shared account stopped before SDK handoff")
+	require.True(t, waitingForScope, "the competing process must wait before the original invocation is committed")
 	require.ErrorIs(t, productErr, aicapability.ErrSharedPlatformSendStopped)
 	require.False(t, productAllowed)
 	firstResult := <-done
@@ -314,6 +396,7 @@ type sharedChoiceProcessProbe struct {
 }
 
 const sharedChoiceProbeEnvironment = "SHUOMI_TEST_1781_SECOND_APP"
+const sharedChoiceProbeAppName = "shuomi_1781_gate_process"
 
 func runSharedChoiceProcess(ctx context.Context, invocation, resource *gorm.DB, identity aicapability.DecisionChoiceIdentity,
 	policy aicapability.SharedPlatformSendPolicy,
@@ -354,7 +437,7 @@ func TestSharedPlatformStoreRouteChoiceProcess(t *testing.T) {
 	name := regexp.MustCompile("^unbilled_[a-f0-9]{32}$")
 	open := func(database string) *gorm.DB {
 		require.True(t, name.MatchString(database))
-		db, err := gorm.Open(postgres.Open(dsn+" dbname="+database), &gorm.Config{})
+		db, err := gorm.Open(postgres.Open(dsn+" dbname="+database+" application_name="+sharedChoiceProbeAppName), &gorm.Config{})
 		require.NoError(t, err)
 		pool, err := db.DB()
 		require.NoError(t, err)
@@ -367,7 +450,7 @@ func TestSharedPlatformStoreRouteChoiceProcess(t *testing.T) {
 	recorder, err := aistore.NewStartupInvocationRecorder(t.Context(), native)
 	require.NoError(t, err)
 	var sends int
-	executor := governed.Executor{Ledger: recorder, BaseTransport: sharedChoiceTestTransport(func(*http.Request) (*http.Response, error) {
+	executor := governed.Executor{Ledger: recorder, Admission: governed.NewBoundedAdmission(), BaseTransport: sharedChoiceTestTransport(func(*http.Request) (*http.Response, error) {
 		sends++
 		return nil, governed.ErrOutcomeUnknown
 	})}

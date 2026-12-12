@@ -41,7 +41,7 @@ func qualifyStoreRouteChoice(identity aicapability.DecisionChoiceIdentity) (prep
 		p.OfficialTariff.UsageVersion != aicapability.DecisionChoiceUsageV1 ||
 		p.Currency != p.OfficialTariff.Currency || p.CostPricingVersion != p.OfficialTariff.PriceVersion ||
 		p.RoutingPolicyVersion == "" || p.CredentialVersion == "" || p.ConnectionID == "" ||
-		p.MaximumPromptTokens <= 0 || p.MaximumCompletionTokens != 0 || p.MaximumInputBytes <= 0 ||
+		p.MaximumPromptTokens <= 0 || p.MaximumPromptTokens > 1<<20 || p.MaximumCompletionTokens != 0 || p.MaximumInputBytes <= 0 ||
 		p.MaximumInputBytes > 1<<20 || p.DeadlineBound <= 0 || p.DeadlineBound > 2*time.Minute ||
 		p.InputMicrosPerMillion != 0 || p.OutputMicrosPerMillion != 0 {
 		return preparedOpenAIDecisionChoice{}, aicapability.ErrDecisionChoice
@@ -50,7 +50,11 @@ func qualifyStoreRouteChoice(identity aicapability.DecisionChoiceIdentity) (prep
 	if err != nil {
 		return preparedOpenAIDecisionChoice{}, err
 	}
-	if len(prepared.wire) > p.MaximumInputBytes {
+	// Bound the complete serialized request conservatively against the
+	// qualified input capacity as well as its transport size. The framing
+	// allowance follows the existing bounded OpenAI text path.
+	const framingAllowance = 128
+	if len(prepared.wire) > p.MaximumInputBytes || int64(len(prepared.wire))+framingAllowance > p.MaximumPromptTokens {
 		return preparedOpenAIDecisionChoice{}, aicapability.ErrTextInputLimit
 	}
 	return prepared, nil
@@ -63,7 +67,7 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 	admission StoreRouteChoiceAdmission,
 ) (aicapability.DecisionChoiceAnswer, error) {
 	empty := aicapability.DecisionChoiceAnswer{}
-	if e == nil || e.BaseTransport == nil || admission.Resolve == nil || admission.Authorize == nil ||
+	if e == nil || e.Admission == nil || e.BaseTransport == nil || admission.Resolve == nil || admission.Authorize == nil ||
 		admission.BeforeSend == nil || admission.OutputDigest == nil || !dispatchContextActive(ctx) {
 		return empty, ErrNotDispatched
 	}
@@ -81,6 +85,14 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 	if err != nil || !policy.Valid() || !validStoreRouteChoiceRoute(route, identity.Profile) {
 		return empty, errors.Join(ErrNotDispatched, err)
 	}
+	release, err := e.Admission.Acquire(ctx, aicapability.TextInputIdentity{
+		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
+		InvocationID: identity.InvocationID, Operation: identity.Operation, Profile: identity.Profile,
+	})
+	if err != nil {
+		return empty, errors.Join(ErrNotDispatched, err)
+	}
+	defer release()
 	current := func(gateCtx context.Context) (aicapability.SharedPlatformSendPolicy, error) {
 		live, livePolicy, liveErr := admission.Resolve(gateCtx)
 		if liveErr != nil || !validStoreRouteChoiceRoute(live, identity.Profile) || !sameChoiceCredential(route.APIKey, live.APIKey) {

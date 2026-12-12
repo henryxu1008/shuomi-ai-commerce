@@ -27,6 +27,10 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		fact.Operation != aicapability.OperationProductContentDecision && !fact.IsDirectStoreRouteDecision() {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
+	// Bound the transaction independently of the model's execution deadline,
+	// including the lock wait and reads of current cross-owner authority.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
 	var claimed bool
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := authoritativeInvocationPrimary(tx); err != nil {
