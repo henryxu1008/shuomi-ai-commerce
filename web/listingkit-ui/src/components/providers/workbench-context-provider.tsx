@@ -45,6 +45,7 @@ type WorkbenchContextValue = {
   operationsCockpitAvailable: boolean;
   aiWorkbenchPlanningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE";
   aiWorkbenchStoreRouteReadiness?: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE";
+  aiWorkbenchStoreChoiceSelected?: boolean;
   aiWorkbenchChatIntentReadiness?: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE";
   aiWorkbenchChatTurnsReady?: boolean;
   aiWorkbenchExecutionKind?:"product.content.localize"|"product.title.optimize";
@@ -246,6 +247,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       operationsCockpitAvailable: currentContext?.operationsCockpitAvailable === true,
       aiWorkbenchPlanningReadiness: currentContext?.aiWorkbenchPlanningReadiness ?? "UNAVAILABLE",
       aiWorkbenchStoreRouteReadiness: currentContext?.aiWorkbenchStoreRouteReadiness ?? "UNAVAILABLE",
+      aiWorkbenchStoreChoiceSelected: currentContext?.aiWorkbenchStoreChoiceSelected ?? false,
       aiWorkbenchChatIntentReadiness: currentContext?.aiWorkbenchChatIntentReadiness ?? "UNAVAILABLE",
       aiWorkbenchChatTurnsReady: currentContext?.aiWorkbenchChatTurnsReady ?? false,
       aiWorkbenchExecutionKind:currentContext?.aiWorkbenchExecutionKind,

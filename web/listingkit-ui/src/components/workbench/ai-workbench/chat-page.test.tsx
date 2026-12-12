@@ -14,7 +14,7 @@ import { stageProjectPlanGeneration } from "./chat-project-planning";
 const fixture = vi.hoisted(() => ({
   request: vi.fn(), skillRequest:vi.fn(), projectRequest: vi.fn(), templates:vi.fn(), knowledge:vi.fn(), connection:vi.fn(), push: vi.fn(), search: new URLSearchParams(),
   context: { user: { id: "user-a" }, effectiveMemberId:"member-a", effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
-    projectCenterAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
+    projectCenterAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
 }));
 vi.mock("@/lib/api/ai-workbench", async original => ({ ...await original<typeof import("@/lib/api/ai-workbench")>(), requestAIWorkbench: fixture.request }));
 vi.mock("@/lib/api/skill", async original=>({...await original<object>(),skillRequest:fixture.skillRequest}));
@@ -261,11 +261,15 @@ it("routes a general question only on send and retries the original key", async 
  expect(sent[0].body).toEqual({content:"我有几个店铺，分别是什么类型？"});
 });
 
-it("allows a configured store question when product planning is unavailable",async()=>{
+it.each([false,true])("sends a store question through intent when Choice selected is %s",async(choiceSelected)=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";fixture.context.aiWorkbenchStoreRouteReadiness="AVAILABLE";
+ fixture.context.aiWorkbenchStoreChoiceSelected=choiceSelected;
+ fixture.context.aiWorkbenchChatTurnsReady=choiceSelected;
+ fixture.context.aiWorkbenchChatIntentReadiness=choiceSelected?"AVAILABLE":"UNAVAILABLE";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  fixture.request.mockImplementation(async({route})=>route==="conversation-read"?{conversation:general,messages:[],proposals:[],before:""}:route==="store-route"?{state:"COMPLETE"}:Promise.reject(new Error("unexpected")));
  render(tree());await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());fireEvent.change(screen.getByLabelText("需求"),{target:{value:"我有几个店铺"}});fireEvent.click(screen.getByRole("button",{name:"发送消息"}));await waitFor(()=>expect(fixture.request.mock.calls.some(([input])=>input.route==="store-route")).toBe(true));
+ expect(fixture.request.mock.calls.some(([input])=>input.route==="chat-turn-submit")).toBe(false);
 });
 
 it("unlocks the original question only after a definite unavailable-route receipt",async()=>{
@@ -372,6 +376,31 @@ it("accepts a local draft before creating a general conversation without sending
   fireEvent.click(screen.getByRole("button", { name: "开始对话" }));
   await waitFor(() => expect(fixture.push).toHaveBeenCalled());
   expect(fixture.request.mock.calls.map(([input]) => input.route).filter(route=>route!=="image-question-readiness")).toEqual(["scope-options", "conversation-create"]);
+});
+
+it("keeps the first Choice message on its original intent key when creating a conversation", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.aiWorkbenchStoreChoiceSelected = true;
+  fixture.context.aiWorkbenchChatTurnsReady = true;
+  fixture.context.aiWorkbenchChatIntentReadiness = "AVAILABLE";
+  let attempts = 0;
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "scope-options") return scopeOptions;
+    if (route === "conversation-create") return {conversation};
+    if (route === "store-route" && attempts++ > 0) return {state:"COMPLETE"};
+    throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByLabelText("需求")).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("需求"), {target:{value:"我有几个店铺"}});
+  fireEvent.click(screen.getByRole("button", {name:"开始对话"}));
+  fireEvent.click(await screen.findByRole("button", {name:"核对原创建请求"}));
+  await waitFor(() => expect(fixture.push).toHaveBeenCalledWith(`/workbench/ai/chat/${conversationId}`));
+  const requests = fixture.request.mock.calls.map(([request]) => request);
+  const intents = requests.filter(request => request.route === "store-route");
+  expect(intents).toHaveLength(2);
+  expect(intents[1]).toMatchObject({key:intents[0].key, path:`chat/conversations/${conversationId}/intent`, body:{content:"我有几个店铺"}});
+  expect(requests.some(request => request.route === "chat-turn-submit")).toBe(false);
 });
 
 it("carries a selected store into the same new conversation without sending or querying business data",async()=>{
@@ -700,6 +729,7 @@ beforeEach(() => {
   fixture.context.aiWorkbenchExecutionKind=undefined;fixture.context.aiWorkbenchExecutionReadiness="AVAILABLE";
   fixture.context.aiWorkbenchPlanningReadiness = "AVAILABLE";
   fixture.context.aiWorkbenchStoreRouteReadiness = "AVAILABLE";
+  fixture.context.aiWorkbenchStoreChoiceSelected = false;
   fixture.context.aiWorkbenchChatIntentReadiness="UNAVAILABLE";fixture.context.aiWorkbenchChatTurnsReady=false;
   fixture.context.aiWorkbenchTitleReadiness = "AVAILABLE";
   fixture.request.mockReset(); fixture.push.mockReset(); fixture.templates.mockReset();fixture.knowledge.mockReset();fixture.connection.mockReset();sessionStorage.clear();
@@ -1885,6 +1915,7 @@ it("does not reenable an old project proposal after reloading a newer unsent dra
 
 it.each([false,true])("sends the single Chat input with automatic or manual creator selection (%s)",async manual=>{
  fixture.context.aiWorkbenchChatTurnsReady=true;fixture.context.aiWorkbenchChatIntentReadiness="AVAILABLE";
+ fixture.context.aiWorkbenchStoreChoiceSelected=manual;
  const selected={id:operationId,name:"创建技能",description:"创建个人标题技能",version:2,digest:"a".repeat(64)};
  fixture.request.mockImplementation(async({route})=>{
   if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""};

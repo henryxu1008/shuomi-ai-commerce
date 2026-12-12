@@ -11,6 +11,7 @@ import (
 	"time"
 
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 )
 
@@ -35,11 +36,26 @@ type AIWorkbenchConfig struct {
 
 	OptionalProjectPlanOrganizations  []string `json:"optionalProjectPlanOrganizations,omitempty"`
 	EstimatedProjectPlanOrganizations []string `json:"estimatedProjectPlanOrganizations,omitempty"`
+
+	StoreRouteChoice *qualified.StoreRouteChoiceBinding `json:"storeRouteChoice,omitempty"`
 }
 
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
+	}
+	if choice := w.StoreRouteChoice; choice != nil {
+		if !w.Enabled || w.ConversationOnly || cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || !choice.Valid() ||
+			cfg.ModelRoutePricing == nil || !cfg.channelManagementEnabled() {
+			return errors.New("AI Workbench Choice requires bounded platform channel qualification")
+		}
+		seen := map[string]bool{}
+		for _, org := range choice.Organizations {
+			if !slices.Contains(w.AllowedOrganizationIDs, org) || !slices.Contains(cfg.ProductAgent.AllowedOrganizationIDs, org) || seen[org] {
+				return errors.New("AI Workbench Choice organization scope is invalid")
+			}
+			seen[org] = true
+		}
 	}
 	if w.PublicWebSearch && (!w.Enabled || cfg.ModelRoutePricing == nil || cfg.ModelRoutePricing.PlatformMaintainerOrganization == "" || !cfg.channelManagementEnabled()) {
 		return errors.New("public web search requires platform channels and channel credential management")

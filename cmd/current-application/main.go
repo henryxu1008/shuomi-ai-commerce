@@ -365,6 +365,7 @@ func execute() error {
 			}
 			if features.AIWorkbench != nil && features.AIWorkbench.Enabled {
 				chat := httpapi.AIWorkbenchDependencies{Search: features.Search, ChatTurnsEnabled: features.AIWorkbench.ChatTurnsEnabled, DB: features.AIWorkbenchDB, PlanningTextPolicies: features.AIWorkbench.PlanningTextPolicies, StoreRouteTextPolicies: features.AIWorkbench.StoreRouteTextPolicies, ChatIntentTextPolicies: features.AIWorkbench.ChatIntentTextPolicies, ConversationOnly: features.AIWorkbench.ConversationOnly, ContentTasks: features.AIWorkbench.ContentTasks, AllowedOrganizationIDs: features.AIWorkbench.AllowedOrganizationIDs}
+				chat.StoreRouteChoice = features.AIWorkbench.StoreRouteChoice
 				if storage := features.ChatImageStorage; storage != nil {
 					chat.ChatImages = &httpapi.ChatImageStorage{Objects: storage.Objects, Capacity: storage.Capacity, Namespace: storage.Namespace}
 				}

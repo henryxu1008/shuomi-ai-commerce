@@ -15,11 +15,12 @@ import (
 // governed invocation and resource owners. It never receives model-selected
 // identities or resource parameters.
 type workbenchStoreRouter struct {
-	app      *aiWorkbenchApplication
-	routes   *governed.OrganizationRouteResolver
-	executor *governed.Executor
-	allowed  map[string]bool
-	choice   storeRouteChoiceResolver
+	app                 *aiWorkbenchApplication
+	routes              *governed.OrganizationRouteResolver
+	executor            *governed.Executor
+	allowed             map[string]bool
+	choice              storeRouteChoiceResolver
+	choiceOrganizations map[string]bool
 }
 
 type gatedStoreRouteText struct {
@@ -71,7 +72,7 @@ func (p *workbenchStoreRouter) Admit(ctx context.Context, scope aiworkbench.Scop
 	if err := p.Authorize(ctx, scope, conversation, member); err != nil {
 		return aiworkbench.StoreRouteRequest{}, err
 	}
-	if p.choice != nil {
+	if p.choiceSelected(scope.OrganizationID) {
 		return p.admitStoreRouteChoice(ctx, scope, member, content)
 	}
 	if p.routes == nil || !p.allowed[scope.OrganizationID] {
@@ -127,7 +128,7 @@ func (p *workbenchStoreRouter) Decide(ctx context.Context, command aiworkbench.S
 	if profile, ok := storeRouteChoiceProfile(command); ok {
 		return p.decideStoreRouteChoice(ctx, command, profile)
 	}
-	if p.choice != nil {
+	if p.choiceSelected(command.Scope.OrganizationID) {
 		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
 	}
 	snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)

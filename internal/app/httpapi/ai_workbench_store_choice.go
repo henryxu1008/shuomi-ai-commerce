@@ -36,14 +36,33 @@ func (p *workbenchStoreRouter) ReadOnlyStoreRouteReplay(command aiworkbench.Stor
 		return false
 	}
 	_, choice := storeRouteChoiceProfile(command)
-	return choice || p.choice != nil
+	return choice || p.choiceSelected(command.Scope.OrganizationID)
+}
+
+func (p *workbenchStoreRouter) choiceSelected(org string) bool {
+	if p.choiceOrganizations != nil {
+		return p.choiceOrganizations[org]
+	}
+	return p.choice != nil
+}
+
+func (a *aiWorkbenchApplication) storeChoiceSelected(org string) bool {
+	if a.storeRoute == nil {
+		return false
+	}
+	router, ok := a.storeRoute.Gateway.(*workbenchStoreRouter)
+	return ok && router.choiceSelected(org)
 }
 
 // The existing application can supply an admitted isolated route. Startup
 // does not publish a production Choice route or derive one from a text route.
 func (p *workbenchStoreRouter) resolveStoreRouteChoice(ctx context.Context, organization string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
-	if p.choice == nil || p.executor == nil || p.executor.Admission == nil || p.executor.BaseTransport == nil ||
+	if p.choice == nil || !p.choiceSelected(organization) || p.executor == nil || p.executor.Admission == nil || p.executor.BaseTransport == nil ||
 		!p.app.admittedOrganization(organization) {
+		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+	}
+	ledger, ok := p.executor.Ledger.(interface{ SharedPlatformDispatchPrepared(context.Context) bool })
+	if !ok || !ledger.SharedPlatformDispatchPrepared(ctx) {
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
 	route, policy, err := p.choice(ctx, organization)
