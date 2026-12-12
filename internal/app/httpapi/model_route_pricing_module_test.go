@@ -156,7 +156,8 @@ func TestModelRoutePricingDescriptorsKeepLiveAuthorizationAndBounds(t *testing.T
 		if strings.Contains(r.Path, "/platform-prices") || strings.Contains(r.Path, "/platform-channels") || strings.Contains(r.Path, "/search/platform") ||
 			strings.HasPrefix(r.Path, modelRouteBase+"/platform-product-image-default") ||
 			strings.HasPrefix(r.Path, modelRouteBase+"/platform-product-image-grsai") ||
-			strings.HasPrefix(r.Path, modelRouteBase+"/platform-product-image-planning-default") {
+			strings.HasPrefix(r.Path, modelRouteBase+"/platform-product-image-planning-default") ||
+			strings.HasPrefix(r.Path, modelRouteBase+"/platform-store-route-choice") {
 			permission = authz.PermissionListingKitPlatformAdm
 		}
 		require.Equal(t, permission, r.Permission, "%s %s", r.Method, r.Path)
