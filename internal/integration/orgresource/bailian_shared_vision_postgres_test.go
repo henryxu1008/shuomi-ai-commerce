@@ -45,6 +45,7 @@ func TestBailianVisionSharesExistingTextPayerPostgres(t *testing.T) {
 		return current(ctx)
 	})
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped)
+	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
 	require.False(t, claimed)
 	require.Equal(t, 1, checks, "the exact visual tuple reaches the shared payer check")
 	_, found, err := recorder.FindInvocation(ctx, vision.TenantID, vision.MemberID, vision.InvocationID, vision.InputHash)

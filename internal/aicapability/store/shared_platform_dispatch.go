@@ -90,8 +90,11 @@ func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatform
 		aicapability.InvocationDispatched, policy.Account, aicapability.InvocationDispatched).Scan(&active).Error; err != nil {
 		return err
 	}
-	if now.IsZero() || active.SettlementPending || active.InFlight >= policy.MaxInFlight {
+	if now.IsZero() {
 		return aicapability.ErrSharedPlatformSendStopped
+	}
+	if active.SettlementPending || active.InFlight >= policy.MaxInFlight {
+		return aicapability.ErrSharedPlatformSendPending
 	}
 	// Bound one authorization read. Excess evidence fails closed instead
 	// of being truncated into a smaller spend total.

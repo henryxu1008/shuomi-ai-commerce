@@ -139,6 +139,10 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 
 	// The isolated shared route must use the same definitive claim as other payer consumers.
 	e.AuthorizeDirectImagePlanning = func(context.Context, aicapability.InvocationRecord) error { return nil }
+	e.Authorize = func(ctx context.Context, _ aicapability.TextInputIdentity) error {
+		require.Nil(t, ctx.Value(sharedVisionClaimKey{}), "full business checks must stay outside the payer transaction")
+		return nil
+	}
 	policy := aicapability.SharedPlatformSendPolicy{Account: "bailian-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1}
 	for _, tc := range []struct {
 		name     string
@@ -149,6 +153,7 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 	}{
 		{name: "accepted"},
 		{name: "payer stopped", claimErr: aicapability.ErrSharedPlatformSendStopped, wantErr: ErrNotDispatched},
+		{name: "payer pending", claimErr: aicapability.ErrSharedPlatformSendPending, wantErr: ErrNotDispatched},
 		{name: "payer changed after claim", drift: true, wantErr: ErrNotDispatched},
 		{name: "original key", replay: true, wantErr: ErrOutcomeUnknown},
 		{name: "lost claim acknowledgement", claimErr: errors.New("claim not confirmed"), wantErr: ErrOutcomeUnknown},
@@ -171,6 +176,9 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 			_, err = run()
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
+				if tc.claimErr == aicapability.ErrSharedPlatformSendPending {
+					require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
+				}
 				require.Equal(t, sentBefore, sends)
 				if tc.drift {
 					require.Len(t, shared.records, 2)
@@ -191,6 +199,8 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 	}
 }
 
+type sharedVisionClaimKey struct{}
+
 type sharedBailianVisionLedger struct {
 	recordingLedger
 	sharedCalls, legacyCalls int
@@ -210,7 +220,7 @@ func (l *sharedBailianVisionLedger) ClaimSharedPlatformDispatch(ctx context.Cont
 	if l.claimError != nil || l.replay {
 		return false, l.claimError
 	}
-	live, err := current(ctx)
+	live, err := current(context.WithValue(ctx, sharedVisionClaimKey{}, true))
 	if err != nil {
 		return false, err
 	}
