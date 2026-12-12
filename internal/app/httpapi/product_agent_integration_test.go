@@ -162,6 +162,10 @@ func TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger(t *testing.T) {
 	testProductAgentOwners(t, "full runtime content flow chat platform-mini")
 }
 
+func TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger(t *testing.T) {
+	testProductAgentOwners(t, "content flow chat")
+}
+
 func TestPlatformChannelChatUsesConsumerLedger(t *testing.T) {
 	testProductAgentOwners(t, "full runtime content flow chat platform-mini")
 }
@@ -187,7 +191,8 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	directOwnTitle := mode == "own content default"
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
-	nativeTitle := t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
+	nativeBailianTitle := t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger"
+	nativeTitle := nativeBailianTitle || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
 	managedRuntime := mode == "full runtime content flow chat managed-mini" || managedCompatible || platformRuntime
 	managedTemplate := ""
 	if managedRuntime {
@@ -226,7 +231,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	dynamicBudget := strings.HasSuffix(mode, " dynamic budget") || estimatedBudget
 	mode = strings.TrimSuffix(mode, " dynamic budget")
 	qwenShared := mode == "own content chat qwen shared planning"
-	qwenDaily := mode == "own content chat qwen daily" || qwenShared
+	qwenDaily := nativeBailianTitle || mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
 	if unifiedADK && !lowOwnTitleBudget && !strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPConfirmedEvidence") {
@@ -837,14 +842,14 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.AssetDB = nil
 		settings.TextPolicies = nil
 	}
-	if chatTasks && miniRuntime {
-		if nativeTitle {
-			settings.nativeTitleSendPolicy = func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
-				return aicapability.SharedPlatformSendPolicy{
-					Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
-				}, nil
-			}
+	if nativeTitle {
+		settings.nativeTitleSendPolicy = func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+			return aicapability.SharedPlatformSendPolicy{
+				Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
+			}, nil
 		}
+	}
+	if chatTasks && miniRuntime {
 		settings.Limits.ModelCalls = 2
 		settings.Limits.Tokens = 72000
 		settings.Limits.CostMicros = 300000
@@ -907,6 +912,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	}
 	if qwenDaily || qwenScript {
 		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource, qwenShared, dynamicBudget, estimatedBudget)
+	}
+	if nativeBailianTitle {
+		settings.TextTransport = nativeBailianTitleFixtureTransport(t, &calls)
 	}
 	var selectSharedPlanning func(testing.TB, string)
 	if sharedPlanning != nil {

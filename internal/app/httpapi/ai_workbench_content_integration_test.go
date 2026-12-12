@@ -519,7 +519,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.Equal(t, status, code, string(raw))
 		return raw
 	}
-	if t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger" {
+	if a.config.nativeTitleSendPolicy != nil {
 		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, app, a, server, call, binding, calls)
 		return
 	}
@@ -2488,6 +2488,11 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 ) {
 	t.Helper()
 	require.NotNil(t, content.nativeWorkbenchTitle)
+	bailian := t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger"
+	expectedSends, expectedSettlements := int32(4), 3
+	if bailian {
+		expectedSends, expectedSettlements = 2, 1
+	}
 	owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	before := snapshotOwnedChannelPointLedger(t, ownerDB)
 	createChat := func() string {
@@ -2582,7 +2587,14 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.NotNil(t, invocation.BillableUsage)
 	expectedDebit, err := invocation.OfficialTariff.SettlementMicropoints(*invocation.BillableUsage)
 	require.NoError(t, err)
-	require.EqualValues(t, 40_314, expectedDebit)
+	if bailian {
+		require.Equal(t, "qwen4-max", invocation.ModelID)
+		require.Equal(t, "native-bailian-1", invocation.ProviderRequestID)
+		require.EqualValues(t, 50_000, expectedDebit)
+		t.Logf("Qwen synthetic tariff settled %d micropoints from %d tokens", expectedDebit, invocation.TotalTokens)
+	} else {
+		require.EqualValues(t, 40_314, expectedDebit)
+	}
 	var remaining, consumed int64
 	row := ownerDB.Raw("SELECT available, consumed FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'", owner.OrganizationID).Row()
 	require.NoError(t, row.Scan(&remaining, &consumed))
@@ -2607,39 +2619,41 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.Len(t, result.Content.After, 1)
 	require.Equal(t, "title", result.Content.After[0].Field)
 
-	chatID, diagnostic := newProposal("Check whether the source establishes the missing material before proposing a title.")
-	confirmDiagnostic := workbenchChatBase + "/" + chatID + "/proposals/" + diagnostic.ID + "/confirm"
-	require.NoError(t, json.Unmarshal(call("POST", confirmDiagnostic, uuid.NewString(), nil, 200), &confirmed))
-	require.False(t, confirmed.Task.CanReview)
-	require.EqualValues(t, 3, calls.Load())
-	task, err = app.store.GetTask(actor, owner, confirmed.Task.ID)
-	require.NoError(t, err)
-	run, found, err = content.store.Lookup(actor, scope, binding, task.ExecutionRequestKey)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, agent.Interrupted, run.State.Phase)
-	require.Equal(t, []string{"The source does not establish the material."}, run.State.Unresolved)
-	require.Empty(t, run.State.Candidate.Changes)
-	var diagnostics int
-	var settled int
-	for _, observation := range run.State.History {
-		if observation.ProviderToolCallID == "call_native_title_source" {
-			require.Equal(t, commercetool.AuditStatusRecorded, observation.AuditStatus)
-			diagnostics++
+	if !bailian {
+		chatID, diagnostic := newProposal("Check whether the source establishes the missing material before proposing a title.")
+		confirmDiagnostic := workbenchChatBase + "/" + chatID + "/proposals/" + diagnostic.ID + "/confirm"
+		require.NoError(t, json.Unmarshal(call("POST", confirmDiagnostic, uuid.NewString(), nil, 200), &confirmed))
+		require.False(t, confirmed.Task.CanReview)
+		require.EqualValues(t, 3, calls.Load())
+		task, err = app.store.GetTask(actor, owner, confirmed.Task.ID)
+		require.NoError(t, err)
+		run, found, err = content.store.Lookup(actor, scope, binding, task.ExecutionRequestKey)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, agent.Interrupted, run.State.Phase)
+		require.Equal(t, []string{"The source does not establish the material."}, run.State.Unresolved)
+		require.Empty(t, run.State.Candidate.Changes)
+		var diagnostics int
+		var settled int
+		for _, observation := range run.State.History {
+			if observation.ProviderToolCallID == "call_native_title_source" {
+				require.Equal(t, commercetool.AuditStatusRecorded, observation.AuditStatus)
+				diagnostics++
+			}
+			if observation.InvocationID != "" {
+				invocation, err := content.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, observation.InvocationID)
+				require.NoError(t, err)
+				require.Equal(t, aicapability.InvocationDirectSettlementV1, invocation.SettlementVersion)
+				require.True(t, invocation.UsageKnown)
+				require.NoError(t, content.points.ConfirmModelInvocationSettlement(actor, owner.OrganizationID, invocation.InvocationID, run.State.RunID))
+				settled++
+			}
 		}
-		if observation.InvocationID != "" {
-			invocation, err := content.config.Ledger.ReadModelInvocation(actor, owner.OrganizationID, observation.InvocationID)
-			require.NoError(t, err)
-			require.Equal(t, aicapability.InvocationDirectSettlementV1, invocation.SettlementVersion)
-			require.True(t, invocation.UsageKnown)
-			require.NoError(t, content.points.ConfirmModelInvocationSettlement(actor, owner.OrganizationID, invocation.InvocationID, run.State.RunID))
-			settled++
-		}
+		require.Equal(t, 1, diagnostics)
+		require.Equal(t, 2, settled)
+		require.NoError(t, ownerDB.Table("saas_organization_resource_reservations").Where("organization_id = ?", owner.OrganizationID).Count(&reservations).Error)
+		require.Zero(t, reservations)
 	}
-	require.Equal(t, 1, diagnostics)
-	require.Equal(t, 2, settled)
-	require.NoError(t, ownerDB.Table("saas_organization_resource_reservations").Where("organization_id = ?", owner.OrganizationID).Count(&reservations).Error)
-	require.Zero(t, reservations)
 
 	chatID, unknown := newProposal("Draft a title, then preserve this task if the provider reports no usage.")
 	unknownConfirm := workbenchChatBase + "/" + chatID + "/proposals/" + unknown.ID + "/confirm"
@@ -2647,7 +2661,7 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	beforeUnknown := snapshotOwnedChannelPointLedger(t, ownerDB)
 	require.NoError(t, json.Unmarshal(call("POST", unknownConfirm, unknownKey, nil, 200), &confirmed))
 	require.False(t, confirmed.Task.CanReview)
-	require.EqualValues(t, 4, calls.Load())
+	require.Equal(t, expectedSends, calls.Load())
 	task, err = app.store.GetTask(actor, owner, confirmed.Task.ID)
 	require.NoError(t, err)
 	run, found, err = content.store.Lookup(actor, scope, binding, task.ExecutionRequestKey)
@@ -2666,7 +2680,7 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.NoError(t, err)
 	require.Equal(t, fact, readBack)
 	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
-	require.EqualValues(t, 4, calls.Load())
+	require.Equal(t, expectedSends, calls.Load())
 
 	blockedChat, blockedProposal := newProposal("Create another English title from the saved product facts.")
 	blockedConfirm := workbenchChatBase + "/" + blockedChat + "/proposals/" + blockedProposal.ID + "/confirm"
@@ -2680,27 +2694,33 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.True(t, found)
 	require.Equal(t, agent.StopDependency, blockedRun.State.StopReason)
 	require.Empty(t, blockedRun.State.PendingInvocationID)
-	require.EqualValues(t, 4, calls.Load(), "the unresolved shared payer blocks a separate new Chat")
+	require.Equal(t, expectedSends, calls.Load(), "the unresolved shared payer blocks a separate new Chat")
 	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 
 	var purposes []string
 	require.NoError(t, ownerDB.Table("ai_invocations").Where("tenant_id = ?", owner.OrganizationID).Pluck("operation", &purposes).Error)
 	purpose := string(aicapability.OperationProductContentDecision)
-	require.ElementsMatch(t, []string{purpose, purpose, purpose, purpose}, purposes)
+	require.Len(t, purposes, int(expectedSends))
+	for _, op := range purposes {
+		require.Equal(t, purpose, op)
+	}
 	var sharedInvocations int64
 	require.NoError(t, ownerDB.Table("ai_invocations").Where("tenant_id = ? AND shared_dispatch_account = ?", owner.OrganizationID, nativeTitleFixturePayer).
 		Count(&sharedInvocations).Error)
-	require.EqualValues(t, 4, sharedInvocations)
+	require.EqualValues(t, expectedSends, sharedInvocations)
 	var sharedUsageObserved int64
 	require.NoError(t, ownerDB.Table("ai_invocations").
 		Where("tenant_id = ? AND shared_dispatch_account = ? AND shared_usage_observed_at IS NOT NULL", owner.OrganizationID, nativeTitleFixturePayer).
 		Count(&sharedUsageObserved).Error)
-	require.EqualValues(t, 3, sharedUsageObserved)
+	require.EqualValues(t, expectedSettlements, sharedUsageObserved)
 	var pointOperations []string
 	require.NoError(t, ownerDB.Table("saas_organization_resource_operations").
 		Where("organization_id = ? AND operation_type LIKE ?", owner.OrganizationID, "model_point_%").Pluck("operation_type", &pointOperations).Error)
 	const actualFinalize = "model_point_actual_finalize"
-	require.ElementsMatch(t, []string{actualFinalize, actualFinalize, actualFinalize}, pointOperations)
+	require.Len(t, pointOperations, expectedSettlements)
+	for _, op := range pointOperations {
+		require.Equal(t, actualFinalize, op)
+	}
 	var riskHolds int64
 	require.NoError(t, ownerDB.Table("saas_model_text_risk_holds").Where("organization_id = ?", owner.OrganizationID).Count(&riskHolds).Error)
 	require.Zero(t, riskHolds)
@@ -2710,7 +2730,7 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	missingRuntime := workbenchChatBase + "/" + createChat() + "/messages"
 	rejected := call("POST", missingRuntime, uuid.NewString(), message("Prepare a title with the native executor offline."), 503)
 	require.Contains(t, string(rejected), "DEPENDENCY_UNAVAILABLE")
-	require.EqualValues(t, 4, calls.Load(), "an unavailable native runtime must not reach the old planner")
+	require.Equal(t, expectedSends, calls.Load(), "an unavailable native runtime must not reach the old planner")
 	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 }
 

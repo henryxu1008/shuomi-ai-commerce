@@ -2,6 +2,7 @@ package einomodel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
@@ -181,4 +183,72 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 			require.Equal(t, 1, sends)
 		})
 	}
+}
+
+func TestNativeBailianTitleUsesSharedClaimAndObservedUsage(t *testing.T) {
+	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	p := testTextProfile(endpoint)
+	p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
+	p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
+	p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), "bailian-responses-native-title-v1"
+	p.PromptVersion, p.OutputSchemaVersion = agentconfig.BailianScopedContentPromptVersion, agentconfig.ContentActionVersion
+	p.BillingMode, p.UsageMappingVersion = aicapability.ModelPlatformPoints, aicapability.ReferenceTextTotalsV1
+	p.Currency = "CNY"
+	p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 10_000_000, 30_000_000
+	p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.BailianResponsesChannel
+	p.OfficialTariff.Currency = p.Currency
+	p.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}
+	p.OfficialTariff.UsageVersion, p.CostPricingVersion = p.UsageMappingVersion, p.OfficialTariff.PriceVersion
+	in := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
+		AgentRunID: "run", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
+	ledger := &nativeContentTestLedger{}
+	sends := 0
+	executor := Executor{
+		Ledger: ledger, Admission: NewBoundedAdmission(),
+		Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+			return QualifiedRoute{Profile: p, Endpoint: endpoint, APIKey: "synthetic-only", CredentialOwner: credential.PlatformOwner}, nil
+		},
+		Authorize:           func(context.Context, aicapability.TextInputIdentity) error { return nil },
+		AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error { return nil },
+		BaseTransport: nativeCallingFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			sends++
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.Equal(t, endpoint+"/responses", r.URL.String())
+			require.Len(t, ledger.records, 1)
+			require.Equal(t, responseWireDigest(body), ledger.records[0].InputHash)
+			var wire map[string]any
+			require.NoError(t, json.Unmarshal(body, &wire))
+			require.Equal(t, "qwen4-max", wire["model"])
+			require.Equal(t, map[string]any{"effort": "none"}, wire["reasoning"])
+			require.Equal(t, false, wire["store"])
+			require.Equal(t, false, wire["background"])
+			require.NotContains(t, wire, "tools")
+			require.NotContains(t, wire, "previous_response_id")
+			const output = `{"id":"resp_fixture","object":"response","model":"qwen4-max","status":"completed","service_tier":"default","output":[{"type":"message","id":"msg_fixture","role":"assistant","status":"completed","content":[{"type":"output_text","text":"600 mL Travel Tumbler","annotations":[]}]}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}`
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(output)), Request: r}, nil
+		}),
+	}
+	admission := NativeProductContentAdmission{
+		Policy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+			return aicapability.SharedPlatformSendPolicy{Account: "synthetic-beijing", Window: time.Hour, ActualLimitMicropoints: 100, MaxInFlight: 1}, nil
+		},
+		AdmitSpend: func(context.Context) error { return nil },
+		BeforeSend: func(context.Context) error { return nil },
+	}
+	messages := []*schema.Message{schema.SystemMessage("Use saved facts."), schema.UserMessage("Draft an English title.")}
+	message, err := executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
+	require.NoError(t, err, "sends=%d records=%d", sends, len(ledger.records))
+	require.Equal(t, "600 mL Travel Tumbler", message.Content)
+	require.Equal(t, 1, sends)
+	require.False(t, ledger.reserved)
+	require.Len(t, ledger.records, 2)
+	require.Equal(t, aicapability.InvocationSucceeded, ledger.records[1].Outcome)
+	require.Equal(t, "resp_fixture", ledger.records[1].ProviderRequestID)
+	require.Equal(t, 30, ledger.records[1].TotalTokens)
+	require.Equal(t, int64(20), ledger.records[1].BillableUsage.InputText)
+	require.Equal(t, int64(10), ledger.records[1].BillableUsage.OutputText)
+	_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
+	require.ErrorIs(t, err, ErrOutcomeUnknown)
+	require.Equal(t, 1, sends)
 }

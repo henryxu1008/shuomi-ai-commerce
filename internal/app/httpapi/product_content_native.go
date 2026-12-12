@@ -27,6 +27,15 @@ func (a *productAgentApplication) isolatedNativeTitleAvailable() bool {
 	return a.config.TextTransport != nil && a.config.nativeTitleSendPolicy != nil && shared && ok && ledger.DirectSettlementPrepared()
 }
 
+func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
+	profile := agentconfig.ScopedContentProfile(base)
+	if profile.AdapterKind == string(governed.AdapterBailianResponses) &&
+		profile.AdapterPolicyVersion == governed.BailianResponsesPolicy {
+		profile.AdapterPolicyVersion = agentconfig.BailianNativeTitlePolicy
+	}
+	return profile
+}
+
 func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
 	identity authidentity.AuthenticatedIdentity, frozen aiworkbench.FrozenScope, profile aicapability.ModelProfile,
 ) error {
@@ -38,7 +47,8 @@ func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, 
 	if p.ExecutionLimits.Steps > a.config.Limits.Steps || p.ExecutionLimits.Runtime > a.config.Limits.Runtime {
 		return agentconfig.ErrChanged
 	}
-	current, err := a.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, agentconfig.ScopedContentPromptVersion, p.WorkbenchContextRef)
+	base, err := a.selectTitleProfile(ctx, p.Scope.OrganizationID)
+	current := nativeTitleExecutionProfile(base)
 	if err != nil || current != profile || !agentconfig.NativeTitleProfile(current) {
 		return aiworkbench.ErrProposalStale
 	}
@@ -122,8 +132,8 @@ func (p *workbenchPlanner) acceptNativeTitle(ctx context.Context, frozen *aiwork
 	if a.nativeWorkbenchTitle == nil || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	profile, err := a.selectTitleProfile(ctx, frozen.Owner.OrganizationID)
-	profile = agentconfig.ScopedContentProfileForPrompt(profile, agentconfig.ScopedContentPromptVersion)
+	base, err := a.selectTitleProfile(ctx, frozen.Owner.OrganizationID)
+	profile := nativeTitleExecutionProfile(base)
 	if err != nil || !agentconfig.NativeTitleProfile(profile) {
 		return nil, aiworkbench.ErrUnavailable
 	}

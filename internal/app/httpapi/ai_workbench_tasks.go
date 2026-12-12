@@ -114,6 +114,9 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 		}
 	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
+	if request.RuntimeVersion == agent.RuntimeADKNativeTitleV1 {
+		current = nativeTitleExecutionProfile(current)
+	}
 	if err != nil || current.Validate() != nil || current != snapshot.ExecutionModelProfile {
 		return false
 	}

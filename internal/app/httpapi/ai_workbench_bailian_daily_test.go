@@ -1115,3 +1115,30 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		})
 	}
 }
+
+func nativeBailianTitleFixtureTransport(t *testing.T, calls *atomic.Int32) http.RoundTripper {
+	t.Helper()
+	return acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "https", r.URL.Scheme)
+		require.Contains(t, r.URL.Host, ".cn-beijing.maas.aliyuncs.com")
+		require.Equal(t, "/compatible-mode/v1/responses", r.URL.Path)
+		var wire map[string]json.RawMessage
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
+		require.Contains(t, string(wire["instructions"]), "Draft only the English title of the exact saved product")
+		require.JSONEq(t, `"qwen4-max"`, string(wire["model"]))
+		require.JSONEq(t, `{"effort":"none"}`, string(wire["reasoning"]))
+		require.JSONEq(t, `false`, string(wire["store"]))
+		require.JSONEq(t, `false`, string(wire["background"]))
+		require.NotContains(t, wire, "tools")
+		require.NotContains(t, wire, "previous_response_id")
+		n := calls.Add(1)
+		require.LessOrEqual(t, n, int32(2), "same-key recovery or a blocked payer cannot redispatch")
+		answer := `{"Candidate":{"Changes":[{"Field":"title","Value":"Synthetic Product B","EvidenceIDs":["981645030344"]}]}}`
+		payload := fmt.Sprintf(`{"id":"native-bailian-%d","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}]`, n, answer)
+		if n == 1 {
+			payload += `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(payload + "}")), Request: r}, nil
+	})
+}

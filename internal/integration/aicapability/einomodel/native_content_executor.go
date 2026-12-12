@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
@@ -28,14 +29,21 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	admission NativeProductContentAdmission,
 ) (*schema.Message, error) {
 	p := input.Profile
+	bailian := agentconfig.BailianNativeTitleProfile(p)
+	routeProfile := p
+	if bailian {
+		// Reuse the registered Beijing tariff and capacity checks without
+		// registering a new general-purpose or production route.
+		routeProfile.AdapterPolicyVersion = BailianResponsesPolicy
+	}
 	if e == nil || e.Admission == nil || e.Resolve == nil || e.Authorize == nil || e.BaseTransport == nil ||
 		e.AuthorizeInvocation == nil || admission.Policy == nil || admission.AdmitSpend == nil ||
 		admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
 		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" || input.AgentRunID == "" ||
 		input.OrganizationID == "" || input.ActorID == "" || input.MemberID == "" ||
-		p.BillingMode != aicapability.ModelPlatformPoints || p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
+		p.BillingMode != aicapability.ModelPlatformPoints || !bailian && p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
 		input.Image != nil || len(input.Images) != 0 || input.Budget != (aicapability.TextBudgetRequest{}) ||
-		input.TaskBudget != (aicapability.TextTaskBudget{}) || !ValidRouteProfile(p, input.Operation) || p.MaximumPromptTokens <= 128 {
+		input.TaskBudget != (aicapability.TextTaskBudget{}) || !ValidRouteProfile(routeProfile, input.Operation) || p.MaximumPromptTokens <= 128 {
 		return nil, ErrNotDispatched
 	}
 	claimer, ok := e.Ledger.(aicapability.SharedPlatformDispatchClaimer)
@@ -49,7 +57,11 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		return nil, errors.Join(ErrNotDispatched, err)
 	}
 	route, err := e.Resolve(ctx, metadata)
-	if err != nil || route.CredentialOwner != credential.PlatformOwner || route.Endpoint != TitlePilotOpenAIEndpoint ||
+	endpointOK := route.Endpoint == TitlePilotOpenAIEndpoint
+	if bailian {
+		endpointOK = ValidAdapterEndpoint(AdapterBailianResponses, route.Endpoint)
+	}
+	if err != nil || route.CredentialOwner != credential.PlatformOwner || !endpointOK ||
 		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) ||
 		!sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: p, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return nil, errors.Join(ErrNotDispatched, err)
@@ -66,8 +78,11 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 
 	config := ComponentConfig{Adapter: AdapterOpenAICompatible, ProviderID: p.ProviderID, Endpoint: route.Endpoint, APIKey: route.APIKey,
 		ModelID: p.ModelID, AdapterPolicyVersion: p.AdapterPolicyVersion, MaximumOutputTokens: int(p.MaximumCompletionTokens)}
+	if bailian {
+		config.Adapter, config.AdapterPolicyVersion = AdapterBailianResponses, BailianShortBusinessPolicy
+	}
 	limits := GuardConfig{Adapter: config.Adapter, ProviderID: p.ProviderID, Endpoint: route.Endpoint, ModelID: p.ModelID,
-		AdapterPolicyVersion: p.AdapterPolicyVersion, BillingUsageVersion: p.OfficialTariff.UsageVersion, Logger: e.Logger,
+		AdapterPolicyVersion: config.AdapterPolicyVersion, BillingUsageVersion: p.OfficialTariff.UsageVersion, Logger: e.Logger,
 		MaximumOutputTokens: config.MaximumOutputTokens, MaximumResponseBytes: int64(p.MaximumOutputBytes),
 		MaximumRequestBytes: min(int64(p.MaximumInputBytes), p.MaximumPromptTokens-128), Timeout: p.DeadlineBound}
 	checkCurrent := func(ctx context.Context, fact aicapability.InvocationRecord) error {
@@ -88,7 +103,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	}
 	var fact aicapability.InvocationRecord
 	claimed := false
-	message, usage, err := GenerateProductContentToolRound(ctx, config, limits, e.BaseTransport, messages, source, func(ctx context.Context, hash string) error {
+	finalGate := func(ctx context.Context, hash string) error {
 		fact = aicapability.InvocationRecord{
 			SettlementVersion: aicapability.InvocationDirectSettlementV1, BillingMode: p.BillingMode,
 			InvocationID: input.InvocationID, AgentRunID: input.AgentRunID, BusinessTaskID: input.BusinessTaskID,
@@ -131,7 +146,16 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 			return ErrNotDispatched
 		}
 		return nil
-	})
+	}
+	var message *schema.Message
+	var usage ObservedUsage
+	if bailian {
+		var providerID string
+		message, usage, providerID, err = generateBailianNativeTitleRound(ctx, config, limits, e.BaseTransport, messages, source, finalGate)
+		fact.ProviderRequestID = providerID
+	} else {
+		message, usage, err = GenerateProductContentToolRound(ctx, config, limits, e.BaseTransport, messages, source, finalGate)
+	}
 	if !claimed {
 		if errors.Is(err, ErrOutcomeUnknown) {
 			return nil, ErrOutcomeUnknown
