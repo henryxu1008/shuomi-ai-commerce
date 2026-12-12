@@ -320,7 +320,8 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
             ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${chat}/intent`,scope,key:message.key,body:{content:body.content},signal:controller.signal})
             : await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${chat}/turns`,scope,key:message.key,body,signal:controller.signal});
           if(controller.signal.aborted)return;
-          if(["COMPLETE","FAILED","NOT_STARTED","FAILED_BEFORE_DISPATCH","INVALID_OUTPUT","ROUTING_RESULT_LOST"].includes(result.state)){
+          if (result.state === "COMPLETE" || result.state === "FAILED" || result.state === "NOT_STARTED" ||
+              result.state === "FAILED_BEFORE_DISPATCH" || result.state === "PLANNER_INVALID_OUTPUT" || result.state === "ROUTING_RESULT_LOST") {
             sessionStorage.removeItem(slot);
             const clarify = intent.creatorOnly && result.state==="COMPLETE" && "kind" in result && result.kind==="CLARIFY";
             sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:result.state==="COMPLETE"&&!clarify?"":intent.draft,submitted:true,...(clarify?{clarifySkillPurpose:true}:{})}));

@@ -403,6 +403,40 @@ it("keeps the first Choice message on its original intent key when creating a co
   expect(requests.some(request => request.route === "chat-turn-submit")).toBe(false);
 });
 
+it("restores the first Choice draft after invalid output and allows a fresh send", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.aiWorkbenchStoreChoiceSelected = true;
+  const general = {...conversation, businessScope:{version:"workbench-scope-v1", kind:"general"}};
+  let attempts = 0;
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "scope-options") return scopeOptions;
+    if (route === "conversation-create") return {conversation:general};
+    if (route === "conversation-read") return {conversation:general, messages:[], proposals:[], before:""};
+    if (route === "store-route") return {state:attempts++ === 0 ? "PLANNER_INVALID_OUTPUT" : "COMPLETE"};
+    throw new Error("unexpected request");
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByLabelText("需求")).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("需求"), {target:{value:"我有几个店铺"}});
+  fireEvent.click(screen.getByRole("button", {name:"开始对话"}));
+  await waitFor(() => expect(fixture.push).toHaveBeenCalledWith(`/workbench/ai/chat/${conversationId}`));
+  const pendingKey = `ai-workbench:pending-message-v2:${JSON.stringify(["user-a","org-a",conversationId])}`;
+  expect(sessionStorage.getItem(pendingKey)).toBeNull();
+
+  cleanup();
+  render(tree());
+  await waitFor(() => expect(screen.getByLabelText("需求")).toHaveValue("我有几个店铺"));
+  const send = screen.getByRole("button", {name:"发送消息"});
+  expect(send).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("需求"), {target:{value:"我有几个营业中的店铺"}});
+  fireEvent.click(send);
+  const requests = () => fixture.request.mock.calls.map(([request]) => request).filter(request => request.route === "store-route");
+  await waitFor(() => expect(requests()).toHaveLength(2));
+  const [first, second] = requests();
+  expect(second.key).not.toBe(first.key);
+  expect(second.body).toEqual({content:"我有几个营业中的店铺"});
+});
+
 it("carries a selected store into the same new conversation without sending or querying business data",async()=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   const storeId="22222222-2222-4222-8222-222222222222",confirmation="b".repeat(64);
