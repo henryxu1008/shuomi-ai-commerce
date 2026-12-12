@@ -22,6 +22,7 @@ type PlatformChannels struct {
 	Writer                            d.Repository
 	Catalog                           *SharedCatalog
 	Management                        *credential.Management
+	StoreRouteChoiceApprovalTarget    *d.BailianStoreRouteChoiceApproval
 	VerificationSecrets               credential.SecretReader
 	SharedBailianVerification         *SharedBailianVerification
 	TextEvidence                      []PlatformTextEvidence

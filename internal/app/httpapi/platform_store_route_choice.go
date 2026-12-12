@@ -42,13 +42,9 @@ func (m modelRoutePricingModule) serveBailianStoreRouteChoiceApproval(c *gin.Con
 			modelRouteFailure(c, d.ErrInvalid)
 			return
 		}
-		if platform.StoreRouteChoice == nil {
-			modelRouteFailure(c, d.ErrUnavailable)
-			return
-		}
 		token := requestBearerToken(c.GetHeader("Authorization"))
 		revision, err = platform.Service.PublishBailianStoreRouteChoiceApproval(ctx, id.UserID, key, input.ExpectedRevision,
-			*platform.StoreRouteChoice, *input.Enabled, func(ctx context.Context) error {
+			*input.Enabled, func(ctx context.Context) error {
 				if !m.platformChannelWriteAllowed(ctx, id, token) {
 					return errModelRouteForbidden
 				}

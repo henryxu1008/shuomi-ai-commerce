@@ -19,6 +19,7 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
+	StoreRouteChoiceApprovalTarget        *d.BailianStoreRouteChoiceApproval               `json:"storeRouteChoiceApprovalTarget,omitempty"`
 	PlatformMaintainerOrganization        string                                           `json:"platformMaintainerOrganization,omitempty"`
 	Writer                                *DatabaseConfig                                  `json:"writer,omitempty"`
 	Bindings                              []qualified.Definition                           `json:"bindings,omitempty"`
@@ -68,6 +69,13 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	m := c.ModelRoutePricing
 	if m == nil {
 		return nil, nil
+	}
+	if target := m.StoreRouteChoiceApprovalTarget; target != nil {
+		w := c.AIWorkbench
+		if !target.Enabled || !target.Valid() || m.PlatformMaintainerOrganization == "" || !c.channelManagementEnabled() ||
+			w == nil || !w.Enabled || !slices.Contains(w.AllowedOrganizationIDs, target.OrganizationID) {
+			return nil, errors.New("StoreRoute purpose publication requires a managed platform and an admitted Workbench organization")
+		}
 	}
 	if err := qualified.ValidateOpenAITextEvidence(m.OpenAITextEvidence); err != nil {
 		return nil, err
