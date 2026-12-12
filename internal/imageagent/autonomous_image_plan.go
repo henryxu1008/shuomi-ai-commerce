@@ -144,6 +144,21 @@ func DecodeProductImagePlan(raw []byte, basis ProductImagePlanningBasis) (Produc
 	return DecodeProductImagePlanForVersion(raw, basis, aicapability.ProductImagePlanningSchemaVersion)
 }
 
+// ImagePlanValidationError identifies a rejected part of a plan using only
+// code-owned names. A slot of zero means the failure applies to the whole plan.
+type ImagePlanValidationError struct {
+	field  string
+	reason string
+	slot   int
+}
+
+func (e *ImagePlanValidationError) Error() string { return ErrValidation.Error() }
+func (e *ImagePlanValidationError) Unwrap() error { return ErrValidation }
+
+func (e *ImagePlanValidationError) Diagnostic() (field, reason string, slot int) {
+	return e.field, e.reason, e.slot
+}
+
 // DecodeProductImagePlanForVersion checks the expected schema from the authorized
 // route, never a schema selected by the model's response.
 func DecodeProductImagePlanForVersion(raw []byte, basis ProductImagePlanningBasis, expectedVersion string) (ProductImagePlan, error) {
@@ -155,16 +170,24 @@ func DecodeProductImagePlanForVersion(raw []byte, basis ProductImagePlanningBasi
 	}
 	requireFitEvidence := expectedVersion == ProductImageEvidencePlanVersion
 	if !requireFitEvidence && expectedVersion != aicapability.ProductImagePlanningSchemaVersion {
-		return ProductImagePlan{}, ErrValidation
+		return ProductImagePlan{}, &ImagePlanValidationError{field: "version", reason: "unsupported_version"}
 	}
 	var plan ProductImagePlan
-	if len(raw) == 0 || len(raw) > MaxProductImagePlanBytes || !basis.Valid() {
-		return plan, ErrValidation
+	if len(raw) == 0 || len(raw) > MaxProductImagePlanBytes {
+		return plan, &ImagePlanValidationError{field: "output", reason: "invalid_size"}
+	}
+	if !basis.Valid() {
+		return plan, &ImagePlanValidationError{field: "basis", reason: "invalid_basis"}
 	}
 	violations, err := strictjson.UnmarshalStrict(raw, &plan, strictjson.DisallowDuplicateFields, strictjson.DisallowUnknownFields)
-	if err != nil || len(violations) != 0 || plan.Version != expectedVersion || len(plan.Slots) != len(basis.Goals) ||
-		(!requireFitEvidence && hasCoverageObservationField(raw)) {
-		return ProductImagePlan{}, ErrValidation
+	if err != nil || len(violations) != 0 || (!requireFitEvidence && hasCoverageObservationField(raw)) {
+		return ProductImagePlan{}, &ImagePlanValidationError{field: "output", reason: "invalid_json_or_shape"}
+	}
+	if plan.Version != expectedVersion {
+		return ProductImagePlan{}, &ImagePlanValidationError{field: "version", reason: "version_mismatch"}
+	}
+	if len(plan.Slots) != len(basis.Goals) {
+		return ProductImagePlan{}, &ImagePlanValidationError{field: "slots", reason: "count_mismatch"}
 	}
 	used := make(map[string]bool, len(plan.Slots))
 	observations := make(map[[2]string]string)
@@ -172,30 +195,33 @@ func DecodeProductImagePlanForVersion(raw []byte, basis ProductImagePlanningBasi
 	detail := false
 	for index, slot := range plan.Slots {
 		goal := basis.Goals[index]
-		if slot.GoalID != goal.ID || !slot.valid(basis.Originals, goal, requireFitEvidence) {
-			return ProductImagePlan{}, fmt.Errorf("%w: invalid proposal for image %d", ErrValidation, index+1)
+		if slot.GoalID != goal.ID {
+			return ProductImagePlan{}, &ImagePlanValidationError{field: "goalId", reason: "goal_mismatch", slot: index + 1}
+		}
+		if field := slot.invalidField(basis.Originals, goal, requireFitEvidence); field != "" {
+			return ProductImagePlan{}, &ImagePlanValidationError{field: field, reason: "invalid_slot_field", slot: index + 1}
 		}
 		for _, coverage := range slot.Coverage {
 			for field, observed := range coverage.Observed {
 				key := [2]string{coverage.SourceID, field}
 				if prior, exists := observations[key]; exists && prior != observed {
-					return ProductImagePlan{}, fmt.Errorf("%w: conflicting observations for image %d", ErrValidation, index+1)
+					return ProductImagePlan{}, &ImagePlanValidationError{field: "coverage", reason: "conflicting_observations", slot: index + 1}
 				}
 				observations[key] = observed
 			}
 		}
 		if slot.SourceID != "" && used[slot.SourceID] {
-			return ProductImagePlan{}, fmt.Errorf("%w: repeated delivery source", ErrValidation)
+			return ProductImagePlan{}, &ImagePlanValidationError{field: "sourceId", reason: "repeated_source", slot: index + 1}
 		}
 		if goal.Flexible() && slot.Action != "check" {
 			key := [2]string{slot.Group, slot.Purpose}
 			if !validSuggestedImagePurpose(slot.Group, slot.Purpose) || purposes[key] || (detail && slot.Group == "carousel") {
-				return ProductImagePlan{}, fmt.Errorf("%w: invalid proposed purpose for image %d", ErrValidation, index+1)
+				return ProductImagePlan{}, &ImagePlanValidationError{field: "purpose", reason: "invalid_or_repeated_purpose", slot: index + 1}
 			}
 			purposes[key] = true
 			detail = slot.Group == "detail"
 		} else if slot.Group != "" || slot.Purpose != "" {
-			return ProductImagePlan{}, ErrValidation
+			return ProductImagePlan{}, &ImagePlanValidationError{field: "purpose", reason: "unexpected_group_or_purpose", slot: index + 1}
 		}
 		used[slot.SourceID] = true
 	}
@@ -290,9 +316,9 @@ func validVisibleRequirements(requirements map[string]ImageVisibleRequirement) b
 	return true
 }
 
-func (slot PlannedImageSlot) valid(originals []PlanningOriginal, goal ProductImageGoal, requireFitEvidence bool) bool {
+func (slot PlannedImageSlot) invalidField(originals []PlanningOriginal, goal ProductImageGoal, requireFitEvidence bool) string {
 	if goal.GenerationApproved || !requireFitEvidence && len(goal.VisibleRequirements) != 0 {
-		return false
+		return "basis"
 	}
 	allowed := make(map[string]bool, len(originals))
 	for _, original := range originals {
@@ -302,23 +328,56 @@ func (slot PlannedImageSlot) valid(originals []PlanningOriginal, goal ProductIma
 	}
 	switch slot.Action {
 	case "reuse", "pad":
-		if !allowed[slot.SourceID] || len(slot.References) != 0 || slot.Composition != "" {
-			return false
+		if !allowed[slot.SourceID] {
+			return "sourceId"
+		}
+		if len(slot.References) != 0 {
+			return "references"
+		}
+		if slot.Composition != "" {
+			return "composition"
 		}
 		if !requireFitEvidence {
-			return len(slot.Coverage) == 0 && slot.Reason == ""
+			if len(slot.Coverage) != 0 {
+				return "coverage"
+			}
+			if slot.Reason != "" {
+				return "reason"
+			}
+			return ""
 		}
-		return len(slot.Coverage) == 1 && slot.Coverage[0].SourceID == slot.SourceID && slot.Coverage[0].Fit == slot.Action && slot.Coverage[0].supportsGoal(goal.VisibleRequirements, false) &&
-			strings.TrimSpace(slot.Reason) != "" && agentconfig.ValidSetText(slot.Reason, maxImageEvidenceReasonBytes)
+		if len(slot.Coverage) != 1 || slot.Coverage[0].SourceID != slot.SourceID || slot.Coverage[0].Fit != slot.Action ||
+			!slot.Coverage[0].supportsGoal(goal.VisibleRequirements, false) {
+			return "coverage"
+		}
 	case "check":
-		return slot.SourceID == "" && len(slot.References) == 0 && len(slot.Coverage) == 0 && slot.Composition == "" &&
-			strings.TrimSpace(slot.Reason) != "" && agentconfig.ValidSetText(slot.Reason, maxImageEvidenceReasonBytes)
+		switch {
+		case slot.SourceID != "":
+			return "sourceId"
+		case len(slot.References) != 0:
+			return "references"
+		case len(slot.Coverage) != 0:
+			return "coverage"
+		case slot.Composition != "":
+			return "composition"
+		}
 	case "generate":
-		return slot.SourceID == "" && slot.Reason == "" && strings.TrimSpace(slot.Composition) != "" &&
-			agentconfig.ValidSetText(slot.Composition, agentconfig.MaxSetBriefBytes) && completeMissingEvidence(allowed, slot.Coverage, slot.References, goal.VisibleRequirements)
+		switch {
+		case slot.SourceID != "":
+			return "sourceId"
+		case slot.Reason != "":
+			return "reason"
+		case strings.TrimSpace(slot.Composition) == "" || !agentconfig.ValidSetText(slot.Composition, agentconfig.MaxSetBriefBytes):
+			return "composition"
+		}
+		return invalidMissingEvidenceField(allowed, slot.Coverage, slot.References, goal.VisibleRequirements)
 	default:
-		return false
+		return "action"
 	}
+	if strings.TrimSpace(slot.Reason) == "" || !agentconfig.ValidSetText(slot.Reason, maxImageEvidenceReasonBytes) {
+		return "reason"
+	}
+	return ""
 }
 
 // A definite mismatch is sufficient to exclude an original. An unknown
@@ -345,23 +404,26 @@ func (c PlanningCoverage) supportsGoal(requirements map[string]ImageVisibleRequi
 	return !mismatch && !uncertain
 }
 
-func completeMissingEvidence(allowed map[string]bool, coverage []PlanningCoverage, refs []string, requirements map[string]ImageVisibleRequirement) bool {
-	if len(coverage) != len(allowed) || len(refs) == 0 || len(refs) > agentconfig.MaxSetSourceReferences {
-		return false
+func invalidMissingEvidenceField(allowed map[string]bool, coverage []PlanningCoverage, refs []string, requirements map[string]ImageVisibleRequirement) string {
+	if len(coverage) != len(allowed) {
+		return "coverage"
+	}
+	if len(refs) == 0 || len(refs) > agentconfig.MaxSetSourceReferences {
+		return "references"
 	}
 	covered := make(map[string]bool, len(coverage))
 	for _, item := range coverage {
 		if !allowed[item.SourceID] || covered[item.SourceID] || item.Fit != "unsuitable" || !item.supportsGoal(requirements, true) {
-			return false
+			return "coverage"
 		}
 		covered[item.SourceID] = true
 	}
 	seen := make(map[string]bool, len(refs))
 	for _, id := range refs {
 		if !allowed[id] || seen[id] {
-			return false
+			return "references"
 		}
 		seen[id] = true
 	}
-	return true
+	return ""
 }
