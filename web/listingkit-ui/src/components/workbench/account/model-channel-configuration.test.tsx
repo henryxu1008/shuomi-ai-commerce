@@ -2,7 +2,7 @@ import {afterEach,expect,it,vi} from "vitest";
 import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
-import {EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
 import {BailianVerification} from "./bailian-verification";
 
 function prepare() {
@@ -283,7 +283,7 @@ it("guides platform image setup from the official Key to the missing price", asy
   return Response.json({organizationId:scope.organizationId,canWrite:true,channels:saved?[{connection,revision:"NONE"}]:[],organizations:["org-a"]});
  });
  vi.stubGlobal("fetch",fetch);
- render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={managePrices}/></QueryClientProvider>);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} imagePurpose="generation" onManageImagePrices={managePrices}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"录入 OpenAI Key"}));
  expect(screen.queryByLabelText("提供方")).not.toBeInTheDocument();
  await user.type(screen.getByLabelText("API Key"),"synthetic-image-key");
@@ -300,8 +300,8 @@ it("explains a server refusal on the dedicated setup page", async () => {
  const client=prepare();
  const fetch=vi.fn(async()=>Response.json({code:"FORBIDDEN"},{status:403}));
  vi.stubGlobal("fetch",fetch);
- render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
- expect(await screen.findByRole("alert")).toHaveTextContent("当前账号或企业无法管理平台商品生图。");
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} imagePurpose="generation"/></QueryClientProvider>);
+ expect(await screen.findByRole("alert")).toHaveTextContent("当前账号或企业无法管理生图与图片编辑。");
  expect(screen.queryByRole("button",{name:"录入 OpenAI Key"})).not.toBeInTheDocument();
  expect(fetch.mock.calls).toHaveLength(1);
  client.clear();
@@ -352,8 +352,8 @@ it.each(["generation","planning","grsai-planning","bailian-planning"] as const)(
   return Response.json({organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE"}],organizations:["org-a"]});
  });
  vi.stubGlobal("fetch",fetch);
- render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
- if(planning)await user.selectOptions(await screen.findByLabelText("图片模型用途"),"planning");
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} imagePurpose={planning?"planning":"generation"}/></QueryClientProvider>);
+ expect(await screen.findByRole("heading",{name:planning?"多模态理解":"生图与图片编辑"})).toBeVisible();
  if(bailian) {
   expect(await screen.findByText("已保存可用的多图判断渠道。")).toBeVisible();
   expect(screen.queryByText("已保存 OpenAI Key。")).not.toBeInTheDocument();
@@ -368,7 +368,11 @@ it.each(["generation","planning","grsai-planning","bailian-planning"] as const)(
  expect(dialog.getByRole("button",{name:"发布默认模型"})).toBeDisabled();
  await user.click(dialog.getByRole("button",{name:"查询本次结果"}));
  expect(await screen.findByText(planning?"已发布，所有企业共用，按各企业实际用量扣点。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。")).toBeVisible();
- expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST")).toHaveLength(1);
+ const expectedModel=bailian?"qwen3.8-flash":grsai?"gemini-3.8-flash":planning?"gpt-5.4-mini-2026-03-17":"gpt-image-2.5-flare-2026-09-08";
+ expect(screen.getByText(`当前发布型号：${expectedModel}`)).toBeVisible();
+ expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST").map(([url])=>new URL(url,"http://fixture").pathname)).toEqual(["/api/model-route-pricing"+root+"/publish"]);
+ expect(fetch.mock.calls.some(([url])=>url.endsWith(planning?"/platform-product-image-default":"/platform-product-image-planning-default"))).toBe(false);
+ expect(fetch.mock.calls.some(([url])=>url.endsWith("/platform-product-image-grsai"))).toBe(false);
  client.clear();
 });
 
@@ -387,9 +391,8 @@ it("registers an existing supported Bailian provider from the multi-image settin
   }
   return Response.json({organizationId,canWrite:true,bailianResponsesRegistration:true,channels:[],organizations:[]});
  }));
- render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} onManageImagePrices={()=>{}}/></QueryClientProvider>);
- await user.selectOptions(await screen.findByLabelText("图片模型用途"),"planning");
- await user.click(screen.getByRole("button",{name:"录入渠道 Key"}));
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} imagePurpose="planning"/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"录入渠道 Key"}));
  const dialog=within(screen.getByRole("dialog",{name:"录入多图判断渠道 Key"}));
  await user.selectOptions(dialog.getByLabelText("提供方"),"bailian-responses-v1");
  await user.type(dialog.getByLabelText("渠道名称"),"百炼北京多图");
@@ -587,6 +590,39 @@ it.each([
  await user.selectOptions(price,exact.id);
  await user.click(dialog.getByRole("button",{name:"保存"}));
  await vi.waitFor(()=>expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1));
+ client.clear();
+});
+
+it("chooses and clears one image purpose through its original receipt",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const option={reference:{id:"platform-product-image-planning-default",version:"vision-v1"},model:"qwen3.8-flash",channelName:"百炼"};
+ const purpose="product.image.planning";
+ let revision="NONE",selected=false;
+ const output=(requestKey:string)=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey,revision,
+  purpose,reference:selected?option.reference:null});
+ const fetch=vi.fn(async (url:string,init:RequestInit={})=>{
+  if(url.endsWith("/select")){
+   const input=JSON.parse(String(init.body));
+   expect(input).toEqual(selected
+    ?{purpose,expectedRevision:"saved",reference:null,clear:true,expectedMemberId:"member"}
+    :{purpose,expectedRevision:"NONE",reference:option.reference,qualification:"pair",expectedMemberId:"member"});
+   selected=!selected;
+   revision=selected?"saved":"cleared";
+   return output(new Headers(init.headers).get("Idempotency-Key")!);
+  }
+  return Response.json({organizationId:scope.organizationId,view:{revision,choices:[
+   {purpose,selected:selected?option:undefined,option,qualification:"pair",unavailable:false},
+   {purpose:"product.image.single-fill",unavailable:true},
+  ]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseImagePurposeChoices scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
+ expect(await screen.findByText("此用途暂不可配置。")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"为本企业选用"}));
+ expect(await screen.findByText("已为本企业选用。")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"恢复平台默认"}));
+ expect(await screen.findByText("本企业使用平台默认。")).toBeVisible();
+ expect(fetch.mock.calls.filter(([,req])=>req?.method==="POST")).toHaveLength(2);
  client.clear();
 });
 

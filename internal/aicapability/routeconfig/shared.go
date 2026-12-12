@@ -28,14 +28,15 @@ type ModelBindingReference struct {
 // SharedModelSelection contains choices only. Mutable prices, FX and secrets
 // belong to their original owners and are resolved again for each execution.
 type SharedModelSelection struct {
-	SchemaVersion   int                   `json:"schemaVersion"`
-	UnitVersion     string                `json:"unitVersion"`
-	DefaultChannel  string                `json:"defaultChannel,omitempty"`
-	Text            ModelBindingReference `json:"text,omitzero"`
-	Image           ModelBindingReference `json:"image,omitzero"`
-	Multimodal      ModelBindingReference `json:"multimodal,omitzero"`
-	TextChannelName string                `json:"textChannelName,omitempty"`
-	TextModel       string                `json:"textModel,omitempty"`
+	SchemaVersion   int                                         `json:"schemaVersion"`
+	UnitVersion     string                                      `json:"unitVersion"`
+	DefaultChannel  string                                      `json:"defaultChannel,omitempty"`
+	Text            ModelBindingReference                       `json:"text,omitzero"`
+	Image           ModelBindingReference                       `json:"image,omitzero"`
+	Multimodal      ModelBindingReference                       `json:"multimodal,omitzero"`
+	TextChannelName string                                      `json:"textChannelName,omitempty"`
+	TextModel       string                                      `json:"textModel,omitempty"`
+	ImagePurposes   map[ImageModelPurpose]ImagePurposeSelection `json:"imagePurposes,omitempty"`
 }
 
 func (s SharedModelSelection) Validate() error {
@@ -44,6 +45,11 @@ func (s SharedModelSelection) Validate() error {
 	}
 	for _, ref := range []ModelBindingReference{s.Text, s.Image, s.Multimodal} {
 		if !(s.SchemaVersion == 2 && ref == (ModelBindingReference{})) && !validReference(ref) {
+			return ErrInvalid
+		}
+	}
+	for purpose, choice := range s.ImagePurposes {
+		if !purpose.Valid() || !validReference(choice.Reference) || !ValidFact(choice.Model, 128) || len(choice.ChannelName) > 512 {
 			return ErrInvalid
 		}
 	}
@@ -243,7 +249,7 @@ func (s *SharedModelService) Preview(ctx context.Context, org string, selection 
 }
 
 func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string, input SharedModelInput) (Revision, error) {
-	if s == nil || s.Repository == nil || ctx == nil || ctx.Err() != nil || !ValidFact(org, 128) || !ValidFact(actor, 128) || !ValidFact(key, 128) || !ValidFact(input.ExpectedRevision, 128) || input.Selection.Validate() != nil {
+	if s == nil || s.Repository == nil || ctx == nil || ctx.Err() != nil || !ValidFact(org, 128) || !ValidFact(actor, 128) || !ValidFact(key, 128) || !ValidFact(input.ExpectedRevision, 128) || input.Selection.Validate() != nil || len(input.Selection.ImagePurposes) != 0 {
 		return Revision{}, ErrInvalid
 	}
 	scope := Scope{OrganizationID: org, Capability: SharedModelCapability}
@@ -265,7 +271,13 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 		restricted := s.PurposeSelectionOnly || input.Selection.SchemaVersion == 2
 		var prior *SharedModelSelection
 		reader, ok := transaction.(CurrentReader)
-		if ok && input.ExpectedRevision != NoRevision {
+		if !ok && transaction == nil {
+			reader, ok = s.Repository, true
+		}
+		if input.ExpectedRevision != NoRevision {
+			if !ok {
+				return Payload{}, ErrUnavailable
+			}
 			current, err := reader.Current(ctx, scope)
 			if err != nil {
 				return Payload{}, err
@@ -357,6 +369,9 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 		// A complete valid choice snapshot is not execution admission. Each
 		// consumer fresh-qualifies its own category in ReadCategory.
 		selection := input.Selection
+		if prior != nil {
+			selection.ImagePurposes = prior.ImagePurposes
+		}
 		return Payload{SharedModels: &selection}, nil
 	})
 }

@@ -73,10 +73,15 @@ func (r *sharedRepositoryFixture) Current(_ context.Context, scope Scope) (Revis
 	return r.current, nil
 }
 
-func (r *sharedRepositoryFixture) Publish(_ context.Context, cmd Command, build func(CredentialReader, string) (Payload, error)) (Revision, error) {
+func (r *sharedRepositoryFixture) Publish(ctx context.Context, cmd Command, build func(CredentialReader, string) (Payload, error)) (Revision, error) {
 	payload, err := build(nil, "shared-revision")
 	if err != nil {
 		return Revision{}, err
+	}
+	if cmd.AuthorizeWrite != nil {
+		if err := cmd.AuthorizeWrite(ctx); err != nil {
+			return Revision{}, err
+		}
 	}
 	r.commits++
 	r.current = Revision{ID: "shared-revision", Scope: cmd.Scope, Payload: payload, SchemaVersion: 1, Fingerprint: cmd.Fingerprint, Key: cmd.Key, ActorID: cmd.ActorID}

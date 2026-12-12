@@ -317,6 +317,11 @@ func (s *Store) Publish(ctx context.Context, cmd d.Command, build func(d.Credent
 			return d.Revision{}, d.ErrPublicationExpired
 		}
 	}
+	if cmd.AuthorizeWrite != nil {
+		if err := cmd.AuthorizeWrite(ctx); err != nil {
+			return d.Revision{}, err
+		}
+	}
 	raw, e := json.Marshal(payload)
 	if e != nil {
 		return d.Revision{}, d.ErrInvalid

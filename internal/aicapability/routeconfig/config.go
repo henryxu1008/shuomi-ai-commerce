@@ -172,6 +172,7 @@ type Payload struct {
 	PlatformProductImageDefault         *PlatformProductImageDefault `json:"platformProductImageDefault,omitempty"`
 	PlatformChannel                     *PlatformChannel             `json:"platformChannel,omitempty"`
 	PlatformPrices                      *PlatformPricesSnapshot      `json:"platformPrices,omitempty"`
+	ImagePurposeCommand                 ImageModelPurpose            `json:"imagePurposeCommand,omitempty"`
 	SharedModels                        *SharedModelSelection        `json:"sharedModels,omitempty"`
 	Optional                            bool                         `json:"optional,omitempty"`
 	BindingID                           string                       `json:"bindingId"`
@@ -241,6 +242,9 @@ type Command struct {
 	ActorID, Key, Fingerprint string
 	Input                     Input
 	NotAfter                  time.Time
+	// AuthorizeWrite runs after the current revision is locked and validated,
+	// before persisting a new revision. A prior command receipt is read-only.
+	AuthorizeWrite func(context.Context) error `json:"-"`
 }
 type Repository interface {
 	CredentialReader

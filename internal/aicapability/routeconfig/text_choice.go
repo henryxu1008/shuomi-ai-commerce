@@ -47,7 +47,7 @@ func textOption(q ModelQualification) ModelOption {
 	return option
 }
 
-func readTextSnapshot(ctx context.Context, reader CurrentReader, scope Scope) (SharedModelSelection, string, error) {
+func readSharedSnapshot(ctx context.Context, reader CurrentReader, scope Scope) (SharedModelSelection, string, error) {
 	r, err := reader.Current(ctx, scope)
 	if errors.Is(err, ErrNotFound) {
 		return SharedModelSelection{SchemaVersion: 2, UnitVersion: aicapability.AIPointMicrounitV1}, NoRevision, nil
@@ -65,7 +65,7 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 	if s == nil || s.Repository == nil || s.Catalog == nil || !ValidFact(org, 128) {
 		return TextChoiceView{}, ErrUnavailable
 	}
-	choice, version, err := readTextSnapshot(ctx, s.Repository, Scope{OrganizationID: org, Capability: SharedModelCapability})
+	choice, version, err := readSharedSnapshot(ctx, s.Repository, Scope{OrganizationID: org, Capability: SharedModelCapability})
 	if err != nil {
 		return TextChoiceView{}, err
 	}
@@ -137,7 +137,7 @@ func (s *SharedModelService) ChooseText(ctx context.Context, org, actor, key str
 				}
 				reader = s.Repository
 			}
-			old, version, err := readTextSnapshot(ctx, reader, scope)
+			old, version, err := readSharedSnapshot(ctx, reader, scope)
 			if err != nil {
 				return Payload{}, err
 			}

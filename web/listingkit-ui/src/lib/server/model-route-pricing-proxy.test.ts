@@ -244,3 +244,17 @@ it("negotiates the follow-up generation quote only for opted-in content requests
  expect((await confirmed.json()).result).toEqual(result);
  expect(new Headers(fetch.mock.calls.at(-1)?.[1].headers).get(header)).toBe("2");
 });
+
+it("requires an explicit reset and validates the returned image purpose",async()=>{
+ const path="/enterprise/image-purpose-choices/select";
+ const purpose="product.image.planning";
+ const command={purpose,expectedRevision:"r1",reference:null,clear:true,expectedMemberId:"member"};
+ const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"r2",purpose,reference:null};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ expect((await proxyModelRoutePricing(request({...command,clear:undefined},{},path),"token","maintainer")).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json({...receipt,purpose:"product.image.single-fill"}));
+ expect(await (await proxyModelRoutePricing(request(command,{},path),"token","maintainer")).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect((await proxyModelRoutePricing(request(command,{},path),"token","maintainer")).status).toBe(200);
+});
