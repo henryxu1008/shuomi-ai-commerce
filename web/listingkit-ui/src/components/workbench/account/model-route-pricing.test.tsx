@@ -856,3 +856,56 @@ it("clears the previous model's prices and provenance when choosing official Sol
  expect(input).toHaveValue("0");
  expect(source).toHaveValue("");
 });
+
+it("starts a System One draft for the selected Beijing connection without carrying over text rates", async () => {
+ const fetch=fixture(), original=fetch.getMockImplementation()!;
+ const organizationId="platform-model-channel-owner";
+ const connectionId="uc-acff6319-fdb7-5c55-9fa6-c7c16c0048d2";
+ const connection={organizationId,connectionId,channel:"bailian-responses",provider:"bailian",region:"cn-beijing",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],
+  registration:{organizationId,connectionId,template:"bailian-responses-v1",name:"北京百炼",revision:"1"}};
+ const validate=vi.fn();
+ fetch.mockImplementation(async(url,init={})=>{
+  if(url.endsWith("/platform-channels")) {
+   return Response.json({organizationId:scope.organizationId,canWrite:true,organizations:[],channels:[{revision:"NONE",connection}]});
+  }
+  if(url.endsWith("/platform-prices/validate")) {
+   const draft=JSON.parse(String(init.body));
+   validate(draft);
+   return Response.json({expectedRevision:draft.expectedRevision,
+    snapshot:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices:draft.prices,fx:draft.fx}});
+  }
+  return original(url,init);
+ });
+ const user=userEvent.setup(), client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ clients.push(client);
+ render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"添加参考价目"}));
+ const picker=await screen.findByRole("combobox",{name:"仅用于指定平台渠道"});
+ await user.selectOptions(picker,connectionId);
+ const input=screen.getByLabelText("文字输入 / 百万 Token（参考原币）");
+ const output=screen.getByLabelText("文字输出 / 百万 Token（参考原币）");
+ await user.clear(output);
+ await user.type(output,"8");
+ await user.selectOptions(picker,screen.getByRole("option",{name:"北京百炼 · 决策模型"}));
+ expect(picker).toHaveDisplayValue("北京百炼 · 决策模型");
+ expect(screen.getByLabelText("模型厂商")).toHaveValue("bailian");
+ expect(screen.getByLabelText("准确模型版本")).toHaveValue("decision-model");
+ expect(screen.getByLabelText("准确渠道")).toHaveValue("bailian-systemone");
+ expect(screen.getByLabelText("已准入用量映射")).toHaveValue("bailian-systemone-input-v1");
+ expect(screen.getByLabelText("官网币种")).toHaveValue("CNY");
+ expect(input).toHaveValue("0");
+ expect(output).toHaveValue("0");
+ fireEvent.change(screen.getByLabelText("价目标识"),{target:{value:"beijing-decision"}});
+ fireEvent.change(screen.getByLabelText("核验时间（含时区）"),{target:{value:"2026-11-04T00:00:00Z"}});
+ fireEvent.change(screen.getByLabelText("生效时间（含时区）"),{target:{value:"2026-11-04T00:00:00Z"}});
+ fireEvent.change(screen.getByLabelText("失效时间（含时区）"),{target:{value:"2026-11-05T00:00:00Z"}});
+ await user.clear(input);
+ await user.type(input,"0.3");
+ await user.click(screen.getByRole("button",{name:"校验参考价与汇率"}));
+ expect(await screen.findByRole("heading",{name:"确认发布参考价与汇率"})).toBeVisible();
+ expect(validate).toHaveBeenCalledWith({expectedRevision:"NONE",fx:[],prices:[expect.objectContaining({
+  platformConnectionId:connectionId,model:"decision-model",rates:expect.objectContaining({inputText:300000,outputText:0}),
+ })]});
+ expect(fetch.mock.calls.some(([url])=>url.endsWith("/platform-prices/publish"))).toBe(false);
+});
