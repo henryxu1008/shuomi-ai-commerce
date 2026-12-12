@@ -546,8 +546,10 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 	}
 	delivery := &asset.ImageDeliveryService{Materials: materials, Repository: deliveryRepo, Storage: offlineImageDeliveryStorage{objects}, BatchEnabled: true}
 	capacity, _ := imageapp.NewConfigurationCapacity(8)
+	// Content-task Workbench binds a specialized copy of the original Product Agent.
+	contentRuntime := *vision
 	app := &fullImageApplication{service: service, capacity: capacity,
-		delivery: delivery, deliveryTaskStartEnabled: true, platformDefaultEnabled: true, imageTasks: &aiWorkbenchApplication{store: store, plan: &workbenchPlanner{routes: routes}, agent: vision},
+		delivery: delivery, deliveryTaskStartEnabled: true, platformDefaultEnabled: true, imageTasks: &aiWorkbenchApplication{store: store, plan: &workbenchPlanner{routes: routes}, agent: &contentRuntime},
 		quotes: quotes, selections: selections, inventories: inventory, approvals: approvals, memberConfiguration: cfg}
 	fixture.runtime = &autonomousImageRuntime{app: app}
 	app.autonomous = fixture.runtime
@@ -565,7 +567,7 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 		}
 		return nil
 	}
-	require.NoError(t, fixture.runtime.enableDirectPlanning(vision))
+	require.NoError(t, fixture.runtime.enableDirectPlanning())
 
 	module := fullImageModule{ownProduct: true, application: app, bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	router := gin.New()

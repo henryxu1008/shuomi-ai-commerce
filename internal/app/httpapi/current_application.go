@@ -1431,7 +1431,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			if imageRuntime == nil || imageRuntime.imageTasks != projectChat || !imageRuntime.deliveryTaskStartEnabled {
 				return nil, fmt.Errorf("actual image usage debit requires the full image task entry")
 			}
-			if e = imageRuntime.autonomous.enableDirectPlanning(productRuntime); e != nil {
+			if e = imageRuntime.autonomous.enableDirectPlanning(); e != nil {
 				return nil, fmt.Errorf("actual image usage debit: %w", e)
 			}
 		}

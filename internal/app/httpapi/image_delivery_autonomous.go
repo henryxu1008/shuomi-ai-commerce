@@ -47,10 +47,11 @@ type autonomousImageRuntime struct {
 
 // The task entry and the worker are enabled together by the matching image
 // runtime configuration. A prepared invocation ledger alone enables recovery.
-func (r *autonomousImageRuntime) enableDirectPlanning(product *productAgentApplication) error {
-	if !r.available() || product == nil || !r.app.platformDefaultEnabled || r.app.imageTasks.agent != product {
+func (r *autonomousImageRuntime) enableDirectPlanning() error {
+	if !r.available() || !r.app.platformDefaultEnabled {
 		return aiworkbench.ErrUnavailable
 	}
+	product := r.app.imageTasks.agent
 	ledger, ok := product.config.Ledger.(interface{ DirectSettlementPrepared() bool })
 	if !ok || !ledger.DirectSettlementPrepared() {
 		return aiworkbench.ErrUnavailable
