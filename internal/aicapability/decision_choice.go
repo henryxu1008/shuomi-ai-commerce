@@ -11,6 +11,12 @@ import (
 
 const CapabilityDecision Capability = "decision"
 
+const (
+	StoreRouteDecisionAdapter       = "openai-decisions"
+	StoreRouteDecisionPromptVersion = "ai-workbench-store-choice-v1"
+	StoreRouteDecisionSchemaVersion = "ai-workbench-store-choice-result-v1"
+)
+
 // DecisionChoiceUsageV1 counts ordinary input, cache reads and 30-minute cache
 // writes as disjoint parts of input. Observed output tokens have zero price.
 const DecisionChoiceUsageV1 = "decision-choice-cache-30m-v1"

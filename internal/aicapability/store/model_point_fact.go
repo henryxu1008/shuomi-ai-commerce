@@ -26,12 +26,8 @@ func (r *GormInvocationRecorder) HasInvocationID(ctx context.Context, id string)
 		return count != 0, nil
 	}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var authoritative bool
-		if err := tx.Raw(`SELECT NOT pg_is_in_recovery() AND current_schema()='public' AND NOT c.relrowsecurity AND c.relkind='r' AND has_table_privilege(current_user,c.oid,'SELECT') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='ai_invocations'`).Scan(&authoritative).Error; err != nil {
+		if err := authoritativeInvocationPrimary(tx); err != nil {
 			return err
-		}
-		if !authoritative {
-			return fmt.Errorf("invocation primary visibility is not authoritative")
 		}
 		return tx.Model(&invocationRow{}).Where("invocation_id = ?", id).Count(&count).Error
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
@@ -39,6 +35,17 @@ func (r *GormInvocationRecorder) HasInvocationID(ctx context.Context, id string)
 		return false, err
 	}
 	return count != 0, nil
+}
+
+func authoritativeInvocationPrimary(tx *gorm.DB) error {
+	var authoritative bool
+	if err := tx.Raw(`SELECT NOT pg_is_in_recovery() AND current_schema()='public' AND NOT c.relrowsecurity AND c.relkind='r' AND has_table_privilege(current_user,c.oid,'SELECT') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='ai_invocations'`).Scan(&authoritative).Error; err != nil {
+		return err
+	}
+	if !authoritative {
+		return fmt.Errorf("invocation primary visibility is not authoritative")
+	}
+	return nil
 }
 
 // ReadModelInvocation reads admitted priced-text operations from the
@@ -97,7 +104,7 @@ func validateModelFact(row invocationRow) (aicapability.InvocationRecord, error)
 	if fact.BillingMode == aicapability.ModelUsageOnly {
 		return fact, nil
 	}
-	if !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || fact.MaximumPromptTokens <= 0 || fact.MaximumCompletionTokens <= 0 || fact.StartedAt.IsZero() || fact.UserID == "" || fact.MemberID == "" || fact.InputHash == "" || !validPricedTextOperationIdentity(fact) {
+	if !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || !fact.ValidPointInvocationCapacity() || fact.StartedAt.IsZero() || fact.UserID == "" || fact.MemberID == "" || fact.InputHash == "" || !validPricedTextOperationIdentity(fact) {
 		return aicapability.InvocationRecord{}, fmt.Errorf("invalid priced model fact")
 	}
 	if err := validateUsage(fact); err != nil {
@@ -147,6 +154,15 @@ func verifyModelPointInvocationColumns(ctx context.Context, db *gorm.DB, allowDi
 		if err := verifyInvocationSettlementDue(ctx, db); err != nil {
 			return err
 		}
+	}
+	if present[SharedDispatchAccountColumn] || present[SharedUsageObservedColumn] {
+		if !allowDirect || !direct || db.Dialector.Name() != "postgres" {
+			return fmt.Errorf("shared model dispatch requires the prepared direct settlement schema")
+		}
+		if err := verifySharedPlatformDispatch(ctx, db); err != nil {
+			return err
+		}
+		expected += 2
 	}
 	if len(columns) != expected {
 		return fmt.Errorf("current model invocation schema has unexpected columns; verify invocation schema preparation")

@@ -11,6 +11,9 @@ var ErrInvalidInvocationUsage = errors.New("invalid successful invocation usage"
 // AllowsDirectModelSettlement limits the version to its admitted consumers.
 // The invocation and Resource owners both check the exact same scope.
 func (record InvocationRecord) AllowsDirectModelSettlement() bool {
+	if record.IsDirectStoreRouteDecision() {
+		return true
+	}
 	if record.Operation == OperationProductContentDecision {
 		return true
 	}
@@ -25,6 +28,28 @@ func (record InvocationRecord) AllowsDirectModelSettlement() bool {
 		return record.ProviderRequestID != "" && record.OutputHash != ""
 	}
 	return true
+}
+
+// IsDirectStoreRouteDecision identifies the independently admitted, no-Run
+// Choice operation. The frozen provider protocol and tariff must agree.
+func (record InvocationRecord) IsDirectStoreRouteDecision() bool {
+	return record.Operation == OperationAIWorkbenchStoreRoute && record.Capability == CapabilityDecision &&
+		record.AgentRunID == "" && record.BusinessTaskID == "" && record.ProviderID == "openai" &&
+		record.BillingMode == ModelPlatformPoints && record.SettlementVersion == InvocationDirectSettlementV1 &&
+		record.PolicyVersion == DecisionChoiceUsageV1 && record.PromptVersion == StoreRouteDecisionPromptVersion &&
+		record.PromptKey == StoreRouteDecisionSchemaVersion && record.OfficialTariff.UsageVersion == DecisionChoiceUsageV1 &&
+		record.Currency == record.OfficialTariff.Currency && record.OfficialTariff.Valid() &&
+		record.OfficialTariff.MatchesWireModel(record.ModelID) && record.ConfigurationVersion != "" &&
+		record.CredentialReference != "" && record.InputHash != ""
+}
+
+// ValidPointInvocationCapacity preserves the legacy technical bounds. Choice
+// sends no completion limit and must not freeze a fabricated positive value.
+func (record InvocationRecord) ValidPointInvocationCapacity() bool {
+	if record.IsDirectStoreRouteDecision() {
+		return record.MaximumPromptTokens > 0 && record.MaximumCompletionTokens == 0
+	}
+	return record.MaximumPromptTokens > 0 && record.MaximumCompletionTokens > 0
 }
 
 // InvocationUsageSettler is the narrow adapter boundary from observed AI
