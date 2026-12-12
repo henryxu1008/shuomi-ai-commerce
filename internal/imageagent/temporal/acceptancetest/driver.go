@@ -8,12 +8,23 @@ import (
 	"sync"
 	"time"
 
+	sdkactivity "go.temporal.io/sdk/activity"
 	sdkclient "go.temporal.io/sdk/client"
 	sdkworker "go.temporal.io/sdk/worker"
 
 	imageagenttemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/temporal"
 )
+
+// OrganizationActivityAttempt identifies execution on the image queue while
+// keeping Temporal SDK types in the acceptance adapter.
+func OrganizationActivityAttempt(ctx context.Context) (int32, bool) {
+	if !sdkactivity.IsActivity(ctx) {
+		return 0, false
+	}
+	info := sdkactivity.GetInfo(ctx)
+	return info.Attempt, info.TaskQueue == imageagenttemporal.OrganizationTaskQueue
+}
 
 // Driver owns one real Temporal client and, while started, one Organization
 // worker. It intentionally exposes no Temporal SDK types to its callers.

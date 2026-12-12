@@ -27,7 +27,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.temporal.io/sdk/activity"
 	"gorm.io/gorm"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -45,6 +44,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/objectstore"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
+	chain1temporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal/acceptancetest"
 	imagetools "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
@@ -281,7 +281,7 @@ func newOfflineVisionRoute() offlineVisionRoute {
 }
 func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error) {
 	f.vision.Add(1)
-	if activity.IsActivity(req.Context()) {
+	if _, onImageQueue := chain1temporal.OrganizationActivityAttempt(req.Context()); onImageQueue {
 		f.workerVision.Add(1)
 	}
 	require.Equal(f.t, "fixture.cn-beijing.maas.aliyuncs.com", req.URL.Host)
@@ -314,8 +314,8 @@ func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error)
 
 func (f *offlineImageChain) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
 	f.sends.Add(1)
-	require.True(f.t, activity.IsActivity(ctx))
-	require.Equal(f.t, imagetemporal.OrganizationTaskQueue, activity.GetInfo(ctx).TaskQueue)
+	_, onImageQueue := chain1temporal.OrganizationActivityAttempt(ctx)
+	require.True(f.t, onImageQueue)
 	require.Contains(f.t, prompt, offlineDeskDirection)
 	require.Equal(f.t, [][]byte{f.photos["front"]}, sources)
 	return "offline-flare-desk-original", nil
@@ -493,7 +493,9 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 	engine, recovery := fixture.newGeneration(db, repo, limits, metadata)
 	activity, err := imagetemporal.NewActivities(imagetemporal.ActivityDependencies{
 		ProductImagePlanning: func(ctx context.Context, job imagetemporal.ProductImagePlanningJob) (imagetemporal.ProductImagePlanningState, error) {
-			fixture.planningAttempts.Store(job.TaskID, activity.GetInfo(ctx).Attempt)
+			attempt, onImageQueue := chain1temporal.OrganizationActivityAttempt(ctx)
+			require.True(t, onImageQueue)
+			fixture.planningAttempts.Store(job.TaskID, attempt)
 			return fixture.runtime.processWorkerImagePlanning(ctx, job)
 		},
 		Repository: repo, ExecutionAuthorizer: fixture, StagedSlotExecutor: offlineImageExecutor{engine, imagetools.NewImageSetResultBuilder()}, ArtifactStore: artifacts,
