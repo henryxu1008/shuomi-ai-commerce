@@ -1,0 +1,90 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+)
+
+// FindPlatformVerificationInvocation reads a platform-owned probe by its
+// original identity. Authorization to view the verification remains with its
+// RouteConfig owner.
+func (r *GormInvocationRecorder) FindPlatformVerificationInvocation(ctx context.Context, organization, member, invocation, wireHash string) (aicapability.InvocationRecord, bool, error) {
+	fact, found, err := r.findInvocation(ctx, organization, member, invocation, wireHash, true)
+	if err != nil || !found {
+		return fact, found, err
+	}
+	if err := validatePlatformProbeUsage(fact); err != nil {
+		return aicapability.InvocationRecord{}, false, err
+	}
+	return fact, true, nil
+}
+
+func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
+	tariff := fact.OfficialTariff
+	if fact.BillingMode != aicapability.ModelPlatformVerification ||
+		fact.Operation != aicapability.OperationPlatformModelVerification ||
+		fact.Capability != aicapability.CapabilityPlatformModelVerification ||
+		fact.ProviderID != credential.BailianResponsesProvider || fact.ModelID != credential.BailianResponsesModel ||
+		fact.ConfigurationVersion == "" || fact.CredentialReference == "" || !safeVerificationDigest(fact.InputHash) ||
+		fact.AgentRunID != "" || fact.BusinessTaskID != "" || fact.ParentInvocationID != "" || fact.FallbackIndex != 0 ||
+		fact.SettlementVersion != "" || fact.TextEstimate != (aicapability.TextEstimate{}) || fact.ProviderRejectionProof != nil ||
+		fact.StartedAt.IsZero() || !fact.ValidPointInvocationCapacity() || fact.EstimatedCostKnown || fact.EstimatedCostMicros != 0 ||
+		fact.ImageCount != 0 || fact.UpstreamJobID != "" ||
+		!tariff.IsReferenceEstimate() || !tariff.Valid() || !tariff.MatchesWireModel(fact.ModelID) ||
+		tariff.Channel != credential.BailianResponsesChannel || tariff.Currency != "CNY" ||
+		tariff.CNYMicrosPerCurrencyUnit != 1_000_000 || fact.Currency != tariff.Currency {
+		return false
+	}
+	_, sellingPlan := routeconfig.BailianSellingPointsProbe(routeconfig.BailianSellingPointsPlanVerificationMode)
+	_, sellingContent := routeconfig.BailianSellingPointsProbe(routeconfig.BailianSellingPointsContentVerificationMode)
+	switch fact.PromptVersion {
+	case routeconfig.BailianStandardProbeVersion, routeconfig.BailianShortTaskProbeVersion:
+		return fact.Attempt == 1 || fact.Attempt == 2
+	case routeconfig.BailianProductPlanningProbeVersion, sellingPlan, sellingContent, routeconfig.BailianSellingPointsContentFollowUpVersion:
+		return fact.Attempt == 1
+	default:
+		return false
+	}
+}
+
+func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
+	if !validPlatformProbeIdentity(fact) {
+		return aicapability.ErrInvalidInvocationUsage
+	}
+	switch fact.Outcome {
+	case aicapability.InvocationDispatched, aicapability.InvocationFailed:
+		if fact.UsageKnown || fact.BillableUsage != nil || fact.PromptTokens != 0 || fact.CompletionTokens != 0 || fact.TotalTokens != 0 ||
+			fact.ProviderRequestID != "" || fact.OutputHash != "" {
+			return aicapability.ErrInvalidInvocationUsage
+		}
+		if fact.Outcome == aicapability.InvocationFailed && (!fact.NotSent() || fact.ErrorCode != "rejected_before_dispatch" || fact.FinishedAt.Before(fact.StartedAt)) {
+			return aicapability.ErrInvalidInvocationUsage
+		}
+	case aicapability.InvocationSucceeded, aicapability.InvocationUsageObservedFailed:
+		u := fact.BillableUsage
+		if !fact.UsageKnown || u == nil || u.Validate() != nil || u.MappingVersion != fact.OfficialTariff.UsageVersion ||
+			u.InputImage != 0 || u.OutputImage != 0 || u.OutputImageItems != 0 ||
+			u.InputText != int64(fact.PromptTokens) || u.OutputText != int64(fact.CompletionTokens) ||
+			u.InputText+u.OutputText != int64(fact.TotalTokens) ||
+			!safeVerificationDigest(fact.ProviderRequestID) || fact.FinishedAt.Before(fact.StartedAt) {
+			return aicapability.ErrInvalidInvocationUsage
+		}
+	default:
+		return aicapability.ErrInvalidInvocationUsage
+	}
+	return nil
+}
+
+func safeVerificationDigest(hash string) bool {
+	if len(hash) != hex.EncodedLen(sha256.Size) {
+		return false
+	}
+	var digest [sha256.Size]byte
+	_, err := hex.Decode(digest[:], []byte(hash))
+	return err == nil
+}

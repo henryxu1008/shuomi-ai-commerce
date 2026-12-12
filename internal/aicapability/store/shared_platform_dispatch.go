@@ -22,9 +22,10 @@ const (
 func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context, fact aicapability.InvocationRecord,
 	policy aicapability.SharedPlatformSendPolicy, current func(context.Context) (aicapability.SharedPlatformSendPolicy, error),
 ) (bool, error) {
-	if ctx == nil || r == nil || !r.sharedPlatformDispatch || current == nil || !policy.Valid() ||
-		fact.SettlementVersion != aicapability.InvocationDirectSettlementV1 || !fact.AllowsDirectModelSettlement() ||
-		fact.Operation != aicapability.OperationProductContentDecision && !fact.IsDirectStoreRouteDecision() {
+	isProbe := validPlatformProbeIdentity(fact)
+	isDirect := fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 && fact.AllowsDirectModelSettlement() &&
+		(fact.Operation == aicapability.OperationProductContentDecision || fact.IsDirectStoreRouteDecision())
+	if ctx == nil || r == nil || !r.sharedPlatformDispatch || current == nil || !policy.Valid() || !isProbe && !isDirect {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
 	// Bound the transaction independently of the model's execution deadline,
@@ -39,11 +40,20 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "model-shared-dispatch:"+policy.Account).Error; err != nil {
 			return err
 		}
+		if isProbe {
+			check, err := readInvocationBillingCheck(tx)
+			if err != nil {
+				return err
+			}
+			if check != platformVerificationBillingModeCheck {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
+		}
 		scoped := *r
 		scoped.db = tx
 		// A pre-existing original key is a readback, including while the
 		// payer is stopped. Never classify it as a new unsent invocation.
-		if _, found, err := scoped.FindInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash); err != nil || found {
+		if _, found, err := scoped.findInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash, isProbe); err != nil || found {
 			return err
 		}
 		live, err := current(ctx)

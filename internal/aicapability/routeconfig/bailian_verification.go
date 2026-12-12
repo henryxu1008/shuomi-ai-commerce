@@ -14,6 +14,8 @@ import (
 const bailianVerificationPrefix = "ai.models.platform-bailian-verification."
 
 const (
+	BailianStandardProbeVersion            = "qwen4-max-responses-probe-v1"
+	BailianShortTaskProbeVersion           = "qwen4-max-responses-no-thinking-probe-v1"
 	BailianShortTaskVerificationMode       = "short-task"
 	BailianProductPlanningVerificationMode = "product-planning"
 	BailianProductPlanningProbeVersion     = "qwen4-max-responses-product-planning-probe-v1"
@@ -47,11 +49,11 @@ func BailianVerificationReferenceScope(reference string) (Scope, bool) {
 }
 
 func BailianVerificationScope(connection, reference string) Scope {
-	return bailianVerificationScope(connection, reference, "qwen4-max-responses-probe-v1")
+	return bailianVerificationScope(connection, reference, BailianStandardProbeVersion)
 }
 
 func BailianShortTaskVerificationScope(connection, reference string) Scope {
-	return bailianVerificationScope(connection, reference, "qwen4-max-responses-no-thinking-probe-v1")
+	return bailianVerificationScope(connection, reference, BailianShortTaskProbeVersion)
 }
 
 func BailianProductPlanningVerificationScope(connection, reference string) Scope {
