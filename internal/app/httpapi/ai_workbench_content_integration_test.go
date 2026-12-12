@@ -239,6 +239,14 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				product.Variants = []collection.OwnVariant{{SourceID: "coffee-grinder", SKU: "coffee-grinder", Currency: "CNY"}}
 			}
 		}
+		if strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/") {
+			product.Title = "600 mL stainless-steel travel tumbler"
+			product.Description = "Stainless steel tumbler with a manual flip lid."
+			product.Attributes = map[string]string{
+				"容量": "600 mL", "材质": "不锈钢", "杯盖": "手动翻盖", "杯身高度": "20 cm", "空杯重量": "320 g",
+			}
+			product.Variants = []collection.OwnVariant{{SourceID: "tumbler", SKU: "SYNTHETIC-TUMBLER", Currency: "CNY"}}
+		}
 		confirmedV9 := strings.Contains(t.Name(), "/normal-confirmed-v9")
 		confirmedEvidence := strings.HasSuffix(t.Name(), "normal-confirmed-evidence") || confirmedV9
 		copyFixture := confirmedEvidence || strings.Contains(t.Name(), "BoundedVerification/one-shot-copy-")
@@ -524,6 +532,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	if a.config.nativeTitle != nil {
 		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, f.grants, app, a, server, call, binding, calls)
+		return
+	}
+	if strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/") {
+		checkNativeSellingPointsChat(t, actor, f.owner, f.grants, app, server, binding, calls, planningCalls)
 		return
 	}
 	if chatImageBudgetFixture {
@@ -2979,7 +2991,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	// A selected title stays on the isolated route when its payer policy is unavailable,
 	// including the ordinary browser payload that still carries the optional budget version.
 	missingPolicy := content.config.nativeTitle
-	content.config.nativeTitle = &isolatedNativeTitleConfig{}
+	content.config.nativeTitle = &isolatedNativeContentConfig{}
 	missingPolicyChat := createChat()
 	missingPolicyKey := uuid.NewString()
 	missingPolicyMessage := message("Prepare a title while the shared payment policy is unavailable.")

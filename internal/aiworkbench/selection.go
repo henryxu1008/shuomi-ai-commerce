@@ -153,16 +153,26 @@ func (p ExecutionProposal) ValidCapability() bool {
 	return p.validCapability(false)
 }
 
+func (p ExecutionProposal) nativeContentRequest(prompt string) agent.Request {
+	if p.Kind != ContentTaskKind || p.AgentID != agentconfig.ContentAgentID || p.AgentVersion != agentconfig.ContentAgentVersion ||
+		p.WorkbenchContextRef.ConversationID != p.ConversationID {
+		return agent.Request{}
+	}
+	return agent.Request{
+		Binding: agent.Binding{ContextKind: p.ContextKind, ContextID: p.OperationID, ProductKey: p.ProductKey,
+			CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID, TargetPlatform: p.TargetPlatform},
+		PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: prompt,
+		RuntimeVersion: agent.RuntimeADKNativeContentV1, ManualReviewOnly: true,
+		ContentSelection: p.ContentSelection, WorkbenchContextRef: p.WorkbenchContextRef, Limits: p.ExecutionLimits,
+	}
+}
+
 func (p ExecutionProposal) usesNativeTitleLimits() bool {
-	return p.Kind == ContentTaskKind && p.AgentID == agentconfig.ContentAgentID && p.AgentVersion == agentconfig.ContentAgentVersion &&
-		p.WorkbenchContextRef.ConversationID == p.ConversationID &&
-		agentconfig.NativeTitleWorkbenchRequest(agent.Request{
-			Binding: agent.Binding{ContextKind: p.ContextKind, ContextID: p.OperationID, ProductKey: p.ProductKey,
-				CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID, TargetPlatform: p.TargetPlatform},
-			PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: agentconfig.ScopedContentPromptVersion,
-			RuntimeVersion: agent.RuntimeADKNativeTitleV1, ManualReviewOnly: true,
-			ContentSelection: p.ContentSelection, WorkbenchContextRef: p.WorkbenchContextRef, Limits: p.ExecutionLimits,
-		})
+	return agentconfig.NativeTitleWorkbenchRequest(p.nativeContentRequest(agentconfig.ScopedContentPromptVersion))
+}
+
+func (p ExecutionProposal) usesNativeSellingPointsLimits() bool {
+	return agentconfig.NativeSellingPointsWorkbenchRequest(p.nativeContentRequest(agentconfig.NativeSellingPointsPromptVersion))
 }
 
 // UsesNativeTitleExecution derives the execution contract from the frozen
@@ -177,10 +187,24 @@ func (p ExecutionProposal) UsesNativeTitleExecution() bool {
 		agentconfig.NativeTitleProfile(snapshot.Profile)
 }
 
+func (p ExecutionProposal) UsesNativeSellingPointsExecution() bool {
+	if !p.usesNativeSellingPointsLimits() || p.TemplateID != "" || p.TemplateRevision != "" ||
+		p.KnowledgeBaseID != "" || p.KnowledgeRevisionSetDigest != "" {
+		return false
+	}
+	snapshot, err := aicapability.DecodeTextProfileSnapshot(p.ExecutionModelProfile)
+	return err == nil && snapshot == (aicapability.TextProfileSnapshot{Profile: snapshot.Profile}) &&
+		agentconfig.NativeSellingPointsProfile(snapshot.Profile)
+}
+
+func (p ExecutionProposal) UsesNativeContentExecution() bool {
+	return p.UsesNativeTitleExecution() || p.UsesNativeSellingPointsExecution()
+}
+
 func (p ExecutionProposal) validCapability(readingRecordedTask bool) bool {
 	switch p.Kind {
 	case ContentTaskKind:
-		return p.ContentSelection.Valid() && p.Selection().Valid() && p.TargetPlatform == "product" && p.AgentID == agentconfig.ContentAgentID && (p.AgentVersion == agentconfig.ContentAgentVersion || readingRecordedTask && p.AgentVersion == agentconfig.ContentAgentVersionV1) && (p.ExecutionLimits.Valid() || p.UsesNativeTitleExecution())
+		return p.ContentSelection.Valid() && p.Selection().Valid() && p.TargetPlatform == "product" && p.AgentID == agentconfig.ContentAgentID && (p.AgentVersion == agentconfig.ContentAgentVersion || readingRecordedTask && p.AgentVersion == agentconfig.ContentAgentVersionV1) && (p.ExecutionLimits.Valid() || p.UsesNativeContentExecution())
 	case TitleTaskKind:
 		return p.AgentID == agentconfig.TitleAgentID && (p.AgentVersion == "v1.0.0" || p.AgentVersion == agentconfig.TitleAgentVersion) && p.ContextKind == "" && p.ContentSelection.Absent() && p.ExecutionLimits == (agent.Limits{}) && (p.TargetPlatform == "shein" || p.TargetPlatform == "temu" || p.TargetPlatform == "amazon")
 	}
@@ -198,16 +222,17 @@ func (p ExecutionProposal) MatchesTaskRequest(r agent.Request, historical bool) 
 
 func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, taskFields bool) bool {
 	if r.RuntimeVersion.UsesNativeContentADK() {
-		admitted := p.UsesNativeTitleExecution()
+		title, sellingPoints := p.UsesNativeTitleExecution(), p.UsesNativeSellingPointsExecution()
 		if taskFields {
 			// A task row stores the already validated, digested request.
-			admitted = p.usesNativeTitleLimits()
+			title, sellingPoints = p.usesNativeTitleLimits(), p.usesNativeSellingPointsLimits()
 		}
-		return admitted && agentconfig.NativeTitleWorkbenchRequest(r) &&
-			r.WorkbenchContextRef == p.WorkbenchContextRef && r.Binding.ContextKind == p.ContextKind &&
+		admitted := title && agentconfig.NativeTitleWorkbenchRequest(r) ||
+			sellingPoints && agentconfig.NativeSellingPointsWorkbenchRequest(r)
+		return admitted && r.WorkbenchContextRef == p.WorkbenchContextRef && r.Binding.ContextKind == p.ContextKind &&
 			r.ContentSelection == p.ContentSelection && r.Limits == p.ExecutionLimits
 	}
-	if !p.validCapability(readingRecordedTask) || p.usesNativeTitleLimits() {
+	if !p.validCapability(readingRecordedTask) || p.usesNativeTitleLimits() || p.usesNativeSellingPointsLimits() {
 		return false
 	}
 	if p.Kind == ContentTaskKind {

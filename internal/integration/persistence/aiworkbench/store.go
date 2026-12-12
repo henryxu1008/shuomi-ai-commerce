@@ -948,8 +948,12 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			}
 			proposal := *terminal.Proposal
 			proposal.WorkbenchContextRef = command(receipt).ScopeRef()
-			if nativeDirect && (!proposal.UsesNativeTitleExecution() || prepared.FrozenScope.Scope.Kind != "general" ||
-				prepared.FrozenScope.Scope.TrialQuoteOnly) {
+			if nativeDirect && !proposal.UsesNativeTitleExecution() {
+				return aiworkbench.ErrInvalid
+			}
+			if proposal.UsesNativeContentExecution() && (prepared.FrozenScope.Scope.Kind != "general" ||
+				prepared.FrozenScope.Scope.TrialQuoteOnly ||
+				prepared.FrozenScope.StoreChoice != nil && prepared.FrozenScope.StoreChoice.Kind != "none") {
 				return aiworkbench.ErrInvalid
 			}
 			terminal.Proposal = &proposal

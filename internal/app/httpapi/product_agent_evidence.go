@@ -34,7 +34,8 @@ func candidateEvidenceObserved(request agent.Request, candidate reviewproposal.C
 		}
 		var raw json.RawMessage
 		var err error
-		if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion || agentconfig.IsBailianContentPrompt(request.PromptVersion) {
+		if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion ||
+			request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion || agentconfig.IsBailianContentPrompt(request.PromptVersion) {
 			raw, err = contentagent.CanonicalTextEvidence(item)
 		} else if request.ContentSelection.Absent() {
 			raw, err = texteino.EvidenceForPrompt(item.Output)

@@ -59,13 +59,13 @@ func TestBailianNativeTitleToolRoundPreservesProviderFunctionItem(t *testing.T) 
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})
 	gate := func(_ context.Context, digest string) error { hash = digest; return nil }
-	msg, usage, _, err := generateBailianNativeTitleRound(t.Context(), cfg, limits, transport, messages, tool, gate)
+	msg, usage, _, err := generateBailianNativeContentRound(t.Context(), cfg, limits, transport, messages, tool, gate)
 	require.NoError(t, err)
 	require.Equal(t, 30, usage.TotalTokens)
 	require.Len(t, msg.ToolCalls, 1)
 	require.Equal(t, "call_native", msg.ToolCalls[0].ID)
 	messages = append(messages, msg, schema.ToolMessage(result, "call_native"))
-	msg, usage, _, err = generateBailianNativeTitleRound(t.Context(), cfg, limits, transport, messages, nil, gate)
+	msg, usage, _, err = generateBailianNativeContentRound(t.Context(), cfg, limits, transport, messages, nil, gate)
 	require.NoError(t, err)
 	require.Equal(t, 39, usage.TotalTokens)
 	require.Equal(t, output, msg.Content)
@@ -81,7 +81,7 @@ func TestBailianNativeTitleSerializesConfirmedFeedbackWithoutSourceCall(t *testi
 		schema.AssistantMessage(`{"Unresolved":["Confirm the size."]}`, nil),
 		schema.UserMessage("Use the size already recorded."),
 	}
-	request, err := bailianNativeTitleRequest(cfg, messages, false)
+	request, err := bailianNativeContentRequest(cfg, messages, false)
 	require.NoError(t, err)
 	wire, err := json.Marshal(request)
 	require.NoError(t, err)
@@ -96,14 +96,14 @@ func TestBailianNativeTitleSerializesConfirmedFeedbackWithoutSourceCall(t *testi
 	require.Equal(t, messages[2].Content, payload.Input[1].Content)
 	require.Equal(t, "user", payload.Input[2].Role)
 	require.Equal(t, messages[3].Content, payload.Input[2].Content)
-	_, err = bailianNativeTitleRequest(cfg, messages, true)
+	_, err = bailianNativeContentRequest(cfg, messages, true)
 	require.ErrorIs(t, err, ErrNotDispatched)
 }
 
 func TestBailianNativeTitleObservesOnlyExplicitConsistentUsage(t *testing.T) {
 	digest := "fixture"
 	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: credential.BailianResponsesModel,
-		MaximumOutputTokens: 128, nativeBailianTitleDigest: &digest}
+		MaximumOutputTokens: 128, nativeBailianContentDigest: &digest}
 	const envelope = `{"id":"resp_usage","model":"qwen4-max","status":"completed","service_tier":"default","output":[]`
 	for _, tc := range []struct {
 		name, usage string

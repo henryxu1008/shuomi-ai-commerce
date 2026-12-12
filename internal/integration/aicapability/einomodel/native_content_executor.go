@@ -18,10 +18,10 @@ import (
 // BeforeSend checks the original business
 // command outside the short payer transaction.
 type NativeProductContentAdmission struct {
-	Policy                func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
-	AdmitSpend            func(context.Context) error
-	BeforeSend            func(context.Context) error
-	ValidateTitleTerminal func(string) bool
+	Policy           func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
+	AdmitSpend       func(context.Context) error
+	BeforeSend       func(context.Context) error
+	ValidateTerminal func(string) bool
 }
 
 // GenerateNativeProductContent executes one governed round. ADK owns tool
@@ -62,9 +62,11 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		return nil, errors.Join(ErrOutcomeUnknown, err)
 	}
 
-	bailian := agentconfig.BailianNativeTitleProfile(p)
+	bailianTitle := agentconfig.BailianNativeTitleProfile(p)
+	bailianText := p.AdapterKind == string(AdapterBailianResponses) && p.AdapterPolicyVersion == BailianResponsesPolicy
+	bailian := bailianTitle || bailianText
 	routeProfile := p
-	if bailian {
+	if bailianTitle {
 		// Reuse the registered Beijing tariff and capacity checks without
 		// registering a new general-purpose or production route.
 		routeProfile.AdapterPolicyVersion = BailianResponsesPolicy
@@ -72,7 +74,8 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	if e.Admission == nil || e.Resolve == nil || e.BaseTransport == nil || e.AuthorizeInvocation == nil ||
 		admission.Policy == nil || admission.AdmitSpend == nil || admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
 		p.BillingMode != aicapability.ModelPlatformPoints || !bailian && p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
-		bailian && admission.ValidateTitleTerminal == nil ||
+		bailian && admission.ValidateTerminal == nil ||
+		bailianText && (source != nil || len(messages) != 2) ||
 		input.Image != nil || len(input.Images) != 0 || input.Budget != (aicapability.TextBudgetRequest{}) ||
 		input.TaskBudget != (aicapability.TextTaskBudget{}) || !ValidRouteProfile(routeProfile, input.Operation) || p.MaximumPromptTokens <= 128 {
 		return nil, ErrNotDispatched
@@ -179,9 +182,9 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	var usage ObservedUsage
 	if bailian {
 		var providerID string
-		message, usage, providerID, err = generateBailianNativeTitleRound(ctx, config, limits, e.BaseTransport, messages, source, finalGate)
+		message, usage, providerID, err = generateBailianNativeContentRound(ctx, config, limits, e.BaseTransport, messages, source, finalGate)
 		fact.ProviderRequestID = providerID
-		if err == nil && len(message.ToolCalls) == 0 && !admission.ValidateTitleTerminal(message.Content) {
+		if err == nil && len(message.ToolCalls) == 0 && !admission.ValidateTerminal(message.Content) {
 			err = ErrInvalid
 		}
 	} else {

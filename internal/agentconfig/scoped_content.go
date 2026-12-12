@@ -15,7 +15,8 @@ func IsShortDescriptionPilotPrompt(prompt string) bool {
 func ValidContentPrompt(prompt string, ref agent.WorkbenchContextRef) bool {
 	return ref.Absent() && (prompt == ContentPromptVersion || prompt == BailianContentPromptVersion) ||
 		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(prompt) ||
-			aicapability.IsProjectSellingPointsContentPrompt(prompt) || prompt == ShortDescriptionPilotPromptVersion)
+			aicapability.IsProjectSellingPointsContentPrompt(prompt) || prompt == ShortDescriptionPilotPromptVersion ||
+			prompt == NativeSellingPointsPromptVersion)
 }
 
 func IsBailianContentPrompt(prompt string) bool {
@@ -159,13 +160,33 @@ func ProjectContentADKEligible(request agent.Request) bool {
 // NativeTitleWorkbenchRequest describes the isolated saved acquisition title
 // scope shared by Workbench and the original Agent configuration owner.
 func NativeTitleWorkbenchRequest(r agent.Request) bool {
+	return nativeContentWorkbenchRequest(r) && r.Binding.ContextKind == "acquisition" &&
+		r.ContentSelection.TitleOnly() && r.ContentSelection.TargetLanguage == "en-US" &&
+		r.PromptVersion == ScopedContentPromptVersion
+}
+
+const (
+	NativeSellingPointsPromptVersion       = "product-content-scoped-selling-points-native-v1"
+	NativeSellingPointsOutputSchemaVersion = "product-content-selling-points-result-v1"
+)
+
+func NativeSellingPointsWorkbenchRequest(r agent.Request) bool {
+	return r.RuntimeVersion == agent.RuntimeADKNativeContentV1 && nativeContentWorkbenchRequest(r) &&
+		r.Binding.ContextKind == "own_product" && r.ContentSelection.SellingPointsOnly() &&
+		r.ContentSelection.ReadyForDirectGeneration() && r.PromptVersion == NativeSellingPointsPromptVersion
+}
+
+func nativeContentWorkbenchRequest(r agent.Request) bool {
 	return r.RuntimeVersion.UsesNativeContentADK() && r.ManualReviewOnly &&
-		r.Binding.Valid() && r.Binding.ContextKind == "acquisition" && r.Binding.TargetPlatform == "product" &&
-		r.ContentSelection.TitleOnly() && r.ContentSelection.TargetLanguage == "en-US" && r.ValidContentSelection() &&
-		r.WorkbenchContextRef.Valid() &&
-		r.PromptVersion == ScopedContentPromptVersion && r.SkillVersionRef.Absent() && !r.ScriptSelected() &&
-		r.ContextSnapshotRef.Absent() && r.ScheduledSource.Absent() && r.BudgetVersion == "" && r.EstimatedTextApproval == "" &&
-		r.ValidExecutionLimits()
+		r.Binding.Valid() && r.Binding.TargetPlatform == "product" && r.ValidContentSelection() &&
+		r.WorkbenchContextRef.Valid() && r.SkillVersionRef.Absent() && !r.ScriptSelected() &&
+		r.ContextSnapshotRef.Absent() && r.ScheduledSource.Absent() && r.BudgetVersion == "" &&
+		r.EstimatedTextApproval == "" && r.ValidExecutionLimits()
+}
+
+func NativeContentWorkbenchConfiguration(r agent.Request, p aicapability.ModelProfile) bool {
+	return NativeTitleWorkbenchRequest(r) && NativeTitleProfile(p) ||
+		NativeSellingPointsWorkbenchRequest(r) && NativeSellingPointsProfile(p)
 }
 
 func NativeTitleProfile(profile aicapability.ModelProfile) bool {
@@ -179,10 +200,20 @@ func NativeTitleProfile(profile aicapability.ModelProfile) bool {
 const BailianNativeTitlePolicy = "bailian-responses-native-title-v1"
 
 func BailianNativeTitleProfile(p aicapability.ModelProfile) bool {
-	return p.ProviderID == credential.BailianResponsesProvider && p.ModelID == credential.BailianResponsesModel &&
-		p.AdapterKind == "bailian-responses" && p.AdapterPolicyVersion == BailianNativeTitlePolicy &&
+	return p.AdapterPolicyVersion == BailianNativeTitlePolicy &&
 		p.PromptVersion == BailianScopedContentPromptVersion && p.OutputSchemaVersion == ContentActionVersion &&
-		p.BillingMode == aicapability.ModelPlatformPoints && p.Currency == "CNY" &&
+		nativeBailianTextProfile(p)
+}
+
+func NativeSellingPointsProfile(p aicapability.ModelProfile) bool {
+	return p.AdapterPolicyVersion == aicapability.BailianMediumResponsesPolicy &&
+		p.PromptVersion == NativeSellingPointsPromptVersion && p.OutputSchemaVersion == NativeSellingPointsOutputSchemaVersion &&
+		nativeBailianTextProfile(p)
+}
+
+func nativeBailianTextProfile(p aicapability.ModelProfile) bool {
+	return p.ProviderID == credential.BailianResponsesProvider && p.ModelID == credential.BailianResponsesModel &&
+		p.AdapterKind == "bailian-responses" && p.BillingMode == aicapability.ModelPlatformPoints && p.Currency == "CNY" &&
 		p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.OfficialTariff.IsReferenceEstimate() &&
 		p.OfficialTariff.Channel == credential.BailianResponsesChannel
 }

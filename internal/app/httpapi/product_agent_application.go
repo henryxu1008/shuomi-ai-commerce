@@ -88,10 +88,11 @@ type ProductAgentDependencies struct {
 	TitlePilotOperator *TitlePilotOperator `json:"-"`
 	titlePilotApproval titlePilotApproval
 	// An isolated title assembly selects this route independently of payer readiness.
-	nativeTitle *isolatedNativeTitleConfig
+	nativeTitle         *isolatedNativeContentConfig
+	nativeSellingPoints *isolatedNativeContentConfig
 }
 
-type isolatedNativeTitleConfig struct {
+type isolatedNativeContentConfig struct {
 	sendPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
 }
 

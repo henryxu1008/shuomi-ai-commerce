@@ -17,12 +17,12 @@ import (
 
 const nativeTitleSourceName = "inspect_product_source"
 
-type bailianNativeTitleModel struct {
+type bailianNativeContentModel struct {
 	bound bool
 	round func(context.Context, []*schema.Message, bool) (*schema.Message, error)
 }
 
-func (m bailianNativeTitleModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+func (m bailianNativeContentModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
 	if len(tools) != 1 || tools[0] == nil || tools[0].Name != nativeTitleSourceName || tools[0].ParamsOneOf == nil {
 		return nil, ErrNotDispatched
 	}
@@ -34,24 +34,24 @@ func (m bailianNativeTitleModel) WithTools(tools []*schema.ToolInfo) (model.Tool
 	return m, nil
 }
 
-func (m bailianNativeTitleModel) Generate(ctx context.Context, messages []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+func (m bailianNativeContentModel) Generate(ctx context.Context, messages []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	if len(opts) != 0 {
 		return nil, ErrNotDispatched
 	}
 	return m.round(ctx, messages, m.bound)
 }
 
-func (bailianNativeTitleModel) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+func (bailianNativeContentModel) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	return nil, ErrNotDispatched
 }
 
-func generateBailianNativeTitleRound(ctx context.Context, cfg ComponentConfig, limits GuardConfig, transport http.RoundTripper,
+func generateBailianNativeContentRound(ctx context.Context, cfg ComponentConfig, limits GuardConfig, transport http.RoundTripper,
 	messages []*schema.Message, source *schema.ToolInfo, gate func(context.Context, string) error,
 ) (*schema.Message, ObservedUsage, string, error) {
 	var usage ObservedUsage
 	var id string
-	var adapter model.ToolCallingChatModel = bailianNativeTitleModel{round: func(ctx context.Context, messages []*schema.Message, bound bool) (*schema.Message, error) {
-		reply, observed, providerID, err := sendBailianNativeTitleRound(ctx, cfg, limits, transport, messages, bound, gate)
+	var adapter model.ToolCallingChatModel = bailianNativeContentModel{round: func(ctx context.Context, messages []*schema.Message, bound bool) (*schema.Message, error) {
+		reply, observed, providerID, err := sendBailianNativeContentRound(ctx, cfg, limits, transport, messages, bound, gate)
 		usage, id = observed, providerID
 		return reply, err
 	}}
@@ -66,9 +66,9 @@ func generateBailianNativeTitleRound(ctx context.Context, cfg ComponentConfig, l
 	return reply, usage, id, err
 }
 
-func bailianNativeTitleRequest(cfg ComponentConfig, messages []*schema.Message, tools bool) (responses.ResponseNewParams, error) {
+func bailianNativeContentRequest(cfg ComponentConfig, messages []*schema.Message, tools bool) (responses.ResponseNewParams, error) {
 	var request responses.ResponseNewParams
-	if len(messages) < 2 || !plainNativeTitleMessage(messages[0], schema.System) || !plainNativeTitleMessage(messages[1], schema.User) {
+	if len(messages) < 2 || !plainNativeContentMessage(messages[0], schema.System) || !plainNativeContentMessage(messages[1], schema.User) {
 		return request, ErrNotDispatched
 	}
 	request = responsesTextRequest(cfg, messages[0].Content, messages[1].Content)
@@ -94,8 +94,8 @@ func bailianNativeTitleRequest(cfg ComponentConfig, messages []*schema.Message, 
 		// An explicit feedback action resumes the original checkpoint. Replay
 		// its context in the new request without re-exposing the source tool.
 		for len(history) > 0 {
-			if len(history) < 2 || !plainNativeTitleMessage(history[0], schema.Assistant) ||
-				!json.Valid([]byte(history[0].Content)) || !plainNativeTitleMessage(history[1], schema.User) {
+			if len(history) < 2 || !plainNativeContentMessage(history[0], schema.Assistant) ||
+				!json.Valid([]byte(history[0].Content)) || !plainNativeContentMessage(history[1], schema.User) {
 				return request, ErrNotDispatched
 			}
 			input = append(input,
@@ -113,7 +113,7 @@ func bailianNativeTitleRequest(cfg ComponentConfig, messages []*schema.Message, 
 	return request, nil
 }
 
-func plainNativeTitleMessage(message *schema.Message, role schema.RoleType) bool {
+func plainNativeContentMessage(message *schema.Message, role schema.RoleType) bool {
 	// A restored assistant message carries Eino checkpoint metadata in
 	// Extra. Only its role and already validated text are serialized.
 	return message != nil && message.Role == role && strings.TrimSpace(message.Content) != "" &&
@@ -149,10 +149,10 @@ func validBailianTitleCall(call schema.ToolCall) bool {
 		json.Unmarshal([]byte(call.Function.Arguments), &args) == nil && args != nil && len(args) == 0
 }
 
-func sendBailianNativeTitleRound(ctx context.Context, cfg ComponentConfig, limits GuardConfig, transport http.RoundTripper,
+func sendBailianNativeContentRound(ctx context.Context, cfg ComponentConfig, limits GuardConfig, transport http.RoundTripper,
 	messages []*schema.Message, tools bool, gate func(context.Context, string) error,
 ) (*schema.Message, ObservedUsage, string, error) {
-	request, err := bailianNativeTitleRequest(cfg, messages, tools)
+	request, err := bailianNativeContentRequest(cfg, messages, tools)
 	if err != nil {
 		return nil, ObservedUsage{}, "", err
 	}
@@ -164,7 +164,7 @@ func sendBailianNativeTitleRound(ctx context.Context, cfg ComponentConfig, limit
 		return nil, ObservedUsage{}, "", errors.Join(ErrNotDispatched, aicapability.ErrTextInputLimit)
 	}
 	digest := responseWireDigest(wire)
-	limits.nativeBailianTitleDigest = &digest
+	limits.nativeBailianContentDigest = &digest
 	guard, err := NewGuardedClient(limits, transport, func(ctx context.Context) error { return gate(ctx, digest) })
 	if err != nil {
 		return nil, ObservedUsage{}, "", errors.Join(ErrNotDispatched, err)
@@ -178,7 +178,8 @@ func sendBailianNativeTitleRound(ctx context.Context, cfg ComponentConfig, limit
 	if !usage.Known || usage.BillableUsage == nil {
 		return nil, usage, providerID, errors.Join(ErrOutcomeUnknown, err)
 	}
-	if err != nil || response == nil || response.Status != responses.ResponseStatusCompleted || hasResponsesReasoning(response) {
+	if err != nil || response == nil || response.Status != responses.ResponseStatusCompleted ||
+		usage.CompletionTokens > cfg.MaximumOutputTokens || hasResponsesReasoning(response) {
 		return nil, usage, providerID, ErrInvalid
 	}
 	var message *schema.Message

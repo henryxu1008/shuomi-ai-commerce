@@ -170,7 +170,7 @@ type GuardConfig struct {
 	platformProbeMetering      bool
 	skillAuthoringDirectOpenAI bool
 	nativeProductContentDigest *atomic.Pointer[string]
-	nativeBailianTitleDigest   *string
+	nativeBailianContentDigest *string
 	Logger                     *logrus.Entry `json:"-"`
 	Adapter                    AdapterKind
 	ProviderID                 string
@@ -597,7 +597,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (g *GuardedClient) matchesWire(req *http.Request, body []byte) bool {
-	if digest := g.cfg.nativeBailianTitleDigest; digest != nil {
+	if digest := g.cfg.nativeBailianContentDigest; digest != nil {
 		return !req.URL.ForceQuery && req.URL.User == nil &&
 			(req.Host == "" || strings.EqualFold(req.Host, g.endpoint.Host)) && responseWireDigest(body) == *digest
 	}

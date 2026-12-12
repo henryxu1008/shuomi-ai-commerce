@@ -117,7 +117,11 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
 	if request.RuntimeVersion.UsesNativeContentADK() {
-		current = nativeTitleExecutionProfile(current)
+		if request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
+			current = nativeSellingPointsExecutionProfile(current)
+		} else {
+			current = nativeTitleExecutionProfile(current)
+		}
 	}
 	if err != nil || current.Validate() != nil || current != snapshot.ExecutionModelProfile {
 		return false
@@ -304,6 +308,13 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 		if includeDetails && run.State.StopReason == agent.StopDescriptionEvidenceMissing {
 			view.MissingDescriptionEvidence = run.State.Unresolved
+		}
+		if nativeSellingPointsNeedsEvidence(run.State) {
+			view.CanResume = false
+			view.Reason = "CONTENT_EVIDENCE_MISSING"
+			if includeDetails {
+				view.MissingContentEvidence = run.State.Unresolved
+			}
 		}
 		if freezeErr == nil {
 			view.ProviderID, view.ModelID = frozen.ExecutionModelProfile.ProviderID, frozen.ExecutionModelProfile.ModelID

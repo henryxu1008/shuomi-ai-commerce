@@ -211,71 +211,148 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 	}
 }
 
-func TestNativeBailianTitleUsesSharedClaimAndObservedUsage(t *testing.T) {
-	const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
-	p := testTextProfile(endpoint)
-	p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
-	p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
-	p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), "bailian-responses-native-title-v1"
-	p.PromptVersion, p.OutputSchemaVersion = agentconfig.BailianScopedContentPromptVersion, agentconfig.ContentActionVersion
-	p.BillingMode, p.UsageMappingVersion = aicapability.ModelPlatformPoints, aicapability.ReferenceTextTotalsV1
-	p.Currency = "CNY"
-	p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 10_000_000, 30_000_000
-	p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.BailianResponsesChannel
-	p.OfficialTariff.Currency = p.Currency
-	p.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}
-	p.OfficialTariff.UsageVersion, p.CostPricingVersion = p.UsageMappingVersion, p.OfficialTariff.PriceVersion
-	in := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
-		AgentRunID: "run", BusinessTaskID: "task", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
-	ledger := &nativeContentTestLedger{}
-	sends := 0
-	executor := Executor{
-		Ledger: ledger, Admission: NewBoundedAdmission(),
-		Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
-			return QualifiedRoute{Profile: p, Endpoint: endpoint, APIKey: "synthetic-only", CredentialOwner: credential.PlatformOwner}, nil
-		},
-		Authorize:           func(context.Context, aicapability.TextInputIdentity) error { return nil },
-		AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error { return nil },
-		BaseTransport: nativeCallingFixtureTransport(func(r *http.Request) (*http.Response, error) {
-			sends++
-			body, err := io.ReadAll(r.Body)
-			require.NoError(t, err)
-			require.Equal(t, endpoint+"/responses", r.URL.String())
-			require.Len(t, ledger.records, 1)
-			require.Equal(t, responseWireDigest(body), ledger.records[0].InputHash)
-			var wire map[string]any
-			require.NoError(t, json.Unmarshal(body, &wire))
-			require.Equal(t, "qwen4-max", wire["model"])
-			require.Equal(t, map[string]any{"effort": "none"}, wire["reasoning"])
-			require.Equal(t, false, wire["store"])
-			require.Equal(t, false, wire["background"])
-			require.NotContains(t, wire, "tools")
-			require.NotContains(t, wire, "previous_response_id")
-			const output = `{"id":"resp_fixture","object":"response","model":"qwen4-max","status":"completed","service_tier":"default","output":[{"type":"message","id":"msg_fixture","role":"assistant","status":"completed","content":[{"type":"output_text","text":"600 mL Travel Tumbler","annotations":[]}]}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}`
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(output)), Request: r}, nil
-		}),
+func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, policy, promptVersion, schemaVersion, request, output string
+		invalid, unknown, tools, extraHistory, overLimit            bool
+	}{
+		{name: "original_title", policy: agentconfig.BailianNativeTitlePolicy,
+			promptVersion: agentconfig.BailianScopedContentPromptVersion, schemaVersion: agentconfig.ContentActionVersion,
+			request: "Draft an English title.", output: "600 mL Travel Tumbler"},
+		{name: "selling_points", policy: BailianResponsesPolicy, promptVersion: "synthetic-selling-points-v1",
+			schemaVersion: "synthetic-selling-points-array-v1", request: "Draft two selling points.", output: `["600 mL capacity","Travel-ready lid"]`},
+		{name: "description", policy: BailianResponsesPolicy, promptVersion: "synthetic-description-v1",
+			schemaVersion: "synthetic-description-object-v1", request: "Draft a description.", output: `{"description":"600 mL travel tumbler"}`},
+		{name: "invalid_selling_points_still_settles", policy: BailianResponsesPolicy, promptVersion: "synthetic-selling-points-v1",
+			schemaVersion: "synthetic-selling-points-array-v1", request: "Draft two selling points.", output: `["600 mL capacity"]`, invalid: true},
+		{name: "over_limit_usage_remains_billable", policy: BailianResponsesPolicy, promptVersion: "synthetic-selling-points-v1",
+			schemaVersion: "synthetic-selling-points-array-v1", request: "Draft two selling points.", output: `["600 mL capacity","Travel-ready lid"]`, overLimit: true},
+		{name: "unknown_usage_keeps_original", policy: BailianResponsesPolicy, promptVersion: "synthetic-selling-points-v1",
+			schemaVersion: "synthetic-selling-points-array-v1", request: "Draft two selling points.", output: `["600 mL capacity","Travel-ready lid"]`, unknown: true},
+		{name: "text_only_refuses_tools", policy: BailianResponsesPolicy, promptVersion: "synthetic-description-v1",
+			schemaVersion: "synthetic-description-object-v1", request: "Draft a description.", tools: true},
+		{name: "text_only_refuses_history", policy: BailianResponsesPolicy, promptVersion: "synthetic-description-v1",
+			schemaVersion: "synthetic-description-object-v1", request: "Draft a description.", extraHistory: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+			p := testTextProfile(endpoint)
+			p.MaximumCompletionTokens = 32
+			p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
+			p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
+			p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), tc.policy
+			p.PromptVersion, p.OutputSchemaVersion = tc.promptVersion, tc.schemaVersion
+			p.BillingMode, p.UsageMappingVersion = aicapability.ModelPlatformPoints, aicapability.ReferenceTextTotalsV1
+			p.Currency = "CNY"
+			p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 10_000_000, 30_000_000
+			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.BailianResponsesChannel
+			p.OfficialTariff.Currency = p.Currency
+			p.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: p.InputMicrosPerMillion, OutputText: p.OutputMicrosPerMillion}
+			p.OfficialTariff.UsageVersion, p.CostPricingVersion = p.UsageMappingVersion, p.OfficialTariff.PriceVersion
+			in := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member",
+				AgentRunID: "run", BusinessTaskID: "task", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
+			ledger := &nativeContentTestLedger{}
+			sends := 0
+			executor := Executor{
+				Ledger: ledger, Admission: NewBoundedAdmission(),
+				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+					return QualifiedRoute{Profile: p, Endpoint: endpoint, APIKey: "synthetic-only", CredentialOwner: credential.PlatformOwner}, nil
+				},
+				Authorize:           func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error { return nil },
+				BaseTransport: nativeCallingFixtureTransport(func(r *http.Request) (*http.Response, error) {
+					sends++
+					body, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					require.Equal(t, endpoint+"/responses", r.URL.String())
+					require.Len(t, ledger.records, 1)
+					require.Equal(t, responseWireDigest(body), ledger.records[0].InputHash)
+					var wire map[string]any
+					require.NoError(t, json.Unmarshal(body, &wire))
+					require.Equal(t, "qwen4-max", wire["model"])
+					require.Equal(t, map[string]any{"effort": "none"}, wire["reasoning"])
+					require.Equal(t, false, wire["store"])
+					require.Equal(t, false, wire["background"])
+					require.NotContains(t, wire, "tools")
+					require.NotContains(t, wire, "text")
+					require.Equal(t, "Use saved facts.", wire["instructions"])
+					require.Equal(t, tc.request, wire["input"])
+					require.NotContains(t, wire, "previous_response_id")
+					content, err := json.Marshal(tc.output)
+					require.NoError(t, err)
+					output := `{"id":"resp_fixture","object":"response","model":"qwen4-max","status":"completed","service_tier":"default","output":[{"type":"message","id":"msg_fixture","role":"assistant","status":"completed","content":[{"type":"output_text","text":` + string(content) + `,"annotations":[]}]}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}`
+					if tc.overLimit {
+						output = strings.Replace(output, `"output_tokens":10,"total_tokens":30`, `"output_tokens":60,"total_tokens":80`, 1)
+					}
+					if tc.unknown {
+						output = strings.Replace(output, `"total_tokens":30`, `"total_tokens":31`, 1)
+					}
+					return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(output)), Request: r}, nil
+				}),
+			}
+			admission := NativeProductContentAdmission{
+				Policy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+					return aicapability.SharedPlatformSendPolicy{Account: "synthetic-beijing", Window: time.Hour, ActualLimitMicropoints: 100, MaxInFlight: 1}, nil
+				},
+				AdmitSpend: func(context.Context) error { return nil },
+				BeforeSend: func(context.Context) error { return nil },
+			}
+			messages := []*schema.Message{schema.SystemMessage("Use saved facts."), schema.UserMessage(tc.request)}
+			admission.ValidateTerminal = func(answer string) bool { return answer == tc.output && !tc.invalid }
+			var source *schema.ToolInfo
+			if tc.tools {
+				var err error
+				source, err = (nativeCallingFixtureTool{}).Info(t.Context())
+				require.NoError(t, err)
+			}
+			if tc.extraHistory {
+				messages = append(messages, schema.AssistantMessage("Earlier output", nil), schema.UserMessage("Revise it."))
+			}
+			message, err := executor.GenerateNativeProductContent(t.Context(), in, messages, source, admission)
+			if tc.tools || tc.extraHistory {
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, sends)
+				require.Empty(t, ledger.records)
+				return
+			}
+			if tc.unknown {
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Len(t, ledger.records, 1)
+				require.Equal(t, aicapability.InvocationDispatched, ledger.records[0].Outcome)
+				_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, 1, sends)
+				require.False(t, ledger.reserved)
+				return
+			}
+			if tc.invalid || tc.overLimit {
+				require.ErrorIs(t, err, ErrObservedInvalidSettled)
+				require.Empty(t, message.Content)
+			} else {
+				require.NoError(t, err, "sends=%d records=%d", sends, len(ledger.records))
+				require.Equal(t, tc.output, message.Content)
+			}
+			require.Equal(t, 1, sends)
+			require.False(t, ledger.reserved)
+			require.Len(t, ledger.records, 2)
+			if tc.invalid || tc.overLimit {
+				require.Equal(t, aicapability.InvocationUsageObservedFailed, ledger.records[1].Outcome)
+			} else {
+				require.Equal(t, aicapability.InvocationSucceeded, ledger.records[1].Outcome)
+			}
+			require.Equal(t, tc.promptVersion, ledger.records[1].PromptVersion)
+			require.Equal(t, tc.schemaVersion, ledger.records[1].PromptKey)
+			require.Equal(t, "resp_fixture", ledger.records[1].ProviderRequestID)
+			expectedOutputTokens := 10
+			if tc.overLimit {
+				expectedOutputTokens = 60
+			}
+			require.Equal(t, 20+expectedOutputTokens, ledger.records[1].TotalTokens)
+			require.Equal(t, int64(20), ledger.records[1].BillableUsage.InputText)
+			require.Equal(t, int64(expectedOutputTokens), ledger.records[1].BillableUsage.OutputText)
+			_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
+			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			require.Equal(t, 1, sends)
+		})
 	}
-	admission := NativeProductContentAdmission{
-		Policy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
-			return aicapability.SharedPlatformSendPolicy{Account: "synthetic-beijing", Window: time.Hour, ActualLimitMicropoints: 100, MaxInFlight: 1}, nil
-		},
-		AdmitSpend: func(context.Context) error { return nil },
-		BeforeSend: func(context.Context) error { return nil },
-	}
-	messages := []*schema.Message{schema.SystemMessage("Use saved facts."), schema.UserMessage("Draft an English title.")}
-	admission.ValidateTitleTerminal = func(answer string) bool { return answer == "600 mL Travel Tumbler" }
-	message, err := executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
-	require.NoError(t, err, "sends=%d records=%d", sends, len(ledger.records))
-	require.Equal(t, "600 mL Travel Tumbler", message.Content)
-	require.Equal(t, 1, sends)
-	require.False(t, ledger.reserved)
-	require.Len(t, ledger.records, 2)
-	require.Equal(t, aicapability.InvocationSucceeded, ledger.records[1].Outcome)
-	require.Equal(t, "resp_fixture", ledger.records[1].ProviderRequestID)
-	require.Equal(t, 30, ledger.records[1].TotalTokens)
-	require.Equal(t, int64(20), ledger.records[1].BillableUsage.InputText)
-	require.Equal(t, int64(10), ledger.records[1].BillableUsage.OutputText)
-	_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
-	require.ErrorIs(t, err, ErrOutcomeUnknown)
-	require.Equal(t, 1, sends)
 }

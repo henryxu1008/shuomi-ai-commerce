@@ -1448,11 +1448,11 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
-	if p.UsesNativeTitleExecution() {
+	if p.UsesNativeContentExecution() {
 		if managedProject || scheduledExecutionContext(ctx) {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
-		return x.prepareNativeTitle(ctx, p, key, i, binding, frozen, profile)
+		return x.prepareNativeContent(ctx, p, key, i, binding, frozen, profile)
 	}
 	verification := governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion)
 	if managedProject && !verification && x.workbench != nil {
