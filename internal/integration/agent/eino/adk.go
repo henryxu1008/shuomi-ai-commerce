@@ -71,6 +71,9 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 	if driver.nativeTitle() {
 		checkpointFormat, childName, loopName = nativeTitleCheckpointFormat, "native_product_title", "native_product_title_run"
 		maxIterations = request.Limits.Steps
+	} else if driver.nativeContent() {
+		checkpointFormat, childName, loopName = nativeContentCheckpointFormat, "native_product_content", "native_product_content_run"
+		maxIterations = request.Limits.Steps
 	} else if request.RuntimeVersion == agent.RuntimeADKV1 {
 		checkpointFormat, childName, loopName = adkCheckpointFormat, "product_content_v1", "product_content_run_v1"
 		maxIterations = request.Limits.ModelCalls + 1
@@ -103,8 +106,8 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 		if !driver.prepareModel(ctx) {
 			return agent.ErrUnavailable
 		}
-		if driver.nativeTitle() {
-			messages, prepareErr := driver.nativeTitleMessages(ctx)
+		if driver.nativeContent() {
+			messages, prepareErr := driver.nativeContentMessages(ctx)
 			if prepareErr != nil {
 				return prepareErr
 			}
@@ -154,8 +157,9 @@ func (d *adkExecution) prepareModel(ctx context.Context) bool {
 func (d *adkExecution) nativeTools() []tool.BaseTool {
 	request, config := d.last.State.Request, d.runtime.config
 	d.aliases = make(map[commercetool.ToolRef]string)
-	if d.nativeTitle() || request.RuntimeVersion == agent.RuntimeADKV1 {
-		if !request.ContentSelection.TitleOnly() {
+	if d.nativeContent() || request.RuntimeVersion == agent.RuntimeADKV1 {
+		if d.nativeContent() && !d.nativeSkill.UseSourceTool ||
+			request.RuntimeVersion == agent.RuntimeADKV1 && !request.ContentSelection.TitleOnly() {
 			return nil
 		}
 		d.aliases[config.ADKSourceTool] = adkSourceAlias
@@ -198,8 +202,8 @@ func (d *adkExecution) Generate(ctx context.Context, messages []*schema.Message,
 		s.stop(agent.StopTool)
 		return nil, agent.ErrInvalid
 	}
-	if d.nativeTitle() {
-		return d.generateNativeTitle(ctx, messages, options.Tools[0])
+	if d.nativeContent() {
+		return d.generateNativeContent(ctx, messages, options.Tools)
 	}
 	// Only the governed State becomes ModelInput. SDK messages and tool
 	// options drive scheduling and are never forwarded to the provider.
@@ -298,8 +302,8 @@ type adkGovernedTool struct {
 
 func (t adkGovernedTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if t.name == adkSourceAlias {
-		if t.nativeTitle() {
-			return nativeTitleSourceInfo(), nil
+		if t.nativeContent() {
+			return nativeContentSourceInfo(), nil
 		}
 		return &schema.ToolInfo{Name: t.name, Desc: "Read the authorized source for the bound product version"}, nil
 	}
@@ -310,8 +314,8 @@ func (t adkGovernedTool) InvokableRun(ctx context.Context, arguments string, _ .
 	s := t.last
 	// The Gateway derives input from the trusted Binding, not SDK arguments.
 	validArguments := arguments == "{}"
-	if t.nativeTitle() {
-		validArguments = validNativeTitleSourceArguments(arguments) && t.nativeSourceCall != ""
+	if t.nativeContent() {
+		validArguments = validNativeContentSourceArguments(arguments) && t.nativeSourceCall != ""
 	}
 	if !validArguments || s.Action.Kind != "tool" || !t.ready(ctx) || s.Action.Tool != t.ref {
 		return "", agent.ErrUnavailable
@@ -320,7 +324,7 @@ func (t adkGovernedTool) InvokableRun(ctx context.Context, arguments string, _ .
 	if s.State.Phase != agent.Running {
 		return "", agent.ErrUnavailable
 	}
-	if t.nativeTitle() {
+	if t.nativeContent() {
 		observation := &s.State.History[len(s.State.History)-1]
 		observation.ProviderToolCallID = t.nativeSourceCall
 		t.nativeSourceCall = ""

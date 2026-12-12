@@ -2663,6 +2663,16 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 		require.Contains(t, string(call("POST", taskPath+"/resume", resumeKey, feedback, 200)), task.ID)
 		require.EqualValues(t, 3, calls.Load())
 		require.Equal(t, afterResume, snapshotOwnedChannelPointLedger(t, ownerDB))
+
+		var reviewed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", taskPath+"/review", uuid.NewString(), nil, 200), &reviewed))
+		result := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+		require.Equal(t, "pending", result.State)
+		require.NotNil(t, result.Content)
+		require.Len(t, result.Content.After, 1)
+		require.Equal(t, "title", result.Content.After[0].Field)
+		require.NotEmpty(t, result.Evidence)
+		require.EqualValues(t, 3, calls.Load(), "original Review does not send again")
 		return
 	}
 	chatID, proposal := newProposal("Write an English title using the saved facts. Keep the original product name.")

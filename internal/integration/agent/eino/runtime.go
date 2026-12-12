@@ -33,6 +33,8 @@ type Config struct {
 	Model                  agent.GovernedModel
 	NativeTitle            func(context.Context, agent.ModelInput, []*schema.Message, *schema.ToolInfo) (*schema.Message, error)
 	NativeTitleContext     func(context.Context, agent.ModelInput) (any, error)
+	NativeContent          func(context.Context, agent.ModelInput, NativeContentRound) (*schema.Message, error)
+	NativeContentSkills    map[string]NativeContentSkill
 	Gateway                agent.ToolGateway
 	Validator              agent.Validator
 	DomainProposalKind     string
@@ -57,7 +59,7 @@ func New(config Config) (*Runtime, error) {
 		}
 		validator = config.DomainValidator
 	}
-	if nilPort(config.Model) && config.NativeTitle == nil {
+	if nilPort(config.Model) && config.NativeTitle == nil && config.NativeContent == nil {
 		return nil, agent.ErrUnavailable
 	}
 	for _, port := range []any{validator, config.Authorizer, config.Store} {
@@ -107,6 +109,21 @@ func New(config Config) (*Runtime, error) {
 			return nil, agent.ErrInvalid
 		}
 	}
+	if len(config.NativeContentSkills) != 0 {
+		if config.NativeContent == nil || len(config.PreReadTools) != 1 || config.DomainProposalKind != "" || config.SingleCallReadOnly {
+			return nil, agent.ErrInvalid
+		}
+		skills := make(map[string]NativeContentSkill, len(config.NativeContentSkills))
+		for version, skill := range config.NativeContentSkills {
+			if !agent.ValidID(version) || !skill.valid() ||
+				skill.UseSourceTool && config.ADKSourceTool == (commercetool.ToolRef{}) {
+				return nil, agent.ErrInvalid
+			}
+			skill.OutputSchema = append(json.RawMessage(nil), skill.OutputSchema...)
+			skills[version] = skill
+		}
+		config.NativeContentSkills = skills
+	}
 	config.Definition.AllowedTools = append([]commercetool.ToolRef(nil), config.Definition.AllowedTools...)
 	config.PreReadTools = append([]commercetool.ToolRef(nil), config.PreReadTools...)
 	return &Runtime{config: config, tools: tools}, nil
@@ -155,9 +172,10 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	if r == nil {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
-	if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 && nilPort(r.config.Model) {
+	if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 && request.RuntimeVersion != agent.RuntimeADKNativeContentV1 && nilPort(r.config.Model) {
 		return agent.Record{}, false, agent.ErrUnavailable
 	}
+	var nativeSkill *NativeContentSkill
 	switch request.RuntimeVersion {
 	case agent.RuntimeADKNativeTitleV1:
 		if r.config.NativeTitle == nil || r.config.ADKSourceTool == (commercetool.ToolRef{}) || len(r.config.PreReadTools) != 1 ||
@@ -168,6 +186,16 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 			!request.ContextSnapshotRef.Absent() || request.BudgetVersion != "" || request.EstimatedTextApproval != "" {
 			return agent.Record{}, false, agent.ErrInvalid
 		}
+		skill := legacyTitleSkill(r.config.NativeTitleContext)
+		nativeSkill = &skill
+	case agent.RuntimeADKNativeContentV1:
+		skill, ok := r.config.NativeContentSkills[request.PromptVersion]
+		if !ok || !request.ManualReviewOnly || request.ScriptSelected() ||
+			!request.ScheduledSource.Absent() || !request.SkillVersionRef.Absent() || !request.ContextSnapshotRef.Absent() ||
+			request.BudgetVersion != "" || request.EstimatedTextApproval != "" {
+			return agent.Record{}, false, agent.ErrInvalid
+		}
+		nativeSkill = &skill
 	case agent.RuntimeADKV2:
 	case agent.RuntimeADKFixedReadV1, agent.RuntimeADKFixedReadV2:
 		if !r.config.SingleCallReadOnly || len(r.config.PreReadTools) != 2 {
@@ -193,15 +221,35 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	if ctx == nil || r == nil || !request.Binding.Valid() || !request.ValidContentSelection() || !agent.ValidID(request.Key) || !agent.ValidID(request.PolicyVersion) || !agent.ValidID(request.PromptVersion) || !agent.ValidGoalSummary(request.GoalSummary) || !request.ValidExecutionLimits() || request.Limits.Steps > (1<<29) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
+	var skillDigest string
+	if request.RuntimeVersion == agent.RuntimeADKNativeContentV1 {
+		if !nativeSkill.Allows(request) {
+			return agent.Record{}, false, agent.ErrInvalid
+		}
+		frozen := struct {
+			SystemPrompt string
+			OutputSchema json.RawMessage
+			SourceTool   commercetool.ToolRef
+		}{SystemPrompt: nativeSkill.SystemPrompt, OutputSchema: nativeSkill.OutputSchema}
+		if nativeSkill.UseSourceTool {
+			frozen.SourceTool = r.config.ADKSourceTool
+		}
+		var err error
+		skillDigest, err = digest(frozen)
+		if err != nil {
+			return agent.Record{}, false, agent.ErrInvalid
+		}
+	}
 	scope, err := r.config.Authorizer.Authorize(ctx, request.Binding)
 	if err != nil || !agent.ValidID(scope.OrganizationID) || !agent.ValidID(scope.ActorID) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
 	fingerprint, err := digest(struct {
-		Scope      agent.Scope
-		Request    agent.Request
-		Definition commercetool.AgentDefinition
-	}{scope, request, r.config.Definition})
+		Scope       agent.Scope
+		Request     agent.Request
+		Definition  commercetool.AgentDefinition
+		SkillDigest string `json:",omitempty"`
+	}{scope, request, r.config.Definition, skillDigest})
 	if err != nil {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
@@ -235,7 +283,7 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 		// Retain the existing size accounting for the shared step payload.
 		next = "resume"
 	}
-	flow := &execution{runtime: r, record: record, last: &flowState{State: record.State, Next: next}, checkpoint: checkpoint, feedback: feedback}
+	flow := &execution{runtime: r, record: record, last: &flowState{State: record.State, Next: next}, checkpoint: checkpoint, feedback: feedback, nativeSkill: nativeSkill}
 	if runErr := flow.runADK(ctx, expected != 0); runErr != nil && flow.last.State.Phase != agent.Stopped {
 		flow.last.stop(agent.StopDependency)
 		if checkpoint.tooLarge {
@@ -307,11 +355,12 @@ func (s *flowState) stop(reason agent.StopReason) {
 }
 
 type execution struct {
-	runtime    *Runtime
-	record     agent.Record
-	last       *flowState
-	checkpoint *checkpointBuffer
-	feedback   string
+	nativeSkill *NativeContentSkill
+	runtime     *Runtime
+	record      agent.Record
+	last        *flowState
+	checkpoint  *checkpointBuffer
+	feedback    string
 }
 
 func (e *execution) guard(ctx context.Context, s *flowState) bool {
