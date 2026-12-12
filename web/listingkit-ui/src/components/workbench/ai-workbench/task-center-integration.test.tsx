@@ -21,6 +21,9 @@ const task = { id: "550e8400-e29b-41d4-a716-446655440001", conversationId: "550e
 let client: QueryClient;
 const tree = () => <QueryClientProvider client={client}><BusinessTaskPage productReviewAvailable /></QueryClientProvider>;
 beforeEach(() => {
+  window.history.replaceState(null, "", "/workbench/ai/tasks");
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
  calls.summary.mockReset().mockResolvedValue({status:"partial",counts:null,excluded:0,capturedAt:"2026-11-14T00:00:00Z",reasons:["unavailable"]});
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   calls.context = { user: { id: "owner" }, effectiveOrganization: { id: "200" }, roles: [], permissions: ["listingkit.admin.read", "listingkit.admin.write"], aiWorkbenchAvailable: false };
@@ -69,7 +72,7 @@ it("reads Review directly in Task Center when Chat is unmounted", async () => {
   expect(calls.tasks).not.toHaveBeenCalled();
   fireEvent.click(row);
   expect(await screen.findByText("Original title")).toBeVisible();
-  expect(screen.getByRole("region",{name:"任务详情"})).toBeVisible();
+  expect(screen.getByRole("dialog",{name:"任务详情"})).toBeVisible();
   expect(calls.decide).not.toHaveBeenCalled(); expect(calls.apply).not.toHaveBeenCalled();
 });
 it("keeps the full requirement and execution records readable without dispatching an action",async()=>{
@@ -79,7 +82,7 @@ it("keeps the full requirement and execution records readable without dispatchin
  const row=await screen.findByRole("button",{name:/蓝色水杯标题优化/});
  fireEvent.click(row);
  const model=await screen.findByText("openai / test-model");
- const requirement=within(screen.getByRole("region",{name:"任务详情"})).getByText(task.goalSummary);
+ const requirement=within(screen.getByRole("dialog",{name:"任务详情"})).getByText(task.goalSummary);
  expect(requirement).not.toBeVisible();expect(model).not.toBeVisible();
  fireEvent.click(screen.getByText("查看完整需求"));expect(requirement).toBeVisible();
  fireEvent.click(screen.getByText("更多信息"));expect(model).toBeVisible();
@@ -93,20 +96,20 @@ it("keeps linked Review once and opens its existing controls inside the selected
   fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   expect(await screen.findByText("Original title")).toBeVisible();
   expect(screen.queryByRole("button",{name:/调整标准商品标题.*blue-cup/})).not.toBeInTheDocument();
-  expect(within(screen.getByRole("region",{name:"任务详情"})).getByRole("button",{name:"接受提案"})).toBeVisible();
+  expect(within(screen.getByRole("dialog",{name:"任务详情"})).getByRole("button",{name:"接受提案"})).toBeVisible();
 });
 it("names the next action from the actual linked Review and preserves the selected task through refresh", async () => {
   calls.context.aiWorkbenchAvailable = true;
   render(tree());
   fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*审核结果/}));
   expect(await screen.findByText("Original title")).toBeVisible();
-  const detail = within(screen.getByRole("region",{name:"任务详情"}));
+  const detail = within(screen.getByRole("dialog",{name:"任务详情"}));
   expect(detail.getByRole("heading",{name:"当前进展"})).toBeVisible();
   expect(detail.getByRole("heading",{name:"执行步骤"})).toBeVisible();
   expect(detail.getByText("审核商品建议 · 待审核")).toBeVisible();
   expect(detail.getByRole("heading",{name:"商品建议"})).toBeVisible();
   expect(detail.getByRole("link",{name:"查看原对话"})).toHaveAttribute("href",`/workbench/ai/chat/${task.conversationId}`);
-  fireEvent.click(screen.getByRole("button",{name:"刷新状态"}));
+  fireEvent.click(detail.getByRole("button",{name:"刷新详情"}));
   expect(await detail.findByText("Original title")).toBeVisible();
   expect(calls.get).toHaveBeenCalledWith(expect.objectContaining({proposalId:proposal.proposal_id}));
   expect(calls.tasks.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
@@ -133,7 +136,7 @@ it("keeps another task visible and shows no action for a protected history recor
   const entry=await screen.findByRole("button",{name:/相关商品当前不可访问.*查看详情/});
   expect(screen.getByRole("button",{name:/蓝色水杯标题优化.*审核结果/})).toBeVisible();
   fireEvent.click(entry);
-  const detail=within(screen.getByRole("region",{name:"任务详情"}));
+  const detail=within(screen.getByRole("dialog",{name:"任务详情"}));
   expect(await detail.findByRole("heading",{name:"相关商品当前不可访问"})).toBeVisible();
   expect(detail.queryByRole("link",{name:/查看原(对话|消息)/})).toBeNull();
   expect(detail.queryByRole("button",{name:/接受|继续|启动/})).toBeNull();
@@ -257,6 +260,8 @@ it.each([
     expect(screen.getByRole("searchbox",{name:"搜索已加载记录"})).toBeDisabled();
     expect(screen.getByRole("button",{name:/蓝色水杯标题优化/})).toBeDisabled();
     expect(screen.getByRole("button",{name:"返回列表"})).toBeDisabled();
+    expect(fireEvent(screen.getByRole("dialog",{name:"任务详情"}),new Event("cancel",{cancelable:true}))).toBe(false);
+    expect(screen.getByRole("dialog",{name:"任务详情"})).toBeVisible();
     expect(screen.getByRole("button",{name:"刷新状态"})).toBeDisabled();
     expect(screen.getByRole("button",{name:"加载更早任务"})).toBeDisabled();
     expect(screen.getByRole("link",{name:"进行中"})).toHaveAttribute("aria-disabled","true");
@@ -336,4 +341,25 @@ it.each(["start", "resume", "review"] as const)("restores %s verification withou
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({route:`task-${action}`,key,...(action === "resume" ? {body:{revision:"2",feedback:"原反馈"}} : {})});
   expect(sessionStorage.getItem(`ai-workbench-task-action:owner:200:${task.id}:${action}`)).toBeNull();
+});
+
+it("closes the task dialog with Escape without resetting the filtered list or making writes", async () => {
+  calls.context.aiWorkbenchAvailable = true;
+  render(tree());
+  const search = screen.getByRole("searchbox",{name:"搜索已加载记录"});
+  fireEvent.change(search,{target:{value:"蓝色水杯"}});
+  const row = await screen.findByRole("button",{name:/蓝色水杯标题优化/});
+  const list = screen.getByRole("region",{name:"任务列表"});
+  list.scrollLeft = 83;
+  fireEvent.click(row);
+  const dialog = screen.getByRole("dialog",{name:"任务详情"});
+  expect(dialog).toBeVisible();
+  expect(await within(dialog).findByRole("heading",{name:task.title})).toBeVisible();
+  expect(calls.tasks.mock.calls.some(([request])=>request.path==="tasks/"+task.id)).toBe(true);
+  expect(fireEvent(dialog,new Event("cancel",{cancelable:true}))).toBe(false);
+  expect(screen.queryByRole("dialog",{name:"任务详情"})).toBeNull();
+  expect(row).toHaveFocus();
+  expect(search).toHaveValue("蓝色水杯");
+  expect(list.scrollLeft).toBe(83);
+  expect(calls.tasks.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
 });

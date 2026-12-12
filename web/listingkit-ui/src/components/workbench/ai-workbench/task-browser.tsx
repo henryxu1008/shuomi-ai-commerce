@@ -3,7 +3,7 @@
 import Link from "next/link";
 import {useSearchParams} from "next/navigation";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {fetchTaskCenterSummary} from "@/lib/api/task-center-summary";
 import {taskRunKey} from "@/lib/contracts/task-center-summary";
 import { Button } from "@/components/ui/button";
@@ -78,15 +78,25 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const native=useNativeRuns(scope,authorizationKey,nativeRunsAvailable && (filterKind==="all"||filterKind==="unrecorded"),generation);
   const [reviewPosition, setReviewPosition] = useState({ cursors:[undefined] as (string | undefined)[], page:1 });
   const [accessError, setAccessError] = useState<unknown>();
+  const detailDialog = useRef<HTMLDialogElement>(null);
+  const detailTitleId = useId();
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
-  const selectionFocus = useRef<"detail" | HTMLButtonElement | HTMLHeadingElement | null>(null);
+  const returnRow = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const target = selectionFocus.current;
-    selectionFocus.current = null;
-    if (target === "detail") detailHeading.current?.focus();
-    else target?.focus();
+    const dialog = detailDialog.current;
+    if (selection && dialog) {
+      returnRow.current = selection.kind+selection.id;
+      if (!dialog.open) dialog.showModal();
+      detailHeading.current?.focus({preventScroll:true});
+      return () => { if (dialog.open) dialog.close(); };
+    }
+    if (returnRow.current !== undefined) {
+      const row = rowButtons.current.get(returnRow.current);
+      (row ?? listHeading.current)?.focus({preventScroll:true});
+      returnRow.current = undefined;
+    }
   }, [selection]);
   const showReviews = (filterKind==="all"||filterKind==="unrecorded") && productReviewAvailable && (mode === "all" || mode === "pending");
   const canWriteReview = context.permissions.includes("listingkit.admin.write");
@@ -145,7 +155,6 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const observeReview = useCallback((id?: string) => { if (id && !locked) setReviewRef(id); }, [locked, setReviewRef]);
   function select(next?: Selection) {
     if (locked) return;
-    selectionFocus.current = next ? "detail" : selection && rowButtons.current.get(selection.kind+selection.id) || listHeading.current;
     setSelection(next); setReviewRef(next?.kind === "task" ? page.find(item=>item.id===next.id)?.reviewId : undefined);
     const url = new URL(window.location.href);
     if (next?.kind === "review") url.searchParams.set("proposal_id", next.id); else url.searchParams.delete("proposal_id");
@@ -155,9 +164,12 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     if (locked) return;
     if (selection?.kind !== "task") select();
     setGeneration(value=>value+1); setReviewPosition({cursors:[undefined],page:1}); setAccessError(undefined);
-    if (selection?.kind === "task") void client.invalidateQueries({queryKey:["ai-task",scope.userId,scope.organizationId,authorizationKey,selection.id]});
-    const selectedReview = selection?.kind === "task" ? reviewRef : undefined;
-    if (selectedReview) void client.invalidateQueries({queryKey:["workbench",JSON.stringify([scope,authorizationKey]),"title-proposal",selectedReview]});
+    refreshTaskDetail();
+  }
+  function refreshTaskDetail() {
+    if (locked || selection?.kind !== "task") return;
+    void client.invalidateQueries({queryKey:["ai-task",scope.userId,scope.organizationId,authorizationKey,selection.id]});
+    if (reviewRef) void client.invalidateQueries({queryKey:["workbench",JSON.stringify([scope,authorizationKey]),"title-proposal",reviewRef]});
   }
   const renderReview = (id: string) => <ProposalSession key={id} proposalId={id} organizationId={scope.organizationId} scope={JSON.stringify([scope,authorizationKey])}
     userId={scope.userId} roles={context.roles} permissions={context.permissions} onLocked={setReviewLocked} interactionLocked={taskLocked}
@@ -221,11 +233,16 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       : <ConsoleState kind="empty" title="请选择包含项目的工作范围" />
     : !available ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
     <>
-      {selection && <Card className={records.panel} role="region" aria-label="任务详情">
-        <header className={records.panelHeader}><h2 tabIndex={-1} ref={detailHeading}>任务详情</h2>
-          <Button size="sm" variant="outline" disabled={locked} onClick={()=>select()}>返回列表</Button>
-        </header>{detail}
-      </Card>}
+      {selection && <dialog ref={detailDialog} className={styles.detailDialog} aria-labelledby={detailTitleId}
+        onCancel={event=>{event.preventDefault();select();}}>
+        <header className={styles.detailHeader}><h2 id={detailTitleId} tabIndex={-1} ref={detailHeading}>任务详情</h2>
+          <div className={styles.detailActions}>
+            {selection.kind==="task" && <Button size="sm" variant="outline" disabled={locked} onClick={refreshTaskDetail}>刷新详情</Button>}
+            <Button size="sm" variant="outline" disabled={locked} onClick={()=>select()}>返回列表</Button>
+          </div>
+        </header>
+        <div className={styles.detailBody}>{detail}</div>
+      </dialog>}
       <Card className={records.panel}><header className={records.panelHeader}><h2 tabIndex={-1} ref={listHeading}>任务列表</h2><span className={records.muted}>已显示 {rows.length} 项</span></header>
         {tasksAvailable && filterReady && tasks.isPending ? <ConsoleState kind="loading" title={mode==="all" ? "正在读取任务" : "正在查找符合筛选的任务"} /> : null}
         {tasksAvailable && tasks.isError ? <ConsoleState kind="error" title={tasks.data ? "部分任务读取失败" : "任务读取失败"}>{errorText(tasks.error)} <Button variant="outline" disabled={locked} onClick={()=>void(tasks.isFetchNextPageError ? tasks.fetchNextPage() : tasks.refetch())}>重试</Button></ConsoleState> : null}
@@ -243,7 +260,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
               <td><span className={records.pill} data-state={row.state}>{recordStatus(row)}</span></td>
               <td><Button size="sm" variant="outline"
                 ref={element=>{if(element)rowButtons.current.set(row.kind+row.id,element);else rowButtons.current.delete(row.kind+row.id);}}
-                disabled={locked} aria-label={[row.title,row.caption,recordStatus(row),row.action].join(" ")} onClick={()=>select(row)}>{row.action}</Button></td>
+                disabled={locked} aria-haspopup="dialog" aria-label={[row.title,row.caption,recordStatus(row),row.action].join(" ")} onClick={()=>select(row)}>{row.action}</Button></td>
             </tr>)}</tbody>
           </table>
         </div>}
