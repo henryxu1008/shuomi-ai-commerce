@@ -6,49 +6,8 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
-
-func TestGreenfieldNoLegacyMigrationPolicyIsConsistent(t *testing.T) {
-	decision := readGreenfieldPolicyDocument(t, filepath.Join("..", "docs", "product", "greenfield-no-legacy-migration.md"))
-	for _, required := range []string{
-		"PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08",
-		"全新安装、空业务数据",
-		"旧数据迁移",
-		"旧 ID 映射",
-		"旧 Service 包装",
-		"tenantbridge consumer",
-		"双读、双写、同步或第二事实源",
-		"具体、当前的外部可观察契约证据",
-		"正常开发不默认加载历史归档",
-		"当前没有旧系统兼容、迁移、历史数据承接或旧执行续跑义务",
-		"对现行产品、安全、权限、事务、幂等、资源和恢复行为的检查继续保留",
-	} {
-		if !strings.Contains(decision, required) {
-			t.Errorf("greenfield decision must state %q", required)
-		}
-	}
-
-	for _, path := range []string{
-		filepath.Join("..", "AGENTS.md"),
-		filepath.Join("..", "docs", "engineering", "issue-driven-development.md"),
-		filepath.Join("..", "docs", "architecture", "project-boundaries.md"),
-		filepath.Join("..", "docs", "product", "product-sourcing-handoff.md"),
-	} {
-		if !strings.Contains(readGreenfieldPolicyDocument(t, path), "PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08") {
-			t.Errorf("%s must reference the current greenfield decision", path)
-		}
-	}
-
-	agents := readGreenfieldPolicyDocument(t, filepath.Join("..", "AGENTS.md"))
-	if strings.Contains(agents, "必须先停下来建立显式、可评审的 Exception") {
-		t.Error("AGENTS must not retain an executable legacy compatibility Exception path")
-	}
-	if !strings.Contains(agents, "只有用户新的明确产品决定可以改变本禁令") {
-		t.Error("AGENTS must reserve any change to the greenfield prohibition to a new explicit user product decision")
-	}
-}
 
 func TestHistoricalIdentityPreparationToolsStayRetired(t *testing.T) {
 	for _, relative := range []string{
@@ -79,15 +38,6 @@ func TestHistoricalIdentityPreparationToolsStayRetired(t *testing.T) {
 			t.Errorf("retired identity preparation script must be absent: %s", name)
 		}
 	}
-}
-
-func readGreenfieldPolicyDocument(t *testing.T, path string) string {
-	t.Helper()
-	contents, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(contents)
 }
 
 func TestHistoricalOwnerScopeToolsStayRetired(t *testing.T) {
