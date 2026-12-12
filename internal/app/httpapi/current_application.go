@@ -1442,7 +1442,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			if e = imageRuntime.autonomous.enableDirectPlanning(ctx, supplied.fullImages.SharedImagePlanningPolicy); e != nil {
 				return nil, fmt.Errorf("actual image usage debit: %w", e)
 			}
-			modelPricing.attachImagePurposeAccess(imageRuntime, supplied.fullImages.CurrentImagePolicies)
+			if e = modelPricing.attachImagePurposeAccess(imageRuntime, supplied.fullImages.CurrentImagePolicies); e != nil {
+				return nil, fmt.Errorf("enterprise image purpose consumer: %w", e)
+			}
 		}
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)

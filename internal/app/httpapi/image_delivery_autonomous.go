@@ -37,6 +37,7 @@ const (
 
 type autonomousImageRuntime struct {
 	app              *fullImageApplication
+	imagePurposes    *routeconfig.SharedModelService
 	readExistingFill func(context.Context, asset.SourceSelection, asset.ManualImageReference) ([]byte, error)
 	// Runtime wiring leaves this unset until both image consumers are admitted.
 	authorizeDirectPlanning func(context.Context, aicapability.InvocationRecord) error
@@ -289,6 +290,12 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		pointCeiling = 0
 	}
 	intent.Version = aiworkbench.AutonomousImageTaskIntentVersion
+	if r.imagePurposes != nil && trial == nil && source.ContextKind == asset.ImageDeliveryCollectionSource {
+		if !direct || r.checkImagePurposeRoutes(ctx, scope.OrganizationID, profileDigest, generation) != nil {
+			return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
+		}
+		intent.Version = aiworkbench.PurposeBoundImageTaskIntentVersion
+	}
 	intent.Autonomous = &aiworkbench.AutonomousImageExecution{PlatformPlanningDefault: route.Profile.ClientName == routeconfig.PlatformProductImagePlanningDefaultBinding, AvailablePointCeiling: pointCeiling,
 		ExistingFill: fill, GenerationKey: generationKey, Goals: goals, ProfileDigest: profileDigest,
 		ModeRevision: mode.Revision, Route: generation, ExpiresUnix: time.Now().Add(30 * time.Minute).Unix()}
@@ -381,6 +388,12 @@ func (r *autonomousImageRuntime) deliveryPlanningOptions(ctx context.Context, ex
 		return 0, false
 	}
 	singleFill := r.supportsDirectPlanning(route.Profile, generation) && r.planningWorkerQueue != nil && r.authorizePlanningWorker != nil
+	if r.imagePurposes != nil && binding.ContextKind == imageagent.ImageSourceOwnProduct {
+		digest, err := route.Profile.Digest()
+		if err != nil || !singleFill || r.checkImagePurposeRoutes(ctx, exec.TenantID, digest, generation) != nil {
+			return 0, false
+		}
+	}
 	if style == nil {
 		return asset.ImageDeliveryBatchMaxFiles, singleFill
 	}
@@ -451,6 +464,11 @@ func (r *autonomousImageRuntime) checkPlanning(ctx context.Context, task aiworkb
 	}
 	if intent.Autonomous.UsesDirectSettlement() && source.HistoricalSource {
 		return asset.ErrSourceApprovalForbidden
+	}
+	if intent.Version == aiworkbench.PurposeBoundImageTaskIntentVersion {
+		if err := r.checkImagePurposeRoutes(ctx, task.Scope.OrganizationID, intent.Autonomous.ProfileDigest, intent.Autonomous.Route); err != nil {
+			return err
+		}
 	}
 	if err := r.app.delivery.Materials.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: intent.Input.Source, Spec: asset.ImageDeliveryBatchSpec}); err != nil || (!retry && !intent.Autonomous.UsesDirectSettlement()) {
 		return err
@@ -809,6 +827,11 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 	}
 	if _, err := r.imageTrialContext(ctx, task, intent); err != nil {
 		return err
+	}
+	if intent.Version == aiworkbench.PurposeBoundImageTaskIntentVersion {
+		if err := r.checkImagePurposeRoutes(ctx, task.Scope.OrganizationID, intent.Autonomous.ProfileDigest, intent.Autonomous.Route); err != nil {
+			return err
+		}
 	}
 	if intent.Autonomous.PlatformPlanningDefault {
 		route, err := r.modelRoute(ctx, task.Scope.OrganizationID)

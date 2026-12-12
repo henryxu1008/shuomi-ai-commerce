@@ -270,21 +270,29 @@ func (c *offlineImageConfig) AdmitImageRun(_ context.Context, cmd agentconfig.Im
 }
 
 type offlineVisionRoute struct {
-	policy   governed.RoutePolicy
-	purposes *routeconfig.SharedModelService
-	secret   credential.Secret
+	policy    governed.RoutePolicy
+	purposes  *routeconfig.SharedModelService
+	published *offlineImagePurposeCatalog
+	secret    credential.Secret
 }
 
 func (r offlineVisionRoute) ReadPolicy(ctx context.Context, k governed.RouteKey) (governed.RoutePolicy, error) {
 	if k.Operation != aicapability.OperationProductImagePlanning {
 		return governed.RoutePolicy{}, routeconfig.ErrNotFound
 	}
-	pair, err := r.purposes.ResolveImagePurposePair(ctx, k.OrganizationID)
+	var pair routeconfig.ImagePurposePair
+	var err error
+	if r.published != nil {
+		pair, err = r.published.readPublications(k.OrganizationID)
+	} else {
+		pair, err = r.purposes.ResolveImagePurposePair(ctx, k.OrganizationID)
+	}
 	if err != nil {
 		return governed.RoutePolicy{}, err
 	}
 	policy := r.policy
 	policy.Profile = *pair.Planning.Text
+	policy.Profile.RoutingPolicyVersion = pair.Planning.ProfileVersion
 	return policy, nil
 }
 func (r offlineVisionRoute) Resolve(_ context.Context, org, conn, revision string) (credential.Secret, error) {
@@ -513,6 +521,11 @@ func TestProductImageOfflineSharedPayerThroughOriginalWorker(t *testing.T) {
 	runOfflineProductImageDelivery(t, address, "org-image-shared-payer", true, true)
 }
 
+func TestProductImageOfflineEnterprisePurposeDefaultsThroughOriginalWorker(t *testing.T) {
+	address := offlineImageTemporalAddress(t)
+	runOfflineProductImageDelivery(t, address, "org-image-purpose-default", false, true)
+}
+
 func offlineImageTemporalAddress(t *testing.T) string {
 	t.Helper()
 	address := os.Getenv("CHAIN1_TEMPORAL_ADDRESS")
@@ -608,6 +621,13 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	require.NoError(t, err)
 	require.Equal(t, currentPair, picked)
 	checkedQuotes := offlineImagePurposeQuotes{current: route.purposes, base: quotes}
+	var runtimeQuotes imageagent.ImageSetQuoteReader = checkedQuotes
+	if shared {
+		// These are provider-route fixtures. Only the production task and
+		// worker checks consult the enterprise purpose authority.
+		route.published = selectionCatalog
+		runtimeQuotes = quotes
+	}
 	routes, err := governed.NewManagedOrganizationRouteResolver(route, route)
 	require.NoError(t, err)
 	identity := authidentity.AuthenticatedIdentity{UserID: "actor", TenantID: organization, EffectiveOrganizationID: organization, EffectiveMemberID: "member", HomeOrganizationID: organization,
@@ -683,7 +703,7 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	contentRuntime := *vision
 	app := &fullImageApplication{service: service, capacity: capacity,
 		delivery: delivery, deliveryTaskStartEnabled: true, platformDefaultEnabled: true, imageTasks: &aiWorkbenchApplication{store: store, plan: &workbenchPlanner{routes: routes}, agent: &contentRuntime},
-		quotes: checkedQuotes, selections: selections, inventories: inventory, approvals: approvals, memberConfiguration: cfg}
+		quotes: runtimeQuotes, selections: selections, inventories: inventory, approvals: approvals, memberConfiguration: cfg}
 	fixture.runtime = &autonomousImageRuntime{app: app}
 	app.autonomous = fixture.runtime
 	payer := aicapability.SharedPlatformSendPolicy{Account: "offline-beijing-payer", Window: time.Hour,
@@ -738,6 +758,9 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 		require.Nil(t, fixture.runtime.authorizeDirectPlanning)
 	}
 	require.NoError(t, fixture.runtime.enableDirectPlanning(ctx, sharedPlanningPolicy))
+	if shared {
+		fixture.runtime.imagePurposes = route.purposes
+	}
 
 	module := fullImageModule{ownProduct: true, application: app, bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	router := gin.New()
@@ -783,7 +806,11 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 		defer planningQueue.failBeforeStart.Store(false)
 		denied := start
 		denied.TaskKey = uuid.NewString()
-		require.Equal(t, http.StatusNotFound, request(http.MethodPost, "/start", denied).Code)
+		status := http.StatusNotFound
+		if shared {
+			status = http.StatusServiceUnavailable
+		}
+		require.Equal(t, status, request(http.MethodPost, "/start", denied).Code)
 		var tasks int64
 		require.NoError(t, db.Table("ai_workbench.business_tasks").
 			Where("organization_id = ? AND owner_user_id = ? AND execution_request_key = ?", organization, identity.UserID, denied.TaskKey).
@@ -807,8 +834,15 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	frozen, _, err := aiworkbench.DecodeImageTaskIntent(task.ExecutionRequest)
 	require.NoError(t, err)
 	require.True(t, frozen.Autonomous.UsesDirectSettlement())
+	if shared {
+		require.Equal(t, aiworkbench.PurposeBoundImageTaskIntentVersion, frozen.Version)
+	} else {
+		require.Equal(t, aiworkbench.AutonomousImageTaskIntentVersion, frozen.Version)
+	}
 	require.Zero(t, frozen.AuthorizedImageMicropoints())
-	planningDigest, err := picked.Planning.Text.Digest()
+	pickedProfile := *picked.Planning.Text
+	pickedProfile.RoutingPolicyVersion = picked.Planning.ProfileVersion
+	planningDigest, err := pickedProfile.Digest()
 	require.NoError(t, err)
 	require.Equal(t, planningDigest, frozen.Autonomous.ProfileDigest)
 	require.Equal(t, imageagent.ImageRouteSelection{
@@ -834,6 +868,32 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 		assertOfflineImageDebits(t, db, organization, 0, 0)
 	}) {
 		t.FailNow()
+	}
+	if shared {
+		t.Run("purpose-bound task cannot fall back when the runtime authority or publication changes", func(t *testing.T) {
+			purposes, policy := fixture.runtime.imagePurposes, fixture.runtime.sharedImagePlanningPolicy
+			defer func() {
+				fixture.runtime.imagePurposes, fixture.runtime.sharedImagePlanningPolicy = purposes, policy
+				selectionCatalog.current.Store(&currentPair)
+			}()
+			job := productImagePlanningJob(task, frozen)
+			fixture.runtime.imagePurposes = nil
+			_, err := fixture.runtime.processWorkerImagePlanning(ctx, job)
+			require.ErrorIs(t, err, errWorkerImagePlanningRetry)
+			fixture.runtime.imagePurposes, fixture.runtime.sharedImagePlanningPolicy = purposes, nil
+			_, err = fixture.runtime.processWorkerImagePlanning(ctx, job)
+			require.ErrorIs(t, err, errWorkerImagePlanningRetry)
+			fixture.runtime.sharedImagePlanningPolicy = policy
+			selectionCatalog.current.Store(&replacementFill)
+			_, err = fixture.runtime.processWorkerImagePlanning(ctx, job)
+			require.ErrorIs(t, err, errWorkerImagePlanningRetry)
+			exists, err := ledger.HasInvocationID(ctx, aiworkbench.ImagePlanningInvocationID(task.ID))
+			require.NoError(t, err)
+			require.False(t, exists)
+			require.Zero(t, fixture.vision.Load())
+			require.Zero(t, fixture.sends.Load())
+			assertOfflineImageDebits(t, db, organization, 0, 0)
+		})
 	}
 	chain1StartWorker(t, driver, activity)
 	var run imageagent.RunProjection
@@ -861,6 +921,12 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 		require.Same(t, &replacementFill, selectionCatalog.current.Load())
 		_, err = route.purposes.ResolveImagePurposePair(ctx, organization)
 		require.ErrorIs(t, err, routeconfig.ErrNeedsConfiguration)
+		if shared {
+			// An accepted request recovered above. A fresh send for the same
+			// frozen route still requires the current qualified pair.
+			id := imageagent.ExecutionIdentity{TenantID: organization, UserID: "actor", MemberID: "member"}
+			require.ErrorIs(t, fixture.runtime.AuthorizeAutonomousImageRun(authctx, id, run), aiworkbench.ErrUnavailable)
+		}
 	}
 	require.NotNil(t, run.Plan.Set)
 	require.NotNil(t, run.Plan.Set.Autonomous)
@@ -1226,8 +1292,15 @@ type offlineImagePurposeCatalog struct {
 }
 
 func (c *offlineImagePurposeCatalog) QualifiedImagePurposePair(_ context.Context, org string) (routeconfig.ImagePurposePair, error) {
+	if !c.consumerReady.Load() {
+		return routeconfig.ImagePurposePair{}, routeconfig.ErrNeedsConfiguration
+	}
+	return c.readPublications(org)
+}
+
+func (c *offlineImagePurposeCatalog) readPublications(org string) (routeconfig.ImagePurposePair, error) {
 	pair := c.current.Load()
-	if !c.consumerReady.Load() || pair == nil || pair.Planning.OrganizationID != org || pair.SingleFill.OrganizationID != org {
+	if pair == nil || pair.Planning.OrganizationID != org || pair.SingleFill.OrganizationID != org {
 		return routeconfig.ImagePurposePair{}, routeconfig.ErrNeedsConfiguration
 	}
 	return *pair, nil

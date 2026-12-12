@@ -80,8 +80,10 @@ func (intent ImageTaskIntent) valid() bool {
 	if len(intent.ConfirmedPreviewDigests) != 0 {
 		return false
 	}
-	if intent.Version == AutonomousImageTaskIntentVersion {
+	if intent.Version == AutonomousImageTaskIntentVersion || intent.Version == PurposeBoundImageTaskIntentVersion {
 		return intent.Input.Consent != nil && intent.Autonomous != nil &&
+			(intent.Version != PurposeBoundImageTaskIntentVersion || intent.Autonomous.UsesDirectSettlement() &&
+				intent.Input.Source.ContextKind == asset.ImageDeliveryCollectionSource) &&
 			(!intent.Input.Consent.SingleFill || intent.Autonomous.UsesDirectSettlement()) &&
 			(intent.Input.Consent.UseAvailablePoints && (intent.Autonomous.AvailablePointCeiling > 0 || intent.Autonomous.UsesDirectSettlement()) ||
 				!intent.Input.Consent.UseAvailablePoints && intent.Autonomous.AvailablePointCeiling == 0 && !intent.Autonomous.UsesDirectSettlement()) &&
