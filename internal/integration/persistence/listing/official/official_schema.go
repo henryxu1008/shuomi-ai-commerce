@@ -42,7 +42,7 @@ func VerifyShopifyChannelSchema(ctx context.Context, db *gorm.DB) error {
 	if submissionstore.VerifyShopifyChannelSchema(ctx, db) != nil {
 		return submission.ErrExecutionUnavailable
 	}
-	enabled, err := shopifyguard.ProjectionEnabled(db.WithContext(ctx))
+	enabled, err := shopifyguard.ChannelSchemaReady(ctx, db)
 	if err != nil || !enabled {
 		return submission.ErrExecutionUnavailable
 	}

@@ -17,6 +17,7 @@ func main() {
 	adoptedDrafts := flag.Bool("enable-adopted-shein-local-drafts", false, "explicitly install adopted SHEIN local draft storage in the confirmed Product database")
 	completion := flag.Bool("enable-completion-drafts", false, "explicitly add unbound completion drafts and minimum grants; preserve existing Product facts")
 	supply := flag.Bool("enable-supply-chain", false, "explicitly add current supply tables and exact grants to a confirmed nonempty Product database")
+	shopifyChannel := flag.Bool("enable-shopify-channel-trial", false, "prepare the Shopify channel protection in a confirmed existing Product database")
 	sheinTrial := flag.Bool("enable-shein-us-trial", false, "explicitly add only the SHEIN trial ledger and exact grants to the confirmed current Product database")
 	assessment := flag.Bool("enable-research-assessments", false, "explicitly add only the approved Research assessment table; preserve existing Product facts")
 	priceAlignment := flag.Bool("align-acquisition-price-snapshot", false, "explicit native owner price column alignment; preserve existing tasks and reject execution without frozen prices")
@@ -25,8 +26,9 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var err error
+	var shopifyInstalled bool
 	features := 0
-	for _, enabled := range []bool{*feature, *adoptedDrafts, *completion, *supply, *sheinTrial, *assessment, *priceAlignment} {
+	for _, enabled := range []bool{*feature, *adoptedDrafts, *completion, *supply, *shopifyChannel, *sheinTrial, *assessment, *priceAlignment} {
 		if enabled {
 			features++
 		}
@@ -44,6 +46,8 @@ func main() {
 			err = productsourcing.EnableResearchAssessments(ctx, *manifest, *featureDatabase)
 		} else if *sheinTrial {
 			err = productsourcing.EnableSHEINUSTrialLedger(ctx, *manifest, *featureDatabase)
+		} else if *shopifyChannel {
+			shopifyInstalled, err = productsourcing.PrepareShopifyChannelTrial(ctx, *manifest, *featureDatabase)
 		} else if *supply {
 			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase)
 		} else if *adoptedDrafts {
@@ -69,6 +73,14 @@ func main() {
 	}
 	if *priceAlignment {
 		fmt.Println("Product acquisition price contract aligned; missing-price terminal tasks remain read only")
+		return
+	}
+	if *shopifyChannel {
+		if shopifyInstalled {
+			fmt.Println("Shopify channel protection prepared")
+		} else {
+			fmt.Println("Existing Shopify channel protection verified")
+		}
 		return
 	}
 	fmt.Println("Product acquisition schema and runtime grants initialized")
