@@ -26,17 +26,18 @@ import (
 
 type httpImagePurposeCatalog struct {
 	httpSharedCatalogFixture
+	visionPublication string
 }
 
 func (httpImagePurposeCatalog) ImagePurposeChoiceEnabled() bool { return true }
 
-func (httpImagePurposeCatalog) QualifiedImagePurposePair(_ context.Context, org string) (d.ImagePurposePair, error) {
-	if org != "org-a" {
+func (f *httpImagePurposeCatalog) QualifiedImagePurposePair(_ context.Context, org string) (d.ImagePurposePair, error) {
+	if org != "org-a" && org != "org-b" {
 		return d.ImagePurposePair{}, d.ErrNeedsConfiguration
 	}
 	return d.ImagePurposePair{
 		Planning: d.ModelQualification{OrganizationID: org, Ready: true, Model: "vision-fixture", ProfileVersion: "vision-qualified",
-			Reference: d.ModelBindingReference{ID: d.PlatformProductImagePlanningDefaultBinding, Version: "vision-v1"},
+			Reference: d.ModelBindingReference{ID: d.PlatformProductImagePlanningDefaultBinding, Version: f.visionPublication},
 			Text:      &aicapability.ModelProfile{ConnectionID: aicapability.ScopedCommandID("uc-", "purpose-test", "platform", "actor", "vision")}},
 		SingleFill: d.ModelQualification{OrganizationID: org, Ready: true, Model: "fill-fixture", ProfileVersion: "fill-qualified",
 			Reference: d.ModelBindingReference{ID: d.PlatformGRSaiProductImageBinding, Version: "fill-v1"},
@@ -72,9 +73,9 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 
 	a, err := authz.NewListingKitAuthorizer([]string{"maintainer"}, nil)
 	require.NoError(t, err)
-	module := modelRoutePricingModule{authorizer: a, services: ModelRoutePricingDependencies{
-		Shared: &d.SharedModelService{Repository: repo, Catalog: httpImagePurposeCatalog{}},
-	}}
+	catalog := &httpImagePurposeCatalog{visionPublication: "vision-v1"}
+	shared := &d.SharedModelService{Repository: repo, Catalog: catalog}
+	module := modelRoutePricingModule{authorizer: a, services: ModelRoutePricingDependencies{Shared: shared}}
 	router := gin.New()
 	for _, desc := range module.selectionRoutes() {
 		router.Handle(desc.Method, desc.Path, desc.Handler)
@@ -110,7 +111,8 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 	}
 	vision := inputFor(opened.View.Choices[0], opened.View.Revision)
 	fill := inputFor(opened.View.Choices[1], opened.View.Revision)
-	require.Equal(t, 409, request(http.MethodPost, base+"/select", "org-b", "tenant-b", vision).Code)
+	require.Equal(t, 409, request(http.MethodPost, base+"/select", "org-b", "copied-qualification", vision).Code)
+	require.Equal(t, 409, request(http.MethodPost, base+"/select", "org-without-access", "ineligible-org", vision).Code)
 	require.Equal(t, 409, request(http.MethodPost, base+"/select", "org-a", "member-changed", strings.Replace(vision, "member-a", "old-member", 1)).Code)
 	first := request(http.MethodPost, base+"/select", "org-a", "choose-vision", vision)
 	require.Equal(t, 200, first.Code, first.Body.String())
@@ -132,6 +134,33 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 	require.NoError(t, json.Unmarshal(request(http.MethodGet, base, "org-a", "", "").Body.Bytes(), &opened))
 	require.NotNil(t, opened.View.Choices[0].Selected)
 	require.NotNil(t, opened.View.Choices[1].Selected)
+
+	// Both tenants are eligible for the same current publication. Only A
+	// explicitly selected it. A replacement invalidates A's selected binding
+	// without pinning B or leaking A's saved choice into B's view.
+	for _, org := range []string{"org-a", "org-b"} {
+		pair, err := shared.ResolveImagePurposePair(t.Context(), org)
+		require.NoError(t, err)
+		require.Equal(t, org, pair.Planning.OrganizationID)
+		require.Equal(t, "vision-v1", pair.Planning.Reference.Version)
+	}
+	catalog.visionPublication = "vision-v2"
+	_, err = shared.ResolveImagePurposePair(t.Context(), "org-a")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	defaultPair, err := shared.ResolveImagePurposePair(t.Context(), "org-b")
+	require.NoError(t, err)
+	require.Equal(t, "org-b", defaultPair.Planning.OrganizationID)
+	require.Equal(t, "vision-v2", defaultPair.Planning.Reference.Version)
+	other := request(http.MethodGet, base, "org-b", "", "")
+	require.Equal(t, 200, other.Code, other.Body.String())
+	var defaults struct{ View d.ImagePurposeChoiceView }
+	require.NoError(t, json.Unmarshal(other.Body.Bytes(), &defaults))
+	require.Equal(t, d.NoRevision, defaults.View.Revision)
+	require.Len(t, defaults.View.Choices, 2)
+	require.Nil(t, defaults.View.Choices[0].Selected)
+	require.Nil(t, defaults.View.Choices[1].Selected)
+	require.Equal(t, "vision-v2", defaults.View.Choices[0].Option.Reference.Version)
+
 	clear := `{"purpose":"product.image.planning","expectedRevision":"` + opened.View.Revision + `","expectedMemberId":"member-a"`
 	require.Equal(t, 400, request(http.MethodPost, base+"/select", "org-a", "implicit-clear", clear+"}").Code)
 	cleared := request(http.MethodPost, base+"/select", "org-a", "clear-vision", clear+`,"clear":true,"reference":null}`)
@@ -141,4 +170,8 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 	require.NoError(t, json.Unmarshal(request(http.MethodGet, base, "org-a", "", "").Body.Bytes(), &opened))
 	require.Nil(t, opened.View.Choices[0].Selected)
 	require.NotNil(t, opened.View.Choices[1].Selected)
+	clearedPair, err := shared.ResolveImagePurposePair(t.Context(), "org-a")
+	require.NoError(t, err)
+	require.Equal(t, "vision-v2", clearedPair.Planning.Reference.Version)
+	require.Equal(t, "fill-v1", clearedPair.SingleFill.Reference.Version)
 }
