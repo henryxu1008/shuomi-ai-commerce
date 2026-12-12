@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
@@ -42,7 +43,7 @@ func prepareRecoveryCommandRoles(t *testing.T, resource, native *gorm.DB) (map[s
 	require.NoError(t, native.Exec("ALTER TABLE ai_invocations OWNER TO product_agent_owner").Error)
 	require.NoError(t, native.Exec("GRANT SELECT,INSERT ON ai_invocations TO product_agent_runtime").Error)
 	var columns []string
-	require.NoError(t, native.Raw("SELECT attname FROM pg_attribute WHERE attrelid='public.ai_invocations'::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum").Scan(&columns).Error)
+	require.NoError(t, native.Raw("SELECT attname FROM pg_attribute WHERE attrelid='public.ai_invocations'::regclass AND attnum>0 AND NOT attisdropped AND attname <> 'billing_mode' ORDER BY attnum").Scan(&columns).Error)
 	var quoted []string
 	for _, column := range columns {
 		quoted = append(quoted, pgx.Identifier{column}.Sanitize())
@@ -73,22 +74,19 @@ func prepareRecoveryCommandRoles(t *testing.T, resource, native *gorm.DB) (map[s
 	return connections[0], connections[1]
 }
 
-func TestProviderRejectionCommandInspectAndResolve(t *testing.T) {
+func recoveryCommandBinary(t *testing.T) string {
+	t.Helper()
 	binary := os.Getenv("OWN_INTAKE_RECOVERY_BINARY")
 	if binary == "" {
 		t.Skip("requires this candidate's built native recovery command")
 	}
-	resource, native := rejectionPostgresDatabases(t)
-	recorder, _, fact := rejectedInvocationFixture(t, resource, native)
-	invocationDB, resourceDB := prepareRecoveryCommandRoles(t, resource, native)
-	p := fact.ProviderRejectionProof
-	cfg := map[string]any{
-		"organizationId": fact.TenantID, "memberId": fact.MemberID, "invocationId": fact.InvocationID, "reservationId": p.ReservationID,
-		"expectedDispatchFingerprint": p.DispatchFingerprint, "expectedProofDigest": "", "operatorId": p.OperatorID, "approvalEvidenceId": p.ApprovalEvidenceID,
-		"observedAt": p.ObservedAt, "evidence": p.Evidence, "resolveEnabled": false, "invocationDatabase": invocationDB, "resourceDatabase": resourceDB,
-	}
+	return binary
+}
+
+func recoveryCommandProbe(t *testing.T, binary string, cfg map[string]any) func(action string, wantSuccess bool) map[string]any {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "recovery.json")
-	invoke := func(action string, wantSuccess bool) map[string]any {
+	return func(action string, wantSuccess bool) map[string]any {
 		t.Helper()
 		raw, err := json.Marshal(cfg)
 		require.NoError(t, err)
@@ -109,6 +107,16 @@ func TestProviderRejectionCommandInspectAndResolve(t *testing.T) {
 		require.NoError(t, json.Unmarshal(output, &result))
 		return result
 	}
+}
+
+func TestProviderRejectionCommandInspectAndResolve(t *testing.T) {
+	binary := recoveryCommandBinary(t)
+	resource, native := rejectionPostgresDatabases(t)
+	recorder, _, fact := rejectedInvocationFixture(t, resource, native)
+	invocationDB, resourceDB := prepareRecoveryCommandRoles(t, resource, native)
+	p := fact.ProviderRejectionProof
+	cfg := recoveryCommandConfig(fact, invocationDB, resourceDB)
+	invoke := recoveryCommandProbe(t, binary, cfg)
 	inspected := invoke("inspect", true)
 	require.Equal(t, true, inspected["proofReady"])
 	missingReceipt := p.Evidence
@@ -143,4 +151,73 @@ func TestProviderRejectionCommandInspectAndResolve(t *testing.T) {
 	cfg["evidence"] = badEvidence
 	invoke("resolve", false)
 	assertRejectedReservationSettledOnce(t, resource)
+}
+
+func recoveryCommandConfig(fact aicapability.InvocationRecord, invocationDB, resourceDB map[string]any) map[string]any {
+	p := fact.ProviderRejectionProof
+	return map[string]any{
+		"organizationId": fact.TenantID, "memberId": fact.MemberID, "invocationId": fact.InvocationID, "reservationId": p.ReservationID,
+		"expectedDispatchFingerprint": p.DispatchFingerprint, "expectedProofDigest": "", "operatorId": p.OperatorID, "approvalEvidenceId": p.ApprovalEvidenceID,
+		"observedAt": p.ObservedAt, "evidence": p.Evidence, "resolveEnabled": false, "invocationDatabase": invocationDB, "resourceDatabase": resourceDB,
+	}
+}
+
+func TestBailianVisionRecoveryCommandInspectAndResolve(t *testing.T) {
+	binary := recoveryCommandBinary(t)
+	resource, native := rejectionPostgresDatabases(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	_, recorder, repo, _, seed := modelPointFixtureWithDatabases(t, resource, native, now, aicapability.OperationProductImagePlanning)
+	fact := bailianVisionUnbilledRejectionFixture(t, resource, recorder, repo, seed)
+	invocationDB, resourceDB := prepareRecoveryCommandRoles(t, resource, native)
+	cfg := recoveryCommandConfig(fact, invocationDB, resourceDB)
+	invoke := recoveryCommandProbe(t, binary, cfg)
+	p := fact.ProviderRejectionProof
+	cfg["kind"] = p.Version
+	cfg["actorId"] = fact.UserID
+	cfg["taskId"] = fact.BusinessTaskID
+	inspected := invoke("inspect", true)
+	require.Equal(t, true, inspected["proofReady"])
+	require.Equal(t, false, inspected["settled"])
+	require.Equal(t, p.Digest, inspected["proofDigest"])
+	cfg["expectedProofDigest"] = inspected["proofDigest"]
+	invoke("resolve", false)
+
+	cfg["resolveEnabled"] = true
+	cfg["taskId"] = "other-task"
+	invoke("resolve", false)
+	cfg["taskId"] = fact.BusinessTaskID
+	incomplete := p.Evidence
+	detail := *incomplete.BailianVision
+	detail.ModelScopedZeroCharge = false
+	incomplete.BailianVision = &detail
+	cfg["evidence"] = incomplete
+	require.Equal(t, false, invoke("inspect", true)["proofReady"])
+	invoke("resolve", false)
+
+	var bucket organizationResourceBucketRow
+	require.NoError(t, resource.Take(&bucket).Error)
+	require.EqualValues(t, p.ReservedMicropoints, bucket.Reserved)
+	require.Zero(t, bucket.Consumed)
+
+	cfg["evidence"] = p.Evidence
+	for _, action := range []string{"resolve", "resolve", "inspect"} {
+		result := invoke(action, true)
+		require.Equal(t, "failed", result["outcome"])
+		require.Equal(t, p.Digest, result["proofDigest"])
+		require.Equal(t, true, result["settled"])
+		require.EqualValues(t, 0, result["settledMicropoints"])
+	}
+	stored, found, err := recorder.FindInvocation(t.Context(), fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotNil(t, stored.ProviderRejectionProof)
+	require.Equal(t, p.Digest, stored.ProviderRejectionProof.Digest)
+	require.NoError(t, resource.Take(&bucket).Error)
+	require.EqualValues(t, 2_000_000, bucket.Available)
+	require.Zero(t, bucket.Reserved)
+	require.Zero(t, bucket.Consumed)
+	var events []organizationResourceEventRow
+	require.NoError(t, resource.Where("reserved_delta < 0").Find(&events).Error)
+	require.Len(t, events, 1)
+	require.EqualValues(t, p.ReservedMicropoints, -events[0].ReservedDelta)
 }
