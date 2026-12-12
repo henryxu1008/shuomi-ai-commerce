@@ -146,7 +146,7 @@ func TestImagePlanningReceiptRetainsOneObservedResultAfterLostWrite(t *testing.T
 	require.Len(t, store.writes, 1)
 }
 
-func TestGRSaiPlanningWaitStateDoesNotTreatLiveDispatchAsStopped(t *testing.T) {
+func TestImagePlanningWaitStateDoesNotTreatLiveDispatchAsStopped(t *testing.T) {
 	start := time.Date(2026, 12, 10, 17, 36, 24, 0, time.UTC)
 	fact := aicapability.InvocationRecord{Outcome: aicapability.InvocationDispatched, StartedAt: start,
 		TextEstimate: aicapability.TextEstimate{AllocationVersion: aicapability.ProductImageTrialAllocationV1}}
@@ -154,6 +154,11 @@ func TestGRSaiPlanningWaitStateDoesNotTreatLiveDispatchAsStopped(t *testing.T) {
 	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold-time.Millisecond)))
 	require.True(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
 	fact.TextEstimate = aicapability.TextEstimate{}
+	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
+	fact.SettlementVersion = aicapability.InvocationDirectSettlementV1
+	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold-time.Millisecond)))
+	require.True(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
+	fact.Outcome = aicapability.InvocationSucceeded
 	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
 }
 

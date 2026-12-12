@@ -19,6 +19,7 @@ type workbenchStoreRouter struct {
 	routes   *governed.OrganizationRouteResolver
 	executor *governed.Executor
 	allowed  map[string]bool
+	choice   storeRouteChoiceResolver
 }
 
 type gatedStoreRouteText struct {
@@ -70,6 +71,9 @@ func (p *workbenchStoreRouter) Admit(ctx context.Context, scope aiworkbench.Scop
 	if err := p.Authorize(ctx, scope, conversation, member); err != nil {
 		return aiworkbench.StoreRouteRequest{}, err
 	}
+	if p.choice != nil {
+		return p.admitStoreRouteChoice(ctx, scope, member, content)
+	}
 	if p.routes == nil || !p.allowed[scope.OrganizationID] {
 		return aiworkbench.StoreRouteRequest{}, aiworkbench.ErrUnavailable
 	}
@@ -120,6 +124,12 @@ func (p *workbenchStoreRouter) Decide(ctx context.Context, command aiworkbench.S
 	if err := p.Authorize(ctx, command.Scope, command.ConversationID, command.MemberID); err != nil {
 		return aiworkbench.StoreRoute{}, err
 	}
+	if profile, ok := storeRouteChoiceProfile(command); ok {
+		return p.decideStoreRouteChoice(ctx, command, profile)
+	}
+	if p.choice != nil {
+		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
+	}
 	snapshot, err := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 	if err != nil {
 		return aiworkbench.StoreRoute{}, aiworkbench.ErrUnavailable
@@ -143,6 +153,13 @@ func (p *workbenchStoreRouter) VerifySettled(ctx context.Context, command aiwork
 	if p == nil || p.app == nil || p.app.agent == nil || p.app.agent.config.Ledger == nil || p.app.agent.points == nil {
 		return aiworkbench.ErrUnavailable
 	}
+	if _, ok := storeRouteChoiceProfile(command); ok {
+		fact, err := p.app.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
+		if err != nil || fact.Outcome != aicapability.InvocationSucceeded || fact.OutputHash == "" {
+			return aiworkbench.ErrUnavailable
+		}
+		return p.confirmStoreRouteChoice(ctx, command, fact.OutputHash)
+	}
 	return verifyStoreRouteSettlement(ctx, command, p.app.agent.config.Ledger.ReadModelInvocation, p.app.agent.points.InspectModelInvocationReservation)
 }
 
@@ -163,6 +180,9 @@ func (p *workbenchStoreRouter) VerifyDecision(ctx context.Context, command aiwor
 	if p == nil || p.app == nil || p.app.agent == nil || p.app.agent.config.Ledger == nil || p.app.agent.points == nil {
 		return aiworkbench.ErrUnavailable
 	}
+	if _, ok := storeRouteChoiceProfile(command); ok {
+		return p.verifyStoreRouteChoice(ctx, command, decision)
+	}
 	return verifyStoreRouteDecision(ctx, command, decision, p.app.agent.config.Ledger.ReadModelInvocation, p.app.agent.points.InspectModelInvocationReservation)
 }
 
@@ -172,6 +192,19 @@ func (p *workbenchStoreRouter) FailureState(ctx context.Context, command aiworkb
 	}
 	fact, err := p.app.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
 	if err != nil || fact.TenantID != command.Scope.OrganizationID || fact.UserID != command.Scope.ActorID || fact.MemberID != command.MemberID || fact.InvocationID != command.InvocationID || fact.InputHash != command.InputHash || fact.Operation != routingInvocationOperation(command) {
+		return "", aiworkbench.ErrUnavailable
+	}
+	if _, ok := storeRouteChoiceProfile(command); ok {
+		if !fact.IsDirectStoreRouteDecision() {
+			return "", aiworkbench.ErrUnavailable
+		}
+		if fact.NotSent() && fact.UsageKnown && fact.ProviderRequestID == "" && fact.TotalTokens == 0 {
+			return aiworkbench.PlanningFailedBeforeDispatch, nil
+		}
+		if fact.Outcome == aicapability.InvocationUsageObservedFailed && fact.UsageKnown &&
+			p.confirmStoreRouteChoice(ctx, command, "") == nil {
+			return aiworkbench.PlanningInvalidOutput, nil
+		}
 		return "", aiworkbench.ErrUnavailable
 	}
 	if fact.BillingMode == aicapability.ModelUsageOnly {

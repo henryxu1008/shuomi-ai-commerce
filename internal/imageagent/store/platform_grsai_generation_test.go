@@ -42,12 +42,13 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 	for _, scenario := range []struct {
 		name, status, locator, settlement string
 		lateStatus                        string
+		settleOriginalPlanning            bool
 		deny, direct                      bool
 	}{
 		{name: "direct-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed", direct: true},
 		{name: "direct-no-output", status: "failed", settlement: "no_charge", direct: true},
 		{name: "direct-insufficient-balance", deny: true, settlement: "no_charge", direct: true},
-		{name: "direct-late-output", status: "succeeded", lateStatus: "succeeded", settlement: "committed", direct: true},
+		{name: "direct-late-output", status: "succeeded", lateStatus: "succeeded", settlement: "committed", direct: true, settleOriginalPlanning: true},
 		{name: "confirmed-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed"},
 		{name: "confirmed-no-output", status: "failed", settlement: "released"},
 		{name: "malformed-success", status: "succeeded"},
@@ -129,6 +130,13 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 					References:    []imageagent.ImageSourceObservation{{AssetID: "source-1", SHA256: hex.EncodeToString(sum[:]), MediaType: "image/png", Bytes: int64(len(data)), Width: 1024, Height: 1024}},
 					Quote:         metadata.ImageQuote(),
 				},
+			}
+			var planningPoints int64
+			if scenario.settleOriginalPlanning {
+				slot.Recipe.Composition = "Show the actual clip holding cables on a desk edge."
+				slot.Recipe.Prompt = strings.Replace(slot.Recipe.Prompt, "No visible text:", fmt.Sprintf("Composition direction for this image only: %q. Prefer this direction over general visual or method preferences within the confirmed product facts, reference, selected task, color and text constraints. No visible text:", slot.Recipe.Composition), 1)
+				planningPoints = settleBailianForOriginalImageTask(t, commercial, seed.Identity, seed.MemberID, set.Autonomous, slot)
+				require.Positive(t, planningPoints)
 			}
 			set.QuoteDigest, err = imageagent.ImageSetQuoteDigest(imageagent.Plan{Set: set, Slots: []imageagent.Slot{slot}})
 			require.NoError(t, err)
@@ -305,7 +313,17 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 			}
 			var consumed int64
 			require.NoError(t, commercial.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=?", seed.Identity.TenantID).Scan(&consumed).Error)
-			require.Equal(t, fact.Settlement.Points, consumed)
+			require.Equal(t, planningPoints+fact.Settlement.Points, consumed)
+			if scenario.settleOriginalPlanning {
+				var debits int64
+				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_events WHERE organization_id=? AND reserved_delta=0 AND reservation_id IS NULL AND consumed_delta>0", seed.Identity.TenantID).Scan(&debits).Error)
+				require.EqualValues(t, 2, debits, "the original vision invocation and original image slot each debit once")
+				var reservationOps int64
+				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_operations WHERE operation_type LIKE '%reserve%' OR operation_type LIKE '%release%'").Scan(&reservationOps).Error)
+				require.Zero(t, reservationOps)
+				t.Logf("offline use for original task %s: vision=%d, Flare=%d micropoints; Flare sends=%d, lookups=%d",
+					set.Autonomous.TaskID, planningPoints, fact.Settlement.Points, provider.dispatches, provider.lookups)
+			}
 			require.NoError(t, commercial.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id='tenant-b'").Scan(&consumed).Error)
 			require.Zero(t, consumed)
 		})

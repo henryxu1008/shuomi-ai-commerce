@@ -125,6 +125,11 @@ type ProductImagePlan struct {
 	Slots   []PlannedImageSlot `json:"slots"`
 }
 
+// ValidAuthorizedImageScene checks the format consumed by the image generator.
+func ValidAuthorizedImageScene(value string) bool {
+	return value != "" && value == strings.TrimSpace(value) && validImageComposition(value)
+}
+
 func (p ProductImagePlan) GenerationSlots() []PlannedImageSlot {
 	out := make([]PlannedImageSlot, 0, len(p.Slots))
 	for _, slot := range p.Slots {

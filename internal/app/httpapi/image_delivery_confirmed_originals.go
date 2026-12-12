@@ -12,7 +12,7 @@ import (
 )
 
 func (r *autonomousImageRuntime) confirmedOriginalIntent(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection, intent aiworkbench.ImageTaskIntent) (aiworkbench.ImageTaskIntent, bool, error) {
-	if r == nil || r.app == nil || source.HistoricalSource {
+	if r == nil || r.app == nil || source.HistoricalSource || intent.Input.Consent == nil || intent.Input.Consent.SingleFill {
 		return intent, false, nil
 	}
 	trial := r.newImageTrial(ctx, scope, source)

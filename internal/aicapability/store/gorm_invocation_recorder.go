@@ -20,12 +20,20 @@ import (
 // It deliberately has no retry policy: callers decide whether recorder failures
 // should affect their request path.
 type GormInvocationRecorder struct {
-	db               *gorm.DB
-	usageSettler     aicapability.InvocationUsageSettler
-	directSettlement bool
+	db                     *gorm.DB
+	usageSettler           aicapability.InvocationUsageSettler
+	directSettlement       bool
+	sharedPlatformDispatch bool
 }
 
 func (r *GormInvocationRecorder) ClaimInvocation(ctx context.Context, record aicapability.InvocationRecord) (bool, error) {
+	if record.IsDirectStoreRouteDecision() {
+		return false, aicapability.ErrSharedPlatformSendStopped
+	}
+	return r.claimInvocation(ctx, record)
+}
+
+func (r *GormInvocationRecorder) claimInvocation(ctx context.Context, record aicapability.InvocationRecord) (bool, error) {
 	if r == nil || r.db == nil {
 		return false, fmt.Errorf("ai invocation recorder database is nil")
 	}
@@ -267,6 +275,9 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 	var dueAt *time.Time
 	lookupErr := r.db.WithContext(ctx).Where("invocation_id = ?", record.InvocationID).Take(&existing).Error
 	if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+		if record.IsDirectStoreRouteDecision() {
+			return fmt.Errorf("store route choice requires the original shared dispatch claim")
+		}
 		if (record.OfficialTariff.Valid() || record.BillingMode != "") && record.Outcome != aicapability.InvocationDispatched {
 			return fmt.Errorf("priced invocation requires a durable dispatch fact")
 		}
@@ -469,7 +480,7 @@ func validateUsage(record aicapability.InvocationRecord) error {
 			}
 		}
 	} else if record.OfficialTariff != (aicapability.OfficialModelTariff{}) || record.MaximumPromptTokens != 0 || record.MaximumCompletionTokens != 0 {
-		if !validPricedTextOperationIdentity(record) || !record.OfficialTariff.Valid() || !record.OfficialTariff.MatchesWireModel(record.ModelID) || record.MaximumPromptTokens <= 0 || record.MaximumCompletionTokens <= 0 {
+		if !validPricedTextOperationIdentity(record) || !record.OfficialTariff.Valid() || !record.OfficialTariff.MatchesWireModel(record.ModelID) || !record.ValidPointInvocationCapacity() {
 			return fmt.Errorf("invalid frozen model point policy")
 		}
 		if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
@@ -540,6 +551,9 @@ func validateOwnedUsage(record aicapability.InvocationRecord) error {
 }
 
 func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool {
+	if record.IsDirectStoreRouteDecision() {
+		return true
+	}
 	switch record.Operation {
 	case aicapability.OperationProductImageAnalysis:
 		return record.AgentRunID != "" && record.Capability == aicapability.CapabilityProductImageAnalysis &&

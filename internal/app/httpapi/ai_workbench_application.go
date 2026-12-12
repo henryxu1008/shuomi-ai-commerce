@@ -48,6 +48,7 @@ type AIWorkbenchDependencies struct {
 	authorizer             *authz.ListingKitAuthorizer
 	PlanningTextPolicies   map[string]governed.RoutePolicy
 	StoreRouteTextPolicies map[string]governed.RoutePolicy
+	storeRouteChoice       storeRouteChoiceResolver
 	ChatIntentTextPolicies map[string]governed.RoutePolicy
 }
 
@@ -279,7 +280,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	for org := range cfg.StoreRouteTextPolicies {
 		storeRouteAllowed[org] = true
 	}
-	app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: &workbenchStoreRouter{app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed}}
+	app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: &workbenchStoreRouter{app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed, choice: cfg.storeRouteChoice}}
 	planner.workbench = app
 	if cfg.ContentTasks {
 		a.workbenchScopes = app

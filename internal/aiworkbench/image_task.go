@@ -66,7 +66,7 @@ func (intent ImageTaskIntent) valid() bool {
 		return false
 	}
 	if intent.Version == ConfirmedImageReuseIntentVersion {
-		if intent.Input.Consent == nil || intent.Autonomous != nil ||
+		if intent.Input.Consent == nil || intent.Input.Consent.SingleFill || intent.Autonomous != nil ||
 			len(intent.Plan.Slots) != intent.Input.Count || len(intent.ConfirmedPreviewDigests) != intent.Input.Count {
 			return false
 		}
@@ -82,6 +82,7 @@ func (intent ImageTaskIntent) valid() bool {
 	}
 	if intent.Version == AutonomousImageTaskIntentVersion {
 		return intent.Input.Consent != nil && intent.Autonomous != nil &&
+			(!intent.Input.Consent.SingleFill || intent.Autonomous.UsesDirectSettlement()) &&
 			(intent.Input.Consent.UseAvailablePoints && (intent.Autonomous.AvailablePointCeiling > 0 || intent.Autonomous.UsesDirectSettlement()) ||
 				!intent.Input.Consent.UseAvailablePoints && intent.Autonomous.AvailablePointCeiling == 0 && !intent.Autonomous.UsesDirectSettlement()) &&
 			intent.Autonomous.valid(intent.Input.Count) && len(intent.Plan.Slots) == 0 &&

@@ -456,6 +456,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 				options["writeEnabled"] = false
 				delete(options, "taskStartSupported")
 				delete(options, "autonomousSupported")
+				delete(options, "singleFillSupported")
 				delete(options, "autonomousMaxImages")
 			}
 			response["delivery"] = options

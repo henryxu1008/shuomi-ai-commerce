@@ -42,7 +42,7 @@ Fill this section for architecture-sensitive, security-sensitive, or product-con
 - Implementation status: `DESIGNING / IMPLEMENTATION_READY / IMPLEMENTING`
 
 - [ ] Reviewer findings were classified before changing architecture.
-- [ ] `BLOCKER` findings identify the concrete blocker category from `AGENTS.md`.
+- [ ] `BLOCKER` findings identify the concrete blocker category from the [architecture review checklist](https://github.com/henryxu1008/shuomi-ai-commerce/blob/main/docs/architecture/architecture-review-checklist.md#评审-finding-分类).
 - [ ] `IMPLEMENTATION_TEST` is resolved through implementation and validation without reopening design; unmet current-slice Must requirements still block merge.
 - [ ] `BACKLOG`, `ACCEPTED_RISK`, and `NOT_APPLICABLE` do not block implementation within approved boundaries; accepted-risk / non-applicable classifications cite the approved basis.
 - [ ] Findings identify the affected Must and blocking level; two normal architecture review rounds do not waive later real Must defects.
@@ -85,7 +85,7 @@ Default authority covers scoped implementation, isolated tests, commit, push and
 - After authorized merge only: actual merge commit / main CI evidence (not the old baseline result):
 
 - [ ] Required repository documentation is delivered before requesting final approval.
-- [ ] The designated executor must match the expected HEAD and obey branch protection; changed HEAD requires renewed verification and corresponding authorization. No implied conditional or administrator merge permission.
+- [ ] The designated executor must match the expected HEAD and obey branch protection; changed HEAD requires renewed verification and corresponding authorization. Apply an explicitly authorized bounded merge window only within the [Delivery Batch rules](https://github.com/henryxu1008/shuomi-ai-commerce/blob/main/docs/engineering/issue-driven-development.md#delivery-batch-与里程碑评审). No implied conditional or administrator merge permission.
 - [ ] Merge, production wiring and actual environment operations have separate authority; merged does not mean production accepted, and “do not retain data” does not authorize immediate deletion.
 
 # Architecture Checklist

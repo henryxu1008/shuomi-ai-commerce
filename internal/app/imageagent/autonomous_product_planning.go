@@ -44,6 +44,7 @@ type ProductImagePlanningRequest struct {
 	Goals      []imageagent.ProductImageGoal
 	Style      *imageagent.ProductImageStyle
 	Brief      string
+	SingleFill bool
 }
 
 // PreparedProductImagePlanning keeps the actual model input and the originals
@@ -64,6 +65,7 @@ func (r DeliveryMaterials) PrepareProductImagePlanning(ctx context.Context, requ
 	if input.Operation != aicapability.OperationProductImagePlanning || input.BusinessTaskID == "" || input.InvocationID == "" ||
 		input.System != "" || input.Prompt != "" || input.Image != nil || len(input.ImageContent) != 0 ||
 		len(input.Images) != 0 || len(input.ImageContents) != 0 || !agentconfig.ValidSetText(request.Brief, agentconfig.MaxSetBriefBytes) ||
+		(request.SingleFill && (!input.Profile.BailianProductVisionProfile() || !imageagent.ValidAuthorizedImageScene(request.Brief))) ||
 		(request.Style != nil && !request.Style.Valid()) {
 		return empty, imageagent.ErrValidation
 	}
@@ -136,6 +138,10 @@ The supplied goal IDs fix the desired count and order. With no enterprise templa
 Ask the customer to check any requested purpose that needs unsupported evidence.
 Allowed carousel purposes: ` + strings.Join(imageagent.SuggestedImagePurposes("carousel"), ", ") +
 			`. Allowed detail purposes: ` + strings.Join(imageagent.SuggestedImagePurposes("detail"), ", ") + "."
+	}
+	if request.SingleFill {
+		input.System += `
+The brief is the user's exact authorization for one new scene image. Only if the originals support a single missing use scene, and every other goal can reuse or pad an original, choose generate for that scene slot. Copy the brief verbatim into that slot's composition field. If the original evidence does not support that exact scene or another required slot cannot use an original, use check to report that finding. Do not use the brief to replace a different image purpose or add instructions.`
 	}
 	input, sourceHashes, err := r.prepareProductPlanningImages(ctx, source, request, originals, input)
 	if err != nil {

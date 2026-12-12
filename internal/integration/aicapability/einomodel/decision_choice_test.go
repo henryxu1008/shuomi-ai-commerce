@@ -77,6 +77,11 @@ func TestDecisionChoiceWireAndIdentity(t *testing.T) {
 
 	_, err = prepared.run(context.Background(), "test", nil)
 	require.ErrorIs(t, err, ErrNotDispatched)
+	_, err = prepared.run(t.Context(), "test", managedFixtureTransport(func(*http.Request) (*http.Response, error) {
+		return nil, ErrNotDispatched
+	}))
+	require.ErrorIs(t, err, ErrNotDispatched)
+	require.NotErrorIs(t, err, ErrOutcomeUnknown)
 
 	tampered := prepared
 	tampered.params.Model = "other-model"

@@ -6,7 +6,7 @@ labels: ""
 assignees: ""
 ---
 
-依据：[Issue 驱动派工规则 V1](https://github.com/qq550723504/shuomi-ai-commerce/blob/main/docs/engineering/issue-driven-development.md)。TDD、Legacy 与 Architecture First 准入沿用 [AGENTS.md](https://github.com/qq550723504/shuomi-ai-commerce/blob/main/AGENTS.md)。所有正式开发任务必须填写 Design Basis；只有符合规则的简单任务才可写 N/A。
+依据：[Issue 驱动派工规则 V1](https://github.com/henryxu1008/shuomi-ai-commerce/blob/main/docs/engineering/issue-driven-development.md)。TDD、Legacy 与全局约束沿用 [AGENTS.md](https://github.com/henryxu1008/shuomi-ai-commerce/blob/main/AGENTS.md)，详细 Design Basis 准入见[现行派工规则](https://github.com/henryxu1008/shuomi-ai-commerce/blob/main/docs/engineering/issue-driven-development.md#31-派工前设计准入)。所有正式开发任务必须填写 Design Basis；只有符合规则的简单任务才可写 N/A。
 
 ## 目标
 
@@ -31,7 +31,7 @@ assignees: ""
 ## Design Basis / Architecture Admission
 
 - 任务分类：Independent Architecture / Reuse Existing Architecture / N/A
-- 产品 / Figma Authority：
+- 产品决定 / 当前原型权威：
 - Architecture / Contract（复用现有能力及最小方案；有真实缺口才新增）：
 - Domain / Fact Owner：
 - 主要调用路径（contract → implementation → injection → consumer）：
