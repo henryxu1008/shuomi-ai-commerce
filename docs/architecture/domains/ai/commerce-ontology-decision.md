@@ -28,11 +28,11 @@
 
 ## 3. Choice：在普通 Chat 内做有限判别
 
-[受管协议 #2000](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2000)、[正常入口直扣 #2006](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2006)及[普通 Chat 入口与百炼适配 #2012](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2012)已合入。已选用 Choice 的普通 Chat 从原 `/intent` 发起；等价的纯内容 `/turns` 提交关联同一原命令、请求键、输入指纹和 Invocation。显式店铺读取、已经明确的技能、修订及已有任务沿原入口，不强制经过 Choice。
+[受管协议 #2000](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2000)、[正常入口直扣 #2006](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2006)及[普通 Chat 入口与百炼适配 #2012](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2012)已合入。完整 Choice 模式下，已选用 Choice 的普通 Chat 从原 `/intent` 发起；等价的纯内容 `/turns` 提交关联同一原命令、请求键、输入指纹和 Invocation。显式店铺读取、已明确的技能、修订和已有任务不强制经过 Choice。[#2026 的独立试用装配](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2026)只允许从 `/intent` 发起新 Choice；`/turns` 与 `/messages` 不发送新请求，只保留原键回读与恢复。
 
 - 服务端持有固定候选并映射回原 StoreRoute 结果：仅营业店铺概览、全部未删除店铺概览、商品任务或澄清。用户文本是判别输入，不改变候选、身份、权限或用途。不为分类发送全量商品或工具历史。拒答、非法结果和缺失答案不冒充澄清或成功。
 - 业务层只看类型化 Choice 和归一后的业务结果；供应商协议和用量解析留在适配器。当前试用选择[北京百炼 System One 正式 `decision-model`](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1987#issuecomment-7646829180)，按其明确返回的 `usage.input_tokens` 计量；其计量规则不覆盖其他供应商。Predicate 和 Score 等出现真实消费者才建设。
-- 走原共享发送门和受管传输，[#2024](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2024) 已合入，默认不启用真实发送。沿 [#1997](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1997) 按可信实际用量结算，不恢复旧报价、预留或强制任务费用预算。可信用量下的失败仍可结算；合法零扣费也要有原回执。已发但结果或用量不可信时标记 UNKNOWN，按原键回查，不重发；已选用 Choice 的新请求不因准入缺失、撤回或失败回退旧分类。历史调用按原合同回读，不重建。
+- 走原共享发送门和受管传输，[#2024](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2024) 已合入，默认不启用真实发送。沿 [#1997](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1997) 按可信实际用量结算，不恢复旧报价、预留或强制任务费用预算。用量可信时，拒答或非法 Choice 按失败结算；合法零扣费也要有原回执。发送事实、用量或结算结果无法确认时，按 UNKNOWN 处理，沿原键回查，不重发；已选用 Choice 的新请求不因准入缺失、撤回或失败回退旧分类。历史调用按原合同回读，不重建。
 
 ## 4. 价目、用途批准与真实发送分开
 
