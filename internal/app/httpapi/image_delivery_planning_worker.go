@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
@@ -105,6 +106,10 @@ func imagePlanningWorkerFailure(err error) (imagetemporal.ProductImagePlanningSt
 	switch {
 	case errors.Is(err, asset.ErrDeliveryPointsInsufficient), errors.Is(err, imageagent.ErrAutonomousImagePointsInsufficient), pointsUnavailable(err):
 		return imagetemporal.ProductImagePlanningNoPoints, nil
+	case errors.Is(err, aicapability.ErrSharedPlatformSendPending):
+		// The original workflow deadline also bounds this wait. The gate
+		// could not claim a new invocation while the payer was busy.
+		return "", errWorkerImagePlanningRetry
 	case errors.Is(err, collection.ErrForbidden), errors.Is(err, asset.ErrSourceApprovalForbidden),
 		errors.Is(err, imageagent.ErrCommandBlocked), errors.Is(err, imageagent.ErrRevisionConflict), errors.Is(err, governed.ErrNotDispatched):
 		return imagetemporal.ProductImagePlanningBlocked, nil
