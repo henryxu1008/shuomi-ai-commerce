@@ -34,24 +34,25 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
-	listingReferences      bool
-	ChatImages             *ChatImageStorage
-	Search                 *websearch.Service
-	ChatTurnsEnabled       bool
-	StoreDailyReports      bool
-	ScheduleStop           *func()
-	ScheduleSourceDB       *gorm.DB
-	Schedules              aiworkbench.ScheduleBackend
-	DB                     *gorm.DB
-	ContentTasks           bool
-	ConversationOnly       bool
-	AllowedOrganizationIDs []string
-	resolver               organizationIdentityResolver
-	authorizer             *authz.ListingKitAuthorizer
-	PlanningTextPolicies   map[string]governed.RoutePolicy
-	StoreRouteTextPolicies map[string]governed.RoutePolicy
-	StoreRouteChoice       *routeconfiguration.StoreRouteChoiceBinding
-	ChatIntentTextPolicies map[string]governed.RoutePolicy
+	listingReferences       bool
+	ChatImages              *ChatImageStorage
+	Search                  *websearch.Service
+	ChatTurnsEnabled        bool
+	StoreDailyReports       bool
+	ScheduleStop            *func()
+	ScheduleSourceDB        *gorm.DB
+	Schedules               aiworkbench.ScheduleBackend
+	DB                      *gorm.DB
+	ContentTasks            bool
+	ConversationOnly        bool
+	AllowedOrganizationIDs  []string
+	resolver                organizationIdentityResolver
+	authorizer              *authz.ListingKitAuthorizer
+	PlanningTextPolicies    map[string]governed.RoutePolicy
+	StoreRouteTextPolicies  map[string]governed.RoutePolicy
+	StoreRouteChoice        *routeconfiguration.StoreRouteChoiceBinding
+	StoreRouteChoiceRuntime *StoreRouteChoiceRuntimeDependencies
+	ChatIntentTextPolicies  map[string]governed.RoutePolicy
 
 	// AuthorizeBailianStoreRouteChoice is supplied by the server composition.
 	// Normal startup leaves it unset until the payer and purpose are admitted.
@@ -59,6 +60,7 @@ type AIWorkbenchDependencies struct {
 
 	// Only the isolated in-package composition supplies this sender.
 	storeRouteChoiceOfflineTransport http.RoundTripper
+	storeRouteChoiceAccountingDB     *gorm.DB
 }
 
 type aiWorkbenchApplication struct {
@@ -153,7 +155,11 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	} else if a != nil && a.config.ContentOnly && !cfg.ConversationOnly {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	if cfg.ConversationOnly {
+	choiceIntentOnly := cfg.StoreRouteChoiceRuntime != nil
+	if cfg.ConversationOnly || choiceIntentOnly {
+		if choiceIntentOnly && (cfg.ConversationOnly || a != nil || cfg.ContentTasks || cfg.StoreRouteChoice == nil || cfg.StoreRouteChoice.SystemOne == nil) {
+			return nil, aiworkbench.ErrUnavailable
+		}
 		if cfg.ChatTurnsEnabled || cfg.DB == nil || a != nil && (!a.config.ContentTitleOnly && !a.config.ContentOnly || cfg.DB == a.config.RunDB) || cfg.resolver == nil || cfg.authorizer == nil || len(cfg.PlanningTextPolicies) != 0 || len(cfg.StoreRouteTextPolicies) != 0 || len(cfg.ChatIntentTextPolicies) != 0 || len(cfg.AllowedOrganizationIDs) == 0 || len(cfg.AllowedOrganizationIDs) > 64 {
 			return nil, aiworkbench.ErrUnavailable
 		}
@@ -176,7 +182,13 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		// disabled. Readiness still gates all new captures independently.
 		app.schedules, app.scheduleStop = cfg.Schedules, cfg.ScheduleStop
 		app.dailyReportsEnabled = cfg.StoreDailyReports
-		app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: &workbenchStoreRouter{app: app}}
+		router := &workbenchStoreRouter{app: app, choiceIntentOnly: choiceIntentOnly}
+		if choiceIntentOnly {
+			if err := router.configureIntentOnlyChoice(cfg); err != nil {
+				return nil, err
+			}
+		}
+		app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: router}
 		return app, nil
 	}
 	if cfg.DB == nil || a == nil || cfg.DB == a.config.RunDB || a.config.ContentTitleOnly || a.config.RunDB == nil || a.config.Ledger == nil || a.textAdmission == nil || len(cfg.PlanningTextPolicies) == 0 {
@@ -289,37 +301,12 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	for org := range cfg.StoreRouteTextPolicies {
 		storeRouteAllowed[org] = true
 	}
-	router := &workbenchStoreRouter{app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed}
-	if cfg.StoreRouteChoice != nil {
-		binding := *cfg.StoreRouteChoice
-		if !binding.Valid() {
-			return nil, aiworkbench.ErrUnavailable
-		}
-		// Keep the configured scope selected even if its sender is unavailable.
-		router.choiceOrganizations = make(map[string]bool, len(binding.Organizations))
-		for _, org := range binding.Organizations {
-			router.choiceOrganizations[org] = true
-		}
-		transport := cfg.storeRouteChoiceOfflineTransport
-		authorize := cfg.AuthorizeBailianStoreRouteChoice
-		if binding.SystemOne != nil && authorize != nil {
-			evidence := *binding.SystemOne
-			binding.SystemOne = &evidence
-			transport = governed.NewRegisteredChannelTransport()
-		}
-		router.choice = func(ctx context.Context, org string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
-			if binding.SystemOne != nil && authorize != nil {
-				if err := authorize(ctx, org, *binding.SystemOne); err != nil {
-					return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, err
-				}
-			}
-			return a.config.PlatformChannels.QualifyStoreRouteChoice(ctx, org, binding)
-		}
-		if transport != nil {
-			router.choiceExecutor = &governed.Executor{
-				Ledger: a.config.Ledger, Admission: a.textAdmission, BaseTransport: transport,
-			}
-		}
+	router := &workbenchStoreRouter{
+		app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed,
+		invocationLedger: a.config.Ledger, points: a.points, pointAccountingDB: a.config.PointAccountingDB,
+	}
+	if err := router.configureChoice(cfg, a.config.PlatformChannels, a.textAdmission); err != nil {
+		return nil, err
 	}
 	app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: router}
 	planner.workbench = app
