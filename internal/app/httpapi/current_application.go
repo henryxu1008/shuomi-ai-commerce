@@ -1436,15 +1436,13 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			imageRuntime.deliveryTaskStartEnabled = cfg.ImageAgent.DeliveryTaskStartEnabled
 		}
 		if cfg.ImageAgent.Generation.PlatformImageActualUsageDebit {
-			if imageRuntime == nil || imageRuntime.imageTasks != projectChat || !imageRuntime.deliveryTaskStartEnabled {
+			if supplied.fullImages == nil || imageRuntime == nil || imageRuntime.imageTasks != projectChat || !imageRuntime.deliveryTaskStartEnabled {
 				return nil, fmt.Errorf("actual image usage debit requires the full image task entry")
 			}
-			if e = imageRuntime.autonomous.enableDirectPlanning(); e != nil {
+			if e = imageRuntime.autonomous.enableDirectPlanning(ctx, supplied.fullImages.SharedImagePlanningPolicy); e != nil {
 				return nil, fmt.Errorf("actual image usage debit: %w", e)
 			}
-			if supplied.fullImages != nil {
-				modelPricing.attachImagePurposeAccess(imageRuntime, supplied.fullImages.CurrentImagePolicies)
-			}
+			modelPricing.attachImagePurposeAccess(imageRuntime, supplied.fullImages.CurrentImagePolicies)
 		}
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)
