@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -78,7 +80,9 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	}
 	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
 		route, err := routes.Resolve(ctx, input)
-		if err == nil && (input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion ||
+		if err == nil && a.isolatedNativeTitleAvailable() && agentconfig.BailianNativeTitleProfile(input.Profile) {
+			route.Profile = nativeTitleExecutionProfile(route.Profile)
+		} else if err == nil && (input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion ||
 			input.Profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion ||
 			agentconfig.IsBailianProjectSellingPointsPrompt(input.Profile.PromptVersion)) {
 			route.Profile = agentconfig.ScopedContentProfileForPrompt(route.Profile, input.Profile.PromptVersion)
@@ -165,6 +169,23 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
+	if a.config.nativeTitleSendPolicy != nil {
+		if !a.isolatedNativeTitleAvailable() {
+			return nil, fmt.Errorf("isolated native title requires the shared platform send gate: %w", agent.ErrUnavailable)
+		}
+		native := runtimeConfig
+		native.Model, native.Script = nil, nil
+		native.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
+		native.ADKSourceTool = sourceevidenceinspect.Definition().Ref
+		native.NativeTitle = func(ctx context.Context, in agent.ModelInput, messages []*schema.Message, source *schema.ToolInfo) (*schema.Message, error) {
+			return a.generateNativeTitle(ctx, executor, in, messages, source)
+		}
+		native.NativeTitleContext = a.nativeTitleWorkbenchInput
+		a.nativeWorkbenchTitle, err = einoruntime.New(native)
+		if err != nil {
+			return nil, err
+		}
+	}
 	directTitle := runtimeConfig
 	directTitle.SingleCallReadOnly = true
 	directTitle.Script = nil
@@ -223,6 +244,9 @@ func (a *productAgentApplication) currentWorkbenchExecutionProfile(ctx context.C
 }
 
 func (a *productAgentApplication) workbenchContentRuntime(request agent.Request) *einoruntime.Runtime {
+	if request.RuntimeVersion == agent.RuntimeADKNativeTitleV1 {
+		return a.nativeWorkbenchTitle
+	}
 	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
 		return a.descriptionPilotFixed
 	}

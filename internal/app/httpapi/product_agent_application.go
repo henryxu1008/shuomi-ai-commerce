@@ -87,6 +87,8 @@ type ProductAgentDependencies struct {
 	TextLogger         *logrus.Entry       `json:"-"`
 	TitlePilotOperator *TitlePilotOperator `json:"-"`
 	titlePilotApproval titlePilotApproval
+	// Only the isolated application fixture can supply the shared payer policy.
+	nativeTitleSendPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
 }
 
 type ProductAgentInvocationLedger interface {
@@ -123,6 +125,7 @@ type productAgentApplication struct {
 	descriptionPilotFixed   *einoruntime.Runtime
 	directOwnTitle          *einoruntime.Runtime
 	bailianContentPreRead   *einoruntime.Runtime
+	nativeWorkbenchTitle    *einoruntime.Runtime
 	titlePilotPublisher     *sourcing.InternalProducer
 	store                   *agentstore.Store
 	reviews                 *review.Service

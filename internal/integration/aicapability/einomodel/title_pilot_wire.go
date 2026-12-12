@@ -15,24 +15,31 @@ func validTitlePilotWire(raw []byte, modelID string) bool {
 	return validBoundedOpenAITextWire(raw, modelID, TitlePilotCompletionTokens)
 }
 
+type boundedOpenAITextControls struct {
+	Model               string `json:"model"`
+	MaxCompletionTokens int    `json:"max_completion_tokens"`
+	ReasoningEffort     string `json:"reasoning_effort"`
+	ServiceTier         string `json:"service_tier"`
+	N                   int    `json:"n"`
+	Store               *bool  `json:"store"`
+	Stream              *bool  `json:"stream"`
+}
+
+func (body boundedOpenAITextControls) valid(modelID string, maximumOutputTokens int) bool {
+	return body.Model == modelID && body.MaxCompletionTokens == maximumOutputTokens && maximumOutputTokens > 0 &&
+		body.ReasoningEffort == "none" && body.ServiceTier == "default" && body.N == 1 &&
+		body.Store != nil && !*body.Store && (body.Stream == nil || !*body.Stream)
+}
+
 func validBoundedOpenAITextWire(raw []byte, modelID string, maximumOutputTokens int) bool {
 	var body struct {
-		Model    string `json:"model"`
+		boundedOpenAITextControls
 		Messages []struct {
 			Role    string `json:"role"`
 			Content string `json:"content"`
 		} `json:"messages"`
-		MaxCompletionTokens int    `json:"max_completion_tokens"`
-		ReasoningEffort     string `json:"reasoning_effort"`
-		ServiceTier         string `json:"service_tier"`
-		N                   int    `json:"n"`
-		Store               *bool  `json:"store"`
-		Stream              *bool  `json:"stream"`
 	}
-	return decodeClosedSingleImageJSON(raw, &body) &&
-		body.Model == modelID && body.MaxCompletionTokens == maximumOutputTokens && maximumOutputTokens > 0 &&
-		body.ReasoningEffort == "none" && body.ServiceTier == "default" && body.N == 1 &&
-		body.Store != nil && !*body.Store && (body.Stream == nil || !*body.Stream) &&
+	return decodeClosedSingleImageJSON(raw, &body) && body.valid(modelID, maximumOutputTokens) &&
 		len(body.Messages) == 2 && body.Messages[0].Role == "system" && body.Messages[0].Content != "" &&
 		body.Messages[1].Role == "user" && body.Messages[1].Content != ""
 }

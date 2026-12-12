@@ -119,8 +119,10 @@ func (a *productAgentApplication) workbenchContentContext(ctx context.Context, i
 				return nil, agent.ErrUnavailable
 			}
 			if purpose == workbenchSendContext {
-				if err := w.checkTaskBudgetStart(ctx, owner, request, false); err != nil {
-					return nil, err
+				if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+					if err := w.checkTaskBudgetStart(ctx, owner, request, false); err != nil {
+						return nil, err
+					}
 				}
 				current, err := a.freshIdentity(ctx)
 				if err != nil || current.TenantID != identity.OrganizationID || current.UserID != identity.ActorID ||

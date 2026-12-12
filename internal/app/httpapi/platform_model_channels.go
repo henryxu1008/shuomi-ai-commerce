@@ -483,6 +483,7 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitPlatformAdm) &&
 				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitAdminWrite)
 		}
+		ctx = qualified.WithBailianVerificationMember(ctx, id.EffectiveOrganizationID, id.EffectiveMemberID)
 		if sellerMode != "" {
 			result, err = service.VerifyBailianSellingPoints(ctx, connection, id.UserID, sellerMode, input.VerificationReference, revision, generationV2, authorize)
 		} else if productPlanning {
