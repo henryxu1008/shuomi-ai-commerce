@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection } from "./channel-credentials";
-import { modelOption, modelReference, routeFact } from "./model-route-pricing";
+import { imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact } from "./model-route-pricing";
 
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
 const platformOwner = "platform-model-channel-owner";
@@ -86,10 +86,25 @@ export const currentBailianSellingPointsGenerationVerification=z.strictObject({.
 export const bailianSellingPointsGenerationVerificationReceipt=z.strictObject({...receipt,result:sellingPointsGenerationVerification});
 const sellingPointsVerificationInput=bailianVerificationInput.extend({verificationReference:sellingPointsVerificationReference});
 
+export const currentImagePurposeChoices=z.strictObject({...context,view:z.strictObject({
+ revision:routeFact,
+ choices:z.array(z.strictObject({purpose:imageModelPurpose,selected:imagePurposeSelection.optional(),
+  option:imagePurposeSelection.optional(),qualification:routeFact.optional(),unavailable:z.boolean()})).max(2),
+})});
+const selectImagePurpose=z.strictObject({purpose:imageModelPurpose,expectedRevision:routeFact,
+ reference:modelReference.nullable(),qualification:routeFact.optional(),clear:z.literal(true).optional(),expectedMemberId:routeFact})
+ .refine(input=>input.reference===null?input.clear===true&&!input.qualification:!input.clear&&!!input.qualification);
+const imagePurposeReceipt=z.strictObject({...receipt,revision:routeFact,purpose:imageModelPurpose,reference:modelReference.nullable()});
+
 export function selectionEndpoint(parts: string[], method: string) {
  const [family, first, second, third, fourth] = parts;
  const get = method === "GET", post = method === "POST";
  const length = parts.length;
+ if (family === "enterprise" && first === "image-purpose-choices") {
+  if (get && length === 2) return {output:currentImagePurposeChoices};
+  if (post && length === 3 && second === "select") return {input:selectImagePurpose,output:imagePurposeReceipt};
+  if (get && length === 4 && second === "receipts" && routeFact.safeParse(third).success) return {output:imagePurposeReceipt,receiptKey:third};
+ }
  if (family === "enterprise" && first === "text-choice") {
   if (get && length === 2) return {output:currentTextChoice};
   if (post && length === 3 && second === "select") return {input:selectTextChoice,output:textChoiceReceipt};

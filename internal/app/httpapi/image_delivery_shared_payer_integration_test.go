@@ -42,7 +42,7 @@ func runSharedImagePayerCases(t *testing.T, test offlineSharedImagePayerCase) {
 	tariff.Model = "qwen4-max"
 	text := aicapability.InvocationRecord{
 		InvocationID: "offline-shared-text", AgentRunID: "offline-shared-text-run",
-		TenantID: "org", UserID: "actor", MemberID: "member", InputHash: offlineHash([]byte("fixture text request")),
+		TenantID: test.scope.OrganizationID, UserID: "actor", MemberID: "member", InputHash: offlineHash([]byte("fixture text request")),
 		Capability: aicapability.CapabilityDecision, Operation: aicapability.OperationProductContentDecision,
 		ProviderID: "bailian", ModelID: tariff.Model, CredentialReference: test.route.CredentialVersion,
 		ConfigurationVersion: "offline-text-route", PolicyVersion: tariff.PriceVersion, Currency: tariff.Currency,
@@ -88,7 +88,7 @@ func runSharedImagePayerCases(t *testing.T, test offlineSharedImagePayerCase) {
 		require.False(t, exists, "an explicitly refused shared claim must not create a vision invocation")
 		require.EqualValues(t, 1, test.fixture.vision.Load())
 		require.EqualValues(t, 1, test.fixture.sends.Load())
-		assertOfflineImageDebits(t, test.db, 2, test.total)
+		assertOfflineImageDebits(t, test.db, test.scope.OrganizationID, 2, test.total)
 	}
 
 	t.Run("shared usage threshold ends the task without a vision claim", func(t *testing.T) {
@@ -140,7 +140,7 @@ func runSharedImagePayerCases(t *testing.T, test offlineSharedImagePayerCase) {
 		assertOfflineImageTaskActions(t, test.db, task.ID, intent.Key)
 		require.EqualValues(t, 2, test.fixture.vision.Load())
 		require.EqualValues(t, 2, test.fixture.sends.Load())
-		assertOfflineImageDebits(t, test.db, 4, 2*test.total)
+		assertOfflineImageDebits(t, test.db, test.scope.OrganizationID, 4, 2*test.total)
 	})
 
 	t.Run("trusted bad vision output settles and counts toward the same payer", func(t *testing.T) {
@@ -161,7 +161,7 @@ func runSharedImagePayerCases(t *testing.T, test offlineSharedImagePayerCase) {
 		require.Equal(t, task.ID, advanced.TaskID)
 		require.EqualValues(t, 3, test.fixture.vision.Load())
 		require.EqualValues(t, 2, test.fixture.sends.Load())
-		assertOfflineImageDebits(t, test.db, 5, 2*test.total+test.visionCharge)
+		assertOfflineImageDebits(t, test.db, test.scope.OrganizationID, 5, 2*test.total+test.visionCharge)
 		atLimit := test.payer
 		atLimit.ActualLimitMicropoints = 3 * test.visionCharge
 		next := text
@@ -195,7 +195,7 @@ func runSharedImagePayerCases(t *testing.T, test offlineSharedImagePayerCase) {
 		require.Equal(t, task.ID, advanced.TaskID)
 		require.EqualValues(t, 4, test.fixture.vision.Load())
 		require.EqualValues(t, 2, test.fixture.sends.Load())
-		assertOfflineImageDebits(t, test.db, 5, 2*test.total+test.visionCharge)
+		assertOfflineImageDebits(t, test.db, test.scope.OrganizationID, 5, 2*test.total+test.visionCharge)
 
 		next := text
 		next.InvocationID = "offline-shared-next-while-unknown"

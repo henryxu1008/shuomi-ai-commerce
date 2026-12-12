@@ -22,11 +22,20 @@ export const priceInput=z.strictObject({expectedRevision:routeFact,prices:z.arra
 const priceSnapshot=z.strictObject({schemaVersion:z.literal(1),unitVersion:aiPointUnit,prices:z.array(publishedPrice).max(32),fx:z.array(publishedFX).max(8)});
 const partialSelection=sharedSelection.extend({schemaVersion:z.literal(2),text:modelReference.optional(),defaultChannel:routeFact.optional(),image:modelReference.optional(),multimodal:modelReference.optional(),textChannelName:z.string().max(512).optional(),textModel:routeFact.optional()});
 const choices=z.union([sharedSelection,partialSelection]);
+export const imageModelPurpose=z.enum(["product.image.planning","product.image.single-fill"]);
+export const imagePurposeSelection=z.strictObject({reference:modelReference,model:routeFact,channelName:z.string().max(512).optional()});
+const imagePurposes=z.partialRecord(imageModelPurpose,imagePurposeSelection).optional();
+const storedChoices=z.union([sharedSelection.extend({imagePurposes}),partialSelection.extend({imagePurposes})]);
+export function categorySelection(selection:z.infer<typeof storedChoices>):z.infer<typeof choices> {
+ const result={...selection};
+ delete result.imagePurposes;
+ return result;
+}
 export const routeInput=z.strictObject({expectedRevision:routeFact,selection:choices});
-const routePayload=z.strictObject({bindingId:z.literal(""),credentialVersion:z.literal(""),rates:z.strictObject({}),sharedModels:choices.optional(),platformPrices:priceSnapshot.optional()}).refine(p=>!!p.sharedModels!==!!p.platformPrices);
+const routePayload=z.strictObject({bindingId:z.literal(""),credentialVersion:z.literal(""),rates:z.strictObject({}),sharedModels:storedChoices.optional(),imagePurposeCommand:imageModelPurpose.optional(),platformPrices:priceSnapshot.optional()}).refine(p=>!!p.sharedModels!==!!p.platformPrices);
 const routeScope=z.strictObject({organizationId:routeFact,capability:z.enum(["ai.models.enterprise","ai.models.official-prices"])});
 const routeRevision=z.strictObject({id:routeFact,scope:routeScope,parent:routeFact,schemaVersion:z.literal(1),payload:routePayload,digest:routeFact,actorId:routeFact,publishedAt:date,key:routeFact});
-export const routeCurrent=z.strictObject({status:z.enum(["READY","NEEDS_CONFIGURATION","UNCONFIGURED"]),revision:routeRevision.nullable(),preview:preview.nullable(),textChoiceEnabled:z.literal(true).optional(),platformPriceWriteAllowed:z.boolean().optional()});
+export const routeCurrent=z.strictObject({status:z.enum(["READY","NEEDS_CONFIGURATION","UNCONFIGURED"]),revision:routeRevision.nullable(),preview:preview.nullable(),textChoiceEnabled:z.literal(true).optional(),imagePurposeChoiceEnabled:z.literal(true).optional(),platformPriceWriteAllowed:z.boolean().optional()});
 export const routeOptions=z.strictObject({organizationId:routeFact,channels:z.array(routeFact).min(1).max(128),models:z.array(modelOption).max(256)});
 export const routeReceipt=z.strictObject({receipt:routeRevision});
 export const routePreview=z.strictObject({selection:choices,expectedRevision:routeFact,preview});

@@ -277,8 +277,14 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 			id, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
 			out["platformPriceWriteAllowed"] = m.services.PlatformChannels.allows(id) && authz.AllowedOrganization(ctx, m.authorizer, actor, org, id.Roles, authz.PermissionListingKitAdminWrite)
 		}
-		if !platform && (m.services.PlatformChannels != nil || current != nil && current.Payload.SharedModels != nil && current.Payload.SharedModels.SchemaVersion == 2) {
+		if !platform && (m.services.PlatformChannels != nil || current != nil && current.Payload.SharedModels != nil && current.Payload.SharedModels.SchemaVersion == 2 && (current.Payload.ImagePurposeCommand == "" ||
+			current.Payload.SharedModels.Text.ID != "" || current.Payload.SharedModels.Image.ID != "" || current.Payload.SharedModels.Multimodal.ID != "")) {
 			out["textChoiceEnabled"] = true
+		}
+		if !platform {
+			if catalog, ok := m.services.Shared.Catalog.(interface{ ImagePurposeChoiceEnabled() bool }); ok && catalog.ImagePurposeChoiceEnabled() {
+				out["imagePurposeChoiceEnabled"] = true
+			}
 		}
 		c.JSON(200, out)
 	case "options":

@@ -918,8 +918,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		return nil, err
 	}
 	modules = append(modules, sms)
+	var modelPricing *modelRoutePricingModule
 	if supplied.modelRoutePricing != nil {
-		module := modelRoutePricingModule{services: *supplied.modelRoutePricing, authorizer: authorizer, organizationResolver: workbench.authDependencies.organizationResolver}
+		module := &modelRoutePricingModule{services: *supplied.modelRoutePricing, authorizer: authorizer, organizationResolver: workbench.authDependencies.organizationResolver}
 		if supplied.fullImages != nil && cfg.ImageAgent.Generation.Configured() && cfg.ImageAgent.Admission.Enabled {
 			if cfg.ImageAgent.Generation.OwnedGRSaiProductImage {
 				module.ownedImageTenants = cfg.ImageAgent.Admission.AllowedTenantIDs
@@ -928,6 +929,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 				module.ownedToAPIsTenants = cfg.ImageAgent.Admission.AllowedTenantIDs
 			}
 		}
+		modelPricing = module
 		modules = append(modules, module)
 	}
 	var resourceRecovery func(context.Context) error
@@ -1433,6 +1435,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			}
 			if e = imageRuntime.autonomous.enableDirectPlanning(); e != nil {
 				return nil, fmt.Errorf("actual image usage debit: %w", e)
+			}
+			if supplied.fullImages != nil {
+				modelPricing.attachImagePurposeAccess(imageRuntime, supplied.fullImages.CurrentImagePolicies)
 			}
 		}
 		if supplyRuntime != nil {

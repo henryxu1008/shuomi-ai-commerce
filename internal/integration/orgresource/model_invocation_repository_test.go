@@ -850,3 +850,102 @@ func testGRSaiPublicVisionUsesOriginalTaskSettlement(t *testing.T, db *gorm.DB, 
 	require.EqualValues(t, 1_000_000, hold.PlatformMicropoints)
 	require.NotNil(t, hold.ClosedAt)
 }
+
+func bailianVisionUnbilledRejectionFixture(t *testing.T, db *gorm.DB, recorder *aistore.GormInvocationRecorder, repo *GormModelInvocationRepository, fact aicapability.InvocationRecord) aicapability.InvocationRecord {
+	t.Helper()
+	fact.InvocationID = "bailian-invocation"
+	fact.ProviderID, fact.ModelID = "bailian", aicapability.BailianProductVisionModel
+	fact.PromptKey, fact.PromptVersion = aicapability.ProductImageEvidenceSchemaVersion, aicapability.GRSaiPublicProductImagePromptVersion
+	fact.MaximumPromptTokens, fact.MaximumCompletionTokens = 15990, 2048
+	fact.CredentialReference, fact.ConfigurationVersion = "bailian-platform-credential", "published-platform-route"
+	fact.OfficialTariff.Model = fact.ModelID
+	fact.OfficialTariff.Channel = aicapability.BailianProductVisionChannel
+	fact.OfficialTariff.Currency, fact.OfficialTariff.CNYMicrosPerCurrencyUnit = "CNY", 1_000_000
+	fact.OfficialTariff.Rates = aicapability.OfficialModelRates{InputText: 800_000, CachedInputText: 100_000, OutputText: 2_700_000}
+	fact.Currency, fact.PolicyVersion = "CNY", fact.OfficialTariff.PriceVersion
+	ctx := t.Context()
+	const funded = 2_000_000
+	limits, err := NewGormMemberLimitRepository(db, TransactionConfig{})
+	require.NoError(t, err)
+	limits.now = repo.now
+	_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{
+		UnitVersion: aicapability.AIPointMicrounitV1, OrganizationID: fact.TenantID, MemberID: fact.MemberID,
+		ActorID: "admin", OperationID: "bailian-limit", Target: funded, ExpectedVersion: 1,
+	})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&organizationResourceBucketRow{}).Where("organization_id = ?", fact.TenantID).Update("available", funded).Error)
+	claimed, err := recorder.ClaimInvocation(ctx, fact)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.NoError(t, recorder.ReserveAIInvocationUsage(ctx, fact.TenantID, fact.MemberID, fact.InvocationID,
+		fact.MaximumPromptTokens+fact.MaximumCompletionTokens, fact.StartedAt))
+	view, err := repo.InspectModelInvocationReservation(ctx, fact.TenantID, fact.InvocationID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1_832_160, view.Quantity)
+	fact, found, err := recorder.FindInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	sha := strings.Repeat("b", 64)
+	proof := &aicapability.ProviderRejectionProof{
+		Version: aicapability.BailianPublicVisionRejectionProofV1, BindingDigest: aicapability.InvocationBindingDigest(fact),
+		DispatchFingerprint: view.DispatchFingerprint, ReservationID: view.ReservationID, ReservedMicropoints: view.Quantity,
+		MemberMonth: view.MemberMonth, OperatorID: "operator", ApprovalEvidenceID: "approval",
+		OperationKey: aicapability.ProviderRejectionOperationKey(fact.InvocationID), ObservedAt: fact.StartedAt.Add(5 * time.Minute),
+		Evidence: aicapability.ProviderRejectionEvidence{
+			Source: "verified_control_plane", Reason: "bailian_access_denied", HTTPStatus: 403, RejectedAt: fact.StartedAt.Add(time.Second),
+			RequestIDHash: sha, ProviderRecordDigest: sha, NoChargeReceiptHash: sha, NoChargeEvidenceDigest: sha,
+			ProjectIdentityHash: sha, KeyIdentityHash: sha, CorrelationDigest: sha, MatchingRequests: 1, Handoffs: 1,
+			BailianVision: &aicapability.BailianVisionRejectionEvidence{
+				LocalResponseAt: fact.StartedAt.Add(time.Second), LocalTransportDigest: sha, LocalRequestIDHash: sha,
+				CredentialReference: fact.CredentialReference, KeyScopedReceipt: true, ModelScopedZeroUsage: true, ModelScopedZeroCharge: true,
+			},
+		},
+	}
+	fact.ProviderRejectionProof = proof
+	fact.Outcome, fact.FinishedAt, fact.EstimatedCostKnown = aicapability.InvocationFailed, proof.Evidence.RejectedAt, true
+	fact.ErrorCategory, fact.ErrorCode = aicapability.ErrorProviderRejected, aicapability.ProviderRejectedUnbilledCode
+	proof.Digest = aicapability.ProviderRejectionDigest(*proof)
+	return fact
+}
+
+func TestBailianVisionUnbilledRejectionSettlesOnlyItsFixedReservation(t *testing.T) {
+	db, recorder, repo, _, seed := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+	fact := bailianVisionUnbilledRejectionFixture(t, db, recorder, repo, seed)
+	ctx := t.Context()
+	proof := fact.ProviderRejectionProof
+	missing := *proof
+	missing.Evidence.BailianVision = nil
+	missing.Digest = aicapability.ProviderRejectionDigest(missing)
+	proposed := fact
+	proposed.ProviderRejectionProof = &missing
+	require.Error(t, recorder.ResolveDispatchedInvocation(ctx, proposed), "an HTTP status and aggregate bill are insufficient")
+	for _, mutate := range []func(*aicapability.BailianVisionRejectionEvidence){
+		func(e *aicapability.BailianVisionRejectionEvidence) { e.LocalRequestIDHash = strings.Repeat("a", 64) },
+		func(e *aicapability.BailianVisionRejectionEvidence) { e.CredentialReference = "other-key" },
+		func(e *aicapability.BailianVisionRejectionEvidence) { e.ModelScopedZeroUsage = false },
+		func(e *aicapability.BailianVisionRejectionEvidence) { e.ModelScopedZeroCharge = false },
+	} {
+		wrong := *proof
+		evidence := *proof.Evidence.BailianVision
+		mutate(&evidence)
+		wrong.Evidence.BailianVision = &evidence
+		wrong.Digest = aicapability.ProviderRejectionDigest(wrong)
+		proposed := fact
+		proposed.ProviderRejectionProof = &wrong
+		require.Error(t, recorder.ResolveDispatchedInvocation(ctx, proposed))
+	}
+	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, fact))
+	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, fact))
+	require.Error(t, repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, "other-task", fact.InvocationID))
+	require.NoError(t, repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID))
+	require.Error(t, repo.ReleaseAIInvocationUsage(ctx, fact.TenantID, fact.InvocationID))
+	var bucket organizationResourceBucketRow
+	require.NoError(t, db.Take(&bucket).Error)
+	require.Zero(t, bucket.Reserved)
+	require.Zero(t, bucket.Consumed)
+	var events []organizationResourceEventRow
+	require.NoError(t, db.Where("reserved_delta < 0").Find(&events).Error)
+	require.Len(t, events, 1)
+	require.EqualValues(t, 1_832_160, -events[0].ReservedDelta)
+}
