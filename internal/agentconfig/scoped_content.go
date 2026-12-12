@@ -16,7 +16,7 @@ func ValidContentPrompt(prompt string, ref agent.WorkbenchContextRef) bool {
 	return ref.Absent() && (prompt == ContentPromptVersion || prompt == BailianContentPromptVersion) ||
 		ref.Valid() && (prompt == ScopedContentPromptVersion || prompt == BailianScopedContentPromptVersion || IsBailianProjectSellingPointsPrompt(prompt) ||
 			aicapability.IsProjectSellingPointsContentPrompt(prompt) || prompt == ShortDescriptionPilotPromptVersion ||
-			prompt == NativeSellingPointsPromptVersion)
+			IsNativeTextWorkbenchPrompt(prompt))
 }
 
 func IsBailianContentPrompt(prompt string) bool {
@@ -168,12 +168,28 @@ func NativeTitleWorkbenchRequest(r agent.Request) bool {
 const (
 	NativeSellingPointsPromptVersion       = "product-content-scoped-selling-points-native-v1"
 	NativeSellingPointsOutputSchemaVersion = "product-content-selling-points-result-v1"
+	NativeDescriptionPromptVersion         = "product-content-scoped-description-native-v1"
+	NativeDescriptionOutputSchemaVersion   = "product-content-description-result-v1"
 )
 
 func NativeSellingPointsWorkbenchRequest(r agent.Request) bool {
 	return r.RuntimeVersion == agent.RuntimeADKNativeContentV1 && nativeContentWorkbenchRequest(r) &&
 		r.Binding.ContextKind == "own_product" && r.ContentSelection.SellingPointsOnly() &&
 		r.ContentSelection.ReadyForDirectGeneration() && r.PromptVersion == NativeSellingPointsPromptVersion
+}
+
+func NativeDescriptionWorkbenchRequest(r agent.Request) bool {
+	return r.RuntimeVersion == agent.RuntimeADKNativeContentV1 && nativeContentWorkbenchRequest(r) &&
+		r.Binding.ContextKind == "own_product" && r.ContentSelection.DescriptionOnly() &&
+		r.ContentSelection.ReadyForDirectGeneration() && r.PromptVersion == NativeDescriptionPromptVersion
+}
+
+func IsNativeTextWorkbenchPrompt(prompt string) bool {
+	return prompt == NativeSellingPointsPromptVersion || prompt == NativeDescriptionPromptVersion
+}
+
+func NativeTextWorkbenchRequest(r agent.Request) bool {
+	return NativeSellingPointsWorkbenchRequest(r) || NativeDescriptionWorkbenchRequest(r)
 }
 
 func nativeContentWorkbenchRequest(r agent.Request) bool {
@@ -186,7 +202,7 @@ func nativeContentWorkbenchRequest(r agent.Request) bool {
 
 func NativeContentWorkbenchConfiguration(r agent.Request, p aicapability.ModelProfile) bool {
 	return NativeTitleWorkbenchRequest(r) && NativeTitleProfile(p) ||
-		NativeSellingPointsWorkbenchRequest(r) && NativeSellingPointsProfile(p)
+		NativeTextWorkbenchRequest(r) && r.PromptVersion == p.PromptVersion && NativeTextWorkbenchProfile(p)
 }
 
 func NativeTitleProfile(profile aicapability.ModelProfile) bool {
@@ -205,10 +221,10 @@ func BailianNativeTitleProfile(p aicapability.ModelProfile) bool {
 		nativeBailianTextProfile(p)
 }
 
-func NativeSellingPointsProfile(p aicapability.ModelProfile) bool {
-	return p.AdapterPolicyVersion == aicapability.BailianMediumResponsesPolicy &&
-		p.PromptVersion == NativeSellingPointsPromptVersion && p.OutputSchemaVersion == NativeSellingPointsOutputSchemaVersion &&
-		nativeBailianTextProfile(p)
+func NativeTextWorkbenchProfile(p aicapability.ModelProfile) bool {
+	return p.AdapterPolicyVersion == aicapability.BailianMediumResponsesPolicy && nativeBailianTextProfile(p) &&
+		(p.PromptVersion == NativeSellingPointsPromptVersion && p.OutputSchemaVersion == NativeSellingPointsOutputSchemaVersion ||
+			p.PromptVersion == NativeDescriptionPromptVersion && p.OutputSchemaVersion == NativeDescriptionOutputSchemaVersion)
 }
 
 func nativeBailianTextProfile(p aicapability.ModelProfile) bool {

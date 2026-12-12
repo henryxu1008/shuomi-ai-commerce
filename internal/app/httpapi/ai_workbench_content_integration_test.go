@@ -239,7 +239,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				product.Variants = []collection.OwnVariant{{SourceID: "coffee-grinder", SKU: "coffee-grinder", Currency: "CNY"}}
 			}
 		}
-		if strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/") {
+		if strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/") ||
+			strings.HasPrefix(t.Name(), "TestNativeDescriptionUsesWorkbenchAndDirectLedger/") {
 			product.Title = "600 mL stainless-steel travel tumbler"
 			product.Description = "Stainless steel tumbler with a manual flip lid."
 			product.Attributes = map[string]string{
@@ -536,6 +537,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	if strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/") {
 		checkNativeSellingPointsChat(t, actor, f.owner, f.grants, app, server, binding, calls, planningCalls)
+		return
+	}
+	if a.config.nativeDescription != nil {
+		checkNativeDescriptionChat(t, actor, f.owner, f.grants, app, server, binding, calls, planningCalls)
 		return
 	}
 	if chatImageBudgetFixture {

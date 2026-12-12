@@ -40,11 +40,11 @@ var nativeSellingPointsFixtureOutput = []string{
 	"Weighs 320 g empty.",
 }
 
-func nativeSellingPointsTestSettings() *isolatedNativeContentConfig {
+func nativeTextTestSettings() *isolatedNativeContentConfig {
 	return &isolatedNativeContentConfig{
 		sendPolicy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
 			return aicapability.SharedPlatformSendPolicy{
-				Account: "native-selling-points-fixture-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
+				Account: "native-content-text-fixture-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
 			}, nil
 		},
 	}

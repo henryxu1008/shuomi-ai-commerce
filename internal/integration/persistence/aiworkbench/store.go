@@ -895,7 +895,9 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			return aiworkbench.ErrInvalid
 		}
 		direct := prepared.DirectContent != nil
-		nativeDirect := direct && input.NativeTitleRequest()
+		nativeTitle := direct && input.NativeTitleRequest()
+		nativeDescription := direct && !input.WantsDirectContent() && input.NativeDescriptionRequest()
+		nativeDirect := nativeTitle || nativeDescription
 		if direct != (input.WantsDirectContent() || nativeDirect) || direct && (prepared.FrozenScope == nil || !prepared.ProductTaskContext ||
 			prepared.Unavailable || start != 0 || prepared.InputHash != "" ||
 			len(prepared.ModelProfile) != 0 || !prepared.Deadline.IsZero()) {
@@ -948,7 +950,8 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			}
 			proposal := *terminal.Proposal
 			proposal.WorkbenchContextRef = command(receipt).ScopeRef()
-			if nativeDirect && !proposal.UsesNativeTitleExecution() {
+			if nativeTitle && !proposal.UsesNativeTitleExecution() ||
+				nativeDescription && !proposal.UsesNativeDescriptionExecution() {
 				return aiworkbench.ErrInvalid
 			}
 			if proposal.UsesNativeContentExecution() && (prepared.FrozenScope.Scope.Kind != "general" ||

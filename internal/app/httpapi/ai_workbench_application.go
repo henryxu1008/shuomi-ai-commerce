@@ -386,7 +386,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	work := input.WorkScope()
 	nativeTitle := p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
-	if !nativeTitle && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
+	nativeDescription := p.agent.config.nativeDescription != nil && input.NativeDescriptionRequest() && !projectStep &&
+		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
+	if !nativeTitle && !nativeDescription && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
 	}
 	if fixed == nil && input.StoreChoice != nil {
@@ -397,7 +399,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 
-	if input.WantsDirectContent() || nativeTitle {
+	if input.WantsDirectContent() || nativeTitle || nativeDescription {
 		return p.acceptDirectContent(ctx, identity, input, frozen, projectStep, binding)
 	}
 	if input.ShortDescriptionPilot {
@@ -476,7 +478,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		if err != nil {
 			return nil, err
 		}
-		source, records, err := contentagent.CanonicalSellingPointSourceShape(sharedEvidence, binding)
+		source, records, err := contentagent.CanonicalSourceShape(sharedEvidence, binding)
 		if err != nil {
 			return nil, err
 		}

@@ -206,6 +206,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	nativeBailianTitle := nativeBailianDiagnostics || t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger"
 	nativeTitle := nativeBailianTitle || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
 	nativeSellingPoints := strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/")
+	nativeDescription := strings.HasPrefix(t.Name(), "TestNativeDescriptionUsesWorkbenchAndDirectLedger/")
 	managedRuntime := mode == "full runtime content flow chat managed-mini" || managedCompatible || platformRuntime
 	managedTemplate := ""
 	if managedRuntime {
@@ -806,7 +807,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	require.NoError(t, err)
 	require.NotNil(t, row)
 	ledger := aistore.NewGormInvocationRecorder(f.owner)
-	if nativeTitle || nativeSellingPoints {
+	if nativeTitle || nativeSellingPoints || nativeDescription {
 		require.NoError(t, f.owner.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz").Error)
 		require.NoError(t, f.owner.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL").Error)
 		require.NoError(t, f.owner.Exec("ALTER TABLE ai_invocations ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
@@ -940,8 +941,12 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.TextTransport = nativeBailianTitleFixtureTransport(t, f.owner, &calls, nativeBailianDiagnostics)
 	}
 	if nativeSellingPoints {
-		settings.nativeSellingPoints = nativeSellingPointsTestSettings()
+		settings.nativeSellingPoints = nativeTextTestSettings()
 		settings.TextTransport = nativeSellingPointsFixtureTransport(t, &calls)
+	}
+	if nativeDescription {
+		settings.nativeDescription = nativeTextTestSettings()
+		settings.TextTransport = nativeDescriptionFixtureTransport(t, &calls)
 	}
 	var selectSharedPlanning func(testing.TB, string)
 	if sharedPlanning != nil {

@@ -35,7 +35,7 @@ func WorkbenchSellingPointsSkill(readContext func(context.Context, agent.ModelIn
 			if !selection.SellingPointsOnly() || selection.SellingPointsCount <= 0 {
 				return nil, agent.ErrInvalid
 			}
-			if _, err := sellingPointsSource(input); err != nil {
+			if _, err := nativeCanonicalContentSource(input); err != nil {
 				return nil, err
 			}
 			result := sellingPointsWorkContext{Language: selection.TargetLanguage, Count: selection.SellingPointsCount}
@@ -52,7 +52,7 @@ func WorkbenchSellingPointsSkill(readContext func(context.Context, agent.ModelIn
 	}
 }
 
-func sellingPointsSource(input agent.ModelInput) (string, error) {
+func nativeCanonicalContentSource(input agent.ModelInput) (string, error) {
 	if len(input.History) == 0 {
 		return "", agent.ErrUnavailable
 	}
@@ -60,7 +60,7 @@ func sellingPointsSource(input agent.ModelInput) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	source, err := contentagent.SingleCanonicalSellingPointSource(raw, input.Binding)
+	source, _, err := contentagent.CanonicalSourceShape(raw, input.Binding)
 	if err != nil || source == "" {
 		return "", agent.ErrUnavailable
 	}
@@ -73,7 +73,7 @@ func decodeSellingPointsResult(input agent.ModelInput, content string) (agent.Ac
 		len(content) > agent.MaxModelOutputBytes || !utf8.ValidString(content) {
 		return agent.Action{}, agent.ErrInvalid
 	}
-	source, err := sellingPointsSource(input)
+	source, err := nativeCanonicalContentSource(input)
 	if err != nil {
 		return agent.Action{}, err
 	}

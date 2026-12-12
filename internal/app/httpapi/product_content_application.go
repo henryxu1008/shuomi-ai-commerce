@@ -82,8 +82,10 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		route, err := routes.Resolve(ctx, input)
 		if err == nil && a.isolatedNativeTitleAvailable() && agentconfig.BailianNativeTitleProfile(input.Profile) {
 			route.Profile = nativeTitleExecutionProfile(route.Profile)
-		} else if err == nil && a.isolatedNativeSellingPointsAvailable() && agentconfig.NativeSellingPointsProfile(input.Profile) {
-			route.Profile = nativeSellingPointsExecutionProfile(route.Profile)
+		} else if err == nil && agentconfig.NativeTextWorkbenchProfile(input.Profile) &&
+			(input.Profile.PromptVersion == agentconfig.NativeSellingPointsPromptVersion && a.isolatedNativeSellingPointsAvailable() ||
+				input.Profile.PromptVersion == agentconfig.NativeDescriptionPromptVersion && a.isolatedNativeDescriptionAvailable()) {
+			route.Profile = nativeTextExecutionProfile(route.Profile, input.Profile.PromptVersion)
 		} else if err == nil && (input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion ||
 			input.Profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion ||
 			agentconfig.IsBailianProjectSellingPointsPrompt(input.Profile.PromptVersion)) {
@@ -171,9 +173,10 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
-	if a.config.nativeTitle != nil || a.config.nativeSellingPoints != nil {
+	if a.config.nativeTitle != nil || a.config.nativeSellingPoints != nil || a.config.nativeDescription != nil {
 		if a.config.nativeTitle != nil && !a.isolatedNativeTitleAvailable() ||
-			a.config.nativeSellingPoints != nil && !a.isolatedNativeSellingPointsAvailable() {
+			a.config.nativeSellingPoints != nil && !a.isolatedNativeSellingPointsAvailable() ||
+			a.config.nativeDescription != nil && !a.isolatedNativeDescriptionAvailable() {
 			return nil, fmt.Errorf("isolated native content requires the shared platform send gate: %w", agent.ErrUnavailable)
 		}
 		native := runtimeConfig
@@ -189,12 +192,19 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 			native.NativeContentSkills[agentconfig.NativeSellingPointsPromptVersion] =
 				einoruntime.WorkbenchSellingPointsSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeSellingPointsWorkbenchRequest)
 		}
+		if a.config.nativeDescription != nil {
+			native.NativeContentSkills[agentconfig.NativeDescriptionPromptVersion] =
+				einoruntime.WorkbenchDescriptionSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeDescriptionWorkbenchRequest)
+		}
 		native.NativeContent = func(ctx context.Context, in agent.ModelInput, round einoruntime.NativeContentRound) (*schema.Message, error) {
-			if in.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
+			if agentconfig.IsNativeTextWorkbenchPrompt(in.PromptVersion) {
 				if len(round.Tools) != 0 {
 					return nil, agent.ErrModelNotDispatched
 				}
-				skill := native.NativeContentSkills[agentconfig.NativeSellingPointsPromptVersion]
+				skill, ok := native.NativeContentSkills[in.PromptVersion]
+				if !ok {
+					return nil, agent.ErrModelNotDispatched
+				}
 				return a.generateNativeContent(ctx, executor, in, round.Messages, nil, func(content string) bool {
 					_, err := skill.Decode(in, content)
 					return err == nil

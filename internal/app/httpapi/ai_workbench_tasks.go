@@ -117,8 +117,8 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
 	if request.RuntimeVersion.UsesNativeContentADK() {
-		if request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
-			current = nativeSellingPointsExecutionProfile(current)
+		if agentconfig.IsNativeTextWorkbenchPrompt(request.PromptVersion) {
+			current = nativeTextExecutionProfile(current, request.PromptVersion)
 		} else {
 			current = nativeTitleExecutionProfile(current)
 		}
@@ -309,7 +309,7 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		if includeDetails && run.State.StopReason == agent.StopDescriptionEvidenceMissing {
 			view.MissingDescriptionEvidence = run.State.Unresolved
 		}
-		if nativeSellingPointsNeedsEvidence(run.State) {
+		if nativeTextNeedsEvidence(run.State) {
 			view.CanResume = false
 			view.Reason = "CONTENT_EVIDENCE_MISSING"
 			if includeDetails {
