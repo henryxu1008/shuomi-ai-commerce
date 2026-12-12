@@ -607,7 +607,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			supplied.productAgent != nil && chat.DB == supplied.productAgent.RunDB ||
 			chat.ConversationOnly && len(chat.PlanningTextPolicies) != 0 ||
 			chat.ConversationOnly && supplied.productAgent != nil && !supplied.productAgent.ContentTitleOnly && !supplied.productAgent.ContentOnly ||
-			!chat.ConversationOnly && (supplied.productAgent == nil || supplied.productAgent.ContentTitleOnly || supplied.productAgent.ContentOnly && !chat.ContentTasks) ||
+			!chat.ConversationOnly && chat.StoreRouteChoiceRuntime == nil && (supplied.productAgent == nil || supplied.productAgent.ContentTitleOnly || supplied.productAgent.ContentOnly && !chat.ContentTasks) ||
 			chat.ContentTasks && (chat.ConversationOnly || supplied.productCollections != 1 || supplied.productAgent == nil || len(supplied.productAgent.ContentTextPolicies) == 0) {
 			return nil, errors.New("AI Workbench requires distinct bounded pool and explicit execution mode")
 		}
@@ -1418,12 +1418,18 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		chatConfig.resolver, chatConfig.authorizer = workbench.authDependencies.organizationResolver, authorizer
 		chatConfig.ScheduleSourceDB = supplied.productAcquisitionDB
 		chatConfig.listingReferences = supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil
+		if chatConfig.StoreRouteChoiceRuntime != nil {
+			chatConfig.storeRouteChoiceAccountingDB = supplied.commercialOwnerDB
+		}
 		module, e := buildAIWorkbenchModule(ctx, chatConfig, productRuntime)
 		if e != nil {
 			return nil, fmt.Errorf("build AI Workbench: %w", e)
 		}
 		modules = append(modules, module)
 		projectChat = module.(aiWorkbenchModule).application
+		if chatConfig.StoreRouteChoiceRuntime != nil {
+			modelPointRecovery = projectChat.storeRoute.Gateway.(*workbenchStoreRouter).points.RecoverDue
+		}
 		if imageRuntime != nil && imageRuntime.delivery != nil && projectChat.store != nil && !projectChat.conversationOnly && projectChat.store.CanReadImageTasks(ctx) {
 			projectChat.imageRuntime = imageRuntime
 			imageRuntime.imageTasks = projectChat

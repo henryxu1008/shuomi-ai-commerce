@@ -335,6 +335,24 @@ func (p workbenchChatTurnRoutes) Submit(ctx context.Context, scope aiworkbench.S
 		return aiworkbench.ChatTurnCommand{}, err
 	}
 	general := row.BusinessScope != nil && row.BusinessScope.Kind == "general"
+	if base.choiceIntentOnly {
+		// Choice can only start from /intent. An existing standalone key
+		// can still use the original read-only replay contract.
+		if general && plainChatTurn(input) {
+			_, readErr := p.app.store.ReadStandaloneStoreRoute(ctx, scope, conversation, key, member)
+			if readErr == nil {
+				return p.routeChoice(ctx, scope, conversation, key, member, input.Content)
+			}
+			if !errors.Is(readErr, aiworkbench.ErrNotFound) {
+				return aiworkbench.ChatTurnCommand{}, readErr
+			}
+		}
+		turn, found, err := p.app.store.ReplayChatTurn(ctx, scope, conversation, key, member, input)
+		if err == nil && !found {
+			err = aiworkbench.ErrUnavailable
+		}
+		return turn, err
+	}
 	if general && plainChatTurn(input) && !base.choiceSelected(scope.OrganizationID) {
 		// A removed route cannot make a previously accepted Choice key fall
 		// back to the retired classification path.
@@ -411,8 +429,9 @@ func (p workbenchChatTurnRoutes) routeChoice(ctx context.Context, scope aiworkbe
 }
 
 func (p workbenchChatTurnRoutes) choiceTurn(ctx context.Context, command aiworkbench.StoreRouteCommand) aiworkbench.ChatTurnCommand {
-	if command.State == string(aiworkbench.PlanningReadyToDispatch) && p.app.agent != nil && p.app.agent.config.Ledger != nil {
-		fact, err := p.app.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
+	router, ok := p.app.storeRoute.Gateway.(*workbenchStoreRouter)
+	if command.State == string(aiworkbench.PlanningReadyToDispatch) && ok && router.invocationLedger != nil {
+		fact, err := router.invocationLedger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
 		if err == nil && fact.TenantID == command.Scope.OrganizationID && fact.UserID == command.Scope.ActorID &&
 			fact.InvocationID == command.InvocationID && fact.InputHash == command.InputHash && fact.MemberID == command.MemberID && fact.IsDirectStoreRouteDecision() {
 			command.State = string(aiworkbench.PlanningUnknown)

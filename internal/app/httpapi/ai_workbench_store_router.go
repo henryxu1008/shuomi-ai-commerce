@@ -3,12 +3,15 @@ package httpapi
 import (
 	"context"
 
+	"gorm.io/gorm"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
+	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 )
 
 // workbenchStoreRouter is the trusted bridge between Chat and the existing
@@ -22,6 +25,10 @@ type workbenchStoreRouter struct {
 	choice              storeRouteChoiceResolver
 	choiceExecutor      *governed.Executor
 	choiceOrganizations map[string]bool
+	choiceIntentOnly    bool
+	invocationLedger    ProductAgentInvocationLedger
+	points              *resourceadapter.GormModelInvocationRepository
+	pointAccountingDB   *gorm.DB
 }
 
 type gatedStoreRouteText struct {
@@ -152,24 +159,24 @@ func (p *workbenchStoreRouter) Decide(ctx context.Context, command aiworkbench.S
 }
 
 func (p *workbenchStoreRouter) VerifySettled(ctx context.Context, command aiworkbench.StoreRouteCommand) error {
-	if p == nil || p.app == nil || p.app.agent == nil || p.app.agent.config.Ledger == nil || p.app.agent.points == nil {
+	if p == nil || p.invocationLedger == nil || p.points == nil {
 		return aiworkbench.ErrUnavailable
 	}
 	if _, ok := storeRouteChoiceProfile(command); ok {
-		fact, err := p.app.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
+		fact, err := p.invocationLedger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
 		if err != nil || fact.Outcome != aicapability.InvocationSucceeded || fact.OutputHash == "" {
 			return aiworkbench.ErrUnavailable
 		}
 		return p.confirmStoreRouteChoice(ctx, command, fact.OutputHash)
 	}
-	return verifyStoreRouteSettlement(ctx, command, p.app.agent.config.Ledger.ReadModelInvocation, p.app.agent.points.InspectModelInvocationReservation)
+	return verifyStoreRouteSettlement(ctx, command, p.invocationLedger.ReadModelInvocation, p.points.InspectModelInvocationReservation)
 }
 
 func (p *workbenchStoreRouter) InvocationExists(ctx context.Context, invocation string) (bool, error) {
-	if p == nil || p.app == nil || p.app.agent == nil || p.app.agent.config.Ledger == nil {
+	if p == nil || p.invocationLedger == nil {
 		return false, aiworkbench.ErrUnavailable
 	}
-	reader, ok := p.app.agent.config.Ledger.(interface {
+	reader, ok := p.invocationLedger.(interface {
 		HasInvocationID(context.Context, string) (bool, error)
 	})
 	if !ok {
@@ -179,20 +186,20 @@ func (p *workbenchStoreRouter) InvocationExists(ctx context.Context, invocation 
 }
 
 func (p *workbenchStoreRouter) VerifyDecision(ctx context.Context, command aiworkbench.StoreRouteCommand, decision aiworkbench.StoreRoute) error {
-	if p == nil || p.app == nil || p.app.agent == nil || p.app.agent.config.Ledger == nil || p.app.agent.points == nil {
+	if p == nil || p.invocationLedger == nil || p.points == nil {
 		return aiworkbench.ErrUnavailable
 	}
 	if _, ok := storeRouteChoiceProfile(command); ok {
 		return p.verifyStoreRouteChoice(ctx, command, decision)
 	}
-	return verifyStoreRouteDecision(ctx, command, decision, p.app.agent.config.Ledger.ReadModelInvocation, p.app.agent.points.InspectModelInvocationReservation)
+	return verifyStoreRouteDecision(ctx, command, decision, p.invocationLedger.ReadModelInvocation, p.points.InspectModelInvocationReservation)
 }
 
 func (p *workbenchStoreRouter) FailureState(ctx context.Context, command aiworkbench.StoreRouteCommand) (aiworkbench.PlanningState, error) {
-	if p == nil || p.app == nil || p.app.agent == nil || p.app.agent.config.Ledger == nil {
+	if p == nil || p.invocationLedger == nil {
 		return "", aiworkbench.ErrUnavailable
 	}
-	fact, err := p.app.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
+	fact, err := p.invocationLedger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
 	if err != nil || fact.TenantID != command.Scope.OrganizationID || fact.UserID != command.Scope.ActorID || fact.MemberID != command.MemberID || fact.InvocationID != command.InvocationID || fact.InputHash != command.InputHash || fact.Operation != routingInvocationOperation(command) {
 		return "", aiworkbench.ErrUnavailable
 	}
@@ -222,7 +229,7 @@ func (p *workbenchStoreRouter) FailureState(ctx context.Context, command aiworkb
 		return "", aiworkbench.ErrUnavailable
 	}
 	if fact.IsChatIntentOpenAIParameterRejection() {
-		if p.app.agent.points == nil || p.app.agent.points.ConfirmChatIntentParameterRejection(ctx, command.Scope.OrganizationID, command.InvocationID) != nil {
+		if p.points == nil || p.points.ConfirmChatIntentParameterRejection(ctx, command.Scope.OrganizationID, command.InvocationID) != nil {
 			return "", aiworkbench.ErrUnavailable
 		}
 		return aiworkbench.PlanningInvalidOutput, nil
@@ -233,15 +240,15 @@ func (p *workbenchStoreRouter) FailureState(ctx context.Context, command aiworkb
 	// A no-dispatch invocation is written before the resource owner finishes
 	// releasing its reservation. The fact alone cannot establish release.
 	if fact.Outcome == aicapability.InvocationFailed && fact.PromptTokens == 0 && fact.CompletionTokens == 0 && fact.TotalTokens == 0 && (fact.ErrorCode == "reservation_failed_before_dispatch" || fact.ErrorCode == "rejected_before_dispatch") {
-		if p.app.agent.points == nil || p.app.agent.points.ConfirmModelInvocationNoDispatchRelease(ctx, command.Scope.OrganizationID, command.InvocationID) != nil {
+		if p.points == nil || p.points.ConfirmModelInvocationNoDispatchRelease(ctx, command.Scope.OrganizationID, command.InvocationID) != nil {
 			return "", aiworkbench.ErrUnavailable
 		}
 		return aiworkbench.PlanningFailedBeforeDispatch, nil
 	}
-	if fact.Outcome != aicapability.InvocationUsageObservedFailed || fact.ErrorCategory != aicapability.ErrorStructuredOutputInvalid || p.app.agent.points == nil {
+	if fact.Outcome != aicapability.InvocationUsageObservedFailed || fact.ErrorCategory != aicapability.ErrorStructuredOutputInvalid || p.points == nil {
 		return "", aiworkbench.ErrUnavailable
 	}
-	reservation, err := p.app.agent.points.InspectModelInvocationReservation(ctx, command.Scope.OrganizationID, command.InvocationID)
+	reservation, err := p.points.InspectModelInvocationReservation(ctx, command.Scope.OrganizationID, command.InvocationID)
 	if err != nil || reservation.OrganizationID != command.Scope.OrganizationID || reservation.InvocationID != command.InvocationID || reservation.MemberID != command.MemberID || reservation.State != "committed" || reservation.SettledAt == nil || reservation.SettledAt.IsZero() {
 		return "", aiworkbench.ErrUnavailable
 	}

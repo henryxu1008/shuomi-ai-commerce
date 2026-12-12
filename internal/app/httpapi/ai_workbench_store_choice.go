@@ -9,8 +9,11 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
+	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 )
 
 const storeRouteChoiceSnapshotVersion = "store-route-choice-profile-v1"
@@ -99,7 +102,7 @@ func (p *workbenchStoreRouter) admitStoreRouteChoice(ctx context.Context, scope 
 }
 
 func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, command aiworkbench.StoreRouteCommand, profile aicapability.ModelProfile) (aiworkbench.StoreRoute, error) {
-	if p.choice == nil || p.choiceExecutor == nil || p.app.agent == nil {
+	if p.choice == nil || p.choiceExecutor == nil || p.pointAccountingDB == nil {
 		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
 	}
 	scope := command.Scope
@@ -115,7 +118,7 @@ func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, comma
 			if err := p.Authorize(ctx, scope, command.ConversationID, command.MemberID); err != nil {
 				return err
 			}
-			points, err := p.app.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
+			points, err := availableModelPoints(ctx, p.pointAccountingDB, agent.ExecutionIdentity{
 				OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: command.MemberID,
 			})
 			if err != nil || points <= 0 {
@@ -139,10 +142,10 @@ func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, comma
 }
 
 func (p *workbenchStoreRouter) confirmStoreRouteChoice(ctx context.Context, command aiworkbench.StoreRouteCommand, outputHash string) error {
-	if p.app.agent.points == nil {
+	if p.points == nil {
 		return aiworkbench.ErrUnavailable
 	}
-	_, err := p.app.agent.points.ReadStoreRouteDecisionSettlement(ctx, command.Scope.OrganizationID,
+	_, err := p.points.ReadStoreRouteDecisionSettlement(ctx, command.Scope.OrganizationID,
 		command.Scope.ActorID, command.MemberID, command.InvocationID, command.InputHash, outputHash)
 	return err
 }
@@ -154,4 +157,75 @@ func (p *workbenchStoreRouter) verifyStoreRouteChoice(ctx context.Context, comma
 	}
 	hash := sha256.Sum256([]byte(result.RawOutput))
 	return p.confirmStoreRouteChoice(ctx, command, hex.EncodeToString(hash[:]))
+}
+
+// StoreRouteChoiceRuntimeDependencies supplies the existing application owners
+// when Chat intent classification runs without Product Agent execution.
+type StoreRouteChoiceRuntimeDependencies struct {
+	Ledger           ProductAgentInvocationLedger
+	PlatformChannels *qualified.PlatformChannels
+}
+
+type storeRouteResourceAuthorizer struct{ app *aiWorkbenchApplication }
+
+func (a storeRouteResourceAuthorizer) AuthorizeModelInvocation(ctx context.Context, fact aicapability.InvocationRecord) error {
+	identity, err := a.app.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchChatUse)
+	if err != nil || !fact.IsDirectStoreRouteDecision() || identity.TenantID != fact.TenantID ||
+		identity.UserID != fact.UserID || identity.EffectiveMemberID != fact.MemberID {
+		return aiworkbench.ErrNotFound
+	}
+	return nil
+}
+
+func (p *workbenchStoreRouter) configureIntentOnlyChoice(cfg AIWorkbenchDependencies) error {
+	owners := cfg.StoreRouteChoiceRuntime
+	if owners.Ledger == nil || owners.PlatformChannels == nil || cfg.storeRouteChoiceAccountingDB == nil {
+		return aiworkbench.ErrUnavailable
+	}
+	points, err := resourceadapter.NewGormModelInvocationRepository(cfg.storeRouteChoiceAccountingDB,
+		resourceadapter.TransactionConfig{}, owners.Ledger, storeRouteResourceAuthorizer{app: p.app})
+	if err != nil {
+		return err
+	}
+	p.invocationLedger, p.points, p.pointAccountingDB = owners.Ledger, points, cfg.storeRouteChoiceAccountingDB
+	if err := p.configureChoice(cfg, owners.PlatformChannels, governed.NewBoundedAdmission()); err != nil {
+		return err
+	}
+	owners.Ledger.SetUsageSettler(points)
+	return nil
+}
+
+func (p *workbenchStoreRouter) configureChoice(cfg AIWorkbenchDependencies, channels *qualified.PlatformChannels, admission *governed.BoundedAdmission) error {
+	if cfg.StoreRouteChoice != nil {
+		binding := *cfg.StoreRouteChoice
+		if !binding.Valid() {
+			return aiworkbench.ErrUnavailable
+		}
+		// Keep the configured scope selected even if its sender is unavailable.
+		p.choiceOrganizations = make(map[string]bool, len(binding.Organizations))
+		for _, org := range binding.Organizations {
+			p.choiceOrganizations[org] = true
+		}
+		transport := cfg.storeRouteChoiceOfflineTransport
+		authorize := cfg.AuthorizeBailianStoreRouteChoice
+		if binding.SystemOne != nil && authorize != nil {
+			evidence := *binding.SystemOne
+			binding.SystemOne = &evidence
+			transport = governed.NewRegisteredChannelTransport()
+		}
+		p.choice = func(ctx context.Context, org string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
+			if binding.SystemOne != nil && authorize != nil {
+				if err := authorize(ctx, org, *binding.SystemOne); err != nil {
+					return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, err
+				}
+			}
+			return channels.QualifyStoreRouteChoice(ctx, org, binding)
+		}
+		if transport != nil {
+			p.choiceExecutor = &governed.Executor{
+				Ledger: p.invocationLedger, Admission: admission, BaseTransport: transport,
+			}
+		}
+	}
+	return nil
 }

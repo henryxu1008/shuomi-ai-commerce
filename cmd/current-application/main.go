@@ -366,6 +366,15 @@ func execute() error {
 			if features.AIWorkbench != nil && features.AIWorkbench.Enabled {
 				chat := httpapi.AIWorkbenchDependencies{Search: features.Search, ChatTurnsEnabled: features.AIWorkbench.ChatTurnsEnabled, DB: features.AIWorkbenchDB, PlanningTextPolicies: features.AIWorkbench.PlanningTextPolicies, StoreRouteTextPolicies: features.AIWorkbench.StoreRouteTextPolicies, ChatIntentTextPolicies: features.AIWorkbench.ChatIntentTextPolicies, ConversationOnly: features.AIWorkbench.ConversationOnly, ContentTasks: features.AIWorkbench.ContentTasks, AllowedOrganizationIDs: features.AIWorkbench.AllowedOrganizationIDs}
 				chat.StoreRouteChoice = features.AIWorkbench.StoreRouteChoice
+				if chat.StoreRouteChoice != nil && features.ProductAgent != nil && !features.ProductAgent.Enabled {
+					ledger, err := aistore.NewStartupInvocationRecorder(ctx, features.ProductAgentDB)
+					if err != nil {
+						return nil, err
+					}
+					chat.StoreRouteChoiceRuntime = &httpapi.StoreRouteChoiceRuntimeDependencies{
+						Ledger: ledger, PlatformChannels: features.PlatformChannels,
+					}
+				}
 				if storage := features.ChatImageStorage; storage != nil {
 					chat.ChatImages = &httpapi.ChatImageStorage{Objects: storage.Objects, Capacity: storage.Capacity, Namespace: storage.Namespace}
 				}
