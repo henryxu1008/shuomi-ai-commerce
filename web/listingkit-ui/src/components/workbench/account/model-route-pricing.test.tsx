@@ -965,3 +965,57 @@ it("publishes the confirmed Chat purpose as a platform administrator and recover
  expect(fetch.mock.calls.filter(([url])=>url===path+"/publish")).toHaveLength(1);
  expect(fetch.mock.calls.some(([url,init])=>url===path+"/receipts/"+key&&!init?.method)).toBe(true);
 });
+
+it("withdraws an existing Chat approval without a current target and recovers the original receipt", async () => {
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+ state.context.effectiveMemberId="member-a";
+ state.context.permissions=["listingkit.platform_admin"];
+ const fetch=fixture(), fallback=fetch.getMockImplementation()!;
+ const path="/api/model-route-pricing/platform-store-route-choice";
+ const approval={enabled:true,organizationId:"org-a",operation:"aiworkbench_store_route",capability:"decision",model:"decision-model",
+  region:"cn-beijing",adapter:"bailian-systemone",usageVersion:"bailian-systemone-input-v1",
+  connectionId:"uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",credentialVersion:"credential-reference",account:"beijing-payer",
+  endpointDigest:"a".repeat(64),priceId:"beijing-systemone",priceVersion:"expired-price",validUntil:"2025-01-01T00:00:00Z"};
+ let key="", withdrawn=false, receiptMatches=false;
+ fetch.mockImplementation(async(url,init={})=>{
+  if(url===path)return Response.json({organizationId:"org-a",revision:withdrawn?"withdrawal-v1":"approval-v1",
+   result:withdrawn?{enabled:false}:approval,target:null});
+  if(url===path+"/publish"){
+   key=new Headers(init.headers).get("Idempotency-Key")!;
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member-a",expectedRevision:"approval-v1",enabled:false});
+   withdrawn=true;
+   throw new Error("lost withdrawal response");
+  }
+  if(url===path+"/receipts/"+key)return Response.json({organizationId:"org-a",actorId:"maintainer",requestKey:key,
+   revision:"withdrawal-v1",parentRevision:receiptMatches?"approval-v1":"another-approval",result:{enabled:false}});
+  return fallback(url,init);
+ });
+ const user=userEvent.setup();
+ const reader=mount(true,"platform");
+ await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await screen.findByText(/当前批准适用企业/);
+ expect(screen.queryByRole("button",{name:"撤回用途批准"})).not.toBeInTheDocument();
+ reader.unmount();
+ state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];
+ const admin=mount(true,"platform");
+ await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"撤回用途批准"}));
+ const dialog=await screen.findByRole("dialog",{name:"确认撤回用途批准"});
+ expect(within(dialog).getByText("expired-price")).toBeVisible();
+ await user.click(within(dialog).getByRole("button",{name:"确认撤回"}));
+ expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
+ admin.unmount();
+
+ mount(true,"platform");
+ await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"查询本次撤回结果"}));
+ expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
+ expect(screen.queryByText("撤回回执")).not.toBeInTheDocument();
+ receiptMatches=true;
+ await user.click(screen.getByRole("button",{name:"查询本次撤回结果"}));
+ expect(await screen.findByText("撤回回执")).toBeVisible();
+ expect(screen.getByText("withdrawal-v1")).toBeVisible();
+ expect(fetch.mock.calls.filter(([url])=>url===path+"/publish")).toHaveLength(1);
+ expect(fetch.mock.calls.filter(([url,init])=>url===path+"/receipts/"+key&&!init?.method)).toHaveLength(2);
+});

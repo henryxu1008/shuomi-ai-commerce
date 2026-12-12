@@ -1,7 +1,8 @@
 import {z} from "zod";
 import {publicSearchEndpoint} from "../contracts/web-search";
-import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,
- selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,storeRouteChoiceApprovalPath} from "../contracts/platform-model-channels";
+import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,matchesStoreRouteChoiceApprovalReceipt,
+ publishStoreRouteChoiceApproval,selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,
+ storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -110,7 +111,9 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
     const expectedReference=body?JSON.parse(body).verificationReference:requestedVerification;
     if(result?.mode!==sellerMode||(expectedReference&&result.verificationReference!==expectedReference))throw new Error();
    }
-   if(purposeApproval&&body&&parsed.targetVersion!==JSON.parse(body).expectedTargetVersion)throw new Error();
+   if(purposeApproval&&body&&!matchesStoreRouteChoiceApprovalReceipt(
+    storeRouteChoiceApprovalReceipt.parse(parsed),publishStoreRouteChoiceApproval.parse(JSON.parse(body)),
+   ))throw new Error();
    if(body&&"reference" in parsed){
     const sent=JSON.parse(body);
     if(JSON.stringify(parsed.reference)!==JSON.stringify(sent.reference)||("purpose" in parsed&&parsed.purpose!==sent.purpose))throw new Error();

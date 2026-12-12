@@ -311,3 +311,28 @@ it("rejects untrusted purpose approval writes before they reach the native owner
  expect((await proxyModelRoutePricing(request({...input,enabled:false},{},post),"token","maintainer")).status).toBe(400);
  expect(fetch).not.toHaveBeenCalled();
 });
+
+it("withdraws only the confirmed approval and reads the original withdrawal receipt", async () => {
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const post=purposePath+"/publish";
+ const input={expectedRevision:"approval-v1",expectedMemberId:"member",enabled:false};
+ const response={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"withdrawal-v1",
+  parentRevision:input.expectedRevision,result:{enabled:false,validUntil:"0001-01-01T00:00:00Z"}};
+ const proxy=(req:Request)=>proxyModelRoutePricing(req,"token","maintainer");
+ expect((await proxy(request(input,{Origin:"https://other.test"},post))).status).toBe(403);
+ expect((await proxy(request(input,{purpose:"prefetch"},post))).status).toBe(403);
+ expect((await proxy(request({...input,expectedRevision:"NONE"},{},post))).status).toBe(400);
+ expect((await proxy(request({...input,expectedTargetVersion:purposeVersion},{},post))).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json({...response,parentRevision:"another-approval"}));
+ expect(await (await proxy(request(input,{},post))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json({organizationId:response.organizationId,actorId:response.actorId,
+  requestKey:response.requestKey,revision:"approval-v2",targetVersion:purposeVersion,result:purposeApproval}));
+ expect(await (await proxy(request(input,{},post))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json(response));
+ expect((await proxy(request(input,{},post))).status).toBe(200);
+ expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual(input);
+ expect(new Headers(fetch.mock.calls[2][1].headers).get("Idempotency-Key")).toBe("original");
+ fetch.mockResolvedValueOnce(Response.json(response));
+ expect(await (await proxy(request(undefined,{},purposePath+"/receipts/original","GET"))).json()).toEqual(response);
+});
