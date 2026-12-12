@@ -125,3 +125,50 @@ func TestBailianProductPlanningVerificationUsesExactWireAndChecksTerminalEvidenc
 		})
 	}
 }
+
+func TestSharedBailianMetersTrustedCappedOverrunWithoutPassing(t *testing.T) {
+	transport := bailianVerificationRoundTrip(func(*http.Request) (*http.Response, error) {
+		raw := `{"id":"overrun","model":"qwen4-max","store":false,"background":false,"service_tier":"default","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"input_tokens":77,"output_tokens":60,"total_tokens":137}}`
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(raw))}, nil
+	})
+	endpoint := "https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	handoffs := 0
+	probe := VerifySharedBailian(t.Context(), endpoint, "fixture", false, false, true, "", transport, func(_ context.Context, wire string) error {
+		handoffs++
+		if len(wire) != 64 {
+			t.Fatalf("wire digest length %d", len(wire))
+		}
+		return nil
+	})
+	if !probe.Sent || probe.Passed || !probe.Metered.Known || probe.Metered.CompletionTokens != 60 || handoffs != 1 {
+		t.Fatalf("shared capped overrun evidence: %+v, handoffs %d", probe, handoffs)
+	}
+	legacy := verifyBailianResponse(t.Context(), endpoint, "fixture", true, false, transport, func(context.Context) error { return nil })
+	if !legacy.Sent || legacy.Passed || legacy.UsageKnown || legacy.Metered.Known {
+		t.Fatalf("legacy cap behavior changed: %+v", legacy)
+	}
+}
+
+func TestSharedBailianWithoutClaimNeverReachesTransport(t *testing.T) {
+	calls := 0
+	transport := bailianVerificationRoundTrip(func(*http.Request) (*http.Response, error) {
+		calls++
+		return nil, fmt.Errorf("test handoff")
+	})
+	probe := VerifySharedBailian(t.Context(), "https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "fixture",
+		false, false, false, "", transport, nil)
+	claim := func(context.Context, string) error {
+		t.Fatal("an incomplete shared probe must stop before claiming")
+		return nil
+	}
+	withoutTransport := VerifySharedBailian(t.Context(), "https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "fixture",
+		false, false, false, "", nil, claim)
+	withoutContext := VerifySharedBailian(nil, "https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "fixture",
+		false, false, false, "", transport, claim)
+	if withoutTransport.Sent || withoutContext.Sent {
+		t.Fatal("an incomplete shared probe reached the transport")
+	}
+	if calls != 0 || probe.Sent {
+		t.Fatalf("missing claim caused %d handoffs: %+v", calls, probe)
+	}
+}

@@ -167,6 +167,7 @@ type GuardConfig struct {
 	visionText                 *boundVisionText    `json:"-"`
 	responsesInput             *boundVisionText    `json:"-"`
 	approvedResponseWireDigest string
+	platformProbeMetering      bool
 	skillAuthoringDirectOpenAI bool
 	nativeProductContentDigest *atomic.Pointer[string]
 	nativeBailianTitleDigest   *string
@@ -199,6 +200,7 @@ type GuardedClient struct {
 	endpoint                       *url.URL
 	base                           http.RoundTripper
 	finalGate                      func(context.Context) error
+	bailianVerificationWireGate    func(context.Context, string) error
 	sent                           atomic.Bool
 	sendMu                         sync.Mutex
 	mu                             sync.Mutex
@@ -468,6 +470,12 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		g.sendMu.Unlock()
 		diagnostic.emit(req.Context(), "final_gate", "rejected_before_handoff")
 		return nil, errors.Join(ErrNotDispatched, err)
+	}
+	if g.bailianVerificationWireGate != nil {
+		if err := g.bailianVerificationWireGate(req.Context(), responseWireDigest(body)); err != nil {
+			g.sendMu.Unlock()
+			return nil, errors.Join(ErrNotDispatched, err)
+		}
 	}
 	if !g.sent.CompareAndSwap(false, true) {
 		g.sendMu.Unlock()
