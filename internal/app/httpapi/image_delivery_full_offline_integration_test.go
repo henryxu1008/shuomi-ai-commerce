@@ -581,6 +581,7 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	}
 	selectionCatalog := &offlineImagePurposeCatalog{}
 	selectionCatalog.current.Store(&currentPair)
+	selectionCatalog.consumerReady.Store(true)
 	replacementPlanning := currentPair
 	planningProfile := *currentPair.Planning.Text
 	planningProfile.RoutingPolicyVersion = "fixture-vision-v2"
@@ -775,6 +776,26 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	taskKey := uuid.NewString()
 	start := deliveryRequestBody{TaskKey: taskKey, Count: &count, Basis: &basis,
 		Consent: &aiworkbench.AutonomousImageConsent{UseAvailablePoints: true, SingleFill: true, Brief: offlineDeskDirection}}
+	if !t.Run("missing image purpose consumer closes new authorizations", func(t *testing.T) {
+		selectionCatalog.consumerReady.Store(false)
+		defer selectionCatalog.consumerReady.Store(true)
+		planningQueue.failBeforeStart.Store(true)
+		defer planningQueue.failBeforeStart.Store(false)
+		denied := start
+		denied.TaskKey = uuid.NewString()
+		require.Equal(t, http.StatusNotFound, request(http.MethodPost, "/start", denied).Code)
+		var tasks int64
+		require.NoError(t, db.Table("ai_workbench.business_tasks").
+			Where("organization_id = ? AND owner_user_id = ? AND execution_request_key = ?", organization, identity.UserID, denied.TaskKey).
+			Count(&tasks).Error)
+		require.Zero(t, tasks)
+		require.Nil(t, planningQueue.unsubmitted.Load())
+		require.Zero(t, fixture.vision.Load())
+		require.Zero(t, fixture.sends.Load())
+		assertOfflineImageDebits(t, db, organization, 0, 0)
+	}) {
+		t.FailNow()
+	}
 	require.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, "/start", start).Code)
 	started := readView(request(http.MethodPost, "/start", start))
 	require.NotEmpty(t, started.TaskID)
@@ -799,6 +820,21 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	require.NoError(t, err)
 	require.Equal(t, imagetemporal.ProductImagePlanningBlocked, state)
 	require.Zero(t, fixture.vision.Load())
+	if !t.Run("loss of image purpose consumer stops a queued task before claim", func(t *testing.T) {
+		selectionCatalog.consumerReady.Store(false)
+		defer selectionCatalog.consumerReady.Store(true)
+		state, err := fixture.runtime.processWorkerImagePlanning(ctx, productImagePlanningJob(task, frozen))
+		require.Empty(t, state)
+		require.ErrorIs(t, err, errWorkerImagePlanningRetry)
+		exists, err := ledger.HasInvocationID(ctx, aiworkbench.ImagePlanningInvocationID(task.ID))
+		require.NoError(t, err)
+		require.False(t, exists)
+		require.Zero(t, fixture.vision.Load())
+		require.Zero(t, fixture.sends.Load())
+		assertOfflineImageDebits(t, db, organization, 0, 0)
+	}) {
+		t.FailNow()
+	}
 	chain1StartWorker(t, driver, activity)
 	var run imageagent.RunProjection
 	var last string
@@ -1185,11 +1221,13 @@ func assertOfflineImageTaskActions(t *testing.T, db *gorm.DB, task, authorizatio
 type offlineImagePurposeCatalog struct {
 	httpSharedCatalogFixture
 	current atomic.Pointer[routeconfig.ImagePurposePair]
+	// Test availability of the trusted consumer independently of publication changes.
+	consumerReady atomic.Bool
 }
 
 func (c *offlineImagePurposeCatalog) QualifiedImagePurposePair(_ context.Context, org string) (routeconfig.ImagePurposePair, error) {
 	pair := c.current.Load()
-	if pair == nil || pair.Planning.OrganizationID != org || pair.SingleFill.OrganizationID != org {
+	if !c.consumerReady.Load() || pair == nil || pair.Planning.OrganizationID != org || pair.SingleFill.OrganizationID != org {
 		return routeconfig.ImagePurposePair{}, routeconfig.ErrNeedsConfiguration
 	}
 	return *pair, nil
