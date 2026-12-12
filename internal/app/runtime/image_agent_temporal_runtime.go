@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"os"
@@ -30,13 +31,14 @@ const (
 
 // FullImageSetDependencies keeps the SDK client at the runtime assembly boundary.
 type FullImageSetDependencies struct {
-	ChannelCredentials   channelcredential.SecretReader
-	CurrentImagePolicies d.SharedCategoryReader
-	AssetDB              *gorm.DB
-	WorkerDB             *gorm.DB
-	WorkerConfig         *config.Config
-	Client               sdkclient.Client
-	Worker               *ImageAgentWorker
+	ChannelCredentials        channelcredential.SecretReader
+	CurrentImagePolicies      d.SharedCategoryReader
+	SharedImagePlanningPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
+	AssetDB                   *gorm.DB
+	WorkerDB                  *gorm.DB
+	WorkerConfig              *config.Config
+	Client                    sdkclient.Client
+	Worker                    *ImageAgentWorker
 }
 
 type ImageAgentTemporalDependencies struct {
