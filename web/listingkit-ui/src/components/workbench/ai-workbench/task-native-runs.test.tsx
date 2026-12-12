@@ -17,6 +17,8 @@ const image={runId,contextKind:"supply",contextId:objectId,status:"completed",ta
 let client:QueryClient;
 const tree=(ownProduct=true)=> <QueryClientProvider client={client}><BusinessTaskPage {...{nativeRunsAvailable:true,nativeRunDestinations:{ownProduct}}} /></QueryClientProvider>;
 beforeEach(()=>{
+ HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+ HTMLDialogElement.prototype.close = function () { this.open = false; };
  f.summary.mockReset().mockResolvedValue({status:"partial",counts:null,excluded:0,capturedAt:"2026-11-14T00:00:00Z",reasons:["unavailable"]});
  client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  f.context={user:{id:"owner"},effectiveOrganization:{id:"org"},roles:[],permissions:["workbench.agent.read","workbench.agent.use","local_agent.write","listingkit.image_agent.read"],aiWorkbenchAvailable:false};
@@ -33,7 +35,7 @@ it("reads content and image runs with Chat disabled and canUse false",async()=>{
 });
 it("keeps identical run IDs from different owners and opens the exact own-product context",async()=>{
  render(tree());fireEvent.click(await screen.findByRole("button",{name:/商品内容与本地化.*我的水杯/}));
- const detail=screen.getByRole("region",{name:"任务详情"});
+ const detail=screen.getByRole("dialog",{name:"任务详情"});
  expect(within(detail).getByRole("link",{name:"打开原业务工作区"})).toHaveAttribute("href",expect.stringContaining(`/workbench/data/mine/own/${objectId}/optimize?`));
  expect(screen.getByRole("button",{name:/商品图片.*图片运行已完成/})).toBeVisible();
 });
