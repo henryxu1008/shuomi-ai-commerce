@@ -132,7 +132,7 @@ func snapshotViewWithTextCheck(row snapshotRow, checkText func(agentconfig.Snaps
 			return v, agentconfig.ErrUnavailable
 		}
 	}
-	if v.ID != row.ID || v.Scope.OrganizationID != row.OrganizationID || v.Scope.ActorID != row.ActorID || v.AgentID != row.AgentID || v.AgentVersion != row.AgentVersion || v.Epoch != decimal(row.ActivationEpoch) || v.AgentRevision != decimal(row.AgentRevision) || v.Request.Binding.ContextKind != row.ContextKind || v.Request.Binding.ContextID != row.ContextID || v.Request.Key != row.RequestKey || !checkText(v) || !v.Request.Limits.Valid() || !agent.ValidGoalSummary(v.Request.GoalSummary) || v.ExecutionModelProfile.Validate() != nil {
+	if v.ID != row.ID || v.Scope.OrganizationID != row.OrganizationID || v.Scope.ActorID != row.ActorID || v.AgentID != row.AgentID || v.AgentVersion != row.AgentVersion || v.Epoch != decimal(row.ActivationEpoch) || v.AgentRevision != decimal(row.AgentRevision) || v.Request.Binding.ContextKind != row.ContextKind || v.Request.Binding.ContextID != row.ContextID || v.Request.Key != row.RequestKey || !checkText(v) || !v.Request.ValidExecutionLimits() || !agent.ValidGoalSummary(v.Request.GoalSummary) || v.ExecutionModelProfile.Validate() != nil {
 		return v, agentconfig.ErrUnavailable
 	}
 	v.Digest = row.Digest
@@ -173,6 +173,12 @@ func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
 	case "":
 	case agent.RuntimeADKV1:
 		if v.AgentID != agentconfig.ContentAgentID || !agentconfig.ProjectContentADKEligible(v.Request) {
+			return false
+		}
+	case agent.RuntimeADKNativeTitleV1:
+		if v.AgentID != agentconfig.ContentAgentID || v.AgentVersion != agentconfig.ContentAgentVersion ||
+			v.ImageAnalysis != nil || v.Template != nil || v.KnowledgeBaseID != "" || v.TextAllocationVersion != "" ||
+			!agentconfig.NativeTitleWorkbenchRequest(v.Request) || !agentconfig.NativeTitleProfile(v.ExecutionModelProfile) {
 			return false
 		}
 	case agent.RuntimeADKV2:
@@ -234,8 +240,20 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	}
 	identity := agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}
 	modeRevision, modeErr := agentconfig.ParseModeRevision(c.ExpectedModeRevision)
-	if !identity.Valid() || modeErr != nil || !c.Request.ModeSnapshotRef.Absent() || c.Request.RuntimeVersion != "" {
+	nativeTitle := c.Request.RuntimeVersion == agent.RuntimeADKNativeTitleV1
+	if !identity.Valid() || modeErr != nil || !c.Request.ModeSnapshotRef.Absent() || c.Request.RuntimeVersion != "" && !nativeTitle {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
+	}
+	var nativeTitleContext agent.WorkbenchContextRef
+	var nativeTitleLimits agent.Limits
+	if nativeTitle {
+		if c.AgentID != agentconfig.ContentAgentID || c.ImageAnalysis != nil || c.Template != nil || c.KnowledgeBaseID != "" ||
+			c.TextAllocationVersion != "" || c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) ||
+			c.FrozenTextBudget != (aicapability.TextBudgetRequest{}) || !agentconfig.NativeTitleWorkbenchRequest(c.Request) || !agentconfig.NativeTitleProfile(c.ExecutionModelProfile) {
+			return agentconfig.Snapshot{}, agentconfig.ErrInvalid
+		}
+		nativeTitleContext = c.Request.WorkbenchContextRef
+		nativeTitleLimits = c.Request.Limits
 	}
 	if !unifiedADKConfiguration(c.AgentID, c.AgentVersion, c.ImageAnalysis) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
@@ -250,7 +268,7 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	if c.AgentID == agentconfig.SelectionAgentID && (c.AgentVersion != agentconfig.SelectionAgentVersion || c.Template != nil || c.KnowledgeBaseID != "" || !validSelectionTextProfile(c.ExecutionModelProfile)) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
-	if !scopeOK(c.Scope) || !agentconfig.UUID(c.Request.Key) || !c.Request.Binding.Valid() || !validTextConfigurationRequest(c.AgentID, c.Request) || !agent.ValidID(c.AgentID) || !agent.ValidID(c.AgentVersion) || !c.Request.Limits.Valid() || !agent.ValidGoalSummary(c.Request.GoalSummary) || !agent.ValidID(c.Request.PolicyVersion) || !agent.ValidID(c.Request.PromptVersion) || !c.Request.ContextSnapshotRef.Absent() || !c.Request.ConfigurationSnapshotRef.Absent() || c.ExecutionModelProfile.Validate() != nil || (c.KnowledgeBaseID != "" && !agentconfig.UUID(c.KnowledgeBaseID)) {
+	if !scopeOK(c.Scope) || !agentconfig.UUID(c.Request.Key) || !c.Request.Binding.Valid() || !validTextConfigurationRequest(c.AgentID, c.Request) || !agent.ValidID(c.AgentID) || !agent.ValidID(c.AgentVersion) || !c.Request.ValidExecutionLimits() || !agent.ValidGoalSummary(c.Request.GoalSummary) || !agent.ValidID(c.Request.PolicyVersion) || !agent.ValidID(c.Request.PromptVersion) || !c.Request.ContextSnapshotRef.Absent() || !c.Request.ConfigurationSnapshotRef.Absent() || c.ExecutionModelProfile.Validate() != nil || (c.KnowledgeBaseID != "" && !agentconfig.UUID(c.KnowledgeBaseID)) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if !validProjectSellingPointsConfiguration(c.AgentID, c.Request, c.ExecutionModelProfile, c.KnowledgeBaseID, c.Template) ||
@@ -296,12 +314,14 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		TextAllocationVersion          string                            `json:",omitempty"`
 		FrozenTextBudget               aicapability.TextBudgetRequest    `json:",omitzero"`
 		EstimatedTextApproval          string                            `json:",omitempty"`
+		NativeTitleContext             agent.WorkbenchContextRef         `json:",omitzero"`
+		NativeTitleLimits              agent.Limits                      `json:",omitzero"`
 		MemberID, ExpectedModeRevision string
 		ContentSelection               reviewproposal.ContentSelection         `json:",omitzero"`
 		SkillVersionRef                agent.SkillVersionRef                   `json:",omitzero"`
 		ScriptDescriptor               agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis                  *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
-	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.TextAllocationVersion, c.FrozenTextBudget, c.Request.EstimatedTextApproval, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
+	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.TextAllocationVersion, c.FrozenTextBudget, c.Request.EstimatedTextApproval, nativeTitleContext, nativeTitleLimits, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
 	if e != nil {
 		return agentconfig.Snapshot{}, e
 	}
@@ -369,8 +389,14 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		}
 		request := c.Request
 		request.ModeSnapshotRef = mode.Ref()
-		request.RuntimeVersion = agent.RuntimeADKV2
-		if c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
+		if nativeTitle {
+			if mode.Mode != agent.ModeDefault {
+				return agent.ErrManualReviewRequired
+			}
+		} else {
+			request.RuntimeVersion = agent.RuntimeADKV2
+		}
+		if !nativeTitle && c.AgentID == agentconfig.ContentAgentID && mode.Mode == agent.ModeDefault &&
 			c.Template == nil && c.KnowledgeBaseID == "" && agentconfig.DirectOwnTitleADKEligible(request) {
 			request.RuntimeVersion = agent.RuntimeADKFixedReadV2
 			request.Limits.ModelCalls = 1
@@ -510,6 +536,13 @@ func (s *Store) Match(ctx context.Context, c agentconfig.StartCommand, ref agent
 		ScriptDescriptor agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis    *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
 	}{c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
+	storedNativeTitle := snap.Request.RuntimeVersion == agent.RuntimeADKNativeTitleV1
+	requestedNativeTitle := c.Request.RuntimeVersion == agent.RuntimeADKNativeTitleV1
+	if storedNativeTitle != requestedNativeTitle || storedNativeTitle &&
+		(snap.Request.WorkbenchContextRef != c.Request.WorkbenchContextRef || snap.ExecutionModelProfile != c.ExecutionModelProfile ||
+			snap.Request.ManualReviewOnly != c.Request.ManualReviewOnly || snap.Request.Limits != c.Request.Limits) {
+		return snap, agentconfig.ErrConflict
+	}
 	if a != b || snap.AgentID != c.AgentID || snap.AgentVersion != c.AgentVersion || snap.Request.Key != c.Request.Key || snap.MemberID != c.MemberID || snap.ExpectedModeRevision != c.ExpectedModeRevision || snap.DynamicTextCapacity != c.DynamicTextCapacity ||
 		snap.TextAllocationVersion != c.TextAllocationVersion || snap.FrozenTextBudget != c.FrozenTextBudget ||
 		snap.Request.EstimatedTextApproval != c.Request.EstimatedTextApproval || !snap.Request.ModeSnapshotRef.Valid() {

@@ -119,10 +119,11 @@ type Scope struct{ OrganizationID, ActorID string }
 type RuntimeVersion string
 
 const (
-	RuntimeADKV1          RuntimeVersion = "eino-adk-v1"
-	RuntimeADKV2          RuntimeVersion = "eino-adk-v2"
-	RuntimeADKFixedReadV1 RuntimeVersion = "eino-adk-fixed-read-v1"
-	RuntimeADKFixedReadV2 RuntimeVersion = "eino-adk-fixed-read-v2"
+	RuntimeADKV1            RuntimeVersion = "eino-adk-v1"
+	RuntimeADKV2            RuntimeVersion = "eino-adk-v2"
+	RuntimeADKNativeTitleV1 RuntimeVersion = "eino-adk-native-title-v1"
+	RuntimeADKFixedReadV1   RuntimeVersion = "eino-adk-fixed-read-v1"
+	RuntimeADKFixedReadV2   RuntimeVersion = "eino-adk-fixed-read-v2"
 )
 
 // UsesFixedReadADK selects the shared fixed pre-read, single-decision runtime.
@@ -330,7 +331,8 @@ type Observation struct {
 	Output               json.RawMessage `json:",omitempty"`
 	AuditStatus          commercetool.AuditStatus
 	ObservedUsage        *ObservedUsage
-	NotDispatched        bool `json:",omitempty"`
+	NotDispatched        bool   `json:",omitempty"`
+	ProviderToolCallID   string `json:",omitempty"`
 }
 
 // RejectedPayload identifies content that was not admitted to the run. Earlier
