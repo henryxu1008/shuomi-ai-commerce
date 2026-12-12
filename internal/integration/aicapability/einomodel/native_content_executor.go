@@ -17,9 +17,10 @@ import (
 // membership, balance and limits. BeforeSend checks the original business
 // command outside the short payer transaction.
 type NativeProductContentAdmission struct {
-	Policy     func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
-	AdmitSpend func(context.Context) error
-	BeforeSend func(context.Context) error
+	Policy                func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
+	AdmitSpend            func(context.Context) error
+	BeforeSend            func(context.Context) error
+	ValidateTitleTerminal func(string) bool
 }
 
 // GenerateNativeProductContent executes one governed round. ADK owns tool
@@ -42,6 +43,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" || input.AgentRunID == "" ||
 		input.OrganizationID == "" || input.ActorID == "" || input.MemberID == "" ||
 		p.BillingMode != aicapability.ModelPlatformPoints || !bailian && p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
+		bailian && admission.ValidateTitleTerminal == nil ||
 		input.Image != nil || len(input.Images) != 0 || input.Budget != (aicapability.TextBudgetRequest{}) ||
 		input.TaskBudget != (aicapability.TextTaskBudget{}) || !ValidRouteProfile(routeProfile, input.Operation) || p.MaximumPromptTokens <= 128 {
 		return nil, ErrNotDispatched
@@ -153,6 +155,9 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		var providerID string
 		message, usage, providerID, err = generateBailianNativeTitleRound(ctx, config, limits, e.BaseTransport, messages, source, finalGate)
 		fact.ProviderRequestID = providerID
+		if err == nil && len(message.ToolCalls) == 0 && !admission.ValidateTitleTerminal(message.Content) {
+			err = ErrInvalid
+		}
 	} else {
 		message, usage, err = GenerateProductContentToolRound(ctx, config, limits, e.BaseTransport, messages, source, finalGate)
 	}
@@ -189,6 +194,11 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	}
 	if settleErr := e.terminal(ctx, fact); settleErr != nil {
 		return nil, errors.Join(ErrOutcomeUnknown, settleErr)
+	}
+	if bailian && err != nil {
+		return &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{
+			PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens,
+		}}}, errors.Join(ErrObservedInvalidSettled, err)
 	}
 	return message, err
 }

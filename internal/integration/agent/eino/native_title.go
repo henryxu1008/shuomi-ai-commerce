@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/cloudwego/eino/adk"
@@ -114,7 +115,8 @@ func (d *adkExecution) generateNativeTitle(ctx context.Context, messages []*sche
 	s.State.History = append(s.State.History, agent.Observation{Step: s.State.Usage.Steps, CallID: in.InvocationID, InvocationID: in.InvocationID})
 	s.State.PendingInvocationID = in.InvocationID
 	msg, err := d.runtime.config.NativeTitle(ctx, cloneModelInput(in), messages, source)
-	if err != nil {
+	observedInvalid := errors.Is(err, agent.ErrModelInvalidOutput)
+	if err != nil && !observedInvalid {
 		if errors.Is(err, agent.ErrModelNotDispatched) {
 			s.State.History[len(s.State.History)-1].NotDispatched = true
 			s.State.PendingInvocationID = ""
@@ -136,7 +138,44 @@ func (d *adkExecution) generateNativeTitle(ctx context.Context, messages []*sche
 	s.State.PendingInvocationID = ""
 	s.State.Usage.ModelCalls++
 	s.State.Usage.Tokens += tokens
+	if observedInvalid {
+		s.stop(agent.StopInvalidOutput)
+		return nil, err
+	}
 	return msg, nil
+}
+
+type nativeTitleTerminal struct {
+	Candidate  *reviewproposal.Candidate
+	Unresolved []string
+}
+
+func parseNativeTitleTerminal(content string) (nativeTitleTerminal, bool) {
+	var result nativeTitleTerminal
+	decoder := json.NewDecoder(strings.NewReader(content))
+	decoder.DisallowUnknownFields()
+	var trailing json.RawMessage
+	valid := len(content) <= agent.MaxModelOutputBytes && decoder.Decode(&result) == nil &&
+		errors.Is(decoder.Decode(&trailing), io.EOF) && (result.Candidate != nil) != (len(result.Unresolved) != 0)
+	return result, valid
+}
+
+// ValidNativeTitleTerminal checks the bounded title response shape. The original
+// Validator still checks evidence and eligibility before creating a Review.
+func ValidNativeTitleTerminal(content string) bool {
+	result, valid := parseNativeTitleTerminal(content)
+	if !valid {
+		return false
+	}
+	if result.Candidate == nil {
+		return !slices.ContainsFunc(result.Unresolved, func(missing string) bool { return strings.TrimSpace(missing) == "" })
+	}
+	candidate := result.Candidate
+	if len(candidate.Changes) != 1 || len(candidate.Warnings) != 0 || len(candidate.Rejections) != 0 {
+		return false
+	}
+	change := candidate.Changes[0]
+	return change.Field == "title" && strings.TrimSpace(change.Value) != "" && len(change.EvidenceIDs) > 0
 }
 
 func (d *adkExecution) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
@@ -173,15 +212,8 @@ func (d *adkExecution) AfterModelRewriteState(ctx context.Context, state *adk.Ch
 		return ctx, state, nil
 	}
 
-	var result struct {
-		Candidate  *reviewproposal.Candidate
-		Unresolved []string
-	}
-	decoder := json.NewDecoder(strings.NewReader(message.Content))
-	decoder.DisallowUnknownFields()
-	var trailing json.RawMessage
-	if len(message.Content) > agent.MaxModelOutputBytes || decoder.Decode(&result) != nil ||
-		!errors.Is(decoder.Decode(&trailing), io.EOF) || (result.Candidate == nil) == (len(result.Unresolved) == 0) {
+	result, valid := parseNativeTitleTerminal(message.Content)
+	if !valid {
 		s.stop(agent.StopInvalidOutput)
 		return ctx, nil, agent.ErrInvalid
 	}

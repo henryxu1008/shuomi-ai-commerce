@@ -10,6 +10,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -353,6 +354,9 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		return ObservedUsage{}, ""
 	}
 	nativeTitle := cfg.nativeBailianTitleDigest != nil
+	if nativeTitle && !agent.ValidID(response.ID) {
+		return ObservedUsage{}, ""
+	}
 	if response.Status != "completed" && response.Status != "incomplete" ||
 		response.Background || response.PreviousResponseID != "" || !nativeTitle && len(response.Tools) != 0 {
 		return ObservedUsage{}, response.ID

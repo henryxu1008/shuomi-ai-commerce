@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
@@ -12,9 +13,13 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
+	einoruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/eino"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	einoplanner "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
@@ -34,6 +39,18 @@ func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.Mo
 		profile.AdapterPolicyVersion = agentconfig.BailianNativeTitlePolicy
 	}
 	return profile
+}
+
+func nativeTitleNeedsSourceDiagnostics(in agent.ModelInput) bool {
+	if len(in.History) == 0 || in.History[0].Tool != canonicalinspect.Definition().Ref ||
+		in.History[0].AuditStatus != commercetool.AuditStatusRecorded {
+		return false
+	}
+	var facts canonicalinspect.Output
+	if json.Unmarshal(in.History[0].Output, &facts) != nil {
+		return false
+	}
+	return slices.ContainsFunc(facts.Diagnostics.Warnings, func(w catalog.Warning) bool { return w.Field == "title" })
 }
 
 func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
@@ -221,12 +238,20 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		}
 		return nil
 	}
+	if agentconfig.BailianNativeTitleProfile(snap.ExecutionModelProfile) &&
+		(len(messages) != 2 || !nativeTitleNeedsSourceDiagnostics(in)) {
+		source = nil
+	}
 	reply, err := executor.GenerateNativeProductContent(ctx, aicapability.TextInputIdentity{
 		OrganizationID: member.OrganizationID, ActorID: member.ActorID, MemberID: member.MemberID, AgentRunID: in.AgentRunID,
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
 	}, messages, source, governed.NativeProductContentAdmission{
 		Policy: a.config.nativeTitleSendPolicy, AdmitSpend: admitSpend, BeforeSend: beforeSend,
+		ValidateTitleTerminal: einoruntime.ValidNativeTitleTerminal,
 	})
+	if errors.Is(err, governed.ErrObservedInvalidSettled) {
+		return reply, errors.Join(agent.ErrModelInvalidOutput, err)
+	}
 	if errors.Is(err, governed.ErrNotDispatched) && !errors.Is(err, governed.ErrOutcomeUnknown) {
 		if errors.Is(err, aicapability.ErrTextInputLimit) {
 			return nil, errors.Join(agent.ErrModelNotDispatched, agent.ErrContentInputLimit, err)

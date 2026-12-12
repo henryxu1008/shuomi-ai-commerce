@@ -42,6 +42,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/materials"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	skill "github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	skillhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/skill/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -166,6 +167,13 @@ func TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger(t *testing.T
 	testProductAgentOwners(t, "content flow chat")
 }
 
+func TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger(t *testing.T) {
+	testProductAgentOwners(t, "content flow chat")
+	for _, scenario := range []string{"invalid tool", "contradictory usage", "settlement ack lost"} {
+		t.Run(scenario, func(t *testing.T) { testProductAgentOwners(t, "content flow chat") })
+	}
+}
+
 func TestPlatformChannelChatUsesConsumerLedger(t *testing.T) {
 	testProductAgentOwners(t, "full runtime content flow chat platform-mini")
 }
@@ -191,7 +199,8 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	directOwnTitle := mode == "own content default"
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
-	nativeBailianTitle := t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger"
+	nativeBailianDiagnostics := strings.HasPrefix(t.Name(), "TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger")
+	nativeBailianTitle := nativeBailianDiagnostics || t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger"
 	nativeTitle := nativeBailianTitle || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
 	managedRuntime := mode == "full runtime content flow chat managed-mini" || managedCompatible || platformRuntime
 	managedTemplate := ""
@@ -234,6 +243,14 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	qwenDaily := nativeBailianTitle || mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
+	if nativeBailianDiagnostics {
+		provider := f.provider
+		f.provider = acquisitionHTTPProviderFunc(func(ctx context.Context, source sourcing.AcquisitionSource) (sourcing.AcquisitionEvidence, error) {
+			evidence, err := provider.Acquire(ctx, source)
+			evidence.Warnings = append(evidence.Warnings, sourcing.SourceWarning{Code: "title_source_incomplete", Field: "title"})
+			return evidence, err
+		})
+	}
 	if unifiedADK && !lowOwnTitleBudget && !strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPConfirmedEvidence") {
 		t.Cleanup(func() {
 			if t.Failed() {
@@ -914,7 +931,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource, qwenShared, dynamicBudget, estimatedBudget)
 	}
 	if nativeBailianTitle {
-		settings.TextTransport = nativeBailianTitleFixtureTransport(t, &calls)
+		settings.TextTransport = nativeBailianTitleFixtureTransport(t, f.owner, &calls, nativeBailianDiagnostics)
 	}
 	var selectSharedPlanning func(testing.TB, string)
 	if sharedPlanning != nil {

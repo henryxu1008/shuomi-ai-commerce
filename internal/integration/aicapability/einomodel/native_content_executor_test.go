@@ -237,6 +237,7 @@ func TestNativeBailianTitleUsesSharedClaimAndObservedUsage(t *testing.T) {
 		BeforeSend: func(context.Context) error { return nil },
 	}
 	messages := []*schema.Message{schema.SystemMessage("Use saved facts."), schema.UserMessage("Draft an English title.")}
+	admission.ValidateTitleTerminal = func(answer string) bool { return answer == "600 mL Travel Tumbler" }
 	message, err := executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
 	require.NoError(t, err, "sends=%d records=%d", sends, len(ledger.records))
 	require.Equal(t, "600 mL Travel Tumbler", message.Content)
