@@ -32,7 +32,7 @@
 
 ## Architecture First 开工准入
 ### Design Basis 分级
-- 每个执行 Issue 必须写 Design Basis：Independent Architecture（新能力、跨域或新高风险边界，独立设计及适用独立评审后明确 IMPLEMENTATION_READY）；Reuse Existing Architecture（已批准合同完整覆盖，引用 owner、调用路径、不变量及不改变边界）；N/A（仅不改变业务运行语义的有界修改，说明理由）。
+- 每个执行 Issue 必须写 Design Basis：Independent Architecture（新能力、新业务流程或新增/改变领域合同及高风险边界；其他风险提示线命中且既有架构不足时也适用；独立设计及适用独立评审后明确 IMPLEMENTATION_READY）；Reuse Existing Architecture（已批准合同完整覆盖，引用 owner、调用路径、不变量及不改变边界）；N/A（纯文档、文案、纯 UI 样式、测试修复、机械重构或行为不变的局部修复，说明不改变业务/状态/权限/持久化/副作用语义的理由）。
 ### Ready 与开工
 - 目标、范围/范围外、依赖、owner、Design Basis 满足方可 Ready。未准入只做只读调查或明确非正式 Spike，不改生产路径、正式 schema/state machine。边界变化升级准入，仅暂停受影响部分。
 - 详细分类、独立设计必填内容、风险提示线及停止条件：[Issue 驱动开发 §3](docs/engineering/issue-driven-development.md#3-architecture-first开工并行和恢复)。
