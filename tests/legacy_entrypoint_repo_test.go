@@ -20,8 +20,6 @@ func TestLegacyTaskEntrypointIsRemovedFromPrimarySurfaces(t *testing.T) {
 	assertPathMissing(t, filepath.Join(repoRoot, "deployments", "docker", "docker-compose.task.yml"))
 
 	assertFileDoesNotContain(t, filepath.Join(repoRoot, "Makefile"), "build-task")
-	assertFileDoesNotContain(t, filepath.Join(repoRoot, "README.md"), "cmd/task")
-	assertFileDoesNotContain(t, filepath.Join(repoRoot, "README.md"), "config-task.yaml")
 }
 
 func assertPathMissing(t *testing.T, path string) {

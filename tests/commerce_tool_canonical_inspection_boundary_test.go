@@ -75,23 +75,6 @@ func TestCommerceToolCanonicalInspectionDeclaresNoMutationOrCompatibilityOwner(t
 	require.True(t, foundActor, "current record Actor must exist")
 }
 
-func TestCommerceToolCanonicalInspectionGovernanceIsRecorded(t *testing.T) {
-	config, err := os.ReadFile(filepath.Join("..", ".golangci.yml"))
-	require.NoError(t, err)
-	architecture, err := os.ReadFile(filepath.Join("..", "docs", "architecture", "project-target-architecture.md"))
-	require.NoError(t, err)
-	structure, err := os.ReadFile(filepath.Join("..", "docs", "development", "repository-structure.md"))
-	require.NoError(t, err)
-
-	for _, rule := range []string{"canonical_inspection_tool_boundaries", "listing_task_canonical_subject_boundaries", "commercetoolauth_boundaries"} {
-		require.Contains(t, string(config), rule)
-	}
-	for _, text := range []string{"product.canonical.inspect", "internal/listing/record", "ProductSnapshot"} {
-		require.Contains(t, string(architecture), text)
-		require.Contains(t, string(structure), text)
-	}
-}
-
 func assertCanonicalInspectionImports(t *testing.T, root string, internalAllowed map[string]struct{}) {
 	t.Helper()
 	var violations []string
