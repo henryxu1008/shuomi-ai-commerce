@@ -70,6 +70,7 @@ const (
 	offlinePlanIncompleteResponse
 	offlinePlanInvalidJSON
 	offlinePlanInvalidCoverage
+	offlinePlanMissingUsage
 )
 
 type offlineImagePlanningQueue struct {
@@ -101,6 +102,7 @@ type offlineImageChain struct {
 	runtime          *autonomousImageRuntime
 	vision           atomic.Int32
 	workerVision     atomic.Int32
+	beforeVisionSend func(context.Context)
 	visionTimeout    atomic.Bool
 	planVariant      atomic.Int32
 	planningAttempts sync.Map
@@ -295,6 +297,9 @@ func newOfflineVisionRoute() offlineVisionRoute {
 }
 func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error) {
 	f.vision.Add(1)
+	if f.beforeVisionSend != nil {
+		f.beforeVisionSend(req.Context())
+	}
 	if _, onImageQueue := chain1temporal.OrganizationActivityAttempt(req.Context()); onImageQueue {
 		f.workerVision.Add(1)
 	}
@@ -319,7 +324,9 @@ func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	plan.Slots = append(plan.Slots, gap)
 	finishReason := "stop"
-	switch f.planVariant.Load() {
+	usage := `{"prompt_tokens":3513,"total_tokens":4773,"completion_tokens":1260,"prompt_tokens_details":{"cached_tokens":0,"image_tokens":2178,"text_tokens":1335},"completion_tokens_details":{"text_tokens":1260}}`
+	variant := f.planVariant.Load()
+	switch variant {
 	case offlinePlanTwoFills:
 		extra := gap
 		extra.GoalID, extra.Group, extra.Purpose = goals[2].ID, "carousel", "structure"
@@ -333,15 +340,17 @@ func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error)
 		finishReason = "length"
 	case offlinePlanInvalidCoverage:
 		plan.Slots[3].Coverage[0].SourceID = offlinePrivateResponse
+	case offlinePlanMissingUsage:
+		usage = "null"
 	}
 	data, err := json.Marshal(plan)
 	require.NoError(f.t, err)
-	if f.planVariant.Load() == offlinePlanInvalidJSON {
+	if variant == offlinePlanInvalidJSON {
 		data = []byte(`{"` + offlinePrivateResponse + `":`)
 	}
 	content, err := json.Marshal(string(data))
 	require.NoError(f.t, err)
-	response := fmt.Sprintf(`{"id":"offline-clip-vision","object":"chat.completion","model":"qwen3.8-flash","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":%q}],"usage":{"prompt_tokens":3513,"total_tokens":4773,"completion_tokens":1260,"prompt_tokens_details":{"cached_tokens":0,"image_tokens":2178,"text_tokens":1335},"completion_tokens_details":{"text_tokens":1260}}}`, content, finishReason)
+	response := fmt.Sprintf(`{"id":"offline-clip-vision","object":"chat.completion","model":"qwen3.8-flash","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":%q}],"usage":%s}`, content, finishReason, usage)
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
 }
 
@@ -459,6 +468,14 @@ func (f *offlineImageChain) newGeneration(commercial *gorm.DB, repo imageagent.R
 }
 
 func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T) {
+	testProductImageOfflineFullDelivery(t, false)
+}
+
+func TestProductImageOfflineSharedPayerThroughOriginalWorker(t *testing.T) {
+	testProductImageOfflineFullDelivery(t, true)
+}
+
+func testProductImageOfflineFullDelivery(t *testing.T, shared bool) {
 	address := os.Getenv("CHAIN1_TEMPORAL_ADDRESS")
 	if address == "" {
 		t.Skip("requires a test-owned loopback Temporal server")
@@ -470,6 +487,10 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 	require.NoError(t, aistore.AutoMigrateInvocationLedger(db))
 	require.NoError(t, db.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz").Error)
 	require.NoError(t, db.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL").Error)
+	if shared {
+		require.NoError(t, db.Exec("ALTER TABLE ai_invocations ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
+		require.NoError(t, db.Exec("CREATE INDEX idx_ai_invocations_shared_dispatch_account ON ai_invocations (shared_dispatch_account, shared_usage_observed_at) WHERE shared_dispatch_account IS NOT NULL").Error)
+	}
 	require.NoError(t, resourceadapter.AutoMigrate(db))
 	require.NoError(t, imagestore.AutoMigrateOrganizationScope(db))
 	require.NoError(t, assetstore.InstallSourceApprovalSchema(db))
@@ -568,6 +589,31 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 		quotes: quotes, selections: selections, inventories: inventory, approvals: approvals, memberConfiguration: cfg}
 	fixture.runtime = &autonomousImageRuntime{app: app}
 	app.autonomous = fixture.runtime
+	payer := aicapability.SharedPlatformSendPolicy{Account: "offline-beijing-payer", Window: time.Hour,
+		ActualLimitMicropoints: 20_000_000, MaxInFlight: 1}
+	if shared {
+		fixture.runtime.sharedImagePlanningPolicy = func(ctx context.Context, input aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+			qualified, err := route.ReadPolicy(ctx, governed.RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation})
+			if err != nil || !input.DirectImagePlanning || qualified.Profile != input.Profile ||
+				qualified.CredentialOwner != credential.PlatformOwner || !qualified.Profile.BailianProductVisionProfile() {
+				return aicapability.SharedPlatformSendPolicy{}, aicapability.ErrSharedPlatformSendStopped
+			}
+			return payer, nil
+		}
+		// Inspect the committed claim in the synthetic provider call itself.
+		fixture.beforeVisionSend = func(ctx context.Context) {
+			job, ok := ctx.Value(imagePlanningWorkerJobKey{}).(imagetemporal.ProductImagePlanningJob)
+			require.True(t, ok)
+			id := aiworkbench.ImagePlanningInvocationID(job.TaskID)
+			var outcome, account string
+			var unobserved bool
+			require.NoError(t, db.WithContext(ctx).Raw(`SELECT outcome, shared_dispatch_account, shared_usage_observed_at IS NULL
+				 FROM ai_invocations WHERE invocation_id=?`, id).Row().Scan(&outcome, &account, &unobserved))
+			require.Equal(t, string(aicapability.InvocationDispatched), outcome)
+			require.Equal(t, payer.Account, account)
+			require.True(t, unobserved)
+		}
+	}
 	queue, err := driver.ProductImagePlanningClient()
 	require.NoError(t, err)
 	planningQueue := &offlineImagePlanningQueue{productImagePlanningQueue: queue}
@@ -752,6 +798,15 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 		require.EqualValues(t, 1, fixture.sends.Load())
 		assertOfflineImageDebits(t, db, 2, total)
 	})
+
+	if shared {
+		runSharedImagePayerCases(t, offlineSharedImagePayerCase{
+			db: db, queue: queue, scope: scope, fixture: fixture, start: start,
+			request: request, readView: readView, payer: payer, route: route.policy.Profile,
+			visionCharge: visionCharge, total: total, visionID: visionFact.InvocationID,
+		})
+		return
+	}
 
 	t.Run("unknown vision never sends again", func(t *testing.T) {
 		fixture.visionTimeout.Store(true)
