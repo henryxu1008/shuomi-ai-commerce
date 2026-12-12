@@ -58,7 +58,7 @@ export function ModelRoutePricingEntry({scope}:{scope:ModelRouteScope}){
      !(configure||credentials||channels||platform)) return null;
  return <>
    {(configure||credentials||channels)&&<MaintenanceEntryCard title="企业 AI 配置" description={configure?"查看当前企业使用的模型和渠道。":"维护当前企业自有的模型渠道和 Key。"} href={modelServicesPath} action="企业模型与服务" />}
-   {platform&&<MaintenanceEntryCard title="平台 AI 配置" description="管理平台模型渠道、默认生图、参考价与汇率。" href={platformModelServicesPath} action="平台模型与服务" />}
+   {platform&&<MaintenanceEntryCard title="平台 AI 配置" description="管理平台渠道、文本模型、图片模型、参考价与汇率。" href={platformModelServicesPath} action="平台模型与服务" />}
  </>;
 }
 
@@ -72,7 +72,7 @@ function settingsPermissions(permissions: string[]) {
 }
 
 type ModelSettingsSurface = "enterprise" | "platform";
-type PlatformModelSection = "images" | "search" | "prices";
+type PlatformModelSection = "images" | "multimodal" | "search" | "prices";
 
 export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterprise",platformSection}:{expectedUserId:string;navigation?:ModelServicesNavigation;surface?:ModelSettingsSurface;platformSection?:PlatformModelSection}){
  const context=useWorkbenchContext();
@@ -99,7 +99,7 @@ export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterp
  </ConsolePage>;
 }
 
-type ModelSettingsArea = "enterprise" | "platform-text" | "platform-images" | "platform-prices" | "credentials" | "search";
+type ModelSettingsArea = "enterprise" | "platform-text" | "platform-images" | "platform-multimodal" | "platform-prices" | "credentials" | "search";
 type ModelDestination = { area: ModelSettingsArea; category?: ModelServiceCategory; model?: ModelOption };
 const settingsKey = (scope: ModelRouteScope) => ["model-services",scope] as const;
 
@@ -113,7 +113,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const searchPending=useSearchSettingsPending(scope,context.effectiveMemberId??"");
  const searchAvailable=useSearchSettingsAvailable(scope,configure,credentials&&channels,platform);
  const [destination,setDestination]=useState<ModelDestination>(()=>({
-  area:platform?(platformSection==="images"?"platform-images":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":"platform-text"):navigation?.category==="search"?"search":configure?"enterprise":"credentials",
+  area:platform?(platformSection==="images"?"platform-images":platformSection==="multimodal"?"platform-multimodal":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":"platform-text"):navigation?.category==="search"?"search":configure?"enterprise":"credentials",
   category:configure?navigation?.category:undefined,
  }));
  const [draft,setDraft]=useState<RouteInput|null>(null);
@@ -170,7 +170,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    { id: "enterprise", label: "企业模型", available: configure },
    { id: "credentials", label: textChoiceEnabled&&channels?"管理自有渠道":"提供方与 Key", available: credentials||channels },
    { id: "platform-text", label: "文本模型", available: platform },
-   { id: "platform-images", label: "平台商品生图", available: platform },
+   { id: "platform-multimodal", label: "多模态理解", available: platform },
+   { id: "platform-images", label: "生图与图片编辑", available: platform },
    { id: "platform-prices", label: "参考价格与汇率", available: platform },
    { id: "search", label: "搜索服务", available: searchAvailable.data===true||!!searchPending.command||searchPending.error||navigation?.category==="search"||platform&&platformSection==="search" },
  ] as const;
@@ -216,7 +217,9 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
         setDraft({expectedRevision:revision,selection:{...selection,text:reference,defaultChannel:connection.channel}});
         openSettings({area:"enterprise",category:"text"},"text");
        }:undefined} />
-       : area==="platform-images"?<PlatformChannelConfiguration key="platform-images" scope={scope} member={context.effectiveMemberId??""} disabled={blocked} onSaved={()=>refresh(true)} onManageImagePrices={()=>openSettings({area:"platform-prices"})}/>
+       : area==="platform-images"||area==="platform-multimodal"?<PlatformChannelConfiguration key={area} scope={scope} member={context.effectiveMemberId??""}
+          imagePurpose={area==="platform-images"?"generation":"planning"} disabled={blocked} onSaved={()=>refresh(true)}
+          onManageImagePrices={()=>openSettings({area:"platform-prices"})}/>
        : area==="platform-text"?<PlatformChannelConfiguration key="platform-channels" scope={scope} member={context.effectiveMemberId??""}
           organizations={context.organizations} disabled={blocked} onSaved={()=>refresh(true)}
           renderTextPrice={(target,onSaved,onClose)=><OfficialPriceEditor key={target?`${target.platformConnectionId}:${target.model}`:"price-status"}
@@ -225,7 +228,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
        : <OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} />}
    {area !== "credentials" && area !== "search" && <details className={styles.help}>
      <summary>AI 点数如何结算</summary>
-     <p>1 AI 点等于 ¥0.01，精确到百万分之一点。发起调用前预留点数，完成后按已记录用量和当时的参考价与汇率结算，释放多余点数。缺少可靠用量时保留待确认状态。估算与厂商最终账单可能有差异。</p>
+     <p>1 AI 点等于 ¥0.01。使用平台模型时，按实际记录的用量和适用的参考价与汇率结算。缺少可靠用量时，结算保留为待确认。企业自有渠道的费用由供应商结算。</p>
    </details>}
  </div>;
 }

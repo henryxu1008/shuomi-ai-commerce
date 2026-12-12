@@ -25,3 +25,10 @@ it("preserves the requested platform area through sign-in", async () => {
   await PlatformModelsPage({ searchParams: Promise.resolve({ section: "prices" }) });
   expect(auth).toHaveBeenLastCalledWith(platform + "?section=prices");
 });
+
+it("opens the multimodal area after sign-in", async () => {
+  const section = "multimodal";
+  const page = await PlatformModelsPage({ searchParams: Promise.resolve({ section }) });
+  expect(auth).toHaveBeenLastCalledWith(platform + "?section=multimodal");
+  expect(page.props.platformSection).toBe(section);
+});
