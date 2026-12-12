@@ -3,6 +3,7 @@ package aiworkbench
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"reflect"
 	"slices"
 	"time"
@@ -158,26 +159,33 @@ func (r ImagePlanningReceipt) OutputDigest() string {
 }
 
 func (r ImagePlanningReceipt) ValidFor(task BusinessTask, intent ImageTaskIntent) bool {
+	return r.ValidateFor(task, intent) == nil
+}
+
+// ValidateFor also preserves the plan validation failure for the worker's diagnostics.
+func (r ImagePlanningReceipt) ValidateFor(task BusinessTask, intent ImageTaskIntent) error {
 	if r.Version != ImagePlanningReceiptVersion || !agentconfig.ImageDigest(r.InputHash) ||
 		r.IntentHash != task.ExecutionRequestDigest || intent.Autonomous == nil ||
 		!reflect.DeepEqual(r.Basis.Goals, intent.Autonomous.Goals) || len(r.SourceContentSHA256) != len(r.Basis.Originals) {
-		return false
+		return ErrInvalid
 	}
 	for _, hash := range r.SourceContentSHA256 {
 		if !agentconfig.ImageDigest(hash) {
-			return false
+			return ErrInvalid
 		}
 	}
 	if fill := intent.Autonomous.ExistingFill; fill != nil &&
 		(r.InvocationID != "" || !slices.Equal(r.SourceContentSHA256, fill.OriginalSHA256)) {
-		return false
+		return ErrInvalid
 	}
 	if r.InvocationID != "" && (r.InvocationID != ImagePlanningRetryInvocationID(task.ID) ||
 		intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion && !intent.Autonomous.AllowsPublicPlanningRetry()) {
-		return false
+		return ErrInvalid
 	}
-	_, err := r.DecodePlan(*intent.Autonomous)
-	return err == nil
+	if _, err := r.DecodePlan(*intent.Autonomous); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return nil
 }
 
 func (r ImagePlanningReceipt) DecodePlan(execution AutonomousImageExecution) (imageagent.ProductImagePlan, error) {
