@@ -10,10 +10,11 @@ import (
 )
 
 type routeStoreFixture struct {
-	command    StoreRouteCommand
-	found      bool
-	completes  int
-	lostChecks int
+	command       StoreRouteCommand
+	found         bool
+	completes     int
+	lostChecks    int
+	replayAtBegin bool
 }
 
 func (f *routeStoreFixture) FinalizeStoreRouteFailure(ctx context.Context, _ Scope, _ string, verify func(context.Context, StoreRouteCommand) (PlanningState, error)) (StoreRouteCommand, bool, error) {
@@ -37,7 +38,7 @@ func (f *routeStoreFixture) BeginStoreRoute(_ context.Context, scope Scope, conv
 	if in.Unavailable {
 		f.command.State = string(PlanningFailedBeforeDispatch)
 	}
-	return f.command, false, nil
+	return f.command, f.replayAtBegin, nil
 }
 func (f *routeStoreFixture) CompleteStoreRoute(context.Context, Scope, string, StoreRoute) (StoreRouteCommand, bool, error) {
 	f.completes++
@@ -148,4 +149,29 @@ func TestStoreRouteServiceFinalizesProvenFailureOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(PlanningFailedBeforeDispatch), command.State)
 	require.Equal(t, 1, gateway.decisionCalls)
+}
+
+type readOnlyRouteGateway struct{ *routeGatewayFixture }
+
+func (*readOnlyRouteGateway) ReadOnlyStoreRouteReplay(StoreRouteCommand) bool { return true }
+
+func TestStoreRouteServiceChoiceReplayOnlyReadsOriginalCommand(t *testing.T) {
+	for _, replayAtBegin := range []bool{false, true} {
+		store := &routeStoreFixture{replayAtBegin: replayAtBegin}
+		gateway := &readOnlyRouteGateway{&routeGatewayFixture{fail: true}}
+		service := StoreRouteService{Store: store, Gateway: gateway}
+		scope := Scope{OrganizationID: "org", ActorID: "actor"}
+		_, err := service.Route(t.Context(), scope, "conversation", "key", "member", "question")
+		require.Error(t, err)
+		if replayAtBegin {
+			require.Zero(t, gateway.decisionCalls)
+		} else {
+			require.Equal(t, 1, gateway.decisionCalls)
+		}
+		sends := gateway.decisionCalls
+		_, err = service.Route(t.Context(), scope, "conversation", "key", "member", "question")
+		require.Error(t, err)
+		require.Equal(t, sends, gateway.decisionCalls)
+		require.Equal(t, 2, store.lostChecks)
+	}
 }

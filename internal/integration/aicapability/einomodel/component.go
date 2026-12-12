@@ -155,6 +155,7 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 
 type GuardConfig struct {
 	estimatedSettlement  bool
+	directSettlement     bool
 	ProductPlanning      bool
 	ProjectSellingPoints aicapability.Operation
 	ThinkingMode         string
@@ -166,7 +167,10 @@ type GuardConfig struct {
 	visionText                 *boundVisionText    `json:"-"`
 	responsesInput             *boundVisionText    `json:"-"`
 	approvedResponseWireDigest string
+	platformProbeMetering      bool
 	skillAuthoringDirectOpenAI bool
+	nativeProductContentDigest *atomic.Pointer[string]
+	nativeBailianTitleDigest   *string
 	Logger                     *logrus.Entry `json:"-"`
 	Adapter                    AdapterKind
 	ProviderID                 string
@@ -196,6 +200,7 @@ type GuardedClient struct {
 	endpoint                       *url.URL
 	base                           http.RoundTripper
 	finalGate                      func(context.Context) error
+	bailianVerificationWireGate    func(context.Context, string) error
 	sent                           atomic.Bool
 	sendMu                         sync.Mutex
 	mu                             sync.Mutex
@@ -450,7 +455,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	diagnostic := g.diagnosticsFor(req.Context())
 	body, err := io.ReadAll(io.LimitReader(req.Body, g.cfg.MaximumRequestBytes+1))
 	_ = req.Body.Close()
-	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes || !validWire(body, g.cfg) ||
+	if err != nil || int64(len(body)) > g.cfg.MaximumRequestBytes || !g.matchesWire(req, body) ||
 		g.cfg.approvedResponseWireDigest != "" && responseWireDigest(body) != g.cfg.approvedResponseWireDigest {
 		diagnostic.emit(req.Context(), "wire_guard", "rejected_before_handoff")
 		return nil, ErrNotDispatched
@@ -465,6 +470,12 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		g.sendMu.Unlock()
 		diagnostic.emit(req.Context(), "final_gate", "rejected_before_handoff")
 		return nil, errors.Join(ErrNotDispatched, err)
+	}
+	if g.bailianVerificationWireGate != nil {
+		if err := g.bailianVerificationWireGate(req.Context(), responseWireDigest(body)); err != nil {
+			g.sendMu.Unlock()
+			return nil, errors.Join(ErrNotDispatched, err)
+		}
 	}
 	if !g.sent.CompareAndSwap(false, true) {
 		g.sendMu.Unlock()
@@ -517,6 +528,12 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	g.observeOpenAIParameterRejection(req, body, response, raw)
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		usage := observeUsage(raw, g.cfg.Adapter)
+		if g.cfg.nativeProductContentDigest != nil {
+			if counters, err := ObserveOfficialOpenAITextUsage(raw); err == nil {
+				usage = ObservedUsage{PromptTokens: int(counters.InputText), CompletionTokens: int(counters.OutputText),
+					TotalTokens: int(counters.InputText + counters.OutputText), Known: true, BillableUsage: &counters}
+			}
+		}
 		if g.cfg.UsageOnly && g.cfg.BillingUsageVersion == "openai-text-v1" {
 			if counters, err := ObserveOfficialOpenAITextUsage(raw); err == nil {
 				usage = ObservedUsage{PromptTokens: int(counters.InputText), CompletionTokens: int(counters.OutputText),
@@ -577,6 +594,20 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	response.Body = io.NopCloser(bytes.NewReader(raw))
 	response.ContentLength = int64(len(raw))
 	return response, nil
+}
+
+func (g *GuardedClient) matchesWire(req *http.Request, body []byte) bool {
+	if digest := g.cfg.nativeBailianTitleDigest; digest != nil {
+		return !req.URL.ForceQuery && req.URL.User == nil &&
+			(req.Host == "" || strings.EqualFold(req.Host, g.endpoint.Host)) && responseWireDigest(body) == *digest
+	}
+	if g.cfg.nativeProductContentDigest == nil {
+		return validWire(body, g.cfg)
+	}
+	digest := g.cfg.nativeProductContentDigest.Load()
+	return digest != nil && !req.URL.ForceQuery && req.URL.User == nil &&
+		(req.Host == "" || strings.EqualFold(req.Host, g.endpoint.Host)) &&
+		responseWireDigest(body) == *digest && validNativeProductContentWire(body, g.cfg.ModelID, g.cfg.MaximumOutputTokens)
 }
 
 func validWire(raw []byte, cfg GuardConfig) bool {
@@ -732,7 +763,7 @@ func generateMessages(ctx context.Context, component model.BaseChatModel, messag
 		if guard.NetworkSends() == 0 {
 			return TextOutput{}, errors.Join(ErrNotDispatched, err)
 		}
-		if (guard.cfg.UsageOnly || guard.cfg.estimatedSettlement) && usage.Known {
+		if (guard.cfg.UsageOnly || guard.cfg.estimatedSettlement || guard.cfg.directSettlement) && usage.Known {
 			return TextOutput{Usage: usage, ProviderRequestID: guard.ProviderRequestID()}, ErrInvalid
 		}
 		return TextOutput{Usage: usage, ProviderRequestID: guard.ProviderRequestID()}, ErrOutcomeUnknown

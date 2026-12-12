@@ -1,5 +1,6 @@
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {parseAIWorkbenchResponse} from "@/lib/contracts/ai-workbench";
 import {ChatMessageListing} from "./chat-message-listing";
 
 const fixture = vi.hoisted(()=>{
@@ -37,7 +38,9 @@ vi.mock("../listing/shopify-draft",async load=>{
 vi.mock("../listing/upload-plan-panel",()=>({ShopifyDraftDetails:()=>null}));
 
 const {scope,conversation,first,second,itemId,storeId,sourceId,draftId,targetId} = fixture;
-const selection = {bound:true,itemId,storeId,sourceId};
+const firstProduct = {itemId,productKey:"tray",boundVersion:"7",currentVersion:"7",title:"保温托盘"};
+const selection = {bound:true,itemId,storeId,sourceId,selectedProduct:firstProduct};
+const secondProduct = {itemId:second,productKey:"grinder",boundVersion:"3",currentVersion:"3",title:"咖啡磨豆机"};
 const draft = {
   sourceId,storeId,receiptId:draftId,recordId:targetId,
   shopify:{id:"gid://shopify/Product/55"},
@@ -52,6 +55,7 @@ function open(message:string,onClose=vi.fn()){
 
 beforeEach(()=>{
   vi.clearAllMocks();
+  fixture.request.mockReset();
   fixture.preparations.mockResolvedValue({items:[]});
   fixture.sources.mockResolvedValue({items:[]});
   fixture.record.mockResolvedValue(undefined);
@@ -151,12 +155,16 @@ it("reuses the stored confirmation on reopen before the successor has acquired a
 
 it("uses each message's saved receipt on reopen without issuing another publication",async()=>{
   fixture.request.mockImplementation(async (input:{path:string})=> input.path===path(first)?
-    {...selection,draft,channel,stages:["publish"]}:{...selection,stages:["publish"]});
+    {...selection,selectedProduct:firstProduct,draft,channel,stages:["publish"]}:
+    {...selection,itemId:second,selectedProduct:secondProduct,stages:["publish"]});
   const firstView=open(first);
+  expect(await screen.findByText(firstProduct.title)).toBeVisible();
   expect(await screen.findByText(/已发布到 Online Store/)).toBeInTheDocument();
   expect(screen.getByText(/Shopify 商品编号 55/)).toBeInTheDocument();
   firstView.unmount();
   open(second);
+  expect(await screen.findByText(secondProduct.title)).toBeVisible();
+  expect(screen.queryByText(firstProduct.title)).not.toBeInTheDocument();
   expect(await screen.findByText(/原发布结果待核实/)).toBeInTheDocument();
   expect(screen.queryByText(/Shopify 商品编号 55/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"回查原刊登"}));
@@ -165,10 +173,58 @@ it("uses each message's saved receipt on reopen without issuing another publicat
     .toEqual([["GET",path(first)],["GET",path(second)],["GET",path(second)]]);
 });
 
+it("accepts titles at the Review adoption byte limit on every listing view response",()=>{
+  const adoptedTitle="款".repeat(1000)+"x".repeat(1096);
+  const overLimit="款".repeat(1366);
+  const selectedProduct={...firstProduct,title:adoptedTitle};
+  const view={...selection,selectedProduct};
+  for (const route of ["message-listing-read","message-listing-bind","message-listing-action","message-listing-continue","message-listing-recovery-confirm"] as const) {
+    const parsed=parseAIWorkbenchResponse(route,200,view);
+    expect(parsed).not.toBeNull();
+    expect(parsed).toEqual(view);
+    expect(parseAIWorkbenchResponse(route,200,{...view,selectedProduct:{...selectedProduct,title:overLimit}})).toBeNull();
+    expect(parseAIWorkbenchResponse(route,200,{...view,selectedProduct:{...selectedProduct,boundVersion:7}})).toBeNull();
+  }
+});
+
+it("shows the selected product and next action before any listing materials exist",async()=>{
+  fixture.request.mockResolvedValue({...selection,sourceId:undefined,storeName:"Shopify Test"});
+  open(first);
+  expect(await screen.findByText(firstProduct.title)).toBeVisible();
+  expect(screen.getByText("Shopify Test")).toBeVisible();
+  expect(screen.getByText("尚未确认商品资料来源。")).toBeVisible();
+  expect(screen.getByRole("button",{name:"确认商品资料来源"})).toBeEnabled();
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+});
+
+it("keeps a selection with an unknown current version read-only",async()=>{
+  fixture.request.mockResolvedValue({bound:true,itemId,storeId,storeName:"Shopify Test",stale:true,
+    selectedProduct:{itemId,productKey:"tray",boundVersion:"7"}});
+  open(first);
+  expect(await screen.findByText("已选商品")).toBeVisible();
+  expect(screen.getByText(/商品资料的当前版本暂未核实/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"确认商品资料来源"})).toBeDisabled();
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+});
+
+it("hides the selected product when rechecking the original listing is denied",async()=>{
+  fixture.request.mockResolvedValueOnce({...selection,selectedProduct:firstProduct}).mockRejectedValueOnce(new Error("NOT_FOUND"));
+  open(first);
+  expect(await screen.findByText(firstProduct.title)).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"回查原刊登"}));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByText(firstProduct.title)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"编辑价格和图片"})).not.toBeInTheDocument();
+});
+
 it("keeps the old draft readable while disabling confirmation for a stale selection",async()=>{
-  fixture.request.mockResolvedValue({...selection,draft,stale:true});
+  fixture.request.mockResolvedValue({...selection,draft,stale:true,selectedProduct:{...firstProduct,currentVersion:"8"}});
   open(first);
   expect(await screen.findByText("原 Shopify 草稿")).toBeInTheDocument();
+  expect(screen.getByText("所选商品版本")).toBeVisible();
+  expect(screen.getByText("7")).toBeVisible();
+  expect(screen.getByText("当前商品版本")).toBeVisible();
+  expect(screen.getByText("8")).toBeVisible();
   expect(screen.getByRole("button",{name:"核对发布到 Online Store"})).toBeDisabled();
   expect(fixture.preview).not.toHaveBeenCalled();
 });

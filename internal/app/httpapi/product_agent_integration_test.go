@@ -42,6 +42,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/materials"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	skill "github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	skillhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/skill/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -156,6 +157,23 @@ func TestContentHTTPWarningsRemainReadableWithoutAdoption(t *testing.T) {
 	}
 }
 
+const nativeTitleFixturePayer = "native-title-fixture-payer"
+
+func TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger(t *testing.T) {
+	testProductAgentOwners(t, "full runtime content flow chat platform-mini")
+}
+
+func TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger(t *testing.T) {
+	testProductAgentOwners(t, "content flow chat")
+}
+
+func TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger(t *testing.T) {
+	testProductAgentOwners(t, "content flow chat")
+	for _, scenario := range []string{"invalid tool", "contradictory usage", "settlement ack lost"} {
+		t.Run(scenario, func(t *testing.T) { testProductAgentOwners(t, "content flow chat") })
+	}
+}
+
 func TestPlatformChannelChatUsesConsumerLedger(t *testing.T) {
 	testProductAgentOwners(t, "full runtime content flow chat platform-mini")
 }
@@ -181,6 +199,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	directOwnTitle := mode == "own content default"
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
+	nativeBailianDiagnostics := strings.HasPrefix(t.Name(), "TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger")
+	nativeBailianTitle := nativeBailianDiagnostics || t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger"
+	nativeTitle := nativeBailianTitle || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
 	managedRuntime := mode == "full runtime content flow chat managed-mini" || managedCompatible || platformRuntime
 	managedTemplate := ""
 	if managedRuntime {
@@ -219,9 +240,17 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	dynamicBudget := strings.HasSuffix(mode, " dynamic budget") || estimatedBudget
 	mode = strings.TrimSuffix(mode, " dynamic budget")
 	qwenShared := mode == "own content chat qwen shared planning"
-	qwenDaily := mode == "own content chat qwen daily" || qwenShared
+	qwenDaily := nativeBailianTitle || mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
+	if nativeBailianDiagnostics {
+		provider := f.provider
+		f.provider = acquisitionHTTPProviderFunc(func(ctx context.Context, source sourcing.AcquisitionSource) (sourcing.AcquisitionEvidence, error) {
+			evidence, err := provider.Acquire(ctx, source)
+			evidence.Warnings = append(evidence.Warnings, sourcing.SourceWarning{Code: "title_source_incomplete", Field: "title"})
+			return evidence, err
+		})
+	}
 	if unifiedADK && !lowOwnTitleBudget && !strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPConfirmedEvidence") {
 		t.Cleanup(func() {
 			if t.Failed() {
@@ -329,6 +358,13 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 			raw, e := io.ReadAll(r.Body)
 			require.NoError(t, e)
 			r.Body = io.NopCloser(strings.NewReader(string(raw)))
+			if nativeTitle {
+				require.Contains(t, string(raw), "Draft only the English title of the exact saved product", "this isolated Chat entry must never fall back to the legacy planner or executor")
+				calls.Add(1)
+				require.Contains(t, string(raw), "inspect_product_source")
+				replyNativeTitleFixture(t, w, raw)
+				return
+			}
 			if chatImageBudgetFixture && strings.Contains(string(raw), chatImageQuestionSystem) {
 				calls.Add(1)
 				w.Header().Set("Content-Type", "application/json")
@@ -766,6 +802,14 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	require.NoError(t, err)
 	require.NotNil(t, row)
 	ledger := aistore.NewGormInvocationRecorder(f.owner)
+	if nativeTitle {
+		require.NoError(t, f.owner.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz").Error)
+		require.NoError(t, f.owner.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL").Error)
+		require.NoError(t, f.owner.Exec("ALTER TABLE ai_invocations ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
+		require.NoError(t, f.owner.Exec("CREATE INDEX idx_ai_invocations_shared_dispatch_account ON ai_invocations (shared_dispatch_account, shared_usage_observed_at) WHERE shared_dispatch_account IS NOT NULL").Error)
+		ledger, err = aistore.NewDirectSettlementInvocationRecorder(f.owner)
+		require.NoError(t, err)
+	}
 	deps := newRouteAuthDependencies()
 	deps.workbenchVerifier = titleVerifier{}
 	var memberReplaced atomic.Bool
@@ -814,6 +858,13 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.ContentOnly = true
 		settings.AssetDB = nil
 		settings.TextPolicies = nil
+	}
+	if nativeTitle {
+		settings.nativeTitleSendPolicy = func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+			return aicapability.SharedPlatformSendPolicy{
+				Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
+			}, nil
+		}
 	}
 	if chatTasks && miniRuntime {
 		settings.Limits.ModelCalls = 2
@@ -878,6 +929,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	}
 	if qwenDaily || qwenScript {
 		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource, qwenShared, dynamicBudget, estimatedBudget)
+	}
+	if nativeBailianTitle {
+		settings.TextTransport = nativeBailianTitleFixtureTransport(t, f.owner, &calls, nativeBailianDiagnostics)
 	}
 	var selectSharedPlanning func(testing.TB, string)
 	if sharedPlanning != nil {

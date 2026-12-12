@@ -16,7 +16,8 @@ type StoreRouteRepository interface {
 }
 
 // The gateway must use the existing governed invocation owner to claim the
-// frozen invocation before sending; replay may call Decide concurrently.
+// frozen invocation before sending. A gateway that requires a new command to
+// dispatch implements ReadOnlyStoreRouteReplay to use only the proof reads.
 type StoreRouteGateway interface {
 	Authorize(context.Context, Scope, string, string) error
 	Admit(context.Context, Scope, string, string, string) (StoreRouteRequest, error)
@@ -46,6 +47,7 @@ func (s *StoreRouteService) Route(ctx context.Context, scope Scope, conversation
 	if err != nil {
 		return StoreRouteCommand{}, err
 	}
+	replay := found
 	if !found {
 		request, admissionErr := s.Gateway.Admit(ctx, scope, conversationID, member, content)
 		if admissionErr != nil {
@@ -58,7 +60,7 @@ func (s *StoreRouteService) Route(ctx context.Context, scope Scope, conversation
 		if request.MemberID != member || request.Content != content {
 			return StoreRouteCommand{}, ErrInvalid
 		}
-		if _, _, err = s.Store.BeginStoreRoute(ctx, scope, conversationID, key, request); err != nil {
+		if _, replay, err = s.Store.BeginStoreRoute(ctx, scope, conversationID, key, request); err != nil {
 			return StoreRouteCommand{}, err
 		}
 		command, found, err = s.Store.ReplayStoreRoute(ctx, scope, conversationID, key, member, content)
@@ -78,9 +80,14 @@ func (s *StoreRouteService) Route(ctx context.Context, scope Scope, conversation
 	if command.State != string(PlanningReadyToDispatch) || command.ModelDeadline.IsZero() {
 		return StoreRouteCommand{}, ErrUnavailable
 	}
-	callCtx, cancel := context.WithDeadline(ctx, command.ModelDeadline)
-	decision, callErr := s.Gateway.Decide(callCtx, command)
-	cancel()
+	var decision StoreRoute
+	callErr := ErrUnavailable
+	policy, controlsReplay := s.Gateway.(interface{ ReadOnlyStoreRouteReplay(StoreRouteCommand) bool })
+	if !replay || !controlsReplay || !policy.ReadOnlyStoreRouteReplay(command) {
+		callCtx, cancel := context.WithDeadline(ctx, command.ModelDeadline)
+		decision, callErr = s.Gateway.Decide(callCtx, command)
+		cancel()
+	}
 	// Completion uses a bounded context even if the requesting browser went
 	// away. The store enforces the database-clock fence under its row lock.
 	finishCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProductTitleProposal, ProductTitleProposalList } from "@/lib/api/product-title-review";
@@ -164,11 +164,12 @@ it("a detail read denial clears the whole sensitive review projection", async ()
 it("authoritative rereads replace an accepted response and close its old revision confirmation", async () => {
   await open(); await userEvent.click(screen.getByRole("button", { name: "接受提案" }));
   await userEvent.click(await screen.findByRole("button", { name: "应用到标准商品" }));
-  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(screen.getByRole("dialog", { name: "应用到标准商品" })).toBeVisible();
   calls.get.mockResolvedValue({ ...proposal("pending", "3"), after: "另一审核者修改" });
   await act(async () => client.invalidateQueries({ predicate: (q) => q.queryKey.includes("title-proposal") }));
   await screen.findByText("另一审核者修改");
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "应用到标准商品" })).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "任务详情" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "应用到标准商品" })).not.toBeInTheDocument();
   expect(calls.apply).not.toHaveBeenCalled();
 });
@@ -337,4 +338,16 @@ it("removes the product-aware return when the current organization changes", asy
   calls.context.effectiveOrganization = { id: "100" }; view.rerender(tree(true, ownProposal().proposal_id));
   expect(screen.queryByRole("link", { name: "查看自有商品" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "返回优选申请并刷新资格" })).not.toBeInTheDocument();
+});
+
+it("dismisses only the nested confirmation when Escape is pressed", async () => {
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "接受提案" }));
+  await userEvent.click(await screen.findByRole("button", { name: "应用到标准商品" }));
+  const confirmation = screen.getByRole("dialog", { name: "应用到标准商品" });
+  expect(fireEvent(confirmation, new Event("cancel", { cancelable: true }))).toBe(false);
+  expect(confirmation).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "任务详情" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "应用到标准商品" })).toBeVisible();
+  expect(calls.apply).not.toHaveBeenCalled();
 });

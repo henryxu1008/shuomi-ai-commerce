@@ -30,6 +30,13 @@ type GormImageGenerationRepository struct {
 	now        func() time.Time
 }
 
+func imageGenerationPointsDenial(err error) error {
+	if errors.Is(err, orgresource.ErrInsufficientBalance) || errors.Is(err, orgresource.ErrMemberLimitExceeded) {
+		return errors.Join(err, imageagent.ErrAutonomousImagePointsInsufficient)
+	}
+	return err
+}
+
 func NewGormImageGenerationRepository(db *gorm.DB, config TransactionConfig, owner ImageGenerationFactReader, authorizer ImageGenerationAuthorizer) (*GormImageGenerationRepository, error) {
 	if db == nil || owner == nil || authorizer == nil {
 		return nil, orgresource.ErrInvalidInput
@@ -40,6 +47,9 @@ func (r *GormImageGenerationRepository) ReserveImageGeneration(ctx context.Conte
 	fact, err := r.readFact(ctx, id)
 	if err != nil {
 		return imageagent.GenerationReservationReceipt{}, err
+	}
+	if fact.Intent.UsesDirectSettlement() {
+		return imageagent.GenerationReservationReceipt{}, orgresource.ErrInvalidOwnerProof
 	}
 	if err = r.authorizer.AuthorizeImageGeneration(ctx, fact.Intent); err != nil {
 		return imageagent.GenerationReservationReceipt{}, err
@@ -118,10 +128,7 @@ func (r *GormImageGenerationRepository) ReserveImageGeneration(ctx context.Conte
 		return tx.Create(&organizationResourceAuditLogRow{OrganizationID: id.TenantID, OperationID: op.OperationID, Action: "image_generation_reserve", ActorID: id.OwnerUserID, Payload: string(payload)}).Error
 	})
 	if err != nil {
-		if errors.Is(err, orgresource.ErrInsufficientBalance) || errors.Is(err, orgresource.ErrMemberLimitExceeded) {
-			return imageagent.GenerationReservationReceipt{}, errors.Join(err, imageagent.ErrAutonomousImagePointsInsufficient)
-		}
-		return imageagent.GenerationReservationReceipt{}, err
+		return imageagent.GenerationReservationReceipt{}, imageGenerationPointsDenial(err)
 	}
 	// Validate persisted replay rather than trusting an arbitrary operation blob.
 	if _, err := fact.BindReservation(receipt); err != nil && fact.Reservation != receipt {
@@ -143,6 +150,9 @@ func (r *GormImageGenerationRepository) FinalizeImageGeneration(ctx context.Cont
 		if err != nil {
 			return imageagent.GenerationSettlementReceipt{}, orgresource.ErrOwnerNotTerminal
 		}
+	}
+	if fact.Intent.UsesDirectSettlement() {
+		return r.finalizeDirectImageGeneration(ctx, fact, actual)
 	}
 	proof := fact.TerminalProofDigest()
 	var result imageagent.GenerationSettlementReceipt

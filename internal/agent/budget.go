@@ -18,6 +18,15 @@ func (l Limits) Valid() bool {
 		l.Currency[1] >= 'A' && l.Currency[1] <= 'Z' && l.Currency[2] >= 'A' && l.Currency[2] <= 'Z'
 }
 
+// ValidExecutionLimits separates execution safety bounds from old task budgets.
+func (request Request) ValidExecutionLimits() bool {
+	l := request.Limits
+	if request.RuntimeVersion != RuntimeADKNativeTitleV1 {
+		return l.Valid()
+	}
+	return l.Steps > 0 && l.Runtime > 0 && l.ModelCalls == 0 && l.Tokens == 0 && l.CostMicros == 0 && l.Currency == ""
+}
+
 type Usage struct {
 	Steps, ModelCalls  int
 	Tokens, CostMicros int64

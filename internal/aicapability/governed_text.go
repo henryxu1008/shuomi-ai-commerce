@@ -21,8 +21,9 @@ var ErrTextInputLimit = fmt.Errorf("governed text input exceeds route limit: %w"
 type ModelBillingMode string
 
 const (
-	ModelPlatformPoints ModelBillingMode = "platform_points"
-	ModelUsageOnly      ModelBillingMode = "usage_only"
+	ModelPlatformPoints       ModelBillingMode = "platform_points"
+	ModelUsageOnly            ModelBillingMode = "usage_only"
+	ModelPlatformVerification ModelBillingMode = "platform_verification"
 )
 
 func ValidOwnedTextUsageMapping(version string) bool {
@@ -204,22 +205,23 @@ func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (i
 }
 
 type TextInputIdentity struct {
-	EstimateApproval string `json:"-"`
-	TaskBinding      string `json:"-"`
-	OrganizationID   string
-	ActorID          string
-	MemberID         string
-	Operation        Operation
-	InvocationID     string
-	AgentRunID       string
-	BusinessTaskID   string
-	System           string
-	Prompt           string
-	Profile          ModelProfile
-	Budget           TextBudgetRequest  `json:"-"`
-	TaskBudget       TextTaskBudget     `json:"-"`
-	Image            *SingleImageInput  `json:",omitempty"`
-	Images           []SingleImageInput `json:",omitempty"`
+	DirectImagePlanning bool   `json:"-"`
+	EstimateApproval    string `json:"-"`
+	TaskBinding         string `json:"-"`
+	OrganizationID      string
+	ActorID             string
+	MemberID            string
+	Operation           Operation
+	InvocationID        string
+	AgentRunID          string
+	BusinessTaskID      string
+	System              string
+	Prompt              string
+	Profile             ModelProfile
+	Budget              TextBudgetRequest  `json:"-"`
+	TaskBudget          TextTaskBudget     `json:"-"`
+	Image               *SingleImageInput  `json:",omitempty"`
+	Images              []SingleImageInput `json:",omitempty"`
 	// Set by Workbench for a verified personal text skill on the ChatPlan route.
 	ChatTextSkill bool `json:"-"`
 	// Set by Workbench for an authorized project step on the ChatPlan route.
@@ -269,6 +271,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if err := input.Profile.Validate(); err != nil {
 		return TextQuote{}, err
 	}
+	if input.DirectImagePlanning && (input.Operation != OperationProductImagePlanning || !input.Profile.BailianProductVisionProfile() ||
+		!validTextDigest(input.TaskBinding) || input.Budget != (TextBudgetRequest{}) || input.TaskBudget != (TextTaskBudget{})) {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	miniIntentBudget := input.Budget.AllocationVersion == MiniTextAllocationV1 &&
 		(input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring ||
 			input.Operation == OperationAIWorkbenchStoreRoute)
@@ -281,18 +287,18 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		!input.Budget.validWorkbenchEstimate(input.Profile, input.TaskBudget)) ||
 		projectPlanBudget != input.Profile.SupportsWorkbenchProjectPlanEstimate(input.Operation) ||
 		projectPlanBudget && !input.Budget.validWorkbenchEstimate(input.Profile, input.TaskBudget) ||
-		input.TaskBinding != "" && ((!workbenchSkillBudget && !publicGRSaiImageBudget && input.Budget.AllocationVersion != ProductImageTrialAllocationV1) || !validTextDigest(input.TaskBinding)) {
+		input.TaskBinding != "" && ((!input.DirectImagePlanning && !workbenchSkillBudget && !publicGRSaiImageBudget && input.Budget.AllocationVersion != ProductImageTrialAllocationV1) || !validTextDigest(input.TaskBinding)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImageBudget := input.Budget.AllocationVersion == ChatImageAllocationV1
 	trialImageBudget := input.Budget.AllocationVersion == ProductImageTrialAllocationV1
-	productImageBudget := input.Budget.AllocationVersion == ProductImagePlanningAllocationV1 || trialImageBudget || publicGRSaiImageBudget
+	productImageBudget := input.Budget.AllocationVersion == ProductImagePlanningAllocationV1 || trialImageBudget || publicGRSaiImageBudget || input.DirectImagePlanning
 	multiImageBudget := chatImageBudget || productImageBudget
 	imageAnalysisBudget := input.Budget.AllocationVersion == ImageAnalysisAllocationV1
 	if chatImageBudget && (input.Operation != OperationAIWorkbenchChatImages || !input.TaskBudget.ValidFor(input.Profile)) ||
 		imageAnalysisBudget && (input.Operation != OperationProductImageAnalysis || !input.TaskBudget.ValidFor(input.Profile)) ||
 		productImageBudget != (input.Operation == OperationProductImagePlanning) ||
-		productImageBudget && !input.TaskBudget.ValidFor(input.Profile) {
+		productImageBudget && !input.DirectImagePlanning && !input.TaskBudget.ValidFor(input.Profile) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.TaskBudget != (TextTaskBudget{}) &&
@@ -500,6 +506,20 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			return TextQuote{}, err
 		}
 		return bindTextTaskBudget(quote, input.TaskBudget)
+	}
+	if input.DirectImagePlanning {
+		output := min(input.Profile.MaximumCompletionTokens, chatImageModelContext-promptBound)
+		if output <= 0 {
+			return TextQuote{}, ErrTextInputLimit
+		}
+		effective := EffectiveTextBudget{ContextInputTokens: promptBound, BillableInputTokens: promptBound,
+			OutputTokens: output, WireBytes: int64(wireBound)}
+		hash, err := dynamicTextInputHash(InvocationDirectSettlementV1, wire, TextBudgetRequest{}, effective, TextEstimate{})
+		if err != nil {
+			return TextQuote{}, err
+		}
+		return TextQuote{BillingMode: input.Profile.BillingMode, InputHash: hash, ProfileDigest: profileDigest,
+			Currency: input.Profile.Currency, MaximumTokens: promptBound + output, EffectiveBudget: effective}, nil
 	}
 	if multiImageBudget {
 		quote, err := quoteMultiImages(input, profileDigest, wire, promptBound, int64(wireBound))

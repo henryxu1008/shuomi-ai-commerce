@@ -1,0 +1,309 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type storeChoiceFixtureTransport func(*http.Request) (*http.Response, error)
+
+func (f storeChoiceFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type storeChoiceFixtureLostReceipt struct {
+	aicapability.InvocationUsageSettler
+}
+
+func (f storeChoiceFixtureLostReceipt) SettleAIInvocationUsage(ctx context.Context, org, member, id string, usage int64, at time.Time) error {
+	if err := f.InvocationUsageSettler.SettleAIInvocationUsage(ctx, org, member, id, usage, at); err != nil {
+		return err
+	}
+	return errors.New("fixture lost settlement acknowledgement")
+}
+
+func storeChoiceFixtureWorkbenchDB(t *testing.T, owner *gorm.DB) *gorm.DB {
+	t.Helper()
+	require.NoError(t, workstore.InstallSchema(owner))
+	require.NoError(t, owner.Exec(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ai_workbench_runtime') THEN CREATE ROLE ai_workbench_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; END IF; END $$`).Error)
+	require.NoError(t, owner.Exec("ALTER ROLE ai_workbench_runtime PASSWORD 'choice-http-fixture'").Error)
+	require.NoError(t, workstore.GrantRuntime(owner, "ai_workbench_runtime"))
+	var database string
+	require.NoError(t, owner.Raw("SELECT current_database()").Scan(&database).Error)
+	require.NoError(t, owner.Exec("GRANT CONNECT ON DATABASE "+database+" TO ai_workbench_runtime").Error)
+	db, err := gorm.Open(postgres.Open(os.Getenv("ISSUE398_TEST_DSN")+" dbname="+database+" user=ai_workbench_runtime password=choice-http-fixture"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	return db
+}
+
+func TestStoreRouteChoiceReplayPolicyKeepsChatTurnContract(t *testing.T) {
+	router := &workbenchStoreRouter{choice: func(context.Context, string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
+		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+	}}
+	turnGateway := chatTurnGateway{workbenchStoreRouter: router}
+	require.False(t, turnGateway.ReadOnlyStoreRouteReplay(aiworkbench.StoreRouteCommand{TurnInput: json.RawMessage(`{"version":1}`)}))
+	require.True(t, router.ReadOnlyStoreRouteReplay(aiworkbench.StoreRouteCommand{}), "an old standalone intent can only read its original receipt after the switch")
+	snapshot, err := json.Marshal(storeRouteChoiceSnapshot{Version: storeRouteChoiceSnapshotVersion})
+	require.NoError(t, err)
+	require.True(t, (&workbenchStoreRouter{}).ReadOnlyStoreRouteReplay(aiworkbench.StoreRouteCommand{ModelProfile: snapshot}), "a frozen Choice command stays read-only when its route is removed")
+}
+
+func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
+	chat, invocation, resource := newAcquisitionHTTPFixture(t), newAcquisitionHTTPFixture(t), newAcquisitionHTTPFixture(t)
+	ctx := t.Context()
+	workbenchDB := storeChoiceFixtureWorkbenchDB(t, chat.owner)
+	require.NoError(t, aistore.AutoMigrateInvocationLedger(invocation.owner))
+	for _, ddl := range []string{
+		"ALTER TABLE public.ai_invocations ADD COLUMN settlement_due_at timestamptz, ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz",
+		"CREATE INDEX idx_ai_invocations_settlement_due ON public.ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL",
+		"CREATE INDEX idx_ai_invocations_shared_dispatch_account ON public.ai_invocations (shared_dispatch_account, shared_usage_observed_at) WHERE shared_dispatch_account IS NOT NULL",
+	} {
+		require.NoError(t, invocation.owner.Exec(ddl).Error)
+	}
+	recorder, err := aistore.NewStartupInvocationRecorder(ctx, invocation.owner)
+	require.NoError(t, err)
+	require.NoError(t, resourceadapter.AutoMigrate(resource.owner))
+	limits, err := resourceadapter.NewGormMemberLimitRepository(resource.owner, resourceadapter.TransactionConfig{})
+	require.NoError(t, err)
+	const funding = int64(100_000)
+	_, err = limits.SetMonthlyLimit(ctx, orgresource.SetMemberLimitExecution{
+		UnitVersion: aicapability.AIPointMicrounitV1, OrganizationID: "B", MemberID: "member-B-admin",
+		ActorID: "admin", OperationID: "intent-fixture-limit", Target: funding,
+	})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	require.NoError(t, resource.owner.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit, organization_id, resource_type, available, allocated, reserved, consumed, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0, 0, ?, ?)", aicapability.AIPointMicrounitV1, "B", "ai_point", funding, now, now).Error)
+
+	deps := newRouteAuthDependencies()
+	deps.workbenchVerifier = titleVerifier{}
+	grants := &conversationOnlyGrants{base: chat.grants}
+	deps.organizationResolver = workbenchcontext.NewResolver(grants, "project", "v1", nil)
+	auth, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	auth.SetRolePolicyReader(grants)
+	deps.authorizer = auth
+	parent := &productAgentApplication{
+		config: ProductAgentDependencies{
+			Enabled: true, RunDB: invocation.owner, Ledger: recorder, PointAccountingDB: resource.owner,
+			AllowedOrganizationIDs: []string{"B"}, Limits: agent.Limits{Currency: "CNY"},
+		},
+		resolver: deps.organizationResolver, authorizer: auth,
+		textAdmission: governed.NewBoundedAdmission(),
+	}
+	parent.definition.ID = agentconfig.ContentAgentID
+	points, err := resourceadapter.NewGormModelInvocationRepository(resource.owner, resourceadapter.TransactionConfig{}, recorder, parent)
+	require.NoError(t, err)
+	parent.points = points
+	recorder.SetUsageSettler(points)
+	tariff := aicapability.OfficialModelTariff{
+		UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "fixture-choice-price", FXVersion: "fixture-fx",
+		Model: "synthetic-choice", Channel: "fixture-platform", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1_000_000,
+		UsageVersion: aicapability.DecisionChoiceUsageV1,
+		Rates:        aicapability.OfficialModelRates{InputText: 20_000, CachedInputText: 5_000, CacheWriteInputText: 40_000},
+	}
+	profile := aicapability.ModelProfile{
+		BillingMode: aicapability.ModelPlatformPoints, ClientName: "fixture-choice", ConnectionID: "fixture-alias", ProviderID: "openai",
+		ModelID: tariff.Model, AdapterKind: aicapability.StoreRouteDecisionAdapter, EndpointIdentityDigest: governed.EndpointIdentityDigest(credential.OfficialOpenAIBaseURL),
+		CredentialVersion: "fixture-key-version", RoutingPolicyVersion: "fixture-route-version", AdapterPolicyVersion: "fixture-adapter",
+		PromptVersion: aicapability.StoreRouteDecisionPromptVersion, OutputSchemaVersion: aicapability.StoreRouteDecisionSchemaVersion,
+		UsageMappingVersion: tariff.UsageVersion, CostPricingVersion: tariff.PriceVersion, OfficialTariff: tariff, Currency: tariff.Currency,
+		MaximumPromptTokens: 16_384, MaximumInputBytes: 8192, MaximumOutputBytes: 8192, DeadlineBound: 10 * time.Second,
+	}
+	policy := aicapability.SharedPlatformSendPolicy{Account: "fixture-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1}
+	choiceRoute := func(_ context.Context, org string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
+		if org != "B" {
+			return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+		}
+		return governed.QualifiedRoute{Profile: profile, Endpoint: credential.OfficialOpenAIBaseURL,
+			APIKey: "synthetic-never-sent", CredentialOwner: credential.PlatformOwner}, policy, nil
+	}
+	const answer = `{"type":"choice","name":"intent","choice":"CLARIFY","confidence":0.7,"probabilities":[{"value":"STORE_OVERVIEW_ACTIVE","probability":0.1},{"value":"STORE_OVERVIEW_ALL_NON_DELETED","probability":0.1},{"value":"PRODUCT_TASK","probability":0.1},{"value":"CLARIFY","probability":0.7}]}`
+	const usage = `{"input_tokens":120,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":20},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":5},"total_tokens":126}`
+	var mode, sends atomic.Int32
+	setAvailable := func(value int64) error {
+		return resource.owner.Exec("UPDATE saas_organization_resource_buckets SET available=? WHERE organization_id=? AND resource_type='ai_point'", value, "B").Error
+	}
+	parent.config.TextTransport = storeChoiceFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		sends.Add(1)
+		raw, err := io.ReadAll(req.Body)
+		var wire map[string]json.RawMessage
+		if err != nil || req.Method != http.MethodPost || req.URL.String() != credential.OfficialOpenAIBaseURL+"/decisions" ||
+			json.Unmarshal(raw, &wire) != nil || len(wire["questions"]) == 0 || wire["max_output_tokens"] != nil || wire["budget"] != nil {
+			return nil, errors.New("unexpected Choice SDK request")
+		}
+		value := usage
+		switch mode.Load() {
+		case 1:
+			if err = setAvailable(0); err != nil {
+				return nil, err
+			}
+		case 2:
+			value = "null"
+		}
+		body := `{"model":"synthetic-choice","answers":[` + answer + `],"usage":` + value + `}`
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {"req_fixture"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	plannerProfile := aicapability.ModelProfile{
+		ClientName: "fixture-planner", ProviderID: "openai", ModelID: "fixture-planner", AdapterKind: "openai-compatible",
+		RoutingPolicyVersion: "fixture-plan-policy", AdapterPolicyVersion: "fixture-plan-adapter", UsageMappingVersion: "fixture-plan-usage",
+		PromptVersion: "ai-workbench-chat-plan-v1", OutputSchemaVersion: "ai-workbench-plan-decision-v1",
+		CostPricingVersion: "fixture-plan-price", Currency: "CNY", InputMicrosPerMillion: 1, OutputMicrosPerMillion: 1,
+		MaximumPromptTokens: 1024, MaximumCompletionTokens: 256, MaximumInputBytes: 1024, MaximumOutputBytes: 1024, DeadlineBound: time.Second,
+	}
+	app, err := buildAIWorkbenchApplication(ctx, AIWorkbenchDependencies{
+		DB: workbenchDB, AllowedOrganizationIDs: []string{"B"}, storeRouteChoice: choiceRoute,
+		PlanningTextPolicies: map[string]governed.RoutePolicy{"B": {Profile: plannerProfile, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest}},
+	}, parent)
+	require.NoError(t, err)
+	app.scopes.storeOverview = func(context.Context, aiworkbench.Scope, storecenter.OverviewScope) (storecenter.VisibleStoreOverview, error) {
+		return storecenter.VisibleStoreOverview{}, nil
+	}
+	server := httptest.NewServer(buildCurrentApplicationHTTPServer(aiWorkbenchRoutes(app), deps).Handler)
+	t.Cleanup(server.Close)
+	created := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+	code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), created)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, code, string(raw))
+	var conversation struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(raw, &conversation))
+	path := workbenchChatBase + "/" + conversation.Conversation.ID
+	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+	const member = "member-B-admin"
+	const question = "我有几个店铺"
+	post := func(key string, status int) string {
+		code, body, err := acquisitionHTTPRequest(server, "POST", path+"/intent", "admin", "B", key, `{"content":"我有几个店铺"}`)
+		require.NoError(t, err)
+		require.Equal(t, status, code, string(body))
+		return string(body)
+	}
+	original := func(key string) (aiworkbench.StoreRouteCommand, aicapability.InvocationRecord) {
+		command, found, err := app.store.ReplayStoreRoute(ctx, scope, conversation.Conversation.ID, key, member, question)
+		require.NoError(t, err)
+		require.True(t, found)
+		fact, err := recorder.ReadModelInvocation(ctx, "B", command.InvocationID)
+		require.NoError(t, err)
+		require.Equal(t, command.InputHash, fact.InputHash)
+		require.True(t, fact.IsDirectStoreRouteDecision())
+		require.Empty(t, fact.AgentRunID)
+		require.Empty(t, fact.BusinessTaskID)
+		return command, fact
+	}
+	receipt := func(key string) int64 {
+		command, fact := original(key)
+		charged, err := points.ReadStoreRouteDecisionSettlement(ctx, "B", "admin", member, command.InvocationID, command.InputHash, fact.OutputHash)
+		require.NoError(t, err)
+		return charged
+	}
+	first := uuid.NewString()
+	require.Contains(t, post(first, 200), "COMPLETE")
+	require.EqualValues(t, 265, receipt(first))
+	_, billed := original(first)
+	require.NotNil(t, billed.BillableUsage)
+	require.EqualValues(t, 120, billed.BillableUsage.InputText)
+	require.EqualValues(t, 10, billed.BillableUsage.CachedInputText)
+	require.EqualValues(t, 20, billed.BillableUsage.CacheWriteInputText)
+	require.EqualValues(t, 6, billed.BillableUsage.OutputText)
+	require.Contains(t, post(first, 200), "COMPLETE")
+	require.EqualValues(t, 1, sends.Load())
+
+	mode.Store(1)
+	zero := uuid.NewString()
+	require.Contains(t, post(zero, 200), "COMPLETE")
+	require.Zero(t, receipt(zero))
+	_, zeroFact := original(zero)
+	require.True(t, zeroFact.UsageKnown)
+	require.Greater(t, zeroFact.TotalTokens, 0)
+	require.Contains(t, post(zero, 200), "COMPLETE")
+	require.EqualValues(t, 2, sends.Load())
+	require.NoError(t, setAvailable(funding))
+
+	mode.Store(0)
+	recorder.SetUsageSettler(storeChoiceFixtureLostReceipt{points})
+	lost := uuid.NewString()
+	post(lost, 503)
+	lostCommand, lostFact := original(lost)
+	require.True(t, lostFact.UsageKnown)
+	recorder.SetUsageSettler(points)
+	completed, err := points.RecoverDue(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, completed)
+	require.EqualValues(t, 265, receipt(lost))
+	require.NoError(t, chat.owner.Exec("UPDATE ai_workbench.commands SET route_commit_deadline=clock_timestamp()-interval '1 second' WHERE idempotency_key=?", lostCommand.IdempotencyKey).Error)
+	require.Contains(t, post(lost, 200), "ROUTING_RESULT_LOST")
+	require.EqualValues(t, 3, sends.Load())
+
+	mode.Store(2)
+	unknown := uuid.NewString()
+	post(unknown, 503)
+	unknownCommand, unknownFact := original(unknown)
+	require.False(t, unknownFact.UsageKnown)
+	require.Equal(t, aicapability.InvocationDispatched, unknownFact.Outcome)
+	completed, err = points.RecoverDue(ctx)
+	require.NoError(t, err)
+	require.Zero(t, completed)
+	getCode, getBody, err := acquisitionHTTPRequest(server, "GET", path, "admin", "B", "", "")
+	require.NoError(t, err)
+	require.Equal(t, 200, getCode, string(getBody))
+	require.Contains(t, string(getBody), question)
+	post(unknown, 503)
+	sameCommand, sameFact := original(unknown)
+	require.Equal(t, unknownCommand.InvocationID, sameCommand.InvocationID)
+	require.Equal(t, unknownFact.Outcome, sameFact.Outcome)
+	require.EqualValues(t, 4, sends.Load())
+
+	code, raw, err = acquisitionHTTPRequest(server, "POST", path+"/store-overview", "admin", "B", uuid.NewString(), `{"status":"ACTIVE"}`)
+	require.NoError(t, err)
+	require.Equal(t, 200, code, string(raw))
+	require.Contains(t, string(raw), "COMPLETE")
+	require.EqualValues(t, 4, sends.Load(), "explicit store overview does not invoke Choice")
+	var invocationCount int64
+	require.NoError(t, invocation.owner.Raw("SELECT COUNT(*) FROM public.ai_invocations").Scan(&invocationCount).Error)
+	require.EqualValues(t, 4, invocationCount)
+
+	var consumed int64
+	require.NoError(t, resource.owner.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", "B").Scan(&consumed).Error)
+	require.EqualValues(t, 530, consumed)
+
+	for _, entry := range []struct {
+		query string
+		count int64
+	}{
+		{"SELECT COUNT(*) FROM saas_organization_resource_reservations", 0},
+		{"SELECT COUNT(*) FROM saas_model_text_risk_holds", 0},
+		{"SELECT COUNT(*) FROM saas_organization_resource_operations WHERE operation_type IN ('model_point_reserve','model_point_release','model_point_finalize')", 0},
+		{"SELECT COUNT(*) FROM saas_organization_resource_operations WHERE operation_type='model_point_actual_finalize'", 3},
+	} {
+		var count int64
+		require.NoError(t, resource.owner.Raw(entry.query).Scan(&count).Error)
+		require.Equal(t, entry.count, count, entry.query)
+	}
+}

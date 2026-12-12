@@ -125,6 +125,9 @@ func (r *GormModelInvocationRepository) ConfirmModelInvocationSettlement(ctx con
 	if err := r.authorizer.AuthorizeModelInvocation(ctx, fact); err != nil {
 		return err
 	}
+	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
+		return r.confirmDirectModelSettlement(ctx, fact)
+	}
 	points, noDispatch, err := modelPointTerminal(fact)
 	if err != nil {
 		return err
@@ -190,6 +193,10 @@ func (r *GormModelInvocationRepository) ReadProductImagePlanningSettlement(ctx c
 		fact.TextEstimate != (aicapability.TextEstimate{}) && (!fact.TextEstimate.AllowsInvocation(fact) || fact.ProviderRequestID == "") {
 		return 0, orgresource.ErrInvalidOwnerProof
 	}
+	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
+		receipt, err := r.readDirectModelSettlement(ctx, fact)
+		return receipt.Charged, err
+	}
 	points, noDispatch, err := modelPointTerminal(fact)
 	if err != nil || noDispatch || fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
 		points > fact.TextEstimate.CustomerMicropoints {
@@ -252,4 +259,24 @@ func (r *GormModelInvocationRepository) confirmModelPointFinalization(ctx contex
 		return orgresource.ErrInvalidOwnerProof
 	}
 	return nil
+}
+
+// ReadStoreRouteDecisionSettlement verifies the original no-Run Choice fact
+// and returns the already committed customer charge. Zero is a valid receipt.
+func (r *GormModelInvocationRepository) ReadStoreRouteDecisionSettlement(ctx context.Context, org, actor, member, invocationID, inputHash, outputHash string) (int64, error) {
+	fact, err := r.readFact(ctx, org, invocationID)
+	if err != nil {
+		return 0, err
+	}
+	if !fact.IsDirectStoreRouteDecision() || fact.UserID != actor || fact.MemberID != member ||
+		inputHash == "" || fact.InputHash != inputHash || fact.OutputHash != outputHash ||
+		(fact.Outcome != aicapability.InvocationSucceeded || outputHash == "") &&
+			(fact.Outcome != aicapability.InvocationUsageObservedFailed || outputHash != "") {
+		return 0, orgresource.ErrInvalidOwnerProof
+	}
+	receipt, err := r.readDirectModelSettlement(ctx, fact)
+	if err != nil {
+		return 0, err
+	}
+	return receipt.Charged, nil
 }

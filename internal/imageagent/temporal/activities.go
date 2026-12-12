@@ -16,6 +16,7 @@ var errPublicationOwnerRequiresActivity = errors.New("publication owner requires
 type RecoveryWorkflowStarter func(context.Context, EffectRecoveryWorkflowInput) error
 
 type ActivityDependencies struct {
+	ProductImagePlanning     ProductImagePlanningActivity
 	ConfigurationCapacity    imageagent.ImageConfigurationCapacity
 	ArtworkPublisher         imageagent.ArtworkPublisher
 	ImageSetPolicyAdopter    imageagent.ImageSetPolicyAdopter
@@ -35,6 +36,7 @@ type ActivityDependencies struct {
 }
 
 type Activities struct {
+	productImagePlanning     ProductImagePlanningActivity
 	configurationCapacity    imageagent.ImageConfigurationCapacity
 	artworkPublisher         imageagent.ArtworkPublisher
 	imageSetPolicyAdopter    imageagent.ImageSetPolicyAdopter
@@ -90,6 +92,7 @@ func NewActivities(dependencies ActivityDependencies) (*Activities, error) {
 		dependencies.PublicationLeaseDuration = 2 * time.Minute
 	}
 	return &Activities{
+		productImagePlanning:     dependencies.ProductImagePlanning,
 		configurationCapacity:    dependencies.ConfigurationCapacity,
 		artworkPublisher:         dependencies.ArtworkPublisher,
 		imageSetApprovals:        dependencies.ImageSetApprovals,

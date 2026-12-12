@@ -97,7 +97,16 @@ func (m aiWorkbenchModule) StoreRouteReadiness(ctx context.Context, organization
 		return string(governed.RouteUnavailable)
 	}
 	router, ok := m.application.storeRoute.Gateway.(*workbenchStoreRouter)
-	if !ok || router.routes == nil || !router.allowed[organizationID] {
+	if !ok {
+		return string(governed.RouteUnavailable)
+	}
+	if router.choice != nil {
+		if _, _, err := router.resolveStoreRouteChoice(ctx, organizationID); err == nil {
+			return string(governed.RouteAvailable)
+		}
+		return string(governed.RouteUnavailable)
+	}
+	if router.routes == nil || !router.allowed[organizationID] {
 		return string(governed.RouteUnavailable)
 	}
 	return string(router.routes.Readiness(ctx, aicapability.TextInputIdentity{OrganizationID: organizationID, Operation: aicapability.OperationAIWorkbenchStoreRoute}))
@@ -403,6 +412,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	card.TemplateID, card.TemplateRevision, card.KnowledgeBaseID = p.TemplateID, p.TemplateRevision, p.KnowledgeBaseID
 	model, modelErr := aicapability.DecodeTextProfileSnapshot(p.ExecutionModelProfile)
 	profile := model.Profile
+	if p.UsesNativeTitleExecution() {
+		return a.nativeTitleProposalCard(ctx, p, i, profile, card)
+	}
 	expectedLimits := a.agent.config.Limits
 	if modelErr == nil {
 		card.SellingPointsCount = p.ContentSelection.SellingPointsCount

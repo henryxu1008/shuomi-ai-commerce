@@ -1115,3 +1115,77 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		})
 	}
 }
+
+func nativeBailianTitleFixtureTransport(t *testing.T, db *gorm.DB, calls *atomic.Int32, diagnose bool) http.RoundTripper {
+	t.Helper()
+	return acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "https", r.URL.Scheme)
+		require.Contains(t, r.URL.Host, ".cn-beijing.maas.aliyuncs.com")
+		require.Equal(t, "/compatible-mode/v1/responses", r.URL.Path)
+		var wire map[string]json.RawMessage
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
+		require.Contains(t, string(wire["instructions"]), "Draft only the English title of the exact saved product")
+		require.JSONEq(t, `"qwen4-max"`, string(wire["model"]))
+		require.JSONEq(t, `{"effort":"none"}`, string(wire["reasoning"]))
+		require.JSONEq(t, `false`, string(wire["store"]))
+		require.JSONEq(t, `false`, string(wire["background"]))
+		require.NotContains(t, wire, "previous_response_id")
+		n := calls.Add(1)
+		maxFixtureSends := int32(2)
+		if diagnose && !strings.Contains(t.Name(), "/") {
+			maxFixtureSends = 3
+		}
+		require.LessOrEqual(t, n, maxFixtureSends, "same-key recovery or a blocked payer cannot redispatch")
+		answer := `{"Candidate":{"Changes":[{"Field":"title","Value":"Synthetic Product B","EvidenceIDs":["981645030344"]}]}}`
+		const function = `{"type":"function_call","id":"fc_native_title","status":"completed","call_id":"call_native_title_source","name":"inspect_product_source","arguments":"{}"}`
+		if diagnose && n == 1 {
+			require.Contains(t, string(wire["tools"]), "inspect_product_source")
+			require.NotContains(t, wire, "text")
+			payload := `{"id":"native-bailian-1","model":"qwen4-max","service_tier":"default","status":"completed","output":[` + function + `],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}`
+			if strings.HasSuffix(t.Name(), "/invalid_tool") {
+				payload = strings.Replace(payload, "inspect_product_source", "unexpected_source", 1)
+			}
+			if strings.HasSuffix(t.Name(), "/contradictory_usage") {
+				payload = strings.Replace(payload, "total_tokens\":30", "total_tokens\":29", 1)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}},
+				Body: io.NopCloser(strings.NewReader(payload)), Request: r}, nil
+		}
+		require.NotContains(t, wire, "tools")
+		if diagnose {
+			var items []json.RawMessage
+			require.NoError(t, json.Unmarshal(wire["input"], &items))
+			if n == 2 {
+				require.Len(t, items, 3)
+				answer = `{"Unresolved":["The source does not establish the material."]}`
+			} else {
+				require.Len(t, items, 5)
+				require.Contains(t, string(items[3]), `"assistant"`)
+				require.Contains(t, string(items[3]), "The source does not establish the material.")
+				require.Contains(t, string(items[4]), `"user"`)
+				require.Contains(t, string(items[4]), "Use only the saved product name.")
+			}
+			require.JSONEq(t, function, string(items[1]))
+			var result struct {
+				Type, Output string
+				CallID       string `json:"call_id"`
+			}
+			require.NoError(t, json.Unmarshal(items[2], &result))
+			require.Equal(t, "function_call_output", result.Type)
+			require.Equal(t, "call_native_title_source", result.CallID)
+			require.Contains(t, result.Output, "requested_reference")
+			var finalized int64
+			require.NoError(t, db.Table("saas_organization_resource_operations").
+				Where("organization_id = 'B' AND operation_type = 'model_point_actual_finalize'").Count(&finalized).Error)
+			require.EqualValues(t, n-1, finalized, "settle each prior round before the next send")
+		}
+		payload := fmt.Sprintf(`{"id":"native-bailian-%d","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}]`, n, answer)
+		if n == 1 || n == 3 {
+			payload += `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
+		} else if diagnose {
+			payload += `,"usage":{"input_tokens":31,"output_tokens":8,"total_tokens":39}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(payload + "}")), Request: r}, nil
+	})
+}

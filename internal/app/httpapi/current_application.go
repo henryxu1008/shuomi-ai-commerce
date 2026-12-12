@@ -45,6 +45,7 @@ import (
 	ehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/ecoservices/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	moneystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/money"
@@ -1337,6 +1338,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 				return nil, fmt.Errorf("build full image application: %w", e)
 			}
 			if cfg.ImageAgent.Generation.Enabled {
+				if cfg.ImageAgent.Generation.PlatformImageActualUsageDebit {
+					queue, e := imagetemporal.NewProductImagePlanningClient(supplied.fullImages.Client)
+					if e != nil {
+						return nil, fmt.Errorf("build product image planning worker: %w", e)
+					}
+					full.autonomous.planningWorkerQueue = queue
+					dependencies.ProductImagePlanning = full.autonomous.processWorkerImagePlanning
+				}
 				worker, e := appruntime.NewOrganizationImageSetWorker(supplied.fullImages.Client, dependencies)
 				if e != nil {
 					return nil, e
@@ -1399,6 +1408,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		modules = append(modules, skillhttp.Module{Handler: h})
 	}
 	var projectChat *aiWorkbenchApplication
+	if cfg.ImageAgent.Generation.PlatformImageActualUsageDebit && supplied.aiWorkbench == nil {
+		return nil, fmt.Errorf("actual image usage debit requires the full image task entry")
+	}
 	if supplied.aiWorkbench != nil {
 		chatConfig := *supplied.aiWorkbench
 		chatConfig.resolver, chatConfig.authorizer = workbench.authDependencies.organizationResolver, authorizer
@@ -1414,6 +1426,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			projectChat.imageRuntime = imageRuntime
 			imageRuntime.imageTasks = projectChat
 			imageRuntime.deliveryTaskStartEnabled = cfg.ImageAgent.DeliveryTaskStartEnabled
+		}
+		if cfg.ImageAgent.Generation.PlatformImageActualUsageDebit {
+			if imageRuntime == nil || imageRuntime.imageTasks != projectChat || !imageRuntime.deliveryTaskStartEnabled {
+				return nil, fmt.Errorf("actual image usage debit requires the full image task entry")
+			}
+			if e = imageRuntime.autonomous.enableDirectPlanning(); e != nil {
+				return nil, fmt.Errorf("actual image usage debit: %w", e)
+			}
 		}
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)

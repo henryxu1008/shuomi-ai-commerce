@@ -3,6 +3,7 @@ package aiworkbench
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"reflect"
 	"slices"
 	"time"
@@ -23,16 +24,19 @@ type AutonomousImageConsent struct {
 	UseAvailablePoints bool   `json:"useAvailablePoints,omitempty"`
 	ReusePriorPlanning bool   `json:"reusePriorPlanning,omitempty"`
 	Brief              string `json:"brief,omitempty"`
+	SingleFill         bool   `json:"singleFill,omitempty"`
 }
 
 func (c AutonomousImageConsent) Valid() bool {
 	validAmount := c.UseAvailablePoints && c.MaximumMicropoints == 0 ||
 		!c.UseAvailablePoints && c.MaximumMicropoints > 0
-	return validAmount && (!c.ReusePriorPlanning || c.UseAvailablePoints) && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes)
+	return validAmount && (!c.ReusePriorPlanning || c.UseAvailablePoints) && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes) &&
+		(!c.SingleFill || c.UseAvailablePoints && !c.ReusePriorPlanning && imageagent.ValidAuthorizedImageScene(c.Brief))
 }
 
 type AutonomousImageExecution struct {
 	PlatformPlanningDefault bool                                 `json:"platformPlanningDefault,omitempty"`
+	SettlementVersion       string                               `json:"settlementVersion,omitempty"`
 	AvailablePointCeiling   int64                                `json:"availablePointCeiling,string,omitempty"`
 	ExistingFill            *imageagent.ProductImageExistingFill `json:"existingFill,omitempty"`
 	PriorPlanningTaskID     string                               `json:"priorPlanningTaskId,omitempty"`
@@ -61,7 +65,16 @@ func (i ImageTaskIntent) AuthorizedImageMicropoints() int64 {
 	return i.Input.Consent.MaximumMicropoints
 }
 
+func (a AutonomousImageExecution) UsesDirectSettlement() bool {
+	return a.SettlementVersion == imageagent.ImageGenerationDirectSettlementV1
+}
+
 func (a AutonomousImageExecution) valid(count int) bool {
+	if a.SettlementVersion != "" && (!a.UsesDirectSettlement() || a.AvailablePointCeiling != 0 ||
+		a.PlanningAdapterPolicy != aicapability.BailianProductVisionPolicy || !a.PlatformPlanningDefault ||
+		a.ExistingFill != nil || a.PriorPlanningTaskID != "") {
+		return false
+	}
 	_, modeErr := agentconfig.ParseModeRevision(a.ModeRevision)
 	basis := imageagent.ProductImagePlanningBasis{Goals: a.Goals, Originals: []imageagent.PlanningOriginal{{ID: "validate-goals"}}}
 	if len(a.Goals) != count || !basis.Valid() || modeErr != nil ||
@@ -146,26 +159,33 @@ func (r ImagePlanningReceipt) OutputDigest() string {
 }
 
 func (r ImagePlanningReceipt) ValidFor(task BusinessTask, intent ImageTaskIntent) bool {
+	return r.ValidateFor(task, intent) == nil
+}
+
+// ValidateFor also preserves the plan validation failure for the worker's diagnostics.
+func (r ImagePlanningReceipt) ValidateFor(task BusinessTask, intent ImageTaskIntent) error {
 	if r.Version != ImagePlanningReceiptVersion || !agentconfig.ImageDigest(r.InputHash) ||
 		r.IntentHash != task.ExecutionRequestDigest || intent.Autonomous == nil ||
 		!reflect.DeepEqual(r.Basis.Goals, intent.Autonomous.Goals) || len(r.SourceContentSHA256) != len(r.Basis.Originals) {
-		return false
+		return ErrInvalid
 	}
 	for _, hash := range r.SourceContentSHA256 {
 		if !agentconfig.ImageDigest(hash) {
-			return false
+			return ErrInvalid
 		}
 	}
 	if fill := intent.Autonomous.ExistingFill; fill != nil &&
 		(r.InvocationID != "" || !slices.Equal(r.SourceContentSHA256, fill.OriginalSHA256)) {
-		return false
+		return ErrInvalid
 	}
 	if r.InvocationID != "" && (r.InvocationID != ImagePlanningRetryInvocationID(task.ID) ||
 		intent.Autonomous.ExpectedPlanningOutputVersion() != imageagent.ProductImageObservationPlanVersion && !intent.Autonomous.AllowsPublicPlanningRetry()) {
-		return false
+		return ErrInvalid
 	}
-	_, err := r.DecodePlan(*intent.Autonomous)
-	return err == nil
+	if _, err := r.DecodePlan(*intent.Autonomous); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	return nil
 }
 
 func (r ImagePlanningReceipt) DecodePlan(execution AutonomousImageExecution) (imageagent.ProductImagePlan, error) {

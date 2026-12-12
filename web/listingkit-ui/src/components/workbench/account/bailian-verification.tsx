@@ -88,8 +88,12 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  const followUp=quote&&"verificationVersion" in quote&&quote.verificationVersion===2;
  const previous=result&&"previousAttempt" in result?result.previousAttempt:undefined;
  const reference=result&&"verificationReference" in result?result.verificationReference:"";
- const ready = result?.status==="not-started" && !query.isError && !query.isFetching && canStart && !mustRead && !!member &&
-  (!selling||!!quote&&!!reference&&!attemptReference);
+ const continuation=result?.continuation;
+ const recovering=result?.recoveryAvailable===true;
+ const canSubmit=result?.status==="not-started" || !!continuation || recovering;
+ const ready=canSubmit && !query.isError && !query.isFetching && canStart && !mustRead && !!member &&
+  (!selling || !!reference && (recovering || !!quote && (!!continuation || !attemptReference)));
+ const actionLabel=recovering?"恢复原核验回执":continuation?"继续核验":followUp?"另做一次生成核验":config.start;
 
  async function start() {
   if (!ready || active.current || selling&&confirmedReference!==reference) return;
@@ -130,7 +134,7 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
 
  async function reread() {
   const read = await query.refetch();
-  if (!read.isError && read.data?.result.status!=="not-started") {
+  if (!read.isError && read.data?.result) {
    setMustRead(false);
    setMessage("");
   }
@@ -152,7 +156,7 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  if (productPlanning&&!result || selling&&!attemptReference&&!result&&query.error instanceof ModelRouteError&&query.error.status===404) return null;
  return <section className={styles.stack} aria-label={config.label}>
   {sending && <p role="status">正在验证调用…</p>}
-  {result && result.status!=="not-started" && <p role="status">{result.status==="verified" ? config.verified : resultMessages[result.status]}</p>}
+  {result && result.status!=="not-started" && <p role="status">{result.status==="verified" ? config.verified : continuation ? "可以继续本次核验。" : resultMessages[result.status]}</p>}
   {result?.checkedAt && <p>记录时间 <time dateTime={result.checkedAt}>{checkTime.format(new Date(result.checkedAt))}</time></p>}
   {result?.normal && <p>{productPlanning||selling ? "格式测试" : "普通回复"} · 输入 {result.normal.inputTokens} Token · 输出 {result.normal.outputTokens} Token · 参考费用 ¥{formatCurrencyMicros(result.normal.referenceCostMicros)}</p>}
   {capped && <p>输出上限测试 · 输入 {capped.inputTokens} Token · 输出 {capped.outputTokens} Token · 参考费用 ¥{formatCurrencyMicros(capped.referenceCostMicros)}</p>}
@@ -173,15 +177,16 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
    <Button variant="outline" disabled={query.isFetching||sending} onClick={()=>void reread()}>{config.reread}</Button>}
   {previous&&<Button variant="outline" disabled={query.isFetching||sending} onClick={()=>readPrevious(previous.verificationReference)}>查看前次核验</Button>}
   {selling&&attemptReference&&(!quote||generation&&!followUp)&&<Button variant="outline" disabled={query.isFetching||sending} onClick={readCurrent}>读取当前价目的核验</Button>}
-  {result?.status==="not-started" && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>{setConfirmedReference(reference);setConfirming(true)}}>{followUp?"另做一次生成核验":config.start}</Button>}
+  {canSubmit && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>{setConfirmedReference(reference);setConfirming(true)}}>{actionLabel}</Button>}
   {confirming && <AccountDialog title={config.dialog} onClose={()=>setConfirming(false)}>
-   {followUp&&<p>前次结果待核实，这次会另发一条测试。</p>}
-   <p>{selling&&quote ? "将用此渠道向百炼发送一条合成测试，参考费用最多 ¥"+formatCurrencyMicros(quote.maximumReferenceCostMicros)+"。" :
-    (productPlanning?"将用此渠道向百炼发送一条测试，核对商品规划的回复格式和用量。":"将用此渠道向百炼发送最多两条短测试。")+"参考费用最多 ¥0.05。"}
-    费用由平台渠道承担。企业 AI 点数不参与结算。</p>
+   {followUp&&!continuation&&!recovering&&<p>前次结果待核实，这次会另发一条测试。</p>}
+   {continuation==="capped"&&<p>普通回复已核对，本次只发送一条输出上限测试。</p>}
+   <p>{recovering?"将读取已保存的原核验结果，无需再次发送测试。":<>{selling&&quote ? "将用此渠道向百炼发送一条合成测试，参考费用最多 ¥"+formatCurrencyMicros(quote.maximumReferenceCostMicros)+"。" :
+    (continuation==="capped"?"":productPlanning?"将用此渠道向百炼发送一条测试，核对商品规划的回复格式和用量。":"将用此渠道向百炼发送最多两条短测试。")+"参考费用最多 ¥0.05。"}
+    费用由平台渠道承担。企业 AI 点数不参与结算。</>}</p>
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setConfirming(false)}>取消</Button>
-    <Button disabled={!ready||selling&&confirmedReference!==reference} onClick={()=>void start()}>开始验证</Button>
+    <Button disabled={!ready||selling&&confirmedReference!==reference} onClick={()=>void start()}>{recovering?"确认恢复回执":continuation?"确认继续核验":"开始验证"}</Button>
    </div>
   </AccountDialog>}
  </section>;

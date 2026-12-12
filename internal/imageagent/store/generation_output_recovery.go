@@ -94,6 +94,10 @@ func (r *gormRepository) RecoverGenerationStaging(ctx context.Context, reservati
 			if json.Unmarshal(plan.SetJSON, &set) != nil || set == nil || json.Unmarshal(slot.RecipeJSON, &recipe) != nil || recipe == nil || unmarshalJSON(slot.StyleReferenceIDs, &styles) != nil {
 				return imageagent.ErrRevisionConflict
 			}
+			direct := set.Autonomous != nil && set.Autonomous.UsesDirectSettlement()
+			if direct != intent.UsesDirectSettlement() {
+				return imageagent.ErrRevisionConflict
+			}
 			stored := imageagent.SlotExecutionInput{ImageSet: set, TargetPlatform: set.Target.Platform, Slot: imageagent.Slot{ID: slot.ID, Role: imageagent.SlotRole(slot.Role), SourceAssetIDs: sources, StyleReferenceIDs: styles, Brief: slot.Brief, IdempotencyKey: slot.IdempotencyKey, Recipe: recipe}}
 			if set.Text != nil {
 				// Validate the original reviewed copy with its immutable catalog facts,
@@ -157,7 +161,9 @@ func (r *gormRepository) RecoverGenerationStaging(ctx context.Context, reservati
 				expectedCost = aicapability.ReferenceImageCNYMicros(intent.Points)
 				receipt.ProviderRequestIDs = []string{fact.Success.ResultDigest}
 			case intent.UsesPlatformGRSaiProductImage():
-				expectedCost = aicapability.ReferenceImageCNYMicros(intent.Points)
+				if !intent.UsesDirectSettlement() {
+					expectedCost = aicapability.ReferenceImageCNYMicros(intent.Points)
+				}
 				receipt, err = fact.AsyncProductImageUsageReceipt()
 				if err != nil {
 					return err

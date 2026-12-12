@@ -2,6 +2,7 @@ package aicapability
 
 import (
 	"context"
+	"strconv"
 	"time"
 )
 
@@ -26,11 +27,38 @@ const (
 	InvocationUsageObservedFailed InvocationOutcome = "usage_observed_failed"
 )
 
+// InvocationDirectSettlementV1 covers platform-point calls with account and
+// member controls and no additional explicit consumption ceiling. It is used
+// only with the prepared, isolated settlement owner in this slice.
+const InvocationDirectSettlementV1 = "actual-model-usage-v1"
+
+// PlatformVerificationEvidence binds a platform-owned model call to the
+// original management probe without storing the request or response body.
+type PlatformVerificationEvidence struct {
+	Reference     string `json:"reference"`
+	ClaimRevision string `json:"claimRevision"`
+	Account       string `json:"account"`
+	ConnectionID  string `json:"connectionId"`
+	EndpointSHA   string `json:"endpointSha"`
+	SchemaSHA     string `json:"schemaSha,omitempty"`
+	PriceID       string `json:"priceId"`
+	Sent          bool   `json:"sent"`
+	Passed        bool   `json:"passed"`
+}
+
+// PlatformVerificationInvocationID identifies the original slot even when a
+// different administrator later opens the same verification receipt.
+func PlatformVerificationInvocationID(reference, startRevision, probeVersion string, slot int) string {
+	return ScopedCommandID("pv-", "bailian-platform-verification-v1", reference, startRevision, probeVersion+":"+strconv.Itoa(slot))
+}
+
 type InvocationRecord struct {
-	TextEstimate            TextEstimate            `json:",omitzero"`
-	BillingMode             ModelBillingMode        `json:",omitempty"`
-	ProviderRejectionProof  *ProviderRejectionProof `json:"providerRejectionProof,omitempty"`
-	BillableUsage           *BillableModelUsage     `json:"billableUsage,omitempty"`
+	PlatformVerification    *PlatformVerificationEvidence `json:"-"`
+	SettlementVersion       string                        `json:",omitempty"`
+	TextEstimate            TextEstimate                  `json:",omitzero"`
+	BillingMode             ModelBillingMode              `json:",omitempty"`
+	ProviderRejectionProof  *ProviderRejectionProof       `json:"providerRejectionProof,omitempty"`
+	BillableUsage           *BillableModelUsage           `json:"billableUsage,omitempty"`
 	OfficialTariff          OfficialModelTariff
 	MaximumPromptTokens     int64
 	MaximumCompletionTokens int64
@@ -92,8 +120,16 @@ type InvocationRecorder interface {
 // basic-totals policy. Missing counters or Go defaults cannot create this proof.
 // Identity, dispatch matching, outcome and transaction checks remain the owners'.
 func (r InvocationRecord) HasZeroReferenceUsage() bool {
+	return r.OfficialTariff.IsReferenceEstimate() && r.hasExplicitZeroUsage()
+}
+
+func (r InvocationRecord) HasBillableZeroUsage() bool {
+	return r.HasZeroReferenceUsage() || r.SettlementVersion == InvocationDirectSettlementV1 && r.hasExplicitZeroUsage()
+}
+
+func (r InvocationRecord) hasExplicitZeroUsage() bool {
 	u := r.BillableUsage
-	return r.UsageKnown && r.OfficialTariff.Valid() && r.OfficialTariff.IsReferenceEstimate() &&
+	return r.UsageKnown && r.OfficialTariff.Valid() &&
 		r.PromptTokens == 0 && r.CompletionTokens == 0 && r.TotalTokens == 0 && r.ImageCount == 0 &&
 		u != nil && u.Validate() == nil && u.MappingVersion == r.OfficialTariff.UsageVersion && u.InputText == 0 && u.OutputText == 0
 }

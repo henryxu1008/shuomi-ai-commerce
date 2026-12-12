@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 
@@ -14,6 +15,8 @@ import (
 const bailianVerificationPrefix = "ai.models.platform-bailian-verification."
 
 const (
+	BailianStandardProbeVersion            = "qwen4-max-responses-probe-v1"
+	BailianShortTaskProbeVersion           = "qwen4-max-responses-no-thinking-probe-v1"
 	BailianShortTaskVerificationMode       = "short-task"
 	BailianProductPlanningVerificationMode = "product-planning"
 	BailianProductPlanningProbeVersion     = "qwen4-max-responses-product-planning-probe-v1"
@@ -47,11 +50,11 @@ func BailianVerificationReferenceScope(reference string) (Scope, bool) {
 }
 
 func BailianVerificationScope(connection, reference string) Scope {
-	return bailianVerificationScope(connection, reference, "qwen4-max-responses-probe-v1")
+	return bailianVerificationScope(connection, reference, BailianStandardProbeVersion)
 }
 
 func BailianShortTaskVerificationScope(connection, reference string) Scope {
-	return bailianVerificationScope(connection, reference, "qwen4-max-responses-no-thinking-probe-v1")
+	return bailianVerificationScope(connection, reference, BailianShortTaskProbeVersion)
 }
 
 func BailianProductPlanningVerificationScope(connection, reference string) Scope {
@@ -68,9 +71,10 @@ func bailianVerificationScope(connection, reference, contract string) Scope {
 type BailianVerification struct {
 	ConnectionID, CredentialReference, EndpointDigest, Model, PriceID, PriceVersion string
 	Status                                                                          string
-	Mode                                                                            string `json:"Mode,omitempty"`
-	ProbeVersion                                                                    string `json:"probeVersion,omitempty"`
-	SchemaSHA256                                                                    string `json:"schemaSha256,omitempty"`
+	Mode                                                                            string                `json:"Mode,omitempty"`
+	ProbeVersion                                                                    string                `json:"probeVersion,omitempty"`
+	SchemaSHA256                                                                    string                `json:"schemaSha256,omitempty"`
+	SharedAttempt                                                                   *BailianSharedAttempt `json:"sharedAttempt,omitempty"`
 	Normal, Capped                                                                  *BailianVerificationSample
 }
 
@@ -79,4 +83,19 @@ type BailianVerificationSample struct {
 	InputTokens, OutputTokens int
 	RequestHash               string
 	ReferenceCostMicros       int64
+}
+
+// BailianSharedAttempt freezes the original dispatch identity. A nil Pending
+// allows the next eligible slot to compete only while the attempt is checking.
+type BailianSharedAttempt struct {
+	StartID, Account, DraftRevision, ShortRevision string
+	PriceFrom, PriceUntil                          time.Time
+	CredentialRevision                             int64
+	Tariff                                         aicapability.OfficialModelTariff
+	Pending                                        *BailianPendingProbe
+}
+
+type BailianPendingProbe struct {
+	Slot                                                 int
+	ClaimRevision, Organization, Actor, Member, WireHash string
 }

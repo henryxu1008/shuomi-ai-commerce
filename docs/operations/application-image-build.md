@@ -73,6 +73,14 @@ network namespace, commands and named volumes. Never run `down -v`, old
 initializers or generic prune as part of image building. Keep build and deploy
 as separate operations; this change does not reopen production release.
 
+## 开发与试用：避免重复和无效工作
+
+复用现有实例、配置、镜像及与待验证代码/范围相符的证据，只核实际变化和风险；不机械新建环境、重建、部署、重复验收或冒称旧 PASS 是新执行。现行硬门槛有冲突时识别并处理，不绕过安全、权限或数据约束。
+
+- 隔离演练、备份/恢复限于实际风险资源；普通 UI、重启、换镜像不默认全量备份及跨 owner 恢复。不可逆数据、schema 或权限变更须评估后果及可恢复性，保全用户数据。
+- 更新保留实例前核实际配置，保持原可用功能、数据、身份、权限；冲突采用最小调整，不为单项验收关闭其他功能。
+- 临时资源先查复用、记录用途/归属；确认不再使用且清理获授权后按范围处理，禁止通用 prune 或删除不明资源/卷。
+
 ## Match a retained image to a receipt
 
 Source preparation does not inspect retained containers or private Compose files.

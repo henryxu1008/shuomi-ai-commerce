@@ -61,8 +61,15 @@ func (r *GormModelInvocationRepository) readFact(ctx context.Context, org, id st
 	if err != nil {
 		return fact, err
 	}
-	if fact.BillingMode == aicapability.ModelUsageOnly || fact.TenantID != org || fact.InvocationID != id || modelPointBusinessScope(fact) == "" || fact.MemberID == "" || fact.UserID == "" || fact.InputHash == "" || fact.StartedAt.IsZero() || !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || fact.MaximumPromptTokens <= 0 || fact.MaximumCompletionTokens <= 0 || fact.MaximumPromptTokens > math.MaxInt64-fact.MaximumCompletionTokens {
+	if fact.BillingMode == aicapability.ModelUsageOnly || fact.TenantID != org || fact.InvocationID != id || modelPointBusinessScope(fact) == "" || fact.MemberID == "" || fact.UserID == "" || fact.InputHash == "" || fact.StartedAt.IsZero() || !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || !fact.ValidPointInvocationCapacity() || fact.MaximumPromptTokens > math.MaxInt64-fact.MaximumCompletionTokens {
 		return fact, orgresource.ErrInvalidOwnerProof
+	}
+	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
+		if !fact.AllowsDirectModelSettlement() || fact.BillingMode != aicapability.ModelPlatformPoints ||
+			fact.TextEstimate != (aicapability.TextEstimate{}) || fact.ProviderRejectionProof != nil {
+			return fact, orgresource.ErrInvalidOwnerProof
+		}
+		return fact, nil
 	}
 	if _, _, err := modelPointReserveTerms(fact); err != nil {
 		return fact, orgresource.ErrInvalidOwnerProof
@@ -71,6 +78,9 @@ func (r *GormModelInvocationRepository) readFact(ctx context.Context, org, id st
 }
 
 func modelPointReserveTerms(fact aicapability.InvocationRecord) (tokens, quantity int64, err error) {
+	if fact.SettlementVersion != "" {
+		return 0, 0, orgresource.ErrInvalidOwnerProof
+	}
 	if estimate := fact.TextEstimate; estimate != (aicapability.TextEstimate{}) {
 		if fact.BillingMode != aicapability.ModelPlatformPoints || !estimate.Valid(fact.OfficialTariff) ||
 			!estimate.AllowsInvocation(fact) ||
@@ -85,6 +95,9 @@ func modelPointReserveTerms(fact aicapability.InvocationRecord) (tokens, quantit
 }
 
 func modelPointBusinessScope(fact aicapability.InvocationRecord) string {
+	if fact.IsDirectStoreRouteDecision() && fact.InvocationID != "" {
+		return "chat-plan:" + fact.InvocationID
+	}
 	switch fact.Operation {
 	case aicapability.OperationProductImagePlanning:
 		if fact.AgentRunID == "" && fact.BusinessTaskID != "" && fact.Capability == aicapability.CapabilityProductImageAnalysis {
@@ -271,7 +284,7 @@ func modelPointTerminal(fact aicapability.InvocationRecord) (int64, bool, error)
 	if (fact.Outcome != aicapability.InvocationSucceeded && fact.Outcome != aicapability.InvocationUsageObservedFailed) || !fact.UsageKnown {
 		return 0, false, orgresource.ErrOwnerNotTerminal
 	}
-	if fact.PromptTokens < 0 || fact.CompletionTokens < 0 || fact.TotalTokens <= 0 && !fact.HasZeroReferenceUsage() ||
+	if fact.PromptTokens < 0 || fact.CompletionTokens < 0 || fact.TotalTokens <= 0 && !fact.HasBillableZeroUsage() ||
 		int64(fact.TotalTokens) != int64(fact.PromptTokens)+int64(fact.CompletionTokens) {
 		return 0, false, orgresource.ErrInvalidOwnerProof
 	}
@@ -280,7 +293,7 @@ func modelPointTerminal(fact aicapability.InvocationRecord) (int64, bool, error)
 			(fact.Outcome == aicapability.InvocationUsageObservedFailed && fact.ErrorCode == aicapability.TextEstimatedUsageExceededCode) {
 			return 0, false, orgresource.ErrInvalidOwnerProof
 		}
-	} else if int64(fact.PromptTokens) > fact.MaximumPromptTokens || int64(fact.CompletionTokens) > fact.MaximumCompletionTokens {
+	} else if fact.SettlementVersion == "" && (int64(fact.PromptTokens) > fact.MaximumPromptTokens || int64(fact.CompletionTokens) > fact.MaximumCompletionTokens) {
 		return 0, false, orgresource.ErrInvalidOwnerProof
 	}
 	if fact.BillableUsage == nil || fact.BillableUsage.Validate() != nil ||
@@ -299,12 +312,18 @@ func (r *GormModelInvocationRepository) SettleAIInvocationUsage(ctx context.Cont
 	if fact.MemberID != member || total != int64(fact.TotalTokens) || !at.UTC().Truncate(time.Microsecond).Equal(fact.FinishedAt.UTC().Truncate(time.Microsecond)) {
 		return orgresource.ErrInvalidOwnerProof
 	}
+	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
+		return r.finalizeDirectModelUsage(ctx, fact)
+	}
 	return r.finalize(ctx, fact)
 }
 func (r *GormModelInvocationRepository) ReleaseAIInvocationUsage(ctx context.Context, org, id string) error {
 	fact, err := r.readFact(ctx, org, id)
 	if err != nil {
 		return err
+	}
+	if fact.SettlementVersion != "" {
+		return orgresource.ErrInvalidOwnerProof
 	}
 	_, noDispatch, err := modelPointTerminal(fact)
 	if err != nil {
@@ -452,9 +471,17 @@ func writeModelPointEvent(tx *gorm.DB, row organizationResourceReservationRow, b
 	return tx.Create(&organizationResourceAuditLogRow{OrganizationID: row.OrganizationID, OperationID: op, Action: reason, ActorID: row.ChargeActorID, Payload: payload, CreatedAt: now}).Error
 }
 
+// RecoverDue reuses the existing recovery loop for legacy reservations and
+// for terminals discovered by the original Invocation owner.
+func (r *GormModelInvocationRepository) RecoverDue(ctx context.Context) (int, error) {
+	reserved, reservedErr := r.recoverReservedModelPoints(ctx)
+	direct, directErr := r.recoverDirectModelPoints(ctx)
+	return reserved + direct, errors.Join(reservedErr, directErr)
+}
+
 // Only original model reservations are scanned; neither new reservations nor
 // provider calls are made. Advance check time before reading any owner proof.
-func (r *GormModelInvocationRepository) RecoverDue(ctx context.Context) (int, error) {
+func (r *GormModelInvocationRepository) recoverReservedModelPoints(ctx context.Context) (int, error) {
 	var rows []organizationResourceReservationRow
 	err := r.runner.run(ctx, func(tx *gorm.DB) error {
 		rows = nil

@@ -40,8 +40,9 @@ const platformProductImagePublish = z.strictObject({expectedMemberId:routeFact,e
 const platformProductImageReceipt = z.strictObject({...receipt,revision:routeFact,result:platformProductImageDefault});
 const platformCredential = z.union(credentialInput.options.map(option=>option.extend({expectedMemberId:routeFact})));
 const platformCredentialReceipt = z.strictObject({...receipt,result:credentialReceipt.shape.receipt.refine(r=>r.organizationId===platformOwner)});
-const bailianUsage = z.strictObject({inputTokens:z.number().int().positive(),outputTokens:z.number().int().positive(),referenceCostMicros:z.number().int().nonnegative()});
+const bailianUsage = z.strictObject({inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative(),referenceCostMicros:z.number().int().nonnegative()});
 const bailianVerification = z.strictObject({connectionId:uc,status:z.enum(["not-started","checking","verified","not-verified","unconfirmed"]),
+ continuation:z.enum(["normal","capped"]).optional(),recoveryAvailable:z.literal(true).optional(),
  normal:bailianUsage.optional(),capped:bailianUsage.optional(),checkedAt:z.iso.datetime({offset:true}).optional()});
 export const currentBailianVerification = z.strictObject({...context,result:bailianVerification});
 export const bailianVerificationReceipt = z.strictObject({...receipt,result:bailianVerification});

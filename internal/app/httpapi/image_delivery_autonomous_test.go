@@ -18,6 +18,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/stretchr/testify/require"
 )
@@ -145,7 +146,7 @@ func TestImagePlanningReceiptRetainsOneObservedResultAfterLostWrite(t *testing.T
 	require.Len(t, store.writes, 1)
 }
 
-func TestGRSaiPlanningWaitStateDoesNotTreatLiveDispatchAsStopped(t *testing.T) {
+func TestImagePlanningWaitStateDoesNotTreatLiveDispatchAsStopped(t *testing.T) {
 	start := time.Date(2026, 12, 10, 17, 36, 24, 0, time.UTC)
 	fact := aicapability.InvocationRecord{Outcome: aicapability.InvocationDispatched, StartedAt: start,
 		TextEstimate: aicapability.TextEstimate{AllocationVersion: aicapability.ProductImageTrialAllocationV1}}
@@ -153,6 +154,11 @@ func TestGRSaiPlanningWaitStateDoesNotTreatLiveDispatchAsStopped(t *testing.T) {
 	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold-time.Millisecond)))
 	require.True(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
 	fact.TextEstimate = aicapability.TextEstimate{}
+	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
+	fact.SettlementVersion = aicapability.InvocationDirectSettlementV1
+	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold-time.Millisecond)))
+	require.True(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
+	fact.Outcome = aicapability.InvocationSucceeded
 	require.False(t, imagePlanningWaitEnded(fact, start.Add(threshold)))
 }
 
@@ -272,4 +278,21 @@ func TestPublicImagePlanningKeepsSixOriginalsAndUsesFlareForTheGap(t *testing.T)
 		ID: gap.GoalID, SourceAssetIDs: gap.References, Recipe: &imageagent.ImageSlotRecipe{Composition: gap.Composition,
 			References: []imageagent.ImageSourceObservation{{AssetID: "original-1", SHA256: "original-digest"}}},
 	}}}, map[string]string{"original-1": "original-digest"}))
+}
+
+func TestDirectImagePlanningSpendPreservesLivePointDenial(t *testing.T) {
+	for _, example := range []struct {
+		cause error
+		want  aicapability.ErrorCategory
+	}{
+		{orgresource.ErrInsufficientBalance, aicapability.ErrorOrganizationPointBalance},
+		{orgresource.ErrMemberLimitExceeded, aicapability.ErrorMemberPointLimit},
+		{orgresource.ErrMemberLimitUnavailable, aicapability.ErrorMemberPointLimit},
+	} {
+		err := directImagePlanningSpendError(example.cause)
+		require.ErrorIs(t, err, example.cause)
+		require.Equal(t, example.want, aicapability.CategoryOf(err))
+	}
+	require.NoError(t, directImagePlanningSpendError(nil))
+	require.ErrorIs(t, directImagePlanningSpendError(context.Canceled), context.Canceled)
 }

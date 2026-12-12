@@ -48,6 +48,7 @@ type AIWorkbenchDependencies struct {
 	authorizer             *authz.ListingKitAuthorizer
 	PlanningTextPolicies   map[string]governed.RoutePolicy
 	StoreRouteTextPolicies map[string]governed.RoutePolicy
+	storeRouteChoice       storeRouteChoiceResolver
 	ChatIntentTextPolicies map[string]governed.RoutePolicy
 }
 
@@ -279,7 +280,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	for org := range cfg.StoreRouteTextPolicies {
 		storeRouteAllowed[org] = true
 	}
-	app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: &workbenchStoreRouter{app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed}}
+	app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: &workbenchStoreRouter{app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed, choice: cfg.storeRouteChoice}}
 	planner.workbench = app
 	if cfg.ContentTasks {
 		a.workbenchScopes = app
@@ -355,7 +356,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 	work := input.WorkScope()
-	if !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
+	nativeTitle := p.agent.config.nativeTitleSendPolicy != nil && input.NativeTitleRequest() && !projectStep &&
+		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
+	if !nativeTitle && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
 	}
 	if fixed == nil && input.StoreChoice != nil {
@@ -365,7 +368,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if err != nil {
 		return nil, err
 	}
-	if input.WantsDirectContent() {
+
+	if input.WantsDirectContent() || nativeTitle {
 		return p.acceptDirectContent(ctx, identity, input, frozen, projectStep, binding)
 	}
 	if input.ShortDescriptionPilot {
@@ -1416,6 +1420,12 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
+	if p.UsesNativeTitleExecution() {
+		if managedProject || scheduledExecutionContext(ctx) {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		return x.prepareNativeTitle(ctx, p, key, i, binding, frozen, profile)
+	}
 	verification := governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion)
 	if managedProject && !verification && x.workbench != nil {
 		if trial, err := x.workbench.isContentVerificationSuccessor(ctx, p.Scope, p.ConversationID); err != nil || trial {
@@ -1715,8 +1725,10 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 			return false, err
 		}
 
-		if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request, true); err != nil {
-			return false, err
+		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+			if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request, true); err != nil {
+				return false, err
+			}
 		}
 	}
 	ctx, err = a.descriptionPilotTaskContext(ctx, scope, request)
@@ -1741,6 +1753,9 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		}
 	}
 	runtime := a.workbenchContentRuntime(request)
+	if runtime == nil {
+		return false, aiworkbench.ErrUnavailable
+	}
 	run, claimAttempted, err := runtime.StartWithClaimAttempt(ctx, request)
 	if errors.Is(err, agent.ErrProjectExecutionStopped) {
 		return false, err
