@@ -214,7 +214,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 	for _, tc := range []struct {
 		name, policy, promptVersion, schemaVersion, request, output string
-		invalid, unknown, tools, extraHistory                       bool
+		invalid, unknown, tools, extraHistory, overLimit            bool
 	}{
 		{name: "original_title", policy: agentconfig.BailianNativeTitlePolicy,
 			promptVersion: agentconfig.BailianScopedContentPromptVersion, schemaVersion: agentconfig.ContentActionVersion,
@@ -225,6 +225,8 @@ func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 			schemaVersion: "synthetic-description-object-v1", request: "Draft a description.", output: `{"description":"600 mL travel tumbler"}`},
 		{name: "invalid_selling_points_still_settles", policy: BailianResponsesPolicy, promptVersion: "synthetic-selling-points-v1",
 			schemaVersion: "synthetic-selling-points-array-v1", request: "Draft two selling points.", output: `["600 mL capacity"]`, invalid: true},
+		{name: "over_limit_usage_remains_billable", policy: BailianResponsesPolicy, promptVersion: "synthetic-selling-points-v1",
+			schemaVersion: "synthetic-selling-points-array-v1", request: "Draft two selling points.", output: `["600 mL capacity","Travel-ready lid"]`, overLimit: true},
 		{name: "unknown_usage_keeps_original", policy: BailianResponsesPolicy, promptVersion: "synthetic-selling-points-v1",
 			schemaVersion: "synthetic-selling-points-array-v1", request: "Draft two selling points.", output: `["600 mL capacity","Travel-ready lid"]`, unknown: true},
 		{name: "text_only_refuses_tools", policy: BailianResponsesPolicy, promptVersion: "synthetic-description-v1",
@@ -235,6 +237,7 @@ func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const endpoint = "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 			p := testTextProfile(endpoint)
+			p.MaximumCompletionTokens = 32
 			p.ConnectionID = "uc-5006eec4-1bf9-88a3-9bd0-ab2bfdcc3f4d"
 			p.ModelID, p.ProviderID = credential.BailianResponsesModel, credential.BailianResponsesProvider
 			p.AdapterKind, p.AdapterPolicyVersion = string(AdapterBailianResponses), tc.policy
@@ -278,6 +281,9 @@ func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 					content, err := json.Marshal(tc.output)
 					require.NoError(t, err)
 					output := `{"id":"resp_fixture","object":"response","model":"qwen4-max","status":"completed","service_tier":"default","output":[{"type":"message","id":"msg_fixture","role":"assistant","status":"completed","content":[{"type":"output_text","text":` + string(content) + `,"annotations":[]}]}],"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}}`
+					if tc.overLimit {
+						output = strings.Replace(output, `"output_tokens":10,"total_tokens":30`, `"output_tokens":60,"total_tokens":80`, 1)
+					}
 					if tc.unknown {
 						output = strings.Replace(output, `"total_tokens":30`, `"total_tokens":31`, 1)
 					}
@@ -319,7 +325,7 @@ func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 				require.False(t, ledger.reserved)
 				return
 			}
-			if tc.invalid {
+			if tc.invalid || tc.overLimit {
 				require.ErrorIs(t, err, ErrObservedInvalidSettled)
 				require.Empty(t, message.Content)
 			} else {
@@ -329,7 +335,7 @@ func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 			require.Equal(t, 1, sends)
 			require.False(t, ledger.reserved)
 			require.Len(t, ledger.records, 2)
-			if tc.invalid {
+			if tc.invalid || tc.overLimit {
 				require.Equal(t, aicapability.InvocationUsageObservedFailed, ledger.records[1].Outcome)
 			} else {
 				require.Equal(t, aicapability.InvocationSucceeded, ledger.records[1].Outcome)
@@ -337,9 +343,13 @@ func TestNativeBailianContentUsesSharedClaimAndObservedUsage(t *testing.T) {
 			require.Equal(t, tc.promptVersion, ledger.records[1].PromptVersion)
 			require.Equal(t, tc.schemaVersion, ledger.records[1].PromptKey)
 			require.Equal(t, "resp_fixture", ledger.records[1].ProviderRequestID)
-			require.Equal(t, 30, ledger.records[1].TotalTokens)
+			expectedOutputTokens := 10
+			if tc.overLimit {
+				expectedOutputTokens = 60
+			}
+			require.Equal(t, 20+expectedOutputTokens, ledger.records[1].TotalTokens)
 			require.Equal(t, int64(20), ledger.records[1].BillableUsage.InputText)
-			require.Equal(t, int64(10), ledger.records[1].BillableUsage.OutputText)
+			require.Equal(t, int64(expectedOutputTokens), ledger.records[1].BillableUsage.OutputText)
 			_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, nil, admission)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
 			require.Equal(t, 1, sends)

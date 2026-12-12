@@ -384,7 +384,7 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 	}
 	u := response.Usage
 	outputLimit, totalLimit := int64(cfg.MaximumOutputTokens), int64(2<<30)
-	if cfg.estimatedSettlement || cfg.platformProbeMetering {
+	if cfg.estimatedSettlement || cfg.platformProbeMetering || nativeContent {
 		// A trusted counter larger than the requested output limit is an
 		// execution anomaly. Preserve it for settlement and circuit breaking.
 		outputLimit, totalLimit = 1<<30, 1<<31-1

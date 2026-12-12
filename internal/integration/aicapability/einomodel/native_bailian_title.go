@@ -178,7 +178,8 @@ func sendBailianNativeContentRound(ctx context.Context, cfg ComponentConfig, lim
 	if !usage.Known || usage.BillableUsage == nil {
 		return nil, usage, providerID, errors.Join(ErrOutcomeUnknown, err)
 	}
-	if err != nil || response == nil || response.Status != responses.ResponseStatusCompleted || hasResponsesReasoning(response) {
+	if err != nil || response == nil || response.Status != responses.ResponseStatusCompleted ||
+		usage.CompletionTokens > cfg.MaximumOutputTokens || hasResponsesReasoning(response) {
 		return nil, usage, providerID, ErrInvalid
 	}
 	var message *schema.Message
