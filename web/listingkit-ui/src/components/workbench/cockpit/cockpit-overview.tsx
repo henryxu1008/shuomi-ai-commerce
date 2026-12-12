@@ -419,9 +419,9 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
             <p>按平台、站点及日期查看店铺经营、商品刊登和任务进度。</p>
             <p className={styles.heroScope}>{activeStores === undefined ? "当前店铺范围待确认" : `${activeStores} 家活跃店铺`}{periodLabel ? ` · ${periodLabel}` : ""}</p>
             <nav className={styles.heroLinks} aria-label="运营总览页内导航">
-              <a href="#cockpit-performance">经营表现</a>
-              <a href="#cockpit-attention">经营关注与待办</a>
-              <a href="#cockpit-store-performance">店铺表现</a>
+              <Link href="#cockpit-performance" prefetch={false}>经营表现</Link>
+              <Link href="#cockpit-attention" prefetch={false}>经营关注与待办</Link>
+              <Link href="#cockpit-store-performance" prefetch={false}>店铺表现</Link>
             </nav>
           </div>
           <CockpitEarth />
