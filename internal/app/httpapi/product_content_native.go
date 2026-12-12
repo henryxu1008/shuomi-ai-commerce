@@ -14,7 +14,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
-	einoruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/eino"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	einoplanner "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
@@ -27,10 +26,27 @@ import (
 // Native title execution is assembled only with the isolated transport
 // injection and the original prepared Invocation owner.
 func (a *productAgentApplication) isolatedNativeTitleAvailable() bool {
+	return a.config.nativeTitle != nil && a.config.nativeTitle.sendPolicy != nil && a.isolatedNativeContentSendReady()
+}
+
+func (a *productAgentApplication) isolatedNativeSellingPointsAvailable() bool {
+	return a.config.nativeSellingPoints != nil && a.config.nativeSellingPoints.sendPolicy != nil && a.isolatedNativeContentSendReady()
+}
+
+func (a *productAgentApplication) isolatedNativeContentSendReady() bool {
 	ledger, ok := a.config.Ledger.(interface{ DirectSettlementPrepared() bool })
 	_, shared := a.config.Ledger.(aicapability.SharedPlatformDispatchClaimer)
-	return a.config.nativeTitle != nil && a.config.nativeTitle.sendPolicy != nil &&
-		a.config.TextTransport != nil && shared && ok && ledger.DirectSettlementPrepared()
+	return a.config.TextTransport != nil && shared && ok && ledger.DirectSettlementPrepared()
+}
+
+func (a *productAgentApplication) nativeContentAvailable(selection reviewproposal.ContentSelection) bool {
+	if a.nativeWorkbenchTitle == nil {
+		return false
+	}
+	if selection.SellingPointsOnly() {
+		return a.isolatedNativeSellingPointsAvailable()
+	}
+	return a.isolatedNativeTitleAvailable()
 }
 
 func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
@@ -40,6 +56,34 @@ func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.Mo
 		profile.AdapterPolicyVersion = agentconfig.BailianNativeTitlePolicy
 	}
 	return profile
+}
+
+func nativeSellingPointsExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
+	profile := agentconfig.ScopedContentProfile(base)
+	if profile.AdapterPolicyVersion != governed.BailianResponsesPolicy ||
+		profile.PromptVersion != agentconfig.BailianScopedContentPromptVersion ||
+		profile.OutputSchemaVersion != agentconfig.ContentActionVersion {
+		return aicapability.ModelProfile{}
+	}
+	profile.PromptVersion = agentconfig.NativeSellingPointsPromptVersion
+	profile.OutputSchemaVersion = agentconfig.NativeSellingPointsOutputSchemaVersion
+	return profile
+}
+
+func (a *productAgentApplication) nativeContentProfile(ctx context.Context, org string, selection reviewproposal.ContentSelection) (aicapability.ModelProfile, error) {
+	base, err := a.selectTitleProfile(ctx, org)
+	if err != nil {
+		return aicapability.ModelProfile{}, err
+	}
+	if selection.SellingPointsOnly() {
+		profile := nativeSellingPointsExecutionProfile(base)
+		if agentconfig.NativeSellingPointsProfile(profile) {
+			return profile, nil
+		}
+	} else if profile := nativeTitleExecutionProfile(base); agentconfig.NativeTitleProfile(profile) {
+		return profile, nil
+	}
+	return aicapability.ModelProfile{}, aiworkbench.ErrUnavailable
 }
 
 func nativeTitleNeedsSourceDiagnostics(in agent.ModelInput) bool {
@@ -54,10 +98,10 @@ func nativeTitleNeedsSourceDiagnostics(in agent.ModelInput) bool {
 	return slices.ContainsFunc(facts.Diagnostics.Warnings, func(w catalog.Warning) bool { return w.Field == "title" })
 }
 
-func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
+func (a *productAgentApplication) checkNativeContentProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
 	identity authidentity.AuthenticatedIdentity, frozen aiworkbench.FrozenScope, profile aicapability.ModelProfile,
 ) error {
-	if a.nativeWorkbenchTitle == nil || !a.isolatedNativeTitleAvailable() || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
+	if !a.nativeContentAvailable(p.ContentSelection) || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
 		frozen.MemberID != identity.EffectiveMemberID ||
 		p.Scope != (aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}) {
 		return aiworkbench.ErrUnavailable
@@ -65,18 +109,18 @@ func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, 
 	if p.ExecutionLimits.Steps > a.config.Limits.Steps || p.ExecutionLimits.Runtime > a.config.Limits.Runtime {
 		return agentconfig.ErrChanged
 	}
-	base, err := a.selectTitleProfile(ctx, p.Scope.OrganizationID)
-	current := nativeTitleExecutionProfile(base)
-	if err != nil || current != profile || !agentconfig.NativeTitleProfile(current) {
+	current, err := a.nativeContentProfile(ctx, p.Scope.OrganizationID, p.ContentSelection)
+	if err != nil || current != profile {
 		return aiworkbench.ErrProposalStale
 	}
 	return nil
 }
 
-func (a *aiWorkbenchApplication) nativeTitleProposalCard(ctx context.Context, p aiworkbench.ExecutionProposal,
+func (a *aiWorkbenchApplication) nativeContentProposalCard(ctx context.Context, p aiworkbench.ExecutionProposal,
 	identity authidentity.AuthenticatedIdentity, profile aicapability.ModelProfile, card workbenchProposalCard,
 ) workbenchProposalCard {
 	card.MaximumSteps = p.ExecutionLimits.Steps
+	card.SellingPointsCount = p.ContentSelection.SellingPointsCount
 	card.MaximumRuntimeSeconds = int64(p.ExecutionLimits.Runtime / time.Second)
 	card.ProviderID, card.ModelID = profile.ProviderID, profile.ModelID
 	if !card.ExecutionAuthorized || card.ExecutionMode != agent.ModeDefault {
@@ -91,7 +135,7 @@ func (a *aiWorkbenchApplication) nativeTitleProposalCard(ctx context.Context, p 
 	}
 	frozen, err := a.authorizedFrozenScope(ctx, p.Scope, p.WorkbenchContextRef, true)
 	if err == nil {
-		err = a.agent.checkNativeTitleProposal(ctx, p, identity, frozen, profile)
+		err = a.agent.checkNativeContentProposal(ctx, p, identity, frozen, profile)
 	}
 	card.ExecutionProfileReady, card.ExecutionAuthorized = err == nil, err == nil
 	if errors.Is(err, agentconfig.ErrChanged) {
@@ -100,20 +144,24 @@ func (a *aiWorkbenchApplication) nativeTitleProposalCard(ctx context.Context, p 
 	return card
 }
 
-func (x workbenchExecution) prepareNativeTitle(ctx context.Context, p aiworkbench.ExecutionProposal, key string,
+func (x workbenchExecution) prepareNativeContent(ctx context.Context, p aiworkbench.ExecutionProposal, key string,
 	identity authidentity.AuthenticatedIdentity, binding agent.Binding, frozen aiworkbench.FrozenScope, profile aicapability.ModelProfile,
 ) (aiworkbench.PreparedTask, error) {
 	a := x.agent
-	if err := a.checkNativeTitleProposal(ctx, p, identity, frozen, profile); err != nil {
+	if err := a.checkNativeContentProposal(ctx, p, identity, frozen, profile); err != nil {
 		return aiworkbench.PreparedTask{}, err
 	}
 	scope := agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}
+	prompt := agentconfig.ScopedContentPromptVersion
+	if p.UsesNativeSellingPointsExecution() {
+		prompt = agentconfig.NativeSellingPointsPromptVersion
+	}
 	request := agent.Request{
 		Key: key, Binding: binding, WorkbenchContextRef: p.WorkbenchContextRef, GoalSummary: p.GoalSummary,
 		ContentSelection: p.ContentSelection, Limits: p.ExecutionLimits, ManualReviewOnly: true, RuntimeVersion: agent.RuntimeADKNativeContentV1,
-		PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: agentconfig.ScopedContentPromptVersion,
+		PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: prompt,
 	}
-	if !agentconfig.NativeTitleWorkbenchRequest(request) {
+	if !agentconfig.NativeContentWorkbenchConfiguration(request, profile) {
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrInvalid
 	}
 	member := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}
@@ -143,23 +191,27 @@ func (x workbenchExecution) prepareNativeTitle(ctx context.Context, p aiworkbenc
 	return aiworkbench.PreparedTask{ProposalDigest: p.Digest, ConfigurationSnapshotRef: request.ConfigurationSnapshotRef, ExecutionRequest: raw}, nil
 }
 
-func (p *workbenchPlanner) acceptNativeTitle(ctx context.Context, frozen *aiworkbench.FrozenScope, binding agent.Binding,
+func (p *workbenchPlanner) acceptNativeContent(ctx context.Context, frozen *aiworkbench.FrozenScope, binding agent.Binding,
 	selection reviewproposal.ContentSelection, config agentconfig.OrganizationAgent, mode agentconfig.ExecutionModeRecord,
 ) (aiworkbench.PlanPreparer, error) {
 	a := p.agent
-	if a.nativeWorkbenchTitle == nil || !a.isolatedNativeTitleAvailable() || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
+	if !a.nativeContentAvailable(selection) || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	base, err := a.selectTitleProfile(ctx, frozen.Owner.OrganizationID)
-	profile := nativeTitleExecutionProfile(base)
-	if err != nil || !agentconfig.NativeTitleProfile(profile) {
+	profile, err := a.nativeContentProfile(ctx, frozen.Owner.OrganizationID, selection)
+	if err != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	raw, err := (aicapability.TextProfileSnapshot{Profile: profile}).Encode()
 	if err != nil {
 		return nil, err
 	}
-	const goal = "按已选商品资料生成待审核的英文标题。"
+	goal := "按已选商品资料生成待审核的英文标题。"
+	assistantText := "已准备好英文标题方案。确认后生成标题，结果会先交给你审核。"
+	if selection.SellingPointsOnly() {
+		goal = "按已选商品资料生成待审核的卖点。"
+		assistantText = "已准备好卖点方案。确认后生成卖点，结果会先交给你审核。"
+	}
 	proposal := &aiworkbench.ExecutionProposal{
 		Scope: frozen.Owner, ConversationID: frozen.ConversationID, Kind: aiworkbench.ContentTaskKind, GoalSummary: goal,
 		OperationID: binding.ContextID, ProductKey: binding.ProductKey, ContextKind: binding.ContextKind,
@@ -169,7 +221,7 @@ func (p *workbenchPlanner) acceptNativeTitle(ctx context.Context, frozen *aiwork
 		ObservedAgentRevision: config.Revision, ObservedActivationEpoch: config.ActivationEpoch, ObservedModeRevision: mode.Revision,
 	}
 	terminal := &aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: goal,
-		AssistantText: "已准备好英文标题方案。确认后生成标题，结果会先交给你审核。", Proposal: proposal}
+		AssistantText: assistantText, Proposal: proposal}
 	return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
 		return aiworkbench.PreparedPlan{DirectContent: terminal, ProductTaskContext: true, FrozenScope: frozen, MemberID: frozen.MemberID}, nil
 	}, nil
@@ -191,7 +243,7 @@ func (a *productAgentApplication) nativeTitleSnapshot(ctx context.Context, in ag
 	scope := agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}
 	snap, err := a.configuration.LoadSnapshot(ctx, scope, in.ConfigurationSnapshotRef)
 	if err != nil || snap.MemberID != identity.EffectiveMemberID || snap.AgentID != in.AgentID || snap.AgentVersion != in.AgentVersion ||
-		!agentconfig.NativeTitleWorkbenchRequest(snap.Request) || snap.Request.Binding != in.Binding ||
+		!agentconfig.NativeContentWorkbenchConfiguration(snap.Request, snap.ExecutionModelProfile) || snap.Request.Binding != in.Binding ||
 		snap.Request.ModeSnapshotRef != in.ModeSnapshotRef || snap.Request.WorkbenchContextRef != in.WorkbenchContextRef ||
 		snap.Request.GoalSummary != in.GoalSummary || snap.Request.ContentSelection != in.ContentSelection ||
 		snap.Request.PolicyVersion != in.PolicyVersion || snap.Request.PromptVersion != in.PromptVersion {
@@ -200,10 +252,10 @@ func (a *productAgentApplication) nativeTitleSnapshot(ctx context.Context, in ag
 	return agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, snap, nil
 }
 
-func (a *productAgentApplication) generateNativeTitle(ctx context.Context, executor *governed.Executor, in agent.ModelInput,
-	messages []*schema.Message, source *schema.ToolInfo,
+func (a *productAgentApplication) generateNativeContent(ctx context.Context, executor *governed.Executor, in agent.ModelInput,
+	messages []*schema.Message, source *schema.ToolInfo, validateTerminal func(string) bool,
 ) (*schema.Message, error) {
-	if a.workbenchScopes == nil || !a.isolatedNativeTitleAvailable() {
+	if a.workbenchScopes == nil || !a.nativeContentAvailable(in.ContentSelection) {
 		return nil, agent.ErrModelNotDispatched
 	}
 	member, snap, err := a.nativeTitleSnapshot(ctx, in)
@@ -239,17 +291,23 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		}
 		return nil
 	}
-	if agentconfig.BailianNativeTitleProfile(snap.ExecutionModelProfile) &&
-		(len(messages) != 2 || !nativeTitleNeedsSourceDiagnostics(in)) {
-		source = nil
+	admission := governed.NativeProductContentAdmission{AdmitSpend: admitSpend, BeforeSend: beforeSend, ValidateTerminal: validateTerminal}
+	if snap.Request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
+		if source != nil {
+			return nil, agent.ErrModelNotDispatched
+		}
+		admission.Policy = a.config.nativeSellingPoints.sendPolicy
+	} else {
+		admission.Policy = a.config.nativeTitle.sendPolicy
+		if agentconfig.BailianNativeTitleProfile(snap.ExecutionModelProfile) &&
+			(len(messages) != 2 || !nativeTitleNeedsSourceDiagnostics(in)) {
+			source = nil
+		}
 	}
 	reply, err := executor.GenerateNativeProductContent(ctx, aicapability.TextInputIdentity{
 		OrganizationID: member.OrganizationID, ActorID: member.ActorID, MemberID: member.MemberID, AgentRunID: in.AgentRunID,
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
-	}, messages, source, governed.NativeProductContentAdmission{
-		Policy: a.config.nativeTitle.sendPolicy, AdmitSpend: admitSpend, BeforeSend: beforeSend,
-		ValidateTerminal: einoruntime.ValidNativeTitleTerminal,
-	})
+	}, messages, source, admission)
 	if errors.Is(err, governed.ErrObservedInvalidSettled) {
 		return reply, errors.Join(agent.ErrModelInvalidOutput, err)
 	}
@@ -326,7 +384,8 @@ func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context,
 // A saved interruption may continue only when every original sent round has
 // its matching terminal receipt. An empty or partial owner read proves nothing.
 func canResumeWorkbenchContent(run agent.State, receipts []workbenchContentUsageReceipt) bool {
-	if run.Phase != agent.Interrupted || run.PendingInvocationID != "" || len(receipts) == 0 {
+	if run.Phase != agent.Interrupted || run.PendingInvocationID != "" || len(receipts) == 0 ||
+		nativeSellingPointsNeedsEvidence(run) {
 		return false
 	}
 	original := make(map[string]bool, len(run.History))
@@ -350,4 +409,11 @@ func canResumeWorkbenchContent(run agent.State, receipts []workbenchContentUsage
 		}
 	}
 	return sent == 0
+}
+
+// A single-round selling-points request is bound to the original saved facts.
+// After supplying the missing facts, the seller starts from the new version.
+func nativeSellingPointsNeedsEvidence(run agent.State) bool {
+	return run.Request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion &&
+		run.Phase == agent.Interrupted && run.PendingInvocationID == "" && len(run.Unresolved) != 0
 }

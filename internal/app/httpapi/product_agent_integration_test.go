@@ -205,6 +205,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	nativeBailianDiagnostics := strings.HasPrefix(t.Name(), "TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger")
 	nativeBailianTitle := nativeBailianDiagnostics || t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger"
 	nativeTitle := nativeBailianTitle || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
+	nativeSellingPoints := strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/")
 	managedRuntime := mode == "full runtime content flow chat managed-mini" || managedCompatible || platformRuntime
 	managedTemplate := ""
 	if managedRuntime {
@@ -805,7 +806,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	require.NoError(t, err)
 	require.NotNil(t, row)
 	ledger := aistore.NewGormInvocationRecorder(f.owner)
-	if nativeTitle {
+	if nativeTitle || nativeSellingPoints {
 		require.NoError(t, f.owner.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz").Error)
 		require.NoError(t, f.owner.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL").Error)
 		require.NoError(t, f.owner.Exec("ALTER TABLE ai_invocations ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
@@ -863,7 +864,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.TextPolicies = nil
 	}
 	if nativeTitle {
-		settings.nativeTitle = &isolatedNativeTitleConfig{
+		settings.nativeTitle = &isolatedNativeContentConfig{
 			sendPolicy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
 				return aicapability.SharedPlatformSendPolicy{
 					Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
@@ -937,6 +938,10 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	}
 	if nativeBailianTitle {
 		settings.TextTransport = nativeBailianTitleFixtureTransport(t, f.owner, &calls, nativeBailianDiagnostics)
+	}
+	if nativeSellingPoints {
+		settings.nativeSellingPoints = nativeSellingPointsTestSettings()
+		settings.TextTransport = nativeSellingPointsFixtureTransport(t, &calls)
 	}
 	var selectSharedPlanning func(testing.TB, string)
 	if sharedPlanning != nil {

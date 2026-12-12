@@ -1448,6 +1448,36 @@ it.each([
     .toMatchObject({requestedSellingPointsCount: count, taskSelection: selection});
 });
 
+it("sends an exact selling-points request when only native selling points are available", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.aiWorkbenchPlanningReadiness = "UNAVAILABLE";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "", nativeSellingPointsAvailable: true};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message") return {state: "COMPLETE", userMessageId: operationId, sourceSequence: 1};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  for (const name of ["标题", "描述", "SEO关键词"]) {
+    const other = screen.queryByRole<HTMLInputElement>("checkbox", {name});
+    if (other?.checked) fireEvent.click(other);
+  }
+  const sellingPoints = screen.getByRole<HTMLInputElement>("checkbox", {name: "卖点"});
+  if (!sellingPoints.checked) fireEvent.click(sellingPoints);
+  fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: "en-US"}});
+  fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: "5"}});
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: "根据已保存资料生成卖点"}});
+  const send = screen.getByRole("button", {name: "发送消息"});
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(() => expect(fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0].body)
+    .toMatchObject({requestedSellingPointsCount: 5, taskSelection: {subject, parameters: {sellingPoints: true, targetLanguage: "en-US"}}}));
+});
+
 it("creates content intent from a saved own product without an acquisition or title route and restores its exact unknown request",async()=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";fixture.context.aiWorkbenchTitleReadiness="UNAVAILABLE";
  const subject={kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"};

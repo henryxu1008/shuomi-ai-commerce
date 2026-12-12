@@ -82,6 +82,8 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		route, err := routes.Resolve(ctx, input)
 		if err == nil && a.isolatedNativeTitleAvailable() && agentconfig.BailianNativeTitleProfile(input.Profile) {
 			route.Profile = nativeTitleExecutionProfile(route.Profile)
+		} else if err == nil && a.isolatedNativeSellingPointsAvailable() && agentconfig.NativeSellingPointsProfile(input.Profile) {
+			route.Profile = nativeSellingPointsExecutionProfile(route.Profile)
 		} else if err == nil && (input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion ||
 			input.Profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion ||
 			agentconfig.IsBailianProjectSellingPointsPrompt(input.Profile.PromptVersion)) {
@@ -169,26 +171,42 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
-	if a.config.nativeTitle != nil {
-		if !a.isolatedNativeTitleAvailable() {
-			return nil, fmt.Errorf("isolated native title requires the shared platform send gate: %w", agent.ErrUnavailable)
+	if a.config.nativeTitle != nil || a.config.nativeSellingPoints != nil {
+		if a.config.nativeTitle != nil && !a.isolatedNativeTitleAvailable() ||
+			a.config.nativeSellingPoints != nil && !a.isolatedNativeSellingPointsAvailable() {
+			return nil, fmt.Errorf("isolated native content requires the shared platform send gate: %w", agent.ErrUnavailable)
 		}
 		native := runtimeConfig
 		native.Model, native.Script = nil, nil
 		native.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
 		native.ADKSourceTool = sourceevidenceinspect.Definition().Ref
 		native.NativeTitleContext = a.nativeTitleWorkbenchInput
-		native.NativeContentSkills = map[string]einoruntime.NativeContentSkill{
-			agentconfig.ScopedContentPromptVersion: einoruntime.WorkbenchTitleSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeTitleWorkbenchRequest),
+		native.NativeContentSkills = make(map[string]einoruntime.NativeContentSkill)
+		if a.config.nativeTitle != nil {
+			native.NativeContentSkills[agentconfig.ScopedContentPromptVersion] = einoruntime.WorkbenchTitleSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeTitleWorkbenchRequest)
+		}
+		if a.config.nativeSellingPoints != nil {
+			native.NativeContentSkills[agentconfig.NativeSellingPointsPromptVersion] =
+				einoruntime.WorkbenchSellingPointsSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeSellingPointsWorkbenchRequest)
 		}
 		native.NativeContent = func(ctx context.Context, in agent.ModelInput, round einoruntime.NativeContentRound) (*schema.Message, error) {
+			if in.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
+				if len(round.Tools) != 0 {
+					return nil, agent.ErrModelNotDispatched
+				}
+				skill := native.NativeContentSkills[agentconfig.NativeSellingPointsPromptVersion]
+				return a.generateNativeContent(ctx, executor, in, round.Messages, nil, func(content string) bool {
+					_, err := skill.Decode(in, content)
+					return err == nil
+				})
+			}
 			// The admitted OpenAI adapter binds the same fixed definition on
 			// its follow-up wire. The ADK only permits one actual source read.
 			source := einoruntime.NativeContentSourceInfo()
 			if len(round.Tools) == 1 {
 				source = round.Tools[0]
 			}
-			return a.generateNativeTitle(ctx, executor, in, round.Messages, source)
+			return a.generateNativeContent(ctx, executor, in, round.Messages, source, einoruntime.ValidNativeTitleTerminal)
 		}
 		a.nativeWorkbenchTitle, err = einoruntime.New(native)
 		if err != nil {

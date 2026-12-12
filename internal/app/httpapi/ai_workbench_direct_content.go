@@ -47,7 +47,11 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		if projectStep || !input.NativeTitleRequest() || scope.Scope.TrialQuoteOnly {
 			return nil, aiworkbench.ErrProposalStale
 		}
-		return p.acceptNativeTitle(ctx, scope, binding, selection, configuration, mode)
+		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
+	}
+	if a.config.nativeSellingPoints != nil && selection.SellingPointsOnly() && !projectStep &&
+		!scope.Scope.TrialQuoteOnly && (scope.StoreChoice == nil || scope.StoreChoice.Kind == "none") {
+		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}
 	var evidenceVersion string
 	if !projectStep {
@@ -169,38 +173,44 @@ func (a *productAgentApplication) directContentRoute(ctx context.Context, organi
 	return profile, capacity, err
 }
 
-func (a *aiWorkbenchApplication) directProductContentAvailable(ctx context.Context, chat aiworkbench.Conversation) bool {
+func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Context, chat aiworkbench.Conversation) (general, sellingPoints bool) {
 	if chat.Archived || chat.BusinessScope == nil || a.plan == nil || a.agent == nil ||
 		!a.agent.workbenchKind(aiworkbench.ContentTaskKind) || !a.store.CanPrepareDirectContent(ctx) {
-		return false
+		return false, false
 	}
 	identity, err := a.agent.freshChatIdentity(ctx)
 	if err != nil || chat.Scope != (aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}) ||
 		a.store.ConversationMember(ctx, chat.Scope, chat.ID, identity.EffectiveMemberID) != nil {
-		return false
+		return false, false
 	}
 	if chat.BusinessScope.Kind != "general" {
 		if chat.BusinessScope.Kind != "project" {
-			return false
+			return false, false
 		}
 		frozen, err := a.scopes.reader.Freeze(ctx, chat.Scope, chat.ID, identity.EffectiveMemberID, *chat.BusinessScope)
 		if err != nil {
-			return false
+			return false, false
 		}
 		active, err := a.checkProjectStepPlanning(authidentity.WithAuthenticatedIdentity(ctx, identity), &frozen)
 		if err != nil || !active {
-			return false
+			return false, false
 		}
 	}
 	actor := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
 	mode, err := a.agent.configuration.ReadExecutionMode(ctx, actor, a.agent.modeSubject())
 	if err != nil || mode.Mode != agent.ModeDefault {
-		return false
+		return false, false
 	}
 	configuration, err := a.agent.configuration.ReadAgent(ctx, agent.Scope{OrganizationID: actor.OrganizationID, ActorID: actor.ActorID}, a.agent.definition.ID)
 	if err != nil || configuration.Activation != "ENABLED" {
-		return false
+		return false, false
+	}
+	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
+		a.agent.nativeWorkbenchTitle != nil && a.agent.isolatedNativeSellingPointsAvailable() {
+		base, err := a.agent.selectTitleProfile(ctx, actor.OrganizationID)
+		sellingPoints = err == nil && agentconfig.NativeSellingPointsProfile(nativeSellingPointsExecutionProfile(base))
 	}
 	profile, _, err := a.agent.directContentRoute(ctx, actor.OrganizationID)
-	return err == nil && a.agent.config.Limits.Valid() && a.agent.config.Limits.Currency == profile.Currency
+	general = err == nil && a.agent.config.Limits.Valid() && a.agent.config.Limits.Currency == profile.Currency
+	return general, sellingPoints
 }

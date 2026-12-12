@@ -52,6 +52,9 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 		return request.ContentSelection.Absent() && request.Binding.Valid() && (request.Binding.ContextKind == "listing-target-record" || request.Binding.ContextKind == agent.CandidateRulesContextKind) && request.Binding.TargetPlatform == "shein" && request.PolicyVersion == agentconfig.MaterialsPolicyVersion && request.PromptVersion == agentconfig.MaterialsPromptVersion
 	}
 	if id == agentconfig.ContentAgentID {
+		if request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
+			return request.PolicyVersion == reviewproposal.ContentPolicyVersion && agentconfig.NativeSellingPointsWorkbenchRequest(request)
+		}
 		return request.ContentSelection.Valid() && request.PolicyVersion == reviewproposal.ContentPolicyVersion && agentconfig.ValidContentPrompt(request.PromptVersion, request.WorkbenchContextRef) && (request.Binding.TargetPlatform == "product" || agentconfig.Platform(request.Binding.TargetPlatform))
 	}
 	if id == agentconfig.TitleAgentID && !agentconfig.CurrentTitleRequest(request.PolicyVersion, request.PromptVersion) {
@@ -61,6 +64,10 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 }
 
 func validProjectSellingPointsConfiguration(id string, request agent.Request, profile aicapability.ModelProfile, baseID string, template *agentconfig.TemplateRef) bool {
+	if request.PromptVersion == agentconfig.NativeSellingPointsPromptVersion {
+		return id == agentconfig.ContentAgentID && baseID == "" && template == nil &&
+			agentconfig.NativeContentWorkbenchConfiguration(request, profile)
+	}
 	if aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) {
 		return id == agentconfig.ContentAgentID && agentconfig.DirectWorkbenchContent(request) &&
 			!profile.HasProjectSellingPointsVersion() && profile.PromptVersion == request.PromptVersion &&
@@ -178,7 +185,7 @@ func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
 	case agent.RuntimeADKNativeTitleV1, agent.RuntimeADKNativeContentV1:
 		if v.AgentID != agentconfig.ContentAgentID || v.AgentVersion != agentconfig.ContentAgentVersion ||
 			v.ImageAnalysis != nil || v.Template != nil || v.KnowledgeBaseID != "" || v.TextAllocationVersion != "" ||
-			!agentconfig.NativeTitleWorkbenchRequest(v.Request) || !agentconfig.NativeTitleProfile(v.ExecutionModelProfile) {
+			!agentconfig.NativeContentWorkbenchConfiguration(v.Request, v.ExecutionModelProfile) {
 			return false
 		}
 	case agent.RuntimeADKV2:
@@ -250,7 +257,7 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	if nativeTitle {
 		if c.AgentID != agentconfig.ContentAgentID || c.ImageAnalysis != nil || c.Template != nil || c.KnowledgeBaseID != "" ||
 			c.TextAllocationVersion != "" || c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) ||
-			c.FrozenTextBudget != (aicapability.TextBudgetRequest{}) || !agentconfig.NativeTitleWorkbenchRequest(c.Request) || !agentconfig.NativeTitleProfile(c.ExecutionModelProfile) {
+			c.FrozenTextBudget != (aicapability.TextBudgetRequest{}) || !agentconfig.NativeContentWorkbenchConfiguration(c.Request, c.ExecutionModelProfile) {
 			return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 		}
 		nativeTitleContext = c.Request.WorkbenchContextRef
