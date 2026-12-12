@@ -53,6 +53,12 @@ func (driver *Driver) OrganizationClient() *imageagenttemporal.Client {
 	return imageagenttemporal.NewOrganizationClient(driver.client)
 }
 
+func (driver *Driver) ProductImagePlanningClient() (*imageagenttemporal.ProductImagePlanningClient, error) {
+	driver.mu.Lock()
+	defer driver.mu.Unlock()
+	return imageagenttemporal.NewProductImagePlanningClient(driver.client)
+}
+
 // StartOrganizationWorker starts the actual Organization worker wiring.
 func (driver *Driver) StartOrganizationWorker(activities *imageagenttemporal.Activities) error {
 	driver.mu.Lock()

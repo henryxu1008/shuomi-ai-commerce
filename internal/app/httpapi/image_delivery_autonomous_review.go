@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -60,7 +61,15 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 		return
 	}
 
-	if action == "delivery-start" {
+	direct := intent.Autonomous.UsesDirectSettlement()
+	if direct && !source.HistoricalSource && time.Now().Unix() < intent.Autonomous.ExpiresUnix &&
+		(action == "delivery-start" || action == "delivery-task-advance" && !body.RetryPlanning) {
+		if r.planningWorkerQueue == nil || r.planningWorkerQueue.Start(ctx, productImagePlanningJob(task, intent)) != nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+			return
+		}
+	}
+	if !direct && action == "delivery-start" {
 		r.continuePlanning(ctx, task, intent, false)
 	}
 	retryStarted := false
@@ -79,7 +88,7 @@ func (m fullImageModule) handleAutonomousImageTask(c *gin.Context, ctx context.C
 	if intent.Autonomous.AllowsPublicPlanningRetry() {
 		intent = r.readPublicPlanningRetryIntent(ctx, task, intent)
 	}
-	advance := action == "delivery-task-advance" && !body.RetryPlanning
+	advance := !direct && action == "delivery-task-advance" && !body.RetryPlanning
 	if _, busy := r.inFlight.Load(task.ID); busy {
 		advance = false
 	}
@@ -223,6 +232,10 @@ func (r *autonomousImageRuntime) reportMixedReviewError(c *gin.Context, ctx cont
 const imageDeliveryPointsMessage = "可用 AI 点数不足，请补充点数或联系管理员检查成员额度。"
 
 func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, advance, retry bool) (string, []asset.DeliverySlot, []string) {
+	direct := intent.Autonomous.UsesDirectSettlement()
+	if direct {
+		advance, retry = false, false
+	}
 	store := r.app.imageTasks.store
 	receipt, err := r.readImagePlanningForTask(ctx, task, intent)
 	if err != nil && intent.Autonomous.PriorPlanningTaskID != "" {
@@ -263,6 +276,11 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 		if r.planningStopped(ctx, task, intent) {
 			return "attention", nil, []string{"未能取得本次原图判断结果。请先核实结果和点数，补图尚未开始。"}
 		}
+		if direct {
+			if message := r.workerPlanningAttention(ctx, task, intent); message != "" {
+				return "attention", nil, []string{message}
+			}
+		}
 		return "planning", nil, nil
 	}
 	plan, err := receipt.DecodePlan(*intent.Autonomous)
@@ -273,6 +291,11 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	if err != nil {
 		if r.planningStopped(ctx, task, intent) {
 			return "attention", nil, []string{"原图判断的费用尚待核实，补图未开始。"}
+		}
+		if direct {
+			if message := r.workerPlanningAttention(ctx, task, intent); message != "" {
+				return "attention", nil, []string{message}
+			}
 		}
 		return "planning", nil, nil
 	}
@@ -292,6 +315,11 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 			missing = append(missing, imageDeliveryPointsMessage)
 		case err != nil && !errors.Is(err, imageagent.ErrRunNotFound):
 			missing = append(missing, "补图未完成，请检查任务授权或图片渠道。")
+		}
+		if direct && (errors.Is(err, imageagent.ErrRunNotFound) || run.Run.Status == imageagent.RunStatusAwaitingPlanApproval) {
+			if message := r.workerPlanningAttention(ctx, task, intent); message != "" {
+				missing = append(missing, message)
+			}
 		}
 	}
 	slots, unresolved := autonomousReviewSlots(plan, run, task.ID, intent.Autonomous.ExistingFill)

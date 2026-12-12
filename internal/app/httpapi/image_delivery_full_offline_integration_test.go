@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -17,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/activity"
 	"gorm.io/gorm"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -50,21 +53,52 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 )
 
 const offlineDeskDirection = "Show the actual cable clip holding two charging cables on the edge of a home-office desk."
 
+type offlineImagePlanningQueue struct {
+	productImagePlanningQueue
+	lostStartAck    atomic.Bool
+	failBeforeStart atomic.Bool
+	unsubmitted     atomic.Pointer[imagetemporal.ProductImagePlanningJob]
+}
+
+func (q *offlineImagePlanningQueue) Start(ctx context.Context, job imagetemporal.ProductImagePlanningJob) error {
+	if q.failBeforeStart.CompareAndSwap(true, false) {
+		q.unsubmitted.Store(&job)
+		return errors.New("fixture could not reach Temporal")
+	}
+	if err := q.productImagePlanningQueue.Start(ctx, job); err != nil {
+		return err
+	}
+	if q.lostStartAck.CompareAndSwap(false, true) {
+		return errors.New("fixture lost the Temporal start acknowledgment")
+	}
+	return nil
+}
+
 type offlineImageChain struct {
-	t           *testing.T
-	source      asset.SourceSelection
-	photos      map[string][]byte
-	preparation imageagent.ImageSetPreparation
-	runtime     *autonomousImageRuntime
-	vision      atomic.Int32
-	sends       atomic.Int32
-	lookups     atomic.Int32
-	output      []byte
+	t                *testing.T
+	source           asset.SourceSelection
+	photos           map[string][]byte
+	preparation      imageagent.ImageSetPreparation
+	runtime          *autonomousImageRuntime
+	vision           atomic.Int32
+	workerVision     atomic.Int32
+	visionTimeout    atomic.Bool
+	planningAttempts sync.Map
+	sends            atomic.Int32
+	lookups          atomic.Int32
+	output           []byte
+}
+
+func (f *offlineImageChain) planningAttempt(taskID string) int32 {
+	value, _ := f.planningAttempts.Load(taskID)
+	attempt, _ := value.(int32)
+	return attempt
 }
 
 type offlineImageSource struct{ asset.SourceSelection }
@@ -161,8 +195,9 @@ func (f *offlineImageChain) AuthorizeAcceptedImageLookup(ctx context.Context, in
 
 type offlineImageConfig struct {
 	imageMemberConfigurationReader
-	snapshot agentconfig.ImageConfigurationSnapshot
-	receipt  *agentconfig.ImageRunAdmissionReceipt
+	interruptFirstHandoff atomic.Bool
+	snapshot              agentconfig.ImageConfigurationSnapshot
+	receipt               *agentconfig.ImageRunAdmissionReceipt
 }
 
 func (*offlineImageConfig) ReadAgent(context.Context, agent.Scope, string) (agentconfig.OrganizationAgent, error) {
@@ -172,6 +207,9 @@ func (*offlineImageConfig) ReadExecutionMode(context.Context, agent.ExecutionIde
 	return agentconfig.ExecutionModeRecord{Mode: agent.ModeDefault, Revision: "0"}, nil
 }
 func (c *offlineImageConfig) PrepareImageConfiguration(_ context.Context, input agentconfig.ImageStartCommand) (agentconfig.ImageConfigurationSnapshot, error) {
+	if c.interruptFirstHandoff.CompareAndSwap(false, true) {
+		return agentconfig.ImageConfigurationSnapshot{}, context.DeadlineExceeded
+	}
 	encoded, err := json.Marshal(input.Derived.Parameters)
 	if err != nil {
 		return agentconfig.ImageConfigurationSnapshot{}, err
@@ -243,12 +281,18 @@ func newOfflineVisionRoute() offlineVisionRoute {
 }
 func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error) {
 	f.vision.Add(1)
+	if activity.IsActivity(req.Context()) {
+		f.workerVision.Add(1)
+	}
 	require.Equal(f.t, "fixture.cn-beijing.maas.aliyuncs.com", req.URL.Host)
 	raw, err := io.ReadAll(req.Body)
 	require.NoError(f.t, err)
 	require.Equal(f.t, 3, strings.Count(string(raw), `"type":"image_url"`))
 	for _, id := range []string{"front", "adhesive", "size"} {
 		require.Contains(f.t, string(raw), id)
+	}
+	if f.visionTimeout.Load() {
+		return nil, context.DeadlineExceeded
 	}
 	goals := imageagent.FlexibleImageGoals(4)
 	plan := imageagent.ProductImagePlan{Version: aicapability.ProductImageEvidenceSchemaVersion}
@@ -268,8 +312,10 @@ func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error)
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
 }
 
-func (f *offlineImageChain) StartProductImage(_ context.Context, prompt string, sources ...[]byte) (string, error) {
+func (f *offlineImageChain) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
 	f.sends.Add(1)
+	require.True(f.t, activity.IsActivity(ctx))
+	require.Equal(f.t, imagetemporal.OrganizationTaskQueue, activity.GetInfo(ctx).TaskQueue)
 	require.Contains(f.t, prompt, offlineDeskDirection)
 	require.Equal(f.t, [][]byte{f.photos["front"]}, sources)
 	return "offline-flare-desk-original", nil
@@ -446,6 +492,10 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 	quotes, metadata := offlineImageQuotes()
 	engine, recovery := fixture.newGeneration(db, repo, limits, metadata)
 	activity, err := imagetemporal.NewActivities(imagetemporal.ActivityDependencies{
+		ProductImagePlanning: func(ctx context.Context, job imagetemporal.ProductImagePlanningJob) (imagetemporal.ProductImagePlanningState, error) {
+			fixture.planningAttempts.Store(job.TaskID, activity.GetInfo(ctx).Attempt)
+			return fixture.runtime.processWorkerImagePlanning(ctx, job)
+		},
 		Repository: repo, ExecutionAuthorizer: fixture, StagedSlotExecutor: offlineImageExecutor{engine, imagetools.NewImageSetResultBuilder()}, ArtifactStore: artifacts,
 		ImageSetPublisher: publisher, ImageSetApprovals: approvals, GenerationRecovery: recovery, GenerationOutputRecovery: engine.ReadGenerationOutput,
 	})
@@ -480,9 +530,22 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 		quotes: quotes, selections: selections, inventories: inventory, approvals: approvals, memberConfiguration: cfg}
 	fixture.runtime = &autonomousImageRuntime{app: app}
 	app.autonomous = fixture.runtime
+	queue, err := driver.ProductImagePlanningClient()
+	require.NoError(t, err)
+	planningQueue := &offlineImagePlanningQueue{productImagePlanningQueue: queue}
+	fixture.runtime.planningWorkerQueue = planningQueue
+	var revoked atomic.Bool
+	fixture.runtime.authorizePlanningWorker = func(_ context.Context, scope collection.Scope) error {
+		if scope != (collection.Scope{OrganizationID: "org", ActorID: "actor", MemberID: "member"}) {
+			return collection.ErrForbidden
+		}
+		if revoked.Load() {
+			return collection.ErrForbidden
+		}
+		return nil
+	}
 	require.NoError(t, fixture.runtime.enableDirectPlanning(vision))
 
-	chain1StartWorker(t, driver, activity)
 	module := fullImageModule{ownProduct: true, application: app, bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	router := gin.New()
 	for _, r := range module.deliveryRoutes() {
@@ -518,9 +581,13 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 
 	count, basis := 4, asset.DeliveryReuseOriginals
 	taskKey := uuid.NewString()
-	started := readView(request(http.MethodPost, "/start", deliveryRequestBody{TaskKey: taskKey, Count: &count, Basis: &basis,
-		Consent: &aiworkbench.AutonomousImageConsent{UseAvailablePoints: true, Brief: "Three product views plus a desk-edge usage scene if needed."}}))
+	start := deliveryRequestBody{TaskKey: taskKey, Count: &count, Basis: &basis,
+		Consent: &aiworkbench.AutonomousImageConsent{UseAvailablePoints: true, Brief: "Three product views plus a desk-edge usage scene if needed."}}
+	require.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, "/start", start).Code)
+	started := readView(request(http.MethodPost, "/start", start))
 	require.NotEmpty(t, started.TaskID)
+	require.Equal(t, "planning", started.Progress)
+	require.Zero(t, fixture.vision.Load(), "the HTTP request must not execute vision while the worker is offline")
 	scope := aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}
 	task, err := store.ReadImageTask(ctx, scope, started.TaskID)
 	require.NoError(t, err)
@@ -528,6 +595,13 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 	require.NoError(t, err)
 	require.True(t, frozen.Autonomous.UsesDirectSettlement())
 	require.Zero(t, frozen.AuthorizedImageMicropoints())
+	invalid := productImagePlanningJob(task, frozen)
+	invalid.IntentDigest = strings.Repeat("f", 64)
+	state, err := fixture.runtime.processWorkerImagePlanning(ctx, invalid)
+	require.NoError(t, err)
+	require.Equal(t, imagetemporal.ProductImagePlanningBlocked, state)
+	require.Zero(t, fixture.vision.Load())
+	chain1StartWorker(t, driver, activity)
 	var run imageagent.RunProjection
 	var last string
 	ready := assert.Eventually(t, func() bool {
@@ -611,11 +685,48 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 	require.EqualValues(t, 13_000_000, generationFact.Settlement.ActualMicropoints)
 	require.EqualValues(t, 13_000_000, generationFact.Settlement.Points)
 	require.Equal(t, int32(1), fixture.vision.Load())
+	require.Equal(t, int32(1), fixture.workerVision.Load(), "vision must execute as an activity of the image worker")
+	require.EqualValues(t, 2, fixture.planningAttempt(task.ID), "the lost handoff must retry without a second vision send")
 	require.Equal(t, int32(1), fixture.sends.Load())
 	require.EqualValues(t, 2, fixture.lookups.Load())
 	assertOfflineImageDebits(t, db, visionCharge+generationFact.Settlement.Points)
 	assertOfflineImageTaskActions(t, db, task.ID, taskKey)
 	t.Logf("task %s, image run %s, delivery %s, download SHA-256 %s", task.ID, run.Run.ID, reviewed.Delivery.ActionID, reviewed.Delivery.Manifest.SHA256)
+
+	t.Run("revocation stops before vision", func(t *testing.T) {
+		revoked.Store(true)
+		defer revoked.Store(false)
+		start.TaskKey = uuid.NewString()
+		planningQueue.failBeforeStart.Store(true)
+		require.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, "/start", start).Code)
+		job := planningQueue.unsubmitted.Load()
+		require.NotNil(t, job)
+		state, err := queue.Read(ctx, *job)
+		require.NoError(t, err)
+		require.Empty(t, state)
+		denied := readView(request(http.MethodPost, "/tasks/"+job.TaskID+"/advance", deliveryRequestBody{}))
+		require.Equal(t, job.TaskID, denied.TaskID)
+		require.Eventually(t, func() bool {
+			return readView(request(http.MethodGet, "/tasks/"+denied.TaskID, deliveryRequestBody{})).Progress == "attention"
+		}, 8*time.Second, 100*time.Millisecond)
+		require.EqualValues(t, 1, fixture.vision.Load())
+		require.EqualValues(t, 1, fixture.sends.Load())
+		assertOfflineImageDebits(t, db, visionCharge+generationFact.Settlement.Points)
+	})
+
+	t.Run("unknown vision never sends again", func(t *testing.T) {
+		fixture.visionTimeout.Store(true)
+		start.TaskKey = uuid.NewString()
+		unknown := readView(request(http.MethodPost, "/start", start))
+		require.Eventually(t, func() bool {
+			return fixture.planningAttempt(unknown.TaskID) >= 2
+		}, 8*time.Second, 100*time.Millisecond)
+		continued := readView(request(http.MethodPost, "/tasks/"+unknown.TaskID+"/advance", deliveryRequestBody{}))
+		require.NotEmpty(t, continued.Progress)
+		require.EqualValues(t, 2, fixture.vision.Load(), "the unknown call may send once")
+		require.EqualValues(t, 1, fixture.sends.Load())
+		assertOfflineImageDebits(t, db, visionCharge+generationFact.Settlement.Points)
+	})
 }
 
 func assertOfflineImageDebits(t *testing.T, db *gorm.DB, total int64) {

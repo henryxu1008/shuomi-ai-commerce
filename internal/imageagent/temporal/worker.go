@@ -11,6 +11,7 @@ import (
 
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
+	sdkactivity "go.temporal.io/sdk/activity"
 	sdkclient "go.temporal.io/sdk/client"
 	sdkconverter "go.temporal.io/sdk/converter"
 	sdktemporal "go.temporal.io/sdk/temporal"
@@ -438,6 +439,10 @@ func RegisterWorkerForMode(registrar workerRegistrar, activities *Activities, mo
 
 	registrar.RegisterWorkflowWithOptions(ImageSlotWorkflowV3, sdkworkflow.RegisterOptions{Name: "ImageSlotWorkflowV3"})
 	registrar.RegisterWorkflowWithOptions(ImageAgentEffectRecoveryWorkflow, sdkworkflow.RegisterOptions{Name: EffectRecoveryWorkflowName})
+	if activities.productImagePlanning != nil {
+		registrar.RegisterWorkflowWithOptions(runProductImagePlanningWorkflow, sdkworkflow.RegisterOptions{Name: productImagePlanningWorkflow})
+		registrar.RegisterActivityWithOptions(activities.productImagePlanning, sdkactivity.RegisterOptions{Name: productImagePlanningActivity})
+	}
 
 	return RegisterActivitiesForMode(registrar, activities, mode)
 }

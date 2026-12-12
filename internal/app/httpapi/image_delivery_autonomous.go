@@ -20,9 +20,11 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
 const (
@@ -38,6 +40,8 @@ type autonomousImageRuntime struct {
 	readExistingFill func(context.Context, asset.SourceSelection, asset.ManualImageReference) ([]byte, error)
 	// Runtime wiring leaves this unset until both image consumers are admitted.
 	authorizeDirectPlanning func(context.Context, aicapability.InvocationRecord) error
+	authorizePlanningWorker func(context.Context, collection.Scope) error
+	planningWorkerQueue     productImagePlanningQueue
 	inFlight                sync.Map
 }
 
@@ -77,6 +81,9 @@ func directImagePlanningSpendError(err error) error {
 // Starting work does not depend on the browser staying open. The original
 // invocation and Image Run still control whether a resumed step can send.
 func (r *autonomousImageRuntime) continuePlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) bool {
+	if intent.Autonomous.UsesDirectSettlement() {
+		return false
+	}
 	if _, busy := r.inFlight.LoadOrStore(task.ID, struct{}{}); busy {
 		return false
 	}
@@ -261,6 +268,9 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 		!intent.Input.Consent.ReusePriorPlanning && route.Profile.BailianProductVisionProfile() &&
 		generation.BindingID == routeconfig.PlatformGRSaiProductImageBinding
 	if direct {
+		if r.planningWorkerQueue == nil || r.authorizePlanningWorker == nil {
+			return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
+		}
 		pointCeiling = 0
 	}
 	intent.Version = aiworkbench.AutonomousImageTaskIntentVersion
@@ -386,26 +396,41 @@ func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec image
 }
 
 func (r *autonomousImageRuntime) checkPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) error {
-	authorize := r.app.imageTasks.freshWorkbenchIdentity
-	if intent.Autonomous.PlatformPlanningDefault {
-		authorize = r.app.imageTasks.freshImageTaskIdentity
-	}
-	fresh, err := authorize(ctx, authz.PermissionImageAgentWrite)
-	if err != nil || fresh.TenantID != task.Scope.OrganizationID || fresh.UserID != task.Scope.ActorID ||
-		fresh.EffectiveMemberID != intent.MemberID || time.Now().Unix() >= intent.Autonomous.ExpiresUnix {
+	if time.Now().Unix() >= intent.Autonomous.ExpiresUnix {
 		return aiworkbench.ErrUnavailable
+	}
+	if intent.Autonomous.UsesDirectSettlement() {
+		job, ok := ctx.Value(imagePlanningWorkerJobKey{}).(imagetemporal.ProductImagePlanningJob)
+		if !ok || job != productImagePlanningJob(task, intent) || retry || r.authorizePlanningWorker == nil {
+			return collection.ErrForbidden
+		}
+		if err := r.authorizePlanningWorker(ctx, collection.Scope{OrganizationID: task.Scope.OrganizationID, ActorID: task.Scope.ActorID, MemberID: intent.MemberID}); err != nil {
+			return err
+		}
+	} else {
+		authorize := r.app.imageTasks.freshWorkbenchIdentity
+		if intent.Autonomous.PlatformPlanningDefault {
+			authorize = r.app.imageTasks.freshImageTaskIdentity
+		}
+		fresh, err := authorize(ctx, authz.PermissionImageAgentWrite)
+		if err != nil || fresh.TenantID != task.Scope.OrganizationID || fresh.UserID != task.Scope.ActorID || fresh.EffectiveMemberID != intent.MemberID {
+			return aiworkbench.ErrUnavailable
+		}
+		ctx = authidentity.WithAuthenticatedIdentity(ctx, fresh)
 	}
 	original, err := r.app.imageTasks.store.ReadTask(ctx, task.Scope, task.ID)
 	if err != nil || original.ExecutionRequestDigest != task.ExecutionRequestDigest {
 		return aiworkbench.ErrUnavailable
 	}
-	ctx = authidentity.WithAuthenticatedIdentity(ctx, fresh)
 	source, err := r.app.delivery.Materials.ReadDeliverySource(ctx, intent.Input.Source)
 	if err != nil || source.TenantID != task.Scope.OrganizationID || source.ActorID != task.Scope.ActorID ||
 		source.MemberID != intent.MemberID || source.ProductKey != intent.ProductKey {
 		return aiworkbench.ErrUnavailable
 	}
-	if err := r.app.delivery.Materials.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: intent.Input.Source, Spec: asset.ImageDeliveryBatchSpec}); err != nil || !retry {
+	if intent.Autonomous.UsesDirectSettlement() && source.HistoricalSource {
+		return asset.ErrSourceApprovalForbidden
+	}
+	if err := r.app.delivery.Materials.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: intent.Input.Source, Spec: asset.ImageDeliveryBatchSpec}); err != nil || (!retry && !intent.Autonomous.UsesDirectSettlement()) {
 		return err
 	}
 	return r.checkPlanningRetryConfiguration(ctx, task.Scope, intent)
@@ -820,8 +845,10 @@ func (r *autonomousImageRuntime) planningStopped(ctx context.Context, task aiwor
 		return true
 	}
 	invocation := aiworkbench.ImagePlanningInvocationID(task.ID)
-	if _, err := r.releasedPlanningInvocation(ctx, task, intent); err == nil {
-		invocation = aiworkbench.ImagePlanningRetryInvocationID(task.ID)
+	if !intent.Autonomous.UsesDirectSettlement() {
+		if _, err := r.releasedPlanningInvocation(ctx, task, intent); err == nil {
+			invocation = aiworkbench.ImagePlanningRetryInvocationID(task.ID)
+		}
 	}
 	fact, valid := r.imagePlanningInvocation(ctx, task, intent, invocation)
 	return valid && (fact.NotSent() || fact.Outcome == aicapability.InvocationUsageObservedFailed && fact.UsageKnown ||
@@ -837,7 +864,8 @@ func (r *autonomousImageRuntime) imagePlanningInvocation(ctx context.Context, ta
 
 func imagePlanningWaitEnded(fact aicapability.InvocationRecord, now time.Time) bool {
 	return fact.Outcome == aicapability.InvocationDispatched &&
-		(fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 ||
+		(fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 ||
+			fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 ||
 			fact.TextEstimate.AllocationVersion == aicapability.GRSaiPublicProductImageAllocationV1) &&
 		!fact.StartedAt.IsZero() && !now.Before(fact.StartedAt.Add(imagePlanningContinuationLimit+imagePlanningRecoveryGrace))
 }
