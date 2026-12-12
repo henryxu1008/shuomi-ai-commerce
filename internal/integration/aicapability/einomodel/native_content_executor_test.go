@@ -52,19 +52,23 @@ func (l *nativeContentTestLedger) ClaimSharedPlatformDispatch(ctx context.Contex
 
 func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 	for _, tc := range []struct {
-		name                   string
-		funds                  bool
-		unknown                bool
-		revokeAfterClaim       bool
-		loseClaimReply         bool
-		purposeLimit           bool
-		purposeLimitAfterClaim bool
-		payerChangesAfterClaim bool
-		replayAfterRouteChange bool
-		oversize               bool
+		name                      string
+		funds                     bool
+		unknown                   bool
+		revokeAfterClaim          bool
+		loseClaimReply            bool
+		purposeLimit              bool
+		purposeLimitAfterClaim    bool
+		payerChangesAfterClaim    bool
+		replayAfterRouteChange    bool
+		replayAfterRevocation     bool
+		replayAfterProfileInvalid bool
+		oversize                  bool
 	}{
 		{name: "actual_usage", funds: true},
 		{name: "replay with changed route retains original outcome", funds: true, replayAfterRouteChange: true},
+		{name: "replay after revocation retains original outcome", funds: true, replayAfterRevocation: true},
+		{name: "replay with invalid profile retains original outcome", funds: true, replayAfterProfileInvalid: true},
 		{name: "no_spend_authority"},
 		{name: "lost_response", funds: true, unknown: true},
 		{name: "late_revocation_after_claim", funds: true, revokeAfterClaim: true},
@@ -89,7 +93,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				ledger.claimErr = errors.New("synthetic claim acknowledgement lost")
 			}
 			sends := 0
-			routeChanged := false
+			routeChanged, authorizationRevoked := false, false
 			executor := Executor{
 				Ledger: ledger, Admission: NewBoundedAdmission(),
 				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
@@ -99,7 +103,12 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 					}
 					return route, nil
 				},
-				Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				Authorize: func(context.Context, aicapability.TextInputIdentity) error {
+					if authorizationRevoked {
+						return errors.New("synthetic revoked authorization")
+					}
+					return nil
+				},
 				AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error {
 					if tc.revokeAfterClaim && ledger.claimed {
 						return errors.New("synthetic late revocation")
@@ -190,6 +199,10 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				require.NotNil(t, ledger.records[1].BillableUsage)
 			}
 			routeChanged = tc.replayAfterRouteChange
+			authorizationRevoked = tc.replayAfterRevocation
+			if tc.replayAfterProfileInvalid {
+				in.Profile.MaximumPromptTokens = 0
+			}
 			_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, source, admission)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
 			require.NotErrorIs(t, err, ErrNotDispatched)

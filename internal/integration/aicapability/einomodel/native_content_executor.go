@@ -30,7 +30,38 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	messages []*schema.Message, source *schema.ToolInfo,
 	admission NativeProductContentAdmission,
 ) (*schema.Message, error) {
+	if e == nil || e.Authorize == nil || ctx == nil ||
+		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" ||
+		input.AgentRunID == "" || input.BusinessTaskID == "" ||
+		input.OrganizationID == "" || input.ActorID == "" || input.MemberID == "" {
+		return nil, ErrNotDispatched
+	}
 	p := input.Profile
+	if p.DeadlineBound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, p.DeadlineBound)
+		defer cancel()
+	}
+	metadata := admissionMetadata(input)
+	lookupCtx, endLookup := context.WithTimeout(ctx, 3*time.Second)
+	defer endLookup()
+	if err := e.Authorize(lookupCtx, metadata); err != nil {
+		// After revocation the caller cannot inspect the original key.
+		// Return the same indeterminate result regardless of its existence.
+		return nil, ErrOutcomeUnknown
+	}
+	original, ok := e.Ledger.(interface {
+		HasInvocationID(context.Context, string) (bool, error)
+	})
+	if !ok {
+		return nil, ErrOutcomeUnknown
+	}
+	exists, err := original.HasInvocationID(lookupCtx, input.InvocationID)
+	endLookup()
+	if err != nil || exists {
+		return nil, errors.Join(ErrOutcomeUnknown, err)
+	}
+
 	bailian := agentconfig.BailianNativeTitleProfile(p)
 	routeProfile := p
 	if bailian {
@@ -38,11 +69,8 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		// registering a new general-purpose or production route.
 		routeProfile.AdapterPolicyVersion = BailianResponsesPolicy
 	}
-	if e == nil || e.Admission == nil || e.Resolve == nil || e.Authorize == nil || e.BaseTransport == nil ||
-		e.AuthorizeInvocation == nil || admission.Policy == nil || admission.AdmitSpend == nil ||
-		admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
-		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" || input.AgentRunID == "" || input.BusinessTaskID == "" ||
-		input.OrganizationID == "" || input.ActorID == "" || input.MemberID == "" ||
+	if e.Admission == nil || e.Resolve == nil || e.BaseTransport == nil || e.AuthorizeInvocation == nil ||
+		admission.Policy == nil || admission.AdmitSpend == nil || admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
 		p.BillingMode != aicapability.ModelPlatformPoints || !bailian && p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
 		bailian && admission.ValidateTitleTerminal == nil ||
 		input.Image != nil || len(input.Images) != 0 || input.Budget != (aicapability.TextBudgetRequest{}) ||
@@ -52,24 +80,6 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	claimer, ok := e.Ledger.(aicapability.SharedPlatformDispatchClaimer)
 	if !ok {
 		return nil, ErrNotDispatched
-	}
-	metadata := admissionMetadata(input)
-	ctx, cancel := context.WithTimeout(ctx, p.DeadlineBound)
-	defer cancel()
-	if err := e.Authorize(ctx, metadata); err != nil {
-		return nil, errors.Join(ErrNotDispatched, err)
-	}
-	// A changed tariff, route or balance cannot turn an earlier claim into a
-	// confirmed non-send. The shared claim still checks the key atomically.
-	original, ok := e.Ledger.(interface {
-		HasInvocationID(context.Context, string) (bool, error)
-	})
-	if !ok {
-		return nil, ErrNotDispatched
-	}
-	exists, err := original.HasInvocationID(ctx, input.InvocationID)
-	if err != nil || exists {
-		return nil, errors.Join(ErrOutcomeUnknown, err)
 	}
 	route, err := e.Resolve(ctx, metadata)
 	endpointOK := route.Endpoint == TitlePilotOpenAIEndpoint
