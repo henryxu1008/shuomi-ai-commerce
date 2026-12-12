@@ -53,6 +53,10 @@ type AIWorkbenchDependencies struct {
 	StoreRouteChoice       *routeconfiguration.StoreRouteChoiceBinding
 	ChatIntentTextPolicies map[string]governed.RoutePolicy
 
+	// AuthorizeBailianStoreRouteChoice is supplied by the server composition.
+	// Normal startup leaves it unset until the payer and purpose are admitted.
+	AuthorizeBailianStoreRouteChoice func(context.Context, string, routeconfiguration.BailianSystemOneChoiceEvidence) error
+
 	// Only the isolated in-package composition supplies this sender.
 	storeRouteChoiceOfflineTransport http.RoundTripper
 }
@@ -291,18 +295,29 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		if !binding.Valid() {
 			return nil, aiworkbench.ErrUnavailable
 		}
-		// This slice admits isolated transport injection only. A manifest,
-		// published price or ordinary text qualification cannot install a sender.
+		// Keep the configured scope selected even if its sender is unavailable.
 		router.choiceOrganizations = make(map[string]bool, len(binding.Organizations))
 		for _, org := range binding.Organizations {
 			router.choiceOrganizations[org] = true
 		}
+		transport := cfg.storeRouteChoiceOfflineTransport
+		authorize := cfg.AuthorizeBailianStoreRouteChoice
+		if binding.SystemOne != nil && authorize != nil {
+			evidence := *binding.SystemOne
+			binding.SystemOne = &evidence
+			transport = governed.NewRegisteredChannelTransport()
+		}
 		router.choice = func(ctx context.Context, org string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
+			if binding.SystemOne != nil && authorize != nil {
+				if err := authorize(ctx, org, *binding.SystemOne); err != nil {
+					return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, err
+				}
+			}
 			return a.config.PlatformChannels.QualifyStoreRouteChoice(ctx, org, binding)
 		}
-		if cfg.storeRouteChoiceOfflineTransport != nil {
+		if transport != nil {
 			router.choiceExecutor = &governed.Executor{
-				Ledger: a.config.Ledger, Admission: a.textAdmission, BaseTransport: cfg.storeRouteChoiceOfflineTransport,
+				Ledger: a.config.Ledger, Admission: a.textAdmission, BaseTransport: transport,
 			}
 		}
 	}
