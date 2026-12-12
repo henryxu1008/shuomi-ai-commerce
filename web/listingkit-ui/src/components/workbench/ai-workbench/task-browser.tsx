@@ -234,7 +234,12 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     : !available ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
     <>
       {selection && <dialog ref={detailDialog} className={styles.detailDialog} aria-labelledby={detailTitleId}
-        onCancel={event=>{event.preventDefault();select();}}>
+        onCancel={event=>{
+          // Nested previews and confirmations own their own Escape dismissal.
+          if (event.target !== event.currentTarget) return;
+          event.preventDefault();
+          select();
+        }}>
         <header className={styles.detailHeader}><h2 id={detailTitleId} tabIndex={-1} ref={detailHeading}>任务详情</h2>
           <div className={styles.detailActions}>
             {selection.kind==="task" && <Button size="sm" variant="outline" disabled={locked} onClick={refreshTaskDetail}>刷新详情</Button>}
