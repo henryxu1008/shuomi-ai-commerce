@@ -40,9 +40,11 @@ type autonomousImageRuntime struct {
 	readExistingFill func(context.Context, asset.SourceSelection, asset.ManualImageReference) ([]byte, error)
 	// Runtime wiring leaves this unset until both image consumers are admitted.
 	authorizeDirectPlanning func(context.Context, aicapability.InvocationRecord) error
-	authorizePlanningWorker func(context.Context, collection.Scope) error
-	planningWorkerQueue     productImagePlanningQueue
-	inFlight                sync.Map
+	// Only scoped offline assembly supplies the route owner's payer policy.
+	sharedImagePlanningPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
+	authorizePlanningWorker   func(context.Context, collection.Scope) error
+	planningWorkerQueue       productImagePlanningQueue
+	inFlight                  sync.Map
 }
 
 // The task entry and the worker are enabled together by the matching image
@@ -622,6 +624,9 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		BaseTransport: product.config.TextTransport, Logger: product.config.TextLogger,
 		Authorize:                    func(gateCtx context.Context, _ aicapability.TextInputIdentity) error { return check(gateCtx) },
 		AuthorizeDirectImagePlanning: r.authorizeDirectPlanning}
+	if input.DirectImagePlanning && input.Profile.BailianProductVisionProfile() {
+		executor.SharedImagePlanningPolicy = r.sharedImagePlanningPolicy
+	}
 	callbackReached := false
 	output, err := executor.GenerateWithGates(ctx, input, quote, func(output string) error {
 		callbackReached = true
