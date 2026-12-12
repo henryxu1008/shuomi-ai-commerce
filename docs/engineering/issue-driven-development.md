@@ -1,12 +1,12 @@
 # Issue 驱动派工规则 V1
 
-本文件是 Issue 驱动派工规则的唯一完整正文，依据 [Issue #309](https://github.com/qq550723504/task-processor/issues/309) 中批准的 V1 落仓。Issue 当前正文仍是具体任务目标、范围、依赖、验收与权限的权威位置。
+本文件是 Issue 驱动派工规则的完整正文，依据 [Issue #309](https://github.com/qq550723504/task-processor/issues/309) 中批准的 V1 落仓。Issue 当前正文仍是具体任务目标、范围、依赖、验收与权限的权威位置。
 
 核心规则：**一个有界执行 Issue，同一时间一个实现负责人，独立分支／worktree，通常一个主要 PR；范围内 review 和 CI 修复留在原 PR，独立跨范围问题才新建 Issue。**
 
 [PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08](../product/greenfield-no-legacy-migration.md) 是新业务 Issue 的当前产品基线：全新安装、空业务数据和当前模型。不得仅因旧 Issue/PR/设计/测试记录而派发历史数据迁移/backfill、旧 ID 映射、legacy wrapper/adapter、tenantbridge consumer、fallback、双读/双写/同步或第二事实源。若声称存在外部可观察兼容义务，必须先有具体当前证据并报告用户；只有用户新的明确产品决定可以改变本禁令，Reviewer 或 Agent 无权自行放行。
 
-本规则只增加派工和交付流程，不另建架构或安全规则。TDD、架构敏感准入、finding 分类及最多两轮正常架构评审沿用 [AGENTS.md](../../AGENTS.md)；Legacy 处理沿用 [当前系统边界](../product/greenfield-no-legacy-migration.md)，只有 `EXTRACT | RETIRE`，没有 Compatibility 类别。发现批准依据与适用 guard 冲突时，报告具体冲突及最小处理范围，不降低验收、不自行扩大修改范围。
+本文件是任务范围、Design Basis、Delivery Batch 和派工流程的详细权威；全局行为和设计权威见 [AGENTS.md](../../AGENTS.md)，finding 分类及评审停止规则见[架构评审清单](../architecture/architecture-review-checklist.md)。不新增安全或治理规则；TDD 沿用 AGENTS.md。Legacy 处理沿用 [当前系统边界](../product/greenfield-no-legacy-migration.md)，只有 `EXTRACT | RETIRE`，没有 Compatibility 类别。发现批准依据与适用 guard 冲突时，报告具体冲突及最小处理范围，不降低验收、不自行扩大修改范围。
 
 入口：[执行 Issue 模板](../../.github/ISSUE_TEMPLATE/execution-task.md) · [PR 模板](../../.github/pull_request_template.md)。所有正式开发 Issue 必须填写 Design Basis；简单任务可按 AGENTS.md 规则填写 N/A，不强迫补写重型 PRD、Threat Model 或 Accepted Risk。
 
@@ -21,29 +21,118 @@
 
 ## 2. Issue 粒度与分工
 
-- 父 Issue 跟踪大目标和依赖；执行 Issue 有独立可验证结果。每个正式开发 Issue 必须具备 Design Basis；是否需要独立架构文档按 AGENTS.md 的 Architecture First 分级决定，普通任务不要求重型 PRD。
+- 父 Issue 跟踪大目标和依赖；执行 Issue 有独立可验证结果。每个正式开发 Issue 必须具备 Design Basis；是否需要独立架构文档按下文 Architecture First 分级决定，普通任务不要求重型 PRD。
 - 按 AGENTS.md 的目标一致性原则，执行 Issue 引用当前上层目标及批准依据，写清用户操作/结果、范围外与验收样例。底层任务说明所解除的实际业务阻碍或风险。例：用 1/2 条卖点验收一个切片，不意味着通用模型能力只支持这两种条数，也不授权本批扩围。无需复制整份路线图或重写历史 Issue。
 - 通常一个主要 PR；确需先合同后实现等多个小 PR 时，注明每个切片覆盖的验收，父 Issue 不能被部分交付误关。
 - 当前范围的 review finding、CI 失败、漏测和缺陷在原 PR 修；独立 owner/验收/前置问题才另建 Issue。
 - 用户决定产品与真实操作权限；用户指定的产品/架构顾问负责设计文档、任务范围、依赖与独立评审；Codex 默认负责实现及事实性工程记录；独立 Reviewer 不同时向实现分支写代码；合并由单一指定执行者操作。
 
+### 产品投入与开源复用细则
+
+**先交付可用核心产品，工程深度匹配当前需求和风险。** 适用于规划、实现与评审，不降低安全或合并底线。
+
+- 原 Issue 写明上层目标、使用者/场景、本批可见结果、Scope / Out of Scope、验收；底层任务说明阻塞的具体用户操作或风险。普通有界任务无需重型 PRD，仍按 Architecture First 准入。样例、测试、技术方案不是需求授权，不把 SKU、条数、语言、模型或 workaround 固化为普遍限制，不借一般化扩大范围。
+- 复用原 owner 和成熟组件，选最小可用路径。确定性操作由原服务处理；参数明确且允许执行时不增加模型规划、用户操作或费用确认；歧义、推理及原业务/副作用确认仍按合同。
+- 同根因反复失败、专用 Prompt/Schema/型号分支持续增加、业务参数牵动模型适配、复杂度或调用数增加而成果无改善时，检查直接证据、用户目标与现有能力，比较更简单方案。不是次数阈值或新门禁；范围内自主修正，实际改变目标、范围、权限、风险或设计边界才按现行规则处理受影响部分，其他任务继续。
+- 无当前价值的功能、抽象、容量优化、验收平台及工具扩展进 Backlog；不因菜单完整、已有 Issue 或沉没成本自动开工/合并。工程增强由实测瓶颈、重复故障、运维成本或实际风险触发，不预建假设规模，也不等待统一用户数。
+- 登录/授权、租户隔离、凭据、事务、幂等、关键外部效果、数据保全及恢复不因 MVP 取消；未开放功能不伪造入口、数字、成功，不阻塞无关路径。工程实现、内部试用、客户交付、生产开放分开验证，CI/框架指标不等于用户结果。
+- 不自行新增需求、验收矩阵/工具或人工流程作为前置。扩范围须说明阻碍、最小变化和成本并取得用户决定；新决定只覆盖明确冲突，更新原 Issue/引用，保留历史、延期/取消不写 PASS。未经用户决定不降低 Must、接受新风险或改 CI/保护规则。
+
+- 新通用能力或基础架构变更在原 Issue Design Basis 核对现有 owner、成熟开源组件/固定版本、上游接口与许可。优先原生能力、成熟扩展点，最后最小自研；普通局部修复不重新选型。自研须有具体能力/兼容性/风险缺口、最小替代方案及维护代价，不能只因编码方便或测试通过。新公共合同、框架或安全边界按原准入。
+- AI 优先评估 Eino Model/Compose/ADK 实际能力；业务 Agent 不按型号分支，兼容型号沿配置、核验和用途准入，协议差异留 adapter。复用不绕过权限、预算、用量、恢复、业务事实及人工采用，不建立第二运行状态或账本。
+- 架构与最终复核核对实际 diff、复用、模型差异是否扩散、重复事实源及并行框架；按 Finding 分类只补受影响证据。替换稳定实现须有实际收益、兼容性及维护成本证据，先做有界非正式验证；未证实收益不整体迁移或长期双运行，未准入不改生产路径。
+
+### Delivery Batch 与里程碑评审
+
+默认采用 **单实现者连续交付 + 独立里程碑检查 + 一个用户结果一个主要 PR**。目标是减少机械切片、重复审核和因 SHA/main 变化导致的无价值返工，同时保留必要的安全、权限、数据和合并底线。
+
+- 一个 `Delivery Batch` 对应一个明确的用户可见结果，例如“账户中心 v1 可实际使用”“输入 1688 链接后可查看已保存商品”“生成一个可检查的平台草稿”。默认维护一个主要开发分支和一个主要 PR。
+- 默认只有一个写入实现者连续完成范围内实现、必要开发自检、提交、推送和 PR 维护；除非用户明确要求，不为同一 Delivery Batch 常驻增加 PM、架构师、多 Writer 或多 Reviewer 线程。
+- 不为了文件数、提交数、测试证据、内部模块边界或让每个小步骤单独过审而机械拆 PR。只有子结果能够独立产生用户价值、需要独立生命周期/风险处置，或主线被一个真正独立的 main Blocker 阻塞时，才拆出辅助 PR；辅助 PR 合入后立即返回主 Delivery Batch。
+- 开工时同步一次最新 main；开发期间不为了“始终最新”持续 merge main。形成最终候选前再同步一次实际 main，并只处理真实组合问题。
+- 独立 Reviewer 默认只做两个检查点：
+  1. **高风险边界检查**：仅当本轮实际新增/修改授权或租户边界、新状态机、新事务/恢复协议、不可安全重复的外部副作用、资金/计费、新持久化事实 owner 或明显新的跨系统安全边界时执行；
+  2. **最终交付检查**：完整用户路径形成后，一次集中检查用户目标是否可完成、是否存在越权/数据损坏/错误副作用，以及本轮实际 diff 和运行交付是否一致。
+- 普通 UI、Compose 接线、已有 owner/合同的调用和既有安全边界内的局部实现，不默认触发一次新的全局架构审核。
+- Reviewer 提出具体 findings 后，修复完成只复核对应增量；已经确认且未变化的代码和证据不重复完整审核。只有修复实际改变原授权、状态机、事务、持久化或副作用边界时，才扩大复核范围。
+- 已绑定明确代码且未变化的有效证据允许复用。merge-main 只带来无关模块、依赖、文档或机械组合变化时，不把旧 PASS 冒充新 SHA 的直接执行结果，但可以明确引用为“未变化代码已有证据”，只验证新增组合风险。
+- 开发期间只运行与当前修改和风险直接相关的必要测试；完整 PR CI 默认留给稳定阶段候选和最终合并候选。不要人工重复 CI 已覆盖的相同检查。
+- 活跃 Delivery Batch 临近合并时，不主动插入无关依赖升级、格式整理或治理型 PR；此类维护集中到独立维护窗口，除非它正在阻塞当前交付或修复明确安全问题。
+- 用户可以授予**有边界的合并窗口授权**：在产品逻辑 diff、权限、安全、持久化和副作用边界不变的前提下，后续若仅发生 merge-main、依赖同步、文档或元数据变化，独立 Reviewer 只需确认组合无新问题且必需 CI 通过，无需再次请求同一产品决定。实际 GitHub merge 仍必须使用最终准确 HEAD/expected-head 语义，不得管理员绕过、强推或修改保护规则。任何产品逻辑、权限、安全、持久化或副作用变化都会使该窗口授权失效。
+
 ## 3. Architecture First、开工、并行和恢复
 
 ### 3.1 派工前设计准入
 
-协调方在派 Writer 前必须核对 Issue 的 `Design Basis / Architecture Admission`：
+**任何改变产品能力、业务运行语义或领域合同的正式开发，在 Writer 修改生产代码前，必须存在可追溯的 Design Basis。** 设计依据必须先于实现；不能先写正式代码，再用实现倒推架构。
 
-- `Independent Architecture`：已有独立架构文档、适用独立评审已完成、`Admission Status = IMPLEMENTATION_READY`；
-- `Reuse Existing Architecture`：Issue 已引用当前 Architecture / Contract、owner、主要调用路径、不变量及本次不改变的边界；
-- `N/A`：已写明为什么不改变产品/领域/状态/权限/持久化/外部副作用语义。
+#### Design Basis 分级
 
-不满足时状态保持 `Backlog` 或 `Blocked`，项目经理不得把生产代码任务派给 Writer，也不得用“先做起来再补设计”作为临时例外。
+每个执行 Issue 必须在以下三类中选择一类，并写入当前正文：
 
-未达到准入前，可以安排只读调查、现状映射、证据收集和明确的 Spike / POC；这些工作不得进入正式业务路径，也不能被后续调用方当作已批准实现。
+1. **Independent Architecture**
+   - 必须有独立架构文档；
+   - 文档必须引用适用的产品决定；涉及 UI / IA / 页面命名 / 交互时遵循当前用户任务及上文 UI 规则；
+   - 必须完成适用的独立 Architecture Review；
+   - 只有显式达到 **`IMPLEMENTATION_READY`** 后，Writer 才能修改正式生产业务路径。
 
-`Reuse Existing Architecture` 或 `N/A` 任务在实现中一旦发现需要改变 Design Basis 声明为“不变”的状态机、权限、事实 owner、持久化或恢复协议，Writer 立即停止该部分正式编码并回报具体证据、业务影响与建议；该任务必须升级为 `Independent Architecture`，由授权设计者补齐现行架构设计，完成适用独立 Architecture Review，并达到 `IMPLEMENTATION_READY` 后才能继续该部分生产代码。其他已批准工作继续。普通 Issue 编辑或未复核的设计更新不能替代重新准入。
+   满足以下任一条件时，默认属于 Independent Architecture：
+   - 新产品能力或新的端到端业务流程；
+   - 新增或改变领域边界、canonical fact owner 或公共领域合同；
+   - 新表、新持久化事实、数据库所有权变化，或新的跨数据库一致性问题；
+   - 新增或修改状态机、事务边界、补偿、对账、恢复协议；
+   - 登录、授权、租户、身份所有权或跨企业边界变化；
+   - 资金、余额、资源、额度、订阅、计费、结算或支付语义变化；
+   - 新增 AI / Agent / provider 调用，或改变其准入、预算、计量、结算、副作用语义；
+   - 新增不可安全重复的外部副作用，或改变 retry / UNKNOWN owner；
+   - 新的跨系统安全边界；
+   - 下方架构敏感风险提示线命中且现有批准架构不足以直接覆盖。
 
-已经以 `Independent Architecture` 达到 `IMPLEMENTATION_READY` 的任务使用冻结基线规则：实现期只有新证据证明当前设计存在 `BLOCKER` 时才重新打开架构并重新准入；非 Blocker 的实现细化、测试收敛或不改变已批准不变量的局部调整继续在原设计内处理，不重复 Architecture Review。
+   独立架构文档至少明确：Product Outcome / Scope / Out of Scope、Product Decision / Business Flow Reference、domain/fact owner、contract → implementation → injection → consumer、状态与持久化边界、权限/租户边界、幂等与 retry/UNKNOWN/recovery、外部副作用、Legacy decision、验证与验收方法。
+
+2. **Reuse Existing Architecture**
+   - 适用于单域、有界、完全复用当前已批准架构/合同的功能；
+   - 不强制新建独立 Markdown，但 Issue 必须给出轻量 Design Basis；
+   - 至少写明：用户结果、引用的 Architecture / Contract、当前 owner、主要调用路径、不变量、本次明确不改变的状态机/权限/事实 owner/恢复协议、验收方法；
+   - 若实现所需边界超出现有批准架构覆盖范围，暂停受影响路径的正式实现，升级为 Independent Architecture 并完成准入；不得在实现 PR 中临时发明架构。批准范围内的缺陷修复按 Finding 分类及架构评审停止规则处理。
+
+3. **N/A**
+   - 仅限纯文档、文案、纯 UI 样式、测试修复、机械重构，或不改变产品/领域/状态/权限/持久化/外部副作用语义的局部 bugfix；
+   - Issue 必须写 `Design Basis: N/A` 并说明理由；
+   - “改动很小”“只有一个文件”本身不是 N/A 理由。
+
+#### Ready 与开工
+
+执行 Issue 只有在以下条件满足后才能标为 `Ready` 并派 Writer 修改生产代码：
+
+- 用户结果、Scope / Out of Scope 已明确；
+- 涉及产品 UI 时，适用产品决定、用户任务与业务流程依据已明确；
+- Design Basis 分类和引用已完整；
+- Independent Architecture 已完成适用 Architecture Review，并明确为 `IMPLEMENTATION_READY`；
+- 依赖、owner 和正式开工条件已满足。
+
+缺少设计准入时保持 `Backlog` 或 `Blocked`，不能进入 `In Progress`。
+
+在**所选 Design Basis 准入路径满足之前**，只允许只读代码调查、现状映射、接口/运行证据收集以及明确标为非正式实现的有界 Spike / POC；**不得修改正式生产业务路径、建立正式 schema / state machine，或提交会被当作正式实现消费的业务代码。** 对 `Independent Architecture`，这意味着必须先达到 `IMPLEMENTATION_READY`；`Reuse Existing Architecture` 与 `N/A` 在各自要求满足并进入 Ready 后不受该限制。
+
+Architecture Review 的目的不是生成更多文档。复用已有架构时不重复全局评审；简单 N/A 任务不为形式创建设计文档、Reviewer 或治理系统。
+
+#### 开发准入与停止条件
+
+Architecture First 分类完成后，再判断任务是否命中额外的架构敏感风险提示线。满足以下任一条件且现有批准架构不能直接覆盖时，必须使用 Independent Architecture：
+
+- 跨越 3 个及以上独立子系统；
+- 跨越多个一致性边界，例如数据库、外部服务、消息队列、缓存、文件系统或浏览器状态中的两个及以上；
+- 新增或修改状态机、补偿、对账恢复、授权边界、租户边界或破坏性操作；
+- 预计超过 30 个范围相关文件；
+- 预计新增超过 1,500 行生产代码，或生产代码变更超过 2,500 行；
+- 同时包含基础设施重构和面向用户的功能交付。
+
+上述条件是风险提示线，不是机械拆 PR 的目标。命中后先识别本次真正新增的高风险边界；一个完整用户结果仍可保持一个主要 PR。若已有架构确实完整覆盖，则在 Issue 的 Reuse Existing Architecture 中引用并说明；若覆盖不足，必须先补独立架构文档和评审，达到 `IMPLEMENTATION_READY` 后再编码。
+
+准入只覆盖本次实际改变或消费的边界；不为普通有界修改重复设计全局架构。切片应有独立交付价值，不为满足行数而形式拆分、隐藏依赖或搬动文件规避统计；上述阈值和既有审批要求保持有效。
+
+Reuse Existing Architecture 或 N/A 的实现一旦需要改变已声明不变的状态机、权限、事实 owner、持久化或恢复协议，停止受影响正式编码并升级 Independent Architecture；其他已批准工作继续。冻结后的变更遵循[架构评审停止规则](../architecture/architecture-review-checklist.md#架构评审停止规则)。
 
 ### 3.2 开工、并行和恢复
 
@@ -67,7 +156,7 @@
 
 ## 5. Review 与收口
 
-沿用现有 `BLOCKER / IMPLEMENTATION_TEST / BACKLOG / ACCEPTED_RISK / NOT_APPLICABLE`。
+遵循[架构评审清单](../architecture/architecture-review-checklist.md#评审-finding-分类)的五类 finding；下文只说明派工和交付收口。
 
 - 严重度不是阻塞等级的自动映射；写明受影响 Must 和阻塞层级。
 - **IMPLEMENTATION_TEST 表示在实现和验证层收敛、不必重开设计；若当前切片 Must 仍未满足，仍然阻止该切片合并。** 明确现有 PR 模板“do not block implementation”不是带真实缺陷合并的许可。
@@ -82,7 +171,7 @@
 - 默认允许授权独立工作区内实现、隔离测试、提交、推送、创建/维护关联 PR。
 - 默认不允许自行关闭 Issue、合并、部署、真实平台 mutation、业务数据/profile/账务操作或变更保护规则；标签、优先级和普通评论不能扩大权限。
 - “不保留数据”不等于批准立即删除某环境。
-- 合并批准留 PR，绑定 PR 号/最终 HEAD/动作；指定执行者按 expected HEAD 正常合并，不绕过分支保护。批准后 HEAD 变更须重新核验并取得相应授权；本规则不默认提供条件式或管理员合并权限。
+- 合并批准留 PR，绑定 PR 号/最终 HEAD/动作；指定执行者按 expected HEAD 正常合并，不绕过分支保护。批准后 HEAD 变更须重新核验并取得相应授权；用户已明确授予的有边界合并窗口按本文件 Delivery Batch 规则执行。不得推定窗口授权或管理员合并权限。
 - 先完成必须随仓库交付的文档再申请最终批准。最终 HEAD、CI run、批准记录写 PR，不为滚动证据制造新的仓库提交。
 - main 变化时核对合并组合与适用检查；合并后报告真实 merge commit 和 main CI，不能用旧基线绿灯冒充组合验证。
 - 部分交付用 Refs/Relates to；只有执行 Issue 全部验收满足且取得明确关闭授权时，指定执行者才能关闭；父 Issue 不随子 PR 自动关闭。取消与完成分开。
@@ -104,7 +193,7 @@
 | 缺少另一个领域 owner 的前置合同 | 为独立 owner／验收问题建关联 Issue，写明依赖和解除条件 | 当前 Issue 保留自己的范围；只阻塞受影响层级 |
 | prepared-only 切片已可隔离验证，生产接线仍缺依赖 | 按本切片验收与授权评估合并 | 准备切片可合并不等于允许接线或 production accepted |
 | 父目标由多个 PR 交付，本 PR 只完成合同 | 使用 Refs / Relates to，注明覆盖的验收 | 不自动关闭父 Issue，未完成部分继续跟踪 |
-| 获得合并批准后 HEAD 因修复变化 | 对新 HEAD 重新核验 CI、评审和相应授权 | 旧 HEAD 的批准或 Security Review 不能沿用为新 HEAD 认可 |
+| 获得合并批准后 HEAD 因修复变化 | 对新 HEAD 重新核验 CI、评审和相应授权（明确合并窗口按上文） | 旧 HEAD 的批准或 Security Review 不能沿用为新 HEAD 认可 |
 | 产品决定“不保留数据” | 将数据处置决定记录在批准文档 | 未授权具体环境和动作前，不得立即删除真实数据 |
 
 ## 9. 启动与迁移边界
