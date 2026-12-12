@@ -45,13 +45,13 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		return nil
 	}
 	if choice := w.StoreRouteChoice; choice != nil {
-		if !w.Enabled || w.ConversationOnly || cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || !choice.Valid() ||
+		if !w.Enabled || w.ConversationOnly || cfg.ProductAgent == nil || !choice.Valid() ||
 			cfg.ModelRoutePricing == nil || !cfg.channelManagementEnabled() {
 			return errors.New("AI Workbench Choice requires bounded platform channel qualification")
 		}
 		seen := map[string]bool{}
 		for _, org := range choice.Organizations {
-			if !slices.Contains(w.AllowedOrganizationIDs, org) || !slices.Contains(cfg.ProductAgent.AllowedOrganizationIDs, org) || seen[org] {
+			if !slices.Contains(w.AllowedOrganizationIDs, org) || cfg.ProductAgent.Enabled && !slices.Contains(cfg.ProductAgent.AllowedOrganizationIDs, org) || seen[org] {
 				return errors.New("AI Workbench Choice organization scope is invalid")
 			}
 			seen[org] = true
@@ -134,6 +134,9 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 			seen[id] = true
 		}
 		return nil
+	}
+	if w.StoreRouteChoice != nil && cfg.ProductAgent != nil && !cfg.ProductAgent.Enabled {
+		return w.validateIntentOnlyChoice(cfg)
 	}
 	if cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || cfg.CommercialOwnerDatabase == nil ||
 		w.Database.validate("aiWorkbench.database") != nil || w.Database.User != "ai_workbench_runtime" ||
@@ -277,6 +280,25 @@ type AIWorkbenchSchedulesConfig struct {
 	StoreDailyReports bool   `json:"storeDailyReports,omitempty"`
 	TemporalAddress   string `json:"temporalAddress"`
 	TemporalNamespace string `json:"temporalNamespace"`
+}
+
+func (w *AIWorkbenchConfig) validateIntentOnlyChoice(cfg *Config) error {
+	runDB := cfg.ProductAgent.Database
+	if w.StoreRouteChoice.SystemOne == nil || cfg.CommercialOwnerDatabase == nil || cfg.ModelRoutePricing.PlatformMaintainerOrganization == "" ||
+		w.Database.validate("aiWorkbench.database") != nil || w.Database.User != "ai_workbench_runtime" ||
+		runDB.User != "product_agent_runtime" || !sameDatabaseTarget(w.Database, runDB) ||
+		w.Database.MaxConnections > 8 || len(w.AllowedOrganizationIDs) == 0 || len(w.AllowedOrganizationIDs) > 64 ||
+		w.ChatTurnsEnabled || w.ContentTasks || w.PublicWebSearch || w.ChatImageStorage != nil || w.Schedules != nil ||
+		len(w.PlanningTextPolicies)+len(w.StoreRouteTextPolicies)+len(w.ChatIntentTextPolicies)+len(w.SkillAuthoringTextPolicies)+
+			len(w.ProjectPlanTextPolicies)+len(w.ChatImageTextPolicies) != 0 {
+		return errors.New("AI Workbench Choice intent requires scoped model and storage owners without other model routes")
+	}
+	for i, org := range w.AllowedOrganizationIDs {
+		if !agent.ValidID(org) || slices.Contains(w.AllowedOrganizationIDs[:i], org) {
+			return errors.New("AI Workbench Choice intent organization scope is invalid")
+		}
+	}
+	return nil
 }
 
 func (w *AIWorkbenchConfig) validateSchedules(cfg *Config) error {
