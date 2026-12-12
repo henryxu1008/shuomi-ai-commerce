@@ -247,7 +247,7 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
 	}, messages, source, governed.NativeProductContentAdmission{
 		Policy: a.config.nativeTitleSendPolicy, AdmitSpend: admitSpend, BeforeSend: beforeSend,
-		ValidateTitleTerminal: einoruntime.ValidNativeTitleTerminal,
+		ValidateTerminal: einoruntime.ValidNativeTitleTerminal,
 	})
 	if errors.Is(err, governed.ErrObservedInvalidSettled) {
 		return reply, errors.Join(agent.ErrModelInvalidOutput, err)
