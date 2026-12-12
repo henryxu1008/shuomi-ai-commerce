@@ -575,6 +575,10 @@ func (cfg *Config) validate() error {
 		}
 	}
 	if image := cfg.ImageAgent; image != nil {
+		if image.Generation.PlatformImageActualUsageDebit && (!image.Generation.PlatformDefaultProductImage || !image.DeliveryTaskStartEnabled ||
+			cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || cfg.AIWorkbench == nil || !cfg.AIWorkbench.Enabled) {
+			return errors.New("actual image usage debit requires the platform image task entry")
+		}
 		if image.Generation.PlatformDefaultProductImage && (!image.Generation.Configured() || image.WorkerConfigFile == "" ||
 			cfg.ModelRoutePricing == nil || cfg.ModelRoutePricing.PlatformMaintainerOrganization == "" || !cfg.channelManagementEnabled()) {
 			return errors.New("platform product images require full image generation and platform model management")

@@ -155,6 +155,7 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 
 type GuardConfig struct {
 	estimatedSettlement  bool
+	directSettlement     bool
 	ProductPlanning      bool
 	ProjectSellingPoints aicapability.Operation
 	ThinkingMode         string
@@ -732,7 +733,7 @@ func generateMessages(ctx context.Context, component model.BaseChatModel, messag
 		if guard.NetworkSends() == 0 {
 			return TextOutput{}, errors.Join(ErrNotDispatched, err)
 		}
-		if (guard.cfg.UsageOnly || guard.cfg.estimatedSettlement) && usage.Known {
+		if (guard.cfg.UsageOnly || guard.cfg.estimatedSettlement || guard.cfg.directSettlement) && usage.Known {
 			return TextOutput{Usage: usage, ProviderRequestID: guard.ProviderRequestID()}, ErrInvalid
 		}
 		return TextOutput{Usage: usage, ProviderRequestID: guard.ProviderRequestID()}, ErrOutcomeUnknown

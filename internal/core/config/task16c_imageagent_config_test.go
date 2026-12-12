@@ -80,3 +80,14 @@ func TestConfigFixtureBindsImageAgentAdmissionEnvironment(t *testing.T) {
 	assert.True(t, cfg.ImageAgent.Admission.Enabled)
 	assert.Equal(t, []string{"373211199677923496", "1038"}, cfg.ImageAgent.Admission.AllowedTenantIDs)
 }
+
+func TestImageActualUsageDebitRequiresExplicitWorkerConfig(t *testing.T) {
+	current, err := loadConfigFixture(t, []byte("imageagent:\n  generation:\n    platformDefaultProductImage: true\n"))
+	require.NoError(t, err)
+	require.True(t, current.ImageAgent.Generation.PlatformDefaultProductImage)
+	require.False(t, current.ImageAgent.Generation.PlatformImageActualUsageDebit)
+
+	enabled, err := loadConfigFixture(t, []byte("imageagent:\n  generation:\n    platformImageActualUsageDebit: true\n"))
+	require.NoError(t, err)
+	require.True(t, enabled.ImageAgent.Generation.PlatformImageActualUsageDebit)
+}

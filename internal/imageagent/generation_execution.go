@@ -36,20 +36,22 @@ type PreparedGenerationProvider struct {
 	ProviderUsage ProviderUsageImageTasks
 }
 type GenerationExecutionDependencies struct {
-	ColorReworkInventory   productasset.ImageSetInventoryReader
-	Methods                ImageMethodContext
-	StorageCapacity        storagecapacity.Writer
-	MaxStorageBytes        int64
-	Facts                  GenerationFactRepository
-	Resources              GenerationResources
-	Authorizer             ExecutionAuthorizer
-	ReadMemberLimit        func(context.Context, string, string) (GenerationMemberLimit, error)
-	ReadSourceBytes        func(context.Context, SlotExecutionInput) ([]byte, error)
-	PrepareProvider        func(context.Context, SlotExecutionInput, func(context.Context, GenerationSuccess) error) (PreparedGenerationProvider, error)
-	RevalidateProvider     func(context.Context, SlotExecutionInput, GenerationProviderMetadata) error
-	ReadAcceptedGRSaiImage func(context.Context, GenerationIntent, string) (ProviderUsageImageResult, error)
-	MaxSourceBytes         int
-	ReadProviderOutput     GenerationOutputRecovery
+	ColorReworkInventory productasset.ImageSetInventoryReader
+	Methods              ImageMethodContext
+	StorageCapacity      storagecapacity.Writer
+	MaxStorageBytes      int64
+	Facts                GenerationFactRepository
+	Resources            GenerationResources
+	Authorizer           ExecutionAuthorizer
+	ReadMemberLimit      func(context.Context, string, string) (GenerationMemberLimit, error)
+	ReadSourceBytes      func(context.Context, SlotExecutionInput) ([]byte, error)
+	PrepareProvider      func(context.Context, SlotExecutionInput, func(context.Context, GenerationSuccess) error) (PreparedGenerationProvider, error)
+	RevalidateProvider   func(context.Context, SlotExecutionInput, GenerationProviderMetadata) error
+	// Direct generation requires an explicitly supplied final admission check.
+	AuthorizeDirectImageGeneration func(context.Context, GenerationIntent) error
+	ReadAcceptedGRSaiImage         func(context.Context, GenerationIntent, string) (ProviderUsageImageResult, error)
+	MaxSourceBytes                 int
+	ReadProviderOutput             GenerationOutputRecovery
 }
 type GenerationExecution struct {
 	dependencies GenerationExecutionDependencies
@@ -196,7 +198,16 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	if input.Artwork != nil {
 		intent.InputProtocol, intent.InputDigest, intent.PromptVersion = ArtworkSchema, sourceDigest, input.Artwork.PromptVersion
 	} else if input.ImageSet != nil {
-		intent.PlatformTrial = input.ImageSet.Autonomous != nil && input.ImageSet.Autonomous.PlatformTrial
+		grant := input.ImageSet.Autonomous
+		if grant != nil {
+			intent.PlatformTrial = grant.PlatformTrial
+			if grant.UsesDirectSettlement() {
+				if !grant.valid() || e.dependencies.AuthorizeDirectImageGeneration == nil {
+					return reject(ErrCommandBlocked)
+				}
+				intent.SettlementVersion = grant.SettlementVersion
+			}
+		}
 		intent.InputDigest, err = ImageSlotGenerationInputDigest(input)
 		if err != nil {
 			return reject(err)
@@ -238,7 +249,7 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 			return closeBeforeDispatch(err)
 		}
 	}
-	if !intent.UsesProviderUsage() {
+	if !intent.UsesProviderUsage() && !intent.UsesDirectSettlement() {
 		receipt, err := e.dependencies.Resources.ReserveImageGeneration(ctx, id)
 		if err != nil {
 			return closeBeforeDispatch(err)
@@ -263,6 +274,11 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	}
 	if e.dependencies.StorageCapacity != nil {
 		if err = e.dependencies.StorageCapacity.ClaimDispatch(ctx, id.TenantID, capacityReservation.ID); err != nil {
+			return closeBeforeDispatch(err)
+		}
+	}
+	if intent.UsesDirectSettlement() {
+		if err := e.dependencies.AuthorizeDirectImageGeneration(ctx, intent); err != nil {
 			return closeBeforeDispatch(err)
 		}
 	}

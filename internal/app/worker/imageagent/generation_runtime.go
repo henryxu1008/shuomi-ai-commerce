@@ -98,9 +98,28 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 	}
 	platformStop, _ := repository.(imageagent.PlatformProductImageStopReader)
 	factory := generationProviderFactory{current: current, credentials: organizationCredentialAdmission{resolver: credentials}, price: cfg, profile: profile, logger: componentLogger, facts: facts, artifacts: artifacts, platformStop: platformStop}
+	authorizeDirect := func(ctx context.Context, intent imageagent.GenerationIntent) error {
+		if !cfg.PlatformImageActualUsageDebit || !cfg.PlatformDefaultProductImage || !intent.UsesDirectSettlement() {
+			return imageagent.ErrCommandBlocked
+		}
+		projection, err := repository.GetProjection(ctx, intent.Identity.RunScope)
+		if err != nil {
+			return err
+		}
+		set := projection.Plan.Set
+		if set == nil || set.Autonomous == nil || !set.Autonomous.UsesDirectSettlement() ||
+			projection.Run.MemberID != intent.MemberID || projection.Run.IdempotencyKey != set.Autonomous.RequestID() ||
+			projection.Run.ActivePlanRevision != intent.Identity.PlanRevision ||
+			intent.Identity.Attempt != 1 || time.Now().Unix() >= set.Autonomous.ExpiresUnix ||
+			imageagent.ValidateImageSetAdmission(projection.Run, projection.Plan) != nil ||
+			projection.Run.ImageAdmission.Command.ConfirmActionID != set.Autonomous.ConfirmActionID() {
+			return imageagent.ErrCommandBlocked
+		}
+		return resources.CheckGenerationDirectSpend(ctx, intent)
+	}
 	executor, err := imageagent.NewGenerationExecution(imageagent.GenerationExecutionDependencies{Facts: facts, Resources: resources, Authorizer: executionAuthorizer, MaxSourceBytes: productimage.MaxInlineArtifactBytes, ColorReworkInventory: colorReworkInventory,
 		PrepareProvider: factory.prepare, RevalidateProvider: factory.revalidate, ReadAcceptedGRSaiImage: factory.readAcceptedGRSaiImage,
-		ReadProviderOutput: generationOutputRecovery(nil, logger),
+		ReadProviderOutput: generationOutputRecovery(nil, logger), AuthorizeDirectImageGeneration: authorizeDirect,
 		ReadMemberLimit: func(ctx context.Context, org, member string) (imageagent.GenerationMemberLimit, error) {
 			read, err := limits.ReadMonthlyLimit(ctx, org, member)
 			return imageagent.GenerationMemberLimit{Version: read.Version, MonthStart: read.MonthStart}, err

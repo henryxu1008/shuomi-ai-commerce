@@ -45,7 +45,7 @@ func quoteProviderUsageImage(p PreparedGenerationProvider, input SlotExecutionIn
 		}
 	}
 	maximum := UsageVector{Images: 1, ModelCalls: 1}
-	if q.UsesPlatformGRSaiProductImage() {
+	if q.UsesPlatformGRSaiProductImage() && (input.ImageSet.Autonomous == nil || !input.ImageSet.Autonomous.UsesDirectSettlement()) {
 		maximum.CostMicros = aicapability.ReferenceImageCNYMicros(q.Points)
 	}
 	fingerprint := generationHash(struct {

@@ -39,52 +39,16 @@ func (r *GormModelInvocationRepository) finalizeDirectModelUsage(ctx context.Con
 			return orgresource.ErrIdempotencyKeyConflict
 		}
 
-		var limit memberAIPointLimitRow
-		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("organization_id = ? AND member_id = ?", fact.TenantID, fact.MemberID).Take(&limit).Error
-		if err != nil {
-			return err
-		}
-		counter, err := lockMemberMonth(tx, fact.TenantID, fact.MemberID, orgresource.AIPointMonthStart(fact.StartedAt))
-		if err != nil {
-			return err
-		}
-		var bucket organizationResourceBucketRow
-		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("organization_id = ? AND resource_type = ?", fact.TenantID, orgresource.ResourceAIPoint).Take(&bucket).Error
-		if err != nil {
-			return err
-		}
-		room := max(int64(0), limit.MonthlyLimit-counter.Consumed)
-		room = max(int64(0), room-counter.Reserved)
-		charged := min(actual, bucket.Available, room)
-		if charged < 0 || bucket.Consumed > math.MaxInt64-charged {
-			return orgresource.ErrInvalidOwnerProof
-		}
 		now := r.now().UTC()
-		if charged > 0 {
-			counter.Consumed += charged
-			if err := tx.Save(&counter).Error; err != nil {
-				return err
-			}
-			bucket.Available -= charged
-			bucket.Consumed += charged
-			if err := updateConsumerBucket(tx, bucket, now); err != nil {
-				return err
-			}
-			event := organizationResourceEventRow{
-				QuantityUnit: resourceQuantityUnit(bucket.ResourceType), EventID: uuid.NewString(),
-				OrganizationID: fact.TenantID, OperationID: op.OperationID, ResourceType: bucket.ResourceType,
-				Quantity: charged, AvailableDelta: -charged, ConsumedDelta: charged, Reason: "model_point_committed",
-				SourceType: modelPointOwner, SourceIdentity: fact.InvocationID, BalanceAfter: bucket.Available,
-				AvailableAfter: bucket.Available, AllocatedAfter: bucket.Allocated, ReservedAfter: bucket.Reserved,
-				ConsumedAfter: bucket.Consumed, CreatedAt: now,
-			}
-			if err := tx.Create(&event).Error; err != nil {
-				return err
-			}
+		receipt, err := applyDirectAIPointDebit(tx, directAIPointDebit{
+			organization: fact.TenantID, member: fact.MemberID, source: modelPointOwner,
+			identity: fact.InvocationID, operation: op.OperationID, reason: "model_point_committed",
+			occurredAt: fact.StartedAt, actual: actual,
+		}, now)
+		if err != nil {
+			return err
 		}
-		payload, err := json.Marshal(directModelReceipt{Actual: actual, Charged: charged, Platform: actual - charged})
+		payload, err := json.Marshal(receipt)
 		if err != nil {
 			return err
 		}
@@ -96,6 +60,60 @@ func (r *GormModelInvocationRepository) finalizeDirectModelUsage(ctx context.Con
 		}
 		return completeImageOperation(tx, op, string(payload), now)
 	})
+}
+
+type directAIPointDebit struct {
+	organization, member, source, identity, operation, reason string
+	occurredAt                                                time.Time
+	actual                                                    int64
+}
+
+func applyDirectAIPointDebit(tx *gorm.DB, debit directAIPointDebit, now time.Time) (directModelReceipt, error) {
+	var limit memberAIPointLimitRow
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("organization_id = ? AND member_id = ?", debit.organization, debit.member).Take(&limit).Error
+	if err != nil {
+		return directModelReceipt{}, err
+	}
+	counter, err := lockMemberMonth(tx, debit.organization, debit.member, orgresource.AIPointMonthStart(debit.occurredAt))
+	if err != nil {
+		return directModelReceipt{}, err
+	}
+	var bucket organizationResourceBucketRow
+	err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("organization_id = ? AND resource_type = ?", debit.organization, orgresource.ResourceAIPoint).Take(&bucket).Error
+	if err != nil {
+		return directModelReceipt{}, err
+	}
+	room := max(int64(0), limit.MonthlyLimit-counter.Consumed)
+	room = max(int64(0), room-counter.Reserved)
+	charged := min(debit.actual, bucket.Available, room)
+	if charged < 0 || bucket.Consumed > math.MaxInt64-charged {
+		return directModelReceipt{}, orgresource.ErrInvalidOwnerProof
+	}
+	if charged > 0 {
+		counter.Consumed += charged
+		if err := tx.Save(&counter).Error; err != nil {
+			return directModelReceipt{}, err
+		}
+		bucket.Available -= charged
+		bucket.Consumed += charged
+		if err := updateConsumerBucket(tx, bucket, now); err != nil {
+			return directModelReceipt{}, err
+		}
+		event := organizationResourceEventRow{
+			QuantityUnit: resourceQuantityUnit(bucket.ResourceType), EventID: uuid.NewString(),
+			OrganizationID: debit.organization, OperationID: debit.operation, ResourceType: bucket.ResourceType,
+			Quantity: charged, AvailableDelta: -charged, ConsumedDelta: charged, Reason: debit.reason,
+			SourceType: debit.source, SourceIdentity: debit.identity, BalanceAfter: bucket.Available,
+			AvailableAfter: bucket.Available, AllocatedAfter: bucket.Allocated, ReservedAfter: bucket.Reserved,
+			ConsumedAfter: bucket.Consumed, CreatedAt: now,
+		}
+		if err := tx.Create(&event).Error; err != nil {
+			return directModelReceipt{}, err
+		}
+	}
+	return directModelReceipt{Actual: debit.actual, Charged: charged, Platform: debit.actual - charged}, nil
 }
 
 func directModelTerminal(fact aicapability.InvocationRecord) (int64, string, error) {
@@ -139,15 +157,25 @@ func (r *GormModelInvocationRepository) ConfirmDirectModelSettlement(ctx context
 }
 
 func (r *GormModelInvocationRepository) confirmDirectModelSettlement(ctx context.Context, fact aicapability.InvocationRecord) error {
+	_, err := r.readDirectModelSettlement(ctx, fact)
+	return err
+}
+
+func (r *GormModelInvocationRepository) readDirectModelSettlement(ctx context.Context, fact aicapability.InvocationRecord) (directModelReceipt, error) {
 	actual, proof, err := directModelTerminal(fact)
 	if err != nil {
-		return err
+		return directModelReceipt{}, err
 	}
 	var op organizationResourceOperationRow
 	if err := r.db.WithContext(ctx).Where("organization_id = ? AND operation_id = ?", fact.TenantID, modelPointKey("finalize", fact.InvocationID)).Take(&op).Error; err != nil {
-		return err
+		return directModelReceipt{}, err
 	}
-	return verifyDirectModelReceipt(op, actual, proof)
+	if err = verifyDirectModelReceipt(op, actual, proof); err != nil {
+		return directModelReceipt{}, err
+	}
+	var receipt directModelReceipt
+	err = json.Unmarshal([]byte(op.ImmutableResult), &receipt)
+	return receipt, err
 }
 
 type directModelSettlementSource interface {

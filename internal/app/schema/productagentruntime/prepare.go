@@ -138,6 +138,7 @@ func PrepareRun(ctx context.Context, db *gorm.DB) (Result, error) {
 		if err != nil {
 			return err
 		}
+		ledger = existingInvocationContract(tx, ledger)
 		if err = verifyRelation(tx, ledger); err != nil {
 			return err
 		}

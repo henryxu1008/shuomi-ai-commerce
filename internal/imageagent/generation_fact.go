@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const ImageGenerationDirectSettlementV1 = "actual-image-usage-v1"
+
 // GenerationIntent belongs to the existing V3 attempt, not to a second job.
 // No mutable URL, secret, balance or browser-selected month is stored here.
 type GenerationIntent struct {
@@ -38,6 +40,7 @@ type GenerationIntent struct {
 	BillingMode                 aicapability.ModelBillingMode `json:",omitempty"`
 	ConnectionID                string                        `json:",omitempty"`
 	ConfiguredMaximumReferences int                           `json:",omitempty"`
+	SettlementVersion           string                        `json:",omitempty"`
 }
 
 type GenerationReservationReceipt struct {
@@ -106,7 +109,9 @@ type GenerationSettlementReceipt struct {
 	UnitVersion                                                           string
 	ReservedMicropoints                                                   int64 "json:\",string\""
 	IntentID, Fingerprint, OperationID, ReservationID, State, ProofDigest string
-	Points                                                                int64 "json:\",string\""
+	Points                                                                int64  "json:\",string\""
+	SettlementVersion                                                     string `json:",omitempty"`
+	ActualMicropoints                                                     int64  `json:",string,omitempty"`
 }
 
 type GenerationFactRepository interface {
@@ -137,6 +142,9 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 		return GenerationFact{}, ErrValidation
 	}
 	if intent.PlatformTrial && (!intent.UsesPlatformGRSaiProductImage() || intent.Identity.Attempt != 1) {
+		return GenerationFact{}, ErrValidation
+	}
+	if intent.SettlementVersion != "" && (!intent.UsesDirectSettlement() || !intent.UsesPlatformGRSaiProductImage() || intent.PlatformTrial) {
 		return GenerationFact{}, ErrValidation
 	}
 	if intent.UsesProviderUsage() {
@@ -192,7 +200,7 @@ func (f GenerationFact) BindReservation(receipt GenerationReservationReceipt) (G
 	if err := f.Validate(); err != nil {
 		return f, err
 	}
-	if f.Intent.UsesProviderUsage() || !f.matchesReceipt(receipt) {
+	if f.Intent.UsesProviderUsage() || f.Intent.UsesDirectSettlement() || !f.matchesReceipt(receipt) {
 		return f, ErrRevisionConflict
 	}
 	if f.Reservation.ReservationID != "" {
@@ -214,7 +222,7 @@ func (f GenerationFact) BeginDispatch() (GenerationFact, bool, error) {
 	if f.State != GenerationPrepared {
 		return f, false, nil
 	}
-	if f.Reservation.ReservationID == "" && !f.Intent.UsesProviderUsage() {
+	if f.Reservation.ReservationID == "" && !f.Intent.UsesProviderUsage() && !f.Intent.UsesDirectSettlement() {
 		return f, false, ErrRevisionConflict
 	}
 	f.State = GenerationDispatchStarted
@@ -371,6 +379,12 @@ func (f GenerationFact) TerminalProofDigest() string {
 	}{f.Fingerprint, f.State, f.Success})
 }
 func (f GenerationFact) matchesSettlement(r GenerationSettlementReceipt) bool {
+	if f.Intent.UsesDirectSettlement() {
+		return f.matchesDirectSettlement(r)
+	}
+	if r.SettlementVersion != "" || r.ActualMicropoints != 0 {
+		return false
+	}
 	if r.IntentID != f.IntentID || r.Fingerprint != f.Fingerprint || r.OperationID != "image-finalize:"+f.IntentID || r.ReservedMicropoints != f.Intent.Points || r.UnitVersion != aicapability.AIPointMicrounitV1 || r.ProofDigest == "" || r.ProofDigest != f.TerminalProofDigest() {
 		return false
 	}
@@ -386,6 +400,24 @@ func (f GenerationFact) matchesSettlement(r GenerationSettlementReceipt) bool {
 	}
 	// A reserve may have committed after cancellation but before its binding.
 	return (r.State == "no_reservation" && r.ReservationID == "") || (r.State == "released" && r.ReservationID != "" && strings.TrimSpace(r.ReservationID) == r.ReservationID && len(r.ReservationID) <= 128)
+}
+
+func (i GenerationIntent) UsesDirectSettlement() bool {
+	return i.SettlementVersion == ImageGenerationDirectSettlementV1
+}
+
+func (f GenerationFact) matchesDirectSettlement(r GenerationSettlementReceipt) bool {
+	proof := f.TerminalProofDigest()
+	if r.SettlementVersion != f.Intent.SettlementVersion || r.UnitVersion != aicapability.AIPointMicrounitV1 ||
+		r.IntentID != f.IntentID || r.Fingerprint != f.Fingerprint || r.OperationID != "image-finalize:"+f.IntentID ||
+		proof == "" || r.ProofDigest != proof || r.ReservationID != "" || r.ReservedMicropoints != 0 {
+		return false
+	}
+	if f.State == GenerationSucceeded {
+		actual, err := f.Intent.Billing.ActualMicropoints(f.Intent.Model, f.Success.BillableUsage)
+		return err == nil && r.ActualMicropoints == actual && r.Points >= 0 && r.Points <= actual && r.State == "committed"
+	}
+	return f.ReleasesReservationWithoutOutput() && r.State == "no_charge" && r.Points == 0 && r.ActualMicropoints == 0
 }
 
 func (f GenerationFact) matchesReceipt(r GenerationReservationReceipt) bool {

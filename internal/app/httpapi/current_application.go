@@ -1399,6 +1399,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		modules = append(modules, skillhttp.Module{Handler: h})
 	}
 	var projectChat *aiWorkbenchApplication
+	if cfg.ImageAgent.Generation.PlatformImageActualUsageDebit && supplied.aiWorkbench == nil {
+		return nil, fmt.Errorf("actual image usage debit requires the full image task entry")
+	}
 	if supplied.aiWorkbench != nil {
 		chatConfig := *supplied.aiWorkbench
 		chatConfig.resolver, chatConfig.authorizer = workbench.authDependencies.organizationResolver, authorizer
@@ -1414,6 +1417,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			projectChat.imageRuntime = imageRuntime
 			imageRuntime.imageTasks = projectChat
 			imageRuntime.deliveryTaskStartEnabled = cfg.ImageAgent.DeliveryTaskStartEnabled
+		}
+		if cfg.ImageAgent.Generation.PlatformImageActualUsageDebit {
+			if imageRuntime == nil || imageRuntime.imageTasks != projectChat || !imageRuntime.deliveryTaskStartEnabled {
+				return nil, fmt.Errorf("actual image usage debit requires the full image task entry")
+			}
+			if e = imageRuntime.autonomous.enableDirectPlanning(productRuntime); e != nil {
+				return nil, fmt.Errorf("actual image usage debit: %w", e)
+			}
 		}
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)

@@ -21,11 +21,18 @@ type AutonomousImageGrant struct {
 	PlanOutputDigest     string `json:"planOutputDigest"`
 	RemainingMicropoints int64  `json:"remainingMicropoints,string"`
 	ExpiresUnix          int64  `json:"expiresUnix"`
+	SettlementVersion    string `json:"settlementVersion,omitempty"`
+}
+
+func (g AutonomousImageGrant) UsesDirectSettlement() bool {
+	return g.SettlementVersion == ImageGenerationDirectSettlementV1
 }
 
 func (g AutonomousImageGrant) valid() bool {
+	validBudget := g.SettlementVersion == "" && g.RemainingMicropoints > 0 ||
+		g.UsesDirectSettlement() && !g.PlatformTrial && g.RemainingMicropoints == 0
 	return agentconfig.UUID(g.TaskID) && agentconfig.UUID(g.GenerationKey) && g.GenerationKey != g.TaskID && agentconfig.ImageDigest(g.IntentDigest) && agentconfig.ImageDigest(g.PlanOutputDigest) &&
-		g.RemainingMicropoints > 0 && g.ExpiresUnix > 0
+		validBudget && g.ExpiresUnix > 0
 }
 
 func (g AutonomousImageGrant) RequestID() string {
@@ -51,7 +58,7 @@ func (g AutonomousImageGrant) CheckQuote(quotedMicropoints int64) error {
 	if !g.valid() || quotedMicropoints <= 0 {
 		return ErrCommandBlocked
 	}
-	if quotedMicropoints > g.RemainingMicropoints {
+	if !g.UsesDirectSettlement() && quotedMicropoints > g.RemainingMicropoints {
 		return errors.Join(ErrCommandBlocked, ErrAutonomousImagePointsInsufficient)
 	}
 	return nil

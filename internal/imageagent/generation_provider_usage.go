@@ -33,7 +33,7 @@ func (f GenerationFact) AsyncProductImageUsageReceipt() (SlotUsageReceipt, error
 		return SlotUsageReceipt{}, ErrRevisionConflict
 	}
 	receipt := SlotUsageReceipt{Actual: UsageVector{Images: 1, ModelCalls: 1}, ProviderRequestIDs: []string{f.ProviderTask.ID}, CostBasis: UsageCostUnavailable}
-	if f.Intent.UsesPlatformGRSaiProductImage() {
+	if f.Intent.UsesPlatformGRSaiProductImage() && !f.Intent.UsesDirectSettlement() {
 		receipt.Actual.CostMicros = aicapability.ReferenceImageCNYMicros(f.Settlement.Points)
 		receipt.CostBasis = UsageCostActual
 	}
@@ -154,6 +154,11 @@ func (f GenerationFact) validateAsyncProductImage() error {
 	}
 	if f.Intent.UsesProviderUsage() {
 		if f.Reservation != (GenerationReservationReceipt{}) || f.Settlement != (GenerationSettlementReceipt{}) {
+			return ErrValidation
+		}
+	} else if f.Intent.UsesDirectSettlement() {
+		if f.Reservation != (GenerationReservationReceipt{}) ||
+			(f.Settlement != (GenerationSettlementReceipt{}) && !f.matchesSettlement(f.Settlement)) {
 			return ErrValidation
 		}
 	} else if (f.Reservation != (GenerationReservationReceipt{}) && !f.matchesReceipt(f.Reservation)) ||

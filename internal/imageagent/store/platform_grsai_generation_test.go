@@ -42,8 +42,12 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 	for _, scenario := range []struct {
 		name, status, locator, settlement string
 		lateStatus                        string
-		deny                              bool
+		deny, direct                      bool
 	}{
+		{name: "direct-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed", direct: true},
+		{name: "direct-no-output", status: "failed", settlement: "no_charge", direct: true},
+		{name: "direct-insufficient-balance", deny: true, settlement: "no_charge", direct: true},
+		{name: "direct-late-output", status: "succeeded", lateStatus: "succeeded", settlement: "committed", direct: true},
 		{name: "confirmed-output", status: "succeeded", locator: "https://images.example.test/output.png", settlement: "committed"},
 		{name: "confirmed-no-output", status: "failed", settlement: "released"},
 		{name: "malformed-success", status: "succeeded"},
@@ -109,6 +113,14 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 				Configuration:      agent.ConfigurationSnapshotRef{Kind: "agent-configuration-v1", ID: "9e7afaa9-a9f9-48ba-a11a-b5bb377f08e9", Digest: hash},
 				ConfigurationEpoch: "1", ParametersDigest: hash, InputDigest: hash, MaxPoints: points,
 			}
+			if scenario.direct {
+				set.PerSlotReferences = true
+				set.Autonomous = &imageagent.AutonomousImageGrant{
+					TaskID: "c1d81abb-66f9-4b70-97b8-5b61c28e9432", GenerationKey: "9e7afaa9-a9f9-48ba-a11a-b5bb377f08e9",
+					IntentDigest: hash, PlanOutputDigest: hash, ExpiresUnix: time.Now().Add(time.Minute).Unix(),
+					SettlementVersion: imageagent.ImageGenerationDirectSettlementV1,
+				}
+			}
 			slot := imageagent.Slot{ID: seed.Identity.SlotID, Role: imageagent.SlotRoleDetail, SourceAssetIDs: []string{"source-1"}, IdempotencyKey: "slot",
 				Recipe: &imageagent.ImageSlotRecipe{
 					Purpose: "product_overview", Background: "white", Language: "en", Placement: imageagent.ImagePlacement{Group: "detail", Order: 1},
@@ -135,6 +147,15 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 			}}
 			generation, err := imageagent.NewGenerationExecution(imageagent.GenerationExecutionDependencies{
 				Facts: owner, Resources: resources, Authorizer: &generationExecutionAuth{}, MaxSourceBytes: 1024,
+				AuthorizeDirectImageGeneration: func(_ context.Context, intent imageagent.GenerationIntent) error {
+					require.True(t, scenario.direct)
+					require.True(t, intent.UsesDirectSettlement())
+					require.Zero(t, provider.dispatches)
+					if scenario.deny {
+						return imageagent.ErrAutonomousImagePointsInsufficient
+					}
+					return nil
+				},
 				ReadMemberLimit: func(context.Context, string, string) (imageagent.GenerationMemberLimit, error) {
 					return imageagent.GenerationMemberLimit{Version: 2, MonthStart: seed.MonthStart}, nil
 				},
@@ -158,7 +179,11 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 			require.NoError(t, err)
 			quote, err := generation.QuoteSlot(ctx, input, policy)
 			require.NoError(t, err)
-			require.EqualValues(t, 130_000, quote.Maximum.CostMicros)
+			expectedBudgetCost := int64(130_000)
+			if scenario.direct {
+				expectedBudgetCost = 0
+			}
+			require.Equal(t, expectedBudgetCost, quote.Maximum.CostMicros)
 			reservation := imageagent.SlotEffectV3Reservation{
 				Identity: seed.Identity, IdempotencyKey: input.IdempotencyKey, InputFingerprint: fingerprint, Policy: policy, Quote: quote,
 			}
@@ -182,7 +207,7 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 			generated, err := generation.GenerateQuotedSlot(ctx, input, quote)
 			if scenario.settlement == "committed" && scenario.lateStatus == "" {
 				require.NoError(t, err)
-				require.EqualValues(t, 130_000, generated.UsageReceipt.Actual.CostMicros)
+				require.Equal(t, expectedBudgetCost, generated.UsageReceipt.Actual.CostMicros)
 			} else {
 				require.Error(t, err)
 			}
@@ -192,7 +217,11 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 			if scenario.lateStatus != "" {
 				require.Equal(t, imageagent.GenerationUnknown, fact.State)
 				require.Empty(t, fact.Settlement.State)
-				require.NotEmpty(t, fact.Reservation.ReservationID)
+				if scenario.direct {
+					require.Empty(t, fact.Reservation.ReservationID)
+				} else {
+					require.NotEmpty(t, fact.Reservation.ReservationID)
+				}
 				provider.result.Status = scenario.lateStatus
 				if scenario.lateStatus == "succeeded" {
 					provider.result.ResultURL = "https://images.example.test/output.png"
@@ -216,8 +245,12 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 					effect, err := owner.RecoverGenerationStaging(ctx, reservation, fact.Intent, fact.TerminalProofDigest(), manifest)
 					require.NoError(t, err)
 					require.Equal(t, imageagent.SlotEffectV3StagingPrepared, effect.Phase)
-					require.Equal(t, imageagent.UsageCostActual, effect.Receipt.CostBasis)
-					require.EqualValues(t, 130_000, effect.Receipt.Actual.CostMicros)
+					if scenario.direct {
+						require.Equal(t, imageagent.UsageCostUnavailable, effect.Receipt.CostBasis)
+					} else {
+						require.Equal(t, imageagent.UsageCostActual, effect.Receipt.CostBasis)
+					}
+					require.Equal(t, expectedBudgetCost, effect.Receipt.Actual.CostMicros)
 					require.Equal(t, []string{provider.result.TaskID}, effect.Receipt.ProviderRequestIDs)
 				}
 			}
@@ -237,6 +270,38 @@ func TestPlatformGRSaiAsyncGenerationUsesTheOriginalEnterpriseLedger(t *testing.
 				again, err := resources.FinalizeImageGeneration(ctx, seed.Identity)
 				require.NoError(t, err)
 				require.Equal(t, fact.Settlement, again)
+			}
+			if scenario.direct {
+				require.Empty(t, fact.Reservation.ReservationID)
+				require.Empty(t, fact.Settlement.ReservationID)
+				require.Equal(t, imageagent.ImageGenerationDirectSettlementV1, fact.Settlement.SettlementVersion)
+				_, err := resources.ReserveImageGeneration(ctx, seed.Identity)
+				require.Error(t, err)
+				var holds, holdEvents, holdOperations int64
+				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_reservations").Scan(&holds).Error)
+				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_events WHERE reserved_delta <> 0").Scan(&holdEvents).Error)
+				require.NoError(t, commercial.Raw("SELECT count(*) FROM saas_organization_resource_operations WHERE operation_id LIKE 'image-reserve:%'").Scan(&holdOperations).Error)
+				require.Zero(t, holds)
+				require.Zero(t, holdEvents)
+				require.Zero(t, holdOperations)
+				if scenario.deny {
+					require.Equal(t, imageagent.SlotPointsInsufficientCode, fact.NoEffectReason)
+				}
+			}
+			audit, err := resourceadapter.NewGormRepository(commercial, resourceadapter.TransactionConfig{})
+			require.NoError(t, err)
+			page, err := audit.ListImagePointDebits(ctx, seed.Identity.TenantID, seed.Identity.OwnerUserID, 10, nil)
+			require.NoError(t, err)
+			if fact.Settlement.Points > 0 {
+				require.Len(t, page.Items, 1)
+				item := page.Items[0]
+				require.Equal(t, fact.IntentID, item.IntentID)
+				require.Equal(t, seed.Identity.RunID, item.RunID)
+				require.Equal(t, seed.MemberID, item.MemberID)
+				require.Equal(t, metadata.PriceVersion, item.PriceVersion)
+				require.Equal(t, fact.Settlement.Points, item.Points)
+			} else {
+				require.Empty(t, page.Items)
 			}
 			var consumed int64
 			require.NoError(t, commercial.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=?", seed.Identity.TenantID).Scan(&consumed).Error)

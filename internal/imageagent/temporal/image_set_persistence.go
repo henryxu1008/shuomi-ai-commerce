@@ -167,7 +167,7 @@ func (a *Activities) deriveImageSetSlotProjection(ctx context.Context, current i
 			result.Closure = closure
 			if fact.State == imageagent.GenerationNoEffect {
 				switch {
-				case fact.NoEffectReason == imageagent.SlotPointsInsufficientCode && fact.Settlement.State == "no_reservation":
+				case fact.NoEffectReason == imageagent.SlotPointsInsufficientCode && (fact.Settlement.State == "no_reservation" || fact.Intent.UsesDirectSettlement() && fact.Settlement.State == "no_charge"):
 					result.ErrorCode = imageagent.SlotPointsInsufficientCode
 				case result.ErrorCode != imageagent.StorageLimitExceededCode:
 					result.ErrorCode = imageagent.SlotProviderNotDispatchedCode
