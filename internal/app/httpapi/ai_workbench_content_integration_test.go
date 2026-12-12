@@ -2490,21 +2490,27 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.NotNil(t, content.nativeWorkbenchTitle)
 	owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	before := snapshotOwnedChannelPointLedger(t, ownerDB)
-	newProposal := func(requirement string) (string, aiworkbench.ExecutionProposal) {
+	createChat := func() string {
 		var conversation struct{ Conversation aiworkbench.Conversation }
 		body := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(body), 200), &conversation))
-		chatID := conversation.Conversation.ID
-		selected := &aiworkbench.TaskSelection{
-			Subject:    aiworkbench.Subject{Kind: binding.ContextKind, ID: binding.ContextID, CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID},
-			Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
+		return conversation.Conversation.ID
+	}
+	message := func(requirement string) workbenchMessageBody {
+		return workbenchMessageBody{
+			Content: requirement, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
+			TaskSelection: &aiworkbench.TaskSelection{
+				Subject:    aiworkbench.Subject{Kind: binding.ContextKind, ID: binding.ContextID, CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID},
+				Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
+			},
 		}
+	}
+	newProposal := func(requirement string) (string, aiworkbench.ExecutionProposal) {
+		chatID := createChat()
 		messageKey := uuid.NewString()
 		var planned struct{ ProposalID string }
 		before := calls.Load()
-		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase+"/"+chatID+"/messages", messageKey, workbenchMessageBody{
-			Content: requirement, TaskSelection: selected, BudgetVersion: aicapability.AuthorizedTextBudgetVersion,
-		}, 200), &planned))
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase+"/"+chatID+"/messages", messageKey, message(requirement), 200), &planned))
 		require.NotEmpty(t, planned.ProposalID)
 		require.Equal(t, before, calls.Load())
 		command, err := app.store.GetCommand(actor, owner, messageKey)
@@ -2569,10 +2575,14 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.EqualValues(t, 30, invocation.TotalTokens)
 	require.Equal(t, aicapability.InvocationDirectSettlementV1, invocation.SettlementVersion)
 	require.Equal(t, task.ID, invocation.BusinessTaskID)
+	var sharedAccount string
+	require.NoError(t, ownerDB.Table("ai_invocations").Where("tenant_id = ? AND invocation_id = ?", owner.OrganizationID, invocation.InvocationID).
+		Select("coalesce(shared_dispatch_account, '')").Scan(&sharedAccount).Error)
+	require.Equal(t, nativeTitleFixturePayer, sharedAccount)
 	require.NotNil(t, invocation.BillableUsage)
 	expectedDebit, err := invocation.OfficialTariff.SettlementMicropoints(*invocation.BillableUsage)
 	require.NoError(t, err)
-	require.Positive(t, expectedDebit)
+	require.EqualValues(t, 40_314, expectedDebit)
 	var remaining, consumed int64
 	row := ownerDB.Raw("SELECT available, consumed FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'", owner.OrganizationID).Row()
 	require.NoError(t, row.Scan(&remaining, &consumed))
@@ -2657,10 +2667,35 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	require.Equal(t, fact, readBack)
 	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 	require.EqualValues(t, 4, calls.Load())
+
+	blockedChat, blockedProposal := newProposal("Create another English title from the saved product facts.")
+	blockedConfirm := workbenchChatBase + "/" + blockedChat + "/proposals/" + blockedProposal.ID + "/confirm"
+	var blocked struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(call("POST", blockedConfirm, uuid.NewString(), nil, 200), &blocked))
+	require.False(t, blocked.Task.CanReview)
+	blockedTask, err := app.store.GetTask(actor, owner, blocked.Task.ID)
+	require.NoError(t, err)
+	blockedRun, found, err := content.store.Lookup(actor, scope, binding, blockedTask.ExecutionRequestKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, agent.StopDependency, blockedRun.State.StopReason)
+	require.Empty(t, blockedRun.State.PendingInvocationID)
+	require.EqualValues(t, 4, calls.Load(), "the unresolved shared payer blocks a separate new Chat")
+	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+
 	var purposes []string
 	require.NoError(t, ownerDB.Table("ai_invocations").Where("tenant_id = ?", owner.OrganizationID).Pluck("operation", &purposes).Error)
 	purpose := string(aicapability.OperationProductContentDecision)
 	require.ElementsMatch(t, []string{purpose, purpose, purpose, purpose}, purposes)
+	var sharedInvocations int64
+	require.NoError(t, ownerDB.Table("ai_invocations").Where("tenant_id = ? AND shared_dispatch_account = ?", owner.OrganizationID, nativeTitleFixturePayer).
+		Count(&sharedInvocations).Error)
+	require.EqualValues(t, 4, sharedInvocations)
+	var sharedUsageObserved int64
+	require.NoError(t, ownerDB.Table("ai_invocations").
+		Where("tenant_id = ? AND shared_dispatch_account = ? AND shared_usage_observed_at IS NOT NULL", owner.OrganizationID, nativeTitleFixturePayer).
+		Count(&sharedUsageObserved).Error)
+	require.EqualValues(t, 3, sharedUsageObserved)
 	var pointOperations []string
 	require.NoError(t, ownerDB.Table("saas_organization_resource_operations").
 		Where("organization_id = ? AND operation_type LIKE ?", owner.OrganizationID, "model_point_%").Pluck("operation_type", &pointOperations).Error)
@@ -2669,6 +2704,14 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 	var riskHolds int64
 	require.NoError(t, ownerDB.Table("saas_model_text_risk_holds").Where("organization_id = ?", owner.OrganizationID).Count(&riskHolds).Error)
 	require.Zero(t, riskHolds)
+
+	// The server still selects the isolated path even if its runtime is unavailable.
+	content.nativeWorkbenchTitle = nil
+	missingRuntime := workbenchChatBase + "/" + createChat() + "/messages"
+	rejected := call("POST", missingRuntime, uuid.NewString(), message("Prepare a title with the native executor offline."), 503)
+	require.Contains(t, string(rejected), "DEPENDENCY_UNAVAILABLE")
+	require.EqualValues(t, 4, calls.Load(), "an unavailable native runtime must not reach the old planner")
+	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 }
 
 func replyNativeTitleFixture(t *testing.T, w http.ResponseWriter, raw []byte) {

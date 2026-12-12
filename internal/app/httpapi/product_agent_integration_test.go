@@ -156,6 +156,8 @@ func TestContentHTTPWarningsRemainReadableWithoutAdoption(t *testing.T) {
 	}
 }
 
+const nativeTitleFixturePayer = "native-title-fixture-payer"
+
 func TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger(t *testing.T) {
 	testProductAgentOwners(t, "full runtime content flow chat platform-mini")
 }
@@ -781,6 +783,8 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	if nativeTitle {
 		require.NoError(t, f.owner.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz").Error)
 		require.NoError(t, f.owner.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL").Error)
+		require.NoError(t, f.owner.Exec("ALTER TABLE ai_invocations ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
+		require.NoError(t, f.owner.Exec("CREATE INDEX idx_ai_invocations_shared_dispatch_account ON ai_invocations (shared_dispatch_account, shared_usage_observed_at) WHERE shared_dispatch_account IS NOT NULL").Error)
 		ledger, err = aistore.NewDirectSettlementInvocationRecorder(f.owner)
 		require.NoError(t, err)
 	}
@@ -834,6 +838,13 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.TextPolicies = nil
 	}
 	if chatTasks && miniRuntime {
+		if nativeTitle {
+			settings.nativeTitleSendPolicy = func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+				return aicapability.SharedPlatformSendPolicy{
+					Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
+				}, nil
+			}
+		}
 		settings.Limits.ModelCalls = 2
 		settings.Limits.Tokens = 72000
 		settings.Limits.CostMicros = 300000

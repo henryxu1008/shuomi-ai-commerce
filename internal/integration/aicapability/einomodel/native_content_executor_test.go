@@ -7,12 +7,37 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
 )
+
+type nativeContentTestLedger struct {
+	recordingLedger
+}
+
+func (l *nativeContentTestLedger) ClaimInvocation(context.Context, aicapability.InvocationRecord) (bool, error) {
+	return false, errors.New("native content must not use the legacy invocation claim")
+}
+
+func (l *nativeContentTestLedger) ClaimSharedPlatformDispatch(ctx context.Context, fact aicapability.InvocationRecord,
+	policy aicapability.SharedPlatformSendPolicy, current func(context.Context) (aicapability.SharedPlatformSendPolicy, error),
+) (bool, error) {
+	if l.claimed {
+		return false, nil
+	}
+	live, err := current(ctx)
+	if err != nil {
+		return false, err
+	}
+	if live != policy {
+		return false, aicapability.ErrSharedPlatformSendStopped
+	}
+	return l.recordingLedger.ClaimInvocation(ctx, fact)
+}
 
 func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 	for _, tc := range []struct {
@@ -23,6 +48,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 		loseClaimReply         bool
 		purposeLimit           bool
 		purposeLimitAfterClaim bool
+		payerChangesAfterClaim bool
 		oversize               bool
 	}{
 		{name: "actual_usage", funds: true},
@@ -32,6 +58,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 		{name: "lost_claim_reply", funds: true, loseClaimReply: true},
 		{name: "unsupported explicit purpose ceiling", funds: true, purposeLimit: true},
 		{name: "explicit purpose ceiling added before dispatch", funds: true, purposeLimitAfterClaim: true},
+		{name: "payer changes after claim", funds: true, payerChangesAfterClaim: true},
 		{name: "necessary context over the request boundary", funds: true, oversize: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,7 +71,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				AgentRunID: "run", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
 			source, err := (nativeCallingFixtureTool{}).Info(t.Context())
 			require.NoError(t, err)
-			ledger := &recordingLedger{}
+			ledger := &nativeContentTestLedger{}
 			if tc.loseClaimReply {
 				ledger.claimErr = errors.New("synthetic claim acknowledgement lost")
 			}
@@ -83,16 +110,27 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				}),
 			}
 			messages := []*schema.Message{schema.SystemMessage("Use saved facts."), schema.UserMessage("Draft an English title.")}
-			admit := func(context.Context, aicapability.InvocationRecord) error {
+			admit := func(context.Context) error {
 				if !tc.funds {
 					return errors.New("synthetic account has insufficient funds")
 				}
 				return nil
 			}
+			admission := NativeProductContentAdmission{
+				Policy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+					policy := aicapability.SharedPlatformSendPolicy{Account: "synthetic-payer", Window: time.Hour, ActualLimitMicropoints: 100, MaxInFlight: 1}
+					if tc.payerChangesAfterClaim && ledger.claimed {
+						policy.Account = "other-synthetic-payer"
+					}
+					return policy, nil
+				},
+				AdmitSpend: admit,
+				BeforeSend: func(context.Context) error { return nil },
+			}
 			if tc.oversize {
 				messages[1].Content = strings.Repeat("SKU-required ", p.MaximumInputBytes)
 			}
-			message, err := executor.GenerateNativeProductContent(t.Context(), in, messages, source, admit)
+			message, err := executor.GenerateNativeProductContent(t.Context(), in, messages, source, admission)
 			if tc.oversize {
 				require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
 				require.ErrorIs(t, err, ErrNotDispatched)
@@ -107,7 +145,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				require.Empty(t, ledger.records)
 				return
 			}
-			if tc.revokeAfterClaim || tc.purposeLimitAfterClaim {
+			if tc.revokeAfterClaim || tc.purposeLimitAfterClaim || tc.payerChangesAfterClaim {
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.NotErrorIs(t, err, ErrOutcomeUnknown)
 				require.Zero(t, sends)
@@ -137,7 +175,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				require.Equal(t, 35, ledger.records[1].TotalTokens)
 				require.NotNil(t, ledger.records[1].BillableUsage)
 			}
-			_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, source, admit)
+			_, err = executor.GenerateNativeProductContent(t.Context(), in, messages, source, admission)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
 			require.NotErrorIs(t, err, ErrNotDispatched)
 			require.Equal(t, 1, sends)

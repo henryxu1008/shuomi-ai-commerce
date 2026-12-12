@@ -23,7 +23,8 @@ import (
 // injection and the original prepared Invocation owner.
 func (a *productAgentApplication) isolatedNativeTitleAvailable() bool {
 	ledger, ok := a.config.Ledger.(interface{ DirectSettlementPrepared() bool })
-	return a.config.TextTransport != nil && ok && ledger.DirectSettlementPrepared()
+	_, shared := a.config.Ledger.(aicapability.SharedPlatformDispatchClaimer)
+	return a.config.TextTransport != nil && a.config.nativeTitleSendPolicy != nil && shared && ok && ledger.DirectSettlementPrepared()
 }
 
 func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
@@ -187,7 +188,7 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		return nil, agent.ErrModelNotDispatched
 	}
 
-	admit := func(sendCtx context.Context, _ aicapability.InvocationRecord) error {
+	beforeSend := func(sendCtx context.Context) error {
 		fresh, err := a.freshIdentity(sendCtx)
 		if err != nil || fresh.TenantID != member.OrganizationID || fresh.UserID != member.ActorID || fresh.EffectiveMemberID != member.MemberID {
 			return review.ErrForbidden
@@ -197,9 +198,10 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		if err != nil || binding != in.Binding {
 			return aiworkbench.ErrRevisionMismatch
 		}
-		if _, err := a.readContentWorkbenchContext(sendCtx, member, in.WorkbenchContextRef, snap.Request.Key, binding, true); err != nil {
-			return err
-		}
+		_, err = a.readContentWorkbenchContext(sendCtx, member, in.WorkbenchContextRef, snap.Request.Key, binding, true)
+		return err
+	}
+	admitSpend := func(sendCtx context.Context) error {
 		points, err := a.availableAgentModelPoints(sendCtx, member)
 		if err != nil {
 			return err
@@ -212,7 +214,9 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 	reply, err := executor.GenerateNativeProductContent(ctx, aicapability.TextInputIdentity{
 		OrganizationID: member.OrganizationID, ActorID: member.ActorID, MemberID: member.MemberID, AgentRunID: in.AgentRunID,
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
-	}, messages, source, admit)
+	}, messages, source, governed.NativeProductContentAdmission{
+		Policy: a.config.nativeTitleSendPolicy, AdmitSpend: admitSpend, BeforeSend: beforeSend,
+	})
 	if errors.Is(err, governed.ErrNotDispatched) && !errors.Is(err, governed.ErrOutcomeUnknown) {
 		if errors.Is(err, aicapability.ErrTextInputLimit) {
 			return nil, errors.Join(agent.ErrModelNotDispatched, agent.ErrContentInputLimit, err)

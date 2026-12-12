@@ -33,11 +33,11 @@ func (f nativeADKRoundTrip) RoundTrip(request *http.Request) (*http.Response, er
 
 type nativeADKFixtureModel struct {
 	model.BaseChatModel
-	executor *nativeeino.Executor
-	input    aicapability.TextInputIdentity
-	admit    func(context.Context, aicapability.InvocationRecord) error
-	source   *schema.ToolInfo
-	calls    *int
+	executor  *nativeeino.Executor
+	input     aicapability.TextInputIdentity
+	admission nativeeino.NativeProductContentAdmission
+	source    *schema.ToolInfo
+	calls     *int
 }
 
 func (m nativeADKFixtureModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
@@ -58,7 +58,7 @@ func (m nativeADKFixtureModel) Generate(ctx context.Context, messages []*schema.
 	*m.calls++
 	input := m.input
 	input.InvocationID = fmt.Sprintf("native-round-%d", *m.calls)
-	return m.executor.GenerateNativeProductContent(ctx, input, messages, m.source, m.admit)
+	return m.executor.GenerateNativeProductContent(ctx, input, messages, m.source, m.admission)
 }
 
 const nativeADKFixtureSource = "material paper, SKU M-42"
@@ -89,8 +89,10 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 	db, _, _, auth, original := modelPointFixtureWithDatabases(t, resource, invocation, start)
 	require.NoError(t, db.Model(&organizationResourceBucketRow{}).
 		Where("organization_id = ?", original.TenantID).Update("available", 40).Error)
-	require.NoError(t, invocation.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz").Error)
+	require.NoError(t, invocation.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz, ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
 	require.NoError(t, invocation.Exec("CREATE INDEX idx_ai_invocations_settlement_due ON ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL").Error)
+
+	require.NoError(t, invocation.Exec("CREATE INDEX idx_ai_invocations_shared_dispatch_account ON ai_invocations (shared_dispatch_account, shared_usage_observed_at) WHERE shared_dispatch_account IS NOT NULL").Error)
 
 	// Reopen prepared statements after changing the isolated Invocation schema.
 	prepared, err := gorm.Open(invocation.Dialector, &gorm.Config{Logger: invocation.Logger})
@@ -160,9 +162,9 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 				Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(reply)), Request: r}, nil
 		}),
 	}
-	admit := func(ctx context.Context, fact aicapability.InvocationRecord) error {
+	admit := func(ctx context.Context) error {
 		var bucket organizationResourceBucketRow
-		if err := db.WithContext(ctx).Where("organization_id = ? AND resource_type = ?", fact.TenantID, orgresource.ResourceAIPoint).
+		if err := db.WithContext(ctx).Where("organization_id = ? AND resource_type = ?", input.OrganizationID, orgresource.ResourceAIPoint).
 			Take(&bucket).Error; err != nil {
 			return err
 		}
@@ -172,12 +174,20 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 		return nil
 	}
 
+	admission := nativeeino.NativeProductContentAdmission{
+		Policy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+			return aicapability.SharedPlatformSendPolicy{Account: "fixture-adk-payer", Window: time.Hour, ActualLimitMicropoints: 100, MaxInFlight: 1}, nil
+		},
+		AdmitSpend: admit,
+		BeforeSend: func(context.Context) error { return nil },
+	}
+
 	var reads, calls int
 	var config adk.ToolsConfig
 	config.ToolsNodeConfig.Tools = []tool.BaseTool{nativeADKSourceTool{definition: source, reads: &reads}}
 	child, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name: "isolated_product_content", Description: "Read from the bound source only when needed", MaxIterations: 2,
-		ToolsConfig: config, Model: nativeADKFixtureModel{executor: executor, input: input, admit: admit, calls: &calls},
+		ToolsConfig: config, Model: nativeADKFixtureModel{executor: executor, input: input, admission: admission, calls: &calls},
 	})
 	require.NoError(t, err)
 	messages := []*schema.Message{schema.SystemMessage("Use saved product facts."), schema.UserMessage("Draft an English title.")}
@@ -206,7 +216,7 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 	require.Zero(t, reservations)
 
 	input.InvocationID = "native-after-balance-exhausted"
-	_, err = executor.GenerateNativeProductContent(ctx, input, messages, source, admit)
+	_, err = executor.GenerateNativeProductContent(ctx, input, messages, source, admission)
 	require.ErrorIs(t, err, nativeeino.ErrNotDispatched)
 	require.ErrorIs(t, err, orgresource.ErrInsufficientBalance)
 	require.Equal(t, 2, sends)

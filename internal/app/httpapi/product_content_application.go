@@ -2,8 +2,9 @@ package httpapi
 
 import (
 	"context"
-	"github.com/cloudwego/eino/schema"
+	"fmt"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -166,7 +167,10 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
-	if a.isolatedNativeTitleAvailable() {
+	if a.config.nativeTitleSendPolicy != nil {
+		if !a.isolatedNativeTitleAvailable() {
+			return nil, fmt.Errorf("isolated native title requires the shared platform send gate: %w", agent.ErrUnavailable)
+		}
 		native := runtimeConfig
 		native.Model, native.Script = nil, nil
 		native.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}

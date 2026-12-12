@@ -11,22 +11,35 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
-// GenerateNativeProductContent executes one governed model round for the
-// admitted native title path. ADK owns tool dispatch and follow-up rounds.
-// admitSpend must read current account/member authorization and capacity to
-// spend without changing any counters or creating a hold. The caller supplies only accounts without an additional spending cap.
+// NativeProductContentAdmission supplies the trusted payer policy and the
+// Workbench checks around a single native round. AdmitSpend only reads current
+// membership, balance and limits. BeforeSend checks the original business
+// command outside the short payer transaction.
+type NativeProductContentAdmission struct {
+	Policy     func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
+	AdmitSpend func(context.Context) error
+	BeforeSend func(context.Context) error
+}
+
+// GenerateNativeProductContent executes one governed round. ADK owns tool
+// dispatch and follow-up rounds, each using its original Invocation key.
 func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicapability.TextInputIdentity,
 	messages []*schema.Message, source *schema.ToolInfo,
-	admitSpend func(context.Context, aicapability.InvocationRecord) error,
+	admission NativeProductContentAdmission,
 ) (*schema.Message, error) {
 	p := input.Profile
-	if e == nil || e.Ledger == nil || e.Admission == nil || e.Resolve == nil || e.Authorize == nil ||
-		e.AuthorizeInvocation == nil || admitSpend == nil || !dispatchContextActive(ctx) ||
+	if e == nil || e.Admission == nil || e.Resolve == nil || e.Authorize == nil || e.BaseTransport == nil ||
+		e.AuthorizeInvocation == nil || admission.Policy == nil || admission.AdmitSpend == nil ||
+		admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
 		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" || input.AgentRunID == "" ||
 		input.OrganizationID == "" || input.ActorID == "" || input.MemberID == "" ||
 		p.BillingMode != aicapability.ModelPlatformPoints || p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
 		input.Image != nil || len(input.Images) != 0 || input.Budget != (aicapability.TextBudgetRequest{}) ||
 		input.TaskBudget != (aicapability.TextTaskBudget{}) || !ValidRouteProfile(p, input.Operation) || p.MaximumPromptTokens <= 128 {
+		return nil, ErrNotDispatched
+	}
+	claimer, ok := e.Ledger.(aicapability.SharedPlatformDispatchClaimer)
+	if !ok {
 		return nil, ErrNotDispatched
 	}
 	metadata := admissionMetadata(input)
@@ -39,6 +52,10 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	if err != nil || route.CredentialOwner != credential.PlatformOwner || route.Endpoint != TitlePilotOpenAIEndpoint ||
 		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) ||
 		!sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: p, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
+		return nil, errors.Join(ErrNotDispatched, err)
+	}
+	policy, err := admission.Policy(ctx, metadata)
+	if err != nil || !policy.Valid() || policy.MaxInFlight != 1 {
 		return nil, errors.Join(ErrNotDispatched, err)
 	}
 	release, err := e.Admission.Acquire(ctx, metadata)
@@ -67,13 +84,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		if err := e.AuthorizeInvocation(ctx, fact); err != nil {
 			return err
 		}
-		if err := admitSpend(ctx, fact); err != nil {
-			return err
-		}
-		if !dispatchContextActive(ctx) {
-			return ErrNotDispatched
-		}
-		return nil
+		return admission.AdmitSpend(ctx)
 	}
 	var fact aicapability.InvocationRecord
 	claimed := false
@@ -88,15 +99,38 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 			MaximumPromptTokens: p.MaximumPromptTokens, MaximumCompletionTokens: p.MaximumCompletionTokens,
 			StartedAt: time.Now().UTC(), Attempt: 1, Outcome: aicapability.InvocationDispatched, Currency: p.Currency,
 		}
-		if err := checkCurrent(ctx, fact); err != nil {
+		if err := admission.BeforeSend(ctx); err != nil {
 			return err
 		}
-		acquired, err := e.Ledger.ClaimInvocation(ctx, fact)
-		if err != nil || !acquired {
+		current := func(gateCtx context.Context) (aicapability.SharedPlatformSendPolicy, error) {
+			if err := checkCurrent(gateCtx, fact); err != nil {
+				return aicapability.SharedPlatformSendPolicy{}, errors.Join(aicapability.ErrSharedPlatformSendStopped, err)
+			}
+			live, err := admission.Policy(gateCtx, metadata)
+			if err != nil || !dispatchContextActive(gateCtx) {
+				return aicapability.SharedPlatformSendPolicy{}, errors.Join(aicapability.ErrSharedPlatformSendStopped, err)
+			}
+			return live, nil
+		}
+		acquired, err := claimer.ClaimSharedPlatformDispatch(ctx, fact, policy, current)
+		if !acquired {
+			if errors.Is(err, aicapability.ErrSharedPlatformSendStopped) {
+				return err
+			}
 			return ErrOutcomeUnknown
 		}
 		claimed = true
-		return checkCurrent(ctx, fact)
+		live, err := current(ctx)
+		if err != nil || live != policy {
+			return errors.Join(ErrNotDispatched, err)
+		}
+		if err := admission.BeforeSend(ctx); err != nil {
+			return err
+		}
+		if !dispatchContextActive(ctx) {
+			return ErrNotDispatched
+		}
+		return nil
 	})
 	if !claimed {
 		if errors.Is(err, ErrOutcomeUnknown) {
