@@ -909,3 +909,59 @@ it("starts a System One draft for the selected Beijing connection without carryi
  })]});
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/platform-prices/publish"))).toBe(false);
 });
+
+it("publishes the confirmed Chat purpose as a platform administrator and recovers its original receipt", async () => {
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+ state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];
+ state.context.effectiveMemberId="member-a";
+ const fetch=fixture(), fallback=fetch.getMockImplementation()!;
+ const path="/api/model-route-pricing/platform-store-route-choice";
+ const approval={
+  enabled:true,organizationId:"org-a",operation:"aiworkbench_store_route",capability:"decision",model:"decision-model",
+  region:"cn-beijing",adapter:"bailian-systemone",usageVersion:"bailian-systemone-input-v1",
+  connectionId:"uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",credentialVersion:"credential-reference",
+  account:"beijing-payer",endpointDigest:"a".repeat(64),priceId:"beijing-systemone",priceVersion:"price-v1",validUntil:"2027-01-01T00:00:00Z",
+ };
+ const target={version:"b".repeat(64),approval};
+ let key="", published=false, receiptMatches=false;
+ fetch.mockImplementation(async(url,init={})=>{
+  if(url===path) return Response.json({organizationId:"org-a",revision:published?"approval-v1":"NONE",
+   result:published?approval:{enabled:false,validUntil:"0001-01-01T00:00:00Z"},
+   target:published?{version:"d".repeat(64),approval:{...approval,priceVersion:"price-v2"}}:target});
+  if(url===path+"/publish"){
+   key=new Headers(init.headers).get("Idempotency-Key")!;
+   expect(key).not.toBe("");
+   expect(JSON.parse(String(init.body))).toEqual({expectedRevision:"NONE",expectedMemberId:"member-a",expectedTargetVersion:target.version,enabled:true});
+   published=true;
+   return Promise.reject(new Error("lost response after commit"));
+  }
+  if(url===path+"/receipts/"+key) return Response.json({organizationId:"org-a",actorId:"maintainer",requestKey:key,
+   revision:"approval-v1",targetVersion:receiptMatches?target.version:"c".repeat(64),result:approval});
+  return fallback(url,init);
+ });
+ const user=userEvent.setup();
+ const first=mount(true,"platform");
+ await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"发布用途批准"}));
+ const dialog=await screen.findByRole("dialog",{name:"确认发布用途批准"});
+ expect(within(dialog).getByText("企业甲")).toBeVisible();
+ expect(within(dialog).getByText("price-v1")).toBeVisible();
+ const confirm=within(dialog).getByRole("button",{name:"确认发布"});
+ expect(confirm).toBeEnabled();
+ await user.click(confirm);
+ expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
+
+ first.unmount();
+ mount(true,"platform");
+ await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"查询本次发布结果"}));
+ expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
+ expect(screen.queryByText("发布回执")).not.toBeInTheDocument();
+ receiptMatches=true;
+ await user.click(screen.getByRole("button",{name:"查询本次发布结果"}));
+ expect(await screen.findByText("发布回执")).toBeVisible();
+ expect(screen.getByText("approval-v1")).toBeVisible();
+ expect(fetch.mock.calls.filter(([url])=>url===path+"/publish")).toHaveLength(1);
+ expect(fetch.mock.calls.some(([url,init])=>url===path+"/receipts/"+key&&!init?.method)).toBe(true);
+});

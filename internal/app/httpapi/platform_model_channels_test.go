@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -72,6 +73,42 @@ func TestPlatformStoreRouteChoiceApprovalRequiresNativeMaintainer(t *testing.T) 
 	require.Equal(t, http.StatusForbidden, request("other-org", "member").Code)
 	require.Equal(t, http.StatusConflict, request(maintainer, "stale-member").Code)
 	require.Equal(t, http.StatusServiceUnavailable, request(maintainer, "member").Code, "the purpose has no binding by default")
+}
+
+func TestPlatformStoreRouteChoiceRejectsAChangedConfirmation(t *testing.T) {
+	target := choiceApprovalFixture("target-enterprise", credential.Metadata{
+		ConnectionID: "uc-aaaaaaaa-aaaa-8aaa-aaaa-aaaaaaaaaaaa",
+		BaseURL:      "https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+		Account:      "payer", Reference: "original-reference",
+	}, "price", "price-v1", time.Now().UTC().Add(time.Hour))
+	service := &qualified.PlatformChannels{Reader: bailianVerificationReadFixture{}, StoreRouteChoiceApprovalTarget: &target}
+	m := modelRoutePricingModule{services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{Service: service}}}
+	id := authidentity.AuthenticatedIdentity{UserID: "actor", EffectiveMemberID: "member"}
+	request := func(method, action, body string) *httptest.ResponseRecorder {
+		reply := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(reply)
+		ctx.Request = httptest.NewRequest(method, modelRouteBase+"/platform-store-route-choice", strings.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Request.Header.Set("Idempotency-Key", "original-request")
+		m.serveBailianStoreRouteChoiceApproval(ctx, id, action, "original-request", gin.H{})
+		return reply
+	}
+	preview := request(http.MethodGet, "store-route-choice-approval", "")
+	require.Equal(t, http.StatusOK, preview.Code, preview.Body.String())
+	var visible struct {
+		Target struct {
+			Version  string
+			Approval d.BailianStoreRouteChoiceApproval
+		}
+	}
+	require.NoError(t, json.Unmarshal(preview.Body.Bytes(), &visible))
+	require.Len(t, visible.Target.Version, 64)
+	require.Equal(t, "target-enterprise", visible.Target.Approval.OrganizationID)
+	body := `{"expectedMemberId":"member","expectedRevision":"NONE","enabled":true,"expectedTargetVersion":"` + visible.Target.Version + `"}`
+	require.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, "store-route-choice-approval-publish", body).Code, "the confirmed target reaches the original writer")
+	target.PriceVersion = "price-v2"
+	conflict := request(http.MethodPost, "store-route-choice-approval-publish", body)
+	require.Equal(t, http.StatusConflict, conflict.Code)
 }
 
 func TestPlatformProductImageWithdrawalMustBeExplicit(t *testing.T) {

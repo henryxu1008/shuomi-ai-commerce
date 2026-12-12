@@ -58,12 +58,12 @@ func (s *PlatformChannels) CurrentBailianStoreRouteChoiceApproval(ctx context.Co
 }
 
 func (s *PlatformChannels) PublishBailianStoreRouteChoiceApproval(ctx context.Context, actor, key, expectedRevision string,
-	enabled bool, authorize func(context.Context) error,
+	enabled bool, expectedTargetVersion string, authorize func(context.Context) error,
 ) (d.Revision, error) {
 	if !d.ValidFact(actor, 128) || !d.ValidFact(key, 128) || !d.ValidFact(expectedRevision, 128) || authorize == nil {
 		return d.Revision{}, d.ErrInvalid
 	}
-	if s == nil || s.Writer == nil || s.StoreRouteChoiceApprovalTarget == nil {
+	if s == nil || s.StoreRouteChoiceApprovalTarget == nil {
 		return d.Revision{}, d.ErrUnavailable
 	}
 	var approval d.BailianStoreRouteChoiceApproval
@@ -73,6 +73,12 @@ func (s *PlatformChannels) PublishBailianStoreRouteChoiceApproval(ctx context.Co
 			return d.Revision{}, d.ErrNeedsConfiguration
 		}
 		approval.ValidUntil = approval.ValidUntil.UTC()
+	}
+	if expectedTargetVersion != "" && (!enabled || d.StoreRouteChoiceApprovalVersion(approval) != expectedTargetVersion) {
+		return d.Revision{}, d.ErrConflict
+	}
+	if s.Writer == nil {
+		return d.Revision{}, d.ErrUnavailable
 	}
 	raw, err := json.Marshal(struct {
 		Actor, ExpectedRevision string
