@@ -40,6 +40,7 @@ type FullImageSetDependencies struct {
 }
 
 type ImageAgentTemporalDependencies struct {
+	ProductImagePlanning     imageagenttemporal.ProductImagePlanningActivity
 	ConfigurationCapacity    imageagent.ImageConfigurationCapacity
 	MaxConcurrentActivities  int
 	ArtworkPublisher         imageagent.ArtworkPublisher
@@ -78,6 +79,7 @@ func NewOrganizationImageSetWorker(client sdkclient.Client, d ImageAgentTemporal
 		return nil, imageagent.ErrCommandBlocked
 	}
 	activities, err := imageagenttemporal.NewActivities(imageagenttemporal.ActivityDependencies{
+		ProductImagePlanning:  d.ProductImagePlanning,
 		ConfigurationCapacity: d.ConfigurationCapacity,
 		ArtworkPublisher:      d.ArtworkPublisher,
 		ImageSetApprovals:     d.ImageSetApprovals,
