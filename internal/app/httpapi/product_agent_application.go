@@ -123,6 +123,7 @@ type productAgentApplication struct {
 	descriptionPilotFixed   *einoruntime.Runtime
 	directOwnTitle          *einoruntime.Runtime
 	bailianContentPreRead   *einoruntime.Runtime
+	nativeWorkbenchTitle    *einoruntime.Runtime
 	titlePilotPublisher     *sourcing.InternalProducer
 	store                   *agentstore.Store
 	reviews                 *review.Service

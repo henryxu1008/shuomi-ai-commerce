@@ -104,7 +104,7 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 			return agent.ErrUnavailable
 		}
 		if driver.nativeTitle() {
-			messages, prepareErr := driver.nativeTitleMessages()
+			messages, prepareErr := driver.nativeTitleMessages(ctx)
 			if prepareErr != nil {
 				return prepareErr
 			}

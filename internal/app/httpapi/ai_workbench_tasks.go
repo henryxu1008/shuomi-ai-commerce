@@ -628,8 +628,10 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		return false, err
 	}
 	if input.Action == aiworkbench.TaskActionResume {
-		if err := a.checkTaskBudgetStart(ctx, scope, request, false); err != nil {
-			return false, err
+		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+			if err := a.checkTaskBudgetStart(ctx, scope, request, false); err != nil {
+				return false, err
+			}
 		}
 		if agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion) {
 			return false, aiworkbench.ErrUnavailable
@@ -644,7 +646,11 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		if !a.agent.frozenTitleProfileReady(ctx, run.State.Scope, request) {
 			return false, aiworkbench.ErrUnavailable
 		}
-		resumed, claimAttempted, err := a.agent.workbenchContentRuntime(request).ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
+		runtime := a.agent.workbenchContentRuntime(request)
+		if runtime == nil {
+			return false, aiworkbench.ErrUnavailable
+		}
+		resumed, claimAttempted, err := runtime.ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
 		if errors.Is(err, agent.ErrProjectExecutionStopped) {
 			return false, err
 		}

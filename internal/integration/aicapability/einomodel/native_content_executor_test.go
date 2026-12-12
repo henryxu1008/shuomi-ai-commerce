@@ -15,17 +15,21 @@ import (
 
 func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		funds            bool
-		unknown          bool
-		revokeAfterClaim bool
-		loseClaimReply   bool
+		name                   string
+		funds                  bool
+		unknown                bool
+		revokeAfterClaim       bool
+		loseClaimReply         bool
+		purposeLimit           bool
+		purposeLimitAfterClaim bool
 	}{
 		{name: "actual_usage", funds: true},
 		{name: "no_spend_authority"},
 		{name: "lost_response", funds: true, unknown: true},
 		{name: "late_revocation_after_claim", funds: true, revokeAfterClaim: true},
 		{name: "lost_claim_reply", funds: true, loseClaimReply: true},
+		{name: "unsupported explicit purpose ceiling", funds: true, purposeLimit: true},
+		{name: "explicit purpose ceiling added before dispatch", funds: true, purposeLimitAfterClaim: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := testTextProfile(TitlePilotOpenAIEndpoint)
@@ -45,7 +49,11 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 			executor := Executor{
 				Ledger: ledger, Admission: NewBoundedAdmission(),
 				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
-					return QualifiedRoute{Profile: p, Endpoint: TitlePilotOpenAIEndpoint, APIKey: "synthetic-only", CredentialOwner: credential.PlatformOwner}, nil
+					route := QualifiedRoute{Profile: p, Endpoint: TitlePilotOpenAIEndpoint, APIKey: "synthetic-only", CredentialOwner: credential.PlatformOwner}
+					if tc.purposeLimit || tc.purposeLimitAfterClaim && ledger.claimed {
+						route.TextPurposeSpendLimits = aicapability.TextPurposeSpendLimits{MaximumMicropoints: 100}
+					}
+					return route, nil
 				},
 				Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
 				AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error {
@@ -80,13 +88,13 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 			}
 			message, err := executor.GenerateNativeProductContent(t.Context(), in, messages, source, admit)
 			require.False(t, ledger.reserved)
-			if !tc.funds {
+			if !tc.funds || tc.purposeLimit {
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.Zero(t, sends)
 				require.Empty(t, ledger.records)
 				return
 			}
-			if tc.revokeAfterClaim {
+			if tc.revokeAfterClaim || tc.purposeLimitAfterClaim {
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.NotErrorIs(t, err, ErrOutcomeUnknown)
 				require.Zero(t, sends)

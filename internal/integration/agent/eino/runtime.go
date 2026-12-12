@@ -32,6 +32,7 @@ type Config struct {
 	Tools                  []commercetool.Definition
 	Model                  agent.GovernedModel
 	NativeTitle            func(context.Context, agent.ModelInput, []*schema.Message, *schema.ToolInfo) (*schema.Message, error)
+	NativeTitleContext     func(context.Context, agent.ModelInput) (any, error)
 	Gateway                agent.ToolGateway
 	Validator              agent.Validator
 	DomainProposalKind     string

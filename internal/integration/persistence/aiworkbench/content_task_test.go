@@ -104,6 +104,7 @@ func TestNativeTitleConfirmationKeepsBoundChatContextAndExecutionOnlyLimits(t *t
 		AgentID: row.AgentID, AgentVersion: row.AgentVersion, TargetPlatform: row.TargetPlatform, ExecutionRequestKey: request.Key}
 	require.True(t, taskRequestMatchesRow(task, request, true))
 	for name, change := range map[string]func(*agent.Request){
+		"policy":   func(r *agent.Request) { r.PolicyVersion = "title-review-v1" },
 		"runtime":  func(r *agent.Request) { r.RuntimeVersion = agent.RuntimeADKV2 },
 		"money":    func(r *agent.Request) { r.Limits.CostMicros = 1 },
 		"approval": func(r *agent.Request) { r.ManualReviewOnly = false },

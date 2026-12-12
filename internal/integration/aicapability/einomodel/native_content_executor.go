@@ -37,6 +37,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	}
 	route, err := e.Resolve(ctx, metadata)
 	if err != nil || route.CredentialOwner != credential.PlatformOwner || route.Endpoint != TitlePilotOpenAIEndpoint ||
+		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) ||
 		!sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: p, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return nil, errors.Join(ErrNotDispatched, err)
 	}
@@ -60,7 +61,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 			return err
 		}
 		current, err := e.Resolve(ctx, metadata)
-		if err != nil || !sameRoute(route, current) {
+		if err != nil || !sameRoute(route, current) || current.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
 			return ErrNotDispatched
 		}
 		if err := e.AuthorizeInvocation(ctx, fact); err != nil {

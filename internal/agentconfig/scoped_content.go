@@ -162,7 +162,7 @@ func NativeTitleWorkbenchRequest(r agent.Request) bool {
 	return r.RuntimeVersion == agent.RuntimeADKNativeTitleV1 && r.ManualReviewOnly &&
 		r.Binding.Valid() && r.Binding.ContextKind == "acquisition" && r.Binding.TargetPlatform == "product" &&
 		r.ContentSelection.TitleOnly() && r.ContentSelection.TargetLanguage == "en-US" && r.ValidContentSelection() &&
-		r.WorkbenchContextRef.Contract == agent.WorkbenchContextContract && r.WorkbenchContextRef.Valid() &&
+		r.WorkbenchContextRef.Valid() &&
 		r.PromptVersion == ScopedContentPromptVersion && r.SkillVersionRef.Absent() && !r.ScriptSelected() &&
 		r.ContextSnapshotRef.Absent() && r.ScheduledSource.Absent() && r.BudgetVersion == "" && r.EstimatedTextApproval == "" &&
 		r.ValidExecutionLimits()

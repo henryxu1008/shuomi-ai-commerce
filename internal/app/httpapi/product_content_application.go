@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"github.com/cloudwego/eino/schema"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -165,6 +166,20 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
+	if a.isolatedNativeTitleAvailable() {
+		native := runtimeConfig
+		native.Model, native.Script = nil, nil
+		native.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
+		native.ADKSourceTool = sourceevidenceinspect.Definition().Ref
+		native.NativeTitle = func(ctx context.Context, in agent.ModelInput, messages []*schema.Message, source *schema.ToolInfo) (*schema.Message, error) {
+			return a.generateNativeTitle(ctx, executor, in, messages, source)
+		}
+		native.NativeTitleContext = a.nativeTitleWorkbenchInput
+		a.nativeWorkbenchTitle, err = einoruntime.New(native)
+		if err != nil {
+			return nil, err
+		}
+	}
 	directTitle := runtimeConfig
 	directTitle.SingleCallReadOnly = true
 	directTitle.Script = nil
@@ -223,6 +238,9 @@ func (a *productAgentApplication) currentWorkbenchExecutionProfile(ctx context.C
 }
 
 func (a *productAgentApplication) workbenchContentRuntime(request agent.Request) *einoruntime.Runtime {
+	if request.RuntimeVersion == agent.RuntimeADKNativeTitleV1 {
+		return a.nativeWorkbenchTitle
+	}
 	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {
 		return a.descriptionPilotFixed
 	}

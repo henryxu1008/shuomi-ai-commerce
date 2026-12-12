@@ -226,8 +226,14 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 			if !found || err != nil || command.ScopeRef() != *proposalRecord.WorkbenchContextRef {
 				return aiworkbench.ErrProposalStale
 			}
+			if request.RuntimeVersion == agent.RuntimeADKNativeTitleV1 &&
+				(command.FrozenScope == nil || command.FrozenScope.Scope.Kind != "general" || command.FrozenScope.Scope.TrialQuoteOnly ||
+					command.FrozenScope.StoreChoice != nil && command.FrozenScope.StoreChoice.Kind != "none") {
+				return aiworkbench.ErrProposalStale
+			}
 			direct := command.DirectContentAccepted()
-			if direct != aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) ||
+			directBudget := aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion)
+			if direct && !directBudget && request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 || !direct && directBudget ||
 				direct && (!command.MatchesDirectContentProposal(proposal(proposalRecord)) || !request.ManualReviewOnly) {
 				return aiworkbench.ErrProposalStale
 			}

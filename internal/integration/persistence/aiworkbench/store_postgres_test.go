@@ -1050,12 +1050,27 @@ func TestWorkbenchListingReferenceRestoresOriginalInRuntimeRole(t *testing.T) {
 }
 
 func TestNativeTitleChatProposalPersistsOneWorkbenchTask(t *testing.T) {
+	t.Run("ordinary chat", func(t *testing.T) { testNativeTitleTaskConfirmation(t, false) })
+	t.Run("approved project step rejected", func(t *testing.T) { testNativeTitleTaskConfirmation(t, true) })
+}
+
+func testNativeTitleTaskConfirmation(t *testing.T, project bool) {
+	t.Helper()
 	store, err := New(workbenchDB(t))
 	require.NoError(t, err)
 	ctx := t.Context()
 	owner := aiworkbench.Scope{OrganizationID: "native-title-org", ActorID: "native-title-actor"}
 	business := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
-	conversation, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member-a"}, &business, nil)
+	var conversation aiworkbench.Conversation
+	var step aiworkbench.ProjectStep
+	if project {
+		step = aiworkbench.ProjectStep{ProjectID: uuid.NewString(), RoundID: uuid.NewString(), StepID: uuid.NewString(), MemberID: "member-a", Version: 1}
+		business.Kind, business.ProjectID = "project", step.ProjectID
+		selection := aiworkbench.ScopeSelection{Kind: "project", ProjectID: step.ProjectID}
+		conversation, _, err = store.CreateProjectStep(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{MemberID: step.MemberID, Selection: &selection}, business, step)
+	} else {
+		conversation, _, err = store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member-a"}, &business, nil)
+	}
 	require.NoError(t, err)
 	selection := aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: "acquisition", ID: uuid.NewString(),
 		CatalogVersion: "1", PublicationID: "approved-source"}, Capability: aiworkbench.ContentTaskKind,
@@ -1067,6 +1082,10 @@ func TestNativeTitleChatProposalPersistsOneWorkbenchTask(t *testing.T) {
 			prepared, err := testPlanPreparer(history, invocationID)
 			prepared.FrozenScope = &aiworkbench.FrozenScope{Owner: owner, ConversationID: conversation.ID,
 				MemberID: prepared.MemberID, Scope: business}
+			if project {
+				prepared.FrozenScope.ProjectRevision = 1
+				prepared.FrozenScope.ModelInput = aiworkbench.ScopeModelInput{ProjectTitle: "Project", ProjectGoal: "Verify an ordinary Chat does not run as a project step"}
+			}
 			return prepared, err
 		})
 	require.NoError(t, err)
@@ -1097,6 +1116,17 @@ func TestNativeTitleChatProposalPersistsOneWorkbenchTask(t *testing.T) {
 	raw, err := json.Marshal(req)
 	require.NoError(t, err)
 	prepared := aiworkbench.PreparedTask{ProposalDigest: frozen.Digest, ConfigurationSnapshotRef: config, ExecutionRequest: raw}
+	if project {
+		approved := aiworkbench.WithProjectStepConfirmation(ctx, aiworkbench.ProjectStepConfirmation{
+			Step: step, ConversationID: conversation.ID, ProposalID: frozen.ID, ProposalDigest: frozen.Digest, Key: confirmKey,
+		})
+		_, _, err := store.Confirm(approved, owner, conversation.ID, frozen.ID, confirmKey, prepared)
+		require.ErrorIs(t, err, aiworkbench.ErrProposalStale)
+		_, found, err := store.LookupTask(ctx, owner, conversation.ID, frozen.ID, confirmKey)
+		require.NoError(t, err)
+		require.False(t, found)
+		return
+	}
 	task, replay, err := store.Confirm(ctx, owner, conversation.ID, frozen.ID, confirmKey, prepared)
 	require.NoError(t, err)
 	require.False(t, replay)

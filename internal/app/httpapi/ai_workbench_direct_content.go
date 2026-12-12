@@ -43,6 +43,12 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	if mode.Mode != agent.ModeDefault {
 		return nil, aiworkbench.ErrProposalStale
 	}
+	if binding.ContextKind == "acquisition" {
+		if projectStep || input.BudgetVersion != "" || scope.Scope.TrialQuoteOnly {
+			return nil, aiworkbench.ErrProposalStale
+		}
+		return p.acceptNativeTitle(ctx, scope, binding, selection, configuration, mode)
+	}
 	var evidenceVersion string
 	if !projectStep {
 		evidenceVersion, err = a.checkConfirmedSellingPointEvidence(ctx, actor, binding, selection, "", true)

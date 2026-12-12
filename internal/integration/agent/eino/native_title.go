@@ -34,15 +34,24 @@ func validNativeTitleSourceArguments(arguments string) bool {
 	return json.Unmarshal([]byte(arguments), &object) == nil && object != nil && len(object) == 0
 }
 
-func (d *adkExecution) nativeTitleMessages() ([]*schema.Message, error) {
+func (d *adkExecution) nativeTitleMessages(ctx context.Context) ([]*schema.Message, error) {
 	s := d.last.State
 	if len(s.History) != 1 || s.History[0].Tool != d.runtime.config.PreReadTools[0] || s.History[0].AuditStatus != commercetool.AuditStatusRecorded || !json.Valid(s.History[0].Output) {
 		return nil, agent.ErrUnavailable
 	}
+	var workContext any
+	if read := d.runtime.config.NativeTitleContext; read != nil {
+		var err error
+		workContext, err = read(ctx, s.ModelInput(d.runtime.config.Definition))
+		if err != nil {
+			return nil, err
+		}
+	}
 	input, err := json.Marshal(struct {
-		Goal      string
-		Canonical json.RawMessage
-	}{s.Request.GoalSummary, s.History[0].Output})
+		WorkContext any `json:",omitempty"`
+		Goal        string
+		Canonical   json.RawMessage
+	}{workContext, s.Request.GoalSummary, s.History[0].Output})
 	if err != nil {
 		return nil, err
 	}

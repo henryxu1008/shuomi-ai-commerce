@@ -40,7 +40,8 @@ const DirectContentVersion = "saved-product-content-v1"
 // public TaskSelection, which carries no execution-only constraints.
 func (w WorkScope) DirectSelection() (reviewproposal.ContentSelection, bool) {
 	s := w.TaskSelection
-	if s == nil || !s.Valid() || s.Subject.Kind != "own_product" ||
+	if s == nil || !s.Valid() ||
+		s.Subject.Kind != "own_product" && (s.Subject.Kind != "acquisition" || !s.Parameters.TitleOnly() || s.Parameters.TargetLanguage != "en-US") ||
 		w.OperationID != "" || w.TargetPlatform != "" || w.TemplateID != "" ||
 		w.TemplateRevision != "" || w.KnowledgeBaseID != "" ||
 		w.ShortDescriptionPilot || w.TextSkill != nil || len(w.ChatImages) != 0 {

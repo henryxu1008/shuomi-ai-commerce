@@ -1416,6 +1416,12 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
+	if p.UsesNativeTitleExecution() {
+		if managedProject || scheduledExecutionContext(ctx) {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+		}
+		return x.prepareNativeTitle(ctx, p, key, i, binding, frozen, profile)
+	}
 	verification := governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion)
 	if managedProject && !verification && x.workbench != nil {
 		if trial, err := x.workbench.isContentVerificationSuccessor(ctx, p.Scope, p.ConversationID); err != nil || trial {
@@ -1715,8 +1721,10 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 			return false, err
 		}
 
-		if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request, true); err != nil {
-			return false, err
+		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+			if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request, true); err != nil {
+				return false, err
+			}
 		}
 	}
 	ctx, err = a.descriptionPilotTaskContext(ctx, scope, request)
@@ -1741,6 +1749,9 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		}
 	}
 	runtime := a.workbenchContentRuntime(request)
+	if runtime == nil {
+		return false, aiworkbench.ErrUnavailable
+	}
 	run, claimAttempted, err := runtime.StartWithClaimAttempt(ctx, request)
 	if errors.Is(err, agent.ErrProjectExecutionStopped) {
 		return false, err
