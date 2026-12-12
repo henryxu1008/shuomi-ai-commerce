@@ -2,6 +2,7 @@ package orgresourceadapter
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -66,4 +67,24 @@ func TestBailianVisionSharesExistingTextPayerPostgres(t *testing.T) {
 	claimed, err = recorder.ClaimSharedPlatformDispatch(ctx, vision, other, otherCurrent)
 	require.NoError(t, err)
 	require.False(t, claimed)
+
+	t.Run("existing visual key under a different member is not pending", func(t *testing.T) {
+		conflict := vision
+		conflict.MemberID = "other-member"
+		claimed, err := recorder.ClaimSharedPlatformDispatch(ctx, conflict, other, otherCurrent)
+		require.False(t, claimed)
+		require.ErrorContains(t, err, "original invocation identity conflict")
+		require.NotErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
+	})
+
+	t.Run("only a confirmed payer conflict is pending", func(t *testing.T) {
+		newVision := vision
+		newVision.InvocationID = "unclaimed-visual"
+		claimed, err := recorder.ClaimSharedPlatformDispatch(ctx, newVision, policy, func(context.Context) (aicapability.SharedPlatformSendPolicy, error) {
+			return policy, fmt.Errorf("policy unavailable: %w", aicapability.ErrSharedPlatformSendPending)
+		})
+		require.False(t, claimed)
+		require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped)
+		require.NotErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
+	})
 }

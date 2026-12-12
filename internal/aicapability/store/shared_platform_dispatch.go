@@ -24,8 +24,9 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 	policy aicapability.SharedPlatformSendPolicy, current func(context.Context) (aicapability.SharedPlatformSendPolicy, error),
 ) (bool, error) {
 	isProbe := validPlatformProbeIdentity(fact) && fact.PlatformVerification.Account == policy.Account
+	isVision := fact.Operation == aicapability.OperationProductImagePlanning
 	isDirect := fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 && fact.AllowsDirectModelSettlement() &&
-		(fact.Operation == aicapability.OperationProductContentDecision || fact.Operation == aicapability.OperationProductImagePlanning || fact.IsDirectStoreRouteDecision())
+		(fact.Operation == aicapability.OperationProductContentDecision || isVision || fact.IsDirectStoreRouteDecision())
 	if ctx == nil || r == nil || !r.sharedPlatformDispatch || current == nil || !policy.Valid() || !isProbe && !isDirect {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
@@ -57,20 +58,20 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		if _, found, err := scoped.findInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash, isProbe); err != nil || found {
 			return err
 		}
-		if isProbe {
-			// A new administrator cannot treat a slot claimed under an earlier
-			// membership as unclaimed when the payer is temporarily busy.
+		if isProbe || isVision {
+			// An original key under a different membership is an identity
+			// conflict even when the payer is temporarily busy.
 			var existing int64
 			if err := tx.Model(&invocationRow{}).Where("invocation_id = ?", fact.InvocationID).Count(&existing).Error; err != nil {
 				return err
 			}
 			if existing != 0 {
-				return fmt.Errorf("platform verification original invocation identity conflict")
+				return fmt.Errorf("shared platform original invocation identity conflict")
 			}
 		}
 		live, err := current(ctx)
 		if err != nil {
-			if errors.Is(err, aicapability.ErrPlatformVerificationPayerBusy) {
+			if errors.Is(err, aicapability.ErrPlatformVerificationPayerBusy) || errors.Is(err, aicapability.ErrSharedPlatformSendPending) {
 				return aicapability.ErrSharedPlatformSendStopped
 			}
 			return err
