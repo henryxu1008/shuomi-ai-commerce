@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,9 +23,10 @@ const (
 func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context, fact aicapability.InvocationRecord,
 	policy aicapability.SharedPlatformSendPolicy, current func(context.Context) (aicapability.SharedPlatformSendPolicy, error),
 ) (bool, error) {
-	if ctx == nil || r == nil || !r.sharedPlatformDispatch || current == nil || !policy.Valid() ||
-		fact.SettlementVersion != aicapability.InvocationDirectSettlementV1 || !fact.AllowsDirectModelSettlement() ||
-		fact.Operation != aicapability.OperationProductContentDecision && !fact.IsDirectStoreRouteDecision() {
+	isProbe := validPlatformProbeIdentity(fact) && fact.PlatformVerification.Account == policy.Account
+	isDirect := fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 && fact.AllowsDirectModelSettlement() &&
+		(fact.Operation == aicapability.OperationProductContentDecision || fact.IsDirectStoreRouteDecision())
+	if ctx == nil || r == nil || !r.sharedPlatformDispatch || current == nil || !policy.Valid() || !isProbe && !isDirect {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
 	// Bound the transaction independently of the model's execution deadline,
@@ -39,15 +41,38 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "model-shared-dispatch:"+policy.Account).Error; err != nil {
 			return err
 		}
+		if isProbe {
+			check, err := readInvocationBillingCheck(tx)
+			if err != nil {
+				return err
+			}
+			if check != platformVerificationBillingModeCheck {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
+		}
 		scoped := *r
 		scoped.db = tx
 		// A pre-existing original key is a readback, including while the
 		// payer is stopped. Never classify it as a new unsent invocation.
-		if _, found, err := scoped.FindInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash); err != nil || found {
+		if _, found, err := scoped.findInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash, isProbe); err != nil || found {
 			return err
+		}
+		if isProbe {
+			// A new administrator cannot treat a slot claimed under an earlier
+			// membership as unclaimed when the payer is temporarily busy.
+			var existing int64
+			if err := tx.Model(&invocationRow{}).Where("invocation_id = ?", fact.InvocationID).Count(&existing).Error; err != nil {
+				return err
+			}
+			if existing != 0 {
+				return fmt.Errorf("platform verification original invocation identity conflict")
+			}
 		}
 		live, err := current(ctx)
 		if err != nil {
+			if errors.Is(err, aicapability.ErrPlatformVerificationPayerBusy) {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
 			return err
 		}
 		// Higher concurrency requires a separate proof that an unresolved
@@ -73,8 +98,16 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		claimed = true
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if errors.Is(err, errSharedPayerInFlight) {
+		if isProbe {
+			return false, aicapability.ErrPlatformVerificationPayerBusy
+		}
+		return false, aicapability.ErrSharedPlatformSendStopped
+	}
 	return err == nil && claimed, err
 }
+
+var errSharedPayerInFlight = errors.New("shared payer has in-flight or unsettled usage")
 
 func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatformSendPolicy) error {
 	var now time.Time
@@ -89,8 +122,11 @@ func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatform
 		aicapability.InvocationDispatched, policy.Account, aicapability.InvocationDispatched).Scan(&active).Error; err != nil {
 		return err
 	}
-	if now.IsZero() || active.SettlementPending || active.InFlight >= policy.MaxInFlight {
+	if now.IsZero() {
 		return aicapability.ErrSharedPlatformSendStopped
+	}
+	if active.SettlementPending || active.InFlight >= policy.MaxInFlight {
+		return errSharedPayerInFlight
 	}
 	// Bound one authorization read. Excess evidence fails closed instead
 	// of being truncated into a smaller spend total.
@@ -115,7 +151,7 @@ func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatform
 		if err != nil {
 			return err
 		}
-		if fact.BillableUsage == nil || !fact.UsageKnown {
+		if fact.BillableUsage == nil || !fact.UsageKnown || fact.PlatformVerification != nil && fact.PlatformVerification.Account != policy.Account {
 			return aicapability.ErrSharedPlatformSendStopped
 		}
 		actual, err := fact.OfficialTariff.SettlementMicropoints(*fact.BillableUsage)

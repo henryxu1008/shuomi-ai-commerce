@@ -21,6 +21,8 @@ type BailianVerificationView struct {
 	ConnectionID          string                                 `json:"connectionId"`
 	Mode                  string                                 `json:"mode,omitempty"`
 	Status                string                                 `json:"status"`
+	Continuation          string                                 `json:"continuation,omitempty"`
+	RecoveryAvailable     bool                                   `json:"recoveryAvailable,omitempty"`
 	Normal                *BailianVerificationUsage              `json:"normal,omitempty"`
 	Capped                *BailianVerificationUsage              `json:"capped,omitempty"`
 	CheckedAt             *time.Time                             `json:"checkedAt,omitempty"`
@@ -46,6 +48,7 @@ type bailianVerificationTarget struct {
 	meta                      credential.Metadata
 	draftRevision, priceID    string
 	tariff                    aicapability.OfficialModelTariff
+	priceFrom, priceUntil     time.Time
 	shortVerificationRevision string
 }
 
@@ -114,14 +117,17 @@ func (s *PlatformChannels) bailianVerificationQuoteTarget(ctx context.Context, c
 	}
 	now := time.Now().UTC()
 	tariff, err := snapshot.Resolve(priceID, credential.BailianResponsesModel, credential.BailianResponsesChannel, now)
-	if err != nil || !slices.ContainsFunc(snapshot.Prices, func(price d.PublishedModelPrice) bool {
+	index := slices.IndexFunc(snapshot.Prices, func(price d.PublishedModelPrice) bool {
 		return price.ID == priceID && price.Version == tariff.PriceVersion && price.PlatformConnectionID == connection &&
 			price.Provider == "qwen" && price.Currency == "CNY" && price.Region == credential.BailianResponsesRegion &&
 			price.ServiceType == "standard-sync" && price.Image == nil && price.UsageVersion == aicapability.ReferenceTextTotalsV1
-	}) {
+	})
+	if err != nil || index < 0 {
 		return bailianVerificationTarget{}, d.ErrNeedsConfiguration
 	}
-	return bailianVerificationTarget{meta: meta, draftRevision: rev, priceID: priceID, tariff: tariff}, nil
+	price := snapshot.Prices[index]
+	return bailianVerificationTarget{meta: meta, draftRevision: rev, priceID: priceID, tariff: tariff,
+		priceFrom: price.EffectiveFrom.UTC(), priceUntil: price.EffectiveUntil.UTC()}, nil
 }
 
 func (s *PlatformChannels) bailianProbeTarget(ctx context.Context, connection, mode string) (bailianVerificationTarget, error) {
@@ -228,6 +234,17 @@ func (s *PlatformChannels) readBailianVerification(ctx context.Context, meta cre
 func (s *PlatformChannels) currentBailianVerificationView(ctx context.Context, meta credential.Metadata, rev d.Revision) BailianVerificationView {
 	view := bailianVerificationView(rev)
 	record := rev.Payload.BailianVerification
+	if s.SharedBailianVerification != nil {
+		if slot := sharedBailianSlot(record); slot != 0 {
+			if record.SharedAttempt.Pending != nil {
+				view.RecoveryAvailable = true
+			} else if target, err := s.bailianProbeTarget(ctx, meta.ConnectionID, record.Mode); err == nil &&
+				sharedBailianTargetMatches(record, target) {
+				view.Continuation = sharedBailianContinuation(slot)
+				view.Status = "checking"
+			}
+		}
+	}
 	if record.Mode != d.BailianProductPlanningVerificationMode || view.Status != "verified" || rev.ID == "" ||
 		record.ProbeVersion != d.BailianProductPlanningProbeVersion || record.SchemaSHA256 != bailianProductPlanningSchemaDigest() ||
 		!successfulPilotProbe(record.Normal) || record.Normal.RequestHash == "" || record.Capped != nil {
@@ -292,6 +309,9 @@ func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, ac
 func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, connection, actor string, credentialRevision int64, mode, reference string, generationV2 bool, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
 	if authorize == nil || !authorize(ctx) {
 		return BailianVerificationView{}, ErrModelQueryForbidden
+	}
+	if s.SharedBailianVerification != nil {
+		return s.verifySharedBailian(ctx, connection, actor, credentialRevision, mode, reference, generationV2, authorize)
 	}
 	if mode == d.BailianProductPlanningVerificationMode {
 		meta, err := s.bailianVerificationMetadata(ctx, connection)
