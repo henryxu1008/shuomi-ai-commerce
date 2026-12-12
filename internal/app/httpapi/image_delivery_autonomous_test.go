@@ -18,6 +18,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/stretchr/testify/require"
 )
@@ -272,4 +273,21 @@ func TestPublicImagePlanningKeepsSixOriginalsAndUsesFlareForTheGap(t *testing.T)
 		ID: gap.GoalID, SourceAssetIDs: gap.References, Recipe: &imageagent.ImageSlotRecipe{Composition: gap.Composition,
 			References: []imageagent.ImageSourceObservation{{AssetID: "original-1", SHA256: "original-digest"}}},
 	}}}, map[string]string{"original-1": "original-digest"}))
+}
+
+func TestDirectImagePlanningSpendPreservesLivePointDenial(t *testing.T) {
+	for _, example := range []struct {
+		cause error
+		want  aicapability.ErrorCategory
+	}{
+		{orgresource.ErrInsufficientBalance, aicapability.ErrorOrganizationPointBalance},
+		{orgresource.ErrMemberLimitExceeded, aicapability.ErrorMemberPointLimit},
+		{orgresource.ErrMemberLimitUnavailable, aicapability.ErrorMemberPointLimit},
+	} {
+		err := directImagePlanningSpendError(example.cause)
+		require.ErrorIs(t, err, example.cause)
+		require.Equal(t, example.want, aicapability.CategoryOf(err))
+	}
+	require.NoError(t, directImagePlanningSpendError(nil))
+	require.ErrorIs(t, directImagePlanningSpendError(context.Canceled), context.Canceled)
 }

@@ -106,11 +106,25 @@ func validateModelFact(row invocationRow) (aicapability.InvocationRecord, error)
 	return fact, nil
 }
 
-const InvocationBillingModeConstraint = "ai_invocations_billing_mode_check"
-const InvocationBillingModeCheck = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text])))"
+const (
+	InvocationBillingModeConstraint = "ai_invocations_billing_mode_check"
+	InvocationBillingModeCheck      = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text])))"
+	InvocationSettlementDueColumn   = "settlement_due_at"
+	InvocationSettlementDueIndex    = "idx_ai_invocations_settlement_due"
+)
 
 // Startup verifies a freshly installed schema. It never alters an old ledger.
 func VerifyModelPointInvocationSchema(ctx context.Context, db *gorm.DB) error {
+	return verifyModelPointInvocationColumns(ctx, db, false)
+}
+
+// VerifyModelPointInvocationStartupSchema accepts the current ledger and its
+// prepared direct-settlement extension. Neither shape enables new sends.
+func VerifyModelPointInvocationStartupSchema(ctx context.Context, db *gorm.DB) error {
+	return verifyModelPointInvocationColumns(ctx, db, true)
+}
+
+func verifyModelPointInvocationColumns(ctx context.Context, db *gorm.DB, allowDirect bool) error {
 	if db == nil {
 		return fmt.Errorf("model invocation database is required")
 	}
@@ -122,12 +136,20 @@ func VerifyModelPointInvocationSchema(ctx context.Context, db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
-	if len(columns) != len(stmt.Schema.DBNames) {
-		return fmt.Errorf("current model invocation schema has unexpected columns; verify invocation schema preparation")
-	}
 	present := make(map[string]bool, len(columns))
 	for _, column := range columns {
 		present[column.Name()] = true
+	}
+	direct := present[InvocationSettlementDueColumn]
+	expected := len(stmt.Schema.DBNames)
+	if allowDirect && direct && db.Dialector.Name() == "postgres" {
+		expected++
+		if err := verifyInvocationSettlementDue(ctx, db); err != nil {
+			return err
+		}
+	}
+	if len(columns) != expected {
+		return fmt.Errorf("current model invocation schema has unexpected columns; verify invocation schema preparation")
 	}
 	for _, name := range stmt.Schema.DBNames {
 		if !present[name] {
@@ -143,6 +165,35 @@ func VerifyModelPointInvocationSchema(ctx context.Context, db *gorm.DB) error {
 		if check != InvocationBillingModeCheck {
 			return fmt.Errorf("current invocation billing constraint differs")
 		}
+	}
+	return nil
+}
+
+func verifyInvocationSettlementDue(ctx context.Context, db *gorm.DB) error {
+	var prepared bool
+	err := db.WithContext(ctx).Raw(`
+SELECT EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_index i ON i.indrelid = a.attrelid
+    JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+    JOIN pg_catalog.pg_am am ON am.oid = c.relam
+    WHERE a.attrelid = pg_catalog.to_regclass('public.ai_invocations')
+      AND a.attname = ? AND a.attnum > 0 AND NOT a.attisdropped
+      AND a.atttypid = 'pg_catalog.timestamptz'::regtype AND a.atttypmod = -1
+      AND NOT a.attnotnull AND NOT a.atthasdef AND a.attidentity = '' AND a.attgenerated = ''
+      AND c.relname = ? AND am.amname = 'btree' AND i.indisvalid AND i.indisready
+      AND NOT i.indisunique AND NOT i.indisexclusion AND NOT i.indnullsnotdistinct
+      AND i.indnatts = 2 AND i.indnkeyatts = 2
+      AND pg_catalog.pg_get_indexdef(i.indexrelid,1,true) = 'settlement_due_at'
+      AND pg_catalog.pg_get_indexdef(i.indexrelid,2,true) = 'invocation_id'
+      AND pg_catalog.pg_get_expr(i.indpred,i.indrelid) = '(settlement_due_at IS NOT NULL)'
+)`, InvocationSettlementDueColumn, InvocationSettlementDueIndex).Scan(&prepared).Error
+	if err != nil {
+		return err
+	}
+	if !prepared {
+		return fmt.Errorf("prepared direct model settlement schema differs")
 	}
 	return nil
 }

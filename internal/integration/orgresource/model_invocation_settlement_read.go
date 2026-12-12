@@ -193,6 +193,10 @@ func (r *GormModelInvocationRepository) ReadProductImagePlanningSettlement(ctx c
 		fact.TextEstimate != (aicapability.TextEstimate{}) && (!fact.TextEstimate.AllowsInvocation(fact) || fact.ProviderRequestID == "") {
 		return 0, orgresource.ErrInvalidOwnerProof
 	}
+	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
+		receipt, err := r.readDirectModelSettlement(ctx, fact)
+		return receipt.Charged, err
+	}
 	points, noDispatch, err := modelPointTerminal(fact)
 	if err != nil || noDispatch || fact.TextEstimate.AllocationVersion == aicapability.ProductImageTrialAllocationV1 &&
 		points > fact.TextEstimate.CustomerMicropoints {

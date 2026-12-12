@@ -36,7 +36,42 @@ const (
 type autonomousImageRuntime struct {
 	app              *fullImageApplication
 	readExistingFill func(context.Context, asset.SourceSelection, asset.ManualImageReference) ([]byte, error)
-	inFlight         sync.Map
+	// Runtime wiring leaves this unset until both image consumers are admitted.
+	authorizeDirectPlanning func(context.Context, aicapability.InvocationRecord) error
+	inFlight                sync.Map
+}
+
+// The task entry and the worker are enabled together by the matching image
+// runtime configuration. A prepared invocation ledger alone enables recovery.
+func (r *autonomousImageRuntime) enableDirectPlanning(product *productAgentApplication) error {
+	if !r.available() || product == nil || !r.app.platformDefaultEnabled || r.app.imageTasks.agent != product {
+		return aiworkbench.ErrUnavailable
+	}
+	ledger, ok := product.config.Ledger.(interface{ DirectSettlementPrepared() bool })
+	if !ok || !ledger.DirectSettlementPrepared() {
+		return aiworkbench.ErrUnavailable
+	}
+	r.authorizeDirectPlanning = func(ctx context.Context, fact aicapability.InvocationRecord) error {
+		if !fact.AllowsDirectModelSettlement() || fact.Operation != aicapability.OperationProductImagePlanning {
+			return aiworkbench.ErrUnavailable
+		}
+		err := product.checkAgentModelPoints(ctx, agent.ExecutionIdentity{
+			OrganizationID: fact.TenantID, ActorID: fact.UserID, MemberID: fact.MemberID,
+		}, 1, orgresource.ErrInsufficientBalance)
+		return directImagePlanningSpendError(err)
+	}
+	return nil
+}
+
+func directImagePlanningSpendError(err error) error {
+	switch {
+	case errors.Is(err, orgresource.ErrInsufficientBalance):
+		return aicapability.NewError(aicapability.ErrorOrganizationPointBalance, "authorize_image_planning", err)
+	case errors.Is(err, orgresource.ErrMemberLimitExceeded), errors.Is(err, orgresource.ErrMemberLimitUnavailable):
+		return aicapability.NewError(aicapability.ErrorMemberPointLimit, "authorize_image_planning", err)
+	default:
+		return err
+	}
 }
 
 // Starting work does not depend on the browser staying open. The original
@@ -222,10 +257,19 @@ func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiwork
 			return aiworkbench.ImageTaskIntent{}, err
 		}
 	}
+	direct := r.authorizeDirectPlanning != nil && trial == nil && intent.Input.Consent.UseAvailablePoints &&
+		!intent.Input.Consent.ReusePriorPlanning && route.Profile.BailianProductVisionProfile() &&
+		generation.BindingID == routeconfig.PlatformGRSaiProductImageBinding
+	if direct {
+		pointCeiling = 0
+	}
 	intent.Version = aiworkbench.AutonomousImageTaskIntentVersion
 	intent.Autonomous = &aiworkbench.AutonomousImageExecution{PlatformPlanningDefault: route.Profile.ClientName == routeconfig.PlatformProductImagePlanningDefaultBinding, AvailablePointCeiling: pointCeiling,
 		ExistingFill: fill, GenerationKey: generationKey, Goals: goals, ProfileDigest: profileDigest,
 		ModeRevision: mode.Revision, Route: generation, ExpiresUnix: time.Now().Add(30 * time.Minute).Unix()}
+	if direct {
+		intent.Autonomous.SettlementVersion = imageagent.ImageGenerationDirectSettlementV1
+	}
 	if trial != nil {
 		intent.Autonomous.ExpiresUnix = min(intent.Autonomous.ExpiresUnix, trial.ExpiresUnix)
 	}
@@ -405,7 +449,7 @@ func quoteImagePlanning(input aicapability.TextInputIdentity, policyPoints int64
 }
 
 func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkbench.BusinessTask, intent aiworkbench.ImageTaskIntent, retry bool) error {
-	if intent.Autonomous.PriorPlanningTaskID != "" || retry && intent.Autonomous.ExistingFill != nil {
+	if intent.Autonomous.PriorPlanningTaskID != "" || retry && (intent.Autonomous.ExistingFill != nil || intent.Autonomous.UsesDirectSettlement()) {
 		return aiworkbench.ErrUnavailable
 	}
 	if err := r.checkPlanning(ctx, task, intent, retry); err != nil {
@@ -469,6 +513,13 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 			TokensRemaining: budget.Tokens, ModelCallsRemaining: 1,
 			CostMicrosRemaining: min(budget.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros),
 			PointsRemaining:     min(points, authorizedPoints, policyPoints)}}
+	if intent.Autonomous.UsesDirectSettlement() {
+		if r.authorizeDirectPlanning == nil {
+			return aiworkbench.ErrUnavailable
+		}
+		input.DirectImagePlanning, input.TaskBinding = true, task.ExecutionRequestDigest
+		input.TaskBudget, input.Budget = aicapability.TextTaskBudget{}, aicapability.TextBudgetRequest{}
+	}
 	if route.Profile.GRSaiPublicProductImageProfile() {
 		input.TaskBinding = task.ExecutionRequestDigest
 		input.Budget.AllocationVersion = aicapability.GRSaiPublicProductImageAllocationV1
@@ -533,7 +584,8 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 	}
 	executor := governed.Executor{Ledger: ledger, Resolve: r.app.imageTasks.plan.routes.Resolve, Admission: product.textAdmission,
 		BaseTransport: product.config.TextTransport, Logger: product.config.TextLogger,
-		Authorize: func(gateCtx context.Context, _ aicapability.TextInputIdentity) error { return check(gateCtx) }}
+		Authorize:                    func(gateCtx context.Context, _ aicapability.TextInputIdentity) error { return check(gateCtx) },
+		AuthorizeDirectImagePlanning: r.authorizeDirectPlanning}
 	_, err = executor.GenerateWithGates(ctx, input, quote, func(output string) error {
 		receipt := aiworkbench.ImagePlanningReceipt{Version: aiworkbench.ImagePlanningReceiptVersion,
 			InvocationID: receiptInvocationID, InputHash: quote.InputHash, IntentHash: task.ExecutionRequestDigest,
@@ -600,6 +652,12 @@ func (r *autonomousImageRuntime) settledPlanning(ctx context.Context, task aiwor
 			ctx = withPlatformImageRetryInvocation(ctx, task, intent)
 		}
 		invocationID = receipt.InvocationID
+	}
+	if intent.Autonomous.UsesDirectSettlement() {
+		fact, ok := r.imagePlanningInvocation(ctx, task, intent, invocationID)
+		if !ok || fact.SettlementVersion != aicapability.InvocationDirectSettlementV1 {
+			return 0, aiworkbench.ErrUnavailable
+		}
 	}
 	ctx = withPlatformImageInvocation(ctx, task, intent, invocationID)
 	return r.app.imageTasks.agent.points.ReadProductImagePlanningSettlement(ctx, task.Scope.OrganizationID, task.Scope.ActorID,
@@ -681,7 +739,7 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 			OriginalPublicationID: source.OriginalPublicationID, OriginalSnapshotVersion: source.OriginalVersion, EffectiveCatalogVersion: source.EffectiveVersion,
 			ApplyReceiptID: source.ApplyReceiptID, TargetPlatform: run.Plan.Set.Target.Platform}) ||
 		binding.PlatformTrial != (intent.Autonomous.ExpectedPlanningOutputVersion() == imageagent.ProductImageObservationPlanVersion) ||
-		binding.GenerationKey != intent.Autonomous.GenerationKey ||
+		binding.GenerationKey != intent.Autonomous.GenerationKey || binding.SettlementVersion != intent.Autonomous.SettlementVersion ||
 		binding.ExpiresUnix != intent.Autonomous.ExpiresUnix || run.Plan.Set.Route == nil || *run.Plan.Set.Route != intent.Autonomous.Route {
 		return imageagent.ErrCommandBlocked
 	}
@@ -703,10 +761,15 @@ func (r *autonomousImageRuntime) AuthorizeAutonomousImageRun(ctx context.Context
 		return imageagent.ErrCommandBlocked
 	}
 	spent, err := r.imagePlanningCostForTask(ctx, task, intent, receipt)
-	authorizedPoints := intent.AuthorizedImageMicropoints()
-	remaining, checkErr := imageagent.AutonomousRemainingImageBudget(authorizedPoints, authorizedPoints, spent, err == nil)
-	if checkErr != nil || remaining != binding.RemainingMicropoints {
+	if err != nil {
 		return imageagent.ErrCommandBlocked
+	}
+	if !binding.UsesDirectSettlement() {
+		authorizedPoints := intent.AuthorizedImageMicropoints()
+		remaining, err := imageagent.AutonomousRemainingImageBudget(authorizedPoints, authorizedPoints, spent, true)
+		if err != nil || remaining != binding.RemainingMicropoints {
+			return imageagent.ErrCommandBlocked
+		}
 	}
 	plan, err := receipt.DecodePlan(*intent.Autonomous)
 	if err != nil {
@@ -784,17 +847,21 @@ func (r *autonomousImageRuntime) startMissingImages(ctx context.Context, task ai
 	if intent.Autonomous.ExistingFill != nil {
 		return empty, imageagent.ErrCommandBlocked
 	}
-	authorizedPoints := intent.AuthorizedImageMicropoints()
-	remaining, err := imageagent.AutonomousRemainingImageBudget(authorizedPoints, authorizedPoints, spent, true)
-	if err != nil {
-		if intent.Input.Consent.UseAvailablePoints && spent >= authorizedPoints {
-			return empty, asset.ErrDeliveryPointsInsufficient
+	var remaining int64
+	if !intent.Autonomous.UsesDirectSettlement() {
+		authorizedPoints := intent.AuthorizedImageMicropoints()
+		var err error
+		remaining, err = imageagent.AutonomousRemainingImageBudget(authorizedPoints, authorizedPoints, spent, true)
+		if err != nil {
+			if intent.Input.Consent.UseAvailablePoints && spent >= authorizedPoints {
+				return empty, asset.ErrDeliveryPointsInsufficient
+			}
+			return empty, err
 		}
-		return empty, err
 	}
 	grant := imageagent.AutonomousImageGrant{PlatformTrial: intent.Autonomous.ExpectedPlanningOutputVersion() == imageagent.ProductImageObservationPlanVersion,
 		TaskID: task.ID, GenerationKey: intent.Autonomous.GenerationKey, IntentDigest: task.ExecutionRequestDigest, PlanOutputDigest: receipt.OutputDigest(),
-		RemainingMicropoints: remaining, ExpiresUnix: intent.Autonomous.ExpiresUnix}
+		RemainingMicropoints: remaining, ExpiresUnix: intent.Autonomous.ExpiresUnix, SettlementVersion: intent.Autonomous.SettlementVersion}
 	p, err := r.app.service.GetPreparedImageSet(ctx, imageagent.ImageSourceContextKind(intent.Input.Source.ContextKind), intent.Input.Source.ItemID, grant.RequestID())
 	var prepared imageagent.PreparedImageSet
 	if err == nil {
@@ -816,7 +883,7 @@ func (r *autonomousImageRuntime) startMissingImages(ctx context.Context, task ai
 	if prepared.Projection.Plan.Set.Autonomous == nil || *prepared.Projection.Plan.Set.Autonomous != grant {
 		return empty, imageagent.ErrRevisionConflict
 	}
-	if intent.Input.Consent.UseAvailablePoints && prepared.Projection.Run.ImageAdmission == nil {
+	if !grant.UsesDirectSettlement() && intent.Input.Consent.UseAvailablePoints && prepared.Projection.Run.ImageAdmission == nil {
 		member := agent.ExecutionIdentity{OrganizationID: task.Scope.OrganizationID, ActorID: task.Scope.ActorID, MemberID: intent.MemberID}
 		if err := r.app.imageTasks.agent.checkAgentModelPoints(ctx, member, prepared.Points, orgresource.ErrInsufficientBalance); err != nil {
 			return empty, err

@@ -8,6 +8,25 @@ import (
 
 var ErrInvalidInvocationUsage = errors.New("invalid successful invocation usage")
 
+// AllowsDirectModelSettlement limits the version to its admitted consumers.
+// The invocation and Resource owners both check the exact same scope.
+func (record InvocationRecord) AllowsDirectModelSettlement() bool {
+	if record.Operation == OperationProductContentDecision {
+		return true
+	}
+	if record.Operation != OperationProductImagePlanning || record.Capability != CapabilityProductImageAnalysis ||
+		record.AgentRunID != "" || record.BusinessTaskID == "" || record.ProviderID != "bailian" ||
+		record.ModelID != BailianProductVisionModel || !record.OfficialTariff.IsBailianProductVisionTariff() ||
+		record.PromptKey != ProductImageEvidenceSchemaVersion || record.PromptVersion != GRSaiPublicProductImagePromptVersion ||
+		record.InputHash == "" || record.PolicyVersion != record.OfficialTariff.PriceVersion || record.Currency != record.OfficialTariff.Currency {
+		return false
+	}
+	if record.Outcome == InvocationSucceeded || record.Outcome == InvocationUsageObservedFailed {
+		return record.ProviderRequestID != "" && record.OutputHash != ""
+	}
+	return true
+}
+
 // InvocationUsageSettler is the narrow adapter boundary from observed AI
 // facts to commercial usage accounting. It deliberately accepts no task or
 // generation counters.

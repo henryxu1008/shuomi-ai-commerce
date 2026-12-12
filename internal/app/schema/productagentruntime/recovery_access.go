@@ -21,6 +21,7 @@ func VerifyInvocationRecoveryRuntime(ctx context.Context, db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
+	ledger = existingInvocationContract(db.WithContext(ctx), ledger)
 	if err = verifyRelation(db.WithContext(ctx), ledger); err != nil {
 		return err
 	}

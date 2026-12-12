@@ -65,7 +65,7 @@ func (r *GormModelInvocationRepository) readFact(ctx context.Context, org, id st
 		return fact, orgresource.ErrInvalidOwnerProof
 	}
 	if fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
-		if fact.Operation != aicapability.OperationProductContentDecision || fact.BillingMode != aicapability.ModelPlatformPoints ||
+		if !fact.AllowsDirectModelSettlement() || fact.BillingMode != aicapability.ModelPlatformPoints ||
 			fact.TextEstimate != (aicapability.TextEstimate{}) || fact.ProviderRejectionProof != nil {
 			return fact, orgresource.ErrInvalidOwnerProof
 		}

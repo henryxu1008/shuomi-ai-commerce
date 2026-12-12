@@ -229,7 +229,7 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 			return nil, agent.ErrUnavailable
 		}
 	}
-	if err := aistore.VerifyModelPointInvocationSchema(ctx, cfg.RunDB); err != nil {
+	if err := aistore.VerifyModelPointInvocationStartupSchema(ctx, cfg.RunDB); err != nil {
 		return nil, err
 	}
 	for _, table := range []string{"product_agent_runs", "product_agent_tool_calls"} {

@@ -18,11 +18,31 @@ type directModelReceiptVerifier interface {
 // direct-debit schema. Existing running consumers keep their original recorder
 // until the approved cutover.
 func NewDirectSettlementInvocationRecorder(db *gorm.DB) (*GormInvocationRecorder, error) {
-	if db == nil || !db.Migrator().HasColumn(&invocationRow{}, "settlement_due_at") ||
-		!db.Migrator().HasIndex(&invocationRow{}, "idx_ai_invocations_settlement_due") {
+	if db == nil || !db.Migrator().HasColumn(&invocationRow{}, InvocationSettlementDueColumn) ||
+		!db.Migrator().HasIndex(&invocationRow{}, InvocationSettlementDueIndex) {
 		return nil, fmt.Errorf("direct model settlement schema is unavailable")
 	}
+	if db.Dialector.Name() == "postgres" {
+		if err := VerifyModelPointInvocationStartupSchema(context.Background(), db); err != nil {
+			return nil, err
+		}
+	}
 	return &GormInvocationRecorder{db: db, directSettlement: true}, nil
+}
+
+// NewStartupInvocationRecorder keeps recovery available when the ledger has
+// been explicitly prepared, independently of permission to send new work.
+func NewStartupInvocationRecorder(ctx context.Context, db *gorm.DB) (*GormInvocationRecorder, error) {
+	if err := VerifyModelPointInvocationStartupSchema(ctx, db); err != nil {
+		return nil, err
+	}
+	prepared := db.Dialector.Name() == "postgres" &&
+		db.WithContext(ctx).Migrator().HasColumn(&invocationRow{}, InvocationSettlementDueColumn)
+	return &GormInvocationRecorder{db: db, directSettlement: prepared}, nil
+}
+
+func (r *GormInvocationRecorder) DirectSettlementPrepared() bool {
+	return r != nil && r.directSettlement
 }
 
 func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, row invocationRow, dueAt *time.Time) (bool, error) {

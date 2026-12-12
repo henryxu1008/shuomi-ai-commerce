@@ -345,7 +345,10 @@ func execute() error {
 			}
 			if features.ProductAgent != nil && features.ProductAgent.Enabled {
 				p := features.ProductAgent
-				ledger := aistore.NewGormInvocationRecorder(features.ProductAgentDB)
+				ledger, err := aistore.NewStartupInvocationRecorder(ctx, features.ProductAgentDB)
+				if err != nil {
+					return nil, err
+				}
 				var operator *httpapi.TitlePilotOperator
 				if t := features.TitlePilot; t != nil {
 					operator = &httpapi.TitlePilotOperator{Host: t.Address(), BatchID: t.BatchID, OrganizationID: t.OrganizationID,

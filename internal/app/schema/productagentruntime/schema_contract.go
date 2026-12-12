@@ -26,6 +26,9 @@ func VerifyInvocationRelation(ctx context.Context, db *gorm.DB, owner string) er
 		return err
 	}
 	spec.Owner = owner
+	if owner == "product_agent_owner" {
+		spec = existingInvocationContract(db.WithContext(ctx), spec)
+	}
 	return verifyRelation(db.WithContext(ctx), spec)
 }
 
@@ -160,6 +163,22 @@ func invocationContract(db *gorm.DB) (relationContract, error) {
 	return spec, err
 }
 
+func existingInvocationContract(db *gorm.DB, current relationContract) relationContract {
+	if db.Migrator().HasColumn("ai_invocations", aistore.InvocationSettlementDueColumn) {
+		return invocationContractWithSettlement(current)
+	}
+	return current
+}
+
+func invocationContractWithSettlement(spec relationContract) relationContract {
+	spec.Columns = append(spec.Columns, columnContract{Name: aistore.InvocationSettlementDueColumn, Type: "timestamp with time zone"})
+	spec.Indexes = append(spec.Indexes, indexContract{
+		Name: aistore.InvocationSettlementDueIndex, Columns: []string{aistore.InvocationSettlementDueColumn, "invocation_id"},
+		Predicate: "(settlement_due_at IS NOT NULL)",
+	})
+	return spec
+}
+
 func invocationContractBeforeBilling(spec relationContract) relationContract {
 	spec.Columns = spec.Columns[:len(spec.Columns)-1]
 	spec.Checks = nil
@@ -223,7 +242,7 @@ func verifyRelation(db *gorm.DB, spec relationContract) error {
 		positionOK := actual.Position == i+1
 		// Only this appended capability can follow a dropped empty proof column.
 		// All original active columns retain their exact physical positions.
-		if spec.Name == "ai_invocations" && (expected.Name == "provider_rejection_proof_json" || expected.Name == "billing_mode") {
+		if spec.Name == "ai_invocations" && (expected.Name == "provider_rejection_proof_json" || expected.Name == "billing_mode" || expected.Name == aistore.InvocationSettlementDueColumn) {
 			positionOK = actual.Position >= i+1
 		}
 		defaultOK := actual.Default == expected.Default

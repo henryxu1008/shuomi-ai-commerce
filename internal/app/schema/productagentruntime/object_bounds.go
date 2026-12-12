@@ -59,7 +59,7 @@ func ownerGrantBounds(db *gorm.DB, role string) (map[string]configstore.RuntimeT
 		if err != nil {
 			return nil, err
 		}
-		targets = append(runGrants(ledger), projectStopGrants()...)
+		targets = append(runGrants(existingInvocationContract(db, ledger)), projectStopGrants()...)
 	case "product_review_runtime":
 		targets = reviewGrants()
 	case "model_route_config_writer":

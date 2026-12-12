@@ -40,6 +40,7 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 	require.NoError(t, err)
 	ledger := &recordingLedger{}
 	sends := 0
+	responseBody := body
 	e := singleImageExecutor(in, ledger, imageFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		sends++
 		require.Equal(t, endpoint+"/chat/completions", r.URL.String())
@@ -48,7 +49,7 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 		require.Contains(t, string(request), `"enable_thinking":false`)
 		require.Contains(t, string(request), `"response_format":{`)
 		require.NotContains(t, string(request), `"detail":"high"`)
-		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(responseBody))}, nil
 	}))
 	e.Resolve = func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
 		return QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: in.Profile, Endpoint: endpoint, APIKey: "synthetic-only",
@@ -76,6 +77,63 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 	_, err = run()
 	require.ErrorIs(t, err, ErrOutcomeUnknown)
 	require.Equal(t, 1, sends)
+
+	*ledger = recordingLedger{}
+	in.InvocationID = "direct-planning"
+	in.DirectImagePlanning = true
+	in.TaskBinding = strings.Repeat("a", 64)
+	in.Budget = aicapability.TextBudgetRequest{}
+	in.TaskBudget = aicapability.TextTaskBudget{}
+	quote, err = aicapability.QuoteText(in)
+	require.NoError(t, err)
+	gates := 0
+	_, err = run()
+	require.ErrorIs(t, err, ErrNotDispatched)
+	require.False(t, ledger.claimed)
+	e.AuthorizeDirectImagePlanning = func(_ context.Context, fact aicapability.InvocationRecord) error {
+		gates++
+		require.Equal(t, in.InvocationID, fact.InvocationID)
+		require.Equal(t, aicapability.InvocationDirectSettlementV1, fact.SettlementVersion)
+		require.False(t, ledger.reserved)
+		return nil
+	}
+	_, err = run()
+	require.NoError(t, err)
+	require.Equal(t, 1, gates)
+	require.Equal(t, 2, sends)
+	require.False(t, ledger.reserved)
+	require.Len(t, ledger.records, 2)
+	require.Equal(t, aicapability.InvocationDirectSettlementV1, ledger.records[1].SettlementVersion)
+	require.Equal(t, "synthetic-response", ledger.records[1].ProviderRequestID)
+
+	*ledger = recordingLedger{}
+	in.InvocationID = "direct-invalid-answer"
+	quote, err = aicapability.QuoteText(in)
+	require.NoError(t, err)
+	responseBody = strings.Replace(body, `"message":{"role"`, `"message":{"invalid":null,"role":false,"unused"`, 1)
+	_, err = run()
+	require.ErrorIs(t, err, ErrObservedInvalidSettled)
+	require.Len(t, ledger.records, 2)
+	require.Equal(t, aicapability.InvocationUsageObservedFailed, ledger.records[1].Outcome)
+	require.EqualValues(t, 4773, ledger.records[1].TotalTokens)
+	require.Equal(t, "synthetic-response", ledger.records[1].ProviderRequestID)
+	require.False(t, ledger.reserved)
+
+	*ledger = recordingLedger{}
+	in.InvocationID = "direct-remaining-funds-changed"
+	quote, err = aicapability.QuoteText(in)
+	require.NoError(t, err)
+	e.AuthorizeDirectImagePlanning = func(context.Context, aicapability.InvocationRecord) error {
+		return aicapability.NewError(aicapability.ErrorOrganizationPointBalance, "fixture", nil)
+	}
+	_, err = run()
+	require.ErrorIs(t, err, ErrNotDispatched)
+	require.Equal(t, aicapability.ErrorOrganizationPointBalance, aicapability.CategoryOf(err))
+	require.Len(t, ledger.records, 2)
+	require.True(t, ledger.records[1].NotSent())
+	require.Equal(t, aicapability.ErrorOrganizationPointBalance, ledger.records[1].ErrorCategory)
+	require.Equal(t, 3, sends)
+	require.False(t, ledger.reserved)
 }
 
 func TestBailianPlanningUsageRequiresCompleteNativeCounters(t *testing.T) {

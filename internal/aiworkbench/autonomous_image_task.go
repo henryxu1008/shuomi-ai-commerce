@@ -33,6 +33,7 @@ func (c AutonomousImageConsent) Valid() bool {
 
 type AutonomousImageExecution struct {
 	PlatformPlanningDefault bool                                 `json:"platformPlanningDefault,omitempty"`
+	SettlementVersion       string                               `json:"settlementVersion,omitempty"`
 	AvailablePointCeiling   int64                                `json:"availablePointCeiling,string,omitempty"`
 	ExistingFill            *imageagent.ProductImageExistingFill `json:"existingFill,omitempty"`
 	PriorPlanningTaskID     string                               `json:"priorPlanningTaskId,omitempty"`
@@ -61,7 +62,16 @@ func (i ImageTaskIntent) AuthorizedImageMicropoints() int64 {
 	return i.Input.Consent.MaximumMicropoints
 }
 
+func (a AutonomousImageExecution) UsesDirectSettlement() bool {
+	return a.SettlementVersion == imageagent.ImageGenerationDirectSettlementV1
+}
+
 func (a AutonomousImageExecution) valid(count int) bool {
+	if a.SettlementVersion != "" && (!a.UsesDirectSettlement() || a.AvailablePointCeiling != 0 ||
+		a.PlanningAdapterPolicy != aicapability.BailianProductVisionPolicy || !a.PlatformPlanningDefault ||
+		a.ExistingFill != nil || a.PriorPlanningTaskID != "") {
+		return false
+	}
 	_, modeErr := agentconfig.ParseModeRevision(a.ModeRevision)
 	basis := imageagent.ProductImagePlanningBasis{Goals: a.Goals, Originals: []imageagent.PlanningOriginal{{ID: "validate-goals"}}}
 	if len(a.Goals) != count || !basis.Valid() || modeErr != nil ||
