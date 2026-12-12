@@ -45,7 +45,8 @@ func (s *PlatformChannels) QualifyBailianAcquisitionTitle(ctx context.Context, b
 		return stopped, d.ErrUnavailable
 	}
 	tariff, err := s.storeRouteChoiceTariff(ctx, d.PublishedModelPrice{
-		ID: approval.PriceID, Version: profile.OfficialTariff.PriceVersion, Model: profile.ModelID, Provider: profile.ProviderID,
+		// The published Qwen tariff uses the model manufacturer, while the connection uses the Bailian channel provider.
+		ID: approval.PriceID, Version: profile.OfficialTariff.PriceVersion, Model: profile.ModelID, Provider: "qwen",
 		PlatformConnectionID: profile.ConnectionID, Channel: credential.BailianResponsesChannel,
 		Region: credential.BailianResponsesRegion, UsageVersion: profile.OfficialTariff.UsageVersion,
 	})

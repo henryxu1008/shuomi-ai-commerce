@@ -71,7 +71,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		// registering a new general-purpose or production route.
 		routeProfile.AdapterPolicyVersion = BailianResponsesPolicy
 	}
-	if e.Admission == nil || e.Resolve == nil || e.BaseTransport == nil || e.AuthorizeInvocation == nil ||
+	if e.Admission == nil || e.Resolve == nil || e.AuthorizeInvocation == nil ||
 		admission.Policy == nil || admission.AdmitSpend == nil || admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
 		p.BillingMode != aicapability.ModelPlatformPoints || !bailian && p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
 		bailian && admission.ValidateTerminal == nil ||
@@ -93,6 +93,13 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) ||
 		!sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: p, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return nil, errors.Join(ErrNotDispatched, err)
+	}
+	transport := e.BaseTransport
+	if transport == nil && bailianTitle && credential.IsRegisteredConnection(p.ConnectionID) {
+		transport = NewRegisteredChannelTransport()
+	}
+	if transport == nil {
+		return nil, ErrNotDispatched
 	}
 	policy, err := admission.Policy(ctx, metadata)
 	if err != nil || !policy.Valid() || policy.MaxInFlight != 1 {
@@ -182,13 +189,13 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	var usage ObservedUsage
 	if bailian {
 		var providerID string
-		message, usage, providerID, err = generateBailianNativeContentRound(ctx, config, limits, e.BaseTransport, messages, source, finalGate)
+		message, usage, providerID, err = generateBailianNativeContentRound(ctx, config, limits, transport, messages, source, finalGate)
 		fact.ProviderRequestID = providerID
 		if err == nil && len(message.ToolCalls) == 0 && !admission.ValidateTerminal(message.Content) {
 			err = ErrInvalid
 		}
 	} else {
-		message, usage, err = GenerateProductContentToolRound(ctx, config, limits, e.BaseTransport, messages, source, finalGate)
+		message, usage, err = GenerateProductContentToolRound(ctx, config, limits, transport, messages, source, finalGate)
 	}
 	if !claimed {
 		if errors.Is(err, ErrOutcomeUnknown) {

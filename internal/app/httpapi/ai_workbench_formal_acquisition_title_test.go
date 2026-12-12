@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -116,6 +117,17 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 		return
 	}
 	approve(approval)
+	route, err := app.agent.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org.OrganizationID, Operation: aicapability.OperationProductContentDecision})
+	require.NoError(t, err)
+	require.Equal(t, (aicapability.TextPurposeSpendLimits{}), route.TextPurposeSpendLimits)
+	connections, err := channels.Management.RegisteredConnections(ctx, credential.PlatformOwner)
+	require.NoError(t, err)
+	require.Len(t, connections, 1)
+	require.Equal(t, approval.Policy.Account, connections[0].Account)
+	_, err = channels.QualifyBailianAcquisitionTitle(ctx, *app.agent.config.BailianAcquisitionTitle, org.OrganizationID, approval.Profile)
+	require.NoError(t, err)
+	require.NotNil(t, app.agent.nativeWorkbenchTitle)
+	require.Contains(t, string(call("GET", chatPath, "", "", 200)), `"nativeAcquisitionTitleAvailable":true`)
 	var planned struct {
 		ProposalID string
 		Proposal   workbenchProposalCard
@@ -134,9 +146,12 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	if strings.HasSuffix(t.Name(), "/withdrawn") {
 		approve(qualification.BailianAcquisitionTitleApproval{})
 		var page struct{ Proposals []workbenchProposalCard }
-		require.NoError(t, json.Unmarshal(call("GET", chatPath, "", "", 200), &page))
+		current := call("GET", chatPath, "", "", 200)
+		require.NotContains(t, string(current), `"nativeAcquisitionTitleAvailable"`)
+		require.NoError(t, json.Unmarshal(current, &page))
 		require.Len(t, page.Proposals, 1)
 		require.False(t, page.Proposals[0].ExecutionAuthorized)
+		require.Equal(t, "TITLE_GENERATION_UNAVAILABLE", page.Proposals[0].ModeUnavailableReason)
 		call("POST", confirmPath, confirmation, "", 503)
 		_, found, err := app.store.LookupTask(ctx, org, opened.Conversation.ID, planned.ProposalID, confirmation)
 		require.NoError(t, err)
@@ -168,9 +183,43 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	require.NoError(t, db.Table("saas_organization_resource_operations").Where("organization_id=? AND operation_type LIKE 'model_point_%'", org.OrganizationID).
 		Pluck("operation_type", &pointOps).Error)
 	require.Equal(t, []string{"model_point_actual_finalize"}, pointOps)
+	var consumed int64
+	require.NoError(t, db.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'", org.OrganizationID).
+		Scan(&consumed).Error)
+	require.EqualValues(t, 50_000, consumed)
+	var reservations int64
+	require.NoError(t, db.Table("saas_organization_resource_reservations").Where("organization_id = ?", org.OrganizationID).Count(&reservations).Error)
+	require.Zero(t, reservations)
 	after := snapshotOwnedChannelPointLedger(t, db)
 	approve(qualification.BailianAcquisitionTitleApproval{})
 	require.Contains(t, string(call("POST", confirmPath, confirmation, "", 200)), confirmed.Task.ID)
+	taskPath := workbenchTaskBase + "/" + confirmed.Task.ID
+	var reopened struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(call("GET", taskPath, "", "", 200), &reopened))
+	require.True(t, reopened.Task.CanReview)
+	require.Len(t, reopened.Task.UsageReceipts, 1)
+	require.EqualValues(t, 30, reopened.Task.UsageReceipts[0].Tokens)
+	require.True(t, reopened.Task.UsageReceipts[0].UsageKnown)
+	require.True(t, reopened.Task.UsageReceipts[0].SettlementConfirmed)
+	var submitted struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(call("POST", taskPath+"/review", uuid.NewString(), "", 200), &submitted))
+	reviewPath := titleBasePath + "/" + submitted.Task.ReviewID
+	candidate := titleCall(t, server, "GET", reviewPath, org.ActorID, org.OrganizationID, "", "", 200)
+	require.Equal(t, "pending", candidate.State)
+	require.Nil(t, candidate.Receipt)
+	require.NotNil(t, candidate.Content)
+	require.Len(t, candidate.Content.After, 1)
+	require.Equal(t, "title", candidate.Content.After[0].Field)
+	require.Equal(t, "Synthetic Product B", candidate.Content.After[0].Value)
+	titleApply(t, server, candidate, uuid.NewString(), 409)
+	accepted := titleDecision(t, server, candidate, "accept", org.ActorID, "", 200)
+	applied := titleApply(t, server, accepted, uuid.NewString(), 200)
+	require.NotNil(t, applied.Receipt)
+	oldVersion, err := strconv.ParseUint(binding.CatalogVersion, 10, 64)
+	require.NoError(t, err)
+	require.Greater(t, applied.Receipt.ProductVersion, oldVersion)
+	reviewed := titleCall(t, server, "GET", reviewPath, org.ActorID, org.OrganizationID, "", "", 200)
+	require.Equal(t, applied.Receipt, reviewed.Receipt)
 	require.EqualValues(t, 1, calls.Load())
 	require.Equal(t, after, snapshotOwnedChannelPointLedger(t, db))
 }
@@ -202,7 +251,7 @@ func isAcquisitionTitleRetirementFixture(t *testing.T) bool {
 }
 
 func checkPendingLegacyAcquisitionTitleAtNativeCutover(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
-	acquisitionID string, calls *atomic.Int32,
+	acquisitionID string, calls, plannerCalls *atomic.Int32,
 ) {
 	t.Helper()
 	owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
@@ -229,27 +278,32 @@ func checkPendingLegacyAcquisitionTitleAtNativeCutover(t *testing.T, ctx context
 		},
 	})
 	require.NoError(t, err)
-	newLegacyProposal := func() (string, proposalResponse) {
+	newChat := func() string {
 		t.Helper()
 		create := workbenchCreateFixtureBody(t, server, owner.ActorID, owner.OrganizationID, aiworkbench.ScopeSelection{Kind: "general"}, false)
 		status, raw := request("POST", workbenchChatBase, uuid.NewString(), create)
 		require.Equal(t, 200, status, string(raw))
 		var made struct{ Conversation aiworkbench.Conversation }
 		require.NoError(t, json.Unmarshal(raw, &made))
-		path := workbenchChatBase + "/" + made.Conversation.ID
+		return made.Conversation.ID
+	}
+	newLegacyProposal := func() (string, proposalResponse) {
+		t.Helper()
+		id := newChat()
+		path := workbenchChatBase + "/" + id
 		key := uuid.NewString()
-		status, raw = request("POST", path+"/messages", key, string(message))
+		status, raw := request("POST", path+"/messages", key, string(message))
 		require.Equal(t, 200, status, string(raw))
 		var plan proposalResponse
 		require.NoError(t, json.Unmarshal(raw, &plan))
-		require.NotEmpty(t, plan.ProposalID)
+		require.NotEmpty(t, plan.ProposalID, "planner calls=%d body=%s", plannerCalls.Load(), raw)
 		command, err := app.store.GetCommand(ctx, owner, key)
 		require.NoError(t, err)
 		require.NotEmpty(t, command.PlannerInvocationID)
 		saved, err := app.store.GetProposal(ctx, owner, plan.ProposalID)
 		require.NoError(t, err)
 		require.False(t, saved.UsesNativeContentExecution())
-		return made.Conversation.ID, plan
+		return id, plan
 	}
 
 	oldChat, oldProposal := newLegacyProposal()
@@ -264,7 +318,18 @@ func checkPendingLegacyAcquisitionTitleAtNativeCutover(t *testing.T, ctx context
 	pendingChat, pendingProposal := newLegacyProposal()
 	pendingKey := uuid.NewString()
 	pendingPath := workbenchChatBase + "/" + pendingChat + "/proposals/" + pendingProposal.ProposalID + "/confirm"
-	initialCalls := calls.Load()
+	unsentChat, unsentKey := newChat(), uuid.NewString()
+	var oldMessage workbenchMessageBody
+	require.NoError(t, json.Unmarshal(message, &oldMessage))
+	input := oldMessage.input()
+	prepare, err := app.plan.Admission(ctx, owner, unsentChat, input)
+	require.NoError(t, err)
+	// Persist the original T0 and stop before the planner, as after process loss.
+	unsent, _, err := app.store.AppendUser(ctx, owner, unsentChat, unsentKey, input, prepare)
+	require.NoError(t, err)
+	require.Equal(t, aiworkbench.PlanningReadyToDispatch, unsent.State)
+	require.NotEmpty(t, unsent.PlannerInvocationID)
+	initialCalls, initialPlannerCalls := calls.Load(), plannerCalls.Load()
 	initialLedger := snapshotOwnedChannelPointLedger(t, db)
 	// Only a test stand-in for a deliberate selection. This exposes no operator
 	// configuration and leaves the runtime and payer unavailable.
@@ -275,6 +340,18 @@ func checkPendingLegacyAcquisitionTitleAtNativeCutover(t *testing.T, ctx context
 	require.Equal(t, 200, status, string(raw))
 	require.Contains(t, string(raw), original.Task.ID)
 	require.Equal(t, initialCalls, calls.Load())
+	require.Equal(t, initialPlannerCalls, plannerCalls.Load())
+	require.Equal(t, initialLedger, snapshotOwnedChannelPointLedger(t, db))
+
+	status, raw = request("POST", workbenchChatBase+"/"+unsentChat+"/messages", unsentKey, string(message))
+	require.Equal(t, 200, status, string(raw))
+	require.Contains(t, string(raw), unsent.UserMessageID)
+	require.Contains(t, string(raw), string(aiworkbench.PlanningFailedBeforeDispatch))
+	var invocationCount int64
+	require.NoError(t, db.Table("ai_invocations").Where("invocation_id=?", unsent.PlannerInvocationID).Count(&invocationCount).Error)
+	require.Zero(t, invocationCount)
+	require.Equal(t, initialCalls, calls.Load())
+	require.Equal(t, initialPlannerCalls, plannerCalls.Load())
 	require.Equal(t, initialLedger, snapshotOwnedChannelPointLedger(t, db))
 
 	status, raw = request("POST", pendingPath, pendingKey, "")
@@ -285,5 +362,6 @@ func checkPendingLegacyAcquisitionTitleAtNativeCutover(t *testing.T, ctx context
 	require.True(t, status == 409 || status == 503, "pending legacy proposal accepted: status=%d body=%s", status, raw)
 	require.False(t, found)
 	require.Equal(t, initialCalls, calls.Load())
+	require.Equal(t, initialPlannerCalls, plannerCalls.Load())
 	require.Equal(t, initialLedger, snapshotOwnedChannelPointLedger(t, db))
 }

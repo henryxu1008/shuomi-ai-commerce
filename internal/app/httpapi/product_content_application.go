@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"fmt"
-	"net/http"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -80,10 +79,6 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		route, err := routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision})
 		return route.Profile, err
 	}
-	transport := a.config.TextTransport
-	if a.config.BailianAcquisitionTitle != nil && transport == nil {
-		transport = http.DefaultTransport
-	}
 	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
 		route, err := routes.Resolve(ctx, input)
 		if err == nil && a.formalTitleSelected(input.OrganizationID) && agentconfig.BailianNativeTitleProfile(input.Profile) {
@@ -103,7 +98,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 			route.Profile = agentconfig.ScopedContentProfileForPrompt(route.Profile, input.Profile.PromptVersion)
 		}
 		return route, err
-	}, BaseTransport: transport, Authorize: func(ctx context.Context, input aicapability.TextInputIdentity) error {
+	}, BaseTransport: a.config.TextTransport, Authorize: func(ctx context.Context, input aicapability.TextInputIdentity) error {
 		if scheduledExecutionContext(ctx) {
 			return a.authorizeScheduledSend(ctx, input)
 		}

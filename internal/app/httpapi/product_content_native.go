@@ -24,8 +24,7 @@ import (
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-// Native title execution is assembled only with the isolated transport
-// injection and the original prepared Invocation owner.
+// A configured enterprise leaves the old title entry even while qualification is unavailable.
 func (a *productAgentApplication) formalTitleSelected(org string) bool {
 	return a.config.BailianAcquisitionTitle != nil && a.config.BailianAcquisitionTitle.OrganizationID == org
 }
@@ -208,6 +207,8 @@ func (a *aiWorkbenchApplication) nativeContentProposalCard(ctx context.Context, 
 	card.ExecutionProfileReady, card.ExecutionAuthorized = err == nil, err == nil
 	if errors.Is(err, agentconfig.ErrChanged) {
 		card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
+	} else if err != nil && p.ContextKind == "acquisition" && a.agent.formalTitleSelected(p.Scope.OrganizationID) {
+		card.ModeUnavailableReason = "TITLE_GENERATION_UNAVAILABLE"
 	}
 	return card
 }

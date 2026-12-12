@@ -336,7 +336,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		if !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "Synthetic product B") {
 			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, binding.ContextID)
 		}
-		if pilotScenario != "own content chat scheduled recovery" || !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "整理英文标题") {
+		if isAcquisitionTitleRetirementFixture(t) {
+			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, directContentFixtureMessage)
+		} else if pilotScenario != "own content chat scheduled recovery" || !strings.Contains(wire.Messages[len(wire.Messages)-1].Content, "整理英文标题") {
 			require.Contains(t, wire.Messages[len(wire.Messages)-1].Content, goal.Load())
 		}
 		if os.Getenv("CODEX_PRODUCT_CONTEXT_FIXTURE") == "1" {
@@ -532,7 +534,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return raw
 	}
 	if isAcquisitionTitleRetirementFixture(t) {
-		checkPendingLegacyAcquisitionTitleAtNativeCutover(t, actor, f.owner, app, server, operationID, calls)
+		checkPendingLegacyAcquisitionTitleAtNativeCutover(t, actor, f.owner, app, server, operationID, calls, planningCalls)
 		return
 	}
 	if usesFormalAcquisitionTitleFixture(t) {

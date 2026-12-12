@@ -559,6 +559,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     current?.businessScope?.kind === "general" && conversationStore.choice?.kind !== "store";
   const nativeDescription = nativeDescriptionAvailable && subject?.kind === "own_product" && parameters.description &&
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords && !templateId && !knowledgeBaseId;
+  const nativeAcquisitionTitleAvailable = canUse && contentTasks && newest?.nativeAcquisitionTitleAvailable === true &&
+    current?.businessScope?.kind === "general" && conversationStore.choice?.kind !== "store";
+  const nativeAcquisitionTitle = nativeAcquisitionTitleAvailable && subject?.kind === "acquisition" && titleOnly &&
+    parameters.targetLanguage === "en-US" && !templateId && !knowledgeBaseId;
   const canSpecifySellingPoints = (explicitOwnContent || nativeSellingPoints) && parameters.sellingPoints;
   const invalidSellingPoints = Boolean(canSpecifySellingPoints && sellingPointsCount &&
     (!/^[1-9][0-9]*$/.test(sellingPointsCount) || !Number.isSafeInteger(Number(sellingPointsCount))));
@@ -874,7 +878,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     projectOrCreationBlocksSend || !draftHydrated || messageChecked !== messageStorageKey || Boolean(messageRecoveryError) ||
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
     Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory);
-  const requiresPlanning = !pendingMessage && !canPlan && Boolean(subject) && !canSendChatTurn && !directCount && !(nativeDescription && !offerRecentHistory && !productHistoryOffer);
+  const requiresPlanning = !pendingMessage && !canPlan && Boolean(subject) && !canSendChatTurn && !directCount && !((nativeAcquisitionTitle || nativeDescription) && !offerRecentHistory && !productHistoryOffer);
   const showDirectContentAction = Boolean((explicitContentWithoutSellingPoints || nativeDescription) && !pendingMessage && !offerRecentHistory &&
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
@@ -1219,9 +1223,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {!pendingMessage && <Button type="button" variant="ghost" onClick={()=>setTextSkill(undefined)}>取消选用</Button>}
       </div>
     </Card> : null}
-    {current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
+    {current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || nativeAcquisitionTitleAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
       {contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
-      {contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||pilotOffer)?<ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onSubject={value=>{invalidateProposal();setSubject(value);}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null}
+      {contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer)?<ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onSubject={value=>{invalidateProposal();setSubject(value);}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null}
       {canSpecifySellingPoints ? (
         <label className={styles.promptLabel}>
           卖点条数（选填）
@@ -1277,6 +1281,8 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
   const ready=content?proposal.executionProfileReady:proposal.titleProfileReady;
   const trialState = proposal.contentVerificationState;
+  const titleUnavailable = proposal.modeUnavailableReason === "TITLE_GENERATION_UNAVAILABLE" ||
+    proposal.modeUnavailableReason === "PLANNING_FORMAT_RETIRED";
   const goalPreviewLength = 80;
   const requirements = proposal.userRequirements;
   const sellingPointsGoal = proposal.sellingPointsCount === undefined ? [] : Array.from(requirements?.join("\n") ?? proposal.goalSummary);
@@ -1305,9 +1311,14 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
       quote_only: "原试用记录可查看。如需生成，请从正常入口发起。",
       one_shot_ready: "原试用记录可查看。如需生成，请从正常入口发起。"
     })[trialState]}</p> : null}
-    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness !== "AVAILABLE" ? <p>执行模型需要配置；当前方案暂不能确认。</p> : null}
-    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
-    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && !proposal.executionAuthorized ? <p>{proposal.modeUnavailableReason==="EXECUTION_LIMITS_CHANGED"?"任务执行上限已变化，请重新提出方案。":"需要当前企业的执行权限；已有方案仍可查看。"}</p> : null}
+    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && !titleUnavailable && readiness !== "AVAILABLE" ? <p>执行模型需要配置；当前方案暂不能确认。</p> : null}
+    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && !titleUnavailable && readiness === "AVAILABLE" && !ready ? <p>提案的执行配置已变化，请重新提出方案。</p> : null}
+    {!confirmedTaskId && canUse && proposal.detailsAvailable && !trialState && !proposal.executionAuthorized ? <p>{
+      proposal.modeUnavailableReason === "EXECUTION_LIMITS_CHANGED" ? "任务执行上限已变化，请重新提出方案。" :
+      proposal.modeUnavailableReason === "TITLE_GENERATION_UNAVAILABLE" ? "当前企业暂时无法生成标题，原方案仍可查看。" :
+      proposal.modeUnavailableReason === "PLANNING_FORMAT_RETIRED" ? "此方案已停用。请在会话中重新提交标题需求。" :
+      "需要当前企业的执行权限，已有方案仍可查看。"
+    }</p> : null}
     {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;

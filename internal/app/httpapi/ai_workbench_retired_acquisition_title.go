@@ -27,6 +27,15 @@ func (a *aiWorkbenchApplication) retiredAcquisitionTitle(ctx context.Context, ow
 	if err != nil {
 		return false, err
 	}
-	direct, eligible := command.WorkScope.DirectSelection()
-	return eligible && direct == selection && command.WorkScope.TaskSelection.Subject.Kind == kind, nil
+	return legacyAcquisitionTitleWork(command.WorkScope, selection), nil
+}
+
+func (a *productAgentApplication) isFormalTitleSelection(org string, scope *aiworkbench.FrozenScope, work aiworkbench.WorkScope) bool {
+	return a.formalTitleSelected(org) && einoplanner.IsGeneralScopeWithoutStore(scope) && !scope.Scope.TrialQuoteOnly &&
+		legacyAcquisitionTitleWork(work, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true})
+}
+
+func legacyAcquisitionTitleWork(work aiworkbench.WorkScope, selection reviewproposal.ContentSelection) bool {
+	direct, eligible := work.DirectSelection()
+	return eligible && direct == selection && work.TaskSelection.Subject.Kind == "acquisition"
 }

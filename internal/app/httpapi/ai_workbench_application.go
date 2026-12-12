@@ -384,7 +384,11 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 	work := input.WorkScope()
-	nativeTitle := (p.agent.config.nativeTitle != nil || p.agent.formalTitleSelected(scope.OrganizationID)) && input.NativeTitleRequest() && !projectStep &&
+	formalTitle := p.agent.isFormalTitleSelection(scope.OrganizationID, frozen, work)
+	if formalTitle && !input.NativeTitleRequest() {
+		return nil, aiworkbench.ErrInvalid
+	}
+	nativeTitle := formalTitle || p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
 	nativeDescription := p.agent.config.nativeDescription != nil && input.NativeDescriptionRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
@@ -839,6 +843,14 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	}
 	if trial, err := p.workbench.isContentVerificationSuccessor(ctx, command.Scope, command.ConversationID); err != nil || trial {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	if p.agent.isFormalTitleSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
+		_, err := p.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		// Keep the original fact authoritative and never re-enter the old executor.
+		return aiworkbench.PlanTerminal{}, governed.ErrOutcomeUnknown
 	}
 	profile := modelSnapshot.Profile
 	planning, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
