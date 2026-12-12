@@ -21,6 +21,12 @@ func (m modelRoutePricingModule) serveBailianStoreRouteChoiceApproval(c *gin.Con
 	var err error
 	switch action {
 	case "store-route-choice-approval":
+		out["target"] = nil
+		if target := platform.Service.StoreRouteChoiceApprovalTarget; target != nil && target.Enabled && target.Valid() {
+			if version := d.StoreRouteChoiceApprovalVersion(*target); version != "" {
+				out["target"] = gin.H{"version": version, "approval": target}
+			}
+		}
 		revision, err = platform.Service.CurrentBailianStoreRouteChoiceApproval(ctx)
 		if errors.Is(err, d.ErrNotFound) {
 			out["revision"], out["result"] = d.NoRevision, d.BailianStoreRouteChoiceApproval{}
@@ -31,9 +37,10 @@ func (m modelRoutePricingModule) serveBailianStoreRouteChoiceApproval(c *gin.Con
 		revision, err = platform.Service.BailianStoreRouteChoiceApprovalReceipt(ctx, id.UserID, key)
 	case "store-route-choice-approval-publish":
 		var input struct {
-			ExpectedRevision string `json:"expectedRevision"`
-			ExpectedMemberID string `json:"expectedMemberId"`
-			Enabled          *bool  `json:"enabled"`
+			ExpectedRevision      string `json:"expectedRevision"`
+			ExpectedMemberID      string `json:"expectedMemberId"`
+			ExpectedTargetVersion string `json:"expectedTargetVersion,omitempty"`
+			Enabled               *bool  `json:"enabled"`
 		}
 		if !platformDecode(c, &input, func() string { return input.ExpectedMemberID }, id) {
 			return
@@ -44,7 +51,7 @@ func (m modelRoutePricingModule) serveBailianStoreRouteChoiceApproval(c *gin.Con
 		}
 		token := requestBearerToken(c.GetHeader("Authorization"))
 		revision, err = platform.Service.PublishBailianStoreRouteChoiceApproval(ctx, id.UserID, key, input.ExpectedRevision,
-			*input.Enabled, func(ctx context.Context) error {
+			*input.Enabled, input.ExpectedTargetVersion, func(ctx context.Context) error {
 				if !m.platformChannelWriteAllowed(ctx, id, token) {
 					return errModelRouteForbidden
 				}
@@ -55,7 +62,11 @@ func (m modelRoutePricingModule) serveBailianStoreRouteChoiceApproval(c *gin.Con
 		modelRouteFailure(c, err)
 		return
 	}
-	out["revision"], out["result"] = revision.ID, revision.Payload.BailianStoreRouteChoiceApproval
+	approval := revision.Payload.BailianStoreRouteChoiceApproval
+	out["revision"], out["result"] = revision.ID, approval
+	if action != "store-route-choice-approval" && approval.Enabled {
+		out["targetVersion"] = d.StoreRouteChoiceApprovalVersion(*approval)
+	}
 	c.JSON(http.StatusOK, out)
 }
 

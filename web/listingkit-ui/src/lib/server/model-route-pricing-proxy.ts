@@ -1,7 +1,7 @@
 import {z} from "zod";
 import {publicSearchEndpoint} from "../contracts/web-search";
 import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,
- selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader} from "../contracts/platform-model-channels";
+ selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,storeRouteChoiceApprovalPath} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -19,6 +19,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const url=new URL(request.url),path=url.pathname.slice("/api/model-route-pricing".length),parts=path.slice(1).split("/"),family=parts[0],op=parts[1]??"current",credentials=family==="connections",write=request.method==="POST",publish=write&&(credentials?parts[2]==="commands":op==="publish"),platform=family==="platform-prices";
  const managed=family==="managed-channels"?managedChannelRoute(path,request.method):null;
  const flow=selectionEndpoint(parts,request.method);
+ const purposeApproval="/"+family===storeRouteChoiceApprovalPath;
  const publicSearch=publicSearchEndpoint(parts,request.method);
  const fxControl=platform&&write&&parts.length===3&&op==="automatic-fx"&&["start","prepare"].includes(parts[2]),uncertain=publish||fxControl||!!flow?.input||!!managed?.input||!!publicSearch?.input;
  const modelQuery=credentials&&write&&parts.length===3&&parts[2]==="model-query"&&routeFact.safeParse(parts[1]).success;
@@ -58,7 +59,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   }else if(op!=="history"||url.searchParams.getAll(k).length!==1||(k==="cursor"?!routeFact.safeParse(v).success:k==="limit"?!/^[1-9][0-9]?$/.test(v)||Number(v)>50:true))return routeFailure(400,"INVALID");
  }
  if(write&&!hasTrustedSameOriginWrite(request))return routeFailure(403,"FORBIDDEN");
- if((modelQuery||write&&(publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
+ if((modelQuery||write&&(purposeApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
  const cookies=(request.headers.get("cookie")??"").split(";").map(v=>v.trim()).filter(v=>v.startsWith(WORKBENCH_COOKIE_NAME+"="));let org="";
  try{if(cookies.length===1)org=decodeURIComponent(cookies[0].slice(WORKBENCH_COOKIE_NAME.length+1))}catch{}
  if(!routeFact.safeParse(org).success||org!==request.headers.get("X-Expected-Organization-ID"))return routeFailure(409,"ORGANIZATION_CONTEXT_CHANGED");
@@ -109,6 +110,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
     const expectedReference=body?JSON.parse(body).verificationReference:requestedVerification;
     if(result?.mode!==sellerMode||(expectedReference&&result.verificationReference!==expectedReference))throw new Error();
    }
+   if(purposeApproval&&body&&parsed.targetVersion!==JSON.parse(body).expectedTargetVersion)throw new Error();
    if(body&&"reference" in parsed){
     const sent=JSON.parse(body);
     if(JSON.stringify(parsed.reference)!==JSON.stringify(sent.reference)||("purpose" in parsed&&parsed.purpose!==sent.purpose))throw new Error();

@@ -6,7 +6,7 @@ import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint} from "@/lib/contracts/platform-model-channels";
+import {currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,storeRouteChoiceApprovalConfirmation,storeRouteChoiceApprovalReceipt} from "@/lib/contracts/platform-model-channels";
 import {openAIQueryModel} from "@/lib/contracts/channel-credentials";
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
@@ -14,7 +14,9 @@ import {AccountDialog} from "./account-dialog";
 import {BailianVerification} from "./bailian-verification";
 import styles from "./model-route-pricing.module.css";
 
-const intentSchema=z.strictObject({key:z.uuid(),receiptPath:z.string().max(260)});
+const intentSchema=z.strictObject({
+ key:z.uuid(),receiptPath:z.string().max(260),approval:storeRouteChoiceApprovalConfirmation.optional(),
+});
 const operationLabels:Record<string,string>={
  aiworkbench_chat_plan:"硕米 Chat",
  aiworkbench_project_plan:"生成项目计划",
@@ -38,7 +40,7 @@ const explanation:Record<string,string>={
  PRICE_OR_FX_NOT_APPLICABLE:"适用参考价或汇率暂不可用。",
 };
 
-function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(receiptPath:string)=>Promise<unknown>,family:string,
+function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(receiptPath:string,result:unknown)=>Promise<unknown>,family:string,
  needsConfiguration="渠道暂不可选，请重新读取状态并查看原因。") {
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["channel-configuration",family,member],intentSchema,{storage:"session"});
  const active=useRef<AbortController|null>(null);
@@ -53,14 +55,19 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
   setBusy(true);
   setMessage("");
   try {
-   await modelRouteRequest(scope,path,endpoint.output as z.ZodType<unknown>,body===undefined?{signal:controller.signal}:{
+   const result=await modelRouteRequest(scope,path,endpoint.output as z.ZodType<unknown>,body===undefined?{signal:controller.signal}:{
     method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json","Idempotency-Key":intent.key},
     body:JSON.stringify(body),
    });
    if(controller.signal.aborted)return;
+   if(intent.approval){
+    const receipt=storeRouteChoiceApprovalReceipt.parse(result);
+    if(receipt.requestKey!==intent.key||receipt.targetVersion!==intent.approval.expectedTargetVersion)
+     throw new ModelRouteError("OUTCOME_UNKNOWN");
+   }
    pending.clear(intent);
    setMessage("已保存。");
-   try {await onSaved(intent.receiptPath)} catch {setMessage("本次已保存，当前状态暂时无法确认。")}
+   try {await onSaved(intent.receiptPath,result)} catch {setMessage("本次已保存，当前状态暂时无法确认。")}
   } catch(error) {
    if(controller.signal.aborted)return;
    const code=error instanceof ModelRouteError?error.code:"UNAVAILABLE";
@@ -77,14 +84,82 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
  }
  function send(path:string,receiptPrefix:string,body:object) {
   if(!pending.ready||pending.error||pending.command||active.current||!member)return;
-  const key=crypto.randomUUID(),intent={key,receiptPath:receiptPrefix+key};
   try {
+   const key=crypto.randomUUID();
+   const approval=path===storeRouteChoiceApprovalPath+"/publish"?storeRouteChoiceApprovalConfirmation.parse(body):undefined;
+   const intent={key,receiptPath:receiptPrefix+key,approval};
    pending.persist(intent);
    return run(intent,path,{...body,expectedMemberId:member});
   } catch {setMessage("暂无法记录本次操作，请重新打开页面。")}
  }
  const verify=()=>{if(pending.command)void run(pending.command,pending.command.receiptPath)};
  return {blocked:!pending.ready||pending.error||!!pending.command||busy, message, hasPending:!!pending.command, verify, send, busy};
+}
+
+export function PlatformStoreRouteChoiceApproval({scope,member,organizationName,canPublish,disabled}:{
+ scope:ModelRouteScope;member:string;organizationName:string;canPublish:boolean;disabled:boolean;
+}) {
+ const path=storeRouteChoiceApprovalPath;
+ const current=useQuery({
+  queryKey:["model-services",scope,"store-route-choice-approval"],
+  queryFn:({signal})=>modelRouteRequest(scope,path,currentStoreRouteChoiceApproval,{signal}),
+  retry:false,gcTime:0,
+ });
+ const [confirmation,setConfirmation]=useState<{revision:string;target:NonNullable<z.infer<typeof currentStoreRouteChoiceApproval>["target"]>}>();
+ const [receipt,setReceipt]=useState<z.infer<typeof storeRouteChoiceApprovalReceipt>>();
+ const launchButton=useRef<HTMLButtonElement>(null);
+ const command=useConfigurationCommand(scope,member,async(_path,result)=>{
+  setReceipt(storeRouteChoiceApprovalReceipt.parse(result));
+  const refreshed=await current.refetch();
+  if(refreshed.error)throw refreshed.error;
+ },"store-route-choice-approval","用途条件或参考价已变化，请重新读取。");
+ const view=current.isError?undefined:current.data;
+ const target=view?.target;
+ const stale=confirmation&&(confirmation.revision!==view?.revision||confirmation.target.version!==target?.version);
+ const blocked=disabled||!member||command.blocked||current.isFetching||!view;
+ const organization=(id:string)=>id===scope.organizationId?organizationName:id;
+
+ return <Card className={styles.panel} aria-label="Chat 用途批准">
+  <h2>普通 Chat 用途批准</h2>
+  <p>发布后记录该企业的店铺范围判断用途。真实模型发送需要另外启用。</p>
+  {current.isError?<p role="alert">暂时无法读取用途批准状态。</p>:!view?<p role="status">正在读取用途批准…</p>:
+   <p>{view.result.enabled?`当前批准适用企业：${organization(view.result.organizationId)}`:
+    view.revision==="NONE"?"尚未发布用途批准。":"当前用途批准已撤回。"}</p>}
+  {target&&<p>待发布范围：{organization(target.approval.organizationId)} · 北京百炼 {target.approval.model}</p>}
+  {view&&!target&&<p>平台尚未配置可发布的用途范围。</p>}
+  <div className={styles.actions}>
+   <Button variant="outline" disabled={disabled||current.isFetching} onClick={()=>void current.refetch()}>重新读取</Button>
+   {canPublish&&target&&view&&<Button ref={launchButton} disabled={blocked}
+    onClick={()=>setConfirmation({revision:view.revision,target})}>发布用途批准</Button>}
+   {command.hasPending&&<Button disabled={disabled||command.busy} onClick={command.verify}>查询本次发布结果</Button>}
+  </div>
+  {command.message&&<p role="status">{command.message}</p>}
+  {receipt&&<section aria-label="本次用途批准发布回执">
+   <h3>发布回执</h3>
+   <dl><dt>批准版本</dt><dd className="break-all">{receipt.revision}</dd>
+    <dt>请求编号</dt><dd className="break-all">{receipt.requestKey}</dd>
+    <dt>适用企业</dt><dd>{organization(receipt.result.organizationId)}</dd></dl>
+  </section>}
+  {confirmation&&<AccountDialog title="确认发布用途批准" onClose={()=>setConfirmation(undefined)} returnFocusRef={launchButton}>
+   <dl><dt>适用企业</dt><dd>{organization(confirmation.target.approval.organizationId)}</dd>
+    <dt>用途</dt><dd>普通 Chat 的店铺范围判断</dd>
+    <dt>模型</dt><dd>北京百炼 {confirmation.target.approval.model}</dd>
+    <dt>平台渠道编号</dt><dd className="break-all">{confirmation.target.approval.connectionId}</dd>
+    <dt>参考价版本</dt><dd className="break-all">{confirmation.target.approval.priceVersion}</dd>
+    <dt>有效期至（北京时间）</dt><dd><time dateTime={confirmation.target.approval.validUntil}>{
+     new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Shanghai"}).format(new Date(confirmation.target.approval.validUntil))
+    }</time></dd></dl>
+   {stale&&<p role="alert">用途范围或当前批准已更新，请重新确认。</p>}
+   <div className={styles.actions}>
+    <Button variant="outline" onClick={()=>setConfirmation(undefined)}>取消</Button>
+    <Button disabled={!canPublish||blocked||!!stale} onClick={()=>{
+     void command.send(path+"/publish",path+"/receipts/",{expectedRevision:confirmation.revision,
+      expectedTargetVersion:confirmation.target.version,enabled:true});
+     setConfirmation(undefined);
+    }}>确认发布</Button>
+   </div>
+  </AccountDialog>}
+ </Card>;
 }
 
 function ChoiceDetails({option}:{option:ModelOption}) {

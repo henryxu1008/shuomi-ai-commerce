@@ -38,6 +38,29 @@ const platformProductImageDefault = z.discriminatedUnion("enabled",[
 export const currentPlatformProductImageDefault = z.strictObject({...context,revision:routeFact,result:platformProductImageDefault});
 const platformProductImagePublish = z.strictObject({expectedMemberId:routeFact,expectedRevision:routeFact,default:platformProductImageDefault});
 const platformProductImageReceipt = z.strictObject({...receipt,revision:routeFact,result:platformProductImageDefault});
+export const storeRouteChoiceApprovalPath = "/platform-store-route-choice";
+const approvalTargetVersion = z.string().regex(/^[0-9a-f]{64}$/);
+const storeRouteChoiceApproval = z.strictObject({
+ enabled:z.literal(true), organizationId:routeFact,
+ operation:z.literal("aiworkbench_store_route"), capability:z.literal("decision"),
+ model:z.literal("decision-model"), region:z.literal("cn-beijing"), adapter:z.literal("bailian-systemone"), usageVersion:z.literal("bailian-systemone-input-v1"),
+ connectionId:uc, credentialVersion:routeFact, endpointDigest:approvalTargetVersion, account:routeFact,
+ priceId:routeFact, priceVersion:routeFact, validUntil:z.iso.datetime({offset:true}),
+});
+const inactiveStoreRouteChoiceApproval = z.strictObject({enabled:z.literal(false),validUntil:z.literal("0001-01-01T00:00:00Z").optional()});
+export const currentStoreRouteChoiceApproval = z.strictObject({
+ ...context, revision:routeFact,
+ result:z.discriminatedUnion("enabled",[storeRouteChoiceApproval,inactiveStoreRouteChoiceApproval]),
+ target:z.strictObject({version:approvalTargetVersion,approval:storeRouteChoiceApproval}).nullable(),
+});
+export const storeRouteChoiceApprovalConfirmation = z.strictObject({
+ expectedRevision:routeFact,expectedTargetVersion:approvalTargetVersion,enabled:z.literal(true),
+});
+const publishStoreRouteChoiceApproval = storeRouteChoiceApprovalConfirmation.extend({expectedMemberId:routeFact});
+export const storeRouteChoiceApprovalReceipt = z.strictObject({
+ ...receipt,revision:routeFact,targetVersion:approvalTargetVersion,result:storeRouteChoiceApproval,
+});
+
 const platformCredential = z.union(credentialInput.options.map(option=>option.extend({expectedMemberId:routeFact})));
 const platformCredentialReceipt = z.strictObject({...receipt,result:credentialReceipt.shape.receipt.refine(r=>r.organizationId===platformOwner)});
 const bailianUsage = z.strictObject({inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative(),referenceCostMicros:z.number().int().nonnegative()});
@@ -109,6 +132,11 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (get && length === 2) return {output:currentTextChoice};
   if (post && length === 3 && second === "select") return {input:selectTextChoice,output:textChoiceReceipt};
   if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:textChoiceReceipt,receiptKey:third};
+ }
+ if ("/"+family === storeRouteChoiceApprovalPath) {
+  if (get && length===1) return {output:currentStoreRouteChoiceApproval};
+  if (post && length===2 && first==="publish") return {input:publishStoreRouteChoiceApproval,output:storeRouteChoiceApprovalReceipt};
+  if (get && length===3 && first==="receipts" && routeFact.safeParse(second).success) return {output:storeRouteChoiceApprovalReceipt,receiptKey:second};
  }
  if (family === "platform-product-image-default" || family === "platform-product-image-grsai" || family === "platform-product-image-planning-default") {
   if (get && length === 1) return {output:currentPlatformProductImageDefault};

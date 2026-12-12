@@ -1,7 +1,9 @@
 package routeconfig
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -26,6 +28,17 @@ type BailianStoreRouteChoiceApproval struct {
 	PriceID           string                  `json:"priceId,omitempty"`
 	PriceVersion      string                  `json:"priceVersion,omitempty"`
 	ValidUntil        time.Time               `json:"validUntil,omitempty"`
+}
+
+// StoreRouteChoiceApprovalVersion binds a published or previewed approval to its complete target.
+func StoreRouteChoiceApprovalVersion(approval BailianStoreRouteChoiceApproval) string {
+	approval.ValidUntil = approval.ValidUntil.UTC()
+	facts, err := json.Marshal(approval)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(facts)
+	return hex.EncodeToString(digest[:])
 }
 
 func BailianStoreRouteChoiceApprovalScope() Scope {

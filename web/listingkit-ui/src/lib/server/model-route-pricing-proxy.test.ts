@@ -258,3 +258,56 @@ it("requires an explicit reset and validates the returned image purpose",async()
  fetch.mockResolvedValueOnce(Response.json(receipt));
  expect((await proxyModelRoutePricing(request(command,{},path),"token","maintainer")).status).toBe(200);
 });
+
+const purposeApproval = {
+ enabled: true, organizationId: "org-a", operation: "aiworkbench_store_route", capability: "decision",
+ model: "decision-model", region: "cn-beijing", adapter: "bailian-systemone", usageVersion: "bailian-systemone-input-v1",
+ connectionId: "uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1", credentialVersion: "channel-credential-v1:"+"a".repeat(64),
+ endpointDigest: "b".repeat(64), account: "beijing-payer", priceId: "beijing-systemone", priceVersion: "published-price-v1",
+ validUntil: "2027-01-01T00:00:00Z",
+};
+const purposePath = "/platform-store-route-choice";
+const purposeVersion = "c".repeat(64);
+
+it("forwards the original authenticated purpose approval, then verifies the original receipt key", async () => {
+ const fetch = vi.fn();
+ vi.stubGlobal("fetch", fetch);
+ const input = {expectedRevision:"NONE",expectedMemberId:"member",expectedTargetVersion:purposeVersion,enabled:true};
+ fetch.mockResolvedValueOnce(Response.json({organizationId:"org-a",revision:"NONE",result:{enabled:false,validUntil:"0001-01-01T00:00:00Z"},
+  target:{version:purposeVersion,approval:purposeApproval}}));
+ const current = await proxyModelRoutePricing(request(undefined,{},purposePath,"GET"),"token","maintainer");
+ expect(current.status).toBe(200);
+ expect((await current.json()).target.approval.organizationId).toBe("org-a");
+
+ const response = {organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"approval-v1",targetVersion:purposeVersion,result:purposeApproval};
+ fetch.mockResolvedValueOnce(Response.json({...response,targetVersion:"d".repeat(64)}));
+ const mismatched = await proxyModelRoutePricing(request(input,{},purposePath+"/publish"),"token","maintainer");
+ expect(await mismatched.json()).toEqual({code:"OUTCOME_UNKNOWN"});
+
+ fetch.mockResolvedValueOnce(Response.json(response));
+ const published = await proxyModelRoutePricing(request(input,{},purposePath+"/publish"),"token","maintainer");
+ expect(published.status).toBe(200);
+ expect(fetch.mock.calls[2][0]).toBe("http://localhost:9000/api/v1/model-route-pricing"+purposePath+"/publish");
+ expect(new Headers(fetch.mock.calls[2][1].headers).get("Authorization")).toBe("Bearer token");
+ expect(new Headers(fetch.mock.calls[2][1].headers).get("Idempotency-Key")).toBe("original");
+ expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual(input);
+
+ fetch.mockResolvedValueOnce(Response.json({...response,actorId:"wrong-actor"}));
+ expect((await proxyModelRoutePricing(request(undefined,{},purposePath+"/receipts/original","GET"),"token","maintainer")).status).toBe(502);
+ fetch.mockResolvedValueOnce(Response.json(response));
+ const receipt = await proxyModelRoutePricing(request(undefined,{},purposePath+"/receipts/original","GET"),"token","maintainer");
+ expect(await receipt.json()).toEqual(response);
+});
+
+it("rejects untrusted purpose approval writes before they reach the native owner", async () => {
+ const fetch = vi.fn();
+ vi.stubGlobal("fetch", fetch);
+ const post = purposePath+"/publish";
+ const input = {expectedRevision:"NONE",expectedMemberId:"member",expectedTargetVersion:purposeVersion,enabled:true};
+ expect((await proxyModelRoutePricing(request(input,{Origin:"https://other.test"},post),"token","maintainer")).status).toBe(403);
+ expect((await proxyModelRoutePricing(request(input,{purpose:"prefetch"},post),"token","maintainer")).status).toBe(403);
+ expect((await proxyModelRoutePricing(request({...input,organizationId:"other-org"},{},post),"token","maintainer")).status).toBe(400);
+ expect((await proxyModelRoutePricing(request({...input,expectedTargetVersion:undefined},{},post),"token","maintainer")).status).toBe(400);
+ expect((await proxyModelRoutePricing(request({...input,enabled:false},{},post),"token","maintainer")).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+});

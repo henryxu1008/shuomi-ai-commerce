@@ -18,7 +18,7 @@ import styles from "./model-route-pricing.module.css";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration,type PlatformTextPriceTarget} from "./model-channel-configuration";
+import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration,PlatformStoreRouteChoiceApproval,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 const defaults:RouteInput["selection"]={schemaVersion:1,unitVersion:"ai-micropoint-v1",defaultChannel:"openai-direct",text:{id:"openai-mini",version:"approved-default-v1"},image:{id:"openai-flare",version:"approved-default-v1"},multimodal:{id:"openai-mini",version:"approved-default-v1"}};
@@ -99,7 +99,7 @@ export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterp
  </ConsolePage>;
 }
 
-type ModelSettingsArea = "enterprise" | "platform-text" | "platform-images" | "platform-multimodal" | "platform-prices" | "credentials" | "search";
+type ModelSettingsArea = "enterprise" | "platform-text" | "platform-images" | "platform-multimodal" | "platform-prices" | "platform-choice-approval" | "credentials" | "search";
 type ModelDestination = { area: ModelSettingsArea; category?: ModelServiceCategory; model?: ModelOption };
 const settingsKey = (scope: ModelRouteScope) => ["model-services",scope] as const;
 
@@ -173,6 +173,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    { id: "platform-multimodal", label: "多模态理解", available: platform },
    { id: "platform-images", label: "生图与图片编辑", available: platform },
    { id: "platform-prices", label: "参考价格与汇率", available: platform },
+   { id: "platform-choice-approval", label: "Chat 用途批准", available: platform },
    { id: "search", label: "搜索服务", available: searchAvailable.data===true||!!searchPending.command||searchPending.error||navigation?.category==="search"||platform&&platformSection==="search" },
  ] as const;
  const availableAreas = areas.filter(item => item.available);
@@ -198,7 +199,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      {availableAreas.length > 1 && <div className={styles.tabs} role="group" aria-label="配置区域">
        {availableAreas.map(item => <Button key={item.id} variant="ghost" aria-pressed={area === item.id} disabled={blocked} onClick={() => setDestination({area:item.id})}>{item.label}</Button>)}
      </div>}
-     {platform&&<p className={styles.scope}>适用范围：平台共用</p>}
+     {platform&&area!=="platform-choice-approval"&&<p className={styles.scope}>适用范围：平台共用</p>}
      {configure&&<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>}
      {context.error&&!configure&&<Button variant="outline" disabled={checking} onClick={()=>void refresh()}>重新读取状态</Button>}
    </div>
@@ -220,6 +221,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
        : area==="platform-images"||area==="platform-multimodal"?<PlatformChannelConfiguration key={area} scope={scope} member={context.effectiveMemberId??""}
           imagePurpose={area==="platform-images"?"generation":"planning"} disabled={blocked} onSaved={()=>refresh(true)}
           onManageImagePrices={()=>openSettings({area:"platform-prices"})}/>
+       : area==="platform-choice-approval"?<PlatformStoreRouteChoiceApproval scope={scope} member={context.effectiveMemberId??""}
+          organizationName={name} canPublish={canMaintain} disabled={blocked}/>
        : area==="platform-text"?<PlatformChannelConfiguration key="platform-channels" scope={scope} member={context.effectiveMemberId??""}
           organizations={context.organizations} disabled={blocked} onSaved={()=>refresh(true)}
           renderTextPrice={(target,onSaved,onClose)=><OfficialPriceEditor key={target?`${target.platformConnectionId}:${target.model}`:"price-status"}

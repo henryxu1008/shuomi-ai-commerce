@@ -130,7 +130,7 @@ func (f storeChoiceClaimFixture) ClaimSharedPlatformDispatch(ctx context.Context
 }
 
 func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChannels) (
-	func(string, string, string, bool, int) string, *atomic.Bool,
+	func(string, string, string, bool, int) string, func(string, string, routefacts.BailianStoreRouteChoiceApproval), *atomic.Bool,
 ) {
 	t.Helper()
 	const maintainer, actor, member = "platform-org", "maintainer", "platform-member"
@@ -162,8 +162,27 @@ func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChann
 	for _, route := range module.selectionRoutes() {
 		router.Handle(route.Method, route.Path, route.Handler)
 	}
-	return func(key, expected, member string, enabled bool, status int) string {
-		body, err := json.Marshal(map[string]any{"expectedRevision": expected, "expectedMemberId": member, "enabled": enabled})
+	read := func(path string, dest any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, modelRouteBase+"/platform-store-route-choice"+path, nil)
+		req.Header.Set("Authorization", "Bearer fixture-platform-token")
+		reply := httptest.NewRecorder()
+		router.ServeHTTP(reply, req)
+		require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
+		require.NoError(t, json.Unmarshal(reply.Body.Bytes(), dest))
+	}
+	publish := func(key, expected, member string, enabled bool, status int) string {
+		input := map[string]any{"expectedRevision": expected, "expectedMemberId": member, "enabled": enabled}
+		if enabled {
+			var preview struct {
+				Target *struct{ Version string }
+			}
+			read("", &preview)
+			if preview.Target != nil {
+				input["expectedTargetVersion"] = preview.Target.Version
+			}
+		}
+		body, err := json.Marshal(input)
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, modelRouteBase+"/platform-store-route-choice/publish", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -176,14 +195,33 @@ func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChann
 			return ""
 		}
 		var result struct {
-			Revision string
-			Result   routefacts.BailianStoreRouteChoiceApproval
+			Revision      string
+			TargetVersion string
+			Result        routefacts.BailianStoreRouteChoiceApproval
 		}
 		require.NoError(t, json.Unmarshal(reply.Body.Bytes(), &result))
 		require.Equal(t, enabled, result.Result.Enabled)
 		require.NotEmpty(t, result.Revision)
+		if enabled {
+			require.Equal(t, input["expectedTargetVersion"], result.TargetVersion)
+		}
 		return result.Revision
-	}, live
+	}
+	readReceipt := func(key, revision string, approval routefacts.BailianStoreRouteChoiceApproval) {
+		t.Helper()
+		var receipt struct {
+			ActorID, OrganizationID, RequestKey, Revision, TargetVersion string
+			Result                                                       routefacts.BailianStoreRouteChoiceApproval
+		}
+		read("/receipts/"+key, &receipt)
+		require.Equal(t, maintainer, receipt.OrganizationID)
+		require.Equal(t, actor, receipt.ActorID)
+		require.Equal(t, key, receipt.RequestKey)
+		require.Equal(t, revision, receipt.Revision)
+		require.Equal(t, routefacts.StoreRouteChoiceApprovalVersion(approval), receipt.TargetVersion)
+		require.Equal(t, approval, receipt.Result)
+	}
+	return publish, readReceipt, live
 }
 
 type storeChoiceFixtureLostReceipt struct {
@@ -361,7 +399,7 @@ func TestStoreRouteChoiceApprovalInConversationOnly(t *testing.T) {
 
 	checkChatStaysClosed()
 	target := choiceApprovalFixture("B", meta, priceID, priceVersion, now.Add(time.Hour))
-	publish, live := storeChoiceApprovalRequests(t, channels)
+	publish, readReceipt, live := storeChoiceApprovalRequests(t, channels)
 	live.Store(true)
 	publish(uuid.NewString(), routefacts.NoRevision, "platform-member", true, http.StatusServiceUnavailable)
 
@@ -407,10 +445,7 @@ func TestStoreRouteChoiceApprovalInConversationOnly(t *testing.T) {
 	publish(uuid.NewString(), approvalID, "platform-member", true, http.StatusConflict)
 
 	// Read the original receipt even after the credential and price have changed.
-	receipt, err := channels.BailianStoreRouteChoiceApprovalReceipt(ctx, "maintainer", key)
-	require.NoError(t, err)
-	require.Equal(t, approvalID, receipt.ID)
-	require.Equal(t, target, *receipt.Payload.BailianStoreRouteChoiceApproval)
+	readReceipt(key, approvalID, target)
 	withdrawalID := publish(uuid.NewString(), approvalID, "platform-member", false, http.StatusOK)
 	withdrawn, err := channels.CurrentBailianStoreRouteChoiceApproval(ctx)
 	require.NoError(t, err)
@@ -717,7 +752,7 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne, intentO
 			var live *atomic.Bool
 			target := choiceApprovalFixture("B", authority.metadata, binding.PriceID, binding.SystemOne.PriceVersion, binding.ValidUntil)
 			parent.config.PlatformChannels.StoreRouteChoiceApprovalTarget = &target
-			publishApproval, live = storeChoiceApprovalRequests(t, parent.config.PlatformChannels)
+			publishApproval, _, live = storeChoiceApprovalRequests(t, parent.config.PlatformChannels)
 			key := uuid.NewString()
 			publishApproval(key, routefacts.NoRevision, approvalMember, true, http.StatusForbidden)
 			_, err := parent.config.PlatformChannels.CurrentBailianStoreRouteChoiceApproval(ctx)
