@@ -64,8 +64,12 @@ func (m modelRoutePricingModule) serveBailianStoreRouteChoiceApproval(c *gin.Con
 	}
 	approval := revision.Payload.BailianStoreRouteChoiceApproval
 	out["revision"], out["result"] = revision.ID, approval
-	if action != "store-route-choice-approval" && approval.Enabled {
-		out["targetVersion"] = d.StoreRouteChoiceApprovalVersion(*approval)
+	if action != "store-route-choice-approval" {
+		if approval.Enabled {
+			out["targetVersion"] = d.StoreRouteChoiceApprovalVersion(*approval)
+		} else if revision.Parent != d.NoRevision {
+			out["parentRevision"] = revision.Parent
+		}
 	}
 	c.JSON(http.StatusOK, out)
 }

@@ -130,7 +130,7 @@ func (f storeChoiceClaimFixture) ClaimSharedPlatformDispatch(ctx context.Context
 }
 
 func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChannels) (
-	func(string, string, string, bool, int) string, func(string, string, routefacts.BailianStoreRouteChoiceApproval), *atomic.Bool,
+	func(string, string, string, bool, int) string, func(string, string, string, routefacts.BailianStoreRouteChoiceApproval), *atomic.Bool,
 ) {
 	t.Helper()
 	const maintainer, actor, member = "platform-org", "maintainer", "platform-member"
@@ -195,30 +195,38 @@ func storeChoiceApprovalRequests(t *testing.T, channels *qualified.PlatformChann
 			return ""
 		}
 		var result struct {
-			Revision      string
-			TargetVersion string
-			Result        routefacts.BailianStoreRouteChoiceApproval
+			Revision       string
+			ParentRevision string
+			TargetVersion  string
+			Result         routefacts.BailianStoreRouteChoiceApproval
 		}
 		require.NoError(t, json.Unmarshal(reply.Body.Bytes(), &result))
 		require.Equal(t, enabled, result.Result.Enabled)
 		require.NotEmpty(t, result.Revision)
 		if enabled {
 			require.Equal(t, input["expectedTargetVersion"], result.TargetVersion)
+		} else {
+			require.Equal(t, expected, result.ParentRevision)
 		}
 		return result.Revision
 	}
-	readReceipt := func(key, revision string, approval routefacts.BailianStoreRouteChoiceApproval) {
+	readReceipt := func(key, revision, parent string, approval routefacts.BailianStoreRouteChoiceApproval) {
 		t.Helper()
 		var receipt struct {
-			ActorID, OrganizationID, RequestKey, Revision, TargetVersion string
-			Result                                                       routefacts.BailianStoreRouteChoiceApproval
+			ActorID, OrganizationID, RequestKey, Revision, TargetVersion, ParentRevision string
+			Result                                                                       routefacts.BailianStoreRouteChoiceApproval
 		}
 		read("/receipts/"+key, &receipt)
 		require.Equal(t, maintainer, receipt.OrganizationID)
 		require.Equal(t, actor, receipt.ActorID)
 		require.Equal(t, key, receipt.RequestKey)
 		require.Equal(t, revision, receipt.Revision)
-		require.Equal(t, routefacts.StoreRouteChoiceApprovalVersion(approval), receipt.TargetVersion)
+		require.Equal(t, parent, receipt.ParentRevision)
+		if approval.Enabled {
+			require.Equal(t, routefacts.StoreRouteChoiceApprovalVersion(approval), receipt.TargetVersion)
+		} else {
+			require.Empty(t, receipt.TargetVersion)
+		}
 		require.Equal(t, approval, receipt.Result)
 	}
 	return publish, readReceipt, live
@@ -402,6 +410,9 @@ func TestStoreRouteChoiceApprovalInConversationOnly(t *testing.T) {
 	publish, readReceipt, live := storeChoiceApprovalRequests(t, channels)
 	live.Store(true)
 	publish(uuid.NewString(), routefacts.NoRevision, "platform-member", true, http.StatusServiceUnavailable)
+	publish(uuid.NewString(), routefacts.NoRevision, "platform-member", false, http.StatusConflict)
+	_, err = channels.CurrentBailianStoreRouteChoiceApproval(ctx)
+	require.ErrorIs(t, err, routefacts.ErrNotFound)
 
 	channels.StoreRouteChoiceApprovalTarget = &target
 	live.Store(false)
@@ -445,8 +456,17 @@ func TestStoreRouteChoiceApprovalInConversationOnly(t *testing.T) {
 	publish(uuid.NewString(), approvalID, "platform-member", true, http.StatusConflict)
 
 	// Read the original receipt even after the credential and price have changed.
-	readReceipt(key, approvalID, target)
-	withdrawalID := publish(uuid.NewString(), approvalID, "platform-member", false, http.StatusOK)
+	readReceipt(key, approvalID, "", target)
+	channels.StoreRouteChoiceApprovalTarget = nil
+	publish(uuid.NewString(), approvalID, "platform-member", true, http.StatusServiceUnavailable)
+	withdrawalKey := uuid.NewString()
+	live.Store(false)
+	publish(withdrawalKey, approvalID, "platform-member", false, http.StatusForbidden)
+	live.Store(true)
+	withdrawalID := publish(withdrawalKey, approvalID, "platform-member", false, http.StatusOK)
+	require.Equal(t, withdrawalID, publish(withdrawalKey, approvalID, "platform-member", false, http.StatusOK))
+	readReceipt(withdrawalKey, withdrawalID, approvalID, routefacts.BailianStoreRouteChoiceApproval{})
+	readReceipt(key, approvalID, "", target)
 	withdrawn, err := channels.CurrentBailianStoreRouteChoiceApproval(ctx)
 	require.NoError(t, err)
 	require.Equal(t, withdrawalID, withdrawn.ID)

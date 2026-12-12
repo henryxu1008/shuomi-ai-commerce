@@ -53,13 +53,33 @@ export const currentStoreRouteChoiceApproval = z.strictObject({
  result:z.discriminatedUnion("enabled",[storeRouteChoiceApproval,inactiveStoreRouteChoiceApproval]),
  target:z.strictObject({version:approvalTargetVersion,approval:storeRouteChoiceApproval}).nullable(),
 });
-export const storeRouteChoiceApprovalConfirmation = z.strictObject({
+const storeRouteChoicePublication = z.strictObject({
  expectedRevision:routeFact,expectedTargetVersion:approvalTargetVersion,enabled:z.literal(true),
 });
-const publishStoreRouteChoiceApproval = storeRouteChoiceApprovalConfirmation.extend({expectedMemberId:routeFact});
-export const storeRouteChoiceApprovalReceipt = z.strictObject({
+const storeRouteChoiceWithdrawal = z.strictObject({
+ expectedRevision:routeFact.refine(value=>value!=="NONE"),enabled:z.literal(false),
+});
+export const storeRouteChoiceApprovalConfirmation = z.discriminatedUnion("enabled",[
+ storeRouteChoicePublication,storeRouteChoiceWithdrawal,
+]);
+export const publishStoreRouteChoiceApproval = z.discriminatedUnion("enabled",[
+ storeRouteChoicePublication.extend({expectedMemberId:routeFact}),storeRouteChoiceWithdrawal.extend({expectedMemberId:routeFact}),
+]);
+const storeRouteChoicePublicationReceipt = z.strictObject({
  ...receipt,revision:routeFact,targetVersion:approvalTargetVersion,result:storeRouteChoiceApproval,
 });
+const storeRouteChoiceWithdrawalReceipt = z.strictObject({
+ ...receipt,revision:routeFact,parentRevision:storeRouteChoiceWithdrawal.shape.expectedRevision,result:inactiveStoreRouteChoiceApproval,
+});
+export const storeRouteChoiceApprovalReceipt = z.union([storeRouteChoicePublicationReceipt,storeRouteChoiceWithdrawalReceipt]);
+export function matchesStoreRouteChoiceApprovalReceipt(
+ result:z.infer<typeof storeRouteChoiceApprovalReceipt>,
+ confirmation:z.infer<typeof storeRouteChoiceApprovalConfirmation>,
+) {
+ return confirmation.enabled
+  ? "targetVersion" in result&&result.targetVersion===confirmation.expectedTargetVersion
+  : "parentRevision" in result&&result.parentRevision===confirmation.expectedRevision;
+}
 
 const platformCredential = z.union(credentialInput.options.map(option=>option.extend({expectedMemberId:routeFact})));
 const platformCredentialReceipt = z.strictObject({...receipt,result:credentialReceipt.shape.receipt.refine(r=>r.organizationId===platformOwner)});

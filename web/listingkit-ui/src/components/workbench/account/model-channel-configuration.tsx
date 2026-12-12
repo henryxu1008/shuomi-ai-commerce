@@ -6,7 +6,9 @@ import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,storeRouteChoiceApprovalConfirmation,storeRouteChoiceApprovalReceipt} from "@/lib/contracts/platform-model-channels";
+import {currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
+ storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,storeRouteChoiceApprovalConfirmation,storeRouteChoiceApprovalReceipt,
+ matchesStoreRouteChoiceApprovalReceipt} from "@/lib/contracts/platform-model-channels";
 import {openAIQueryModel} from "@/lib/contracts/channel-credentials";
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
@@ -62,7 +64,7 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
    if(controller.signal.aborted)return;
    if(intent.approval){
     const receipt=storeRouteChoiceApprovalReceipt.parse(result);
-    if(receipt.requestKey!==intent.key||receipt.targetVersion!==intent.approval.expectedTargetVersion)
+    if(receipt.requestKey!==intent.key||!matchesStoreRouteChoiceApprovalReceipt(receipt,intent.approval))
      throw new ModelRouteError("OUTCOME_UNKNOWN");
    }
    pending.clear(intent);
@@ -93,7 +95,8 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
   } catch {setMessage("暂无法记录本次操作，请重新打开页面。")}
  }
  const verify=()=>{if(pending.command)void run(pending.command,pending.command.receiptPath)};
- return {blocked:!pending.ready||pending.error||!!pending.command||busy, message, hasPending:!!pending.command, verify, send, busy};
+ return {blocked:!pending.ready||pending.error||!!pending.command||busy, message, hasPending:!!pending.command,
+  pendingApproval:pending.command?.approval, verify, send, busy};
 }
 
 export function PlatformStoreRouteChoiceApproval({scope,member,organizationName,canPublish,disabled}:{
@@ -105,9 +108,15 @@ export function PlatformStoreRouteChoiceApproval({scope,member,organizationName,
   queryFn:({signal})=>modelRouteRequest(scope,path,currentStoreRouteChoiceApproval,{signal}),
   retry:false,gcTime:0,
  });
- const [confirmation,setConfirmation]=useState<{revision:string;target:NonNullable<z.infer<typeof currentStoreRouteChoiceApproval>["target"]>}>();
+ type ApprovalView=z.infer<typeof currentStoreRouteChoiceApproval>;
+ type ApprovedTarget=Extract<ApprovalView["result"],{enabled:true}>;
+ const [confirmation,setConfirmation]=useState<
+  {revision:string;approval:ApprovedTarget;action:"publish";targetVersion:string}
+  |{revision:string;approval:ApprovedTarget;action:"withdraw"}
+ >();
  const [receipt,setReceipt]=useState<z.infer<typeof storeRouteChoiceApprovalReceipt>>();
- const launchButton=useRef<HTMLButtonElement>(null);
+ const publishButton=useRef<HTMLButtonElement>(null);
+ const withdrawButton=useRef<HTMLButtonElement>(null);
  const command=useConfigurationCommand(scope,member,async(_path,result)=>{
   setReceipt(storeRouteChoiceApprovalReceipt.parse(result));
   const refreshed=await current.refetch();
@@ -115,7 +124,9 @@ export function PlatformStoreRouteChoiceApproval({scope,member,organizationName,
  },"store-route-choice-approval","用途条件或参考价已变化，请重新读取。");
  const view=current.isError?undefined:current.data;
  const target=view?.target;
- const stale=confirmation&&(confirmation.revision!==view?.revision||confirmation.target.version!==target?.version);
+ const activeApproval=view?.result.enabled?view.result:undefined;
+ const stale=confirmation&&(confirmation.revision!==view?.revision||
+  confirmation.action==="publish"&&confirmation.targetVersion!==target?.version);
  const blocked=disabled||!member||command.blocked||current.isFetching||!view;
  const organization=(id:string)=>id===scope.organizationId?organizationName:id;
 
@@ -129,34 +140,41 @@ export function PlatformStoreRouteChoiceApproval({scope,member,organizationName,
   {view&&!target&&<p>平台尚未配置可发布的用途范围。</p>}
   <div className={styles.actions}>
    <Button variant="outline" disabled={disabled||current.isFetching} onClick={()=>void current.refetch()}>重新读取</Button>
-   {canPublish&&target&&view&&<Button ref={launchButton} disabled={blocked}
-    onClick={()=>setConfirmation({revision:view.revision,target})}>发布用途批准</Button>}
-   {command.hasPending&&<Button disabled={disabled||command.busy} onClick={command.verify}>查询本次发布结果</Button>}
+   {canPublish&&target&&view&&<Button ref={publishButton} disabled={blocked}
+    onClick={()=>setConfirmation({revision:view.revision,action:"publish",approval:target.approval,targetVersion:target.version})}>发布用途批准</Button>}
+   {canPublish&&activeApproval&&view&&<Button ref={withdrawButton} variant="outline" disabled={blocked}
+    onClick={()=>setConfirmation({revision:view.revision,action:"withdraw",approval:activeApproval})}>撤回用途批准</Button>}
+   {command.hasPending&&<Button disabled={disabled||command.busy} onClick={command.verify}>
+    {command.pendingApproval?.enabled===false?"查询本次撤回结果":"查询本次发布结果"}</Button>}
   </div>
   {command.message&&<p role="status">{command.message}</p>}
-  {receipt&&<section aria-label="本次用途批准发布回执">
-   <h3>发布回执</h3>
+  {receipt&&<section aria-label="本次用途批准回执">
+   <h3>{receipt.result.enabled?"发布回执":"撤回回执"}</h3>
    <dl><dt>批准版本</dt><dd className="break-all">{receipt.revision}</dd>
     <dt>请求编号</dt><dd className="break-all">{receipt.requestKey}</dd>
-    <dt>适用企业</dt><dd>{organization(receipt.result.organizationId)}</dd></dl>
+    {receipt.result.enabled&&<><dt>适用企业</dt><dd>{organization(receipt.result.organizationId)}</dd></>}</dl>
   </section>}
-  {confirmation&&<AccountDialog title="确认发布用途批准" onClose={()=>setConfirmation(undefined)} returnFocusRef={launchButton}>
-   <dl><dt>适用企业</dt><dd>{organization(confirmation.target.approval.organizationId)}</dd>
+  {confirmation&&<AccountDialog title={confirmation.action==="publish"?"确认发布用途批准":"确认撤回用途批准"}
+   onClose={()=>setConfirmation(undefined)} returnFocusRef={confirmation.action==="publish"?publishButton:withdrawButton}>
+   {confirmation.action==="withdraw"&&<p>撤回后，该用途不能发起新的模型请求，已有请求和账务记录仍可查询。</p>}
+   <dl><dt>适用企业</dt><dd>{organization(confirmation.approval.organizationId)}</dd>
     <dt>用途</dt><dd>普通 Chat 的店铺范围判断</dd>
-    <dt>模型</dt><dd>北京百炼 {confirmation.target.approval.model}</dd>
-    <dt>平台渠道编号</dt><dd className="break-all">{confirmation.target.approval.connectionId}</dd>
-    <dt>参考价版本</dt><dd className="break-all">{confirmation.target.approval.priceVersion}</dd>
-    <dt>有效期至（北京时间）</dt><dd><time dateTime={confirmation.target.approval.validUntil}>{
-     new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Shanghai"}).format(new Date(confirmation.target.approval.validUntil))
+    <dt>模型</dt><dd>北京百炼 {confirmation.approval.model}</dd>
+    <dt>平台渠道编号</dt><dd className="break-all">{confirmation.approval.connectionId}</dd>
+    <dt>参考价版本</dt><dd className="break-all">{confirmation.approval.priceVersion}</dd>
+    <dt>有效期至（北京时间）</dt><dd><time dateTime={confirmation.approval.validUntil}>{
+     new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Shanghai"}).format(new Date(confirmation.approval.validUntil))
     }</time></dd></dl>
    {stale&&<p role="alert">用途范围或当前批准已更新，请重新确认。</p>}
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setConfirmation(undefined)}>取消</Button>
     <Button disabled={!canPublish||blocked||!!stale} onClick={()=>{
-     void command.send(path+"/publish",path+"/receipts/",{expectedRevision:confirmation.revision,
-      expectedTargetVersion:confirmation.target.version,enabled:true});
+     const input=confirmation.action==="publish"
+      ? {expectedRevision:confirmation.revision,expectedTargetVersion:confirmation.targetVersion,enabled:true}
+      : {expectedRevision:confirmation.revision,enabled:false};
+     void command.send(path+"/publish",path+"/receipts/",input);
      setConfirmation(undefined);
-    }}>确认发布</Button>
+    }}>{confirmation.action==="publish"?"确认发布":"确认撤回"}</Button>
    </div>
   </AccountDialog>}
  </Card>;
