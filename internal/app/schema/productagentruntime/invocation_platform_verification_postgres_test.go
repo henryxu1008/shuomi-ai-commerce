@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/stretchr/testify/require"
 )
@@ -44,7 +45,13 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 		Currency: "CNY", CNYMicrosPerCurrencyUnit: 1_000_000,
 		Rates: aicapability.OfficialModelRates{InputText: 1_000_000, OutputText: 1_000_000},
 	}
+	connection := aicapability.ScopedCommandID("uc-", "probe-fixture", "maintainer-org", "administrator", "fixture-command")
 	probe := aicapability.InvocationRecord{
+		PlatformVerification: &aicapability.PlatformVerificationEvidence{
+			Reference:    routeconfig.BailianShortTaskVerificationScope(connection, "fixture-credential").Capability,
+			ConnectionID: connection, ClaimRevision: "initial-cas-revision", Account: "fixture-same-payer",
+			EndpointSHA: strings.Repeat("d", 64), PriceID: "original-price-id",
+		},
 		InvocationID: "probe-normal", TenantID: "maintainer-org", UserID: "administrator", MemberID: "real-maintainer-grant",
 		Operation: "platform.model.verification", Capability: "platform.model.verification",
 		BillingMode: "platform_verification", ProviderID: "bailian", ModelID: tariff.Model,
@@ -94,16 +101,40 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 	product.InvocationID, product.AgentRunID = "ordinary-call", "original-run"
 	product.TenantID, product.UserID, product.MemberID = "enterprise", "buyer", "buyer-grant"
 	product.Operation, product.Capability = aicapability.OperationProductContentDecision, aicapability.CapabilityProductEnrichText
+	product.PlatformVerification = nil
 	product.BillingMode, product.SettlementVersion = aicapability.ModelPlatformPoints, aicapability.InvocationDirectSettlementV1
 	_, err = replica.ClaimSharedPlatformDispatch(ctx, product, policy, current)
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped, "unresolved probe holds the same payer across pools")
+	require.NotErrorIs(t, err, aicapability.ErrPlatformVerificationPayerBusy)
+	waiting := probe
+	waiting.InvocationID = "unclaimed-probe"
+	_, err = replica.ClaimSharedPlatformDispatch(ctx, waiting, policy, current)
+	require.ErrorIs(t, err, aicapability.ErrPlatformVerificationPayerBusy)
+	foundWaiting, err := ledger.HasInvocationID(ctx, waiting.InvocationID)
+	require.NoError(t, err)
+	require.False(t, foundWaiting)
 	other := policy
 	other.Account = "independent-payer"
 	claimed, err = ledger.ClaimSharedPlatformDispatch(ctx, product, other, func(context.Context) (aicapability.SharedPlatformSendPolicy, error) { return other, nil })
 	require.NoError(t, err)
 	require.True(t, claimed)
 
-	observed := probe
+	unknown := probe
+	unknownEvidence := *probe.PlatformVerification
+	unknownEvidence.Sent = true
+	unknown.PlatformVerification = &unknownEvidence
+	unknown.ProviderRequestID = strings.Repeat("b", 64)
+	require.NoError(t, ledger.RecordInvocation(ctx, unknown))
+	require.NoError(t, ledger.RecordInvocation(ctx, unknown))
+	readUnknown, found, err := replica.FindPlatformVerificationInvocation(ctx, probe.TenantID, probe.MemberID, probe.InvocationID, probe.InputHash)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.True(t, readUnknown.PlatformVerification.Sent)
+	require.False(t, readUnknown.PlatformVerification.Passed)
+	require.False(t, readUnknown.UsageKnown)
+	_, err = ledger.ClaimSharedPlatformDispatch(ctx, waiting, policy, current)
+	require.ErrorIs(t, err, aicapability.ErrPlatformVerificationPayerBusy)
+	observed := unknown
 	observed.Outcome, observed.FinishedAt = aicapability.InvocationUsageObservedFailed, probe.StartedAt.Add(time.Second)
 	observed.ProviderRequestID, observed.OutputHash = strings.Repeat("b", 64), strings.Repeat("c", 64)
 	require.Error(t, ledger.RecordInvocation(ctx, observed), "unknown usage cannot release the payer")
@@ -127,6 +158,8 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 	require.Equal(t, observed.Outcome, recovered.Outcome)
 	require.Equal(t, observed.ProviderRequestID, recovered.ProviderRequestID)
 	require.Equal(t, observed.BillableUsage, recovered.BillableUsage)
+	require.Equal(t, observed.PlatformVerification, recovered.PlatformVerification)
+	require.Equal(t, tariff, recovered.OfficialTariff)
 	_, found, err = ledger.FindInvocation(ctx, probe.TenantID, probe.MemberID, probe.InvocationID, probe.InputHash)
 	require.NoError(t, err)
 	require.False(t, found, "enterprise replay cannot read the platform probe")
@@ -138,4 +171,10 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 	product.InvocationID = "next-ordinary-call"
 	_, err = ledger.ClaimSharedPlatformDispatch(ctx, product, policy, current)
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped, "trusted failed probe counts toward the rolling stop")
+	actual, err := tariff.SettlementMicropoints(*observed.BillableUsage)
+	require.NoError(t, err)
+	policy.ActualLimitMicropoints = actual + 1
+	claimed, err = replica.ClaimSharedPlatformDispatch(ctx, waiting, policy, current)
+	require.NoError(t, err)
+	require.True(t, claimed, "a provably unclaimed original slot can be claimed once")
 }

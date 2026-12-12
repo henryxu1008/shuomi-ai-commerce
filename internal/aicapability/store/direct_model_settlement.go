@@ -56,6 +56,11 @@ func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, r
 		match := tx.Model(&invocationRow{}).Where("invocation_id = ? AND outcome = ?", row.InvocationID, string(aicapability.InvocationDispatched))
 		if platformProbe {
 			match = match.Where("shared_dispatch_account IS NOT NULL AND shared_usage_observed_at IS NULL")
+			if row.Outcome == string(aicapability.InvocationDispatched) || row.Outcome == string(aicapability.InvocationFailed) {
+				match = match.Where("official_tariff_json::jsonb #>> '{probe,sent}' = 'false'")
+			} else {
+				match = match.Where("COALESCE(provider_request_id, '') IN ('', ?)", row.ProviderRequestID)
+			}
 		}
 		return match.Select("*").Omit("BillingMode").Updates(&row)
 	}

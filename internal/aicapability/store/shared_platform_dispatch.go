@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,7 +23,7 @@ const (
 func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context, fact aicapability.InvocationRecord,
 	policy aicapability.SharedPlatformSendPolicy, current func(context.Context) (aicapability.SharedPlatformSendPolicy, error),
 ) (bool, error) {
-	isProbe := validPlatformProbeIdentity(fact)
+	isProbe := validPlatformProbeIdentity(fact) && fact.PlatformVerification.Account == policy.Account
 	isDirect := fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 && fact.AllowsDirectModelSettlement() &&
 		(fact.Operation == aicapability.OperationProductContentDecision || fact.IsDirectStoreRouteDecision())
 	if ctx == nil || r == nil || !r.sharedPlatformDispatch || current == nil || !policy.Valid() || !isProbe && !isDirect {
@@ -58,6 +59,9 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		}
 		live, err := current(ctx)
 		if err != nil {
+			if errors.Is(err, aicapability.ErrPlatformVerificationPayerBusy) {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
 			return err
 		}
 		// Higher concurrency requires a separate proof that an unresolved
@@ -83,8 +87,16 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		claimed = true
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if errors.Is(err, errSharedPayerInFlight) {
+		if isProbe {
+			return false, aicapability.ErrPlatformVerificationPayerBusy
+		}
+		return false, aicapability.ErrSharedPlatformSendStopped
+	}
 	return err == nil && claimed, err
 }
+
+var errSharedPayerInFlight = errors.New("shared payer has in-flight or unsettled usage")
 
 func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatformSendPolicy) error {
 	var now time.Time
@@ -99,8 +111,11 @@ func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatform
 		aicapability.InvocationDispatched, policy.Account, aicapability.InvocationDispatched).Scan(&active).Error; err != nil {
 		return err
 	}
-	if now.IsZero() || active.SettlementPending || active.InFlight >= policy.MaxInFlight {
+	if now.IsZero() {
 		return aicapability.ErrSharedPlatformSendStopped
+	}
+	if active.SettlementPending || active.InFlight >= policy.MaxInFlight {
+		return errSharedPayerInFlight
 	}
 	// Bound one authorization read. Excess evidence fails closed instead
 	// of being truncated into a smaller spend total.
@@ -125,7 +140,7 @@ func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatform
 		if err != nil {
 			return err
 		}
-		if fact.BillableUsage == nil || !fact.UsageKnown {
+		if fact.BillableUsage == nil || !fact.UsageKnown || fact.PlatformVerification != nil && fact.PlatformVerification.Account != policy.Account {
 			return aicapability.ErrSharedPlatformSendStopped
 		}
 		actual, err := fact.OfficialTariff.SettlementMicropoints(*fact.BillableUsage)

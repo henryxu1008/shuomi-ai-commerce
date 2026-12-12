@@ -1,9 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -26,6 +28,16 @@ func (r *GormInvocationRecorder) FindPlatformVerificationInvocation(ctx context.
 
 func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 	tariff := fact.OfficialTariff
+	evidence := fact.PlatformVerification
+	if evidence == nil {
+		return false
+	}
+	if _, ok := routeconfig.BailianVerificationReferenceScope(evidence.Reference); !ok ||
+		!routeconfig.ValidFact(evidence.ClaimRevision, 128) || !routeconfig.ValidFact(evidence.Account, 128) ||
+		!routeconfig.ValidFact(evidence.PriceID, 128) || !credential.IsRegisteredConnection(evidence.ConnectionID) ||
+		!safeVerificationDigest(evidence.EndpointSHA) || evidence.SchemaSHA != "" && !safeVerificationDigest(evidence.SchemaSHA) {
+		return false
+	}
 	if fact.BillingMode != aicapability.ModelPlatformVerification ||
 		fact.Operation != aicapability.OperationPlatformModelVerification ||
 		fact.Capability != aicapability.CapabilityPlatformModelVerification ||
@@ -53,7 +65,21 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 }
 
 func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
-	if !validPlatformProbeIdentity(fact) {
+	if !validPlatformProbeIdentity(fact) || fact.OutputHash != "" && !safeVerificationDigest(fact.OutputHash) {
+		return aicapability.ErrInvalidInvocationUsage
+	}
+	probe := fact.PlatformVerification
+	if probe.Passed != (fact.Outcome == aicapability.InvocationSucceeded) || probe.Passed && !probe.Sent {
+		return aicapability.ErrInvalidInvocationUsage
+	}
+	if fact.Outcome == aicapability.InvocationDispatched && probe.Sent {
+		if fact.UsageKnown || fact.BillableUsage != nil || fact.PromptTokens != 0 || fact.CompletionTokens != 0 || fact.TotalTokens != 0 ||
+			fact.ProviderRequestID != "" && !safeVerificationDigest(fact.ProviderRequestID) || fact.OutputHash != "" {
+			return aicapability.ErrInvalidInvocationUsage
+		}
+		return nil
+	}
+	if probe.Sent != (fact.Outcome == aicapability.InvocationSucceeded || fact.Outcome == aicapability.InvocationUsageObservedFailed) {
 		return aicapability.ErrInvalidInvocationUsage
 	}
 	switch fact.Outcome {
@@ -78,6 +104,23 @@ func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
 		return aicapability.ErrInvalidInvocationUsage
 	}
 	return nil
+}
+
+const platformVerificationPricingVersion = "bailian-platform-verification-v1"
+
+type platformVerificationPricing struct {
+	Version string                                    `json:"version"`
+	Tariff  aicapability.OfficialModelTariff          `json:"tariff"`
+	Probe   aicapability.PlatformVerificationEvidence `json:"probe"`
+}
+
+func decodePlatformVerificationPricing(raw []byte) (platformVerificationPricing, bool) {
+	var price platformVerificationPricing
+	if len(raw) > 8<<10 || json.Unmarshal(raw, &price) != nil || price.Version != platformVerificationPricingVersion {
+		return platformVerificationPricing{}, false
+	}
+	canonical, err := json.Marshal(price)
+	return price, err == nil && bytes.Equal(raw, canonical)
 }
 
 func safeVerificationDigest(hash string) bool {

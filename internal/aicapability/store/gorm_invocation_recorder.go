@@ -48,6 +48,9 @@ func (r *GormInvocationRecorder) claimInvocation(ctx context.Context, record aic
 	if !validPricedTextOperationIdentity(record) {
 		return false, fmt.Errorf("invalid dispatch operation identity")
 	}
+	if record.PlatformVerification != nil && record.PlatformVerification.Sent {
+		return false, aicapability.ErrInvalidInvocationUsage
+	}
 	if record.Outcome != aicapability.InvocationDispatched || record.StartedAt.IsZero() || !record.FinishedAt.IsZero() || record.UsageKnown || record.BillableUsage != nil || record.PromptTokens != 0 || record.CompletionTokens != 0 || record.TotalTokens != 0 || record.ImageCount != 0 || record.EstimatedCostKnown || record.EstimatedCostMicros != 0 {
 		return false, fmt.Errorf("invalid initial dispatch fact")
 	}
@@ -417,6 +420,18 @@ func sameImmutableInvocationFact(existing, replay invocationRow) bool {
 }
 
 func samePointDispatchMetadata(original, proposed invocationRow) bool {
+	if original.BillingMode != nil && *original.BillingMode == aicapability.ModelPlatformVerification {
+		initial, firstOK := decodePlatformVerificationPricing([]byte(original.OfficialTariffJSON))
+		observed, secondOK := decodePlatformVerificationPricing([]byte(proposed.OfficialTariffJSON))
+		if !firstOK || !secondOK {
+			return false
+		}
+		observed.Probe.Sent, observed.Probe.Passed = initial.Probe.Sent, initial.Probe.Passed
+		if initial != observed {
+			return false
+		}
+		proposed.OfficialTariffJSON = original.OfficialTariffJSON
+	}
 	proposed.ProviderRejectionProofJSON = original.ProviderRejectionProofJSON
 	proposed.BillableUsageJSON = original.BillableUsageJSON
 	proposed.FinishedAt = original.FinishedAt
@@ -431,7 +446,7 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 }
 
 func validateUsage(record aicapability.InvocationRecord) error {
-	if record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationPlatformModelVerification {
+	if record.PlatformVerification != nil || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationPlatformModelVerification {
 		return validatePlatformProbeUsage(record)
 	}
 	if (record.ErrorCode == aicapability.SkillAuthoringOpenAIParameterRejectedV1 || record.ErrorCode == aicapability.ChatIntentOpenAIParameterRejectedV1) && !record.IsWorkbenchOpenAIParameterRejection() {
@@ -699,7 +714,9 @@ func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow
 	}
 	billable, _ := json.Marshal(record.BillableUsage)
 	official := []byte("null")
-	if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
+	if record.PlatformVerification != nil {
+		official, _ = json.Marshal(platformVerificationPricing{Version: platformVerificationPricingVersion, Tariff: record.OfficialTariff, Probe: *record.PlatformVerification})
+	} else if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
 		official, _ = json.Marshal(directInvocationPricing{Version: record.SettlementVersion, Tariff: record.OfficialTariff})
 	} else if record.TextEstimate != (aicapability.TextEstimate{}) {
 		official, _ = json.Marshal(estimatedInvocationPricing{Version: estimatedInvocationPricingVersion, Tariff: record.OfficialTariff, Estimate: record.TextEstimate})
@@ -769,8 +786,15 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 	var official aicapability.OfficialModelTariff
 	var estimate aicapability.TextEstimate
 	var settlementVersion string
+	var verification *aicapability.PlatformVerificationEvidence
 	rawPrice := []byte(row.OfficialTariffJSON)
 	switch {
+	case row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformVerification:
+		price, ok := decodePlatformVerificationPricing(rawPrice)
+		if !ok {
+			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted platform verification price or evidence")
+		}
+		official, verification = price.Tariff, &price.Probe
 	case bytes.HasPrefix(rawPrice, []byte(`{"version":"actual-model-usage-v1"`)):
 		var pricing directInvocationPricing
 		if len(rawPrice) > 8<<10 || json.Unmarshal(rawPrice, &pricing) != nil || pricing.Version != aicapability.InvocationDirectSettlementV1 {
@@ -799,6 +823,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 		return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted billable usage")
 	}
 	record := aicapability.InvocationRecord{
+		PlatformVerification:   verification,
 		TextEstimate:           estimate,
 		SettlementVersion:      settlementVersion,
 		ProviderRejectionProof: rejection,
