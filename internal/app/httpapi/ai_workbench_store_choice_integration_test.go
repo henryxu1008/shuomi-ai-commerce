@@ -131,7 +131,7 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 		Rates:        aicapability.OfficialModelRates{InputText: 20_000, CachedInputText: 5_000, CacheWriteInputText: 40_000},
 	}
 	profile := aicapability.ModelProfile{
-		BillingMode: aicapability.ModelPlatformPoints, ConnectionID: "fixture-alias", ProviderID: "openai",
+		BillingMode: aicapability.ModelPlatformPoints, ClientName: "fixture-choice", ConnectionID: "fixture-alias", ProviderID: "openai",
 		ModelID: tariff.Model, AdapterKind: aicapability.StoreRouteDecisionAdapter, EndpointIdentityDigest: governed.EndpointIdentityDigest(credential.OfficialOpenAIBaseURL),
 		CredentialVersion: "fixture-key-version", RoutingPolicyVersion: "fixture-route-version", AdapterPolicyVersion: "fixture-adapter",
 		PromptVersion: aicapability.StoreRouteDecisionPromptVersion, OutputSchemaVersion: aicapability.StoreRouteDecisionSchemaVersion,

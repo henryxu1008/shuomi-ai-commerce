@@ -47,7 +47,7 @@ func (p *workbenchStoreRouter) resolveStoreRouteChoice(ctx context.Context, orga
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
 	route, policy, err := p.choice(ctx, organization)
-	if err != nil || !policy.Valid() || route.Profile.AdapterKind != aicapability.StoreRouteDecisionAdapter ||
+	if err != nil || !policy.Valid() || route.Profile.ClientName == "" || route.Profile.AdapterKind != aicapability.StoreRouteDecisionAdapter ||
 		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
