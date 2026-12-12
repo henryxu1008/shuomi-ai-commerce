@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -329,6 +331,7 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 	require.NoError(t, invocation.owner.Raw("SELECT COUNT(*) FROM public.ai_invocations").Scan(&disabledInvocations).Error)
 	require.Zero(t, disabledInvocations)
 
+	var payerAdmitted atomic.Bool
 	config.storeRouteChoiceOfflineTransport = choiceTransport
 	if systemOne {
 		unqualified := config
@@ -350,9 +353,58 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 		require.Equal(t, http.StatusOK, code, string(raw))
 		require.Contains(t, string(raw), "FAILED_BEFORE_DISPATCH")
 		require.Zero(t, sends.Load())
+		config.storeRouteChoiceOfflineTransport = nil
+		expectedEvidence := *binding.SystemOne
+		config.AuthorizeBailianStoreRouteChoice = func(_ context.Context, org string, evidence qualified.BailianSystemOneChoiceEvidence) error {
+			if !payerAdmitted.Load() || org != "B" || evidence != expectedEvidence {
+				return aiworkbench.ErrUnavailable
+			}
+			return nil
+		}
 	}
 	app, err := buildAIWorkbenchApplication(ctx, config, parent)
 	require.NoError(t, err)
+	if systemOne {
+		router := app.storeRoute.Gateway.(*workbenchStoreRouter)
+		require.NotNil(t, router.choiceExecutor, "server admission installs the registered sender")
+		transport, ok := router.choiceExecutor.BaseTransport.(*http.Transport)
+		require.True(t, ok)
+		require.Nil(t, transport.Proxy)
+		require.NotNil(t, transport.DialContext)
+		require.Nil(t, transport.DialTLSContext)
+		// Keep the application-created transport and SDK. Its only dial target
+		// in the fixture is this local TLS server.
+		provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Scheme, r.URL.Host = "https", r.Host
+			res, err := choiceTransport.RoundTrip(r)
+			if err != nil {
+				http.Error(w, "invalid fixture request", http.StatusBadRequest)
+				return
+			}
+			defer res.Body.Close()
+			for name, values := range res.Header {
+				w.Header()[name] = values
+			}
+			w.WriteHeader(res.StatusCode)
+			_, _ = io.Copy(w, res.Body)
+		}))
+		t.Cleanup(provider.Close)
+		t.Cleanup(transport.CloseIdleConnections)
+		tlsConfig := provider.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+		tlsConfig.ServerName = "127.0.0.1"
+		dialer := tls.Dialer{Config: tlsConfig}
+		transport.DialTLSContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, provider.Listener.Addr().String())
+		}
+		require.Equal(t, string(governed.RouteUnavailable), (aiWorkbenchModule{application: app}).StoreRouteReadiness(ctx, "B"))
+		deniedServer, deniedConversation := openChat(app)
+		code, raw, err := acquisitionHTTPRequest(deniedServer, "POST", workbenchChatBase+"/"+deniedConversation.ID+"/intent", "admin", "B", uuid.NewString(), `{"content":"我有几个店铺"}`)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		require.Contains(t, string(raw), "FAILED_BEFORE_DISPATCH")
+		require.Zero(t, sends.Load())
+		payerAdmitted.Store(true)
+	}
 	require.Equal(t, string(governed.RouteAvailable), (aiWorkbenchModule{application: app}).StoreRouteReadiness(ctx, "B"))
 	app.scopes.storeOverview = func(context.Context, aiworkbench.Scope, storecenter.OverviewScope) (storecenter.VisibleStoreOverview, error) {
 		return storecenter.VisibleStoreOverview{}, nil
@@ -484,6 +536,11 @@ func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
 	require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
 	authority.legacy.Store(false)
 	if systemOne {
+		payerAdmitted.Store(false)
+		require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
+		require.Contains(t, post(first, 200), "COMPLETE")
+		require.EqualValues(t, 3, sends.Load())
+		payerAdmitted.Store(true)
 		authority.alias.Store(true)
 		require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
 		authority.alias.Store(false)
