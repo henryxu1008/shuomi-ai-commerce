@@ -851,8 +851,8 @@ func testGRSaiPublicVisionUsesOriginalTaskSettlement(t *testing.T, db *gorm.DB, 
 	require.NotNil(t, hold.ClosedAt)
 }
 
-func TestBailianVisionUnbilledRejectionSettlesOnlyItsFixedReservation(t *testing.T) {
-	db, recorder, repo, _, fact := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+func bailianVisionUnbilledRejectionFixture(t *testing.T, db *gorm.DB, recorder *aistore.GormInvocationRecorder, repo *GormModelInvocationRepository, fact aicapability.InvocationRecord) aicapability.InvocationRecord {
+	t.Helper()
 	fact.InvocationID = "bailian-invocation"
 	fact.ProviderID, fact.ModelID = "bailian", aicapability.BailianProductVisionModel
 	fact.PromptKey, fact.PromptVersion = aicapability.ProductImageEvidenceSchemaVersion, aicapability.GRSaiPublicProductImagePromptVersion
@@ -888,7 +888,7 @@ func TestBailianVisionUnbilledRejectionSettlesOnlyItsFixedReservation(t *testing
 
 	sha := strings.Repeat("b", 64)
 	proof := &aicapability.ProviderRejectionProof{
-		Version: "bailian-public-image-planning-access-denied-unbilled-v1", BindingDigest: aicapability.InvocationBindingDigest(fact),
+		Version: aicapability.BailianPublicVisionRejectionProofV1, BindingDigest: aicapability.InvocationBindingDigest(fact),
 		DispatchFingerprint: view.DispatchFingerprint, ReservationID: view.ReservationID, ReservedMicropoints: view.Quantity,
 		MemberMonth: view.MemberMonth, OperatorID: "operator", ApprovalEvidenceID: "approval",
 		OperationKey: aicapability.ProviderRejectionOperationKey(fact.InvocationID), ObservedAt: fact.StartedAt.Add(5 * time.Minute),
@@ -896,18 +896,30 @@ func TestBailianVisionUnbilledRejectionSettlesOnlyItsFixedReservation(t *testing
 			Source: "verified_control_plane", Reason: "bailian_access_denied", HTTPStatus: 403, RejectedAt: fact.StartedAt.Add(time.Second),
 			RequestIDHash: sha, ProviderRecordDigest: sha, NoChargeReceiptHash: sha, NoChargeEvidenceDigest: sha,
 			ProjectIdentityHash: sha, KeyIdentityHash: sha, CorrelationDigest: sha, MatchingRequests: 1, Handoffs: 1,
+			BailianVision: &aicapability.BailianVisionRejectionEvidence{
+				LocalResponseAt: fact.StartedAt.Add(time.Second), LocalTransportDigest: sha, LocalRequestIDHash: sha,
+				CredentialReference: fact.CredentialReference, KeyScopedReceipt: true, ModelScopedZeroUsage: true, ModelScopedZeroCharge: true,
+			},
 		},
 	}
 	fact.ProviderRejectionProof = proof
 	fact.Outcome, fact.FinishedAt, fact.EstimatedCostKnown = aicapability.InvocationFailed, proof.Evidence.RejectedAt, true
 	fact.ErrorCategory, fact.ErrorCode = aicapability.ErrorProviderRejected, aicapability.ProviderRejectedUnbilledCode
 	proof.Digest = aicapability.ProviderRejectionDigest(*proof)
-	require.Error(t, recorder.ResolveDispatchedInvocation(ctx, fact), "an HTTP status and aggregate bill are insufficient")
+	return fact
+}
 
-	proof.Evidence.BailianVision = &aicapability.BailianVisionRejectionEvidence{
-		LocalResponseAt: fact.StartedAt.Add(time.Second), LocalTransportDigest: sha, LocalRequestIDHash: sha,
-		CredentialReference: fact.CredentialReference, KeyScopedReceipt: true, ModelScopedZeroUsage: true, ModelScopedZeroCharge: true,
-	}
+func TestBailianVisionUnbilledRejectionSettlesOnlyItsFixedReservation(t *testing.T) {
+	db, recorder, repo, _, seed := modelPointFixture(t, aicapability.OperationProductImagePlanning)
+	fact := bailianVisionUnbilledRejectionFixture(t, db, recorder, repo, seed)
+	ctx := t.Context()
+	proof := fact.ProviderRejectionProof
+	missing := *proof
+	missing.Evidence.BailianVision = nil
+	missing.Digest = aicapability.ProviderRejectionDigest(missing)
+	proposed := fact
+	proposed.ProviderRejectionProof = &missing
+	require.Error(t, recorder.ResolveDispatchedInvocation(ctx, proposed), "an HTTP status and aggregate bill are insufficient")
 	for _, mutate := range []func(*aicapability.BailianVisionRejectionEvidence){
 		func(e *aicapability.BailianVisionRejectionEvidence) { e.LocalRequestIDHash = strings.Repeat("a", 64) },
 		func(e *aicapability.BailianVisionRejectionEvidence) { e.CredentialReference = "other-key" },
@@ -923,7 +935,6 @@ func TestBailianVisionUnbilledRejectionSettlesOnlyItsFixedReservation(t *testing
 		proposed.ProviderRejectionProof = &wrong
 		require.Error(t, recorder.ResolveDispatchedInvocation(ctx, proposed))
 	}
-	proof.Digest = aicapability.ProviderRejectionDigest(*proof)
 	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, fact))
 	require.NoError(t, recorder.ResolveDispatchedInvocation(ctx, fact))
 	require.Error(t, repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, "other-task", fact.InvocationID))
