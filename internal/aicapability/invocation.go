@@ -2,6 +2,7 @@ package aicapability
 
 import (
 	"context"
+	"strconv"
 	"time"
 )
 
@@ -43,6 +44,12 @@ type PlatformVerificationEvidence struct {
 	PriceID       string `json:"priceId"`
 	Sent          bool   `json:"sent"`
 	Passed        bool   `json:"passed"`
+}
+
+// PlatformVerificationInvocationID identifies the original slot even when a
+// different administrator later opens the same verification receipt.
+func PlatformVerificationInvocationID(reference, startRevision, probeVersion string, slot int) string {
+	return ScopedCommandID("pv-", "bailian-platform-verification-v1", reference, startRevision, probeVersion+":"+strconv.Itoa(slot))
 }
 
 type InvocationRecord struct {

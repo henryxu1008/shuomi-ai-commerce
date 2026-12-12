@@ -33,6 +33,7 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 		return false
 	}
 	if _, ok := routeconfig.BailianVerificationReferenceScope(evidence.Reference); !ok ||
+		fact.InvocationID != aicapability.PlatformVerificationInvocationID(evidence.Reference, fact.ConfigurationVersion, fact.PromptVersion, fact.Attempt) ||
 		!routeconfig.ValidFact(evidence.ClaimRevision, 128) || !routeconfig.ValidFact(evidence.Account, 128) ||
 		!routeconfig.ValidFact(evidence.PriceID, 128) || !credential.IsRegisteredConnection(evidence.ConnectionID) ||
 		!safeVerificationDigest(evidence.EndpointSHA) || evidence.SchemaSHA != "" && !safeVerificationDigest(evidence.SchemaSHA) {
@@ -56,9 +57,9 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 	_, sellingContent := routeconfig.BailianSellingPointsProbe(routeconfig.BailianSellingPointsContentVerificationMode)
 	switch fact.PromptVersion {
 	case routeconfig.BailianStandardProbeVersion, routeconfig.BailianShortTaskProbeVersion:
-		return fact.Attempt == 1 || fact.Attempt == 2
+		return evidence.SchemaSHA == "" && (fact.Attempt == 1 || fact.Attempt == 2)
 	case routeconfig.BailianProductPlanningProbeVersion, sellingPlan, sellingContent, routeconfig.BailianSellingPointsContentFollowUpVersion:
-		return fact.Attempt == 1
+		return evidence.SchemaSHA != "" && fact.Attempt == 1
 	default:
 		return false
 	}

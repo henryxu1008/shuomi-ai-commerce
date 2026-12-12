@@ -52,7 +52,7 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 			ConnectionID: connection, ClaimRevision: "initial-cas-revision", Account: "fixture-same-payer",
 			EndpointSHA: strings.Repeat("d", 64), PriceID: "original-price-id",
 		},
-		InvocationID: "probe-normal", TenantID: "maintainer-org", UserID: "administrator", MemberID: "real-maintainer-grant",
+		TenantID: "maintainer-org", UserID: "administrator", MemberID: "real-maintainer-grant",
 		Operation: "platform.model.verification", Capability: "platform.model.verification",
 		BillingMode: "platform_verification", ProviderID: "bailian", ModelID: tariff.Model,
 		ConfigurationVersion: "original-start", CredentialReference: "fixture-credential",
@@ -61,6 +61,7 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 		MaximumPromptTokens: 1536, MaximumCompletionTokens: 300,
 		StartedAt: time.Now().UTC().Truncate(time.Microsecond), Outcome: aicapability.InvocationDispatched,
 	}
+	probe.InvocationID = aicapability.PlatformVerificationInvocationID(probe.PlatformVerification.Reference, probe.ConfigurationVersion, probe.PromptVersion, probe.Attempt)
 	policy := aicapability.SharedPlatformSendPolicy{Account: "fixture-same-payer", Window: time.Hour, ActualLimitMicropoints: 1_000, MaxInFlight: 1}
 	current := func(context.Context) (aicapability.SharedPlatformSendPolicy, error) { return policy, nil }
 
@@ -107,7 +108,11 @@ func TestPlatformVerificationSharesDispatchAndObservesActualUsage(t *testing.T) 
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped, "unresolved probe holds the same payer across pools")
 	require.NotErrorIs(t, err, aicapability.ErrPlatformVerificationPayerBusy)
 	waiting := probe
-	waiting.InvocationID = "unclaimed-probe"
+	waitingEvidence := *probe.PlatformVerification
+	waitingEvidence.Reference = routeconfig.BailianShortTaskVerificationScope(connection, "second-credential").Capability
+	waiting.PlatformVerification = &waitingEvidence
+	waiting.CredentialReference, waiting.ConfigurationVersion = "second-credential", "different-start"
+	waiting.InvocationID = aicapability.PlatformVerificationInvocationID(waitingEvidence.Reference, waiting.ConfigurationVersion, waiting.PromptVersion, waiting.Attempt)
 	_, err = replica.ClaimSharedPlatformDispatch(ctx, waiting, policy, current)
 	require.ErrorIs(t, err, aicapability.ErrPlatformVerificationPayerBusy)
 	foundWaiting, err := ledger.HasInvocationID(ctx, waiting.InvocationID)
