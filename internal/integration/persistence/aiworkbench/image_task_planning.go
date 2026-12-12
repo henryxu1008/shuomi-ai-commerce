@@ -43,8 +43,11 @@ func (s *Store) BindImagePlanningReceipt(ctx context.Context, task aiworkbench.B
 		return err
 	}
 	intent, _, err := aiworkbench.DecodeImageTaskIntent(stored.ExecutionRequest)
-	if err != nil || stored.Kind != aiworkbench.ImageTaskKind || stored.ExecutionRequestDigest != task.ExecutionRequestDigest || !receipt.ValidFor(stored, intent) {
+	if err != nil || stored.Kind != aiworkbench.ImageTaskKind || stored.ExecutionRequestDigest != task.ExecutionRequestDigest {
 		return aiworkbench.ErrInvalid
+	}
+	if err := receipt.ValidateFor(stored, intent); err != nil {
+		return err
 	}
 	raw, err := json.Marshal(receipt)
 	if err != nil || len(raw) > 22<<10 {

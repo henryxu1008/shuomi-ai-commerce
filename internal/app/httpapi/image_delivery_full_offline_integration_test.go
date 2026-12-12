@@ -25,6 +25,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/sirupsen/logrus"
+	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -58,12 +60,16 @@ import (
 )
 
 const offlineDeskDirection = "Show the actual cable clip holding two charging cables on the edge of a home-office desk."
+const offlinePrivateResponse = "synthetic-private-response-field"
 
 const (
 	offlinePlanDefault int32 = iota
 	offlinePlanTwoFills
 	offlinePlanDifferentScene
 	offlinePlanUncertainOriginal
+	offlinePlanIncompleteResponse
+	offlinePlanInvalidJSON
+	offlinePlanInvalidCoverage
 )
 
 type offlineImagePlanningQueue struct {
@@ -312,6 +318,7 @@ func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error)
 		gap.Coverage = append(gap.Coverage, imageagent.PlanningCoverage{SourceID: id, Fit: "unsuitable"})
 	}
 	plan.Slots = append(plan.Slots, gap)
+	finishReason := "stop"
 	switch f.planVariant.Load() {
 	case offlinePlanTwoFills:
 		extra := gap
@@ -322,12 +329,19 @@ func (f *offlineImageChain) RoundTrip(req *http.Request) (*http.Response, error)
 		plan.Slots[3].Composition = "Show the clip in a vehicle dashboard."
 	case offlinePlanUncertainOriginal:
 		plan.Slots[2] = imageagent.PlannedImageSlot{GoalID: goals[2].ID, Action: "check", Reason: "The back is not visible."}
+	case offlinePlanIncompleteResponse:
+		finishReason = "length"
+	case offlinePlanInvalidCoverage:
+		plan.Slots[3].Coverage[0].SourceID = offlinePrivateResponse
 	}
 	data, err := json.Marshal(plan)
 	require.NoError(f.t, err)
+	if f.planVariant.Load() == offlinePlanInvalidJSON {
+		data = []byte(`{"` + offlinePrivateResponse + `":`)
+	}
 	content, err := json.Marshal(string(data))
 	require.NoError(f.t, err)
-	response := fmt.Sprintf(`{"id":"offline-clip-vision","object":"chat.completion","model":"qwen3.8-flash","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":3513,"total_tokens":4773,"completion_tokens":1260,"prompt_tokens_details":{"cached_tokens":0,"image_tokens":2178,"text_tokens":1335},"completion_tokens_details":{"text_tokens":1260}}}`, content)
+	response := fmt.Sprintf(`{"id":"offline-clip-vision","object":"chat.completion","model":"qwen3.8-flash","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":%q}],"usage":{"prompt_tokens":3513,"total_tokens":4773,"completion_tokens":1260,"prompt_tokens_details":{"cached_tokens":0,"image_tokens":2178,"text_tokens":1335},"completion_tokens_details":{"text_tokens":1260}}}`, content, finishReason)
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
 }
 
@@ -486,8 +500,9 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 		Roles: []string{"listingkit_admin"}, TokenExpiresAt: time.Now().Add(time.Hour)}
 	authorizer, err := authz.NewListingKitAuthorizer(nil, nil)
 	require.NoError(t, err)
+	logger, logHook := logtest.NewNullLogger()
 	vision := &productAgentApplication{resolver: offlineFixedResolver{value: identity}, authorizer: authorizer,
-		config: ProductAgentDependencies{Ledger: ledger, PointAccountingDB: db, TextTransport: fixture,
+		config: ProductAgentDependencies{Ledger: ledger, PointAccountingDB: db, TextTransport: fixture, TextLogger: logrus.NewEntry(logger),
 			Limits: agent.Limits{Steps: 3, ModelCalls: 1, Tokens: 32768, CostMicros: 1_000_000, Currency: "CNY", Runtime: time.Minute}}, textAdmission: governed.NewBoundedAdmission()}
 	points, err := resourceadapter.NewGormModelInvocationRepository(db, resourceadapter.TransactionConfig{}, ledger, vision)
 	require.NoError(t, err)
@@ -785,6 +800,63 @@ func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T)
 			require.EqualValues(t, index+3, fixture.vision.Load())
 			require.EqualValues(t, 1, fixture.sends.Load())
 			assertOfflineImageDebits(t, db, int64(index+3), total+int64(index+1)*visionCharge)
+		})
+	}
+
+	for index, test := range []struct {
+		name, stage, field, reason string
+		variant                    int32
+		slot                       int
+	}{
+		{"incomplete response", "response", "", "incomplete_response", offlinePlanIncompleteResponse, 0},
+		{"plan is not JSON", "plan_validation", "output", "invalid_json_or_shape", offlinePlanInvalidJSON, 0},
+		{"gap evidence rejected", "plan_validation", "coverage", "invalid_slot_field", offlinePlanInvalidCoverage, 4},
+		{"receipt storage failed", "receipt_store", "", "store_error", offlinePlanDefault, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if test.stage == "receipt_store" {
+				// Fail only the validated-plan write in the test-owned database.
+				require.NoError(t, db.Exec(`CREATE FUNCTION ai_workbench.reject_offline_image_plan() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN IF NEW.image_payload->>'version' = 'workbench-product-image-plan-v1' THEN RAISE EXCEPTION 'synthetic receipt failure'; END IF; RETURN NEW; END $$`).Error)
+				require.NoError(t, db.Exec(`CREATE TRIGGER reject_offline_image_plan BEFORE INSERT ON ai_workbench.task_action_receipts
+FOR EACH ROW EXECUTE FUNCTION ai_workbench.reject_offline_image_plan()`).Error)
+			}
+			fixture.planVariant.Store(test.variant)
+			start.TaskKey = uuid.NewString()
+			started := readView(request(http.MethodPost, "/start", start))
+			attempted, err := store.ReadImageTask(ctx, scope, started.TaskID)
+			require.NoError(t, err)
+			intent, _, err := aiworkbench.DecodeImageTaskIntent(attempted.ExecutionRequest)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				state, err := queue.Read(ctx, productImagePlanningJob(attempted, intent))
+				return err == nil && state == imagetemporal.ProductImagePlanningBlocked
+			}, 8*time.Second, 100*time.Millisecond)
+			_, err = store.ReadImagePlanningReceipt(ctx, attempted)
+			require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+			invocation := aiworkbench.ImagePlanningInvocationID(started.TaskID)
+			taskHash := fmt.Sprintf("%x", sha256.Sum256([]byte(started.TaskID)))
+			invocationHash := fmt.Sprintf("%x", sha256.Sum256([]byte(invocation)))
+			var diagnostics []logrus.Fields
+			for _, entry := range logHook.AllEntries() {
+				if entry.Message == "product_image_planning_diagnostic" && entry.Data["task_id_hash"] == taskHash {
+					diagnostics = append(diagnostics, entry.Data)
+				}
+			}
+			require.Len(t, diagnostics, 1)
+			want := logrus.Fields{"task_id_hash": taskHash, "invocation_id_hash": invocationHash, "stage": test.stage, "reason": test.reason}
+			if test.field != "" {
+				want["field"] = test.field
+			}
+			if test.slot != 0 {
+				want["slot"] = test.slot
+			}
+			require.Equal(t, want, diagnostics[0], "only static diagnostics and hashed identifiers may be logged")
+			continued := readView(request(http.MethodPost, "/tasks/"+started.TaskID+"/advance", deliveryRequestBody{}))
+			require.Equal(t, "attention", continued.Progress)
+			require.EqualValues(t, index+6, fixture.vision.Load())
+			require.EqualValues(t, 1, fixture.sends.Load())
+			assertOfflineImageDebits(t, db, int64(index+6), total+int64(index+4)*visionCharge)
 		})
 	}
 }
