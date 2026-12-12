@@ -14,7 +14,8 @@ import (
 
 // NativeProductContentAdmission supplies the trusted payer policy and the
 // Workbench checks around a single native round. AdmitSpend only reads current
-// membership, balance and limits. BeforeSend checks the original business
+// membership, balance and the authoritative absence of additional spend limits.
+// BeforeSend checks the original business
 // command outside the short payer transaction.
 type NativeProductContentAdmission struct {
 	Policy                func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
@@ -29,7 +30,38 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	messages []*schema.Message, source *schema.ToolInfo,
 	admission NativeProductContentAdmission,
 ) (*schema.Message, error) {
+	if e == nil || e.Authorize == nil || ctx == nil ||
+		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" ||
+		input.AgentRunID == "" || input.BusinessTaskID == "" ||
+		input.OrganizationID == "" || input.ActorID == "" || input.MemberID == "" {
+		return nil, ErrNotDispatched
+	}
 	p := input.Profile
+	if p.DeadlineBound > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, p.DeadlineBound)
+		defer cancel()
+	}
+	metadata := admissionMetadata(input)
+	lookupCtx, endLookup := context.WithTimeout(ctx, 3*time.Second)
+	defer endLookup()
+	if err := e.Authorize(lookupCtx, metadata); err != nil {
+		// After revocation the caller cannot inspect the original key.
+		// Return the same indeterminate result regardless of its existence.
+		return nil, ErrOutcomeUnknown
+	}
+	original, ok := e.Ledger.(interface {
+		HasInvocationID(context.Context, string) (bool, error)
+	})
+	if !ok {
+		return nil, ErrOutcomeUnknown
+	}
+	exists, err := original.HasInvocationID(lookupCtx, input.InvocationID)
+	endLookup()
+	if err != nil || exists {
+		return nil, errors.Join(ErrOutcomeUnknown, err)
+	}
+
 	bailian := agentconfig.BailianNativeTitleProfile(p)
 	routeProfile := p
 	if bailian {
@@ -37,11 +69,8 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		// registering a new general-purpose or production route.
 		routeProfile.AdapterPolicyVersion = BailianResponsesPolicy
 	}
-	if e == nil || e.Admission == nil || e.Resolve == nil || e.Authorize == nil || e.BaseTransport == nil ||
-		e.AuthorizeInvocation == nil || admission.Policy == nil || admission.AdmitSpend == nil ||
-		admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
-		input.Operation != aicapability.OperationProductContentDecision || input.InvocationID == "" || input.AgentRunID == "" ||
-		input.OrganizationID == "" || input.ActorID == "" || input.MemberID == "" ||
+	if e.Admission == nil || e.Resolve == nil || e.BaseTransport == nil || e.AuthorizeInvocation == nil ||
+		admission.Policy == nil || admission.AdmitSpend == nil || admission.BeforeSend == nil || !dispatchContextActive(ctx) ||
 		p.BillingMode != aicapability.ModelPlatformPoints || !bailian && p.AdapterPolicyVersion != OpenAIMiniTextAdapterPolicy ||
 		bailian && admission.ValidateTitleTerminal == nil ||
 		input.Image != nil || len(input.Images) != 0 || input.Budget != (aicapability.TextBudgetRequest{}) ||
@@ -51,12 +80,6 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	claimer, ok := e.Ledger.(aicapability.SharedPlatformDispatchClaimer)
 	if !ok {
 		return nil, ErrNotDispatched
-	}
-	metadata := admissionMetadata(input)
-	ctx, cancel := context.WithTimeout(ctx, p.DeadlineBound)
-	defer cancel()
-	if err := e.Authorize(ctx, metadata); err != nil {
-		return nil, errors.Join(ErrNotDispatched, err)
 	}
 	route, err := e.Resolve(ctx, metadata)
 	endpointOK := route.Endpoint == TitlePilotOpenAIEndpoint
@@ -70,6 +93,9 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	}
 	policy, err := admission.Policy(ctx, metadata)
 	if err != nil || !policy.Valid() || policy.MaxInFlight != 1 {
+		return nil, errors.Join(ErrNotDispatched, err)
+	}
+	if err := admission.AdmitSpend(ctx); err != nil {
 		return nil, errors.Join(ErrNotDispatched, err)
 	}
 	release, err := e.Admission.Acquire(ctx, metadata)
@@ -174,8 +200,9 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 			if recordErr := e.terminal(ctx, fact); recordErr != nil {
 				return nil, errors.Join(ErrOutcomeUnknown, recordErr)
 			}
+			return nil, err
 		}
-		return nil, err
+		return nil, errors.Join(ErrOutcomeUnknown, err)
 	}
 	fact.FinishedAt, fact.UsageKnown = time.Now().UTC(), true
 	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens

@@ -58,16 +58,14 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		if _, found, err := scoped.findInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash, isProbe); err != nil || found {
 			return err
 		}
-		if isProbe || isVision {
-			// An original key under a different membership is an identity
-			// conflict even when the payer is temporarily busy.
-			var existing int64
-			if err := tx.Model(&invocationRow{}).Where("invocation_id = ?", fact.InvocationID).Count(&existing).Error; err != nil {
-				return err
-			}
-			if existing != 0 {
-				return fmt.Errorf("shared platform original invocation identity conflict")
-			}
+		// A globally occupied key under a different membership must never
+		// be reported as a new, temporarily blocked request.
+		var existing int64
+		if err := tx.Model(&invocationRow{}).Where("invocation_id = ?", fact.InvocationID).Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing != 0 {
+			return fmt.Errorf("shared platform original invocation identity conflict")
 		}
 		live, err := current(ctx)
 		if err != nil {
