@@ -57,8 +57,8 @@ func (a *aiWorkbenchApplication) storeChoiceSelected(org string) bool {
 	return ok && router.choiceSelected(org)
 }
 
-// The existing application can supply an admitted isolated route. Startup
-// does not publish a production Choice route or derive one from a text route.
+// Startup reads the platform owner's current approval for the standalone
+// route. It never publishes an approval or derives one from a text route.
 func (p *workbenchStoreRouter) resolveStoreRouteChoice(ctx context.Context, organization string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
 	if p.choice == nil || !p.choiceSelected(organization) || p.choiceExecutor == nil || p.choiceExecutor.Admission == nil ||
 		!p.app.admittedOrganization(organization) {
@@ -208,10 +208,17 @@ func (p *workbenchStoreRouter) configureChoice(cfg AIWorkbenchDependencies, chan
 		}
 		transport := cfg.storeRouteChoiceOfflineTransport
 		authorize := cfg.AuthorizeBailianStoreRouteChoice
-		if binding.SystemOne != nil && authorize != nil {
+		if binding.SystemOne != nil {
 			evidence := *binding.SystemOne
 			binding.SystemOne = &evidence
-			transport = governed.NewRegisteredChannelTransport()
+			if cfg.StoreRouteChoiceRuntime != nil {
+				authorize = func(ctx context.Context, org string, _ qualified.BailianSystemOneChoiceEvidence) error {
+					return channels.AuthorizeBailianStoreRouteChoice(ctx, org, binding)
+				}
+			}
+			if authorize != nil {
+				transport = governed.NewRegisteredChannelTransport()
+			}
 		}
 		p.choice = func(ctx context.Context, org string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
 			if binding.SystemOne != nil && authorize != nil {

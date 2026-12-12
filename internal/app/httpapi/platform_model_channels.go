@@ -17,11 +17,11 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 
 type PlatformModelChannels struct {
 	Service                           *qualified.PlatformChannels
+	StoreRouteChoice                  *qualified.StoreRouteChoiceBinding
 	MaintainerOrganization, ProjectID string
 }
 
@@ -49,6 +49,9 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"POST", "/enterprise/text-choice/select", "select", false},
 		{"GET", "/enterprise/text-choice/receipts/:key", "receipt", false},
 		{"GET", "/platform-channels", "list", true},
+		{"GET", "/platform-store-route-choice", "store-route-choice-approval", true},
+		{"POST", "/platform-store-route-choice/publish", "store-route-choice-approval-publish", true},
+		{"GET", "/platform-store-route-choice/receipts/:key", "store-route-choice-approval-receipt", true},
 		{"POST", "/platform-channels/create", "create", true},
 		{"GET", "/platform-channels/create/receipts/:key", "create-receipt", true},
 		{"POST", "/platform-channels/:id/publish", "publication", true},
@@ -110,7 +113,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "list" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-planning-default" ||
+	isRead := action == "list" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-planning-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -244,6 +247,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		c.JSON(200, out)
 	}
 	switch action {
+	case "store-route-choice-approval", "store-route-choice-approval-publish", "store-route-choice-approval-receipt":
+		m.serveBailianStoreRouteChoiceApproval(c, id, action, key, out)
 	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start",
 		"bailian-product-planning-verification-read", "bailian-product-planning-verification-start",
 		"bailian-selling-points-plan-verification-read", "bailian-selling-points-plan-verification-start",
@@ -474,14 +479,7 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 			return
 		}
 		authorize := func(active context.Context) bool {
-			fresh, recheckErr := m.organizationResolver.Resolve(active, httproute.OrganizationAccessPolicyLiveWrite, workbenchcontext.ResolveInput{
-				Identity: id, BearerToken: token, RequestedOrganizationID: id.EffectiveOrganizationID,
-			})
-			return recheckErr == nil && active.Err() == nil && fresh.UserID == id.UserID && fresh.TenantID == id.TenantID &&
-				fresh.EffectiveMemberID == id.EffectiveMemberID && time.Now().Before(fresh.TokenExpiresAt) &&
-				m.services.PlatformChannels.allows(fresh) &&
-				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitPlatformAdm) &&
-				authz.AllowedOrganization(active, m.authorizer, fresh.UserID, fresh.EffectiveOrganizationID, fresh.Roles, authz.PermissionListingKitAdminWrite)
+			return m.platformChannelWriteAllowed(active, id, token)
 		}
 		ctx = qualified.WithBailianVerificationMember(ctx, id.EffectiveOrganizationID, id.EffectiveMemberID)
 		if sellerMode != "" {

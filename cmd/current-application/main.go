@@ -277,6 +277,10 @@ func execute() error {
 				}
 				if features.PlatformChannels != nil {
 					pricing.PlatformChannels = &httpapi.PlatformModelChannels{Service: features.PlatformChannels, MaintainerOrganization: features.PlatformChannels.MaintainerOrganization, ProjectID: features.PlatformChannels.ProjectID}
+					if features.AIWorkbench != nil && features.AIWorkbench.Enabled &&
+						features.ProductAgent != nil && !features.ProductAgent.Enabled {
+						pricing.PlatformChannels.StoreRouteChoice = features.AIWorkbench.StoreRouteChoice
+					}
 				}
 				options = append(options, httpapi.WithModelRoutePricing(pricing))
 			}
