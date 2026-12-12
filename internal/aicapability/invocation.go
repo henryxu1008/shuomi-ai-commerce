@@ -53,7 +53,7 @@ func PlatformVerificationInvocationID(reference, startRevision, probeVersion str
 }
 
 type InvocationRecord struct {
-	PlatformVerification    *PlatformVerificationEvidence `json:"platformVerification,omitempty"`
+	PlatformVerification    *PlatformVerificationEvidence `json:"-"`
 	SettlementVersion       string                        `json:",omitempty"`
 	TextEstimate            TextEstimate                  `json:",omitzero"`
 	BillingMode             ModelBillingMode              `json:",omitempty"`
