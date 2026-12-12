@@ -42,7 +42,7 @@ func PrepareInvocationDirectSettlement(ctx context.Context, db *gorm.DB) (Result
 		prepared := invocationContractWithSettlement(legacy)
 		if tx.Migrator().HasColumn("ai_invocations", aistore.InvocationSettlementDueColumn) {
 			result.Outcome = "ALREADY_READY"
-			return verify(prepared)
+			return verify(existingInvocationContract(tx, legacy))
 		}
 		if err := verify(legacy); err != nil {
 			return err

@@ -165,9 +165,25 @@ func invocationContract(db *gorm.DB) (relationContract, error) {
 
 func existingInvocationContract(db *gorm.DB, current relationContract) relationContract {
 	if db.Migrator().HasColumn("ai_invocations", aistore.InvocationSettlementDueColumn) {
-		return invocationContractWithSettlement(current)
+		current = invocationContractWithSettlement(current)
+		if db.Migrator().HasColumn("ai_invocations", aistore.SharedDispatchAccountColumn) {
+			current = invocationContractWithSharedDispatch(current)
+		}
 	}
 	return current
+}
+
+func invocationContractWithSharedDispatch(spec relationContract) relationContract {
+	spec.Columns = append(spec.Columns,
+		columnContract{Name: aistore.SharedDispatchAccountColumn, Type: "text"},
+		columnContract{Name: aistore.SharedUsageObservedColumn, Type: "timestamp with time zone"},
+	)
+	spec.Indexes = append(spec.Indexes, indexContract{
+		Name:      aistore.SharedDispatchAccountIndex,
+		Columns:   []string{aistore.SharedDispatchAccountColumn, aistore.SharedUsageObservedColumn},
+		Predicate: "(shared_dispatch_account IS NOT NULL)",
+	})
+	return spec
 }
 
 func invocationContractWithSettlement(spec relationContract) relationContract {
@@ -242,7 +258,7 @@ func verifyRelation(db *gorm.DB, spec relationContract) error {
 		positionOK := actual.Position == i+1
 		// Only this appended capability can follow a dropped empty proof column.
 		// All original active columns retain their exact physical positions.
-		if spec.Name == "ai_invocations" && (expected.Name == "provider_rejection_proof_json" || expected.Name == "billing_mode" || expected.Name == aistore.InvocationSettlementDueColumn) {
+		if spec.Name == "ai_invocations" && (expected.Name == "provider_rejection_proof_json" || expected.Name == "billing_mode" || expected.Name == aistore.InvocationSettlementDueColumn || expected.Name == aistore.SharedDispatchAccountColumn || expected.Name == aistore.SharedUsageObservedColumn) {
 			positionOK = actual.Position >= i+1
 		}
 		defaultOK := actual.Default == expected.Default

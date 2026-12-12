@@ -35,6 +35,12 @@
 
 `ConfirmModelInvocationSettlement` 当前用预留派生预期实扣。首切片一并让原 Resource 读取器按已固定的结算方式核对原 finalize operation 与终态摘要。新回执保存参考应计、实扣、平台差额，以原事务结果为准，不用后来余额重算，不查询预留来证明新调用已结算。客户实扣为零且有可信终态也可确认结算。业务侧只需原 Invocation 与结算结果，不接触价格或预留接口。
 
+### 共享平台文本发送门与独立工作台意图
+
+共享渠道发送门和无 Agent Run 的独立 StoreRoute Choice 已获限隔离实施准入，范围与设计证据见 [#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781#issuecomment-7642768070)。原 Invocation 主库按同一付款账户仲裁。达到在途上限、原回执待核实或窗口内可信实际应计达到阈值时停止新发送。首次可信观察时间与原终态原子写入，结算恢复只改原到期时间。首片仅允许一笔未决调用，生产接线尚未开放。
+
+独立 StoreRoute 以原命令和原 Invocation 键验证直接结算，空 Run 身份保持有效。#1987 持业务 HTTP、原命令和恢复接线。只有首次新冻结命令可消费发送接缝，同键回查走原命令、原 Invocation 和 Resource 回执。原回执零实扣仍代表已结算。
+
 ### 无预留恢复与原账本复用（实施前证据补充）
 
 现有 [RecoverDue](../../../../internal/integration/orgresource/model_invocation_repository.go) 只扫描 reservation 行。无预留调用若在原 Invocation 终态持久化后、Resource 扣费前崩溃，旧扫描无法发现。本切片必须由原 Invocation owner 按新结算方式的准确调用身份发现可信终态未结算项，沿同一 Resource 幂等 operation 重试直接扣费，已扣但回执未返回时读原回执；复用现有恢复任务及有界查询，不创建预留、模拟资金占用或新的恢复平台。先核对原 Invocation 现有索引和恢复入口；如果确需持久结算待处理/完成标识，使用原 invocation 行的最窄状态，不引入独立队列或重复账本。终态后尚未成功扣费的调用不能被统计成已结算，UNKNOWN 与待结算区分，均不重发模型。显式新旧结算方式必须在首次发送前固定，不得仅靠“没有预留行”判断新方式，以免旧缺失预留或未知旧交易走直接扣费。

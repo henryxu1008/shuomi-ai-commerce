@@ -27,7 +27,8 @@ func NewDirectSettlementInvocationRecorder(db *gorm.DB) (*GormInvocationRecorder
 			return nil, err
 		}
 	}
-	return &GormInvocationRecorder{db: db, directSettlement: true}, nil
+	return &GormInvocationRecorder{db: db, directSettlement: true,
+		sharedPlatformDispatch: db.Dialector.Name() == "postgres" && db.Migrator().HasColumn(&invocationRow{}, SharedDispatchAccountColumn)}, nil
 }
 
 // NewStartupInvocationRecorder keeps recovery available when the ledger has
@@ -38,7 +39,8 @@ func NewStartupInvocationRecorder(ctx context.Context, db *gorm.DB) (*GormInvoca
 	}
 	prepared := db.Dialector.Name() == "postgres" &&
 		db.WithContext(ctx).Migrator().HasColumn(&invocationRow{}, InvocationSettlementDueColumn)
-	return &GormInvocationRecorder{db: db, directSettlement: prepared}, nil
+	return &GormInvocationRecorder{db: db, directSettlement: prepared,
+		sharedPlatformDispatch: prepared && db.WithContext(ctx).Migrator().HasColumn(&invocationRow{}, SharedDispatchAccountColumn)}, nil
 }
 
 func (r *GormInvocationRecorder) DirectSettlementPrepared() bool {
@@ -61,9 +63,13 @@ func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, r
 			return result.Error
 		}
 		acquired = true
+		markers := map[string]any{"settlement_due_at": *dueAt}
+		if r.sharedPlatformDispatch {
+			markers[SharedUsageObservedColumn] = gorm.Expr("CASE WHEN shared_dispatch_account IS NOT NULL THEN clock_timestamp() ELSE NULL END")
+		}
 		result = tx.Model(&invocationRow{}).
 			Where("tenant_id = ? AND invocation_id = ?", row.TenantID, row.InvocationID).
-			Update("settlement_due_at", *dueAt)
+			UpdateColumns(markers)
 		if result.Error != nil {
 			return result.Error
 		}

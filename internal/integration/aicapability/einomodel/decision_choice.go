@@ -17,7 +17,7 @@ import (
 	"github.com/openai/openai-go/v3/option"
 )
 
-const openAIDecisionChoiceAdapter = "openai-decisions"
+const openAIDecisionChoiceAdapter = aicapability.StoreRouteDecisionAdapter
 const openAIDecisionChoiceURL = credential.OfficialOpenAIBaseURL + "/decisions"
 
 // preparedOpenAIDecisionChoice is the private provider protocol seam for the
@@ -117,6 +117,9 @@ func (p preparedOpenAIDecisionChoice) checkWire(req *http.Request, next option.M
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.GetBody = nil
 	response, err := next(req)
+	if errors.Is(err, ErrNotDispatched) {
+		return nil, ErrNotDispatched
+	}
 	if err != nil || response == nil || response.Body == nil {
 		return nil, ErrOutcomeUnknown
 	}
