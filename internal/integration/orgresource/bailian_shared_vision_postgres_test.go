@@ -25,6 +25,7 @@ func TestBailianVisionSharesExistingTextPayerPostgres(t *testing.T) {
 	recorder, err := aistore.NewStartupInvocationRecorder(ctx, native)
 	require.NoError(t, err)
 	text.InvocationID, text.Operation = "shared-text", aicapability.OperationProductContentDecision
+	text.BusinessTaskID = "original-content-task"
 	text.BillingMode, text.SettlementVersion = aicapability.ModelPlatformPoints, aicapability.InvocationDirectSettlementV1
 	policy := aicapability.SharedPlatformSendPolicy{Account: "fixture-payer", Window: time.Hour, ActualLimitMicropoints: 100_000, MaxInFlight: 1}
 	current := func(context.Context) (aicapability.SharedPlatformSendPolicy, error) { return policy, nil }
@@ -75,6 +76,33 @@ func TestBailianVisionSharesExistingTextPayerPostgres(t *testing.T) {
 		require.False(t, claimed)
 		require.ErrorContains(t, err, "original invocation identity conflict")
 		require.NotErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
+	})
+
+	t.Run("existing product content key under a different member is not pending", func(t *testing.T) {
+		conflict := text
+		conflict.MemberID = "other-member"
+		claimed, err := recorder.ClaimSharedPlatformDispatch(ctx, conflict, policy, current)
+		require.False(t, claimed)
+		require.ErrorContains(t, err, "original invocation identity conflict")
+		require.NotErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
+	})
+
+	t.Run("restart reads the original claimed content key within its task and run", func(t *testing.T) {
+		restarted, err := aistore.NewStartupInvocationRecorder(ctx, native)
+		require.NoError(t, err)
+		originals, err := restarted.ReadProductContentRunInvocations(ctx, text.TenantID, text.UserID, text.MemberID, text.BusinessTaskID, text.AgentRunID)
+		require.NoError(t, err)
+		require.Len(t, originals, 1)
+		require.Equal(t, text.InvocationID, originals[0].InvocationID)
+		require.Equal(t, aicapability.InvocationDispatched, originals[0].Outcome)
+		require.False(t, originals[0].UsageKnown)
+		for index := range 5 {
+			scope := []string{text.TenantID, text.UserID, text.MemberID, text.BusinessTaskID, text.AgentRunID}
+			scope[index] = "other-owner"
+			originals, err := restarted.ReadProductContentRunInvocations(ctx, scope[0], scope[1], scope[2], scope[3], scope[4])
+			require.NoError(t, err)
+			require.Empty(t, originals)
+		}
 	})
 
 	t.Run("only a confirmed payer conflict is pending", func(t *testing.T) {

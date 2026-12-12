@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +25,7 @@ import (
 	nativeeino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -119,10 +123,58 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 		MaximumOutputBytes: 16384, DeadlineBound: 5 * time.Second,
 	}
 	input := aicapability.TextInputIdentity{Profile: profile, OrganizationID: original.TenantID,
-		ActorID: original.UserID, MemberID: original.MemberID, AgentRunID: original.AgentRunID,
+		ActorID: original.UserID, MemberID: original.MemberID, AgentRunID: original.AgentRunID, BusinessTaskID: "native-fixture-task",
 		Operation: aicapability.OperationProductContentDecision}
 	source := &schema.ToolInfo{Name: "inspect_product_source", Desc: "Read the bound product source",
 		ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&jsonschema.Schema{Type: "object", AdditionalProperties: jsonschema.FalseSchema})}
+
+	t.Run("abrupt process exit preserves the original claim", func(t *testing.T) {
+		probe := nativeContentInterruptedProcess{
+			Input: input,
+			Policy: aicapability.SharedPlatformSendPolicy{
+				Account: "synthetic-interrupted-content", Window: time.Hour,
+				ActualLimitMicropoints: 100_000, MaxInFlight: 1,
+			},
+		}
+		probe.Input.BusinessTaskID = "interrupted-content-task"
+		probe.Input.AgentRunID = "interrupted-content-run"
+		probe.Input.InvocationID = "interrupted-content-run:step:2"
+		require.NoError(t, invocation.Raw("SELECT current_database()").Scan(&probe.Database).Error)
+		payload, err := json.Marshal(probe)
+		require.NoError(t, err)
+		binary, err := os.Executable()
+		require.NoError(t, err)
+		ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+		defer stop()
+		child := exec.CommandContext(ctx, binary, "-test.run", "^TestNativeContentExitAtProviderHandoff$")
+		child.Env = append(os.Environ(), nativeContentInterruptedEnvironment+"="+string(payload))
+		output, err := child.CombinedOutput()
+		var exited *exec.ExitError
+		require.ErrorAs(t, err, &exited, string(output))
+		require.Equal(t, nativeContentInterruptedExitCode, exited.ExitCode(), string(output))
+
+		originals, err := recorder.ReadProductContentRunInvocations(ctx, probe.Input.OrganizationID, probe.Input.ActorID,
+			probe.Input.MemberID, probe.Input.BusinessTaskID, probe.Input.AgentRunID)
+		require.NoError(t, err)
+		require.Len(t, originals, 1)
+		require.Equal(t, probe.Input.InvocationID, originals[0].InvocationID)
+		require.Equal(t, aicapability.InvocationDispatched, originals[0].Outcome)
+		require.False(t, originals[0].UsageKnown)
+		current := func(context.Context) (aicapability.SharedPlatformSendPolicy, error) { return probe.Policy, nil }
+		claimed, err := recorder.ClaimSharedPlatformDispatch(ctx, originals[0], probe.Policy, current)
+		require.NoError(t, err)
+		require.False(t, claimed)
+		newRound := originals[0]
+		newRound.InvocationID = "interrupted-content-run:step:3"
+		claimed, err = recorder.ClaimSharedPlatformDispatch(ctx, newRound, probe.Policy, current)
+		require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
+		require.False(t, claimed)
+		var bucket organizationResourceBucketRow
+		require.NoError(t, resource.Take(&bucket).Error)
+		require.EqualValues(t, 40, bucket.Available)
+		require.Zero(t, bucket.Consumed)
+		require.Zero(t, bucket.Reserved)
+	})
 
 	var sends int
 	executor := &nativeeino.Executor{
@@ -223,4 +275,57 @@ func TestNativeADKContentLoopSettlesEveryRoundPostgres(t *testing.T) {
 	_, found, err := recorder.FindInvocation(ctx, input.OrganizationID, input.MemberID, input.InvocationID, "")
 	require.NoError(t, err)
 	require.False(t, found)
+}
+
+const nativeContentInterruptedEnvironment = "SHUOMI_TEST_NATIVE_CONTENT_INTERRUPT"
+const nativeContentInterruptedExitCode = 91
+
+type nativeContentInterruptedProcess struct {
+	Database string
+	Input    aicapability.TextInputIdentity
+	Policy   aicapability.SharedPlatformSendPolicy
+}
+
+func TestNativeContentExitAtProviderHandoff(t *testing.T) {
+	payload := os.Getenv(nativeContentInterruptedEnvironment)
+	if payload == "" {
+		t.Skip("subprocess of the isolated native content test")
+	}
+	var probe nativeContentInterruptedProcess
+	require.NoError(t, json.Unmarshal([]byte(payload), &probe))
+	require.Regexp(t, regexp.MustCompile("^unbilled_[a-f0-9]{32}$"), probe.Database)
+	dsn := os.Getenv("ISSUE398_TEST_DSN")
+	require.Contains(t, dsn, "host=127.0.0.1")
+	require.Contains(t, dsn, "user=issue398_owner")
+	db, err := gorm.Open(postgres.Open(dsn+" dbname="+probe.Database), &gorm.Config{})
+	require.NoError(t, err)
+	recorder, err := aistore.NewStartupInvocationRecorder(t.Context(), db)
+	require.NoError(t, err)
+	executor := &nativeeino.Executor{
+		Ledger: recorder, Admission: nativeeino.NewBoundedAdmission(),
+		Resolve: func(context.Context, aicapability.TextInputIdentity) (nativeeino.QualifiedRoute, error) {
+			return nativeeino.QualifiedRoute{Profile: probe.Input.Profile, Endpoint: nativeeino.TitlePilotOpenAIEndpoint,
+				APIKey: "synthetic-only", CredentialOwner: credential.PlatformOwner}, nil
+		},
+		Authorize:           func(context.Context, aicapability.TextInputIdentity) error { return nil },
+		AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error { return nil },
+		BaseTransport: nativeADKRoundTrip(func(*http.Request) (*http.Response, error) {
+			// Exit immediately at the substitute handoff, before any SDK
+			// return or deferred finalization can run.
+			os.Exit(nativeContentInterruptedExitCode)
+			return nil, errors.New("exit returned unexpectedly")
+		}),
+	}
+	source := &schema.ToolInfo{Name: "inspect_product_source", Desc: "Read the bound product source",
+		ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&jsonschema.Schema{Type: "object", AdditionalProperties: jsonschema.FalseSchema})}
+	_, err = executor.GenerateNativeProductContent(t.Context(), probe.Input,
+		[]*schema.Message{schema.SystemMessage("Use the bound facts."), schema.UserMessage("Draft a title.")}, source,
+		nativeeino.NativeProductContentAdmission{
+			Policy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+				return probe.Policy, nil
+			},
+			AdmitSpend: func(context.Context) error { return nil },
+			BeforeSend: func(context.Context) error { return nil },
+		})
+	t.Fatalf("SDK handoff not reached: %v", err)
 }
