@@ -301,6 +301,12 @@ func (r *autonomousImageRuntime) projectAutonomousImages(ctx context.Context, ta
 	}
 	var run imageagent.RunProjection
 	var missing []string
+	switch intent.CheckAuthorizedSingleFill(plan) {
+	case aiworkbench.ErrSingleFillCount:
+		return "attention", nil, []string{"未能确认只缺一张图。已保留原图判断，补图尚未开始。"}
+	case aiworkbench.ErrSingleFillScene:
+		return "attention", nil, []string{"补图方案与已授权场景不符。已保留原图判断，补图尚未开始。"}
+	}
 	if len(plan.GenerationSlots()) > 0 {
 		if intent.Autonomous.ExistingFill != nil {
 			return "attention", nil, []string{"本次只使用已有图片，请核对缺少的图位。"}

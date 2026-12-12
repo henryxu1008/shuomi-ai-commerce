@@ -23,12 +23,14 @@ type AutonomousImageConsent struct {
 	UseAvailablePoints bool   `json:"useAvailablePoints,omitempty"`
 	ReusePriorPlanning bool   `json:"reusePriorPlanning,omitempty"`
 	Brief              string `json:"brief,omitempty"`
+	SingleFill         bool   `json:"singleFill,omitempty"`
 }
 
 func (c AutonomousImageConsent) Valid() bool {
 	validAmount := c.UseAvailablePoints && c.MaximumMicropoints == 0 ||
 		!c.UseAvailablePoints && c.MaximumMicropoints > 0
-	return validAmount && (!c.ReusePriorPlanning || c.UseAvailablePoints) && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes)
+	return validAmount && (!c.ReusePriorPlanning || c.UseAvailablePoints) && agentconfig.ValidSetText(c.Brief, agentconfig.MaxSetBriefBytes) &&
+		(!c.SingleFill || c.UseAvailablePoints && !c.ReusePriorPlanning && imageagent.ValidAuthorizedImageScene(c.Brief))
 }
 
 type AutonomousImageExecution struct {

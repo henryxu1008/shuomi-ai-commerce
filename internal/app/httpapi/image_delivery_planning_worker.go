@@ -85,6 +85,9 @@ func (r *autonomousImageRuntime) processWorkerImagePlanning(ctx context.Context,
 	if err != nil {
 		return "", errWorkerImagePlanningRetry
 	}
+	if err = intent.CheckAuthorizedSingleFill(plan); err != nil {
+		return imagetemporal.ProductImagePlanningBlocked, nil
+	}
 	if len(plan.GenerationSlots()) == 0 {
 		return imagetemporal.ProductImagePlanningHandedOff, nil
 	}

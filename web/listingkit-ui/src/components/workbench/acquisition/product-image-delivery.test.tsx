@@ -244,6 +244,32 @@ it("authorizes one shared image budget and reviews original and generated images
   expect(manual).not.toHaveBeenCalled();
 });
 
+it("authorizes one named scene within the existing image task", async () => {
+  const scope = { kind: "own_product" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
+  const source = { publicationId: "publication", originalVersion: "2", effectiveVersion: "2" };
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  api.startDeliveryTask.mockResolvedValue({ taskId, source, contextId: scope.contextId, plan: { requested: 4, slots: [] }, reviewRecorded: false, progress: "attention" });
+
+  render(<ProductImageDelivery scope={scope} source={source} guidedReuse canWrite
+    materials={[]} tasks={[]} onGeneration={vi.fn()} spec={{
+      spec: "product-image-square-png-v1", batchSpec: "product-image-square-png-batch-v2",
+      width: 1024, height: 1024, maxBytes: 3145728, writeEnabled: true, approved: [],
+      taskSupported: true, taskStartSupported: true, autonomousSupported: true, autonomousMaxImages: 5, singleFillSupported: true,
+    }} />);
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "检查原图，仅补缺图" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "图片张数" }), { target: { value: "4" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "只补指定的一张" }));
+  const submit = screen.getByRole("button", { name: "授权并准备图片" });
+  expect(submit).toBeDisabled();
+  fireEvent.change(screen.getByRole("textbox", { name: "要补的场景" }), { target: { value: " 展示花盆摆在窗边。 " } });
+  fireEvent.click(submit);
+  await waitFor(() => expect(api.startDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, {
+    source, basis: "originals", count: 4, taskKey: expect.any(String),
+    consent: { useAvailablePoints: true, singleFill: true, brief: "展示花盆摆在窗边。" },
+  }, expect.any(AbortSignal)));
+});
+
 it("only requests a planning continuation after the customer explicitly continues the same task", async () => {
   const scope = { kind: "own_product" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
   const source = { publicationId: "publication", originalVersion: "2", effectiveVersion: "2" };
