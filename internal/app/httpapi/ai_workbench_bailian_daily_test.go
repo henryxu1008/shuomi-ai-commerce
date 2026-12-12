@@ -1131,7 +1131,11 @@ func nativeBailianTitleFixtureTransport(t *testing.T, db *gorm.DB, calls *atomic
 		require.JSONEq(t, `false`, string(wire["background"]))
 		require.NotContains(t, wire, "previous_response_id")
 		n := calls.Add(1)
-		require.LessOrEqual(t, n, int32(2), "same-key recovery or a blocked payer cannot redispatch")
+		maxFixtureSends := int32(2)
+		if diagnose && !strings.Contains(t.Name(), "/") {
+			maxFixtureSends = 3
+		}
+		require.LessOrEqual(t, n, maxFixtureSends, "same-key recovery or a blocked payer cannot redispatch")
 		answer := `{"Candidate":{"Changes":[{"Field":"title","Value":"Synthetic Product B","EvidenceIDs":["981645030344"]}]}}`
 		const function = `{"type":"function_call","id":"fc_native_title","status":"completed","call_id":"call_native_title_source","name":"inspect_product_source","arguments":"{}"}`
 		if diagnose && n == 1 {
@@ -1151,7 +1155,16 @@ func nativeBailianTitleFixtureTransport(t *testing.T, db *gorm.DB, calls *atomic
 		if diagnose {
 			var items []json.RawMessage
 			require.NoError(t, json.Unmarshal(wire["input"], &items))
-			require.Len(t, items, 3)
+			if n == 2 {
+				require.Len(t, items, 3)
+				answer = `{"Unresolved":["The source does not establish the material."]}`
+			} else {
+				require.Len(t, items, 5)
+				require.Contains(t, string(items[3]), `"assistant"`)
+				require.Contains(t, string(items[3]), "The source does not establish the material.")
+				require.Contains(t, string(items[4]), `"user"`)
+				require.Contains(t, string(items[4]), "Use only the saved product name.")
+			}
 			require.JSONEq(t, function, string(items[1]))
 			var result struct {
 				Type, Output string
@@ -1164,11 +1177,10 @@ func nativeBailianTitleFixtureTransport(t *testing.T, db *gorm.DB, calls *atomic
 			var finalized int64
 			require.NoError(t, db.Table("saas_organization_resource_operations").
 				Where("organization_id = 'B' AND operation_type = 'model_point_actual_finalize'").Count(&finalized).Error)
-			require.EqualValues(t, 1, finalized, "settle the original function round before the second send")
-			answer = `{"Unresolved":["The source does not establish the material."]}`
+			require.EqualValues(t, n-1, finalized, "settle each prior round before the next send")
 		}
 		payload := fmt.Sprintf(`{"id":"native-bailian-%d","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}]`, n, answer)
-		if n == 1 {
+		if n == 1 || n == 3 {
 			payload += `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
 		} else if diagnose {
 			payload += `,"usage":{"input_tokens":31,"output_tokens":8,"total_tokens":39}`

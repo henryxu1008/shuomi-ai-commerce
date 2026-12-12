@@ -68,40 +68,42 @@ func generateBailianNativeTitleRound(ctx context.Context, cfg ComponentConfig, l
 
 func bailianNativeTitleRequest(cfg ComponentConfig, messages []*schema.Message, tools bool) (responses.ResponseNewParams, error) {
 	var request responses.ResponseNewParams
-	if (len(messages) != 2 && len(messages) != 4) || messages[0] == nil || messages[1] == nil ||
-		messages[0].Role != schema.System || messages[1].Role != schema.User {
+	if len(messages) < 2 || !plainNativeTitleMessage(messages[0], schema.System) || !plainNativeTitleMessage(messages[1], schema.User) {
 		return request, ErrNotDispatched
 	}
-	for _, message := range messages[:2] {
-		if strings.TrimSpace(message.Content) == "" || len(message.ToolCalls) != 0 || message.ToolCallID != "" ||
-			len(message.MultiContent) != 0 || len(message.UserInputMultiContent) != 0 || len(message.AssistantGenMultiContent) != 0 ||
-			message.ReasoningContent != "" || len(message.Extra) != 0 {
-			return request, ErrNotDispatched
-		}
-	}
 	request = responsesTextRequest(cfg, messages[0].Content, messages[1].Content)
-	if len(messages) == 4 {
-		reply, result := messages[2], messages[3]
-		if tools || reply == nil || reply.Role != schema.Assistant || strings.TrimSpace(reply.Content) != "" || len(reply.ToolCalls) != 1 ||
-			result == nil || result.Role != schema.Tool || !json.Valid([]byte(result.Content)) {
+	if len(messages) > 2 {
+		if tools {
 			return request, ErrNotDispatched
 		}
-		call := reply.ToolCalls[0]
-		if !validBailianTitleCall(call) || result.ToolCallID != call.ID {
-			return request, ErrNotDispatched
+		input := responses.ResponseInputParam{
+			responses.ResponseInputItemParamOfMessage(messages[1].Content, responses.EasyInputMessageRoleUser),
 		}
-		item := responses.ResponseInputItemParamOfFunctionCall(call.Function.Arguments, call.ID, call.Function.Name)
-		if id, ok := call.Extra["responses_item_id"].(string); ok {
-			item.OfFunctionCall.ID = openai.String(id)
+		history := messages[2:]
+		if history[0] != nil && len(history[0].ToolCalls) > 0 {
+			if len(history) < 2 {
+				return request, ErrNotDispatched
+			}
+			item, output, err := bailianNativeTitleFunctionPair(history[0], history[1])
+			if err != nil {
+				return request, err
+			}
+			input = append(input, item, output)
+			history = history[2:]
 		}
-		if status, ok := call.Extra["responses_item_status"].(string); ok {
-			item.OfFunctionCall.Status = responses.ResponseFunctionToolCallStatus(status)
+		// An explicit feedback action resumes the original checkpoint. Replay
+		// its context in the new request without re-exposing the source tool.
+		for len(history) > 0 {
+			if len(history) < 2 || !plainNativeTitleMessage(history[0], schema.Assistant) ||
+				!json.Valid([]byte(history[0].Content)) || !plainNativeTitleMessage(history[1], schema.User) {
+				return request, ErrNotDispatched
+			}
+			input = append(input,
+				responses.ResponseInputItemParamOfMessage(history[0].Content, responses.EasyInputMessageRoleAssistant),
+				responses.ResponseInputItemParamOfMessage(history[1].Content, responses.EasyInputMessageRoleUser))
+			history = history[2:]
 		}
-		output := responses.ResponseInputItemParamOfFunctionCallOutput(result.Content)
-		output.OfFunctionCallOutput.CallID = openai.String(call.ID)
-		request.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: responses.ResponseInputParam{
-			responses.ResponseInputItemParamOfMessage(messages[1].Content, responses.EasyInputMessageRoleUser), item, output,
-		}}
+		request.Input = responses.ResponseNewParamsInputUnion{OfInputItemList: input}
 	} else if tools {
 		request.Tools = []responses.ToolUnionParam{responses.ToolParamOfFunction(nativeTitleSourceName,
 			map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}, true)}
@@ -109,6 +111,36 @@ func bailianNativeTitleRequest(cfg ComponentConfig, messages []*schema.Message, 
 		request.ParallelToolCalls = openai.Bool(false)
 	}
 	return request, nil
+}
+
+func plainNativeTitleMessage(message *schema.Message, role schema.RoleType) bool {
+	// A restored assistant message carries Eino checkpoint metadata in
+	// Extra. Only its role and already validated text are serialized.
+	return message != nil && message.Role == role && strings.TrimSpace(message.Content) != "" &&
+		len(message.ToolCalls) == 0 && message.ToolCallID == "" && len(message.MultiContent) == 0 &&
+		len(message.UserInputMultiContent) == 0 && len(message.AssistantGenMultiContent) == 0 &&
+		message.ReasoningContent == "" && (role == schema.Assistant || len(message.Extra) == 0)
+}
+
+func bailianNativeTitleFunctionPair(reply, result *schema.Message) (item, output responses.ResponseInputItemUnionParam, err error) {
+	if reply.Role != schema.Assistant || strings.TrimSpace(reply.Content) != "" || len(reply.ToolCalls) != 1 ||
+		result == nil || result.Role != schema.Tool || !json.Valid([]byte(result.Content)) {
+		return item, output, ErrNotDispatched
+	}
+	call := reply.ToolCalls[0]
+	if !validBailianTitleCall(call) || result.ToolCallID != call.ID {
+		return item, output, ErrNotDispatched
+	}
+	item = responses.ResponseInputItemParamOfFunctionCall(call.Function.Arguments, call.ID, call.Function.Name)
+	if id, ok := call.Extra["responses_item_id"].(string); ok {
+		item.OfFunctionCall.ID = openai.String(id)
+	}
+	if status, ok := call.Extra["responses_item_status"].(string); ok {
+		item.OfFunctionCall.Status = responses.ResponseFunctionToolCallStatus(status)
+	}
+	output = responses.ResponseInputItemParamOfFunctionCallOutput(result.Content)
+	output.OfFunctionCallOutput.CallID = openai.String(call.ID)
+	return item, output, nil
 }
 
 func validBailianTitleCall(call schema.ToolCall) bool {

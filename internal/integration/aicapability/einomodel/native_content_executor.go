@@ -195,7 +195,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 	if settleErr := e.terminal(ctx, fact); settleErr != nil {
 		return nil, errors.Join(ErrOutcomeUnknown, settleErr)
 	}
-	if bailian && err != nil {
+	if err != nil {
 		return &schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{
 			PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens,
 		}}}, errors.Join(ErrObservedInvalidSettled, err)

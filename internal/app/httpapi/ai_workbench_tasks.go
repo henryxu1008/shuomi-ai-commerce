@@ -224,7 +224,8 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		view.CanReconcile = projection.CanReconcile
 		view.CanResume = runnable && projection.CanResume && view.ProductDetailsAvailable && titleReady &&
 			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
-		if runnable && view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
+		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 &&
+			runnable && view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
 			budgetErr := a.checkTaskBudgetStart(ctx, scope, request, projection.CanStart && !found)
 			if errors.Is(budgetErr, errRetiredSellingPointsPlan) {
 				view.CanStart, view.CanResume = false, false

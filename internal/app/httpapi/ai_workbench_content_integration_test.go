@@ -2587,6 +2587,8 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 			if scenario == "invalid_tool" {
 				require.Equal(t, agent.StopInvalidOutput, run.State.StopReason)
 				require.Empty(t, run.State.PendingInvocationID)
+				require.EqualValues(t, 30, run.State.Usage.Tokens)
+				require.EqualValues(t, 1, run.State.Usage.ModelCalls)
 				require.Equal(t, aicapability.InvocationUsageObservedFailed, record.Outcome)
 				require.True(t, record.UsageKnown)
 				require.EqualValues(t, 50_000, consumed)
@@ -2644,6 +2646,23 @@ func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Contex
 		require.Contains(t, string(call("POST", path, key, nil, 200)), task.ID)
 		require.Equal(t, after, snapshotOwnedChannelPointLedger(t, ownerDB))
 		require.EqualValues(t, 2, calls.Load())
+		taskPath := workbenchTaskBase + "/" + task.ID
+		var paused struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("GET", taskPath, "", nil, 200), &paused))
+		require.True(t, paused.Task.CanResume, paused.Task.Reason)
+		resumeKey := uuid.NewString()
+		feedback := map[string]string{"revision": paused.Task.AgentRevision, "feedback": "Use only the saved product name."}
+		var resumed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", taskPath+"/resume", resumeKey, feedback, 200), &resumed))
+		require.True(t, resumed.Task.CanReview, "sends=%d resumed=%+v", calls.Load(), resumed.Task)
+		require.Equal(t, paused.Task.AgentRunID, resumed.Task.AgentRunID)
+		require.EqualValues(t, 3, calls.Load())
+		require.NoError(t, ownerDB.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id = ? AND resource_type = 'ai_point'", owner.OrganizationID).Scan(&consumed).Error)
+		require.EqualValues(t, 155_000, consumed)
+		afterResume := snapshotOwnedChannelPointLedger(t, ownerDB)
+		require.Contains(t, string(call("POST", taskPath+"/resume", resumeKey, feedback, 200)), task.ID)
+		require.EqualValues(t, 3, calls.Load())
+		require.Equal(t, afterResume, snapshotOwnedChannelPointLedger(t, ownerDB))
 		return
 	}
 	chatID, proposal := newProposal("Write an English title using the saved facts. Keep the original product name.")

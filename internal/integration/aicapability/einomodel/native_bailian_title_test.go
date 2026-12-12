@@ -72,6 +72,34 @@ func TestBailianNativeTitleToolRoundPreservesProviderFunctionItem(t *testing.T) 
 	require.Equal(t, 2, sends)
 }
 
+func TestBailianNativeTitleSerializesConfirmedFeedbackWithoutSourceCall(t *testing.T) {
+	cfg := ComponentConfig{Adapter: AdapterBailianResponses, ModelID: credential.BailianResponsesModel,
+		AdapterPolicyVersion: BailianShortBusinessPolicy, MaximumOutputTokens: 128}
+	messages := []*schema.Message{
+		schema.SystemMessage("Use saved facts."),
+		schema.UserMessage("Draft a title."),
+		schema.AssistantMessage(`{"Unresolved":["Confirm the size."]}`, nil),
+		schema.UserMessage("Use the size already recorded."),
+	}
+	request, err := bailianNativeTitleRequest(cfg, messages, false)
+	require.NoError(t, err)
+	wire, err := json.Marshal(request)
+	require.NoError(t, err)
+	var payload struct {
+		Tools []json.RawMessage
+		Input []struct{ Role, Content string }
+	}
+	require.NoError(t, json.Unmarshal(wire, &payload))
+	require.Empty(t, payload.Tools)
+	require.Len(t, payload.Input, 3)
+	require.Equal(t, "assistant", payload.Input[1].Role)
+	require.Equal(t, messages[2].Content, payload.Input[1].Content)
+	require.Equal(t, "user", payload.Input[2].Role)
+	require.Equal(t, messages[3].Content, payload.Input[2].Content)
+	_, err = bailianNativeTitleRequest(cfg, messages, true)
+	require.ErrorIs(t, err, ErrNotDispatched)
+}
+
 func TestBailianNativeTitleObservesOnlyExplicitConsistentUsage(t *testing.T) {
 	digest := "fixture"
 	cfg := GuardConfig{Adapter: AdapterBailianResponses, ModelID: credential.BailianResponsesModel,
