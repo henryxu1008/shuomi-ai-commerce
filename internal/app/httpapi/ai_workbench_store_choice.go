@@ -36,18 +36,38 @@ func (p *workbenchStoreRouter) ReadOnlyStoreRouteReplay(command aiworkbench.Stor
 		return false
 	}
 	_, choice := storeRouteChoiceProfile(command)
-	return choice || p.choice != nil
+	return choice || p.choiceSelected(command.Scope.OrganizationID)
+}
+
+func (p *workbenchStoreRouter) choiceSelected(org string) bool {
+	if p.choiceOrganizations != nil {
+		return p.choiceOrganizations[org]
+	}
+	return p.choice != nil
+}
+
+func (a *aiWorkbenchApplication) storeChoiceSelected(org string) bool {
+	if a.storeRoute == nil {
+		return false
+	}
+	router, ok := a.storeRoute.Gateway.(*workbenchStoreRouter)
+	return ok && router.choiceSelected(org)
 }
 
 // The existing application can supply an admitted isolated route. Startup
 // does not publish a production Choice route or derive one from a text route.
 func (p *workbenchStoreRouter) resolveStoreRouteChoice(ctx context.Context, organization string) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
-	if p.choice == nil || p.executor == nil || p.executor.Admission == nil || p.executor.BaseTransport == nil ||
+	if p.choice == nil || !p.choiceSelected(organization) || p.choiceExecutor == nil || p.choiceExecutor.Admission == nil ||
 		!p.app.admittedOrganization(organization) {
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
+	ledger, ok := p.choiceExecutor.Ledger.(interface{ SharedPlatformDispatchPrepared(context.Context) bool })
+	if !ok || !ledger.SharedPlatformDispatchPrepared(ctx) {
+		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+	}
 	route, policy, err := p.choice(ctx, organization)
-	if err != nil || !policy.Valid() || route.Profile.ClientName == "" || route.Profile.AdapterKind != aicapability.StoreRouteDecisionAdapter ||
+	if err != nil || !policy.Valid() || route.Profile.ClientName == "" ||
+		!route.Profile.OfficialTariff.MatchesStoreRouteChoice(route.Profile.ProviderID, route.Profile.ModelID) ||
 		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
@@ -69,7 +89,7 @@ func (p *workbenchStoreRouter) admitStoreRouteChoice(ctx context.Context, scope 
 		if err != nil {
 			return aiworkbench.StoreRoutePrepared{}, err
 		}
-		hash, err := governed.PrepareStoreRouteChoice(identity)
+		hash, err := governed.PrepareStoreRouteChoice(identity, route.Endpoint)
 		return aiworkbench.StoreRoutePrepared{InputHash: hash, ModelProfile: snapshot, ModelTimeout: profile.DeadlineBound}, err
 	}
 	if _, err := prepare("preflight"); err != nil {
@@ -79,7 +99,7 @@ func (p *workbenchStoreRouter) admitStoreRouteChoice(ctx context.Context, scope 
 }
 
 func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, command aiworkbench.StoreRouteCommand, profile aicapability.ModelProfile) (aiworkbench.StoreRoute, error) {
-	if p.choice == nil || p.executor == nil || p.app.agent == nil {
+	if p.choice == nil || p.choiceExecutor == nil || p.app.agent == nil {
 		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
 	}
 	scope := command.Scope
@@ -87,7 +107,7 @@ func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, comma
 	if err != nil {
 		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
 	}
-	answer, err := p.executor.GenerateStoreRouteChoice(ctx, identity, command.InputHash, governed.StoreRouteChoiceAdmission{
+	answer, err := p.choiceExecutor.GenerateStoreRouteChoice(ctx, identity, command.InputHash, governed.StoreRouteChoiceAdmission{
 		Resolve: func(ctx context.Context) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
 			return p.resolveStoreRouteChoice(ctx, scope.OrganizationID)
 		},

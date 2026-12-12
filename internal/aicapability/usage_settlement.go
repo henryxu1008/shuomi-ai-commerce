@@ -34,20 +34,27 @@ func (record InvocationRecord) AllowsDirectModelSettlement() bool {
 // Choice operation. The frozen provider protocol and tariff must agree.
 func (record InvocationRecord) IsDirectStoreRouteDecision() bool {
 	return record.Operation == OperationAIWorkbenchStoreRoute && record.Capability == CapabilityDecision &&
-		record.AgentRunID == "" && record.BusinessTaskID == "" && record.ProviderID == "openai" &&
+		record.AgentRunID == "" && record.BusinessTaskID == "" &&
 		record.BillingMode == ModelPlatformPoints && record.SettlementVersion == InvocationDirectSettlementV1 &&
-		record.PolicyVersion == DecisionChoiceUsageV1 && record.PromptVersion == StoreRouteDecisionPromptVersion &&
-		record.PromptKey == StoreRouteDecisionSchemaVersion && record.OfficialTariff.UsageVersion == DecisionChoiceUsageV1 &&
-		record.Currency == record.OfficialTariff.Currency && record.OfficialTariff.Valid() &&
-		record.OfficialTariff.MatchesWireModel(record.ModelID) && record.ConfigurationVersion != "" &&
+		record.PolicyVersion == record.OfficialTariff.UsageVersion && record.PromptVersion == StoreRouteDecisionPromptVersion &&
+		record.PromptKey == StoreRouteDecisionSchemaVersion && record.Currency == record.OfficialTariff.Currency &&
+		record.OfficialTariff.MatchesStoreRouteChoice(record.ProviderID, record.ModelID) && record.ConfigurationVersion != "" &&
 		record.CredentialReference != "" && record.InputHash != ""
+}
+
+// MatchesStoreRouteChoice recognizes the tariff for the exact provider protocol.
+func (p OfficialModelTariff) MatchesStoreRouteChoice(provider, model string) bool {
+	return p.Valid() && p.MatchesWireModel(model) &&
+		(provider == "openai" && p.UsageVersion == DecisionChoiceUsageV1 ||
+			provider == "bailian" && p.UsageVersion == BailianSystemOneChoiceUsageV1)
 }
 
 // ValidPointInvocationCapacity preserves the legacy technical bounds. Choice
 // sends no completion limit and must not freeze a fabricated positive value.
 func (record InvocationRecord) ValidPointInvocationCapacity() bool {
 	if record.IsDirectStoreRouteDecision() {
-		return record.MaximumPromptTokens > 0 && record.MaximumCompletionTokens == 0
+		return record.MaximumPromptTokens > 0 && record.MaximumCompletionTokens == 0 &&
+			(record.OfficialTariff.UsageVersion != BailianSystemOneChoiceUsageV1 || record.MaximumPromptTokens <= BailianSystemOneMaxInput)
 	}
 	return record.MaximumPromptTokens > 0 && record.MaximumCompletionTokens > 0
 }

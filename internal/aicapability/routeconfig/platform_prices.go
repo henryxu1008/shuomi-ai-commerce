@@ -81,7 +81,7 @@ func officialPriceHost(raw, provider string) bool {
 		return h == "ai.google.dev" || h == "aistudio.google.com" || h == "cloud.google.com"
 	case "anthropic":
 		return h == "anthropic.com" || h == "www.anthropic.com" || h == "platform.claude.com"
-	case "qwen":
+	case "qwen", "bailian":
 		return h == "help.aliyun.com"
 	case "deepseek":
 		return h == "api-docs.deepseek.com" || h == "deepseek.com" || h == "www.deepseek.com"
@@ -134,6 +134,12 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 				p.Model != aicapability.BailianProductVisionModel || p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" ||
 				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != "openai-text-v1" ||
 				!aicapability.ValidBailianProductVisionRates(p.Rates) {
+				return out, ErrInvalid
+			}
+		} else if p.Channel == aicapability.BailianSystemOneChoiceAdapter {
+			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != credential.BailianResponsesProvider ||
+				p.Model != aicapability.BailianSystemOneChoiceModel || p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" ||
+				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != aicapability.BailianSystemOneChoiceUsageV1 {
 				return out, ErrInvalid
 			}
 		} else if p.Channel == credential.BailianResponsesChannel {

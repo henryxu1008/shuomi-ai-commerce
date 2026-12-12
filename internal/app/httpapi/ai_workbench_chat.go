@@ -414,6 +414,9 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 		ctx = context.WithValue(ctx, descriptionPilotMessageKey{}, key)
 	}
 	input := body.input()
+	if a.postPlainChoiceMessage(c, ctx, scope, id, key, input) {
+		return
+	}
 	ctx, err = a.contentVerificationMessage(ctx, scope, id, key, input)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
@@ -486,6 +489,52 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 		status = http.StatusAccepted
 	}
 	workbenchReply(c, status, response)
+}
+
+// A plain message cannot enter the legacy planner after the organization has
+// selected Choice. An existing planning command keeps its original receipt.
+func (a *aiWorkbenchApplication) postPlainChoiceMessage(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, id, key string, input aiworkbench.MessageInput) bool {
+	if !a.storeChoiceSelected(scope.OrganizationID) || len(input.ChatImages) != 0 ||
+		input.TextSkill != nil || input.TaskSelection != nil || input.StoreChoice != nil && input.StoreChoice.Kind == "store" || input.OperationID != "" ||
+		input.TemplateID != "" || input.TemplateRevision != "" || input.KnowledgeBaseID != "" {
+		return false
+	}
+	conversation, err := a.store.Get(ctx, scope, id)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return true
+	}
+	if conversation.BusinessScope == nil || conversation.BusinessScope.Kind != "general" {
+		return false
+	}
+	if identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx); ok {
+		_, readErr := a.store.ReadStandaloneStoreRoute(ctx, scope, id, key, identity.EffectiveMemberID)
+		if readErr == nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrIdempotencyConflict)
+			return true
+		}
+		if !errors.Is(readErr, aiworkbench.ErrNotFound) {
+			writeAIWorkbenchError(c, readErr)
+			return true
+		}
+	}
+	original, replay, err := a.store.ReplayCommand(ctx, scope, id, key, input)
+	if replay && err == nil {
+		if original.State != aiworkbench.PlanningReadyToDispatch {
+			return false
+		}
+		workbenchReply(c, http.StatusAccepted, gin.H{"state": aiworkbench.PlanningUnknown, "userMessageId": original.UserMessageID, "sourceSequence": original.SourceSequence})
+		return true
+	}
+	if err != nil && !errors.Is(err, aiworkbench.ErrIdempotencyConflict) {
+		writeAIWorkbenchError(c, err)
+		return true
+	}
+	if err == nil {
+		err = aiworkbench.ErrUnavailable
+	}
+	writeAIWorkbenchError(c, err)
+	return true
 }
 
 func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {

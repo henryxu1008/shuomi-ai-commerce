@@ -33,6 +33,7 @@ type Handler struct {
 	aiWorkbenchAdmission           func(string) bool
 	aiWorkbenchPlanningReadiness   func(context.Context, string) string
 	aiWorkbenchStoreRouteReadiness func(context.Context, string) string
+	aiWorkbenchStoreChoiceSelected func(string) bool
 	aiWorkbenchChatIntentReadiness func(context.Context, string) string
 	aiWorkbenchChatTurnsReady      func(context.Context, string) bool
 	aiWorkbenchTitleReadiness      func(context.Context, string) string
@@ -109,6 +110,10 @@ func (h *Handler) SetAIWorkbenchStoreRouteReadiness(read func(context.Context, s
 	if h != nil {
 		h.aiWorkbenchStoreRouteReadiness = read
 	}
+}
+
+func (h *Handler) SetAIWorkbenchStoreChoiceSelected(selected func(string) bool) {
+	h.aiWorkbenchStoreChoiceSelected = selected
 }
 
 func (h *Handler) SetAIWorkbenchChatIntentReadiness(read func(context.Context, string) string) {
@@ -334,6 +339,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 		StorageCapacityAvailable:       h.storageCapacityAvailable && effectiveOrganizationID != nil,
 		AIWorkbenchPlanningReadiness:   planningReadiness,
 		AIWorkbenchStoreRouteReadiness: storeRouteReadiness,
+		AIWorkbenchStoreChoiceSelected: available && effectiveOrganizationID != nil && h.aiWorkbenchStoreChoiceSelected != nil && h.aiWorkbenchStoreChoiceSelected(*effectiveOrganizationID),
 		AIWorkbenchChatIntentReadiness: chatIntentReadiness,
 		AIWorkbenchChatTurnsReady:      chatTurnsReady,
 		AIWorkbenchTitleReadiness:      titleReadiness,
@@ -369,6 +375,7 @@ type contextResponse struct {
 	AIWorkbenchAvailable           bool                   `json:"aiWorkbenchAvailable,omitempty"`
 	AIWorkbenchPlanningReadiness   string                 `json:"aiWorkbenchPlanningReadiness,omitempty"`
 	AIWorkbenchStoreRouteReadiness string                 `json:"aiWorkbenchStoreRouteReadiness,omitempty"`
+	AIWorkbenchStoreChoiceSelected bool                   `json:"aiWorkbenchStoreChoiceSelected,omitempty"`
 	AIWorkbenchChatIntentReadiness string                 `json:"aiWorkbenchChatIntentReadiness,omitempty"`
 	AIWorkbenchChatTurnsReady      bool                   `json:"aiWorkbenchChatTurnsReady,omitempty"`
 	AIWorkbenchTitleReadiness      string                 `json:"aiWorkbenchTitleReadiness,omitempty"`

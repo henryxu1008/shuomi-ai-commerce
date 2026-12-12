@@ -100,7 +100,7 @@ func (m aiWorkbenchModule) StoreRouteReadiness(ctx context.Context, organization
 	if !ok {
 		return string(governed.RouteUnavailable)
 	}
-	if router.choice != nil {
+	if router.choiceSelected(organizationID) {
 		if _, _, err := router.resolveStoreRouteChoice(ctx, organizationID); err == nil {
 			return string(governed.RouteAvailable)
 		}
@@ -110,6 +110,10 @@ func (m aiWorkbenchModule) StoreRouteReadiness(ctx context.Context, organization
 		return string(governed.RouteUnavailable)
 	}
 	return string(router.routes.Readiness(ctx, aicapability.TextInputIdentity{OrganizationID: organizationID, Operation: aicapability.OperationAIWorkbenchStoreRoute}))
+}
+
+func (m aiWorkbenchModule) StoreChoiceSelected(organizationID string) bool {
+	return m.application != nil && m.application.admittedOrganization(organizationID) && m.application.storeChoiceSelected(organizationID)
 }
 
 func (m aiWorkbenchModule) ChatIntentReadiness(ctx context.Context, organizationID string) string {

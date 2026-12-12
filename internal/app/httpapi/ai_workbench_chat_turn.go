@@ -74,7 +74,16 @@ func (s chatTurnRepository) BeginStoreRoute(ctx context.Context, scope aiworkben
 
 type chatTurnGateway struct {
 	*workbenchStoreRouter
-	input aiworkbench.ChatTurnInput
+	input                 aiworkbench.ChatTurnInput
+	suppressPlainDispatch bool
+}
+
+func plainChatTurn(input aiworkbench.ChatTurnInput) bool {
+	return !input.CreatorOnly && input.Skill == nil && input.Revision == nil
+}
+
+func (p chatTurnGateway) ReadOnlyStoreRouteReplay(command aiworkbench.StoreRouteCommand) bool {
+	return p.suppressPlainDispatch || p.workbenchStoreRouter.ReadOnlyStoreRouteReplay(command)
 }
 
 func (p chatTurnGateway) Authorize(ctx context.Context, scope aiworkbench.Scope, conversation, member string) error {
@@ -310,7 +319,7 @@ func (p workbenchChatTurnRoutes) Submit(ctx context.Context, scope aiworkbench.S
 	if err != nil {
 		return aiworkbench.ChatTurnCommand{}, err
 	}
-	if p.app.storeRoute == nil || !p.app.store.CanChatTurns(ctx) {
+	if p.app.storeRoute == nil {
 		return aiworkbench.ChatTurnCommand{}, aiworkbench.ErrUnavailable
 	}
 	base, ok := p.app.storeRoute.Gateway.(*workbenchStoreRouter)
@@ -321,6 +330,36 @@ func (p workbenchChatTurnRoutes) Submit(ctx context.Context, scope aiworkbench.S
 	if err = gateway.Authorize(ctx, scope, conversation, member); err != nil {
 		return aiworkbench.ChatTurnCommand{}, err
 	}
+	row, err := p.app.store.Get(ctx, scope, conversation)
+	if err != nil {
+		return aiworkbench.ChatTurnCommand{}, err
+	}
+	general := row.BusinessScope != nil && row.BusinessScope.Kind == "general"
+	if general && plainChatTurn(input) && !base.choiceSelected(scope.OrganizationID) {
+		// A removed route cannot make a previously accepted Choice key fall
+		// back to the retired classification path.
+		original, readErr := p.app.store.ReadStandaloneStoreRoute(ctx, scope, conversation, key, member)
+		if readErr == nil {
+			if _, choice := storeRouteChoiceProfile(original); choice {
+				return p.routeChoice(ctx, scope, conversation, key, member, input.Content)
+			}
+		} else if !errors.Is(readErr, aiworkbench.ErrNotFound) {
+			return aiworkbench.ChatTurnCommand{}, readErr
+		}
+	}
+	if general && plainChatTurn(input) && base.choiceSelected(scope.OrganizationID) {
+		_, historyErr := p.app.store.ReadChatTurn(ctx, scope, conversation, key, member)
+		if errors.Is(historyErr, aiworkbench.ErrNotFound) {
+			return p.routeChoice(ctx, scope, conversation, key, member, input.Content)
+		}
+		if historyErr != nil {
+			return aiworkbench.ChatTurnCommand{}, historyErr
+		}
+		gateway.suppressPlainDispatch = true
+	}
+	if !p.app.store.CanChatTurns(ctx) {
+		return aiworkbench.ChatTurnCommand{}, aiworkbench.ErrUnavailable
+	}
 	_, found, err := p.app.store.ReplayChatTurn(ctx, scope, conversation, key, member, input)
 	if err != nil {
 		return aiworkbench.ChatTurnCommand{}, err
@@ -328,11 +367,7 @@ func (p workbenchChatTurnRoutes) Submit(ctx context.Context, scope aiworkbench.S
 	if !found && !p.app.chatTurnsEnabled {
 		return aiworkbench.ChatTurnCommand{}, aiworkbench.ErrUnavailable
 	}
-	row, err := p.app.store.Get(ctx, scope, conversation)
-	if err != nil {
-		return aiworkbench.ChatTurnCommand{}, err
-	}
-	service := aiworkbench.StoreRouteService{Store: chatTurnRepository{Store: p.app.store, input: input, general: row.BusinessScope != nil && row.BusinessScope.Kind == "general"}, Gateway: gateway}
+	service := aiworkbench.StoreRouteService{Store: chatTurnRepository{Store: p.app.store, input: input, general: general}, Gateway: gateway}
 	_, err = service.Route(ctx, scope, conversation, key, member, input.Content)
 	if err != nil {
 		return aiworkbench.ChatTurnCommand{}, err
@@ -340,14 +375,50 @@ func (p workbenchChatTurnRoutes) Submit(ctx context.Context, scope aiworkbench.S
 	return p.app.store.ReadChatTurn(ctx, scope, conversation, key, member)
 }
 func (p workbenchChatTurnRoutes) Read(ctx context.Context, scope aiworkbench.Scope, conversation, key, member string) (aiworkbench.ChatTurnCommand, error) {
-	return p.app.store.ReadChatTurn(ctx, scope, conversation, key, member)
+	turn, err := p.app.store.ReadChatTurn(ctx, scope, conversation, key, member)
+	if !errors.Is(err, aiworkbench.ErrNotFound) {
+		return turn, err
+	}
+	command, err := p.app.store.ReadStandaloneStoreRoute(ctx, scope, conversation, key, member)
+	if err != nil {
+		return turn, err
+	}
+	if _, choice := storeRouteChoiceProfile(command); !choice && !p.app.storeChoiceSelected(scope.OrganizationID) {
+		return turn, aiworkbench.ErrNotFound
+	}
+	return p.choiceTurn(ctx, command), nil
 }
 func (p workbenchChatTurnRoutes) Recover(ctx context.Context, scope aiworkbench.Scope, conversation, key, member string) (aiworkbench.ChatTurnCommand, error) {
 	original, err := p.Read(ctx, scope, conversation, key, member)
 	if err != nil {
 		return original, err
 	}
+	if len(original.Route.TurnInput) == 0 {
+		return p.routeChoice(ctx, scope, conversation, key, member, original.Route.Content)
+	}
 	return p.Submit(ctx, scope, conversation, key, member, original.Envelope.Input)
+}
+
+func (p workbenchChatTurnRoutes) routeChoice(ctx context.Context, scope aiworkbench.Scope, conversation, key, member, content string) (aiworkbench.ChatTurnCommand, error) {
+	command, err := p.app.storeRoute.Route(ctx, scope, conversation, key, member, content)
+	if err != nil && (command.InvocationID == "" || command.State != string(aiworkbench.PlanningReadyToDispatch)) {
+		return aiworkbench.ChatTurnCommand{}, err
+	}
+	if errors.Is(err, governed.ErrOutcomeUnknown) {
+		command.State = string(aiworkbench.PlanningUnknown)
+	}
+	return p.choiceTurn(ctx, command), nil
+}
+
+func (p workbenchChatTurnRoutes) choiceTurn(ctx context.Context, command aiworkbench.StoreRouteCommand) aiworkbench.ChatTurnCommand {
+	if command.State == string(aiworkbench.PlanningReadyToDispatch) && p.app.agent != nil && p.app.agent.config.Ledger != nil {
+		fact, err := p.app.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.InvocationID)
+		if err == nil && fact.TenantID == command.Scope.OrganizationID && fact.UserID == command.Scope.ActorID &&
+			fact.InvocationID == command.InvocationID && fact.InputHash == command.InputHash && fact.MemberID == command.MemberID && fact.IsDirectStoreRouteDecision() {
+			command.State = string(aiworkbench.PlanningUnknown)
+		}
+	}
+	return aiworkbench.ChatTurnCommand{Route: command}
 }
 
 // Read the original invocation and Resource settlement before authorizing a

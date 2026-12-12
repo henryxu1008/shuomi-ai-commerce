@@ -223,16 +223,47 @@ func (s *Store) ReplayStoreRoute(ctx context.Context, scope aiworkbench.Scope, c
 	if row.Operation != routeOperation || row.ConversationID != conversationID || row.RequestFingerprint != fingerprint || row.MemberID == nil || *row.MemberID != member || row.UserMessageID == nil {
 		return result, false, aiworkbench.ErrIdempotencyConflict
 	}
-	var message messageRow
-	if err = s.db.WithContext(ctx).Where("id = ? AND organization_id = ? AND owner_user_id = ? AND conversation_id = ?", *row.UserMessageID, scope.OrganizationID, scope.ActorID, conversationID).Take(&message).Error; err != nil {
-		return result, false, missing(err)
+	result, err = s.readStandaloneRoute(ctx, scope, row)
+	if err != nil {
+		return aiworkbench.StoreRouteCommand{}, false, err
 	}
-	if message.AuthorKind != string(aiworkbench.AuthorUser) || message.Content != content {
-		return result, false, aiworkbench.ErrUnavailable
+	if result.Content != content {
+		return aiworkbench.StoreRouteCommand{}, false, aiworkbench.ErrUnavailable
 	}
-	result = routeCommand(row)
-	result.Content = message.Content
 	return result, true, nil
+}
+
+// ReadStandaloneStoreRoute projects an original /intent command without accepting
+// caller-supplied content or treating an old ChatTurn envelope as a new command.
+func (s *Store) ReadStandaloneStoreRoute(ctx context.Context, scope aiworkbench.Scope, conversation, key, member string) (aiworkbench.StoreRouteCommand, error) {
+	if s == nil || s.db == nil || ctx == nil || !validScope(scope) || !validKey(conversation) || !validKey(key) || !validName(member) {
+		return aiworkbench.StoreRouteCommand{}, aiworkbench.ErrInvalid
+	}
+	if err := s.ConversationMember(ctx, scope, conversation, member); err != nil {
+		return aiworkbench.StoreRouteCommand{}, err
+	}
+	row, found, err := s.lookupCommand(s.db.WithContext(ctx), scope, key)
+	if err != nil {
+		return aiworkbench.StoreRouteCommand{}, err
+	}
+	if !found || row.Operation != routeOperation || row.ConversationID != conversation || row.MemberID == nil || *row.MemberID != member || row.UserMessageID == nil || len(row.TurnInput) != 0 {
+		return aiworkbench.StoreRouteCommand{}, aiworkbench.ErrNotFound
+	}
+	return s.readStandaloneRoute(ctx, scope, row)
+}
+
+func (s *Store) readStandaloneRoute(ctx context.Context, scope aiworkbench.Scope, row commandRow) (aiworkbench.StoreRouteCommand, error) {
+	var message messageRow
+	if err := s.db.WithContext(ctx).Where("id = ? AND organization_id = ? AND owner_user_id = ? AND conversation_id = ?", *row.UserMessageID, scope.OrganizationID, scope.ActorID, row.ConversationID).Take(&message).Error; err != nil {
+		return aiworkbench.StoreRouteCommand{}, missing(err)
+	}
+	fingerprint := digest(struct{ Operation, ConversationID, Content string }{routeOperation, row.ConversationID, message.Content})
+	if message.AuthorKind != string(aiworkbench.AuthorUser) || row.RequestFingerprint != fingerprint || len(row.TurnInput) != 0 {
+		return aiworkbench.StoreRouteCommand{}, aiworkbench.ErrUnavailable
+	}
+	result := routeCommand(row)
+	result.Content = message.Content
+	return result, nil
 }
 
 func (s *Store) BeginStoreRoute(ctx context.Context, scope aiworkbench.Scope, conversationID, key string, request aiworkbench.StoreRouteRequest) (aiworkbench.StoreRouteCommand, bool, error) {
@@ -437,6 +468,8 @@ func (s *Store) CompleteStoreRoute(ctx context.Context, scope aiworkbench.Scope,
 			message.StoreQueryStatus = &decision.Status
 		} else if decision.Kind == "PRODUCT_TASK" {
 			message.Content = "请选择商品，再继续商品任务。"
+		} else if decision.Kind == "CLARIFY" && len(row.TurnInput) == 0 {
+			message.Content = "请补充需求，或直接选择查看店铺概况、处理商品或创建技能。"
 		}
 		if decision.Kind == "CREATE_TITLE_SKILL" {
 			message.Kind = "AGENT_SKILL_REF"

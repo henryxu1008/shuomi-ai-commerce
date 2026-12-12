@@ -137,6 +137,11 @@ type BillableModelUsage struct {
 }
 
 func (u BillableModelUsage) Validate() error {
+	if u.MappingVersion == BailianSystemOneChoiceUsageV1 &&
+		(u.CachedInputText != 0 || u.InputImage != 0 || u.CachedInputImage != 0 || u.OutputText != 0 || u.OutputImage != 0 ||
+			u.OutputImageItems != 0 || u.InputText > BailianSystemOneMaxInput) {
+		return ErrOfficialModelPrice
+	}
 	if u.MappingVersion != DecisionChoiceUsageV1 && u.CacheWriteInputText != 0 {
 		return ErrOfficialModelPrice
 	}
@@ -171,6 +176,11 @@ func (u BillableModelUsage) Validate() error {
 }
 
 func (p OfficialModelTariff) Validate() error {
+	if p.UsageVersion == BailianSystemOneChoiceUsageV1 &&
+		(p.Model != BailianSystemOneChoiceModel || p.Channel != BailianSystemOneChoiceAdapter || p.Currency != "CNY" ||
+			p.WireModel != "" || p.Rates.InputText <= 0 || p.Rates != (OfficialModelRates{InputText: p.Rates.InputText})) {
+		return ErrOfficialModelPrice
+	}
 	if p.WireModel != "" && !validTextFact(p.WireModel, 128) {
 		return ErrOfficialModelPrice
 	}
@@ -256,7 +266,7 @@ func (p OfficialModelTariff) SettlementMicropoints(usage BillableModelUsage) (in
 // Its input must itself have an admitted conservative token bound. In particular,
 // feeding a Flare output estimate here does not establish a dispatch budget.
 func (p OfficialModelTariff) ReservationMicropoints(bound BillableModelUsage) (int64, error) {
-	if p.UsageVersion == DecisionChoiceUsageV1 {
+	if p.UsageVersion == DecisionChoiceUsageV1 || p.UsageVersion == BailianSystemOneChoiceUsageV1 {
 		return 0, ErrOfficialModelPrice
 	}
 	return p.micropoints(bound, true)

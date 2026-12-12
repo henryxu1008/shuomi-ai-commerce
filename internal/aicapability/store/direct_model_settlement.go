@@ -47,6 +47,21 @@ func (r *GormInvocationRecorder) DirectSettlementPrepared() bool {
 	return r != nil && r.directSettlement
 }
 
+// SharedPlatformDispatchPrepared combines startup shape verification with the
+// current role's permissions on the original shared dispatch facts.
+func (r *GormInvocationRecorder) SharedPlatformDispatchPrepared(ctx context.Context) bool {
+	if r == nil || ctx == nil || !r.directSettlement || !r.sharedPlatformDispatch {
+		return false
+	}
+	var allowed bool
+	err := r.db.WithContext(ctx).Raw(`SELECT bool_and(
+		pg_catalog.has_column_privilege(current_user, 'public.ai_invocations', column_name, 'SELECT') AND
+		pg_catalog.has_column_privilege(current_user, 'public.ai_invocations', column_name, 'UPDATE'))
+		FROM (VALUES (?::text), (?::text), (?::text)) AS required(column_name)`,
+		SharedDispatchAccountColumn, SharedUsageObservedColumn, InvocationSettlementDueColumn).Scan(&allowed).Error
+	return err == nil && allowed
+}
+
 func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, row invocationRow, dueAt *time.Time) (bool, error) {
 	platformProbe := row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformVerification
 	if platformProbe && !r.sharedPlatformDispatch {

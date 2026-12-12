@@ -45,6 +45,7 @@ const workbenchContextSchema = z
     operationsCockpitAvailable: z.boolean().optional(),
     aiWorkbenchPlanningReadiness: z.enum(["AVAILABLE", "NEEDS_CONFIGURATION", "UNAVAILABLE"]).optional(),
     aiWorkbenchStoreRouteReadiness: z.enum(["AVAILABLE", "NEEDS_CONFIGURATION", "UNAVAILABLE"]).optional(),
+    aiWorkbenchStoreChoiceSelected: z.boolean().optional(),
     aiWorkbenchChatIntentReadiness: z.enum(["AVAILABLE", "NEEDS_CONFIGURATION", "UNAVAILABLE"]).optional(),
     aiWorkbenchChatTurnsReady:z.boolean().optional(),
     aiWorkbenchExecutionKind:z.enum(["product.content.localize","product.title.optimize"]).optional(),
