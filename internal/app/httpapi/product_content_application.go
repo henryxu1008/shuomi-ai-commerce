@@ -177,10 +177,19 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		native.Model, native.Script = nil, nil
 		native.PreReadTools = []commercetool.ToolRef{canonicalinspect.Definition().Ref}
 		native.ADKSourceTool = sourceevidenceinspect.Definition().Ref
-		native.NativeTitle = func(ctx context.Context, in agent.ModelInput, messages []*schema.Message, source *schema.ToolInfo) (*schema.Message, error) {
-			return a.generateNativeTitle(ctx, executor, in, messages, source)
-		}
 		native.NativeTitleContext = a.nativeTitleWorkbenchInput
+		native.NativeContentSkills = map[string]einoruntime.NativeContentSkill{
+			agentconfig.ScopedContentPromptVersion: einoruntime.WorkbenchTitleSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeTitleWorkbenchRequest),
+		}
+		native.NativeContent = func(ctx context.Context, in agent.ModelInput, round einoruntime.NativeContentRound) (*schema.Message, error) {
+			// The admitted OpenAI adapter binds the same fixed definition on
+			// its follow-up wire. The ADK only permits one actual source read.
+			source := einoruntime.NativeContentSourceInfo()
+			if len(round.Tools) == 1 {
+				source = round.Tools[0]
+			}
+			return a.generateNativeTitle(ctx, executor, in, round.Messages, source)
+		}
 		a.nativeWorkbenchTitle, err = einoruntime.New(native)
 		if err != nil {
 			return nil, err
@@ -244,7 +253,7 @@ func (a *productAgentApplication) currentWorkbenchExecutionProfile(ctx context.C
 }
 
 func (a *productAgentApplication) workbenchContentRuntime(request agent.Request) *einoruntime.Runtime {
-	if request.RuntimeVersion == agent.RuntimeADKNativeTitleV1 {
+	if request.RuntimeVersion.UsesNativeContentADK() {
 		return a.nativeWorkbenchTitle
 	}
 	if request.PromptVersion == agentconfig.ShortDescriptionPilotPromptVersion {

@@ -127,6 +127,11 @@ const (
 	RuntimeADKFixedReadV2     RuntimeVersion = "eino-adk-fixed-read-v2"
 )
 
+// UsesNativeContentADK includes the original durable title runtime.
+func (v RuntimeVersion) UsesNativeContentADK() bool {
+	return v == RuntimeADKNativeContentV1 || v == RuntimeADKNativeTitleV1
+}
+
 // UsesFixedReadADK selects the shared fixed pre-read, single-decision runtime.
 func (v RuntimeVersion) UsesFixedReadADK() bool {
 	return v == RuntimeADKFixedReadV1 || v == RuntimeADKFixedReadV2

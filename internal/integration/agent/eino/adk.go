@@ -303,7 +303,7 @@ type adkGovernedTool struct {
 func (t adkGovernedTool) Info(context.Context) (*schema.ToolInfo, error) {
 	if t.name == adkSourceAlias {
 		if t.nativeContent() {
-			return nativeContentSourceInfo(), nil
+			return NativeContentSourceInfo(), nil
 		}
 		return &schema.ToolInfo{Name: t.name, Desc: "Read the authorized source for the bound product version"}, nil
 	}

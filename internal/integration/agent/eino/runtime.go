@@ -31,7 +31,6 @@ type Config struct {
 	Definition             commercetool.AgentDefinition
 	Tools                  []commercetool.Definition
 	Model                  agent.GovernedModel
-	NativeTitle            func(context.Context, agent.ModelInput, []*schema.Message, *schema.ToolInfo) (*schema.Message, error)
 	NativeTitleContext     func(context.Context, agent.ModelInput) (any, error)
 	NativeContent          func(context.Context, agent.ModelInput, NativeContentRound) (*schema.Message, error)
 	NativeContentSkills    map[string]NativeContentSkill
@@ -59,7 +58,7 @@ func New(config Config) (*Runtime, error) {
 		}
 		validator = config.DomainValidator
 	}
-	if nilPort(config.Model) && config.NativeTitle == nil && config.NativeContent == nil {
+	if nilPort(config.Model) && config.NativeContent == nil {
 		return nil, agent.ErrUnavailable
 	}
 	for _, port := range []any{validator, config.Authorizer, config.Store} {
@@ -178,7 +177,7 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	var nativeSkill *NativeContentSkill
 	switch request.RuntimeVersion {
 	case agent.RuntimeADKNativeTitleV1:
-		if r.config.NativeTitle == nil || r.config.ADKSourceTool == (commercetool.ToolRef{}) || len(r.config.PreReadTools) != 1 ||
+		if r.config.NativeContent == nil || r.config.ADKSourceTool == (commercetool.ToolRef{}) || len(r.config.PreReadTools) != 1 ||
 			r.config.DomainProposalKind != "" || request.ScriptSelected() ||
 			!request.ManualReviewOnly || request.Binding.ContextKind != "acquisition" || request.Binding.TargetPlatform != "product" ||
 			!request.ContentSelection.TitleOnly() || request.ContentSelection.TargetLanguage != "en-US" ||

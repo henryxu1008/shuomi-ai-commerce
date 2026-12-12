@@ -197,7 +197,7 @@ func (p ExecutionProposal) MatchesTaskRequest(r agent.Request, historical bool) 
 }
 
 func (p ExecutionProposal) matchesRequest(r agent.Request, readingRecordedTask, taskFields bool) bool {
-	if r.RuntimeVersion == agent.RuntimeADKNativeTitleV1 {
+	if r.RuntimeVersion.UsesNativeContentADK() {
 		admitted := p.UsesNativeTitleExecution()
 		if taskFields {
 			// A task row stores the already validated, digested request.

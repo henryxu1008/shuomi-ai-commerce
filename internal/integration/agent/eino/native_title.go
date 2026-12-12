@@ -36,6 +36,15 @@ func legacyTitleSkill(readContext func(context.Context, agent.ModelInput) (any, 
 	}
 }
 
+// WorkbenchTitleSkill uses the established title result contract in the
+// shared NativeContent runtime. The provider still uses its admitted wire.
+func WorkbenchTitleSkill(readContext func(context.Context, agent.ModelInput) (any, error), allows func(agent.Request) bool) NativeContentSkill {
+	skill := legacyTitleSkill(readContext)
+	skill.Allows = allows
+	skill.OutputSchema = json.RawMessage(`{"oneOf":[{"type":"object","properties":{"Candidate":{"type":"object","properties":{"Changes":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"object","properties":{"Field":{"const":"title"},"Value":{"type":"string"},"EvidenceIDs":{"type":"array","minItems":1,"items":{"type":"string"}}},"required":["Field","Value","EvidenceIDs"],"additionalProperties":false}}},"required":["Changes"],"additionalProperties":false}},"required":["Candidate"],"additionalProperties":false},{"type":"object","properties":{"Unresolved":{"type":"array","minItems":1,"items":{"type":"string"}}},"required":["Unresolved"],"additionalProperties":false}]}`)
+	return skill
+}
+
 type nativeTitleTerminal struct {
 	Candidate  *reviewproposal.Candidate
 	Unresolved []string

@@ -47,7 +47,8 @@ func (d *adkExecution) nativeContent() bool {
 	return d.nativeSkill != nil
 }
 
-func nativeContentSourceInfo() *schema.ToolInfo {
+// NativeContentSourceInfo returns the fixed, bound product source definition.
+func NativeContentSourceInfo() *schema.ToolInfo {
 	return &schema.ToolInfo{
 		Name: adkSourceAlias, Desc: "Check the saved product source lineage and missing-fact diagnostics when needed.",
 		ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&jsonschema.Schema{Type: "object", AdditionalProperties: jsonschema.FalseSchema}),
@@ -141,18 +142,12 @@ func (d *adkExecution) generateNativeContent(ctx context.Context, messages []*sc
 	in.InvocationID = callID(s)
 	s.State.History = append(s.State.History, agent.Observation{Step: s.State.Usage.Steps, CallID: in.InvocationID, InvocationID: in.InvocationID})
 	s.State.PendingInvocationID = in.InvocationID
-	var msg *schema.Message
-	var err error
-	if d.nativeTitle() {
-		msg, err = d.runtime.config.NativeTitle(ctx, cloneModelInput(in), messages, tools[0])
-	} else {
-		if d.nativeContentSourceObservation() != nil {
-			tools = nil
-		}
-		msg, err = d.runtime.config.NativeContent(ctx, cloneModelInput(in), NativeContentRound{
-			Messages: messages, Tools: tools, OutputSchema: append(json.RawMessage(nil), d.nativeSkill.OutputSchema...),
-		})
+	if !d.nativeTitle() && d.nativeContentSourceObservation() != nil {
+		tools = nil
 	}
+	msg, err := d.runtime.config.NativeContent(ctx, cloneModelInput(in), NativeContentRound{
+		Messages: messages, Tools: tools, OutputSchema: append(json.RawMessage(nil), d.nativeSkill.OutputSchema...),
+	})
 	observedInvalid := errors.Is(err, agent.ErrModelInvalidOutput)
 	if err != nil && !observedInvalid {
 		if errors.Is(err, agent.ErrModelNotDispatched) {

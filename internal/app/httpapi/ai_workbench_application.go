@@ -1719,6 +1719,11 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		}
 		now := time.Now()
 		if current.State.Phase == agent.Running && now.After(current.State.Deadline.Add(30*time.Second)) {
+			if request.RuntimeVersion.UsesNativeContentADK() {
+				if _, err := a.readWorkbenchContentUsage(ctx, task, current); err != nil {
+					return false, aiworkbench.ErrUnavailable
+				}
+			}
 			_, err = a.store.FinalizeExpiredRunning(ctx, scope, request.Binding, request.Key, current.State.Revision, now)
 			return true, err
 		}
@@ -1751,7 +1756,7 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 			return false, err
 		}
 
-		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+		if !request.RuntimeVersion.UsesNativeContentADK() {
 			if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request, true); err != nil {
 				return false, err
 			}
