@@ -27,7 +27,7 @@
 - 替换稳定实现须有真实收益、兼容性和维护成本证据；先有界验证，不长期双运行。详见[任务范围与复用](docs/engineering/issue-driven-development.md#2-issue-粒度与分工)。
 
 ## 当前架构与能力复用
-- 新代码遵循当前领域 owner 和[全新系统基线](docs/product/greenfield-no-legacy-migration.md)；禁止新增旧系统兼容、迁移、旧包装、fallback、双读双写或第二事实源，除非用户明确改变产品决定。
+- 新代码遵循当前领域 owner 和 [PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08](docs/product/greenfield-no-legacy-migration.md)；禁止新增旧系统兼容、迁移、旧包装、fallback、双读双写或第二事实源，只有用户新的明确产品决定可以改变本禁令。
 - MVP 不豁免认证、授权、租户、凭据、事务、幂等、资金、计费、数据保全及关键外部副作用恢复；不伪造入口、数字或成功。测试保留现行合同，不把源码/测试当作需求授权。
 
 ## Architecture First 开工准入
