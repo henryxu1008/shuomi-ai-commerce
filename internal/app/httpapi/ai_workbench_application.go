@@ -54,8 +54,8 @@ type AIWorkbenchDependencies struct {
 	StoreRouteChoiceRuntime *StoreRouteChoiceRuntimeDependencies
 	ChatIntentTextPolicies  map[string]governed.RoutePolicy
 
-	// AuthorizeBailianStoreRouteChoice is supplied by the server composition.
-	// Normal startup leaves it unset until the payer and purpose are admitted.
+	// AuthorizeBailianStoreRouteChoice is the trusted composition hook for a
+	// full Workbench. Standalone intent always reads its RouteConfig approval.
 	AuthorizeBailianStoreRouteChoice func(context.Context, string, routeconfiguration.BailianSystemOneChoiceEvidence) error
 
 	// Only the isolated in-package composition supplies this sender.

@@ -39,6 +39,41 @@ func TestPlatformChannelPriceWritesRequireTheSameNativeAuthorization(t *testing.
 	require.Equal(t, http.StatusServiceUnavailable, request("platform-org", "project"), "native maintainer reaches the pricing owner")
 }
 
+func TestPlatformStoreRouteChoiceApprovalRequiresNativeMaintainer(t *testing.T) {
+	authorizer, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	const maintainer = "platform-org"
+	module := modelRoutePricingModule{authorizer: authorizer, services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{
+		MaintainerOrganization: maintainer, ProjectID: "project", Service: &qualified.PlatformChannels{},
+	}}}
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		org := c.GetHeader("X-Fixture-Org")
+		id := authidentity.AuthenticatedIdentity{
+			UserID: "actor", TenantID: org, HomeOrganizationID: org, EffectiveOrganizationID: org,
+			EffectiveMemberID: "member", Roles: []string{"platform_admin"}, TokenExpiresAt: time.Now().Add(time.Minute),
+			OrganizationGrants: []authidentity.OrganizationGrant{{AuthorizationID: "member", OrganizationID: org, ProjectID: "project", Roles: []string{"platform_admin"}}},
+		}
+		c.Request = c.Request.WithContext(authidentity.WithAuthenticatedIdentity(c.Request.Context(), id))
+	})
+	for _, route := range module.selectionRoutes() {
+		router.Handle(route.Method, route.Path, route.Handler)
+	}
+	request := func(org, member string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, modelRouteBase+"/platform-store-route-choice/publish",
+			strings.NewReader(`{"expectedMemberId":"`+member+`","expectedRevision":"NONE","enabled":false}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "approval-request")
+		req.Header.Set("X-Fixture-Org", org)
+		reply := httptest.NewRecorder()
+		router.ServeHTTP(reply, req)
+		return reply
+	}
+	require.Equal(t, http.StatusForbidden, request("other-org", "member").Code)
+	require.Equal(t, http.StatusConflict, request(maintainer, "stale-member").Code)
+	require.Equal(t, http.StatusServiceUnavailable, request(maintainer, "member").Code, "the purpose has no binding by default")
+}
+
 func TestPlatformProductImageWithdrawalMustBeExplicit(t *testing.T) {
 	m := modelRoutePricingModule{services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{
 		Service: &qualified.PlatformChannels{},
