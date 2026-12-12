@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 )
 
 type ObservedUsagePosition struct {
@@ -31,7 +33,8 @@ func (r *GormInvocationRecorder) ListObservedUsage(ctx context.Context, org, nam
 	// missing column must fail before Account Audit calls it a complete history.
 	query := r.db.WithContext(ctx).Model(&invocationRow{}).
 		Select("invocation_id", "member_id", "prompt_tokens", "completion_tokens", "total_tokens", "finished_at").
-		Where("tenant_id = ? AND usage_known = ? AND outcome IN ? AND total_tokens > 0 AND member_id <> '' AND finished_at IS NOT NULL", org, true, []string{"succeeded", "usage_observed_failed"})
+		Where("tenant_id = ? AND usage_known = ? AND outcome IN ? AND total_tokens > 0 AND member_id <> '' AND finished_at IS NOT NULL AND operation IS DISTINCT FROM ?",
+			org, true, []string{"succeeded", "usage_observed_failed"}, aicapability.OperationPlatformModelVerification)
 	if after != nil {
 		if after.At.IsZero() || len(after.Key) > 160 || (!strings.HasPrefix(after.Key, "image:") && !strings.HasPrefix(after.Key, "product:")) {
 			return ObservedUsagePage{}, fmt.Errorf("invalid invocation usage position")

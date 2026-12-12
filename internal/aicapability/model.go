@@ -4,9 +4,10 @@ package aicapability
 type Capability string
 
 const (
-	CapabilityProductEnrichText       Capability = "productenrich.text_understanding"
-	CapabilityAIWorkbenchChatPlanning Capability = "aiworkbench.chat_planning"
-	CapabilityProductImageAnalysis    Capability = "product.image.analysis"
+	CapabilityProductEnrichText         Capability = "productenrich.text_understanding"
+	CapabilityAIWorkbenchChatPlanning   Capability = "aiworkbench.chat_planning"
+	CapabilityProductImageAnalysis      Capability = "product.image.analysis"
+	CapabilityPlatformModelVerification Capability = "platform.model.verification"
 )
 
 type Operation string
@@ -27,4 +28,5 @@ const (
 	OperationAIWorkbenchChatImages     Operation = "aiworkbench_chat_image_question"
 	OperationAIWorkbenchSkillAuthoring Operation = "aiworkbench_skill_authoring"
 	OperationAIWorkbenchProjectPlan    Operation = "aiworkbench_project_plan"
+	OperationPlatformModelVerification Operation = "platform.model.verification"
 )

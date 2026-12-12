@@ -2,10 +2,12 @@ package einomodel
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -134,6 +136,98 @@ func TestBailianPlanningExecutorUsesFrozenRouteAndActualCounters(t *testing.T) {
 	require.Equal(t, aicapability.ErrorOrganizationPointBalance, ledger.records[1].ErrorCategory)
 	require.Equal(t, 3, sends)
 	require.False(t, ledger.reserved)
+
+	// The isolated shared route must use the same definitive claim as other payer consumers.
+	e.AuthorizeDirectImagePlanning = func(context.Context, aicapability.InvocationRecord) error { return nil }
+	e.Authorize = func(ctx context.Context, _ aicapability.TextInputIdentity) error {
+		require.Nil(t, ctx.Value(sharedVisionClaimKey{}), "full business checks must stay outside the payer transaction")
+		return nil
+	}
+	policy := aicapability.SharedPlatformSendPolicy{Account: "bailian-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1}
+	for _, tc := range []struct {
+		name     string
+		claimErr error
+		replay   bool
+		drift    bool
+		wantErr  error
+	}{
+		{name: "accepted"},
+		{name: "payer stopped", claimErr: aicapability.ErrSharedPlatformSendStopped, wantErr: ErrNotDispatched},
+		{name: "payer pending", claimErr: aicapability.ErrSharedPlatformSendPending, wantErr: ErrNotDispatched},
+		{name: "payer changed after claim", drift: true, wantErr: ErrNotDispatched},
+		{name: "original key", replay: true, wantErr: ErrOutcomeUnknown},
+		{name: "lost claim acknowledgement", claimErr: errors.New("claim not confirmed"), wantErr: ErrOutcomeUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shared := &sharedBailianVisionLedger{claimError: tc.claimErr, replay: tc.replay}
+			e.Ledger = shared
+			e.SharedImagePlanningPolicy = func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+				live := policy
+				if tc.drift && shared.claimed {
+					live.Account = "different-payer"
+				}
+				return live, nil
+			}
+			in.InvocationID = "shared-vision"
+			quote, err = aicapability.QuoteText(in)
+			require.NoError(t, err)
+			responseBody = body
+			sentBefore := sends
+			_, err = run()
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				if tc.claimErr == aicapability.ErrSharedPlatformSendPending {
+					require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
+				}
+				require.Equal(t, sentBefore, sends)
+				if tc.drift {
+					require.Len(t, shared.records, 2)
+					require.True(t, shared.records[1].NotSent())
+				} else {
+					require.Empty(t, shared.records)
+				}
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, sentBefore+1, sends)
+				require.Len(t, shared.records, 2)
+				require.EqualValues(t, 4773, shared.records[1].TotalTokens)
+			}
+			require.Equal(t, 1, shared.sharedCalls)
+			require.Zero(t, shared.legacyCalls)
+			require.False(t, shared.reserved)
+		})
+	}
+}
+
+type sharedVisionClaimKey struct{}
+
+type sharedBailianVisionLedger struct {
+	recordingLedger
+	sharedCalls, legacyCalls int
+	claimError               error
+	replay                   bool
+}
+
+func (l *sharedBailianVisionLedger) ClaimInvocation(context.Context, aicapability.InvocationRecord) (bool, error) {
+	l.legacyCalls++
+	return false, errors.New("shared vision must not claim the original path")
+}
+
+func (l *sharedBailianVisionLedger) ClaimSharedPlatformDispatch(ctx context.Context, fact aicapability.InvocationRecord,
+	policy aicapability.SharedPlatformSendPolicy, current func(context.Context) (aicapability.SharedPlatformSendPolicy, error),
+) (bool, error) {
+	l.sharedCalls++
+	if l.claimError != nil || l.replay {
+		return false, l.claimError
+	}
+	live, err := current(context.WithValue(ctx, sharedVisionClaimKey{}, true))
+	if err != nil {
+		return false, err
+	}
+	if policy != live {
+		return false, aicapability.ErrSharedPlatformSendStopped
+	}
+	return l.recordingLedger.ClaimInvocation(ctx, fact)
 }
 
 func TestBailianPlanningUsageRequiresCompleteNativeCounters(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 
 const ProviderRejectionProofV1 = "own-intake-openai-unbilled-v1"
 const GRSaiPublicVisionRejectionProofV1 = "grsai-public-image-planning-rejected-unbilled-v1"
+const BailianPublicVisionRejectionProofV1 = "bailian-public-image-planning-access-denied-unbilled-v1"
 const ProviderRejectedUnbilledCode = "provider_rejected_unbilled"
 
 var ErrProviderRejectionProof = errors.New("original invocation requires verified provider rejection and no-charge evidence")
@@ -27,20 +28,21 @@ type ProviderRejectionReservationVerifier interface {
 // protected operator verifies the underlying provider material before sealing it.
 // An HTTP status or aggregate usage total alone cannot populate this evidence.
 type ProviderRejectionEvidence struct {
-	Source                 string                        `json:"source"`
-	Reason                 string                        `json:"reason"`
-	HTTPStatus             int                           `json:"httpStatus"`
-	RejectedAt             time.Time                     `json:"rejectedAt"`
-	RequestIDHash          string                        `json:"requestIdHash"`
-	ProviderRecordDigest   string                        `json:"providerRecordDigest"`
-	NoChargeReceiptHash    string                        `json:"noChargeReceiptHash"`
-	NoChargeEvidenceDigest string                        `json:"noChargeEvidenceDigest"`
-	ProjectIdentityHash    string                        `json:"projectIdentityHash"`
-	KeyIdentityHash        string                        `json:"keyIdentityHash"`
-	CorrelationDigest      string                        `json:"correlationDigest,omitempty"`
-	MatchingRequests       int                           `json:"matchingRequests"`
-	Handoffs               int                           `json:"handoffs"`
-	GRSaiVision            *GRSaiVisionRejectionEvidence `json:"grsaiVision,omitempty"`
+	Source                 string                          `json:"source"`
+	Reason                 string                          `json:"reason"`
+	HTTPStatus             int                             `json:"httpStatus"`
+	RejectedAt             time.Time                       `json:"rejectedAt"`
+	RequestIDHash          string                          `json:"requestIdHash"`
+	ProviderRecordDigest   string                          `json:"providerRecordDigest"`
+	NoChargeReceiptHash    string                          `json:"noChargeReceiptHash"`
+	NoChargeEvidenceDigest string                          `json:"noChargeEvidenceDigest"`
+	ProjectIdentityHash    string                          `json:"projectIdentityHash"`
+	KeyIdentityHash        string                          `json:"keyIdentityHash"`
+	CorrelationDigest      string                          `json:"correlationDigest,omitempty"`
+	MatchingRequests       int                             `json:"matchingRequests"`
+	Handoffs               int                             `json:"handoffs"`
+	GRSaiVision            *GRSaiVisionRejectionEvidence   `json:"grsaiVision,omitempty"`
+	BailianVision          *BailianVisionRejectionEvidence `json:"bailianVision,omitempty"`
 }
 
 // GRSaiVisionRejectionEvidence references the independently verified local
@@ -51,6 +53,39 @@ type GRSaiVisionRejectionEvidence struct {
 	CredentialReference  string    `json:"credentialReference"`
 	KeyScopedReceipt     bool      `json:"keyScopedReceipt"`
 	TerminalZeroUsage    bool      `json:"terminalZeroUsage"`
+}
+
+// BailianVisionRejectionEvidence binds the exact gateway audit request to the
+// local handoff and the model- and key-scoped usage and billing records.
+type BailianVisionRejectionEvidence struct {
+	LocalResponseAt       time.Time `json:"localResponseAt"`
+	LocalTransportDigest  string    `json:"localTransportDigest"`
+	LocalRequestIDHash    string    `json:"localRequestIdHash"`
+	CredentialReference   string    `json:"credentialReference"`
+	KeyScopedReceipt      bool      `json:"keyScopedReceipt"`
+	ModelScopedZeroUsage  bool      `json:"modelScopedZeroUsage"`
+	ModelScopedZeroCharge bool      `json:"modelScopedZeroCharge"`
+}
+
+func ProductImagePlanningRejectionVersion(version string) bool {
+	return version == GRSaiPublicVisionRejectionProofV1 || version == BailianPublicVisionRejectionProofV1
+}
+
+// CanRecoverBailianProductImageRejection checks the persisted fixed-price
+// invocation. This allocation has no dynamic TextEstimate on the ledger.
+func CanRecoverBailianProductImageRejection(fact InvocationRecord) bool {
+	tariff := fact.OfficialTariff
+	return fact.Operation == OperationProductImagePlanning && fact.Capability == CapabilityProductImageAnalysis &&
+		fact.BillingMode == ModelPlatformPoints && fact.ProviderID == "bailian" && fact.ModelID == BailianProductVisionModel &&
+		tariff.Valid() && tariff.IsBailianProductVisionTariff() && fact.Currency == tariff.Currency &&
+		fact.PolicyVersion == tariff.PriceVersion && fact.TextEstimate == (TextEstimate{}) &&
+		fact.PromptKey == ProductImageEvidenceSchemaVersion && fact.PromptVersion == GRSaiPublicProductImagePromptVersion &&
+		fact.MaximumPromptTokens > 0 && fact.MaximumPromptTokens <= BailianProductVisionInputTokens &&
+		fact.MaximumCompletionTokens > 0 && fact.MaximumCompletionTokens <= BailianProductVisionOutputTokens &&
+		fact.BusinessTaskID != "" && fact.AgentRunID == "" && validRejectionIdentity(fact.CredentialReference) &&
+		validRejectionIdentity(fact.ConfigurationVersion) && fact.OutputHash == "" && fact.UpstreamJobID == "" &&
+		!fact.UsageKnown && fact.BillableUsage == nil && fact.PromptTokens == 0 && fact.CompletionTokens == 0 &&
+		fact.TotalTokens == 0 && fact.ImageCount == 0 && fact.EstimatedCostMicros == 0
 }
 
 type ProviderRejectionProof struct {
@@ -159,7 +194,7 @@ func rejectionScope(fact InvocationRecord, p *ProviderRejectionProof) (owner str
 	e := p.Evidence
 	switch p.Version {
 	case ProviderRejectionProofV1:
-		if e.GRSaiVision != nil || fact.Operation != OperationOwnProductIntake || fact.Capability != CapabilityProductEnrichText ||
+		if e.GRSaiVision != nil || e.BailianVision != nil || fact.Operation != OperationOwnProductIntake || fact.Capability != CapabilityProductEnrichText ||
 			fact.ProviderID != "openai" || fact.ModelID != SingleImageMiniModel || fact.OfficialTariff.Channel != "openai-direct" ||
 			fact.OfficialTariff.UsageVersion != "openai-text-v1" || e.HTTPStatus != 429 || e.Reason != "billing_inactive" {
 			return "", 0, false
@@ -169,7 +204,7 @@ func rejectionScope(fact InvocationRecord, p *ProviderRejectionProof) (owner str
 	case GRSaiPublicVisionRejectionProofV1:
 		estimate := fact.TextEstimate
 		obs := e.GRSaiVision
-		if fact.BillingMode != ModelPlatformPoints || fact.Capability != CapabilityProductImageAnalysis || fact.OutputHash != "" ||
+		if e.BailianVision != nil || fact.BillingMode != ModelPlatformPoints || fact.Capability != CapabilityProductImageAnalysis || fact.OutputHash != "" ||
 			fact.OfficialTariff.UsageVersion != ReferenceTextTotalsV1 || estimate.AllocationVersion != GRSaiPublicProductImageAllocationV1 ||
 			!estimate.AllowsInvocation(fact) || !estimate.Valid(fact.OfficialTariff) ||
 			estimate.Capacity.InputTokens != fact.MaximumPromptTokens || estimate.OutputLimit != fact.MaximumCompletionTokens ||
@@ -190,6 +225,25 @@ func rejectionScope(fact InvocationRecord, p *ProviderRejectionProof) (owner str
 			}
 		}
 		return fact.BusinessTaskID, estimate.CustomerMicropoints, true
+	case BailianPublicVisionRejectionProofV1:
+		obs := e.BailianVision
+		if !CanRecoverBailianProductImageRejection(fact) || e.GRSaiVision != nil ||
+			e.Source != "verified_control_plane" || e.HTTPStatus != 403 || e.Reason != "bailian_access_denied" ||
+			obs == nil || !obs.KeyScopedReceipt || !obs.ModelScopedZeroUsage || !obs.ModelScopedZeroCharge ||
+			obs.CredentialReference != fact.CredentialReference || !validRejectionHash(obs.LocalTransportDigest) ||
+			obs.LocalRequestIDHash != e.RequestIDHash || obs.LocalResponseAt.Before(fact.StartedAt) ||
+			obs.LocalResponseAt.Sub(fact.StartedAt) > 2*time.Minute || p.ObservedAt.Before(fact.StartedAt.Add(3*time.Minute)) ||
+			e.RejectedAt.Sub(obs.LocalResponseAt).Abs() > 5*time.Second {
+			return "", 0, false
+		}
+		if fact.ProviderRequestID != "" {
+			requestID := sha256.Sum256([]byte(fact.ProviderRequestID))
+			if e.RequestIDHash != hex.EncodeToString(requestID[:]) {
+				return "", 0, false
+			}
+		}
+		reserved, err := fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+		return fact.BusinessTaskID, reserved, err == nil
 	default:
 		return "", 0, false
 	}

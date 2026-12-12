@@ -63,11 +63,23 @@ func (r *GormInvocationRecorder) SharedPlatformDispatchPrepared(ctx context.Cont
 }
 
 func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, row invocationRow, dueAt *time.Time) (bool, error) {
-	write := func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&invocationRow{}).Where("invocation_id = ? AND outcome = ?", row.InvocationID, string(aicapability.InvocationDispatched)).
-			Select("*").Omit("BillingMode").Updates(&row)
+	platformProbe := row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformVerification
+	if platformProbe && !r.sharedPlatformDispatch {
+		return false, aicapability.ErrSharedPlatformSendStopped
 	}
-	if dueAt == nil {
+	write := func(tx *gorm.DB) *gorm.DB {
+		match := tx.Model(&invocationRow{}).Where("invocation_id = ? AND outcome = ?", row.InvocationID, string(aicapability.InvocationDispatched))
+		if platformProbe {
+			match = match.Where("shared_dispatch_account IS NOT NULL AND shared_usage_observed_at IS NULL")
+			if row.Outcome == string(aicapability.InvocationDispatched) || row.Outcome == string(aicapability.InvocationFailed) {
+				match = match.Where("official_tariff_json::jsonb #>> '{probe,sent}' = 'false'")
+			} else {
+				match = match.Where("COALESCE(provider_request_id, '') IN ('', ?)", row.ProviderRequestID)
+			}
+		}
+		return match.Select("*").Omit("BillingMode").Updates(&row)
+	}
+	if dueAt == nil && !(platformProbe && row.UsageKnown) {
 		result := write(r.db.WithContext(ctx))
 		return result.RowsAffected == 1, result.Error
 	}
@@ -78,7 +90,10 @@ func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, r
 			return result.Error
 		}
 		acquired = true
-		markers := map[string]any{"settlement_due_at": *dueAt}
+		markers := make(map[string]any, 2)
+		if dueAt != nil {
+			markers[InvocationSettlementDueColumn] = *dueAt
+		}
 		if r.sharedPlatformDispatch {
 			markers[SharedUsageObservedColumn] = gorm.Expr("CASE WHEN shared_dispatch_account IS NOT NULL THEN clock_timestamp() ELSE NULL END")
 		}

@@ -303,7 +303,7 @@ it("keeps platform prices out of the enterprise page even for a dual-role accoun
  const enterprise=mount(true);
  expect(await screen.findByLabelText("文本模型")).toBeVisible();
  expect(screen.queryByRole("button",{name:"参考价格与汇率"})).not.toBeInTheDocument();
- expect(screen.queryByRole("button",{name:"平台商品生图"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"生图与图片编辑"})).not.toBeInTheDocument();
  expect(fetch.mock.calls.every(([url])=>!url.includes("/platform"))).toBe(true);
  enterprise.unmount();
  fetch.mockClear();
@@ -425,23 +425,35 @@ it("publishes and links a text price, then keeps the enterprise selection throug
  expect(await screen.findByText("已向 1 家企业开放")).toBeVisible();
  expect(submitted).toHaveBeenCalledTimes(4);
 },12000);
-it("opens the dedicated platform image area only with platform access", async () => {
+it("navigates between independent platform model areas only with platform access", async () => {
  state.context.permissions=["workbench.agent.configure","listingkit.platform_admin","listingkit.admin.write"];
  const fetch=fixture();
  const original=fetch.getMockImplementation()!;
  fetch.mockImplementation(async(url,init)=>{
   if(url.endsWith("/platform-channels"))return Response.json({organizationId:"org-a",canWrite:true,channels:[],organizations:[]});
   if(url.endsWith("/platform-product-image-default"))return Response.json({organizationId:"org-a",revision:"NONE",result:{enabled:false}});
+  if(url.endsWith("/platform-product-image-planning-default"))return Response.json({organizationId:"org-a",revision:"NONE",result:{enabled:false}});
   return original(url,init);
  });
+ const user=userEvent.setup();
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  clients.push(client);
  const page=()=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection="images"/></QueryClientProvider>;
  const view=render(page());
- expect(await screen.findByRole("button",{name:"平台商品生图"})).toHaveAttribute("aria-pressed","true");
+ expect(await screen.findByRole("button",{name:"生图与图片编辑"})).toHaveAttribute("aria-pressed","true");
  expect(await screen.findByRole("button",{name:"录入 OpenAI Key"})).toBeVisible();
  expect(screen.queryByRole("region",{name:"模型参考价"})).not.toBeInTheDocument();
- await userEvent.click(await screen.findByRole("button",{name:"维护生图参考价"}));
+ expect(screen.queryByLabelText("图片模型用途")).not.toBeInTheDocument();
+ expect(fetch.mock.calls.some(([url])=>url.endsWith("/platform-product-image-planning-default"))).toBe(false);
+ await user.click(screen.getByRole("button",{name:"多模态理解"}));
+ expect(await screen.findByRole("heading",{name:"多模态理解"})).toBeVisible();
+ expect(await screen.findByRole("button",{name:"设置多图判断模型"})).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"设置生图模型"})).not.toBeInTheDocument();
+ await user.click(screen.getByRole("button",{name:"文本模型"}));
+ expect(await screen.findByRole("heading",{name:"文本型号"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"设置多图判断模型"})).not.toBeInTheDocument();
+ await user.click(screen.getByRole("button",{name:"生图与图片编辑"}));
+ await user.click(await screen.findByRole("button",{name:"维护生图参考价"}));
  expect(await screen.findByRole("region",{name:"模型参考价"})).toBeVisible();
  expect(screen.queryByRole("button",{name:"录入 OpenAI Key"})).not.toBeInTheDocument();
 
@@ -449,7 +461,9 @@ it("opens the dedicated platform image area only with platform access", async ()
  view.rerender(page());
  expect(await screen.findByText("无平台模型配置权限或当前企业不可用")).toBeVisible();
  expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();
- expect(screen.queryByRole("button",{name:"平台商品生图"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"生图与图片编辑"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"多模态理解"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.some(([,request])=>request?.method==="POST")).toBe(false);
 });
 it("moves keyboard focus to the preview after checking the model selection", async () => {
  fixture();

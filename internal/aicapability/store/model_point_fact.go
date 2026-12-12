@@ -104,6 +104,9 @@ func validateModelFact(row invocationRow) (aicapability.InvocationRecord, error)
 	if fact.BillingMode == aicapability.ModelUsageOnly {
 		return fact, nil
 	}
+	if fact.BillingMode == aicapability.ModelPlatformVerification {
+		return fact, validatePlatformProbeUsage(fact)
+	}
 	if !fact.OfficialTariff.Valid() || !fact.OfficialTariff.MatchesWireModel(fact.ModelID) || !fact.ValidPointInvocationCapacity() || fact.StartedAt.IsZero() || fact.UserID == "" || fact.MemberID == "" || fact.InputHash == "" || !validPricedTextOperationIdentity(fact) {
 		return aicapability.InvocationRecord{}, fmt.Errorf("invalid priced model fact")
 	}
@@ -114,10 +117,11 @@ func validateModelFact(row invocationRow) (aicapability.InvocationRecord, error)
 }
 
 const (
-	InvocationBillingModeConstraint = "ai_invocations_billing_mode_check"
-	InvocationBillingModeCheck      = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text])))"
-	InvocationSettlementDueColumn   = "settlement_due_at"
-	InvocationSettlementDueIndex    = "idx_ai_invocations_settlement_due"
+	InvocationBillingModeConstraint      = "ai_invocations_billing_mode_check"
+	InvocationBillingModeCheck           = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text])))"
+	platformVerificationBillingModeCheck = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text, 'platform_verification'::text])))"
+	InvocationSettlementDueColumn        = "settlement_due_at"
+	InvocationSettlementDueIndex         = "idx_ai_invocations_settlement_due"
 )
 
 // Startup verifies a freshly installed schema. It never alters an old ledger.
@@ -173,16 +177,21 @@ func verifyModelPointInvocationColumns(ctx context.Context, db *gorm.DB, allowDi
 		}
 	}
 	if db.Dialector.Name() == "postgres" {
-		var check string
-		err := db.WithContext(ctx).Raw("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.ai_invocations'::regclass AND conname=? AND contype='c' AND convalidated", InvocationBillingModeConstraint).Scan(&check).Error
+		check, err := readInvocationBillingCheck(db.WithContext(ctx))
 		if err != nil {
 			return err
 		}
-		if check != InvocationBillingModeCheck {
+		if check != InvocationBillingModeCheck && !(allowDirect && present[SharedDispatchAccountColumn] && check == platformVerificationBillingModeCheck) {
 			return fmt.Errorf("current invocation billing constraint differs")
 		}
 	}
 	return nil
+}
+
+func readInvocationBillingCheck(db *gorm.DB) (string, error) {
+	var check string
+	err := db.Raw("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='public.ai_invocations'::regclass AND conname=? AND contype='c' AND convalidated", InvocationBillingModeConstraint).Scan(&check).Error
+	return check, err
 }
 
 func verifyInvocationSettlementDue(ctx context.Context, db *gorm.DB) error {

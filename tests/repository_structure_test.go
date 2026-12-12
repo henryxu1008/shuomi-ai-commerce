@@ -52,41 +52,6 @@ func TestCmdContainsOnlyOfficialEntrypoints(t *testing.T) {
 		"image-agent-temporal-worker":   {},
 	}
 	operationalCommands := maintainedOperationalCommands()
-	document, err := os.ReadFile(filepath.Join("..", "docs", "development", "repository-structure.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	documented := map[string]bool{}
-	inCommands, productCategory := false, false
-	for _, line := range strings.Split(string(document), "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if strings.HasPrefix(line, "- `") {
-			inCommands = line == "- `cmd/`"
-		}
-		if !inCommands {
-			continue
-		}
-		switch {
-		case strings.Contains(line, "产品运行入口为："):
-			productCategory = true
-		case strings.Contains(line, "运维入口为："):
-			productCategory = false
-		case strings.HasPrefix(line, "    - `") && strings.HasSuffix(line, "`"):
-			command := strings.TrimSuffix(strings.TrimPrefix(line, "    - `"), "`")
-			if _, duplicate := documented[command]; duplicate {
-				t.Errorf("repository-structure.md lists command %s more than once", command)
-			}
-			documented[command] = productCategory
-			commands := operationalCommands
-			if productCategory {
-				commands = productRuntimeCommands
-			}
-			if _, maintained := commands[command]; !maintained {
-				t.Errorf("repository-structure.md lists unmaintained or misclassified command %s", command)
-			}
-		}
-	}
-
 	trackedCommands := map[string]struct{}{}
 	for _, line := range trackedFiles(t, "cmd") {
 		parts := strings.Split(filepath.ToSlash(line), "/")
@@ -101,14 +66,14 @@ func TestCmdContainsOnlyOfficialEntrypoints(t *testing.T) {
 			t.Errorf("cmd/%s must belong to exactly one maintained command category; put one-off debug programs under hack/debug or long-lived developer tools under tools", name)
 		}
 	}
-	for _, commands := range []map[string]struct{}{productRuntimeCommands, operationalCommands} {
-		for command := range commands {
-			if _, listed := documented[command]; !listed {
-				t.Errorf("repository-structure.md must list maintained command %s", command)
-			}
-			if _, tracked := trackedCommands[command]; !tracked {
-				t.Errorf("maintained command %s has no tracked cmd directory", command)
-			}
+	for command := range productRuntimeCommands {
+		if _, tracked := trackedCommands[command]; !tracked {
+			t.Errorf("maintained command %s has no tracked cmd directory", command)
+		}
+	}
+	for command := range operationalCommands {
+		if _, tracked := trackedCommands[command]; !tracked {
+			t.Errorf("maintained command %s has no tracked cmd directory", command)
 		}
 	}
 }

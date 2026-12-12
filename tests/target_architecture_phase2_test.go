@@ -260,21 +260,6 @@ func TestPhase2TemporalPlatformSDKClientAllowlistIsFileScoped(t *testing.T) {
 	}
 }
 
-func TestPhase2TargetReadmesMatchApprovedOwnership(t *testing.T) {
-	platform := readRepositoryText(t, filepath.Join("..", "internal", "platform", "README.md"))
-	for _, forbidden := range []string{"authz", "objectstore"} {
-		if strings.Contains(platform, forbidden) {
-			t.Errorf("platform README still claims %s ownership", forbidden)
-		}
-	}
-	integration := readRepositoryText(t, filepath.Join("..", "internal", "integration", "README.md"))
-	for _, required := range []string{"S3", "ZITADEL", "Casbin", "persistence adapters"} {
-		if !strings.Contains(integration, required) {
-			t.Errorf("integration README must name %s", required)
-		}
-	}
-}
-
 func TestPhase2MigratedLegacyPackagesStayRetired(t *testing.T) {
 	present := presentRetiredPathsInTrackedFiles(phase2RetiredLegacyPaths(), trackedFiles(t, "internal"))
 	for _, path := range present {

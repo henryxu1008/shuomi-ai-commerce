@@ -98,7 +98,7 @@ func Run(ctx context.Context, cfg Config, action string) (Output, error) {
 		cfg.InvocationDatabase.User != "product_agent_runtime" || cfg.ResourceDatabase.User != resourceadapter.RuntimeRole {
 		return Output{}, ErrRecoveryUnavailable
 	}
-	if cfg.Kind != "" && (cfg.Kind != grsaiPlanningRelease && cfg.Kind != aicapability.GRSaiPublicVisionRejectionProofV1 || cfg.ActorID == "" || cfg.TaskID == "") {
+	if cfg.Kind != "" && (cfg.Kind != grsaiPlanningRelease && !aicapability.ProductImagePlanningRejectionVersion(cfg.Kind) || cfg.ActorID == "" || cfg.TaskID == "") {
 		return Output{}, ErrRecoveryUnavailable
 	}
 	if action == "resolve" && (!cfg.ResolveEnabled || cfg.OperatorID == "" || cfg.ApprovalEvidenceID == "" || cfg.ExpectedDispatchFingerprint == "" || cfg.ExpectedProofDigest == "") {
@@ -142,12 +142,20 @@ func (a recoveryAuthorizer) AuthorizeModelInvocation(_ context.Context, fact aic
 		return orgresource.ErrForbidden
 	}
 	if a.cfg.Kind != "" {
+		if fact.UserID != a.cfg.ActorID || fact.BusinessTaskID != a.cfg.TaskID {
+			return orgresource.ErrForbidden
+		}
+		if a.cfg.Kind == aicapability.BailianPublicVisionRejectionProofV1 {
+			if aicapability.CanRecoverBailianProductImageRejection(fact) {
+				return nil
+			}
+			return orgresource.ErrForbidden
+		}
 		allocation := aicapability.ProductImageTrialAllocationV1
 		if a.cfg.Kind == aicapability.GRSaiPublicVisionRejectionProofV1 {
 			allocation = aicapability.GRSaiPublicProductImageAllocationV1
 		}
-		if fact.UserID == a.cfg.ActorID && fact.BusinessTaskID == a.cfg.TaskID &&
-			fact.TextEstimate.AllocationVersion == allocation && fact.TextEstimate.AllowsInvocation(fact) {
+		if fact.TextEstimate.AllocationVersion == allocation && fact.TextEstimate.AllowsInvocation(fact) {
 			return nil
 		}
 		return orgresource.ErrForbidden
@@ -171,7 +179,7 @@ func inspectOrResolve(ctx context.Context, cfg Config, action string, recorder *
 		return inspectOrReleaseGRSai(ctx, cfg, action, recorder, repo, fact, reservation)
 	}
 	version := aicapability.ProviderRejectionProofV1
-	if cfg.Kind == aicapability.GRSaiPublicVisionRejectionProofV1 {
+	if aicapability.ProductImagePlanningRejectionVersion(cfg.Kind) {
 		version = cfg.Kind
 	}
 	proof := &aicapability.ProviderRejectionProof{
@@ -203,7 +211,7 @@ func inspectOrResolve(ctx context.Context, cfg Config, action string, recorder *
 		return inspectOrResolve(ctx, cfg, "inspect", recorder, repo)
 	}
 	if fact.ProviderRejectionProof != nil {
-		if version == aicapability.GRSaiPublicVisionRejectionProofV1 {
+		if aicapability.ProductImagePlanningRejectionVersion(version) {
 			out.Settled = repo.ConfirmProductImagePlanningRejectedSettlement(ctx, fact.TenantID, fact.UserID, fact.MemberID, fact.BusinessTaskID, fact.InvocationID) == nil
 		} else {
 			out.Settled = repo.ConfirmModelInvocationSettlement(ctx, fact.TenantID, fact.InvocationID, fact.AgentRunID) == nil

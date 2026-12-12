@@ -622,7 +622,9 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		BaseTransport: product.config.TextTransport, Logger: product.config.TextLogger,
 		Authorize:                    func(gateCtx context.Context, _ aicapability.TextInputIdentity) error { return check(gateCtx) },
 		AuthorizeDirectImagePlanning: r.authorizeDirectPlanning}
-	_, err = executor.GenerateWithGates(ctx, input, quote, func(output string) error {
+	callbackReached := false
+	output, err := executor.GenerateWithGates(ctx, input, quote, func(output string) error {
+		callbackReached = true
 		receipt := aiworkbench.ImagePlanningReceipt{Version: aiworkbench.ImagePlanningReceiptVersion,
 			InvocationID: receiptInvocationID, InputHash: quote.InputHash, IntentHash: task.ExecutionRequestDigest,
 			Basis: prepared.Basis, Output: output, SourceContentSHA256: prepared.SourceContentSHA256}
@@ -631,10 +633,21 @@ func (r *autonomousImageRuntime) runPlanning(ctx context.Context, task aiworkben
 		}
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		return r.app.imageTasks.store.BindImagePlanningReceipt(writeCtx, task, receipt)
+		err := r.app.imageTasks.store.BindImagePlanningReceipt(writeCtx, task, receipt)
+		if input.DirectImagePlanning && err != nil {
+			logImagePlanningReceiptFailure(ctx, product.config.TextLogger, task.ID, invocation, err)
+		}
+		return err
 	}, check, func(gateCtx context.Context) (func(), error) {
 		return func() {}, check(gateCtx)
 	})
+	if input.DirectImagePlanning && !callbackReached && errors.Is(err, governed.ErrObservedInvalidSettled) {
+		reason := "invalid_response"
+		if output.FinishReason == "length" {
+			reason = "incomplete_response"
+		}
+		logImagePlanningDiagnostic(ctx, product.config.TextLogger, task.ID, invocation, "response", "", reason, 0)
+	}
 	return err
 }
 

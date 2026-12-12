@@ -78,7 +78,7 @@ type DueModelSettlement struct {
 // failure terminals. Ordinary failures remain unbilled.
 // The adapter is idempotent at the commercial owner using invocation identity.
 func SettleSuccessfulInvocation(ctx context.Context, record InvocationRecord, settler InvocationUsageSettler) error {
-	if record.BillingMode == ModelUsageOnly {
+	if record.BillingMode == ModelUsageOnly || record.BillingMode == ModelPlatformVerification {
 		return nil
 	}
 	if record.ErrorCode == SkillAuthoringOpenAIParameterRejectedV1 || record.ErrorCode == ChatIntentOpenAIParameterRejectedV1 {
