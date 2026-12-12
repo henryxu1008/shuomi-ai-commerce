@@ -203,7 +203,9 @@ func (m modelRoutePricingModule) serveImagePurposeChoice(c *gin.Context, action,
 			modelRouteFailure(c, d.ErrConflict)
 			return
 		}
-		revision, err = shared.ChooseImagePurpose(ctx, org, actor, key, input.ImagePurposeChoiceInput)
+		revision, err = shared.ChooseImagePurpose(ctx, org, actor, key, input.ImagePurposeChoiceInput, func(ctx context.Context) error {
+			return m.reauthorizeImagePurposeChange(ctx, org, actor, member)
+		})
 	} else {
 		revision, err = shared.Repository.Receipt(ctx, d.Scope{OrganizationID: org, Capability: d.SharedModelCapability}, key)
 	}

@@ -16,13 +16,33 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	zitadelruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	orgresourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+type imagePurposeLiveResolver struct {
+	revoked bool
+}
+
+func (r *imagePurposeLiveResolver) Resolve(_ context.Context, policy httproute.OrganizationAccessPolicy, input workbenchcontext.ResolveInput) (authidentity.AuthenticatedIdentity, error) {
+	if r.revoked || policy != httproute.OrganizationAccessPolicyLiveWrite || input.BearerToken != "synthetic-p1-a1-grant" ||
+		input.RequestedOrganizationID != input.Identity.EffectiveOrganizationID {
+		return authidentity.AuthenticatedIdentity{}, workbenchcontext.ErrOrganizationAccessRevoked
+	}
+	return input.Identity, nil
+}
 
 type httpImagePurposeCatalog struct {
 	httpSharedCatalogFixture
@@ -75,7 +95,8 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 	require.NoError(t, err)
 	catalog := &httpImagePurposeCatalog{visionPublication: "vision-v1"}
 	shared := &d.SharedModelService{Repository: repo, Catalog: catalog}
-	module := modelRoutePricingModule{authorizer: a, services: ModelRoutePricingDependencies{Shared: shared}}
+	live := &imagePurposeLiveResolver{}
+	module := modelRoutePricingModule{authorizer: a, organizationResolver: live, services: ModelRoutePricingDependencies{Shared: shared}}
 	router := gin.New()
 	for _, desc := range module.selectionRoutes() {
 		router.Handle(desc.Method, desc.Path, desc.Handler)
@@ -83,7 +104,7 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 	request := func(method, path, org, key, body string) *httptest.ResponseRecorder {
 		id := authidentity.AuthenticatedIdentity{UserID: "maintainer", TenantID: org, EffectiveOrganizationID: org, EffectiveMemberID: "member-a", Roles: []string{"listingkit_admin"}, TokenExpiresAt: time.Now().Add(time.Hour)}
 		r := httptest.NewRequest(method, modelRouteBase+path, strings.NewReader(body))
-		r = r.WithContext(authidentity.WithAuthenticatedIdentity(r.Context(), id))
+		r = r.WithContext(zitadelruntime.WithBearerToken(authidentity.WithAuthenticatedIdentity(r.Context(), id), "synthetic-p1-a1-grant"))
 		r.Header.Set("Content-Type", "application/json")
 		if key != "" {
 			r.Header.Set("Idempotency-Key", key)
@@ -114,6 +135,13 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 	require.Equal(t, 409, request(http.MethodPost, base+"/select", "org-b", "copied-qualification", vision).Code)
 	require.Equal(t, 409, request(http.MethodPost, base+"/select", "org-without-access", "ineligible-org", vision).Code)
 	require.Equal(t, 409, request(http.MethodPost, base+"/select", "org-a", "member-changed", strings.Replace(vision, "member-a", "old-member", 1)).Code)
+	// The handler already received an authenticated grant, but a live re-read
+	// at write admission discovers that it was revoked before storage.
+	live.revoked = true
+	require.Equal(t, 403, request(http.MethodPost, base+"/select", "org-a", "revoked-before-write", vision).Code)
+	_, err = repo.Current(t.Context(), d.Scope{OrganizationID: "org-a", Capability: d.SharedModelCapability})
+	require.ErrorIs(t, err, d.ErrNotFound)
+	live.revoked = false
 	first := request(http.MethodPost, base+"/select", "org-a", "choose-vision", vision)
 	require.Equal(t, 200, first.Code, first.Body.String())
 	replay := request(http.MethodPost, base+"/select", "org-a", "choose-vision", vision)
@@ -163,6 +191,12 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 
 	clear := `{"purpose":"product.image.planning","expectedRevision":"` + opened.View.Revision + `","expectedMemberId":"member-a"`
 	require.Equal(t, 400, request(http.MethodPost, base+"/select", "org-a", "implicit-clear", clear+"}").Code)
+	live.revoked = true
+	require.Equal(t, 403, request(http.MethodPost, base+"/select", "org-a", "revoked-clear", clear+`,"clear":true,"reference":null}`).Code)
+	prior, err := repo.Current(t.Context(), d.Scope{OrganizationID: "org-a", Capability: d.SharedModelCapability})
+	require.NoError(t, err)
+	require.Equal(t, opened.View.Revision, prior.ID)
+	live.revoked = false
 	cleared := request(http.MethodPost, base+"/select", "org-a", "clear-vision", clear+`,"clear":true,"reference":null}`)
 	require.Equal(t, 200, cleared.Code, cleared.Body.String())
 	require.Contains(t, cleared.Body.String(), `"reference":null`)
@@ -174,4 +208,75 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "vision-v2", clearedPair.Planning.Reference.Version)
 	require.Equal(t, "fill-v1", clearedPair.SingleFill.Reference.Version)
+}
+
+type imagePurposeQueueFixture struct{ productImagePlanningQueue }
+
+type imagePurposeConsumerFixture struct {
+	*d.SharedModelService
+	authorize func(string, d.ModelBindingReference, d.ModelBindingReference) error
+}
+
+func (f imagePurposeConsumerFixture) AuthorizeCurrentImagePurposePair(_ context.Context, org string, planning, fill d.ModelBindingReference) error {
+	return f.authorize(org, planning, fill)
+}
+
+func TestImagePurposeAccessAssemblyKeepsUnreadyConsumerClosed(t *testing.T) {
+	catalog := &qualified.SharedCatalog{Platform: &qualified.PlatformChannels{}}
+	service := &d.SharedModelService{Catalog: catalog}
+	module := &modelRoutePricingModule{
+		services:             ModelRoutePricingDependencies{Shared: service},
+		organizationResolver: &imagePurposeLiveResolver{},
+	}
+	app := &fullImageApplication{
+		service:                  &imageagent.Service{},
+		delivery:                 &asset.ImageDeliveryService{BatchEnabled: true},
+		deliveryTaskStartEnabled: true,
+		platformDefaultEnabled:   true,
+		imageTasks: &aiWorkbenchApplication{
+			agent: &productAgentApplication{points: &orgresourceadapter.GormModelInvocationRepository{}},
+			plan:  &workbenchPlanner{},
+		},
+	}
+	app.autonomous = &autonomousImageRuntime{
+		app:                     app,
+		authorizeDirectPlanning: func(context.Context, aicapability.InvocationRecord) error { return nil },
+		authorizePlanningWorker: func(context.Context, collection.Scope) error { return nil },
+		planningWorkerQueue:     &imagePurposeQueueFixture{},
+	}
+	vision := d.ModelBindingReference{ID: d.PlatformProductImagePlanningDefaultBinding, Version: "vision-v1"}
+	fill := d.ModelBindingReference{ID: d.PlatformGRSaiProductImageBinding, Version: "fill-v1"}
+	consumer := imagePurposeConsumerFixture{SharedModelService: service,
+		authorize: func(org string, actualVision, actualFill d.ModelBindingReference) error {
+			if org == "org-a" && actualVision == vision && actualFill == fill {
+				return nil
+			}
+			return d.ErrNeedsConfiguration
+		},
+	}
+
+	module.attachImagePurposeAccess(app, service)
+	require.Same(t, service, module.services.Shared)
+	require.False(t, catalog.ImagePurposeChoiceEnabled())
+
+	app.deliveryTaskStartEnabled = false
+	module.attachImagePurposeAccess(app, consumer)
+	require.Same(t, service, module.services.Shared)
+	app.deliveryTaskStartEnabled = true
+
+	queue := app.autonomous.planningWorkerQueue
+	app.autonomous.planningWorkerQueue = nil
+	module.attachImagePurposeAccess(app, consumer)
+	require.Same(t, service, module.services.Shared)
+	app.autonomous.planningWorkerQueue = queue
+
+	module.attachImagePurposeAccess(app, consumer)
+	require.NotSame(t, service, module.services.Shared)
+	configured := module.services.Shared.Catalog.(*qualified.SharedCatalog)
+	require.True(t, configured.ImagePurposeChoiceEnabled())
+	require.False(t, catalog.ImagePurposeChoiceEnabled())
+	require.NoError(t, configured.ImagePurposeAccess(t.Context(), "org-a", vision, fill))
+	require.ErrorIs(t, configured.ImagePurposeAccess(t.Context(), "org-b", vision, fill), d.ErrNeedsConfiguration)
+	stale := d.ModelBindingReference{ID: vision.ID, Version: "vision-old"}
+	require.ErrorIs(t, configured.ImagePurposeAccess(t.Context(), "org-a", stale, fill), d.ErrNeedsConfiguration)
 }

@@ -242,6 +242,9 @@ type Command struct {
 	ActorID, Key, Fingerprint string
 	Input                     Input
 	NotAfter                  time.Time
+	// AuthorizeWrite runs after the current revision is locked and validated,
+	// before persisting a new revision. A prior command receipt is read-only.
+	AuthorizeWrite func(context.Context) error `json:"-"`
 }
 type Repository interface {
 	CredentialReader

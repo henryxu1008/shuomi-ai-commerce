@@ -144,8 +144,8 @@ type ImagePurposeChoiceInput struct {
 	Clear            bool                   `json:"clear,omitempty"`
 }
 
-func (s *SharedModelService) ChooseImagePurpose(ctx context.Context, org, actor, key string, input ImagePurposeChoiceInput) (Revision, error) {
-	if s == nil || s.Repository == nil || !ValidFact(org, 128) || !ValidFact(actor, 128) ||
+func (s *SharedModelService) ChooseImagePurpose(ctx context.Context, org, actor, key string, input ImagePurposeChoiceInput, authorize func(context.Context) error) (Revision, error) {
+	if s == nil || s.Repository == nil || authorize == nil || !ValidFact(org, 128) || !ValidFact(actor, 128) ||
 		!ValidFact(key, 128) || !ValidFact(input.ExpectedRevision, 128) || !input.Purpose.Valid() ||
 		input.Clear != (input.Reference == nil) || (input.Clear && input.Qualification != "") ||
 		(input.Reference != nil && (!validReference(*input.Reference) || !ValidFact(input.Qualification, 128))) {
@@ -161,7 +161,7 @@ func (s *SharedModelService) ChooseImagePurpose(ctx context.Context, org, actor,
 	if err != nil {
 		return Revision{}, err
 	}
-	cmd := Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: fingerprint, Input: Input{ExpectedRevision: input.ExpectedRevision}}
+	cmd := Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: fingerprint, Input: Input{ExpectedRevision: input.ExpectedRevision}, AuthorizeWrite: authorize}
 	return s.Repository.Publish(ctx, cmd, func(tx CredentialReader, _ string) (Payload, error) {
 		reader, ok := tx.(CurrentReader)
 		if !ok {
@@ -197,6 +197,7 @@ func (s *SharedModelService) ChooseImagePurpose(ctx context.Context, org, actor,
 				return Payload{}, ErrNeedsConfiguration
 			}
 		}
+
 		return Payload{SharedModels: &old, ImagePurposeCommand: input.Purpose}, nil
 	})
 }

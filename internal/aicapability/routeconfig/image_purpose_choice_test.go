@@ -22,6 +22,7 @@ func (f *imagePurposeFixture) QualifiedImagePurposePair(_ context.Context, org s
 
 func TestImagePurposeSelectionUsesCurrentPairAndPreservesOriginalCategory(t *testing.T) {
 	ctx := t.Context()
+	authorize := func(context.Context) error { return nil }
 	repo := &sharedRepositoryFixture{}
 	catalog := &imagePurposeFixture{open: true, pair: ImagePurposePair{
 		Planning: ModelQualification{OrganizationID: "org-a", Reference: ModelBindingReference{ID: PlatformProductImagePlanningDefaultBinding, Version: "visual-v1"},
@@ -47,15 +48,15 @@ func TestImagePurposeSelectionUsesCurrentPairAndPreservesOriginalCategory(t *tes
 
 	pick := view.Choices[0].Option.Reference
 	in := ImagePurposeChoiceInput{Purpose: ProductImagePlanningPurpose, ExpectedRevision: saved.ID, Reference: &pick, Qualification: view.Choices[0].Qualification}
-	_, err = service.ChooseImagePurpose(ctx, "org-b", "actor", "unavailable", in)
+	_, err = service.ChooseImagePurpose(ctx, "org-b", "actor", "unavailable", in, authorize)
 	require.ErrorIs(t, err, ErrConflict)
 	catalog.pair.SingleFill.ProfileVersion = "fill-price-v2"
-	_, err = service.ChooseImagePurpose(ctx, "org-a", "actor", "stale", in)
+	_, err = service.ChooseImagePurpose(ctx, "org-a", "actor", "stale", in, authorize)
 	require.ErrorIs(t, err, ErrConflict)
 	view, err = service.ImagePurposeChoices(ctx, "org-a")
 	require.NoError(t, err)
 	in.Qualification = view.Choices[0].Qualification
-	choice, err := service.ChooseImagePurpose(ctx, "org-a", "actor", "select-vision", in)
+	choice, err := service.ChooseImagePurpose(ctx, "org-a", "actor", "select-vision", in, authorize)
 	require.NoError(t, err)
 	require.Equal(t, ProductImagePlanningPurpose, choice.Payload.ImagePurposeCommand)
 	after, err := choice.Payload.SharedModels.CategoryDigest(ModelCategoryMultimodal)
@@ -81,7 +82,7 @@ func TestImagePurposeSelectionUsesCurrentPairAndPreservesOriginalCategory(t *tes
 
 	cleared, err := service.ChooseImagePurpose(ctx, "org-a", "actor", "clear-vision", ImagePurposeChoiceInput{
 		Purpose: ProductImagePlanningPurpose, ExpectedRevision: repo.current.ID, Clear: true,
-	})
+	}, authorize)
 	require.NoError(t, err)
 	require.Empty(t, cleared.Payload.SharedModels.ImagePurposes)
 	pair, err := service.ResolveImagePurposePair(ctx, "org-a")
