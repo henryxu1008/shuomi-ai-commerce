@@ -2,6 +2,7 @@
 import { readTemuOrderAmount } from "@/lib/api/temu-order-amount";
 
 import Link from "next/link";
+import { Store } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
@@ -202,22 +203,31 @@ function ConnectedOverview({ scope, capabilities, refreshing, permissions }: {
 
   const filters = <fieldset className={styles.filters} disabled={refreshing}>
     <legend className="sr-only">经营数据范围</legend>
-    <div className={styles.periods} role="group" aria-label="完整日周期">
-      {periods.map(([length, label]) => <Button key={length} type="button" variant={days === length ? "default" : "ghost"}
-        size="sm" aria-pressed={days === length} onClick={() => setDays(length)}>{label}</Button>)}
+    <div className={`${styles.filterField} ${styles.dateFilter}`}>
+      <span id="cockpit-period-label">统计周期</span>
+      <div className={styles.periods} role="group" aria-labelledby="cockpit-period-label">
+        {periods.map(([length, label]) => <Button key={length} type="button" variant={days === length ? "default" : "ghost"}
+          size="sm" aria-pressed={days === length} onClick={() => setDays(length)}>{label}</Button>)}
+      </div>
     </div>
-    <Select aria-label="平台" value={platform} onChange={e => { setPlatform(e.target.value); setRegion(""); setStore(""); }}>
-      <option value="">全部平台</option>
-      {[...new Set(capabilities.stores.map(s => s.platform))].map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}
-    </Select>
-    <Select aria-label="站点" value={region} onChange={e => { setRegion(e.target.value); setStore(""); }}>
-      <option value="">全部站点</option>
-      {[...new Set(platformStores.map(s => s.region))].map(value => <option key={value} value={value}>{value}</option>)}
-    </Select>
-    <Select aria-label="店铺" value={store} onChange={e => setStore(e.target.value)}>
-      <option value="">全部店铺</option>
-      {regionStores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-    </Select>
+    <label className={styles.filterField}>平台
+      <Select value={platform} onChange={e => { setPlatform(e.target.value); setRegion(""); setStore(""); }}>
+        <option value="">全部平台</option>
+        {[...new Set(capabilities.stores.map(s => s.platform))].map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}
+      </Select>
+    </label>
+    <label className={styles.filterField}>站点
+      <Select value={region} onChange={e => { setRegion(e.target.value); setStore(""); }}>
+        <option value="">全部站点</option>
+        {[...new Set(platformStores.map(s => s.region))].map(value => <option key={value} value={value}>{value}</option>)}
+      </Select>
+    </label>
+    <label className={styles.filterField}>店铺
+      <Select value={store} onChange={e => setStore(e.target.value)}>
+        <option value="">全部店铺</option>
+        {regionStores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+      </Select>
+    </label>
     <Button size="sm" onClick={() => void client.invalidateQueries({ queryKey: key })}>
       {refreshing ? "刷新中…" : "刷新"}
     </Button>
@@ -399,7 +409,7 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
     ["店铺中心", "店铺与商品", "/workbench/store-center", "info"],
     ["套餐与权益", "资源使用", "/workbench/plans", "accent"],
   ] as const;
-  return <section className={`${styles.page} ${theme.palette}`} aria-labelledby="cockpit-home">
+  return <section className={`console-page ${styles.page} ${theme.palette}`} aria-labelledby="cockpit-home">
     <div className={styles.content}>
       <div className={styles.heroGrid}>
         <header className={styles.hero}>
@@ -408,11 +418,11 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
             <h1 id="cockpit-home">经营全局 · 一屏掌握</h1>
             <p>按平台、站点及日期查看店铺经营、商品刊登和任务进度。</p>
             <p className={styles.heroScope}>{activeStores === undefined ? "当前店铺范围待确认" : `${activeStores} 家活跃店铺`}{periodLabel ? ` · ${periodLabel}` : ""}</p>
-            <div className={styles.heroLinks}>
-              <a href="#cockpit-performance">经营表现</a>
-              <a href="#cockpit-attention">经营关注与待办</a>
-              <a href="#cockpit-store-performance">店铺表现</a>
-            </div>
+            <nav className={styles.heroLinks} aria-label="运营总览页内导航">
+              <Link href="#cockpit-performance" prefetch={false}>经营表现</Link>
+              <Link href="#cockpit-attention" prefetch={false}>经营关注与待办</Link>
+              <Link href="#cockpit-store-performance" prefetch={false}>店铺表现</Link>
+            </nav>
           </div>
           <CockpitEarth />
         </header>
@@ -468,13 +478,13 @@ function OverviewPanels({ filters, message, activeStores, listingCounts, taskCou
         </Panel>
       </div>
 
-        <Panel id="cockpit-store-performance" title="店铺表现概览" detail={matrix ? "所选期间经营数据 · 共" + matrix.total + "家" : "人工经营数据"}
+        <Panel id="cockpit-store-performance" title="店铺矩阵" detail={matrix ? `所选期间经营数据 · ${matrix.total} 家店铺` : "按当前筛选查看店铺经营数据"}
           link={matrixHref ? { href: matrixHref, label: "查看全部店铺" } : undefined}>
           {matrix?.rows.length ? <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="店铺表现表">
             <table>
               <thead><tr><th scope="col">店铺</th><th scope="col">平台 / 站点</th><th scope="col">净利润</th><th scope="col">数据状态</th><th scope="col">详情</th></tr></thead>
               <tbody>{matrix.rows.slice(0, 3).map(row => <tr key={row.store.id}>
-                <th scope="row">{row.store.name}</th>
+                <th scope="row"><span className={styles.storeName}><Store size={15} aria-hidden="true" />{row.store.name}</span></th>
                 <td>{row.store.platform.toUpperCase()} · {row.store.region}</td>
                 <td>{row.complete ? moneyText(row.totals.netProfit) : "待完整数据"}</td>
                 <td><span className={styles.storeStatus} data-state={row.state}>{statuses[row.state]}</span></td>

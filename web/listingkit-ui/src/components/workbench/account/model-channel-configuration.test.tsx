@@ -589,3 +589,52 @@ it.each([
  await vi.waitFor(()=>expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1));
  client.clear();
 });
+
+it("continues the original capped probe after the payer is busy and requires a fresh confirmation",async()=>{
+ const client=prepare(),user=userEvent.setup(), connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const organizationId="platform-model-channel-owner";
+ const connection={organizationId,connectionId,provider:"bailian",channel:"bailian-responses",region:"cn-beijing",
+  account:"default",revision:"1",enabled:true,keyPresent:true,models:[],
+  registration:{organizationId,connectionId,template:"bailian-responses-v1",name:"百炼千问",revision:"1"},
+  baseUrl:"https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"};
+ const publication={connectionId,priceId:"",organizations:[],textModels:[{model:"qwen4-max",priceId:"beijing-qwen",organizations:[],version:"model-version",publicationVersion:"draft"}]};
+ const normal={inputTokens:75,outputTokens:27,referenceCostMicros:1560};
+ const capped={inputTokens:84,outputTokens:32,referenceCostMicros:1800};
+ const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
+ let submissions=0;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{
+   id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,
+   digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",fx:[],
+    prices:[{id:"beijing-qwen",platformConnectionId:connectionId,version:"price-version",provider:"qwen",model:"qwen4-max",
+     channel:"bailian-responses",region:"cn-beijing",currency:"CNY",serviceType:"standard-sync",usageVersion:"reference-text-totals-v1",
+     sourceUrl:"https://help.aliyun.com/",verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,
+     rates:{inputText:2000000,outputText:8000000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputImage:0}}]}}
+  }});
+  if(url.endsWith("/platform-channels"))return Response.json({organizationId:scope.organizationId,canWrite:true,bailianVerificationAvailable:true,channels:[{connection,publication,revision:"draft"}],organizations:[]});
+  if(!url.endsWith("/bailian-verification"))return Response.json({code:"NOT_FOUND"},{status:404});
+  const submitted=init.method==="POST";
+  if(submitted) {
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1"});
+   submissions++;
+  }
+  const result=submissions===0?{connectionId,status:"not-started"}:
+   submissions===1?{connectionId,status:"checking",continuation:"capped",normal}:
+    {connectionId,status:"verified",normal,capped};
+  return Response.json({organizationId:scope.organizationId,result,
+   ...(submitted?{actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key")}:{})});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"qwen4-max · 百炼千问"}));
+ await user.click(await screen.findByRole("button",{name:"验证调用"}));
+ await user.click(screen.getByRole("button",{name:"开始验证"}));
+ await user.click(await screen.findByRole("button",{name:"继续核验"}));
+ expect(screen.getByText("普通回复已核对，本次只发送一条输出上限测试。")).toBeVisible();
+ expect(submissions).toBe(1);
+ await user.click(screen.getByRole("button",{name:"确认继续核验"}));
+ expect(await screen.findByText(/回复和用量已核对。开放前/)).toBeVisible();
+ expect(submissions).toBe(2);
+ client.clear();
+});

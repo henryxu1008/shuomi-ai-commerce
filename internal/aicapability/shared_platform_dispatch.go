@@ -14,6 +14,10 @@ var (
 	ErrSharedPlatformSendPending = fmt.Errorf("shared platform payer has an unresolved invocation: %w", ErrSharedPlatformSendStopped)
 )
 
+// ErrPlatformVerificationPayerBusy means the original probe attempt did not
+// acquire a claim because the account has an in-flight or unsettled call.
+var ErrPlatformVerificationPayerBusy = errors.New("shared payer is busy before platform verification claim")
+
 // SharedPlatformSendPolicy is supplied by the current trusted route owner.
 // Account identifies the same payer across connection aliases and replicas.
 type SharedPlatformSendPolicy struct {

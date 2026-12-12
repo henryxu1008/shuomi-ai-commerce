@@ -412,6 +412,9 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	card.TemplateID, card.TemplateRevision, card.KnowledgeBaseID = p.TemplateID, p.TemplateRevision, p.KnowledgeBaseID
 	model, modelErr := aicapability.DecodeTextProfileSnapshot(p.ExecutionModelProfile)
 	profile := model.Profile
+	if p.UsesNativeTitleExecution() {
+		return a.nativeTitleProposalCard(ctx, p, i, profile, card)
+	}
 	expectedLimits := a.agent.config.Limits
 	if modelErr == nil {
 		card.SellingPointsCount = p.ContentSelection.SellingPointsCount

@@ -114,6 +114,9 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 		}
 	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
+	if request.RuntimeVersion == agent.RuntimeADKNativeTitleV1 {
+		current = nativeTitleExecutionProfile(current)
+	}
 	if err != nil || current.Validate() != nil || current != snapshot.ExecutionModelProfile {
 		return false
 	}
@@ -221,7 +224,8 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		view.CanReconcile = projection.CanReconcile
 		view.CanResume = runnable && projection.CanResume && view.ProductDetailsAvailable && titleReady &&
 			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
-		if runnable && view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
+		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 &&
+			runnable && view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
 			budgetErr := a.checkTaskBudgetStart(ctx, scope, request, projection.CanStart && !found)
 			if errors.Is(budgetErr, errRetiredSellingPointsPlan) {
 				view.CanStart, view.CanResume = false, false
@@ -628,8 +632,10 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		return false, err
 	}
 	if input.Action == aiworkbench.TaskActionResume {
-		if err := a.checkTaskBudgetStart(ctx, scope, request, false); err != nil {
-			return false, err
+		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+			if err := a.checkTaskBudgetStart(ctx, scope, request, false); err != nil {
+				return false, err
+			}
 		}
 		if agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion) {
 			return false, aiworkbench.ErrUnavailable
@@ -644,7 +650,11 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		if !a.agent.frozenTitleProfileReady(ctx, run.State.Scope, request) {
 			return false, aiworkbench.ErrUnavailable
 		}
-		resumed, claimAttempted, err := a.agent.workbenchContentRuntime(request).ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
+		runtime := a.agent.workbenchContentRuntime(request)
+		if runtime == nil {
+			return false, aiworkbench.ErrUnavailable
+		}
+		resumed, claimAttempted, err := runtime.ResumeWithClaimAttempt(ctx, request, input.Revision, input.Feedback)
 		if errors.Is(err, agent.ErrProjectExecutionStopped) {
 			return false, err
 		}

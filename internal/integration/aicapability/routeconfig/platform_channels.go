@@ -23,6 +23,7 @@ type PlatformChannels struct {
 	Catalog                           *SharedCatalog
 	Management                        *credential.Management
 	VerificationSecrets               credential.SecretReader
+	SharedBailianVerification         *SharedBailianVerification
 	TextEvidence                      []PlatformTextEvidence
 	OpenAITextEvidence                []OpenAITextEvidence
 	BailianTextEvidence               []BailianTextEvidence

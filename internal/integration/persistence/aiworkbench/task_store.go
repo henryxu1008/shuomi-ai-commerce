@@ -140,7 +140,7 @@ func validatePreparedTask(p aiworkbench.PreparedTask, proposal proposalRow, key 
 	canonical, request, err := canonicalRequest(p.ExecutionRequest)
 	if err != nil ||
 		!request.ScheduledSource.Absent() ||
-		!proposalDomainMatchesRequest(proposal, request) || request.WorkbenchContextRef != proposalValueRef(proposal) || request.Key != key || !request.Binding.Valid() || !request.Limits.Valid() ||
+		!proposalDomainMatchesRequest(proposal, request) || request.WorkbenchContextRef != proposalValueRef(proposal) || request.Key != key || !request.Binding.Valid() || !request.ValidExecutionLimits() ||
 		request.GoalSummary != proposal.GoalSummary || !agent.ValidGoalSummary(request.GoalSummary) ||
 		request.ConfigurationSnapshotRef != p.ConfigurationSnapshotRef ||
 		request.ContextSnapshotRef != p.ContextSnapshotRef ||
@@ -226,8 +226,14 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 			if !found || err != nil || command.ScopeRef() != *proposalRecord.WorkbenchContextRef {
 				return aiworkbench.ErrProposalStale
 			}
+			if request.RuntimeVersion == agent.RuntimeADKNativeTitleV1 &&
+				(command.FrozenScope == nil || command.FrozenScope.Scope.Kind != "general" || command.FrozenScope.Scope.TrialQuoteOnly ||
+					command.FrozenScope.StoreChoice != nil && command.FrozenScope.StoreChoice.Kind != "none") {
+				return aiworkbench.ErrProposalStale
+			}
 			direct := command.DirectContentAccepted()
-			if direct != aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion) ||
+			directBudget := aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion)
+			if direct && !directBudget && request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 || !direct && directBudget ||
 				direct && (!command.MatchesDirectContentProposal(proposal(proposalRecord)) || !request.ManualReviewOnly) {
 				return aiworkbench.ErrProposalStale
 			}
@@ -424,7 +430,7 @@ func taskRequestMatchesRow(row taskRow, r agent.Request, readingRecordedTask boo
 	if !r.Binding.Valid() || !r.ValidContentSelection() || r.Key != row.ExecutionRequestKey || r.Binding.ContextID != row.OperationID || r.Binding.ProductKey != row.ProductKey || r.Binding.TargetPlatform != row.TargetPlatform {
 		return false
 	}
-	p := aiworkbench.ExecutionProposal{Kind: row.Kind, OperationID: row.OperationID, ProductKey: row.ProductKey, CatalogVersion: r.Binding.CatalogVersion, PublicationID: r.Binding.PublicationID, TargetPlatform: row.TargetPlatform, AgentID: row.AgentID, AgentVersion: row.AgentVersion}
+	p := aiworkbench.ExecutionProposal{Kind: row.Kind, ConversationID: row.ConversationID, WorkbenchContextRef: r.WorkbenchContextRef, OperationID: row.OperationID, ProductKey: row.ProductKey, CatalogVersion: r.Binding.CatalogVersion, PublicationID: r.Binding.PublicationID, TargetPlatform: row.TargetPlatform, AgentID: row.AgentID, AgentVersion: row.AgentVersion}
 	if row.Kind == aiworkbench.ContentTaskKind {
 		p.ContextKind = r.Binding.ContextKind
 		p.ContentSelection = r.ContentSelection

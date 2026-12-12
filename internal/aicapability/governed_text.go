@@ -21,8 +21,9 @@ var ErrTextInputLimit = fmt.Errorf("governed text input exceeds route limit: %w"
 type ModelBillingMode string
 
 const (
-	ModelPlatformPoints ModelBillingMode = "platform_points"
-	ModelUsageOnly      ModelBillingMode = "usage_only"
+	ModelPlatformPoints       ModelBillingMode = "platform_points"
+	ModelUsageOnly            ModelBillingMode = "usage_only"
+	ModelPlatformVerification ModelBillingMode = "platform_verification"
 )
 
 func ValidOwnedTextUsageMapping(version string) bool {

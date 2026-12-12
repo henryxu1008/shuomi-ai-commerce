@@ -895,7 +895,8 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			return aiworkbench.ErrInvalid
 		}
 		direct := prepared.DirectContent != nil
-		if direct != input.WantsDirectContent() || direct && (prepared.FrozenScope == nil || !prepared.ProductTaskContext ||
+		nativeDirect := direct && input.NativeTitleRequest()
+		if direct != (input.WantsDirectContent() || nativeDirect) || direct && (prepared.FrozenScope == nil || !prepared.ProductTaskContext ||
 			prepared.Unavailable || start != 0 || prepared.InputHash != "" ||
 			len(prepared.ModelProfile) != 0 || !prepared.Deadline.IsZero()) {
 			return aiworkbench.ErrInvalid
@@ -947,6 +948,10 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			}
 			proposal := *terminal.Proposal
 			proposal.WorkbenchContextRef = command(receipt).ScopeRef()
+			if nativeDirect && (!proposal.UsesNativeTitleExecution() || prepared.FrozenScope.Scope.Kind != "general" ||
+				prepared.FrozenScope.Scope.TrialQuoteOnly) {
+				return aiworkbench.ErrInvalid
+			}
 			terminal.Proposal = &proposal
 			if !validPlanTerminal(terminal) {
 				return aiworkbench.ErrInvalid
