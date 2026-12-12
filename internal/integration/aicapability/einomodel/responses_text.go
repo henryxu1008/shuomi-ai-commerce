@@ -353,12 +353,12 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 	if !decodeOfficialUsage(raw, &response) || !matchesResponseModel(response.Model, cfg) || response.ID == "" {
 		return ObservedUsage{}, ""
 	}
-	nativeTitle := cfg.nativeBailianTitleDigest != nil
-	if nativeTitle && !agent.ValidID(response.ID) {
+	nativeContent := cfg.nativeBailianContentDigest != nil
+	if nativeContent && !agent.ValidID(response.ID) {
 		return ObservedUsage{}, ""
 	}
 	if response.Status != "completed" && response.Status != "incomplete" ||
-		response.Background || response.PreviousResponseID != "" || !nativeTitle && len(response.Tools) != 0 {
+		response.Background || response.PreviousResponseID != "" || !nativeContent && len(response.Tools) != 0 {
 		return ObservedUsage{}, response.ID
 	}
 	if standardResponsesAdapter(cfg.Adapter) {
@@ -375,7 +375,7 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 			}
 		}
 	}
-	if !nativeTitle {
+	if !nativeContent {
 		for _, item := range response.Output {
 			if item.Type != "message" && item.Type != "reasoning" {
 				return ObservedUsage{}, response.ID
@@ -392,7 +392,7 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 	if u == nil || !observedCounter(u.Input, 1<<30) || !observedCounter(u.Output, outputLimit) ||
 		!observedCounter(u.Total, totalLimit) || *u.Input+*u.Output != *u.Total ||
 		u.Details != nil && u.Details.Reasoning != nil && !observedCounter(u.Details.Reasoning, *u.Output) ||
-		nativeTitle && u.InputDetails != nil && u.InputDetails.Cached != nil && !observedCounter(u.InputDetails.Cached, *u.Input) {
+		nativeContent && u.InputDetails != nil && u.InputDetails.Cached != nil && !observedCounter(u.InputDetails.Cached, *u.Input) {
 		return ObservedUsage{}, response.ID
 	}
 	return ObservedUsage{PromptTokens: int(*u.Input), CompletionTokens: int(*u.Output), TotalTokens: int(*u.Total), Known: true,
