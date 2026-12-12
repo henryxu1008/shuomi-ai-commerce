@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 
@@ -70,9 +71,10 @@ func bailianVerificationScope(connection, reference, contract string) Scope {
 type BailianVerification struct {
 	ConnectionID, CredentialReference, EndpointDigest, Model, PriceID, PriceVersion string
 	Status                                                                          string
-	Mode                                                                            string `json:"Mode,omitempty"`
-	ProbeVersion                                                                    string `json:"probeVersion,omitempty"`
-	SchemaSHA256                                                                    string `json:"schemaSha256,omitempty"`
+	Mode                                                                            string                `json:"Mode,omitempty"`
+	ProbeVersion                                                                    string                `json:"probeVersion,omitempty"`
+	SchemaSHA256                                                                    string                `json:"schemaSha256,omitempty"`
+	SharedAttempt                                                                   *BailianSharedAttempt `json:"sharedAttempt,omitempty"`
 	Normal, Capped                                                                  *BailianVerificationSample
 }
 
@@ -81,4 +83,19 @@ type BailianVerificationSample struct {
 	InputTokens, OutputTokens int
 	RequestHash               string
 	ReferenceCostMicros       int64
+}
+
+// BailianSharedAttempt freezes the original dispatch identity. A nil Pending
+// allows the next eligible slot to compete only while the attempt is checking.
+type BailianSharedAttempt struct {
+	StartID, Account, DraftRevision, ShortRevision string
+	PriceFrom, PriceUntil                          time.Time
+	CredentialRevision                             int64
+	Tariff                                         aicapability.OfficialModelTariff
+	Pending                                        *BailianPendingProbe
+}
+
+type BailianPendingProbe struct {
+	Slot                                                 int
+	ClaimRevision, Organization, Actor, Member, WireHash string
 }

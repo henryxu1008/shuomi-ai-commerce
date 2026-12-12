@@ -130,6 +130,9 @@ func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, co
 			return BailianVerificationView{}, d.ErrNotFound
 		}
 		view = bailianVerificationView(revision)
+		if s.SharedBailianVerification != nil && sharedBailianSlot(record) != 0 && record.SharedAttempt.Pending != nil {
+			view.RecoveryAvailable = true
+		}
 	}
 	view.VerificationReference = scope.Capability
 	if target == nil {
@@ -159,6 +162,12 @@ func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, co
 		}
 	} else {
 		return view, nil
+	}
+	if record := revision.Payload.BailianVerification; view.Quote != nil && s.SharedBailianVerification != nil &&
+		record != nil && sharedBailianSlot(record) == 1 && record.SharedAttempt.Pending == nil &&
+		sharedBailianTargetMatches(record, *target) {
+		view.Continuation = "normal"
+		view.Status = "checking"
 	}
 	if verifiedSellingPointsRevision(revision, *target, mode, operation, version) {
 		view.Evidence = &BailianProductPlanningEvidence{Revision: revision.ID, ProbeVersion: version, SchemaSHA256: sellerVerificationSchemaDigest(operation)}

@@ -25,6 +25,26 @@ type BailianVerificationObservation struct {
 	Sent, Passed, UsageKnown  bool
 	InputTokens, OutputTokens int
 	RequestID                 string
+	Metered                   ObservedUsage
+}
+
+type bailianVerificationWireGateKey struct{}
+
+// VerifySharedBailian runs the existing fixed probe through the supplied transport.
+// claim runs after the guard has validated the actual SDK request bytes.
+func VerifySharedBailian(ctx context.Context, endpoint, key string, shortTask, planning, capped, followUp bool,
+	sellingPoints aicapability.Operation, transport http.RoundTripper, claim func(context.Context, string) error,
+) BailianVerificationObservation {
+	ctx = context.WithValue(ctx, bailianVerificationWireGateKey{}, claim)
+	gate := func(context.Context) error { return nil } // The wire gate owns this probe's final admission.
+	switch {
+	case sellingPoints != "":
+		return verifyBailianSellingPointsResponse(ctx, endpoint, key, sellingPoints, followUp, transport, gate)
+	case planning:
+		return verifyBailianProductPlanningResponse(ctx, endpoint, key, transport, gate)
+	default:
+		return verifyBailianResponse(ctx, endpoint, key, capped, shortTask, transport, gate)
+	}
 }
 
 func VerifyBailianResponse(ctx context.Context, endpoint, key string, capped bool, gate func(context.Context) error) BailianVerificationObservation {
@@ -148,6 +168,7 @@ func runBailianVerification(ctx context.Context, endpoint, key, policy, system, 
 	if sellingPoints != "" {
 		requestLimit = 1536
 	}
+	wireGate, _ := ctx.Value(bailianVerificationWireGateKey{}).(func(context.Context, string) error)
 	guard, err := NewGuardedClient(GuardConfig{Adapter: cfg.Adapter, ProviderID: cfg.ProviderID, AdapterPolicyVersion: cfg.AdapterPolicyVersion,
 		BillingUsageVersion: aicapability.ReferenceTextTotalsV1, Endpoint: endpoint, ModelID: cfg.ModelID,
 		MaximumOutputTokens: limit, MaximumRequestBytes: requestLimit, MaximumResponseBytes: 32 << 10, Timeout: timeout,
@@ -155,9 +176,10 @@ func runBailianVerification(ctx context.Context, endpoint, key, policy, system, 
 	if err != nil {
 		return nil, BailianVerificationObservation{}
 	}
+	guard.bailianVerificationWireGate = wireGate
 	response, err := newResponsesTextComponent(cfg, guard).respond(ctx, system, prompt)
 	usage := guard.Usage()
-	result := BailianVerificationObservation{Sent: guard.NetworkSends() == 1}
+	result := BailianVerificationObservation{Sent: guard.NetworkSends() == 1, Metered: usage}
 	if id := guard.ProviderRequestID(); len(id) <= 128 && !strings.ContainsAny(id, "\r\n\t") {
 		result.RequestID = id
 	}
