@@ -175,7 +175,7 @@ func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
 		if v.AgentID != agentconfig.ContentAgentID || !agentconfig.ProjectContentADKEligible(v.Request) {
 			return false
 		}
-	case agent.RuntimeADKNativeTitleV1:
+	case agent.RuntimeADKNativeTitleV1, agent.RuntimeADKNativeContentV1:
 		if v.AgentID != agentconfig.ContentAgentID || v.AgentVersion != agentconfig.ContentAgentVersion ||
 			v.ImageAnalysis != nil || v.Template != nil || v.KnowledgeBaseID != "" || v.TextAllocationVersion != "" ||
 			!agentconfig.NativeTitleWorkbenchRequest(v.Request) || !agentconfig.NativeTitleProfile(v.ExecutionModelProfile) {
@@ -240,12 +240,13 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 	}
 	identity := agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}
 	modeRevision, modeErr := agentconfig.ParseModeRevision(c.ExpectedModeRevision)
-	nativeTitle := c.Request.RuntimeVersion == agent.RuntimeADKNativeTitleV1
+	nativeTitle := c.Request.RuntimeVersion.UsesNativeContentADK()
 	if !identity.Valid() || modeErr != nil || !c.Request.ModeSnapshotRef.Absent() || c.Request.RuntimeVersion != "" && !nativeTitle {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	var nativeTitleContext agent.WorkbenchContextRef
 	var nativeTitleLimits agent.Limits
+	var nativeContentRuntime agent.RuntimeVersion
 	if nativeTitle {
 		if c.AgentID != agentconfig.ContentAgentID || c.ImageAnalysis != nil || c.Template != nil || c.KnowledgeBaseID != "" ||
 			c.TextAllocationVersion != "" || c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) ||
@@ -254,6 +255,9 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		}
 		nativeTitleContext = c.Request.WorkbenchContextRef
 		nativeTitleLimits = c.Request.Limits
+		if c.Request.RuntimeVersion == agent.RuntimeADKNativeContentV1 {
+			nativeContentRuntime = c.Request.RuntimeVersion
+		}
 	}
 	if !unifiedADKConfiguration(c.AgentID, c.AgentVersion, c.ImageAnalysis) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
@@ -316,12 +320,13 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		EstimatedTextApproval          string                            `json:",omitempty"`
 		NativeTitleContext             agent.WorkbenchContextRef         `json:",omitzero"`
 		NativeTitleLimits              agent.Limits                      `json:",omitzero"`
+		NativeContentRuntime           agent.RuntimeVersion              `json:",omitempty"`
 		MemberID, ExpectedModeRevision string
 		ContentSelection               reviewproposal.ContentSelection         `json:",omitzero"`
 		SkillVersionRef                agent.SkillVersionRef                   `json:",omitzero"`
 		ScriptDescriptor               agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis                  *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
-	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.TextAllocationVersion, c.FrozenTextBudget, c.Request.EstimatedTextApproval, nativeTitleContext, nativeTitleLimits, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
+	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.TextAllocationVersion, c.FrozenTextBudget, c.Request.EstimatedTextApproval, nativeTitleContext, nativeTitleLimits, nativeContentRuntime, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
 	if e != nil {
 		return agentconfig.Snapshot{}, e
 	}
@@ -536,10 +541,10 @@ func (s *Store) Match(ctx context.Context, c agentconfig.StartCommand, ref agent
 		ScriptDescriptor agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis    *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
 	}{c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
-	storedNativeTitle := snap.Request.RuntimeVersion == agent.RuntimeADKNativeTitleV1
-	requestedNativeTitle := c.Request.RuntimeVersion == agent.RuntimeADKNativeTitleV1
+	storedNativeTitle := snap.Request.RuntimeVersion.UsesNativeContentADK()
+	requestedNativeTitle := c.Request.RuntimeVersion.UsesNativeContentADK()
 	if storedNativeTitle != requestedNativeTitle || storedNativeTitle &&
-		(snap.Request.WorkbenchContextRef != c.Request.WorkbenchContextRef || snap.ExecutionModelProfile != c.ExecutionModelProfile ||
+		(snap.Request.RuntimeVersion != c.Request.RuntimeVersion || snap.Request.WorkbenchContextRef != c.Request.WorkbenchContextRef || snap.ExecutionModelProfile != c.ExecutionModelProfile ||
 			snap.Request.ManualReviewOnly != c.Request.ManualReviewOnly || snap.Request.Limits != c.Request.Limits) {
 		return snap, agentconfig.ErrConflict
 	}

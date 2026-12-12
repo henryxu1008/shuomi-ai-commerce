@@ -29,7 +29,8 @@ import (
 func (a *productAgentApplication) isolatedNativeTitleAvailable() bool {
 	ledger, ok := a.config.Ledger.(interface{ DirectSettlementPrepared() bool })
 	_, shared := a.config.Ledger.(aicapability.SharedPlatformDispatchClaimer)
-	return a.config.TextTransport != nil && a.config.nativeTitleSendPolicy != nil && shared && ok && ledger.DirectSettlementPrepared()
+	return a.config.nativeTitle != nil && a.config.nativeTitle.sendPolicy != nil &&
+		a.config.TextTransport != nil && shared && ok && ledger.DirectSettlementPrepared()
 }
 
 func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
@@ -56,7 +57,7 @@ func nativeTitleNeedsSourceDiagnostics(in agent.ModelInput) bool {
 func (a *productAgentApplication) checkNativeTitleProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
 	identity authidentity.AuthenticatedIdentity, frozen aiworkbench.FrozenScope, profile aicapability.ModelProfile,
 ) error {
-	if a.nativeWorkbenchTitle == nil || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
+	if a.nativeWorkbenchTitle == nil || !a.isolatedNativeTitleAvailable() || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
 		frozen.MemberID != identity.EffectiveMemberID ||
 		p.Scope != (aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}) {
 		return aiworkbench.ErrUnavailable
@@ -109,7 +110,7 @@ func (x workbenchExecution) prepareNativeTitle(ctx context.Context, p aiworkbenc
 	scope := agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}
 	request := agent.Request{
 		Key: key, Binding: binding, WorkbenchContextRef: p.WorkbenchContextRef, GoalSummary: p.GoalSummary,
-		ContentSelection: p.ContentSelection, Limits: p.ExecutionLimits, ManualReviewOnly: true, RuntimeVersion: agent.RuntimeADKNativeTitleV1,
+		ContentSelection: p.ContentSelection, Limits: p.ExecutionLimits, ManualReviewOnly: true, RuntimeVersion: agent.RuntimeADKNativeContentV1,
 		PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: agentconfig.ScopedContentPromptVersion,
 	}
 	if !agentconfig.NativeTitleWorkbenchRequest(request) {
@@ -146,7 +147,7 @@ func (p *workbenchPlanner) acceptNativeTitle(ctx context.Context, frozen *aiwork
 	selection reviewproposal.ContentSelection, config agentconfig.OrganizationAgent, mode agentconfig.ExecutionModeRecord,
 ) (aiworkbench.PlanPreparer, error) {
 	a := p.agent
-	if a.nativeWorkbenchTitle == nil || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
+	if a.nativeWorkbenchTitle == nil || !a.isolatedNativeTitleAvailable() || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	base, err := a.selectTitleProfile(ctx, frozen.Owner.OrganizationID)
@@ -246,7 +247,7 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		OrganizationID: member.OrganizationID, ActorID: member.ActorID, MemberID: member.MemberID, AgentRunID: in.AgentRunID,
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
 	}, messages, source, governed.NativeProductContentAdmission{
-		Policy: a.config.nativeTitleSendPolicy, AdmitSpend: admitSpend, BeforeSend: beforeSend,
+		Policy: a.config.nativeTitle.sendPolicy, AdmitSpend: admitSpend, BeforeSend: beforeSend,
 		ValidateTitleTerminal: einoruntime.ValidNativeTitleTerminal,
 	})
 	if errors.Is(err, governed.ErrObservedInvalidSettled) {
@@ -259,4 +260,94 @@ func (a *productAgentApplication) generateNativeTitle(ctx context.Context, execu
 		return nil, errors.Join(agent.ErrModelNotDispatched, err)
 	}
 	return reply, err
+}
+
+type workbenchContentUsageReceipt struct {
+	InvocationID        string `json:"invocationId"`
+	UsageKnown          bool   `json:"usageKnown"`
+	SettlementConfirmed bool   `json:"settlementConfirmed"`
+	Tokens              int    `json:"tokens,omitempty"`
+	NotSent             bool   `json:"notSent"`
+}
+
+// The caller supplies the current identity checked by the original task read
+// or action permission. The receipt also requires the frozen product and member.
+func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context, identity authidentity.AuthenticatedIdentity,
+	task aiworkbench.BusinessTask, run agent.Record,
+) ([]workbenchContentUsageReceipt, error) {
+	request := run.State.Request
+	scope := agent.Scope{OrganizationID: task.Scope.OrganizationID, ActorID: task.Scope.ActorID}
+	if !request.RuntimeVersion.UsesNativeContentADK() || request.Key != task.ExecutionRequestKey ||
+		run.State.Scope != scope || !agent.ValidID(run.State.RunID) || request.ConfigurationSnapshotRef != task.ConfigurationSnapshotRef ||
+		request.WorkbenchContextRef != task.WorkbenchContextRef || request.Binding.ContextID != task.OperationID ||
+		request.Binding.ProductKey != task.ProductKey || request.Binding.TargetPlatform != task.TargetPlatform {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	if identity.TenantID != scope.OrganizationID || identity.UserID != scope.ActorID || !agent.ValidID(identity.EffectiveMemberID) {
+		return nil, aiworkbench.ErrNotFound
+	}
+	ctx = authidentity.WithAuthenticatedIdentity(ctx, identity)
+	if a.workbenchAuthorizeBinding(ctx, identity, request.Binding) != nil {
+		return nil, aiworkbench.ErrNotFound
+	}
+	snapshot, err := a.configuration.LoadSnapshot(ctx, scope, request.ConfigurationSnapshotRef)
+	if err != nil || snapshot.MemberID != identity.EffectiveMemberID {
+		return nil, aiworkbench.ErrNotFound
+	}
+	frozen := snapshot.Request
+	frozen.ConfigurationSnapshotRef = request.ConfigurationSnapshotRef
+	if frozen != request {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	owner, ok := a.config.Ledger.(interface {
+		ReadProductContentRunInvocations(context.Context, string, string, string, string, string) ([]aicapability.InvocationRecord, error)
+	})
+	if !ok || a.points == nil {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	facts, err := owner.ReadProductContentRunInvocations(ctx, scope.OrganizationID, scope.ActorID, snapshot.MemberID, task.ID, run.State.RunID)
+	if err != nil {
+		return nil, err
+	}
+	receipts := make([]workbenchContentUsageReceipt, 0, len(facts))
+	for _, fact := range facts {
+		entry := workbenchContentUsageReceipt{InvocationID: fact.InvocationID, UsageKnown: fact.UsageKnown && !fact.NotSent(), NotSent: fact.NotSent()}
+		if entry.UsageKnown {
+			entry.SettlementConfirmed = a.points.ConfirmDirectModelSettlement(ctx, scope.OrganizationID, fact.InvocationID) == nil
+			if entry.SettlementConfirmed {
+				entry.Tokens = fact.TotalTokens
+			}
+		}
+		receipts = append(receipts, entry)
+	}
+	return receipts, nil
+}
+
+// A saved interruption may continue only when every original sent round has
+// its matching terminal receipt. An empty or partial owner read proves nothing.
+func canResumeWorkbenchContent(run agent.State, receipts []workbenchContentUsageReceipt) bool {
+	if run.Phase != agent.Interrupted || run.PendingInvocationID != "" || len(receipts) == 0 {
+		return false
+	}
+	original := make(map[string]bool, len(run.History))
+	var sent int
+	for _, observation := range run.History {
+		if observation.InvocationID != "" {
+			original[observation.InvocationID] = observation.NotDispatched
+			if !observation.NotDispatched {
+				sent++
+			}
+		}
+	}
+	for _, receipt := range receipts {
+		notSent, found := original[receipt.InvocationID]
+		if !found || notSent != receipt.NotSent || (!receipt.NotSent && !receipt.SettlementConfirmed) {
+			return false
+		}
+		delete(original, receipt.InvocationID)
+		if !receipt.NotSent {
+			sent--
+		}
+	}
+	return sent == 0
 }

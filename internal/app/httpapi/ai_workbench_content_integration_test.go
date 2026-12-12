@@ -522,8 +522,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.Equal(t, status, code, string(raw))
 		return raw
 	}
-	if a.config.nativeTitleSendPolicy != nil {
-		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, app, a, server, call, binding, calls)
+	if a.config.nativeTitle != nil {
+		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, f.grants, app, a, server, call, binding, calls)
 		return
 	}
 	if chatImageBudgetFixture {
@@ -2496,7 +2496,7 @@ func (f nativeTitleLostSettlementAcknowledgment) ConfirmDirectModelSettlement(ct
 	return errors.New("synthetic settlement acknowledgment lost")
 }
 
-func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Context, ownerDB *gorm.DB, app *aiWorkbenchApplication,
+func testNativeTitleConfirmationThroughOwners(t *testing.T, actor context.Context, ownerDB *gorm.DB, grants *titleGrants, app *aiWorkbenchApplication,
 	content *productAgentApplication, server *httptest.Server, call func(string, string, string, any, int) []byte,
 	binding agent.Binding, calls *atomic.Int32,
 ) {
@@ -2608,11 +2608,39 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 			require.Zero(t, holds)
 			after := snapshotOwnedChannelPointLedger(t, ownerDB)
 			require.Contains(t, string(call("POST", path, key, nil, 200)), task.ID)
+			grants.acquisitionOnly.Store(true)
+			t.Cleanup(func() { grants.acquisitionOnly.Store(false) })
+			call("GET", workbenchChatBase+"/"+chatID, "", nil, 403)
 			var reloaded struct{ Task workbenchTaskView }
 			require.NoError(t, json.Unmarshal(call("GET", workbenchTaskBase+"/"+task.ID, "", nil, 200), &reloaded))
 			require.Equal(t, task.ID, reloaded.Task.ID)
 			require.False(t, reloaded.Task.CanStart)
 			require.False(t, reloaded.Task.CanReview)
+			require.Equal(t, "unknown", reloaded.Task.UsageStatus)
+			require.Equal(t, []workbenchContentUsageReceipt{
+				{InvocationID: originals[0].InvocationID, UsageKnown: true, SettlementConfirmed: true, Tokens: 30},
+				{InvocationID: originals[1].InvocationID, UsageKnown: true, SettlementConfirmed: true, Tokens: 39},
+			}, reloaded.Task.UsageReceipts)
+
+			require.NoError(t, ownerDB.Exec("DROP TRIGGER refuse_native_checkpoint ON product_agent_runs").Error)
+			run.State.StartedAt = time.Now().Add(-3 * time.Minute)
+			run.State.Deadline = time.Now().Add(-time.Minute)
+			payload, err := json.Marshal(run)
+			require.NoError(t, err)
+			update := ownerDB.Exec("UPDATE product_agent_runs SET payload = ? WHERE run_id = ?", payload, run.State.RunID)
+			require.NoError(t, update.Error)
+			require.EqualValues(t, 1, update.RowsAffected)
+			taskPath := workbenchTaskBase + "/" + task.ID
+			require.Contains(t, string(call("GET", taskPath, "", nil, 200)), `"canReconcile":true`)
+			reconcileKey := uuid.NewString()
+			reconciled := call("POST", taskPath+"/start", reconcileKey, nil, 200)
+			require.Contains(t, string(reconciled), `"reason":"EXECUTION_OUTCOME_UNKNOWN"`)
+			require.Contains(t, string(call("POST", taskPath+"/start", reconcileKey, nil, 200)), `"replay":true`)
+			require.NoError(t, json.Unmarshal(call("GET", taskPath, "", nil, 200), &reloaded))
+			require.Len(t, reloaded.Task.UsageReceipts, 2)
+			require.Equal(t, "unknown", reloaded.Task.UsageStatus)
+			require.False(t, reloaded.Task.CanReview)
+			require.Empty(t, reloaded.Task.ReviewID)
 			require.EqualValues(t, 2, calls.Load())
 			require.Equal(t, after, snapshotOwnedChannelPointLedger(t, ownerDB))
 			return
@@ -2712,6 +2740,16 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 		require.Contains(t, string(call("POST", taskPath+"/resume", resumeKey, feedback, 200)), task.ID)
 		require.EqualValues(t, 3, calls.Load())
 		require.Equal(t, afterResume, snapshotOwnedChannelPointLedger(t, ownerDB))
+
+		var reviewed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", taskPath+"/review", uuid.NewString(), nil, 200), &reviewed))
+		result := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+		require.Equal(t, "pending", result.State)
+		require.NotNil(t, result.Content)
+		require.Len(t, result.Content.After, 1)
+		require.Equal(t, "title", result.Content.After[0].Field)
+		require.NotEmpty(t, result.Evidence)
+		require.EqualValues(t, 3, calls.Load(), "original Review does not send again")
 		return
 	}
 	chatID, proposal := newProposal("Write an English title using the saved facts. Keep the original product name.")
@@ -2766,7 +2804,7 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	require.NoError(t, err)
 	snapshot, err := content.configuration.LoadSnapshot(actor, scope, task.ConfigurationSnapshotRef)
 	require.NoError(t, err)
-	require.Equal(t, agent.RuntimeADKNativeTitleV1, snapshot.Request.RuntimeVersion)
+	require.Equal(t, agent.RuntimeADKNativeContentV1, snapshot.Request.RuntimeVersion)
 	require.Empty(t, snapshot.Request.BudgetVersion)
 	require.Empty(t, snapshot.Request.EstimatedTextApproval)
 	require.Equal(t, proposal.ExecutionLimits, snapshot.Request.Limits)
@@ -2938,12 +2976,43 @@ EXECUTE FUNCTION refuse_native_checkpoint()`).Error)
 	require.NoError(t, ownerDB.Table("saas_model_text_risk_holds").Where("organization_id = ?", owner.OrganizationID).Count(&riskHolds).Error)
 	require.Zero(t, riskHolds)
 
+	// A selected title stays on the isolated route when its payer policy is unavailable,
+	// including the ordinary browser payload that still carries the optional budget version.
+	missingPolicy := content.config.nativeTitle
+	content.config.nativeTitle = &isolatedNativeTitleConfig{}
+	missingPolicyChat := createChat()
+	missingPolicyKey := uuid.NewString()
+	missingPolicyMessage := message("Prepare a title while the shared payment policy is unavailable.")
+	missingPolicyMessage.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
+	rejectedPolicy := call("POST", workbenchChatBase+"/"+missingPolicyChat+"/messages", missingPolicyKey, missingPolicyMessage, 503)
+	content.config.nativeTitle = missingPolicy
+	require.Contains(t, string(rejectedPolicy), "DEPENDENCY_UNAVAILABLE")
+	_, err = app.store.GetCommand(actor, owner, missingPolicyKey)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+	require.Equal(t, expectedSends, calls.Load(), "an unavailable payer policy must not reach the legacy planner")
+	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+
 	// The server still selects the isolated path even if its runtime is unavailable.
 	content.nativeWorkbenchTitle = nil
 	missingRuntime := workbenchChatBase + "/" + createChat() + "/messages"
 	rejected := call("POST", missingRuntime, uuid.NewString(), message("Prepare a title with the native executor offline."), 503)
 	require.Contains(t, string(rejected), "DEPENDENCY_UNAVAILABLE")
 	require.Equal(t, expectedSends, calls.Load(), "an unavailable native runtime must not reach the old planner")
+	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
+
+	// The original manual Review alone can create a new Catalog version.
+	require.Nil(t, result.Receipt)
+	titleApply(t, server, result, uuid.NewString(), 409)
+	accepted := titleDecision(t, server, result, "accept", "admin", "", 200)
+	adoptionKey := uuid.NewString()
+	applied := titleApply(t, server, accepted, adoptionKey, 200)
+	require.NotNil(t, applied.Receipt)
+	priorVersion, err := strconv.ParseUint(binding.CatalogVersion, 10, 64)
+	require.NoError(t, err)
+	require.Greater(t, applied.Receipt.ProductVersion, priorVersion)
+	readBackReview := titleCall(t, server, "GET", titleBasePath+"/"+applied.ID, "admin", "B", "", "", 200)
+	require.Equal(t, applied.Receipt, readBackReview.Receipt)
+	require.Equal(t, expectedSends, calls.Load(), "manual adoption must never send a model request")
 	require.Equal(t, beforeUnknown, snapshotOwnedChannelPointLedger(t, ownerDB))
 }
 

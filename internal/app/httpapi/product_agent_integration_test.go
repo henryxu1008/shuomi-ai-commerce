@@ -63,6 +63,9 @@ func (g agentFixtureGrants) Load(ctx context.Context, source workbenchcontext.Gr
 		if g.base.chatOnly.Load() && r.Subject == "admin" && result.Grants[n].OrganizationID == "B" {
 			result.Grants[n].Roles = []string{authz.EnterpriseRoleKey("B", 2)}
 		}
+		if g.base.acquisitionOnly.Load() && r.Subject == "admin" && result.Grants[n].OrganizationID == "B" {
+			result.Grants[n].Roles = []string{authz.EnterpriseRoleKey("B", 1)}
+		}
 		if r.Subject == "reviewer" && result.Grants[n].OrganizationID == "B" {
 			result.Grants[n].Roles = []string{"listingkit_admin"}
 		}
@@ -820,7 +823,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	}
 	auth, err := authz.NewListingKitAuthorizer(platformUsers, nil)
 	require.NoError(t, err)
-	if qwenShared || sharedPlanning != nil {
+	if nativeTitle || qwenShared || sharedPlanning != nil {
 		auth.SetRolePolicyReader(acquisitionCurrentPolicies{})
 	}
 	deps.authorizer = auth
@@ -860,10 +863,12 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.TextPolicies = nil
 	}
 	if nativeTitle {
-		settings.nativeTitleSendPolicy = func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
-			return aicapability.SharedPlatformSendPolicy{
-				Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
-			}, nil
+		settings.nativeTitle = &isolatedNativeTitleConfig{
+			sendPolicy: func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+				return aicapability.SharedPlatformSendPolicy{
+					Account: nativeTitleFixturePayer, Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1,
+				}, nil
+			},
 		}
 	}
 	if chatTasks && miniRuntime {

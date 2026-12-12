@@ -109,17 +109,18 @@ func TestProductReviewPostgresCanceledLock(t *testing.T) {
 }
 
 type titleGrants struct {
-	chatOnly  atomic.Bool
-	revoked   atomic.Bool
-	failed    atomic.Bool
-	failAt    atomic.Int32
-	live      atomic.Int32
-	cached    atomic.Int32
-	revokeAt  atomic.Int32
-	blockAt   atomic.Int32
-	blocked   chan struct{}
-	release   chan struct{}
-	blockOnce sync.Once
+	acquisitionOnly atomic.Bool
+	chatOnly        atomic.Bool
+	revoked         atomic.Bool
+	failed          atomic.Bool
+	failAt          atomic.Int32
+	live            atomic.Int32
+	cached          atomic.Int32
+	revokeAt        atomic.Int32
+	blockAt         atomic.Int32
+	blocked         chan struct{}
+	release         chan struct{}
+	blockOnce       sync.Once
 }
 
 type providerResult struct {

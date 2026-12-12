@@ -119,12 +119,18 @@ type Scope struct{ OrganizationID, ActorID string }
 type RuntimeVersion string
 
 const (
-	RuntimeADKV1            RuntimeVersion = "eino-adk-v1"
-	RuntimeADKV2            RuntimeVersion = "eino-adk-v2"
-	RuntimeADKNativeTitleV1 RuntimeVersion = "eino-adk-native-title-v1"
-	RuntimeADKFixedReadV1   RuntimeVersion = "eino-adk-fixed-read-v1"
-	RuntimeADKFixedReadV2   RuntimeVersion = "eino-adk-fixed-read-v2"
+	RuntimeADKV1              RuntimeVersion = "eino-adk-v1"
+	RuntimeADKV2              RuntimeVersion = "eino-adk-v2"
+	RuntimeADKNativeTitleV1   RuntimeVersion = "eino-adk-native-title-v1"
+	RuntimeADKNativeContentV1 RuntimeVersion = "eino-adk-native-content-v1"
+	RuntimeADKFixedReadV1     RuntimeVersion = "eino-adk-fixed-read-v1"
+	RuntimeADKFixedReadV2     RuntimeVersion = "eino-adk-fixed-read-v2"
 )
+
+// UsesNativeContentADK includes the original durable title runtime.
+func (v RuntimeVersion) UsesNativeContentADK() bool {
+	return v == RuntimeADKNativeContentV1 || v == RuntimeADKNativeTitleV1
+}
 
 // UsesFixedReadADK selects the shared fixed pre-read, single-decision runtime.
 func (v RuntimeVersion) UsesFixedReadADK() bool {

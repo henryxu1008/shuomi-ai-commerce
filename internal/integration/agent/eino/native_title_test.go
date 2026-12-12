@@ -48,9 +48,11 @@ func TestNativeTitleRunUsesOriginalGatewayAndValidationWithoutQuote(t *testing.T
 				open = postgresRuntimeStore(t)
 				config.Store = open()
 			}
-			config.NativeTitle = func(_ context.Context, in agent.ModelInput, messages []*schema.Message, source *schema.ToolInfo) (*schema.Message, error) {
+			config.NativeContent = func(_ context.Context, in agent.ModelInput, round NativeContentRound) (*schema.Message, error) {
 				nativeCalls++
-				if source == nil || source.Name != adkSourceAlias || in.InvocationID == "" || in.UpperBound != (agent.Quote{}) {
+				messages := round.Messages
+				if len(round.Tools) != 1 || round.Tools[0] == nil || round.Tools[0].Name != adkSourceAlias ||
+					in.InvocationID == "" || in.UpperBound != (agent.Quote{}) {
 					return nil, errors.New("invalid native model inputs")
 				}
 				if tt.oversize {

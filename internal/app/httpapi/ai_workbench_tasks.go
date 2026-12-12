@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
@@ -40,54 +41,55 @@ func taskChatOrigin(task aiworkbench.BusinessTask, proposal aiworkbench.Executio
 }
 
 type workbenchTaskView struct {
-	ChatOrigin                 *workbenchTaskOrigin       `json:"chatOrigin,omitempty"`
-	ImageSourceKind            string                     `json:"imageSourceKind,omitempty"`
-	ImageSource                *deliverySourceBody        `json:"imageSource,omitempty"`
-	EstimatedUsage             *workbenchEstimatedUsage   `json:"estimatedUsage,omitempty"`
-	HistoryUnavailable         bool                       `json:"historyUnavailable,omitempty"`
-	SelectedStoreName          *string                    `json:"selectedStoreName,omitempty"`
-	BusinessScope              *aiworkbench.ScopeView     `json:"businessScope,omitempty"`
-	ScopeUnavailable           bool                       `json:"scopeUnavailable,omitempty"`
-	Kind                       string                     `json:"kind"`
-	TaskSelection              *aiworkbench.TaskSelection `json:"taskSelection,omitempty"`
-	ExecutionMode              agent.ExecutionMode        `json:"executionMode,omitempty"`
-	ModeRevision               string                     `json:"modeRevision,omitempty"`
-	ModeSnapshotRef            *agent.ModeSnapshotRef     `json:"modeSnapshotRef,omitempty"`
-	PolicyAdoption             *review.PolicyProvenance   `json:"policyAdoption,omitempty"`
-	ID                         string                     `json:"id"`
-	ConversationID             string                     `json:"conversationId"`
-	ProposalID                 string                     `json:"proposalId"`
-	ScheduleID                 string                     `json:"scheduleId,omitempty"`
-	ProjectExecutionState      string                     `json:"projectExecutionState,omitempty"`
-	ProjectHref                string                     `json:"projectHref,omitempty"`
-	ScheduledOccurrenceID      string                     `json:"scheduledOccurrenceId,omitempty"`
-	Title                      string                     `json:"title"`
-	GoalSummary                string                     `json:"goalSummary"`
-	CreatedAt                  time.Time                  `json:"createdAt"`
-	ProjectionAvailable        bool                       `json:"projectionAvailable"`
-	State                      aiworkbench.TaskState      `json:"state,omitempty"`
-	Reason                     string                     `json:"reason,omitempty"`
-	MissingDescriptionEvidence []string                   `json:"missingDescriptionEvidence,omitempty"`
-	CanStart                   bool                       `json:"canStart"`
-	CanReconcile               bool                       `json:"canReconcile"`
-	CanResume                  bool                       `json:"canResume"`
-	CanReview                  bool                       `json:"canReview"`
-	ProductDetailsAvailable    bool                       `json:"productDetailsAvailable"`
-	OperationID                string                     `json:"operationId,omitempty"`
-	ProductKey                 string                     `json:"productKey,omitempty"`
-	TargetPlatform             string                     `json:"targetPlatform,omitempty"`
-	AgentRunID                 string                     `json:"agentRunId,omitempty"`
-	AgentPhase                 agent.Phase                `json:"agentPhase,omitempty"`
-	AgentRevision              string                     `json:"agentRevision,omitempty"`
-	ProviderID                 string                     `json:"providerId,omitempty"`
-	ModelID                    string                     `json:"modelId,omitempty"`
-	Tokens                     int64                      `json:"tokens,omitempty"`
-	EstimatedCostMicros        int64                      `json:"estimatedCostMicros,omitempty"`
-	Currency                   string                     `json:"currency,omitempty"`
-	UsageStatus                string                     `json:"usageStatus,omitempty"`
-	ReviewID                   string                     `json:"reviewId,omitempty"`
-	ReviewState                string                     `json:"reviewState,omitempty"`
-	Knowledge                  *productKnowledgeDTO       `json:"knowledge,omitempty"`
+	UsageReceipts              []workbenchContentUsageReceipt `json:"usageReceipts,omitempty"`
+	ChatOrigin                 *workbenchTaskOrigin           `json:"chatOrigin,omitempty"`
+	ImageSourceKind            string                         `json:"imageSourceKind,omitempty"`
+	ImageSource                *deliverySourceBody            `json:"imageSource,omitempty"`
+	EstimatedUsage             *workbenchEstimatedUsage       `json:"estimatedUsage,omitempty"`
+	HistoryUnavailable         bool                           `json:"historyUnavailable,omitempty"`
+	SelectedStoreName          *string                        `json:"selectedStoreName,omitempty"`
+	BusinessScope              *aiworkbench.ScopeView         `json:"businessScope,omitempty"`
+	ScopeUnavailable           bool                           `json:"scopeUnavailable,omitempty"`
+	Kind                       string                         `json:"kind"`
+	TaskSelection              *aiworkbench.TaskSelection     `json:"taskSelection,omitempty"`
+	ExecutionMode              agent.ExecutionMode            `json:"executionMode,omitempty"`
+	ModeRevision               string                         `json:"modeRevision,omitempty"`
+	ModeSnapshotRef            *agent.ModeSnapshotRef         `json:"modeSnapshotRef,omitempty"`
+	PolicyAdoption             *review.PolicyProvenance       `json:"policyAdoption,omitempty"`
+	ID                         string                         `json:"id"`
+	ConversationID             string                         `json:"conversationId"`
+	ProposalID                 string                         `json:"proposalId"`
+	ScheduleID                 string                         `json:"scheduleId,omitempty"`
+	ProjectExecutionState      string                         `json:"projectExecutionState,omitempty"`
+	ProjectHref                string                         `json:"projectHref,omitempty"`
+	ScheduledOccurrenceID      string                         `json:"scheduledOccurrenceId,omitempty"`
+	Title                      string                         `json:"title"`
+	GoalSummary                string                         `json:"goalSummary"`
+	CreatedAt                  time.Time                      `json:"createdAt"`
+	ProjectionAvailable        bool                           `json:"projectionAvailable"`
+	State                      aiworkbench.TaskState          `json:"state,omitempty"`
+	Reason                     string                         `json:"reason,omitempty"`
+	MissingDescriptionEvidence []string                       `json:"missingDescriptionEvidence,omitempty"`
+	CanStart                   bool                           `json:"canStart"`
+	CanReconcile               bool                           `json:"canReconcile"`
+	CanResume                  bool                           `json:"canResume"`
+	CanReview                  bool                           `json:"canReview"`
+	ProductDetailsAvailable    bool                           `json:"productDetailsAvailable"`
+	OperationID                string                         `json:"operationId,omitempty"`
+	ProductKey                 string                         `json:"productKey,omitempty"`
+	TargetPlatform             string                         `json:"targetPlatform,omitempty"`
+	AgentRunID                 string                         `json:"agentRunId,omitempty"`
+	AgentPhase                 agent.Phase                    `json:"agentPhase,omitempty"`
+	AgentRevision              string                         `json:"agentRevision,omitempty"`
+	ProviderID                 string                         `json:"providerId,omitempty"`
+	ModelID                    string                         `json:"modelId,omitempty"`
+	Tokens                     int64                          `json:"tokens,omitempty"`
+	EstimatedCostMicros        int64                          `json:"estimatedCostMicros,omitempty"`
+	Currency                   string                         `json:"currency,omitempty"`
+	UsageStatus                string                         `json:"usageStatus,omitempty"`
+	ReviewID                   string                         `json:"reviewId,omitempty"`
+	ReviewState                string                         `json:"reviewState,omitempty"`
+	Knowledge                  *productKnowledgeDTO           `json:"knowledge,omitempty"`
 
 	FailureFeedback        *workbenchTextFailureFeedback `json:"failureFeedback,omitempty"`
 	MissingContentEvidence []string                      `json:"missingContentEvidence,omitempty"`
@@ -114,7 +116,7 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 		}
 	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
-	if request.RuntimeVersion == agent.RuntimeADKNativeTitleV1 {
+	if request.RuntimeVersion.UsesNativeContentADK() {
 		current = nativeTitleExecutionProfile(current)
 	}
 	if err != nil || current.Validate() != nil || current != snapshot.ExecutionModelProfile {
@@ -208,7 +210,8 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			view.ExecutionMode, view.ModeRevision, view.ModeSnapshotRef = mode.Mode, mode.Revision, &ref
 		}
 	}
-	if _, err := a.agent.freshIdentity(ctx); err == nil && (task.Kind != aiworkbench.ContentTaskKind || task.AgentVersion == agentconfig.ContentAgentVersion) {
+	executionIdentity, executionErr := a.agent.freshIdentity(ctx)
+	if executionErr == nil && (task.Kind != aiworkbench.ContentTaskKind || task.AgentVersion == agentconfig.ContentAgentVersion) {
 		runnable := request.RuntimeVersion != "" && !frozen.ExecutionModelProfile.IsConfirmedChatVerification()
 		titleReady := true
 		if runnable && (projection.CanStart || projection.CanResume) {
@@ -224,7 +227,7 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		view.CanReconcile = projection.CanReconcile
 		view.CanResume = runnable && projection.CanResume && view.ProductDetailsAvailable && titleReady &&
 			!agentconfig.IsShortDescriptionPilotPrompt(request.PromptVersion)
-		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 &&
+		if !request.RuntimeVersion.UsesNativeContentADK() &&
 			runnable && view.ProductDetailsAvailable && (projection.CanStart || projection.CanResume) {
 			budgetErr := a.checkTaskBudgetStart(ctx, scope, request, projection.CanStart && !found)
 			if errors.Is(budgetErr, errRetiredSellingPointsPlan) {
@@ -317,9 +320,30 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			}
 		}
 		view.Currency = run.State.Request.Limits.Currency
+		if request.RuntimeVersion.UsesNativeContentADK() && (includeDetails || view.CanResume) {
+			receiptIdentity, accessErr := executionIdentity, executionErr
+			if includeDetails {
+				receiptIdentity, accessErr = a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchTaskRead)
+			}
+			var receipts []workbenchContentUsageReceipt
+			if accessErr == nil {
+				receipts, accessErr = a.agent.readWorkbenchContentUsage(ctx, receiptIdentity, task, run)
+			}
+			if includeDetails {
+				view.UsageReceipts = receipts
+			}
+			if view.CanResume && (accessErr != nil || !canResumeWorkbenchContent(run.State, receipts)) {
+				view.CanResume = false
+				view.Reason = "EXECUTION_OUTCOME_UNKNOWN"
+			}
+		}
 		if run.State.PendingInvocationID != "" || run.State.StopReason == agent.StopUsageUnknown ||
-			run.State.StopReason == agent.StopModelUnknown || run.State.Phase == agent.Running {
+			run.State.StopReason == agent.StopModelUnknown || run.State.Phase == agent.Running ||
+			request.RuntimeVersion.UsesNativeContentADK() && run.State.StopReason == agent.StopExecutionOutcomeUnknown {
 			view.UsageStatus = "unknown_reserved"
+			if request.RuntimeVersion.UsesNativeContentADK() {
+				view.UsageStatus = "unknown"
+			}
 		} else {
 			view.UsageStatus = "observed"
 			view.Tokens, view.EstimatedCostMicros = run.State.Usage.Tokens, run.State.Usage.CostMicros
@@ -632,7 +656,13 @@ func (a *aiWorkbenchApplication) performTaskAction(ctx context.Context, scope ai
 		return false, err
 	}
 	if input.Action == aiworkbench.TaskActionResume {
-		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+		if request.RuntimeVersion.UsesNativeContentADK() {
+			receipts, err := a.agent.readWorkbenchContentUsage(ctx, identity, task, run)
+			if err != nil || !canResumeWorkbenchContent(run.State, receipts) {
+				return false, aiworkbench.ErrUnavailable
+			}
+		}
+		if !request.RuntimeVersion.UsesNativeContentADK() {
 			if err := a.checkTaskBudgetStart(ctx, scope, request, false); err != nil {
 				return false, err
 			}

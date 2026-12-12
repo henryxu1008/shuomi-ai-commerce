@@ -87,8 +87,12 @@ type ProductAgentDependencies struct {
 	TextLogger         *logrus.Entry       `json:"-"`
 	TitlePilotOperator *TitlePilotOperator `json:"-"`
 	titlePilotApproval titlePilotApproval
-	// Only the isolated application fixture can supply the shared payer policy.
-	nativeTitleSendPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
+	// An isolated title assembly selects this route independently of payer readiness.
+	nativeTitle *isolatedNativeTitleConfig
+}
+
+type isolatedNativeTitleConfig struct {
+	sendPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
 }
 
 type ProductAgentInvocationLedger interface {

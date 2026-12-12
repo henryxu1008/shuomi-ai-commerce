@@ -51,6 +51,25 @@ it("uses plain language for task usage and an unavailable task status", async ()
  client.clear();
 });
 
+it("shows verified usage for the original title task while its result is still unknown", async () => {
+  const taskId = "550e8400-e29b-41d4-a716-446655440000";
+  const item = {id: taskId, conversationId: taskId, proposalId: taskId, kind: "product.content.localize",
+    title: "英文标题", goalSummary: "生成英文标题", createdAt: "2026-12-12T00:00:00Z", projectionAvailable: true,
+    state: "ERROR", reason: "EXECUTION_OUTCOME_UNKNOWN", usageStatus: "unknown", canStart: false,
+    canReconcile: false, canResume: false, canReview: false, productDetailsAvailable: true,
+    usageReceipts: [
+      {invocationId: "original-1", usageKnown: true, settlementConfirmed: true, tokens: 30, notSent: false},
+      {invocationId: "original-2", usageKnown: true, settlementConfirmed: true, tokens: 39, notSent: false},
+    ]};
+  fixture.request.mockResolvedValue(parseAIWorkbenchResponse("task-read", 200, {task: item}));
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByText("更多信息"));
+  expect(screen.getByText("已核对 69 Token，任务结果尚待核实")).toBeVisible();
+  expect(screen.queryByText(/预留额度仍在/)).not.toBeInTheDocument();
+  client.clear();
+});
+
 it("shows how to complete the original product information without offering another generation", async () => {
   const taskId = "550e8400-e29b-41d4-a716-446655440000";
   const item = {id: taskId, conversationId: taskId, proposalId: taskId, kind: "product.content.localize", title: "英文卖点",

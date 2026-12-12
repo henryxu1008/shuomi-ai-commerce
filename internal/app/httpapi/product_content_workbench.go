@@ -119,7 +119,7 @@ func (a *productAgentApplication) workbenchContentContext(ctx context.Context, i
 				return nil, agent.ErrUnavailable
 			}
 			if purpose == workbenchSendContext {
-				if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+				if !request.RuntimeVersion.UsesNativeContentADK() {
 					if err := w.checkTaskBudgetStart(ctx, owner, request, false); err != nil {
 						return nil, err
 					}

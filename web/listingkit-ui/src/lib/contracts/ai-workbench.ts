@@ -92,6 +92,7 @@ const task = z.object({
   targetPlatform: z.string().optional(), agentRunId: z.string().optional(), agentPhase: z.string().optional(),
   agentRevision: z.string().optional(), providerId: z.string().optional(), modelId: z.string().optional(),
   tokens: z.number().int().optional(), estimatedCostMicros: z.number().int().optional(), currency: z.string().optional(),
+  usageReceipts: z.array(z.strictObject({invocationId: z.string().min(1).max(128), usageKnown: z.boolean(), settlementConfirmed: z.boolean(), tokens: z.number().int().nonnegative().optional(), notSent: z.boolean()})).max(50).optional(),
   usageStatus: z.string().optional(), reviewId: z.string().optional(), reviewState: z.string().optional(),
   knowledge: productKnowledgeSchema.optional(),
 }).superRefine((value,context)=>{

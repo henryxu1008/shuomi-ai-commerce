@@ -384,7 +384,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 	work := input.WorkScope()
-	nativeTitle := p.agent.config.nativeTitleSendPolicy != nil && input.NativeTitleRequest() && !projectStep &&
+	nativeTitle := p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
 	if !nativeTitle && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
@@ -1721,6 +1721,11 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		}
 		now := time.Now()
 		if current.State.Phase == agent.Running && now.After(current.State.Deadline.Add(30*time.Second)) {
+			if request.RuntimeVersion.UsesNativeContentADK() {
+				if _, err := a.readWorkbenchContentUsage(ctx, i, task, current); err != nil {
+					return false, aiworkbench.ErrUnavailable
+				}
+			}
 			_, err = a.store.FinalizeExpiredRunning(ctx, scope, request.Binding, request.Key, current.State.Revision, now)
 			return true, err
 		}
@@ -1753,7 +1758,7 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 			return false, err
 		}
 
-		if request.RuntimeVersion != agent.RuntimeADKNativeTitleV1 {
+		if !request.RuntimeVersion.UsesNativeContentADK() {
 			if err := x.workbench.checkTaskBudgetStart(ctx, task.Scope, request, true); err != nil {
 				return false, err
 			}

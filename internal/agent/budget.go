@@ -21,7 +21,7 @@ func (l Limits) Valid() bool {
 // ValidExecutionLimits separates execution safety bounds from old task budgets.
 func (request Request) ValidExecutionLimits() bool {
 	l := request.Limits
-	if request.RuntimeVersion != RuntimeADKNativeTitleV1 {
+	if request.RuntimeVersion != RuntimeADKNativeTitleV1 && request.RuntimeVersion != RuntimeADKNativeContentV1 {
 		return l.Valid()
 	}
 	return l.Steps > 0 && l.Runtime > 0 && l.ModelCalls == 0 && l.Tokens == 0 && l.CostMicros == 0 && l.Currency == ""
