@@ -26,36 +26,56 @@ type StoreRouteChoiceAdmission struct {
 	OutputDigest func(aicapability.DecisionChoiceAnswer) (string, error)
 }
 
-func PrepareStoreRouteChoice(identity aicapability.DecisionChoiceIdentity) (string, error) {
-	prepared, err := qualifyStoreRouteChoice(identity)
+func PrepareStoreRouteChoice(identity aicapability.DecisionChoiceIdentity, baseURL string) (string, error) {
+	prepared, err := qualifyStoreRouteChoice(identity, baseURL)
 	return prepared.inputHash, err
 }
 
-func qualifyStoreRouteChoice(identity aicapability.DecisionChoiceIdentity) (preparedOpenAIDecisionChoice, error) {
+type preparedStoreRouteChoice struct {
+	inputHash string
+	wireSize  int
+	run       func(context.Context, string, http.RoundTripper) (storeRouteChoiceOutcome, error)
+}
+
+func qualifyStoreRouteChoice(identity aicapability.DecisionChoiceIdentity, baseURL string) (preparedStoreRouteChoice, error) {
 	p := identity.Profile
+	var prepared preparedStoreRouteChoice
 	if identity.Operation != aicapability.OperationAIWorkbenchStoreRoute ||
-		p.ProviderID != "openai" || p.BillingMode != aicapability.ModelPlatformPoints ||
+		p.BillingMode != aicapability.ModelPlatformPoints ||
 		p.PromptVersion != aicapability.StoreRouteDecisionPromptVersion ||
 		p.OutputSchemaVersion != aicapability.StoreRouteDecisionSchemaVersion ||
-		!p.OfficialTariff.Valid() || !p.OfficialTariff.MatchesWireModel(p.ModelID) ||
-		p.OfficialTariff.UsageVersion != aicapability.DecisionChoiceUsageV1 ||
+		!p.OfficialTariff.MatchesStoreRouteChoice(p.ProviderID, p.ModelID) ||
+		p.UsageMappingVersion != p.OfficialTariff.UsageVersion ||
 		p.Currency != p.OfficialTariff.Currency || p.CostPricingVersion != p.OfficialTariff.PriceVersion ||
 		p.RoutingPolicyVersion == "" || p.CredentialVersion == "" || p.ConnectionID == "" ||
 		p.MaximumPromptTokens <= 0 || p.MaximumPromptTokens > 1<<20 || p.MaximumCompletionTokens != 0 || p.MaximumInputBytes <= 0 ||
 		p.MaximumInputBytes > 1<<20 || p.DeadlineBound <= 0 || p.DeadlineBound > 2*time.Minute ||
+		p.MaximumOutputBytes <= 0 || p.MaximumOutputBytes > 1<<20 || p.EndpointIdentityDigest != EndpointIdentityDigest(baseURL) ||
 		p.InputMicrosPerMillion != 0 || p.OutputMicrosPerMillion != 0 {
-		return preparedOpenAIDecisionChoice{}, aicapability.ErrDecisionChoice
+		return prepared, aicapability.ErrDecisionChoice
 	}
-	prepared, err := prepareOpenAIDecisionChoice(identity)
-	if err != nil {
-		return preparedOpenAIDecisionChoice{}, err
+	switch {
+	case p.ProviderID == "openai" && baseURL == credential.OfficialOpenAIBaseURL:
+		request, err := prepareOpenAIDecisionChoice(identity)
+		if err != nil {
+			return prepared, err
+		}
+		prepared = preparedStoreRouteChoice{request.inputHash, len(request.wire), request.run}
+	case p.ProviderID == "bailian" && baseURL != "" && credential.BailianResponsesBaseURL(baseURL) == baseURL:
+		request, err := prepareBailianSystemOneChoice(identity, baseURL)
+		if err != nil {
+			return prepared, err
+		}
+		prepared = preparedStoreRouteChoice{request.inputHash, len(request.wire), request.run}
+	default:
+		return prepared, aicapability.ErrDecisionChoice
 	}
 	// Bound the complete serialized request conservatively against the
 	// qualified input capacity as well as its transport size. The framing
 	// allowance follows the existing bounded OpenAI text path.
 	const framingAllowance = 128
-	if len(prepared.wire) > p.MaximumInputBytes || int64(len(prepared.wire))+framingAllowance > p.MaximumPromptTokens {
-		return preparedOpenAIDecisionChoice{}, aicapability.ErrTextInputLimit
+	if prepared.wireSize > p.MaximumInputBytes || int64(prepared.wireSize)+framingAllowance > p.MaximumPromptTokens {
+		return preparedStoreRouteChoice{}, aicapability.ErrTextInputLimit
 	}
 	return prepared, nil
 }
@@ -75,14 +95,14 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 	if !ok {
 		return empty, ErrNotDispatched
 	}
-	prepared, err := qualifyStoreRouteChoice(identity)
-	if err != nil || prepared.inputHash != frozenInputHash {
-		return empty, errors.Join(ErrNotDispatched, err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, identity.Profile.DeadlineBound)
 	defer cancel()
 	route, policy, err := admission.Resolve(ctx)
 	if err != nil || !policy.Valid() || !validStoreRouteChoiceRoute(route, identity.Profile) {
+		return empty, errors.Join(ErrNotDispatched, err)
+	}
+	prepared, err := qualifyStoreRouteChoice(identity, route.Endpoint)
+	if err != nil || prepared.inputHash != frozenInputHash {
 		return empty, errors.Join(ErrNotDispatched, err)
 	}
 	release, err := e.Admission.Acquire(ctx, aicapability.TextInputIdentity{
@@ -181,7 +201,7 @@ func storeRouteChoiceFact(identity aicapability.DecisionChoiceIdentity, digest s
 }
 
 func validStoreRouteChoiceRoute(route QualifiedRoute, expected aicapability.ModelProfile) bool {
-	return route.CredentialOwner == credential.PlatformOwner && route.Endpoint == credential.OfficialOpenAIBaseURL &&
+	return route.CredentialOwner == credential.PlatformOwner && route.Endpoint != "" && EndpointIdentityDigest(route.Endpoint) == expected.EndpointIdentityDigest &&
 		route.APIKey != "" && route.Profile == expected &&
 		route.TextPurposeSpendLimits == (aicapability.TextPurposeSpendLimits{})
 }

@@ -21,6 +21,13 @@ const (
 // writes as disjoint parts of input. Observed output tokens have zero price.
 const DecisionChoiceUsageV1 = "decision-choice-cache-30m-v1"
 
+const (
+	BailianSystemOneChoiceAdapter = "bailian-systemone"
+	BailianSystemOneChoiceModel   = "decision-model"
+	BailianSystemOneChoiceUsageV1 = "bailian-systemone-input-v1"
+	BailianSystemOneMaxInput      = 268288
+)
+
 var ErrDecisionChoice = errors.New("invalid decision choice")
 var ErrDecisionRefused = errors.New("decision choice refused")
 

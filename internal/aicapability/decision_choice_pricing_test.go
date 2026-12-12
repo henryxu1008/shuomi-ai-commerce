@@ -85,3 +85,29 @@ func TestDecisionChoicePreservesFrozenTariffAndUsageEncoding(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, usage, string(raw))
 }
+
+func TestSystemOneChoicePricesOnlyTrustedInput(t *testing.T) {
+	price := OfficialModelTariff{
+		UnitVersion: AIPointMicrounitV1, PriceVersion: "fixture-systemone", FXVersion: "cny-identity-v1",
+		Currency: "CNY", CNYMicrosPerCurrencyUnit: 1_000_000, Model: "decision-model",
+		Channel: "bailian-systemone", UsageVersion: "bailian-systemone-input-v1",
+		Rates: OfficialModelRates{InputText: 300_000},
+	}
+	usage := BillableModelUsage{MappingVersion: price.UsageVersion, Complete: true, InputText: 125}
+	points, err := price.SettlementMicropoints(usage)
+	require.NoError(t, err)
+	require.EqualValues(t, 3750, points)
+	_, err = price.ReservationMicropoints(usage)
+	require.ErrorIs(t, err, ErrOfficialModelPrice)
+
+	withOutput := price
+	withOutput.Rates.OutputText = 1
+	require.ErrorIs(t, withOutput.Validate(), ErrOfficialModelPrice)
+	cached := usage
+	cached.CachedInputText = 1
+	require.ErrorIs(t, cached.Validate(), ErrOfficialModelPrice)
+	usage.InputText = 0
+	points, err = price.SettlementMicropoints(usage)
+	require.NoError(t, err)
+	require.Zero(t, points)
+}

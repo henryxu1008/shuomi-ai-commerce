@@ -28,9 +28,33 @@ type StoreRouteChoiceBinding struct {
 	ResponseBytes     int                                   `json:"maximumResponseBytes"`
 	DeadlineSeconds   int                                   `json:"deadlineSeconds"`
 	Policy            aicapability.SharedPlatformSendPolicy `json:"sendPolicy"`
+	SystemOne         *BailianSystemOneChoiceEvidence       `json:"systemOne,omitempty"`
+}
+
+// BailianSystemOneChoiceEvidence binds a deployment-owned qualification for
+// System One to the current payer, credential, endpoint and published tariff.
+// Workbench only assembles a sender for the isolated composition.
+type BailianSystemOneChoiceEvidence struct {
+	Version           string `json:"version"`
+	ConnectionID      string `json:"connectionId"`
+	CredentialVersion string `json:"credentialVersion"`
+	Account           string `json:"account"`
+	EndpointDigest    string `json:"endpointDigest"`
+	PriceVersion      string `json:"priceVersion"`
 }
 
 func (b StoreRouteChoiceBinding) Valid() bool {
+	systemOne := b.SystemOne
+	if systemOne != nil {
+		if b.Model != aicapability.BailianSystemOneChoiceModel || b.MaximumTokens > aicapability.BailianSystemOneMaxInput ||
+			systemOne.Version != b.Qualification || systemOne.ConnectionID != b.ConnectionID ||
+			systemOne.CredentialVersion != b.CredentialVersion || systemOne.Account != b.Policy.Account ||
+			!d.ValidFact(systemOne.EndpointDigest, 64) || len(systemOne.EndpointDigest) != 64 || !d.ValidFact(systemOne.PriceVersion, 128) {
+			return false
+		}
+	} else if b.Model == aicapability.BailianSystemOneChoiceModel {
+		return false
+	}
 	return len(b.Organizations) != 0 && len(b.Organizations) <= 64 && credential.IsRegisteredConnection(b.ConnectionID) &&
 		d.ValidFact(b.CredentialVersion, 128) && d.ValidFact(b.Model, 128) && d.ValidFact(b.PriceID, 64) &&
 		d.ValidFact(b.Qualification, 128) && !b.ValidUntil.IsZero() && b.Policy.Valid() && b.Policy.MaxInFlight == 1 &&
@@ -51,12 +75,24 @@ func (s *PlatformChannels) QualifyStoreRouteChoice(ctx context.Context, org stri
 	if err != nil {
 		return empty, noPolicy, err
 	}
+	provider, credentialChannel, priceChannel := "openai", credential.OfficialOpenAIChannel, credential.OfficialOpenAIChannel
+	adapter, usage := aicapability.StoreRouteDecisionAdapter, aicapability.DecisionChoiceUsageV1
+	if b.SystemOne != nil {
+		provider, credentialChannel, priceChannel = credential.BailianResponsesProvider, credential.BailianResponsesChannel, aicapability.BailianSystemOneChoiceAdapter
+		adapter, usage = aicapability.BailianSystemOneChoiceAdapter, aicapability.BailianSystemOneChoiceUsageV1
+		staticConnections, err := s.Management.List(ctx, credential.PlatformOwner)
+		if err != nil {
+			return empty, noPolicy, err
+		}
+		connections = append(connections, staticConnections...)
+	}
 	matched := false
 	for _, c := range connections {
-		if !c.Enabled || c.Provider != "openai" {
+		bailianAlias := b.SystemOne != nil && (c.Provider == "qwen" || c.Account == b.Policy.Account)
+		if !c.Enabled || c.Provider != provider && !bailianAlias {
 			continue
 		}
-		if c.ConnectionID == b.ConnectionID && c.Account == b.Policy.Account && c.Channel == credential.OfficialOpenAIChannel && c.KeyPresent {
+		if c.ConnectionID == b.ConnectionID && c.Account == b.Policy.Account && c.Provider == provider && c.Channel == credentialChannel && c.KeyPresent {
 			matched = true
 			continue
 		}
@@ -73,9 +109,15 @@ func (s *PlatformChannels) QualifyStoreRouteChoice(ctx context.Context, org stri
 	}
 	secret, err := s.VerificationSecrets.Resolve(ctx, credential.PlatformOwner, b.ConnectionID, b.CredentialVersion)
 	meta := secret.Metadata
+	validEndpoint := meta.BaseURL == credential.OfficialOpenAIBaseURL
+	if b.SystemOne != nil {
+		validEndpoint = meta.Region == credential.BailianResponsesRegion && meta.BaseURL != "" &&
+			credential.BailianResponsesBaseURL(meta.BaseURL) == meta.BaseURL &&
+			b.SystemOne.EndpointDigest == governed.EndpointIdentityDigest(meta.BaseURL)
+	}
 	if err != nil || meta.OrganizationID != credential.PlatformOwner || meta.ConnectionID != b.ConnectionID || meta.Reference != b.CredentialVersion ||
-		!meta.Enabled || !meta.KeyPresent || meta.Account != b.Policy.Account || meta.Provider != "openai" || meta.Channel != credential.OfficialOpenAIChannel ||
-		meta.BaseURL != credential.OfficialOpenAIBaseURL || secret.APIKey == "" {
+		!meta.Enabled || !meta.KeyPresent || meta.Account != b.Policy.Account || meta.Provider != provider || meta.Channel != credentialChannel ||
+		!validEndpoint || secret.APIKey == "" {
 		return empty, noPolicy, d.ErrNeedsConfiguration
 	}
 	publication, err := s.Catalog.Prices.Current(ctx)
@@ -85,19 +127,19 @@ func (s *PlatformChannels) QualifyStoreRouteChoice(ctx context.Context, org stri
 	prices := publication.Payload.PlatformPrices
 	now := s.Catalog.now()
 	if !slices.ContainsFunc(prices.Prices, func(p d.PublishedModelPrice) bool {
-		return p.ID == b.PriceID && p.Model == b.Model && p.Provider == "openai" && p.PlatformConnectionID == b.ConnectionID &&
-			p.Channel == credential.OfficialOpenAIChannel && p.Region == meta.Region && p.UsageVersion == aicapability.DecisionChoiceUsageV1 &&
+		return p.ID == b.PriceID && p.Model == b.Model && p.Provider == provider && p.PlatformConnectionID == b.ConnectionID &&
+			p.Channel == priceChannel && p.Region == meta.Region && p.UsageVersion == usage &&
 			!now.Before(p.EffectiveFrom) && now.Before(p.EffectiveUntil)
 	}) {
 		return empty, noPolicy, d.ErrNeedsConfiguration
 	}
-	tariff, err := prices.Resolve(b.PriceID, b.Model, credential.OfficialOpenAIChannel, now)
-	if err != nil || tariff.UsageVersion != aicapability.DecisionChoiceUsageV1 {
+	tariff, err := prices.Resolve(b.PriceID, b.Model, priceChannel, now)
+	if err != nil || tariff.UsageVersion != usage || b.SystemOne != nil && tariff.PriceVersion != b.SystemOne.PriceVersion {
 		return empty, noPolicy, d.ErrNeedsConfiguration
 	}
 	profile := aicapability.ModelProfile{
-		ClientName: b.ConnectionID, ConnectionID: b.ConnectionID, ModelID: b.Model, ProviderID: "openai", BillingMode: aicapability.ModelPlatformPoints,
-		AdapterKind: aicapability.StoreRouteDecisionAdapter, AdapterPolicyVersion: aicapability.StoreRouteDecisionAdapter,
+		ClientName: b.ConnectionID, ConnectionID: b.ConnectionID, ModelID: b.Model, ProviderID: provider, BillingMode: aicapability.ModelPlatformPoints,
+		AdapterKind: adapter, AdapterPolicyVersion: adapter,
 		EndpointIdentityDigest: governed.EndpointIdentityDigest(meta.BaseURL), CredentialVersion: meta.Reference, RoutingPolicyVersion: b.Qualification,
 		PromptVersion: aicapability.StoreRouteDecisionPromptVersion, OutputSchemaVersion: aicapability.StoreRouteDecisionSchemaVersion,
 		UsageMappingVersion: tariff.UsageVersion, CostPricingVersion: tariff.PriceVersion, OfficialTariff: tariff, Currency: tariff.Currency,

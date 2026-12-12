@@ -47,7 +47,10 @@ type storeChoiceFixtureAuthority struct {
 	prices   routefacts.PlatformPricesSnapshot
 	legacy   atomic.Bool
 	revoked  atomic.Bool
+	alias    atomic.Bool
 }
+
+const storeChoiceFixtureAlias = "uc-bbbbbbbb-bbbb-8bbb-bbbb-bbbbbbbbbbbb"
 
 func (f *storeChoiceFixtureAuthority) Current(_ context.Context, scope routefacts.Scope) (routefacts.Revision, error) {
 	if scope == routefacts.PlatformPricesScope() {
@@ -60,11 +63,19 @@ func (f *storeChoiceFixtureAuthority) Current(_ context.Context, scope routefact
 }
 
 func (f *storeChoiceFixtureAuthority) Registrations(context.Context, string) ([]credential.Registration, error) {
-	return []credential.Registration{{OrganizationID: credential.PlatformOwner, ConnectionID: f.metadata.ConnectionID}}, nil
+	registrations := []credential.Registration{{OrganizationID: credential.PlatformOwner, ConnectionID: f.metadata.ConnectionID}}
+	if f.alias.Load() {
+		registrations = append(registrations, credential.Registration{OrganizationID: credential.PlatformOwner, ConnectionID: storeChoiceFixtureAlias})
+	}
+	return registrations, nil
 }
 
-func (f *storeChoiceFixtureAuthority) Metadata(context.Context, string, string) (credential.Metadata, error) {
-	return f.metadata, nil
+func (f *storeChoiceFixtureAuthority) Metadata(_ context.Context, _ string, connection string) (credential.Metadata, error) {
+	meta := f.metadata
+	if connection == storeChoiceFixtureAlias {
+		meta.ConnectionID = connection
+	}
+	return meta, nil
 }
 
 func (f *storeChoiceFixtureAuthority) Resolve(context.Context, string, string, string) (credential.Secret, error) {
@@ -115,6 +126,15 @@ func TestStoreRouteChoiceReplayPolicyKeepsChatTurnContract(t *testing.T) {
 }
 
 func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
+	testStoreRouteChoiceHTTPUsesOriginalOwners(t, false)
+}
+
+func TestStoreRouteChoiceSystemOneHTTPUsesOriginalOwners(t *testing.T) {
+	testStoreRouteChoiceHTTPUsesOriginalOwners(t, true)
+}
+
+func testStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T, systemOne bool) {
+	t.Helper()
 	chat, invocation, resource := newAcquisitionHTTPFixture(t), newAcquisitionHTTPFixture(t), newAcquisitionHTTPFixture(t)
 	ctx := t.Context()
 	workbenchDB := storeChoiceFixtureWorkbenchDB(t, chat.owner)
@@ -171,6 +191,23 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 		UsageVersion: aicapability.DecisionChoiceUsageV1,
 		Rates:        aicapability.OfficialModelRates{InputText: 20_000, CachedInputText: 5_000, CacheWriteInputText: 40_000},
 	}
+	const openAIAnswer = `{"type":"choice","name":"intent","choice":"CLARIFY","confidence":0.7,"probabilities":[{"value":"STORE_OVERVIEW_ACTIVE","probability":0.1},{"value":"STORE_OVERVIEW_ALL_NON_DELETED","probability":0.1},{"value":"PRODUCT_TASK","probability":0.1},{"value":"CLARIFY","probability":0.7}]}`
+	usage := `{"input_tokens":120,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":20},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":5},"total_tokens":126}`
+	answers := "[" + openAIAnswer + "]"
+	provider, credentialChannel, priceChannel, region := "openai", credential.OfficialOpenAIChannel, credential.OfficialOpenAIChannel, "global"
+	endpoint, pathSuffix, sourceURL := credential.OfficialOpenAIBaseURL, "/decisions", "https://developers.openai.com/api/docs/guides/decisions"
+	var expectedActual int64 = 265
+	if systemOne {
+		provider, credentialChannel = credential.BailianResponsesProvider, credential.BailianResponsesChannel
+		priceChannel, region = aicapability.BailianSystemOneChoiceAdapter, credential.BailianResponsesRegion
+		endpoint, pathSuffix = "https://fixture-c2.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "/systemone"
+		sourceURL = "https://help.aliyun.com/zh/model-studio/decision-model-stable"
+		tariff.Model, tariff.UsageVersion = aicapability.BailianSystemOneChoiceModel, aicapability.BailianSystemOneChoiceUsageV1
+		tariff.Rates = aicapability.OfficialModelRates{InputText: 300_000}
+		answers = `{"intent":{"type":"choice","choice":"CLARIFY","confidence":0.7}}`
+		usage = `{"input_tokens":125}`
+		expectedActual = 3750
+	}
 	profile := aicapability.ModelProfile{
 		BillingMode: aicapability.ModelPlatformPoints, ClientName: "fixture-choice", ConnectionID: "fixture-alias", ProviderID: "openai",
 		ModelID: tariff.Model, AdapterKind: aicapability.StoreRouteDecisionAdapter, EndpointIdentityDigest: governed.EndpointIdentityDigest(credential.OfficialOpenAIBaseURL),
@@ -182,14 +219,14 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 	policy := aicapability.SharedPlatformSendPolicy{Account: "fixture-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1}
 	connection := "uc-aaaaaaaa-aaaa-8aaa-aaaa-aaaaaaaaaaaa"
 	publication, err := routefacts.FreezePlatformPrices(routefacts.PlatformPricesInput{Prices: []routefacts.PublishedModelPrice{{
-		PlatformConnectionID: connection, Region: "global", ServiceType: "standard-sync", ID: "fixture-choice", Provider: "openai",
-		Channel: credential.OfficialOpenAIChannel, Model: tariff.Model, Currency: tariff.Currency, UsageVersion: tariff.UsageVersion, Rates: tariff.Rates,
-		SourceURL: "https://developers.openai.com/api/docs/guides/decisions", VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour),
+		PlatformConnectionID: connection, Region: region, ServiceType: "standard-sync", ID: "fixture-choice", Provider: provider,
+		Channel: priceChannel, Model: tariff.Model, Currency: tariff.Currency, UsageVersion: tariff.UsageVersion, Rates: tariff.Rates,
+		SourceURL: sourceURL, VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour),
 	}}}, "fixture-choice-publication", nil, now)
 	require.NoError(t, err)
 	authority := &storeChoiceFixtureAuthority{prices: publication, metadata: credential.Metadata{
 		OrganizationID: credential.PlatformOwner, ConnectionID: connection, Account: policy.Account,
-		Provider: "openai", Channel: credential.OfficialOpenAIChannel, Region: "global", BaseURL: credential.OfficialOpenAIBaseURL,
+		Provider: provider, Channel: credentialChannel, Region: region, BaseURL: endpoint,
 		Reference: profile.CredentialVersion, Enabled: true, KeyPresent: true,
 	}}
 	management, err := credential.NewManagement(authority, nil, nil)
@@ -199,8 +236,12 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 	binding := &qualified.StoreRouteChoiceBinding{Organizations: []string{"B"}, ConnectionID: connection, CredentialVersion: profile.CredentialVersion,
 		Model: tariff.Model, PriceID: "fixture-choice", Qualification: "fixture-use-qualification", ValidUntil: now.Add(time.Hour),
 		MaximumTokens: profile.MaximumPromptTokens, MaximumBytes: profile.MaximumInputBytes, ResponseBytes: profile.MaximumOutputBytes, DeadlineSeconds: 10, Policy: policy}
-	const answer = `{"type":"choice","name":"intent","choice":"CLARIFY","confidence":0.7,"probabilities":[{"value":"STORE_OVERVIEW_ACTIVE","probability":0.1},{"value":"STORE_OVERVIEW_ALL_NON_DELETED","probability":0.1},{"value":"PRODUCT_TASK","probability":0.1},{"value":"CLARIFY","probability":0.7}]}`
-	const usage = `{"input_tokens":120,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":20},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":5},"total_tokens":126}`
+	if systemOne {
+		binding.SystemOne = &qualified.BailianSystemOneChoiceEvidence{
+			Version: binding.Qualification, ConnectionID: binding.ConnectionID, CredentialVersion: binding.CredentialVersion,
+			Account: policy.Account, EndpointDigest: governed.EndpointIdentityDigest(endpoint), PriceVersion: publication.Prices[0].Version,
+		}
+	}
 	var mode, sends atomic.Int32
 	entered, released := make(chan struct{}, 1), make(chan struct{})
 	var releaseOnce sync.Once
@@ -213,7 +254,7 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 		sends.Add(1)
 		raw, err := io.ReadAll(req.Body)
 		var wire map[string]json.RawMessage
-		if err != nil || req.Method != http.MethodPost || req.URL.String() != credential.OfficialOpenAIBaseURL+"/decisions" ||
+		if err != nil || req.Method != http.MethodPost || req.URL.String() != endpoint+pathSuffix ||
 			json.Unmarshal(raw, &wire) != nil || len(wire["questions"]) == 0 || wire["max_output_tokens"] != nil || wire["budget"] != nil {
 			return nil, errors.New("unexpected Choice SDK request")
 		}
@@ -233,7 +274,7 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 				return nil, req.Context().Err()
 			}
 		}
-		body := `{"model":"synthetic-choice","answers":[` + answer + `],"usage":` + value + `}`
+		body := `{"model":"` + tariff.Model + `","request_id":"fixture-systemone","answers":` + answers + `,"usage":` + value + `}`
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {"req_fixture"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	plannerProfile := aicapability.ModelProfile{
@@ -280,6 +321,27 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 	require.Zero(t, disabledInvocations)
 
 	config.storeRouteChoiceOfflineTransport = choiceTransport
+	if systemOne {
+		unqualified := config
+		missingEvidence := *binding
+		missingEvidence.SystemOne = nil
+		unqualified.StoreRouteChoice = &missingEvidence
+		_, err := buildAIWorkbenchApplication(ctx, unqualified, parent)
+		require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
+
+		staleBinding, staleEvidence := *binding, *binding.SystemOne
+		staleEvidence.PriceVersion = "fixture-revoked-price-version"
+		staleBinding.SystemOne = &staleEvidence
+		unqualified.StoreRouteChoice = &staleBinding
+		staleApp, err := buildAIWorkbenchApplication(ctx, unqualified, parent)
+		require.NoError(t, err)
+		staleServer, staleConversation := openChat(staleApp)
+		code, raw, err := acquisitionHTTPRequest(staleServer, "POST", workbenchChatBase+"/"+staleConversation.ID+"/intent", "admin", "B", uuid.NewString(), `{"content":"我有几个店铺"}`)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(raw))
+		require.Contains(t, string(raw), "FAILED_BEFORE_DISPATCH")
+		require.Zero(t, sends.Load())
+	}
 	app, err := buildAIWorkbenchApplication(ctx, config, parent)
 	require.NoError(t, err)
 	require.Equal(t, string(governed.RouteAvailable), (aiWorkbenchModule{application: app}).StoreRouteReadiness(ctx, "B"))
@@ -349,13 +411,20 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 		t.Fatal("waiting for the first Choice receipt")
 	}
 	mode.Store(0)
-	require.EqualValues(t, 265, receipt(first))
+	require.EqualValues(t, expectedActual, receipt(first))
 	_, billed := original(first)
 	require.NotNil(t, billed.BillableUsage)
-	require.EqualValues(t, 120, billed.BillableUsage.InputText)
-	require.EqualValues(t, 10, billed.BillableUsage.CachedInputText)
-	require.EqualValues(t, 20, billed.BillableUsage.CacheWriteInputText)
-	require.EqualValues(t, 6, billed.BillableUsage.OutputText)
+	if systemOne {
+		require.Equal(t, aicapability.BillableModelUsage{
+			MappingVersion: aicapability.BailianSystemOneChoiceUsageV1, Complete: true, InputText: 125,
+		}, *billed.BillableUsage)
+		require.Equal(t, "fixture-systemone", billed.ProviderRequestID)
+	} else {
+		require.EqualValues(t, 120, billed.BillableUsage.InputText)
+		require.EqualValues(t, 10, billed.BillableUsage.CachedInputText)
+		require.EqualValues(t, 20, billed.BillableUsage.CacheWriteInputText)
+		require.EqualValues(t, 6, billed.BillableUsage.OutputText)
+	}
 	require.Contains(t, post(first, 200), "COMPLETE")
 	require.EqualValues(t, 1, sends.Load())
 	code, raw, err = acquisitionHTTPRequest(server, "POST", path+"/turns", "admin", "B", first, `{"content":"我有几个店铺"}`)
@@ -395,7 +464,7 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 	completed, err := points.RecoverDue(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, completed)
-	require.EqualValues(t, 265, receipt(lost))
+	require.EqualValues(t, expectedActual, receipt(lost))
 	require.NoError(t, chat.owner.Exec("UPDATE ai_workbench.commands SET route_commit_deadline=clock_timestamp()-interval '1 second' WHERE idempotency_key=?", lostCommand.IdempotencyKey).Error)
 	require.Contains(t, post(lost, 200), "ROUTING_RESULT_LOST")
 	require.EqualValues(t, 3, sends.Load())
@@ -405,6 +474,11 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 	authority.legacy.Store(true)
 	require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
 	authority.legacy.Store(false)
+	if systemOne {
+		authority.alias.Store(true)
+		require.Contains(t, post(uuid.NewString(), 200), "FAILED_BEFORE_DISPATCH")
+		authority.alias.Store(false)
+	}
 	require.EqualValues(t, 3, sends.Load(), "revocation and a legacy route on the payer must stop new sends")
 
 	mode.Store(2)
@@ -446,7 +520,7 @@ func TestStoreRouteChoiceHTTPUsesOriginalOwners(t *testing.T) {
 
 	var consumed int64
 	require.NoError(t, resource.owner.Raw("SELECT consumed FROM saas_organization_resource_buckets WHERE organization_id=? AND resource_type='ai_point'", "B").Scan(&consumed).Error)
-	require.EqualValues(t, 530, consumed)
+	require.EqualValues(t, 2*expectedActual, consumed)
 
 	for _, entry := range []struct {
 		query string

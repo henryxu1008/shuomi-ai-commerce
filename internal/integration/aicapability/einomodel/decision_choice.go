@@ -59,7 +59,7 @@ func prepareOpenAIDecisionChoice(identity aicapability.DecisionChoiceIdentity) (
 	return preparedOpenAIDecisionChoice{identity: identity, params: params, wire: wire, inputHash: digest}, nil
 }
 
-type openAIDecisionChoiceOutcome struct {
+type storeRouteChoiceOutcome struct {
 	Answer            aicapability.DecisionChoiceAnswer
 	Usage             aicapability.BillableModelUsage
 	UsageKnown        bool
@@ -70,15 +70,16 @@ type openAIDecisionChoiceOutcome struct {
 
 // run requires the caller's already governed transport. The protocol guard
 // only checks the SDK wire, disabling redirects and implicit request replay.
-func (p preparedOpenAIDecisionChoice) run(ctx context.Context, key string, transport http.RoundTripper) (openAIDecisionChoiceOutcome, error) {
+func (p preparedOpenAIDecisionChoice) run(ctx context.Context, key string, transport http.RoundTripper) (storeRouteChoiceOutcome, error) {
 	if ctx == nil || ctx.Err() != nil || key == "" || transport == nil || p.inputHash == "" {
-		return openAIDecisionChoiceOutcome{}, ErrNotDispatched
+		return storeRouteChoiceOutcome{}, ErrNotDispatched
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	service := openai.NewDecisionService(option.WithBaseURL(credential.OfficialOpenAIBaseURL),
-		option.WithAPIKey(key), option.WithMaxRetries(0), option.WithHTTPClient(client), option.WithMiddleware(p.checkWire))
+		option.WithAPIKey(key), option.WithMaxRetries(0), option.WithHTTPClient(client),
+		option.WithMiddleware(checkStoreRouteChoiceWire(openAIDecisionChoiceURL, p.wire, p.identity.Profile.MaximumOutputBytes)))
 	var response *http.Response
 	var raw []byte
 	// The SDK's coercing JSON decoder is unsuitable for trusted billing counters.
@@ -91,56 +92,58 @@ func (p preparedOpenAIDecisionChoice) run(ctx context.Context, key string, trans
 		}
 	}
 	if errors.Is(err, ErrNotDispatched) {
-		return openAIDecisionChoiceOutcome{}, ErrNotDispatched
+		return storeRouteChoiceOutcome{}, ErrNotDispatched
 	}
 	if err != nil || response == nil || response.StatusCode != http.StatusOK {
-		return openAIDecisionChoiceOutcome{ProviderRequestID: requestID}, ErrOutcomeUnknown
+		return storeRouteChoiceOutcome{ProviderRequestID: requestID}, ErrOutcomeUnknown
 	}
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
-		return openAIDecisionChoiceOutcome{ProviderRequestID: requestID}, ErrOutcomeUnknown
+		return storeRouteChoiceOutcome{ProviderRequestID: requestID}, ErrOutcomeUnknown
 	}
 	outcome, err := decodeOpenAIDecisionChoice(raw, p.identity)
 	outcome.ProviderRequestID = requestID
 	return outcome, err
 }
 
-func (p preparedOpenAIDecisionChoice) checkWire(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
-	if req.Method != http.MethodPost || req.URL.String() != openAIDecisionChoiceURL || req.Body == nil {
-		return nil, ErrNotDispatched
+func checkStoreRouteChoiceWire(endpoint string, wire []byte, maxResponseBytes int) option.Middleware {
+	return func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		if req.Method != http.MethodPost || req.URL.String() != endpoint || req.Body == nil {
+			return nil, ErrNotDispatched
+		}
+		body, err := io.ReadAll(io.LimitReader(req.Body, int64(len(wire))+1))
+		_ = req.Body.Close()
+		if err != nil || !bytes.Equal(body, wire) {
+			return nil, ErrNotDispatched
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		req.GetBody = nil
+		response, err := next(req)
+		if errors.Is(err, ErrNotDispatched) {
+			return nil, ErrNotDispatched
+		}
+		if err != nil || response == nil || response.Body == nil {
+			return nil, ErrOutcomeUnknown
+		}
+		response.Body = http.MaxBytesReader(nil, response.Body, int64(maxResponseBytes))
+		return response, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(req.Body, int64(len(p.wire))+1))
-	_ = req.Body.Close()
-	if err != nil || !bytes.Equal(body, p.wire) {
-		return nil, ErrNotDispatched
-	}
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	req.GetBody = nil
-	response, err := next(req)
-	if errors.Is(err, ErrNotDispatched) {
-		return nil, ErrNotDispatched
-	}
-	if err != nil || response == nil || response.Body == nil {
-		return nil, ErrOutcomeUnknown
-	}
-	response.Body = http.MaxBytesReader(nil, response.Body, int64(p.identity.Profile.MaximumOutputBytes))
-	return response, nil
 }
 
-func decodeOpenAIDecisionChoice(raw []byte, identity aicapability.DecisionChoiceIdentity) (openAIDecisionChoiceOutcome, error) {
+func decodeOpenAIDecisionChoice(raw []byte, identity aicapability.DecisionChoiceIdentity) (storeRouteChoiceOutcome, error) {
 	var envelope struct {
 		Model   string          `json:"model"`
 		Answers json.RawMessage `json:"answers"`
 		Usage   json.RawMessage `json:"usage"`
 	}
 	if !decodeOfficialUsage(raw, &envelope) || envelope.Model != identity.Profile.ModelID {
-		return openAIDecisionChoiceOutcome{}, ErrUsageUnknown
+		return storeRouteChoiceOutcome{}, ErrUsageUnknown
 	}
 	usage, reasoning, total, err := decodeOpenAIDecisionUsage(envelope.Usage)
 	if err != nil {
-		return openAIDecisionChoiceOutcome{}, err
+		return storeRouteChoiceOutcome{}, err
 	}
-	outcome := openAIDecisionChoiceOutcome{Usage: usage, UsageKnown: true, ReasoningTokens: reasoning, TotalTokens: total}
+	outcome := storeRouteChoiceOutcome{Usage: usage, UsageKnown: true, ReasoningTokens: reasoning, TotalTokens: total}
 	outcome.Answer, err = decodeOpenAIDecisionAnswer(envelope.Answers, identity.Request)
 	return outcome, err
 }

@@ -66,7 +66,8 @@ func (p *workbenchStoreRouter) resolveStoreRouteChoice(ctx context.Context, orga
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
 	route, policy, err := p.choice(ctx, organization)
-	if err != nil || !policy.Valid() || route.Profile.ClientName == "" || route.Profile.AdapterKind != aicapability.StoreRouteDecisionAdapter ||
+	if err != nil || !policy.Valid() || route.Profile.ClientName == "" ||
+		!route.Profile.OfficialTariff.MatchesStoreRouteChoice(route.Profile.ProviderID, route.Profile.ModelID) ||
 		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
 		return governed.QualifiedRoute{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
@@ -88,7 +89,7 @@ func (p *workbenchStoreRouter) admitStoreRouteChoice(ctx context.Context, scope 
 		if err != nil {
 			return aiworkbench.StoreRoutePrepared{}, err
 		}
-		hash, err := governed.PrepareStoreRouteChoice(identity)
+		hash, err := governed.PrepareStoreRouteChoice(identity, route.Endpoint)
 		return aiworkbench.StoreRoutePrepared{InputHash: hash, ModelProfile: snapshot, ModelTimeout: profile.DeadlineBound}, err
 	}
 	if _, err := prepare("preflight"); err != nil {

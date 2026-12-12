@@ -114,7 +114,7 @@ func TestDecisionChoiceRetainsRequestIDWhenResponseIsUnusable(t *testing.T) {
 			})
 			outcome, err := prepared.run(t.Context(), "test", transport)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
-			require.Equal(t, openAIDecisionChoiceOutcome{ProviderRequestID: "req_unusable"}, outcome)
+			require.Equal(t, storeRouteChoiceOutcome{ProviderRequestID: "req_unusable"}, outcome)
 			require.Equal(t, 1, calls)
 		})
 	}

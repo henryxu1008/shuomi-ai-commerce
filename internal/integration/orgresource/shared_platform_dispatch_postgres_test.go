@@ -30,6 +30,15 @@ type sharedChoiceTestTransport func(*http.Request) (*http.Response, error)
 func (f sharedChoiceTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
+	testSharedPlatformStoreRouteChoicePostgres(t, false)
+}
+
+func TestSharedPlatformStoreRouteSystemOneChoicePostgres(t *testing.T) {
+	testSharedPlatformStoreRouteChoicePostgres(t, true)
+}
+
+func testSharedPlatformStoreRouteChoicePostgres(t *testing.T, systemOne bool) {
+	t.Helper()
 	resource, native := rejectionPostgresDatabases(t)
 	ctx := t.Context()
 	started := time.Now().UTC()
@@ -89,6 +98,20 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 		UsageMappingVersion: tariff.UsageVersion, CostPricingVersion: tariff.PriceVersion, OfficialTariff: tariff, Currency: tariff.Currency,
 		MaximumPromptTokens: 16_384, MaximumInputBytes: 8192, MaximumOutputBytes: 8192, DeadlineBound: 20 * time.Second,
 	}
+	baseURL, operationPath := credential.OfficialOpenAIBaseURL, "/decisions"
+	validAnswer := `{"type":"choice","name":"intent","choice":"STORE_OVERVIEW_ACTIVE","confidence":0.7,"probabilities":[{"value":"STORE_OVERVIEW_ACTIVE","probability":0.7},{"value":"STORE_OVERVIEW_ALL_NON_DELETED","probability":0.1},{"value":"PRODUCT_TASK","probability":0.1},{"value":"CLARIFY","probability":0.1}]}`
+	validUsage := `{"input_tokens":120,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":20},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":5},"total_tokens":126}`
+	if systemOne {
+		baseURL, operationPath = "https://fixture-c2.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "/systemone"
+		tariff.Model, tariff.Channel = aicapability.BailianSystemOneChoiceModel, aicapability.BailianSystemOneChoiceAdapter
+		tariff.UsageVersion = aicapability.BailianSystemOneChoiceUsageV1
+		tariff.Rates = aicapability.OfficialModelRates{InputText: 300_000}
+		profile.ProviderID, profile.ModelID, profile.AdapterKind = "bailian", tariff.Model, aicapability.BailianSystemOneChoiceAdapter
+		profile.AdapterPolicyVersion = aicapability.BailianSystemOneChoiceAdapter
+		profile.EndpointIdentityDigest, profile.UsageMappingVersion, profile.OfficialTariff = governed.EndpointIdentityDigest(baseURL), tariff.UsageVersion, tariff
+		validAnswer = `{"type":"choice","choice":"STORE_OVERVIEW_ACTIVE","confidence":0.7,"probabilities":{"STORE_OVERVIEW_ACTIVE":0.7,"CLARIFY":0.3}}`
+		validUsage = `{"input_tokens":125}`
+	}
 	policy := aicapability.SharedPlatformSendPolicy{Account: "fixture-same-payer", Window: time.Hour, ActualLimitMicropoints: 1_000_000, MaxInFlight: 1}
 	input := func(org, id, alias string) aicapability.DecisionChoiceIdentity {
 		p := profile
@@ -98,14 +121,14 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 		return result
 	}
 	digest := func(identity aicapability.DecisionChoiceIdentity) string {
-		hash, err := governed.PrepareStoreRouteChoice(identity)
+		hash, err := governed.PrepareStoreRouteChoice(identity, baseURL)
 		require.NoError(t, err)
 		return hash
 	}
 	admission := func(identity aicapability.DecisionChoiceIdentity, p aicapability.SharedPlatformSendPolicy) governed.StoreRouteChoiceAdmission {
 		return governed.StoreRouteChoiceAdmission{
 			Resolve: func(context.Context) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
-				return governed.QualifiedRoute{Profile: identity.Profile, Endpoint: credential.OfficialOpenAIBaseURL,
+				return governed.QualifiedRoute{Profile: identity.Profile, Endpoint: baseURL,
 					APIKey: "synthetic-never-sent", CredentialOwner: credential.PlatformOwner}, p, nil
 			},
 			Authorize: func(gate context.Context) error {
@@ -132,10 +155,12 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 			},
 		}
 	}
-	const validAnswer = `{"type":"choice","name":"intent","choice":"STORE_OVERVIEW_ACTIVE","confidence":0.7,"probabilities":[{"value":"STORE_OVERVIEW_ACTIVE","probability":0.7},{"value":"STORE_OVERVIEW_ALL_NON_DELETED","probability":0.1},{"value":"PRODUCT_TASK","probability":0.1},{"value":"CLARIFY","probability":0.1}]}`
-	const validUsage = `{"input_tokens":120,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":20},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":5},"total_tokens":126}`
 	response := func(answer, usage string) *http.Response {
-		body := `{"model":"synthetic-choice","answers":[` + answer + `],"usage":` + usage + `}`
+		answers := "[" + answer + "]"
+		if systemOne {
+			answers = `{"intent":` + answer + `}`
+		}
+		body := `{"model":"` + tariff.Model + `","request_id":"fixture-systemone","answers":` + answers + `,"usage":` + usage + `}`
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {"req_fixture"}}, Body: io.NopCloser(strings.NewReader(body))}
 	}
 	var sends atomic.Int64
@@ -145,7 +170,7 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	leftRuntime := governed.Executor{Ledger: left, Admission: governed.NewBoundedAdmission(), BaseTransport: sharedChoiceTestTransport(func(req *http.Request) (*http.Response, error) {
 		sends.Add(1)
 		raw, err := io.ReadAll(req.Body)
-		if err != nil || !json.Valid(raw) || req.URL.Path != "/v1/decisions" {
+		if err != nil || !json.Valid(raw) || req.URL.String() != baseURL+operationPath {
 			return nil, governed.ErrOutcomeUnknown
 		}
 		if hold.CompareAndSwap(true, false) {
@@ -159,7 +184,7 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	firstHash := digest(first)
 	undersized := first
 	undersized.Profile.MaximumPromptTokens = 1
-	_, err = governed.PrepareStoreRouteChoice(undersized)
+	_, err = governed.PrepareStoreRouteChoice(undersized, baseURL)
 	require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
 	disabled := leftRuntime
 	disabled.Admission = nil
@@ -239,7 +264,7 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	processDone := make(chan processResult, 1)
 	processIdentity := input("other-org", "store-choice-separate-process", "fixture-alias-b")
 	go func() {
-		output, err := runSharedChoiceProcess(ctx, native, resource, processIdentity, policy)
+		output, err := runSharedChoiceProcess(ctx, native, resource, baseURL, processIdentity, policy)
 		processDone <- processResult{output, err}
 	}()
 	var waitingForScope bool
@@ -270,6 +295,33 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	productAllowed, productErr := right.ClaimSharedPlatformDispatch(ctx, product, policy, func(context.Context) (aicapability.SharedPlatformSendPolicy, error) {
 		return policy, nil
 	})
+	var expectedReceipts int64 = 3
+	if systemOne {
+		// The original payer still has an in-flight request. A distinct payer
+		// on the same database can observe an explicit zero and settle it.
+		separate := rightRuntime
+		separateSends := 0
+		separate.BaseTransport = sharedChoiceTestTransport(func(*http.Request) (*http.Response, error) {
+			separateSends++
+			return response(validAnswer, `{"input_tokens":0}`), nil
+		})
+		separatePolicy := policy
+		separatePolicy.Account = "fixture-independent-payer"
+		identity := input("other-org", "store-choice-separate-payer", "fixture-independent-alias")
+		hash := digest(identity)
+		answer, err := separate.GenerateStoreRouteChoice(ctx, identity, hash, admission(identity, separatePolicy))
+		if err != nil {
+			close(release)
+			t.Fatalf("isolated payer was stopped: %v", err)
+		}
+		require.Equal(t, 1, separateSends)
+		_, outputHash, err := einorouter.NormalizeStoreDecision(answer)
+		require.NoError(t, err)
+		charged, err := repo.ReadStoreRouteDecisionSettlement(ctx, "other-org", "actor", "member", identity.InvocationID, hash, outputHash)
+		require.NoError(t, err)
+		require.Zero(t, charged)
+		expectedReceipts++
+	}
 	close(release)
 	require.ErrorIs(t, busyErr, governed.ErrNotDispatched)
 	require.NoError(t, process.err, "%s", process.output)
@@ -287,7 +339,12 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, observed.AgentRunID)
 	require.Empty(t, observed.BusinessTaskID)
-	require.EqualValues(t, 20, observed.BillableUsage.CacheWriteInputText)
+	if systemOne {
+		require.EqualValues(t, 125, observed.BillableUsage.InputText)
+		require.Zero(t, observed.BillableUsage.OutputText)
+	} else {
+		require.EqualValues(t, 20, observed.BillableUsage.CacheWriteInputText)
+	}
 	expected, err := tariff.SettlementMicropoints(*observed.BillableUsage)
 	require.NoError(t, err)
 	require.Positive(t, expected)
@@ -373,6 +430,19 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, aicapability.InvocationDispatched, missing.Outcome)
 	require.False(t, missing.UsageKnown)
+	if systemOne {
+		require.NoError(t, native.Exec("UPDATE public.ai_invocations SET started_at=clock_timestamp()-interval '2 hours' WHERE invocation_id=?", unknown.InvocationID).Error)
+		restarted := rightRuntime
+		restarted.Ledger = newRecorder()
+		restarted.Admission = governed.NewBoundedAdmission()
+		rotated := input("other-org", "store-choice-rotated-after-window", "fixture-rotated-alias")
+		rotated.Profile.CredentialVersion = "fixture-new-key"
+		_, err = restarted.GenerateStoreRouteChoice(ctx, rotated, digest(rotated), admission(rotated, policy))
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		exists, err := right.HasInvocationID(ctx, rotated.InvocationID)
+		require.NoError(t, err)
+		require.False(t, exists)
+	}
 	_, err = repo.ReadStoreRouteDecisionSettlement(ctx, "org", "actor", "member", unknown.InvocationID, digest(unknown), outputHash)
 	require.Error(t, err)
 	require.EqualValues(t, 4, sends.Load())
@@ -385,11 +455,12 @@ func TestSharedPlatformStoreRouteChoicePostgres(t *testing.T) {
 	require.Zero(t, reservations)
 	require.Zero(t, holds)
 	require.Zero(t, legacy)
-	require.EqualValues(t, 3, actual)
+	require.Equal(t, expectedReceipts, actual)
 }
 
 type sharedChoiceProcessProbe struct {
 	InvocationDB, ResourceDB string
+	BaseURL                  string
 	ParentPID                int
 	Identity                 aicapability.DecisionChoiceIdentity
 	Policy                   aicapability.SharedPlatformSendPolicy
@@ -398,10 +469,10 @@ type sharedChoiceProcessProbe struct {
 const sharedChoiceProbeEnvironment = "SHUOMI_TEST_1781_SECOND_APP"
 const sharedChoiceProbeAppName = "shuomi_1781_gate_process"
 
-func runSharedChoiceProcess(ctx context.Context, invocation, resource *gorm.DB, identity aicapability.DecisionChoiceIdentity,
+func runSharedChoiceProcess(ctx context.Context, invocation, resource *gorm.DB, baseURL string, identity aicapability.DecisionChoiceIdentity,
 	policy aicapability.SharedPlatformSendPolicy,
 ) ([]byte, error) {
-	probe := sharedChoiceProcessProbe{ParentPID: os.Getpid(), Identity: identity, Policy: policy}
+	probe := sharedChoiceProcessProbe{ParentPID: os.Getpid(), BaseURL: baseURL, Identity: identity, Policy: policy}
 	if err := invocation.Raw("SELECT current_database()").Scan(&probe.InvocationDB).Error; err != nil {
 		return nil, err
 	}
@@ -455,7 +526,7 @@ func TestSharedPlatformStoreRouteChoiceProcess(t *testing.T) {
 		return nil, governed.ErrOutcomeUnknown
 	})}
 	route := governed.QualifiedRoute{CredentialOwner: credential.PlatformOwner,
-		Endpoint: credential.OfficialOpenAIBaseURL, APIKey: "synthetic-never-sent", Profile: probe.Identity.Profile}
+		Endpoint: probe.BaseURL, APIKey: "synthetic-never-sent", Profile: probe.Identity.Profile}
 	admission := governed.StoreRouteChoiceAdmission{
 		Resolve: func(context.Context) (governed.QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
 			return route, probe.Policy, nil
@@ -480,7 +551,7 @@ func TestSharedPlatformStoreRouteChoiceProcess(t *testing.T) {
 			return hash, err
 		},
 	}
-	hash, err := governed.PrepareStoreRouteChoice(probe.Identity)
+	hash, err := governed.PrepareStoreRouteChoice(probe.Identity, probe.BaseURL)
 	require.NoError(t, err)
 	_, err = executor.GenerateStoreRouteChoice(t.Context(), probe.Identity, hash, admission)
 	require.ErrorIs(t, err, governed.ErrNotDispatched)
