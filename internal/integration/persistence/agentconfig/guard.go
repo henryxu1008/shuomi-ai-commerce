@@ -63,6 +63,10 @@ func (g *Guard) Claim(ctx context.Context, initial agent.Record, expected uint64
 		if mode.Mode != agent.ModeDefault || expected != 0 {
 			return agent.Record{}, false, agentconfig.ErrConflict
 		}
+	case agent.RuntimeADKNativeTitleV1:
+		if mode.Mode != agent.ModeDefault {
+			return agent.Record{}, false, agentconfig.ErrConflict
+		}
 	case agent.RuntimeADKV1:
 		if snap.AgentID != agentconfig.ContentAgentID || mode.Mode != agent.ModeDefault ||
 			!agentconfig.ProjectContentADKEligible(command) {
@@ -130,7 +134,14 @@ func (g *Guard) Claim(ctx context.Context, initial agent.Record, expected uint64
 		if e != nil {
 			return e
 		}
-		if !agentconfig.LimitsAdmissible(snap.Request.Limits, ceiling) {
+		limits := snap.Request.Limits
+		admissible := false
+		if command.RuntimeVersion == agent.RuntimeADKNativeTitleV1 {
+			admissible = limits.Steps <= ceiling.Steps && limits.Runtime <= ceiling.Runtime
+		} else {
+			admissible = agentconfig.LimitsAdmissible(limits, ceiling)
+		}
+		if !admissible {
 			return agentconfig.ErrChanged
 		}
 		if !command.SkillVersionRef.Absent() {
