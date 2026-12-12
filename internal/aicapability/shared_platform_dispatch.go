@@ -3,10 +3,16 @@ package aicapability
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
-var ErrSharedPlatformSendStopped = errors.New("shared platform model send is stopped")
+var (
+	ErrSharedPlatformSendStopped = errors.New("shared platform model send is stopped")
+	// ErrSharedPlatformSendPending means an original claim or settlement is
+	// unresolved. Existing workers may wait within their original deadline.
+	ErrSharedPlatformSendPending = fmt.Errorf("shared platform payer has an unresolved invocation: %w", ErrSharedPlatformSendStopped)
+)
 
 // SharedPlatformSendPolicy is supplied by the current trusted route owner.
 // Account identifies the same payer across connection aliases and replicas.

@@ -106,7 +106,11 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 	if err := e.Authorize(ctx, admissionMetadata(input)); err != nil {
 		return QualifiedRoute{}, errors.Join(ErrNotDispatched, err)
 	}
-	if !ValidRouteProfile(input.Profile, input.Operation) {
+	return e.admittedRoute(ctx, input, quote)
+}
+
+func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInputIdentity, quote aicapability.TextQuote) (QualifiedRoute, error) {
+	if !dispatchContextActive(ctx) || !ValidRouteProfile(input.Profile, input.Operation) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if input.Profile.AdapterPolicyVersion == DashScopeDeepSeekV41FlashNonThinkingPolicy && !input.Profile.OfficialTariff.IsReferenceEstimate() {
@@ -445,7 +449,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	var sharedAttempted, sharedClaimed, sharedUncertain bool
 	var sharedError error
 	currentPayer := func(active context.Context) (aicapability.SharedPlatformSendPolicy, error) {
-		current, err := e.admitted(active, input, quote)
+		current, err := e.admittedRoute(active, input, quote)
 		if err != nil || !sameRoute(route, current) {
 			return aicapability.SharedPlatformSendPolicy{}, errors.Join(aicapability.ErrSharedPlatformSendStopped, err)
 		}
