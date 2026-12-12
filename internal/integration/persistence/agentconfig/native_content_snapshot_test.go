@@ -67,6 +67,17 @@ func TestNativeContentSnapshotAndClaimPreserveWorkbenchBindingWithoutTaskBudget(
 	require.ErrorIs(t, err, agentconfig.ErrConflict)
 	_, err = store.Match(ctx, changed, ref)
 	require.ErrorIs(t, err, agentconfig.ErrConflict)
+	for _, changedLimits := range []agent.Limits{
+		{Steps: 4, Runtime: time.Minute},
+		{Steps: 8, Runtime: 30 * time.Second},
+	} {
+		changed := start
+		changed.Request.Limits = changedLimits
+		_, err := store.Prepare(ctx, changed)
+		require.ErrorIs(t, err, agentconfig.ErrConflict)
+		_, err = store.Match(ctx, changed, ref)
+		require.ErrorIs(t, err, agentconfig.ErrConflict)
+	}
 	legacy := start
 	legacy.Request.RuntimeVersion = ""
 	legacy.Request.Limits = agent.Limits{Steps: 8, ModelCalls: 3, Tokens: 1000, CostMicros: 100, Currency: "CNY", Runtime: time.Minute}

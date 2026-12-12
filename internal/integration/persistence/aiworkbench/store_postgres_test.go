@@ -22,6 +22,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
 func workbenchDB(t *testing.T) *gorm.DB {
@@ -1046,4 +1047,69 @@ func TestWorkbenchListingReferenceRestoresOriginalInRuntimeRole(t *testing.T) {
 		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 		return nil
 	}))
+}
+
+func TestNativeTitleChatProposalPersistsOneWorkbenchTask(t *testing.T) {
+	store, err := New(workbenchDB(t))
+	require.NoError(t, err)
+	ctx := t.Context()
+	owner := aiworkbench.Scope{OrganizationID: "native-title-org", ActorID: "native-title-actor"}
+	business := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
+	conversation, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member-a"}, &business, nil)
+	require.NoError(t, err)
+	selection := aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: "acquisition", ID: uuid.NewString(),
+		CatalogVersion: "1", PublicationID: "approved-source"}, Capability: aiworkbench.ContentTaskKind,
+		Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}}
+	input := aiworkbench.MessageInput{Content: "Draft an English title using the saved facts.", TaskSelection: &selection}
+	messageKey := uuid.NewString()
+	command, replay, err := store.AppendUser(ctx, owner, conversation.ID, messageKey, input,
+		func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
+			prepared, err := testPlanPreparer(history, invocationID)
+			prepared.FrozenScope = &aiworkbench.FrozenScope{Owner: owner, ConversationID: conversation.ID,
+				MemberID: prepared.MemberID, Scope: business}
+			return prepared, err
+		})
+	require.NoError(t, err)
+	require.False(t, replay)
+	draft := &aiworkbench.ExecutionProposal{
+		Scope: owner, ConversationID: conversation.ID, WorkbenchContextRef: command.ScopeRef(),
+		Kind: aiworkbench.ContentTaskKind, ContextKind: selection.Subject.Kind, OperationID: selection.Subject.ID, ProductKey: "saved-product",
+		CatalogVersion: selection.Subject.CatalogVersion, PublicationID: selection.Subject.PublicationID, TargetPlatform: "product",
+		GoalSummary: "Draft the English title", AgentID: agentconfig.ContentAgentID, AgentVersion: agentconfig.ContentAgentVersion,
+		ObservedAgentRevision: "1", ObservedModeRevision: "0", ObservedActivationEpoch: "1", ContentSelection: selection.Parameters,
+		ExecutionLimits: agent.Limits{Steps: 8, Runtime: time.Minute}, ExecutionModelProfile: nativeContentExecutionProfile(t),
+	}
+	require.True(t, draft.WorkbenchContextRef.Valid())
+	completed, _, err := store.CompletePlan(ctx, owner, messageKey, aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady,
+		AssistantText: "请核对生成目标。", GoalSummary: draft.GoalSummary, Proposal: draft})
+	require.NoError(t, err)
+	frozen, err := store.GetProposal(ctx, owner, completed.ProposalID)
+	require.NoError(t, err)
+	require.True(t, frozen.UsesNativeTitleExecution())
+	confirmKey := uuid.NewString()
+	config := agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: uuid.NewString(), Digest: frozen.Digest}
+	req := agent.Request{RuntimeVersion: agent.RuntimeADKNativeTitleV1, ManualReviewOnly: true,
+		Key: confirmKey, GoalSummary: frozen.GoalSummary, ConfigurationSnapshotRef: config, WorkbenchContextRef: frozen.WorkbenchContextRef,
+		ContentSelection: frozen.ContentSelection, Limits: frozen.ExecutionLimits,
+		PolicyVersion: reviewproposal.ContentPolicyVersion, PromptVersion: agentconfig.ScopedContentPromptVersion,
+		Binding: agent.Binding{ContextKind: frozen.ContextKind, ContextID: frozen.OperationID, ProductKey: frozen.ProductKey,
+			CatalogVersion: frozen.CatalogVersion, PublicationID: frozen.PublicationID, TargetPlatform: frozen.TargetPlatform}}
+	raw, err := json.Marshal(req)
+	require.NoError(t, err)
+	prepared := aiworkbench.PreparedTask{ProposalDigest: frozen.Digest, ConfigurationSnapshotRef: config, ExecutionRequest: raw}
+	task, replay, err := store.Confirm(ctx, owner, conversation.ID, frozen.ID, confirmKey, prepared)
+	require.NoError(t, err)
+	require.False(t, replay)
+	again, replay, err := store.Confirm(ctx, owner, conversation.ID, frozen.ID, confirmKey, prepared)
+	require.NoError(t, err)
+	require.True(t, replay)
+	require.Equal(t, task, again)
+	loaded, err := store.GetTask(ctx, owner, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, task, loaded)
+	var hydrated agent.Request
+	require.NoError(t, json.Unmarshal(loaded.ExecutionRequest, &hydrated))
+	require.Equal(t, req, hydrated)
+	_, err = store.GetTask(ctx, aiworkbench.Scope{OrganizationID: owner.OrganizationID, ActorID: "other-actor"}, task.ID)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 }

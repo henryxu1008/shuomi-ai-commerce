@@ -155,3 +155,20 @@ func ProjectContentADKEligible(request agent.Request) bool {
 	return SharedProjectSellingPoints(request) || request.ContentSelection.SellingPointsOnly() &&
 		aicapability.BailianShortSellingPointsCount(BailianProjectSellingPointsPolicyForPrompt(request.PromptVersion)) != 0
 }
+
+// NativeTitleWorkbenchRequest describes the isolated saved acquisition title
+// scope shared by Workbench and the original Agent configuration owner.
+func NativeTitleWorkbenchRequest(r agent.Request) bool {
+	return r.RuntimeVersion == agent.RuntimeADKNativeTitleV1 && r.ManualReviewOnly &&
+		r.Binding.Valid() && r.Binding.ContextKind == "acquisition" && r.Binding.TargetPlatform == "product" &&
+		r.ContentSelection.TitleOnly() && r.ContentSelection.TargetLanguage == "en-US" && r.ValidContentSelection() &&
+		r.WorkbenchContextRef.Contract == agent.WorkbenchContextContract && r.WorkbenchContextRef.Valid() &&
+		r.PromptVersion == ScopedContentPromptVersion && r.SkillVersionRef.Absent() && !r.ScriptSelected() &&
+		r.ContextSnapshotRef.Absent() && r.ScheduledSource.Absent() && r.BudgetVersion == "" && r.EstimatedTextApproval == "" &&
+		r.ValidExecutionLimits()
+}
+
+func NativeTitleProfile(profile aicapability.ModelProfile) bool {
+	return profile.PromptVersion == ScopedContentPromptVersion && profile.OutputSchemaVersion == ContentActionVersion &&
+		profile.BillingMode == aicapability.ModelPlatformPoints && profile.OfficialMiniTextShape()
+}

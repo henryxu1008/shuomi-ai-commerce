@@ -165,17 +165,6 @@ func validMiniTextAllocation(agentID string, request agent.Request, profile aica
 		request.EstimatedTextApproval == "" && (request.ContentSelection.TitleOnly() || request.ContentSelection.DescriptionOnly())
 }
 
-func validNativeTitleConfiguration(request agent.Request, profile aicapability.ModelProfile) bool {
-	ref := request.WorkbenchContextRef
-	return request.ManualReviewOnly && request.Binding.ContextKind == "acquisition" &&
-		request.Binding.TargetPlatform == "product" && request.ContentSelection.TitleOnly() && request.ContentSelection.TargetLanguage == "en-US" &&
-		ref.Contract == agent.WorkbenchContextContract && ref.Valid() && request.PromptVersion == agentconfig.ScopedContentPromptVersion &&
-		request.SkillVersionRef.Absent() && !request.ScriptSelected() && request.ScheduledSource.Absent() &&
-		request.EstimatedTextApproval == "" && request.BudgetVersion == "" &&
-		profile.PromptVersion == request.PromptVersion && profile.OutputSchemaVersion == agentconfig.ContentActionVersion &&
-		profile.BillingMode == aicapability.ModelPlatformPoints && profile.OfficialMiniTextShape()
-}
-
 // Only the storage reader accepts the finite historical material tuples. The
 // normalized copy reuses existing structural checks, never leaves this helper
 // and cannot become an executable request or rewrite a stored snapshot.
@@ -189,7 +178,7 @@ func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
 	case agent.RuntimeADKNativeTitleV1:
 		if v.AgentID != agentconfig.ContentAgentID || v.AgentVersion != agentconfig.ContentAgentVersion ||
 			v.ImageAnalysis != nil || v.Template != nil || v.KnowledgeBaseID != "" || v.TextAllocationVersion != "" ||
-			!validNativeTitleConfiguration(v.Request, v.ExecutionModelProfile) {
+			!agentconfig.NativeTitleWorkbenchRequest(v.Request) || !agentconfig.NativeTitleProfile(v.ExecutionModelProfile) {
 			return false
 		}
 	case agent.RuntimeADKV2:
@@ -256,13 +245,15 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	var nativeTitleContext agent.WorkbenchContextRef
+	var nativeTitleLimits agent.Limits
 	if nativeTitle {
 		if c.AgentID != agentconfig.ContentAgentID || c.ImageAnalysis != nil || c.Template != nil || c.KnowledgeBaseID != "" ||
 			c.TextAllocationVersion != "" || c.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) ||
-			c.FrozenTextBudget != (aicapability.TextBudgetRequest{}) || !validNativeTitleConfiguration(c.Request, c.ExecutionModelProfile) {
+			c.FrozenTextBudget != (aicapability.TextBudgetRequest{}) || !agentconfig.NativeTitleWorkbenchRequest(c.Request) || !agentconfig.NativeTitleProfile(c.ExecutionModelProfile) {
 			return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 		}
 		nativeTitleContext = c.Request.WorkbenchContextRef
+		nativeTitleLimits = c.Request.Limits
 	}
 	if !unifiedADKConfiguration(c.AgentID, c.AgentVersion, c.ImageAnalysis) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
@@ -324,12 +315,13 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		FrozenTextBudget               aicapability.TextBudgetRequest    `json:",omitzero"`
 		EstimatedTextApproval          string                            `json:",omitempty"`
 		NativeTitleContext             agent.WorkbenchContextRef         `json:",omitzero"`
+		NativeTitleLimits              agent.Limits                      `json:",omitzero"`
 		MemberID, ExpectedModeRevision string
 		ContentSelection               reviewproposal.ContentSelection         `json:",omitzero"`
 		SkillVersionRef                agent.SkillVersionRef                   `json:",omitzero"`
 		ScriptDescriptor               agent.ScriptDescriptor                  `json:",omitzero"`
 		ImageAnalysis                  *agentconfig.ImageAnalysisConfiguration `json:",omitempty"`
-	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.TextAllocationVersion, c.FrozenTextBudget, c.Request.EstimatedTextApproval, nativeTitleContext, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
+	}{c.AgentID, c.AgentVersion, c.Request.Binding, c.Request.GoalSummary, c.Template, c.KnowledgeBaseID, c.ExecutionModelProfile, c.DynamicTextCapacity, c.TextAllocationVersion, c.FrozenTextBudget, c.Request.EstimatedTextApproval, nativeTitleContext, nativeTitleLimits, c.MemberID, c.ExpectedModeRevision, c.Request.ContentSelection, c.Request.SkillVersionRef, c.Request.ScriptDescriptor, c.ImageAnalysis})
 	if e != nil {
 		return agentconfig.Snapshot{}, e
 	}
@@ -548,7 +540,7 @@ func (s *Store) Match(ctx context.Context, c agentconfig.StartCommand, ref agent
 	requestedNativeTitle := c.Request.RuntimeVersion == agent.RuntimeADKNativeTitleV1
 	if storedNativeTitle != requestedNativeTitle || storedNativeTitle &&
 		(snap.Request.WorkbenchContextRef != c.Request.WorkbenchContextRef || snap.ExecutionModelProfile != c.ExecutionModelProfile ||
-			snap.Request.ManualReviewOnly != c.Request.ManualReviewOnly) {
+			snap.Request.ManualReviewOnly != c.Request.ManualReviewOnly || snap.Request.Limits != c.Request.Limits) {
 		return snap, agentconfig.ErrConflict
 	}
 	if a != b || snap.AgentID != c.AgentID || snap.AgentVersion != c.AgentVersion || snap.Request.Key != c.Request.Key || snap.MemberID != c.MemberID || snap.ExpectedModeRevision != c.ExpectedModeRevision || snap.DynamicTextCapacity != c.DynamicTextCapacity ||
