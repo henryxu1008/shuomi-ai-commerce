@@ -72,14 +72,15 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const [imageError, setImageError] = useState(false);
  const sourceId = source.source.id;
  const revision = existing?.revision ?? 0;
- const [withStock,setWithStock]=useState(!!existing?.input.shopify.initialInventory);
+ const [withStock,setWithStock]=useState(!previewOnly && !!existing?.input.shopify.initialInventory);
  const [choice,setChoice]=useState<{request:string; id:string; hash:string}>();
  const [edited,setEdited]=useState<{request:string; values:Record<string,string>}>();
- const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied, rulesRevision, withStock]);
+ const [retry,setRetry]=useState(0);
+ const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied, rulesRevision, withStock, retry]);
  const currentRules = shopifyRules?.request === rulesRequest ? shopifyRules : undefined;
  const checkedCurrency = currentRules?.value?.currency;
  const currency = (previewOnly && checkedCurrency ? existing?.shopify.currency : checkedCurrency) ?? "";
- const currencyError = !!currentRules && !currentRules.value;
+ const rulesFailed = !!currentRules && !currentRules.value;
  const productCheck = currentRules?.value?.productCheck;
  const variantCountMatches = productCheck?.priceCount === variants.length;
  const prefill = chat && original.kind==="own" && !existing && !previewOnly && !currentRules?.value?.priorRevision;
@@ -138,10 +139,13 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
  const locations=currentRules?.value?.locations??[];
- const selected=locations.find(v=>choice?.request===rulesRequest&&choice.id===v.id&&choice.hash===v.hash);
+ const savedStock=existing?.input.sourceId===sourceId && existing.input.storeId===storeId &&
+  existing.effectiveVersion===version && existing.applyReceiptId===applied ? existing.input.shopify.initialInventory : undefined;
+ const savedLocation=locations.find(v=>v.id===savedStock?.locationId && v.hash===savedStock.locationHash);
+ const selected=choice?.request===rulesRequest ? locations.find(v=>choice.id===v.id && choice.hash===v.hash) : savedLocation;
  const stock=currentRules?.value?.stock??[];
  const stockRows=stock.map(line=>{
-  const savedValue=existing?.input.shopify.initialInventory?.rows.find(row=>row.sourceId===line.sourceId)?.quantity;
+  const savedValue=savedStock?.rows.find(row=>row.sourceId===line.sourceId)?.quantity;
   const text=(edited?.request===rulesRequest&&Object.hasOwn(edited.values,line.sourceId)?edited.values[line.sourceId]:undefined)??String(savedValue??line.declared??"");
   const quantity=/^[0-9]{1,10}$/.test(text)&&Number(text)<=2147483647?Number(text):undefined;
   return {...line,text,quantity};
@@ -156,8 +160,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const canSave = (!withStock||stockReady)&&variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
   (!imageError && images !== undefined || imageError && selectedImages.length === 0);
  const priceFields = <>
-  {currencyError ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}
-  {!currency && !currencyError ? <p role="status">正在读取店铺币种…</p> : null}
+  {rulesFailed && !withStock ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}
+  {!currency && !currentRules && !withStock ? <p role="status">正在读取店铺币种…</p> : null}
   {productCheck?.problem ? <p role="alert">{productProblemText(productCheck.problem, variantNames)}</p> : null}
   {productCheck && !variantCountMatches ? <p role="alert">商品规格已变化，请重新打开刊登核对。</p> : null}
   {missingPrices.length ? <p role="status">请补充售价（{currency}）：{missingPrices.join("、")}。</p> : null}
@@ -206,16 +210,23 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    <legend className="px-1 font-medium">首次库存</legend>
    <p>需店主授权读取地点和本次新商品的库存。创建草稿和核对库存免服务期。如要发布，请先备好发布授权和有效服务期。</p>
    <label className="flex items-center gap-2"><input type="checkbox" checked={withStock} disabled={!!existing?.input.shopify.initialInventory} onChange={event=>{setWithStock(event.target.checked);setChoice(undefined);setEdited(undefined);}}/>创建草稿并设置首次库存</label>
-   {!withStock?<p>本次不设置库存。</p>:!currentRules?<p role="status">正在读取店铺地点…</p>:!locations.length?<p role="alert">无法选择库存地点，请核实店主授权、在线发货地点和各规格的 SKU。</p>:<>
+   {!withStock?<p>本次不设置库存。</p>:!currentRules?<p role="status">正在核对店铺币种和库存地点…</p>:!locations.length?<div className="space-y-2">
+    <p role="alert">{rulesFailed
+     ? "暂时无法核对店铺资料。请确认店主已授权读取地点和库存，并检查每个规格的 SKU。"
+     : "没有可选的库存地点。请在 Shopify 检查自营地点是否已启用在线订单发货。"}</p>
+    <Button type="button" size="sm" variant="outline" onClick={()=>setRetry(n=>n+1)}>重新读取店铺资料</Button>
+   </div>:<>
     <label className="grid gap-1">库存地点
      <select aria-label="库存地点" className="min-w-0 w-full rounded border bg-background p-2" value={selected?.id??""} onChange={event=>{
       const v=locations.find(l=>l.id===event.target.value);
-      setChoice(v?{request:rulesRequest,id:v.id,hash:v.hash}:undefined);
+      setChoice({request:rulesRequest,id:v?.id??"",hash:v?.hash??""});
      }}>
       <option value="">请选择地点</option>
       {locations.map(v=><option key={v.id} value={v.id}>{[v.name,v.city,v.country].filter(Boolean).join(" · ")}</option>)}
      </select>
     </label>
+    {savedStock&&!savedLocation&&!selected&&<p role="alert">已保存的地点已变更或不可用，请重新选择库存地点。</p>}
+    {selected&&<p className="text-muted-foreground">请确认该地点可配送到目标市场，否则有库存也可能显示售罄。</p>}
     {stockRows.map(row=><label key={row.sourceId} className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2 border-t pt-2">
      <span className="break-words">{row.sku} {variants.find(v=>v.sku===row.sku)?.attributes?.map(o=>o.value).join(" · ")}
       <span className="block text-muted-foreground">{row.declared===undefined?"未申报":"原申报 "+row.declared+" 件"}{row.quantity!==undefined&&row.quantity!==row.declared?(row.declared===undefined?" · 手填":" · 已修改"):""}</span>

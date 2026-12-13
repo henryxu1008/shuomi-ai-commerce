@@ -327,11 +327,13 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   }
 
   const pendingChannel=!!release&&awaitingChannel(channel);
-  const checking=useShopifyRecheck(ready&&open&&enabled&&!statusDenied&&(checkingDraft||pendingChannel)
-    ?JSON.stringify([authorizationKey,key,sourceId,storeId,release?.key,savedDraft?.shopifyAttemptId]):undefined,async()=>{
+  const checkingStock=originalDraft && !release && !channel && !current?.unavailable && savedTarget?.id===savedDraft?.recordId &&
+    !!savedTarget?.shopify.initialInventory && !savedDraft?.shopifyInventory && !checkedDraft;
+  const checking=useShopifyRecheck(ready&&open&&enabled&&!statusDenied&&(checkingDraft||checkingStock||pendingChannel)
+    ?JSON.stringify([authorizationKey,key,sourceId,storeId,release?.key,savedDraft?.shopifyAttemptId,receiptId]):undefined,async()=>{
       if(busy||checkRequest.current)return;
-      if(checkingDraft)await run(checkStatus);
-      else if(current&&!current.unavailable)setRefresh(value=>value+1);
+      if(checkingDraft || (checkingStock && current))await run(checkStatus);
+      else if(pendingChannel&&current&&!current.unavailable)setRefresh(value=>value+1);
     });
   const canUseTitle = !!refs.itemId && !!onPrepareTitle && !originalDraft && !checkingDraft && !refs.release && !refs.planId;
   if (!ready) return null;

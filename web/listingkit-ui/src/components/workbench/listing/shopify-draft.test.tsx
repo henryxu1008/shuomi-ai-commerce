@@ -2,7 +2,7 @@ import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/reac
 import {afterEach, expect, it, vi} from "vitest";
 import {confirmShopifyDraftMedia, previewShopifyDraftMedia, readSupplyPublicationStatus, shopifySupplyRules, supplyInventory} from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
-import {publicationSchema, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
+import {publicationSchema, type ShopifySupplyTarget, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {ShopifyDraftEditor, ShopifyDraftResult} from "./shopify-draft";
 import {ShopifyMediaPreviewPanel} from "./shopify-media-preview";
 import {shopifyMediaPreviewSchema} from "@/lib/contracts/shopify-media-preview";
@@ -203,6 +203,76 @@ it("requires an explicit location and keeps declared zero separate from missing 
  fireEvent.click(save);
  expect(execute).toHaveBeenCalledWith("save-target",expect.objectContaining({shopify:expect.objectContaining({
   initialInventory:{version:1,locationId:location.id,locationHash:location.hash,rows:expect.arrayContaining([{sourceId:"two",quantity:33},{sourceId:"one",quantity:0}])}})}));
+});
+
+function stockEditor(){
+ const source:SupplySourceDetail={source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,
+  source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+  product:{title:"Slippers",variants:[{sku:"S"}]},images:[]};
+ const location={id:"gid://shopify/Location/7",name:"Toronto",hash:"a".repeat(64)};
+ const merchant:ShopifySupplyTarget["merchant"]={organization_id:"org",store_id:storeId,platform:"shopify",site:"shopify",
+  store_version:1,connection_revision:1,application_revision:"1",application_id:"demo",application_type:"",
+  supplier_identity_hash:location.hash,service_expires_at:"2027-01-01T00:00:00Z",shopify:{shopKey:storeId,currency:"USD"}};
+ const rules=(locations:typeof location[])=>({merchant,
+  shopify:{currency:"USD",productCheck:{priceCount:1},locations,stock:[{sourceId:"one",sku:"S",declared:0}]}
+ } as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ vi.mocked(supplyInventory).mockResolvedValue({scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"},assets:[]});
+ const execute=vi.fn<ListingCommandState["execute"]>();
+ const existing:ShopifySupplyTarget={id:sourceId,targetId:sourceId,revision:2,source:source.source,merchant,effectiveVersion:"1",
+  productHash:location.hash,inventoryHash:location.hash,rulesHash:location.hash,createdAt:"2026-12-01T00:00:00Z",
+  shopify:{title:"Slippers",currency:"USD",variants:[{sku:"S",price:"9.90"}],initialInventory:{
+   version:1,location:{id:location.id,name:location.name},rows:[{sourceId:"one",sku:"S",quantity:34}]}},
+  input:{sourceId,storeId,effectiveVersion:"1",expectedRevision:1,shopify:{currency:"USD",prices:["9.90"],imageIds:[],initialInventory:{
+   version:1,locationId:location.id,locationHash:location.hash,rows:[{sourceId:"one",quantity:34}]}}}};
+ const editor=(rulesRevision=0)=><ShopifyDraftEditor chat scope={mediaScope} source={source} storeId={storeId}
+  storeName="Fixture shop" command={{execute,busy:false}} existing={existing} disabled={false} rulesRevision={rulesRevision}/>;
+ return {location,rules,execute,editor,existing,source};
+}
+
+it("keeps a price-only preview independent of location permission",async()=>{
+ const {existing,source,rules}=stockEditor();
+ vi.mocked(shopifySupplyRules).mockResolvedValue(rules([]));
+ render(<ShopifyDraftEditor scope={mediaScope} source={source} storeId={storeId}
+  storeName="Fixture shop" existing={existing} disabled={false} previewOnly/>);
+ expect(await screen.findByRole("textbox",{name:"S"})).toHaveValue("9.90");
+ expect(vi.mocked(shopifySupplyRules).mock.calls[0][1].shopify).not.toHaveProperty("inventoryLocations");
+});
+
+it("shows the saved location only with a fresh match and respects an explicit clear",async()=>{
+ const {location,rules,execute,editor}=stockEditor();
+ vi.mocked(shopifySupplyRules).mockResolvedValue(rules([{...location,id:location.id+"1"},location]));
+ const pane=render(editor());
+ const select=await screen.findByRole("combobox",{name:"库存地点"});
+ expect(select).toHaveValue(location.id);
+ expect(screen.getByRole("textbox",{name:"S 首次库存"})).toHaveValue("34");
+ expect(screen.getByText(/配送/)).toBeVisible();
+ const save=screen.getByRole("button",{name:/保存.*库存/});
+ expect(save).toBeEnabled();
+ fireEvent.change(select,{target:{value:""}});
+ expect(select).toHaveValue("");
+ expect(save).toBeDisabled();
+ vi.mocked(shopifySupplyRules).mockResolvedValue(rules([{...location,hash:"b".repeat(64)}]));
+ pane.rerender(editor(1));
+ expect(await screen.findByRole("combobox",{name:"库存地点"})).toHaveValue("");
+ expect(screen.getByText(/重新选择/)).toBeVisible();
+ expect(save).toBeDisabled();
+ expect(execute).not.toHaveBeenCalled();
+});
+
+it("offers one read-only retry for a combined lookup failure, distinct from an empty list",async()=>{
+ const {location,rules,execute,editor}=stockEditor();
+ vi.mocked(shopifySupplyRules).mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce(rules([])).mockResolvedValue(rules([location]));
+ render(editor());
+ const alert=await screen.findByRole("alert");
+ expect(alert).toHaveTextContent(/地点/);
+ expect(alert).not.toHaveTextContent(/无法读取店铺币种/);
+ const retry=()=>screen.getByRole("button",{name:/重新读取/});
+ fireEvent.click(retry());
+ expect(await screen.findByText(/没有可选/)).toBeVisible();
+ expect(screen.getByRole("button",{name:/保存.*库存/})).toBeDisabled();
+ fireEvent.click(retry());
+ expect(await screen.findByRole("combobox",{name:"库存地点"})).toHaveValue(location.id);
+ expect(execute).not.toHaveBeenCalled();
 });
 
 it("refreshes the store currency without losing prices or submitting again", async () => {

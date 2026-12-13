@@ -285,13 +285,25 @@ it("opens saved source and target data without transferring or requiring new pri
   }));
 });
 
+it("does not infer activation from permission to continue",async()=>{
+  const continuation={sourceId,storeId,receiptId:draftId,previewHash:"a".repeat(64),expiresAt:"2026-12-09T23:50:00Z"};
+  fixture.request.mockResolvedValue({...selection,draft,stages:["publish"],channel:{
+    ...channel,published:false,active:false,observed:false,canContinue:true,continuation,
+  }});
+  open(first);
+  expect(await screen.findByRole("button",{name:"继续发布到在线商店"})).toBeVisible();
+  expect(screen.queryByText(/已启用/)).toBeNull();
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+});
+
 it("only continues a confirmed unsent stage after an explicit click",async()=>{
   const continuation={sourceId,storeId,receiptId:draftId,previewHash:"a".repeat(64),expiresAt:"2026-12-09T23:50:00Z"};
   fixture.request.mockResolvedValue({...selection,draft,stages:["publish"],channel:{
-    ...channel,published:false,canContinue:true,continuation,activation:"succeeded",
+    ...channel,published:false,observed:true,canContinue:true,continuation,activation:"succeeded",
   }});
   open(first);
   const action=await screen.findByRole("button",{name:"继续发布到在线商店"});
+  expect(screen.getByText(/已启用.*待发布/)).toBeVisible();
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
   fireEvent.click(action);
   await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
@@ -400,6 +412,14 @@ it("hides the selected product when rechecking the original listing is denied",a
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(screen.queryByText(firstProduct.title)).not.toBeInTheDocument();
   expect(screen.queryByRole("button",{name:"编辑价格和图片"})).not.toBeInTheDocument();
+});
+
+it("guides a stale pre-draft selection back to the same conversation without rebinding",async()=>{
+  fixture.request.mockResolvedValue({...selection,stale:true});
+  render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+    canManage canSubmit canPrepareInChat onClose={vi.fn()} onChanged={vi.fn()}/>);
+  expect(await screen.findByText(/在对话中准备刊登.*自有商品库/)).toBeVisible();
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
 });
 
 it("keeps the old draft readable while disabling confirmation for a stale selection",async()=>{

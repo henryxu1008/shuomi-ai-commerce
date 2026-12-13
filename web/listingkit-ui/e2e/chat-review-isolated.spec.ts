@@ -213,6 +213,8 @@ for (const width of [1440,390]) {
     await page.goto("/workbench/ai/chat/"+conversation);
     const result=page.getByRole("region",{name:"刊登结果"});
     await expect(result.getByText("已发布到在线商店")).toBeVisible({timeout:15000});
+    await expect(result.getByText(/目标市场.*配送/)).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await expect(page.getByRole("heading",{name:"Two-Tone Desk Tray"})).toBeVisible();
     await expect(page.getByText(/图片正在处理|已创建 Shopify 草稿|开始讨论|只读会话/)).toHaveCount(0);
     await result.getByText("刊登记录").click();
@@ -220,6 +222,7 @@ for (const width of [1440,390]) {
     unavailable=true;
     await result.getByRole("button",{name:"查看最新状态"}).click();
     await expect(result.getByText("发布结果待确认")).toBeVisible();
+    await expect(result.getByText(/目标市场.*配送/)).toHaveCount(0);
     await expect(result.getByText(/预期 34 件 · 店铺 33 件/)).toBeVisible();
     await expect(result.getByText(/预期 33 件 · 店铺 34 件/)).toBeVisible();
     await expect(page.getByRole("button",{name:/核对发布|确认发布/})).toHaveCount(0);
