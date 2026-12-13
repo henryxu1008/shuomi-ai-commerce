@@ -83,6 +83,8 @@ type listingCopyClaimRow struct {
 	CommandKey     string
 	Position       int
 	ActionKey      string
+	Continuation   bool
+	IsClaim        bool
 }
 
 func (listingCopyClaimRow) TableName() string { return "ai_workbench.isolated_listing_copy_claims" }
@@ -205,19 +207,44 @@ func (s *Store) claimListingCopy(ctx context.Context, scope aiworkbench.Scope, c
 			return aiworkbench.ErrNotFound
 		}
 
-		var claims []listingCopyClaimRow
-		if err := tx.Where("organization_id=? AND actor_id=? AND command_key=?",
-			scope.OrganizationID, scope.ActorID, commandKey).Order("position").Find(&claims).Error; err != nil {
-			return err
-		}
-		for _, saved := range claims {
+		var saved listingCopyClaimRow
+		err = tx.Where("organization_id=? AND actor_id=? AND action_key=?",
+			scope.OrganizationID, scope.ActorID, actionKey).Take(&saved).Error
+		if err == nil {
+			if saved.CommandKey != commandKey || saved.Continuation != continuePlan {
+				return aiworkbench.ErrIdempotencyConflict
+			}
 			if saved.Position < 0 || saved.Position >= len(plan.Fields) {
 				return aiworkbench.ErrUnavailable
 			}
-			if !continuePlan || saved.ActionKey == actionKey {
-				result, err = s.readListingCopyClaim(tx, plan, saved.Position)
+			result, err = s.readListingCopyClaim(tx, plan, saved.Position)
+			return err
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		recordAction := func(position int, isClaim bool) error {
+			return tx.Create(&listingCopyClaimRow{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID,
+				CommandKey: commandKey, Position: position, ActionKey: actionKey,
+				Continuation: continuePlan, IsClaim: isClaim}).Error
+		}
+		var claims []listingCopyClaimRow
+		if err := tx.Where("organization_id=? AND actor_id=? AND command_key=? AND is_claim",
+			scope.OrganizationID, scope.ActorID, commandKey).Order("position").Find(&claims).Error; err != nil {
+			return err
+		}
+		for _, claim := range claims {
+			if claim.Position < 0 || claim.Position >= len(plan.Fields) {
+				return aiworkbench.ErrUnavailable
+			}
+		}
+		if !continuePlan && len(claims) > 0 {
+			first := claims[0].Position
+			result, err = s.readListingCopyClaim(tx, plan, first)
+			if err != nil {
 				return err
 			}
+			return recordAction(first, false)
 		}
 
 		start := 0
@@ -237,11 +264,14 @@ func (s *Store) claimListingCopy(ctx context.Context, scope aiworkbench.Scope, c
 					return err
 				}
 				result.MayCreate = true
-				return nil
+				return recordAction(last, false)
 			}
 			complete, err := listingCopyTaskComplete(ctx, *result.Task, reader)
-			if err != nil || !complete {
+			if err != nil {
 				return err
+			}
+			if !complete {
+				return recordAction(last, false)
 			}
 			start = last + 1
 		}
@@ -253,12 +283,14 @@ func (s *Store) claimListingCopy(ctx context.Context, scope aiworkbench.Scope, c
 			if err := s.authorizeListingCopyField(ctx, tx, plan, index, reader); err != nil {
 				return err
 			}
-			if err := tx.Create(&listingCopyClaimRow{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID,
-				CommandKey: commandKey, Position: index, ActionKey: actionKey}).Error; err != nil {
+			if err := recordAction(index, true); err != nil {
 				return err
 			}
 			result = listingCopyClaim{Field: field, MayCreate: true}
 			return nil
+		}
+		if len(claims) > 0 {
+			return recordAction(claims[len(claims)-1].Position, false)
 		}
 		return nil
 	})
@@ -363,7 +395,7 @@ func listingCopyConfirmation(tx *gorm.DB, scope aiworkbench.Scope, p proposalRow
 			return false, aiworkbench.ErrProposalStale
 		}
 		var claim listingCopyClaimRow
-		if err := tx.Where("organization_id=? AND actor_id=? AND command_key=? AND position=?",
+		if err := tx.Where("organization_id=? AND actor_id=? AND command_key=? AND position=? AND is_claim",
 			scope.OrganizationID, scope.ActorID, plan.CommandKey, index).Take(&claim).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return false, aiworkbench.ErrProposalStale

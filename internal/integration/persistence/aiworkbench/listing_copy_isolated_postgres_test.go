@@ -35,11 +35,13 @@ func installIsolatedListingCopyFixture(t *testing.T, db *gorm.DB) {
 		CREATE TABLE ai_workbench.isolated_listing_copy_claims (
 			organization_id text NOT NULL, actor_id text NOT NULL, command_key uuid NOT NULL,
 			position int NOT NULL CHECK (position BETWEEN 0 AND 2), action_key uuid NOT NULL,
-			PRIMARY KEY (organization_id,actor_id,command_key,position),
-			UNIQUE (organization_id,actor_id,action_key),
+			continuation boolean NOT NULL, is_claim boolean NOT NULL,
+			PRIMARY KEY (organization_id,actor_id,action_key),
 			FOREIGN KEY (organization_id,actor_id,command_key)
 				REFERENCES ai_workbench.isolated_listing_copy_plans (organization_id,actor_id,command_key)
 		);
+		CREATE UNIQUE INDEX isolated_listing_copy_one_claim
+			ON ai_workbench.isolated_listing_copy_claims (organization_id,actor_id,command_key,position) WHERE is_claim;
 	`).Error)
 }
 
@@ -227,7 +229,7 @@ func TestIsolatedListingCopyOriginalTaskRecovery(t *testing.T) {
 		require.Equal(t, plan.Fields[1], r.claim.Field)
 	}
 	var claims int64
-	require.NoError(t, db.Model(&listingCopyClaimRow{}).Where("command_key=?", key).Count(&claims).Error)
+	require.NoError(t, db.Model(&listingCopyClaimRow{}).Where("command_key=? AND is_claim", key).Count(&claims).Error)
 	require.EqualValues(t, 1, claims)
 	pending, err := advance(initialKey, false)
 	require.NoError(t, err)
@@ -244,7 +246,8 @@ func TestIsolatedListingCopyOriginalTaskRecovery(t *testing.T) {
 	exec := &listingCopyFixtureExecution{permit: func() bool { return allowed }}
 	service := aiworkbench.Service{Store: store, Execute: exec}
 	// The already claimed field can use the original key after a process reset.
-	resumed, err := advance(uuid.NewString(), true)
+	recoveryKey := uuid.NewString()
+	resumed, err := advance(recoveryKey, true)
 	require.NoError(t, err)
 	require.True(t, resumed.MayCreate)
 	require.Equal(t, plan.Fields[1], resumed.Field)
@@ -268,13 +271,21 @@ func TestIsolatedListingCopyOriginalTaskRecovery(t *testing.T) {
 	require.NoError(t, json.Unmarshal(task.ExecutionRequest, &request))
 	observed = agent.Record{State: agent.State{RunID: uuid.NewString(), Scope: agent.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID},
 		Request: request, Phase: agent.Stopped, StopReason: agent.StopModelUnknown}}
-	notSent, err := advance(uuid.NewString(), true)
+	unknownActionKey := uuid.NewString()
+	notSent, err := advance(unknownActionKey, true)
 	require.NoError(t, err)
 	require.False(t, notSent.MayCreate)
 	require.Equal(t, task.ID, notSent.Task.ID)
 	require.Equal(t, 1, exec.started)
 	// A terminal first Run does not create the next Task, even after reopening.
 	observed.State.Phase, observed.State.StopReason = agent.HumanReviewRequired, ""
+	for _, originalAction := range []string{recoveryKey, unknownActionKey} {
+		replayed, err := advance(originalAction, true)
+		require.NoError(t, err)
+		require.False(t, replayed.MayCreate, "a continue replay must not advance after the original task completes")
+		require.Equal(t, plan.Fields[1], replayed.Field)
+		require.Equal(t, task.ID, replayed.Task.ID)
+	}
 	_, found, err = store.LookupTask(ctx, owner, chat.ID, plan.Fields[2].ProposalID, plan.Fields[2].ExecutionKey)
 	require.NoError(t, err)
 	require.False(t, found)
@@ -296,7 +307,7 @@ func TestIsolatedListingCopyOriginalTaskRecovery(t *testing.T) {
 	require.False(t, readSecond.MayCreate)
 	require.Equal(t, secondTask.ID, readSecond.Task.ID)
 	require.Equal(t, 2, exec.started)
-	require.NoError(t, db.Model(&listingCopyClaimRow{}).Where("command_key=?", key).Count(&claims).Error)
+	require.NoError(t, db.Model(&listingCopyClaimRow{}).Where("command_key=? AND is_claim", key).Count(&claims).Error)
 	require.EqualValues(t, 2, claims)
 	t.Log("one frozen plan, one claim and one original Task per generated field; interrupted creation, completed first Run, and UNKNOWN recovered with the original keys")
 
@@ -317,7 +328,7 @@ func TestIsolatedListingCopyOriginalTaskRecovery(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.claimListingCopy(ctx, owner, chat.ID, otherKey, "member-a", uuid.NewString(), true, readers)
 	require.ErrorIs(t, err, aiworkbench.ErrRevisionMismatch)
-	require.NoError(t, db.Model(&listingCopyClaimRow{}).Where("command_key=?", otherKey).Count(&claims).Error)
+	require.NoError(t, db.Model(&listingCopyClaimRow{}).Where("command_key=? AND is_claim", otherKey).Count(&claims).Error)
 	require.EqualValues(t, 1, claims)
 
 	singleKey := uuid.NewString()
