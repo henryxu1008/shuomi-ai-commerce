@@ -11,6 +11,7 @@ import styles from "./chat-page.module.css";
 const noop = () => {};
 
 export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string };
+type ReviewIdentity = { id: string; kind?: string; agentRunId?: string };
 
 export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onLocked }: {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
@@ -24,6 +25,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   const { roles, permissions } = useWorkbenchContext();
   const [opened, setOpened] = useState(false);
   const [outsideTaskVerifiedAt, setOutsideTaskVerifiedAt] = useState<number>();
+  const [heldReview, setHeldReview] = useState<ReviewIdentity>();
   const setLocked = useCallback((locked: boolean) => onLocked({ proposalId, taskId, messageId, reviewId }, locked),
     [onLocked, proposalId, taskId, messageId, reviewId]);
   const unlock = useCallback(() => setLocked(false), [setLocked]);
@@ -43,27 +45,43 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     if (opened && outsidePage) verifyOriginalTask();
   }, [opened, outsidePage, verifyOriginalTask]);
   const task = taskQuery.data?.task;
-  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>查看商品建议</Button>;
-  if (taskQuery.isPending || (!locked && taskQuery.isFetching)) return <p role="status">正在读取商品建议…</p>;
-  if ((!outsidePage && taskQuery.isError) || !task?.projectionAvailable || task.scopeUnavailable || task.historyUnavailable ||
-    task.id !== taskId || task.proposalId !== proposalId || task.conversationId !== conversationId ||
-    (reviewId ? task.reviewId !== reviewId : task.chatOrigin?.messageId !== messageId)) {
-    return <p role="status">当前无法在会话中查看商品建议，请打开原任务。</p>;
+  const taskReadable = !taskQuery.isError && task?.projectionAvailable && !task.scopeUnavailable && !task.historyUnavailable &&
+    task.id === taskId && task.proposalId === proposalId && task.conversationId === conversationId &&
+    (reviewId ? task.reviewId === reviewId : task.chatOrigin?.messageId === messageId);
+  const liveReview = taskReadable && task.reviewId ? {id:task.reviewId, kind:task.kind, agentRunId:task.agentRunId} : undefined;
+  const sessionReview = heldReview ?? liveReview;
+  // Keep only the identity needed to host an unresolved Review session. A
+  // fresh Task read must still authorize that exact session before any retry.
+  const liveSessionMatches = sessionReview && liveReview?.id === sessionReview.id &&
+    liveReview.kind === sessionReview.kind && liveReview.agentRunId === sessionReview.agentRunId;
+  const taskUnverified = !liveSessionMatches || taskQuery.isFetching ||
+    (outsidePage && outsideTaskVerifiedAt !== historyReadAt);
+  function setSessionLocked(value: boolean) {
+    if (value && sessionReview) setHeldReview(sessionReview);
+    else setHeldReview(undefined);
+    setLocked(value);
   }
-  if (!task.reviewId) return <p role="status">原任务暂无可查看的商品审核记录。</p>;
-  const outsideTaskUnverified = outsidePage && (outsideTaskVerifiedAt !== historyReadAt || taskQuery.isFetching || taskQuery.isError);
+  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>查看商品建议</Button>;
+  if (!heldReview && (taskQuery.isPending || taskQuery.isFetching)) return <p role="status">正在读取商品建议…</p>;
+  if (!sessionReview) {
+    if (!taskReadable) return <p role="status">当前无法在会话中查看商品建议，请打开原任务。</p>;
+    return <p role="status">原任务暂无可查看的商品审核记录。</p>;
+  }
+  const recoveryOnly = outsidePage || Boolean(heldReview && taskUnverified);
+  const checkingOriginalTask = (outsidePage || heldReview) && taskUnverified;
+  const retryOriginalTask = checkingOriginalTask && !taskQuery.isFetching && !liveSessionMatches;
   return <section aria-label="商品建议审核" className={styles.messageReview}>
     {!outsidePage && <Button type="button" variant="ghost" disabled={locked} onClick={() => setOpened(false)}>收起商品建议</Button>}
-    {outsideTaskUnverified && <p role="status">{taskQuery.isError ? "暂时无法核对原任务。" : "正在重新核对原任务。"}</p>}
-    {outsidePage && taskQuery.isError && <Button variant="outline" onClick={verifyOriginalTask}>重新读取原任务</Button>}
-    <ProposalSession key={task.reviewId} proposalId={task.reviewId} userId={scope.userId} organizationId={scope.organizationId}
+    {checkingOriginalTask && <p role="status">{retryOriginalTask ? "暂时无法核对原任务。" : "正在重新核对原任务。"}</p>}
+    {retryOriginalTask && <Button variant="outline" onClick={verifyOriginalTask}>重新读取原任务</Button>}
+    <ProposalSession key={sessionReview.id} proposalId={sessionReview.id} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
-      interactionLocked={recheckingHistory || outsideTaskUnverified} recoveryOnly={outsidePage}
-      onLocked={setLocked} onDenied={noop} onChanged={noop}
+      interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly}
+      onLocked={setSessionLocked} onDenied={noop} onChanged={noop}
       acceptsProposal={proposal => {
-        if (proposal.policy === "title-review-v1") return task.kind === "product.title.optimize";
+        if (proposal.policy === "title-review-v1") return sessionReview.kind === "product.title.optimize";
         const selection = proposal.content.selection;
-        return task.kind === "product.content.localize" && proposal.execution.runId === task.agentRunId &&
+        return sessionReview.kind === "product.content.localize" && proposal.execution.runId === sessionReview.agentRunId &&
           Boolean(selection.title || selection.sellingPoints) && !selection.description && !selection.seoKeywords;
       }} />
   </section>;

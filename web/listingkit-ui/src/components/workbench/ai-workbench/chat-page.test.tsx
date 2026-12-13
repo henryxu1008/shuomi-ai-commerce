@@ -50,7 +50,9 @@ it.each([
   {result:"organization changed", status:409, code:"ORGANIZATION_CONTEXT_CHANGED", notice:"企业上下文已变化"},
   {result:"unknown response", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实"},
   {result:"original moved off page", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实"},
-])("reads the original Review by task identity, without guessing from matching reply text ($result)", async ({result,status,code,notice}) => {
+  {result:"frozen scope temporarily unavailable", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实", unavailable:"scopeUnavailable"},
+  {result:"history temporarily unavailable", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实", unavailable:"historyUnavailable"},
+])("reads the original Review by task identity, without guessing from matching reply text ($result)", async ({result,status,code,notice,unavailable}) => {
   const taskId = "22222222-2222-4222-8222-222222222222";
   const reviewId = "12345678-1234-4234-8234-123456789abc";
   const reply = {ConversationID:conversationId, Author:"ASSISTANT", Content:"同一段回复", CreatedAt:conversation.CreatedAt};
@@ -61,17 +63,23 @@ it.each([
   ];
   const product = { ...conversation, businessScope:{version:"workbench-scope-v1", kind:"general"} };
   let anotherTabSentMessage = false;
-  const originalOutsidePage = result === "original moved off page";
+  const originalOutsidePage = result === "original moved off page" || Boolean(unavailable);
+  let taskUnavailable = false;
   const newMessages = Array.from({length:originalOutsidePage ? 50 : 1}, (_, index) => ({
     ...messages[0], ID:`66666666-6666-4666-8666-${String(index).padStart(12,"0")}`,
     Sequence:index+4, Content:index === 0 ? "另一标签页的新消息" : "更多消息",
   }));
-  fixture.request.mockImplementation(async ({route}) => route === "task-read" ? {task:{
+  fixture.request.mockImplementation(async ({route}) => route === "task-read" ? {task:taskUnavailable && unavailable ? {
+    id:taskId, [unavailable]:true,
+  } : {
     id:taskId, proposalId:result === "different proposal" ? reviewId : operationId, conversationId, kind:"product.title.optimize", reviewId,
     projectionAvailable:true, chatOrigin:{messageId:messages[0].ID, before:2},
   }} : {conversation:product, messages:anotherTabSentMessage ? (originalOutsidePage ? newMessages : [...messages,...newMessages]) : messages,
     proposals:[{id:operationId, digest:"a".repeat(64), kind:"product.title.optimize", sourceSequence:1,
-    confirmedTaskId:taskId, goalSummary:"原标题方案", humanReviewRequired:true, detailsAvailable:true, titleProfileReady:true, executionAuthorized:true}], before:""});
+    confirmedTaskId:taskId, goalSummary:"原标题方案", humanReviewRequired:true, detailsAvailable:true, titleProfileReady:true, executionAuthorized:true}], before:"",
+    contentReviewLinks:unavailable && !anotherTabSentMessage ? [{
+      assistantMessageId:messages[1].ID, proposalId:operationId,taskId,reviewId,
+    }] : undefined});
   const writes: (string | null)[] = [];
   const fetchReview = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/decisions") && status) {
@@ -85,14 +93,16 @@ it.each([
   vi.stubGlobal("fetch", fetchReview);
   try {
     render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
-    const source = (await screen.findByText("核对原标题")).parentElement!;
-    expect(within(source).getByRole("link", {name:"查看已确认任务"})).toHaveAttribute("href", `/workbench/ai/tasks/${taskId}`);
+    const request = (await screen.findByText("核对原标题")).parentElement!;
+    expect(within(request).getByRole("link", {name:"查看已确认任务"})).toHaveAttribute("href", `/workbench/ai/tasks/${taskId}`);
+    const source = unavailable ? screen.getAllByText("同一段回复")[0].parentElement!.parentElement! : request;
     fireEvent.click(within(source).getByRole("button", {name:"查看商品建议"}));
     if (result !== "different proposal") {
       expect(await within(source).findByText("Suggested title")).toBeVisible();
       expect(fetchReview).toHaveBeenCalledWith(`/api/product/text-proposals/${reviewId}`, expect.objectContaining({method:"GET"}));
       for (const message of screen.getAllByText("同一段回复")) {
-        expect(within(message.parentElement!.parentElement!).queryByText("Suggested title")).not.toBeInTheDocument();
+        const reply = message.parentElement!.parentElement!;
+        if (reply !== source) expect(within(reply).queryByText("Suggested title")).not.toBeInTheDocument();
       }
       if (notice) {
         fireEvent.click(within(source).getByRole("button",{name:"接受提案"}));
@@ -101,6 +111,7 @@ it.each([
         expect(writes).toHaveLength(1);
         if (status === 502) {
           anotherTabSentMessage = true;
+          taskUnavailable = Boolean(unavailable);
           await act(async () => window.dispatchEvent(new Event("focus")));
           expect(await screen.findByText("另一标签页的新消息")).toBeVisible();
           expect(screen.getByRole("button",{name:/^刷新$/})).toBeDisabled();
@@ -111,6 +122,13 @@ it.each([
             expect(fixture.request.mock.calls.filter(([request])=>request.route==="task-read")).toHaveLength(2);
           }
           const recover = await within(source).findByRole("button",{name:"核实本次操作"});
+          if (unavailable) {
+            const retry = await within(source).findByRole("button",{name:"重新读取原任务"});
+            expect(recover).toBeDisabled();
+            expect(fetchReview.mock.calls.filter(([url])=>url.endsWith("/decisions"))).toHaveLength(1);
+            taskUnavailable = false;
+            fireEvent.click(retry);
+          }
           await waitFor(()=>expect(recover).toBeEnabled());
           fireEvent.click(recover);
           await waitFor(()=>expect(writes).toEqual([expect.any(String),writes[0]]));
