@@ -39,6 +39,7 @@ type PlatformChannels struct {
 	OpenAIResponsesRegistration       bool
 	GRSaiResponsesRegistration        bool
 	PlatformGRSaiImageRegistration    bool
+	IsolatedPlatformTextDefault       bool
 
 	// The approval target is injected by the trusted composition. Current startup leaves it unset.
 	BailianAcquisitionTitleApprovalTarget *d.BailianAcquisitionTitleApproval

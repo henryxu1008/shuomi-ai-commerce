@@ -1,0 +1,170 @@
+package routeconfiguration
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+)
+
+func (s *PlatformChannels) readPlatformTextDefault(ctx context.Context) (d.Revision, error) {
+	if s == nil || !s.IsolatedPlatformTextDefault || s.Reader == nil || ctx == nil || ctx.Err() != nil {
+		return d.Revision{}, d.ErrUnavailable
+	}
+	scope := d.PlatformTextDefaultScope()
+	rev, err := s.Reader.Current(ctx, scope)
+	if err != nil {
+		return d.Revision{}, err
+	}
+	p := rev.Payload.PlatformTextDefault
+	if rev.Scope != scope || rev.SchemaVersion != 1 || !d.ValidFact(rev.ID, 128) || rev.ID == d.NoRevision ||
+		p == nil || !credential.IsRegisteredConnection(p.Profile.ConnectionID) {
+		return d.Revision{}, d.ErrUnavailable
+	}
+	return rev, nil
+}
+
+// CheckLegacyTextConnection denies access to the protected connection even
+// when a different legacy binding or an older credential revision names it.
+func (s *PlatformChannels) CheckLegacyTextConnection(ctx context.Context, owner, connection string) error {
+	if s == nil || !s.IsolatedPlatformTextDefault || owner != credential.PlatformOwner {
+		return nil
+	}
+	rev, err := s.readPlatformTextDefault(ctx)
+	if err != nil {
+		return err
+	}
+	if connection == rev.Payload.PlatformTextDefault.Profile.ConnectionID {
+		return d.ErrNeedsConfiguration
+	}
+	return nil
+}
+
+// ReadPlatformTextTitle is the metadata-only projection for the authorized
+// ordinary Chat acquisition-title consumer. Callers supply the trusted tenant.
+func (s *PlatformChannels) ReadPlatformTextTitle(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
+	profile, policy, _, err := s.platformTextTitle(ctx, org)
+	return profile, policy, err
+}
+
+func (s *PlatformChannels) platformTextTitle(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, credential.Metadata, error) {
+	stopped := func(err error) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, credential.Metadata, error) {
+		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, credential.Metadata{}, err
+	}
+	if s == nil || !s.IsolatedPlatformTextDefault || s.Catalog == nil || s.Catalog.Prices == nil || s.Catalog.Managed == nil ||
+		s.Catalog.Managed.Registrations == nil || s.Catalog.Managed.Metadata == nil {
+		return stopped(d.ErrUnavailable)
+	}
+	chosen, err := d.ReadEnterpriseTextChoice(ctx, s.Reader, org)
+	if err != nil {
+		return stopped(err)
+	}
+	rev, err := s.readPlatformTextDefault(ctx)
+	if err != nil {
+		return stopped(err)
+	}
+	ref := d.PlatformTextDefaultReference(rev.ID)
+	pub := rev.Payload.PlatformTextDefault
+	if chosen != (d.ModelBindingReference{}) && chosen != ref {
+		if err := s.qualifyExplicitPlatformTextTitle(ctx, org, chosen, pub); err != nil {
+			return stopped(err)
+		}
+		ref = chosen
+	}
+	scope := d.PlatformTextTitleScope(org)
+	grantRev, err := s.Reader.Current(ctx, scope)
+	if err != nil {
+		return stopped(err)
+	}
+	now := s.Catalog.now()
+	grant := grantRev.Payload.PlatformTextTitleGrant
+	if grantRev.Scope != scope || grantRev.SchemaVersion != 1 ||
+		!d.ValidFact(grantRev.ID, 128) || grantRev.ID == d.NoRevision ||
+		grant == nil || !grant.Enabled || grant.Model != ref || grant.PublicationRevision != rev.ID || !now.Before(grant.ValidUntil) {
+		return stopped(d.ErrNeedsConfiguration)
+	}
+	wire := pub.Profile
+	if !pub.Enabled || !now.Before(pub.ValidUntil) || !pub.Policy.Valid() || pub.Policy.MaxInFlight != 1 ||
+		!d.ValidFact(pub.PriceID, 64) || wire.AdapterPolicyVersion != governed.BailianResponsesPolicy ||
+		wire.PromptVersion != "" || wire.OutputSchemaVersion != "" {
+		return stopped(d.ErrNeedsConfiguration)
+	}
+	wire.PromptVersion, wire.OutputSchemaVersion = agentconfig.BailianScopedContentPromptVersion, agentconfig.ContentActionVersion
+	// Both a publication change and this enterprise's grant change invalidate a frozen send.
+	wire.RoutingPolicyVersion = governed.EndpointIdentityDigest(rev.ID + "\x00" + grantRev.ID)
+	profile := wire
+	profile.AdapterPolicyVersion = agentconfig.BailianNativeTitlePolicy
+	if !agentconfig.BailianNativeTitleProfile(profile) || !governed.ValidRouteProfile(wire, aicapability.OperationProductContentDecision) {
+		return stopped(d.ErrNeedsConfiguration)
+	}
+	managed := s.Catalog.Managed
+	reg, err := managed.Registrations.Registration(ctx, credential.PlatformOwner, profile.ConnectionID)
+	if err != nil || reg.OrganizationID != credential.PlatformOwner || reg.ConnectionID != profile.ConnectionID ||
+		reg.Template != credential.BailianResponsesTemplate {
+		return stopped(d.ErrNeedsConfiguration)
+	}
+	meta, err := managed.Metadata.Metadata(ctx, credential.PlatformOwner, profile.ConnectionID)
+	if err != nil || !matchesPlatformTextMetadata(meta, profile, pub.Policy) {
+		return stopped(d.ErrNeedsConfiguration)
+	}
+	tariff, err := s.bailianAcquisitionTitleTariff(ctx, pub.PriceID, profile)
+	if err != nil || tariff != profile.OfficialTariff {
+		return stopped(d.ErrNeedsConfiguration)
+	}
+	return profile, pub.Policy, meta, nil
+}
+
+// An explicit enterprise choice must name the currently qualified publication
+// for this protected model. Other models and payer identities are outside this
+// title-only admission, even if they can run in other business contexts.
+func (s *PlatformChannels) qualifyExplicitPlatformTextTitle(ctx context.Context, org string, ref d.ModelBindingReference, pub *d.PlatformTextDefault) error {
+	connection := d.PlatformConnection(ref.ID)
+	if connection != pub.Profile.ConnectionID {
+		return d.ErrNeedsConfiguration
+	}
+	channel, _, err := s.read(ctx, connection)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(channel.TextModels, func(model d.PlatformTextModel) bool {
+		return model.Reference(connection) == ref && model.Model == pub.Profile.ModelID &&
+			model.PriceID == pub.PriceID && slices.Contains(model.Organizations, org)
+	}) {
+		return d.ErrNeedsConfiguration
+	}
+	return nil
+}
+
+func matchesPlatformTextMetadata(meta credential.Metadata, profile aicapability.ModelProfile, policy aicapability.SharedPlatformSendPolicy) bool {
+	return meta.OrganizationID == credential.PlatformOwner && meta.ConnectionID == profile.ConnectionID &&
+		meta.Reference == profile.CredentialVersion && meta.Enabled && meta.KeyPresent &&
+		meta.Provider == credential.BailianResponsesProvider && meta.Channel == credential.BailianResponsesChannel &&
+		meta.Region == credential.BailianResponsesRegion && meta.Account == policy.Account &&
+		governed.ValidAdapterEndpoint(governed.AdapterBailianResponses, meta.BaseURL) &&
+		governed.EndpointIdentityDigest(meta.BaseURL) == profile.EndpointIdentityDigest
+}
+
+// ResolvePlatformTextTitle is called only by the original authorized native
+// title consumer. Execute with its frozen profile, including both revisions.
+func (s *PlatformChannels) ResolvePlatformTextTitle(ctx context.Context, input aicapability.TextInputIdentity, credentials credential.SecretReader) (governed.QualifiedRoute, error) {
+	if credentials == nil || input.Operation != aicapability.OperationProductContentDecision ||
+		!d.ValidFact(input.ActorID, 128) || !d.ValidFact(input.MemberID, 128) ||
+		!d.ValidFact(input.BusinessTaskID, 128) || !d.ValidFact(input.AgentRunID, 128) || !d.ValidFact(input.InvocationID, 128) {
+		return governed.QualifiedRoute{}, governed.ErrNotDispatched
+	}
+	profile, policy, meta, err := s.platformTextTitle(ctx, input.OrganizationID)
+	if err != nil || profile != input.Profile {
+		return governed.QualifiedRoute{}, governed.ErrNotDispatched
+	}
+	secret, err := credentials.Resolve(ctx, credential.PlatformOwner, profile.ConnectionID, profile.CredentialVersion)
+	if err != nil || !matchesPlatformTextMetadata(secret.Metadata, profile, policy) ||
+		secret.Metadata != meta || strings.TrimSpace(secret.APIKey) == "" {
+		return governed.QualifiedRoute{}, governed.ErrNotDispatched
+	}
+	return governed.QualifiedRoute{CredentialOwner: credential.PlatformOwner, Profile: profile, Endpoint: meta.BaseURL, APIKey: secret.APIKey}, nil
+}

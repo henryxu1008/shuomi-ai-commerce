@@ -17,7 +17,8 @@ func newProductTextRouteResolver(cfg ProductAgentDependencies, policies map[gove
 	if current == nil {
 		current = unavailableSharedTextReader{}
 	}
-	return governed.NewManagedOrganizationRouteResolver(cfg.ChannelCredentials, workbenchPilotTextReader{current: current, platform: cfg.PlatformChannels, imageTrial: cfg.ImagePlanningTrial, imageTrialPolicy: cfg.ImagePlanningTrialPolicy})
+	reader := workbenchPilotTextReader{current: current, platform: cfg.PlatformChannels, imageTrial: cfg.ImagePlanningTrial, imageTrialPolicy: cfg.ImagePlanningTrialPolicy}
+	return governed.NewManagedOrganizationRouteResolver(cfg.ChannelCredentials, protectedLegacyTextReader{reader: reader, platform: cfg.PlatformChannels})
 }
 
 type descriptionPilotScopeKey struct{}
@@ -135,4 +136,17 @@ type unavailableSharedTextReader struct{}
 
 func (unavailableSharedTextReader) ReadPolicy(context.Context, governed.RouteKey) (governed.RoutePolicy, error) {
 	return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+}
+
+type protectedLegacyTextReader struct {
+	reader   governed.RoutePolicyReader
+	platform *qualified.PlatformChannels
+}
+
+func (r protectedLegacyTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+	policy, err := r.reader.ReadPolicy(ctx, key)
+	if err == nil {
+		err = r.platform.CheckLegacyTextConnection(ctx, policy.CredentialOwner, policy.Profile.ConnectionID)
+	}
+	return policy, err
 }
