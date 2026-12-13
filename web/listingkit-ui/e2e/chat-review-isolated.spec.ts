@@ -1,10 +1,18 @@
 import { createHash } from "node:crypto";
 import { encode } from "@auth/core/jwt";
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext } from "@playwright/test";
 import { contentProposalFixture } from "../src/test/product-content-review-fixture";
 
 const secret = "codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE !== "1" || process.env.AUTH_SECRET !== secret, "requires the isolated synthetic UI fixture");
+
+async function signIn(context:BrowserContext,origin:string) {
+    const namespace = createHash("sha256").update(JSON.stringify([origin, "https://chat-compose.invalid", "chat-compose-fixture"])).digest("hex").slice(0,32);
+    const name = `shuomi.${namespace}.session-token`;
+    const token = await encode({secret, salt:name, maxAge:600, token:{accessToken:"synthetic-chat-review", expiresAt:Math.floor(Date.now()/1000)+600,
+      identityVersion:3, identity:{tenantId:"org", userId:"user", userType:"zitadel", roles:[]}}});
+    await context.addCookies([{name,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
+}
 
 for (const width of [1440, 390]) {
   test(`reads and explicitly applies the original product Review from Chat at ${width}px`, async ({page, context, baseURL}, testInfo) => {
@@ -20,11 +28,7 @@ for (const width of [1440, 390]) {
     const selection = width === 1440 ? {targetLanguage:"en-US", title:true} : {targetLanguage:"en-US", sellingPoints:true};
     const before = width === 1440 ? fixture.content.before.slice(0, 1) : [{field:"selling_points", value:JSON.stringify(["Original fact"])}];
     const after = width === 1440 ? fixture.content.after.slice(0, 1) : [{field:"selling_points", value:JSON.stringify(["First supported fact", "Second supported fact"])}];
-    const namespace = createHash("sha256").update(JSON.stringify([origin, "https://chat-compose.invalid", "chat-compose-fixture"])).digest("hex").slice(0,32);
-    const name = `shuomi.${namespace}.session-token`;
-    const token = await encode({secret, salt:name, maxAge:600, token:{accessToken:"synthetic-chat-review", expiresAt:Math.floor(Date.now()/1000)+600,
-      identityVersion:3, identity:{tenantId:"org", userId:"user", userType:"zitadel", roles:[]}}});
-    await context.addCookies([{name,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
+    await signIn(context,origin);
     await page.setViewportSize({width,height:900});
     const writes: {action: string; key: string|undefined; revision: string}[] = [];
     const otherPosts: string[] = [];
@@ -148,6 +152,7 @@ for (const width of [1440, 390]) {
       await expect(card.getByText(adoptedVersion,{exact:true})).toBeVisible();
       await source.getByRole("button",{name:"查看刊登"}).click();
       const listing = page.getByRole("dialog",{name:"核对商品刊登"});
+      await listing.getByText("商品资料记录").click();
       await expect(listing.getByText(adoptedVersion,{exact:true})).toBeVisible();
     } else {
       await expect(card.getByText("已接受，待应用",{exact:true})).toBeVisible();
@@ -157,5 +162,65 @@ for (const width of [1440, 390]) {
     expect(writes.every(write=>Boolean(write.key))).toBe(true);
     expect(otherPosts).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+for (const width of [1440,390]) {
+  test(`reopens a published listing and checks status without a new submission at ${width}px`,async({page,context,baseURL})=>{
+    const origin=baseURL!, date="2026-12-10T00:00:00Z";
+    await signIn(context,origin);
+    await page.setViewportSize({width,height:844});
+    const [conversation,sourceId,storeId,itemId,receiptId,recordId,preparationId]=Array.from({length:7},()=>crypto.randomUUID());
+    const productId="gid://shopify/Product/55", publicationId="gid://shopify/Publication/77";
+    const receipt={sourceId,storeId,receiptId,recordId,observedAt:date,shopify:{id:productId,status:"DRAFT",media:["PROCESSING"]}};
+    const base="/api/workbench/supply-preparations";
+    const sourcePath=base+"/sources/"+sourceId;
+    const conversationPath="/api/workbench/chat/conversations/"+conversation;
+    const writes:string[]=[];
+    let unavailable=false;
+    await page.route("**/*",route=>{
+      const request=route.request(), {origin:host,pathname:path}=new URL(request.url());
+      if(host!==origin) return route.abort();
+      if(!path.startsWith("/api/")) return route.continue();
+      const json=(json:unknown,status=200)=>route.fulfill({json,status});
+      if(path===base+"/shopify-channel/result") return unavailable ? json({code:"DEPENDENCY_UNAVAILABLE"},502) :
+        json({sourceId,storeId,receiptId,productId,publicationId,active:true,observed:true,published:true,canContinue:false});
+      if(request.method()!=="GET") writes.push(path);
+      if(path==="/api/workbench/context") return json({
+        user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"UNAVAILABLE",
+        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.supply.read","workbench.listing.submit"],
+          capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}],
+      });
+      if(path===conversationPath) return json({
+        conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
+          MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        messages:[],proposals:[],before:"",listingAvailable:true,
+      });
+      if(path===conversationPath+"/listing") return json({revision:1,reference:{itemId,sourceId,storeId,preparationId}});
+      if(path==="/api/workbench/stores") return json({items:[],pagination:{page:1,pageSize:100,total:0}});
+      if(path===base) return json({items:[],total:0});
+      if(path===sourcePath) return json({source:{id:sourceId,preparationId,collectionItemId:itemId,collectionRevision:1,
+        source:{kind:"own",productKey:"tray",publicationId:itemId,version:"1"}},product:{title:"Two-Tone Desk Tray"},images:[]});
+      if(path===sourcePath+"/targets/"+storeId) return json({code:"NOT_FOUND"},404);
+      if(path===sourcePath+"/publications/"+storeId) return json(receipt);
+      if(path===sourcePath+"/publications/"+storeId+"/status/"+receiptId) return json({...receipt,
+        shopifyStatus:{id:productId,status:"ACTIVE",media:["READY"]},shopifyAdminUrl:"https://demo.myshopify.com/admin/products/55"});
+      return json({});
+    });
+    await page.goto("/workbench/ai/chat/"+conversation);
+    const result=page.getByRole("region",{name:"刊登结果"});
+    await expect(result.getByText("已发布到在线商店")).toBeVisible({timeout:15000});
+    await expect(page.getByRole("heading",{name:"Two-Tone Desk Tray"})).toBeVisible();
+    await expect(page.getByText(/图片正在处理|已创建 Shopify 草稿|开始讨论|只读会话/)).toHaveCount(0);
+    await result.getByText("刊登记录").click();
+    await expect(result.getByText("Shopify 商品编号 55")).toBeVisible();
+    unavailable=true;
+    await result.getByRole("button",{name:"查看最新状态"}).click();
+    await expect(result.getByText("发布结果待确认")).toBeVisible();
+    await expect(page.getByRole("button",{name:/核对发布|确认发布/})).toHaveCount(0);
+    await expect(result.getByRole("link",{name:"查看 Shopify 后台"})).toHaveAttribute("href","https://demo.myshopify.com/admin/products/55");
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(writes).toEqual([]);
   });
 }

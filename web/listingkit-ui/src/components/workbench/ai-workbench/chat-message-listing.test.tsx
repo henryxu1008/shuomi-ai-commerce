@@ -1,6 +1,7 @@
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {parseAIWorkbenchResponse} from "@/lib/contracts/ai-workbench";
+import {listTargetIntents,saveTargetIntent} from "@/lib/api/chat-listing-intent";
 import {ChatMessageListing} from "./chat-message-listing";
 
 const fixture = vi.hoisted(()=>{
@@ -8,7 +9,7 @@ const fixture = vi.hoisted(()=>{
   return {
     scope:{userId:"operator",organizationId:"merchant"},
     conversation:id(1),first:id(2),second:id(3),itemId:id(4),storeId:id(5),sourceId:id(6),draftId:id(7),targetId:id(8),
-    record:vi.fn(),rules:vi.fn(),inventory:vi.fn(),request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),
+    record:vi.fn(),rules:vi.fn(),inventory:vi.fn(),request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),readCommand:vi.fn(),
   };
 });
 
@@ -19,6 +20,7 @@ vi.mock("@/lib/api/workbench-stores",()=>({
 vi.mock("@/lib/api/supply-chain",()=>({
   listSupplyPreparations:fixture.preparations,listSupplySources:fixture.sources,previewUploadPlan:vi.fn(),readSupplyPreparation:vi.fn(),readUploadPlan:vi.fn(),
   readSupplyPublication:fixture.existing,previewShopifyChannel:fixture.preview,
+  readSupplyCommand:fixture.readCommand,
   readSupplyTargetRecord:fixture.record,shopifySupplyRules:fixture.rules,supplyInventory:fixture.inventory,
   readSupplySource:()=>Promise.resolve({source:{id:fixture.sourceId,collectionItemId:fixture.itemId},product:{title:"Steel thermal tray"}}),
   readSupplySavedTarget:()=>Promise.resolve({
@@ -31,7 +33,7 @@ vi.mock("../listing/shopify-draft",async load=>{
   return {
     ShopifyDraftEditor:(props:Parameters<typeof actual.ShopifyDraftEditor>[0])=>
       "previewOnly" in props && props.previewOnly ? <actual.ShopifyDraftEditor {...props}/> :
-        <button onClick={()=>props.command?.execute("save-target",{effectiveVersion:"7"})}>保存价格和图片</button>,
+        <button onClick={()=>props.command?.execute("save-target",{sourceId:fixture.sourceId,storeId:fixture.storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"USD",prices:["12.50"]}})}>保存价格和图片</button>,
     ShopifyDraftResult:()=> <p>原 Shopify 草稿</p>,
   };
 });
@@ -49,12 +51,14 @@ const channel = {productId:draft.shopify.id,published:true,active:true};
 const path = (id:string)=>`chat/conversations/${conversation}/listing/messages/${id}`;
 
 function open(message:string,onClose=vi.fn()){
-  return render(<ChatMessageListing scope={scope} conversation={conversation} message={message} authorizationKey="merchant/member"
+  return render(<ChatMessageListing scope={scope} conversation={conversation} message={message} memberId="member" authorizationKey="merchant/member"
     canManage canSubmit onClose={onClose} onChanged={vi.fn()}/>);
 }
 
 beforeEach(()=>{
+  localStorage.clear();
   vi.clearAllMocks();
+  fixture.readCommand.mockResolvedValue({record:{id:fixture.targetId}});
   fixture.request.mockReset();
   fixture.preparations.mockResolvedValue({items:[]});
   fixture.sources.mockResolvedValue({items:[]});
@@ -62,20 +66,201 @@ beforeEach(()=>{
   HTMLDialogElement.prototype.showModal = function(){this.setAttribute("open","");};
   HTMLDialogElement.prototype.close = function(){this.removeAttribute("open");};
 });
+
+it("does not accept another window's target receipt as this request",async()=>{
+  const preparationId="983b4bfd-4541-4e71-bb2a-000000000090";
+  let posted=false,key="";
+  fixture.request.mockImplementation(async (input:{method:string;path:string;key?:string})=>{
+    if(input.path.endsWith("/target-check"))return {state:"complete",targetId};
+    if(input.method==="POST") {posted=true;throw Object.assign(new Error("unknown"),{code:"OUTCOME_UNKNOWN"});}
+    return {...selection,preparationId,...(posted?{targetId,stages:["target"],targetStage:{key,digest:"a".repeat(64),version:"7"}}:{})};
+  });
+  fixture.readCommand.mockResolvedValue({record:{id:second}});
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  key=fixture.request.mock.calls.find(([input])=>input.path.endsWith("/target"))?.[0].key ?? "";
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByText("价格和图片保存结果待核实。")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"核对 Shopify 草稿资料"})).toBeNull();
+  expect(fixture.readCommand).toHaveBeenCalledWith(expect.objectContaining({route:"save-target",key:expect.any(String)}),expect.any(AbortSignal));
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+});
 afterEach(cleanup);
+
+it("reopens the editor after an explicit pre-write rejection and allows a new manual save", async () => {
+  const owner = {...scope, memberId:"member", conversation, message:first};
+  const otherOwner = {...owner, message:second};
+  const otherIntent = {
+    version:1 as const, ...otherOwner, key:"983b4bfd-4541-4e71-bb2a-000000000091",
+    command:{sourceId,storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"USD",prices:["12.50"]}},
+  };
+  saveTargetIntent(otherIntent);
+  fixture.request.mockImplementation(async (input:{method:string}) => {
+    if(input.method==="POST") throw Object.assign(new Error("invalid"),{code:"INVALID_REQUEST",commandAccepted:false});
+    return selection;
+  });
+  const workspace = open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("价格和图片未保存。请按店铺当前币种核对售价后重新保存。");
+  expect(screen.getByRole("button",{name:"保存价格和图片"})).toBeVisible();
+  expect(listTargetIntents(owner)).toEqual([]);
+  expect(listTargetIntents(otherOwner)).toEqual([otherIntent]);
+  const writes = () => fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"));
+  expect(writes()).toHaveLength(1);
+  workspace.unmount();
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  expect(writes()).toHaveLength(1);
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  await screen.findByRole("alert");
+  expect(writes()).toHaveLength(2);
+  expect(writes()[0][0].key).not.toBe(writes()[1][0].key);
+});
+
+it("keeps an unproven invalid response pending on reopen", async () => {
+  fixture.request.mockImplementation(async (input:{method:string;path:string}) => {
+    if(input.path.endsWith("/target-check")) return {state:"pending"};
+    if(input.method==="POST") throw Object.assign(new Error("invalid"),{code:"INVALID_REQUEST"});
+    return selection;
+  });
+  const workspace = open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  await screen.findByText("价格和图片保存结果待核实。");
+  workspace.unmount();
+  open(first);
+  expect(await screen.findByText("价格和图片保存结果待核实。")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"保存价格和图片"})).toBeNull();
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+});
+
+it("sends the target key once even when saving is clicked again while the request is in flight", async () => {
+  let rejectSave!: (reason: Error) => void;
+  const pendingSave = new Promise((_,reject)=>{rejectSave=reject;});
+  fixture.request.mockImplementation(async (input:{method:string}) => input.method==="POST" ? pendingSave : selection);
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  const save = await screen.findByRole("button",{name:"保存价格和图片"});
+  fireEvent.click(save);
+  fireEvent.click(save);
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+  rejectSave(Object.assign(new Error("invalid"),{code:"INVALID_REQUEST",commandAccepted:false}));
+  await screen.findByText(/价格和图片未保存/);
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+});
+
+it("does not send a price save if the recovery record cannot be stored",async()=>{
+  fixture.request.mockResolvedValue(selection);
+  const denied=vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw new Error("storage unavailable")});
+  try {
+    open(first);
+    fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+    fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+    await screen.findByRole("alert");
+    expect(fixture.request.mock.calls.filter(([input])=>input.method==="POST")).toHaveLength(0);
+    expect(screen.getByRole("button",{name:"保存价格和图片"})).toBeVisible();
+  } finally {denied.mockRestore();}
+});
+
+it.each([false,true])("resolves only the losing window while preserving the other request (winner complete=%s)",async completed=>{
+  const owner={...scope,memberId:"member",conversation,message:first};
+  const key="983b4bfd-4541-4e71-bb2a-000000000091",winner="983b4bfd-4541-4e71-bb2a-000000000092";
+  const command={sourceId,storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"USD",prices:["12.50"]}};
+  saveTargetIntent({version:1,...owner,key,command});
+  fixture.request.mockImplementation(async (input:{path:string})=> input.path.endsWith("/target-check")?
+    {state:"superseded"}:{...selection,stages:["target"],targetStage:{key:winner,digest:"a".repeat(64),version:"7"},...(completed?{targetId}:{})});
+  open(first);
+  expect(await screen.findByText(/本次价格保存未生效/)).toBeVisible();
+  expect(listTargetIntents(owner)).toEqual([]);
+  if(!completed)expect(screen.getByText("价格和图片保存结果待核实。")).toBeVisible();
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(0);
+});
 
 it("saves the price and images for the selected message and returns to that message",async()=>{
   const onClose=vi.fn();
-  fixture.request.mockImplementation(async (input:{method:string})=> input.method==="POST"?
-    {...selection,targetId,stages:["target"]}:selection);
+  let key="";
+  fixture.request.mockImplementation(async (input:{method:string;path:string;key?:string})=>{
+    if(input.path.endsWith("/target-check"))return {state:"complete",targetId};
+    if(input.method==="POST"){key=input.key??"";return {...selection,targetId,stages:["target"]};}
+    return key?{...selection,targetId,stages:["target"],targetStage:{key,digest:"a".repeat(64),version:"7"}}:selection;
+  });
   open(first,onClose);
   fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
   fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
   await waitFor(()=>expect(onClose).toHaveBeenCalledOnce());
   expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
-    method:"POST",path:path(first)+"/target",body:{effectiveVersion:"7"},key:expect.any(String),
+    method:"POST",path:path(first)+"/target",body:expect.objectContaining({effectiveVersion:"7",sourceId,storeId}),key:expect.any(String),
   }));
   expect(fixture.request).not.toHaveBeenCalledWith(expect.objectContaining({path:path(second)}));
+});
+
+it.each([true,false])("checks the original uncertain price save before continuing (confirmed=%s)",async confirmed=>{
+  const preparationId="983b4bfd-4541-4e71-bb2a-000000000090";
+  let postAttempted=false,key="";
+  fixture.request.mockImplementation(async (input:{method:string;path:string;key?:string})=>{
+    if(input.path.endsWith("/target-check"))return confirmed?{state:"complete",targetId}:{state:"pending"};
+    if(input.method==="POST") {
+      postAttempted=true;
+      key=input.key??"";
+      throw Object.assign(new Error("unknown"),{code:"OUTCOME_UNKNOWN"});
+    }
+    if(!postAttempted) return {...selection,preparationId};
+    return {...selection,preparationId,stages:["target"],...(confirmed?{targetId,targetStage:{key,digest:"a".repeat(64),version:"7"}}:{})};
+  });
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  if(confirmed) {
+    expect(await screen.findByRole("button",{name:"核对 Shopify 草稿资料"})).toBeEnabled();
+  } else {
+    expect(await screen.findByText("价格和图片保存结果待核实。")).toBeVisible();
+    expect(screen.queryByRole("button",{name:"核对 Shopify 草稿资料"})).toBeNull();
+  }
+  expect(screen.queryByRole("button",{name:"保存价格和图片"})).toBeNull();
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+});
+
+it("keeps an unobserved price save pending when the listing has not recorded the stage",async()=>{
+  let attempted=false;
+  fixture.request.mockImplementation(async (input:{method:string;path:string})=>{
+    if(input.path.endsWith("/target-check"))return {state:"pending"};
+    if(input.method==="POST") {
+      attempted=true;
+      throw Object.assign(new Error("unknown"),{code:"OUTCOME_UNKNOWN"});
+    }
+    return selection;
+  });
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByText("价格和图片保存结果待核实。")).toBeVisible();
+  expect(attempted).toBe(true);
+  expect(screen.queryByRole("button",{name:"保存价格和图片"})).toBeNull();
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+});
+
+it("retains an uncertain price save after the message workspace is reopened",async()=>{
+  fixture.request.mockImplementation(async (input:{method:string;path:string})=>{
+    if(input.path.endsWith("/target-check"))return {state:"pending"};
+    if(input.method==="POST") throw Object.assign(new Error("unknown"),{code:"OUTCOME_UNKNOWN"});
+    return selection;
+  });
+  const workspace=open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  await screen.findByRole("alert");
+  workspace.unmount();
+  open(first);
+  expect(await screen.findByText("价格和图片保存结果待核实。")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"编辑价格和图片"})).toBeNull();
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
 });
 
 it("opens saved source and target data without transferring or requiring new prices",async()=>{
@@ -93,7 +278,7 @@ it("opens saved source and target data without transferring or requiring new pri
   fireEvent.change(screen.getByLabelText("已有刊登"),{target:{value:preparationId}});
   fireEvent.click(await screen.findByRole("button",{name:"核对已有资料"}));
   expect(await screen.findByRole("button",{name:"核对 Shopify 草稿资料"})).toBeEnabled();
-  expect(screen.queryByRole("button",{name:"确认商品资料来源"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"使用这件商品"})).not.toBeInTheDocument();
   expect(screen.queryByRole("button",{name:"保存价格和图片"})).not.toBeInTheDocument();
   expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
     method:"POST",path:path(first),body:{itemId,storeId,sourceId},
@@ -106,7 +291,7 @@ it("only continues a confirmed unsent stage after an explicit click",async()=>{
     ...channel,published:false,canContinue:true,continuation,activation:"succeeded",
   }});
   open(first);
-  const action=await screen.findByRole("button",{name:"继续原渠道发布"});
+  const action=await screen.findByRole("button",{name:"继续发布到在线商店"});
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
   fireEvent.click(action);
   await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
@@ -129,10 +314,10 @@ it("confirms only the unsent Online Store phase and reads back the original mess
       publication:published?"succeeded":"not_sent",recoveryAvailable:!published}};
   });
   open(first);
-  fireEvent.click(await screen.findByRole("button",{name:"核对未发送的渠道发布"}));
+  fireEvent.click(await screen.findByRole("button",{name:"核对发布信息"}));
   expect(fixture.request).not.toHaveBeenCalledWith(expect.objectContaining({path:path(first)+"/resume-publication"}));
-  fireEvent.click(await screen.findByRole("button",{name:/^确认发布到 Online Store$/}));
-  expect(await screen.findByText(/已发布到 Online Store/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button",{name:/^确认发布到在线商店$/}));
+  expect(await screen.findByText(/已发布到在线商店/)).toBeInTheDocument();
   expect(fixture.request.mock.calls.filter(([request])=>request.method==="POST").map(([request])=>request.path))
     .toEqual([path(first)+"/resume-publication-preview",path(first)+"/resume-publication"]);
   expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({path:path(first)+"/resume-publication",body:confirmation}));
@@ -144,7 +329,7 @@ it("reuses the stored confirmation on reopen before the successor has acquired a
     ...channel,published:false,activation:"succeeded",publication:"not_sent",recoveryContinuation,
   }});
   open(first);
-  const action=await screen.findByRole("button",{name:"继续已确认的渠道发布"});
+  const action=await screen.findByRole("button",{name:"继续已确认的发布"});
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
   fireEvent.click(action);
   await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
@@ -159,15 +344,15 @@ it("uses each message's saved receipt on reopen without issuing another publicat
     {...selection,itemId:second,selectedProduct:secondProduct,stages:["publish"]});
   const firstView=open(first);
   expect(await screen.findByText(firstProduct.title)).toBeVisible();
-  expect(await screen.findByText(/已发布到 Online Store/)).toBeInTheDocument();
+  expect(await screen.findByText(/已发布到在线商店/)).toBeInTheDocument();
   expect(screen.getByText(/Shopify 商品编号 55/)).toBeInTheDocument();
   firstView.unmount();
   open(second);
   expect(await screen.findByText(secondProduct.title)).toBeVisible();
   expect(screen.queryByText(firstProduct.title)).not.toBeInTheDocument();
-  expect(await screen.findByText(/原发布结果待核实/)).toBeInTheDocument();
+  expect(await screen.findByText(/发布结果待确认/)).toBeInTheDocument();
   expect(screen.queryByText(/Shopify 商品编号 55/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button",{name:"回查原刊登"}));
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
   await waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(3));
   expect(fixture.request.mock.calls.map(([input])=>[input.method,input.path]))
     .toEqual([["GET",path(first)],["GET",path(second)],["GET",path(second)]]);
@@ -192,8 +377,8 @@ it("shows the selected product and next action before any listing materials exis
   open(first);
   expect(await screen.findByText(firstProduct.title)).toBeVisible();
   expect(screen.getByText("Shopify Test")).toBeVisible();
-  expect(screen.getByText("尚未确认商品资料来源。")).toBeVisible();
-  expect(screen.getByRole("button",{name:"确认商品资料来源"})).toBeEnabled();
+  expect(screen.getByText("请确认要刊登的商品。")).toBeVisible();
+  expect(screen.getByRole("button",{name:"使用这件商品"})).toBeEnabled();
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
 });
 
@@ -202,8 +387,8 @@ it("keeps a selection with an unknown current version read-only",async()=>{
     selectedProduct:{itemId,productKey:"tray",boundVersion:"7"}});
   open(first);
   expect(await screen.findByText("已选商品")).toBeVisible();
-  expect(screen.getByText(/商品资料的当前版本暂未核实/)).toBeVisible();
-  expect(screen.getByRole("button",{name:"确认商品资料来源"})).toBeDisabled();
+  expect(screen.getByText(/暂时无法核对最新商品资料/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"使用这件商品"})).toBeDisabled();
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
 });
 
@@ -211,7 +396,7 @@ it("hides the selected product when rechecking the original listing is denied",a
   fixture.request.mockResolvedValueOnce({...selection,selectedProduct:firstProduct}).mockRejectedValueOnce(new Error("NOT_FOUND"));
   open(first);
   expect(await screen.findByText(firstProduct.title)).toBeVisible();
-  fireEvent.click(screen.getByRole("button",{name:"回查原刊登"}));
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(screen.queryByText(firstProduct.title)).not.toBeInTheDocument();
   expect(screen.queryByRole("button",{name:"编辑价格和图片"})).not.toBeInTheDocument();
@@ -220,12 +405,13 @@ it("hides the selected product when rechecking the original listing is denied",a
 it("keeps the old draft readable while disabling confirmation for a stale selection",async()=>{
   fixture.request.mockResolvedValue({...selection,draft,stale:true,selectedProduct:{...firstProduct,currentVersion:"8"}});
   open(first);
-  expect(await screen.findByText("原 Shopify 草稿")).toBeInTheDocument();
+  expect(await screen.findByText("已创建 Shopify 草稿")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("商品资料记录"));
   expect(screen.getByText("所选商品版本")).toBeVisible();
   expect(screen.getByText("7")).toBeVisible();
   expect(screen.getByText("当前商品版本")).toBeVisible();
   expect(screen.getByText("8")).toBeVisible();
-  expect(screen.getByRole("button",{name:"核对发布到 Online Store"})).toBeDisabled();
+  expect(screen.getByRole("button",{name:"核对发布信息"})).toBeDisabled();
   expect(fixture.preview).not.toHaveBeenCalled();
 });
 
@@ -268,12 +454,12 @@ it.each(["USD","CAD"])("checks the original tray prices before binding and after
   expect(fixture.inventory).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("button",{name:"核对这份原 Shopify 草稿"}));
-  await screen.findByText("原 Shopify 草稿");
+  await screen.findByText("已创建 Shopify 草稿");
   original.unmount();
   open(first);
-  expect(await screen.findByText("商品版本 1")).toBeVisible();
-  expect(screen.getByText(/QA-1846-INK.*12\.50/)).toBeVisible();
-  expect(screen.getByText(/QA-1846-SAND.*14\.50/)).toBeVisible();
+  expect(await screen.findByText(/刊登资料 · 2 个规格/)).toBeVisible();
+  expect(screen.getByText(/QA-1846-INK/).closest("li")).toHaveTextContent("USD 12.50");
+  expect(screen.getByText(/QA-1846-SAND/).closest("li")).toHaveTextContent("USD 14.50");
   expect(fixture.record).toHaveBeenCalledWith(expect.anything(),targetId,expect.any(AbortSignal));
   expect(fixture.request.mock.calls.map(([r])=>[r.method,r.path,r.body])).toEqual([
     ["GET",path(first),undefined],
@@ -281,4 +467,19 @@ it.each(["USD","CAD"])("checks the original tray prices before binding and after
     ["GET",path(first),undefined],
   ]);
   readSource.mockRestore();
+});
+
+it("requires a read after an ambiguous publication response before offering any more actions",async()=>{
+  fixture.request.mockImplementation(async input=>{
+    if(input.method==="POST") throw Object.assign(new Error("unknown"),{code:"OUTCOME_UNKNOWN"});
+    return {...selection,draft};
+  });
+  fixture.preview.mockResolvedValue({productId:draft.shopify.id,title:"Tray",shopDomain:"demo.myshopify.com"});
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"核对发布信息"}));
+  fireEvent.click(await screen.findByRole("button",{name:"确认发布到在线商店"}));
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button",{name:"核对发布信息"})).toBeNull();
+  expect(screen.getByRole("button",{name:"查看最新状态"})).toBeEnabled();
+  expect(fixture.request.mock.calls.filter(([input])=>input.method==="POST")).toHaveLength(1);
 });

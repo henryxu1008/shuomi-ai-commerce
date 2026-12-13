@@ -36,15 +36,19 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, previewOnly = false, imagesAvailable = false, inventoryRevision = 0}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
  storeName: string;
  appliedProposal?: ProductTitleProposal;
  disabled: boolean;
+ chat?:boolean;
+ onEdit?:()=>void;
+ saved?:boolean;
  imagesAvailable?: boolean;
  inventoryRevision?: number;
+ rulesRevision?: number;
 } & (
  {previewOnly:true;existing:ShopifySupplyTarget;command?:never} |
  {previewOnly?:false;existing?:ShopifySupplyTarget;command:Pick<ListingCommandState,"execute"|"busy">}
@@ -68,7 +72,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const [imageError, setImageError] = useState(false);
  const sourceId = source.source.id;
  const revision = existing?.revision ?? 0;
- const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied]);
+ const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied, rulesRevision]);
  const currentRules = shopifyRules?.request === rulesRequest ? shopifyRules : undefined;
  const checkedCurrency = currentRules?.value?.currency;
  const currency = (previewOnly && checkedCurrency ? existing?.shopify.currency : checkedCurrency) ?? "";
@@ -154,14 +158,14 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    setImageError(false);
    setImageRefresh(value => value + 1);
   }} /> : null}
- <form className="space-y-4" onSubmit={event => {
+ <form className="min-w-0 space-y-4" onChange={onEdit} onSubmit={event => {
   event.preventDefault();
-  if (canSave && input.success) void command?.execute("save-target", input.data);
+  if (!saved && canSave && input.success) void command?.execute("save-target", input.data);
  }}>
   <div>
    <h3 className="font-semibold">{selectedTitle || "未命名商品"}</h3>
    <p className="text-sm text-muted-foreground">{storeName} · Shopify 草稿</p>
-   <p className="text-sm text-muted-foreground">保存资料后，在上传计划中核对并确认发送。草稿可在 Shopify 后台查看。</p>
+   <p className="text-sm text-muted-foreground">{chat?"保存后可预览草稿，确认创建后才会发送到 Shopify。":"保存资料后，在上传计划中核对并确认发送。草稿可在 Shopify 后台查看。"}</p>
   </div>
   {selectedDescription ? <details className="text-sm"><summary>查看商品描述</summary>
    <p className="max-h-36 overflow-auto whitespace-pre-wrap">{selectedDescription}</p>
@@ -172,6 +176,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">
     <p>部分已选图片或规格配图已失效，请核对后再保存。</p>
     <Button type="button" variant="outline" size="sm" onClick={() => {
+     onEdit?.();
      setSelectedImages(imageIds);
      setVariantImages(variantImageIds);
     }}>移除失效的选择</Button>
@@ -187,14 +192,30 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
         if (!event.target.checked) setVariantImages(values => values.map(id => id === image.id ? "" : id));
        }}/>
       {image.presentation ? <span className="text-xs">{[image.presentation.color, image.presentation.group === "carousel" ? "主图 / 轮播" : "详情图"].filter(Boolean).join(" · ")}</span> : null}
-      {imageIds.includes(image.id) ? <span className="text-xs">图库第 {imageIds.indexOf(image.id) + 1} 张</span> : null}
+      {imageIds.includes(image.id) ? <span className="text-xs">{imageIds[0]===image.id?"主图":`图片 ${imageIds.indexOf(image.id) + 1}`}</span> : null}
      </label>)}
     </div>}
   </fieldset>
  {source.images.some(image => image.uploaded) ? <UploadedOriginalsControl key={JSON.stringify([scope.organizationId, scope.userId, sourceId, version, applied])}
   scope={scope} source={source} version={version} applyReceiptId={applied} available={images?.length === 0 && !imageError} disabled={disabled || !!command?.busy}
   onAdopted={() => { setImages(undefined); setImageRefresh(value => value + 1); }} /> : null}
-  {imageIds.length > 0 && variants.length <= 30 ? <fieldset className="space-y-2" disabled={disabled}>
+  {chat && imageIds.length > 0 && variants.length <= 30 ? <fieldset className="min-w-0 space-y-3" disabled={disabled}>
+   <legend className="font-medium">为每个规格选择配图（可选）</legend>
+   {variants.map((variant,index)=><fieldset className="min-w-0 space-y-2" key={index}>
+    <legend className="text-sm">{[variantNames[index],...(variant.attributes??[]).map(attribute=>attribute.value)].join(" · ")}</legend>
+    <div className="flex flex-wrap gap-2">
+     {["",...imageIds].map((id,position)=>{
+       const image=usableImages?.find(asset=>asset.id===id);
+       const label=image ? `图片 ${position} ${image.presentation?.color??""}`.trim() : "不单独配图";
+       return <label key={id} className="flex min-h-12 cursor-pointer items-center gap-1 rounded-lg border p-1.5 text-xs has-checked:border-primary has-checked:bg-muted">
+        <input type="radio" name={`variant-${index}`} aria-label={label} checked={variantImageIds[index]===id}
+          onChange={()=>setVariantImages(values=>variants.map((_,n)=>n===index?id:values[n]??""))}/>
+        {image?<Image src={image.url} alt="" width={48} height={48} unoptimized className="size-12 rounded object-cover"/>:label}
+       </label>;
+     })}
+    </div>
+   </fieldset>)}
+  </fieldset> : imageIds.length > 0 && variants.length <= 30 ? <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">规格配图（可选）</legend>
    {variants.map((variant, index) => {
     const specs = variant.attributes?.map(attribute => `${attribute.name} ${attribute.value}`).join(" · ");
@@ -208,7 +229,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
     </label>;
    })}
   </fieldset> : null}
-  <Button type="submit" disabled={!canSave}>保存待上传资料</Button>
+  {!saved && <Button type="submit" disabled={!canSave}>{chat?"保存价格和图片":"保存待上传资料"}</Button>}
  </form>
  </div>;
 }

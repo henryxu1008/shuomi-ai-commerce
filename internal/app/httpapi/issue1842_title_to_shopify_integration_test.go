@@ -454,16 +454,72 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	price := shopify.Input{Currency: rules.Shopify.Currency, Prices: append(append([]string{}, prices[:len(prices)-1]...), "")}
 	target := rulesInput
 	target.Shopify = &price
-	call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusBadRequest)
+	require.JSONEq(t, `{"code":"INVALID_REQUEST","commandAccepted":false}`,
+		string(call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusBadRequest)))
 	require.Zero(t, f.shop.drafts)
 	var pending messageListingView
 	beforeTarget := call(http.MethodGet, path, "", nil, http.StatusOK)
 	require.NoError(t, json.Unmarshal(beforeTarget, &pending))
 	require.NotContains(t, pending.Stages, aiworkbench.MessageListingTarget)
 	price.Prices[len(prices)-1] = prices[len(prices)-1]
+	wrongCurrency := target
+	previousPrice := price
+	previousPrice.Currency = "CAD"
+	wrongCurrency.Shopify = &previousPrice
+	require.JSONEq(t, `{"code":"INVALID_REQUEST","commandAccepted":false}`,
+		string(call(http.MethodPost, path+"/target", uuid.NewString(), wrongCurrency, http.StatusBadRequest)))
+	require.JSONEq(t, string(beforeTarget), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
+	targetKey := uuid.NewString()
+	var beforeCounts struct{ Stages, Targets, Commands int64 }
+	require.NoError(t, f.ownerDB.Raw(`SELECT (SELECT count(*) FROM ai_workbench.message_listing_stages) AS stages,
+		(SELECT count(*) FROM listing_target_records) AS targets,
+		(SELECT count(*) FROM listing_target_record_commands) AS commands`).Scan(&beforeCounts).Error)
+	var check struct{ State, TargetID string }
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/target-check", targetKey, target, http.StatusOK), &check))
+	require.Equal(t, "pending", check.State)
+	require.Empty(t, check.TargetID)
+	var afterCounts = beforeCounts
+	require.NoError(t, f.ownerDB.Raw(`SELECT (SELECT count(*) FROM ai_workbench.message_listing_stages) AS stages,
+		(SELECT count(*) FROM listing_target_records) AS targets,
+		(SELECT count(*) FROM listing_target_record_commands) AS commands`).Scan(&afterCounts).Error)
+	require.Equal(t, beforeCounts, afterCounts, "checking an unfrozen request creates no records")
 	var savedTarget messageListingView
-	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusOK), &savedTarget))
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/target", targetKey, target, http.StatusOK), &savedTarget))
 	require.NotEmpty(t, savedTarget.TargetID)
+	require.NotNil(t, savedTarget.TargetStage)
+	require.Equal(t, targetKey, savedTarget.TargetStage.Key)
+	require.NoError(t, f.ownerDB.Raw(`SELECT (SELECT count(*) FROM ai_workbench.message_listing_stages) AS stages,
+		(SELECT count(*) FROM listing_target_records) AS targets,
+		(SELECT count(*) FROM listing_target_record_commands) AS commands`).Scan(&beforeCounts).Error)
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/target-check", targetKey, target, http.StatusOK), &check))
+	require.Equal(t, "complete", check.State)
+	require.Equal(t, savedTarget.TargetID, check.TargetID)
+	changedTarget := target
+	changedPrice := price
+	changedPrice.Prices = append([]string(nil), price.Prices...)
+	changedPrice.Prices[0] = "99.00"
+	changedTarget.Shopify = &changedPrice
+	check = struct{ State, TargetID string }{}
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/target-check", targetKey, changedTarget, http.StatusOK), &check))
+	require.Equal(t, "conflict", check.State)
+	require.Empty(t, check.TargetID)
+	f.shop.readDenied.Store(true)
+	call(http.MethodPost, path+"/target-check", targetKey, target, http.StatusNotFound)
+	f.shop.readDenied.Store(false)
+	require.NoError(t, f.ownerDB.Raw(`SELECT (SELECT count(*) FROM ai_workbench.message_listing_stages) AS stages,
+		(SELECT count(*) FROM listing_target_records) AS targets,
+		(SELECT count(*) FROM listing_target_record_commands) AS commands`).Scan(&afterCounts).Error)
+	require.Equal(t, beforeCounts, afterCounts, "target checks create no records")
+	check = struct{ State, TargetID string }{}
+	lateKey := uuid.NewString()
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/target-check", lateKey, target, http.StatusOK), &check))
+	require.Equal(t, "superseded", check.State)
+	require.Empty(t, check.TargetID)
+	require.NotContains(t, string(call(http.MethodPost, path+"/target", lateKey, target, http.StatusConflict)), "commandAccepted")
+	require.NoError(t, f.ownerDB.Raw(`SELECT (SELECT count(*) FROM ai_workbench.message_listing_stages) AS stages,
+		(SELECT count(*) FROM listing_target_records) AS targets,
+		(SELECT count(*) FROM listing_target_record_commands) AS commands`).Scan(&afterCounts).Error)
+	require.Equal(t, beforeCounts, afterCounts, "late losing request creates no records")
 	plan := preparation.UploadPlanInput{PreparationID: transferred.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID,
 		SourceIDs: []string{transferred.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
 	var prepared messageListingView

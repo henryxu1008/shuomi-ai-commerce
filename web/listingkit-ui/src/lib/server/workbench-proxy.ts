@@ -355,7 +355,7 @@ const workbenchRouteAllowlist = [
     ["GET","project-plan-readiness"], ["GET","project-plan-list"], ["GET","project-plan-read"], ["POST","project-plan-generate"],
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
-    ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-continue"],
+    ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-target-save"], ["POST", "message-listing-target-check"], ["POST", "message-listing-continue"],
     ["POST", "message-listing-recovery-preview"], ["POST", "message-listing-recovery-confirm"],
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"],
     ["POST", "skill-authoring-start"], ["POST", "skill-authoring-recover-generation"], ["POST", "skill-authoring-save-package"],
@@ -754,7 +754,8 @@ export async function buildWorkbenchUpstreamRequest(
         } else {
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
-          if (["message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","schedule-create","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+          const targetRequest = action === "message-listing-target-save" || action === "message-listing-target-check";
+          if (targetRequest || ["message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","schedule-create","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
             const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
             const key = action === "project-plan-generate"
               ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
@@ -773,14 +774,14 @@ export async function buildWorkbenchUpstreamRequest(
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
               return protocolError(400, "INVALID_REQUEST", "Content type is invalid");
             const listingStage = action === "message-listing-action" ? messageListingStage.safeParse(path.at(-1)) : null;
-            const bodyLimit = listingStage?.success && listingStage.data === "target" ? 96 * 1024
+            const bodyLimit = targetRequest ? 96 * 1024
               : action === "project-plan-generate" ? 50 * 1024
               : action === "image-question-submit" ? maximumChatImageWire
               : action === "chat-turn-submit" || action.startsWith("skill-authoring-") ? 96 * 1024 : 16 * 1024;
             const raw = await readRequestBody(request, bodyLimit, "INPUT_TOO_LARGE");
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
-            const schema = action === "message-listing-bind" ? messageListingBind : listingStage?.success ? messageListingActions[listingStage.data]
+            const schema = action === "message-listing-bind" ? messageListingBind : targetRequest ? messageListingActions.target : listingStage?.success ? messageListingActions[listingStage.data]
               : action === "message-listing-recovery-confirm" ? shopifyChannelRecoveryConfirmation
               : action === "listing-reference-save" ? chatListingReferenceVersion : action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody
               : action === "skill-authoring-start" ? aiAuthoringStart
@@ -1385,6 +1386,9 @@ export async function buildWorkbenchBrowserResponse(
     if(code==="SCHEDULE_COMMAND_REJECTED"){
       if(!contract.startsWith("ai-schedule-")||contract==="ai-schedule-quote"||payload.commandAccepted!==false)return unavailable();
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
+    }
+    if (contract === "ai-message-listing-target-save" && code === "INVALID_REQUEST" && payload.commandAccepted === false) {
+      response = new NextResponse(JSON.stringify({...await response.json(), commandAccepted:false}), {status:response.status, headers:response.headers});
     }
     if (code === "PRODUCT_RECENT_HISTORY_AVAILABLE") {
       const history = aiProductHistoryRange.safeParse(payload.recentProductHistory);

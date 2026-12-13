@@ -17,6 +17,17 @@ it.each([["SCHEDULE_COMMAND_REJECTED",409,false],["INVALID_REQUEST",400,undefine
 });
 
 it.each([
+ ["message-listing-target-save",400,"INVALID_REQUEST",false],
+ ["message-listing-target-save",503,"OUTCOME_UNKNOWN",undefined],
+ ["message-listing-target-check",400,"INVALID_REQUEST",undefined],
+] as const)("scopes explicit price rejection proof to the write request (%s %s)",async(route,status,code,commandAccepted)=>{
+ vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({code,commandAccepted:false},{status})));
+ const path = route === "message-listing-target-save" ? "target" : "target-check";
+ await expect(requestAIWorkbench({route,method:"POST",path:`chat/conversations/id/listing/messages/id/${path}`,
+  scope:{userId:"actor",organizationId:"org"},key:"key",body:{}})).rejects.toMatchObject({code,commandAccepted});
+});
+
+it.each([
  [400,"INVALID_REQUEST",false,false],
  [400,"INVALID_REQUEST",undefined,undefined],
  [503,"OUTCOME_UNKNOWN",false,undefined],
