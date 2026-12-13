@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -88,9 +89,15 @@ func (f *sharedDescriptionClaimFixture) ClaimSharedPlatformDispatch(ctx context.
 
 // The real ADK and SDK still serialize the request. Only the provider response
 // is synthetic. An unrecognized or legacy wire request fails this fixture.
+type sharedDescriptionTransport struct {
+	acquisitionHTTPTransport
+	beforeResponse atomic.Pointer[func()]
+}
+
 func sharedDescriptionFixtureTransport(t *testing.T, calls *atomic.Int32) http.RoundTripper {
 	t.Helper()
-	return acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
+	transport := &sharedDescriptionTransport{}
+	transport.acquisitionHTTPTransport = func(r *http.Request) (*http.Response, error) {
 		require.Equal(t, "https", r.URL.Scheme)
 		require.Contains(t, r.URL.Host, ".cn-beijing.maas.aliyuncs.com")
 		require.Equal(t, "/compatible-mode/v1/responses", r.URL.Path)
@@ -125,13 +132,17 @@ func sharedDescriptionFixtureTransport(t *testing.T, calls *atomic.Int32) http.R
 				usage = fmt.Sprintf(`,"usage":{"input_tokens":%d,"output_tokens":%d,"total_tokens":%d}`,
 					product.inputTokens, product.outputTokens, product.inputTokens+product.outputTokens)
 			}
+			if hook := transport.beforeResponse.Swap(nil); hook != nil {
+				(*hook)()
+			}
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}},
 				Body: io.NopCloser(strings.NewReader(fmt.Sprintf(
 					`{"id":"shared-description-%d","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}]%s}`,
 					n, answer, usage))), Request: r}, nil
 		}
 		return nil, fmt.Errorf("unexpected synthetic Catalog title: %q", input.Canonical.Snapshot.Title)
-	})
+	}
+	return transport
 }
 
 func saveSharedDescriptionFixtureProduct(t *testing.T, ctx context.Context, app *aiWorkbenchApplication, collections *collection.Service, product sharedDescriptionFixtureProduct) agent.Binding {
@@ -155,7 +166,7 @@ func saveSharedDescriptionFixtureProduct(t *testing.T, ctx context.Context, app 
 }
 
 func exerciseSharedDescriptionFixture(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, server *httptest.Server,
-	collections *collection.Service, acquiredA agent.Binding, calls, plannerCalls *atomic.Int32,
+	collections *collection.Service, acquiredA, acquiredB agent.Binding, calls, plannerCalls *atomic.Int32,
 ) {
 	t.Helper()
 	channels := app.agent.config.PlatformChannels
@@ -273,6 +284,75 @@ func exerciseSharedDescriptionFixture(t *testing.T, ctx context.Context, f *acqu
 	require.Zero(t, credentials.reads.Load())
 	require.Zero(t, calls.Load())
 
+	competingTitle := dualTitlePrepare(t, ctx, app, server, b.owner, open(b.owner),
+		dualTitleRequest(t, acquiredB, "Write an English title using the saved facts. Keep the original product name."))
+	confirmFirstDescription := func(path, key string) []byte {
+		t.Helper()
+		claimed := make(chan aicapability.InvocationRecord, 1)
+		sdkInFlight := make(chan struct{})
+		resume := make(chan struct{})
+		release := sync.OnceFunc(func() { close(resume) })
+		defer release()
+		readClaim := func(fact aicapability.InvocationRecord) {
+			claimed <- fact
+		}
+		pauseResponse := func() {
+			close(sdkInFlight)
+			<-resume
+		}
+		app.agent.config.Ledger.(*sharedDescriptionClaimFixture).afterClaim.Store(&readClaim)
+		app.agent.config.TextTransport.(*sharedDescriptionTransport).beforeResponse.Store(&pauseResponse)
+		type confirmationResult struct {
+			status int
+			body   []byte
+			err    error
+		}
+		result := make(chan confirmationResult, 1)
+		go func() {
+			status, raw, err := acquisitionHTTPRequest(server, "POST", path, a.owner.ActorID, a.owner.OrganizationID, key, "")
+			result <- confirmationResult{status: status, body: raw, err: err}
+		}()
+		select {
+		case <-sdkInFlight:
+		case finished := <-result:
+			t.Fatalf("description returned before the SDK response could be held: HTTP %d, %s, %v", finished.status, finished.body, finished.err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("description did not reach the SDK transport")
+		}
+		select {
+		case fact := <-claimed:
+			require.Equal(t, a.owner.OrganizationID, fact.TenantID)
+			require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
+		default:
+			t.Fatal("SDK transport reached without the original payer claim")
+		}
+
+		require.EqualValues(t, 1, calls.Load(), "description SDK response must be in flight")
+		reads := credentials.reads.Load()
+		before := snapshotOrganizationResourceLedger(t, f.owner, b.owner.OrganizationID)
+		beforeDescription := snapshotOrganizationResourceLedger(t, f.owner, a.owner.OrganizationID)
+		dualTitleHTTP(t, server, b.owner, "POST", competingTitle, uuid.NewString(), "", 503)
+		require.Equal(t, reads, credentials.reads.Load(), "the competing title must stop before reading the credential")
+		require.EqualValues(t, 1, calls.Load())
+		var titleInvocations int64
+		require.NoError(t, f.owner.Table("ai_invocations").Where("tenant_id=?", b.owner.OrganizationID).Count(&titleInvocations).Error)
+		require.Zero(t, titleInvocations)
+		require.Equal(t, before, snapshotOrganizationResourceLedger(t, f.owner, b.owner.OrganizationID))
+		require.Equal(t, beforeDescription, snapshotOrganizationResourceLedger(t, f.owner, a.owner.OrganizationID))
+		t.Log("B title was rejected while A held the original payer claim and its description SDK response was in flight; no additional credential read, send or debit")
+
+		release()
+		select {
+		case finished := <-result:
+			require.NoError(t, finished.err)
+			require.Equal(t, 200, finished.status, string(finished.body))
+			return finished.body
+		case <-time.After(10 * time.Second):
+			t.Fatal("description did not finish after releasing the fixture pause")
+			return nil
+		}
+	}
+
 	var queuedTitle string
 	for index, product := range sharedDescriptionProducts {
 		owner := product.owner
@@ -303,7 +383,13 @@ func exerciseSharedDescriptionFixture(t *testing.T, ctx context.Context, f *acqu
 		}
 		otherBefore := snapshotOrganizationResourceLedger(t, f.owner, other)
 		var reply struct{ Task workbenchTaskView }
-		require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "POST", path, key, "", 200), &reply))
+		var response []byte
+		if index == 0 {
+			response = confirmFirstDescription(path, key)
+		} else {
+			response = dualTitleHTTP(t, server, owner, "POST", path, key, "", 200)
+		}
+		require.NoError(t, json.Unmarshal(response, &reply))
 		require.NotEmpty(t, reply.Task.ID)
 		taskPath := workbenchTaskBase + "/" + reply.Task.ID
 		require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", taskPath, "", "", 200), &reply))

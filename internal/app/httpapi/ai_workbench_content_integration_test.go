@@ -550,7 +550,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	if secondTenantBinding != nil {
 		if isSharedDescriptionAcceptance(t) {
-			exerciseSharedDescriptionFixture(t, ctx, f, app, server, collections, *secondTenantBinding, calls, planningCalls)
+			exerciseSharedDescriptionFixture(t, ctx, f, app, server, collections, *secondTenantBinding, binding, calls, planningCalls)
 			return
 		}
 		testDualTenantTitleDefault(t, ctx, f, app, server, binding, *secondTenantBinding, calls, planningCalls)
