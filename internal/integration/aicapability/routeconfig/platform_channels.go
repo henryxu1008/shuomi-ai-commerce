@@ -39,6 +39,7 @@ type PlatformChannels struct {
 	OpenAIResponsesRegistration       bool
 	GRSaiResponsesRegistration        bool
 	PlatformGRSaiImageRegistration    bool
+	IsolatedPlatformTextTitle         *IsolatedPlatformTextTitle
 	// Empty in normal startup. Once published, the stable connection remains
 	// protected in RouteConfig even if this activation setting is absent.
 	PlatformGRSaiAutoFillConnection string

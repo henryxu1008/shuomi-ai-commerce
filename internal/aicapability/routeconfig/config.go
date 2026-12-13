@@ -49,7 +49,7 @@ func (s Scope) Valid() bool {
 		return false
 	}
 	if s.OrganizationID == credential.PlatformOwner {
-		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() || s == PlatformGRSaiAutoFillScope() || s == PlatformProductImagePlanningDefaultScope() || s == BailianStoreRouteChoiceApprovalScope() || s == BailianAcquisitionTitleScope() {
+		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() || s == PlatformGRSaiAutoFillScope() || s == PlatformProductImagePlanningDefaultScope() || s == BailianStoreRouteChoiceApprovalScope() || s == BailianAcquisitionTitleScope() || s == PlatformTextDefaultScope() {
 			return true
 		}
 		if digest, ok := strings.CutPrefix(s.Capability, bailianVerificationPrefix); ok {
@@ -62,7 +62,7 @@ func (s Scope) Valid() bool {
 	case aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchProjectPlan, aicapability.OperationProductImageAnalysis, aicapability.OperationProductImagePlanning, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatImages:
 		return true
 	}
-	return s.Capability == ImageCapability || s.Capability == SharedModelCapability || s.Capability == PlatformPricesCapability && s.OrganizationID == PlatformPricesOrganization
+	return s.Capability == ImageCapability || s.Capability == SharedModelCapability || s.Capability == platformTextTitleCapability || s.Capability == PlatformPricesCapability && s.OrganizationID == PlatformPricesOrganization
 }
 
 type Rates struct {
@@ -166,6 +166,8 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
+	PlatformTextDefault                 *PlatformTextDefault             `json:"platformTextDefault,omitempty"`
+	PlatformTextTitleGrant              *PlatformTextTitleGrant          `json:"platformTextTitleGrant,omitempty"`
 	BailianAcquisitionTitleApproval     *BailianAcquisitionTitleApproval `json:"bailianAcquisitionTitleApproval,omitempty"`
 	BailianStoreRouteChoiceApproval     *BailianStoreRouteChoiceApproval `json:"bailianStoreRouteChoiceApproval,omitempty"`
 	PlatformProductImagePlanningDefault *PlatformProductImageDefault     `json:"platformProductImagePlanningDefault,omitempty"`
