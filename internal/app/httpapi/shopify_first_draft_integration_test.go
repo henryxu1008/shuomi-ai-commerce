@@ -324,7 +324,7 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 				return nil, errors.New("readback did not use the original Shopify source key")
 			}
 			return reply(fmt.Sprintf(`{"data":{"productByIdentifier":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`, f.product, f.source))
-		case f.confirmed && strings.Contains(body.Query, "query InitialInventory"):
+		case f.inventory && strings.Contains(body.Query, "query InitialInventory"):
 			n := 0
 			if f.drift {
 				n = 1
@@ -581,6 +581,10 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 		require.NotNil(t, refreshed.ShopifyInventory)
 		require.Equal(t, fixture.provider.confirmed, refreshed.ShopifyInventory.Anchored)
 		require.Equal(t, fixture.provider.confirmed, refreshed.ShopifyInventory.Verified)
+		row := refreshed.ShopifyInventory.Rows[0]
+		require.NotNil(t, row.Available, "current quantities remain visible even without original identities")
+		require.Zero(t, *row.Available)
+		require.Equal(t, fixture.provider.confirmed, row.Matches)
 		if fixture.provider.confirmed {
 			fixture.provider.mu.Lock()
 			fixture.provider.drift = true

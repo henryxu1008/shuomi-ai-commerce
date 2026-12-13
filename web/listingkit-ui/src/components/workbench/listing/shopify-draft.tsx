@@ -184,6 +184,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   {selectedDescription ? <details className="text-sm"><summary>查看商品描述</summary>
    <p className="max-h-36 overflow-auto whitespace-pre-wrap">{selectedDescription}</p>
   </details> : null}
+  {priceFields}
   {original.kind==="own"&&(chat||existing?.input.shopify.initialInventory)&&<fieldset disabled={disabled} className="min-w-0 space-y-2 rounded border p-3 text-sm">
    <legend className="px-1 font-medium">首次库存</legend>
    <p>需店主授权读取地点和本次新商品的库存。创建草稿和核对库存免服务期。如要发布，请先备好发布授权和有效服务期。</p>
@@ -211,7 +212,6 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
     <p>确认创建时开启库存追踪。手填和修改只用于本次草稿。</p>
    </>}
   </fieldset>}
-  {priceFields}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片（可选）</legend>
    {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">

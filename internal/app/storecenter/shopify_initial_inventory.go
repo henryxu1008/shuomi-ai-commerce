@@ -2,6 +2,7 @@ package storecenterapp
 
 import (
 	"context"
+
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
@@ -30,7 +31,7 @@ func (a *OfficialProductAccess) withInventory(ctx context.Context, subject store
 func (a *OfficialProductAccess) ShopifyLocations(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, id string) ([]shopify.InventoryLocation, error) {
 	switch subject.Purpose {
 	case storecenter.ProductPurposeListingTarget:
-	case storecenter.ProductPurposeShopifyDraftWrite, storecenter.ProductPurposePlannedUpload:
+	case storecenter.ProductPurposeShopifyDraftWrite:
 		if id == "" {
 			return nil, ErrProductAccessChanged
 		}
@@ -86,7 +87,7 @@ func (a *OfficialProductAccess) VerifyInitialDraftWrite(ctx context.Context, sub
 
 func checkShopifyInventory(ctx context.Context, c *wire.AdminClient, installation wire.Installation, token, productID string, draft shopify.Draft) ([]wire.InventoryObservation, error) {
 	inv := draft.InitialInventory
-	if inv == nil || !inv.Location.Valid() || len(draft.InventoryIDs) != len(inv.Rows) {
+	if inv == nil || !inv.Location.Valid() || (len(draft.InventoryIDs) != 0 && len(draft.InventoryIDs) != len(inv.Rows)) {
 		return nil, ErrProductAccessChanged
 	}
 	loc, err := c.InitialInventoryLocation(ctx, installation, token, inv.Location.ID)

@@ -18,12 +18,13 @@ func (a *OfficialProductAccess) ShopifyProductBinding(ctx context.Context, subje
 func (a *OfficialProductAccess) shopifyProductMaterial(ctx context.Context, subject storecenter.ProductExecutionSubject, storeID string) (storecenter.ShopifyBinding, MerchantBinding, error) {
 	return a.shopifyMaterial(ctx, subject, storeID, false)
 }
+
 func (a *OfficialProductAccess) shopifyMaterial(ctx context.Context, subject storecenter.ProductExecutionSubject, storeID string, inventory bool) (storecenter.ShopifyBinding, MerchantBinding, error) {
 	if a == nil || !a.applications.ShopifyConfigured() || ctx == nil {
 		return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
 	}
 	switch subject.Purpose {
-	case storecenter.ProductPurposePlannedUpload, storecenter.ProductPurposeRules, storecenter.ProductPurposePublish, storecenter.ProductPurposeStatus, storecenter.ProductPurposeShopifyChannel,
+	case storecenter.ProductPurposeRules, storecenter.ProductPurposePublish, storecenter.ProductPurposeStatus, storecenter.ProductPurposeShopifyChannel,
 		storecenter.ProductPurposeListingTarget, storecenter.ProductPurposeShopifyDraftWrite, storecenter.ProductPurposeShopifyDraftRead:
 	default:
 		return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged

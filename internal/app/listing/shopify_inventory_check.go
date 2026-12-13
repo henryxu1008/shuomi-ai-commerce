@@ -2,12 +2,13 @@ package listingapp
 
 import (
 	"context"
+	"time"
+
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
-	"time"
 )
 
 type ShopifyInventoryCheck struct {
@@ -44,21 +45,18 @@ func (s *ShopifyStatusService) checkInitialStock(ctx context.Context, v Publicat
 	for _, row := range d.InitialInventory.Rows {
 		check.Rows = append(check.Rows, InventoryCheckRow{SKU: row.SKU, Options: row.Options, Expected: row.Quantity})
 	}
-	if !check.Anchored {
-		return check
-	}
 	rows, err := s.Store.CheckShopifyInventory(ctx, shopifyProductSubject(r.Owner, storecenter.ProductPurposeShopifyDraftRead), v.binding, v.Shopify.ID, d)
 	if err != nil || len(rows) != len(d.Variants) {
 		return check
 	}
 	check.CheckedAt = time.Now().UTC()
-	check.Verified = true
+	check.Verified = check.Anchored
 	for i, variant := range d.Variants {
 		for j, row := range check.Rows {
 			if row.SKU == variant.SKU {
 				check.Rows[j].Available = rows[i].Available
 				check.Rows[j].Tracked = rows[i].Tracked
-				check.Rows[j].Matches = rows[i].Matches
+				check.Rows[j].Matches = check.Anchored && rows[i].Matches
 				check.Verified = check.Verified && rows[i].Matches
 				break
 			}

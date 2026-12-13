@@ -103,6 +103,16 @@ func (c *AdminClient) CheckInitialInventory(ctx context.Context, expected Instal
 		(data.Product.Status != "DRAFT" && data.Product.Status != "ACTIVE") {
 		return nil, ErrDraftUnverified
 	}
+	// The original response can be missing. Align today's values for display only,
+	// without treating a later read as proof of the identities at creation.
+	if len(ids) == 0 {
+		variants := data.Product.Variants
+		rows, err := checkQuantities(d, initialIdentities(d, variants), variants)
+		for i := range rows {
+			rows[i].Matches = false
+		}
+		return rows, err
+	}
 	return checkQuantities(d, ids, data.Product.Variants)
 }
 
