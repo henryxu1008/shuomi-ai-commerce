@@ -62,7 +62,7 @@ func (s Scope) Valid() bool {
 	case aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchProjectPlan, aicapability.OperationProductImageAnalysis, aicapability.OperationProductImagePlanning, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatImages:
 		return true
 	}
-	return s.Capability == ImageCapability || s.Capability == SharedModelCapability || s.Capability == platformTextTitleCapability || s.Capability == platformTextDescriptionCapability || s.Capability == PlatformPricesCapability && s.OrganizationID == PlatformPricesOrganization
+	return s.Capability == ImageCapability || s.Capability == SharedModelCapability || s.Capability == platformTextTitleCapability || s.Capability == platformTextDescriptionCapability || s.Capability == platformTextSellingPointsCapability || s.Capability == PlatformPricesCapability && s.OrganizationID == PlatformPricesOrganization
 }
 
 type Rates struct {
@@ -166,6 +166,7 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
+	PlatformTextSellingPointsGrant      *PlatformTextPurposeGrant        `json:"platformTextSellingPointsGrant,omitempty"`
 	PlatformTextDescriptionGrant        *PlatformTextPurposeGrant        `json:"platformTextDescriptionGrant,omitempty"`
 	PlatformTextDefault                 *PlatformTextDefault             `json:"platformTextDefault,omitempty"`
 	PlatformTextTitleGrant              *PlatformTextTitleGrant          `json:"platformTextTitleGrant,omitempty"`
