@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imageagenttemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
@@ -56,7 +57,7 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 	if !ok || db == nil || commercial == nil || authorizer == nil {
 		return nil, nil, imageagent.ErrValidation
 	}
-	executionAuthorizer := imageagent.ExecutionAuthorizer(imageSetGenerationAuthorizer{repository: repository, live: authorizer})
+	executionAuthorizer := imageSetGenerationAuthorizer{repository: repository, live: authorizer}
 	var colorReworkInventory productasset.ImageSetInventoryReader
 	var managedSources imageagent.ManagedImageSetSourceReader
 	if len(sourceContexts) == 1 {
@@ -64,7 +65,7 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 		if !ok {
 			return nil, nil, imageagent.ErrCommandBlocked
 		}
-		executionAuthorizer = imageSetGenerationAuthorizer{repository: repository, live: authorizer, sources: guard}
+		executionAuthorizer.sources = guard
 		colorReworkInventory, _ = sourceContexts[0].(productasset.ImageSetInventoryReader)
 		managedSources, _ = sourceContexts[0].(imageagent.ManagedImageSetSourceReader)
 	}
@@ -97,7 +98,8 @@ func buildOrganizationGenerationWithCurrent(cfg config.ImageAgentGenerationConfi
 		componentLogger = logrus.NewEntry(logger).WithField("component", "image-agent-generation")
 	}
 	platformStop, _ := repository.(imageagent.PlatformProductImageStopReader)
-	factory := generationProviderFactory{current: current, credentials: organizationCredentialAdmission{resolver: credentials}, price: cfg, profile: profile, logger: componentLogger, facts: facts, artifacts: artifacts, platformStop: platformStop}
+	factory := generationProviderFactory{current: current, credentials: organizationCredentialAdmission{resolver: credentials}, price: cfg, profile: profile, logger: componentLogger, facts: facts, artifacts: artifacts, platformStop: platformStop,
+		authorizeAutoFill: executionAuthorizer.authorizeAutoFillSlot}
 	authorizeDirect := func(ctx context.Context, intent imageagent.GenerationIntent) error {
 		if !cfg.PlatformImageActualUsageDebit || !cfg.PlatformDefaultProductImage || !intent.UsesDirectSettlement() {
 			return imageagent.ErrCommandBlocked
@@ -205,6 +207,39 @@ func (a imageSetGenerationAuthorizer) AuthorizeExecution(ctx context.Context, id
 		return nil
 	}
 	return revalidateGenerationImageSet(ctx, a.repository, a.sources, imageagent.SlotExecutionInput{RunID: id.RunID, TenantID: id.TenantID, UserID: id.UserID, OrganizationIdentity: id, ImageSet: projection.Plan.Set, Artwork: projection.Plan.Artwork})
+}
+
+func (a imageSetGenerationAuthorizer) authorizeAutoFillSlot(ctx context.Context, input imageagent.SlotExecutionInput) error {
+	id := input.OrganizationIdentity
+	caller, verified := authidentity.AuthenticatedIdentityFromContext(ctx)
+	route := selectedImageRoute(input)
+	if !verified || caller.TenantID != id.TenantID || caller.EffectiveOrganizationID != id.TenantID ||
+		caller.UserID != id.UserID || caller.EffectiveMemberID != id.MemberID ||
+		a.sources == nil || imageagent.ValidateOrganizationExecution(id, input.RunID) != nil ||
+		id.TenantID != input.TenantID || id.UserID != input.UserID || input.Attempt != 1 || input.Artwork != nil ||
+		route == nil || route.BindingID != d.PlatformGRSaiAutoFillBinding ||
+		input.ImageSet == nil || input.ImageSet.Autonomous == nil || !input.ImageSet.Autonomous.UsesDirectSettlement() {
+		return imageagent.ErrCommandBlocked
+	}
+	if err := a.live.AuthorizeExecution(ctx, id); err != nil {
+		return err
+	}
+	scope := imageagent.RunScope{TenantID: id.TenantID, OwnerUserID: id.UserID, RunID: id.RunID}
+	p, err := a.repository.GetProjection(ctx, scope)
+	if err != nil {
+		return err
+	}
+	if p.StopsOwnProductImageDispatch(input.PlanRevision) {
+		return imageagent.ErrCommandBlocked
+	}
+	if err := imageagent.ValidatePersistedImageSetSlot(input, p); err != nil {
+		return err
+	}
+	if err := a.sources.AuthorizeImageSetSource(ctx, id, p); err != nil {
+		return err
+	}
+	authority, _ := a.sources.(imageagent.AutonomousImageRunAuthorizer)
+	return imageagent.CheckAutonomousImageRun(ctx, authority, id, p, time.Now())
 }
 
 // AuthorizeAcceptedImageLookup only admits a previously accepted platform

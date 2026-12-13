@@ -249,6 +249,9 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		if !r.Valid() || len(plan.Slots) == 0 {
 			return ErrValidation
 		}
+		if r.BindingID == d.PlatformGRSaiAutoFillBinding && (plan.Set.Autonomous == nil || !plan.Set.Autonomous.UsesDirectSettlement()) {
+			return ErrCommandBlocked
+		}
 		var first ImageGenerationQuote
 		for i, slot := range plan.Slots {
 			if slot.Recipe == nil {
@@ -262,7 +265,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 				return ErrValidation
 			}
 			if (r.BindingID == d.PlatformProductImageDefaultBinding) != q.UsesPlatformProductImageDefault() ||
-				(r.BindingID == d.PlatformGRSaiProductImageBinding) != q.UsesPlatformGRSaiProductImage() {
+				d.IsPlatformGRSaiImageBinding(r.BindingID) != q.UsesPlatformGRSaiProductImage() {
 				return ErrValidation
 			}
 			if q.UsesProviderUsage() && q.RouteReference != r.BindingID {

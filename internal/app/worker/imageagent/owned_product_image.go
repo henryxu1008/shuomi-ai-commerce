@@ -155,11 +155,30 @@ func (p toapisProductImageTasks) LookupProductImage(ctx context.Context, id stri
 
 type ownedProductImageTasks struct {
 	*grsai.Client
-	logger *logrus.Entry
+	logger      *logrus.Entry
+	startClient func(context.Context) (*grsai.Client, error)
+	beforeStart func(context.Context) error
 }
 
 func (p ownedProductImageTasks) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
-	id, err := p.Client.StartProductImage(ctx, prompt, sources...)
+	client := p.Client
+	if p.startClient != nil {
+		var err error
+		client, err = p.startClient(ctx)
+		if err != nil {
+			return "", &imageagent.ProviderDispatchError{State: imageagent.ProviderRejectedBeforeEffect, Err: err}
+		}
+	}
+	var authorize func(context.Context) error
+	if p.beforeStart != nil {
+		authorize = func(ctx context.Context) error {
+			if err := p.beforeStart(ctx); err != nil {
+				return &imageagent.ProviderDispatchError{State: imageagent.ProviderRejectedBeforeEffect, Err: err}
+			}
+			return nil
+		}
+	}
+	id, err := client.StartAuthorizedProductImage(ctx, authorize, prompt, sources...)
 	if errors.Is(err, grsai.ErrProductImagePreflight) {
 		return "", &imageagent.ProviderDispatchError{State: imageagent.ProviderRejectedBeforeEffect, Err: err}
 	}
@@ -174,6 +193,9 @@ func (p ownedProductImageTasks) StartProductImage(ctx context.Context, prompt st
 }
 
 func (p ownedProductImageTasks) LookupProductImage(ctx context.Context, id string) (imageagent.ProviderUsageImageResult, error) {
+	if p.Client == nil {
+		return imageagent.ProviderUsageImageResult{}, imageagent.ErrCommandBlocked
+	}
 	result, err := p.Client.ReadProductImageResult(ctx, id)
 	return imageagent.ProviderUsageImageResult{TaskID: result.TaskID, Status: string(result.State), ResultURL: result.ResultURL, Digest: result.ResultDigest}, err
 }

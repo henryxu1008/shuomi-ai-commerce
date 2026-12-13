@@ -32,14 +32,15 @@ import (
 // This factory binds an admitted synchronous image consumer explicitly. It
 // never asks the OpenAI manager to guess a provider from a compatible URL.
 type generationProviderFactory struct {
-	current      d.SharedCategoryReader
-	credentials  credential.SecretReader
-	price        config.ImageAgentGenerationConfig
-	profile      ProfileResolver
-	logger       *logrus.Entry
-	facts        imageagent.GenerationFactRepository
-	platformStop imageagent.PlatformProductImageStopReader
-	artifacts    imageagenttemporal.DurableArtifactStore
+	current           d.SharedCategoryReader
+	credentials       credential.SecretReader
+	price             config.ImageAgentGenerationConfig
+	profile           ProfileResolver
+	logger            *logrus.Entry
+	facts             imageagent.GenerationFactRepository
+	platformStop      imageagent.PlatformProductImageStopReader
+	artifacts         imageagenttemporal.DurableArtifactStore
+	authorizeAutoFill func(context.Context, imageagent.SlotExecutionInput) error
 	// Explicit in-process test transports only; production leaves these nil.
 	providerHTTPClient *http.Client
 	generatedFetcher   func(context.Context, string) ([]byte, error)
@@ -53,7 +54,18 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	if !platformProductImagePurpose(input, selection) {
 		return imageagent.PreparedGenerationProvider{}, imageagent.ErrImageRouteChanged
 	}
-	cfg, metadata, err := f.resolveForSend(ctx, selection)
+	autoFill := selection != nil && selection.BindingID == d.PlatformGRSaiAutoFillBinding
+	var cfg *openai.ClientConfig
+	var metadata imageagent.GenerationProviderMetadata
+	var err error
+	if autoFill {
+		cfg, metadata, err = f.resolve(ctx, selection)
+		if err == nil {
+			err = f.checkAutoFill(ctx, input, metadata)
+		}
+	} else {
+		cfg, metadata, err = f.resolveForSend(ctx, selection)
+	}
 	if err != nil {
 		return imageagent.PreparedGenerationProvider{}, err
 	}
@@ -71,7 +83,25 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			}
 			return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: toapisProductImageTasks{toapis.NewClient(cfg.APIKey, f.providerHTTPClient), source}}, nil
 		}
-		tasks := ownedProductImageTasks{Client: f.grsaiClient(cfg, true, metadata.ImageQuote().ProductImageReferenceLimit())}
+		maximumReferences := metadata.ImageQuote().ProductImageReferenceLimit()
+		var tasks ownedProductImageTasks
+		if autoFill {
+			tasks.beforeStart = func(ctx context.Context) error { return f.checkClaimedAutoFill(ctx, input, metadata) }
+			tasks.startClient = func(ctx context.Context) (*grsai.Client, error) {
+				if err := f.checkClaimedAutoFill(ctx, input, metadata); err != nil {
+					return nil, err
+				}
+				key, err := f.platformGRSaiProductImageKey(ctx, metadata.ConnectionID, metadata.CredentialReference)
+				if err != nil {
+					return nil, err
+				}
+				authenticated := *cfg
+				authenticated.APIKey = key
+				return f.grsaiClient(&authenticated, true, maximumReferences), nil
+			}
+		} else {
+			tasks.Client = f.grsaiClient(cfg, true, maximumReferences)
+		}
 		if f.logger != nil {
 			node := "global"
 			if cfg.BaseURL == grsai.ProductImageChinaBaseURL {
@@ -198,6 +228,9 @@ func (f generationProviderFactory) revalidate(ctx context.Context, input imageag
 	if !platformProductImagePurpose(input, selection) {
 		return imageagent.ErrImageRouteChanged
 	}
+	if selection != nil && selection.BindingID == d.PlatformGRSaiAutoFillBinding {
+		return f.checkAutoFill(ctx, input, expected)
+	}
 	_, current, err := f.resolveForSend(ctx, selection)
 	if err != nil {
 		return err
@@ -224,7 +257,7 @@ func (f generationProviderFactory) resolveChannel(ctx context.Context, send bool
 		return invalid()
 	}
 	if len(choices) == 1 && choices[0] != nil {
-		if choices[0].BindingID == d.PlatformGRSaiProductImageBinding {
+		if d.IsPlatformGRSaiImageBinding(choices[0].BindingID) {
 			return f.resolvePlatformGRSaiProductImage(ctx, *choices[0], send)
 		}
 		if choices[0].BindingID == d.PlatformProductImageDefaultBinding {

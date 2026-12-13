@@ -2,6 +2,7 @@ package routeconfiguration
 
 import (
 	"context"
+	"errors"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -20,11 +21,67 @@ func (s *PlatformChannels) ReadPlatformGRSaiProductImage(ctx context.Context, or
 	if !selection.Enabled {
 		return d.ModelQualification{}, "", d.ErrNotFound
 	}
-	q, err := s.qualifyPlatformGRSaiProductImage(ctx, org, publication.ID, *selection)
+	if err := s.checkManualGRSaiConnection(ctx, s.Reader, selection.ConnectionID); err != nil {
+		return d.ModelQualification{}, "", err
+	}
+	q, err := s.qualifyManualGRSaiImagePublication(ctx, org, publication.ID, *selection)
 	return q, q.ProfileVersion, err
 }
 
-func (s *PlatformChannels) qualifyPlatformGRSaiProductImage(ctx context.Context, org, revision string, selection d.PlatformProductImageDefault) (d.ModelQualification, error) {
+func storedGRSaiAutoFillConnection(ctx context.Context, reader d.CurrentReader) (string, error) {
+	r, err := currentProductImage(ctx, reader, d.PlatformGRSaiAutoFillScope())
+	if errors.Is(err, d.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return r.Payload.PlatformGRSaiAutoFill.ConnectionID, nil
+}
+
+func (s *PlatformChannels) checkManualGRSaiConnection(ctx context.Context, reader d.CurrentReader, connection string) error {
+	if connection == s.PlatformGRSaiAutoFillConnection {
+		return d.ErrConflict
+	}
+	protected, err := storedGRSaiAutoFillConnection(ctx, reader)
+	if err != nil {
+		return err
+	}
+	if connection == protected {
+		return d.ErrConflict
+	}
+	return nil
+}
+
+func (s *PlatformChannels) qualifyManualGRSaiImagePublication(ctx context.Context, org, revision string, selection d.PlatformProductImageDefault) (d.ModelQualification, error) {
+	return s.qualifyGRSaiImagePublication(ctx, org, revision, selection, d.PlatformGRSaiProductImageBinding)
+}
+
+func (s *PlatformChannels) ReadPlatformGRSaiAutoFill(ctx context.Context, org string) (d.ModelQualification, string, error) {
+	if s == nil || !credential.IsRegisteredConnection(s.PlatformGRSaiAutoFillConnection) ||
+		!d.ValidFact(org, 128) || org == credential.PlatformOwner {
+		return d.ModelQualification{}, "", d.ErrNeedsConfiguration
+	}
+	publication, err := s.CurrentPlatformGRSaiAutoFill(ctx)
+	if err != nil {
+		return d.ModelQualification{}, "", err
+	}
+	selection := publication.Payload.PlatformGRSaiAutoFill
+	if !selection.Enabled {
+		return d.ModelQualification{}, "", d.ErrNotFound
+	}
+	q, err := s.qualifyPlatformGRSaiAutoFill(ctx, org, publication.ID, *selection)
+	return q, q.ProfileVersion, err
+}
+
+func (s *PlatformChannels) qualifyPlatformGRSaiAutoFill(ctx context.Context, org, revision string, selection d.PlatformProductImageDefault) (d.ModelQualification, error) {
+	if !credential.IsRegisteredConnection(s.PlatformGRSaiAutoFillConnection) || selection.ConnectionID != s.PlatformGRSaiAutoFillConnection {
+		return d.ModelQualification{}, d.ErrNeedsConfiguration
+	}
+	return s.qualifyGRSaiImagePublication(ctx, org, revision, selection, d.PlatformGRSaiAutoFillBinding)
+}
+
+func (s *PlatformChannels) qualifyGRSaiImagePublication(ctx context.Context, org, revision string, selection d.PlatformProductImageDefault, binding string) (d.ModelQualification, error) {
 	if !s.PlatformGRSaiImageRegistration || s.Catalog == nil || s.Catalog.Managed == nil ||
 		s.Catalog.Managed.Registrations == nil || s.Catalog.Managed.Metadata == nil || s.Catalog.Prices == nil ||
 		s.ProductImageMaximumMicropoints <= 0 {
@@ -80,7 +137,7 @@ func (s *PlatformChannels) qualifyPlatformGRSaiProductImage(ctx context.Context,
 	return d.ModelQualification{
 		Ready: true, OrganizationID: org, CredentialOwner: credential.PlatformOwner, Category: d.ModelCategoryImage,
 		ChannelName: registration.Name, Channel: channel, Model: model, Price: tariff, ProfileVersion: version,
-		Reference: d.ModelBindingReference{ID: d.PlatformGRSaiProductImageBinding, Version: revision},
+		Reference: d.ModelBindingReference{ID: binding, Version: revision},
 		Image: &d.ImageProfile{
 			ConnectionID: selection.ConnectionID, DeadlineSeconds: selection.DeadlineSeconds, Provider: "grsai",
 			Model: model, Protocol: aicapability.GRSaiProductImageProtocol, EndpointDigest: metadata.EndpointDigest,
