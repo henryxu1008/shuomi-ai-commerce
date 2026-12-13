@@ -16,10 +16,11 @@ const errorCode = (error: unknown) => error instanceof ProductTitleReviewError ?
 const denied = (error: unknown) => error instanceof ProductTitleReviewError && (error.status === 401 || error.status === 403 || error.code.startsWith("ORGANIZATION_"));
 
 type Intent = { kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> };
-export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false }: {
+export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, acceptsProposal }: {
   proposalId: string; organizationId: string; scope: string; userId: string; roles: string[]; permissions:string[];
   onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: () => void;
   interactionLocked?: boolean;
+  acceptsProposal?: (proposal: ProductTitleProposal) => boolean;
 }) {
   const [read, setRead] = useState(0);
   const queryClient = useQueryClient();
@@ -34,7 +35,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   const query = useQuery({ ...queryPolicy, queryKey, queryFn: ({ signal }) => fetchProductTitleProposal({ organizationId, proposalId, signal }) });
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); operation.current = undefined; }; }, []);
   useEffect(() => { if (query.isError && denied(query.error)) onDenied(query.error); }, [query.isError, query.error, onDenied]);
-  const data = query.data;
+  const data = query.data && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
   function reread() { if (writing.current) return; if (!uncertain) setWriteError(undefined); setRead((old) => old + 1); }
   async function submit(intent: Intent) {
     if (writing.current || interactionLocked) return;
@@ -81,7 +82,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
         {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
         <TitleReviewDetail proposal={data} />
         {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId} /> : null}
-      </> : null}
+      </> : <p role="status">当前无法在会话中查看这项审核，请打开原任务。</p>}
   </>;
 }
 

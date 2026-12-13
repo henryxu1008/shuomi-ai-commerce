@@ -38,6 +38,7 @@ import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel} from "./chat-listing-panel";
 import {ChatMessageListing} from "./chat-message-listing";
 import {ChatTaskOrigin} from "./chat-task-origin";
+import {ChatProposalReview} from "./chat-proposal-review";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
@@ -126,7 +127,7 @@ function errorText(error: unknown) {
   return "请求暂不可用，请稍后重试。";
 }
 
-export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; conversationId?: string }) {
+export function ChatPage({ mode, conversationId, productReviewAvailable = false }: { mode: ChatMode | "detail"; conversationId?: string; productReviewAvailable?: boolean }) {
   const context = useWorkbenchContext();
   const list = mode === "new" || mode === "detail" ? undefined : conversationLists[mode];
   const route = findConsoleRoute(list ? `/workbench/ai/chat/${mode}` : "/workbench/ai/chat");
@@ -145,12 +146,12 @@ export function ChatPage({ mode, conversationId }: { mode: ChatMode | "detail"; 
     description={list?.description ?? "发起新会话、继续历史工作、收藏重要讨论。"}>
     {!scope ? <ConsoleState kind={context.isSwitching || context.isLoading ? "loading" : "unavailable"} title="企业上下文不可用">请先选择可访问的企业并登录。</ConsoleState> :
       !context.aiWorkbenchAvailable ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
-      <ScopedChat key={`${scope.userId}:${scope.organizationId}:${authorizationKey}`} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} mode={mode} conversationId={conversationId} />}
+      <ScopedChat key={`${scope.userId}:${scope.organizationId}:${authorizationKey}`} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} mode={mode} conversationId={conversationId} productReviewAvailable={productReviewAvailable} />}
   </ConsolePage>;
 }
 
-function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, mode, conversationId }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; mode: ChatMode | "detail"; conversationId?: string }) {
-  if (mode === "detail" && conversationId) return <ConversationDetail key={conversationId} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} id={conversationId} />;
+function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, mode, conversationId, productReviewAvailable }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; mode: ChatMode | "detail"; conversationId?: string; productReviewAvailable: boolean }) {
+  if (mode === "detail" && conversationId) return <ConversationDetail key={conversationId} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} id={conversationId} productReviewAvailable={productReviewAvailable} />;
   return <ChatCollection scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} mode={mode === "detail" ? "new" : mode} />;
 }
 
@@ -441,7 +442,7 @@ function ConversationLink({ item }: { item: AIConversation }) {
   </Link>;
 }
 
-function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, id }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; id: string }) {
+function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, id, productReviewAvailable }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; id: string; productReviewAvailable: boolean }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const search = useSearchParams();
@@ -507,6 +508,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string}>();
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
   const [pending, setPending] = useState(false);
+  const [reviewLocked, setReviewLocked] = useState(false);
   const [error, setError] = useState("");
   const overviewKey = `ai-workbench:store-overview:${JSON.stringify([scope.userId,scope.organizationId,id])}`;
   const [pendingOverview,setPendingOverview]=useState<string|null>(null);
@@ -583,8 +585,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const verificationConfirmationOnly = newest?.contentVerificationConfirmationOnly === true;
   const isPrivateConfirmation = (proposalId: string) => verificationConfirmationOnly || detail.data?.pages.some(page =>
     page.proposals.some(p => p.id === proposalId && Boolean(p.contentVerificationState)));
+  const canOpenProductReview = productReviewAvailable && current?.businessScope?.kind === "general" &&
+    Boolean(execution.effectiveMemberId) && execution.permissions.includes("workbench.task.read");
   // The conversation read owns this join. Never infer a message from title text or recency.
-  const proposalSource = activeProposal?.detailsAvailable && !isPrivateConfirmation(activeProposal.id) &&
+  const proposalSource = activeProposal && (activeProposal.detailsAvailable || (canOpenProductReview && activeProposal.confirmedTaskId)) &&
+    !isPrivateConfirmation(activeProposal.id) &&
     newest?.proposals.filter(proposal=>proposal.sourceSequence===activeProposal.sourceSequence).length===1
     ? messages.filter(message=>message.Sequence===activeProposal.sourceSequence)
     : [];
@@ -829,7 +834,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   }, [confirmationStorageKey]);
   useEffect(() => () => abort.current?.abort(), []);
   async function explicitStoreOverview(){
-    if(!overviewReady||overviewBusy)return;
+    if(!overviewReady||overviewBusy||reviewLocked)return;
     const key=pendingOverview ?? crypto.randomUUID();
     try{sessionStorage.setItem(overviewKey,key)}catch{setError("无法保存店铺查询恢复记录，请检查浏览器存储。");return}
     setPendingOverview(key);setOverviewBusy(true);setError("");
@@ -873,7 +878,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const directCount = canSpecifySellingPoints && Boolean(sellingPointsCount) && !invalidSellingPoints;
   const projectOrCreationBlocksSend = !pendingMessage &&
     (projectTask && !canGenerateProject || projectAvailable && (awaitingConfirm || visibleSkill === "create-project"));
-  const messageSendDisabled = creatorSelected && !pendingMessage && !canChatTurn ||
+  const messageSendDisabled = reviewLocked || creatorSelected && !pendingMessage && !canChatTurn ||
     Boolean(library.launch || library.error) && !pendingMessage || pending || imageDraftLocked || projectSaveLocked ||
     projectOrCreationBlocksSend || !draftHydrated || messageChecked !== messageStorageKey || Boolean(messageRecoveryError) ||
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
@@ -883,7 +888,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false) {
-
+    if (reviewLocked) return;
     const originalMessage = pendingMessage;
     if (prepareContentDirectly && !explicitContentWithoutSellingPoints && !nativeDescription) return;
     if (!useDescriptionPilot && requiresPlanning && !prepareContentDirectly) return;
@@ -1102,7 +1107,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {canUse && !editingTitle ? <Button variant="outline" disabled={pending} onClick={() => { setTitleDraft(current.Title); setEditingTitle(true); }}>修改标题</Button> : null}
       {canUse ? <Button variant="outline" disabled={pending} onClick={() => void change({ favorite: !current.Favorite })}>{current.Favorite ? "取消收藏" : "收藏"}</Button> : null}
       {canUse ? <Button variant="outline" disabled={pending} onClick={() => void change({ archived: !current.Archived })}>{current.Archived ? "恢复会话" : "归档"}</Button> : null}
-      <Button variant="outline" onClick={() => void detail.refetch()}>刷新</Button></div></Card>
+      <Button variant="outline" disabled={reviewLocked} onClick={() => void detail.refetch()}>刷新</Button></div></Card>
     {canUse && editingTitle ? <Card className={styles.titleEditor}><label>会话标题 <Input value={titleDraft} disabled={pending} onChange={event => setTitleDraft(event.target.value)} /></label><div className={styles.toolbar}>
       <Button disabled={pending || new TextEncoder().encode(titleDraft).length > 256} onClick={() => void change({ title: titleDraft })}>保存标题</Button>
       <Button variant="outline" disabled={pending} onClick={() => setEditingTitle(false)}>取消</Button>
@@ -1141,7 +1146,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
       </div> : <p>{item.Content}</p>:null}
-      {proposalSourceMessageId === item.ID ? activeProposalCard : null}
+      {proposalSourceMessageId === item.ID ? <>
+        {activeProposalCard}
+        {canOpenProductReview && activeProposal?.confirmedTaskId && <ChatProposalReview key={activeProposal.confirmedTaskId} scope={scope}
+            authorizationKey={authorizationKey} conversationId={id} proposalId={activeProposal.id}
+            taskId={activeProposal.confirmedTaskId} sourceMessageId={item.ID} onLocked={setReviewLocked} />}
+      </> : null}
       {latestFailure?.messageId === item.ID && <p role="status">{textFailureMessage(latestFailure.feedback, false)}</p>}
       {Boolean(item.imageCount)&&<div className="flex flex-wrap gap-2" aria-label="消息图片">
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}
@@ -1160,7 +1170,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       title={listingTitle}
       onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
     />:null}
-    {canUse && !current.Archived && current.businessScope?.kind === "general" && !current.businessScope.trialQuoteOnly ? <Button variant="outline" disabled={!overviewReady||overviewBusy} onClick={()=>void explicitStoreOverview()}>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况"}</Button> : null}
+    {canUse && !current.Archived && current.businessScope?.kind === "general" && !current.businessScope.trialQuoteOnly ? <Button variant="outline" disabled={!overviewReady||overviewBusy||reviewLocked} onClick={()=>void explicitStoreOverview()}>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况"}</Button> : null}
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}
     {!proposalSourceMessageId ? activeProposalCard : null}
@@ -1219,7 +1229,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <label className={styles.promptLabel}>要处理的文字<Textarea ref={textSkillInput} rows={5} value={pendingMessage?.body.content ?? content} disabled={Boolean(pendingMessage) || pending || !draftHydrated} onChange={event=>updateConversationDraft(event.target.value)} /></label>
       {draftSaveError && <p role="status">{draftSaveError}</p>}
       <div className={styles.toolbar}>
-        <Button disabled={pending || imageDraftLocked || !draftHydrated || messageChecked!==messageStorageKey || Boolean(draftSaveError) && !pendingMessage || !pendingMessage && (!canChooseTextSkill || !content.trim())} onClick={()=>void send()}>{pending ? "处理中…" : pendingMessage ? "核对原消息" : "发送消息"}</Button>
+        <Button disabled={reviewLocked || pending || imageDraftLocked || !draftHydrated || messageChecked!==messageStorageKey || Boolean(draftSaveError) && !pendingMessage || !pendingMessage && (!canChooseTextSkill || !content.trim())} onClick={()=>void send()}>{pending ? "处理中…" : pendingMessage ? "核对原消息" : "发送消息"}</Button>
         {!pendingMessage && <Button type="button" variant="ghost" onClick={()=>setTextSkill(undefined)}>取消选用</Button>}
       </div>
     </Card> : null}
@@ -1257,14 +1267,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {imageQuestionTooLong&&<p role="status">{imageQuestionLengthNotice}</p>}
       <ChatImagePicker draft={conversationImages} disabled={pending||Boolean(pendingMessage)||Boolean(conversationImages.pending)}/>
       <div className={styles.toolbar}>{(conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
-        <Button disabled={pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":"发送消息"}</Button>:
+        <Button disabled={reviewLocked||pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":"发送消息"}</Button>:
         <Button disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : "发送消息"}</Button>}
         {showDirectContentAction ? (
           <Button type="button" variant="outline" disabled={messageSendDisabled}
             onClick={() => void send(false, false, undefined, true)}>{titleOnly ? "直接准备标题方案" : "直接准备内容方案"}</Button>
         ) : null}
         {pilotOffer && !pendingMessage && !conversationImages.pictures.length && !conversationImages.pending ? <>
-          <Button variant="outline" disabled={!canSendPilot || pending || !draftHydrated || !content.trim() || messageChecked !== messageStorageKey || Boolean(messageRecoveryError || draftSaveError)}
+          <Button variant="outline" disabled={reviewLocked || !canSendPilot || pending || !draftHydrated || !content.trim() || messageChecked !== messageStorageKey || Boolean(messageRecoveryError || draftSaveError)}
             onClick={() => void send(true)}>用千问试写短描述</Button>
           <span>选择一件自有商品并仅勾选商品描述。规划和生成合计最多预留 {pilotOffer.maximumMicropoints / 1_000_000} AI 点，按实际用量结算。</span>
         </> : null}

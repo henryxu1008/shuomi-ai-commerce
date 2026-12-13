@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectError } from "@/lib/api/project-center";
 import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { ChatPage } from "./chat-page";
+import { titleProposalFixture } from "@/test/product-title-review-fixture";
 import ChatLanding from "@/app/workbench/ai/chat/page";
 import { stageProjectPlanGeneration } from "./chat-project-planning";
 
@@ -40,6 +41,43 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
   Archived: false, MetadataRevision: 1, NextSequence: 1, CreatedAt: "2026-10-03T00:00:00Z", UpdatedAt: "2026-10-03T00:00:00Z" };
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
+
+it.each([true, false])("reads the original Review by task identity, without guessing from matching reply text (%s)", async (linked) => {
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  const reviewId = "12345678-1234-4234-8234-123456789abc";
+  const reply = {ConversationID:conversationId, Author:"ASSISTANT", Content:"同一段回复", CreatedAt:conversation.CreatedAt};
+  const messages = [
+    {...reply, ID:"33333333-3333-4333-8333-333333333333", Sequence:1, Author:"USER", Content:"核对原标题"},
+    {...reply, ID:"44444444-4444-4444-8444-444444444444", Sequence:2},
+    {...reply, ID:"55555555-5555-4555-8555-555555555555", Sequence:3},
+  ];
+  const product = { ...conversation, businessScope:{version:"workbench-scope-v1", kind:"general"} };
+  fixture.request.mockImplementation(async ({route}) => route === "task-read" ? {task:{
+    id:taskId, proposalId:linked ? operationId : reviewId, conversationId, kind:"product.title.optimize", reviewId,
+    projectionAvailable:true, chatOrigin:{messageId:messages[0].ID, before:2},
+  }} : {conversation:product, messages, proposals:[{id:operationId, digest:"a".repeat(64), kind:"product.title.optimize", sourceSequence:1,
+    confirmedTaskId:taskId, goalSummary:"原标题方案", humanReviewRequired:true, detailsAvailable:true, titleProfileReady:true, executionAuthorized:true}], before:""});
+  const fetchReview = vi.fn(async (url: string) => new Response(JSON.stringify(
+    url.startsWith("/api/product/text-proposals/") ? titleProposalFixture() : {},
+  ), {headers:{"Content-Type":"application/json"}}));
+  vi.stubGlobal("fetch", fetchReview);
+  try {
+    render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
+    const source = (await screen.findByText("核对原标题")).parentElement!;
+    fireEvent.click(within(source).getByRole("button", {name:"查看商品建议"}));
+    if (linked) {
+      expect(await within(source).findByText("Suggested title")).toBeVisible();
+      expect(fetchReview).toHaveBeenCalledWith(`/api/product/text-proposals/${reviewId}`, expect.objectContaining({method:"GET"}));
+    } else {
+      expect(await within(source).findByText("当前无法在会话中查看商品建议，请打开原任务。")).toBeVisible();
+      expect(fetchReview.mock.calls.some(([url]) => url.startsWith("/api/product/text-proposals/"))).toBe(false);
+    }
+    for (const message of screen.getAllByText("同一段回复")) {
+      expect(within(message.parentElement!.parentElement!).queryByText("Suggested title")).not.toBeInTheDocument();
+    }
+    expect(within(source).getByRole("link", {name:"查看已确认任务"})).toHaveAttribute("href", `/workbench/ai/tasks/${taskId}`);
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it.each(["exact", "other ID", "other conversation", "wrong sequence", "hidden scope"] as const)(
   "opens an older original message only when its authorized identity matches: %s", async (scenario) => {
