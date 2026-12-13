@@ -80,6 +80,9 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		return route.Profile, err
 	}
 	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
+		if a.platformTextTitleSelected(input.OrganizationID) && agentconfig.BailianNativeTitleProfile(input.Profile) {
+			return a.config.PlatformChannels.ResolvePlatformTextTitle(ctx, input, a.config.ChannelCredentials)
+		}
 		route, err := routes.Resolve(ctx, input)
 		if err == nil && a.formalTitleSelected(input.OrganizationID) && agentconfig.BailianNativeTitleProfile(input.Profile) {
 			if route.CredentialOwner != credential.PlatformOwner || route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
@@ -179,7 +182,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
-	if a.config.BailianAcquisitionTitle != nil || a.config.nativeTitle != nil || a.config.nativeSellingPoints != nil || a.config.nativeDescription != nil {
+	if a.hasFormalTitleAssembly() || a.config.nativeTitle != nil || a.config.nativeSellingPoints != nil || a.config.nativeDescription != nil {
 		if a.config.nativeTitle != nil && !a.isolatedNativeTitleAvailable() ||
 			a.config.nativeSellingPoints != nil && !a.isolatedNativeSellingPointsAvailable() ||
 			a.config.nativeDescription != nil && !a.isolatedNativeDescriptionAvailable() {
@@ -191,7 +194,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		native.ADKSourceTool = sourceevidenceinspect.Definition().Ref
 		native.NativeTitleContext = a.nativeTitleWorkbenchInput
 		native.NativeContentSkills = make(map[string]einoruntime.NativeContentSkill)
-		if a.config.BailianAcquisitionTitle != nil || a.config.nativeTitle != nil {
+		if a.hasFormalTitleAssembly() || a.config.nativeTitle != nil {
 			native.NativeContentSkills[agentconfig.ScopedContentPromptVersion] = einoruntime.WorkbenchTitleSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeTitleWorkbenchRequest)
 		}
 		if a.config.nativeSellingPoints != nil {

@@ -252,6 +252,18 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		return nil, agent.ErrUnavailable
 	}
 	a := &productAgentApplication{receipts: receipts, resolver: resolver, authorizer: auth, config: cfg}
+	if cfg.PlatformChannels != nil && cfg.PlatformChannels.IsolatedPlatformTextTitle != nil {
+		title := *cfg.PlatformChannels.IsolatedPlatformTextTitle
+		if !channelcredential.IsRegisteredConnection(title.ConnectionID) || cfg.BailianAcquisitionTitle != nil || cfg.nativeTitle != nil {
+			return nil, agent.ErrUnavailable
+		}
+		title.Authorize = func(ctx context.Context, input aicapability.TextInputIdentity) error {
+			return a.content.authorizePlatformTextTitle(ctx, input)
+		}
+		platform := *cfg.PlatformChannels
+		platform.IsolatedPlatformTextTitle = &title
+		cfg.PlatformChannels, a.config.PlatformChannels = &platform, &platform
+	}
 	if cfg.TitlePilotOperator != nil {
 		op := *cfg.TitlePilotOperator
 		a.config.TitlePilotOperator = &op

@@ -109,6 +109,7 @@ func TestProductReviewPostgresCanceledLock(t *testing.T) {
 }
 
 type titleGrants struct {
+	orgByActor      map[string]string
 	acquisitionOnly atomic.Bool
 	chatOnly        atomic.Bool
 	revoked         atomic.Bool
@@ -157,6 +158,14 @@ func (g *titleGrants) Load(ctx context.Context, source workbenchcontext.GrantSou
 		roles = []string{"admin"}
 	}
 	grants := []authidentity.OrganizationGrant{{AuthorizationID: "member-B-" + r.Subject, OrganizationID: "B", ProjectID: "project", Roles: roles}, {AuthorizationID: "member-A-" + r.Subject, OrganizationID: "A", ProjectID: "project", Roles: []string{"listingkit_admin"}}}
+	if organization := g.orgByActor[r.Subject]; organization != "" {
+		for _, grant := range grants {
+			if grant.OrganizationID == organization {
+				grants = []authidentity.OrganizationGrant{grant}
+				break
+			}
+		}
+	}
 	if g.revoked.Load() || g.revokeAt.Load() > 0 && liveCall >= g.revokeAt.Load() {
 		grants = nil
 	}

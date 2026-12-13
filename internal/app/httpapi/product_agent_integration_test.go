@@ -248,6 +248,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	qwenDaily := nativeBailianTitle || mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
+	if isDualTenantAcquisitionTitleFixture(t) {
+		f.grants.orgByActor = map[string]string{"admin": "B", "admin2": "A"}
+	}
 	if nativeBailianDiagnostics {
 		provider := f.provider
 		f.provider = acquisitionHTTPProviderFunc(func(ctx context.Context, source sourcing.AcquisitionSource) (sourcing.AcquisitionEvidence, error) {
@@ -341,6 +344,11 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	_, err = limit.SetMonthlyLimit(context.Background(), orgresource.SetMemberLimitExecution{UnitVersion: "ai-micropoint-v1", OrganizationID: "B", MemberID: "member-B-" + fixtureActor, ActorID: "admin", OperationID: "point-limit", Target: pointBudget})
 	require.NoError(t, err)
 	require.NoError(t, f.owner.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,allocated,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1',?,?,?,?,?,?,?,?)", "B", "ai_point", pointBudget, 0, 0, 0, now, now).Error)
+	if isDualTenantAcquisitionTitleFixture(t) {
+		_, err := limit.SetMonthlyLimit(context.Background(), orgresource.SetMemberLimitExecution{UnitVersion: "ai-micropoint-v1", OrganizationID: "A", MemberID: "member-A-admin2", ActorID: "admin2", OperationID: "point-limit", Target: pointBudget})
+		require.NoError(t, err)
+		require.NoError(t, f.owner.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,allocated,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1',?,?,?,?,?,?,?,?)", "A", "ai_point", pointBudget, 0, 0, 0, now, now).Error)
+	}
 	ownedRuntime := managedRuntime && !platformRuntime
 	if ownedRuntime {
 		require.NoError(t, f.owner.Exec("UPDATE saas_organization_resource_buckets SET available=0 WHERE organization_id='B' AND resource_type='ai_point'").Error)
@@ -864,7 +872,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		settings.AssetDB = nil
 		settings.TextPolicies = nil
 	}
-	if usesFormalAcquisitionTitleFixture(t) {
+	if isDualTenantAcquisitionTitleFixture(t) {
+		settings.AllowedOrganizationIDs = append(settings.AllowedOrganizationIDs, "A")
+	} else if usesFormalAcquisitionTitleFixture(t) {
 		settings.BailianAcquisitionTitle = formalAcquisitionTitleFixtureBinding()
 	} else if nativeTitle {
 		settings.nativeTitle = &isolatedNativeContentConfig{
@@ -938,6 +948,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	}
 	if qwenDaily || qwenScript {
 		configureBailianDailyFixture(t, &settings, f.owner, &calls, qwenScript, withQwenSource, qwenShared, dynamicBudget, estimatedBudget)
+	}
+	if isDualTenantAcquisitionTitleFixture(t) {
+		configureDualTenantTitleDefault(t, &settings, f.owner)
 	}
 	if nativeBailianTitle {
 		settings.TextTransport = nativeBailianTitleFixtureTransport(t, f.owner, &calls, nativeBailianDiagnostics)

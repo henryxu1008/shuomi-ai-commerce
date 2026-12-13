@@ -98,8 +98,12 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	f := newBailianWorkbenchFixture(t, settings.ChannelCredentials)
 	meta := f.meta
 	channel := f.revisions[d.PlatformChannelScope(meta.ConnectionID)].Payload.PlatformChannel
+	organizations := []string{"B"}
+	if isDualTenantAcquisitionTitleFixture(t) {
+		organizations = append(organizations, "A")
+	}
 	require.NoError(t, channel.SetTextModel(d.PlatformTextModelInput{
-		Model: credential.BailianResponsesModel, PriceID: "fixture-price", Organizations: []string{"B"},
+		Model: credential.BailianResponsesModel, PriceID: "fixture-price", Organizations: organizations,
 	}, "daily-release"))
 	require.NoError(t, routestore.InstallSchema(ctx, db))
 	repo, err := routestore.New(db)
@@ -1135,8 +1139,16 @@ func nativeBailianTitleFixtureTransport(t *testing.T, db *gorm.DB, calls *atomic
 		if diagnose && !strings.Contains(t.Name(), "/") {
 			maxFixtureSends = 3
 		}
+		if isDualTenantAcquisitionTitleFixture(t) {
+			maxFixtureSends = 3
+		}
 		require.LessOrEqual(t, n, maxFixtureSends, "same-key recovery or a blocked payer cannot redispatch")
 		answer := `{"Candidate":{"Changes":[{"Field":"title","Value":"Synthetic Product B","EvidenceIDs":["981645030344"]}]}}`
+		secondTenant := isDualTenantAcquisitionTitleFixture(t) && strings.Contains(string(wire["input"]), dualTenantTitleOffer)
+		unknownTenant := isDualTenantAcquisitionTitleFixture(t) && strings.Contains(string(wire["input"]), dualTenantTitleUnknownMessage)
+		if secondTenant {
+			answer = `{"Candidate":{"Changes":[{"Field":"title","Value":"Synthetic Product A","EvidenceIDs":["981645030355"]}]}}`
+		}
 		const function = `{"type":"function_call","id":"fc_native_title","status":"completed","call_id":"call_native_title_source","name":"inspect_product_source","arguments":"{}"}`
 		if diagnose && n == 1 {
 			require.Contains(t, string(wire["tools"]), "inspect_product_source")
@@ -1180,9 +1192,12 @@ func nativeBailianTitleFixtureTransport(t *testing.T, db *gorm.DB, calls *atomic
 			require.EqualValues(t, n-1, finalized, "settle each prior round before the next send")
 		}
 		payload := fmt.Sprintf(`{"id":"native-bailian-%d","model":"qwen4-max","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}]`, n, answer)
-		if n == 1 || n == 3 {
+		switch {
+		case !unknownTenant && secondTenant:
+			payload += `,"usage":{"input_tokens":31,"output_tokens":8,"total_tokens":39}`
+		case !unknownTenant && (n == 1 || n == 3):
 			payload += `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
-		} else if diagnose {
+		case diagnose:
 			payload += `,"usage":{"input_tokens":31,"output_tokens":8,"total_tokens":39}`
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}},
