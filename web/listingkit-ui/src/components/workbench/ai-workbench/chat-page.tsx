@@ -506,7 +506,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [messageChecked,setMessageChecked] = useState("");
   const [messageRecoveryError,setMessageRecoveryError] = useState("");
   const [lastConfirmedTask,setLastConfirmedTask] = useState<{proposalId:string;taskId:string}>();
-  const [listingHeading,setListingHeading] = useState("");
+  const [listing,setListing] = useState<{title:string;publishedItemId?:string}>();
+  const listingHeading=listing?.title;
   const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string;intakeProduct?:{id:string;title?:string}}>();
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
   const [pending, setPending] = useState(false);
@@ -1185,7 +1186,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <ChatSkillAuthoring scope={scope} authorizationKey={authorizationKey} conversation={id} readOnly={!canUse||current.Archived} onClose={closeTitleAuthoring}/>
     </div>}
     {listingVisible &&
-      <ChatListingPanel onListingChange={setListingHeading} key={JSON.stringify(["listing",scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
+      <ChatListingPanel onListingChange={setListing} key={JSON.stringify(["listing",scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
         titleTasks={detail.data?.pages.flatMap(page=>page.proposals.flatMap(proposal=>proposal.confirmedTaskId && proposal.taskSelection?.subject.kind==="own_product" &&
           proposal.taskSelection.parameters.title && !proposal.taskSelection.parameters.description && !proposal.taskSelection.parameters.sellingPoints && !proposal.taskSelection.parameters.seoKeywords
           ? [{id:proposal.confirmedTaskId,itemId:proposal.taskSelection.subject.id}] : []))??[]}
@@ -1222,11 +1223,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {item?.kind==="AGENT_SKILL_REF"&&item.turnKey?<ChatSkillTurn scope={scope} authorizationKey={authorizationKey} conversation={id} turnKey={item.turnKey} readOnly={!canUse||Boolean(current?.Archived)} onRecover={pendingMessage?.route==="chat-turn"&&pendingMessage.key===item.turnKey?send:undefined} onRevise={revision=>{if(pending||pendingMessage||!selectSkillRevision(revision))return;library.choose();setTextSkill(undefined);clearSkillPurposeHint();setCreatorSelected(false);composerInput.current?.focus();}}/>:null}
       {intakeAvailable && item?.kind==="OWN_PRODUCT_INTAKE"?<ChatOwnProductIntake
         key={JSON.stringify([authorizationKey,id,item.ID])} scope={scope} member={execution.effectiveMemberId!} conversation={id} message={item.ID} canSave={canSaveIntake}
-        onListing={messageListingAvailable&&listingManage?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
+        publishedItemId={listingVisible?listing?.publishedItemId:undefined}
+        onListing={messageListingAvailable&&listingManage&&!item.listingBound?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
       />:null}
       {messageListingAvailable && item?.Author==="USER" && (item.listingBound || listingManage && item.kind!=="OWN_PRODUCT_INTAKE") ?
         <Button size="sm" variant="outline" onClick={()=>setListingOrigin({conversation:id,message:item.ID})}>
-          {item.listingBound?"查看刊登":"核对刊登"}
+          {item.listingBound?(item.kind==="OWN_PRODUCT_INTAKE"?"查看原刊登记录":"查看刊登"):"核对刊登"}
         </Button> : null}
       {item?.kind === "STORE_OVERVIEW_REF" ? !historyProjectionFresh || detail.isFetching || detail.isError ? <p>正在重新核对店铺权限…</p> : item.currentStoreOverview ? <div><p>全部可见店铺：当前可查看 {item.currentStoreOverview.total} 家店铺。</p><p>平台：{Object.entries(item.currentStoreOverview.platforms).map(([name,count])=>`${name} ${count} 家`).join("、") || "暂无"}。</p><p>状态：启用 {item.currentStoreOverview.statuses.active ?? 0} 家、停用 {item.currentStoreOverview.statuses.disabled ?? 0} 家、删除中 {item.currentStoreOverview.statuses.deleting ?? 0} 家。</p><p>经营类型未确认：{item.currentStoreOverview.operatingTypeUnknown} 家。读取开始时间：{new Date(item.currentStoreOverview.readStartedAt).toLocaleString("zh-CN")}</p><Link href="/workbench/stores">前往店铺中心</Link></div> : <p>当前无权查看或店铺数据暂不可用。</p> : null}</Card>) : inListing ? null : <ConsoleState kind="empty" title="开始讨论">先选定已有商品，再描述任务目标。</ConsoleState>}
       {canDisplayConversation && detail.hasNextPage ? <Button variant="outline" disabled={detail.isFetching} onClick={() => void loadEarlierMessages()}>{detail.isFetchingNextPage ? "正在加载…" : "加载更早消息"}</Button> : null}</div></Card>}

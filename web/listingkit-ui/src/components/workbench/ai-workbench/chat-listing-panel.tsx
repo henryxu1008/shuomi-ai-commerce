@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState} from "react";
 import Link from "next/link";
 import {useRouter} from "next/navigation";
 import {z} from "zod";
@@ -41,7 +41,7 @@ type Preview = z.infer<typeof shopifyChannelPreview>;
 type ReleaseReference = NonNullable<References["release"]>["preview"];
 type Props = {
   scope:SupplyScope;conversationId:string;authorizationKey:string;enabled:boolean;
-  onListingChange?:(title:string)=>void;titleTasks:readonly TaskLink[];onPrepareTitle?: (subject:AITaskSubject)=>void;
+  onListingChange?:(listing?:{title:string;publishedItemId?:string})=>void;titleTasks:readonly TaskLink[];onPrepareTitle?: (subject:AITaskSubject)=>void;
 };
 
 export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,titleTasks,onPrepareTitle,onListingChange}:Props) {
@@ -194,9 +194,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const originalDraft = savedDraft?.shopify && savedDraft.receiptId && savedDraft.recordId;
   const checkingDraft = !originalDraft && !refs.release && (savedDraft?.shopifyAttemptStatus==="claimed" || savedDraft?.shopifyAttemptStatus==="outcome_unknown");
   const displayTitle = statusDenied ? "" : savedTarget?.shopify.title || source?.product.title || (selected?.id===refs.itemId ? selected?.title : "");
-  useEffect(()=>{
-    if (ready && open) onListingChange?.(displayTitle || "Shopify 商品刊登");
-  },[ready,open,displayTitle,onListingChange]);
+
 
   const release = refs.release;
   const productId = release?.preview.productId ?? (originalDraft ? savedDraft.shopify?.id : undefined);
@@ -207,6 +205,15 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const lookupKey = JSON.stringify([sourceId,storeId,receiptId,productId,publicationId,refresh]);
   const current = lookup?.key===lookupKey ? lookup : undefined;
   const channel = current?.channel;
+  const publishedDraft = channel?.published && originalDraft && savedDraft?.receiptId===receiptId &&
+    savedDraft.sourceId===sourceId && savedDraft.storeId===storeId && savedDraft.shopify?.id===productId;
+  const publishedItemId = publishedDraft && !statusDenied && source?.source.source.kind==="own" &&
+    source.source.collectionItemId===refs.itemId ? refs.itemId : undefined;
+  useLayoutEffect(()=>{
+    if (!ready || !open || !onListingChange) return;
+    onListingChange({title:displayTitle || "Shopify 商品刊登",publishedItemId});
+    return ()=>onListingChange();
+  },[ready,open,displayTitle,publishedItemId,onListingChange]);
   const checkedDraft = status && status.sourceId===sourceId && status.storeId===storeId &&
     status.receiptId===receiptId && status.shopify?.id===productId ? status : undefined;
   useEffect(()=>{
@@ -215,7 +222,8 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     void readShopifyChannel(scope,{sourceId,storeId,receiptId,publicationId},abort.signal)
       .then(result=>{
         if (abort.signal.aborted) return;
-        if (result.productId!==productId || publicationId && result.publicationId!==publicationId) throw new Error("publication");
+        if (result.sourceId!==sourceId || result.storeId!==storeId || result.receiptId!==receiptId ||
+          result.productId!==productId || publicationId && result.publicationId!==publicationId) throw new Error("publication");
         setMissingRelease(undefined);
         setLookup({key:lookupKey,channel:result});
       })
@@ -228,7 +236,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     return ()=>abort.abort();
   },[scope,release,sourceId,storeId,receiptId,productId,publicationId,lookupKey]);
 
-  async function checkStatus() {
+  async function checkStatus(refreshChannel=true) {
     if (!sourceId || !storeId || checkRequest.current) return;
     const controller = new AbortController();
     checkRequest.current=controller;
@@ -247,10 +255,14 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         setError("暂时无法查看这件商品，请检查店铺权限后再查询。");
         return;
       }
+      if (!refreshChannel) {
+        if (!controller.signal.aborted) setError("暂时无法核对商品详情，请点击「查看最新状态」重试。");
+        return;
+      }
       throw failure;
     } finally {
       checkRequest.current=null;
-      if (!controller.signal.aborted && productId) setRefresh(value=>value+1);
+      if (!controller.signal.aborted && refreshChannel && productId) setRefresh(value=>value+1);
     }
   }
 
@@ -264,6 +276,22 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         e instanceof SupplyAPIError && e.code==="NOT_READY" ? "请核对商品资料、店铺授权、在线商店渠道及开发店发布窗口。" : "操作暂未完成，请重新核对商品和店铺。");
     } finally { setBusy(false); }
   }
+
+  // A confirmed publication needs one detail read per receipt, not another channel lookup.
+  const publishedKey=enabled && ready && open && !statusDenied && publishedDraft
+    ? JSON.stringify([sourceId,storeId,receiptId,productId]) : undefined;
+  const lastPublishedRead=useRef<string|undefined>(undefined);
+  const readPublished=useEffectEvent(()=>{
+    if (!publishedKey || lastPublishedRead.current===publishedKey || busy || checkRequest.current) return;
+    lastPublishedRead.current=publishedKey;
+    if (!checkedDraft) void run(()=>checkStatus(false));
+  });
+  useEffect(()=>{
+    if (!publishedKey || busy) return;
+    let cancelled=false;
+    queueMicrotask(()=>{if (!cancelled) readPublished();});
+    return ()=>{cancelled=true;};
+  },[publishedKey,busy]);
 
   async function chooseProduct(item:CollectionItem) {
     if (locked || item.source.kind!=="own") return;
@@ -404,7 +432,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       {source && store && !originalDraft && !release && (refs.planId || checkingDraft || savedDraft?.shopifyAttemptId) ?
         <Button variant="ghost" disabled={busy} onClick={()=>void run(checkStatus)}>查看草稿状态</Button> : null}
       {statusDenied && (originalDraft || release) ? <Button variant="outline" disabled={busy} onClick={()=>void run(checkStatus)}>查看最新状态</Button> :
-        originalDraft || release ? <ChatShopifyResult draft={checkedDraft ?? (savedDraft?.shopify?.id===productId ? savedDraft : undefined)}
+        originalDraft || release ? <ChatShopifyResult resultId={publishedItemId?"chat-published-result":undefined} draft={checkedDraft ?? (savedDraft?.shopify?.id===productId ? savedDraft : undefined)}
         target={savedTarget} channel={channel} awaitingPublish={!!release||!!current?.unavailable} loading={!current}
         busy={busy} refresh={()=>void run(checkStatus)}/> : null}
       {!statusDenied && originalDraft && ((checkedDraft??savedDraft)?.shopifyInventory?.verified || !(checkedDraft??savedDraft)?.shopifyInventory&&!savedTarget?.shopify.initialInventory) && source && store && !release && current && !current.unavailable && !channel && !preview ?

@@ -419,6 +419,7 @@ it("guides a stale pre-draft selection back to the same conversation without reb
   render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
     canManage canSubmit canPrepareInChat onClose={vi.fn()} onChanged={vi.fn()}/>);
   expect(await screen.findByText(/在对话中准备刊登.*自有商品库/)).toBeVisible();
+  expect(screen.queryByRole("list",{name:"刊登进度"})).toBeNull();
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
 });
 

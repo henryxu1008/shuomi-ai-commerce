@@ -62,6 +62,7 @@ beforeEach(()=>{
   vi.clearAllMocks();
   localStorage.clear();
   fixture.listingReference.mockResolvedValue({reference:{},revision:0});
+  fixture.readDraftStatus.mockReset();
   fixture.readDraft.mockResolvedValue({sourceId,storeId});
   fixture.readTarget.mockResolvedValue({id:fixture.reviewId,source:fixture.source,merchant:{store_id:storeId},shopify:{title:"Thermos",currency:"USD",variants:[{sku:"BLUE",price:"12.50"}]}});
   fixture.lookup.mockRejectedValue(new Error("no result yet"));
@@ -93,7 +94,8 @@ it("reopens an existing draft and reads the original channel result without crea
   remember();
   const productId="gid://shopify/Product/55", publicationId="gid://shopify/Publication/77";
   fixture.readDraft.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}});
-  fixture.lookup.mockResolvedValue({productId,publicationId,published:true,active:true,observed:true});
+  fixture.readDraftStatus.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}});
+  fixture.lookup.mockResolvedValue({sourceId,storeId,receiptId,productId,publicationId,published:true,active:true,observed:true});
   open();
   expect(await screen.findByText("已发布到在线商店")).toBeInTheDocument();
   expect(screen.getByText("Shopify 商品编号 55")).toBeInTheDocument();
@@ -196,7 +198,6 @@ it("uses the published result instead of historical media progress and verifies 
   open();
   expect(await screen.findByText("已发布到在线商店")).toBeVisible();
   expect(screen.queryByText(/原草稿|已创建 Shopify 草稿|图片正在处理/)).toBeNull();
-  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
   expect(await screen.findByRole("link",{name:"查看 Shopify 后台"})).toHaveAttribute("href",url);
   expect(await screen.findByText(/目标市场.*配送/)).toBeVisible();
   expect(screen.getByText(/部分图片处理失败/)).toBeVisible();
@@ -270,6 +271,39 @@ it.each([true,false])("uses the channel result after the confirmation response i
   expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(scope,request,expect.any(String));
 });
 
+it.each(["ok","other store","other receipt","denied","unavailable"])("recovers published details once without writes (%s)",async outcome=>{
+  remember();
+  const productId="gid://shopify/Product/55";
+  const draft={sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}};
+  fixture.readDraft.mockResolvedValue(draft);
+  fixture.lookup.mockResolvedValue({sourceId,storeId:outcome==="other store"?itemId:storeId,receiptId,productId,published:true,active:true,observed:true});
+  if(outcome==="denied")fixture.readDraftStatus.mockRejectedValue(new SupplyAPIError("PERMISSION_DENIED",403));
+  else if(outcome==="unavailable")fixture.readDraftStatus.mockRejectedValue(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502));
+  else fixture.readDraftStatus.mockResolvedValue({...draft,receiptId:outcome==="other receipt"?itemId:receiptId,
+    shopifyAdminUrl:"https://demo.myshopify.com/admin/products/55",
+    shopifyInventory:{location:{name:"Toronto"},verified:true,anchored:true,checkedAt:"2026-12-01T12:00:00Z",
+      rows:[{sku:"BLUE",expected:34,available:34,tracked:true,matches:true}]}});
+  open();
+  if(outcome==="other store"){
+    expect(await screen.findByText("发布结果待确认")).toBeVisible();
+    expect(fixture.readDraftStatus).not.toHaveBeenCalled();
+  }else{
+    if(outcome==="ok"){
+      expect(await screen.findByText(/Toronto.*核对一致/)).toBeVisible();
+      expect(screen.getByRole("link",{name:"查看 Shopify 后台"})).toBeVisible();
+    }else{
+      expect(await screen.findByRole("alert")).toBeVisible();
+      expect(screen.queryByRole("link",{name:"查看 Shopify 后台"})).toBeNull();
+      expect(screen.queryByText(/Toronto/)).toBeNull();
+      if(outcome==="denied")expect(screen.queryByRole("region",{name:"刊登结果"})).toBeNull();
+    }
+    expect(fixture.readDraftStatus).toHaveBeenCalledExactlyOnceWith(scope,sourceId,storeId,expect.any(AbortSignal),receiptId);
+  }
+  expect(fixture.lookup).toHaveBeenCalledOnce();
+  expect(fixture.confirm).not.toHaveBeenCalled();
+  expect(fixture.operation).not.toHaveBeenCalled();
+});
+
 it("clears product details and the admin link after read access is denied",async()=>{
   remember();
   const productId="gid://shopify/Product/55";
@@ -280,7 +314,6 @@ it("clears product details and the admin link after read access is denied",async
     .mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403));
   open();
   await screen.findByText("已发布到在线商店");
-  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
   await screen.findByRole("link",{name:"查看 Shopify 后台"});
   const refresh=screen.getByRole("button",{name:"查看最新状态"});
   await waitFor(()=>expect(refresh).toBeEnabled());

@@ -298,7 +298,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   }
   return <ResourceDialog title="核对商品刊登" closeLabel="返回原消息" onClose={onClose} locked={busy} className={styles.panel}>
     <div className="grid grid-cols-1 gap-4 px-4 pb-4 [overflow-wrap:anywhere]">
-      <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>
+      {view!==undefined && !view?.stale && <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>}
       {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":"发布"}结果，请勿重复提交。</p>:null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {!hasResult && (view || error) ? <Button variant="ghost" size="sm" disabled={busy} onClick={refreshListing}>查看最新状态</Button> : null}

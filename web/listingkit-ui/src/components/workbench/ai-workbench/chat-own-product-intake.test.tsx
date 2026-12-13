@@ -23,6 +23,20 @@ const saved={state:"saved",messageId:message,itemId,title:"Desk tray"};
 beforeEach(()=>{localStorage.clear();fixture.request.mockReset()});
 afterEach(cleanup);
 
+it("links only an exact published item to the conversation result without reopening the old binding",async()=>{
+  fixture.request.mockResolvedValue(saved);
+  const onListing=vi.fn();
+  const props={scope,member,conversation,message,onListing,canSave:true};
+  const view=render(<ChatOwnProductIntake {...props} publishedItemId={itemId}/>);
+  expect(await screen.findByRole("link",{name:"查看发布结果"})).toHaveAttribute("href","#chat-published-result");
+  expect(screen.queryByRole("button",{name:"继续刊登到 Shopify"})).toBeNull();
+  view.rerender(<ChatOwnProductIntake {...props} publishedItemId={message}/>);
+  expect(screen.queryByRole("link",{name:"查看发布结果"})).toBeNull();
+  expect(screen.getByRole("button",{name:"继续刊登到 Shopify"})).toBeVisible();
+  expect(onListing).not.toHaveBeenCalled();
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+});
+
 it("recovers a saved product after a lost response and passes only that item to Listing",async()=>{
   let posted=false;
   fixture.request.mockImplementation(async ({method}:{method:string})=>{

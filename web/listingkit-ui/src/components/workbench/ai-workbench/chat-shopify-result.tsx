@@ -7,6 +7,7 @@ import type {ShopifySupplyTarget,SupplyPublication} from "@/lib/contracts/supply
 
 type Channel = z.infer<typeof shopifyChannelResult>;
 type Props = {
+  resultId?:string;
   draft?: SupplyPublication;
   target?: ShopifySupplyTarget;
   channel?: Channel;
@@ -50,7 +51,7 @@ export function ChatShopifyResult(props:Props) {
   const processing = gallery?.status==="processing" || (!gallery && media.some(state=>state==="PROCESSING"||state==="UPLOADED"));
   const complete = channel?.published && !loading;
   const Icon = complete ? CircleCheck : channel?.activation==="failed_definitive" || channel?.publication==="failed_definitive" ? TriangleAlert : Clock3;
-  return <section aria-label="刊登结果" className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">
+  return <section id={props.resultId} tabIndex={props.resultId?-1:undefined} aria-label="刊登结果" className="scroll-mt-24 min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">
     <div className="flex items-center gap-2 font-semibold" role="status">
       <Icon className={complete?"size-5 shrink-0 text-emerald-600":"size-5 shrink-0 text-muted-foreground"} aria-hidden/>
       {headline(props)}

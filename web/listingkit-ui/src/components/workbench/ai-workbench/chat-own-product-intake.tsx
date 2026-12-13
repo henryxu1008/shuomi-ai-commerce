@@ -53,8 +53,9 @@ export function ChatOwnProductStart({scope,member,conversation,onOpened}:{
   </div>;
 }
 
-export function ChatOwnProductIntake({scope,member,conversation,message,canSave,onListing}:{
+export function ChatOwnProductIntake({scope,member,conversation,message,canSave,onListing,publishedItemId}:{
   scope:AIScope;member:string;conversation:string;message:string;canSave:boolean;
+  publishedItemId?:string;
   onListing?:(product:{id:string;title?:string})=>void;
 }){
   const {organizationId,userId}=scope;
@@ -137,7 +138,8 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
     <p role="status">{view.title?`已保存「${view.title}」`:"已保存为自有商品"}</p>
     <div className="flex flex-wrap gap-2">
     <Button asChild variant="outline"><Link href={`/workbench/data/mine/own/${view.itemId}`}>查看自有商品</Link></Button>
-    {onListing?<Button onClick={()=>onListing({id:view.itemId,title:view.title})}>继续刊登到 Shopify</Button>:null}
+    {publishedItemId===view.itemId?<Button asChild><a href="#chat-published-result">查看发布结果</a></Button>:
+      onListing?<Button onClick={()=>onListing({id:view.itemId,title:view.title})}>继续刊登到 Shopify</Button>:null}
     </div>
   </div>;
   if(view?.state==="recheck")return <p role="status">商品已保存，原资料版本发生变化。请先在自有商品库核对。</p>;

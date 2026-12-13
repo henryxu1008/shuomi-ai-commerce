@@ -170,7 +170,8 @@ for (const width of [1440,390]) {
     const origin=baseURL!, date="2026-12-10T00:00:00Z";
     await signIn(context,origin);
     await page.setViewportSize({width,height:844});
-    const [conversation,sourceId,storeId,itemId,receiptId,recordId,preparationId]=Array.from({length:7},()=>crypto.randomUUID());
+    let reads=0;
+    const [conversation,sourceId,storeId,itemId,receiptId,recordId,preparationId,message]=Array.from({length:8},()=>crypto.randomUUID());
     const productId="gid://shopify/Product/55", publicationId="gid://shopify/Publication/77";
     const receipt={sourceId,storeId,receiptId,recordId,observedAt:date,shopify:{id:productId,status:"DRAFT",media:["PROCESSING"]}};
     const base="/api/workbench/supply-preparations";
@@ -189,14 +190,16 @@ for (const width of [1440,390]) {
       if(path==="/api/workbench/context") return json({
         user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
         aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"UNAVAILABLE",
-        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.supply.read","workbench.listing.submit"],
+        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.supply.read","workbench.listing.submit","workbench.supply.manage","workbench.collection.read"],
           capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}],
       });
       if(path===conversationPath) return json({
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
-          MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
-        messages:[],proposals:[],before:"",listingAvailable:true,
+          MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE",listingBound:true}],
+        proposals:[],before:"",listingAvailable:true,ownProductIntakeAvailable:true,messageListingAvailable:true,
       });
+      if(path===conversationPath+"/own-product-intakes/"+message)return json({state:"saved",messageId:message,itemId,title:"Two-Tone Desk Tray"});
       if(path===conversationPath+"/listing") return json({revision:1,reference:{itemId,sourceId,storeId,preparationId}});
       if(path==="/api/workbench/stores") return json({items:[],pagination:{page:1,pageSize:100,total:0}});
       if(path===base) return json({items:[],total:0});
@@ -204,16 +207,26 @@ for (const width of [1440,390]) {
         source:{kind:"own",productKey:"tray",publicationId:itemId,version:"1"}},product:{title:"Two-Tone Desk Tray"},images:[]});
       if(path===sourcePath+"/targets/"+storeId) return json({code:"NOT_FOUND"},404);
       if(path===sourcePath+"/publications/"+storeId) return json(receipt);
-      if(path===sourcePath+"/publications/"+storeId+"/status/"+receiptId) return json({...receipt,
+      if(path===sourcePath+"/publications/"+storeId+"/status/"+receiptId) {
+        reads++;
+        return json({...receipt,
         shopifyInventory:{location:{id:"gid://shopify/Location/7",name:"第二仓库"},checkedAt:date,anchored:true,verified:false,
           rows:[{sku:"SIZE-36",expected:34,available:33,tracked:true,matches:false},{sku:"SIZE-38",expected:33,available:34,tracked:true,matches:false},{sku:"SIZE-40",expected:33,available:33,tracked:true,matches:true}]},
         shopifyStatus:{id:productId,status:"ACTIVE",media:["READY"]},shopifyAdminUrl:"https://demo.myshopify.com/admin/products/55"});
+      }
       return json({});
     });
     await page.goto("/workbench/ai/chat/"+conversation);
     const result=page.getByRole("region",{name:"刊登结果"});
     await expect(result.getByText("已发布到在线商店")).toBeVisible({timeout:15000});
     await expect(result.getByText(/目标市场.*配送/)).toBeVisible();
+    await expect(result.getByText(/预期 34 件 · 店铺 33 件/)).toBeVisible();
+    await expect(result.getByRole("link",{name:"查看 Shopify 后台"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"继续刊登到 Shopify"})).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"查看原刊登记录"})).toBeVisible();
+    await page.getByRole("link",{name:"查看发布结果"}).click();
+    await expect(result).toBeFocused();
+    expect(reads).toBe(1);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await expect(page.getByRole("heading",{name:"Two-Tone Desk Tray"})).toBeVisible();
     await expect(page.getByText(/图片正在处理|已创建 Shopify 草稿|开始讨论|只读会话/)).toHaveCount(0);
@@ -223,6 +236,8 @@ for (const width of [1440,390]) {
     await result.getByRole("button",{name:"查看最新状态"}).click();
     await expect(result.getByText("发布结果待确认")).toBeVisible();
     await expect(result.getByText(/目标市场.*配送/)).toHaveCount(0);
+    await expect(page.getByRole("link",{name:"查看发布结果"})).toHaveCount(0);
+    expect(reads).toBe(2);
     await expect(result.getByText(/预期 34 件 · 店铺 33 件/)).toBeVisible();
     await expect(result.getByText(/预期 33 件 · 店铺 34 件/)).toBeVisible();
     await expect(page.getByRole("button",{name:/核对发布|确认发布/})).toHaveCount(0);
