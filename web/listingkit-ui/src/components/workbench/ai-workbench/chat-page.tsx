@@ -1141,7 +1141,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     </Card> : null}
     <ChatTaskOrigin scope={scope} authorizationKey={authorizationKey} conversation={id}
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
-    <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} id={productHistoryFirstMessage?.ID === item.ID ? "product-history-start" : undefined} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
+    <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messages.length ? messages.map(item => <Card key={item.ID} id={productHistoryFirstMessage?.ID === item.ID ? "product-history-start" : undefined} className={item.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       <small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <div className={styles.markdownReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
@@ -1150,7 +1150,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {activeProposalCard}
         {canOpenProductReview && activeProposal?.confirmedTaskId && <ChatProposalReview key={activeProposal.confirmedTaskId} scope={scope}
             authorizationKey={authorizationKey} conversationId={id} proposalId={activeProposal.id}
-            taskId={activeProposal.confirmedTaskId} sourceMessageId={item.ID} onLocked={setReviewLocked} />}
+            taskId={activeProposal.confirmedTaskId} sourceMessageId={item.ID} locked={reviewLocked} onLocked={setReviewLocked} />}
       </> : null}
       {latestFailure?.messageId === item.ID && <p role="status">{textFailureMessage(latestFailure.feedback, false)}</p>}
       {Boolean(item.imageCount)&&<div className="flex flex-wrap gap-2" aria-label="消息图片">

@@ -6,11 +6,13 @@ import { useWorkbenchContext } from "@/components/providers/workbench-context-pr
 import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import { ProposalSession } from "../task-center/review-session";
+import styles from "./chat-page.module.css";
 
 const noop = () => {};
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, proposalId, taskId, sourceMessageId, onLocked }: {
+export function ChatProposalReview({ scope, authorizationKey, conversationId, proposalId, taskId, sourceMessageId, locked, onLocked }: {
   scope: AIScope; authorizationKey: string; conversationId: string; proposalId: string; taskId: string; sourceMessageId: string;
+  locked: boolean;
   onLocked: (locked: boolean) => void;
 }) {
   const { roles, permissions } = useWorkbenchContext();
@@ -31,7 +33,8 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, pr
     return <p role="status">当前无法在会话中查看商品建议，请打开原任务。</p>;
   }
   if (!task.reviewId) return <p role="status">原任务暂无可查看的商品审核记录。</p>;
-  return <section aria-label="商品建议审核" className="min-w-0 border-t pt-3">
+  return <section aria-label="商品建议审核" className={styles.messageReview}>
+    <Button type="button" variant="ghost" disabled={locked} onClick={() => setOpened(false)}>收起商品建议</Button>
     <ProposalSession key={task.reviewId} proposalId={task.reviewId} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
       onLocked={onLocked} onDenied={unlock} onChanged={noop}

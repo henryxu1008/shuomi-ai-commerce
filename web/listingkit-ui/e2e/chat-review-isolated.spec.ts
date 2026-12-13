@@ -90,11 +90,17 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("heading",{name:"The same reply"})).toHaveCount(2);
     await expect(source.getByRole("link",{name:"查看已确认任务"})).toBeVisible();
     await source.getByRole("button",{name:"查看商品建议"}).click();
-    await expect(card.getByText(width === 1440 ? "Suggested title" : "Second supported fact",{exact:true})).toBeVisible();
+    const candidate = card.getByText(width === 1440 ? "Suggested title" : "Second supported fact",{exact:true});
+    await expect(candidate).toBeVisible();
     await expect(page.getByRole("region",{name:"商品建议审核"})).toHaveCount(1);
+    const messages = page.getByRole("region",{name:"会话消息",exact:true});
+    const scrollsSeparately = await messages.evaluate(element => element.scrollHeight > element.clientHeight + 1);
+    expect(scrollsSeparately).toBe(false);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     expect(writes).toEqual([]);
-    await card.screenshot({path:testInfo.outputPath("original-review.png")});
+    await candidate.scrollIntoViewIfNeeded();
+    await expect(candidate).toBeInViewport();
+    await page.screenshot({path:testInfo.outputPath("original-review.png")});
 
     await card.getByRole("button",{name:"接受提案"}).click();
     await card.getByRole("button",{name:"应用到标准商品"}).click();

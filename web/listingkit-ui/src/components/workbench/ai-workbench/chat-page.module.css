@@ -128,7 +128,8 @@
 .messagePanel { padding: 1rem 1.2rem; }
 .messagePanel > h2 { color: var(--muted-foreground); font-size: var(--body-text-size); font-weight: 600; margin-bottom: 1rem; }
 .messages { display: grid; gap: .9rem; min-height: 12rem; max-height: 55vh; overflow-y: auto; padding: .75rem; align-content: start; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--background); }
-.messages:has(.skillMessage) { max-height: none; overflow-y: visible; }
+.messages:has(.skillMessage), .messages:has(.messageReview) { max-height: none; overflow-y: visible; }
+.messageReview { min-width: 0; padding: .75rem; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--card); }
 .messages .skillMessage { max-width: 100%; padding: .5rem 0; border: 0; background: transparent; }
 .userMessage, .assistantMessage { padding: .8rem 1rem; max-width: min(90%, 44rem); background: var(--secondary); color: var(--foreground); }
 .userMessage { justify-self: end; background: var(--accent); }
