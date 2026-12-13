@@ -574,8 +574,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     current?.businessScope?.kind === "general" && conversationStore.choice?.kind !== "store";
   const nativeAcquisitionTitle = nativeAcquisitionTitleAvailable && subject?.kind === "acquisition" && titleOnly &&
     parameters.targetLanguage === "en-US" && !templateId && !knowledgeBaseId;
-  const canSpecifySellingPoints = (explicitOwnContent || nativeSellingPoints) && parameters.sellingPoints;
-  const requiresSellingPointsCount = nativeSellingPoints && parameters.sellingPoints;
+  const skillAuthoringSelected = creatorSelected || Boolean(revisionContext);
+  const canSpecifySellingPoints = !skillAuthoringSelected && !textSkill &&
+    (explicitOwnContent || nativeSellingPoints) && parameters.sellingPoints;
+  const requiresSellingPointsCount = nativeSellingPoints && canSpecifySellingPoints;
   const invalidSellingPoints = Boolean(canSpecifySellingPoints && sellingPointsCount &&
     (!/^[1-9][0-9]*$/.test(sellingPointsCount) || !Number.isSafeInteger(Number(sellingPointsCount))));
   const conversationImages=useChatImageDraft(scope,execution.effectiveMemberId??"","conversation:"+id,
@@ -914,7 +916,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canConfirmProductHistory = productHistoryOnlyCurrent || Boolean(productHistoryFirstMessage);
   const pendingRecentHistory = pendingMessage && ("useRecentProjectHistory" in pendingMessage.body || "recentProductHistory" in pendingMessage.body);
   const canSendChatTurn = !pendingMessage && canChatTurn &&
-    Boolean(creatorSelected || revisionContext || !subject && (contentTasks || !isAcquisitionUUID(operationId)));
+    (skillAuthoringSelected || !subject && (contentTasks || !isAcquisitionUUID(operationId)));
   const subjectRequired = !pendingMessage && !canSendChatTurn &&
     (!subject && current?.businessScope?.kind === "general" && (contentTasks || !isAcquisitionUUID(operationId))
       ? !canRoute
@@ -925,7 +927,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const directCount = canSpecifySellingPoints && Boolean(sellingPointsCount) && !invalidSellingPoints;
   const projectOrCreationBlocksSend = !pendingMessage &&
     (projectTask && !canGenerateProject || projectAvailable && (awaitingConfirm || visibleSkill === "create-project"));
-  const messageSendDisabled = reviewLocked || creatorSelected && !pendingMessage && !canChatTurn ||
+  const messageSendDisabled = reviewLocked || skillAuthoringSelected && !pendingMessage && !canChatTurn ||
     Boolean(library.launch || library.error) && !pendingMessage || pending || imageDraftLocked || projectSaveLocked ||
     projectOrCreationBlocksSend || !draftHydrated || messageChecked !== messageStorageKey || Boolean(messageRecoveryError) ||
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
@@ -967,7 +969,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     if((library.launch||library.error)&&!originalMessage){setError("请前往所选技能的处理页确认，或取消选择后发送聊天需求。");return;}
     if (pending || projectSaveLocked || !originalMessage && (projectTask && !canGenerateProject || awaitingConfirm && projectAvailable)) return;
     if(messageChecked!==messageStorageKey || messageRecoveryError || !draftHydrated || draftSaveError && !originalMessage)return;
-    if (!originalMessage && creatorSelected && !canChatTurn) {setError("暂不能识别技能用途，需求已保留。");return;}
+    if (!originalMessage && skillAuthoringSelected && !canChatTurn) {setError("暂时无法提交技能需求，输入已保留。");return;}
     if (!originalMessage && revisionContext && !titleSkillSnapshotFits(revisionContext.revision.snapshot)) {
       setError(revisionTooLong);
       return;
@@ -980,7 +982,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       ? {key: pilotOffer.commandKey, body: {content, taskSelection: pilotSelection.data, shortDescriptionPilot: true as const}}
       : undefined;
     const choiceOwnsPlainChat = execution.aiWorkbenchStoreChoiceSelected && current?.businessScope?.kind === "general" && !subject && !creatorSelected && !revisionContext && !textSkill;
-    const useChatTurn=originalMessage?.route==="chat-turn"||!choiceOwnsPlainChat&&!pilotDraft&&!originalMessage&&!textSkill&&canChatTurn&&Boolean(creatorSelected||revisionContext||(!subject&&(contentTasks||!isAcquisitionUUID(operationId))));
+    const useChatTurn=originalMessage?.route==="chat-turn"||!choiceOwnsPlainChat&&!pilotDraft&&!textSkill&&canSendChatTurn;
     if(!pilotDraft&&!textSkill&&!useChatTurn&&!originalMessage && contentTasks && (!conversationStore.ready || conversationStore.choice?.kind==="store" && !subject)) { setError("当前尚不支持直接查询所选店铺，请先选择商品任务。");return; }
     const intentRoute = !pilotDraft&&!useChatTurn&&(originalMessage?.route === "store-route" || !originalMessage && !textSkill && current?.businessScope?.kind === "general" && !subject && (contentTasks || !isAcquisitionUUID(operationId)));
     if (!originalMessage && !pilotDraft && !useRecentProjectHistory && !confirmedProductHistory && invalidSellingPoints) {
