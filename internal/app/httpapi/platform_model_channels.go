@@ -77,6 +77,9 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-product-image-grsai", "product-image-grsai", true},
 		{"POST", "/platform-product-image-grsai/publish", "product-image-grsai-publication", true},
 		{"GET", "/platform-product-image-grsai/receipts/:key", "product-image-grsai-receipt", true},
+		{"GET", "/platform-product-image-grsai-auto-fill", "product-image-grsai-auto-fill", true},
+		{"POST", "/platform-product-image-grsai-auto-fill/publish", "product-image-grsai-auto-fill-publication", true},
+		{"GET", "/platform-product-image-grsai-auto-fill/receipts/:key", "product-image-grsai-auto-fill-receipt", true},
 		{"POST", "/platform-product-image-default/publish", "product-image-publication", true},
 		{"GET", "/platform-product-image-default/receipts/:key", "product-image-receipt", true},
 	}
@@ -115,7 +118,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-planning-default" ||
+	isRead := action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -260,6 +263,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		m.serveBailianVerification(c, id, action, out)
 	case "product-image-default", "product-image-publication", "product-image-receipt",
 		"product-image-planning-default", "product-image-planning-publication", "product-image-planning-receipt",
+		"product-image-grsai-auto-fill", "product-image-grsai-auto-fill-publication", "product-image-grsai-auto-fill-receipt",
 		"product-image-grsai", "product-image-grsai-publication", "product-image-grsai-receipt":
 		grsai := action == "product-image-grsai" || action == "product-image-grsai-publication" || action == "product-image-grsai-receipt"
 		scope := d.PlatformProductImageDefaultScope()
@@ -268,6 +272,10 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			scope = d.PlatformGRSaiProductImageScope()
 			current, publish, receipt = service.CurrentPlatformGRSaiProductImage, service.PublishPlatformGRSaiProductImage, service.PlatformGRSaiProductImageReceipt
 		}
+		if strings.HasPrefix(action, "product-image-grsai-auto-fill") {
+			scope = d.PlatformGRSaiAutoFillScope()
+			current, publish, receipt = service.CurrentPlatformGRSaiAutoFill, service.PublishPlatformGRSaiAutoFill, service.PlatformGRSaiAutoFillReceipt
+		}
 		if strings.HasPrefix(action, "product-image-planning-") {
 			scope = d.PlatformProductImagePlanningDefaultScope()
 			current, publish, receipt = service.CurrentProductImagePlanningDefault, service.PublishProductImagePlanningDefault, service.ProductImagePlanningDefaultReceipt
@@ -275,14 +283,14 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		var r d.Revision
 		var err error
 		switch action {
-		case "product-image-default", "product-image-grsai", "product-image-planning-default":
+		case "product-image-default", "product-image-grsai", "product-image-grsai-auto-fill", "product-image-planning-default":
 			r, err = current(ctx)
 			if errors.Is(err, d.ErrNotFound) {
 				out["revision"], out["result"] = d.NoRevision, d.PlatformProductImageDefault{}
 				c.JSON(http.StatusOK, out)
 				return
 			}
-		case "product-image-publication", "product-image-grsai-publication", "product-image-planning-publication":
+		case "product-image-publication", "product-image-grsai-publication", "product-image-grsai-auto-fill-publication", "product-image-planning-publication":
 			var input struct {
 				ExpectedRevision string `json:"expectedRevision"`
 				ExpectedMemberID string `json:"expectedMemberId"`
@@ -307,7 +315,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 					PriceID: input.Default.PriceID, DeadlineSeconds: input.Default.DeadlineSeconds,
 				},
 			})
-		case "product-image-receipt", "product-image-grsai-receipt", "product-image-planning-receipt":
+		case "product-image-receipt", "product-image-grsai-receipt", "product-image-grsai-auto-fill-receipt", "product-image-planning-receipt":
 			r, err = receipt(ctx, actor, key)
 		}
 		if err != nil {

@@ -17,15 +17,31 @@ func (f generationProviderFactory) resolvePlatformGRSaiProductImage(ctx context.
 	invalid := func() (*openai.ClientConfig, imageagent.GenerationProviderMetadata, error) {
 		return nil, imageagent.GenerationProviderMetadata{}, imageagent.ErrImageRouteChanged
 	}
-	reader, ok := f.current.(d.PlatformGRSaiProductImageReader)
 	identity, verified := authidentity.AuthenticatedIdentityFromContext(ctx)
-	if !f.price.PlatformDefaultProductImage || !ok || !verified || identity.TenantID == "" || identity.TenantID != identity.EffectiveOrganizationID {
+	if !f.price.PlatformDefaultProductImage || !verified || identity.TenantID == "" || identity.TenantID != identity.EffectiveOrganizationID {
 		return invalid()
 	}
-	q, digest, err := reader.ReadPlatformGRSaiProductImage(ctx, identity.TenantID)
+	var read func(context.Context, string) (d.ModelQualification, string, error)
+	switch selected.BindingID {
+	case d.PlatformGRSaiAutoFillBinding:
+		reader, ok := f.current.(d.PlatformGRSaiAutoFillReader)
+		if !ok || send || !f.price.PlatformImageActualUsageDebit {
+			return invalid()
+		}
+		read = reader.ReadPlatformGRSaiAutoFill
+	case d.PlatformGRSaiProductImageBinding:
+		reader, ok := f.current.(d.PlatformGRSaiProductImageReader)
+		if !ok {
+			return invalid()
+		}
+		read = reader.ReadPlatformGRSaiProductImage
+	default:
+		return invalid()
+	}
+	q, digest, err := read(ctx, identity.TenantID)
 	if err != nil || !q.Ready || q.Image == nil || q.OrganizationID != identity.TenantID ||
 		q.CredentialOwner != credential.PlatformOwner || q.Category != d.ModelCategoryImage ||
-		selected.BindingID != d.PlatformGRSaiProductImageBinding || q.Reference.ID != selected.BindingID ||
+		q.Reference.ID != selected.BindingID ||
 		digest == "" || selected.RevisionID != digest {
 		return invalid()
 	}
@@ -54,6 +70,47 @@ func (f generationProviderFactory) resolvePlatformGRSaiProductImage(ctx context.
 		}
 	}
 	return cfg, metadata, nil
+}
+
+func (f generationProviderFactory) checkAutoFill(ctx context.Context, input imageagent.SlotExecutionInput, expected imageagent.GenerationProviderMetadata) error {
+	if f.authorizeAutoFill == nil {
+		return imageagent.ErrCommandBlocked
+	}
+	if err := f.authorizeAutoFill(ctx, input); err != nil {
+		return err
+	}
+	_, current, err := f.resolve(ctx, selectedImageRoute(input))
+	if err != nil {
+		return err
+	}
+	if current != expected {
+		return imageagent.ErrRevisionConflict
+	}
+	return nil
+}
+
+func (f generationProviderFactory) checkClaimedAutoFill(ctx context.Context, input imageagent.SlotExecutionInput, expected imageagent.GenerationProviderMetadata) error {
+	if f.facts == nil {
+		return imageagent.ErrCommandBlocked
+	}
+	id := imageagent.SlotExternalEffectIdentity{
+		RunScope:     imageagent.RunScope{TenantID: input.TenantID, OwnerUserID: input.UserID, RunID: input.RunID},
+		PlanRevision: input.PlanRevision, SlotID: input.Slot.ID, Attempt: input.Attempt,
+	}
+	fact, err := f.facts.ReadGenerationFact(ctx, id)
+	if err != nil {
+		return err
+	}
+	// The original generation claim already validated this input against the
+	// recipe. Compare its digest without repeating recipe validation here.
+	inputDigest := imageagent.ImageGenerationInputDigestFromFingerprint(imageagent.SlotExecutionFingerprint(input))
+	if fact.State != imageagent.GenerationDispatchStarted || fact.ProviderTask.ID != "" ||
+		fact.Intent.Identity != id || fact.Intent.MemberID != input.OrganizationIdentity.MemberID ||
+		fact.Intent.InputProtocol != imageagent.ImageSetSchema || fact.Intent.InputDigest != inputDigest || !fact.Intent.UsesDirectSettlement() ||
+		!expected.ImageQuote().MatchesGenerationIntent(fact.Intent) {
+		return imageagent.ErrCommandBlocked
+	}
+	return f.checkAutoFill(ctx, input, expected)
 }
 
 func (f generationProviderFactory) platformGRSaiProductImageKey(ctx context.Context, connection, reference string) (string, error) {

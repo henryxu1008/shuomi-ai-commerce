@@ -25,19 +25,45 @@ func (s *PlatformChannels) CurrentPlatformGRSaiProductImage(ctx context.Context)
 	return s.currentProductImage(ctx, d.PlatformGRSaiProductImageScope())
 }
 
+func (s *PlatformChannels) CurrentPlatformGRSaiAutoFill(ctx context.Context) (d.Revision, error) {
+	return s.currentProductImage(ctx, d.PlatformGRSaiAutoFillScope())
+}
+
 func (s *PlatformChannels) currentProductImage(ctx context.Context, scope d.Scope) (d.Revision, error) {
-	if s == nil || s.Reader == nil {
+	if s == nil {
 		return d.Revision{}, d.ErrUnavailable
 	}
-	r, err := s.Reader.Current(ctx, scope)
+	return currentProductImage(ctx, s.Reader, scope)
+}
+
+func currentProductImage(ctx context.Context, reader d.CurrentReader, scope d.Scope) (d.Revision, error) {
+	if reader == nil {
+		return d.Revision{}, d.ErrUnavailable
+	}
+	r, err := reader.Current(ctx, scope)
 	if err != nil {
 		return d.Revision{}, err
 	}
-	if r.Scope != scope || r.SchemaVersion != 1 || !d.ValidFact(r.ID, 128) ||
-		r.Payload.PublishedProductImage(scope) == nil || r.Payload.PublishedProductImage(scope).Validate() != nil {
+	if r.SchemaVersion != 1 || !d.ValidFact(r.ID, 128) || imagePublicationSelection(r, scope) == nil {
 		return d.Revision{}, d.ErrUnavailable
 	}
 	return r, nil
+}
+
+func imagePublicationSelection(r d.Revision, scope d.Scope) *d.PlatformProductImageDefault {
+	p := r.Payload.PublishedProductImage(scope)
+	if r.Scope != scope || p == nil {
+		return nil
+	}
+	if scope == d.PlatformGRSaiAutoFillScope() && !p.Enabled {
+		// Withdrawal retains the protected identity without retaining a price.
+		if !credential.IsRegisteredConnection(p.ConnectionID) || p.PriceID != "" || p.DeadlineSeconds != 0 {
+			return nil
+		}
+	} else if p.Validate() != nil {
+		return nil
+	}
+	return p
 }
 
 func (s *PlatformChannels) PublishProductImageDefault(ctx context.Context, actor, key string, input PlatformProductImagePublishInput) (d.Revision, error) {
@@ -46,6 +72,10 @@ func (s *PlatformChannels) PublishProductImageDefault(ctx context.Context, actor
 
 func (s *PlatformChannels) PublishPlatformGRSaiProductImage(ctx context.Context, actor, key string, input PlatformProductImagePublishInput) (d.Revision, error) {
 	return s.publishProductImage(ctx, actor, key, input, d.PlatformGRSaiProductImageScope())
+}
+
+func (s *PlatformChannels) PublishPlatformGRSaiAutoFill(ctx context.Context, actor, key string, input PlatformProductImagePublishInput) (d.Revision, error) {
+	return s.publishProductImage(ctx, actor, key, input, d.PlatformGRSaiAutoFillScope())
 }
 
 func (s *PlatformChannels) publishProductImage(ctx context.Context, actor, key string, input PlatformProductImagePublishInput, scope d.Scope) (d.Revision, error) {
@@ -67,30 +97,76 @@ func (s *PlatformChannels) publishProductImage(ctx context.Context, actor, key s
 		Scope: scope, ActorID: actor, Key: key, Fingerprint: hex.EncodeToString(digest[:]),
 		Input: d.Input{ExpectedRevision: input.ExpectedRevision},
 	}, func(tx d.CredentialReader, revision string) (d.Payload, error) {
-		if input.Default.Enabled {
+		selection := input.Default
+		if scope == d.PlatformGRSaiAutoFillScope() {
+			reader, ok := tx.(d.CurrentReader)
+			if !ok {
+				return d.Payload{}, d.ErrUnavailable
+			}
+			protected, err := storedGRSaiAutoFillConnection(ctx, reader)
+			if err != nil {
+				return d.Payload{}, err
+			}
+			switch {
+			case !selection.Enabled && protected == "":
+				return d.Payload{}, d.ErrNotFound
+			case !selection.Enabled:
+				selection.ConnectionID = protected
+			case protected != "" && selection.ConnectionID != protected:
+				return d.Payload{}, d.ErrConflict
+			}
+		}
+		if selection.ConnectionID != "" {
 			locker, ok := tx.(interface {
 				LockPlatformSelection(context.Context, string) error
 			})
 			if !ok {
 				return d.Payload{}, d.ErrUnavailable
 			}
-			if err := locker.LockPlatformSelection(ctx, input.Default.ConnectionID); err != nil {
+			if err := locker.LockPlatformSelection(ctx, selection.ConnectionID); err != nil {
 				return d.Payload{}, err
 			}
+		}
+		if selection.Enabled {
 			qualify := s.qualifyProductImageDefault
 			switch scope {
 			case d.PlatformGRSaiProductImageScope():
-				qualify = s.qualifyPlatformGRSaiProductImage
+				reader, ok := tx.(d.CurrentReader)
+				if !ok {
+					return d.Payload{}, d.ErrUnavailable
+				}
+				if err := s.checkManualGRSaiConnection(ctx, reader, selection.ConnectionID); err != nil {
+					return d.Payload{}, err
+				}
+				qualify = s.qualifyManualGRSaiImagePublication
+			case d.PlatformGRSaiAutoFillScope():
+				reader, ok := tx.(d.CurrentReader)
+				if !ok {
+					return d.Payload{}, d.ErrUnavailable
+				}
+				manualScope := d.PlatformGRSaiProductImageScope()
+				manual, err := currentProductImage(ctx, reader, manualScope)
+				if err == nil {
+					choice := manual.Payload.PublishedProductImage(manualScope)
+					if choice.Enabled && choice.ConnectionID == selection.ConnectionID {
+						return d.Payload{}, d.ErrConflict
+					}
+				} else if !errors.Is(err, d.ErrNotFound) {
+					return d.Payload{}, err
+				}
+				qualify = s.qualifyPlatformGRSaiAutoFill
 			case d.PlatformProductImagePlanningDefaultScope():
 				qualify = s.qualifyProductImagePlanningDefault
 			}
-			if _, err := qualify(ctx, s.MaintainerOrganization, revision, input.Default); err != nil {
+			if _, err := qualify(ctx, s.MaintainerOrganization, revision, selection); err != nil {
 				return d.Payload{}, err
 			}
 		}
 		switch scope {
 		case d.PlatformGRSaiProductImageScope():
 			return d.Payload{PlatformGRSaiProductImage: &input.Default}, nil
+		case d.PlatformGRSaiAutoFillScope():
+			return d.Payload{PlatformGRSaiAutoFill: &selection}, nil
 		case d.PlatformProductImagePlanningDefaultScope():
 			return d.Payload{PlatformProductImagePlanningDefault: &input.Default}, nil
 		default:
@@ -107,6 +183,10 @@ func (s *PlatformChannels) PlatformGRSaiProductImageReceipt(ctx context.Context,
 	return s.productImageReceipt(ctx, actor, key, d.PlatformGRSaiProductImageScope())
 }
 
+func (s *PlatformChannels) PlatformGRSaiAutoFillReceipt(ctx context.Context, actor, key string) (d.Revision, error) {
+	return s.productImageReceipt(ctx, actor, key, d.PlatformGRSaiAutoFillScope())
+}
+
 func (s *PlatformChannels) productImageReceipt(ctx context.Context, actor, key string, scope d.Scope) (d.Revision, error) {
 	if s == nil || s.Writer == nil {
 		return d.Revision{}, d.ErrUnavailable
@@ -115,8 +195,7 @@ func (s *PlatformChannels) productImageReceipt(ctx context.Context, actor, key s
 	if err != nil {
 		return d.Revision{}, err
 	}
-	if r.Scope != scope || r.ActorID != actor || r.Key != key || r.Payload.PublishedProductImage(scope) == nil ||
-		r.Payload.PublishedProductImage(scope).Validate() != nil {
+	if r.ActorID != actor || r.Key != key || imagePublicationSelection(r, scope) == nil {
 		return d.Revision{}, d.ErrNotFound
 	}
 	return r, nil

@@ -39,6 +39,9 @@ type PlatformChannels struct {
 	OpenAIResponsesRegistration       bool
 	GRSaiResponsesRegistration        bool
 	PlatformGRSaiImageRegistration    bool
+	// Empty in normal startup. Once published, the stable connection remains
+	// protected in RouteConfig even if this activation setting is absent.
+	PlatformGRSaiAutoFillConnection string
 
 	// The approval target is injected by the trusted composition. Current startup leaves it unset.
 	BailianAcquisitionTitleApprovalTarget *d.BailianAcquisitionTitleApproval
