@@ -575,6 +575,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const nativeAcquisitionTitle = nativeAcquisitionTitleAvailable && subject?.kind === "acquisition" && titleOnly &&
     parameters.targetLanguage === "en-US" && !templateId && !knowledgeBaseId;
   const canSpecifySellingPoints = (explicitOwnContent || nativeSellingPoints) && parameters.sellingPoints;
+  const requiresSellingPointsCount = nativeSellingPoints && parameters.sellingPoints;
   const invalidSellingPoints = Boolean(canSpecifySellingPoints && sellingPointsCount &&
     (!/^[1-9][0-9]*$/.test(sellingPointsCount) || !Number.isSafeInteger(Number(sellingPointsCount))));
   const conversationImages=useChatImageDraft(scope,execution.effectiveMemberId??"","conversation:"+id,
@@ -928,13 +929,18 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     Boolean(library.launch || library.error) && !pendingMessage || pending || imageDraftLocked || projectSaveLocked ||
     projectOrCreationBlocksSend || !draftHydrated || messageChecked !== messageStorageKey || Boolean(messageRecoveryError) ||
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
-    Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory);
+    Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory) ||
+    !pendingMessage && requiresSellingPointsCount && !directCount;
   const requiresPlanning = !pendingMessage && !canPlan && Boolean(subject) && !canSendChatTurn && !directCount && !((nativeAcquisitionTitle || nativeDescription) && !offerRecentHistory && !productHistoryOffer);
   const showDirectContentAction = Boolean((explicitContentWithoutSellingPoints || nativeDescription) && !pendingMessage && !offerRecentHistory &&
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false) {
     if (reviewLocked) return;
+    if (!pendingMessage && requiresSellingPointsCount && !directCount) {
+      setError("请填写大于 0 的整数作为卖点条数。");
+      return;
+    }
     const originalMessage = pendingMessage;
     if (prepareContentDirectly && !explicitContentWithoutSellingPoints && !nativeDescription) return;
     if (!useDescriptionPilot && requiresPlanning && !prepareContentDirectly) return;
@@ -1286,8 +1292,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer)?<ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onSubject={value=>{invalidateProposal();setSubject(value);}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null}
       {canSpecifySellingPoints ? (
         <label className={styles.promptLabel}>
-          卖点条数（选填）
-          <Input type="text" inputMode="numeric"
+          {requiresSellingPointsCount ? "卖点条数（必填）" : "卖点条数（选填）"}
+          <Input type="text" inputMode="numeric" required={requiresSellingPointsCount}
+            placeholder={requiresSellingPointsCount ? "填写大于 0 的整数" : undefined}
             value={sellingPointsCount} disabled={pending || Boolean(pendingMessage) || projectAvailable && awaitingConfirm}
             onChange={event => { invalidateProposal(); setSellingPointsCount(event.target.value); }} />
         </label>

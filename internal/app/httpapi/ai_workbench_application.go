@@ -1472,6 +1472,15 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
+	if profile.IsConfirmedChatVerification() && (managedProject || !manualOnly) {
+		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+	}
+	ctx, err = a.authorizeConfirmedChatVerification(ctx, agent.ExecutionIdentity{
+		OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID,
+	}, p, key, modelSnapshot)
+	if err != nil {
+		return aiworkbench.PreparedTask{}, err
+	}
 	if p.UsesNativeContentExecution() {
 		if managedProject || scheduledExecutionContext(ctx) {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
@@ -1499,15 +1508,6 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-	}
-	if profile.IsConfirmedChatVerification() && (managedProject || !manualOnly) {
-		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
-	}
-	ctx, err = a.authorizeConfirmedChatVerification(ctx, agent.ExecutionIdentity{
-		OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID,
-	}, p, key, modelSnapshot)
-	if err != nil {
-		return aiworkbench.PreparedTask{}, err
 	}
 	confirmedChat := profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy
 	scopedSellingPoints := p.ContentSelection.SellingPointsOnly() && frozen.Scope.Kind == "general" &&

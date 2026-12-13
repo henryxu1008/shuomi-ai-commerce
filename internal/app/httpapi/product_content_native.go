@@ -409,7 +409,8 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 	if err != nil {
 		return nil, errors.Join(agent.ErrModelNotDispatched, err)
 	}
-	if !a.nativeContentAvailable(member.OrganizationID, in.ContentSelection) {
+	if !a.nativeContentAvailable(member.OrganizationID, in.ContentSelection) ||
+		a.confirmedChatVerificationReserved(in.WorkbenchContextRef.ConversationID, snap.Request.Key) {
 		return nil, agent.ErrModelNotDispatched
 	}
 	owner := aiworkbench.Scope{OrganizationID: member.OrganizationID, ActorID: member.ActorID}

@@ -21,6 +21,10 @@ func (a *aiWorkbenchApplication) retiredLegacyContent(ctx context.Context, owner
 		a.agent.platformTextDescriptionSelected(owner.OrganizationID)
 	sellingPoints := kind == "own_product" && selection.SellingPointsOnly() &&
 		a.agent.platformTextSellingPointsSelected(owner.OrganizationID)
+	if grant := a.agent.confirmedChatVerification(); sellingPoints && grant != nil &&
+		ref.ConversationID == grant.ConversationID && ref.CommandKey == grant.MessageKey {
+		sellingPoints = false
+	}
 	if !title && !description && !sellingPoints {
 		return false, nil
 	}

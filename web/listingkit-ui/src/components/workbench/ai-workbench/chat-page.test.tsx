@@ -1573,9 +1573,9 @@ it.each([
     .toMatchObject({requestedSellingPointsCount: count, taskSelection: selection});
 });
 
-it("sends an exact selling-points request when only native selling points are available", async () => {
+it.each(["AVAILABLE", "UNAVAILABLE"] as const)("requires an exact native selling-points count with planner readiness %s", async (readiness) => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
-  fixture.context.aiWorkbenchPlanningReadiness = "UNAVAILABLE";
+  fixture.context.aiWorkbenchPlanningReadiness = readiness;
   const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
   const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
   fixture.request.mockImplementation(async ({route}) => {
@@ -1594,9 +1594,16 @@ it("sends an exact selling-points request when only native selling points are av
   const sellingPoints = screen.getByRole<HTMLInputElement>("checkbox", {name: "卖点"});
   if (!sellingPoints.checked) fireEvent.click(sellingPoints);
   fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: "en-US"}});
-  fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: "5"}});
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "根据已保存资料生成卖点"}});
   const send = screen.getByRole("button", {name: "发送消息"});
+  const count = screen.getByLabelText("卖点条数（必填）");
+  expect(count).toBeRequired();
+  expect(send).toBeDisabled();
+  fireEvent.click(send);
+  expect(fixture.request.mock.calls.some(([input]) => input.route === "message")).toBe(false);
+  fireEvent.change(count, {target: {value: "0"}});
+  expect(send).toBeDisabled();
+  fireEvent.change(count, {target: {value: "5"}});
   await waitFor(() => expect(send).toBeEnabled());
   fireEvent.click(send);
   await waitFor(() => expect(fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0].body)

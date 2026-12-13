@@ -49,7 +49,8 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		}
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}
-	if ((a.config.nativeSellingPoints != nil || a.platformTextSellingPointsSelected(identity.TenantID)) && selection.SellingPointsOnly() ||
+	grant, verifying := confirmedChatVerificationFrom(ctx)
+	if !verifying && ((a.config.nativeSellingPoints != nil || a.platformTextSellingPointsSelected(identity.TenantID)) && selection.SellingPointsOnly() ||
 		(a.config.nativeDescription != nil || a.platformTextDescriptionSelected(identity.TenantID)) && input.NativeDescriptionRequest()) && !projectStep &&
 		!scope.Scope.TrialQuoteOnly && (scope.StoreChoice == nil || scope.StoreChoice.Kind == "none") {
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
@@ -62,7 +63,6 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		}
 	}
 	confirmedChat := evidenceVersion != "" && selection.SellingPointsOnly()
-	grant, verifying := confirmedChatVerificationFrom(ctx)
 	if verifying && (!confirmedChat || projectStep || scope.Scope.Kind != "general" ||
 		scope.ConversationID != grant.ConversationID || actor != grant.Identity ||
 		aicapability.WorkbenchDirectEvidenceDigest(evidenceVersion) != grant.EvidenceDigest) {

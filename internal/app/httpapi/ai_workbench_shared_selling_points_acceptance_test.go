@@ -20,6 +20,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	qualification "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -207,6 +208,10 @@ func exerciseSharedSellingPointsFixture(t *testing.T, ctx context.Context, f *ac
 			dualTitleHTTP(t, server, owner, "POST", chat+"/messages", uuid.NewString(), string(unready), 400)
 		}
 		path := prepare(chat)
+		if index == 0 {
+			verificationChat := open(owner)
+			checkSharedSellingPointsVerificationIsolation(t, server, app, owner, verificationChat, path, string(body))
+		}
 		require.Equal(t, readsBefore, credentials.reads.Load())
 		require.EqualValues(t, index, calls.Load())
 		require.Equal(t, before, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
@@ -325,6 +330,29 @@ func exerciseSharedSellingPointsFixture(t *testing.T, ctx context.Context, f *ac
 		}
 	}
 	require.Zero(t, plannerCalls.Load())
+}
+
+func checkSharedSellingPointsVerificationIsolation(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication,
+	owner aiworkbench.Scope, verificationChat, ordinaryConfirmation, message string,
+) {
+	t.Helper()
+	digest := strings.Repeat("a", 64)
+	grant := &qualified.BailianConfirmedChatVerification{
+		Identity: agent.ExecutionIdentity{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID,
+			MemberID: "member-" + owner.OrganizationID + "-" + owner.ActorID},
+		ConversationID: strings.TrimPrefix(verificationChat, workbenchChatBase+"/"), MessageKey: uuid.NewString(), ConfirmationKey: uuid.NewString(),
+		EvidenceDigest: digest, BaseProfileDigest: digest, WireDigest: digest, VerificationRevision: "selling-points-verification-fixture",
+		MaximumMicropoints: 1, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	require.NoError(t, grant.Validate())
+	app.agent.config.PlatformChannels.ConfirmedChatVerification = grant
+	defer func() { app.agent.config.PlatformChannels.ConfirmedChatVerification = nil }()
+	status, raw, err := acquisitionHTTPRequest(server, "POST", verificationChat+"/messages", owner.ActorID, owner.OrganizationID, grant.MessageKey, message)
+	require.NoError(t, err)
+	require.Contains(t, []int{http.StatusConflict, http.StatusServiceUnavailable}, status, string(raw))
+	_, err = app.store.GetCommand(t.Context(), owner, grant.MessageKey)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+	dualTitleHTTP(t, server, owner, "POST", ordinaryConfirmation, grant.ConfirmationKey, "", http.StatusConflict)
 }
 
 func confirmSellingPointsWithCompetingTitle(t *testing.T, f *acquisitionHTTPFixture, app *aiWorkbenchApplication,
