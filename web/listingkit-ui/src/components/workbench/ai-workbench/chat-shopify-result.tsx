@@ -71,7 +71,9 @@ export function ChatShopifyResult(props:Props) {
         })}
       </ul>
     </div>}
-    {saved?.initialInventory&&!draft?.shopifyInventory&&!complete&&<p role="status">首次库存待核实，请查看最新状态。</p>}
+    {saved?.initialInventory&&!draft?.shopifyInventory&&!loading&&(!complete||busy)&&<p role="status">
+      {busy?"正在核对商品状态…":"首次库存待核实，请查看最新状态。"}
+    </p>}
     {draft?.shopifyInventory && <section aria-live="polite" className="space-y-2 break-words rounded border p-3">
       <h4 className="font-medium">{draft.shopifyInventory.location.name} · {draft.shopifyInventory.verified?"各规格库存核对一致":"首次库存未通过核对"}</h4>
       <p>核对时间 {new Date(draft.shopifyInventory.checkedAt).toLocaleString()}</p>

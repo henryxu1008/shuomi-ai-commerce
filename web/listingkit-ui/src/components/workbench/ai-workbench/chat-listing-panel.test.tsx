@@ -162,6 +162,19 @@ it("opens the original operation and guides a definitively unsent draft to the e
   expect(fixture.confirm).not.toHaveBeenCalled();
 });
 
+it("does not ask for a manual inventory check while the channel is loading",async()=>{
+  remember();
+  const productId="gid://shopify/Product/55";
+  fixture.readTarget.mockResolvedValue({id:fixture.reviewId,source:fixture.source,merchant:{store_id:storeId},
+    shopify:{title:"Thermos",currency:"USD",variants:[{sku:"BLUE",price:"12.50"}],initialInventory:{location:{name:"Toronto"}}}});
+  fixture.readDraft.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}});
+  fixture.lookup.mockReturnValueOnce(new Promise(()=>{}));
+  open();
+  expect(await screen.findByText("正在查询发布状态…")).toBeVisible();
+  expect(screen.getByRole("button",{name:"查看最新状态"})).toBeDisabled();
+  expect(screen.queryByText(/请查看最新状态/)).toBeNull();
+});
+
 it.each([true,false])("only offers publication after reading first inventory on the exact draft, allowed=%s",async allowed=>{
   remember();
   const productId="gid://shopify/Product/55";
