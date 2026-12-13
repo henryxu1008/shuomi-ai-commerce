@@ -314,8 +314,14 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
 
   function confirmPublication(value:ReleaseReference) {
     return run(async()=>{
-      try {await publish(value);}
-      finally {setRefresh(n=>n+1);}
+      try {
+        await publish(value);
+      } catch (failure) {
+        // The result card reconciles the saved confirmation and reports uncertainty.
+        if (!(failure instanceof SupplyAPIError) || failure.code!=="OUTCOME_UNKNOWN") throw failure;
+      } finally {
+        setRefresh(n=>n+1);
+      }
     });
   }
 

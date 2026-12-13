@@ -212,6 +212,36 @@ it("previews the confirmed shop separately and keeping the draft does not publis
   expect(fixture.confirm).not.toHaveBeenCalled();
 });
 
+it.each([true,false])("uses the channel result after the confirmation response is lost (published: %s)",async published=>{
+  const productId="gid://shopify/Product/55", publicationId="gid://shopify/Publication/77";
+  const request={sourceId,storeId,receiptId,previewHash:"a".repeat(64),expiresAt:new Date(Date.now()+60_000).toISOString()};
+  fixture.listingReference.mockImplementation(async (input:{method:string;body:{reference:typeof retained}})=>
+    input.method==="PATCH"?{reference:input.body.reference,revision:2}:{reference:retained,revision:1});
+  fixture.readDraft.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}});
+  let sent=false;
+  fixture.lookup.mockImplementation(async ()=>{
+    if (!sent) throw new SupplyAPIError("NOT_FOUND",404);
+    if (!published) throw new Error("channel status unavailable");
+    return {sourceId,storeId,receiptId,productId,publicationId,published:true,active:true,observed:true};
+  });
+  fixture.confirm.mockImplementation(async ()=>{
+    sent=true;
+    throw new SupplyAPIError("OUTCOME_UNKNOWN",502);
+  });
+  const api=await import("@/lib/api/supply-chain");
+  vi.mocked(api.previewShopifyChannel).mockResolvedValue({...request,productId,publicationId,title:"Thermos",shopDomain:"demo.myshopify.com"});
+  open();
+  fireEvent.click(await screen.findByRole("button",{name:"核对发布信息"}));
+  const confirm=await screen.findByRole("button",{name:"确认发布到在线商店"});
+  await act(async()=>fireEvent.click(confirm));
+
+  expect(await screen.findByText(published?"已发布到在线商店":"发布结果待确认")).toBeVisible();
+  expect(screen.queryByText("结果待确认，请查看最新状态。")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:/核对发布|确认发布/})).not.toBeInTheDocument();
+  expect(fixture.lookup).toHaveBeenCalledWith(scope,{sourceId,storeId,receiptId,publicationId},expect.any(AbortSignal));
+  expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(scope,request,expect.any(String));
+});
+
 it("clears product details and the admin link after read access is denied",async()=>{
   remember();
   const productId="gid://shopify/Product/55";
