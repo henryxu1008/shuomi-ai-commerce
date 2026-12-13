@@ -9,11 +9,17 @@ import (
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-func (a *aiWorkbenchApplication) retiredAcquisitionTitle(ctx context.Context, owner aiworkbench.Scope,
+func (a *aiWorkbenchApplication) retiredLegacyContent(ctx context.Context, owner aiworkbench.Scope,
 	ref agent.WorkbenchContextRef, kind string, selection reviewproposal.ContentSelection,
 ) (bool, error) {
-	if a == nil || a.agent == nil || !a.agent.formalTitleSelected(owner.OrganizationID) ||
-		!ref.Valid() || kind != "acquisition" || !selection.TitleOnly() || selection.TargetLanguage != "en-US" {
+	if a == nil || a.agent == nil || !ref.Valid() {
+		return false, nil
+	}
+	title := kind == "acquisition" && selection.TitleOnly() && selection.TargetLanguage == "en-US" &&
+		a.agent.formalTitleSelected(owner.OrganizationID)
+	description := kind == "own_product" && selection.DescriptionOnly() &&
+		a.agent.platformTextDescriptionSelected(owner.OrganizationID)
+	if !title && !description {
 		return false, nil
 	}
 	scope, err := a.authorizedFrozenScope(ctx, owner, ref, false)
@@ -27,15 +33,18 @@ func (a *aiWorkbenchApplication) retiredAcquisitionTitle(ctx context.Context, ow
 	if err != nil {
 		return false, err
 	}
-	return legacyAcquisitionTitleWork(command.WorkScope, selection), nil
+	direct, eligible := command.WorkScope.DirectSelection()
+	return eligible && direct == selection && command.WorkScope.TaskSelection.Subject.Kind == kind, nil
 }
 
 func (a *productAgentApplication) isFormalTitleSelection(org string, scope *aiworkbench.FrozenScope, work aiworkbench.WorkScope) bool {
+	direct, eligible := work.DirectSelection()
 	return a.formalTitleSelected(org) && einoplanner.IsGeneralScopeWithoutStore(scope) && !scope.Scope.TrialQuoteOnly &&
-		legacyAcquisitionTitleWork(work, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true})
+		eligible && direct.TitleOnly() && direct.TargetLanguage == "en-US" && work.TaskSelection.Subject.Kind == "acquisition"
 }
 
-func legacyAcquisitionTitleWork(work aiworkbench.WorkScope, selection reviewproposal.ContentSelection) bool {
+func (a *productAgentApplication) isPlatformTextDescriptionSelection(org string, scope *aiworkbench.FrozenScope, work aiworkbench.WorkScope) bool {
 	direct, eligible := work.DirectSelection()
-	return eligible && direct == selection && work.TaskSelection.Subject.Kind == "acquisition"
+	return a.platformTextDescriptionSelected(org) && einoplanner.IsGeneralScopeWithoutStore(scope) && !scope.Scope.TrialQuoteOnly &&
+		eligible && direct.DescriptionOnly() && work.TaskSelection.Subject.Kind == "own_product"
 }

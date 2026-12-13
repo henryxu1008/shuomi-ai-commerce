@@ -17,4 +17,5 @@ func TestFormalBailianAcquisitionTitleHTTP(t *testing.T) {
 	for _, scenario := range []string{"authorized-and-replay", "withdrawn", "withdrawn-after-claim", "wrong-purpose", "one-platform-release"} {
 		t.Run(scenario, func(t *testing.T) { testProductAgentOwners(t, "content flow chat") })
 	}
+	t.Run("shared-description-release", func(t *testing.T) { testProductAgentOwners(t, "content flow chat") })
 }

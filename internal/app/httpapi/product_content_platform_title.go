@@ -26,12 +26,27 @@ type platformTextTitleRound struct {
 }
 
 func (a *productAgentApplication) authorizePlatformTextTitle(ctx context.Context, input aicapability.TextInputIdentity) error {
+	if a == nil || !a.platformTextTitleSelected(input.OrganizationID) || !agentconfig.BailianNativeTitleProfile(input.Profile) {
+		return review.ErrForbidden
+	}
+	return a.authorizePlatformTextRound(ctx, input, agentconfig.NativeTitleWorkbenchRequest)
+}
+
+func (a *productAgentApplication) authorizePlatformTextDescription(ctx context.Context, input aicapability.TextInputIdentity) error {
+	if a == nil || !a.platformTextDescriptionSelected(input.OrganizationID) || !platformTextDescriptionProfile(input.Profile) {
+		return review.ErrForbidden
+	}
+	return a.authorizePlatformTextRound(ctx, input, agentconfig.NativeDescriptionWorkbenchRequest)
+}
+
+func (a *productAgentApplication) authorizePlatformTextRound(ctx context.Context, input aicapability.TextInputIdentity,
+	qualifiedRequest func(agent.Request) bool,
+) error {
 	if a == nil || a.workbenchScopes == nil || ctx == nil {
 		return review.ErrForbidden
 	}
 	round, ok := ctx.Value(platformTextTitleRoundKey{}).(platformTextTitleRound)
 	if !ok || round.beforeSend == nil ||
-		!a.platformTextTitleSelected(input.OrganizationID) ||
 		input.Operation != aicapability.OperationProductContentDecision ||
 		round.input.OrganizationID != input.OrganizationID || round.input.ActorID != input.ActorID ||
 		round.input.MemberID != input.MemberID || round.input.BusinessTaskID != input.BusinessTaskID ||
@@ -40,7 +55,7 @@ func (a *productAgentApplication) authorizePlatformTextTitle(ctx context.Context
 		return review.ErrForbidden
 	}
 	r := round.request
-	if !agentconfig.NativeTitleWorkbenchRequest(r) || r.RuntimeVersion != agent.RuntimeADKNativeContentV1 {
+	if !qualifiedRequest(r) || r.RuntimeVersion != agent.RuntimeADKNativeContentV1 {
 		return review.ErrForbidden
 	}
 	identity, err := a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchChatUse)

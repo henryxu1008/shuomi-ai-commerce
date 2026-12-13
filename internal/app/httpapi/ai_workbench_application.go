@@ -388,9 +388,13 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if formalTitle && !input.NativeTitleRequest() {
 		return nil, aiworkbench.ErrInvalid
 	}
+	formalDescription := !projectStep && p.agent.isPlatformTextDescriptionSelection(scope.OrganizationID, frozen, work)
+	if formalDescription && !input.NativeDescriptionRequest() {
+		return nil, aiworkbench.ErrInvalid
+	}
 	nativeTitle := formalTitle || p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
-	nativeDescription := p.agent.config.nativeDescription != nil && input.NativeDescriptionRequest() && !projectStep &&
+	nativeDescription := (p.agent.config.nativeDescription != nil || p.agent.platformTextDescriptionSelected(scope.OrganizationID)) && input.NativeDescriptionRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
 	if !nativeTitle && !nativeDescription && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
@@ -844,7 +848,8 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if trial, err := p.workbench.isContentVerificationSuccessor(ctx, command.Scope, command.ConversationID); err != nil || trial {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
-	if p.agent.isFormalTitleSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
+	if p.agent.isFormalTitleSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
+		p.agent.isPlatformTextDescriptionSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
 		_, err := p.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
@@ -1468,7 +1473,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 		return x.prepareNativeContent(ctx, p, key, i, binding, frozen, profile)
 	}
-	retired, err := x.workbench.retiredAcquisitionTitle(ctx, p.Scope, p.WorkbenchContextRef, p.ContextKind, p.ContentSelection)
+	retired, err := x.workbench.retiredLegacyContent(ctx, p.Scope, p.WorkbenchContextRef, p.ContextKind, p.ContentSelection)
 	if err != nil {
 		return aiworkbench.PreparedTask{}, err
 	}
@@ -1768,7 +1773,7 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 		return false, aiworkbench.ErrUnavailable
 	}
 	if task.ScheduledOccurrenceID == "" && !request.RuntimeVersion.UsesNativeContentADK() {
-		retired, err := x.workbench.retiredAcquisitionTitle(ctx, task.Scope, request.WorkbenchContextRef, request.Binding.ContextKind, request.ContentSelection)
+		retired, err := x.workbench.retiredLegacyContent(ctx, task.Scope, request.WorkbenchContextRef, request.Binding.ContextKind, request.ContentSelection)
 		if err != nil {
 			return false, err
 		}
