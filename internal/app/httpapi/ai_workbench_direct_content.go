@@ -50,7 +50,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}
 	if (a.config.nativeSellingPoints != nil && selection.SellingPointsOnly() ||
-		a.config.nativeDescription != nil && input.NativeDescriptionRequest()) && !projectStep &&
+		(a.config.nativeDescription != nil || a.platformTextDescriptionSelected(identity.TenantID)) && input.NativeDescriptionRequest()) && !projectStep &&
 		!scope.Scope.TrialQuoteOnly && (scope.StoreChoice == nil || scope.StoreChoice.Kind == "none") {
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}
@@ -225,6 +225,11 @@ func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Co
 		a.agent.nativeWorkbenchTitle != nil && a.agent.formalTitleSelected(actor.OrganizationID) {
 		_, _, err := a.agent.currentFormalTitle(ctx, actor.OrganizationID)
 		ready.acquisitionTitle = err == nil
+	}
+	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
+		a.agent.nativeWorkbenchTitle != nil && a.agent.platformTextDescriptionSelected(actor.OrganizationID) {
+		_, _, err := a.agent.currentPlatformTextDescription(ctx, actor.OrganizationID)
+		ready.description = err == nil
 	}
 	profile, _, err := a.agent.directContentRoute(ctx, actor.OrganizationID)
 	ready.general = err == nil && a.agent.config.Limits.Valid() && a.agent.config.Limits.Currency == profile.Currency

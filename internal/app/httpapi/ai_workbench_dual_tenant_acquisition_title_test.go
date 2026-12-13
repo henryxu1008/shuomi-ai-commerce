@@ -44,13 +44,18 @@ func isDualTenantAcquisitionTitleFixture(t *testing.T) bool {
 	return t.Name() == formalAcquisitionTitleFixture+"one-platform-release"
 }
 
+func usesDualTenantPlatformTextFixture(t *testing.T) bool {
+	return isDualTenantAcquisitionTitleFixture(t) || isSharedDescriptionAcceptance(t)
+}
+
 type dualTenantTitleRoutes struct {
 	qualification.CurrentReader
 	store *routestore.Store
 }
 
 func (r dualTenantTitleRoutes) Current(ctx context.Context, scope qualification.Scope) (qualification.Revision, error) {
-	if scope == qualification.PlatformTextDefaultScope() || scope == qualification.PlatformTextTitleScope(scope.OrganizationID) {
+	if scope == qualification.PlatformTextDefaultScope() || scope == qualification.PlatformTextTitleScope(scope.OrganizationID) ||
+		scope == qualification.PlatformTextDescriptionScope(scope.OrganizationID) {
 		return r.store.Current(ctx, scope)
 	}
 	return r.CurrentReader.Current(ctx, scope)

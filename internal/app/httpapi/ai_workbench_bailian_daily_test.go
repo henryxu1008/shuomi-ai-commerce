@@ -99,7 +99,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	meta := f.meta
 	channel := f.revisions[d.PlatformChannelScope(meta.ConnectionID)].Payload.PlatformChannel
 	organizations := []string{"B"}
-	if isDualTenantAcquisitionTitleFixture(t) {
+	if usesDualTenantPlatformTextFixture(t) {
 		organizations = append(organizations, "A")
 	}
 	require.NoError(t, channel.SetTextModel(d.PlatformTextModelInput{

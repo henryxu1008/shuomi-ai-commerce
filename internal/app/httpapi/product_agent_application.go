@@ -90,6 +90,7 @@ type ProductAgentDependencies struct {
 	titlePilotApproval titlePilotApproval
 	// An isolated title assembly selects this route independently of payer readiness.
 	BailianAcquisitionTitle *qualification.BailianAcquisitionTitleBinding
+	platformTextDescription bool
 	nativeTitle             *isolatedNativeContentConfig
 	nativeSellingPoints     *isolatedNativeContentConfig
 	nativeDescription       *isolatedNativeContentConfig
@@ -252,6 +253,9 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		return nil, agent.ErrUnavailable
 	}
 	a := &productAgentApplication{receipts: receipts, resolver: resolver, authorizer: auth, config: cfg}
+	if cfg.platformTextDescription && (cfg.PlatformChannels == nil || cfg.PlatformChannels.IsolatedPlatformTextTitle == nil) {
+		return nil, agent.ErrUnavailable
+	}
 	if cfg.PlatformChannels != nil && cfg.PlatformChannels.IsolatedPlatformTextTitle != nil {
 		title := *cfg.PlatformChannels.IsolatedPlatformTextTitle
 		if !channelcredential.IsRegisteredConnection(title.ConnectionID) || cfg.BailianAcquisitionTitle != nil || cfg.nativeTitle != nil {
@@ -259,6 +263,12 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		}
 		title.Authorize = func(ctx context.Context, input aicapability.TextInputIdentity) error {
 			return a.content.authorizePlatformTextTitle(ctx, input)
+		}
+		title.AuthorizeDescription = nil
+		if cfg.platformTextDescription {
+			title.AuthorizeDescription = func(ctx context.Context, input aicapability.TextInputIdentity) error {
+				return a.content.authorizePlatformTextDescription(ctx, input)
+			}
 		}
 		platform := *cfg.PlatformChannels
 		platform.IsolatedPlatformTextTitle = &title

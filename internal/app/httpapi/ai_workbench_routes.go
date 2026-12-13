@@ -419,7 +419,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	if p.UsesNativeContentExecution() {
 		return a.nativeContentProposalCard(ctx, p, i, profile, card)
 	}
-	if retired, err := a.retiredAcquisitionTitle(ctx, p.Scope, p.WorkbenchContextRef, p.ContextKind, p.ContentSelection); retired || err != nil {
+	if retired, err := a.retiredLegacyContent(ctx, p.Scope, p.WorkbenchContextRef, p.ContextKind, p.ContentSelection); retired || err != nil {
 		card.ExecutionAuthorized = false
 		card.ModeUnavailableReason = "PLANNING_FORMAT_RETIRED"
 		return card

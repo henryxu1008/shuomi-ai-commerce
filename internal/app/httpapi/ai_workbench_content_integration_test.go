@@ -454,13 +454,13 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		routePolicies = map[string]governed.RoutePolicy{"B": storeRoute}
 	}
 	var intentPolicies map[string]governed.RoutePolicy
-	chatTurns := !isDualTenantAcquisitionTitleFixture(t) && !testStoreBudget && (ownedRuntime || platformRuntime || qwenDaily)
+	chatTurns := !usesDualTenantPlatformTextFixture(t) && !testStoreBudget && (ownedRuntime || platformRuntime || qwenDaily)
 	if chatTurns {
 		intentPolicies = map[string]governed.RoutePolicy{"B": fixtureChatIntentPolicy(policy)}
 	}
 	organizations := []string{"B"}
 	var secondTenantBinding *agent.Binding
-	if isDualTenantAcquisitionTitleFixture(t) {
+	if usesDualTenantPlatformTextFixture(t) {
 		organizations = append(organizations, "A")
 		binding := acquireDualTenantTitleProduct(t, ctx, f, a, configuration)
 		secondTenantBinding = &binding
@@ -468,7 +468,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
-	if qwenDaily && !sharedPlanning && !isDualTenantAcquisitionTitleFixture(t) {
+	if qwenDaily && !sharedPlanning && !usesDualTenantPlatformTextFixture(t) {
 		t.Run("mounts Qwen intent under a usable smaller task budget", func(t *testing.T) {
 			current, err := a.config.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
 			require.NoError(t, err)
@@ -549,6 +549,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return
 	}
 	if secondTenantBinding != nil {
+		if isSharedDescriptionAcceptance(t) {
+			exerciseSharedDescriptionFixture(t, ctx, f, app, server, collections, *secondTenantBinding, binding, calls, planningCalls)
+			return
+		}
 		testDualTenantTitleDefault(t, ctx, f, app, server, binding, *secondTenantBinding, calls, planningCalls)
 		return
 	}
