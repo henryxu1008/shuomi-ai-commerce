@@ -180,8 +180,12 @@ func prepareOfficialApplications(ctx context.Context, configs []OfficialStoreCon
 	return storeapp.NewOfficialApplicationRegistry(registrations)
 }
 func readOfficialPrivateFile(ctx context.Context, path string) ([]byte, error) {
+	return readOfficialPrivateFileBounded(ctx, path, 1024)
+}
+
+func readOfficialPrivateFileBounded(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 || info.Size() < 1 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes || info.Size() < 1 {
 		return nil, errors.New("official Store credential file unavailable")
 	}
 	if runtime.GOOS == "windows" {
@@ -196,8 +200,8 @@ func readOfficialPrivateFile(ctx context.Context, path string) ([]byte, error) {
 		return nil, errors.New("official Store credential file unavailable")
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 1025))
-	if err != nil || len(data) > 1024 {
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil || int64(len(data)) > maxBytes {
 		return nil, errors.New("official Store credential file unavailable")
 	}
 	return data, nil

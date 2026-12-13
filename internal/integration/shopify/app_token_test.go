@@ -2,9 +2,11 @@ package shopify
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"net/http"
 	"testing"
 	"time"
@@ -17,6 +19,20 @@ func TestApplicationTokenUsesFreshShopBoundAssertion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("ES256", func(t *testing.T) {
+		checkFreshShopBoundAssertion(t, key, "ES256")
+	})
+	t.Run("RS256", func(t *testing.T) {
+		key, err := rsa.GenerateKey(rand.Reader, 3072)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkFreshShopBoundAssertion(t, key, "RS256")
+	})
+}
+
+func checkFreshShopBoundAssertion(t *testing.T, key crypto.Signer, algorithm string) {
+	t.Helper()
 	seen := make(map[string]bool)
 	admin := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 		if req.ParseForm() != nil || req.Form.Get("client_secret") != "" || req.Form.Get("scope") != "" ||
@@ -26,8 +42,8 @@ func TestApplicationTokenUsesFreshShopBoundAssertion(t *testing.T) {
 		}
 		claims := &assertionClaims{}
 		token, e := jwt.ParseWithClaims(req.Form.Get("client_assertion"), claims, func(token *jwt.Token) (any, error) {
-			return &key.PublicKey, nil
-		}, jwt.WithValidMethods([]string{"ES256"}))
+			return key.Public(), nil
+		}, jwt.WithValidMethods([]string{algorithm}))
 		if e != nil || !token.Valid || token.Header["kid"] != "fixture-key" || claims.Issuer != "fixture-client" ||
 			claims.Subject != claims.Issuer || claims.Audience != req.URL.String() || claims.ID == "" || seen[claims.ID] ||
 			claims.ExpiresAt == nil || claims.IssuedAt == nil || claims.ExpiresAt.Sub(claims.IssuedAt.Time) != time.Minute {
@@ -45,6 +61,39 @@ func TestApplicationTokenUsesFreshShopBoundAssertion(t *testing.T) {
 		if err != nil || token.Value != "fixture-token" || !time.Now().Before(token.ExpiresAt) {
 			t.Fatalf("application token unavailable: %v", err)
 		}
+	}
+}
+
+func TestApplicationTokenRejectsUnadmittedSigningKeys(t *testing.T) {
+	weakKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		key  crypto.Signer
+	}{
+		{name: "RSA below provider minimum", key: weakKey},
+		{name: "malformed RSA", key: &rsa.PrivateKey{}},
+		{name: "nil RSA", key: (*rsa.PrivateKey)(nil)},
+		{name: "nil EC", key: (*ecdsa.PrivateKey)(nil)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			transport := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+				t.Fatal("unadmitted signing key initiated a request")
+				return nil, ErrInvalidRequest
+			})}
+			if issuer, err := NewAppTokenIssuer(transport, "fixture-client", "fixture-key", test.key); issuer != nil || err != ErrInvalidRequest {
+				t.Fatalf("expected invalid key, got %v, %v", issuer, err)
+			}
+		})
+	}
+}
+
+func TestUninitializedApplicationTokenIssuerFailsClosed(t *testing.T) {
+	var issuer AppTokenIssuer
+	if _, err := issuer.Issue(context.Background(), fixtureShop); err != ErrTokenUnavailable {
+		t.Fatalf("expected unavailable token, got %v", err)
 	}
 }
 

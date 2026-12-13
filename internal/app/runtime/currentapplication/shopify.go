@@ -2,7 +2,9 @@ package currentapplication
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -19,6 +21,10 @@ import (
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
+
+// PEM encoding of Shopify's largest supported RSA key needs more than the
+// shared limit for ordinary Store credentials.
+const maxShopifySigningKeyBytes = 16 * 1024
 
 type ShopifyConfig struct {
 	ApplicationGID         string `json:"applicationGid"`
@@ -261,7 +267,7 @@ func (c *ShopifyConfig) prepare(ctx context.Context, registry *storeapp.Official
 	if err != nil {
 		return nil, err
 	}
-	pemBytes, err := readOfficialPrivateFile(ctx, c.SigningKey)
+	pemBytes, err := readOfficialPrivateFileBounded(ctx, c.SigningKey, maxShopifySigningKeyBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -278,16 +284,21 @@ func (c *ShopifyConfig) prepare(ctx context.Context, registry *storeapp.Official
 		OAuth: oauth, Admin: admin, Issuer: issuer, Protection: protection, ChannelWindow: channelWindow, StartedInstallation: c.StartedInstallation, LifecycleNotifications: c.LifecycleNotifications})
 }
 
-func parseShopifySigningKey(raw []byte) (*ecdsa.PrivateKey, error) {
+func parseShopifySigningKey(raw []byte) (crypto.Signer, error) {
 	block, remainder := pem.Decode(raw)
 	if block != nil && len(strings.TrimSpace(string(remainder))) == 0 {
 		defer clear(block.Bytes)
 		if block.Type == "PRIVATE KEY" {
-			key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-			if ec, ok := key.(*ecdsa.PrivateKey); err == nil && ok {
-				return ec, nil
+			parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+			if err == nil {
+				switch key := parsed.(type) {
+				case *ecdsa.PrivateKey:
+					return key, nil
+				case *rsa.PrivateKey:
+					return key, nil
+				}
 			}
 		}
 	}
-	return nil, errors.New("Shopify signing key must be a valid PKCS#8 EC private key")
+	return nil, errors.New("Shopify signing key must be a valid PKCS#8 EC or RSA private key")
 }
