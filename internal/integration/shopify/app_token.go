@@ -2,8 +2,10 @@ package shopify
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rsa"
 	"net/http"
 	"net/url"
 	"time"
@@ -18,18 +20,34 @@ type AppTokenIssuer struct {
 	http     *http.Client
 	clientID string
 	keyID    string
-	key      *ecdsa.PrivateKey
+	key      crypto.Signer
+	method   jwt.SigningMethod
 }
 
 func (*AppTokenIssuer) String() string   { return "Shopify application token issuer [redacted]" }
 func (*AppTokenIssuer) GoString() string { return "Shopify application token issuer [redacted]" }
 
-func NewAppTokenIssuer(transport *http.Client, clientID, keyID string, key *ecdsa.PrivateKey) (*AppTokenIssuer, error) {
-	if !oauthParameterPattern.MatchString(clientID) || !oauthParameterPattern.MatchString(keyID) ||
-		key == nil || key.Curve != elliptic.P256() || key.D == nil || key.D.Sign() <= 0 || key.D.Cmp(key.Params().N) >= 0 {
+func NewAppTokenIssuer(transport *http.Client, clientID, keyID string, key crypto.Signer) (*AppTokenIssuer, error) {
+	if !oauthParameterPattern.MatchString(clientID) || !oauthParameterPattern.MatchString(keyID) {
 		return nil, ErrInvalidRequest
 	}
-	return &AppTokenIssuer{http: boundedClientFor(transport, 10*time.Second), clientID: clientID, keyID: keyID, key: key}, nil
+	var method jwt.SigningMethod
+	switch private := key.(type) {
+	case *ecdsa.PrivateKey:
+		if private == nil || private.Curve != elliptic.P256() || private.D == nil || private.D.Sign() <= 0 || private.D.Cmp(private.Params().N) >= 0 {
+			return nil, ErrInvalidRequest
+		}
+		method = jwt.SigningMethodES256
+	case *rsa.PrivateKey:
+		// Shopify requires newly registered RS256 keys to be 3072–8192 bits.
+		if private == nil || private.N == nil || private.N.BitLen() < 3072 || private.N.BitLen() > 8192 || private.Validate() != nil {
+			return nil, ErrInvalidRequest
+		}
+		method = jwt.SigningMethodRS256
+	default:
+		return nil, ErrInvalidRequest
+	}
+	return &AppTokenIssuer{http: boundedClientFor(transport, 10*time.Second), clientID: clientID, keyID: keyID, key: key, method: method}, nil
 }
 
 type assertionClaims struct {
@@ -65,7 +83,7 @@ func (c *AppTokenIssuer) issue(ctx context.Context, shop string, requireProducts
 		},
 		Audience: "https://" + shop + accessTokenPath,
 	}
-	assertion := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+	assertion := jwt.NewWithClaims(c.method, claims)
 	assertion.Header["kid"] = c.keyID
 	signed, err := assertion.SignedString(c.key)
 	if err != nil {
