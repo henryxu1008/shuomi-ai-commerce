@@ -45,3 +45,21 @@ it("shows the original Walmart rejection and wire hash before confirming a new c
  await userEvent.click(screen.getByRole("button",{name:"确认继续 1 件"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("continue-upload-plan",{planId:id,expectedRevision:3,previewHash:"d".repeat(64)});
 });
+
+it("shows the chat draft inline without internal IDs and keeps explicit approval",async()=>{
+ const {execute,props}=setup();
+ const single={...plan,count:1};
+ f.read.mockResolvedValue(single);
+ const draft={title:"Tea cup",currency:"USD",shopDomain:"demo.myshopify.com",variants:[{sku:"Cup",price:"12",imageIndex:1}],images:[{url:"https://demo.test/cup.png"}]};
+ f.preview.mockResolvedValue({plan:single,count:1,actionable:1,counts:{upload:1},hash:"b".repeat(64),items:[
+  {item:{sourceId:source},step:"upload",facts:{shopifyConfirmation:draft}},
+ ]});
+ render(<UploadPlanPanel {...props} chat storePlatform="shopify"/>);
+ await waitFor(()=>expect(props.onLoaded).toHaveBeenCalled());
+ expect(screen.queryByText(new RegExp(id))).toBeNull();
+ await userEvent.click(screen.getByRole("button",{name:"预览草稿"}));
+ expect(await screen.findByRole("img",{name:"Cup 配图"})).toHaveAttribute("src",draft.images[0].url);
+ expect(execute).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button",{name:"确认创建草稿"}));
+ expect(execute).toHaveBeenCalledExactlyOnceWith("continue-upload-plan",{planId:id,expectedRevision:3,previewHash:"b".repeat(64)});
+});

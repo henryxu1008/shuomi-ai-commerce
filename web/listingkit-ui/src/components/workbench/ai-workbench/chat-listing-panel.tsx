@@ -27,7 +27,8 @@ import {listingStageHref} from "@/lib/workbench/listing-navigation";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ProposalSession} from "../task-center/review-session";
 import {ListingCommandFeedback} from "../listing/command-feedback";
-import {ShopifyDraftEditor,ShopifyDraftResult} from "../listing/shopify-draft";
+import {ShopifyDraftEditor} from "../listing/shopify-draft";
+import {ChatShopifyResult} from "./chat-shopify-result";
 import {UploadPlanPanel} from "../listing/upload-plan-panel";
 import {useListingCommand} from "../listing/use-listing-command";
 
@@ -39,10 +40,10 @@ type Preview = z.infer<typeof shopifyChannelPreview>;
 type ReleaseReference = NonNullable<References["release"]>["preview"];
 type Props = {
   scope:SupplyScope;conversationId:string;authorizationKey:string;enabled:boolean;
-  titleTasks:readonly TaskLink[];onPrepareTitle?: (subject:AITaskSubject)=>void;
+  onListingChange?:(title:string)=>void;titleTasks:readonly TaskLink[];onPrepareTitle?: (subject:AITaskSubject)=>void;
 };
 
-export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,titleTasks,onPrepareTitle}:Props) {
+export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,titleTasks,onPrepareTitle,onListingChange}:Props) {
   const context = useWorkbenchContext();
   const router = useRouter();
   const key = JSON.stringify(["chat-listing",scope.organizationId,scope.userId,context.effectiveMemberId,conversationId]);
@@ -61,11 +62,16 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const [sources,setSources] = useState<{id:string;collectionItemId:string;title:string}[]>([]);
   const [selected,setSelected] = useState<CollectionItem>();
   const [detail,setDetail] = useState<SupplySourceDetail>();
+  const [editing,setEditing] = useState(false);
   const [target,setTarget] = useState<ShopifySupplyTarget>();
   const [draft,setDraft] = useState<SupplyPublication>();
   const [review,setReview] = useState<ProductTitleProposal>();
   const [preview,setPreview] = useState<Preview>();
-  const [channel,setChannel] = useState<ChannelResult>();
+  const [lookup,setLookup] = useState<{key:string;channel?:ChannelResult;unavailable?:boolean}>();
+  const [status,setStatus] = useState<SupplyPublication>();
+  const [statusDenied,setStatusDenied] = useState(false);
+  const checkRequest = useRef<AbortController|null>(null);
+  useEffect(()=>()=>checkRequest.current?.abort(),[]);
   const [missingRelease,setMissingRelease] = useState<{key:string; expired:boolean}>();
 
   async function remember(next:References) {
@@ -101,6 +107,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   },[referencePath,scope]);
 
   const command = useListingCommand(scope,(result,intent)=>{
+    if (intent.route === "save-target") setEditing(false);
     if (intent.route === "transfer") {
       const request = intent.command as {itemIds?:string[]};
       const receipt = transferReceiptSchema.safeParse(result);
@@ -168,32 +175,9 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       if (!reviewId) return;
       const value = await fetchProductTitleProposal({organizationId:scope.organizationId,proposalId:reviewId,signal:abort.signal});
       if (!abort.signal.aborted) setReview(value);
-    })().catch(()=>{if (!abort.signal.aborted) setError("标题任务暂时无法回查。");});
+    })().catch(()=>{if (!abort.signal.aborted) setError("暂时无法查询标题任务。");});
     return ()=>abort.abort();
   },[scope,refs.itemId,taskId,conversationId,refresh]);
-
-  useEffect(()=>{
-    const release = refs.release;
-    const original = draft?.shopify && draft.recordId && draft.receiptId && draft.sourceId===refs.sourceId && draft.storeId===refs.storeId ? draft : undefined;
-    if (!release && !original) return;
-    const abort = new AbortController(), value=release?.preview ?? {sourceId:original!.sourceId,storeId:original!.storeId,receiptId:original!.receiptId!,publicationId:undefined,productId:original!.shopify!.id};
-    void readShopifyChannel(scope,{sourceId:value.sourceId,storeId:value.storeId,receiptId:value.receiptId,publicationId:value.publicationId},abort.signal)
-      .then(result=>{
-        if (abort.signal.aborted || result.productId!==value.productId || value.publicationId && result.publicationId!==value.publicationId) return;
-        setMissingRelease(undefined);
-        setChannel(result);
-      })
-      .catch(e=>{
-        if (abort.signal.aborted) return;
-        if (e instanceof SupplyAPIError && e.status===404) {
-          if (release) setMissingRelease({key:release.key, expired:Date.parse(release.preview.expiresAt)<=Date.now()});
-        } else {
-          setMissingRelease(undefined);
-          setError("渠道结果暂时无法核实，可继续查回原操作。");
-        }
-      });
-    return ()=>abort.abort();
-  },[scope,refs.release,refs.sourceId,refs.storeId,draft,refresh]);
 
   const store = stores.find(value=>value.id===refs.storeId);
   const source = detail?.source.id===refs.sourceId ? detail : undefined;
@@ -207,20 +191,82 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const blocked = busy || savingReference || reviewLocked || !!command.pending || command.busy || !command.ready || !ready || !canManage;
   const locked = blocked || !!refs.planId || !!refs.release;
   const originalDraft = savedDraft?.shopify && savedDraft.receiptId && savedDraft.recordId;
+  const checkingDraft = !originalDraft && !refs.release && (savedDraft?.shopifyAttemptStatus==="claimed" || savedDraft?.shopifyAttemptStatus==="outcome_unknown");
+  const displayTitle = statusDenied ? "" : savedTarget?.shopify.title || source?.product.title || (selected?.id===refs.itemId ? selected?.title : "");
+  useEffect(()=>{
+    if (ready && open) onListingChange?.(displayTitle || "Shopify 商品刊登");
+  },[ready,open,displayTitle,onListingChange]);
+
+  const release = refs.release;
+  const productId = release?.preview.productId ?? (originalDraft ? savedDraft.shopify?.id : undefined);
+  const publicationId = release?.preview.publicationId;
+  const sourceId = release?.preview.sourceId ?? refs.sourceId;
+  const storeId = release?.preview.storeId ?? refs.storeId;
+  const receiptId = release?.preview.receiptId ?? savedDraft?.receiptId;
+  const lookupKey = JSON.stringify([sourceId,storeId,receiptId,productId,publicationId,refresh]);
+  const current = lookup?.key===lookupKey ? lookup : undefined;
+  const channel = current?.channel;
+  const checkedDraft = status && status.sourceId===sourceId && status.storeId===storeId &&
+    status.receiptId===receiptId && status.shopify?.id===productId ? status : undefined;
+  useEffect(()=>{
+    if (!sourceId || !storeId || !receiptId || !productId) return;
+    const abort = new AbortController();
+    void readShopifyChannel(scope,{sourceId,storeId,receiptId,publicationId},abort.signal)
+      .then(result=>{
+        if (abort.signal.aborted) return;
+        if (result.productId!==productId || publicationId && result.publicationId!==publicationId) throw new Error("publication");
+        setMissingRelease(undefined);
+        setLookup({key:lookupKey,channel:result});
+      })
+      .catch(e=>{
+        if (abort.signal.aborted) return;
+        const absent = e instanceof SupplyAPIError && e.status===404;
+        setLookup({key:lookupKey,unavailable:!absent});
+        setMissingRelease(absent && release ? {key:release.key,expired:Date.parse(release.preview.expiresAt)<=Date.now()} : undefined);
+      });
+    return ()=>abort.abort();
+  },[scope,release,sourceId,storeId,receiptId,productId,publicationId,lookupKey]);
+
+  async function checkStatus() {
+    if (!sourceId || !storeId || checkRequest.current) return;
+    const controller = new AbortController();
+    checkRequest.current=controller;
+    setPreview(undefined);
+    setStatus(undefined);
+    try {
+      const result=await readSupplyPublicationStatus(scope,sourceId,storeId,controller.signal,receiptId);
+      if (controller.signal.aborted) return;
+      if (receiptId && (result.receiptId!==receiptId || result.shopify?.id!==productId)) throw new Error("receipt");
+      setStatusDenied(false);
+      if (originalDraft) setStatus(result);
+      else setDraft(result);
+    } catch (failure) {
+      if (!controller.signal.aborted && failure instanceof SupplyAPIError && (failure.code==="PERMISSION_DENIED" || failure.code==="NOT_FOUND")) {
+        setStatusDenied(true);
+        setError("暂时无法查看这件商品，请检查店铺权限后再查询。");
+        return;
+      }
+      throw failure;
+    } finally {
+      checkRequest.current=null;
+      if (!controller.signal.aborted && productId) setRefresh(value=>value+1);
+    }
+  }
+
   const listingContext = {preparation:refs.preparationId,store:refs.storeId,plan:refs.planId,mode:"platform" as const};
 
   async function run(action:()=>Promise<void>) {
     setBusy(true);setError("");
     try { await action(); }
     catch (e) {
-      setError(e instanceof SupplyAPIError && e.code==="OUTCOME_UNKNOWN" ? "结果待核实。请用原操作回查。" :
-        e instanceof SupplyAPIError && e.code==="NOT_READY" ? "当前资料、店铺授权或指定渠道还不能继续。" : "操作暂未完成，请重新核对商品和店铺。");
+      setError(e instanceof SupplyAPIError && e.code==="OUTCOME_UNKNOWN" ? "结果待确认，请查看最新状态。" :
+        e instanceof SupplyAPIError && e.code==="NOT_READY" ? "请检查商品资料、店铺授权和在线商店是否可用。" : "操作暂未完成，请重新核对商品和店铺。");
     } finally { setBusy(false); }
   }
 
   async function chooseProduct(item:CollectionItem) {
     if (locked || item.source.kind!=="own") return;
-    if (await remember({itemId:item.id,storeId:refs.storeId})) {setSelected(item);setReview(undefined);setChannel(undefined);setPreview(undefined);}
+    if (await remember({itemId:item.id,storeId:refs.storeId})) {setSelected(item);setReview(undefined);setLookup(undefined);setPreview(undefined);}
   }
 
   async function productSelectionForTitle() {
@@ -260,33 +306,42 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     const release=retained ?? {key:crypto.randomUUID(),preview:{sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}};
     if (!retained && !await remember({...refs,release})) return;
     const v=release.preview;
+    setStatus(undefined);
     const result = await confirmShopifyChannel(scope,{sourceId:v.sourceId,storeId:v.storeId,receiptId:v.receiptId,previewHash:v.previewHash,expiresAt:v.expiresAt},release.key);
     if (result.productId!==v.productId || result.publicationId!==v.publicationId) throw new Error("publication");
-    setPreview(undefined);setMissingRelease(undefined);setChannel(result);
+    setPreview(undefined);setMissingRelease(undefined);setLookup({key:lookupKey,channel:result});
   }
 
-  const canUseTitle = !!refs.itemId && !!onPrepareTitle && !originalDraft && !refs.planId;
+  function confirmPublication(value:ReleaseReference) {
+    return run(async()=>{
+      try {await publish(value);}
+      finally {setRefresh(n=>n+1);}
+    });
+  }
+
+  const canUseTitle = !!refs.itemId && !!onPrepareTitle && !originalDraft && !checkingDraft && !refs.release && !refs.planId;
   if (!ready) return null;
-  return <Card className="grid gap-3 p-4">
+  return <Card className="grid min-w-0 grid-cols-1 gap-3 p-4 [overflow-wrap:anywhere]">
     <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">商品刊登</h2>
       {!open ? <Button variant="outline" onClick={()=>setOpen(true)}>在对话中准备刊登</Button> : null}</div>
     {error ? <p role="alert">{error}</p> : null}
     {open ? <>
-      <ListingCommandFeedback state={command}/>
+      <ListingCommandFeedback state={command} chat/>
+      {refs.planId || originalDraft || release ? <p className="text-sm text-muted-foreground">{store?.name || "Shopify"}{displayTitle && (!originalDraft || savedTarget?.id!==savedDraft?.recordId) ? " · "+displayTitle : ""}</p> :
       <label className="grid gap-1 text-sm">目标店铺
         <Select value={refs.storeId??""} disabled={locked} onChange={async e=>{
-          if (await remember({...refs,storeId:e.target.value||undefined})) {setTarget(undefined);setDraft(undefined);setPreview(undefined);setChannel(undefined);}
+          if (await remember({...refs,storeId:e.target.value||undefined})) {setTarget(undefined);setEditing(false);setDraft(undefined);setPreview(undefined);setLookup(undefined);}
         }}>
           <option value="">选择已授权店铺</option>{stores.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
         </Select>
-      </label>
+      </label>}
       {!refs.sourceId ? <>
         <CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={locked}
           isEligible={item=>item.source.kind==="own"} onSelect={item=>void chooseProduct(item)} emptyMessage="还没有已保存的自有商品。"/>
         {refs.itemId ? <p>{selected?.title || "已选择自有商品"}</p> : null}
         <div className="flex flex-wrap gap-2">
           {canUseTitle ? <Button variant="outline" disabled={blocked} onClick={()=>void run(productSelectionForTitle)}>在对话中准备英文标题</Button> : null}
-          {refs.itemId ? <Button disabled={blocked} onClick={()=>void run(prepareProduct)}>确认商品资料来源</Button> : null}
+          {refs.itemId ? <Button disabled={blocked} onClick={()=>void run(prepareProduct)}>使用这件商品</Button> : null}
         </div>
         <details><summary>继续已有刊登或草稿</summary>
           <label className="grid gap-1 text-sm">选择已有刊登
@@ -298,61 +353,57 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         </details>
       </> : null}
       {source && canUseTitle ? <Button variant="outline" disabled={blocked} onClick={()=>void run(productSelectionForTitle)}>在对话中准备英文标题</Button> : null}
-      {taskId ? <Button variant="outline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>回查标题任务</Button> : null}
+      {taskId && !originalDraft && !release ? <Button variant="outline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>查看标题进度</Button> : null}
       {review && !originalDraft ? <details open={review.state!=="applied"}><summary>标题审核</summary>
         <ProposalSession key={review.proposal_id} proposalId={review.proposal_id} organizationId={scope.organizationId}
           scope={key} userId={scope.userId} roles={[...context.roles]} permissions={[...context.permissions]} onLocked={setReviewLocked}
           onDenied={()=>setError("当前权限无法读取标题审核。")} onChanged={()=>setRefresh(value=>value+1)}
           interactionLocked={!canManage||busy||command.busy||!!command.pending}/>
       </details> : null}
-      {refs.sourceId && !originalDraft && !refs.planId && !refs.release ? <Button variant="outline" disabled={blocked} onClick={()=>void run(async()=>{
-        if (await remember({storeId:refs.storeId})) {setSelected(undefined);setReview(undefined);}
+      {refs.sourceId && !originalDraft && !checkingDraft && !refs.planId && !refs.release ? <Button variant="outline" disabled={blocked} onClick={()=>void run(async()=>{
+        if (await remember({storeId:refs.storeId})) {setSelected(undefined);setEditing(false);setReview(undefined);}
       })}>更换商品</Button> : null}
       {source?.contentChanged && !originalDraft ? <p role="status">商品资料已有变化。请从已保存商品重新选择当前版本，再准备刊登。</p> : null}
-      {source && !source.contentChanged && store && !originalDraft && (!refs.planId || needsTarget) ? <>
+      {source && !source.contentChanged && store && !originalDraft && !release && !checkingDraft && (!refs.planId || needsTarget) ? <>
         {refs.planId && needsTarget ? <p role="status">商品已采用新资料。请保存并重新核对 Shopify 草稿。</p> : null}
         <ShopifyDraftEditor key={JSON.stringify([source.source.id,store.id,savedTarget?.id,appliedReceipt])} scope={scope} source={source}
-          storeId={store.id} storeName={store.name} existing={savedTarget} appliedProposal={adopted} inventoryRevision={refresh} command={command} disabled={blocked}/>
-        {savedTarget && !refs.planId ? <Button disabled={blocked || needsTarget}
+          storeId={store.id} storeName={store.name} existing={savedTarget} appliedProposal={adopted} chat saved={!needsTarget && !editing} onEdit={()=>setEditing(true)} inventoryRevision={refresh} command={command} disabled={blocked}/>
+        {savedTarget && !editing && !refs.planId ? <Button disabled={blocked || needsTarget}
           onClick={()=>void run(createPlan)}>核对 Shopify 草稿资料</Button> : null}
       </> : null}
-      {refs.planId && !originalDraft ? <UploadPlanPanel scope={scope} storePlatform="shopify" storeName={store?.name}
+      {refs.planId && !originalDraft && !release && !checkingDraft && !editing ? <UploadPlanPanel chat scope={scope} storePlatform="shopify" storeName={store?.name}
         planId={refs.planId} reload={refresh} command={command} blocked={blocked} canSubmit={canSubmit}
         onOpen={()=>undefined} onLoaded={()=>undefined}
         onItem={()=>router.push(listingStageHref("missing",listingContext))}
         onOperation={operation=>router.push(listingStageHref("waiting",{...listingContext,operation}))}
         onReview={(_,operation)=>router.push(listingStageHref("review",{...listingContext,operation}))}/> : null}
-      {savedDraft?.shopifyAttemptStatus==="outcome_unknown" ? <p role="status">Shopify 草稿结果待核实。请继续回查原草稿。</p> : null}
-      {savedDraft?.shopifyAttemptStatus==="claimed" ? <p role="status">Shopify 草稿正在处理，可稍后回查。</p> : null}
-      {savedDraft?.shopifyAttemptStatus==="not_sent" && refs.planId ? <div className="flex flex-wrap items-center gap-2">
-        <p role="status">上次草稿没有发送。核对当前资料后，可从刊登页面新建上传计划。</p>
+      {!originalDraft && !release && savedDraft?.shopifyAttemptStatus==="outcome_unknown" ? <p role="status">草稿创建结果待确认，请先查看最新状态。</p> : null}
+      {!originalDraft && !release && savedDraft?.shopifyAttemptStatus==="claimed" ? <p role="status">正在创建 Shopify 草稿，请稍后查看。</p> : null}
+      {!originalDraft && !release && savedDraft?.shopifyAttemptStatus==="not_sent" && refs.planId ? <div className="flex flex-wrap items-center gap-2">
+        <p role="status">上次草稿没有发送。请前往商品刊登页面重新核对，再确认创建。</p>
         <Button asChild variant="outline"><Link href={listingStageHref("waiting",{...listingContext,plan:undefined})}>打开刊登页面</Link></Button>
       </div> : null}
-      {source && store && !originalDraft ? <Button variant="outline" disabled={busy} onClick={()=>void run(async()=>{
-        const result=await readSupplyPublicationStatus(scope,source.source.id,store.id,undefined,savedDraft?.receiptId);
-        setDraft(result);
-      })}>回查原草稿</Button> : null}
-      {originalDraft && source && store ? <>
-        <ShopifyDraftResult scope={scope} sourceId={source.source.id} storeId={store.id} publication={savedDraft}/>
-        {!refs.release && !channel && !preview ? <Button disabled={busy || !canSubmit} onClick={()=>void run(prepareChannel)}>核对发布到 Online Store</Button> : null}
-      </> : null}
-      {preview && !refs.release ? <div className="grid gap-2 rounded border p-3">
-        <p>{preview.title} · {preview.shopDomain} · Online Store</p>
-        <p>确认后，发布到所选店铺的 Online Store。</p>
-        <div className="flex flex-wrap gap-2"><Button disabled={busy || !canSubmit} onClick={()=>void run(async()=>{try {await publish(preview);} finally {setRefresh(value=>value+1);}})}>确认发布</Button>
-        <Button variant="outline" disabled={busy} onClick={()=>setPreview(undefined)}>返回核对</Button></div>
+      {source && store && !originalDraft && !release && (refs.planId || checkingDraft || savedDraft?.shopifyAttemptId) ?
+        <Button variant="ghost" disabled={busy} onClick={()=>void run(checkStatus)}>查看草稿状态</Button> : null}
+      {statusDenied && (originalDraft || release) ? <Button variant="outline" disabled={busy} onClick={()=>void run(checkStatus)}>查看最新状态</Button> :
+        originalDraft || release ? <ChatShopifyResult draft={checkedDraft ?? (savedDraft?.shopify?.id===productId ? savedDraft : undefined)}
+        target={savedTarget} channel={channel} awaitingPublish={!!release||!!current?.unavailable} loading={!current}
+        busy={busy} refresh={()=>void run(checkStatus)}/> : null}
+      {!statusDenied && originalDraft && source && store && !release && current && !current.unavailable && !channel && !preview ?
+        <Button disabled={busy || !canSubmit} onClick={()=>void run(prepareChannel)}>核对发布信息</Button> : null}
+      {!statusDenied && preview && !refs.release && current && !current.unavailable && !channel ? <div className="grid gap-2 rounded border p-3">
+        <p>{preview.title} · {preview.shopDomain} · 在线商店</p>
+        <p>确认后，商品将发布到这家店铺的在线商店。</p>
+        <div className="flex flex-wrap gap-2"><Button disabled={busy || !canSubmit} onClick={()=>void confirmPublication(preview)}>确认发布到在线商店</Button>
+        <Button variant="outline" disabled={busy} onClick={()=>setPreview(undefined)}>保留草稿</Button></div>
       </div> : null}
-      {refs.release || channel ? <div className="grid gap-2 rounded border p-3" role="status">
-        <p>{channel?.published ? "已发布到 Online Store" : channel?.active ? "商品已激活，Online Store 尚未证实发布" :
-          channel?.activation==="not_sent" || channel?.publication==="not_sent" ? "此次操作未发送，请检查店铺资格" : "正在核对原渠道操作"}</p>
-        <p>Shopify 商品编号 {(channel?.productId ?? refs.release!.preview.productId).split("/").at(-1)}</p>
-        <Button variant="outline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>回查渠道状态</Button>
-        {channel?.continuation && canSubmit ? <Button disabled={busy} onClick={()=>void run(()=>publish({...channel.continuation!,productId:channel.productId,publicationId:channel.publicationId}))}>继续原渠道发布</Button> : null}
+      {!statusDenied && current && !current.unavailable && !channel?.published && (channel?.continuation || release && !channel && missingRelease?.key===release.key) ? <div className="flex flex-wrap gap-2">
+        {channel?.continuation && canSubmit ? <Button disabled={busy} onClick={()=>void confirmPublication({...channel.continuation!,productId:channel.productId,publicationId:channel.publicationId})}>继续发布到在线商店</Button> : null}
         {!channel && refs.release && missingRelease?.key===refs.release.key && canSubmit ?
           missingRelease.expired ? <Button variant="outline" disabled={busy} onClick={async()=>{
             if (await remember({...refs,release:undefined})) {setMissingRelease(undefined);setPreview(undefined);setError("");}
           }}>重新核对发布资料</Button> :
-            <Button disabled={busy} onClick={()=>void run(async()=>{try {await publish(refs.release!.preview);} finally {setRefresh(value=>value+1);}})}>继续原发布确认</Button> : null}
+            <Button disabled={busy} onClick={()=>void confirmPublication(refs.release!.preview)}>继续已确认的发布</Button> : null}
       </div> : null}
     </> : null}
   </Card>;

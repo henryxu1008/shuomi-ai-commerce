@@ -17,7 +17,8 @@ import type {CollectionItem} from "@/lib/contracts/product-collection";
 import type {shopifyChannelPreview} from "@/lib/contracts/shopify-channel";
 import type {ShopifySupplyTarget,SupplyPreparation,SupplyPublication,SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import type {UploadPlanPreview} from "@/lib/contracts/upload-plan";
-import {ShopifyDraftEditor,ShopifyDraftResult} from "../listing/shopify-draft";
+import {ShopifyDraftEditor} from "../listing/shopify-draft";
+import {ChatShopifyResult} from "./chat-shopify-result";
 import {ShopifyDraftDetails} from "../listing/upload-plan-panel";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ResourceDialog} from "../resources/resource-dialog";
@@ -148,7 +149,14 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
     catch(failure){
       if (!controller.signal.aborted) {
         const unknown = failure instanceof AIWorkbenchError && ["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE"].includes(failure.code);
-        setError(unknown?"结果暂未核实，请回查原刊登。":"操作暂未完成，请重新核对商品资料及店铺权限。");
+        if (unknown) {
+          setView(undefined);
+          setDetails(undefined);
+          setDraftPreview(undefined);
+          setChannelPreview(undefined);
+          setRecoveryPreview(undefined);
+        }
+        setError(unknown?"结果待确认，请查看最新状态。":"操作暂未完成，请重新核对商品资料及店铺权限。");
       }
     } finally {
       active.current=false;
@@ -192,12 +200,16 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   const recoveryContinuation = view?.channel?.recoveryContinuation;
   const checked = draftPreview?.items[0]?.facts.shopifyConfirmation;
 
+  const hasResult = !!originalDraft || !!view?.channel || staged("publish");
+  function refreshListing(){
+    void run(async signal=>{
+      setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);await read(signal);setRefresh(n=>n+1);
+    });
+  }
   return <ResourceDialog title="核对商品刊登" closeLabel="返回原消息" onClose={onClose} locked={busy} className={styles.panel}>
-    <div className="grid gap-4 px-4 pb-4">
+    <div className="grid grid-cols-1 gap-4 px-4 pb-4 [overflow-wrap:anywhere]">
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-      <Button variant="outline" disabled={busy} onClick={()=>void run(async signal=>{
-        setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);await read(signal);setRefresh(n=>n+1);
-      })}>回查原刊登</Button>
+      {!hasResult && (view || error) ? <Button variant="ghost" size="sm" disabled={busy} onClick={refreshListing}>查看最新状态</Button> : null}
       {view===undefined&&!error?<p role="status">正在读取商品资料…</p>:null}
       {view===null&&canManage?<>
         <label className="grid gap-1">目标店铺
@@ -237,7 +249,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
             {original.target&&canCheckOriginalPrices(original.source,original.target)?<ShopifyDraftEditor
               key={original.target.id} scope={scope} source={original.source} storeId={storeId} storeName={storeName??"Shopify"}
               existing={original.target} disabled={busy} previewOnly/>:
-              <p role="status">暂时无法核对原草稿的售价。你仍可查看原草稿回执。</p>}
+              <p role="status">暂时无法核对原草稿的售价。你仍可查看草稿记录。</p>}
             <Button disabled={busy} onClick={()=>{
               const {draft,source}=original;
               if (draft.receiptId) bind({itemId:source.source.collectionItemId,storeId,sourceId:draft.sourceId,draftReceiptId:draft.receiptId});
@@ -251,32 +263,33 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
           <div>
             <dt>所选商品</dt>
             <dd className="break-words font-medium">{selectedProduct.title || "已选商品"}</dd>
-            {!selectedProduct.title?<dd className="break-all">商品编号 {selectedProduct.itemId}</dd>:null}
           </div>
           {storeName?<div><dt>目标店铺</dt><dd>{storeName}</dd></div>:null}
+        </dl>
+        <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">商品资料记录</summary><dl>
           <div><dt>所选商品版本</dt><dd>{selectedProduct.boundVersion}</dd></div>
           {selectedProduct.currentVersion && selectedProduct.currentVersion!==selectedProduct.boundVersion?
             <div><dt>当前商品版本</dt><dd>{selectedProduct.currentVersion}</dd></div>:null}
-        </dl>
+        </dl></details>
         {!selectedProduct.currentVersion?
-          <p role="status">商品资料的当前版本暂未核实。可回查原刊登和已有回执，核实后才能继续。</p>:
-          view.stale?<p role="status">商品资料或目标店铺已变化。可继续查看原回执。要使用当前资料，请从新的消息重新核对。</p>:null}
+          <p role="status">暂时无法核对最新商品资料。请查看最新状态后再继续。</p>:
+          view.stale?<p role="status">商品资料或目标店铺已变化。仍可查看之前的刊登记录。要使用当前资料，请从新的消息重新核对。</p>:null}
         {!view.stale&&!view.sourceId&&!staged("transfer")&&!staged("publish")&&!view.channel?
-          <p role="status">尚未确认商品资料来源。</p>:null}
+          <p role="status">请确认要刊登的商品。</p>:null}
         {!view.sourceId&&canManage&&!staged("transfer")&&!staged("publish")&&!view.channel?<Button disabled={locked} onClick={()=>void run(async signal=>{
           const item=await readCollectionItem(scope,view.itemId,signal);
           const batch=await readCollectionBatch(scope,item.item.batchId,signal);
           await save("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[view.itemId]},signal);
-        })}>确认商品资料来源</Button>:null}
+        })}>使用这件商品</Button>:null}
         {!view.sourceId&&staged("transfer")?<p role="status">商品资料待核实。</p>:null}
         {validTarget&&canManage&&!editingTarget&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?
           <Button variant="outline" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
         {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?<ShopifyDraftEditor
-          scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
+          chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
           command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
         />:null}
         {staged("target")&&!view.targetId?<p role="status">价格和图片保存结果待核实。</p>:null}
-        {validTarget&&target&&view.preparationId&&view.sourceId&&!view.planId&&!originalDraft&&!staged("plan")&&canManage?
+        {!editingTarget&&validTarget&&target&&view.preparationId&&view.sourceId&&!view.planId&&!originalDraft&&!staged("plan")&&canManage?
           <Button disabled={locked||staged("target")&&!view.targetId} onClick={()=>void run(async signal=>{
             const preparation=await readSupplyPreparation(scope,view.preparationId!,signal);
             await save("plan",{preparationId:preparation.id,expectedRevision:preparation.revision,storeId:view.storeId,sourceIds:[view.sourceId],rule:"standard",publicationMode:"platform_draft"},signal);
@@ -290,64 +303,60 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
             setDraftPreview(current);
           })}>预览草稿</Button>:null}
         {checked&&draftPreview&&!staged("draft")?<div className="space-y-3 rounded border p-4">
+          <p className="text-sm text-muted-foreground">确认后将在 {checked.shopDomain} 创建草稿，暂不发布到在线商店。</p>
           <ShopifyDraftDetails draft={checked}/>
           <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
             setDraftPreview(undefined);
             return save("draft",{planId:draftPreview.plan.id,expectedRevision:draftPreview.plan.revision,previewHash:draftPreview.hash,sourceIds:[view.sourceId]},signal);
-          })}>确认保存 Shopify 草稿</Button>
+          })}>确认创建草稿</Button>
+          <Button variant="outline" disabled={busy} onClick={()=>setDraftPreview(undefined)}>返回核对</Button>
         </div>:null}
         {view.draftCanContinue&&canSubmit?<Button disabled={locked}
           onClick={()=>void run(signal=>continueOriginal("draft",signal))}>继续保存原草稿</Button>:null}
-        {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{view.draft?.shopifyAttemptStatus==="not_sent"?"原草稿未发送。":"草稿创建结果待核实，请回查原刊登。"}</p>:null}
-        {originalDraft?<ShopifyDraftResult scope={scope} sourceId={originalDraft.sourceId} storeId={originalDraft.storeId} publication={originalDraft} receiptOnly/>:null}
-        {originalDraft&&target&&target.id===originalDraft.recordId?<div className="space-y-1 text-sm">
-          <p>商品版本 {target.effectiveVersion}</p>
-          <ul>{target.shopify.variants.map((variant,index)=><li key={index}>{variant.sku||`规格 ${index+1}`} · {target.shopify.currency} {variant.price}</li>)}</ul>
-        </div>:null}
+        {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{view.draft?.shopifyAttemptStatus==="not_sent"?"原草稿未发送。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
+        {hasResult ? <ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
+          channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/> : null}
         {originalDraft&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<Button disabled={locked} onClick={()=>void run(async signal=>{
           const value=await previewShopifyChannel(scope,{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!},signal);
           if (value.productId!==originalDraft.shopify?.id) throw new Error("changed draft");
           setChannelPreview(value);
-        })}>核对发布到 Online Store</Button>:null}
+        })}>核对发布信息</Button>:null}
         {channelPreview&&!staged("publish")?<div className="space-y-3 rounded border p-4">
-          <p>{channelPreview.title} · {channelPreview.shopDomain} · Online Store</p>
+          <p>{channelPreview.title} · {channelPreview.shopDomain} · 在线商店</p>
           <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
             const {sourceId,storeId,receiptId,previewHash,expiresAt}=channelPreview;
             setChannelPreview(undefined);
             return save("publish",{sourceId,storeId,receiptId,previewHash,expiresAt},signal);
-          })}>确认发布</Button>
+          })}>确认发布到在线商店</Button>
+          <Button variant="outline" disabled={busy} onClick={()=>setChannelPreview(undefined)}>保留草稿</Button>
         </div>:null}
-        {view.channel||staged("publish")?<p role="status">
-          {view.channel?.published?"已发布到 Online Store":view.channel?.active&&view.channel.publication==="not_sent"?"商品已激活，尚未发送到 Online Store。":view.channel?.active?"商品已激活，Online Store 发布尚未核实":view.channel?.activation==="not_sent"?"原发布未发送。":"原发布结果待核实，请回查原刊登。"}
-          {view.channel?` · Shopify 商品编号 ${view.channel.productId.split("/").at(-1)}`:""}
-        </p>:null}
         {view.channel?.recoveryAvailable&&staged("publish")&&canSubmit&&!recoveryPreview?<Button disabled={locked} onClick={()=>void run(async signal=>{
           const preview=await requestAIWorkbench({route:"message-listing-recovery-preview",method:"POST",path:`${path}/resume-publication-preview`,scope,signal});
           if (preview.productId!==view.channel?.productId || preview.publicationId!==view.channel.publicationId ||
             preview.receiptId!==view.channel.receiptId || preview.storeId!==view.storeId) throw new Error("changed draft");
           setRecoveryPreview(preview);
-        })}>核对未发送的渠道发布</Button>:null}
+        })}>核对发布信息</Button>:null}
         {recoveryPreview&&view.channel?.recoveryAvailable&&canSubmit?<div className="space-y-3 rounded border p-4">
-          <p>{recoveryPreview.title} · {recoveryPreview.shopDomain} · Online Store</p>
-          <p>商品已激活。确认后只发布到 Online Store。</p>
+          <p>{recoveryPreview.title} · {recoveryPreview.shopDomain} · 在线商店</p>
+          <p>商品已激活。确认后只发布到在线商店。</p>
           <Button disabled={locked} onClick={()=>void run(async signal=>{
             const {previewHash,expiresAt}=recoveryPreview;
             setRecoveryPreview(undefined);
             await confirmChannelRecovery(crypto.randomUUID(),previewHash,expiresAt,signal);
-          })}>确认发布到 Online Store</Button>
+          })}>确认发布到在线商店</Button>
         </div>:null}
         {recoveryContinuation&&staged("publish")&&canSubmit?<Button disabled={locked} onClick={()=>void run(signal=>{
           const {key,previewHash,expiresAt}=recoveryContinuation;
           return confirmChannelRecovery(key,previewHash,expiresAt,signal);
-        })}>继续已确认的渠道发布</Button>:null}
-        {view.channel?.canContinue&&view.channel.continuation&&canSubmit?
+        })}>继续已确认的发布</Button>:null}
+        {!view.channel?.published&&view.channel?.canContinue&&view.channel.continuation&&canSubmit?
           <Button disabled={locked} onClick={()=>void run(async signal=>{
             if (staged("publish")) {
               await continueOriginal("publication",signal);
               return;
             }
             if (view.channel?.continuation) await save("publish",view.channel.continuation,signal);
-          })}>继续原渠道发布</Button>:null}
+          })}>继续发布到在线商店</Button>:null}
       </>:null}
     </div>
   </ResourceDialog>;

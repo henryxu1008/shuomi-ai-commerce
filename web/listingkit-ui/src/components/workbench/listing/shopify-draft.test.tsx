@@ -184,7 +184,8 @@ it("shows the Shopify admin link after verifying the product", async () => {
  expect(screen.getByText("商品编号 12345")).toBeTruthy();
 });
 
-it("saves twelve selected images in order and assigns the twelfth to a variant", async () => {
+it.each([true,false])("saves ordered images and maps the twelfth to a variant (chat=%s)", async chat => {
+ const saveName = chat ? "保存价格和图片" : "保存待上传资料";
  vi.mocked(shopifySupplyRules).mockResolvedValue({
   merchant: {store_id: storeId}, shopify: {currency: "USD", productCheck:{priceCount:1}},
  } as Awaited<ReturnType<typeof shopifySupplyRules>>);
@@ -203,16 +204,17 @@ it("saves twelve selected images in order and assigns the twelfth to a variant",
  const execute = vi.fn<ListingCommandState["execute"]>();
  const command: ListingCommandState = {execute, busy: false, error: null, foreign: false, ready: true,
   pending: null, verify: vi.fn(), retry: vi.fn()};
- render(<ShopifyDraftEditor scope={mediaScope} source={source} storeId={storeId} storeName="开发店" command={command} disabled={false}/>);
+ render(<ShopifyDraftEditor chat={chat} scope={mediaScope} source={source} storeId={storeId} storeName="开发店" command={command} disabled={false}/>);
  await screen.findByRole("checkbox", {name: "选择图片 12"});
  for (let index = 1; index <= 12; index++) fireEvent.click(screen.getByRole("checkbox", {name: `选择图片 ${index}`}));
  expect(screen.getByRole("checkbox", {name: "选择图片 13"})).toBeDisabled();
  expect(await screen.findByText("请补充售价（USD）：SAMPLE。")).toBeInTheDocument();
- expect(screen.getByRole("button", {name: "保存待上传资料"})).toBeDisabled();
+ expect(screen.getByRole("button", {name: saveName})).toBeDisabled();
  fireEvent.change(await screen.findByRole("textbox", {name: "SAMPLE"}), {target: {value: "12.50"}});
  expect(screen.queryByText("请补充售价（USD）：SAMPLE。")).toBeNull();
- fireEvent.change(screen.getByRole("combobox", {name: "SAMPLE"}), {target: {value: "fixture-12"}});
- fireEvent.click(screen.getByRole("button", {name: "保存待上传资料"}));
+ if(chat) fireEvent.click(screen.getByRole("radio",{name:"图片 12"}));
+ else fireEvent.change(screen.getByRole("combobox", {name: "SAMPLE"}), {target: {value: "fixture-12"}});
+ fireEvent.click(screen.getByRole("button", {name: saveName}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("save-target", {
   sourceId, storeId, expectedRevision: 0, effectiveVersion: "1",
   shopify: {currency: "USD", prices: ["12.50"], imageIds: images.slice(0, 12).map(image => image.id), variantImageIds: ["fixture-12"]},

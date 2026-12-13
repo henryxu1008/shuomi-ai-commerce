@@ -63,7 +63,7 @@ beforeEach(()=>{
   localStorage.clear();
   fixture.listingReference.mockResolvedValue({reference:{},revision:0});
   fixture.readDraft.mockResolvedValue({sourceId,storeId});
-  fixture.readTarget.mockResolvedValue({id:fixture.reviewId,source:fixture.source,merchant:{store_id:storeId},shopify:{}});
+  fixture.readTarget.mockResolvedValue({id:fixture.reviewId,source:fixture.source,merchant:{store_id:storeId},shopify:{title:"Thermos",currency:"USD",variants:[{sku:"BLUE",price:"12.50"}]}});
   fixture.lookup.mockRejectedValue(new Error("no result yet"));
 });
 afterEach(cleanup);
@@ -71,7 +71,7 @@ afterEach(cleanup);
 it("requests title through the existing conversation and consumes an already adopted title",async()=>{
   remember();
   fixture.readReview.mockResolvedValue({proposal_id:fixture.reviewId,state:"applied",input:{product_key:"product-a"}});
-  fixture.readTarget.mockResolvedValue({id:fixture.reviewId,source:fixture.source,merchant:{store_id:storeId},shopify:{},applyReceiptId:fixture.reviewId});
+  fixture.readTarget.mockResolvedValue({id:fixture.reviewId,source:fixture.source,merchant:{store_id:storeId},shopify:{title:"Thermos",currency:"USD",variants:[{sku:"BLUE",price:"12.50"}]},applyReceiptId:fixture.reviewId});
   open(true);
   expect(await screen.findByText("采用过的标题")).toBeInTheDocument();
   const control=await screen.findByRole("button",{name:"在对话中准备英文标题"});
@@ -95,7 +95,7 @@ it("reopens an existing draft and reads the original channel result without crea
   fixture.readDraft.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}});
   fixture.lookup.mockResolvedValue({productId,publicationId,published:true,active:true,observed:true});
   open();
-  expect(await screen.findByText("已发布到 Online Store")).toBeInTheDocument();
+  expect(await screen.findByText("已发布到在线商店")).toBeInTheDocument();
   expect(screen.getByText("Shopify 商品编号 55")).toBeInTheDocument();
   cleanup();
   localStorage.clear();
@@ -116,7 +116,7 @@ it("reuses the original confirmation after it cannot be found on reload",async()
   fixture.lookup.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
   fixture.confirm.mockResolvedValue({productId,publicationId,active:true,published:false,observed:true});
   open();
-  const resume=await screen.findByRole("button",{name:"继续原发布确认"});
+  const resume=await screen.findByRole("button",{name:"继续已确认的发布"});
   expect(fixture.confirm).not.toHaveBeenCalled();
   await act(async()=>fireEvent.click(resume));
   expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(scope,request,key);
@@ -132,7 +132,7 @@ it("continues the server's original channel confirmation from a second conversat
   fixture.lookup.mockResolvedValue({sourceId,storeId,receiptId,productId,publicationId,active:true,published:false,observed:true,canContinue:true,continuation:canonical});
   fixture.confirm.mockResolvedValue({productId,publicationId,active:true,published:true,observed:true});
   open();
-  const resume=await screen.findByRole("button",{name:"继续原渠道发布"});
+  const resume=await screen.findByRole("button",{name:"继续发布到在线商店"});
   expect(fixture.confirm).not.toHaveBeenCalled();
   await act(async()=>fireEvent.click(resume));
   expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(scope,canonical,expect.any(String));
@@ -148,7 +148,7 @@ it("opens the original operation and guides a definitively unsent draft to the e
   fixture.listingReference.mockResolvedValue({reference:{...retained,planId},revision:2});
   fixture.readDraftStatus.mockResolvedValue({sourceId,storeId,shopifyAttemptStatus:"not_sent"});
   open();
-  const readback=await screen.findByRole("button",{name:"回查原草稿"});
+  const readback=await screen.findByRole("button",{name:"查看草稿状态"});
   await act(async()=>fireEvent.click(readback));
   const link=await screen.findByRole("link",{name:"打开刊登页面"});
   expect(link).toHaveAttribute("href",`/workbench/listing/waiting?preparation=${preparationId}&store=${storeId}`);
@@ -156,4 +156,79 @@ it("opens the original operation and guides a definitively unsent draft to the e
   expect(fixture.navigate).toHaveBeenCalledWith(`/workbench/listing/waiting?preparation=${preparationId}&store=${storeId}&operation=${fixture.taskId}&plan=${planId}`);
   expect(fixture.operation).not.toHaveBeenCalled();
   expect(fixture.confirm).not.toHaveBeenCalled();
+});
+
+it("uses the published result instead of historical media progress and verifies the same receipt",async()=>{
+  remember();
+  const productId="gid://shopify/Product/55";
+  const draft={sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId,media:["PROCESSING"]}};
+  fixture.readDraft.mockResolvedValue(draft);
+  fixture.lookup.mockResolvedValue({sourceId,storeId,receiptId,productId,published:true,active:true,observed:true});
+  const url="https://demo.myshopify.com/admin/products/55";
+  fixture.readDraftStatus.mockResolvedValue({...draft,shopifyStatus:{id:productId,status:"ACTIVE",media:["FAILED"]},shopifyAdminUrl:url});
+  open();
+  expect(await screen.findByText("已发布到在线商店")).toBeVisible();
+  expect(screen.queryByText(/原草稿|已创建 Shopify 草稿|图片正在处理/)).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByRole("link",{name:"查看 Shopify 后台"})).toHaveAttribute("href",url);
+  expect(screen.getByText(/部分图片处理失败/)).toBeVisible();
+  expect(fixture.readDraftStatus).toHaveBeenCalledWith(scope,sourceId,storeId,expect.any(AbortSignal),receiptId);
+  expect(fixture.confirm).not.toHaveBeenCalled();
+});
+
+it("does not offer a new publication when channel lookup fails",async()=>{
+  remember();
+  fixture.readDraft.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:"gid://shopify/Product/55"}});
+  open();
+  expect(await screen.findByText("发布结果待确认")).toBeVisible();
+  expect(screen.queryByRole("button",{name:/核对发布|确认发布/})).toBeNull();
+  expect(screen.getByRole("button",{name:"查看最新状态"})).toBeEnabled();
+});
+
+it("keeps a draft with an unknown outcome read only even without a local plan",async()=>{
+  remember();
+  fixture.readDraft.mockResolvedValue({sourceId,storeId,shopifyAttemptStatus:"outcome_unknown"});
+  open();
+  await screen.findByText(/草稿创建结果待确认/);
+  expect(screen.queryByRole("button",{name:"核对 Shopify 草稿资料"})).toBeNull();
+  expect(screen.getByRole("button",{name:"查看草稿状态"})).toBeEnabled();
+  expect(fixture.operation).not.toHaveBeenCalled();
+});
+
+it("previews the confirmed shop separately and keeping the draft does not publish",async()=>{
+  remember();
+  const productId="gid://shopify/Product/55";
+  fixture.readDraft.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}});
+  fixture.lookup.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+  const api=await import("@/lib/api/supply-chain");
+  vi.mocked(api.previewShopifyChannel).mockResolvedValue({productId,sourceId,storeId,receiptId,
+    title:"Thermos",shopDomain:"demo.myshopify.com",previewHash:"a".repeat(64),
+    expiresAt:new Date(Date.now()+60_000).toISOString(),publicationId:"gid://shopify/Publication/77"});
+  open();
+  fireEvent.click(await screen.findByRole("button",{name:"核对发布信息"}));
+  expect(await screen.findByRole("button",{name:"确认发布到在线商店"})).toBeEnabled();
+  fireEvent.click(screen.getByRole("button",{name:"保留草稿"}));
+  expect(screen.queryByRole("button",{name:"确认发布到在线商店"})).toBeNull();
+  expect(fixture.confirm).not.toHaveBeenCalled();
+});
+
+it("clears product details and the admin link after read access is denied",async()=>{
+  remember();
+  const productId="gid://shopify/Product/55";
+  const draft={sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:productId}};
+  fixture.readDraft.mockResolvedValue(draft);
+  fixture.lookup.mockResolvedValue({sourceId,storeId,receiptId,productId,published:true,active:true,observed:true});
+  fixture.readDraftStatus.mockResolvedValueOnce({...draft,shopifyAdminUrl:"https://demo.myshopify.com/admin/products/55"})
+    .mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403));
+  open();
+  await screen.findByText("已发布到在线商店");
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  await screen.findByRole("link",{name:"查看 Shopify 后台"});
+  const refresh=screen.getByRole("button",{name:"查看最新状态"});
+  await waitFor(()=>expect(refresh).toBeEnabled());
+  fireEvent.click(refresh);
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("link",{name:"查看 Shopify 后台"})).toBeNull();
+  expect(screen.queryByText("Thermos")).toBeNull();
+  expect(screen.queryByText(/Shopify 商品编号/)).toBeNull();
 });
