@@ -232,8 +232,19 @@ func (s *Store) Confirm(ctx context.Context, scope aiworkbench.Scope, conversati
 				return aiworkbench.ErrProposalStale
 			}
 			direct := command.DirectContentAccepted()
+			listingCopy := false
+			if s.isolatedListingCopy {
+				listingCopy, err = listingCopyConfirmation(tx, scope, proposalRecord, key)
+				if err != nil {
+					return err
+				}
+			}
 			directBudget := aicapability.IsWorkbenchDirectContentBudget(request.BudgetVersion)
-			if direct && !directBudget && !request.RuntimeVersion.UsesNativeContentADK() || !direct && directBudget ||
+			if listingCopy {
+				if !direct || !request.RuntimeVersion.UsesNativeContentADK() || !request.ManualReviewOnly || directBudget {
+					return aiworkbench.ErrProposalStale
+				}
+			} else if direct && !directBudget && !request.RuntimeVersion.UsesNativeContentADK() || !direct && directBudget ||
 				direct && (!command.MatchesDirectContentProposal(proposal(proposalRecord)) || !request.ManualReviewOnly) {
 				return aiworkbench.ErrProposalStale
 			}

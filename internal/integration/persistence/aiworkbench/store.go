@@ -33,7 +33,10 @@ const (
 	messageOperation = "chat_message_plan"
 )
 
-type Store struct{ db *gorm.DB }
+type Store struct {
+	db                  *gorm.DB
+	isolatedListingCopy bool
+}
 
 type conversationRow struct {
 	BusinessScope    *aiworkbench.BusinessScope `gorm:"serializer:json;type:jsonb"`
@@ -787,6 +790,10 @@ func (s *Store) ReplayCommand(ctx context.Context, scope aiworkbench.Scope, conv
 }
 
 func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, conversationID, key string, input aiworkbench.MessageInput, prepare aiworkbench.PlanPreparer) (aiworkbench.PlanningCommand, bool, error) {
+	return s.appendUser(ctx, scope, conversationID, key, input, prepare, nil)
+}
+
+func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, conversationID, key string, input aiworkbench.MessageInput, prepare aiworkbench.PlanPreparer, listing *listingCopyDraft) (aiworkbench.PlanningCommand, bool, error) {
 	if s == nil || s.db == nil {
 		return aiworkbench.PlanningCommand{}, false, aiworkbench.ErrUnavailable
 	}
@@ -796,6 +803,12 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 	// The fingerprint is wire identity. A stored receipt is adopted before a
 	// new mutable route/profile is consulted.
 	fingerprint := messageFingerprint(conversationID, input)
+	if listing != nil {
+		if !s.isolatedListingCopy || !listing.valid() {
+			return aiworkbench.PlanningCommand{}, false, aiworkbench.ErrInvalid
+		}
+		fingerprint = listing.fingerprint(fingerprint)
+	}
 	var result aiworkbench.PlanningCommand
 	var replay bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -977,6 +990,11 @@ func (s *Store) AppendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		}
 		if err := tx.Create(&receipt).Error; err != nil {
 			return err
+		}
+		if listing != nil {
+			if err := saveListingCopyPlan(tx, receipt, *listing); err != nil {
+				return err
+			}
 		}
 		result = command(receipt)
 		return nil
