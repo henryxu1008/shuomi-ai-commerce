@@ -2,6 +2,7 @@ package storecenterapp
 
 import (
 	"context"
+	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -39,9 +40,31 @@ func (a *ShopifyConnections) checkChannelPairing(ctx context.Context, pairing st
 	if pairing.StateDigest == shopifyDigestOf(state) {
 		return nil, nil
 	}
+	if pairing.InventoryConsent() {
+		var window *ShopifyChannelWindow
+		if pairing.ChannelConsent() {
+			window = a.channelPairingWindow(ctx, pairing, domain, time.Now())
+			if window == nil {
+				return nil, storecenter.ErrVersionConflict
+			}
+		}
+		if pairing.StateDigest != inventoryPairingDigest(pairing, state, window) {
+			return nil, storecenter.ErrVersionConflict
+		}
+		return window, nil
+	}
 	window := a.channelPairingWindow(ctx, pairing, domain, time.Now())
 	if window == nil || pairing.StateDigest != channelPairingDigest(pairing, state, *window) {
 		return nil, storecenter.ErrVersionConflict
 	}
 	return window, nil
+}
+
+func inventoryPairingDigest(row storecenter.ShopifyPairing, state string, window *ShopifyChannelWindow) string {
+	prefix := storecenter.ShopifyInventoryPairingPrefix
+	if window != nil {
+		prefix = storecenter.ShopifyCombinedPairingPrefix
+	}
+	digest := collection.Digest([]any{prefix, row.Key(), row.ActorID, row.MemberID, row.AppID, state, wire.InventoryScopes(window != nil), window})
+	return prefix + digest[:60]
 }

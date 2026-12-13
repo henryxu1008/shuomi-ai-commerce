@@ -46,7 +46,7 @@ export function UploadPlanPanel({chat=false,scope,storePlatform,storeName,planId
  async function inspect(){if(!plan||blocked||active.current)return;active.current=true;setBusy(true);setError("");setApproved(undefined);const c=new AbortController();request.current=c;
   try{const v=await previewUploadPlan(scope,plan.id,{expectedRevision:plan.revision},c.signal);if(!c.signal.aborted){setApproved({key:loadKey,value:v});setPlan(v.plan);setConfirm(true)}}catch{if(!c.signal.aborted)setError("资料、店铺或原操作已变化，无法继续。请刷新后重新核对。")}finally{active.current=false;if(!c.signal.aborted)setBusy(false)}
  }
- function proceed(){if(!preview||blocked||preview.actionable===0||!!preview.counts.upload&&!canSubmit||shopifyApprovalMissing)return;setConfirm(false);void command.execute("continue-upload-plan",{planId:preview.plan.id,expectedRevision:preview.plan.revision,previewHash:preview.hash});setApproved(undefined);}
+ function proceed(){if(!preview||blocked||preview.actionable===0||!!preview.counts.upload&&!canSubmit||shopifyApprovalMissing)return;setConfirm(false);void command.execute("continue-upload-plan",{planId:preview.plan.id,expectedRevision:preview.plan.revision,previewHash:preview.hash,...(shopify?.initialInventoryHash?{initialInventoryHash:shopify.initialInventoryHash,sourceIds:[preview.items[0]!.item.sourceId]}:{})});setApproved(undefined);}
  const context=plan?{preparation:plan.input.preparationId,store:plan.input.storeId,plan:plan.id,mode:"platform" as const}:{};
  if (chat && storePlatform==="shopify" && planId) {
   const item = preview?.items[0];
@@ -66,7 +66,7 @@ export function UploadPlanPanel({chat=false,scope,storePlatform,storeName,planId
      {item.step==="review" && item.item.optimizeOperationId && <Button variant="outline" onClick={()=>onReview(item.item.sourceId,item.item.optimizeOperationId!)}>审核商品建议</Button>}
      {operation && <Button variant="outline" onClick={()=>onOperation(operation)}>查看刊登记录</Button>}
      {preview.actionable>0 && <Button disabled={blocked||busy||!!preview.counts.upload&&!canSubmit||shopifyApprovalMissing} onClick={proceed}>
-      {preview.counts.upload?"确认创建草稿":"继续准备草稿"}
+      {preview.counts.upload?(shopify?.initialInventory?"确认创建 Shopify 草稿并设置首次库存":"确认创建草稿"):"继续准备草稿"}
      </Button>}
      <Button variant="outline" disabled={busy} onClick={()=>setConfirm(false)}>返回核对</Button>
     </div>
@@ -99,6 +99,11 @@ type ShopifyDraftConfirmation = NonNullable<UploadPlanPreview["items"][number]["
 export function ShopifyDraftDetails({draft}:{draft:ShopifyDraftConfirmation}){
  return <div className="space-y-3">
   <h3 className="break-words font-semibold">{draft.title}</h3>
+  {draft.initialInventory?<section className="space-y-1 break-words rounded border p-3" aria-label="首次库存">
+   <h4 className="font-medium">首次库存 · {[draft.initialInventory.location.name,draft.initialInventory.location.city,draft.initialInventory.location.country].filter(Boolean).join(" · ")}</h4>
+   <p>将开启各规格的库存追踪，只设置这个地点的可用数量。</p>
+   <ul>{draft.initialInventory.rows.map(row=><li key={row.sourceId}>{row.sku} {row.options?.map(o=>o.value).join(" · ")}　{row.quantity} 件</li>)}</ul>
+  </section>:<p>本次创建草稿不设置库存。</p>}
   {draft.description?<details>
     <summary className="cursor-pointer">商品描述</summary>
     <p className="mt-1 whitespace-pre-wrap break-words">{draft.description}</p>

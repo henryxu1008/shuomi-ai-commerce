@@ -27,20 +27,28 @@ var pricePattern = regexp.MustCompile(`^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,4})?$
 // Input contains explicit prices in the displayed shop currency and references
 // to approved images. The saved product supplies the remaining facts.
 type Input struct {
-	Currency        string   `json:"currency"`
-	Prices          []string `json:"prices"`
-	ImageIDs        []string `json:"imageIds,omitempty"`
-	VariantImageIDs []string `json:"variantImageIds,omitempty"`
+	InitialInventory   *InitialInventoryInput `json:"initialInventory,omitempty"`
+	InventoryLocations bool                   `json:"inventoryLocations,omitempty"`
+	Currency           string                 `json:"currency"`
+	Prices             []string               `json:"prices"`
+	ImageIDs           []string               `json:"imageIds,omitempty"`
+	VariantImageIDs    []string               `json:"variantImageIds,omitempty"`
 }
 
+type InventoryIdentity struct {
+	VariantID string `json:"variantId"`
+	ItemID    string `json:"itemId"`
+}
 type Draft struct {
-	SourceKey       string         `json:"sourceKey,omitempty"`
-	Title           string         `json:"title"`
-	DescriptionHTML string         `json:"descriptionHtml,omitempty"`
-	Currency        string         `json:"currency"`
-	Options         []DraftOption  `json:"options,omitempty"`
-	Variants        []DraftVariant `json:"variants"`
-	Images          []DraftImage   `json:"images,omitempty"`
+	InventoryIDs     []InventoryIdentity `json:"-"`
+	InitialInventory *InitialInventory   `json:"initialInventory,omitempty"`
+	SourceKey        string              `json:"sourceKey,omitempty"`
+	Title            string              `json:"title"`
+	DescriptionHTML  string              `json:"descriptionHtml,omitempty"`
+	Currency         string              `json:"currency"`
+	Options          []DraftOption       `json:"options,omitempty"`
+	Variants         []DraftVariant      `json:"variants"`
+	Images           []DraftImage        `json:"images,omitempty"`
 }
 
 type DraftOption struct {
@@ -61,10 +69,11 @@ type DraftImage struct {
 }
 
 type ProductObservation struct {
-	ID              string   `json:"id"`
-	Status          string   `json:"status"`
-	Media           []string `json:"media,omitempty"`
-	MediaIncomplete bool     `json:"mediaIncomplete,omitempty"`
+	InventoryIDs    []InventoryIdentity `json:"-"`
+	ID              string              `json:"id"`
+	Status          string              `json:"status"`
+	Media           []string            `json:"media,omitempty"`
+	MediaIncomplete bool                `json:"mediaIncomplete,omitempty"`
 }
 
 func (p ProductObservation) Valid() bool {
@@ -227,7 +236,7 @@ func buildDraftProduct(snapshot catalog.ProductSnapshot, variants []catalog.Vari
 }
 
 func BuildDraft(input Input, snapshot catalog.ProductSnapshot, inventory asset.ApprovedAssetInventory, currency string) (Draft, error) {
-	if currency == "" || input.Currency != currency || len(input.ImageIDs) > MaxDraftImages {
+	if input.InitialInventory != nil || input.InventoryLocations || currency == "" || input.Currency != currency || len(input.ImageIDs) > MaxDraftImages {
 		return Draft{}, ErrDraft
 	}
 	variants := draftVariants(snapshot)

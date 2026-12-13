@@ -208,7 +208,7 @@ func (r shopifyPreviewProductReader) ReadProductExecution(ctx context.Context, s
 	access := StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}
 	return r.stores.readOfficialMaterialFor(ctx, access, storeID, now, func(ctx context.Context) (ProductExecutionAuthorization, error) {
 		return authorization.AuthorizeProductExecution(ctx, subject)
-	}, true, "")
+	}, true, "", false)
 }
 
 func (r *MemberScopedStoreRepository) ReadProductExecution(ctx context.Context, subject ProductExecutionSubject, storeID string, authorization ProductExecutionAuthorizer, now time.Time) (ProductExecutionMaterial, error) {
@@ -223,7 +223,7 @@ func (r *MemberScopedStoreRepository) ReadProductExecution(ctx context.Context, 
 	}
 	material, err := r.readOfficialMaterialFor(ctx, StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}, storeID, now, func(ctx context.Context) (ProductExecutionAuthorization, error) {
 		return authorization.AuthorizeProductExecution(ctx, subject)
-	}, false, subject.Purpose)
+	}, false, subject.Purpose, false)
 	if err != nil {
 		return ProductExecutionMaterial{}, err
 	}
@@ -236,10 +236,10 @@ func (r *MemberScopedStoreRepository) ReadProductExecution(ctx context.Context, 
 // Borrow the same current Store transaction and material checks for each
 // explicitly admitted purpose. The callback is live, never a durable proof.
 func (r *MemberScopedStoreRepository) readOfficialMaterial(ctx context.Context, subject StoreMemberAccess, storeID string, now time.Time, authorize func(context.Context) (ProductExecutionAuthorization, error)) (ProductExecutionMaterial, error) {
-	return r.readOfficialMaterialFor(ctx, subject, storeID, now, authorize, false, "")
+	return r.readOfficialMaterialFor(ctx, subject, storeID, now, authorize, false, "", false)
 }
 
-func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Context, subject StoreMemberAccess, storeID string, now time.Time, authorize func(context.Context) (ProductExecutionAuthorization, error), shopifyPreview bool, purpose string) (ProductExecutionMaterial, error) {
+func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Context, subject StoreMemberAccess, storeID string, now time.Time, authorize func(context.Context) (ProductExecutionAuthorization, error), shopifyPreview bool, purpose string, inventory bool) (ProductExecutionMaterial, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return ProductExecutionMaterial{}, ErrDependencyUnavailable
 	}
@@ -295,6 +295,9 @@ func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Contex
 			!productServiceAllows(stored, purpose, now) {
 			return ErrNotFound
 		}
+		if inventory && stored.Platform != string(PlatformShopify) {
+			return ErrNotFound
+		}
 		if stored.Platform == "shopify" {
 			var shop shopifyShopRow
 			if err := tx.Where("organization_id=? AND store_id=? AND shop_key=?", subject.OrganizationID, storeID, stored.ConnectionRef).Take(&shop).Error; err != nil {
@@ -303,6 +306,9 @@ func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Contex
 			binding, err := r.currentShopifyBinding(tx, shop, ShopifyPairingKey{OrganizationID: subject.OrganizationID, StoreID: storeID})
 			if err != nil {
 				return err
+			}
+			if inventory && !confirmedInventoryPurpose(tx, binding, purpose) {
+				return ErrNotFound
 			}
 			material = ProductExecutionMaterial{StoreVersion: stored.Version, Platform: PlatformShopify, Shopify: &binding}
 			if stored.ServiceExpiresAt != nil {
@@ -405,4 +411,25 @@ func productExecutionReadError(err error) error {
 // A regional consumer-order proof never grants product execution authority.
 func (b ProductMerchantBinding) ValidTemuOrderApplication() bool {
 	return b.Platform == PlatformTemu && b.Shopify == (ShopifyMerchantBinding{}) && (b.IdentityPartition == PartitionUS || b.IdentityPartition == PartitionGlobal) && (b.MerchantMode == MerchantLocal || b.MerchantMode == MerchantSemiManaged) && b.RegionID == 211 && b.Site == "temu-order-us" && b.ApplicationType == "" && b.Walmart == (WalmartMerchantBinding{}) && b.TikTok == (TikTokMerchantBinding{}) && authidentity.IsBoundedIdentifier(b.ApplicationID) && authidentity.IsBoundedIdentifier(b.ApplicationRevision) && strings.HasSuffix(b.ApplicationRevision, ":temu:"+string(b.IdentityPartition)+":manual_token:3:r2") && b.VerificationRevision == "temu-regional-order-identity-v2" && len(b.ScopesHash) == 64 && len(b.SupplierIdentityHash) == 64 && !b.CredentialExpiresAt.IsZero()
+}
+
+func (r *MemberScopedStoreRepository) ReadShopifyInventoryExecution(ctx context.Context, subject ProductExecutionSubject, storeID string, authorization ProductExecutionAuthorizer, now time.Time) (ProductExecutionMaterial, error) {
+	if isNilDependency(authorization) {
+		return ProductExecutionMaterial{}, ErrNotFound
+	}
+	switch subject.Purpose {
+	case ProductPurposeListingTarget, ProductPurposePlannedUpload, ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead, ProductPurposeShopifyChannel:
+	default:
+		return ProductExecutionMaterial{}, ErrNotFound
+	}
+	access := StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}
+	return r.readOfficialMaterialFor(ctx, access, storeID, now, func(ctx context.Context) (ProductExecutionAuthorization, error) {
+		return authorization.AuthorizeProductExecution(ctx, subject)
+	}, false, subject.Purpose, true)
+}
+
+func confirmedInventoryPurpose(tx *gorm.DB, b ShopifyBinding, purpose string) bool {
+	var pairs []ShopifyPairing
+	err := tx.Select("state_digest").Where("organization_id=? AND store_id=? AND shop_key=? AND app_id=? AND generation=? AND state='confirmed'", b.OrganizationID, b.StoreID, b.ShopKey, b.AppID, b.Generation).Limit(2).Find(&pairs).Error
+	return err == nil && len(pairs) == 1 && pairs[0].InventoryConsent() && (purpose != ProductPurposeShopifyChannel || pairs[0].ChannelConsent())
 }

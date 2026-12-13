@@ -122,9 +122,11 @@ func (a *Application) Source(ctx context.Context, id string) (SourceDetail, erro
 }
 
 type ShopifyStoreDetails struct {
-	Currency      string                    `json:"currency"`
-	PriorRevision int64                     `json:"priorRevision,omitempty"`
-	ProductCheck  shopify.DraftProductCheck `json:"productCheck"`
+	Locations     *[]InventoryLocationChoice `json:"locations,omitempty"`
+	Stock         []InitialStock             `json:"stock,omitempty"`
+	Currency      string                     `json:"currency"`
+	PriorRevision int64                      `json:"priorRevision,omitempty"`
+	ProductCheck  shopify.DraftProductCheck  `json:"productCheck"`
 }
 
 type TargetRules struct {
@@ -140,6 +142,17 @@ type TargetRules struct {
 }
 
 func (a *Application) QueryRules(ctx context.Context, in record.TargetInput) (TargetRules, error) {
+	return a.queryRules(ctx, in, nil)
+}
+func (a *Application) CheckShopifyTarget(ctx context.Context, in record.TargetInput) (TargetRules, error) {
+	if in.Shopify == nil || in.Shopify.InventoryLocations {
+		return TargetRules{}, record.ErrInvalid
+	}
+	initial := in.Shopify.InitialInventory
+	in.Shopify = &shopify.Input{}
+	return a.queryRules(ctx, in, initial)
+}
+func (a *Application) queryRules(ctx context.Context, in record.TargetInput, initial *shopify.InitialInventoryInput) (TargetRules, error) {
 	if ctx == nil || a == nil || a.Authorization == nil || a.Sources == nil || a.Products == nil {
 		return TargetRules{}, preparation.ErrUnavailable
 	}
@@ -185,6 +198,34 @@ func (a *Application) QueryRules(ctx context.Context, in record.TargetInput) (Ta
 		}
 		details := &ShopifyStoreDetails{
 			Currency: binding.Shopify.Currency, ProductCheck: shopify.InspectDraftProduct(product.Snapshot),
+		}
+		if initial != nil {
+			reader, ok := a.TargetMerchants.(record.ShopifyInventoryStore)
+			if !ok || source.Source.Kind != "own" || initial.LocationID == "" || product.Identity.TenantID != scope.OrganizationID || product.Identity.ProductKey != source.Source.ProductKey || product.Version != in.EffectiveVersion {
+				return TargetRules{}, record.ErrInvalid
+			}
+			location, e := reader.ShopifyLocation(ctx, scope, binding, initial.LocationID, storecenter.ProductPurposeListingTarget)
+			if e != nil {
+				return TargetRules{}, e
+			}
+			if _, e := shopify.FreezeInitialInventory(*initial, location, product.Snapshot); e != nil {
+				return TargetRules{}, record.ErrInvalid
+			}
+		}
+		if in.Shopify.InventoryLocations {
+			reader, ok := a.TargetMerchants.(inventoryOptionsReader)
+			if !ok || source.Source.Kind != "own" || product.Identity.TenantID != scope.OrganizationID || product.Identity.ProductKey != source.Source.ProductKey || product.Version != in.EffectiveVersion {
+				return TargetRules{}, record.ErrForbidden
+			}
+			details.Stock, err = initialStockRows(product.Snapshot)
+			if err != nil {
+				return TargetRules{}, err
+			}
+			options, e := reader.ShopifyLocationOptions(ctx, scope, binding)
+			if e != nil {
+				return TargetRules{}, e
+			}
+			details.Locations = &options
 		}
 		if revisions, ok := a.Records.(interface {
 			ReadFrozenShopifyRevision(context.Context, collection.Scope, string) (int64, error)

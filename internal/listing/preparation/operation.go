@@ -32,6 +32,7 @@ const (
 )
 
 type OperationInput struct {
+	InitialInventoryHash  string                  `json:"initialInventoryHash,omitempty"`
 	TargetApprovals       []TargetApproval        `json:"targetApprovals,omitempty"`
 	PlanID                string                  `json:"planId,omitempty"`
 	PlanCommandKey        string                  `json:"planCommandKey,omitempty"`
@@ -51,6 +52,9 @@ type OperationInput struct {
 }
 
 func (i OperationInput) Validate() error {
+	if i.InitialInventoryHash != "" && (!validPlanHash(i.InitialInventoryHash) || i.Action != OperationUpload || i.PlanID == "" || len(i.SourceIDs) != 1 || len(i.TargetApprovals) != 1 || len(i.WalmartApprovals) != 0 || i.TargetApprovals[0].SourceID != i.SourceIDs[0]) {
+		return ErrInvalid
+	}
 	if i.PlanID != "" {
 		if !collection.ValidID(i.PlanID) || !collection.ValidID(i.PlanCommandKey) || !validPlanHash(i.PlanRequestHash) || len(i.SourceIDs) == 0 || i.Action != OperationAdapt && len(i.TargetApprovals) != len(i.SourceIDs) {
 			return ErrInvalid
@@ -356,6 +360,7 @@ func (p OperationAccess) Read(ctx context.Context) (Operation, error) {
 		}
 	}
 	result := p.operation
+	result.Input.TargetApprovals = append([]TargetApproval(nil), result.Input.TargetApprovals...)
 	result.Input.SourceIDs = append([]string(nil), result.Input.SourceIDs...)
 	return result, nil
 }
@@ -489,4 +494,25 @@ func (s *OperationService) Cancel(ctx context.Context, id string) (Operation, er
 		return Operation{}, err
 	}
 	return s.repository.CancelOperation(ctx, proof)
+}
+
+func (p OperationAccess) InventoryUpload(ctx context.Context, item OperationItem, key string) (Operation, error) {
+	if !p.worker || item.Status != ItemRunning {
+		return Operation{}, ErrForbidden
+	}
+	op, err := p.Read(ctx)
+	if err != nil {
+		return Operation{}, err
+	}
+	i := op.Input
+	if i.Validate() != nil || i.InitialInventoryHash == "" || op.Count != 1 || i.SourceIDs[0] != item.SourceID || i.TargetApprovals[0] != (TargetApproval{SourceID: item.SourceID, RecordID: item.RecordID, Revision: item.RecordRevision}) ||
+		op.ID != OperationCommandID(op.Owner, collection.StableID(i.PlanID, i.PlanCommandKey, OperationUpload, collection.Digest(0))) ||
+		key != ItemCommandID(op.ID, item.SourceID, OperationUpload) {
+		return Operation{}, ErrForbidden
+	}
+	page, err := p.service.repository.ListOperationItems(ctx, op.Owner, op.ID, Query{Limit: 2})
+	if err != nil || len(page.Items) != 1 || page.Items[0] != item {
+		return Operation{}, ErrForbidden
+	}
+	return op, nil
 }

@@ -56,7 +56,7 @@ func (r *OfficialRepository) ResolveOfficial(ctx context.Context, proof submissi
 	if err != nil || attempt.Target != body.Target || attempt.IntentKey != body.IntentKey || attempt.PayloadFingerprint != body.PayloadFingerprint {
 		return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
 	}
-	if body.ShopifyChannel != nil {
+	if body.ShopifyChannel != nil || body.ShopifyInventory != nil {
 		found, err := shopifyguard.HasDispatch(tx, shopifyguard.Dispatch{Organization: body.Owner.OrganizationID, ShopKey: body.Binding.Shopify.ShopKey,
 			Generation: body.Binding.ConnectionRevision, AttemptID: body.ID, Epoch: data.FenceEpoch})
 		if err != nil || !found {

@@ -29,13 +29,15 @@ var (
 // denominated in the confirmed store currency. Image URLs must be approved by
 // the asset owner for transfer to Shopify.
 type Draft struct {
-	SourceKey       string
-	Title           string
-	DescriptionHTML string
-	Currency        string
-	Options         []DraftOption
-	Variants        []DraftVariant
-	Images          []DraftImage
+	InventoryIDs      []InventoryIdentity
+	InventoryLocation string
+	SourceKey         string
+	Title             string
+	DescriptionHTML   string
+	Currency          string
+	Options           []DraftOption
+	Variants          []DraftVariant
+	Images            []DraftImage
 }
 
 type DraftOption struct {
@@ -44,6 +46,7 @@ type DraftOption struct {
 }
 
 type DraftVariant struct {
+	Available  *int
 	ImageIndex int
 	SKU        string
 	Price      string
@@ -79,11 +82,23 @@ type selectedValue struct {
 	Name       string `json:"name"`
 }
 
+type initialQuantity struct {
+	LocationID string `json:"locationId"`
+	Name       string `json:"name"`
+	Quantity   int    `json:"quantity"`
+}
+
+type inventoryTracking struct {
+	Tracked bool `json:"tracked"`
+}
+
 type draftVariant struct {
-	File         *draftFile      `json:"file,omitempty"`
-	SKU          string          `json:"sku,omitempty"`
-	Price        string          `json:"price"`
-	OptionValues []selectedValue `json:"optionValues"`
+	InventoryItem       *inventoryTracking `json:"inventoryItem,omitempty"`
+	InventoryQuantities []initialQuantity  `json:"inventoryQuantities,omitempty"`
+	File                *draftFile         `json:"file,omitempty"`
+	SKU                 string             `json:"sku,omitempty"`
+	Price               string             `json:"price"`
+	OptionValues        []selectedValue    `json:"optionValues"`
 }
 
 type draftFile struct {
@@ -131,9 +146,10 @@ func (d Draft) input() (draftInput, error) {
 			return draftInput{}, ErrInvalidRequest
 		}
 		options = []DraftOption{{Name: "Title", Values: []string{"Default Title"}}}
-		variants = []DraftVariant{{SKU: variants[0].SKU, Price: variants[0].Price, ImageIndex: variants[0].ImageIndex, Values: []string{"Default Title"}}}
+		variants = slices.Clone(variants)
+		variants[0].Values = []string{"Default Title"}
 	}
-	if !result.setOptions(options) || !result.setVariants(variants, options) {
+	if !result.setOptions(options) || !result.setVariants(variants, options, d.InventoryLocation) {
 		return draftInput{}, ErrInvalidRequest
 	}
 	return result, nil
@@ -162,7 +178,11 @@ func (d *draftInput) setOptions(options []DraftOption) bool {
 	return true
 }
 
-func (d *draftInput) setVariants(variants []DraftVariant, options []DraftOption) bool {
+func (d *draftInput) setVariants(variants []DraftVariant, options []DraftOption, location string) bool {
+	if location != "" && !validGID(location, "Location") {
+		return false
+	}
+	skus := make(map[string]bool)
 	combinations := make(map[string]bool, len(variants))
 	for _, variant := range variants {
 		if len(variant.Values) != len(options) || !pricePattern.MatchString(variant.Price) || variant.SKU != "" && !validText(variant.SKU, 128) {
@@ -172,6 +192,17 @@ func (d *draftInput) setVariants(variants []DraftVariant, options []DraftOption)
 			return false
 		}
 		item := draftVariant{SKU: variant.SKU, Price: variant.Price}
+		if (location != "") != (variant.Available != nil) {
+			return false
+		}
+		if q := variant.Available; q != nil {
+			if *q < 0 || *q > 2147483647 || variant.SKU == "" || skus[variant.SKU] {
+				return false
+			}
+			skus[variant.SKU] = true
+			item.InventoryItem = &inventoryTracking{Tracked: true}
+			item.InventoryQuantities = []initialQuantity{{LocationID: location, Name: "available", Quantity: *q}}
+		}
 		if variant.ImageIndex > 0 {
 			item.File = &d.Files[variant.ImageIndex-1]
 		}

@@ -26,10 +26,21 @@ func (a *Application) ReadSelectedShopifyDraft(ctx context.Context, sourceID, st
 		return PublicationView{}, record.ErrConflict
 	}
 	receipt := original.receipt
-	return PublicationView{
+	view := PublicationView{
 		SourceID: sourceID, StoreID: storeID, RecordID: receipt.RecordID, ReceiptID: receipt.ID,
 		Shopify: receipt.Shopify, ObservedAt: &receipt.ObservedAt,
-	}, nil
+	}
+	if receipt.ShopifyInventory != nil && a.ShopifyStatus != nil {
+		view.inventoryReceipt = &receipt
+		view.shopifyScope = scope
+		current, e := a.ShopifyChannel.Upload.dependencies.ShopifyStores.Binding(ctx, scope, storeID, storecenter.ProductPurposeShopifyDraftRead)
+		if e != nil || current.Shopify.ShopKey != receipt.Binding.Shopify.ShopKey || current.ApplicationID != receipt.Binding.ApplicationID {
+			return PublicationView{}, record.ErrForbidden
+		}
+		view.binding = current
+		return a.ShopifyStatus.read(ctx, view)
+	}
+	return view, nil
 }
 
 // ReadShopifyDraftOperation resolves only the original upload command belonging

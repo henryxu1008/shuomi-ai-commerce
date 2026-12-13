@@ -34,6 +34,29 @@ func TestShopifyChannelPairingBindsOriginalConsentAndRejectsDowngrade(t *testing
 		}
 		return current, nil
 	}}}
+	for _, combined := range []bool{false, true} {
+		var selected *ShopifyChannelWindow
+		if combined {
+			selected = &window
+		}
+		row.StateDigest = inventoryPairingDigest(row, state, selected)
+		require.Len(t, row.StateDigest, 64)
+		require.True(t, row.InventoryConsent())
+		require.Equal(t, combined, row.ChannelConsent())
+		actual, err := connections.checkChannelPairing(ctx, row, state, window.Domain)
+		require.NoError(t, err)
+		require.Equal(t, selected, actual)
+		_, err = connections.checkChannelPairing(ctx, row, strings.Repeat("b", 43), window.Domain)
+		require.Error(t, err)
+		changed := row
+		changed.MemberID = "other"
+		_, err = connections.checkChannelPairing(ctx, changed, state, window.Domain)
+		require.Error(t, err)
+		available = false
+		_, err = connections.checkChannelPairing(ctx, row, state, window.Domain)
+		require.Equal(t, combined, err != nil)
+		available = true
+	}
 	row.StateDigest = channelPairingDigest(row, state, window)
 	allowed, err := connections.checkChannelPairing(ctx, row, state, window.Domain)
 	require.NoError(t, err)

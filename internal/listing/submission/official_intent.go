@@ -19,26 +19,27 @@ import (
 )
 
 type OfficialIntent struct {
-	ShopifyChannel     *ShopifyChannelIntent              `json:"shopifyChannel,omitempty"`
-	Amazon             *AmazonIntent                      `json:"amazon,omitempty"`
-	Key                string                             `json:"key"`
-	Owner              collection.Scope                   `json:"owner"`
-	Kind               string                             `json:"kind"`
-	Shelf              *SheinShelfIntent                  `json:"shelf,omitempty"`
-	RecordID           string                             `json:"record_id"`
-	RecordHash         string                             `json:"record_hash"`
-	Source             preparation.SourceItem             `json:"source"`
-	Target             ExecutionTarget                    `json:"target"`
-	Binding            storecenter.ProductMerchantBinding `json:"binding"`
-	PayloadFingerprint string                             `json:"payload_fingerprint"`
-	InputHash          string                             `json:"input_hash"`
-	Image              *goods.OfficialImageObservation    `json:"image,omitempty"`
-	TemuImage          *temugoods.ImageObservation        `json:"temuImage,omitempty"`
-	TemuImages         []TemuImageReference               `json:"temuImages,omitempty"`
-	TemuRenewalFrom    string                             `json:"temuRenewalFrom,omitempty"`
-	TikTok             *TikTokStageIntent                 `json:"tiktok,omitempty"`
-	Walmart            *WalmartFeedIntent                 `json:"walmart,omitempty"`
-	CreatedAt          time.Time                          `json:"created_at"`
+	InitialInventoryHash string                             `json:"initialInventoryHash,omitempty"`
+	ShopifyChannel       *ShopifyChannelIntent              `json:"shopifyChannel,omitempty"`
+	Amazon               *AmazonIntent                      `json:"amazon,omitempty"`
+	Key                  string                             `json:"key"`
+	Owner                collection.Scope                   `json:"owner"`
+	Kind                 string                             `json:"kind"`
+	Shelf                *SheinShelfIntent                  `json:"shelf,omitempty"`
+	RecordID             string                             `json:"record_id"`
+	RecordHash           string                             `json:"record_hash"`
+	Source               preparation.SourceItem             `json:"source"`
+	Target               ExecutionTarget                    `json:"target"`
+	Binding              storecenter.ProductMerchantBinding `json:"binding"`
+	PayloadFingerprint   string                             `json:"payload_fingerprint"`
+	InputHash            string                             `json:"input_hash"`
+	Image                *goods.OfficialImageObservation    `json:"image,omitempty"`
+	TemuImage            *temugoods.ImageObservation        `json:"temuImage,omitempty"`
+	TemuImages           []TemuImageReference               `json:"temuImages,omitempty"`
+	TemuRenewalFrom      string                             `json:"temuRenewalFrom,omitempty"`
+	TikTok               *TikTokStageIntent                 `json:"tiktok,omitempty"`
+	Walmart              *WalmartFeedIntent                 `json:"walmart,omitempty"`
+	CreatedAt            time.Time                          `json:"created_at"`
 }
 type OfficialIntentCommit struct {
 	source preparation.AuthorizedSource
@@ -120,6 +121,11 @@ func PrepareOfficialIntent(ctx context.Context, sourceProof preparation.Authoriz
 	return OfficialIntentCommit{source: sourceProof, intent: body, hash: collection.Digest(body)}, nil
 }
 func OfficialIntentInputHash(value OfficialIntent) string {
+	if value.InitialInventoryHash != "" {
+		h := value.InitialInventoryHash
+		value.InitialInventoryHash = ""
+		return collection.Digest([]string{OfficialIntentInputHash(value), h})
+	}
 	if value.ShopifyChannel != nil {
 		return collection.Digest(ShopifyChannelPayload(value))
 	}
@@ -146,6 +152,9 @@ func OfficialIntentInputHash(value OfficialIntent) string {
 	return collection.Digest([]any{value.Kind, value.Owner, value.RecordID, value.RecordHash, value.Source, value.Target, value.Binding, value.PayloadFingerprint})
 }
 func ValidateOfficialIntent(value OfficialIntent) error {
+	if value.InitialInventoryHash != "" && (value.Target.Platform != "shopify" || value.Kind != "publish" || value.ShopifyChannel != nil || !isExecutionDigest(value.InitialInventoryHash)) {
+		return ErrExecutionEvidenceRequired
+	}
 	if !authidentity.IsBoundedIdentifier(value.Key) || value.Owner.Validate() != nil || !collection.ValidID(value.RecordID) || !isExecutionDigest(value.RecordHash) || !collection.ValidID(value.Source.ID) ||
 		!validOfficialBindingForTarget(value.Binding, value.Target) || !collection.ValidID(value.Target.StoreID) || value.Binding.OrganizationID != value.Owner.OrganizationID ||
 		value.Binding.StoreVersion < 1 || value.Binding.ConnectionRevision < 1 || !value.Binding.ValidApplication() ||

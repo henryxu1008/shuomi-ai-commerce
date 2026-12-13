@@ -205,6 +205,8 @@ for (const width of [1440,390]) {
       if(path===sourcePath+"/targets/"+storeId) return json({code:"NOT_FOUND"},404);
       if(path===sourcePath+"/publications/"+storeId) return json(receipt);
       if(path===sourcePath+"/publications/"+storeId+"/status/"+receiptId) return json({...receipt,
+        shopifyInventory:{location:{id:"gid://shopify/Location/7",name:"第二仓库"},checkedAt:date,anchored:true,verified:false,
+          rows:[{sku:"SIZE-36",expected:34,available:33,tracked:true,matches:false},{sku:"SIZE-38",expected:33,available:34,tracked:true,matches:false},{sku:"SIZE-40",expected:33,available:33,tracked:true,matches:true}]},
         shopifyStatus:{id:productId,status:"ACTIVE",media:["READY"]},shopifyAdminUrl:"https://demo.myshopify.com/admin/products/55"});
       return json({});
     });
@@ -218,6 +220,8 @@ for (const width of [1440,390]) {
     unavailable=true;
     await result.getByRole("button",{name:"查看最新状态"}).click();
     await expect(result.getByText("发布结果待确认")).toBeVisible();
+    await expect(result.getByText(/预期 34 件 · 店铺 33 件/)).toBeVisible();
+    await expect(result.getByText(/预期 33 件 · 店铺 34 件/)).toBeVisible();
     await expect(page.getByRole("button",{name:/核对发布|确认发布/})).toHaveCount(0);
     await expect(result.getByRole("link",{name:"查看 Shopify 后台"})).toHaveAttribute("href","https://demo.myshopify.com/admin/products/55");
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

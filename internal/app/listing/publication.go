@@ -17,6 +17,8 @@ import (
 // PublicationView retains confirmed creation facts. A separately timestamped
 // TikTokStatus may contain a manual read; neither grants authority to send.
 type PublicationView struct {
+	ShopifyInventory     *ShopifyInventoryCheck `json:"shopifyInventory,omitempty"`
+	inventoryReceipt     *submission.OfficialReceipt
 	SheinStatus          *SheinPublicationStatus          `json:"sheinStatus,omitempty"`
 	Shopify              *shopify.ProductObservation      `json:"shopify,omitempty"`
 	ShopifyStatus        *shopify.ProductObservation      `json:"shopifyStatus,omitempty"`
@@ -87,6 +89,9 @@ func (a *Application) Publication(ctx context.Context, sourceID, storeID string)
 	}
 	if receipt.Target.Platform == "shopify" {
 		value.Shopify = receipt.Shopify
+		if receipt.ShopifyInventory != nil && receipt.Owner == scope {
+			value.inventoryReceipt = receipt
+		}
 	} else if receipt.Target.Platform == "walmart" {
 		if !submission.WalmartCompatibleBinding(receipt.Binding, binding) || receipt.Walmart == nil {
 			return value, record.ErrConflict

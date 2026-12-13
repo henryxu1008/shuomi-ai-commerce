@@ -10,13 +10,14 @@ import (
 )
 
 type UploadPlanContinueInput struct {
-	ExpectedRevision int64    `json:"expectedRevision"`
-	PreviewHash      string   `json:"previewHash"`
-	SourceIDs        []string `json:"sourceIds,omitempty"`
+	InitialInventoryHash string   `json:"initialInventoryHash,omitempty"`
+	ExpectedRevision     int64    `json:"expectedRevision"`
+	PreviewHash          string   `json:"previewHash"`
+	SourceIDs            []string `json:"sourceIds,omitempty"`
 }
 
 func (in UploadPlanContinueInput) Validate() error {
-	if !validPlanHash(in.PreviewHash) {
+	if !validPlanHash(in.PreviewHash) || (in.InitialInventoryHash != "" && (!validPlanHash(in.InitialInventoryHash) || len(in.SourceIDs) != 1)) {
 		return ErrInvalid
 	}
 	return in.validateSelection()
@@ -242,6 +243,12 @@ func (s *UploadPlanService) Preview(ctx context.Context, id string, in UploadPla
 			if e != nil {
 				return out, e
 			}
+			if v := view.Facts.ShopifyConfirmation; view.Step == OperationUpload && v != nil && v.InitialInventory != nil {
+				check, ok := s.inputs.(inventoryPreviewReader)
+				if !ok || plan.Count != 1 || len(plan.Input.SourceIDs) != 1 || plan.Input.SourceIDs[0] != item.SourceID || check.VerifyInventoryPreview(ctx, plan, view) != nil {
+					return out, ErrConflict
+				}
+			}
 			digest.Add(view)
 			out.Count++
 			out.Counts[view.Step]++
@@ -300,7 +307,18 @@ func (s *UploadPlanService) Continue(ctx context.Context, id, key string, in Upl
 	if err = s.checkBinding(ctx, plan); err != nil {
 		return UploadPlanAdvanceReceipt{}, err
 	}
-	return s.repository.AdvanceUploadPlan(ctx, UploadPlanAdvanceCommit{service: s, plan: plan, key: key, input: in})
+	proof := UploadPlanAdvanceCommit{service: s, plan: plan, key: key, input: in}
+	if in.InitialInventoryHash != "" {
+		preview, e := s.Preview(ctx, id, in)
+		if e != nil {
+			return UploadPlanAdvanceReceipt{}, e
+		}
+		if preview.Hash != in.PreviewHash || len(preview.Items) != 1 || !in.MatchesInventory(preview.Items[0]) {
+			return UploadPlanAdvanceReceipt{}, ErrConflict
+		}
+		proof.inventoryTarget = preview.Items[0].Facts.Target
+	}
+	return s.repository.AdvanceUploadPlan(ctx, proof)
 }
 
 func (s *UploadPlanService) checkBinding(ctx context.Context, plan UploadPlan) error {
@@ -365,10 +383,11 @@ func (p UploadPlanCommit) Read(ctx context.Context) (Scope, string, UploadPlanIn
 }
 
 type UploadPlanAdvanceCommit struct {
-	service *UploadPlanService
-	plan    UploadPlan
-	key     string
-	input   UploadPlanContinueInput
+	inventoryTarget TargetApproval
+	service         *UploadPlanService
+	plan            UploadPlan
+	key             string
+	input           UploadPlanContinueInput
 }
 
 func (p UploadPlanAdvanceCommit) Read(ctx context.Context) (UploadPlan, string, UploadPlanContinueInput, error) {
@@ -384,7 +403,14 @@ func (p UploadPlanAdvanceCommit) Resolve(ctx context.Context, item UploadPlanIte
 	if p.service == nil {
 		return UploadPlanItemView{}, ErrForbidden
 	}
-	return p.service.resolve(ctx, p.plan, item)
+	view, err := p.service.resolve(ctx, p.plan, item)
+	if err != nil {
+		return UploadPlanItemView{}, err
+	}
+	if !p.input.MatchesInventory(view) || p.input.InitialInventoryHash != "" && (!p.inventoryTarget.Valid() || p.inventoryTarget != view.Facts.Target) {
+		return UploadPlanItemView{}, ErrConflict
+	}
+	return view, nil
 }
 func (p UploadPlanAdvanceCommit) AuthorizeStep(ctx context.Context, in OperationInput) error {
 	if p.service == nil || in.PreparationID != p.plan.Input.PreparationID || in.StoreID != p.plan.Input.StoreID {
@@ -441,4 +467,16 @@ func (p UploadPlanCancelCommit) Read(ctx context.Context) (UploadPlan, error) {
 		return UploadPlan{}, ErrForbidden
 	}
 	return p.plan, nil
+}
+
+type inventoryPreviewReader interface {
+	VerifyInventoryPreview(context.Context, UploadPlan, UploadPlanItemView) error
+}
+
+func (in UploadPlanContinueInput) MatchesInventory(v UploadPlanItemView) bool {
+	c := v.Facts.ShopifyConfirmation
+	if c == nil || c.InitialInventory == nil {
+		return in.InitialInventoryHash == "" && (c == nil || c.InitialInventoryHash == "")
+	}
+	return v.Step == OperationUpload && len(in.SourceIDs) == 1 && in.SourceIDs[0] == v.Item.SourceID && in.InitialInventoryHash != "" && c.InitialInventoryHash == in.InitialInventoryHash && c.InitialInventory.Hash() == in.InitialInventoryHash
 }

@@ -405,7 +405,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         originalDraft || release ? <ChatShopifyResult draft={checkedDraft ?? (savedDraft?.shopify?.id===productId ? savedDraft : undefined)}
         target={savedTarget} channel={channel} awaitingPublish={!!release||!!current?.unavailable} loading={!current}
         busy={busy} refresh={()=>void run(checkStatus)}/> : null}
-      {!statusDenied && originalDraft && source && store && !release && current && !current.unavailable && !channel && !preview ?
+      {!statusDenied && originalDraft && ((checkedDraft??savedDraft)?.shopifyInventory?.verified || !(checkedDraft??savedDraft)?.shopifyInventory&&!savedTarget?.shopify.initialInventory) && source && store && !release && current && !current.unavailable && !channel && !preview ?
         <Button disabled={busy || !canSubmit} onClick={()=>void run(prepareChannel)}>核对发布信息</Button> : null}
       {!statusDenied && preview && !refs.release && current && !current.unavailable && !channel ? <div className="grid gap-2 rounded border p-3">
         <p>{preview.title} · {preview.shopDomain} · 在线商店</p>

@@ -11,7 +11,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
@@ -476,7 +475,7 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 }
 
 // This rejection is emitted only before the message stage can be frozen.
-var errMessageListingPricesRejected = errors.New("message listing prices rejected before save")
+var errMessageListingTargetRejected = errors.New("message listing target rejected before save")
 
 func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Context, selection aiworkbench.MessageListingSelection, view messageListingView, input any) error {
 	supply := a.messageListings.supply
@@ -496,14 +495,15 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 		}
 		// Reject incomplete product and pricing data before reserving the
 		// message's save key, so corrections can be made in the same message.
-		query := *in
-		query.Shopify = &shopify.Input{}
-		rules, err := supply.QueryRules(ctx, query)
+		rules, err := supply.CheckShopifyTarget(ctx, *in)
+		if err != nil && in.Shopify.InitialInventory != nil && (errors.Is(err, record.ErrInvalid) || errors.Is(err, record.ErrNotReady)) {
+			return errMessageListingTargetRejected
+		}
 		if err != nil {
 			return err
 		}
 		if rules.Shopify == nil || in.Shopify.Currency != rules.Shopify.Currency || !rules.Shopify.ProductCheck.AcceptsPrices(in.Shopify.Prices) {
-			return errMessageListingPricesRejected
+			return errMessageListingTargetRejected
 		}
 	case *preparation.UploadPlanInput:
 		if in.Validate() != nil || view.SourceID == "" || view.Draft != nil || in.PreparationID != view.PreparationID || in.StoreID != view.StoreID ||
@@ -525,7 +525,7 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 			return err
 		}
 		if preview.Hash != in.PreviewHash || len(preview.Items) != 1 || preview.Items[0].Step != preparation.OperationUpload ||
-			preview.Items[0].Facts.ShopifyConfirmation == nil ||
+			preview.Items[0].Facts.ShopifyConfirmation == nil || !in.MatchesInventory(preview.Items[0]) ||
 			view.TargetID != "" && view.TargetID != preview.Items[0].Facts.Target.RecordID {
 			return aiworkbench.ErrProposalStale
 		}

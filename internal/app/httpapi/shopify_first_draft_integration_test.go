@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -89,6 +90,8 @@ func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB,
 		domain: "first-draft-" + strings.ToLower(scope.OrganizationID) + ".myshopify.com",
 		shop:   "gid://shopify/Shop/19", installation: "gid://shopify/AppInstallation/27", product: "gid://shopify/Product/55",
 	}
+	provider.confirmed = naturallyExpired && strings.HasSuffix(t.Name(), "/inventory-confirmed/0")
+	provider.inventory = provider.confirmed || naturallyExpired && strings.HasSuffix(t.Name(), "/inventory/0")
 	if naturallyExpired {
 		provider.shop, provider.installation, provider.product = "gid://shopify/Shop/20", "gid://shopify/AppInstallation/28", "gid://shopify/Product/56"
 	}
@@ -130,11 +133,28 @@ func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB,
 	command := storecenter.OfficialConnectionCommand{
 		OrganizationID: scope.OrganizationID, StoreID: store.ID(), AttemptID: uuid.NewString(), ExpectedStoreVersion: store.Version(),
 	}
-	_, err = connections.BeginStartedInstallation(ctx, command.AttemptID, browser, state, signed(url.Values{}))
-	require.NoError(t, err)
-	_, err = connections.StageStartedInstallation(ctx, command.AttemptID, browser, state, signed(url.Values{"state": {state}, "code": {"fixture-code"}}))
-	require.NoError(t, err)
-	paired, err := connections.ConfirmStartedInstallation(ctx, command, browser)
+	var paired storecenter.ShopifyBinding
+	if provider.inventory {
+		c := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID, EffectiveMemberID: scope.MemberID})
+		_, err = connections.BeginInventory(c, command, browser, state, "inventory")
+		require.NoError(t, err)
+		key := storecenter.ShopifyPairingKey{OrganizationID: scope.OrganizationID, StoreID: command.StoreID, AttemptID: command.AttemptID}
+		authURL, e := connections.Launch(c, key, browser, state, signed(url.Values{}))
+		require.NoError(t, e)
+		require.Contains(t, authURL, "read_locations")
+		require.NotContains(t, authURL, "write_inventory")
+		_, _, err = connections.Stage(c, key, browser, state, signed(url.Values{"state": {state}, "code": {"fixture-code"}}))
+		require.NoError(t, err)
+		_, err = connections.Confirm(c, key, browser, "")
+		require.Error(t, err)
+		paired, err = connections.Confirm(c, key, browser, state)
+	} else {
+		_, err = connections.BeginStartedInstallation(ctx, command.AttemptID, browser, state, signed(url.Values{}))
+		require.NoError(t, err)
+		_, err = connections.StageStartedInstallation(ctx, command.AttemptID, browser, state, signed(url.Values{"state": {state}, "code": {"fixture-code"}}))
+		require.NoError(t, err)
+		paired, err = connections.ConfirmStartedInstallation(ctx, command, browser)
+	}
 	require.NoError(t, err)
 	store, err = repo.Get(ctx, scope.OrganizationID, store.ID())
 	require.NoError(t, err)
@@ -195,6 +215,9 @@ func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB,
 }
 
 type firstShopifyDraftTransport struct {
+	confirmed                           bool
+	drift                               bool
+	inventory                           bool
 	domain, shop, installation, product string
 	mu                                  sync.Mutex
 	writes, lookups                     int
@@ -221,6 +244,10 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 		return nil, errors.New("unexpected synthetic Shopify host")
 	}
 	reply := func(body string) (*http.Response, error) {
+		if f.inventory {
+			body = strings.ReplaceAll(body, `"write_products"`, `"write_products,read_locations,read_inventory"`)
+			body = strings.ReplaceAll(body, `{"handle":"write_products,read_locations,read_inventory"}`, `{"handle":"write_products"},{"handle":"read_locations"},{"handle":"read_inventory"}`)
+		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}
 	switch r.URL.Path {
@@ -254,6 +281,10 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 			return nil, errors.New("unexpected synthetic Shopify token")
 		}
 		switch {
+		case f.inventory && strings.Contains(body.Query, "locations("):
+			return reply(`{"data":{"locations":{"pageInfo":{"hasNextPage":false},"nodes":[` + inventorySiteJSON + `]}}}`)
+		case f.inventory && strings.Contains(body.Query, "location(id:"):
+			return reply(`{"data":{"location":` + inventorySiteJSON + `}}`)
 		case strings.Contains(body.Query, "metafieldDefinition"):
 			return reply(`{"data":{"metafieldDefinition":{"type":{"name":"single_line_text_field"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"storefront":"NONE"}}}}`)
 		case strings.Contains(body.Query, "productSet"):
@@ -265,6 +296,27 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 				return nil, errors.New("expected one DRAFT mutation with a source key")
 			}
 			f.source = f.input.Metafields[0].Value
+			if f.inventory {
+				var sent struct {
+					Variants []struct {
+						InventoryItem       struct{ Tracked bool }
+						InventoryQuantities []struct {
+							LocationID, Name string
+							Quantity         *int
+						}
+					}
+				}
+				if json.Unmarshal(body.Variables.Input, &sent) != nil || len(sent.Variants) != 1 || !sent.Variants[0].InventoryItem.Tracked || len(sent.Variants[0].InventoryQuantities) != 1 {
+					return nil, errors.New("missing initial inventory")
+				}
+				q := sent.Variants[0].InventoryQuantities[0]
+				if q.LocationID != fixtureLocation.ID || q.Quantity == nil || *q.Quantity != 0 || q.Name != "available" {
+					return nil, errors.New("wrong location or missing zero")
+				}
+			}
+			if f.confirmed {
+				return reply(fmt.Sprintf(`{"data":{"productSet":{"userErrors":[],"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]},"variants":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/ProductVariant/23","sku":"SECOND-KETTLE","selectedOptions":[{"name":"Title","value":"Default Title"}],"inventoryItem":{"id":"gid://shopify/InventoryItem/21"}}]}}}}}`, f.product, f.source))
+			}
 			return nil, io.ErrUnexpectedEOF // Shopify has accepted the draft, but its reply was lost.
 		case strings.Contains(body.Query, "productByIdentifier"):
 			f.lookups++
@@ -272,6 +324,12 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 				return nil, errors.New("readback did not use the original Shopify source key")
 			}
 			return reply(fmt.Sprintf(`{"data":{"productByIdentifier":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`, f.product, f.source))
+		case f.inventory && strings.Contains(body.Query, "query InitialInventory"):
+			n := 0
+			if f.drift {
+				n = 1
+			}
+			return reply(fmt.Sprintf(`{"data":{"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"variants":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/ProductVariant/23","sku":"SECOND-KETTLE","selectedOptions":[{"name":"Title","value":"Default Title"}],"inventoryPolicy":"DENY","inventoryItem":{"id":"gid://shopify/InventoryItem/21","tracked":true,"inventoryLevel":{"isActive":true,"location":{"id":"gid://shopify/Location/72"},"quantities":[{"name":"available","quantity":%d}]}}}]}}}}`, f.product, f.source, n))
 		case strings.Contains(body.Query, "ReadKnownShopifyProduct"):
 			if f.source == "" || body.Variables.ID != f.product {
 				return nil, errors.New("wrong product for retained draft status")
@@ -418,6 +476,17 @@ func (f *titleToShopifyFixture) prepareOriginalShopifyProduct(t *testing.T, serv
 	require.Equal(t, saved.ItemID, source.CollectionItemID)
 	rules := record.TargetInput{SourceID: source.ID, StoreID: f.shop.binding.StoreID, EffectiveVersion: source.Source.Version,
 		Shopify: &shopify.Input{Currency: "USD", Prices: []string{price}}}
+	if f.shop.firstDraft.provider.inventory {
+		query := rules
+		query.Shopify = &shopify.Input{InventoryLocations: true, Prices: []string{}}
+		var choices listingapp.TargetRules
+		require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/target-rules", "", query, http.StatusOK), &choices))
+		require.NotNil(t, choices.Shopify.Locations)
+		require.Len(t, *choices.Shopify.Locations, 1)
+		require.Nil(t, choices.Shopify.Stock[0].Declared)
+		zero := 0
+		rules.Shopify.InitialInventory = &shopify.InitialInventoryInput{Version: 1, LocationID: fixtureLocation.ID, LocationHash: (*choices.Shopify.Locations)[0].Hash, Rows: []shopify.InventoryQuantity{{SourceID: choices.Shopify.Stock[0].SourceID, Quantity: &zero}}}
+	}
 	var target record.TargetReceipt
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/targets", uuid.NewString(), rules, http.StatusOK), &target))
 	require.NotEmpty(t, target.Record.ID)
@@ -443,13 +512,17 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 	planID := created.Plan.ID
 	require.NotEmpty(t, planID)
 	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
-	var preview struct{ Hash string }
+	var preview preparation.UploadPlanPreview
 	previewPath := plansPath + "/" + planID + "/preview"
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, previewPath, "", advance, http.StatusOK), &preview))
 	require.NotEmpty(t, preview.Hash)
 	writes, _, _ := fixture.provider.outcome()
 	require.Zero(t, writes)
 	advance.PreviewHash = preview.Hash
+	if fixture.provider.inventory {
+		advance.InitialInventoryHash = preview.Items[0].Facts.ShopifyConfirmation.InitialInventoryHash
+		require.NotEmpty(t, advance.InitialInventoryHash)
+	}
 	key := uuid.NewString()
 	body, err := json.Marshal(advance)
 	require.NoError(t, err)
@@ -484,7 +557,11 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 		OrganizationID: fixture.scope.OrganizationID, OperationID: original.OperationIDs[0],
 	}, plan.SourceIDs[0])
 	require.NoError(t, err)
-	require.Equal(t, preparation.ItemUnknown, processed.Status, processed.Note)
+	if fixture.provider.confirmed {
+		require.Equal(t, preparation.ItemSucceeded, processed.Status, processed.Note)
+	} else {
+		require.Equal(t, preparation.ItemUnknown, processed.Status, processed.Note)
+	}
 
 	var after, refreshed listingapp.PublicationView
 	statusPath := listinghttp.ListingBasePath + "/sources/" + plan.SourceIDs[0] + "/publications/" + plan.StoreID + "/status"
@@ -494,8 +571,34 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 	require.Equal(t, "DRAFT", after.Shopify.Status)
 	require.Equal(t, "https://"+fixture.provider.domain+"/admin/products/"+strings.TrimPrefix(fixture.provider.product, "gid://shopify/Product/"), after.ShopifyAdminURL)
 	require.NotEmpty(t, after.ReceiptID)
-	require.Equal(t, processed.ResultReference, after.ShopifyAttemptID)
+	if fixture.provider.confirmed {
+		require.Equal(t, processed.ResultReference, after.ReceiptID)
+	} else {
+		require.Equal(t, processed.ResultReference, after.ShopifyAttemptID)
+	}
 	require.NoError(t, json.Unmarshal(call(http.MethodGet, statusPath+"/"+after.ReceiptID, "", nil, http.StatusOK), &refreshed))
+	if fixture.provider.inventory {
+		require.NotNil(t, refreshed.ShopifyInventory)
+		require.Equal(t, fixture.provider.confirmed, refreshed.ShopifyInventory.Anchored)
+		require.Equal(t, fixture.provider.confirmed, refreshed.ShopifyInventory.Verified)
+		row := refreshed.ShopifyInventory.Rows[0]
+		require.NotNil(t, row.Available, "current quantities remain visible even without original identities")
+		require.Zero(t, *row.Available)
+		require.Equal(t, fixture.provider.confirmed, row.Matches)
+		if fixture.provider.confirmed {
+			fixture.provider.mu.Lock()
+			fixture.provider.drift = true
+			fixture.provider.mu.Unlock()
+			var changed listingapp.PublicationView
+			reply := call(http.MethodGet, statusPath+"/"+after.ReceiptID, "", nil, http.StatusOK)
+			require.NotContains(t, string(reply), "InventoryItem/")
+			require.NoError(t, json.Unmarshal(reply, &changed))
+			require.NotNil(t, changed.ShopifyInventory)
+			require.False(t, changed.ShopifyInventory.Verified)
+			require.Equal(t, 1, *changed.ShopifyInventory.Rows[0].Available)
+		}
+		require.Equal(t, 0, refreshed.ShopifyInventory.Rows[0].Expected)
+	}
 	require.Equal(t, after.Shopify, refreshed.Shopify)
 	require.NotNil(t, refreshed.ShopifyStatus)
 	require.Equal(t, after.Shopify.ID, refreshed.ShopifyStatus.ID)
@@ -508,7 +611,11 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 	require.Zero(t, f.shop.publishes)
 	writes, lookups, sent := fixture.provider.outcome()
 	require.Equal(t, 1, writes)
-	require.Equal(t, 1, lookups)
+	if fixture.provider.confirmed {
+		require.Zero(t, lookups)
+	} else {
+		require.Equal(t, 1, lookups)
+	}
 	require.Equal(t, title, sent.Title)
 	require.Len(t, sent.Variants, len(skus))
 	for i, variant := range sent.Variants {
@@ -559,3 +666,5 @@ func (f *titleToShopifyFixture) checkDraftAfterServiceChangeAndRevocation(t *tes
 	require.Equal(t, 1, writes)
 	require.Equal(t, before, firstDraftUsage(t, f.ownerDB, fixture.scope.OrganizationID))
 }
+
+const inventorySiteJSON = `{"id":"gid://shopify/Location/72","name":"Second site","address":{"city":"London"},"isActive":true,"isFulfillmentService":false,"fulfillsOnlineOrders":true}`

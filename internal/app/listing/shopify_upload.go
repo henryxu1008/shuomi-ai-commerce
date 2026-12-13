@@ -80,7 +80,7 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 	}
 	retained, err := s.dependencies.Receipts.FindOfficialTarget(ctx, scope.OrganizationID, target)
 	if err == nil {
-		return shopifyUploadResult(saved.ID, retained), nil
+		return s.retainedShopifyDraft(ctx, scope, key, saved, retained)
 	}
 	if !errors.Is(err, submission.ErrExecutionNotFound) && !errors.Is(err, submission.ErrExecutionTargetClaimed) {
 		return UploadResult{}, err
@@ -104,7 +104,10 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 	if err != nil {
 		return UploadResult{}, err
 	}
-	if intent.Target != target || intent.Binding != binding || !submission.ShopifyPayloadMatchesIntent(intent, raw) {
+	if draft.InitialInventory != nil && intent.InitialInventoryHash != draft.InitialInventory.Hash() || draft.InitialInventory == nil && intent.InitialInventoryHash != "" {
+		return UploadResult{}, record.ErrConflict
+	}
+	if intent.Owner != scope || intent.Key != key || intent.RecordID != saved.ID || intent.RecordHash != collection.Digest(saved) || intent.Source != saved.Source || intent.Target != target || intent.Binding != binding || !submission.ShopifyPayloadMatchesIntent(intent, raw) {
 		return UploadResult{}, record.ErrConflict
 	}
 	acquired, err := kernel.PrepareShopifyExecution(ctx, submission.AcquireExecutionCommand{
@@ -114,7 +117,7 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 	if errors.Is(err, submission.ErrExecutionTargetSucceeded) {
 		retained, err = s.dependencies.Receipts.FindOfficialTarget(ctx, scope.OrganizationID, target)
 		if err == nil {
-			return shopifyUploadResult(saved.ID, retained), nil
+			return s.retainedShopifyDraft(ctx, scope, key, saved, retained)
 		}
 	}
 	if errors.Is(err, submission.ErrExecutionTargetClaimed) || errors.Is(err, submission.ErrExecutionOutcomeUnknown) {
@@ -132,7 +135,7 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 			if err != nil {
 				return UploadResult{}, err
 			}
-			return shopifyUploadResult(saved.ID, retained), nil
+			return s.retainedShopifyDraft(ctx, scope, key, saved, retained)
 		default:
 			return s.replay(ctx, scope, saved.ID, acquired.Attempt)
 		}
@@ -140,7 +143,7 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 	ctx, cancel := context.WithDeadline(ctx, acquired.Attempt.LeaseExpiresAt)
 	defer cancel()
 	sendContext := ctx
-	expanded := len(draft.Images) >= shopify.ExpandedDraftImages
+	expanded := len(draft.Images) >= shopify.ExpandedDraftImages || draft.InitialInventory != nil
 	if expanded {
 		deadline, _ := ctx.Deadline()
 		preparation, closePreparation := context.WithDeadline(ctx, deadline.Add(-wire.DraftCreateTimeout))
@@ -174,7 +177,7 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 			return stop(submission.NoSendFactsChanged)
 		}
 	}
-	writer, err := stores.VerifyDraftWrite(ctx, scope, binding)
+	writer, err := verifyShopifyWriter(ctx, stores, scope, binding, draft)
 	if err != nil || writer == nil {
 		return stop(submission.NoSendAccessRecheckFailed)
 	}
@@ -185,7 +188,7 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 		if _, _, err := s.shopifyDraftFacts(ctx, scope, saved); err != nil {
 			return stop(submission.NoSendFactsChanged)
 		}
-		writer, err = stores.VerifyDraftWrite(ctx, scope, binding)
+		writer, err = verifyShopifyWriter(ctx, stores, scope, binding, draft)
 		if err != nil || writer == nil {
 			return stop(submission.NoSendAccessRecheckFailed)
 		}
@@ -264,7 +267,20 @@ func (s *UploadService) shopifyDraftFacts(ctx context.Context, scope collection.
 	if inventory.Scope != assetScope || collection.Digest(inventory) != saved.InventoryHash {
 		return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, record.ErrNotReady
 	}
-	draft, err := shopify.BuildDraft(*saved.Input.Shopify, product.Snapshot, inventory, saved.Merchant.Shopify.Currency)
+	var draft shopify.Draft
+	if frozen := saved.Shopify.InitialInventory; frozen != nil {
+		reader, ok := s.dependencies.ShopifyStores.(record.ShopifyInventoryStore)
+		if !ok || saved.Source.Source.Kind != "own" {
+			return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, record.ErrNotReady
+		}
+		location, e := reader.ShopifyLocation(ctx, scope, saved.Merchant, frozen.Location.ID, storecenter.ProductPurposeShopifyDraftWrite)
+		if e != nil || location != frozen.Location {
+			return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, record.ErrNotReady
+		}
+		draft, err = shopify.BuildInitialDraft(*saved.Input.Shopify, product.Snapshot, inventory, saved.Merchant.Shopify.Currency, location)
+	} else {
+		draft, err = shopify.BuildDraft(*saved.Input.Shopify, product.Snapshot, inventory, saved.Merchant.Shopify.Currency)
+	}
 	if err != nil || collection.Digest(draft) != collection.Digest(saved.Shopify) {
 		return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, record.ErrNotReady
 	}
@@ -288,4 +304,23 @@ func shopifyUploadResult(recordID string, retained submission.OfficialReceipt) U
 		Status: submission.ExecutionSucceeded, CurrentRecordUploaded: recordID == retained.RecordID,
 		Shopify: retained.Shopify, Message: "已保存到 Shopify 草稿",
 	}
+}
+
+func (s *UploadService) retainedShopifyDraft(ctx context.Context, scope collection.Scope, key string, saved record.TargetRecord, receipt submission.OfficialReceipt) (UploadResult, error) {
+	if receipt.Owner != scope || receipt.RecordID != saved.ID || receipt.IntentKey != key || receipt.Binding != saved.Merchant || receipt.Shopify == nil || submission.ValidateOfficialReceipt(receipt) != nil {
+		return UploadResult{}, record.ErrConflict
+	}
+	intent, err := s.dependencies.Intents.ReadOfficialIntent(ctx, scope, key)
+	if err != nil {
+		return UploadResult{}, err
+	}
+	_, raw, err := submission.ShopifyDraftPayload(saved)
+	if err != nil || !receipt.MatchesInventory(intent) || intent.Owner != scope || intent.Key != key || intent.Target != receipt.Target || intent.Binding != saved.Merchant || intent.RecordID != saved.ID || intent.RecordHash != collection.Digest(saved) || intent.Source != saved.Source || intent.PayloadFingerprint != receipt.PayloadFingerprint || !submission.ShopifyPayloadMatchesIntent(intent, raw) {
+		return UploadResult{}, record.ErrConflict
+	}
+	attempt, err := s.dependencies.Kernel.ReadIntent(ctx, submission.ExecutionScope{OrganizationID: scope.OrganizationID}, key)
+	if err != nil || attempt.IntentKey != key || attempt.Status != submission.ExecutionSucceeded || attempt.AttemptID != receipt.ID || attempt.Target != intent.Target || attempt.PayloadFingerprint != intent.PayloadFingerprint {
+		return UploadResult{}, record.ErrConflict
+	}
+	return shopifyUploadResult(saved.ID, receipt), nil
 }

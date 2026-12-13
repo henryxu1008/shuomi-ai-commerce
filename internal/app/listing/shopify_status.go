@@ -31,13 +31,16 @@ func (s *ShopifyStatusService) read(ctx context.Context, view PublicationView) (
 	subject := shopifyProductSubject(view.shopifyScope, storecenter.ProductPurposeShopifyDraftRead)
 	if view.Shopify != nil {
 		saved, _ := s.Records.ReadTargetRecord(ctx, view.shopifyScope, view.RecordID)
+		if view.inventoryReceipt != nil {
+			view.ShopifyInventory = s.checkInitialStock(ctx, view, saved)
+		}
 		expanded := expandedShopifyMediaRecord(view, saved)
 		if expanded {
 			view.ShopifyMediaCheck = &ShopifyDraftMediaCheck{Status: "unverified"}
 		}
 		readback, err := s.Store.ReadShopifyDraft(ctx, subject, view.binding, view.Shopify.ID, "")
 		if err != nil {
-			if expanded {
+			if expanded || view.ShopifyInventory != nil {
 				return view, nil
 			}
 			return view, record.ErrUnavailable
@@ -91,7 +94,15 @@ func (s *ShopifyStatusService) readAttempt(ctx context.Context, view Publication
 	if err != nil {
 		return view, err
 	}
-	readback, err := s.Store.ReadShopifyDraft(ctx, subject, view.binding, "", draft.SourceKey)
+	if draft.InitialInventory != nil && intent.Binding != view.binding {
+		return view, nil
+	}
+	var readback storeapp.ShopifyDraftReadback
+	if draft.InitialInventory != nil {
+		readback, err = s.Store.LookupInventoryDraft(ctx, subject, view.binding, draft.SourceKey)
+	} else {
+		readback, err = s.Store.ReadShopifyDraft(ctx, subject, view.binding, "", draft.SourceKey)
+	}
 	if err != nil {
 		return view, nil // The original attempt remains unknown unless the exact source is found.
 	}
@@ -110,6 +121,10 @@ func (s *ShopifyStatusService) readAttempt(ctx context.Context, view Publication
 		if readback.Product.Status == "DRAFT" {
 			view.ShopifyMediaCheck = s.checkDraftMedia(ctx, subject, view, saved)
 		}
+	}
+	if retained.ShopifyInventory != nil {
+		view.inventoryReceipt = &retained
+		view.ShopifyInventory = s.checkInitialStock(ctx, view, saved)
 	}
 	view.ShopifyAttemptStatus = submission.ExecutionSucceeded
 	return view, nil

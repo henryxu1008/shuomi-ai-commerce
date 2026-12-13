@@ -116,8 +116,11 @@ func (r UploadPlanInputs) ReadUploadPlanFacts(ctx context.Context, plan preparat
 			} else {
 				draft := saved.Shopify
 				facts.ShopifyConfirmation = &preparation.ShopifyUploadConfirmation{
-					ShopDomain: domain, Title: draft.Title, Description: description.PlainText(draft.DescriptionHTML, description.HTML),
+					InitialInventory: draft.InitialInventory, ShopDomain: domain, Title: draft.Title, Description: description.PlainText(draft.DescriptionHTML, description.HTML),
 					Currency: draft.Currency, Options: draft.Options, Variants: draft.Variants, Images: draft.Images,
+				}
+				if draft.InitialInventory != nil {
+					facts.ShopifyConfirmation.InitialInventoryHash = draft.InitialInventory.Hash()
 				}
 			}
 		}
@@ -350,4 +353,22 @@ func uploadPlanTikTokOutcome(v *submission.TikTokEffectReceipt) string {
 		return "asset_retained"
 	}
 	return ""
+}
+
+func (r UploadPlanInputs) VerifyInventoryPreview(ctx context.Context, plan preparation.UploadPlan, view preparation.UploadPlanItemView) error {
+	target := view.Facts.Target
+	reader, ok := r.ShopifyStore.(record.ShopifyInventoryStore)
+	if !ok || r.Application == nil || r.Application.Records == nil || !target.Valid() {
+		return record.ErrNotReady
+	}
+	saved, err := r.Application.Records.ReadTargetHead(ctx, plan.Owner, record.TargetIdentity(plan.Owner, target.SourceID, plan.Input.StoreID))
+	if err != nil || saved.ID != target.RecordID || saved.Revision != target.Revision || saved.Shopify == nil || saved.Shopify.InitialInventory == nil || saved.Shopify.InitialInventory.Hash() != view.Facts.ShopifyConfirmation.InitialInventoryHash || collection.Digest(saved.Merchant) != plan.StoreBindingHash {
+		return record.ErrConflict
+	}
+	expected := saved.Shopify.InitialInventory.Location
+	actual, err := reader.ShopifyLocation(ctx, plan.Owner, saved.Merchant, expected.ID, storecenter.ProductPurposeListingTarget)
+	if err != nil || actual != expected {
+		return record.ErrConflict
+	}
+	return nil
 }

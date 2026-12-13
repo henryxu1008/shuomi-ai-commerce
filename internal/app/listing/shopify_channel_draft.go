@@ -75,6 +75,20 @@ func (s *UploadService) loadOriginalShopifyDraft(ctx context.Context, scope coll
 		record.IsLocalTrial(saved) || collection.Digest(saved) != intent.RecordHash {
 		return shopifyChannelDraft{}, record.ErrConflict
 	}
+	if saved.Shopify == nil || !receipt.MatchesInventory(intent) || (receipt.ShopifyInventory != nil) != (saved.Shopify.InitialInventory != nil) {
+		return shopifyChannelDraft{}, record.ErrConflict
+	}
+	if inv := saved.Shopify.InitialInventory; inv != nil {
+		if inv.Hash() != intent.InitialInventoryHash {
+			return shopifyChannelDraft{}, record.ErrConflict
+		}
+		d := *saved.Shopify
+		d.InventoryIDs = receipt.InventoryIdentities(d)
+		if forWrite && len(d.InventoryIDs) == 0 {
+			return shopifyChannelDraft{}, record.ErrNotReady
+		}
+		saved.Shopify = &d
+	}
 	if !forWrite {
 		if _, err := s.source(ctx, scope, saved); err != nil {
 			return shopifyChannelDraft{}, err

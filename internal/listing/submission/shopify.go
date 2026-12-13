@@ -60,6 +60,9 @@ func PrepareShopifyDraftIntent(ctx context.Context, sourceProof preparation.Auth
 	intent := OfficialIntent{Key: key, Owner: scope, Kind: "publish", RecordID: saved.ID, RecordHash: collection.Digest(saved),
 		Source: source, Binding: saved.Merchant, Target: target, CreatedAt: saved.CreatedAt,
 		PayloadFingerprint: digestExecutionParts(target.Platform, target.StoreID, target.SubjectID, ShopifyDraftAction, string(raw))}
+	if saved.Shopify.InitialInventory != nil {
+		intent.InitialInventoryHash = saved.Shopify.InitialInventory.Hash()
+	}
 	intent.InputHash = OfficialIntentInputHash(intent)
 	if ValidateOfficialIntent(intent) != nil {
 		return OfficialIntentCommit{}, nil, ErrExecutionEvidenceRequired
@@ -91,14 +94,18 @@ func NewShopifyDraftCompletion(scope collection.Scope, saved record.TargetRecord
 	}
 	body.Kind, body.RecordID, body.ProductKey = "publish", saved.ID, saved.Source.Source.ProductKey
 	body.Shopify = &outcome
-	body.ResponseHash = collection.Digest(outcome)
+	if saved.Shopify == nil {
+		return OfficialCompletion{}, ErrExecutionEvidenceRequired
+	}
+	body.ShopifyInventory = inventoryEvidence(*saved.Shopify, outcome.InventoryIDs, false)
+	body.ResponseHash = body.shopifyResponseHash()
 	return sealOfficialCompletion(claim, body)
 }
 
 func validateShopifyReceipt(receipt OfficialReceipt) error {
 	target, err := ShopifyDraftTarget(receipt.Binding, receipt.ProductKey)
 	if err != nil || target != receipt.Target || receipt.Kind != "publish" || !collection.ValidID(receipt.RecordID) ||
-		receipt.Shopify == nil || !receipt.Shopify.Valid() || receipt.ResponseHash != collection.Digest(*receipt.Shopify) ||
+		receipt.Shopify == nil || !receipt.Shopify.Valid() || receipt.ResponseHash != receipt.shopifyResponseHash() ||
 		receipt.TikTok != nil || receipt.Walmart != nil || receipt.TemuProduct != nil || receipt.TemuImage != nil || receipt.Shelf != nil || receipt.Image != nil {
 		return ErrExecutionEvidenceRequired
 	}
@@ -123,6 +130,11 @@ func NewShopifyDraftResolution(intent OfficialIntent, saved record.TargetRecord,
 		Target: intent.Target, IntentKey: intent.Key, PayloadFingerprint: intent.PayloadFingerprint, Binding: intent.Binding,
 		Shopify: &outcome, ResponseHash: collection.Digest(outcome), ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
 	}
+	body.ShopifyInventory = inventoryEvidence(*saved.Shopify, nil, true)
+	if !body.MatchesInventory(intent) {
+		return OfficialResolution{}, ErrExecutionEvidenceRequired
+	}
+	body.ResponseHash = body.shopifyResponseHash()
 	body, err = cloneOfficialReceipt(body)
 	if err != nil || ValidateOfficialReceipt(body) != nil {
 		return OfficialResolution{}, ErrExecutionEvidenceRequired

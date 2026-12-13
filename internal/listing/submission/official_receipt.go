@@ -35,6 +35,7 @@ func ImageSubjectID(contentHash, site string, imageType int) (string, error) {
 // Record remains the payload owner, and the existing execution attempt remains
 // the sole owner of success / UNKNOWN / the stable target fence.
 type OfficialReceipt struct {
+	ShopifyInventory   *ShopifyInventoryProof             `json:"shopifyInventory,omitempty"`
 	ShopifyChannel     *ShopifyChannelEvidence            `json:"shopifyChannel,omitempty"`
 	ID                 string                             `json:"id"`
 	Owner              collection.Scope                   `json:"owner"`
@@ -136,6 +137,9 @@ func sealOfficialCompletion(claim ExecutionClaim, body OfficialReceipt) (Officia
 	return OfficialCompletion{claim: claim, receipt: copied, hash: collection.Digest(copied)}, nil
 }
 func ValidateOfficialReceipt(value OfficialReceipt) error {
+	if value.ShopifyInventory != nil && (value.Target.Platform != "shopify" || value.Kind != "publish" || value.ShopifyChannel != nil || value.Shopify == nil) {
+		return ErrExecutionEvidenceRequired
+	}
 	if !validExecutionAttemptID(value.ID) || value.Owner.Validate() != nil || !validOfficialBindingForTarget(value.Binding, value.Target) || !collection.ValidID(value.Target.StoreID) || !authidentity.IsBoundedIdentifier(value.IntentKey) ||
 		!isExecutionDigest(value.PayloadFingerprint) || !isExecutionDigest(value.ResponseHash) || value.Binding.OrganizationID != value.Owner.OrganizationID ||
 		value.Binding.StoreVersion < 1 || value.Binding.ConnectionRevision < 1 || !value.Binding.ValidApplication() || !isExecutionDigest(value.Binding.SupplierIdentityHash) || value.ObservedAt.IsZero() ||

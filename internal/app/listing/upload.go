@@ -47,6 +47,7 @@ type UploadKernel interface {
 	Expire(context.Context, submission.ExecutionScope, string) (submission.ExecutionAttempt, error)
 }
 type UploadDependencies struct {
+	ShopifyInventoryReady  func(context.Context) error
 	Sources                record.TargetExecutionSourceSelector
 	Products               record.EffectiveTargetProductReader
 	Assets                 record.ApprovedAssetReader
@@ -189,6 +190,9 @@ func (s *UploadService) channel(ctx context.Context, scope collection.Scope, sav
 // Upload is an activity use case. Original membership is supplied only by the
 // durable operation owner; live source and Store authorization are mandatory.
 func (s *UploadService) Upload(ctx context.Context, scope collection.Scope, key, recordID string) (UploadResult, error) {
+	return s.upload(ctx, scope, key, recordID, nil)
+}
+func (s *UploadService) upload(ctx context.Context, scope collection.Scope, key, recordID string, operation *preparation.Operation) (UploadResult, error) {
 	if s == nil || ctx == nil || scope.Validate() != nil || !collection.ValidID(key) || !collection.ValidID(recordID) {
 		return UploadResult{}, record.ErrInvalid
 	}
@@ -206,6 +210,14 @@ func (s *UploadService) Upload(ctx context.Context, scope collection.Scope, key,
 	}
 	if _, err = s.source(ctx, scope, saved); err != nil {
 		return UploadResult{}, err
+	}
+	if operation != nil {
+		i := operation.Input
+		if saved.Shopify == nil || saved.Shopify.InitialInventory == nil || saved.Merchant.Platform != storecenter.PlatformShopify || saved.Source.ID != i.SourceIDs[0] || saved.Merchant.StoreID != i.StoreID || saved.Revision != i.TargetApprovals[0].Revision || saved.ID != recordID || saved.Shopify.InitialInventory.Hash() != i.InitialInventoryHash || s.dependencies.ShopifyInventoryReady == nil || s.dependencies.ShopifyInventoryReady(ctx) != nil {
+			return UploadResult{}, record.ErrForbidden
+		}
+	} else if saved.Shopify != nil && saved.Shopify.InitialInventory != nil {
+		return UploadResult{}, record.ErrForbidden
 	}
 	if saved.Merchant.Platform == storecenter.PlatformShopify {
 		return s.uploadShopify(ctx, scope, key, saved)

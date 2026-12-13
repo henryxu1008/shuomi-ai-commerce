@@ -126,7 +126,21 @@ func (a *OperationActivities) process(ctx context.Context, in OperationExecution
 		if a.Uploader == nil {
 			return item, preparation.ErrUnavailable
 		}
-		uploaded, e := a.Uploader.Upload(ctx, op.Owner, key, item.RecordID)
+		var uploaded UploadResult
+		var e error
+		if op.Input.InitialInventoryHash != "" {
+			uploader, ok := a.Uploader.(*UploadService)
+			if !ok {
+				return item, preparation.ErrForbidden
+			}
+			verified, verifyErr := proof.InventoryUpload(ctx, item, key)
+			if verifyErr != nil {
+				return item, verifyErr
+			}
+			uploaded, e = uploader.upload(ctx, verified.Owner, key, item.RecordID, &verified)
+		} else {
+			uploaded, e = a.Uploader.Upload(ctx, op.Owner, key, item.RecordID)
+		}
 		if e != nil {
 			err = e
 			break

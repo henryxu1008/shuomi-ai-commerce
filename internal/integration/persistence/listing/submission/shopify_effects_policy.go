@@ -114,6 +114,17 @@ func (r *Repository) requireShopifyEffect(ctx context.Context, tx *gorm.DB, atte
 	if attempt.Target.Platform != "shopify" || attempt.Action != submission.ShopifyDraftAction {
 		return submission.ErrExecutionEvidenceRequired
 	}
+	if saved.Shopify == nil {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	if initial := saved.Shopify.InitialInventory; initial != nil {
+		enabled, e := shopifyguard.ProjectionEnabled(tx)
+		if e != nil || !enabled || intent.InitialInventoryHash != initial.Hash() {
+			return submission.ErrExecutionEvidenceRequired
+		}
+	} else if intent.InitialInventoryHash != "" {
+		return submission.ErrExecutionEvidenceRequired
+	}
 	_, raw, err := submission.ShopifyDraftPayload(saved)
 	if err != nil || !submission.ShopifyPayloadMatchesIntent(intent, raw) {
 		return submission.ErrExecutionEvidenceRequired

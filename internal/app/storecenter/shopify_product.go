@@ -6,6 +6,7 @@ import (
 
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
@@ -15,6 +16,10 @@ func (a *OfficialProductAccess) ShopifyProductBinding(ctx context.Context, subje
 }
 
 func (a *OfficialProductAccess) shopifyProductMaterial(ctx context.Context, subject storecenter.ProductExecutionSubject, storeID string) (storecenter.ShopifyBinding, MerchantBinding, error) {
+	return a.shopifyMaterial(ctx, subject, storeID, false)
+}
+
+func (a *OfficialProductAccess) shopifyMaterial(ctx context.Context, subject storecenter.ProductExecutionSubject, storeID string, inventory bool) (storecenter.ShopifyBinding, MerchantBinding, error) {
 	if a == nil || !a.applications.ShopifyConfigured() || ctx == nil {
 		return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
 	}
@@ -26,7 +31,26 @@ func (a *OfficialProductAccess) shopifyProductMaterial(ctx context.Context, subj
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	material, err := a.reader.ReadProductExecution(ctx, subject, storeID, a.authorization, a.now())
+	read := a.reader.ReadProductExecution
+	if inventory {
+		if subject.Purpose == storecenter.ProductPurposeListingTarget || subject.Purpose == storecenter.ProductPurposeShopifyDraftRead {
+			grants, ok := a.authorization.(interface {
+				AuthorizeExecution(context.Context, collection.Scope, string) error
+			})
+			scope := collection.Scope{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}
+			if !ok || grants.AuthorizeExecution(ctx, scope, collection.PermissionRead) != nil {
+				return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
+			}
+		}
+		reader, ok := a.reader.(interface {
+			ReadShopifyInventoryExecution(context.Context, storecenter.ProductExecutionSubject, string, storecenter.ProductExecutionAuthorizer, time.Time) (storecenter.ProductExecutionMaterial, error)
+		})
+		if !ok {
+			return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
+		}
+		read = reader.ReadShopifyInventoryExecution
+	}
+	material, err := read(ctx, subject, storeID, a.authorization, a.now())
 	if err != nil || material.Platform != storecenter.PlatformShopify || material.Shopify == nil || material.Shopify.AppID != a.applications.shopify.AppID {
 		return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
 	}
@@ -69,8 +93,22 @@ func shopifyDraftWire(draft shopify.Draft) wire.Draft {
 	for _, option := range draft.Options {
 		input.Options = append(input.Options, wire.DraftOption{Name: option.Name, Values: option.Values})
 	}
+	if draft.InitialInventory != nil {
+		input.InventoryLocation = draft.InitialInventory.Location.ID
+		for _, id := range draft.InventoryIDs {
+			input.InventoryIDs = append(input.InventoryIDs, wire.InventoryIdentity(id))
+		}
+	}
 	for _, variant := range draft.Variants {
 		input.Variants = append(input.Variants, wire.DraftVariant{SKU: variant.SKU, Price: variant.Price, Values: variant.Values, ImageIndex: variant.ImageIndex})
+		if draft.InitialInventory != nil {
+			for _, r := range draft.InitialInventory.Rows {
+				if r.SKU == variant.SKU {
+					input.Variants[len(input.Variants)-1].Available = &r.Quantity
+					break
+				}
+			}
+		}
 	}
 	for _, image := range draft.Images {
 		input.Images = append(input.Images, wire.DraftImage{URL: image.URL, Alt: image.Alt})
@@ -83,7 +121,11 @@ func (w *ShopifyDraftWrite) StageImages(ctx context.Context, contents [][]byte) 
 }
 
 func shopifyObservation(value wire.ProductObservation) shopify.ProductObservation {
-	return shopify.ProductObservation{ID: value.ID, Status: value.Status, Media: value.Media, MediaIncomplete: value.MediaIncomplete}
+	var ids []shopify.InventoryIdentity
+	for _, id := range value.InventoryIDs {
+		ids = append(ids, shopify.InventoryIdentity(id))
+	}
+	return shopify.ProductObservation{InventoryIDs: ids, ID: value.ID, Status: value.Status, Media: value.Media, MediaIncomplete: value.MediaIncomplete}
 }
 
 // VerifyShopifyDraftWrite checks original member and Store access again after
