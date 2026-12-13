@@ -119,7 +119,7 @@ it("checks one Shopify draft and its exact shop, variations, price and images be
   options:[{name:"颜色",values:["蓝色"]}],variants:[{sku:"BLUE-01",price:"12.50",values:["蓝色"]}],
   images:[{url:"https://example.com/approved.jpg",alt:"蓝色商品正面"}],
  };
- state.stores.mockResolvedValue({items:[{id:store,name:"Shopify 测试店",platform:"shopify",recordStatus:"active",connectionStatus:"connected",serviceStatus:"active"}],pagination:{page:1,pageSize:100,total:1}});
+ state.stores.mockResolvedValue({items:[{id:store,name:"Shopify 测试店",platform:"shopify",recordStatus:"active",connectionStatus:"connected",serviceStatus:"pending_activation"}],pagination:{page:1,pageSize:100,total:1}});
  state.stages.mockResolvedValue({items:[{sourceId:source,stage:"waiting"},{sourceId:second,stage:"waiting"}],total:2,batchTotal:2,counts:{all:2,waiting:2,missing:0,ready:0,review:0,uploaded:0}});
  state.detail.mockImplementation(async (_auth,id)=>({source:{id,source:{kind:"own",productKey:id,version:1}},product:{title:id===source?"第一件商品":"第二件商品"},images:[]}));
  state.target.mockResolvedValue(undefined);
@@ -131,6 +131,7 @@ it("checks one Shopify draft and its exact shop, variations, price and images be
  state.items.mockResolvedValue({items:[]});
  render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
 
+ expect(await screen.findByRole("option",{name:"Shopify 测试店 · Shopify · 已连接"})).toBeInTheDocument();
  const first = await screen.findByRole("checkbox",{name:"选择 第一件商品"});
  const other = screen.getByRole("checkbox",{name:"选择 第二件商品"});
  await userEvent.click(first);

@@ -18,7 +18,7 @@ func (a *Application) ReadSelectedShopifyDraft(ctx context.Context, sourceID, st
 	if err != nil {
 		return PublicationView{}, err
 	}
-	original, err := a.ShopifyChannel.Upload.loadOriginalShopifyDraft(ctx, scope, sourceID, storeID, receiptID, false)
+	original, err := a.ShopifyChannel.Upload.loadOriginalShopifyDraft(ctx, scope, sourceID, storeID, receiptID, storecenter.ProductPurposeShopifyDraftRead)
 	if err != nil {
 		return PublicationView{}, err
 	}
@@ -61,7 +61,7 @@ func (a *Application) ReadShopifyDraftOperation(ctx context.Context, operationID
 	if _, err := upload.source(ctx, scope, saved); err != nil {
 		return PublicationView{}, err
 	}
-	binding, err := upload.dependencies.ShopifyStores.Binding(ctx, scope, storeID, storecenter.ProductPurposeStatus)
+	binding, err := upload.dependencies.ShopifyStores.Binding(ctx, scope, storeID, storecenter.ProductPurposeShopifyDraftRead)
 	if err != nil {
 		return PublicationView{}, err
 	}

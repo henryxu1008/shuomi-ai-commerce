@@ -28,7 +28,7 @@ type ShopifyStatusService struct {
 func (s *ShopifyStatusService) read(ctx context.Context, view PublicationView) (PublicationView, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	subject := shopifyProductSubject(view.shopifyScope, storecenter.ProductPurposeStatus)
+	subject := shopifyProductSubject(view.shopifyScope, storecenter.ProductPurposeShopifyDraftRead)
 	if view.Shopify != nil {
 		saved, _ := s.Records.ReadTargetRecord(ctx, view.shopifyScope, view.RecordID)
 		expanded := expandedShopifyMediaRecord(view, saved)
@@ -62,7 +62,7 @@ func (s *ShopifyStatusService) read(ctx context.Context, view PublicationView) (
 }
 
 func (s *ShopifyStatusService) readAttempt(ctx context.Context, view PublicationView, attempt submission.ExecutionAttempt) (PublicationView, error) {
-	subject := shopifyProductSubject(view.shopifyScope, storecenter.ProductPurposeStatus)
+	subject := shopifyProductSubject(view.shopifyScope, storecenter.ProductPurposeShopifyDraftRead)
 	scope := submission.ExecutionScope{OrganizationID: view.shopifyScope.OrganizationID}
 	view.ShopifyAttemptID, view.ShopifyAttemptStatus = attempt.AttemptID, attempt.Status
 	var err error
