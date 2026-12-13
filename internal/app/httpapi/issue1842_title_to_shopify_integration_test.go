@@ -50,7 +50,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Run("0", func(t *testing.T) {
 				testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
@@ -148,6 +148,11 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}}
 	shop := &titleListingStore{binding: binding, window: storeapp.ShopifyChannelWindow{Channel: wire.OnlineStorePublication{
 		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
+	if strings.Contains(t.Name(), "/first-isolated-draft/") {
+		shop.firstDraft = newFirstShopifyDraftFixture(t, ctx, ownerDB, scope)
+		shop.binding = shop.firstDraft.binding
+		binding = shop.binding
+	}
 	unused := titleListingUnused{}
 	inventory := titleListingAssets{}
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{Sources: sources, Products: effective, Assets: inventory, Rules: unused,
@@ -165,6 +170,10 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	require.NoError(t, err)
 	listing := &listingapp.Application{ShopifyChannel: service, Preparations: preparations, Sources: sources, Operations: operations, Authorization: authority,
 		Products: effective, Records: targets, TargetMerchants: shop, Uploader: uploader, PublicationReceipts: official}
+	if shop.firstDraft != nil {
+		listing.ShopifyStatus = &listingapp.ShopifyStatusService{Store: shop.firstDraft.access, Attempts: effects,
+			Kernel: kernel, Intents: official, Resolutions: official, Records: targets, Assets: inventory}
+	}
 	listing.Targets, err = record.NewTargetService(record.TargetDependencies{ShopifyStores: shop, Sources: sources, Products: effective, Assets: inventory,
 		Rules: unused, Records: targets, Images: unused, Authorizer: authority})
 	require.NoError(t, err)
@@ -386,6 +395,10 @@ func (f *titleToShopifyFixture) correctMissingVariantOption(t *testing.T, server
 
 func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Server, conversation, item string, adopted listingapp.AdoptedSourceContent) {
 	t.Helper()
+	var usage firstDraftUsageSnapshot
+	if f.shop.firstDraft != nil {
+		usage = f.firstDraftUsageBeforeListing(t)
+	}
 	source := titleListingSourceMessage(t, server, conversation, item)
 	f.checkContentReviewPage(t, server, conversation, source, adopted.ApplyReceiptID)
 	path := workbenchChatBase + "/" + conversation + "/listing/messages/" + source.ID
@@ -525,6 +538,10 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	var prepared messageListingView
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/plan", uuid.NewString(), plan, http.StatusOK), &prepared))
 	require.NotEmpty(t, prepared.PlanID)
+	if f.shop.firstDraft != nil {
+		f.checkFirstShopifyDraft(t, server, path, prepared.PlanID, plan, rulesInput, adopted.Title, wantSKUs, prices, usage)
+		return
+	}
 	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
 	var planPreview struct{ Hash string }
 	previewPath := listinghttp.ListingBasePath + "/upload-plans/" + prepared.PlanID + "/preview"
@@ -724,15 +741,25 @@ type titleListingStore struct {
 	active, published, revealActivation, revealPublication bool
 	rejectPublicationPreflight                             bool
 	readDenied                                             atomic.Bool
+	firstDraft                                             *firstShopifyDraftFixture
 }
 
-func (s *titleListingStore) Binding(context.Context, collection.Scope, string, string) (storecenter.ProductMerchantBinding, error) {
+func (s *titleListingStore) Binding(ctx context.Context, scope collection.Scope, storeID, purpose string) (storecenter.ProductMerchantBinding, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.Binding(ctx, scope, storeID, purpose)
+	}
 	return s.binding, nil
 }
-func (s *titleListingStore) ShopifyPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error) {
+func (s *titleListingStore) ShopifyPlanDomain(ctx context.Context, scope collection.Scope, binding storecenter.ProductMerchantBinding) (string, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.ShopifyPlanDomain(ctx, scope, binding)
+	}
 	return "example.myshopify.com", nil
 }
-func (s *titleListingStore) VerifyDraftWrite(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (listingapp.ShopifyDraftWriter, error) {
+func (s *titleListingStore) VerifyDraftWrite(ctx context.Context, scope collection.Scope, binding storecenter.ProductMerchantBinding) (listingapp.ShopifyDraftWriter, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.VerifyDraftWrite(ctx, scope, binding)
+	}
 	return s, nil
 }
 func (s *titleListingStore) StartDeadline() time.Time { return time.Now().Add(5 * time.Second) }
@@ -798,7 +825,10 @@ func (a titleListingAuth) AuthorizeOperationExecution(_ context.Context, op prep
 	}
 	return nil
 }
-func (s *titleListingStore) ReadTargetMerchant(_ context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
+func (s *titleListingStore) ReadTargetMerchant(ctx context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.ShopifyTargetBinding(ctx, scope, store)
+	}
 	if scope.OrganizationID != s.binding.OrganizationID || store != s.binding.StoreID {
 		return storecenter.ProductMerchantBinding{}, preparation.ErrForbidden
 	}
