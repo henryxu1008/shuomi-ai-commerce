@@ -42,8 +42,8 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     });
   }, [refetchTask, historyReadAt]);
   useEffect(() => {
-    if (opened && outsidePage) verifyOriginalTask();
-  }, [opened, outsidePage, verifyOriginalTask]);
+    if (opened && outsidePage && !recheckingHistory) verifyOriginalTask();
+  }, [opened, outsidePage, recheckingHistory, verifyOriginalTask]);
   const task = taskQuery.data?.task;
   const taskReadable = !taskQuery.isError && task?.projectionAvailable && !task.scopeUnavailable && !task.historyUnavailable &&
     task.id === taskId && task.proposalId === proposalId && task.conversationId === conversationId &&
@@ -68,7 +68,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     return <p role="status">原任务暂无可查看的商品审核记录。</p>;
   }
   const recoveryOnly = outsidePage || Boolean(heldReview && taskUnverified);
-  const checkingOriginalTask = (outsidePage || heldReview) && taskUnverified;
+  const checkingOriginalTask = !recheckingHistory && (outsidePage || heldReview) && taskUnverified;
   const retryOriginalTask = checkingOriginalTask && !taskQuery.isFetching && !liveSessionMatches;
   return <section aria-label="商品建议审核" className={styles.messageReview}>
     {!outsidePage && <Button type="button" variant="ghost" disabled={locked} onClick={() => setOpened(false)}>收起商品建议</Button>}
