@@ -412,9 +412,9 @@ type offlineImageExecutor struct {
 func (offlineImageExecutor) GenerateSlot(context.Context, imageagent.SlotExecutionInput) (imageagent.SlotGeneratedOutput, error) {
 	return imageagent.SlotGeneratedOutput{}, imageagent.ErrCommandBlocked
 }
-func offlineImageQuotes() (publicImagePlanningTestQuotes, imageagent.GenerationProviderMetadata) {
+func offlineImageQuotes(routeBinding string) (publicImagePlanningTestQuotes, imageagent.GenerationProviderMetadata) {
 	binding := aicapability.ScopedCommandID("uc-", "offline-desk", credential.PlatformOwner, "admin", "flare")
-	route := imageagent.ImageRouteSelection{BindingID: routeconfig.PlatformGRSaiProductImageBinding, RevisionID: strings.Repeat("d", 64)}
+	route := imageagent.ImageRouteSelection{BindingID: routeBinding, RevisionID: strings.Repeat("d", 64)}
 	m := imageagent.GenerationProviderMetadata{Provider: "grsai", Model: aicapability.GRSaiFlareProductImageModel, Protocol: aicapability.GRSaiProductImageProtocol,
 		BillingMode: aicapability.ModelPlatformPoints, ConnectionID: binding, ConfiguredMaximumReferences: 3, RouteReference: routeconfig.PlatformGRSaiProductImageRouteReference(binding),
 		CredentialReference: "offline-flare-fixture", ConfigurationVersion: route.RevisionID, PromptVersion: imageagent.ImageSetSchema, PriceVersion: "offline-flare-tariff", Points: 13_000_000,
@@ -423,8 +423,19 @@ func offlineImageQuotes() (publicImagePlanningTestQuotes, imageagent.GenerationP
 			Channel: aicapability.GRSaiPlatformImageChannel, UsageVersion: aicapability.GRSaiImageCountV1, Rates: aicapability.OfficialModelRates{OutputImagePerItem: 130_000}},
 			BoundEvidenceVersion: aicapability.GRSaiProductImageProtocol,
 			UsageBound:           aicapability.BillableModelUsage{MappingVersion: aicapability.GRSaiImageCountV1, Complete: true, OutputImageItems: 1}}}
-	return publicImagePlanningTestQuotes{options: []imageagent.ImageGenerationOption{{Route: &route, UnitVersion: aicapability.AIPointMicrounitV1}},
-		quotes: map[imageagent.ImageRouteSelection]imageagent.ImageGenerationQuote{route: m.ImageQuote()}}, m
+	optionRoute := route
+	availableQuotes := map[imageagent.ImageRouteSelection]imageagent.ImageGenerationQuote{route: m.ImageQuote()}
+	if routeBinding == routeconfig.PlatformGRSaiAutoFillBinding {
+		optionRoute = imageagent.ImageRouteSelection{BindingID: routeconfig.PlatformGRSaiProductImageBinding, RevisionID: strings.Repeat("c", 64)}
+		manual := m
+		manual.ConnectionID = aicapability.ScopedCommandID("uc-", "offline-manual-flare", credential.PlatformOwner, "admin", "flare")
+		manual.RouteReference = routeconfig.PlatformGRSaiProductImageRouteReference(manual.ConnectionID)
+		manual.CredentialReference = "offline-manual-only"
+		manual.ConfigurationVersion = optionRoute.RevisionID
+		availableQuotes[optionRoute] = manual.ImageQuote()
+	}
+	return publicImagePlanningTestQuotes{options: []imageagent.ImageGenerationOption{{Route: &optionRoute, UnitVersion: aicapability.AIPointMicrounitV1}},
+		quotes: availableQuotes}, m
 }
 
 type offlineImageDeliveryStorage struct{ objects *chain1ObjectStore }
@@ -509,21 +520,26 @@ func (f *offlineImageChain) newGeneration(commercial *gorm.DB, repo imageagent.R
 func TestProductImageOfflineFullDeliveryFromFirstHTTPAuthorization(t *testing.T) {
 	address := offlineImageTemporalAddress(t)
 	t.Run("enterprise selects current publications", func(t *testing.T) {
-		runOfflineProductImageDelivery(t, address, "org-image-selected", true, false)
+		runOfflineProductImageDelivery(t, address, "org-image-selected", true, false, routeconfig.PlatformGRSaiProductImageBinding)
 	})
 	t.Run("enterprise uses platform defaults", func(t *testing.T) {
-		runOfflineProductImageDelivery(t, address, "org-image-default", false, false)
+		runOfflineProductImageDelivery(t, address, "org-image-default", false, false, routeconfig.PlatformGRSaiProductImageBinding)
 	})
 }
 
 func TestProductImageOfflineSharedPayerThroughOriginalWorker(t *testing.T) {
 	address := offlineImageTemporalAddress(t)
-	runOfflineProductImageDelivery(t, address, "org-image-shared-payer", true, true)
+	runOfflineProductImageDelivery(t, address, "org-image-shared-payer", true, true, routeconfig.PlatformGRSaiProductImageBinding)
 }
 
 func TestProductImageOfflineEnterprisePurposeDefaultsThroughOriginalWorker(t *testing.T) {
 	address := offlineImageTemporalAddress(t)
-	runOfflineProductImageDelivery(t, address, "org-image-purpose-default", false, true)
+	runOfflineProductImageDelivery(t, address, "org-image-purpose-default", false, true, routeconfig.PlatformGRSaiProductImageBinding)
+}
+
+func TestProtectedFlareFromProductDetailsThroughOriginalWorker(t *testing.T) {
+	address := offlineImageTemporalAddress(t)
+	runOfflineProductImageDelivery(t, address, "org-image-auto-fill", false, true, routeconfig.PlatformGRSaiAutoFillBinding)
 }
 
 func offlineImageTemporalAddress(t *testing.T) string {
@@ -536,10 +552,15 @@ func offlineImageTemporalAddress(t *testing.T) string {
 	return address
 }
 
-func runOfflineProductImageDelivery(t *testing.T, address, organization string, explicitSelection, shared bool) {
+func runOfflineProductImageDelivery(t *testing.T, address, organization string, explicitSelection, shared bool, fillBinding string) {
 	t.Helper()
 	ctx := t.Context()
-	db, _ := commercialPostgres(t, "postgres:17-alpine")
+	var db *gorm.DB
+	if fillBinding == routeconfig.PlatformGRSaiAutoFillBinding {
+		db = isolatedFlarePostgres(t)
+	} else {
+		db, _ = commercialPostgres(t, "postgres:17-alpine")
+	}
 	require.NoError(t, workstore.InstallSchema(db))
 	require.NoError(t, aistore.AutoMigrateInvocationLedger(db))
 	require.NoError(t, db.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz").Error)
@@ -577,7 +598,7 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 	source := asset.SourceSelectionRequest{ContextKind: asset.ImageDeliveryCollectionSource, ItemID: uuid.NewString(), OriginalPublicationID: "publication", OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1, TargetPlatform: "product"}
 	fixture := newOfflineImageChain(t, organization, source)
 	route := newOfflineVisionRoute()
-	quotes, metadata := offlineImageQuotes()
+	quotes, metadata := offlineImageQuotes(fillBinding)
 	require.NoError(t, installHTTPChannelFixture(db))
 	require.NoError(t, routestore.InstallSchema(ctx, db))
 	selectionRepo, err := routestore.New(db)
@@ -589,7 +610,7 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 			Text:           &route.policy.Profile},
 		SingleFill: routeconfig.ModelQualification{OrganizationID: organization, Ready: true, Model: metadata.Model,
 			ProfileVersion: metadata.ConfigurationVersion,
-			Reference:      routeconfig.ModelBindingReference{ID: routeconfig.PlatformGRSaiProductImageBinding, Version: "fixture-fill-v1"},
+			Reference:      routeconfig.ModelBindingReference{ID: fillBinding, Version: "fixture-fill-v1"},
 			Image:          &routeconfig.ImageProfile{ConnectionID: metadata.ConnectionID, ConfigurationVersion: metadata.ConfigurationVersion}},
 	}
 	selectionCatalog := &offlineImagePurposeCatalog{}
@@ -843,9 +864,37 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 			intent, _, err := aiworkbench.DecodeImageTaskIntent(created.ExecutionRequest)
 			require.NoError(t, err)
 			require.Equal(t, aiworkbench.AutonomousImageTaskIntentVersion, intent.Version)
+			require.Equal(t, routeconfig.PlatformGRSaiProductImageBinding, intent.Autonomous.Route.BindingID)
 			require.Zero(t, fixture.vision.Load())
 			require.Zero(t, fixture.sends.Load())
 		})
+	}
+	if fillBinding == routeconfig.PlatformGRSaiAutoFillBinding && !t.Run("withdrawn platform auto fill stops cold product authorization", func(t *testing.T) {
+		policy := fixture.runtime.sharedImagePlanningPolicy
+		fixture.runtime.imagePurposeConsumer, fixture.runtime.sharedImagePlanningPolicy = false, nil
+		selectionCatalog.autoFillConfigured.Store(true)
+		planningQueue.failBeforeStart.Store(true)
+		defer func() {
+			fixture.runtime.imagePurposeConsumer, fixture.runtime.sharedImagePlanningPolicy = true, policy
+			selectionCatalog.autoFillConfigured.Store(false)
+			planningQueue.failBeforeStart.Store(false)
+			planningQueue.unsubmitted.Store(nil)
+		}()
+		denied := start
+		denied.TaskKey = uuid.NewString()
+		response := request(http.MethodPost, "/start", denied)
+		require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
+		require.Nil(t, planningQueue.unsubmitted.Load(), response.Body.String())
+		var tasks int64
+		require.NoError(t, db.Table("ai_workbench.business_tasks").
+			Where("organization_id = ? AND owner_user_id = ? AND execution_request_key = ?", organization, identity.UserID, denied.TaskKey).
+			Count(&tasks).Error)
+		require.Zero(t, tasks)
+		require.Zero(t, fixture.vision.Load())
+		require.Zero(t, fixture.sends.Load())
+		assertOfflineImageDebits(t, db, organization, 0, 0)
+	}) {
+		t.FailNow()
 	}
 	if !t.Run("missing image purpose consumer closes new authorizations", func(t *testing.T) {
 		selectionCatalog.consumerReady.Store(false)
@@ -977,6 +1026,7 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 		}
 	}
 	require.NotNil(t, run.Plan.Set)
+	require.Equal(t, &imageagent.ImageRouteSelection{BindingID: fillBinding, RevisionID: metadata.ConfigurationVersion}, run.Plan.Set.Route)
 	require.NotNil(t, run.Plan.Set.Autonomous)
 	require.Equal(t, task.ID, run.Plan.Set.Autonomous.TaskID)
 	require.Equal(t, task.ExecutionRequestDigest, run.Plan.Set.Autonomous.IntentDigest)
@@ -1334,9 +1384,14 @@ func assertOfflineImageTaskActions(t *testing.T, db *gorm.DB, task, authorizatio
 
 type offlineImagePurposeCatalog struct {
 	httpSharedCatalogFixture
-	current atomic.Pointer[routeconfig.ImagePurposePair]
+	current            atomic.Pointer[routeconfig.ImagePurposePair]
+	autoFillConfigured atomic.Bool
 	// Test availability of the trusted consumer independently of publication changes.
 	consumerReady atomic.Bool
+}
+
+func (c *offlineImagePurposeCatalog) HasDedicatedGRSaiAutoFill(context.Context) (bool, error) {
+	return c.autoFillConfigured.Load(), nil
 }
 
 func (c *offlineImagePurposeCatalog) QualifiedImagePurposePair(_ context.Context, org string) (routeconfig.ImagePurposePair, error) {

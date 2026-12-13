@@ -49,7 +49,7 @@ func (s Scope) Valid() bool {
 		return false
 	}
 	if s.OrganizationID == credential.PlatformOwner {
-		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() || s == PlatformProductImagePlanningDefaultScope() || s == BailianStoreRouteChoiceApprovalScope() || s == BailianAcquisitionTitleScope() || s == PlatformTextDefaultScope() {
+		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() || s == PlatformGRSaiAutoFillScope() || s == PlatformProductImagePlanningDefaultScope() || s == BailianStoreRouteChoiceApprovalScope() || s == BailianAcquisitionTitleScope() || s == PlatformTextDefaultScope() {
 			return true
 		}
 		if digest, ok := strings.CutPrefix(s.Capability, bailianVerificationPrefix); ok {
@@ -173,6 +173,7 @@ type Payload struct {
 	PlatformProductImagePlanningDefault *PlatformProductImageDefault     `json:"platformProductImagePlanningDefault,omitempty"`
 	BailianVerification                 *BailianVerification             `json:"bailianVerification,omitempty"`
 	PlatformGRSaiProductImage           *PlatformProductImageDefault     `json:"platformGRSaiProductImage,omitempty"`
+	PlatformGRSaiAutoFill               *PlatformProductImageDefault     `json:"platformGRSaiAutoFill,omitempty"`
 	PlatformProductImageDefault         *PlatformProductImageDefault     `json:"platformProductImageDefault,omitempty"`
 	PlatformChannel                     *PlatformChannel                 `json:"platformChannel,omitempty"`
 	PlatformPrices                      *PlatformPricesSnapshot          `json:"platformPrices,omitempty"`

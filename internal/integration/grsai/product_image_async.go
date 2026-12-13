@@ -67,6 +67,12 @@ func (*ProductImageDispatchDiagnostic) Unwrap() error { return errProductImageOu
 // StartProductImage sends a single POST. The caller must persist the original
 // dispatch claim first and durably record the returned ID before any lookup.
 func (c *Client) StartProductImage(ctx context.Context, prompt string, sources ...[]byte) (string, error) {
+	return c.StartAuthorizedProductImage(ctx, nil, prompt, sources...)
+}
+
+// StartAuthorizedProductImage checks the original send authority after all
+// local preparation and before the single POST. A rejection cannot have sent.
+func (c *Client) StartAuthorizedProductImage(ctx context.Context, authorize func(context.Context) error, prompt string, sources ...[]byte) (string, error) {
 	if !c.productImageConfigured() || ctx == nil || strings.TrimSpace(prompt) == "" || len(prompt) > 16<<10 || !utf8.ValidString(prompt) ||
 		len(sources) == 0 || len(sources) > c.cfg.MaximumProductImageReferences {
 		return "", ErrProductImagePreflight
@@ -107,6 +113,14 @@ func (c *Client) StartProductImage(ctx context.Context, prompt string, sources .
 	defer cancel()
 	if ctx.Err() != nil {
 		return "", ErrProductImagePreflight
+	}
+	if authorize != nil {
+		if err := authorize(ctx); err != nil {
+			return "", err
+		}
+		if ctx.Err() != nil {
+			return "", ErrProductImagePreflight
+		}
 	}
 	response, diagnostic := c.readProductImageResponse(ctx, http.MethodPost, c.cfg.SubmitURL+"/v1/api/generate", bytes.NewReader(body))
 	if diagnostic.Stage != "" {

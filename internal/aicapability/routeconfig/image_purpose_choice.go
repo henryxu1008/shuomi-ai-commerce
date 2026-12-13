@@ -71,7 +71,7 @@ func (s *SharedModelService) qualifiedImagePurposePair(ctx context.Context, org 
 	if err != nil {
 		return ImagePurposePair{}, err
 	}
-	if pair.Planning.Reference.ID != PlatformProductImagePlanningDefaultBinding || pair.SingleFill.Reference.ID != PlatformGRSaiProductImageBinding {
+	if pair.Planning.Reference.ID != PlatformProductImagePlanningDefaultBinding || !IsPlatformGRSaiImageBinding(pair.SingleFill.Reference.ID) {
 		return ImagePurposePair{}, ErrNeedsConfiguration
 	}
 	for _, q := range []ModelQualification{pair.Planning, pair.SingleFill} {

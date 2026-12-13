@@ -79,7 +79,7 @@ func (r *autonomousImageRuntime) checkImagePurposeRoutes(ctx context.Context, or
 	}
 	pair, err := r.imagePurposes.ResolveImagePurposePair(ctx, org)
 	if err != nil || pair.Planning.Text == nil || pair.Planning.Reference.ID != d.PlatformProductImagePlanningDefaultBinding ||
-		pair.SingleFill.Reference.ID != d.PlatformGRSaiProductImageBinding ||
+		!d.IsPlatformGRSaiImageBinding(pair.SingleFill.Reference.ID) ||
 		fill != (imageagent.ImageRouteSelection{BindingID: pair.SingleFill.Reference.ID, RevisionID: pair.SingleFill.ProfileVersion}) {
 		return aiworkbench.ErrUnavailable
 	}

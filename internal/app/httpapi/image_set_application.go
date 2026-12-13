@@ -79,6 +79,14 @@ type productImagePolicies struct {
 	d.SharedCategoryReader
 	d.ProductImageDefaultReader
 	d.PlatformGRSaiProductImageReader
+	autoFill d.PlatformGRSaiAutoFillReader
+}
+
+func (p productImagePolicies) ReadPlatformGRSaiAutoFill(ctx context.Context, org string) (d.ModelQualification, string, error) {
+	if p.autoFill == nil {
+		return d.ModelQualification{}, "", d.ErrNeedsConfiguration
+	}
+	return p.autoFill.ReadPlatformGRSaiAutoFill(ctx, org)
 }
 
 func (p productImagePolicies) ReadOwnedProductImages(ctx context.Context, org string) ([]d.OwnedProductImageOption, error) {

@@ -13,6 +13,7 @@ const platformProductImageDefaultCapability = "ai.models.platform-product-image-
 const PlatformProductImagePlanningDefaultBinding = "platform-product-image-planning-default"
 const PlatformProductImageDefaultBinding = "platform-product-image-default"
 const PlatformGRSaiProductImageBinding = "platform-product-image-grsai"
+const PlatformGRSaiAutoFillBinding = "platform-product-image-grsai-auto-fill"
 
 func PlatformGRSaiProductImageRouteReference(connectionID string) string {
 	digest := sha256.Sum256([]byte(connectionID))
@@ -34,15 +35,27 @@ func IsPlatformProductImageRouteReference(reference string) bool {
 }
 
 func IsPlatformProductImageBinding(binding string) bool {
-	return binding == PlatformProductImageDefaultBinding || binding == PlatformGRSaiProductImageBinding
+	return binding == PlatformProductImageDefaultBinding || IsPlatformGRSaiImageBinding(binding)
+}
+
+func IsPlatformGRSaiImageBinding(binding string) bool {
+	return binding == PlatformGRSaiProductImageBinding || binding == PlatformGRSaiAutoFillBinding
 }
 
 type PlatformGRSaiProductImageReader interface {
 	ReadPlatformGRSaiProductImage(ctx context.Context, org string) (ModelQualification, string, error)
 }
 
+type PlatformGRSaiAutoFillReader interface {
+	ReadPlatformGRSaiAutoFill(ctx context.Context, org string) (ModelQualification, string, error)
+}
+
 func PlatformGRSaiProductImageScope() Scope {
 	return Scope{OrganizationID: credential.PlatformOwner, Capability: "ai.models.platform-product-image-grsai-option"}
+}
+
+func PlatformGRSaiAutoFillScope() Scope {
+	return Scope{OrganizationID: credential.PlatformOwner, Capability: "ai.models.platform-product-image-grsai-auto-fill"}
 }
 
 type ProductImageDefaultReader interface {
@@ -85,6 +98,8 @@ func (p Payload) PublishedProductImage(scope Scope) *PlatformProductImageDefault
 		return p.PlatformProductImagePlanningDefault
 	case PlatformGRSaiProductImageScope():
 		return p.PlatformGRSaiProductImage
+	case PlatformGRSaiAutoFillScope():
+		return p.PlatformGRSaiAutoFill
 	case PlatformProductImageDefaultScope():
 		return p.PlatformProductImageDefault
 	default:
