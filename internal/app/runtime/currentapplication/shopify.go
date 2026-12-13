@@ -22,6 +22,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
+// PEM encoding of Shopify's largest supported RSA key needs more than the
+// shared limit for ordinary Store credentials.
+const maxShopifySigningKeyBytes = 16 * 1024
+
 type ShopifyConfig struct {
 	ApplicationGID         string `json:"applicationGid"`
 	ClientID               string `json:"clientId"`
@@ -263,7 +267,7 @@ func (c *ShopifyConfig) prepare(ctx context.Context, registry *storeapp.Official
 	if err != nil {
 		return nil, err
 	}
-	pemBytes, err := readOfficialPrivateFile(ctx, c.SigningKey)
+	pemBytes, err := readOfficialPrivateFileBounded(ctx, c.SigningKey, maxShopifySigningKeyBytes)
 	if err != nil {
 		return nil, err
 	}

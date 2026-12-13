@@ -2,12 +2,19 @@ package currentapplication
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -45,5 +52,56 @@ func TestShopifySigningKeyFileLoadsBothPKCS8KeyTypes(t *testing.T) {
 				t.Fatal("accepted data after the private key")
 			}
 		})
+	}
+}
+
+func TestShopifyConfigPreparesWithRS256CredentialFile(t *testing.T) {
+	dir := t.TempDir()
+	if runtime.GOOS == "windows" {
+		current, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command("icacls", dir, "/inheritance:r", "/grant:r",
+			"*"+current.Uid+":(OI)(CI)(F)", "*S-1-5-18:(OI)(CI)(F)", "*S-1-5-32-544:(OI)(CI)(F)").CombinedOutput(); err != nil {
+			t.Fatalf("set private fixture ACL: %v: %s", err, output)
+		}
+	}
+	writePrivate := func(name string, contents []byte) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, contents, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 3072)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signingKey := writePrivate("signing.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	cfg := ShopifyConfig{
+		ApplicationGID: "gid://shopify/App/1", ClientID: "fixture-client",
+		InstallURL: "https://admin.shopify.com/fixture", CallbackURL: "https://localhost:37544/api/shopify/callback",
+		ClientSecret: writePrivate("client", []byte("fixture-client-secret")),
+		PairingKey:   writePrivate("pairing", []byte(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)))),
+		PairingKeyID: "fixture-pairing", SigningKey: signingKey, SigningKeyID: "fixture-signing",
+		StartedInstallation: true,
+	}
+	ctx := context.Background()
+	registry, err := cfg.prepare(ctx, nil, false, nil)
+	if err != nil || registry == nil {
+		t.Fatalf("Shopify RS256 startup preparation failed: %v", err)
+	}
+	if _, err := readOfficialPrivateFile(ctx, signingKey); err == nil {
+		t.Fatal("the ordinary Store credential file limit admitted a large signing key")
+	}
+	oversized := writePrivate("oversized-signing.pem", bytes.Repeat([]byte{'x'}, maxShopifySigningKeyBytes+1))
+	if _, err := readOfficialPrivateFileBounded(ctx, oversized, maxShopifySigningKeyBytes); err == nil {
+		t.Fatalf("expected oversized signing file to fail before parsing: %v", err)
 	}
 }
