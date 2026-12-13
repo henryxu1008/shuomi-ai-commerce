@@ -1413,6 +1413,13 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 			return aiworkbench.PreparedTask{}, err
 		}
 		if command.DirectContentAccepted() {
+			field, err := x.workbench.store.ClaimedListingCopyProposal(ctx, p.Scope, p.WorkbenchContextRef, p.ID, p.Digest, key)
+			if err != nil {
+				return aiworkbench.PreparedTask{}, err
+			}
+			if field != nil {
+				return x.prepareTask(ctx, *field, key, true, false)
+			}
 			if !command.MatchesDirectContentProposal(p) {
 				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 			}

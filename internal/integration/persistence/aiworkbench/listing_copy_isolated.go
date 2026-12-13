@@ -378,31 +378,64 @@ func listingCopyTaskComplete(ctx context.Context, task aiworkbench.BusinessTask,
 	return run.State.Phase == agent.HumanReviewRequired && run.State.StopReason != agent.StopModelUnknown, nil
 }
 
+// ClaimedListingCopyProposal resolves the frozen field from the original
+// execution key. A nil result means there is no isolated plan. Once a plan
+// exists, a mismatched or unclaimed field is an error, including the anchor.
+func (s *Store) ClaimedListingCopyProposal(ctx context.Context, scope aiworkbench.Scope, ref agent.WorkbenchContextRef,
+	proposalID, proposalDigest, key string,
+) (*aiworkbench.ExecutionProposal, error) {
+	if !s.isolatedListingCopy || ref.Absent() {
+		return nil, nil
+	}
+	if ctx == nil || !validScope(scope) || !ref.Valid() || !validKey(proposalID) || !validDigest(proposalDigest) || !validKey(key) {
+		return nil, aiworkbench.ErrProposalStale
+	}
+	row, err := readListingCopyConfirmation(s.db.WithContext(ctx), scope, ref, proposalID, proposalDigest, key)
+	if err != nil || row.ID == "" {
+		return nil, err
+	}
+	field := proposal(row)
+	return &field, nil
+}
+
 func listingCopyConfirmation(tx *gorm.DB, scope aiworkbench.Scope, p proposalRow, key string) (bool, error) {
-	ref := p.WorkbenchContextRef
-	plan, err := readListingCopyPlan(tx, scope, p.ConversationID, ref.CommandKey)
+	row, err := readListingCopyConfirmation(tx, scope, *p.WorkbenchContextRef, p.ID, p.Digest, key)
+	return row.ID != "", err
+}
+
+func readListingCopyConfirmation(tx *gorm.DB, scope aiworkbench.Scope, ref agent.WorkbenchContextRef,
+	proposalID, digest, key string,
+) (proposalRow, error) {
+	plan, err := readListingCopyPlan(tx, scope, ref.ConversationID, ref.CommandKey)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
+		return proposalRow{}, nil
 	}
 	if err != nil {
-		return false, err
+		return proposalRow{}, err
 	}
 	for index, field := range plan.Fields {
-		if field.ProposalID != p.ID {
+		if field.ProposalID != proposalID {
 			continue
 		}
-		if field.ProposalDigest != p.Digest || field.ExecutionKey != key {
-			return false, aiworkbench.ErrProposalStale
+		if field.ProposalDigest != digest || field.ExecutionKey != key {
+			return proposalRow{}, aiworkbench.ErrProposalStale
 		}
 		var claim listingCopyClaimRow
 		if err := tx.Where("organization_id=? AND actor_id=? AND command_key=? AND position=? AND is_claim",
 			scope.OrganizationID, scope.ActorID, plan.CommandKey, index).Take(&claim).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return false, aiworkbench.ErrProposalStale
+				return proposalRow{}, aiworkbench.ErrProposalStale
 			}
-			return false, err
+			return proposalRow{}, err
 		}
-		return true, nil
+		row, err := readListingCopyProposal(tx, plan, field)
+		if err != nil {
+			return proposalRow{}, err
+		}
+		if *row.WorkbenchContextRef != ref {
+			return proposalRow{}, aiworkbench.ErrProposalStale
+		}
+		return row, nil
 	}
-	return false, aiworkbench.ErrProposalStale
+	return proposalRow{}, aiworkbench.ErrProposalStale
 }

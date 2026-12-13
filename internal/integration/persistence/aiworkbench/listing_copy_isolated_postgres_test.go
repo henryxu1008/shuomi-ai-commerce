@@ -23,26 +23,7 @@ import (
 
 func installIsolatedListingCopyFixture(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	require.NoError(t, db.Exec(`
-		CREATE TABLE ai_workbench.isolated_listing_copy_plans (
-			organization_id text NOT NULL, actor_id text NOT NULL, conversation_id uuid NOT NULL, command_key uuid NOT NULL,
-			version text NOT NULL, subject jsonb NOT NULL, language text NOT NULL, selling_points_count int NOT NULL,
-			fields jsonb NOT NULL,
-			PRIMARY KEY (organization_id,actor_id,command_key),
-			FOREIGN KEY (organization_id,actor_id,conversation_id,command_key)
-				REFERENCES ai_workbench.commands (organization_id,actor_id,conversation_id,idempotency_key)
-		);
-		CREATE TABLE ai_workbench.isolated_listing_copy_claims (
-			organization_id text NOT NULL, actor_id text NOT NULL, command_key uuid NOT NULL,
-			position int NOT NULL CHECK (position BETWEEN 0 AND 2), action_key uuid NOT NULL,
-			continuation boolean NOT NULL, is_claim boolean NOT NULL,
-			PRIMARY KEY (organization_id,actor_id,action_key),
-			FOREIGN KEY (organization_id,actor_id,command_key)
-				REFERENCES ai_workbench.isolated_listing_copy_plans (organization_id,actor_id,command_key)
-		);
-		CREATE UNIQUE INDEX isolated_listing_copy_one_claim
-			ON ai_workbench.isolated_listing_copy_claims (organization_id,actor_id,command_key,position) WHERE is_claim;
-	`).Error)
+	require.NoError(t, InstallListingCopyIntegrationFixture(db))
 }
 
 func listingCopyFixtureProfile(t *testing.T, selling bool) []byte {
