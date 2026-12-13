@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm";
 import { Table } from "@/components/ui/table";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useInfiniteQuery,useQuery,useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -38,7 +38,7 @@ import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel} from "./chat-listing-panel";
 import {ChatMessageListing} from "./chat-message-listing";
 import {ChatTaskOrigin} from "./chat-task-origin";
-import {ChatProposalReview} from "./chat-proposal-review";
+import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
@@ -508,7 +508,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string}>();
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
   const [pending, setPending] = useState(false);
-  const [reviewLocked, setReviewLocked] = useState(false);
+  const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
+  const reviewLocked = Boolean(lockedReview);
+  const setReviewLocked = useCallback((anchor: ChatReviewAnchor, locked: boolean) => {
+    setLockedReview(current => locked ? anchor : current?.taskId === anchor.taskId ? undefined : current);
+  }, []);
   const [error, setError] = useState("");
   const overviewKey = `ai-workbench:store-overview:${JSON.stringify([scope.userId,scope.organizationId,id])}`;
   const [pendingOverview,setPendingOverview]=useState<string|null>(null);
@@ -595,6 +599,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     : [];
   const proposalSourceMessageId = proposalSource.length===1 && proposalSource[0].Author==="USER" &&
     proposalSource[0].ConversationID===id ? proposalSource[0].ID : undefined;
+  const reviewAnchor = canOpenProductReview ? lockedReview ??
+    (activeProposal?.confirmedTaskId && proposalSourceMessageId ? {
+      proposalId:activeProposal.id, taskId:activeProposal.confirmedTaskId, sourceMessageId:proposalSourceMessageId,
+    } : undefined) : undefined;
   const pendingConfirmationId = projectAvailable ? Object.keys(confirmReceipts).find(proposalId =>
     confirmReceipts[proposalId]?.pending && !isPrivateConfirmation(proposalId) &&
     (proposalId !== activeProposal?.id || !activeProposal.confirmedTaskId)) : undefined;
@@ -1146,12 +1154,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
       </div> : <p>{item.Content}</p>:null}
-      {proposalSourceMessageId === item.ID ? <>
-        {activeProposalCard}
-        {canOpenProductReview && activeProposal?.confirmedTaskId && <ChatProposalReview key={activeProposal.confirmedTaskId} scope={scope}
-            authorizationKey={authorizationKey} conversationId={id} proposalId={activeProposal.id}
-            taskId={activeProposal.confirmedTaskId} sourceMessageId={item.ID} locked={reviewLocked} onLocked={setReviewLocked} />}
-      </> : null}
+      {proposalSourceMessageId === item.ID ? activeProposalCard : null}
+      {reviewAnchor?.sourceMessageId === item.ID ? <ChatProposalReview key={reviewAnchor.taskId} scope={scope}
+        authorizationKey={authorizationKey} conversationId={id} anchor={reviewAnchor} locked={reviewLocked} onLocked={setReviewLocked}
+        recheckingHistory={!historyProjectionFresh || detail.isFetching} /> : null}
       {latestFailure?.messageId === item.ID && <p role="status">{textFailureMessage(latestFailure.feedback, false)}</p>}
       {Boolean(item.imageCount)&&<div className="flex flex-wrap gap-2" aria-label="消息图片">
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}

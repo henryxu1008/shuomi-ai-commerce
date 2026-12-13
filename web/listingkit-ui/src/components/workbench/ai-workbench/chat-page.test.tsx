@@ -42,7 +42,14 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
 
-it.each([true, false])("reads the original Review by task identity, without guessing from matching reply text (%s)", async (linked) => {
+it.each([
+  {result:"linked"},
+  {result:"different proposal"},
+  {result:"session expired", status:401, code:"AUTHENTICATION_REQUIRED", notice:"登录状态已失效"},
+  {result:"access revoked", status:403, code:"ORGANIZATION_ACCESS_REVOKED", notice:"当前企业访问已撤销"},
+  {result:"organization changed", status:409, code:"ORGANIZATION_CONTEXT_CHANGED", notice:"企业上下文已变化"},
+  {result:"unknown response", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实"},
+])("reads the original Review by task identity, without guessing from matching reply text ($result)", async ({result,status,code,notice}) => {
   const taskId = "22222222-2222-4222-8222-222222222222";
   const reviewId = "12345678-1234-4234-8234-123456789abc";
   const reply = {ConversationID:conversationId, Author:"ASSISTANT", Content:"同一段回复", CreatedAt:conversation.CreatedAt};
@@ -52,22 +59,52 @@ it.each([true, false])("reads the original Review by task identity, without gues
     {...reply, ID:"55555555-5555-4555-8555-555555555555", Sequence:3},
   ];
   const product = { ...conversation, businessScope:{version:"workbench-scope-v1", kind:"general"} };
+  let anotherTabSentMessage = false;
   fixture.request.mockImplementation(async ({route}) => route === "task-read" ? {task:{
-    id:taskId, proposalId:linked ? operationId : reviewId, conversationId, kind:"product.title.optimize", reviewId,
+    id:taskId, proposalId:result === "different proposal" ? reviewId : operationId, conversationId, kind:"product.title.optimize", reviewId,
     projectionAvailable:true, chatOrigin:{messageId:messages[0].ID, before:2},
-  }} : {conversation:product, messages, proposals:[{id:operationId, digest:"a".repeat(64), kind:"product.title.optimize", sourceSequence:1,
+  }} : {conversation:product, messages:anotherTabSentMessage ? [...messages,{...messages[0],
+    ID:"66666666-6666-4666-8666-666666666666", Sequence:4, Content:"另一标签页的新消息"}] : messages,
+    proposals:[{id:operationId, digest:"a".repeat(64), kind:"product.title.optimize", sourceSequence:1,
     confirmedTaskId:taskId, goalSummary:"原标题方案", humanReviewRequired:true, detailsAvailable:true, titleProfileReady:true, executionAuthorized:true}], before:""});
-  const fetchReview = vi.fn(async (url: string) => new Response(JSON.stringify(
-    url.startsWith("/api/product/text-proposals/") ? titleProposalFixture() : {},
-  ), {headers:{"Content-Type":"application/json"}}));
+  const writes: (string | null)[] = [];
+  const fetchReview = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/decisions") && status) {
+      writes.push(new Headers(init?.headers).get("Idempotency-Key"));
+      if (status === 502 && writes.length === 2) return Response.json({...titleProposalFixture(), state:"accepted", revision:"2"});
+      return Response.json({code, message:"Review response", requestId:"", fieldErrors:[], outcome:status === 502 ? "unknown" : "not_sent"},{status});
+    }
+    return Response.json(url.startsWith("/api/product/text-proposals/") ? titleProposalFixture() : {});
+  });
+  if (notice) fixture.context.permissions.push("listingkit.admin.write");
   vi.stubGlobal("fetch", fetchReview);
   try {
     render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
     const source = (await screen.findByText("核对原标题")).parentElement!;
+    expect(within(source).getByRole("link", {name:"查看已确认任务"})).toHaveAttribute("href", `/workbench/ai/tasks/${taskId}`);
     fireEvent.click(within(source).getByRole("button", {name:"查看商品建议"}));
-    if (linked) {
+    if (result !== "different proposal") {
       expect(await within(source).findByText("Suggested title")).toBeVisible();
       expect(fetchReview).toHaveBeenCalledWith(`/api/product/text-proposals/${reviewId}`, expect.objectContaining({method:"GET"}));
+      if (notice) {
+        fireEvent.click(within(source).getByRole("button",{name:"接受提案"}));
+        expect(await within(source).findByText(notice)).toBeVisible();
+        expect(within(source).queryByRole("button",{name:"接受提案"})).not.toBeInTheDocument();
+        expect(writes).toHaveLength(1);
+        if (status === 502) {
+          anotherTabSentMessage = true;
+          await act(async () => window.dispatchEvent(new Event("focus")));
+          expect(await screen.findByText("另一标签页的新消息")).toBeVisible();
+          expect(screen.getByRole("button",{name:/^刷新$/})).toBeDisabled();
+          const recover = await within(source).findByRole("button",{name:"核实本次操作"});
+          await waitFor(()=>expect(recover).toBeEnabled());
+          fireEvent.click(recover);
+          await waitFor(()=>expect(writes).toEqual([expect.any(String),writes[0]]));
+          await waitFor(()=>expect(screen.getByRole("button",{name:/^刷新$/})).toBeEnabled());
+        } else {
+          expect(within(source).queryByText("Suggested title")).not.toBeInTheDocument();
+        }
+      }
     } else {
       expect(await within(source).findByText("当前无法在会话中查看商品建议，请打开原任务。")).toBeVisible();
       expect(fetchReview.mock.calls.some(([url]) => url.startsWith("/api/product/text-proposals/"))).toBe(false);
@@ -75,8 +112,10 @@ it.each([true, false])("reads the original Review by task identity, without gues
     for (const message of screen.getAllByText("同一段回复")) {
       expect(within(message.parentElement!.parentElement!).queryByText("Suggested title")).not.toBeInTheDocument();
     }
-    expect(within(source).getByRole("link", {name:"查看已确认任务"})).toHaveAttribute("href", `/workbench/ai/tasks/${taskId}`);
-  } finally { vi.unstubAllGlobals(); }
+  } finally {
+    if (notice) fixture.context.permissions.pop();
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each(["exact", "other ID", "other conversation", "wrong sequence", "hidden scope"] as const)(

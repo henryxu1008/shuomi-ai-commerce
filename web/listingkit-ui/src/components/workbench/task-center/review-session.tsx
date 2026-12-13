@@ -24,6 +24,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
 }) {
   const [read, setRead] = useState(0);
   const queryClient = useQueryClient();
+  const [accessError, setAccessError] = useState<unknown>();
   const [writeError, setWriteError] = useState<unknown>();
   const [pending, setPending] = useState(false);
   const [uncertain, setUncertain] = useState(false);
@@ -36,7 +37,12 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); operation.current = undefined; }; }, []);
   useEffect(() => { if (query.isError && denied(query.error)) onDenied(query.error); }, [query.isError, query.error, onDenied]);
   const data = query.data && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
-  function reread() { if (writing.current) return; if (!uncertain) setWriteError(undefined); setRead((old) => old + 1); }
+  function reread() {
+    if (writing.current) return;
+    setAccessError(undefined);
+    if (!uncertain) setWriteError(undefined);
+    setRead((old) => old + 1);
+  }
   async function submit(intent: Intent) {
     if (writing.current || interactionLocked) return;
     writing.current = true; operation.current = intent; setPending(true); onLocked(true); setWriteError(undefined);
@@ -50,10 +56,13 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
     } catch (error) {
       if (!mounted.current) return;
       if (denied(error)) {
-        operation.current = undefined;
         if(error instanceof ProductTitleReviewError&&error.status===403&&["permission_denied","PERMISSION_DENIED"].includes(error.code)){
+          operation.current = undefined;
           setUncertain(false);onLocked(false);setWriteError(error);void query.refetch();return;
         }
+        if (!uncertain) operation.current = undefined;
+        setAccessError(error);
+        onLocked(uncertain);
         onDenied(error); return;
       }
       const unknown = uncertain || !(error instanceof ProductTitleReviewError) || error.outcome === "unknown";
@@ -70,8 +79,10 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
     void submit({ kind: "apply", request: { organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: { expected_revision: data.revision } } });
   }
   const conflict = writeError && ["stale_product_version", "operation_conflict"].includes(errorCode(writeError)) && !uncertain;
+  const authorityError = accessError || (query.isError && denied(query.error) ? query.error : undefined);
+  if (authorityError) return <ReviewError error={authorityError} recover={reread} />;
   return <>
-    {uncertain ? <ConsoleState kind="error" title="结果待核实"><p>请求可能已经提交。重新读取未看到回执也不能证明没有提交。只能显式核实本次操作。</p><Button variant="outline" disabled={pending || query.isFetching} onClick={() => { if (operation.current) void submit(operation.current); }}>核实本次操作</Button></ConsoleState> : null}
+    {uncertain ? <ConsoleState kind="error" title="结果待核实"><p>请求可能已经提交。重新读取未看到回执也不能证明没有提交。只能显式核实本次操作。</p><Button variant="outline" disabled={pending || query.isFetching || interactionLocked} onClick={() => { if (operation.current) void submit(operation.current); }}>核实本次操作</Button></ConsoleState> : null}
     {pending ? <p role="status" className="my-4 text-sm">正在提交；停止等待不撤销服务器事实。<Button variant="outline" onClick={() => abort.current?.abort()}>停止等待</Button></p> : null}
     <Button variant="outline" className="mt-3" disabled={pending || query.isFetching} onClick={reread}>重新读取当前状态</Button>
     {query.isPending || query.isFetching ? <ConsoleState kind="loading" title="正在读取提案详情">重新校验访问权限和当前修订。</ConsoleState>

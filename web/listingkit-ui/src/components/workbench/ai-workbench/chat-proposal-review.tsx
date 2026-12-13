@@ -10,14 +10,20 @@ import styles from "./chat-page.module.css";
 
 const noop = () => {};
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, proposalId, taskId, sourceMessageId, locked, onLocked }: {
-  scope: AIScope; authorizationKey: string; conversationId: string; proposalId: string; taskId: string; sourceMessageId: string;
+export type ChatReviewAnchor = { proposalId: string; taskId: string; sourceMessageId: string };
+
+export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, onLocked }: {
+  scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
   locked: boolean;
-  onLocked: (locked: boolean) => void;
+  recheckingHistory: boolean;
+  onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
 }) {
+  const { proposalId, taskId, sourceMessageId } = anchor;
   const { roles, permissions } = useWorkbenchContext();
   const [opened, setOpened] = useState(false);
-  const unlock = useCallback(() => onLocked(false), [onLocked]);
+  const setLocked = useCallback((locked: boolean) => onLocked({ proposalId, taskId, sourceMessageId }, locked),
+    [onLocked, proposalId, taskId, sourceMessageId]);
+  const unlock = useCallback(() => setLocked(false), [setLocked]);
   useEffect(() => unlock, [unlock]);
   const taskQuery = useQuery({
     queryKey: ["chat-proposal-review", scope.userId, scope.organizationId, authorizationKey, conversationId, proposalId, taskId, sourceMessageId],
@@ -37,7 +43,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, pr
     <Button type="button" variant="ghost" disabled={locked} onClick={() => setOpened(false)}>收起商品建议</Button>
     <ProposalSession key={task.reviewId} proposalId={task.reviewId} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
-      onLocked={onLocked} onDenied={unlock} onChanged={noop}
+      interactionLocked={recheckingHistory} onLocked={setLocked} onDenied={noop} onChanged={noop}
       acceptsProposal={proposal => {
         if (proposal.policy === "title-review-v1") return task.kind === "product.title.optimize";
         const selection = proposal.content.selection;
