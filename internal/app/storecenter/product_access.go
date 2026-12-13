@@ -56,7 +56,8 @@ func NewOfficialProductAccess(reader storecenter.ProductExecutionReader, authori
 // ReadTargetMerchantBinding selects the native contract using current Store
 // material. Provider failures never select another platform or merchant mode.
 func (a *OfficialProductAccess) ReadTargetMerchantBinding(ctx context.Context, subject storecenter.ProductExecutionSubject, storeID string) (MerchantBinding, error) {
-	if a == nil || ctx == nil || ctx.Err() != nil || subject.Purpose != storecenter.ProductPurposeRules {
+	if a == nil || ctx == nil || ctx.Err() != nil ||
+		(subject.Purpose != storecenter.ProductPurposeRules && subject.Purpose != storecenter.ProductPurposeListingTarget) {
 		return MerchantBinding{}, ErrProductAccessChanged
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -65,9 +66,11 @@ func (a *OfficialProductAccess) ReadTargetMerchantBinding(ctx context.Context, s
 	if err != nil {
 		return MerchantBinding{}, ErrProductAccessChanged
 	}
-	switch material.Platform {
-	case storecenter.PlatformShopify:
+	if material.Platform == storecenter.PlatformShopify {
 		return a.ShopifyProductBinding(ctx, subject, storeID)
+	}
+	subject.Purpose = storecenter.ProductPurposeRules
+	switch material.Platform {
 	case storecenter.PlatformWalmart:
 		h, e := a.AuthorizeWalmartRules(ctx, subject, storeID, nil)
 		if e != nil {

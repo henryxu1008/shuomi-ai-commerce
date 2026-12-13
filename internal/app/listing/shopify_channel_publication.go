@@ -226,7 +226,7 @@ func (s *ShopifyChannelPublicationService) Result(ctx context.Context, scope col
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	original, err := s.Upload.loadOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID, false)
+	original, err := s.Upload.loadOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID, storecenter.ProductPurposeStatus)
 	if err != nil {
 		return ShopifyChannelResult{}, err
 	}
@@ -262,7 +262,7 @@ func (s *ShopifyChannelPublicationService) ReadRequestResult(ctx context.Context
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	original, err := s.Upload.loadOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID, false)
+	original, err := s.Upload.loadOriginalShopifyDraft(ctx, scope, in.SourceID, in.StoreID, in.ReceiptID, storecenter.ProductPurposeStatus)
 	if err != nil {
 		return ShopifyChannelResult{}, err
 	}

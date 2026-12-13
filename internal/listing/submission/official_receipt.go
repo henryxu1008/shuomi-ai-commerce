@@ -138,7 +138,8 @@ func sealOfficialCompletion(claim ExecutionClaim, body OfficialReceipt) (Officia
 func ValidateOfficialReceipt(value OfficialReceipt) error {
 	if !validExecutionAttemptID(value.ID) || value.Owner.Validate() != nil || !validOfficialBindingForTarget(value.Binding, value.Target) || !collection.ValidID(value.Target.StoreID) || !authidentity.IsBoundedIdentifier(value.IntentKey) ||
 		!isExecutionDigest(value.PayloadFingerprint) || !isExecutionDigest(value.ResponseHash) || value.Binding.OrganizationID != value.Owner.OrganizationID ||
-		value.Binding.StoreVersion < 1 || value.Binding.ConnectionRevision < 1 || !value.Binding.ValidApplication() || !isExecutionDigest(value.Binding.SupplierIdentityHash) || value.Binding.ServiceExpiresAt.IsZero() || value.ObservedAt.IsZero() {
+		value.Binding.StoreVersion < 1 || value.Binding.ConnectionRevision < 1 || !value.Binding.ValidApplication() || !isExecutionDigest(value.Binding.SupplierIdentityHash) || value.ObservedAt.IsZero() ||
+		(value.Binding.ServiceExpiresAt.IsZero() && !shopifyDraftMayHaveNoServicePeriod(value.Target, value.Kind, value.ShopifyChannel != nil)) {
 		return ErrExecutionEvidenceRequired
 	}
 	if value.Shelf != nil || value.Kind == "shelf_on" {

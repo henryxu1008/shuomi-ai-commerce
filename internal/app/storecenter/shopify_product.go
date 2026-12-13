@@ -15,8 +15,13 @@ func (a *OfficialProductAccess) ShopifyProductBinding(ctx context.Context, subje
 }
 
 func (a *OfficialProductAccess) shopifyProductMaterial(ctx context.Context, subject storecenter.ProductExecutionSubject, storeID string) (storecenter.ShopifyBinding, MerchantBinding, error) {
-	if a == nil || !a.applications.ShopifyConfigured() || ctx == nil ||
-		(subject.Purpose != storecenter.ProductPurposeRules && subject.Purpose != storecenter.ProductPurposePublish && subject.Purpose != storecenter.ProductPurposeStatus && subject.Purpose != storecenter.ProductPurposeShopifyChannel) {
+	if a == nil || !a.applications.ShopifyConfigured() || ctx == nil {
+		return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
+	}
+	switch subject.Purpose {
+	case storecenter.ProductPurposeRules, storecenter.ProductPurposePublish, storecenter.ProductPurposeStatus, storecenter.ProductPurposeShopifyChannel,
+		storecenter.ProductPurposeListingTarget, storecenter.ProductPurposeShopifyDraftWrite, storecenter.ProductPurposeShopifyDraftRead:
+	default:
 		return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -38,7 +43,7 @@ func (a *OfficialProductAccess) shopifyProductMaterial(ctx context.Context, subj
 
 // ShopifyPlanDomain returns the approved installation's shop domain without contacting Shopify.
 func (a *OfficialProductAccess) ShopifyPlanDomain(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding) (string, error) {
-	if subject.Purpose != storecenter.ProductPurposeRules {
+	if subject.Purpose != storecenter.ProductPurposeRules && subject.Purpose != storecenter.ProductPurposeListingTarget {
 		return "", ErrProductAccessChanged
 	}
 	value, current, err := a.shopifyProductMaterial(ctx, subject, expected.StoreID)
@@ -84,7 +89,7 @@ func shopifyObservation(value wire.ProductObservation) shopify.ProductObservatio
 // VerifyShopifyDraftWrite checks original member and Store access again after
 // the exact installation was verified. A Listing send permit is still required.
 func (a *OfficialProductAccess) VerifyShopifyDraftWrite(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding) (*ShopifyDraftWrite, error) {
-	if subject.Purpose != storecenter.ProductPurposePublish {
+	if subject.Purpose != storecenter.ProductPurposeShopifyDraftWrite {
 		return nil, ErrProductAccessChanged
 	}
 	value, binding, err := a.shopifyProductMaterial(ctx, subject, expected.StoreID)
@@ -135,7 +140,7 @@ func (a *OfficialProductAccess) ReadNewShopifyDraftMedia(ctx context.Context, su
 }
 
 func (a *OfficialProductAccess) ReadShopifyDraft(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, productID, sourceKey string) (ShopifyDraftReadback, error) {
-	if subject.Purpose != storecenter.ProductPurposeStatus || (productID == "") == (sourceKey == "") {
+	if subject.Purpose != storecenter.ProductPurposeShopifyDraftRead || (productID == "") == (sourceKey == "") {
 		return ShopifyDraftReadback{}, ErrProductAccessChanged
 	}
 	value, binding, err := a.shopifyProductMaterial(ctx, subject, expected.StoreID)

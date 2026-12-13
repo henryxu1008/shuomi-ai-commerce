@@ -156,10 +156,13 @@ func (a OrganizationExecutionAuthorizer) AuthorizeImageSource(ctx context.Contex
 func (a OrganizationExecutionAuthorizer) AuthorizeProductExecution(ctx context.Context, subject storecenter.ProductExecutionSubject) (storecenter.ProductExecutionAuthorization, error) {
 	scope := collection.Scope{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}
 	permissions := []string{preparation.PermissionRead, authz.PermissionWorkbenchStoreRead}
+	canWrite := false
 	switch subject.Purpose {
-	case storecenter.ProductPurposeRules, storecenter.ProductPurposeStatus:
-	case storecenter.ProductPurposePublish, storecenter.ProductPurposeImage, storecenter.ProductPurposeShelfOn, storecenter.ProductPurposeShopifyChannel:
+	case storecenter.ProductPurposeRules, storecenter.ProductPurposeStatus, storecenter.ProductPurposeListingTarget, storecenter.ProductPurposeShopifyDraftRead:
+	case storecenter.ProductPurposePublish, storecenter.ProductPurposeImage, storecenter.ProductPurposeShelfOn, storecenter.ProductPurposeShopifyChannel,
+		storecenter.ProductPurposePlannedUpload, storecenter.ProductPurposeShopifyDraftWrite:
 		permissions = append(permissions, collection.PermissionRead, preparation.PermissionManage, preparation.PermissionSubmit)
+		canWrite = true
 	default:
 		return storecenter.ProductExecutionAuthorization{}, storecenter.ErrNotFound
 	}
@@ -179,7 +182,6 @@ func (a OrganizationExecutionAuthorizer) AuthorizeProductExecution(ctx context.C
 			return storecenter.ProductExecutionAuthorization{}, storecenter.ErrNotFound
 		}
 	}
-	canWrite := subject.Purpose == storecenter.ProductPurposePublish || subject.Purpose == storecenter.ProductPurposeImage || subject.Purpose == storecenter.ProductPurposeShelfOn || subject.Purpose == storecenter.ProductPurposeShopifyChannel
 	return storecenter.ProductExecutionAuthorization{Allowed: true, Access: storecenter.StoreMemberAccess{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID, Administrator: a.Permissions.IsTenantAdmin("", roles), CanWrite: canWrite}}, nil
 }
 
@@ -215,6 +217,11 @@ func (a OperationExecutionAuthorization) AuthorizeOperationExecution(ctx context
 	purpose := storecenter.ProductPurposeRules
 	if op.Input.Action == preparation.OperationUpload {
 		purpose = storecenter.ProductPurposePublish
+		// The public operation endpoint cannot attach a plan. Only the original
+		// single-item plan may reach Shopify's draft-only upload preflight.
+		if op.Input.PlanID != "" && len(op.Input.SourceIDs) == 1 && len(op.Input.TargetApprovals) == 1 {
+			purpose = storecenter.ProductPurposePlannedUpload
+		}
 	}
 	material, err := a.Stores.ReadProductExecution(ctx, storecenter.ProductExecutionSubject{OrganizationID: op.Owner.OrganizationID, ActorID: op.Owner.ActorID, MemberID: op.Owner.MemberID, Purpose: purpose}, op.Input.StoreID, a.OrganizationExecutionAuthorizer, time.Now())
 	if errors.Is(err, storecenter.ErrNotFound) {

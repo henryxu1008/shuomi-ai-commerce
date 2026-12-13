@@ -155,7 +155,8 @@ func ValidateOfficialIntent(value OfficialIntent) error {
 	if value.Target.Platform == "amazon" {
 		return validateAmazonIntent(value)
 	}
-	if value.Amazon != nil || !isExecutionDigest(value.Binding.SupplierIdentityHash) || value.Binding.ServiceExpiresAt.IsZero() {
+	if value.Amazon != nil || !isExecutionDigest(value.Binding.SupplierIdentityHash) ||
+		(value.Binding.ServiceExpiresAt.IsZero() && !shopifyDraftMayHaveNoServicePeriod(value.Target, value.Kind, value.ShopifyChannel != nil)) {
 		return ErrExecutionEvidenceRequired
 	}
 	if value.Shelf != nil || value.Kind == "shelf_on" {

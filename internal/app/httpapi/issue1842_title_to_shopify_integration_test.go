@@ -164,7 +164,11 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	require.NoError(t, err)
 	operations, err := preparation.NewOperationService(preparations, collections, operationsRepo)
 	require.NoError(t, err)
-	operations, err = operations.WithExecution(authority)
+	var operationAuthority preparation.OperationExecutionAuthorizer = authority
+	if shop.firstDraft != nil {
+		operationAuthority = shop.firstDraft.operationAuthority
+	}
+	operations, err = operations.WithExecution(operationAuthority)
 	require.NoError(t, err)
 	plansRepo, err := prepstore.NewUploadPlanRepository(ctx, db)
 	require.NoError(t, err)
@@ -208,6 +212,17 @@ func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 			r.Path == listinghttp.ListingBasePath+"/shopify-channel/preview" ||
 			r.Path == listinghttp.ListingBasePath+"/target-rules" || r.Path == listinghttp.ListingBasePath+"/sources/:source_id/targets/:store_id" {
 			selected = append(selected, r)
+		}
+		if f.shop.firstDraft != nil {
+			switch r.Path {
+			case listinghttp.ListingBasePath + "/upload-plans", listinghttp.ListingBasePath + "/upload-plans/:plan_id/continue",
+				listinghttp.ListingBasePath + "/upload-plans/:plan_id/commands/:key",
+				listinghttp.ListingBasePath + "/sources/:source_id/publications/:store_id/status",
+				listinghttp.ListingBasePath + "/sources/:source_id/publications/:store_id/status/:receipt_id":
+				if r.Method == http.MethodPost || strings.Contains(r.Path, "/publications/") || strings.Contains(r.Path, "/commands/") {
+					selected = append(selected, r)
+				}
+			}
 		}
 	}
 	return selected
@@ -535,13 +550,13 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	require.Equal(t, beforeCounts, afterCounts, "late losing request creates no records")
 	plan := preparation.UploadPlanInput{PreparationID: transferred.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID,
 		SourceIDs: []string{transferred.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
+	if f.shop.firstDraft != nil {
+		f.checkFirstShopifyDraft(t, server, plan, rulesInput, adopted.Title, wantSKUs, prices, usage)
+		return
+	}
 	var prepared messageListingView
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/plan", uuid.NewString(), plan, http.StatusOK), &prepared))
 	require.NotEmpty(t, prepared.PlanID)
-	if f.shop.firstDraft != nil {
-		f.checkFirstShopifyDraft(t, server, path, prepared.PlanID, plan, rulesInput, adopted.Title, wantSKUs, prices, usage)
-		return
-	}
 	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
 	var planPreview struct{ Hash string }
 	previewPath := listinghttp.ListingBasePath + "/upload-plans/" + prepared.PlanID + "/preview"
@@ -756,6 +771,12 @@ func (s *titleListingStore) ShopifyPlanDomain(ctx context.Context, scope collect
 	}
 	return "example.myshopify.com", nil
 }
+func (s *titleListingStore) ShopifyDraftPlanDomain(ctx context.Context, scope collection.Scope, binding storecenter.ProductMerchantBinding) (string, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.ShopifyDraftPlanDomain(ctx, scope, binding)
+	}
+	return s.ShopifyPlanDomain(ctx, scope, binding)
+}
 func (s *titleListingStore) VerifyDraftWrite(ctx context.Context, scope collection.Scope, binding storecenter.ProductMerchantBinding) (listingapp.ShopifyDraftWriter, error) {
 	if s.firstDraft != nil {
 		return s.firstDraft.execution.VerifyDraftWrite(ctx, scope, binding)
@@ -827,7 +848,7 @@ func (a titleListingAuth) AuthorizeOperationExecution(_ context.Context, op prep
 }
 func (s *titleListingStore) ReadTargetMerchant(ctx context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
 	if s.firstDraft != nil {
-		return s.firstDraft.execution.ShopifyTargetBinding(ctx, scope, store)
+		return (listingapp.OfficialTargetMerchantStore{Access: s.firstDraft.access}).ReadTargetMerchant(ctx, scope, store)
 	}
 	if scope.OrganizationID != s.binding.OrganizationID || store != s.binding.StoreID {
 		return storecenter.ProductMerchantBinding{}, preparation.ErrForbidden

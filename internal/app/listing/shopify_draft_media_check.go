@@ -53,6 +53,7 @@ func (s *ShopifyStatusService) checkDraftMedia(ctx context.Context, subject stor
 		}
 		hashes = append(hashes, digest)
 	}
+	subject.Purpose = storecenter.ProductPurposeStatus
 	evidence, err := s.Store.ReadNewShopifyDraftMedia(ctx, subject, view.binding, view.Shopify.ID)
 	if err != nil || evidence.ID != view.Shopify.ID {
 		return unverified

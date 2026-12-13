@@ -123,6 +123,34 @@ func TestShopifyPairingIsConsumedOnceAndShopRemainsExclusive(t *testing.T) {
 	_, err = repo.StageShopifyPairing(ctx, b.Key(), session, provider, 1, "fixture-key", "fixture-ciphertext", now)
 	require.ErrorIs(t, err, storecenter.ErrAlreadyExists)
 
+	t.Run("free draft admission stays scoped to each enterprise's own Shopify installation", func(t *testing.T) {
+		other := provider
+		other.ShopID, other.InstallationID, other.Domain = "gid://shopify/Shop/20", "gid://shopify/AppInstallation/28", "other-fixture.myshopify.com"
+		_, err := repo.StageShopifyPairing(ctx, b.Key(), session, other, 0, "fixture-key", "fixture-ciphertext", now)
+		require.NoError(t, err)
+		bound, err := repo.ConfirmShopifyPairing(ctx, b.Key(), session, other, now, 0)
+		require.NoError(t, err)
+		limited, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		authorize := shopifyPreviewAuthorizer(func(_ context.Context, subject storecenter.ProductExecutionSubject) (storecenter.ProductExecutionAuthorization, error) {
+			access := storecenter.StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID, Administrator: true, CanWrite: true}
+			return storecenter.ProductExecutionAuthorization{Allowed: true, Access: access}, nil
+		})
+		for _, stores := range [][2]storecenter.ShopifyBinding{{result, bound}, {bound, result}} {
+			own, foreign := stores[0], stores[1]
+			subject := storecenter.ProductExecutionSubject{OrganizationID: own.OrganizationID, ActorID: "subject-create", MemberID: authorizer.member}
+			for _, purpose := range []string{storecenter.ProductPurposeListingTarget, storecenter.ProductPurposePlannedUpload, storecenter.ProductPurposeShopifyDraftWrite, storecenter.ProductPurposeShopifyDraftRead} {
+				subject.Purpose = purpose
+				material, err := repo.ReadProductExecution(limited, subject, own.StoreID, authorize, now)
+				require.NoError(t, err)
+				require.Equal(t, &own, material.Shopify)
+				require.True(t, material.ServiceExpiresAt.IsZero())
+				_, err = repo.ReadProductExecution(limited, subject, foreign.StoreID, authorize, now)
+				require.ErrorIs(t, err, storecenter.ErrNotFound)
+			}
+		}
+	})
+
 	addon, err := pool.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer addon.Rollback()

@@ -113,6 +113,12 @@ func TestProductExecutionRequiresCurrentOriginalMemberGrantServiceAndConnection(
 	require.NoError(t, err, "current administrator follows existing Store grant policy")
 	_, err = repo.ReadProductExecution(ctx, subject, id, authorization, end)
 	require.ErrorIs(t, err, ErrNotFound)
+	for _, purpose := range []string{ProductPurposeListingTarget, ProductPurposePlannedUpload, ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead} {
+		nonShopify := subject
+		nonShopify.Purpose = purpose
+		_, err = repo.ReadProductExecution(ctx, nonShopify, id, authorization, end)
+		require.ErrorIs(t, err, ErrNotFound, "an expired SHEIN store cannot use %s", purpose)
+	}
 	require.NoError(t, db.Model(&officialConnectionRow{}).Where("organization_id = ?", "org-a").Update("status", "expired").Error)
 	_, err = repo.ReadProductExecution(ctx, subject, id, authorization, now)
 	require.ErrorIs(t, err, ErrNotFound)
