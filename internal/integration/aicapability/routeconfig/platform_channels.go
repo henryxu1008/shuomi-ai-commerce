@@ -39,6 +39,9 @@ type PlatformChannels struct {
 	OpenAIResponsesRegistration       bool
 	GRSaiResponsesRegistration        bool
 	PlatformGRSaiImageRegistration    bool
+	// Empty in the normal startup. The trusted composition protects this
+	// connection even when its automatic publication is withdrawn.
+	PlatformGRSaiAutoFillConnection string
 
 	// The approval target is injected by the trusted composition. Current startup leaves it unset.
 	BailianAcquisitionTitleApprovalTarget *d.BailianAcquisitionTitleApproval

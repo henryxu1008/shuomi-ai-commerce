@@ -45,6 +45,29 @@ func ImageSlotGenerationInputDigest(input SlotExecutionInput) (string, error) {
 	return ImageGenerationInputDigestFromFingerprint(SlotExecutionFingerprint(input)), nil
 }
 
+// ValidatePersistedImageSetSlot matches the submitted recipe to the current
+// approved plan. Slot status is mutable and has its own effect owner.
+func ValidatePersistedImageSetSlot(input SlotExecutionInput, projection RunProjection) error {
+	if projection.Plan.Set == nil || input.ImageSet == nil || !reflect.DeepEqual(projection.Plan.Set, input.ImageSet) ||
+		projection.Plan.Revision != input.PlanRevision || projection.Run.ActivePlanRevision != input.PlanRevision ||
+		projection.Run.TargetPlatform != input.TargetPlatform || input.ImagePolicyContext != nil {
+		return ErrRevisionConflict
+	}
+	if err := ValidateImageSetAdmission(projection.Run, projection.Plan); err != nil {
+		return err
+	}
+	for _, declared := range projection.Plan.Slots {
+		if declared.ID == input.Slot.ID {
+			declared.Status = input.Slot.Status
+			if reflect.DeepEqual(declared, input.Slot) {
+				return nil
+			}
+			break
+		}
+	}
+	return ErrRevisionConflict
+}
+
 func ImageGenerationInputDigestFromFingerprint(fingerprint string) string {
 	return generationHash(struct{ Schema, Fingerprint string }{ImageSetSchema, fingerprint})
 }

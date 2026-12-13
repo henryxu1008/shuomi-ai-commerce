@@ -23,7 +23,11 @@ func (c *SharedCatalog) QualifiedImagePurposePair(ctx context.Context, org strin
 	if planning.CredentialOwner != credential.PlatformOwner || planning.Text == nil || !planning.Text.BailianProductVisionProfile() {
 		return d.ImagePurposePair{}, d.ErrNeedsConfiguration
 	}
-	fill, _, err := c.Platform.ReadPlatformGRSaiProductImage(ctx, org)
+	readFill := c.Platform.ReadPlatformGRSaiProductImage
+	if c.Platform.PlatformGRSaiAutoFillConnection != "" {
+		readFill = c.Platform.ReadPlatformGRSaiAutoFill
+	}
+	fill, _, err := readFill(ctx, org)
 	if err != nil {
 		return d.ImagePurposePair{}, err
 	}

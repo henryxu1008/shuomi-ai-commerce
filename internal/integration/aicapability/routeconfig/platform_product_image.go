@@ -25,6 +25,10 @@ func (s *PlatformChannels) CurrentPlatformGRSaiProductImage(ctx context.Context)
 	return s.currentProductImage(ctx, d.PlatformGRSaiProductImageScope())
 }
 
+func (s *PlatformChannels) CurrentPlatformGRSaiAutoFill(ctx context.Context) (d.Revision, error) {
+	return s.currentProductImage(ctx, d.PlatformGRSaiAutoFillScope())
+}
+
 func (s *PlatformChannels) currentProductImage(ctx context.Context, scope d.Scope) (d.Revision, error) {
 	if s == nil || s.Reader == nil {
 		return d.Revision{}, d.ErrUnavailable
@@ -46,6 +50,10 @@ func (s *PlatformChannels) PublishProductImageDefault(ctx context.Context, actor
 
 func (s *PlatformChannels) PublishPlatformGRSaiProductImage(ctx context.Context, actor, key string, input PlatformProductImagePublishInput) (d.Revision, error) {
 	return s.publishProductImage(ctx, actor, key, input, d.PlatformGRSaiProductImageScope())
+}
+
+func (s *PlatformChannels) PublishPlatformGRSaiAutoFill(ctx context.Context, actor, key string, input PlatformProductImagePublishInput) (d.Revision, error) {
+	return s.publishProductImage(ctx, actor, key, input, d.PlatformGRSaiAutoFillScope())
 }
 
 func (s *PlatformChannels) publishProductImage(ctx context.Context, actor, key string, input PlatformProductImagePublishInput, scope d.Scope) (d.Revision, error) {
@@ -81,6 +89,25 @@ func (s *PlatformChannels) publishProductImage(ctx context.Context, actor, key s
 			switch scope {
 			case d.PlatformGRSaiProductImageScope():
 				qualify = s.qualifyPlatformGRSaiProductImage
+			case d.PlatformGRSaiAutoFillScope():
+				current, ok := tx.(d.CurrentReader)
+				if !ok {
+					return d.Payload{}, d.ErrUnavailable
+				}
+				manualScope := d.PlatformGRSaiProductImageScope()
+				manual, err := current.Current(ctx, manualScope)
+				if err == nil {
+					choice := manual.Payload.PublishedProductImage(manualScope)
+					if choice == nil || choice.Validate() != nil {
+						return d.Payload{}, d.ErrUnavailable
+					}
+					if choice.Enabled && choice.ConnectionID == input.Default.ConnectionID {
+						return d.Payload{}, d.ErrConflict
+					}
+				} else if !errors.Is(err, d.ErrNotFound) {
+					return d.Payload{}, err
+				}
+				qualify = s.qualifyPlatformGRSaiAutoFill
 			case d.PlatformProductImagePlanningDefaultScope():
 				qualify = s.qualifyProductImagePlanningDefault
 			}
@@ -91,6 +118,8 @@ func (s *PlatformChannels) publishProductImage(ctx context.Context, actor, key s
 		switch scope {
 		case d.PlatformGRSaiProductImageScope():
 			return d.Payload{PlatformGRSaiProductImage: &input.Default}, nil
+		case d.PlatformGRSaiAutoFillScope():
+			return d.Payload{PlatformGRSaiAutoFill: &input.Default}, nil
 		case d.PlatformProductImagePlanningDefaultScope():
 			return d.Payload{PlatformProductImagePlanningDefault: &input.Default}, nil
 		default:
@@ -105,6 +134,10 @@ func (s *PlatformChannels) ProductImageDefaultReceipt(ctx context.Context, actor
 
 func (s *PlatformChannels) PlatformGRSaiProductImageReceipt(ctx context.Context, actor, key string) (d.Revision, error) {
 	return s.productImageReceipt(ctx, actor, key, d.PlatformGRSaiProductImageScope())
+}
+
+func (s *PlatformChannels) PlatformGRSaiAutoFillReceipt(ctx context.Context, actor, key string) (d.Revision, error) {
+	return s.productImageReceipt(ctx, actor, key, d.PlatformGRSaiAutoFillScope())
 }
 
 func (s *PlatformChannels) productImageReceipt(ctx context.Context, actor, key string, scope d.Scope) (d.Revision, error) {

@@ -355,7 +355,7 @@ func productImageTemplateGoals(template agentconfig.Template) []imageagent.Produ
 
 func (r *autonomousImageRuntime) supportsDirectPlanning(profile aicapability.ModelProfile, generation imageagent.ImageRouteSelection) bool {
 	return r.authorizeDirectPlanning != nil && profile.BailianProductVisionProfile() &&
-		generation.BindingID == routeconfig.PlatformGRSaiProductImageBinding
+		routeconfig.IsPlatformGRSaiImageBinding(generation.BindingID)
 }
 
 func (r *autonomousImageRuntime) deliveryPlanningOptions(ctx context.Context, exec imageagent.ExecutionIdentity, binding imageagent.ImageSourceBinding) (int, bool) {
@@ -416,6 +416,18 @@ func imagePlanningUsesPlatformFlare(profile aicapability.ModelProfile) bool {
 }
 
 func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec imageagent.ExecutionIdentity, requireGRSai bool) (imageagent.ImageRouteSelection, error) {
+	if requireGRSai && r.imagePurposeConsumer && r.imagePurposes != nil {
+		pair, err := r.imagePurposes.ResolveImagePurposePair(ctx, exec.TenantID)
+		if err != nil {
+			return imageagent.ImageRouteSelection{}, err
+		}
+		route := imageagent.ImageRouteSelection{BindingID: pair.SingleFill.Reference.ID, RevisionID: pair.SingleFill.ProfileVersion}
+		quote, err := r.app.quotes.ReadImageGenerationQuote(ctx, exec, &route)
+		if err != nil || !quote.UsesPlatformGRSaiProductImage() {
+			return imageagent.ImageRouteSelection{}, aiworkbench.ErrUnavailable
+		}
+		return route, nil
+	}
 	reader, ok := r.app.quotes.(imageagent.ImageGenerationOptionsReader)
 	if !ok {
 		return imageagent.ImageRouteSelection{}, aiworkbench.ErrUnavailable
