@@ -171,6 +171,9 @@ func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 				require.Equal(t, submission.ExecutionSucceeded, result.Status)
 				require.Equal(t, "gid://shopify/Product/57", result.Shopify.ID)
 				require.Equal(t, "DRAFT", result.Shopify.Status)
+				_, e := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+				require.ErrorIs(t, e, record.ErrConflict, "a second command cannot claim this receipt")
+				require.Equal(t, 1, store.writes)
 
 				original, err := uploader.readOriginalShopifyDraft(ctx, scope, saved.Source.ID, saved.Merchant.StoreID, result.AttemptID)
 				require.NoError(t, err)
@@ -201,7 +204,7 @@ func TestShopifyUploadRetainsDraftAndDoesNotResendUnknown(t *testing.T) {
 				uploader.dependencies.Authorization.(*uploadAuth).scope = scope
 				require.Equal(t, 1, store.writes)
 			}
-			again, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+			again, err := uploader.Upload(ctx, scope, intentKey, saved.ID)
 			require.NoError(t, err)
 			require.Equal(t, result.Status, again.Status)
 			if lost {
@@ -380,7 +383,9 @@ func TestExpandedShopifyDraftSharesCappedPreparationAndRetainsOriginalSend(t *te
 	require.NoError(t, err)
 	_, err = receipts.ResolveOfficial(ctx, proof)
 	require.NoError(t, err)
-	recovered, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+	_, err = uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+	require.ErrorIs(t, err, record.ErrConflict)
+	recovered, err := uploader.Upload(ctx, scope, originalKey, saved.ID)
 	require.NoError(t, err)
 	require.Equal(t, submission.ExecutionSucceeded, recovered.Status)
 	require.Equal(t, observation, *recovered.Shopify)
@@ -462,7 +467,8 @@ func TestShopifyUploadRechecksAccessAndPreservesFrozenGalleryAfterStaging(t *tes
 
 	store.calls, replaceWhileReading = nil, false
 	uploader.dependencies.Assets = uploadAssets{inventory}
-	result, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+	originalKey := uuid.NewString()
+	result, err := uploader.Upload(ctx, scope, originalKey, saved.ID)
 	require.NoError(t, err)
 	require.Equal(t, submission.ExecutionSucceeded, result.Status)
 	require.Equal(t, []string{"read", "verify", "stage", "verify", "create"}, store.calls)
@@ -472,7 +478,7 @@ func TestShopifyUploadRechecksAccessAndPreservesFrozenGalleryAfterStaging(t *tes
 	require.Equal(t, 2, store.sent.Variants[0].ImageIndex)
 	require.Equal(t, generated, saved.Shopify.Images[1].URL)
 
-	replay, err := uploader.Upload(ctx, scope, uuid.NewString(), saved.ID)
+	replay, err := uploader.Upload(ctx, scope, originalKey, saved.ID)
 	require.NoError(t, err)
 	require.Equal(t, result, replay)
 	require.Equal(t, 1, store.writes)

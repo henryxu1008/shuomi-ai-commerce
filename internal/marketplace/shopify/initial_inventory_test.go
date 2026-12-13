@@ -1,6 +1,7 @@
 package shopify
 
 import (
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/stretchr/testify/require"
 	"strings"
@@ -15,6 +16,14 @@ func TestInventoryUsesSourceIdentityNotPositionOrTotal(t *testing.T) {
 	a, b := 34, 33
 	loc := InventoryLocation{ID: "gid://shopify/Location/123", Name: "Test"}
 	request := InitialInventoryInput{Version: 1, LocationID: loc.ID, LocationHash: loc.Hash(), Rows: []InventoryQuantity{{"row-38", &b}, {"row-40", &b}, {"row-36", &a}}}
+	input := Input{InitialInventory: &request, Currency: "USD", Prices: []string{"9.90", "9.90", "9.90"}}
+	_, err := BuildDraft(input, snapshot, asset.ApprovedAssetInventory{}, "USD")
+	require.ErrorIs(t, err, ErrDraft)
+	draft, err := BuildInitialDraft(input, snapshot, asset.ApprovedAssetInventory{}, "USD", loc)
+	require.NoError(t, err)
+	require.True(t, draft.MatchesInitialInventory(input.InitialInventory))
+	draft.InitialInventory.Rows[0].Quantity++
+	require.False(t, draft.MatchesInitialInventory(input.InitialInventory))
 	result, err := FreezeInitialInventory(request, loc, snapshot)
 	require.NoError(t, err)
 	require.Equal(t, "row-36", result.Rows[0].SourceID)

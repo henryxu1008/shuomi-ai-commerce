@@ -72,7 +72,10 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const [imageError, setImageError] = useState(false);
  const sourceId = source.source.id;
  const revision = existing?.revision ?? 0;
- const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied, rulesRevision]);
+ const [withStock,setWithStock]=useState(!!existing?.input.shopify.initialInventory);
+ const [choice,setChoice]=useState<{request:string; id:string; hash:string}>();
+ const [edited,setEdited]=useState<{request:string; values:Record<string,string>}>();
+ const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied, rulesRevision, withStock]);
  const currentRules = shopifyRules?.request === rulesRequest ? shopifyRules : undefined;
  const checkedCurrency = currentRules?.value?.currency;
  const currency = (previewOnly && checkedCurrency ? existing?.shopify.currency : checkedCurrency) ?? "";
@@ -83,7 +86,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  useEffect(() => {
   const controller = new AbortController();
   void shopifySupplyRules(scope, {
-   sourceId, storeId, expectedRevision: revision, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency: "", prices: []},
+   sourceId, storeId, expectedRevision: revision, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency: "", prices: [], ...(withStock?{inventoryLocations:true as const}:{})},
   }, controller.signal).then(value => {
    if (controller.signal.aborted) return;
    if (value.merchant.store_id === storeId) setShopifyRules({request:rulesRequest, value:value.shopify});
@@ -92,7 +95,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    if (!controller.signal.aborted) setShopifyRules({request:rulesRequest});
   });
   return () => controller.abort();
- }, [scope, sourceId, storeId, revision, version, applied, rulesRequest]);
+ }, [scope, sourceId, storeId, revision, version, applied, rulesRequest, withStock]);
  useEffect(() => {
   if (previewOnly) return;
   const controller = new AbortController();
@@ -118,12 +121,23 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const usableImages = images?.filter(image => image.role !== "design" && image.url.startsWith("https://"));
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
+ const locations=currentRules?.value?.locations??[];
+ const selected=locations.find(v=>choice?.request===rulesRequest&&choice.id===v.id&&choice.hash===v.hash);
+ const stock=currentRules?.value?.stock??[];
+ const stockRows=stock.map(line=>{
+  const savedValue=existing?.input.shopify.initialInventory?.rows.find(row=>row.sourceId===line.sourceId)?.quantity;
+  const text=(edited?.request===rulesRequest&&Object.hasOwn(edited.values,line.sourceId)?edited.values[line.sourceId]:undefined)??String(savedValue??line.declared??"");
+  const quantity=/^[0-9]{1,10}$/.test(text)&&Number(text)<=2147483647?Number(text):undefined;
+  return {...line,text,quantity};
+ });
+ const stockReady=!!selected&&stockRows.length===variants.length&&stockRows.every(row=>row.quantity!==undefined&&variants.some(v=>v.sku===row.sku));
  const input = shopifyTargetInputSchema.safeParse({
-  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.value?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds, ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
+  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.value?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds,
+   ...(withStock?{initialInventory:{version:1,locationId:selected?.id,locationHash:selected?.hash,rows:stockRows.map(({sourceId,quantity})=>({sourceId,quantity}))}}:{}), ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
  });
  const staleSelection = images !== undefined &&
   (imageIds.length !== selectedImages.length || variantImages.some(id => id && !imageIds.includes(id)));
- const canSave = variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
+ const canSave = (!withStock||stockReady)&&variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
   (!imageError && images !== undefined || imageError && selectedImages.length === 0);
  const priceFields = <>
   {currencyError ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}
@@ -170,6 +184,33 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   {selectedDescription ? <details className="text-sm"><summary>查看商品描述</summary>
    <p className="max-h-36 overflow-auto whitespace-pre-wrap">{selectedDescription}</p>
   </details> : null}
+  {original.kind==="own"&&(chat||existing?.input.shopify.initialInventory)&&<fieldset disabled={disabled} className="min-w-0 space-y-2 rounded border p-3 text-sm">
+   <legend className="px-1 font-medium">首次库存</legend>
+   <p>需店主授权读取地点和本次新商品的库存。创建草稿和核对库存免服务期。如要发布，请先备好发布授权和有效服务期。</p>
+   <label className="flex items-center gap-2"><input type="checkbox" checked={withStock} disabled={!!existing?.input.shopify.initialInventory} onChange={event=>{setWithStock(event.target.checked);setChoice(undefined);setEdited(undefined);}}/>创建草稿并设置首次库存</label>
+   {!withStock?<p>本次不设置库存。</p>:!currentRules?<p role="status">正在读取店铺地点…</p>:!locations.length?<p role="alert">无法选择库存地点，请核实店主授权、在线发货地点和各规格的 SKU。</p>:<>
+    <label className="grid gap-1">库存地点
+     <select aria-label="库存地点" className="min-w-0 w-full rounded border bg-background p-2" value={selected?.id??""} onChange={event=>{
+      const v=locations.find(l=>l.id===event.target.value);
+      setChoice(v?{request:rulesRequest,id:v.id,hash:v.hash}:undefined);
+     }}>
+      <option value="">请选择地点</option>
+      {locations.map(v=><option key={v.id} value={v.id}>{[v.name,v.city,v.country].filter(Boolean).join(" · ")}</option>)}
+     </select>
+    </label>
+    {stockRows.map(row=><label key={row.sourceId} className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2 border-t pt-2">
+     <span className="break-words">{row.sku} {variants.find(v=>v.sku===row.sku)?.attributes?.map(o=>o.value).join(" · ")}
+      <span className="block text-muted-foreground">{row.declared===undefined?"未申报":"原申报 "+row.declared+" 件"}{row.quantity!==undefined&&row.quantity!==row.declared?(row.declared===undefined?" · 手填":" · 已修改"):""}</span>
+     </span>
+     <Input aria-label={row.sku+" 首次库存"} aria-invalid={row.quantity===undefined} value={row.text} inputMode="numeric" placeholder="请填写" onChange={event=>{
+      const value=event.target.value;
+      setEdited(prev=>({request:rulesRequest,values:{...(prev?.request===rulesRequest?prev.values:{}),[row.sourceId]:value}}));
+     }}/>
+    </label>)}
+    {stockRows.some(row=>row.quantity===undefined)&&<p role="status">请逐行填写 0 至 2147483647 的整数。</p>}
+    <p>确认创建时开启库存追踪。手填和修改只用于本次草稿。</p>
+   </>}
+  </fieldset>}
   {priceFields}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片（可选）</legend>
@@ -229,7 +270,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
     </label>;
    })}
   </fieldset> : null}
-  {!saved && <Button type="submit" disabled={!canSave}>{chat?"保存价格和图片":"保存待上传资料"}</Button>}
+  {!saved && <Button type="submit" disabled={!canSave}>{withStock?"保存价格、图片和首次库存":chat?"保存价格和图片":"保存待上传资料"}</Button>}
  </form>
  </div>;
 }
@@ -272,7 +313,7 @@ export function ShopifyDraftResult({scope, sourceId, storeId, publication, recei
     setMessage("暂时没有可查看的 Shopify 结果。");
     return;
    }
-   setLatest(prior => prior ? {...prior, shopifyStatus: undefined, shopifyAdminUrl: undefined, shopifyMediaCheck: undefined} : undefined);
+   setLatest(prior => prior ? {...prior, shopifyStatus: undefined, shopifyAdminUrl: undefined, shopifyMediaCheck: undefined, shopifyInventory:undefined} : undefined);
    setMessage("暂时无法核对 Shopify 结果。请检查店铺授权，或稍后再查。");
   } finally {
    activeCheck.current = null;
@@ -284,6 +325,8 @@ export function ShopifyDraftResult({scope, sourceId, storeId, publication, recei
    <p className="font-medium">{receiptOnly?"Shopify 草稿回执":"已创建 Shopify 草稿"}</p>
    <p className="break-all">商品编号 {result.id.split("/").at(-1)}</p>
    {current ? <p>当前状态 {statusLabels[current.status]}</p> : null}
+   {latest?.shopifyInventory&&<div role="status">{latest.shopifyInventory.location.name} · {latest.shopifyInventory.verified?"各规格库存核对一致":"首次库存未通过核对"}
+    {latest.shopifyInventory.rows.map(row=><p key={row.sku}>{row.sku}　预期 {row.expected} 件 · 店铺 {row.available??"未核实"}</p>)}</div>}
    {latest?.shopifyAdminUrl ? <Button asChild variant="link" size="sm" className="px-0">
     <a href={latest.shopifyAdminUrl} target="_blank" rel="noopener noreferrer">在 Shopify 后台打开商品</a>
    </Button> : null}

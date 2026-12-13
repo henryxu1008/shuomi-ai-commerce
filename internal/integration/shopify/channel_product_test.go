@@ -22,3 +22,14 @@ func TestShopifyChannelGalleryRejectsReplacedContentAtTheSamePosition(t *testing
 	evidence[0].ID = "gid://shopify/MediaImage/10"
 	require.False(t, matchesChannelGallery(gallery, evidence, hashes), "the contents must also belong to the currently observed media ID")
 }
+
+func TestInventoryChannelRequiresOriginalVariantIDs(t *testing.T) {
+	ids := []InventoryIdentity{{VariantID: "gid://shopify/ProductVariant/8"}, {VariantID: "gid://shopify/ProductVariant/5"}}
+	rows := []channelProductVariant{{ID: ids[1].VariantID, SKU: "b"}, {ID: ids[0].VariantID, SKU: "a"}}
+	aligned, err := alignChannelInventory(rows, ids)
+	require.NoError(t, err)
+	require.Equal(t, "a", aligned[0].SKU)
+	rows[0].ID = "gid://shopify/ProductVariant/9"
+	_, err = alignChannelInventory(rows, ids)
+	require.ErrorIs(t, err, ErrChannelProductChanged)
+}

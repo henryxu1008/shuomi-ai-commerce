@@ -106,13 +106,15 @@ func (a TargetApproval) Valid() bool {
 
 // ShopifyUploadConfirmation is the merchant-visible subset of the approved draft.
 type ShopifyUploadConfirmation struct {
-	ShopDomain  string                 `json:"shopDomain"`
-	Title       string                 `json:"title"`
-	Description string                 `json:"description"`
-	Currency    string                 `json:"currency"`
-	Options     []shopify.DraftOption  `json:"options,omitempty"`
-	Variants    []shopify.DraftVariant `json:"variants"`
-	Images      []shopify.DraftImage   `json:"images,omitempty"`
+	InitialInventory     *shopify.InitialInventory `json:"initialInventory,omitempty"`
+	InitialInventoryHash string                    `json:"initialInventoryHash,omitempty"`
+	ShopDomain           string                    `json:"shopDomain"`
+	Title                string                    `json:"title"`
+	Description          string                    `json:"description"`
+	Currency             string                    `json:"currency"`
+	Options              []shopify.DraftOption     `json:"options,omitempty"`
+	Variants             []shopify.DraftVariant    `json:"variants"`
+	Images               []shopify.DraftImage      `json:"images,omitempty"`
 }
 
 // UploadPlanFacts is supplied only by the current owner reader, never HTTP.

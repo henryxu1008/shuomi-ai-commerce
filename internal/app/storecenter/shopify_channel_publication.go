@@ -15,6 +15,8 @@ import (
 // installation and exclusive operator. It is injected only for a controlled
 // development-store window, independently of existing draft authorization.
 type ShopifyChannelWindow struct {
+	// Store owner attests exclusive control of inventory, locations, transactions and existing writers throughout this window.
+	InventoryVersion                               int `json:",omitempty"`
 	Subject                                        storecenter.ProductExecutionSubject
 	StoreID, ShopID, ApplicationID, InstallationID string
 	Domain                                         string
@@ -79,7 +81,7 @@ func (a ShopifyChannelAccess) Preview(ctx context.Context, subject storecenter.P
 	if err != nil {
 		return ShopifyChannelWindow{}, wire.ChannelPublicationObservation{}, ErrProductAccessChanged
 	}
-	if err := app.Admin.VerifyChannelProduct(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, productID, shopifyDraftWire(draft), imageHashes); err != nil {
+	if err := a.verifyChannelDraft(ctx, subject, expected, value, window, token.Value, productID, draft, imageHashes); err != nil {
 		return ShopifyChannelWindow{}, wire.ChannelPublicationObservation{}, err
 	}
 	observation, err := app.Admin.VerifyChannelScope(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, productID, window.Channel)
@@ -99,7 +101,7 @@ func (a ShopifyChannelAccess) VerifyWrite(ctx context.Context, subject storecent
 	if err != nil {
 		return nil, wire.ChannelPublicationObservation{}, ErrProductAccessChanged
 	}
-	if err := app.Admin.VerifyChannelProduct(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, productID, shopifyDraftWire(draft), imageHashes); err != nil {
+	if err := a.verifyChannelDraft(ctx, subject, expected, value, window, token.Value, productID, draft, imageHashes); err != nil {
 		return nil, wire.ChannelPublicationObservation{}, err
 	}
 	writer, observation, err := app.Admin.PrepareGuardedChannelWrite(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, productID, window.Channel)
@@ -153,4 +155,38 @@ func (w guardedShopifyChannelWriter) Publish(ctx context.Context) error {
 		return err
 	}
 	return w.ChannelPublicationWrite.Publish(ctx)
+}
+
+func (a ShopifyChannelAccess) verifyChannelDraft(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, value storecenter.ShopifyBinding, window ShopifyChannelWindow, token, productID string, draft shopify.Draft, hashes []string) error {
+	c := a.Access.applications.shopify.Admin
+	identity := shopifyWireIdentity(value.ShopifyInstallation)
+	if draft.InitialInventory != nil {
+		if window.InventoryVersion != 1 || len(draft.InventoryIDs) == 0 {
+			return ErrProductAccessChanged
+		}
+		before, binding, err := a.Access.shopifyMaterial(ctx, subject, expected.StoreID, true)
+		if err != nil || before != value || binding != expected {
+			return ErrProductAccessChanged
+		}
+	}
+	if err := c.VerifyChannelProduct(ctx, identity, token, productID, shopifyDraftWire(draft), hashes); err != nil {
+		return err
+	}
+	if draft.InitialInventory == nil {
+		return nil
+	}
+	rows, err := checkShopifyInventory(ctx, c, identity, token, productID, draft)
+	if err != nil || len(rows) == 0 || len(rows) != len(draft.Variants) {
+		return ErrProductAccessChanged
+	}
+	for _, row := range rows {
+		if !row.Matches {
+			return ErrProductAccessChanged
+		}
+	}
+	after, binding, err := a.Access.shopifyMaterial(ctx, subject, expected.StoreID, true)
+	if err != nil || after != value || binding != expected {
+		return ErrProductAccessChanged
+	}
+	return nil
 }

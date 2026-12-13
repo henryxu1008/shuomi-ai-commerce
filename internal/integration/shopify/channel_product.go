@@ -29,6 +29,7 @@ type channelProductMedia struct {
 }
 
 type channelProductVariant struct {
+	ID      string                       `json:"id"`
 	SKU     string                       `json:"sku"`
 	Price   string                       `json:"price"`
 	Options []DraftMediaOption           `json:"selectedOptions"`
@@ -52,7 +53,11 @@ func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Install
 			Variants channelConnection[channelProductVariant] `json:"variants"`
 		} `json:"product"`
 	}
-	if err := c.query(ctx, expected.Domain, token, channelDraftProductQuery, map[string]string{"id": productID}, &data); err != nil || data.Product == nil {
+	query := channelDraftProductQuery
+	if draft.InventoryLocation != "" {
+		query = strings.Replace(query, "nodes { sku price", "nodes { id sku price", 1)
+	}
+	if err := c.query(ctx, expected.Domain, token, query, map[string]string{"id": productID}, &data); err != nil || data.Product == nil {
 		return ErrChannelProductChanged
 	}
 	product := data.Product
@@ -73,6 +78,13 @@ func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Install
 		if err != nil || evidence.ID != productID || !matchesChannelGallery(product.Media.Nodes, evidence.Gallery, imageHashes) {
 			return ErrChannelProductChanged
 		}
+	}
+	if draft.InventoryLocation != "" {
+		aligned, e := alignChannelInventory(product.Variants.Nodes, draft.InventoryIDs)
+		if e != nil {
+			return e
+		}
+		product.Variants.Nodes = aligned
 	}
 	for i, expected := range draft.Variants {
 		actual := product.Variants.Nodes[i]
@@ -128,4 +140,19 @@ func matchesChannelGallery(current []channelProductMedia, proven []DraftGalleryE
 		}
 	}
 	return true
+}
+
+func alignChannelInventory(rows []channelProductVariant, ids []InventoryIdentity) ([]channelProductVariant, error) {
+	if len(ids) == 0 || len(rows) != len(ids) {
+		return nil, ErrChannelProductChanged
+	}
+	result := make([]channelProductVariant, len(ids))
+	for _, row := range rows {
+		i := slices.IndexFunc(ids, func(id InventoryIdentity) bool { return id.VariantID == row.ID })
+		if i < 0 || !validGID(row.ID, "ProductVariant") || result[i].ID != "" {
+			return nil, ErrChannelProductChanged
+		}
+		result[i] = row
+	}
+	return result, nil
 }

@@ -381,3 +381,33 @@ it("shows the missing option from the authorized product instead of asking for g
  expect(screen.getByRole("button",{name:"保存待上传资料"})).toBeDisabled();
  expect(command.execute).not.toHaveBeenCalled();
 });
+
+it("requires an explicit location and keeps declared zero separate from missing stock", async () => {
+ const source:SupplySourceDetail={source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,
+  source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+  product:{title:"Slippers",variants:[{sku:"S"},{sku:"M"}]},images:[]};
+ const location={id:"gid://shopify/Location/7",name:"Main",city:"Paris",hash:"a".repeat(64)};
+ vi.mocked(shopifySupplyRules).mockImplementation(async (_,inbound)=>({merchant:{store_id:storeId},
+  shopify:{currency:"USD",productCheck:{priceCount:2},...(Object.hasOwn(inbound.shopify,"inventoryLocations")?
+   {locations:[location],stock:[{sourceId:"two",sku:"M"},{sourceId:"one",sku:"S",declared:0}]}:{})}} as Awaited<ReturnType<typeof shopifySupplyRules>>));
+ vi.mocked(supplyInventory).mockResolvedValue({scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"},assets:[]});
+ const execute=vi.fn<ListingCommandState["execute"]>();
+ render(<ShopifyDraftEditor chat scope={mediaScope} source={source} storeId={storeId} storeName="Fixture shop" command={{execute,busy:false}} disabled={false}/>);
+ for(const name of ["S","M"]) fireEvent.change(await screen.findByRole("textbox",{name}),{target:{value:"9.90"}});
+ expect(shopifySupplyRules).toHaveBeenCalledOnce();
+ fireEvent.click(screen.getByRole("checkbox",{name:/设置首次库存/}));
+ const select=await screen.findByRole("combobox",{name:"库存地点"});
+ expect(select).toHaveValue("");
+ expect(screen.getByRole("textbox",{name:"S 首次库存"})).toHaveValue("0");
+ const missing=screen.getByRole("textbox",{name:"M 首次库存"});
+ expect(missing).toHaveValue("");
+ fireEvent.change(select,{target:{value:location.id}});
+ const save=screen.getByRole("button",{name:/保存.*库存/});
+ expect(save).toBeDisabled();
+ fireEvent.change(missing,{target:{value:"3.5"}});
+ expect(save).toBeDisabled();
+ fireEvent.change(missing,{target:{value:"33"}});
+ fireEvent.click(save);
+ expect(execute).toHaveBeenCalledWith("save-target",expect.objectContaining({shopify:expect.objectContaining({
+  initialInventory:{version:1,locationId:location.id,locationHash:location.hash,rows:expect.arrayContaining([{sourceId:"two",quantity:33},{sourceId:"one",quantity:0}])}})}));
+});

@@ -162,7 +162,7 @@ func readOfficialReceipt(db *gorm.DB, org, attemptID string) (submission.Officia
 	return body, nil
 }
 func receiptMatchesIntent(body submission.OfficialReceipt, intent submission.OfficialIntent) bool {
-	if body.Owner != intent.Owner || body.Kind != intent.Kind || body.Target != intent.Target || body.IntentKey != intent.Key || body.PayloadFingerprint != intent.PayloadFingerprint || body.Binding != intent.Binding {
+	if !body.MatchesInventory(intent) || body.Owner != intent.Owner || body.Kind != intent.Kind || body.Target != intent.Target || body.IntentKey != intent.Key || body.PayloadFingerprint != intent.PayloadFingerprint || body.Binding != intent.Binding {
 		return false
 	}
 	if intent.ShopifyChannel != nil || body.ShopifyChannel != nil {

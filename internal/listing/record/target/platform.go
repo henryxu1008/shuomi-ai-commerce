@@ -110,7 +110,20 @@ func (s *TargetService) preparePlatform(ctx context.Context, scope collection.Sc
 		if err != nil || merchant.OrganizationID != scope.OrganizationID || merchant.StoreID != input.StoreID || !merchant.ValidShopifyApplication() {
 			return preparedPlatform{}, ErrNotReady
 		}
-		draft, err := shopify.BuildDraft(*input.Shopify, product.Snapshot, inventory, merchant.Shopify.Currency)
+		var draft shopify.Draft
+		if initial := input.Shopify.InitialInventory; initial != nil {
+			stores, ok := s.dependencies.ShopifyStores.(ShopifyInventoryStore)
+			if !ok || initial.LocationID == "" {
+				return preparedPlatform{}, ErrNotReady
+			}
+			location, e := stores.ShopifyLocation(ctx, scope, merchant, initial.LocationID, storecenter.ProductPurposeListingTarget)
+			if e != nil {
+				return preparedPlatform{}, ErrNotReady
+			}
+			draft, err = shopify.BuildInitialDraft(*input.Shopify, product.Snapshot, inventory, merchant.Shopify.Currency, location)
+		} else {
+			draft, err = shopify.BuildDraft(*input.Shopify, product.Snapshot, inventory, merchant.Shopify.Currency)
+		}
 		if err != nil {
 			return preparedPlatform{}, ErrNotReady
 		}

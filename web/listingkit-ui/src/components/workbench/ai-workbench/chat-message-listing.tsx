@@ -217,7 +217,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             failure.code !== "INVALID_REQUEST" || failure.commandAccepted !== false) throw failure;
         removeTargetIntent(intent);
         setPriceRulesRevision(revision=>revision+1);
-        setError("价格和图片未保存。请按店铺当前币种核对售价后重新保存。");
+        setError(command.shopify.initialInventory?"资料未保存。请重新核对售价、库存地点和各规格数量。":"价格和图片未保存。请按店铺当前币种核对售价后重新保存。");
         return;
       }
       if (signal.aborted) return;
@@ -368,8 +368,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           <ShopifyDraftDetails draft={checked}/>
           <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
             setDraftPreview(undefined);
-            return save("draft",{planId:draftPreview.plan.id,expectedRevision:draftPreview.plan.revision,previewHash:draftPreview.hash,sourceIds:[view.sourceId]},signal);
-          })}>确认创建草稿</Button>
+            return save("draft",{planId:draftPreview.plan.id,expectedRevision:draftPreview.plan.revision,previewHash:draftPreview.hash,...(checked.initialInventoryHash?{initialInventoryHash:checked.initialInventoryHash}:{}),sourceIds:[view.sourceId]},signal);
+          })}>{checked.initialInventory?"确认创建 Shopify 草稿并设置首次库存":"确认创建草稿"}</Button>
           <Button variant="outline" disabled={busy} onClick={()=>setDraftPreview(undefined)}>返回核对</Button>
         </div>:null}
         {view.draftCanContinue&&canSubmit?<Button disabled={locked}
@@ -377,7 +377,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{view.draft?.shopifyAttemptStatus==="not_sent"?"原草稿未发送。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
         {hasResult ? <ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
           channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/> : null}
-        {originalDraft&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<Button disabled={locked} onClick={()=>void run(async signal=>{
+        {originalDraft&&(originalDraft.shopifyInventory?.verified||!originalDraft.shopifyInventory&&!target?.shopify.initialInventory)&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<Button disabled={locked} onClick={()=>void run(async signal=>{
           const value=await previewShopifyChannel(scope,{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!},signal);
           if (value.productId!==originalDraft.shopify?.id) throw new Error("changed draft");
           setChannelPreview(value);

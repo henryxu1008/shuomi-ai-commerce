@@ -29,8 +29,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var fixtureLocation = shopify.InventoryLocation{ID: "gid://shopify/Location/72", Name: "Second site", City: "London"}
+
 func isChatOwnIntakeFixture(t *testing.T) bool {
-	return strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake/")
+	return strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake/") || strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake-inventory/")
 }
 
 func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *httptest.Server, fixture *titleToShopifyFixture) {
@@ -97,6 +99,16 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		Title: "Intake fixture tray", Images: []string{picture.URL, detailPic.URL},
 		Variants: []collection.OwnVariant{{SourceID: uuid.NewString(), SKU: "TRAY-01", Currency: "USD", Price: 9.90, Stock: &stock, Images: []string{variantPic.URL}}},
 	}}
+	initial := strings.Contains(t.Name(), "/own-intake-inventory/")
+	if initial {
+		fixture.shop.window.InventoryVersion = 1
+		stock = 34
+		command.Product.Variants[0].Attributes = map[string]string{"Size": "36"}
+		for _, size := range []string{"38", "40"} {
+			n := 33
+			command.Product.Variants = append(command.Product.Variants, collection.OwnVariant{SourceID: uuid.NewString(), SKU: "TRAY-" + size, Attributes: map[string]string{"Size": size}, Currency: "USD", Price: 9.90, Stock: &n})
+		}
+	}
 	raw, err := json.Marshal(command)
 	require.NoError(t, err)
 	input := ownIntakeInput{Command: raw, Images: []collection.OwnIntakeImage{
@@ -127,7 +139,7 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.Equal(t, command.Product.Title, product.Product.Title)
 	require.Len(t, product.Product.Images, 2)
 	require.Equal(t, picture.URL, product.Product.Images[0].URL)
-	require.Len(t, product.Product.Variants, 1)
+	require.Len(t, product.Product.Variants, len(command.Product.Variants))
 	require.Len(t, product.Product.Variants[0].Images, 1)
 	require.Equal(t, variantPic.URL, product.Product.Variants[0].Images[0].URL)
 	require.True(t, product.Product.Variants[0].OwnStockDeclared)
@@ -173,17 +185,44 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	target := record.TargetInput{SourceID: listing.SourceID, StoreID: bind.StoreID, EffectiveVersion: product.Item.Source.Version,
 		Shopify: &shopify.Input{Currency: "USD", Prices: []string{"9.90"},
 			ImageIDs: []string{ids[picture.URL], ids[detailPic.URL], ids[variantPic.URL]}, VariantImageIDs: []string{ids[variantPic.URL]}}}
+	if initial {
+		target.Shopify.Prices = []string{"9.90", "9.90", "9.90"}
+		target.Shopify.VariantImageIDs = []string{ids[variantPic.URL], "", ""}
+		initialInput := &shopify.InitialInventoryInput{Version: 1, LocationID: fixtureLocation.ID, LocationHash: fixtureLocation.Hash()}
+		for _, v := range product.Product.Variants {
+			initialInput.Rows = append(initialInput.Rows, shopify.InventoryQuantity{SourceID: v.SourceID, Quantity: v.Stock})
+		}
+		target.Shopify.InitialInventory = initialInput
+		original := initialInput.Rows[0].Quantity
+		initialInput.Rows[0].Quantity = nil
+		require.JSONEq(t, `{"code":"INVALID_REQUEST","commandAccepted":false}`, string(call(http.MethodPost, listingPath+"/target", uuid.NewString(), target, http.StatusBadRequest)))
+		initialInput.Rows[0].Quantity = original
+	}
 	call(http.MethodPost, listingPath+"/target", uuid.NewString(), target, http.StatusOK)
 	plan := preparation.UploadPlanInput{PreparationID: listing.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID,
 		SourceIDs: []string{listing.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
 	var prepared messageListingView
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listingPath+"/plan", uuid.NewString(), plan, http.StatusOK), &prepared))
 	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
-	var preview struct{ Hash string }
+	var preview preparation.UploadPlanPreview
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/upload-plans/"+prepared.PlanID+"/preview",
 		"", advance, http.StatusOK), &preview))
 	require.Zero(t, fixture.shop.drafts)
 	advance.PreviewHash = preview.Hash
+	if initial {
+		confirmed := preview.Items[0].Facts.ShopifyConfirmation
+		require.NotNil(t, confirmed.InitialInventory)
+		require.Equal(t, confirmed.InitialInventory.Hash(), confirmed.InitialInventoryHash)
+		require.Len(t, confirmed.InitialInventory.Rows, 3)
+		advance.InitialInventoryHash = confirmed.InitialInventoryHash
+		missing := advance
+		missing.InitialInventoryHash = ""
+		_, e := fixture.listing.UploadPlans.Continue(fixture.ctx, prepared.PlanID, uuid.NewString(), missing)
+		require.ErrorIs(t, e, preparation.ErrConflict)
+		_, e = fixture.listing.Uploader.Upload(fixture.ctx, collection.Scope{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}, uuid.NewString(), preview.Items[0].Facts.Target.RecordID)
+		require.Error(t, e)
+		require.Zero(t, fixture.shop.drafts)
+	}
 	draftKey := uuid.NewString()
 	draft := messageListingDraftInput{PlanID: prepared.PlanID, UploadPlanContinueInput: advance}
 	call(http.MethodPost, listingPath+"/draft", draftKey, draft, http.StatusOK)
@@ -195,6 +234,16 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.NoError(t, err)
 	require.Equal(t, preparation.ItemSucceeded, processed.Status, processed.Note)
 	require.Equal(t, 1, fixture.shop.drafts)
+	if initial {
+		actual := fixture.shop.observedDraft.InitialInventory
+		require.NotNil(t, actual)
+		require.Equal(t, advance.InitialInventoryHash, actual.Hash())
+		got := map[string]int{}
+		for _, r := range actual.Rows {
+			got[r.SKU] = r.Quantity
+		}
+		require.Equal(t, map[string]int{"TRAY-01": 34, "TRAY-38": 33, "TRAY-40": 33}, got)
+	}
 	require.Equal(t, command.Product.Title, fixture.shop.observedDraft.Title)
 	require.Equal(t, "TRAY-01", fixture.shop.observedDraft.Variants[0].SKU)
 	require.Equal(t, "9.90", fixture.shop.observedDraft.Variants[0].Price)

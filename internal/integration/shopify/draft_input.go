@@ -29,6 +29,7 @@ var (
 // denominated in the confirmed store currency. Image URLs must be approved by
 // the asset owner for transfer to Shopify.
 type Draft struct {
+	InventoryIDs      []InventoryIdentity
 	InventoryLocation string
 	SourceKey         string
 	Title             string

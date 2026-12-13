@@ -52,8 +52,16 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory"} {
 		t.Run(fixture, func(t *testing.T) {
+			if fixture == "first-isolated-draft" {
+				t.Run("inventory-confirmed/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
+				t.Run("inventory/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
+			}
 			t.Run("0", func(t *testing.T) {
 				testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 			})
@@ -203,7 +211,7 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 		inventory, approvals, err = composeSourceApprovals(ownerDB, selections)
 		require.NoError(t, err)
 	}
-	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{Sources: sources, Products: effective, Assets: inventory, Rules: unused,
+	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyInventoryReady: func(ctx context.Context) error { return officialstore.VerifyShopifyChannelSchema(ctx, db) }, Sources: sources, Products: effective, Assets: inventory, Rules: unused,
 		Records: targets, Authorization: authority, Stores: unused, ShopifyStores: shop, Images: unused, Kernel: channelKernel, Intents: official, Receipts: official})
 	require.NoError(t, err)
 	service, err := listingapp.NewShopifyChannelPublicationService(uploader, shop, official)
@@ -828,6 +836,13 @@ func (s *titleListingStore) StartDeadline() time.Time { return time.Now().Add(5 
 func (s *titleListingStore) Create(_ context.Context, draft shopify.Draft) (shopify.ProductObservation, error) {
 	s.observedDraft = draft
 	s.drafts++
+	if draft.InitialInventory != nil {
+		result := shopify.ProductObservation{ID: "gid://shopify/Product/55", Status: "DRAFT"}
+		for j := range draft.Variants {
+			result.InventoryIDs = append(result.InventoryIDs, shopify.InventoryIdentity{VariantID: fmt.Sprintf("gid://shopify/ProductVariant/%d", j+1), ItemID: fmt.Sprintf("gid://shopify/InventoryItem/%d", j+10)})
+		}
+		return result, nil
+	}
 	return shopify.ProductObservation{ID: "gid://shopify/Product/55", Status: "DRAFT"}, nil
 }
 func (s *titleListingStore) Channel(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding) (storeapp.ShopifyChannelWindow, error) {
@@ -903,4 +918,26 @@ func (*titleListingOperationStarter) Ensure(context.Context, string, string) err
 
 func (s *titleListingStore) ShopifyTargetBinding(ctx context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
 	return s.ReadTargetMerchant(ctx, scope, store)
+}
+
+func (s *titleListingStore) ShopifyLocationOptions(ctx context.Context, scope collection.Scope, b storecenter.ProductMerchantBinding) ([]listingapp.InventoryLocationChoice, error) {
+	return (listingapp.OfficialTargetMerchantStore{Access: s.firstDraft.access}).ShopifyLocationOptions(ctx, scope, b)
+}
+func (s *titleListingStore) ShopifyLocation(ctx context.Context, scope collection.Scope, b storecenter.ProductMerchantBinding, id, purpose string) (shopify.InventoryLocation, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.ShopifyLocation(ctx, scope, b, id, purpose)
+	}
+	if id != fixtureLocation.ID || b != s.binding {
+		return shopify.InventoryLocation{}, record.ErrForbidden
+	}
+	return fixtureLocation, nil
+}
+func (s *titleListingStore) VerifyInitialDraftWrite(ctx context.Context, scope collection.Scope, b storecenter.ProductMerchantBinding, location shopify.InventoryLocation) (listingapp.ShopifyDraftWriter, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.VerifyInitialDraftWrite(ctx, scope, b, location)
+	}
+	if location != fixtureLocation {
+		return nil, record.ErrForbidden
+	}
+	return s.VerifyDraftWrite(ctx, scope, b)
 }

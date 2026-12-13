@@ -120,3 +120,10 @@ func (c *AdminClient) VerifyInventoryInstallation(ctx context.Context, expected 
 	}
 	return nil
 }
+
+func (c *AdminClient) LookupInventoryDraft(ctx context.Context, expected Installation, token, source string) (ProductObservation, error) {
+	if !sourceKeyPattern.MatchString(source) || !c.inventoryAccess(ctx, expected, token) || !c.shopifySourceDefinitionReady(ctx, expected.Domain, token) {
+		return ProductObservation{}, ErrDraftUnverified
+	}
+	return c.FindDraftBySource(ctx, expected, token, source)
+}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"regexp"
 	"slices"
@@ -34,11 +35,15 @@ type InitialInventory struct {
 	Location InventoryLocation `json:"location"`
 	Rows     []InventoryRow    `json:"rows"`
 }
+type InventoryOption struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
 type InventoryRow struct {
-	SourceID string              `json:"sourceId"`
-	SKU      string              `json:"sku"`
-	Options  []catalog.Attribute `json:"options,omitempty"`
-	Quantity int                 `json:"quantity"`
+	SourceID string            `json:"sourceId"`
+	SKU      string            `json:"sku"`
+	Options  []InventoryOption `json:"options,omitempty"`
+	Quantity int               `json:"quantity"`
 }
 
 func inventoryDigest(value any) string {
@@ -82,10 +87,55 @@ func FreezeInitialInventory(in InitialInventoryInput, location InventoryLocation
 		}
 		delete(quantities, variant.SourceID)
 		seen[variant.SKU] = true
-		options := slices.Clone(variant.Attributes)
-		slices.SortFunc(options, func(a, b catalog.Attribute) int { return cmp.Compare(a.Name, b.Name) })
+		options := make([]InventoryOption, 0, len(variant.Attributes))
+		for _, o := range variant.Attributes {
+			options = append(options, InventoryOption{o.Name, o.Value})
+		}
+		slices.SortFunc(options, func(a, b InventoryOption) int { return cmp.Compare(a.Name, b.Name) })
 		inv.Rows = append(inv.Rows, InventoryRow{SourceID: variant.SourceID, SKU: variant.SKU, Options: options, Quantity: quantity})
 	}
 	slices.SortFunc(inv.Rows, func(a, b InventoryRow) int { return cmp.Compare(a.SourceID, b.SourceID) })
 	return inv, nil
+}
+
+func BuildInitialDraft(input Input, snapshot catalog.ProductSnapshot, assets asset.ApprovedAssetInventory, currency string, location InventoryLocation) (Draft, error) {
+	if input.InitialInventory == nil {
+		return Draft{}, ErrDraft
+	}
+	frozen, err := FreezeInitialInventory(*input.InitialInventory, location, snapshot)
+	if err != nil {
+		return Draft{}, err
+	}
+	input.InitialInventory = nil
+	draft, err := BuildDraft(input, snapshot, assets, currency)
+	if err != nil {
+		return Draft{}, err
+	}
+	draft.InitialInventory = frozen
+	return draft, nil
+}
+
+// Recheck the persisted target against the input, including every option, without trusting array positions.
+func (d Draft) MatchesInitialInventory(in *InitialInventoryInput) bool {
+	i := d.InitialInventory
+	if i == nil || in == nil {
+		return i == nil && in == nil
+	}
+	if len(d.Variants) != len(i.Rows) || len(i.Rows) == 0 || len(i.Rows) > 30 {
+		return false
+	}
+	snapshot := catalog.ProductSnapshot{Title: d.Title}
+	for _, v := range d.Variants {
+		pos := slices.IndexFunc(i.Rows, func(r InventoryRow) bool { return r.SKU == v.SKU })
+		if pos < 0 || len(v.Values) != len(d.Options) {
+			return false
+		}
+		variant := catalog.Variant{SourceID: i.Rows[pos].SourceID, SKU: v.SKU}
+		for j, option := range d.Options {
+			variant.Attributes = append(variant.Attributes, catalog.Attribute{Name: option.Name, Value: v.Values[j]})
+		}
+		snapshot.Variants = append(snapshot.Variants, variant)
+	}
+	check, err := FreezeInitialInventory(*in, i.Location, snapshot)
+	return err == nil && check.Hash() == i.Hash()
 }

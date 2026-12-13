@@ -339,6 +339,7 @@ func (r *UploadPlanRepository) AdvanceUploadPlan(ctx context.Context, proof prep
 				continue
 			}
 			input := plan.Input.Operation(step)
+			input.InitialInventoryHash = request.InitialInventoryHash
 			input.PlanID, input.PlanCommandKey, input.PlanRequestHash = plan.ID, key, collection.Digest(request)
 			for _, view := range views {
 				input.SourceIDs = append(input.SourceIDs, view.Item.SourceID)

@@ -406,6 +406,9 @@ func (s *TargetService) create(ctx context.Context, scope collection.Scope, key 
 	if product.Identity.TenantID != scope.OrganizationID || product.Identity.ProductKey != source.Source.ProductKey || product.Version != input.EffectiveVersion || product.PublicationID == "" {
 		return TargetReceipt{}, ErrNotReady
 	}
+	if input.Shopify != nil && input.Shopify.InitialInventory != nil && source.Source.Kind != "own" {
+		return TargetReceipt{}, ErrInvalid
+	}
 	if err = s.validateLocalInput(scope, input, source, product); err != nil {
 		return TargetReceipt{}, err
 	}

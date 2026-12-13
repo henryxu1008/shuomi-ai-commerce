@@ -68,6 +68,18 @@ export function ChatShopifyResult(props:Props) {
         })}
       </ul>
     </div>}
+    {saved?.initialInventory&&!draft?.shopifyInventory&&!complete&&<p role="status">首次库存待核实，请查看最新状态。</p>}
+    {draft?.shopifyInventory && <section aria-live="polite" className="space-y-2 break-words rounded border p-3">
+      <h4 className="font-medium">{draft.shopifyInventory.location.name} · {draft.shopifyInventory.verified?"各规格库存核对一致":"首次库存未通过核对"}</h4>
+      <p>核对时间 {new Date(draft.shopifyInventory.checkedAt).toLocaleString()}</p>
+      <ul className="divide-y">{draft.shopifyInventory.rows.map(row=><li className="py-2" key={row.sku}>
+        <strong>{row.sku} {row.options?.map(o=>o.value).join(" · ")}</strong>
+        <p>预期 {row.expected} 件 · 店铺 {row.available===undefined?"未核实":row.available+" 件"} · {row.tracked===undefined?"追踪待核实":row.tracked?"已追踪":"未追踪"}</p>
+        {!row.matches && <p>{row.available===row.expected&&row.tracked?"请检查缺货续卖设置。":"请核实此规格的库存。"}</p>}
+      </li>)}</ul>
+      {!draft.shopifyInventory.anchored&&<p>无法确认创建时的规格身份，请到 Shopify 后台查看原商品。</p>}
+      {!complete&&!draft.shopifyInventory.verified&&<p>已暂停发布，请核实原商品后重新查询。</p>}
+    </section>}
     {!loading && !channel && awaitingPublish && <p>请先查询最新状态，避免重复发布。</p>}
     {failed ? <p role="alert">部分图片处理失败，请到 Shopify 后台检查图片。</p> :
       previousFailure ? <p>创建草稿时有图片处理失败，请核对最新图片状态。</p> :

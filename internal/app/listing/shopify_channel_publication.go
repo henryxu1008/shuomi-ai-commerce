@@ -204,6 +204,16 @@ func (s *ShopifyChannelPublicationService) confirmationWindow(ctx context.Contex
 		in.ExpiresAt.After(window.ClosesAt) || shopifyChannelPreviewHash(original, window, in.ExpiresAt) != in.PreviewHash {
 		return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
 	}
+	if original.target.Shopify != nil && original.target.Shopify.InitialInventory != nil {
+		draft, _, e := submission.ShopifyDraftPayload(original.target)
+		if e != nil || window.InventoryVersion != 1 {
+			return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
+		}
+		check, observed, e := s.Store.Preview(ctx, subject, original.target.Merchant, original.receipt.Shopify.ID, draft, original.imageHashes)
+		if e != nil || check != window || observed.Active || observed.Published || observed.ProductID != original.receipt.Shopify.ID || !s.now().Before(in.ExpiresAt) {
+			return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
+		}
+	}
 	return window, nil
 }
 
