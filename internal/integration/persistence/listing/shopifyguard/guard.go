@@ -155,30 +155,7 @@ func InstallIsolated(ctx context.Context, db *gorm.DB) (*LiveIsolation, error) {
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("LOCK TABLE public.listing_submission_execution_attempts IN SHARE ROW EXCLUSIVE MODE").Error; err != nil {
-			return ErrUnavailable
-		}
-		var prior bool
-		if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM public.listing_submission_execution_attempts WHERE platform='shopify')").Row().Scan(&prior); err != nil {
-			return ErrUnavailable
-		}
-		if prior {
-			return ErrConflict
-		}
-		return tx.Exec(`CREATE TABLE public.listing_shopify_frozen_generations (
-			id uuid PRIMARY KEY, organization_id text NOT NULL, shop_key uuid NOT NULL, generation bigint NOT NULL CHECK(generation>0),
-			source_keys jsonb NOT NULL CHECK(jsonb_typeof(source_keys)='array'), sealed_locally boolean NOT NULL,
-			UNIQUE(organization_id,shop_key,generation));
-			CREATE TABLE public.listing_shopify_restricted_sources (
-			organization_id text NOT NULL, source_key text NOT NULL, PRIMARY KEY(organization_id,source_key));
-			CREATE TABLE public.listing_shopify_dispatches (
-			organization_id text NOT NULL, shop_key uuid NOT NULL, generation bigint NOT NULL CHECK(generation>0),
-			attempt_id uuid NOT NULL, epoch bigint NOT NULL CHECK(epoch>0), response_observed boolean NOT NULL DEFAULT false,
-			PRIMARY KEY(organization_id,attempt_id));
-			CREATE INDEX listing_shopify_dispatches_open ON public.listing_shopify_dispatches(organization_id,shop_key,generation)
-			WHERE NOT response_observed;`).Error
-	})
+	err = db.WithContext(ctx).Transaction(InstallChannelSchema)
 	if err != nil {
 		return nil, err
 	}

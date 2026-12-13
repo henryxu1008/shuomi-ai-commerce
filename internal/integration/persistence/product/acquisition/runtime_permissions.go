@@ -318,9 +318,7 @@ func GrantRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...R
 			if err := officialstore.VerifyShopifyChannelSchema(ctx, tx); err != nil {
 				return err
 			}
-			statements = append(statements,
-				"GRANT SELECT ON public.listing_shopify_frozen_generations,public.listing_shopify_restricted_sources TO source_acquisition_runtime",
-				"GRANT SELECT,INSERT,UPDATE(response_observed) ON public.listing_shopify_dispatches TO source_acquisition_runtime")
+			statements = append(statements, shopifyChannelReadGrant, shopifyChannelDispatchGrant)
 		}
 		if plans {
 			if _, err := planstore.NewRepository(ctx, tx); err != nil {
