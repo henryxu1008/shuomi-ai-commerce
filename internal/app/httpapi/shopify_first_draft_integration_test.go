@@ -30,17 +30,15 @@ import (
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-const (
-	firstDraftDomain  = "first-draft-fixture.myshopify.com"
-	firstDraftApp     = "gid://shopify/App/812"
-	firstDraftProduct = "gid://shopify/Product/55"
-)
+const firstDraftApp = "gid://shopify/App/812"
 
 type firstShopifyDraftFixture struct {
 	access             *storeapp.OfficialProductAccess
@@ -48,6 +46,7 @@ type firstShopifyDraftFixture struct {
 	binding            storecenter.ProductMerchantBinding
 	provider           *firstShopifyDraftTransport
 	scope              collection.Scope
+	service            firstDraftServiceState
 	operationAuthority listingapp.OperationExecutionAuthorization
 }
 
@@ -67,7 +66,7 @@ func (a firstDraftAuthority) AuthorizeProductExecution(ctx context.Context, subj
 	}, err
 }
 
-func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB, scope collection.Scope) *firstShopifyDraftFixture {
+func installFirstShopifyDraftSchema(t *testing.T, ctx context.Context, db *gorm.DB) {
 	t.Helper()
 	pool, err := db.DB()
 	require.NoError(t, err)
@@ -78,12 +77,21 @@ func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB,
 	require.NoError(t, storecenter.InstallShopifySchemaTx(ctx, tx))
 	require.NoError(t, storecenter.InstallShopifyLifecycleSchemaTx(ctx, tx))
 	require.NoError(t, tx.Commit())
+}
 
+func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB, scope collection.Scope, naturallyExpired bool) *firstShopifyDraftFixture {
+	t.Helper()
 	authority := firstDraftAuthority{scope}
 	repo, err := storecenter.NewMemberScopedStoreRepository(db, authority)
 	require.NoError(t, err)
 	repo = repo.WithShopifyLifecycle(true)
-	provider := &firstShopifyDraftTransport{}
+	provider := &firstShopifyDraftTransport{
+		domain: "first-draft-" + strings.ToLower(scope.OrganizationID) + ".myshopify.com",
+		shop:   "gid://shopify/Shop/19", installation: "gid://shopify/AppInstallation/27", product: "gid://shopify/Product/55",
+	}
+	if naturallyExpired {
+		provider.shop, provider.installation, provider.product = "gid://shopify/Shop/20", "gid://shopify/AppInstallation/28", "gid://shopify/Product/56"
+	}
 	client := &http.Client{Transport: provider}
 	const secret = "synthetic-shopify-secret"
 	oauth, err := wire.NewOAuthClient(client, "fixture-client", secret, "https://workbench.example/api/shopify/callback")
@@ -112,7 +120,7 @@ func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB,
 	require.NoError(t, err)
 	browser, state := strings.Repeat("b", 43), strings.Repeat("s", 43)
 	signed := func(params url.Values) string {
-		params.Set("shop", firstDraftDomain)
+		params.Set("shop", provider.domain)
 		params.Set("timestamp", strconv.FormatInt(time.Now().Unix(), 10))
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write([]byte(params.Encode()))
@@ -157,36 +165,41 @@ func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB,
 		_, err = execution.Binding(ctx, scope, store.ID(), purpose)
 		require.ErrorIs(t, err, storeapp.ErrProductAccessChanged)
 	}
-	changed := db.Exec(`UPDATE workbench_stores SET service_status='expired', service_started_at=?, service_expires_at=? WHERE id=? AND organization_id=?`,
-		now.Add(-48*time.Hour), now.Add(-24*time.Hour), store.ID(), scope.OrganizationID)
-	require.NoError(t, changed.Error)
-	require.EqualValues(t, 1, changed.RowsAffected)
-	expired, err := execution.ShopifyTargetBinding(ctx, scope, store.ID())
-	require.NoError(t, err)
-	require.Equal(t, now.Add(-24*time.Hour), expired.ServiceExpiresAt)
-	for _, status := range []string{"suspended", "pending_activation"} {
-		require.NoError(t, db.Exec(`UPDATE workbench_stores SET service_status=?, service_started_at=NULL, service_expires_at=NULL WHERE id=? AND organization_id=?`,
-			status, store.ID(), scope.OrganizationID).Error)
-		if status == "suspended" {
-			_, err = execution.Binding(ctx, scope, store.ID(), storecenter.ProductPurposeShopifyDraftWrite)
-			require.ErrorIs(t, err, storeapp.ErrProductAccessChanged)
-		}
-	}
-	foreign := scope
-	foreign.OrganizationID = "A"
-	_, err = execution.ShopifyTargetBinding(ctx, foreign, store.ID())
+	change := db.Exec("UPDATE workbench_stores SET service_status='suspended' WHERE id=? AND organization_id=?", store.ID(), scope.OrganizationID)
+	require.NoError(t, change.Error)
+	require.EqualValues(t, 1, change.RowsAffected)
+	_, err = execution.Binding(ctx, scope, store.ID(), storecenter.ProductPurposeShopifyDraftWrite)
 	require.ErrorIs(t, err, storeapp.ErrProductAccessChanged)
+
+	if naturallyExpired {
+		// The stored status remains active when an existing service term lapses.
+		change = db.Exec("UPDATE workbench_stores SET service_status='active', service_started_at=?, service_expires_at=? WHERE id=? AND organization_id=?",
+			now.Add(-48*time.Hour), now.Add(-24*time.Hour), store.ID(), scope.OrganizationID)
+	} else {
+		change = db.Exec("UPDATE workbench_stores SET service_status='pending_activation' WHERE id=? AND organization_id=?", store.ID(), scope.OrganizationID)
+	}
+	require.NoError(t, change.Error)
+	require.EqualValues(t, 1, change.RowsAffected)
+	binding, err = execution.ShopifyTargetBinding(ctx, scope, store.ID())
+	require.NoError(t, err)
+	if naturallyExpired {
+		require.Equal(t, now.Add(-24*time.Hour), binding.ServiceExpiresAt)
+		_, err = execution.Binding(ctx, scope, store.ID(), storecenter.ProductPurposePublish)
+		require.ErrorIs(t, err, storeapp.ErrProductAccessChanged)
+	}
+	service := readFirstDraftService(t, db, scope.OrganizationID, store.ID())
 	_, err = execution.ShopifyTargetBinding(ctx, scope, uuid.NewString())
 	require.ErrorIs(t, err, storeapp.ErrProductAccessChanged)
-	return &firstShopifyDraftFixture{access: access, execution: execution, binding: binding, provider: provider, scope: scope,
+	return &firstShopifyDraftFixture{access: access, execution: execution, binding: binding, provider: provider, scope: scope, service: service,
 		operationAuthority: listingapp.OperationExecutionAuthorization{OrganizationExecutionAuthorizer: productAuthority, Stores: repo}}
 }
 
 type firstShopifyDraftTransport struct {
-	mu              sync.Mutex
-	writes, lookups int
-	source          string
-	input           firstShopifyDraftInput
+	domain, shop, installation, product string
+	mu                                  sync.Mutex
+	writes, lookups                     int
+	source                              string
+	input                               firstShopifyDraftInput
 }
 
 type firstShopifyDraftInput struct {
@@ -204,7 +217,7 @@ func (f *firstShopifyDraftTransport) outcome() (int, int, firstShopifyDraftInput
 func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if r.URL.Scheme != "https" || r.URL.Host != firstDraftDomain {
+	if r.URL.Scheme != "https" || r.URL.Host != f.domain {
 		return nil, errors.New("unexpected synthetic Shopify host")
 	}
 	reply := func(body string) (*http.Response, error) {
@@ -235,7 +248,7 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 		}
 		token := r.Header.Get("X-Shopify-Access-Token")
 		if strings.Contains(body.Query, "currentAppInstallation") && (token == "owner-token" || token == "app-token") {
-			return reply(`{"data":{"shop":{"id":"gid://shopify/Shop/19","myshopifyDomain":"` + firstDraftDomain + `","currencyCode":"USD","plan":{"partnerDevelopment":true}},"currentAppInstallation":{"id":"gid://shopify/AppInstallation/27","app":{"id":"` + firstDraftApp + `"},"accessScopes":[{"handle":"write_products"}]}}}`)
+			return reply(`{"data":{"shop":{"id":"` + f.shop + `","myshopifyDomain":"` + f.domain + `","currencyCode":"USD","plan":{"partnerDevelopment":true}},"currentAppInstallation":{"id":"` + f.installation + `","app":{"id":"` + firstDraftApp + `"},"accessScopes":[{"handle":"write_products"}]}}}`)
 		}
 		if token != "app-token" {
 			return nil, errors.New("unexpected synthetic Shopify token")
@@ -258,15 +271,29 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 			if f.source == "" || body.Variables.Identifier.CustomID.Value != f.source {
 				return nil, errors.New("readback did not use the original Shopify source key")
 			}
-			return reply(fmt.Sprintf(`{"data":{"productByIdentifier":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`, firstDraftProduct, f.source))
+			return reply(fmt.Sprintf(`{"data":{"productByIdentifier":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`, f.product, f.source))
 		case strings.Contains(body.Query, "ReadKnownShopifyProduct"):
-			if f.source == "" || body.Variables.ID != firstDraftProduct {
+			if f.source == "" || body.Variables.ID != f.product {
 				return nil, errors.New("wrong product for retained draft status")
 			}
-			return reply(fmt.Sprintf(`{"data":{"product":{"id":%q,"status":"DRAFT","media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`, firstDraftProduct))
+			return reply(fmt.Sprintf(`{"data":{"product":{"id":%q,"status":"DRAFT","media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`, f.product))
 		}
 	}
 	return nil, fmt.Errorf("unexpected synthetic Shopify request: %s", r.URL.Path)
+}
+
+type firstDraftServiceState struct {
+	ServiceStatus                      string
+	ServiceStartedAt, ServiceExpiresAt *time.Time
+}
+
+func readFirstDraftService(t *testing.T, db *gorm.DB, org, store string) firstDraftServiceState {
+	t.Helper()
+	var state firstDraftServiceState
+	result := db.Raw(`SELECT service_status,service_started_at,service_expires_at FROM workbench_stores WHERE organization_id=? AND id=?`, org, store).Scan(&state)
+	require.NoError(t, result.Error)
+	require.EqualValues(t, 1, result.RowsAffected)
+	return state
 }
 
 type firstDraftUsageSnapshot struct {
@@ -301,9 +328,108 @@ func (f *titleToShopifyFixture) firstDraftUsageBeforeListing(t *testing.T) first
 	return before
 }
 
-func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *httptest.Server, plan preparation.UploadPlanInput, rules record.TargetInput, title string, skus, prices []string, before firstDraftUsageSnapshot) {
+type secondShopifyDraftFixture struct {
+	listing *titleToShopifyFixture
+	server  *httptest.Server
+}
+
+type firstDraftHTTPResult struct {
+	planID, commandKey, statusPath string
+	view                           listingapp.PublicationView
+}
+
+func (f *firstShopifyDraftFixture) request(t *testing.T, server *httptest.Server) func(string, string, string, any, int) []byte {
+	t.Helper()
+	return func(method, path, key string, input any, wantStatus int) []byte {
+		t.Helper()
+		var body []byte
+		if input != nil {
+			var err error
+			body, err = json.Marshal(input)
+			require.NoError(t, err)
+		}
+		status, response, err := acquisitionHTTPRequest(server, method, path, f.scope.ActorID, f.scope.OrganizationID, key, string(body))
+		require.NoError(t, err)
+		require.Equal(t, wantStatus, status, "%s %s: %s", method, path, response)
+		return response
+	}
+}
+
+func (f *titleToShopifyFixture) checkTwoShopifyDrafts(t *testing.T, server *httptest.Server,
+	plan preparation.UploadPlanInput, rules record.TargetInput, title string, skus, prices []string, before firstDraftUsageSnapshot) {
+	t.Helper()
+	second := f.secondDraft.listing
+	secondServer := f.secondDraft.server
+	secondOrg := second.shop.firstDraft.scope.OrganizationID
+	require.NoError(t, f.ownerDB.Exec(`INSERT INTO saas_organization_resource_buckets
+		(organization_id,resource_type,quantity_unit,available,allocated,reserved,consumed,created_at,updated_at)
+		VALUES (?,'ai_point','ai-micropoint-v1',3,0,0,0,now(),now())`, secondOrg).Error)
+	secondBefore := second.firstDraftUsageBeforeListing(t)
+	const secondTitle, secondSKU, secondPrice = "Isolated second merchant kettle", "SECOND-KETTLE", "25.00"
+	secondPlan, secondRules := second.prepareOriginalShopifyProduct(t, secondServer, secondTitle, secondSKU, secondPrice)
+	require.NotEqual(t, plan.StoreID, secondPlan.StoreID)
+	require.NotEqual(t, f.shop.firstDraft.binding.Shopify.ShopKey, second.shop.firstDraft.binding.Shopify.ShopKey)
+
+	firstCall, secondCall := f.shop.firstDraft.request(t, server), second.shop.firstDraft.request(t, secondServer)
+	plansPath := listinghttp.ListingBasePath + "/upload-plans"
+	rulesPath := listinghttp.ListingBasePath + "/target-rules"
+	foreignShop := rules
+	foreignShop.StoreID = secondPlan.StoreID
+	firstCall(http.MethodPost, rulesPath, "", foreignShop, http.StatusForbidden)
+	foreignShop = secondRules
+	foreignShop.StoreID = plan.StoreID
+	foreignShop.Shopify = &shopify.Input{Prices: []string{}}
+	secondCall(http.MethodPost, rulesPath, "", foreignShop, http.StatusForbidden)
+
+	first := f.checkFirstShopifyDraft(t, server, plan, rules, title, skus, prices, before)
+	other := second.checkFirstShopifyDraft(t, secondServer, secondPlan, secondRules, secondTitle, []string{secondSKU}, []string{secondPrice}, secondBefore)
+	require.NotEqual(t, first.view.Shopify.ID, other.view.Shopify.ID)
+	require.NotEqual(t, first.view.ReceiptID, other.view.ReceiptID)
+	for _, cross := range []struct {
+		call    func(string, string, string, any, int) []byte
+		foreign firstDraftHTTPResult
+	}{{firstCall, other}, {secondCall, first}} {
+		cross.call(http.MethodGet, plansPath+"/"+cross.foreign.planID+"/commands/"+cross.foreign.commandKey, "", nil, http.StatusNotFound)
+		cross.call(http.MethodGet, cross.foreign.statusPath+"/"+cross.foreign.view.ReceiptID, "", nil, http.StatusNotFound)
+	}
+	f.checkDraftAfterServiceChangeAndRevocation(t, server, rules, first, before)
+	second.checkDraftAfterServiceChangeAndRevocation(t, secondServer, secondRules, other, secondBefore)
+}
+
+func (f *titleToShopifyFixture) prepareOriginalShopifyProduct(t *testing.T, server *httptest.Server, title, sku, price string) (preparation.UploadPlanInput, record.TargetInput) {
+	t.Helper()
+	call := f.shop.firstDraft.request(t, server)
+	product := collection.OwnProduct{Title: title, Images: []string{}, Variants: []collection.OwnVariant{
+		{SourceID: sku, Title: title, SKU: sku, Currency: "CNY", Price: 18},
+	}}
+	var saved collection.Receipt
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, collectionhttp.BasePath+"/commands", uuid.NewString(),
+		collection.Mutation{Action: "create_product", Product: &product}, http.StatusOK), &saved))
+	var batch collection.Batch
+	require.NoError(t, json.Unmarshal(call(http.MethodGet, collectionhttp.BasePath+"/batches/"+saved.BatchID, "", nil, http.StatusOK), &batch))
+	var transfer preparation.TransferReceipt
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/transfer", uuid.NewString(),
+		preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{saved.ItemID}}, http.StatusOK), &transfer))
+	var sources collection.Page[preparation.SourceItem]
+	require.NoError(t, json.Unmarshal(call(http.MethodGet, listinghttp.ListingBasePath+"/"+transfer.Preparation.ID+"/sources",
+		"", nil, http.StatusOK), &sources))
+	require.Len(t, sources.Items, 1)
+	source := sources.Items[0]
+	require.Equal(t, saved.ItemID, source.CollectionItemID)
+	rules := record.TargetInput{SourceID: source.ID, StoreID: f.shop.binding.StoreID, EffectiveVersion: source.Source.Version,
+		Shopify: &shopify.Input{Currency: "USD", Prices: []string{price}}}
+	var target record.TargetReceipt
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/targets", uuid.NewString(), rules, http.StatusOK), &target))
+	require.NotEmpty(t, target.Record.ID)
+	plan := preparation.UploadPlanInput{PreparationID: transfer.Preparation.ID, ExpectedRevision: transfer.Preparation.Revision,
+		StoreID: rules.StoreID, SourceIDs: []string{source.ID}, Rule: "standard", PublicationMode: "platform_draft"}
+	return plan, rules
+}
+
+func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *httptest.Server, plan preparation.UploadPlanInput, rules record.TargetInput, title string, skus, prices []string, before firstDraftUsageSnapshot) firstDraftHTTPResult {
 	t.Helper()
 	fixture := f.shop.firstDraft
+	call := fixture.request(t, server)
 	err := fixture.operationAuthority.AuthorizeOperationExecution(f.ctx, preparation.Operation{
 		Owner: fixture.scope, Input: preparation.OperationInput{
 			PreparationID: plan.PreparationID, ExpectedRevision: plan.ExpectedRevision, Action: preparation.OperationUpload,
@@ -313,13 +439,13 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 	require.ErrorIs(t, err, collection.ErrForbidden, "a bare upload operation is not a confirmed single-item Shopify plan")
 	var created preparation.UploadPlanReceipt
 	plansPath := listinghttp.ListingBasePath + "/upload-plans"
-	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, http.MethodPost, plansPath, uuid.NewString(), plan, http.StatusOK), &created))
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, plansPath, uuid.NewString(), plan, http.StatusOK), &created))
 	planID := created.Plan.ID
 	require.NotEmpty(t, planID)
 	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
 	var preview struct{ Hash string }
 	previewPath := plansPath + "/" + planID + "/preview"
-	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, http.MethodPost, previewPath, "", advance, http.StatusOK), &preview))
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, previewPath, "", advance, http.StatusOK), &preview))
 	require.NotEmpty(t, preview.Hash)
 	writes, _, _ := fixture.provider.outcome()
 	require.Zero(t, writes)
@@ -340,14 +466,20 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 			confirmed <- confirmation{status, response, err}
 		}()
 	}
-	for range 2 {
+	var confirmations [2]preparation.UploadPlanAdvanceReceipt
+	for i := range confirmations {
 		result := <-confirmed
 		require.NoError(t, result.err)
 		require.Equal(t, http.StatusOK, result.status, string(result.body))
+		require.NoError(t, json.Unmarshal(result.body, &confirmations[i]))
 	}
 	var original preparation.UploadPlanAdvanceReceipt
-	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, http.MethodGet, plansPath+"/"+planID+"/commands/"+key, "", nil, http.StatusOK), &original))
+	require.NoError(t, json.Unmarshal(call(http.MethodGet, plansPath+"/"+planID+"/commands/"+key, "", nil, http.StatusOK), &original))
 	require.Len(t, original.OperationIDs, 1)
+	for _, confirmation := range confirmations {
+		require.Equal(t, planID, confirmation.PlanID)
+		require.Equal(t, original.OperationIDs, confirmation.OperationIDs)
+	}
 	processed, err := f.worker.Process(f.ctx, listingapp.OperationExecution{
 		OrganizationID: fixture.scope.OrganizationID, OperationID: original.OperationIDs[0],
 	}, plan.SourceIDs[0])
@@ -356,15 +488,18 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 
 	var after, refreshed listingapp.PublicationView
 	statusPath := listinghttp.ListingBasePath + "/sources/" + plan.SourceIDs[0] + "/publications/" + plan.StoreID + "/status"
-	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, http.MethodGet, statusPath, "", nil, http.StatusOK), &after))
+	require.NoError(t, json.Unmarshal(call(http.MethodGet, statusPath, "", nil, http.StatusOK), &after))
 	require.NotNil(t, after.Shopify)
-	require.Equal(t, firstDraftProduct, after.Shopify.ID)
+	require.Equal(t, fixture.provider.product, after.Shopify.ID)
 	require.Equal(t, "DRAFT", after.Shopify.Status)
-	require.Equal(t, "https://"+firstDraftDomain+"/admin/products/55", after.ShopifyAdminURL)
+	require.Equal(t, "https://"+fixture.provider.domain+"/admin/products/"+strings.TrimPrefix(fixture.provider.product, "gid://shopify/Product/"), after.ShopifyAdminURL)
 	require.NotEmpty(t, after.ReceiptID)
 	require.Equal(t, processed.ResultReference, after.ShopifyAttemptID)
-	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, http.MethodGet, statusPath+"/"+after.ReceiptID, "", nil, http.StatusOK), &refreshed))
+	require.NoError(t, json.Unmarshal(call(http.MethodGet, statusPath+"/"+after.ReceiptID, "", nil, http.StatusOK), &refreshed))
 	require.Equal(t, after.Shopify, refreshed.Shopify)
+	require.NotNil(t, refreshed.ShopifyStatus)
+	require.Equal(t, after.Shopify.ID, refreshed.ShopifyStatus.ID)
+	require.Equal(t, "DRAFT", refreshed.ShopifyStatus.Status)
 	require.Equal(t, after.ReceiptID, refreshed.ReceiptID)
 	require.Equal(t, after.RecordID, refreshed.RecordID)
 	require.Equal(t, after.StoreID, refreshed.StoreID)
@@ -382,27 +517,28 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 	}
 	require.Equal(t, before, firstDraftUsage(t, f.ownerDB, fixture.scope.OrganizationID))
 
-	var service struct {
-		ServiceStatus                      string
-		ServiceStartedAt, ServiceExpiresAt *time.Time
-	}
-	require.NoError(t, f.ownerDB.Raw(`SELECT service_status,service_started_at,service_expires_at
-		FROM workbench_stores WHERE organization_id=? AND id=?`, fixture.scope.OrganizationID, plan.StoreID).Scan(&service).Error)
-	require.Equal(t, string(storecenter.ServiceStatusPendingActivation), service.ServiceStatus)
-	require.Nil(t, service.ServiceStartedAt)
-	require.Nil(t, service.ServiceExpiresAt)
+	require.Equal(t, fixture.service, readFirstDraftService(t, f.ownerDB, fixture.scope.OrganizationID, plan.StoreID))
 
+	return firstDraftHTTPResult{planID: planID, commandKey: key, statusPath: statusPath, view: after}
+}
+
+func (f *titleToShopifyFixture) checkDraftAfterServiceChangeAndRevocation(t *testing.T, server *httptest.Server,
+	rules record.TargetInput, result firstDraftHTTPResult, before firstDraftUsageSnapshot) {
+	t.Helper()
+	fixture := f.shop.firstDraft
+	call := fixture.request(t, server)
+	storeID := rules.StoreID
 	// A changed Store version cannot turn the original result into a new send.
 	changed := f.ownerDB.Exec(`UPDATE workbench_stores SET service_status='active',service_started_at=now(),
 		service_expires_at=now()+interval '30 days',version=version+1 WHERE organization_id=? AND id=?`,
-		fixture.scope.OrganizationID, plan.StoreID)
+		fixture.scope.OrganizationID, storeID)
 	require.NoError(t, changed.Error)
 	require.EqualValues(t, 1, changed.RowsAffected)
 	var afterServiceChange listingapp.PublicationView
-	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, http.MethodGet, statusPath+"/"+after.ReceiptID, "", nil, http.StatusOK), &afterServiceChange))
-	require.Equal(t, after.Shopify, afterServiceChange.Shopify)
-	require.Equal(t, after.ReceiptID, afterServiceChange.ReceiptID)
-	currentBinding, err := fixture.execution.ShopifyTargetBinding(f.ctx, fixture.scope, plan.StoreID)
+	require.NoError(t, json.Unmarshal(call(http.MethodGet, result.statusPath+"/"+result.view.ReceiptID, "", nil, http.StatusOK), &afterServiceChange))
+	require.Equal(t, result.view.Shopify, afterServiceChange.Shopify)
+	require.Equal(t, result.view.ReceiptID, afterServiceChange.ReceiptID)
+	currentBinding, err := fixture.execution.ShopifyTargetBinding(f.ctx, fixture.scope, storeID)
 	require.NoError(t, err)
 	require.Equal(t, fixture.binding.StoreVersion+1, currentBinding.StoreVersion)
 
@@ -419,7 +555,7 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, status, http.StatusBadRequest, string(denied))
 	require.Less(t, status, http.StatusInternalServerError, string(denied))
-	writes, _, _ = fixture.provider.outcome()
+	writes, _, _ := fixture.provider.outcome()
 	require.Equal(t, 1, writes)
 	require.Equal(t, before, firstDraftUsage(t, f.ownerDB, fixture.scope.OrganizationID))
 }
