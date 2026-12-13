@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	einoruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/eino"
@@ -80,7 +81,12 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	}
 	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
 		route, err := routes.Resolve(ctx, input)
-		if err == nil && a.isolatedNativeTitleAvailable() && agentconfig.BailianNativeTitleProfile(input.Profile) {
+		if err == nil && a.formalTitleSelected(input.OrganizationID) && agentconfig.BailianNativeTitleProfile(input.Profile) {
+			if route.CredentialOwner != credential.PlatformOwner || route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
+				return governed.QualifiedRoute{}, agent.ErrUnavailable
+			}
+			route.Profile, _, err = a.qualifiesFormalTitle(ctx, input.OrganizationID, route.Profile)
+		} else if err == nil && a.isolatedNativeTitleAvailable() && agentconfig.BailianNativeTitleProfile(input.Profile) {
 			route.Profile = nativeTitleExecutionProfile(route.Profile)
 		} else if err == nil && agentconfig.NativeTextWorkbenchProfile(input.Profile) &&
 			(input.Profile.PromptVersion == agentconfig.NativeSellingPointsPromptVersion && a.isolatedNativeSellingPointsAvailable() ||
@@ -173,7 +179,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	if err != nil {
 		return nil, err
 	}
-	if a.config.nativeTitle != nil || a.config.nativeSellingPoints != nil || a.config.nativeDescription != nil {
+	if a.config.BailianAcquisitionTitle != nil || a.config.nativeTitle != nil || a.config.nativeSellingPoints != nil || a.config.nativeDescription != nil {
 		if a.config.nativeTitle != nil && !a.isolatedNativeTitleAvailable() ||
 			a.config.nativeSellingPoints != nil && !a.isolatedNativeSellingPointsAvailable() ||
 			a.config.nativeDescription != nil && !a.isolatedNativeDescriptionAvailable() {
@@ -185,7 +191,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		native.ADKSourceTool = sourceevidenceinspect.Definition().Ref
 		native.NativeTitleContext = a.nativeTitleWorkbenchInput
 		native.NativeContentSkills = make(map[string]einoruntime.NativeContentSkill)
-		if a.config.nativeTitle != nil {
+		if a.config.BailianAcquisitionTitle != nil || a.config.nativeTitle != nil {
 			native.NativeContentSkills[agentconfig.ScopedContentPromptVersion] = einoruntime.WorkbenchTitleSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeTitleWorkbenchRequest)
 		}
 		if a.config.nativeSellingPoints != nil {

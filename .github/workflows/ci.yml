@@ -211,8 +211,8 @@ jobs:
           mapfile -t backend_packages <<< "$packages"
           go test -count=1 "${backend_packages[@]}"
 
-      - name: Verify RUN-1 effective PostgreSQL permission matrix
-        run: go test -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationPermissionInventoryPostgres$' -count=1 -v
+      - name: Verify PostgreSQL permissions and acquisition title admission
+        run: go test -tags integration ./internal/app/httpapi -run '^(TestCurrentApplicationPermissionInventoryPostgres|TestFormalBailianAcquisitionTitleHTTP)$' -count=1 -v
 
       - name: Build runtime and schema commands
         run: |

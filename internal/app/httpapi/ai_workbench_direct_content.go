@@ -175,7 +175,7 @@ func (a *productAgentApplication) directContentRoute(ctx context.Context, organi
 }
 
 type directContentAvailability struct {
-	general, sellingPoints, description bool
+	general, sellingPoints, description, acquisitionTitle bool
 }
 
 func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Context, chat aiworkbench.Conversation) (ready directContentAvailability) {
@@ -220,6 +220,11 @@ func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Co
 			ready.description = a.agent.isolatedNativeDescriptionAvailable() &&
 				agentconfig.NativeTextWorkbenchProfile(nativeTextExecutionProfile(base, agentconfig.NativeDescriptionPromptVersion))
 		}
+	}
+	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
+		a.agent.nativeWorkbenchTitle != nil && a.agent.formalTitleSelected(actor.OrganizationID) {
+		_, _, err := a.agent.currentFormalTitle(ctx, actor.OrganizationID)
+		ready.acquisitionTitle = err == nil
 	}
 	profile, _, err := a.agent.directContentRoute(ctx, actor.OrganizationID)
 	ready.general = err == nil && a.agent.config.Limits.Valid() && a.agent.config.Limits.Currency == profile.Currency

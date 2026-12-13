@@ -385,6 +385,7 @@ export const aiResponseSchemas = {
       directProductContentAvailable: z.literal(true).optional(),
       nativeSellingPointsAvailable: z.literal(true).optional(),
       nativeDescriptionAvailable: z.literal(true).optional(),
+      nativeAcquisitionTitleAvailable: z.literal(true).optional(),
       contentVerificationConfirmationOnly: z.literal(true).optional(),
       contentVerificationQuote: z.strictObject({
         estimatedMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),

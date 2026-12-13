@@ -1478,6 +1478,41 @@ it("sends an exact selling-points request when only native selling points are av
     .toMatchObject({requestedSellingPointsCount: 5, taskSelection: {subject, parameters: {sellingPoints: true, targetLanguage: "en-US"}}}));
 });
 
+it("sends the ordinary acquisition title without planner readiness", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.aiWorkbenchPlanningReadiness = "UNAVAILABLE";
+  const subject = {kind: "acquisition", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "", nativeAcquisitionTitleAvailable: true};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message") return {state: "COMPLETE", userMessageId: operationId, sourceSequence: 1};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name: "选择采集商品"}));
+  await screen.findByText(/版本 3/);
+  const title = screen.getByRole<HTMLInputElement>("checkbox", {name: "标题"});
+  if (!title.checked) fireEvent.click(title);
+  for (const name of ["描述", "卖点", "SEO关键词"]) {
+    const other = screen.getByRole<HTMLInputElement>("checkbox", {name});
+    if (other.checked) fireEvent.click(other);
+  }
+  fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: "en-US"}});
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: "用采集资料生成英文标题"}});
+  const description = screen.getByRole("checkbox", {name: "描述"});
+  fireEvent.click(description);
+  expect(screen.getByRole("button", {name: "发送消息"})).toBeDisabled();
+  fireEvent.click(description);
+  const send = screen.getByRole("button", {name: "发送消息"});
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(() => expect(fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0].body).toEqual({
+    content: "用采集资料生成英文标题", budgetVersion: "responses-authorized-budget-v1",
+    taskSelection: {subject, capability: "product.content.localize", parameters: {title: true, targetLanguage: "en-US"}},
+  }));
+});
+
 it.each([
   ["发送消息", undefined],
   ["直接准备内容方案", true],

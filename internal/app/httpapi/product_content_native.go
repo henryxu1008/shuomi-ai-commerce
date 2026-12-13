@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
@@ -23,8 +24,38 @@ import (
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-// Native title execution is assembled only with the isolated transport
-// injection and the original prepared Invocation owner.
+// A configured enterprise leaves the old title entry even while qualification is unavailable.
+func (a *productAgentApplication) formalTitleSelected(org string) bool {
+	return a.config.BailianAcquisitionTitle != nil && a.config.BailianAcquisitionTitle.OrganizationID == org
+}
+
+func (a *productAgentApplication) qualifiesFormalTitle(ctx context.Context, org string, base aicapability.ModelProfile) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
+	profile := nativeTitleExecutionProfile(base)
+	binding := a.config.BailianAcquisitionTitle
+	if binding == nil {
+		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+	}
+	policy, err := a.config.PlatformChannels.QualifyBailianAcquisitionTitle(ctx, *binding, org, profile)
+	if err != nil {
+		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+	}
+	profile.RoutingPolicyVersion = binding.Revision
+	return profile, policy, nil
+}
+
+func (a *productAgentApplication) currentFormalTitle(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
+	if a.titleRoutes == nil {
+		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+	}
+	route, err := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision})
+	if err != nil || route.CredentialOwner != credential.PlatformOwner ||
+		!governed.ValidAdapterEndpoint(governed.AdapterBailianResponses, route.Endpoint) ||
+		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
+		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+	}
+	return a.qualifiesFormalTitle(ctx, org, route.Profile)
+}
+
 func (a *productAgentApplication) isolatedNativeTitleAvailable() bool {
 	return a.config.nativeTitle != nil && a.config.nativeTitle.sendPolicy != nil && a.isolatedNativeContentSendReady()
 }
@@ -53,7 +84,7 @@ func (a *productAgentApplication) nativeContentAvailable(selection reviewproposa
 	if selection.DescriptionOnly() {
 		return a.isolatedNativeDescriptionAvailable()
 	}
-	return a.isolatedNativeTitleAvailable()
+	return a.config.BailianAcquisitionTitle != nil || a.isolatedNativeTitleAvailable()
 }
 
 func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
@@ -85,6 +116,10 @@ func nativeTextExecutionProfile(base aicapability.ModelProfile, prompt string) a
 }
 
 func (a *productAgentApplication) nativeContentProfile(ctx context.Context, org string, selection reviewproposal.ContentSelection) (aicapability.ModelProfile, error) {
+	if selection.TitleOnly() && a.formalTitleSelected(org) {
+		profile, _, err := a.currentFormalTitle(ctx, org)
+		return profile, err
+	}
 	base, err := a.selectTitleProfile(ctx, org)
 	if err != nil {
 		return aicapability.ModelProfile{}, err
@@ -127,6 +162,20 @@ func (a *productAgentApplication) checkNativeContentProposal(ctx context.Context
 	if p.ExecutionLimits.Steps > a.config.Limits.Steps || p.ExecutionLimits.Runtime > a.config.Limits.Runtime {
 		return agentconfig.ErrChanged
 	}
+	if p.ContentSelection.TitleOnly() && a.formalTitleSelected(p.Scope.OrganizationID) {
+		current, policy, err := a.currentFormalTitle(ctx, p.Scope.OrganizationID)
+		if err != nil || current != profile {
+			return aiworkbench.ErrUnavailable
+		}
+		payer, ok := a.config.Ledger.(interface {
+			CheckSharedPlatformDispatch(context.Context, aicapability.SharedPlatformSendPolicy) error
+		})
+		if !ok || payer.CheckSharedPlatformDispatch(ctx, policy) != nil {
+			return aiworkbench.ErrUnavailable
+		}
+		member := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
+		return a.checkNativeTitleBalance(ctx, member)
+	}
 	current, err := a.nativeContentProfile(ctx, p.Scope.OrganizationID, p.ContentSelection)
 	if err != nil || current != profile {
 		return aiworkbench.ErrProposalStale
@@ -158,8 +207,21 @@ func (a *aiWorkbenchApplication) nativeContentProposalCard(ctx context.Context, 
 	card.ExecutionProfileReady, card.ExecutionAuthorized = err == nil, err == nil
 	if errors.Is(err, agentconfig.ErrChanged) {
 		card.ModeUnavailableReason = "EXECUTION_LIMITS_CHANGED"
+	} else if err != nil && p.ContextKind == "acquisition" && a.agent.formalTitleSelected(p.Scope.OrganizationID) {
+		card.ModeUnavailableReason = "TITLE_GENERATION_UNAVAILABLE"
 	}
 	return card
+}
+
+func (a *productAgentApplication) checkNativeTitleBalance(ctx context.Context, identity agent.ExecutionIdentity) error {
+	points, err := a.availableAgentModelPoints(ctx, identity)
+	if err != nil {
+		return err
+	}
+	if points <= 0 {
+		return orgresource.ErrInsufficientBalance
+	}
+	return nil
 }
 
 func (x workbenchExecution) prepareNativeContent(ctx context.Context, p aiworkbench.ExecutionProposal, key string,
@@ -183,12 +245,10 @@ func (x workbenchExecution) prepareNativeContent(ctx context.Context, p aiworkbe
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrInvalid
 	}
 	member := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}
-	points, err := a.availableAgentModelPoints(ctx, member)
-	if err != nil {
-		return aiworkbench.PreparedTask{}, err
-	}
-	if points <= 0 {
-		return aiworkbench.PreparedTask{}, orgresource.ErrInsufficientBalance
+	if !p.ContentSelection.TitleOnly() || !a.formalTitleSelected(p.Scope.OrganizationID) {
+		if err := a.checkNativeTitleBalance(ctx, member); err != nil {
+			return aiworkbench.PreparedTask{}, err
+		}
 	}
 	snapshot, err := a.configuration.Prepare(ctx, agentconfig.StartCommand{
 		Scope: scope, MemberID: member.MemberID, ExpectedModeRevision: p.ObservedModeRevision,
@@ -303,16 +363,7 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 		_, err = a.readContentWorkbenchContext(sendCtx, member, in.WorkbenchContextRef, snap.Request.Key, binding, true)
 		return err
 	}
-	admitSpend := func(sendCtx context.Context) error {
-		points, err := a.availableAgentModelPoints(sendCtx, member)
-		if err != nil {
-			return err
-		}
-		if points <= 0 {
-			return orgresource.ErrInsufficientBalance
-		}
-		return nil
-	}
+	admitSpend := func(sendCtx context.Context) error { return a.checkNativeTitleBalance(sendCtx, member) }
 	admission := governed.NativeProductContentAdmission{AdmitSpend: admitSpend, BeforeSend: beforeSend, ValidateTerminal: validateTerminal}
 	switch snap.Request.PromptVersion {
 	case agentconfig.NativeSellingPointsPromptVersion:
@@ -320,7 +371,22 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 	case agentconfig.NativeDescriptionPromptVersion:
 		admission.Policy = a.config.nativeDescription.sendPolicy
 	default:
-		admission.Policy = a.config.nativeTitle.sendPolicy
+		if a.formalTitleSelected(member.OrganizationID) {
+			source = nil
+			admission.Policy = func(liveCtx context.Context, metadata aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
+				roles, ok := a.config.Ledger.(interface{ SharedPlatformDispatchPrepared(context.Context) bool })
+				if metadata.Operation != aicapability.OperationProductContentDecision || !ok || !roles.SharedPlatformDispatchPrepared(liveCtx) {
+					return aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+				}
+				current, policy, err := a.currentFormalTitle(liveCtx, metadata.OrganizationID)
+				if err != nil || current != snap.ExecutionModelProfile {
+					return aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+				}
+				return policy, nil
+			}
+		} else if a.config.nativeTitle != nil {
+			admission.Policy = a.config.nativeTitle.sendPolicy
+		}
 		if agentconfig.BailianNativeTitleProfile(snap.ExecutionModelProfile) &&
 			(len(messages) != 2 || !nativeTitleNeedsSourceDiagnostics(in)) {
 			source = nil

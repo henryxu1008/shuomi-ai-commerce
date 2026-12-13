@@ -384,7 +384,11 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 	work := input.WorkScope()
-	nativeTitle := p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
+	formalTitle := p.agent.isFormalTitleSelection(scope.OrganizationID, frozen, work)
+	if formalTitle && !input.NativeTitleRequest() {
+		return nil, aiworkbench.ErrInvalid
+	}
+	nativeTitle := formalTitle || p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
 	nativeDescription := p.agent.config.nativeDescription != nil && input.NativeDescriptionRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
@@ -839,6 +843,14 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	}
 	if trial, err := p.workbench.isContentVerificationSuccessor(ctx, command.Scope, command.ConversationID); err != nil || trial {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	if p.agent.isFormalTitleSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
+		_, err := p.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		// Keep the original fact authoritative and never re-enter the old executor.
+		return aiworkbench.PlanTerminal{}, governed.ErrOutcomeUnknown
 	}
 	profile := modelSnapshot.Profile
 	planning, _ := aicapability.LookupBailianPlanningPolicy(profile.AdapterPolicyVersion)
@@ -1456,6 +1468,13 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 		return x.prepareNativeContent(ctx, p, key, i, binding, frozen, profile)
 	}
+	retired, err := x.workbench.retiredAcquisitionTitle(ctx, p.Scope, p.WorkbenchContextRef, p.ContextKind, p.ContentSelection)
+	if err != nil {
+		return aiworkbench.PreparedTask{}, err
+	}
+	if retired {
+		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+	}
 	verification := governed.IsBailianContentVerificationPolicy(profile.AdapterPolicyVersion)
 	if managedProject && !verification && x.workbench != nil {
 		if trial, err := x.workbench.isContentVerificationSuccessor(ctx, p.Scope, p.ConversationID); err != nil || trial {
@@ -1747,6 +1766,15 @@ func (x workbenchExecution) startTaskAction(ctx context.Context, task aiworkbenc
 	}
 	if reconcileOnly {
 		return false, aiworkbench.ErrUnavailable
+	}
+	if task.ScheduledOccurrenceID == "" && !request.RuntimeVersion.UsesNativeContentADK() {
+		retired, err := x.workbench.retiredAcquisitionTitle(ctx, task.Scope, request.WorkbenchContextRef, request.Binding.ContextKind, request.ContentSelection)
+		if err != nil {
+			return false, err
+		}
+		if retired {
+			return false, aiworkbench.ErrProposalStale
+		}
 	}
 	binding, err := a.workbenchCurrentBinding(ctx, i, request.Binding)
 	if err != nil || binding != request.Binding {

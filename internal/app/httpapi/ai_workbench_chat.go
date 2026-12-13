@@ -239,6 +239,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		if contentAvailability.description {
 			page["nativeDescriptionAvailable"] = true
 		}
+		if contentAvailability.acquisitionTitle {
+			page["nativeAcquisitionTitleAvailable"] = true
+		}
 		if failure != nil {
 			for _, message := range projected {
 				if message.ID == failure.MessageID {

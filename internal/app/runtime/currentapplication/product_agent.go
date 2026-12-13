@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	qualification "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/skillsandbox"
@@ -17,7 +18,8 @@ import (
 // ProductAgentConfig is an explicit local trial option. Credential values stay
 // in the existing Organization AI credential owner, never in this option.
 type ProductAgentConfig struct {
-	ConfirmedSellingPointScope *contentagent.ConfirmedSellingPointScope `json:"confirmedSellingPointScope,omitempty"`
+	BailianAcquisitionTitle    *qualification.BailianAcquisitionTitleBinding `json:"bailianAcquisitionTitle,omitempty"`
+	ConfirmedSellingPointScope *contentagent.ConfirmedSellingPointScope      `json:"confirmedSellingPointScope,omitempty"`
 
 	ImagePlanningTrial       *imageagent.ProductImageTrialScope `json:"imagePlanningTrial,omitempty"`
 	ImagePlanningTrialPolicy *governed.RoutePolicy              `json:"imagePlanningTrialPolicy,omitempty"`
@@ -53,6 +55,11 @@ func (p *ProductAgentConfig) Limits() agent.Limits {
 }
 
 func (p *ProductAgentConfig) validate(cfg *Config) error {
+	if title := p.BailianAcquisitionTitle; title != nil && (!title.Valid() || !p.Enabled || p.ContentTitleOnly ||
+		cfg.AIWorkbench == nil || !cfg.AIWorkbench.Enabled || !cfg.AIWorkbench.ContentTasks || cfg.AIWorkbench.ConversationOnly ||
+		!slices.Contains(p.AllowedOrganizationIDs, title.OrganizationID) || !slices.Contains(cfg.AIWorkbench.AllowedOrganizationIDs, title.OrganizationID)) {
+		return errors.New("invalid ordinary Chat acquisition title binding")
+	}
 	if scope := p.ConfirmedSellingPointScope; scope != nil && (!p.Enabled || p.ContentTitleOnly || !scope.Valid() ||
 		!slices.Contains(p.AllowedOrganizationIDs, scope.Identity.OrganizationID) || cfg.AIWorkbench == nil ||
 		!cfg.AIWorkbench.Enabled || !cfg.AIWorkbench.ContentTasks || cfg.AIWorkbench.ConversationOnly ||
