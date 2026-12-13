@@ -12,8 +12,16 @@ import (
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 )
 
+// IsolatedPlatformTextTitle pins the protected connection and the existing
+// Workbench business authorization. Startup leaves this assembly unset.
+type IsolatedPlatformTextTitle struct {
+	ConnectionID string
+	Authorize    func(context.Context, aicapability.TextInputIdentity) error
+}
+
 func (s *PlatformChannels) readPlatformTextDefault(ctx context.Context) (d.Revision, error) {
-	if s == nil || !s.IsolatedPlatformTextDefault || s.Reader == nil || ctx == nil || ctx.Err() != nil {
+	if s == nil || s.IsolatedPlatformTextTitle == nil || s.Reader == nil || ctx == nil || ctx.Err() != nil ||
+		!credential.IsRegisteredConnection(s.IsolatedPlatformTextTitle.ConnectionID) {
 		return d.Revision{}, d.ErrUnavailable
 	}
 	scope := d.PlatformTextDefaultScope()
@@ -23,7 +31,7 @@ func (s *PlatformChannels) readPlatformTextDefault(ctx context.Context) (d.Revis
 	}
 	p := rev.Payload.PlatformTextDefault
 	if rev.Scope != scope || rev.SchemaVersion != 1 || !d.ValidFact(rev.ID, 128) || rev.ID == d.NoRevision ||
-		p == nil || !credential.IsRegisteredConnection(p.Profile.ConnectionID) {
+		p == nil || p.Profile.ConnectionID != s.IsolatedPlatformTextTitle.ConnectionID {
 		return d.Revision{}, d.ErrUnavailable
 	}
 	return rev, nil
@@ -31,15 +39,12 @@ func (s *PlatformChannels) readPlatformTextDefault(ctx context.Context) (d.Revis
 
 // CheckLegacyTextConnection denies access to the protected connection even
 // when a different legacy binding or an older credential revision names it.
-func (s *PlatformChannels) CheckLegacyTextConnection(ctx context.Context, owner, connection string) error {
-	if s == nil || !s.IsolatedPlatformTextDefault || owner != credential.PlatformOwner {
+func (s *PlatformChannels) CheckLegacyTextConnection(owner, connection string) error {
+	if s == nil || s.IsolatedPlatformTextTitle == nil || owner != credential.PlatformOwner {
 		return nil
 	}
-	rev, err := s.readPlatformTextDefault(ctx)
-	if err != nil {
-		return err
-	}
-	if connection == rev.Payload.PlatformTextDefault.Profile.ConnectionID {
+	protected := s.IsolatedPlatformTextTitle.ConnectionID
+	if !credential.IsRegisteredConnection(protected) || connection == protected {
 		return d.ErrNeedsConfiguration
 	}
 	return nil
@@ -56,7 +61,7 @@ func (s *PlatformChannels) platformTextTitle(ctx context.Context, org string) (a
 	stopped := func(err error) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, credential.Metadata, error) {
 		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, credential.Metadata{}, err
 	}
-	if s == nil || !s.IsolatedPlatformTextDefault || s.Catalog == nil || s.Catalog.Prices == nil || s.Catalog.Managed == nil ||
+	if s == nil || s.IsolatedPlatformTextTitle == nil || s.Catalog == nil || s.Catalog.Prices == nil || s.Catalog.Managed == nil ||
 		s.Catalog.Managed.Registrations == nil || s.Catalog.Managed.Metadata == nil {
 		return stopped(d.ErrUnavailable)
 	}
@@ -149,12 +154,16 @@ func matchesPlatformTextMetadata(meta credential.Metadata, profile aicapability.
 		governed.EndpointIdentityDigest(meta.BaseURL) == profile.EndpointIdentityDigest
 }
 
-// ResolvePlatformTextTitle is called only by the original authorized native
-// title consumer. Execute with its frozen profile, including both revisions.
+// ResolvePlatformTextTitle rechecks the original business authorization and
+// frozen route before handing the credential to the original Executor.
 func (s *PlatformChannels) ResolvePlatformTextTitle(ctx context.Context, input aicapability.TextInputIdentity, credentials credential.SecretReader) (governed.QualifiedRoute, error) {
-	if credentials == nil || input.Operation != aicapability.OperationProductContentDecision ||
+	if s == nil || s.IsolatedPlatformTextTitle == nil || s.IsolatedPlatformTextTitle.Authorize == nil ||
+		ctx == nil || ctx.Err() != nil || credentials == nil || input.Operation != aicapability.OperationProductContentDecision ||
 		!d.ValidFact(input.ActorID, 128) || !d.ValidFact(input.MemberID, 128) ||
 		!d.ValidFact(input.BusinessTaskID, 128) || !d.ValidFact(input.AgentRunID, 128) || !d.ValidFact(input.InvocationID, 128) {
+		return governed.QualifiedRoute{}, governed.ErrNotDispatched
+	}
+	if err := s.IsolatedPlatformTextTitle.Authorize(ctx, input); err != nil {
 		return governed.QualifiedRoute{}, governed.ErrNotDispatched
 	}
 	profile, policy, meta, err := s.platformTextTitle(ctx, input.OrganizationID)

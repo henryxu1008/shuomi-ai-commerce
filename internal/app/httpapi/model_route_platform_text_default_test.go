@@ -35,7 +35,7 @@ func TestLegacyTextReadinessAndResolveNeverReadProtectedPlatformCredential(t *te
 	require.ErrorIs(t, err, governed.ErrNotDispatched)
 	require.Equal(t, 1, spy.reads, "with no isolated activation the legacy path is unchanged")
 
-	platform.IsolatedPlatformTextDefault = true
+	platform.IsolatedPlatformTextTitle = &qualified.IsolatedPlatformTextTitle{ConnectionID: connection}
 	for _, operation := range []aicapability.Operation{aicapability.OperationProductContentDecision, aicapability.OperationAIWorkbenchChatPlan} {
 		input.Operation = operation
 		require.Equal(t, governed.RouteUnavailable, routes.Readiness(t.Context(), input))

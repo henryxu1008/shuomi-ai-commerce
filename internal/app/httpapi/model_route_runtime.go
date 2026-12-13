@@ -146,7 +146,7 @@ type protectedLegacyTextReader struct {
 func (r protectedLegacyTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
 	policy, err := r.reader.ReadPolicy(ctx, key)
 	if err == nil {
-		err = r.platform.CheckLegacyTextConnection(ctx, policy.CredentialOwner, policy.Profile.ConnectionID)
+		err = r.platform.CheckLegacyTextConnection(policy.CredentialOwner, policy.Profile.ConnectionID)
 	}
 	return policy, err
 }

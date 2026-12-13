@@ -48,7 +48,7 @@ func TestPlatformTextTitleChecksEachEnterpriseBeforeReadingCredentials(t *testin
 	credentials := &textDefaultSecretSpy{source: repo}
 	_, _, err = service.ReadPlatformTextTitle(ctx, "enterprise-a")
 	require.ErrorIs(t, err, d.ErrUnavailable, "default composition remains off")
-	service.IsolatedPlatformTextDefault = true
+	service.IsolatedPlatformTextTitle = &IsolatedPlatformTextTitle{ConnectionID: repo.meta.ConnectionID}
 	a, payerA, err := service.ReadPlatformTextTitle(ctx, "enterprise-a")
 	require.NoError(t, err)
 	b, payerB, err := service.ReadPlatformTextTitle(ctx, "enterprise-b")
@@ -60,14 +60,35 @@ func TestPlatformTextTitleChecksEachEnterpriseBeforeReadingCredentials(t *testin
 	require.Zero(t, credentials.reads)
 	input := aicapability.TextInputIdentity{OrganizationID: "enterprise-a", ActorID: "actor", MemberID: "member",
 		BusinessTaskID: "task", AgentRunID: "run", InvocationID: "run:1", Operation: aicapability.OperationProductContentDecision, Profile: a}
+	_, err = service.ResolvePlatformTextTitle(ctx, input, credentials)
+	require.ErrorIs(t, err, governed.ErrNotDispatched, "missing Workbench authorization must block credential access")
+	require.Zero(t, credentials.reads)
+	authorized := true
+	service.IsolatedPlatformTextTitle.Authorize = func(_ context.Context, live aicapability.TextInputIdentity) error {
+		if !authorized || live.OrganizationID != input.OrganizationID || live.ActorID != input.ActorID ||
+			live.MemberID != input.MemberID || live.BusinessTaskID != input.BusinessTaskID ||
+			live.AgentRunID != input.AgentRunID || live.InvocationID != input.InvocationID {
+			return d.ErrUnavailable
+		}
+		return nil
+	}
+	forged := input
+	forged.AgentRunID = "another-valid-run"
+	_, err = service.ResolvePlatformTextTitle(ctx, forged, credentials)
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
+	authorized = false
+	_, err = service.ResolvePlatformTextTitle(ctx, input, credentials)
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
+	require.Zero(t, credentials.reads, "unproven or revoked business authorization cannot read any credential")
+	authorized = true
 	wrong := input
 	wrong.Operation = aicapability.OperationAIWorkbenchChatPlan
 	_, err = service.ResolvePlatformTextTitle(ctx, wrong, credentials)
 	require.ErrorIs(t, err, governed.ErrNotDispatched)
 	wrong = input
-	wrong.OrganizationID = "enterprise-b"
+	wrong.Profile = b
 	_, err = service.ResolvePlatformTextTitle(ctx, wrong, credentials)
-	require.ErrorIs(t, err, governed.ErrNotDispatched, "enterprise B cannot send enterprise A's frozen profile")
+	require.ErrorIs(t, err, governed.ErrNotDispatched, "enterprise A cannot use enterprise B's frozen qualification")
 	require.Zero(t, credentials.reads)
 	route, err := service.ResolvePlatformTextTitle(ctx, input, credentials)
 	require.NoError(t, err)
@@ -83,11 +104,18 @@ func TestPlatformTextTitleChecksEachEnterpriseBeforeReadingCredentials(t *testin
 	require.NoError(t, err)
 	require.Equal(t, b, stillQualified)
 	require.Equal(t, 1, credentials.reads)
-	require.ErrorIs(t, service.CheckLegacyTextConnection(ctx, credential.PlatformOwner, platform.Profile.ConnectionID), d.ErrNeedsConfiguration)
+	require.ErrorIs(t, service.CheckLegacyTextConnection(credential.PlatformOwner, platform.Profile.ConnectionID), d.ErrNeedsConfiguration)
 	platform.Enabled = false
-	require.ErrorIs(t, service.CheckLegacyTextConnection(ctx, credential.PlatformOwner, platform.Profile.ConnectionID), d.ErrNeedsConfiguration,
+	require.ErrorIs(t, service.CheckLegacyTextConnection(credential.PlatformOwner, platform.Profile.ConnectionID), d.ErrNeedsConfiguration,
 		"withdrawing the publication cannot make its connection available to legacy aliases")
 	platform.Enabled = true
+	originalConnection := platform.Profile.ConnectionID
+	platform.Profile.ConnectionID = aicapability.ScopedCommandID("uc-", "other-platform-connection", credential.PlatformOwner, "admin", "fixture")
+	_, _, err = service.ReadPlatformTextTitle(ctx, "enterprise-b")
+	require.ErrorIs(t, err, d.ErrUnavailable, "the isolated publication cannot switch protected connections")
+	require.ErrorIs(t, service.CheckLegacyTextConnection(credential.PlatformOwner, originalConnection), d.ErrNeedsConfiguration,
+		"a different current publication cannot expose the original protected connection")
+	platform.Profile.ConnectionID = originalConnection
 
 	orgB := d.Scope{OrganizationID: "enterprise-b", Capability: d.SharedModelCapability}
 	channel := repo.heads[d.PlatformChannelScope(repo.meta.ConnectionID)].Payload.PlatformChannel
