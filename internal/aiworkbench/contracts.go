@@ -67,8 +67,10 @@ type MetadataChange struct {
 type MessageAuthor string
 
 const (
-	AuthorUser      MessageAuthor = "USER"
-	AuthorAssistant MessageAuthor = "ASSISTANT"
+	AuthorUser              MessageAuthor = "USER"
+	AuthorAssistant         MessageAuthor = "ASSISTANT"
+	OwnIntakeMessageKind                  = "OWN_PRODUCT_INTAKE"
+	OwnIntakeMessageContent               = "添加自有商品"
 )
 
 type Message struct {

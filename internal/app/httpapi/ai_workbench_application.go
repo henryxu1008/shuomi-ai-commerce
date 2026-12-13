@@ -28,6 +28,7 @@ import (
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
@@ -38,6 +39,7 @@ type AIWorkbenchDependencies struct {
 	ChatImages              *ChatImageStorage
 	Search                  *websearch.Service
 	ChatTurnsEnabled        bool
+	OwnProductIntakeEnabled bool
 	StoreDailyReports       bool
 	ScheduleStop            *func()
 	ScheduleSourceDB        *gorm.DB
@@ -65,6 +67,7 @@ type AIWorkbenchDependencies struct {
 
 type aiWorkbenchApplication struct {
 	imageRuntime           *fullImageApplication
+	ownIntake              *collection.Service
 	listingReferences      bool
 	messageListings        *messageListingDependencies
 	projectExecution       *projectcenter.Service

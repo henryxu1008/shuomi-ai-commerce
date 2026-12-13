@@ -21,7 +21,7 @@ export async function requestChatImage(scope:AIScope, conversation:string, messa
 
 type AIRequest = {
   route: AIWorkbenchRoute; method: "GET" | "POST" | "PATCH"; path: string; scope: AIScope;
-  signal?: AbortSignal; body?: object; key?: string; revision?: number;
+  signal?: AbortSignal; body?: object; key?: string; revision?: number; expectedMember?:string;
 };
 
 export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRequest & { route: R }): Promise<ReturnType<(typeof aiResponseSchemas)[R]["parse"]>> {
@@ -29,6 +29,7 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
     "X-Expected-Organization-ID": input.scope.organizationId });
   if (input.body) headers.set("Content-Type", "application/json");
   if (input.key) headers.set("Idempotency-Key", input.key);
+  if (input.expectedMember) headers.set("X-Expected-Member-ID",input.expectedMember);
   if (input.revision) headers.set("If-Match", String(input.revision));
   let response: Response;
   try {

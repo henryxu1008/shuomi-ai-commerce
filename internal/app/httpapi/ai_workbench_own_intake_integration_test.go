@@ -1,0 +1,196 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
+	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/stretchr/testify/require"
+)
+
+func isChatOwnIntakeFixture(t *testing.T) bool {
+	return strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake/")
+}
+
+func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *httptest.Server, fixture *titleToShopifyFixture) {
+	t.Helper()
+	media := productsourcing.SourceMedia{Storage: &ownIntakeFixtureMedia{objects: map[string]s3.ImmutableObjectPut{}},
+		Authorization: titleListingAuth{collection.Scope{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}}}
+	chat.ownIntake = fixture.collections.WithMedia(media)
+	upload := func(red uint8) collection.MediaImage {
+		t.Helper()
+		imageData := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+		imageData.Set(0, 0, color.NRGBA{R: red, A: 255})
+		var buffer bytes.Buffer
+		require.NoError(t, png.Encode(&buffer, imageData))
+		hash := sha256.Sum256(buffer.Bytes())
+		result, err := media.Upload(fixture.ctx, collection.MediaIdentity{Hash: hex.EncodeToString(hash[:]), Bytes: int64(buffer.Len())}, buffer.Bytes())
+		require.NoError(t, err)
+		return result
+	}
+	picture, variantPic := upload(20), upload(40)
+	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+	selection := aiworkbench.ScopeSelection{Kind: "general"}
+	_, confirmation, err := chat.scopes.reader.Preview(fixture.ctx, scope, selection)
+	require.NoError(t, err)
+	call := func(method, path, key string, body any, status int) []byte {
+		t.Helper()
+		var payload []byte
+		if body != nil {
+			payload, err = json.Marshal(body)
+			require.NoError(t, err)
+		}
+		request, err := http.NewRequest(method, server.URL+path, bytes.NewReader(payload))
+		require.NoError(t, err)
+		request.Header.Set("Authorization", "Bearer admin")
+		request.Header.Set("X-Requested-Organization-ID", "B")
+		request.Header.Set("X-Expected-Member-ID", "member-B-admin")
+		if key != "" {
+			request.Header.Set("Idempotency-Key", key)
+		}
+		if body != nil {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		response, err := server.Client().Do(request)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		raw, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.Equal(t, status, response.StatusCode, method+" "+path+": "+string(raw))
+		return raw
+	}
+	var created struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, workbenchChatBase, uuid.NewString(),
+		map[string]any{"scopeSelection": selection, "scopeConfirmation": confirmation}, http.StatusOK), &created))
+	chatPath := workbenchChatBase + "/" + created.Conversation.ID
+	intakes := chatPath + "/own-product-intakes"
+	message, saveKey := uuid.NewString(), uuid.NewString()
+	path := intakes + "/" + message
+	opened := call(http.MethodPost, intakes, message, nil, http.StatusOK)
+	require.JSONEq(t, string(opened), string(call(http.MethodPost, intakes, message, nil, http.StatusOK)))
+
+	stock := 0
+	command := collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{
+		Title: "Intake fixture tray", Images: []string{picture.URL},
+		Variants: []collection.OwnVariant{{SourceID: uuid.NewString(), SKU: "TRAY-01", Currency: "USD", Price: 9.90, Stock: &stock, Images: []string{variantPic.URL}}},
+	}}
+	raw, err := json.Marshal(command)
+	require.NoError(t, err)
+	input := ownIntakeInput{Command: raw, Images: []collection.OwnIntakeImage{
+		{Hash: picture.Hash, Bytes: picture.Bytes, URL: picture.URL}, {Hash: variantPic.Hash, Bytes: variantPic.Bytes, URL: variantPic.URL},
+	}}
+	wrong := input
+	wrong.Images = wrong.Images[:1]
+	call(http.MethodPost, path, saveKey, wrong, http.StatusBadRequest)
+	require.JSONEq(t, string(opened), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
+	call(http.MethodPost, path, saveKey, input, http.StatusOK)
+	var result ownIntakeView
+	saved := call(http.MethodGet, path, "", nil, http.StatusOK)
+	require.NoError(t, json.Unmarshal(saved, &result))
+	require.Equal(t, "saved", result.State)
+	require.NotEmpty(t, result.ItemID)
+	require.Equal(t, command.Product.Title, result.Title)
+	require.JSONEq(t, string(saved), string(call(http.MethodPost, path, saveKey, input, http.StatusOK)))
+	call(http.MethodPost, path, uuid.NewString(), input, http.StatusConflict)
+	var writes int
+	require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM product_collection_operations WHERE command_key=?", saveKey).Scan(&writes).Error)
+	require.Equal(t, 1, writes)
+
+	product, err := fixture.collections.ReadItem(fixture.ctx, result.ItemID)
+	require.NoError(t, err)
+	require.Equal(t, command.Product.Title, product.Product.Title)
+	require.Len(t, product.Product.Images, 1)
+	require.Equal(t, picture.URL, product.Product.Images[0].URL)
+	require.Len(t, product.Product.Variants, 1)
+	require.Len(t, product.Product.Variants[0].Images, 1)
+	require.Equal(t, variantPic.URL, product.Product.Variants[0].Images[0].URL)
+	require.True(t, product.Product.Variants[0].OwnStockDeclared)
+	require.Equal(t, &stock, product.Product.Variants[0].Stock)
+	listingPath := chatPath + "/listing/messages/" + message
+	bind := bindMessageListingInput{ItemID: uuid.NewString(), StoreID: fixture.shop.binding.StoreID}
+	call(http.MethodPost, listingPath, uuid.NewString(), bind, http.StatusNotFound)
+	bind.ItemID = result.ItemID
+	call(http.MethodPost, listingPath, uuid.NewString(), bind, http.StatusOK)
+	batch, err := fixture.collections.ReadBatch(fixture.ctx, product.Item.BatchID)
+	require.NoError(t, err)
+	var listing messageListingView
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, listingPath+"/transfer", uuid.NewString(),
+		preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{result.ItemID}}, http.StatusOK), &listing))
+	require.NotEmpty(t, listing.SourceID)
+	require.Equal(t, result.ItemID, listing.ItemID)
+	source, err := fixture.listing.Source(fixture.ctx, listing.SourceID)
+	require.NoError(t, err)
+	require.Len(t, source.Images, 2)
+	require.Equal(t, picture.URL, source.Images[0].URL)
+	require.Equal(t, variantPic.URL, source.Images[1].URL)
+	require.Zero(t, fixture.shop.drafts, "product save and transfer must not create a Shopify draft")
+
+	target := record.TargetInput{SourceID: listing.SourceID, StoreID: bind.StoreID, EffectiveVersion: product.Item.Source.Version,
+		Shopify: &shopify.Input{Currency: "USD", Prices: []string{"9.90"}}}
+	call(http.MethodPost, listingPath+"/target", uuid.NewString(), target, http.StatusOK)
+	plan := preparation.UploadPlanInput{PreparationID: listing.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID,
+		SourceIDs: []string{listing.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
+	var prepared messageListingView
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, listingPath+"/plan", uuid.NewString(), plan, http.StatusOK), &prepared))
+	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
+	var preview struct{ Hash string }
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/upload-plans/"+prepared.PlanID+"/preview",
+		"", advance, http.StatusOK), &preview))
+	require.Zero(t, fixture.shop.drafts)
+	advance.PreviewHash = preview.Hash
+	draftKey := uuid.NewString()
+	draft := messageListingDraftInput{PlanID: prepared.PlanID, UploadPlanContinueInput: advance}
+	call(http.MethodPost, listingPath+"/draft", draftKey, draft, http.StatusOK)
+	op, err := fixture.listing.UploadPlans.ReadConfirmedContinuation(fixture.ctx, prepared.PlanID, draftKey, advance)
+	require.NoError(t, err)
+	require.Len(t, op.OperationIDs, 1)
+	execution := listingapp.OperationExecution{OrganizationID: "B", OperationID: op.OperationIDs[0]}
+	processed, err := fixture.worker.Process(fixture.ctx, execution, listing.SourceID)
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemSucceeded, processed.Status, processed.Note)
+	require.Equal(t, 1, fixture.shop.drafts)
+	require.Equal(t, command.Product.Title, fixture.shop.observedDraft.Title)
+	require.Equal(t, "TRAY-01", fixture.shop.observedDraft.Variants[0].SKU)
+	require.Zero(t, fixture.shop.publishes)
+
+	confirm := listingapp.ShopifyChannelInput{SourceID: listing.SourceID, StoreID: bind.StoreID, ReceiptID: processed.ResultReference}
+	var channel listingapp.ShopifyChannelPreview
+	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview",
+		"", confirm, http.StatusOK), &channel))
+	require.Zero(t, fixture.shop.activates)
+	confirm.PreviewHash, confirm.ExpiresAt = channel.PreviewHash, channel.ExpiresAt
+	call(http.MethodPost, listingPath+"/publish", uuid.NewString(), confirm, http.StatusOK)
+	fixture.shop.revealActivation = true
+	call(http.MethodGet, listingPath, "", nil, http.StatusOK)
+	call(http.MethodPost, listingPath+"/continue-publication", "", nil, http.StatusOK)
+	fixture.shop.revealPublication = true
+	var published messageListingView
+	require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &published))
+	require.NotNil(t, published.Channel)
+	require.True(t, published.Channel.Published)
+	require.Equal(t, channel.ProductID, published.Channel.ProductID)
+	require.Equal(t, channel.PublicationID, published.Channel.PublicationID)
+	require.Equal(t, []int{1, 1, 1}, []int{fixture.shop.drafts, fixture.shop.activates, fixture.shop.publishes})
+	require.JSONEq(t, string(saved), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
+}

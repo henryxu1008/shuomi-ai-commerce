@@ -25,7 +25,7 @@ import (
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-//go:embed schema.sql project_steps.sql message_listing.sql
+//go:embed schema.sql project_steps.sql message_listing.sql own_intake.sql
 var schemaFiles embed.FS
 
 const (
@@ -166,6 +166,9 @@ func InstallSchema(db *gorm.DB) error {
 		return err
 	}
 	if err := installMessageListingTables(db); err != nil {
+		return err
+	}
+	if err := installOwnIntakeTable(db); err != nil {
 		return err
 	}
 	return installImageTaskSchema(db)
@@ -696,8 +699,8 @@ func initialTitle(content string) string {
 
 func (s *Store) historyPrefix(tx *gorm.DB, scope aiworkbench.Scope, conversationID string, through uint64, limit, maximumTextBytes int) ([]aiworkbench.Message, error) {
 	var rows []messageRow
-	if err := tx.Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND sequence <= ?",
-		scope.OrganizationID, scope.ActorID, conversationID, through).
+	if err := tx.Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND sequence <= ? AND message_kind <> ?",
+		scope.OrganizationID, scope.ActorID, conversationID, through, aiworkbench.OwnIntakeMessageKind).
 		Order("sequence DESC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}

@@ -37,6 +37,7 @@ import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreSt
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel} from "./chat-listing-panel";
 import {ChatMessageListing} from "./chat-message-listing";
+import {ChatOwnProductIntake,ChatOwnProductStart} from "./chat-own-product-intake";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
@@ -506,7 +507,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [messageRecoveryError,setMessageRecoveryError] = useState("");
   const [lastConfirmedTask,setLastConfirmedTask] = useState<{proposalId:string;taskId:string}>();
   const [listingHeading,setListingHeading] = useState("");
-  const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string}>();
+  const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string;intakeProduct?:{id:string;title?:string}}>();
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
   const [pending, setPending] = useState(false);
   const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
@@ -590,13 +591,16 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const messages = detail.data?.pages.slice().reverse().flatMap(page => page.messages) ?? [];
   const messageListingAvailable = Boolean(newest?.messageListingAvailable && execution.effectiveMemberId &&
     !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.supply.read"));
+  const intakeAvailable = Boolean(newest?.ownProductIntakeAvailable && execution.effectiveMemberId &&
+    !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.collection.read"));
+  const canSaveIntake = intakeAvailable && canUse && !current?.Archived && execution.permissions.includes("workbench.collection.manage");
   const listingVisible = newest?.listingAvailable && current?.businessScope?.kind==="general" &&
     execution.effectiveMemberId && !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.supply.read");
   const inListing = listingVisible && !!listingHeading;
   const listingManage = canUse && !current?.Archived && execution.permissions.includes("workbench.supply.manage");
   const listingSubmit = canUse && !current?.Archived && execution.permissions.includes("workbench.listing.submit");
   const listingTitle = messages.find(message=>message.ID===listingOrigin?.message)?.listingTitle;
-  const latestUser = newest?.messages.filter(m => m.Author === "USER").at(-1)?.Sequence ?? 0;
+  const latestUser = newest?.messages.filter(m => m.Author === "USER" && m.kind!=="OWN_PRODUCT_INTAKE").at(-1)?.Sequence ?? 0;
   const activeProposal = newest?.proposals.find(p => p.sourceSequence === latestUser);
   const verificationConfirmationOnly = newest?.contentVerificationConfirmationOnly === true;
   const isPrivateConfirmation = (proposalId: string) => verificationConfirmationOnly || detail.data?.pages.some(page =>
@@ -1215,7 +1219,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}
       </div>}
       {item?.kind==="AGENT_SKILL_REF"&&item.turnKey?<ChatSkillTurn scope={scope} authorizationKey={authorizationKey} conversation={id} turnKey={item.turnKey} readOnly={!canUse||Boolean(current?.Archived)} onRecover={pendingMessage?.route==="chat-turn"&&pendingMessage.key===item.turnKey?send:undefined} onRevise={revision=>{if(pending||pendingMessage||!selectSkillRevision(revision))return;library.choose();setTextSkill(undefined);clearSkillPurposeHint();setCreatorSelected(false);composerInput.current?.focus();}}/>:null}
-      {messageListingAvailable && item?.Author==="USER" && (listingManage || item.listingBound) ?
+      {intakeAvailable && item?.kind==="OWN_PRODUCT_INTAKE"?<ChatOwnProductIntake
+        key={JSON.stringify([authorizationKey,id,item.ID])} scope={scope} member={execution.effectiveMemberId!} conversation={id} message={item.ID} canSave={canSaveIntake}
+        onListing={messageListingAvailable&&listingManage?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
+      />:null}
+      {messageListingAvailable && item?.Author==="USER" && (item.listingBound || listingManage && item.kind!=="OWN_PRODUCT_INTAKE") ?
         <Button size="sm" variant="outline" onClick={()=>setListingOrigin({conversation:id,message:item.ID})}>
           {item.listingBound?"查看刊登":"核对刊登"}
         </Button> : null}
@@ -1227,9 +1235,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       scope={scope} conversation={id} message={listingOrigin.message} authorizationKey={authorizationKey}
       memberId={execution.effectiveMemberId!}
       canManage={listingManage} canSubmit={listingSubmit}
-      title={listingTitle}
+      title={listingTitle} intakeProduct={listingOrigin.intakeProduct}
       onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
     />:null}
+    {canSaveIntake?<ChatOwnProductStart key={JSON.stringify([authorizationKey,id])}
+      scope={scope} member={execution.effectiveMemberId!} conversation={id} onOpened={()=>{void detail.refetch();}}/>:null}
     {canUse && !current.Archived && current.businessScope?.kind === "general" && !current.businessScope.trialQuoteOnly ? <Button variant="outline" disabled={!overviewReady||overviewBusy||reviewLocked} onClick={()=>void explicitStoreOverview()}>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况"}</Button> : null}
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}

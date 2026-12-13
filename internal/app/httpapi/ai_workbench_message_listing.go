@@ -262,11 +262,33 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 		}
 		return prior, nil
 	}
+	isIntake, err := a.store.IsOwnIntakeMessage(ctx, scope, conversation, message)
+	if err != nil {
+		return aiworkbench.MessageListingBinding{}, err
+	}
+	var intakeItem *collection.Item
+	if isIntake {
+		if a.ownIntake == nil || in.SourceID != "" || in.DraftReceiptID != "" || in.TaskID != "" {
+			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrNotFound
+		}
+		frozen, err := a.store.ReadOwnIntake(ctx, scope, conversation, message, owner.MemberID)
+		if err != nil || frozen == nil {
+			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrNotFound
+		}
+		proof, err := a.readOwnIntakeProof(ctx, *frozen)
+		if err != nil || proof.Item == nil || proof.Item.ID != in.ItemID {
+			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrNotFound
+		}
+		intakeItem = proof.Item
+	}
 	current, err := a.currentMessageListingItem(ctx, scope, owner, in.ItemID, in.StoreID)
 	if err != nil {
 		return aiworkbench.MessageListingBinding{}, err
 	}
 	item := current.item.Item
+	if intakeItem != nil && (item.Source != intakeItem.Source || current.version != intakeItem.Source.Version) {
+		return aiworkbench.MessageListingBinding{}, aiworkbench.ErrProposalStale
+	}
 	selection := aiworkbench.MessageListingSelection{
 		ItemID: item.ID, ItemVersion: current.version, StoreID: current.store.ID, StoreVersion: current.store.Version,
 		SourceID: in.SourceID, DraftReceiptID: in.DraftReceiptID,

@@ -262,14 +262,28 @@ func readMutation(request *http.Request) (string, collection.Mutation, error) {
 		return "", input, collection.ErrInvalid
 	}
 	raw, err := io.ReadAll(io.LimitReader(request.Body, collection.MaxPayloadBytes+1))
-	if err != nil || len(raw) > collection.MaxPayloadBytes || !utf8.Valid(raw) {
+	if err != nil {
 		return "", input, collection.ErrInvalid
+	}
+	input, err = ParseMutation(raw)
+	if err != nil {
+		return "", input, err
+	}
+	return keys[0], input, nil
+}
+
+// ParseMutation keeps type, presence and size validation shared by Collection
+// and the explicit Workbench own-product confirmation.
+func ParseMutation(raw []byte) (collection.Mutation, error) {
+	var input collection.Mutation
+	if len(raw) > collection.MaxPayloadBytes || !utf8.Valid(raw) {
+		return input, collection.ErrInvalid
 	}
 	strict, err := sigjson.UnmarshalStrict(raw, &input, sigjson.DisallowDuplicateFields, sigjson.DisallowUnknownFields)
 	if err != nil || len(strict) > 0 || !ownVariantNumbersDeclared(raw) || !revisionVersionDeclared(raw, input) {
-		return "", input, collection.ErrInvalid
+		return input, collection.ErrInvalid
 	}
-	return keys[0], input.WithVerifiedStockFields(), nil
+	return input.WithVerifiedStockFields(), nil
 }
 func writeError(c *gin.Context, err error) {
 	status, code := http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE"

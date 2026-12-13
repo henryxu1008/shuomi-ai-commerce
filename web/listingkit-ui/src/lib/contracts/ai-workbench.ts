@@ -4,7 +4,7 @@ import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
-import {collectionVersion} from "./product-collection";
+import {collectionCommandSchema,collectionVersion,mediaImageSchema} from "./product-collection";
 import {chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
 import {messageListingStage,messageListingView} from "./chat-message-listing";
 import { isAcquisitionUUID } from "./product-acquisition";
@@ -12,6 +12,19 @@ import { productKnowledgeSchema } from "./product-knowledge";
 import {executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema,titlePolicyAdoptionSchema,contentPolicyAdoptionSchema} from "./execution-mode";
 
 const id = z.string().refine(isAcquisitionUUID);
+export const maximumOwnIntakeWire = 2359296;
+const ownIntakeImage = z.strictObject({hash:mediaImageSchema.shape.hash,bytes:mediaImageSchema.shape.bytes,url:mediaImageSchema.shape.url});
+export const ownIntakeBody = z.strictObject({
+  command: collectionCommandSchema.refine(command=>command.action==="create_product"),
+  images: z.array(ownIntakeImage).min(1).max(1024),
+});
+export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
+const ownIntakeView = z.discriminatedUnion("state",[
+  z.strictObject({state:z.literal("editing"),messageId:id}),
+  z.strictObject({state:z.literal("pending"),messageId:id,key:id}),
+  z.strictObject({state:z.literal("saved"),messageId:id,itemId:id,title:z.string().optional()}),
+  z.strictObject({state:z.literal("recheck"),messageId:id}),
+]);
 const aiTaskSubject = z.strictObject({kind:z.enum(["own_product","acquisition"]),id,catalogVersion:collectionVersion,publicationId:z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)});
 export const aiTaskSelection = z.strictObject({subject:aiTaskSubject,capability:z.literal("product.content.localize"),parameters:contentSelectionSchema});
 export type AITaskSubject=z.infer<typeof aiTaskSubject>;
@@ -40,7 +53,7 @@ const message = z.object({
   textSkillVersion: z.number().int().positive().optional(),
   imageCount: z.number().int().min(1).max(4).optional(),
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
-  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),
+  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),
 }).superRefine((m,ctx)=>{if((m.kind==="AGENT_SKILL_REF")!==(!!m.turnKey)||m.kind==="AGENT_SKILL_REF"&&(m.Author!=="ASSISTANT"||m.Content!=="技能草稿"))ctx.addIssue({code:"custom",message:"Invalid skill reference"});if(m.kind==="STORE_OVERVIEW_REF"){if(m.Author!=="ASSISTANT"||m.Content!=="店铺概况"||!m.storeQueryStatus||Boolean(m.currentStoreOverview)===Boolean(m.storeOverviewUnavailable))ctx.addIssue({code:"custom",message:"Invalid store reference"});}else if(m.storeQueryStatus||m.currentStoreOverview||m.storeOverviewUnavailable)ctx.addIssue({code:"custom",message:"Unexpected store projection"});});
 const proposal = z.object({
   estimatedMicropoints: positiveMicropoints.optional(), maximumMicropoints: positiveMicropoints.optional(),
@@ -259,6 +272,7 @@ const projectPlanJob=z.strictObject({
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
 export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" |
   "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
+  "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" |
   "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
@@ -323,6 +337,13 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       return null;
     }
     if (path.length === 4 && path[3] === "listing") return method === "GET" ? "listing-reference-read" : method === "PATCH" ? "listing-reference-save" : null;
+    if (path[3] === "own-product-intakes") {
+      if (path.length === 4 && method === "POST") return "own-intake-open";
+      if (!isAcquisitionUUID(path[4] ?? "")) return null;
+      if (path.length === 5) return method === "GET" ? "own-intake-read" : method === "POST" ? "own-intake-save" : null;
+      if (path.length === 6 && path[5] === "continue" && method === "POST") return "own-intake-continue";
+      return null;
+    }
     if (path[3] === "listing" && path[4] === "messages" && isAcquisitionUUID(path[5] ?? "")) {
       if (path.length === 6) return method === "GET" ? "message-listing-read" : method === "POST" ? "message-listing-bind" : null;
       if (path.length === 7 && method === "POST" && path[6] === "target-check") return "message-listing-target-check";
@@ -382,7 +403,7 @@ export const aiResponseSchemas = {
  "subject-read":z.strictObject({subject:aiTaskSubject,productKey:z.string().min(1).max(128)}),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
-    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),
+    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
       contentReviewLinks: z.array(z.strictObject({assistantMessageId:id,proposalId:id,taskId:id,reviewId:id})).max(50).optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
       directProductContentAvailable: z.literal(true).optional(),
@@ -400,6 +421,10 @@ export const aiResponseSchemas = {
     "listing-reference-read": chatListingReferenceVersion,
     "listing-reference-save": chatListingReferenceVersion,
     "message-listing-read": messageListingView,
+    "own-intake-open": ownIntakeView,
+    "own-intake-read": ownIntakeView,
+    "own-intake-save": ownIntakeView,
+    "own-intake-continue": ownIntakeView,
     "message-listing-bind": messageListingView,
     "message-listing-action": messageListingView,
     "message-listing-target-save": messageListingView,
