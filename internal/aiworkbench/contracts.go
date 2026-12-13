@@ -67,8 +67,10 @@ type MetadataChange struct {
 type MessageAuthor string
 
 const (
-	AuthorUser      MessageAuthor = "USER"
-	AuthorAssistant MessageAuthor = "ASSISTANT"
+	AuthorUser              MessageAuthor = "USER"
+	AuthorAssistant         MessageAuthor = "ASSISTANT"
+	OwnIntakeMessageKind                  = "OWN_PRODUCT_INTAKE"
+	OwnIntakeMessageContent               = "添加自有商品"
 )
 
 type Message struct {
@@ -83,6 +85,17 @@ type Message struct {
 	TextSkillVersion uint64 `json:"textSkillVersion,omitempty"`
 	ImageCount       int    `json:"imageCount,omitempty"`
 	CreatedAt        time.Time
+
+	// IntakeMessagesBefore is populated only by the model-history reader.
+	IntakeMessagesBefore uint64 `json:"-"`
+}
+
+// HistorySequence counts business messages while retaining the original message Sequence.
+func (m Message) HistorySequence() uint64 {
+	if m.IntakeMessagesBefore >= m.Sequence {
+		return 0
+	}
+	return m.Sequence - m.IntakeMessagesBefore
 }
 
 type MessageInput struct {

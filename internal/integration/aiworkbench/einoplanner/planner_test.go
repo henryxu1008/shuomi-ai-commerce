@@ -44,6 +44,31 @@ func TestPrepareBindsServerScopeAndExactHistory(t *testing.T) {
 	require.NotEqual(t, prepared.Quote.InputHash, changed.Quote.InputHash)
 }
 
+func TestFullHistoryUsesVerifiedBusinessMessagePositions(t *testing.T) {
+	request := Request{
+		Scope:    aiworkbench.Scope{OrganizationID: "org-1", ActorID: "actor-1"},
+		MemberID: "member-1", InvocationID: "inv-1", OperationID: "operation-1",
+		TargetPlatform: "shein", Profile: testProfile(), RequireFullHistory: true,
+		History: []aiworkbench.Message{
+			{ID: "message-2", Sequence: 2, IntakeMessagesBefore: 1, Author: aiworkbench.AuthorUser, Content: "Keep the dimensions."},
+			{ID: "message-4", Sequence: 4, IntakeMessagesBefore: 2, Author: aiworkbench.AuthorAssistant, Content: "Which locale?"},
+			{ID: "message-5", Sequence: 5, IntakeMessagesBefore: 2, Author: aiworkbench.AuthorUser, Content: "Use US English."},
+		},
+	}
+	first, err := Prepare(request)
+	require.NoError(t, err)
+	require.Contains(t, first.Identity.Prompt, "Keep the dimensions.")
+
+	request.HistoryStartSequence = 4
+	request.History = request.History[1:]
+	_, err = Prepare(request)
+	require.NoError(t, err)
+
+	request.HistoryStartSequence = 0
+	_, err = Prepare(request)
+	require.ErrorIs(t, err, aicapability.ErrTextInputLimit, "an omitted business message is still an incomplete prefix")
+}
+
 func TestBailianProjectStepFitsPlanningBudgetWithExistingMessages(t *testing.T) {
 	profile := testProfile()
 	profile.AdapterKind = string(einomodel.AdapterBailianResponses)

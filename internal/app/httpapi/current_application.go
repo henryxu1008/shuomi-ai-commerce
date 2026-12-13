@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/scheduledreport"
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	billinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing/httpapi"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/appenv"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	marketdomain "github.com/henryxu1008/shuomi-ai-commerce/internal/product/supplymarket"
@@ -1428,6 +1429,10 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		modules = append(modules, module)
 		projectChat = module.(aiWorkbenchModule).application
+		if chatConfig.OwnProductIntakeEnabled && supplied.collectionSourceMedia != nil && planCollections != nil &&
+			workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
+			projectChat.ownIntake = planCollections
+		}
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			modelPointRecovery = projectChat.storeRoute.Gateway.(*workbenchStoreRouter).points.RecoverDue
 		}

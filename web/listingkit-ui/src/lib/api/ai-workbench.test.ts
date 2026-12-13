@@ -58,3 +58,14 @@ it.each([
   const request = requestAIWorkbench({route, method: "POST", path, scope: {userId: "actor", organizationId: "org"}, body: {}});
   await expect(request).rejects.toMatchObject({code, messageAccepted, sellingPointEvidenceGap: visible ? gap : undefined});
 });
+
+it.each([
+ ["own-intake-save",400,"INVALID_REQUEST",false,false],
+ ["own-intake-save",400,"INVALID_REQUEST",undefined,undefined],
+ ["own-intake-save",503,"OUTCOME_UNKNOWN",false,undefined],
+ ["own-intake-continue",400,"INVALID_REQUEST",false,undefined],
+] as const)("scopes own product rejection evidence to the original save (%s %s)",async(route,status,code,commandAccepted,visibleProof)=>{
+ vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({code,commandAccepted},{status})));
+ await expect(requestAIWorkbench({route,method:"POST",path:"chat/conversations/id/own-product-intakes/id",
+  scope:{userId:"actor",organizationId:"org"},key:"key"})).rejects.toMatchObject({code,commandAccepted:visibleProof});
+});

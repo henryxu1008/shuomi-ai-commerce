@@ -373,6 +373,32 @@ func (r *Repository) ReadOperation(ctx context.Context, scope collection.Scope, 
 	receipt.Replayed = true
 	return receipt, nil
 }
+
+func (r *Repository) ReadOwnCreate(ctx context.Context, scope collection.Scope, key, digest string) (collection.Receipt, error) {
+	var stored struct {
+		ID          string
+		MemberID    string
+		InputHash   string
+		ReceiptJSON []byte
+	}
+	row := r.db.WithContext(ctx).Raw(`SELECT id,member_id,input_hash,receipt_json
+		FROM product_collection_operations WHERE organization_id=? AND actor_id=? AND command_key=?`,
+		scope.OrganizationID, scope.ActorID, key).Scan(&stored)
+	switch {
+	case row.Error != nil:
+		return collection.Receipt{}, row.Error
+	case row.RowsAffected != 1 || stored.MemberID != scope.MemberID:
+		return collection.Receipt{}, collection.ErrNotFound
+	case stored.InputHash != digest || stored.ID != collection.StableID(scope.OrganizationID, scope.ActorID, key):
+		return collection.Receipt{}, collection.ErrConflict
+	}
+	var receipt collection.Receipt
+	if json.Unmarshal(stored.ReceiptJSON, &receipt) != nil || receipt.OperationID != stored.ID {
+		return collection.Receipt{}, collection.ErrUnavailable
+	}
+	receipt.Replayed = true
+	return receipt, nil
+}
 func (r *Repository) ReadBatch(ctx context.Context, scope collection.Scope, id string) (collection.Batch, error) {
 	var batch collection.Batch
 	row := r.db.WithContext(ctx).Table("product_collection_batches b").Select(batchReadColumns).Where("b.organization_id=? AND b.actor_id=? AND b.id=? AND b.archived_at IS NULL", scope.OrganizationID, scope.ActorID, id).Scan(&batch)

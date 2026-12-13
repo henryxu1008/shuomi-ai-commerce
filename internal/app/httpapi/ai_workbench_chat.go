@@ -236,6 +236,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		if messageListingAvailable {
 			page["messageListingAvailable"] = true
 		}
+		if a.ownIntake != nil && messageListingConversation(conversation) && !verificationConfirmationOnly {
+			page["ownProductIntakeAvailable"] = true
+		}
 		if offer != nil {
 			page["shortDescriptionPilot"] = offer
 		}

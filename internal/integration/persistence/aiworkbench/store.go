@@ -25,7 +25,7 @@ import (
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-//go:embed schema.sql project_steps.sql message_listing.sql
+//go:embed schema.sql project_steps.sql message_listing.sql own_intake.sql
 var schemaFiles embed.FS
 
 const (
@@ -166,6 +166,9 @@ func InstallSchema(db *gorm.DB) error {
 		return err
 	}
 	if err := installMessageListingTables(db); err != nil {
+		return err
+	}
+	if err := installOwnIntakeTable(db); err != nil {
 		return err
 	}
 	return installImageTaskSchema(db)
@@ -694,24 +697,36 @@ func initialTitle(content string) string {
 	return title.String()
 }
 
-func (s *Store) historyPrefix(tx *gorm.DB, scope aiworkbench.Scope, conversationID string, through uint64, limit, maximumTextBytes int) ([]aiworkbench.Message, error) {
-	var rows []messageRow
-	if err := tx.Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND sequence <= ?",
-		scope.OrganizationID, scope.ActorID, conversationID, through).
-		Order("sequence DESC").Limit(limit).Find(&rows).Error; err != nil {
+func (s *Store) historyPrefix(tx *gorm.DB, scope aiworkbench.Scope, conversationID string, from, through uint64, limit, maximumTextBytes int) ([]aiworkbench.Message, error) {
+	var rows []struct {
+		Message              messageRow `gorm:"embedded"`
+		IntakeMessagesBefore uint64
+	}
+	// Account for confirmed intake positions without giving the model the card.
+	// An unrelated missing message still leaves a hole in the projected sequence.
+	if err := tx.Table("ai_workbench.messages AS message").
+		Select(`message.*, (SELECT count(*) FROM ai_workbench.messages AS intake
+			WHERE intake.organization_id = message.organization_id AND intake.owner_user_id = message.owner_user_id
+				AND intake.conversation_id = message.conversation_id AND intake.sequence < message.sequence
+				AND intake.message_kind = ?) AS intake_messages_before`, aiworkbench.OwnIntakeMessageKind).
+		Where("message.organization_id = ? AND message.owner_user_id = ? AND message.conversation_id = ? AND message.sequence BETWEEN ? AND ? AND message.message_kind <> ?",
+			scope.OrganizationID, scope.ActorID, conversationID, from, through, aiworkbench.OwnIntakeMessageKind).
+		Order("message.sequence DESC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	// Bound the actual text sent to the planner. Keep the newest complete
 	// messages, including the originating USER message, without truncation.
 	selected := make([]aiworkbench.Message, 0, len(rows))
 	contentBytes := 0
-	for _, row := range rows {
+	for _, entry := range rows {
+		row := entry.Message
 		if contentBytes+len(row.Content) > maximumTextBytes {
 			break
 		}
 		contentBytes += len(row.Content)
 		selected = append(selected, aiworkbench.Message{ID: row.ID, ConversationID: row.ConversationID,
-			Sequence: row.Sequence, Author: aiworkbench.MessageAuthor(row.AuthorKind), Content: row.Content, CreatedAt: row.CreatedAt.UTC()})
+			Sequence: row.Sequence, Author: aiworkbench.MessageAuthor(row.AuthorKind), Content: row.Content, CreatedAt: row.CreatedAt.UTC(),
+			IntakeMessagesBefore: entry.IntakeMessagesBefore})
 	}
 	for left, right := 0, len(selected)-1; left < right; left, right = left+1, right-1 {
 		selected[left], selected[right] = selected[right], selected[left]
@@ -841,12 +856,20 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			Content: input.Content, CreatedAt: now}
 		// The prefix is read after locking this Conversation. A concurrent append
 		// cannot change which facts enter this command's immutable model input.
-		history, err := s.historyPrefix(tx, scope, conversationID, row.NextSequence-1, 49, 64<<10-len(message.Content))
+		history, err := s.historyPrefix(tx, scope, conversationID, 1, row.NextSequence-1, 49, 64<<10-len(message.Content))
 		if err != nil {
 			return err
 		}
+		var intakesBefore int64
+		if err := tx.Model(&messageRow{}).
+			Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND sequence < ? AND message_kind = ?",
+				scope.OrganizationID, scope.ActorID, conversationID, message.Sequence, aiworkbench.OwnIntakeMessageKind).
+			Count(&intakesBefore).Error; err != nil {
+			return err
+		}
 		history = append(history, aiworkbench.Message{ID: message.ID, ConversationID: message.ConversationID,
-			Sequence: message.Sequence, Author: aiworkbench.AuthorUser, Content: message.Content, CreatedAt: now})
+			Sequence: message.Sequence, Author: aiworkbench.AuthorUser, Content: message.Content, CreatedAt: now,
+			IntakeMessagesBefore: uint64(intakesBefore)})
 		invocationID := digest(struct {
 			OrganizationID string
 			ActorID        string
@@ -1024,7 +1047,7 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 	if command.WorkScope.ProductTaskContext {
 		history, err = s.productTaskHistory(ctx, command)
 	} else {
-		history, err = s.historyPrefix(s.db.WithContext(ctx), scope, command.ConversationID, command.SourceSequence, 50, 64<<10)
+		history, err = s.historyPrefix(s.db.WithContext(ctx), scope, command.ConversationID, 1, command.SourceSequence, 50, 64<<10)
 	}
 	if err != nil {
 		return nil, aiworkbench.PlanningCommand{}, unavailable(err)
@@ -1044,34 +1067,25 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 }
 
 func (s *Store) productTaskHistory(ctx context.Context, command aiworkbench.PlanningCommand) ([]aiworkbench.Message, error) {
-	start := command.WorkScope.HistoryStartSequence
-	if start == 0 {
-		start = 1
-	}
-	if command.SourceSequence < start || command.SourceSequence-start >= 50 {
-		return nil, aiworkbench.ErrUnavailable
-	}
-	var rows []messageRow
-	if err := s.db.WithContext(ctx).
-		Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND sequence BETWEEN ? AND ?",
-			command.Scope.OrganizationID, command.Scope.ActorID, command.ConversationID, start, command.SourceSequence).
-		Order("sequence ASC").Limit(50).Find(&rows).Error; err != nil {
+	from := max(1, command.WorkScope.HistoryStartSequence)
+	history, err := s.historyPrefix(s.db.WithContext(ctx), command.Scope, command.ConversationID, from, command.SourceSequence, 50, 64<<10)
+	if err != nil {
 		return nil, err
 	}
-	if uint64(len(rows)) != command.SourceSequence-start+1 {
+	if len(history) == 0 {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	history := make([]aiworkbench.Message, 0, len(rows))
-	var contentBytes int
-	for i, row := range rows {
-		contentBytes += len(row.Content)
-		if row.Sequence != start+uint64(i) || contentBytes > 64<<10 {
+	start := uint64(1)
+	if command.WorkScope.HistoryStartSequence != 0 {
+		if history[0].Sequence != from || history[0].HistorySequence() == 0 {
 			return nil, aiworkbench.ErrUnavailable
 		}
-		history = append(history, aiworkbench.Message{
-			ID: row.ID, ConversationID: row.ConversationID, Sequence: row.Sequence,
-			Author: aiworkbench.MessageAuthor(row.AuthorKind), Content: row.Content, CreatedAt: row.CreatedAt.UTC(),
-		})
+		start = history[0].HistorySequence()
+	}
+	for i, message := range history {
+		if message.HistorySequence() != start+uint64(i) {
+			return nil, aiworkbench.ErrUnavailable
+		}
 	}
 	return history, nil
 }

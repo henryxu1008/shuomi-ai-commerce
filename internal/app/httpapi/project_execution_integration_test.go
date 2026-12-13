@@ -252,6 +252,10 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 	}
 	server := httptest.NewServer(buildCurrentApplicationHTTPServer(mounted, authDependencies).Handler)
 	t.Cleanup(server.Close)
+	if isChatOwnIntakeFixture(t) {
+		checkOwnIntakeHTTP(t, chat, server, titleListing)
+		return
+	}
 	base := ph.Base + "/" + created.ID
 	request := func(method, path, key string, revision uint64, body any, status int) []byte {
 		t.Helper()

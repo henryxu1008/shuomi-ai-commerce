@@ -23,6 +23,7 @@ type AIWorkbenchConfig struct {
 	PublicWebSearch            bool                            `json:"publicWebSearch,omitempty"`
 	Schedules                  *AIWorkbenchSchedulesConfig     `json:"schedules,omitempty"`
 	ChatTurnsEnabled           bool                            `json:"chatTurnsEnabled,omitempty"`
+	OwnProductIntakeEnabled    bool                            `json:"ownProductIntakeEnabled,omitempty"`
 	Enabled                    bool                            `json:"enabled"`
 	ContentTasks               bool                            `json:"contentTasks,omitempty"`
 	ConversationOnly           bool                            `json:"conversationOnly"`

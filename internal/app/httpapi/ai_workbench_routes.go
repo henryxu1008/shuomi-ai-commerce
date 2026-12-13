@@ -568,6 +568,10 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"GET", workbenchChatBase + "/:conversation_id", authz.PermissionWorkbenchChatRead, "get-conversation", 15 * time.Second},
 		{"PATCH", workbenchChatBase + "/:conversation_id", authz.PermissionWorkbenchChatUse, "metadata", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatRead, "listing-reference", 15 * time.Second},
+		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes", authz.PermissionWorkbenchChatUse, "own-intake-open", 15 * time.Second},
+		{"GET", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id", authz.PermissionWorkbenchChatRead, "own-intake-read", 15 * time.Second},
+		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id", authz.PermissionWorkbenchChatUse, "own-intake-save", 2 * time.Minute},
+		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/continue", authz.PermissionWorkbenchChatUse, "own-intake-continue", 2 * time.Minute},
 		{"PATCH", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatUse, "listing-reference", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatRead, "message-listing", time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatUse, "message-listing-bind", 15 * time.Second},
@@ -662,6 +666,8 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.getConversation(c, ctx, scope)
 				case "listing-reference":
 					a.listingReference(c, ctx, scope)
+				case "own-intake-open", "own-intake-read", "own-intake-save", "own-intake-continue":
+					a.ownProductIntake(c, ctx, scope, spec.action)
 				case "message-listing", "message-listing-bind", "message-listing-action":
 					a.messageListing(c, ctx, scope, spec.action)
 				case "metadata":

@@ -44,9 +44,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,title,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,title,intakeProduct,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;
-  title?:TitleChoice;onClose:()=>void;onChanged:()=>void;
+  title?:TitleChoice;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -276,7 +276,9 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             {stores.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
           </Select>
         </label>
-        <CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={busy}
+        {intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
+          {storeId?<Button disabled={busy} onClick={()=>bind({itemId:intakeProduct.id,storeId})}>核对刚保存的商品</Button>:null}
+        </>:<><CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={busy}
           isEligible={item=>item.source.kind==="own"} onSelect={setProduct} emptyMessage="还没有已保存的自有商品。"/>
         {product?<p>{product.title||"已选择自有商品"}</p>:null}
         {product&&storeId?<Button disabled={busy} onClick={()=>bind({itemId:product.id,storeId})}>核对所选商品</Button>:null}
@@ -313,7 +315,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
               if (draft.receiptId) bind({itemId:source.source.collectionItemId,storeId,sourceId:draft.sourceId,draftReceiptId:draft.receiptId});
             }}>核对这份原 Shopify 草稿</Button>
           </div>:null}
-        </details>
+        </details></>}
       </>:null}
       {view===null&&!canManage?<p>这条消息还没有可查的商品刊登。</p>:null}
       {view && selectedProduct ? <>

@@ -383,6 +383,7 @@ func execute() error {
 					chat.Schedules = &scheduledruntime.Backend{Client: features.AIWorkbenchScheduleClient}
 					chat.ScheduleStop = features.AIWorkbenchScheduleStop
 				}
+				chat.OwnProductIntakeEnabled = features.AIWorkbench.OwnProductIntakeEnabled
 				options = append(options, httpapi.WithAIWorkbench(chat))
 			}
 			if features.RuntimeContext != nil {

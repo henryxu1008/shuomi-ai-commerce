@@ -25,6 +25,7 @@ func main() {
 	editPermissions := flag.String("schedule-edit-permissions", "", "enable or disable only installed scheduled-plan editing column grants")
 	chatTurnsOnly := flag.Bool("chat-turn-only", false, "install or advance the recognized Chat Turn schema; retain existing requests")
 	messageListingsOnly := flag.Bool("message-listings-only", false, "prepare message listing bindings and stages in the approved Workbench database")
+	ownIntakeOnly := flag.Bool("own-intake-only", false, "prepare Chat own-product intake in the approved Workbench database")
 	projectStepsOnly := flag.Bool("project-steps-only", false, "prepare project step bindings and sealed proposals")
 	imageTasksOnly := flag.Bool("image-tasks-only", false, "install the product image task extension on the approved Workbench database")
 	emptyScopeOnly := flag.Bool("empty-scope-only", false, "upgrade only the recognized empty Workbench baseline")
@@ -33,7 +34,7 @@ func main() {
 	expectedPort := flag.Int("expected-server-port", 0, "explicit approved PostgreSQL server port")
 	flag.Parse()
 	selected := 0
-	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *messageListingsOnly, *imageTasksOnly, *editPermissions != ""} {
+	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *messageListingsOnly, *ownIntakeOnly, *imageTasksOnly, *editPermissions != ""} {
 		if enabled {
 			selected++
 		}
@@ -88,6 +89,15 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("Project step schema ready")
+		return
+	}
+	if *ownIntakeOnly {
+		target := store.ChatTurnTarget{Database: *expectedDB, Address: *expectedAddress, Port: *expectedPort}
+		if err := store.InstallOwnIntake(ctx, db, *role, target); err != nil {
+			fmt.Fprintln(os.Stderr, "Chat own-product intake schema not installed")
+			os.Exit(1)
+		}
+		fmt.Println("Selected Chat own-product intake schema verified")
 		return
 	}
 	if *messageListingsOnly {

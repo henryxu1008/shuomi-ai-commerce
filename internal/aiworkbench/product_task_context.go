@@ -32,9 +32,12 @@ func (c PlanningCommand) ProductTaskContext(history []Message) (ProductTaskConte
 		len(history) == 0 || len(history) > 50 {
 		return ProductTaskContext{}, ErrUnavailable
 	}
-	start := c.WorkScope.HistoryStartSequence
-	if start == 0 {
-		start = 1
+	start := uint64(1)
+	if explicit := c.WorkScope.HistoryStartSequence; explicit != 0 {
+		if history[0].Sequence != explicit || history[0].HistorySequence() == 0 {
+			return ProductTaskContext{}, ErrUnavailable
+		}
+		start = history[0].HistorySequence()
 	}
 	last := history[len(history)-1]
 	if last.ID != c.UserMessageID || last.Sequence != c.SourceSequence || last.Author != AuthorUser {
@@ -42,7 +45,7 @@ func (c PlanningCommand) ProductTaskContext(history []Message) (ProductTaskConte
 	}
 	size := 0
 	for i, message := range history {
-		if message.Sequence != start+uint64(i) || message.ConversationID != c.ConversationID {
+		if message.HistorySequence() != start+uint64(i) || message.ConversationID != c.ConversationID {
 			return ProductTaskContext{}, ErrUnavailable
 		}
 		size += len(message.Content)

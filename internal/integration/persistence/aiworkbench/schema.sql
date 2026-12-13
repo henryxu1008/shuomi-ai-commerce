@@ -67,12 +67,13 @@ CREATE TABLE IF NOT EXISTS ai_workbench.messages (
     sequence bigint NOT NULL CHECK (sequence > 0),
     author_kind text NOT NULL CHECK (author_kind IN ('USER', 'ASSISTANT')),
     content text NOT NULL CHECK (octet_length(content) BETWEEN 1 AND 16384),
-    message_kind text NOT NULL DEFAULT 'TEXT' CHECK (message_kind IN ('TEXT','STORE_OVERVIEW_REF','AGENT_SKILL_REF')),
+    message_kind text NOT NULL DEFAULT 'TEXT' CHECK (message_kind IN ('TEXT','STORE_OVERVIEW_REF','AGENT_SKILL_REF','OWN_PRODUCT_INTAKE')),
     store_query_status text,
     turn_key uuid,
     CONSTRAINT ai_workbench_message_presentation CHECK (((message_kind = 'TEXT' AND store_query_status IS NULL AND turn_key IS NULL) OR
            (message_kind = 'STORE_OVERVIEW_REF' AND author_kind = 'ASSISTANT' AND content = '店铺概况' AND store_query_status IN ('ALL_NON_DELETED','ACTIVE') AND turn_key IS NULL) OR
-           (message_kind = 'AGENT_SKILL_REF' AND author_kind = 'ASSISTANT' AND content = '技能草稿' AND store_query_status IS NULL AND turn_key IS NOT NULL)) IS TRUE),
+           (message_kind = 'AGENT_SKILL_REF' AND author_kind = 'ASSISTANT' AND content = '技能草稿' AND store_query_status IS NULL AND turn_key IS NOT NULL) OR
+           (message_kind = 'OWN_PRODUCT_INTAKE' AND author_kind = 'USER' AND content = '添加自有商品' AND store_query_status IS NULL AND turn_key IS NULL)) IS TRUE),
     created_at timestamptz NOT NULL,
     UNIQUE (organization_id, owner_user_id, conversation_id, sequence),
     UNIQUE (organization_id, owner_user_id, conversation_id, id),

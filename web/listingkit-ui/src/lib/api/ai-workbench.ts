@@ -21,7 +21,7 @@ export async function requestChatImage(scope:AIScope, conversation:string, messa
 
 type AIRequest = {
   route: AIWorkbenchRoute; method: "GET" | "POST" | "PATCH"; path: string; scope: AIScope;
-  signal?: AbortSignal; body?: object; key?: string; revision?: number;
+  signal?: AbortSignal; body?: object; key?: string; revision?: number; expectedMember?:string;
 };
 
 export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRequest & { route: R }): Promise<ReturnType<(typeof aiResponseSchemas)[R]["parse"]>> {
@@ -29,6 +29,7 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
     "X-Expected-Organization-ID": input.scope.organizationId });
   if (input.body) headers.set("Content-Type", "application/json");
   if (input.key) headers.set("Idempotency-Key", input.key);
+  if (input.expectedMember) headers.set("X-Expected-Member-ID",input.expectedMember);
   if (input.revision) headers.set("If-Match", String(input.revision));
   let response: Response;
   try {
@@ -47,8 +48,9 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
     const notAccepted=(input.route==="message"||invalidTurn||imageCapacityRejected)&&payload&&typeof payload==="object"&&"messageAccepted" in payload&&payload.messageAccepted===false;
     const createRejected=input.route==="conversation-create"&&payload&&typeof payload==="object"&&"conversationAccepted" in payload&&payload.conversationAccepted===false;
     const scheduleRejected = input.route.startsWith("schedule-") && input.route !== "schedule-quote" && code === "SCHEDULE_COMMAND_REJECTED";
-    const targetRejected = input.route === "message-listing-target-save" && response.status === 400 && code === "INVALID_REQUEST";
-    const commandRejected = (scheduleRejected || targetRejected) && payload && typeof payload === "object" &&
+    const invalidCommandRejected = (input.route === "message-listing-target-save" || input.route === "own-intake-save") &&
+      response.status === 400 && code === "INVALID_REQUEST";
+    const commandRejected = (scheduleRejected || invalidCommandRejected) && payload && typeof payload === "object" &&
       "commandAccepted" in payload && payload.commandAccepted === false;
     const points = input.route === "confirm" && response.status === 409 && code === "CONTENT_POINTS_INSUFFICIENT" &&
       payload && typeof payload === "object" && "requiredMicropoints" in payload

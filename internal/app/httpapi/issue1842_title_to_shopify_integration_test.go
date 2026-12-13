@@ -28,6 +28,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
 	effectsstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
+	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
@@ -51,7 +52,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Run("0", func(t *testing.T) {
 				testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
@@ -65,16 +66,17 @@ func isTitleToShopifyFixture(t *testing.T) bool {
 }
 
 type titleToShopifyFixture struct {
-	ctx         context.Context
-	ownerDB     *gorm.DB
-	listing     *listingapp.Application
-	worker      listingapp.OperationActivities
-	collections *collection.Service
-	revocation  *revocableOwnProductReader
-	snapshots   *titleListingSnapshots
-	shop        *titleListingStore
-	kernel      *titleListingKernel
-	secondDraft *secondShopifyDraftFixture
+	ctx          context.Context
+	ownerDB      *gorm.DB
+	listing      *listingapp.Application
+	worker       listingapp.OperationActivities
+	collections  *collection.Service
+	revocation   *revocableOwnProductReader
+	snapshots    *titleListingSnapshots
+	shop         *titleListingStore
+	kernel       *titleListingKernel
+	secondDraft  *secondShopifyDraftFixture
+	imageSources listingapp.SourceImageReader
 }
 
 type titleListingSnapshots struct {
@@ -193,7 +195,14 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 	official, err := officialstore.NewOfficialRepository(ctx, db)
 	require.NoError(t, err)
 	unused := titleListingUnused{}
-	inventory := titleListingAssets{}
+	var inventory record.ApprovedAssetReader = titleListingAssets{}
+	var approvals *asset.SourceApprovalService
+	selections := listingapp.SourceImageReader{Sources: sources, Products: effective, Authorization: authority}
+	if isChatOwnIntakeFixture(t) {
+		require.NoError(t, assetstore.InstallSourceApprovalSchema(ownerDB))
+		inventory, approvals, err = composeSourceApprovals(ownerDB, selections)
+		require.NoError(t, err)
+	}
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{Sources: sources, Products: effective, Assets: inventory, Rules: unused,
 		Records: targets, Authorization: authority, Stores: unused, ShopifyStores: shop, Images: unused, Kernel: channelKernel, Intents: official, Receipts: official})
 	require.NoError(t, err)
@@ -212,7 +221,7 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 	plansRepo, err := prepstore.NewUploadPlanRepository(ctx, db)
 	require.NoError(t, err)
 	listing := &listingapp.Application{ShopifyChannel: service, Preparations: preparations, Sources: sources, Operations: operations, Authorization: requestAuthority,
-		Products: effective, Records: targets, TargetMerchants: shop, Uploader: uploader, PublicationReceipts: official}
+		Products: effective, Records: targets, TargetMerchants: shop, Uploader: uploader, PublicationReceipts: official, Assets: inventory, Approvals: approvals}
 	if shop.firstDraft != nil {
 		listing.ShopifyStatus = &listingapp.ShopifyStatusService{Store: shop.firstDraft.access, Attempts: effects,
 			Kernel: kernel, Intents: official, Resolutions: official, Records: targets, Assets: inventory}
@@ -224,7 +233,7 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 	require.NoError(t, err)
 	listing.Execution = listingapp.OperationApplication{Service: operations, Repository: operationsRepo, Starter: &titleListingOperationStarter{}}
 	worker := listingapp.OperationActivities{Operations: operations, Repository: operationsRepo, Sources: sources, Products: effective, TargetMerchants: shop, Targets: targets, Uploader: uploader}
-	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, snapshots: snapshots, shop: shop, kernel: channelKernel}
+	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, snapshots: snapshots, shop: shop, kernel: channelKernel, imageSources: selections}
 }
 
 func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
@@ -239,7 +248,8 @@ func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 	for _, r := range all {
 		if r.Path == listinghttp.ListingBasePath+"/upload-plans/:plan_id/preview" ||
 			r.Path == listinghttp.ListingBasePath+"/shopify-channel/preview" ||
-			r.Path == listinghttp.ListingBasePath+"/target-rules" || r.Path == listinghttp.ListingBasePath+"/sources/:source_id/targets/:store_id" {
+			r.Path == listinghttp.ListingBasePath+"/target-rules" || r.Path == listinghttp.ListingBasePath+"/sources/:source_id/targets/:store_id" ||
+			f.listing.Approvals != nil && r.Path == listinghttp.ListingBasePath+"/images/approve" {
 			selected = append(selected, r)
 		}
 		if f.shop.firstDraft != nil {
