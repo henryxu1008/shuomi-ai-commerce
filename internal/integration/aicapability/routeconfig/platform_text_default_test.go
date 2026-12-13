@@ -95,6 +95,102 @@ func TestPlatformTextTitleChecksEachEnterpriseBeforeReadingCredentials(t *testin
 	require.Equal(t, a, route.Profile)
 	require.Equal(t, 1, credentials.reads)
 
+	t.Run("description uses a separate grant and the same payer", func(t *testing.T) {
+		scopeA, scopeB := d.PlatformTextDescriptionScope("enterprise-a"), d.PlatformTextDescriptionScope("enterprise-b")
+		grant := d.PlatformTextPurposeGrant{Enabled: true, Model: ref, PublicationRevision: defaultVersion, ValidUntil: at}
+		for _, scope := range []d.Scope{scopeA, scopeB} {
+			put(scope, "description-"+scope.OrganizationID, d.Payload{PlatformTextDescriptionGrant: &grant})
+		}
+		_, _, err := service.ReadPlatformTextDescription(ctx, scopeA.OrganizationID)
+		require.ErrorIs(t, err, d.ErrUnavailable, "a persisted grant does not enable the default assembly")
+		reads := &textDefaultSecretSpy{source: repo}
+		description := input
+		description.Profile.AdapterPolicyVersion = governed.BailianResponsesPolicy
+		description.Profile.PromptVersion = agentconfig.NativeDescriptionPromptVersion
+		description.Profile.OutputSchemaVersion = agentconfig.NativeDescriptionOutputSchemaVersion
+		_, err = service.ResolvePlatformTextDescription(ctx, description, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		require.Zero(t, reads.reads, "the title callback is insufficient")
+
+		checked := 0
+		service.IsolatedPlatformTextTitle.AuthorizeDescription = func(_ context.Context, live aicapability.TextInputIdentity) error {
+			checked++
+			if live.AgentRunID != input.AgentRunID || live.ActorID != input.ActorID || live.MemberID != input.MemberID ||
+				live.BusinessTaskID != input.BusinessTaskID || live.InvocationID != input.InvocationID {
+				return d.ErrUnavailable
+			}
+			return nil
+		}
+		t.Cleanup(func() { service.IsolatedPlatformTextTitle.AuthorizeDescription = nil })
+
+		put(scopeA, "wrong-purpose", d.Payload{PlatformTextTitleGrant: &grant})
+		_, err = service.ResolvePlatformTextDescription(ctx, description, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		require.Equal(t, 1, checked)
+		require.Zero(t, reads.reads, "the title grant does not grant description even with an authorized identity")
+		put(scopeA, "description-a", d.Payload{PlatformTextDescriptionGrant: &grant})
+
+		descriptionA, descriptionPayerA, err := service.ReadPlatformTextDescription(ctx, scopeA.OrganizationID)
+		require.NoError(t, err)
+		descriptionB, descriptionPayerB, err := service.ReadPlatformTextDescription(ctx, scopeB.OrganizationID)
+		require.NoError(t, err)
+		require.Zero(t, reads.reads)
+		require.Equal(t, payerA, descriptionPayerA)
+		require.Equal(t, payerB, descriptionPayerB)
+		require.Equal(t, a.ConnectionID, descriptionA.ConnectionID)
+		require.Equal(t, a.OfficialTariff, descriptionA.OfficialTariff)
+		require.NotEqual(t, a.RoutingPolicyVersion, descriptionA.RoutingPolicyVersion)
+		require.NotEqual(t, descriptionB.RoutingPolicyVersion, descriptionA.RoutingPolicyVersion)
+		require.Equal(t, agentconfig.NativeDescriptionPromptVersion, descriptionA.PromptVersion)
+		require.Equal(t, agentconfig.NativeDescriptionOutputSchemaVersion, descriptionA.OutputSchemaVersion)
+		require.Equal(t, governed.BailianResponsesPolicy, descriptionA.AdapterPolicyVersion)
+
+		description.Profile = descriptionA
+		forged := description
+		forged.AgentRunID = "another-valid-run"
+		_, err = service.ResolvePlatformTextDescription(ctx, forged, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		forged = description
+		forged.Profile = descriptionB
+		_, err = service.ResolvePlatformTextDescription(ctx, forged, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		_, err = service.ResolvePlatformTextTitle(ctx, description, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		sellingPoints := description
+		sellingPoints.Profile.PromptVersion = agentconfig.NativeSellingPointsPromptVersion
+		sellingPoints.Profile.OutputSchemaVersion = agentconfig.NativeSellingPointsOutputSchemaVersion
+		_, err = service.ResolvePlatformTextDescription(ctx, sellingPoints, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		require.Zero(t, reads.reads)
+
+		route, err := service.ResolvePlatformTextDescription(ctx, description, reads)
+		require.NoError(t, err)
+		require.Equal(t, descriptionA, route.Profile)
+		require.Equal(t, 1, reads.reads)
+		choiceScope := d.Scope{OrganizationID: scopeA.OrganizationID, Capability: d.SharedModelCapability}
+		put(choiceScope, "stale-description-choice", d.Payload{SharedModels: &d.SharedModelSelection{
+			SchemaVersion: 2, UnitVersion: aicapability.AIPointMicrounitV1,
+			Text: d.PlatformTextDefaultReference("expired-release"),
+		}})
+		_, err = service.ResolvePlatformTextDescription(ctx, description, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		require.Equal(t, 1, reads.reads, "an invalid explicit choice must not fall back to the platform default")
+		delete(repo.heads, choiceScope)
+
+		disabled := grant
+		disabled.Enabled = false
+		put(scopeA, "description-revoked-a", d.Payload{PlatformTextDescriptionGrant: &disabled})
+		_, err = service.ResolvePlatformTextDescription(ctx, description, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		titleStillQualified, _, err := service.ReadPlatformTextTitle(ctx, scopeA.OrganizationID)
+		require.NoError(t, err)
+		require.Equal(t, a, titleStillQualified, "the original title revision is unchanged by description withdrawal")
+		otherStillQualified, _, err := service.ReadPlatformTextDescription(ctx, scopeB.OrganizationID)
+		require.NoError(t, err)
+		require.Equal(t, descriptionB, otherStillQualified)
+		require.Equal(t, 1, reads.reads)
+	})
+
 	scopeA := d.PlatformTextTitleScope("enterprise-a")
 	rev := repo.heads[scopeA]
 	rev.Payload.PlatformTextTitleGrant.Enabled = false

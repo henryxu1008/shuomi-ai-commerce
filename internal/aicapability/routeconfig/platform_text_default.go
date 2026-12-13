@@ -11,6 +11,7 @@ import (
 
 const PlatformTextDefaultBinding = "platform-text-default"
 const platformTextTitleCapability = "ai.models.platform-text-title"
+const platformTextDescriptionCapability = "ai.models.platform-text-description"
 
 func PlatformTextDefaultScope() Scope {
 	return Scope{OrganizationID: credential.PlatformOwner, Capability: "ai.models.platform-text-default"}
@@ -18,6 +19,10 @@ func PlatformTextDefaultScope() Scope {
 
 func PlatformTextTitleScope(org string) Scope {
 	return Scope{OrganizationID: org, Capability: platformTextTitleCapability}
+}
+
+func PlatformTextDescriptionScope(org string) Scope {
+	return Scope{OrganizationID: org, Capability: platformTextDescriptionCapability}
 }
 
 // PlatformTextDefault publishes one shared text route. A disabled publication
@@ -35,14 +40,17 @@ func PlatformTextDefaultReference(revision string) ModelBindingReference {
 	return ModelBindingReference{ID: PlatformTextDefaultBinding, Version: revision}
 }
 
-// PlatformTextTitleGrant applies only to its enterprise scope and publication.
-// Disabling one enterprise leaves the shared model and other grants intact.
-type PlatformTextTitleGrant struct {
+// PlatformTextPurposeGrant binds one enterprise and purpose to a publication.
+// Its RouteConfig scope determines the purpose.
+type PlatformTextPurposeGrant struct {
 	Enabled             bool                  `json:"enabled"`
 	PublicationRevision string                `json:"publicationRevision"`
 	Model               ModelBindingReference `json:"model"`
 	ValidUntil          time.Time             `json:"validUntil"`
 }
+
+// PlatformTextTitleGrant retains the existing title publication type.
+type PlatformTextTitleGrant = PlatformTextPurposeGrant
 
 // ReadEnterpriseTextChoice distinguishes an absent choice at its authoritative
 // source from a read failure. Qualification happens only after this read.
