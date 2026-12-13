@@ -117,3 +117,26 @@ it("does not convert a failed preselected pairing into a Shopify-first authoriza
   expect(auth.run).toHaveBeenCalledOnce();
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it.each(["inventory", "inventory_channel"])("binds the original state through %s confirmation", async (purpose) => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", workbench);
+  auth.user = "actor-a";
+  const headers = { cookie: "shuomi_effective_organization=org-a", origin: workbench, "content-type": "application/json",
+    "x-expected-organization-id": "org-a", "x-expected-user-id": "actor-a" };
+  const fetcher = vi.fn<typeof fetch>()
+    .mockImplementationOnce(async (_, init) => Response.json({ attemptId: new Headers(init?.headers).get("idempotency-key"),
+      authorizationUrl: "https://admin.shopify.com/install" }))
+    .mockResolvedValueOnce(Response.json({ domain: shop, ...(purpose === "inventory_channel" ? {channelConsent:true} : {}) }))
+    .mockResolvedValueOnce(Response.json({ domain: shop }));
+  vi.stubGlobal("fetch", fetcher);
+  const start = await POST(request("begin", { method: "POST", headers, body: JSON.stringify({ store, version: 4, purpose }) }));
+  expect(start.status).toBe(200);
+  const sent = JSON.parse(fetcher.mock.calls[0]![1]!.body as string);
+  expect(sent).toMatchObject({ action: "begin", purpose });
+  const scoped = (response: Response) => ({...headers, cookie: headers.cookie + "; " + response.headers.get("set-cookie")!.split(";")[0]});
+  const callback = await GET(request("callback?shop=" + shop + "&code=test&state=" + sent.state, {headers:scoped(start)}));
+  expect(callback.status).toBe(303);
+  const confirmed = await POST(request("confirm", { method:"POST", headers:scoped(callback), body: JSON.stringify({store}) }));
+  expect(confirmed.status).toBe(200);
+  expect(JSON.parse(fetcher.mock.calls[2]![1]!.body as string)).toMatchObject({action:"confirm",state:sent.state,browser:sent.browser});
+});

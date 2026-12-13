@@ -148,3 +148,35 @@ func TestChannelOAuthRequestsAndVerifiesBothOwnerGrants(t *testing.T) {
 		})
 	}
 }
+
+func TestInventoryOwnerPurpose(t *testing.T) {
+	const grants = "write_products,read_locations,read_inventory"
+	for _, tc := range []struct {
+		app, owner  string
+		channel, ok bool
+	}{
+		{grants, grants, false, true}, {grants, grants, true, false},
+		{grants + ",write_publications", grants + ",write_publications", true, true},
+		{"write_products,read_locations", grants, false, false}, {grants, "write_products,read_inventory", false, false},
+	} {
+		reply := `{"access_token":"fixture-token","scope":"` + tc.app + `","expires_in":3600,"associated_user_scope":"` + tc.owner + `","associated_user":{"account_owner":true}}`
+		client := fixtureOAuthClient(t, transportFunc(func(*http.Request) (*http.Response, error) { return fixtureResponse(http.StatusOK, reply), nil }))
+		link, err := client.InventoryAuthorizationURL(fixtureShop, fixtureNonce, tc.channel)
+		parsed, e := url.Parse(link)
+		want := grants
+		if tc.channel {
+			want += ",write_publications"
+		}
+		if err != nil || e != nil || parsed.Query().Get("scope") != want {
+			t.Fatal("wrong scopes")
+		}
+		proof, err := client.VerifyCallback(fixtureCallbackQuery(), fixtureNonce, time.Unix(1795450500, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.ExchangeInventoryOwnerCode(context.Background(), proof, tc.channel)
+		if tc.ok && err != nil || !tc.ok && !errors.Is(err, ErrShopOwnerRequired) {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}

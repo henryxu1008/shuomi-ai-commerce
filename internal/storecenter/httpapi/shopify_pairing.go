@@ -38,7 +38,7 @@ func (h *Handler) ShopifyPairing(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("Referrer-Policy", "no-referrer")
 	values, field, err := parseStringObject(c.Request.Body, map[string]bool{
-		"action": true, "browser": true, "state": false, "attemptId": false, "query": false,
+		"purpose": false, "action": true, "browser": true, "state": false, "attemptId": false, "query": false,
 	})
 	if err != nil || len(values["browser"]) != 43 || len(values["query"]) > 8192 {
 		writeInvalid(c, field, "invalid")
@@ -47,6 +47,10 @@ func (h *Handler) ShopifyPairing(c *gin.Context) {
 	ctx := c.Request.Context()
 	if values["action"] == "begin" {
 		h.beginShopify(c, values)
+		return
+	}
+	if _, set := values["purpose"]; set {
+		writeInvalid(c, "purpose", "invalid")
 		return
 	}
 	if values["action"] == "confirm_install" {
@@ -111,7 +115,20 @@ func (h *Handler) beginShopify(c *gin.Context, values map[string]string) {
 	if !ok {
 		return
 	}
-	start, err := h.shopifyConnections.Begin(c.Request.Context(), command, values["browser"], values["state"])
+	var start storecenter.OfficialConnectionBegin
+	var err error
+	if purpose, set := values["purpose"]; set {
+		service, available := h.shopifyConnections.(interface {
+			BeginInventory(context.Context, storecenter.OfficialConnectionCommand, string, string, string) (storecenter.OfficialConnectionBegin, error)
+		})
+		if !available || (purpose != "inventory" && purpose != "inventory_channel") {
+			writeInvalid(c, "purpose", "invalid")
+			return
+		}
+		start, err = service.BeginInventory(c.Request.Context(), command, values["browser"], values["state"], purpose)
+	} else {
+		start, err = h.shopifyConnections.Begin(c.Request.Context(), command, values["browser"], values["state"])
+	}
 	if err != nil {
 		writeStoreError(c, err)
 		return

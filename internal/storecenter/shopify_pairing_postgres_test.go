@@ -117,6 +117,7 @@ func TestShopifyPairingIsConsumedOnceAndShopRemainsExclusive(t *testing.T) {
 	require.NoError(t, db.Raw("SELECT ciphertext FROM workbench_store_shopify_pairings WHERE organization_id=? AND attempt_id=?", a.OrganizationID, a.AttemptID).Row().Scan(&storedCiphertext))
 	require.Empty(t, storedCiphertext)
 
+	state = storecenter.ShopifyInventoryPairingPrefix + strings.Repeat("c", 60)
 	b := start("org-b")
 	b, err = repo.ClaimShopifyPairing(ctx, b.Key(), session, state, now)
 	require.NoError(t, err)
@@ -145,6 +146,15 @@ func TestShopifyPairingIsConsumedOnceAndShopRemainsExclusive(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, &own, material.Shopify)
 				require.True(t, material.ServiceExpiresAt.IsZero())
+				got, inventoryErr := repo.ReadShopifyInventoryExecution(limited, subject, own.StoreID, authorize, now)
+				if own == bound {
+					require.NoError(t, inventoryErr)
+					require.Equal(t, material, got)
+				} else {
+					require.ErrorIs(t, inventoryErr, storecenter.ErrNotFound)
+				}
+				_, inventoryErr = repo.ReadShopifyInventoryExecution(limited, subject, foreign.StoreID, authorize, now)
+				require.ErrorIs(t, inventoryErr, storecenter.ErrNotFound)
 				_, err = repo.ReadProductExecution(limited, subject, foreign.StoreID, authorize, now)
 				require.ErrorIs(t, err, storecenter.ErrNotFound)
 			}

@@ -45,11 +45,12 @@ const DraftCreateTimeout = adminTimeout
 // DraftWrite holds the exact token used to verify the shop, installation and
 // currency. A caller still needs live Store authorization and a Listing permit.
 type DraftWrite struct {
-	client       *AdminClient
-	installation Installation
-	token        string
-	expiresAt    time.Time
-	used         *atomic.Bool
+	inventoryLocation string
+	client            *AdminClient
+	installation      Installation
+	token             string
+	expiresAt         time.Time
+	used              *atomic.Bool
 }
 
 func (*DraftWrite) String() string   { return "Shopify draft write [redacted]" }
@@ -69,7 +70,11 @@ func (c *AdminClient) VerifyDraftWrite(ctx context.Context, expected Installatio
 	if current.Currency != expected.Currency || !c.shopifySourceDefinitionReady(ctx, expected.Domain, token) {
 		return nil, ErrInstallationUnavailable
 	}
-	return &DraftWrite{client: c, installation: expected, token: token, expiresAt: time.Now().Add(adminTimeout), used: new(atomic.Bool)}, nil
+	return c.draftWriter(expected, token, ""), nil
+}
+
+func (c *AdminClient) draftWriter(expected Installation, token, location string) *DraftWrite {
+	return &DraftWrite{inventoryLocation: location, client: c, installation: expected, token: token, expiresAt: time.Now().Add(adminTimeout), used: new(atomic.Bool)}
 }
 
 func (c *AdminClient) shopifySourceDefinitionReady(ctx context.Context, domain, token string) bool {
@@ -117,6 +122,7 @@ func ProductAdminURL(shop, productID string) string {
 }
 
 type ProductObservation struct {
+	InventoryIDs    []InventoryIdentity
 	ID              string
 	Status          string
 	Media           []string
@@ -126,6 +132,9 @@ type ProductObservation struct {
 func (w *DraftWrite) Create(ctx context.Context, draft Draft) (ProductObservation, error) {
 	if w == nil || w.used == nil || ctx == nil || ctx.Err() != nil ||
 		draft.Currency != w.installation.Currency || !time.Now().Before(w.expiresAt) {
+		return ProductObservation{}, ErrInvalidRequest
+	}
+	if draft.InventoryLocation != w.inventoryLocation {
 		return ProductObservation{}, ErrInvalidRequest
 	}
 	input, err := draft.input()
@@ -142,7 +151,11 @@ func (w *DraftWrite) Create(ctx context.Context, draft Draft) (ProductObservatio
 		} `json:"productSet"`
 	}
 	variables := map[string]draftInput{"input": input}
-	err = w.client.query(ctx, w.installation.Domain, w.token, createDraftQuery, variables, &data)
+	query := createDraftQuery
+	if w.inventoryLocation != "" {
+		query = createInventoryDraftQuery
+	}
+	err = w.client.query(ctx, w.installation.Domain, w.token, query, variables, &data)
 	if err != nil || data.Result == nil || data.Result.UserErrors == nil || len(data.Result.UserErrors) != 0 {
 		return ProductObservation{}, ErrDraftOutcomeUnknown
 	}
@@ -152,6 +165,9 @@ func (w *DraftWrite) Create(ctx context.Context, draft Draft) (ProductObservatio
 	product, ok := data.Result.Product.observation()
 	if !ok || product.Status != "DRAFT" {
 		return ProductObservation{}, ErrDraftOutcomeUnknown
+	}
+	if w.inventoryLocation != "" {
+		product.InventoryIDs = initialIdentities(draft, data.Result.Product.Variants)
 	}
 	return product, nil
 }
@@ -205,8 +221,9 @@ func (c *AdminClient) FindProductByID(ctx context.Context, expected Installation
 }
 
 type remoteProduct struct {
-	ID        string `json:"id"`
-	Status    string `json:"status"`
+	Variants  channelConnection[inventoryVariant] `json:"variants"`
+	ID        string                              `json:"id"`
+	Status    string                              `json:"status"`
 	Metafield struct {
 		Value string `json:"value"`
 	} `json:"metafield"`

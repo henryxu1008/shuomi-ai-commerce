@@ -9,6 +9,7 @@ import type { WorkbenchStore } from "@/lib/api/workbench-stores";
 
 const pendingInstall = z.object({
   domain: z.string(),
+  purpose: z.enum(["inventory", "inventory_channel"]).optional(),
   attempt: z.uuid().optional(),
   version: z.number().int().min(1).optional(),
 });
@@ -19,6 +20,7 @@ export function ShopifyConnection({store, scope, canWrite, onChanged}: {
   canWrite: boolean;
   onChanged: () => Promise<unknown>;
 }) {
+  const [purpose, setPurpose] = useState("");
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   const issue = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("shopify");
@@ -40,7 +42,7 @@ export function ShopifyConnection({store, scope, canWrite, onChanged}: {
     if (working) return;
     const selection = pending.data;
     const action = selection?.attempt ? "confirm-install" : selection ? "confirm" : "begin";
-    const body = action === "begin" ? { store: store.id, version: store.version } : action === "confirm-install"
+    const body = action === "begin" ? { store: store.id, version: store.version, purpose: purpose || undefined } : action === "confirm-install"
       ? { store: store.id, attempt: selection?.attempt, version: selection?.version } : { store: store.id };
     setWorking(true);
     setMessage("");
@@ -83,6 +85,17 @@ export function ShopifyConnection({store, scope, canWrite, onChanged}: {
     {issue === "restart" ? <p role="alert">这次授权未完成，请重新连接 Shopify。</p> : null}
     {pending.data ? <p>请确认连接 Shopify 店铺 <strong>{pending.data.domain}</strong>。</p> : null}
     {canWrite && store.recordStatus === "active" ? <div>
+      {!pending.data && <label className="mb-2 grid gap-1">连接用途
+        <select className="w-full rounded border p-2" value={purpose} onChange={event => setPurpose(event.target.value)} disabled={working || pending.isPending}>
+          <option value="">按原设置连接</option>
+          <option value="inventory">创建草稿并设置首次库存</option>
+          <option value="inventory_channel">设置首次库存和授权在线商店发布</option>
+        </select>
+      </label>}
+      {(pending.data ? pending.data.purpose : purpose) && <p className="mb-2 text-sm">
+        请由店主授权读取地点和本次新商品的库存。只在创建草稿时设置库存，不改已有商品。
+        {(pending.data?.purpose ?? purpose) === "inventory_channel" ? "还需在指定时段授权发布。实际发布另行确认，需有效店铺服务期。" : "本次连接不含发布授权。"}
+      </p>}
       <Button disabled={working || pending.isPending} onClick={() => void run()}>
         {pending.data ? "确认连接店铺" : store.connectionStatus === "connected" ? "重新连接 Shopify" : "连接 Shopify"}
       </Button>

@@ -172,14 +172,35 @@ func (AccessToken) GoString() string { return "Shopify access token [redacted]" 
 type OwnerAccessToken struct{ AccessToken }
 
 func (c *OAuthClient) ExchangeOwnerCode(ctx context.Context, proof OwnerCallback) (OwnerAccessToken, error) {
-	return c.exchangeOwnerCode(ctx, proof, false)
+	return c.exchangeOwnerCode(ctx, proof, productWriteScope)
 }
 
 func (c *OAuthClient) ExchangeChannelOwnerCode(ctx context.Context, proof OwnerCallback) (OwnerAccessToken, error) {
-	return c.exchangeOwnerCode(ctx, proof, true)
+	return c.exchangeOwnerCode(ctx, proof, productWriteScope+","+publicationWriteScope)
 }
 
-func (c *OAuthClient) exchangeOwnerCode(ctx context.Context, proof OwnerCallback, channel bool) (OwnerAccessToken, error) {
+func InventoryScopes(channel bool) string {
+	scopes := productWriteScope + ",read_locations,read_inventory"
+	if channel {
+		scopes += "," + publicationWriteScope
+	}
+	return scopes
+}
+func (c *OAuthClient) InventoryAuthorizationURL(shop, state string, channel bool) (string, error) {
+	return c.authorizationURL(shop, state, InventoryScopes(channel))
+}
+func (c *OAuthClient) ExchangeInventoryOwnerCode(ctx context.Context, proof OwnerCallback, channel bool) (OwnerAccessToken, error) {
+	return c.exchangeOwnerCode(ctx, proof, InventoryScopes(channel))
+}
+func containsScopes(granted []string, required string) bool {
+	for _, scope := range strings.Split(required, ",") {
+		if !slices.Contains(granted, scope) {
+			return false
+		}
+	}
+	return true
+}
+func (c *OAuthClient) exchangeOwnerCode(ctx context.Context, proof OwnerCallback, required string) (OwnerAccessToken, error) {
 	if c == nil || proof.client != c || proof.used == nil || ctx == nil || ctx.Err() != nil || !proof.used.CompareAndSwap(false, true) {
 		return OwnerAccessToken{}, ErrInvalidCallback
 	}
@@ -201,9 +222,7 @@ func (c *OAuthClient) exchangeOwnerCode(ctx context.Context, proof OwnerCallback
 	if !decodeAdminJSON(raw, &response) || !validToken(response.Token) || response.ExpiresIn <= 0 || response.ExpiresIn > 24*60*60 {
 		return OwnerAccessToken{}, ErrTokenUnavailable
 	}
-	if response.Associated == nil || !response.Associated.AccountOwner || !writeScope(response.Scope) || !writeScope(response.UserScope) ||
-		channel && (!slices.Contains(strings.Split(response.Scope, ","), publicationWriteScope) ||
-			!slices.Contains(strings.Split(response.UserScope, ","), publicationWriteScope)) {
+	if response.Associated == nil || !response.Associated.AccountOwner || !containsScopes(strings.Split(response.Scope, ","), required) || !containsScopes(strings.Split(response.UserScope, ","), required) {
 		return OwnerAccessToken{}, ErrShopOwnerRequired
 	}
 	return OwnerAccessToken{AccessToken{Value: response.Token, ExpiresAt: now.Add(time.Duration(response.ExpiresIn) * time.Second)}}, nil
