@@ -39,6 +39,13 @@ func (a *productAgentApplication) authorizePlatformTextDescription(ctx context.C
 	return a.authorizePlatformTextRound(ctx, input, agentconfig.NativeDescriptionWorkbenchRequest)
 }
 
+func (a *productAgentApplication) authorizePlatformTextSellingPoints(ctx context.Context, input aicapability.TextInputIdentity) error {
+	if a == nil || !a.platformTextSellingPointsSelected(input.OrganizationID) || !platformTextSellingPointsProfile(input.Profile) {
+		return review.ErrForbidden
+	}
+	return a.authorizePlatformTextRound(ctx, input, agentconfig.NativeSellingPointsWorkbenchRequest)
+}
+
 func (a *productAgentApplication) authorizePlatformTextRound(ctx context.Context, input aicapability.TextInputIdentity,
 	qualifiedRequest func(agent.Request) bool,
 ) error {

@@ -19,7 +19,9 @@ func (a *aiWorkbenchApplication) retiredLegacyContent(ctx context.Context, owner
 		a.agent.formalTitleSelected(owner.OrganizationID)
 	description := kind == "own_product" && selection.DescriptionOnly() &&
 		a.agent.platformTextDescriptionSelected(owner.OrganizationID)
-	if !title && !description {
+	sellingPoints := kind == "own_product" && selection.SellingPointsOnly() &&
+		a.agent.platformTextSellingPointsSelected(owner.OrganizationID)
+	if !title && !description && !sellingPoints {
 		return false, nil
 	}
 	scope, err := a.authorizedFrozenScope(ctx, owner, ref, false)
@@ -34,6 +36,11 @@ func (a *aiWorkbenchApplication) retiredLegacyContent(ctx context.Context, owner
 		return false, err
 	}
 	direct, eligible := command.WorkScope.DirectSelection()
+	if sellingPoints && direct.SellingPointsOnly() && command.WorkScope.RequestedSellingPointsCount == 0 {
+		// Old planned requests could freeze a count the user did not supply.
+		direct.SellingPointsCount = selection.SellingPointsCount
+		eligible = direct.ReadyForDirectGeneration()
+	}
 	return eligible && direct == selection && command.WorkScope.TaskSelection.Subject.Kind == kind, nil
 }
 
@@ -47,4 +54,10 @@ func (a *productAgentApplication) isPlatformTextDescriptionSelection(org string,
 	direct, eligible := work.DirectSelection()
 	return a.platformTextDescriptionSelected(org) && einoplanner.IsGeneralScopeWithoutStore(scope) && !scope.Scope.TrialQuoteOnly &&
 		eligible && direct.DescriptionOnly() && work.TaskSelection.Subject.Kind == "own_product"
+}
+
+func (a *productAgentApplication) isPlatformTextSellingPointsSelection(org string, scope *aiworkbench.FrozenScope, work aiworkbench.WorkScope) bool {
+	direct, _ := work.DirectSelection()
+	return a.platformTextSellingPointsSelected(org) && einoplanner.IsGeneralScopeWithoutStore(scope) && !scope.Scope.TrialQuoteOnly &&
+		direct.SellingPointsOnly() && work.TaskSelection.Subject.Kind == "own_product"
 }

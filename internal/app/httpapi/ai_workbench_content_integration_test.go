@@ -549,6 +549,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return
 	}
 	if secondTenantBinding != nil {
+		if isSharedSellingPointsAcceptance(t) {
+			exerciseSharedSellingPointsFixture(t, ctx, f, app, server, collections, binding, calls, planningCalls)
+			return
+		}
 		if isSharedDescriptionAcceptance(t) {
 			exerciseSharedDescriptionFixture(t, ctx, f, app, server, collections, *secondTenantBinding, binding, calls, planningCalls)
 			return

@@ -89,11 +89,12 @@ type ProductAgentDependencies struct {
 	TitlePilotOperator *TitlePilotOperator `json:"-"`
 	titlePilotApproval titlePilotApproval
 	// An isolated title assembly selects this route independently of payer readiness.
-	BailianAcquisitionTitle *qualification.BailianAcquisitionTitleBinding
-	platformTextDescription bool
-	nativeTitle             *isolatedNativeContentConfig
-	nativeSellingPoints     *isolatedNativeContentConfig
-	nativeDescription       *isolatedNativeContentConfig
+	BailianAcquisitionTitle   *qualification.BailianAcquisitionTitleBinding
+	platformTextDescription   bool
+	platformTextSellingPoints bool
+	nativeTitle               *isolatedNativeContentConfig
+	nativeSellingPoints       *isolatedNativeContentConfig
+	nativeDescription         *isolatedNativeContentConfig
 }
 
 type isolatedNativeContentConfig struct {
@@ -253,7 +254,8 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		return nil, agent.ErrUnavailable
 	}
 	a := &productAgentApplication{receipts: receipts, resolver: resolver, authorizer: auth, config: cfg}
-	if cfg.platformTextDescription && (cfg.PlatformChannels == nil || cfg.PlatformChannels.IsolatedPlatformTextTitle == nil) {
+	if (cfg.platformTextDescription || cfg.platformTextSellingPoints) &&
+		(cfg.PlatformChannels == nil || cfg.PlatformChannels.IsolatedPlatformTextTitle == nil) {
 		return nil, agent.ErrUnavailable
 	}
 	if cfg.PlatformChannels != nil && cfg.PlatformChannels.IsolatedPlatformTextTitle != nil {
@@ -268,6 +270,12 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		if cfg.platformTextDescription {
 			title.AuthorizeDescription = func(ctx context.Context, input aicapability.TextInputIdentity) error {
 				return a.content.authorizePlatformTextDescription(ctx, input)
+			}
+		}
+		title.AuthorizeSellingPoints = nil
+		if cfg.platformTextSellingPoints {
+			title.AuthorizeSellingPoints = func(ctx context.Context, input aicapability.TextInputIdentity) error {
+				return a.content.authorizePlatformTextSellingPoints(ctx, input)
 			}
 		}
 		platform := *cfg.PlatformChannels

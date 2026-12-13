@@ -86,6 +86,9 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		if a.platformTextDescriptionSelected(input.OrganizationID) && platformTextDescriptionProfile(input.Profile) {
 			return a.config.PlatformChannels.ResolvePlatformTextDescription(ctx, input, a.config.ChannelCredentials)
 		}
+		if a.platformTextSellingPointsSelected(input.OrganizationID) && platformTextSellingPointsProfile(input.Profile) {
+			return a.config.PlatformChannels.ResolvePlatformTextSellingPoints(ctx, input, a.config.ChannelCredentials)
+		}
 		route, err := routes.Resolve(ctx, input)
 		if err == nil && a.formalTitleSelected(input.OrganizationID) && agentconfig.BailianNativeTitleProfile(input.Profile) {
 			if route.CredentialOwner != credential.PlatformOwner || route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
@@ -200,7 +203,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		if a.hasFormalTitleAssembly() || a.config.nativeTitle != nil {
 			native.NativeContentSkills[agentconfig.ScopedContentPromptVersion] = einoruntime.WorkbenchTitleSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeTitleWorkbenchRequest)
 		}
-		if a.config.nativeSellingPoints != nil {
+		if a.config.nativeSellingPoints != nil || a.config.platformTextSellingPoints {
 			native.NativeContentSkills[agentconfig.NativeSellingPointsPromptVersion] =
 				einoruntime.WorkbenchSellingPointsSkill(a.nativeTitleWorkbenchInput, agentconfig.NativeSellingPointsWorkbenchRequest)
 		}
