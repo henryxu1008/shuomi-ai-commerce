@@ -35,33 +35,7 @@ func writePlanReply(tx *gorm.DB, receipt *commandRow, sequence uint64, terminal 
 			return aiworkbench.ErrInvalid
 		}
 		id := uuid.NewString()
-		proposed := proposalRow{ID: id, OrganizationID: receipt.OrganizationID, OwnerUserID: receipt.ActorID,
-			ConversationID: receipt.ConversationID, SourceUserMessageID: *receipt.UserMessageID,
-			AssistantMessageID: assistantID, SourceSequence: *receipt.SourceSequence,
-			Kind: p.Kind, GoalSummary: p.GoalSummary, OperationID: p.OperationID,
-			ProductKey: p.ProductKey, CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID,
-			TargetPlatform: p.TargetPlatform, AgentID: p.AgentID, AgentVersion: p.AgentVersion,
-			ObservedAgentRevision: p.ObservedAgentRevision, ObservedActivationEpoch: p.ObservedActivationEpoch,
-			ObservedModeRevision: p.ObservedModeRevision,
-			TemplateID:           p.TemplateID, TemplateRevision: p.TemplateRevision, KnowledgeBaseID: p.KnowledgeBaseID,
-			KnowledgeRevisionSetDigest: p.KnowledgeRevisionSetDigest,
-			ExecutionModelProfile:      append([]byte(nil), p.ExecutionModelProfile...), CreatedAt: now}
-		if len(receipt.FrozenScopeJSON) != 0 {
-			ref := command(*receipt).ScopeRef()
-			if !ref.Valid() || p.WorkbenchContextRef != ref {
-				return aiworkbench.ErrInvalid
-			}
-			proposed.WorkbenchContextRef = &ref
-		} else if !p.WorkbenchContextRef.Absent() {
-			return aiworkbench.ErrInvalid
-		}
-		if p.Kind == aiworkbench.ContentTaskKind {
-			proposed.ContextKind = &p.ContextKind
-			proposed.ContentSelection = &p.ContentSelection
-			proposed.ExecutionLimits = &p.ExecutionLimits
-		}
-		proposed.Digest = proposalDigest(proposed)
-		if err := tx.Create(&proposed).Error; err != nil {
+		if _, err := insertReplyProposal(tx, *receipt, assistantID, id, *p, now); err != nil {
 			return err
 		}
 		proposalID = &id
@@ -74,6 +48,36 @@ func writePlanReply(tx *gorm.DB, receipt *commandRow, sequence uint64, terminal 
 	receipt.Mode = &mode
 	receipt.CommittedAt = &now
 	return nil
+}
+
+func insertReplyProposal(tx *gorm.DB, receipt commandRow, assistantID, id string, p aiworkbench.ExecutionProposal, now time.Time) (proposalRow, error) {
+	proposed := proposalRow{ID: id, OrganizationID: receipt.OrganizationID, OwnerUserID: receipt.ActorID,
+		ConversationID: receipt.ConversationID, SourceUserMessageID: *receipt.UserMessageID,
+		AssistantMessageID: assistantID, SourceSequence: *receipt.SourceSequence,
+		Kind: p.Kind, GoalSummary: p.GoalSummary, OperationID: p.OperationID,
+		ProductKey: p.ProductKey, CatalogVersion: p.CatalogVersion, PublicationID: p.PublicationID,
+		TargetPlatform: p.TargetPlatform, AgentID: p.AgentID, AgentVersion: p.AgentVersion,
+		ObservedAgentRevision: p.ObservedAgentRevision, ObservedActivationEpoch: p.ObservedActivationEpoch,
+		ObservedModeRevision: p.ObservedModeRevision,
+		TemplateID:           p.TemplateID, TemplateRevision: p.TemplateRevision, KnowledgeBaseID: p.KnowledgeBaseID,
+		KnowledgeRevisionSetDigest: p.KnowledgeRevisionSetDigest,
+		ExecutionModelProfile:      append([]byte(nil), p.ExecutionModelProfile...), CreatedAt: now}
+	if len(receipt.FrozenScopeJSON) != 0 {
+		ref := command(receipt).ScopeRef()
+		if !ref.Valid() || p.WorkbenchContextRef != ref {
+			return proposalRow{}, aiworkbench.ErrInvalid
+		}
+		proposed.WorkbenchContextRef = &ref
+	} else if !p.WorkbenchContextRef.Absent() {
+		return proposalRow{}, aiworkbench.ErrInvalid
+	}
+	if p.Kind == aiworkbench.ContentTaskKind {
+		proposed.ContextKind = &p.ContextKind
+		proposed.ContentSelection = &p.ContentSelection
+		proposed.ExecutionLimits = &p.ExecutionLimits
+	}
+	proposed.Digest = proposalDigest(proposed)
+	return proposed, tx.Create(&proposed).Error
 }
 
 func checkedMessageCommand(row commandRow) (aiworkbench.PlanningCommand, error) {
