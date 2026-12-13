@@ -70,12 +70,11 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const [error,setError] = useState("");
   const [selectionOpen,setSelectionOpen] = useState(false);
   const [refresh,setRefresh] = useState(0);
+  const [priceRulesRevision,setPriceRulesRevision] = useState(0);
   const active = useRef(false);
   const keys = useRef(new Map<string,{payload:string;key:string}>());
   const pending = useRef<AbortController|null>(null);
   const savingTarget = useRef(false);
-  const uncertainTarget = useRef<{key:string;command:object}|null>(null);
-  const targetRequest = useRef<{key:string;command:object}|null>(null);
 
   const read = useCallback(async (signal?:AbortSignal)=>{
     try {
@@ -97,7 +96,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           if(signal?.aborted)return "pending";
           if(!parsed.success || parsed.data.record.id!==checked.targetId){pendingVerification=true;continue;}
           removeTargetIntent(intent);
-          uncertainTarget.current=null;targetRequest.current=null;setEditingTarget(false);
+          setEditingTarget(false);
         }
         if(pendingVerification){setView(undefined);setError("价格和图片保存结果待核实。");return "pending";}
         setError(superseded?"本次价格保存未生效。这条消息已在其他窗口提交，请查看原操作结果。":"");
@@ -182,8 +181,6 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       if (!controller.signal.aborted) {
         const unknown = failure instanceof AIWorkbenchError && ["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE"].includes(failure.code);
         const targetPending=savingTarget.current;
-        if (targetPending) uncertainTarget.current=targetRequest.current;
-        savingTarget.current=false;
         if (unknown || targetPending || failure instanceof TargetAlreadyPendingError) {
           setView(undefined);
           setDetails(undefined);
@@ -194,6 +191,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         setError(failure instanceof TargetAlreadyPendingError?"价格和图片保存结果待核实。":failure instanceof TargetStorageError?"当前无法保存恢复信息，本次尚未提交。请检查浏览器存储后重试。":targetPending?"价格和图片保存结果待核实。":unknown?"结果待确认，请查看最新状态。":"操作暂未完成，请重新核对商品资料及店铺权限。");
       }
     } finally {
+      savingTarget.current=false;
       active.current=false;
       if (pending.current===controller) pending.current=null;
       if (!controller.signal.aborted) setBusy(false);
@@ -201,30 +199,41 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   }
 
   async function save(kind:MessageListingStage|"bind",body:object,signal:AbortSignal){
-    const payload=JSON.stringify(body);
-    const previous=keys.current.get(kind);
-    const key=previous?.payload===payload?previous.key:crypto.randomUUID();
-    keys.current.set(kind,{payload,key});
     if (kind==="target") {
       const command=shopifyTargetInputSchema.parse(body);
       let existing;
       try {existing=listTargetIntents(owner);} catch {throw new TargetStorageError();}
       if(existing.length)throw new TargetAlreadyPendingError();
+      const key = crypto.randomUUID();
+      const intent = {version:1 as const,...owner,key,command};
       try {
-        saveTargetIntent({version:1,...owner,key,command});
+        saveTargetIntent(intent);
       } catch {throw new TargetStorageError();}
-      savingTarget.current=true;targetRequest.current={key,command};
+      savingTarget.current = true;
+      try {
+        await requestAIWorkbench({route:"message-listing-target-save",method:"POST",path:`${path}/target`,scope,key,signal,body:command});
+      } catch (failure) {
+        if (signal.aborted || !(failure instanceof AIWorkbenchError) ||
+            failure.code !== "INVALID_REQUEST" || failure.commandAccepted !== false) throw failure;
+        removeTargetIntent(intent);
+        setPriceRulesRevision(revision=>revision+1);
+        setError("价格和图片未保存。请按店铺当前币种核对售价后重新保存。");
+        return;
+      }
+      if (signal.aborted) return;
+      const recovered=await read(signal);
+      if(recovered!=="complete" || listTargetIntents(owner).length) return;
+      setRefresh(n=>n+1);onChanged();onClose();return;
     }
+    const payload=JSON.stringify(body);
+    const previous=keys.current.get(kind);
+    const key=previous?.payload===payload?previous.key:crypto.randomUUID();
+    keys.current.set(kind,{payload,key});
     const value=await requestAIWorkbench({
       route:kind==="bind"?"message-listing-bind":"message-listing-action",
       method:"POST",path:kind==="bind"?path:`${path}/${kind}`,scope,key,signal,body,
     });
     if (signal.aborted || !value.bound) return;
-    if(kind==="target"){
-      const recovered=await read(signal);
-      if(recovered!=="complete" || listTargetIntents(owner).length) return;
-      savingTarget.current=false;setRefresh(n=>n+1);onChanged();onClose();return;
-    }
     setView(value);setRefresh(n=>n+1);onChanged();
     if (kind==="draft" || kind==="publish") await read(signal);
   }
@@ -335,6 +344,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           <Button variant="outline" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
         {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?<ShopifyDraftEditor
           chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
+          rulesRevision={priceRulesRevision}
           command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
         />:null}
         {staged("target")&&!view.targetId?<p role="status">价格和图片保存结果待核实。</p>:null}

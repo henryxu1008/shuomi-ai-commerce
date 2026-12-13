@@ -454,13 +454,21 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	price := shopify.Input{Currency: rules.Shopify.Currency, Prices: append(append([]string{}, prices[:len(prices)-1]...), "")}
 	target := rulesInput
 	target.Shopify = &price
-	call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusBadRequest)
+	require.JSONEq(t, `{"code":"INVALID_REQUEST","commandAccepted":false}`,
+		string(call(http.MethodPost, path+"/target", uuid.NewString(), target, http.StatusBadRequest)))
 	require.Zero(t, f.shop.drafts)
 	var pending messageListingView
 	beforeTarget := call(http.MethodGet, path, "", nil, http.StatusOK)
 	require.NoError(t, json.Unmarshal(beforeTarget, &pending))
 	require.NotContains(t, pending.Stages, aiworkbench.MessageListingTarget)
 	price.Prices[len(prices)-1] = prices[len(prices)-1]
+	wrongCurrency := target
+	previousPrice := price
+	previousPrice.Currency = "CAD"
+	wrongCurrency.Shopify = &previousPrice
+	require.JSONEq(t, `{"code":"INVALID_REQUEST","commandAccepted":false}`,
+		string(call(http.MethodPost, path+"/target", uuid.NewString(), wrongCurrency, http.StatusBadRequest)))
+	require.JSONEq(t, string(beforeTarget), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
 	targetKey := uuid.NewString()
 	var beforeCounts struct{ Stages, Targets, Commands int64 }
 	require.NoError(t, f.ownerDB.Raw(`SELECT (SELECT count(*) FROM ai_workbench.message_listing_stages) AS stages,
@@ -507,7 +515,7 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/target-check", lateKey, target, http.StatusOK), &check))
 	require.Equal(t, "superseded", check.State)
 	require.Empty(t, check.TargetID)
-	call(http.MethodPost, path+"/target", lateKey, target, http.StatusConflict)
+	require.NotContains(t, string(call(http.MethodPost, path+"/target", lateKey, target, http.StatusConflict)), "commandAccepted")
 	require.NoError(t, f.ownerDB.Raw(`SELECT (SELECT count(*) FROM ai_workbench.message_listing_stages) AS stages,
 		(SELECT count(*) FROM listing_target_records) AS targets,
 		(SELECT count(*) FROM listing_target_record_commands) AS commands`).Scan(&afterCounts).Error)

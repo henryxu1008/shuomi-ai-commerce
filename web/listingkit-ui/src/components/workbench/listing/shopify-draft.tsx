@@ -36,7 +36,7 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
@@ -48,6 +48,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  saved?:boolean;
  imagesAvailable?: boolean;
  inventoryRevision?: number;
+ rulesRevision?: number;
 } & (
  {previewOnly:true;existing:ShopifySupplyTarget;command?:never} |
  {previewOnly?:false;existing?:ShopifySupplyTarget;command:Pick<ListingCommandState,"execute"|"busy">}
@@ -71,7 +72,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const [imageError, setImageError] = useState(false);
  const sourceId = source.source.id;
  const revision = existing?.revision ?? 0;
- const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied]);
+ const rulesRequest = JSON.stringify([scope.userId, scope.organizationId, sourceId, storeId, revision, version, applied, rulesRevision]);
  const currentRules = shopifyRules?.request === rulesRequest ? shopifyRules : undefined;
  const checkedCurrency = currentRules?.value?.currency;
  const currency = (previewOnly && checkedCurrency ? existing?.shopify.currency : checkedCurrency) ?? "";

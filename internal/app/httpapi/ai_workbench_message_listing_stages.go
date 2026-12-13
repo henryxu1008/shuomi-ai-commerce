@@ -475,6 +475,9 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 	return err
 }
 
+// This rejection is emitted only before the message stage can be frozen.
+var errMessageListingPricesRejected = errors.New("message listing prices rejected before save")
+
 func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Context, selection aiworkbench.MessageListingSelection, view messageListingView, input any) error {
 	supply := a.messageListings.supply
 	switch in := input.(type) {
@@ -500,7 +503,7 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 			return err
 		}
 		if rules.Shopify == nil || in.Shopify.Currency != rules.Shopify.Currency || !rules.Shopify.ProductCheck.AcceptsPrices(in.Shopify.Prices) {
-			return aiworkbench.ErrInvalid
+			return errMessageListingPricesRejected
 		}
 	case *preparation.UploadPlanInput:
 		if in.Validate() != nil || view.SourceID == "" || view.Draft != nil || in.PreparationID != view.PreparationID || in.StoreID != view.StoreID ||

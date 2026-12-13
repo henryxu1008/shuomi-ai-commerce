@@ -89,6 +89,69 @@ it("does not accept another window's target receipt as this request",async()=>{
 });
 afterEach(cleanup);
 
+it("reopens the editor after an explicit pre-write rejection and allows a new manual save", async () => {
+  const owner = {...scope, memberId:"member", conversation, message:first};
+  const otherOwner = {...owner, message:second};
+  const otherIntent = {
+    version:1 as const, ...otherOwner, key:"983b4bfd-4541-4e71-bb2a-000000000091",
+    command:{sourceId,storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"USD",prices:["12.50"]}},
+  };
+  saveTargetIntent(otherIntent);
+  fixture.request.mockImplementation(async (input:{method:string}) => {
+    if(input.method==="POST") throw Object.assign(new Error("invalid"),{code:"INVALID_REQUEST",commandAccepted:false});
+    return selection;
+  });
+  const workspace = open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("价格和图片未保存。请按店铺当前币种核对售价后重新保存。");
+  expect(screen.getByRole("button",{name:"保存价格和图片"})).toBeVisible();
+  expect(listTargetIntents(owner)).toEqual([]);
+  expect(listTargetIntents(otherOwner)).toEqual([otherIntent]);
+  const writes = () => fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"));
+  expect(writes()).toHaveLength(1);
+  workspace.unmount();
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  expect(writes()).toHaveLength(1);
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  await screen.findByRole("alert");
+  expect(writes()).toHaveLength(2);
+  expect(writes()[0][0].key).not.toBe(writes()[1][0].key);
+});
+
+it("keeps an unproven invalid response pending on reopen", async () => {
+  fixture.request.mockImplementation(async (input:{method:string;path:string}) => {
+    if(input.path.endsWith("/target-check")) return {state:"pending"};
+    if(input.method==="POST") throw Object.assign(new Error("invalid"),{code:"INVALID_REQUEST"});
+    return selection;
+  });
+  const workspace = open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  await screen.findByText("价格和图片保存结果待核实。");
+  workspace.unmount();
+  open(first);
+  expect(await screen.findByText("价格和图片保存结果待核实。")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"保存价格和图片"})).toBeNull();
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+});
+
+it("sends the target key once even when saving is clicked again while the request is in flight", async () => {
+  let rejectSave!: (reason: Error) => void;
+  const pendingSave = new Promise((_,reject)=>{rejectSave=reject;});
+  fixture.request.mockImplementation(async (input:{method:string}) => input.method==="POST" ? pendingSave : selection);
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  const save = await screen.findByRole("button",{name:"保存价格和图片"});
+  fireEvent.click(save);
+  fireEvent.click(save);
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+  rejectSave(Object.assign(new Error("invalid"),{code:"INVALID_REQUEST",commandAccepted:false}));
+  await screen.findByText(/价格和图片未保存/);
+  expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(1);
+});
+
 it("does not send a price save if the recovery record cannot be stored",async()=>{
   fixture.request.mockResolvedValue(selection);
   const denied=vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw new Error("storage unavailable")});

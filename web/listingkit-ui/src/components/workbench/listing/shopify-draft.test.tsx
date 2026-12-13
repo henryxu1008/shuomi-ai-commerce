@@ -175,6 +175,35 @@ it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopif
  });
 });
 
+it("refreshes the store currency without losing prices or submitting again", async () => {
+ const source: SupplySourceDetail = {
+  source: {id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,
+   source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+  product:{title:"Travel pouch",variants:[{sku:"SAMPLE"}]},images:[],
+ };
+ const rules = (currency:string) => ({
+  merchant:{store_id:storeId},shopify:{currency,productCheck:{priceCount:1}},
+ }) as Awaited<ReturnType<typeof shopifySupplyRules>>;
+ vi.mocked(shopifySupplyRules).mockResolvedValueOnce(rules("USD")).mockResolvedValueOnce(rules("CAD"));
+ vi.mocked(supplyInventory).mockResolvedValue({
+  scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"},assets:[],
+ });
+ const execute = vi.fn<ListingCommandState["execute"]>();
+ const editor = (rulesRevision:number) => <ShopifyDraftEditor chat scope={mediaScope} source={source}
+  storeId={storeId} storeName="Fixture shop" command={{execute,busy:false}} disabled={false} rulesRevision={rulesRevision}/>;
+ const pane = render(editor(0));
+ fireEvent.change(await screen.findByRole("textbox",{name:"SAMPLE"}),{target:{value:"12.50"}});
+ pane.rerender(editor(1));
+ expect(screen.getByRole("button",{name:"保存价格和图片"})).toBeDisabled();
+ expect(await screen.findByRole("group",{name:"确认售价（CAD）"})).toBeVisible();
+ expect(screen.getByRole("textbox",{name:"SAMPLE"})).toHaveValue("12.50");
+ expect(execute).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
+ expect(execute).toHaveBeenCalledExactlyOnceWith("save-target",expect.objectContaining({
+  shopify:expect.objectContaining({currency:"CAD",prices:["12.50"]}),
+ }));
+});
+
 it("shows the Shopify admin link after verifying the product", async () => {
  vi.mocked(readSupplyPublicationStatus).mockResolvedValue(publicationSchema.parse({...readback, shopifyAdminUrl: adminUrl}));
  render(<ShopifyDraftResult scope={{organizationId: "org", userId: "user"}} sourceId={sourceId} storeId={storeId} publication={receipt}/>);

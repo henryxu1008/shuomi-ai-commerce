@@ -221,6 +221,10 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 			err = a.runMessageListingStage(c, ctx, scope, owner, conversationID, binding, stageKind)
 		}
 		if err != nil {
+			if stageKind == aiworkbench.MessageListingTarget && errors.Is(err, errMessageListingPricesRejected) {
+				workbenchReply(c, http.StatusBadRequest, gin.H{"code": "INVALID_REQUEST", "commandAccepted": false})
+				return
+			}
 			writeAIWorkbenchError(c, messageListingError(err))
 			return
 		}
