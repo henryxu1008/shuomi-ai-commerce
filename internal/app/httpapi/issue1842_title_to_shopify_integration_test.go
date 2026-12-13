@@ -20,6 +20,7 @@ import (
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
@@ -51,7 +52,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "own-intake"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Run("0", func(t *testing.T) {
 				testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
@@ -74,6 +75,7 @@ type titleToShopifyFixture struct {
 	snapshots    *titleListingSnapshots
 	shop         *titleListingStore
 	kernel       *titleListingKernel
+	secondDraft  *secondShopifyDraftFixture
 	imageSources listingapp.SourceImageReader
 }
 
@@ -89,7 +91,7 @@ func (s *titleListingSnapshots) GetCurrentSnapshot(ctx context.Context, identity
 	return s.CompleteSnapshotReader.GetCurrentSnapshot(ctx, identity)
 }
 
-func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.DB, chat *aiWorkbenchApplication) *titleToShopifyFixture {
+func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.DB, chat *aiWorkbenchApplication, authDependencies routeAuthDependencies, policy *authz.ListingKitAuthorizer) *titleToShopifyFixture {
 	t.Helper()
 	for _, install := range []func(*gorm.DB) error{
 		prepstore.InstallSchema, recordstore.InstallSchema, prepstore.InstallOperationSchema,
@@ -127,11 +129,59 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	effective := listingapp.EffectiveProductReader{Snapshots: snapshots, Reviews: reviews}
 	scope := collection.Scope{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}
 	authority := titleListingAuth{scope}
+	binding := storecenter.ProductMerchantBinding{Platform: storecenter.PlatformShopify, OrganizationID: scope.OrganizationID, StoreID: uuid.NewString(),
+		StoreVersion: 1, ConnectionRevision: 1, Site: "shopify", ApplicationID: "gid://shopify/App/32", ApplicationRevision: "shopify-admin-2026-10",
+		SupplierIdentityHash: collection.Digest("title-listing-shop"), ServiceExpiresAt: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond),
+		Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}}
+	shop := &titleListingStore{binding: binding, window: storeapp.ShopifyChannelWindow{Channel: wire.OnlineStorePublication{
+		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
+	if strings.Contains(t.Name(), "/first-isolated-draft/") {
+		installFirstShopifyDraftSchema(t, ctx, ownerDB)
+		shop.firstDraft = newFirstShopifyDraftFixture(t, ctx, ownerDB, scope, false)
+		shop.binding = shop.firstDraft.binding
+		binding = shop.binding
+	}
+	var requestAuthority preparation.Authorizer = authority
+	if shop.firstDraft != nil {
+		requestAuthority, err = preparation.NewContextAuthorizer(&productReviewLiveOrganizationAccess{resolver: authDependencies.organizationResolver}, policy)
+		require.NoError(t, err)
+	}
+	fixture := newTitleListingApplication(t, ctx, ownerDB, db, collections, snapshots, effective, authority, requestAuthority, shop)
+	if shop.firstDraft != nil {
+		secondScope := collection.Scope{OrganizationID: "A", ActorID: "admin2", MemberID: "member-A-admin2"}
+		secondContext, cancel := context.WithTimeout(context.Background(), time.Minute)
+		t.Cleanup(cancel)
+		connected := newFirstShopifyDraftFixture(t, secondContext, ownerDB, secondScope, true)
+		second := newTitleListingApplication(t, secondContext, ownerDB, db, collections, snapshots, effective,
+			titleListingAuth{secondScope}, requestAuthority, &titleListingStore{binding: connected.binding, firstDraft: connected})
+		server := httptest.NewServer(buildCurrentApplicationHTTPServer(second.routes(), authDependencies).Handler)
+		t.Cleanup(server.Close)
+		fixture.secondDraft = &secondShopifyDraftFixture{listing: second, server: server}
+	}
+	chat.scopes.reader.Store = func(_ context.Context, owner aiworkbench.Scope, store string) (aiworkbench.StoreScopeFacts, error) {
+		if owner.OrganizationID != scope.OrganizationID || owner.ActorID != scope.ActorID || store != binding.StoreID || shop.readDenied.Load() {
+			return aiworkbench.StoreScopeFacts{}, aiworkbench.ErrNotFound
+		}
+		return aiworkbench.StoreScopeFacts{ID: binding.StoreID, Name: "Isolated Online Store", Platform: "shopify", Version: 1}, nil
+	}
+	revocation := &revocableOwnProductReader{delegate: collections}
+	chat.agent.ownProducts = revocation
+	chat.listingReferences = true
+	chat.attachMessageListings(ctx, chatDB, collections, fixture.listing)
+	require.NotNil(t, chat.messageListings)
+	fixture.revocation = revocation
+	return fixture
+}
+
+func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *gorm.DB, collections *collection.Service,
+	snapshots *titleListingSnapshots, effective listingapp.EffectiveProductReader, authority titleListingAuth,
+	requestAuthority preparation.Authorizer, shop *titleListingStore) *titleToShopifyFixture {
+	t.Helper()
 	prepRepo, err := prepstore.NewRepository(ctx, db)
 	require.NoError(t, err)
-	preparations, err := preparation.NewService(prepRepo, collections, authority)
+	preparations, err := preparation.NewService(prepRepo, collections, requestAuthority)
 	require.NoError(t, err)
-	sources, err := preparation.NewSourceSelector(preparations, collections, prepRepo, chat.agent.snapshots)
+	sources, err := preparation.NewSourceSelector(preparations, collections, prepRepo, snapshots)
 	require.NoError(t, err)
 	sources, err = sources.WithExecution(authority, collection.ExecutionOwnerAuthority{Authorization: authority})
 	require.NoError(t, err)
@@ -144,12 +194,6 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	channelKernel := &titleListingKernel{ExecutionKernel: kernel}
 	official, err := officialstore.NewOfficialRepository(ctx, db)
 	require.NoError(t, err)
-	binding := storecenter.ProductMerchantBinding{Platform: storecenter.PlatformShopify, OrganizationID: scope.OrganizationID, StoreID: uuid.NewString(),
-		StoreVersion: 1, ConnectionRevision: 1, Site: "shopify", ApplicationID: "gid://shopify/App/32", ApplicationRevision: "shopify-admin-2026-10",
-		SupplierIdentityHash: collection.Digest("title-listing-shop"), ServiceExpiresAt: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond),
-		Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}}
-	shop := &titleListingStore{binding: binding, window: storeapp.ShopifyChannelWindow{Channel: wire.OnlineStorePublication{
-		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
 	unused := titleListingUnused{}
 	var inventory record.ApprovedAssetReader = titleListingAssets{}
 	var approvals *asset.SourceApprovalService
@@ -168,38 +212,36 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	require.NoError(t, err)
 	operations, err := preparation.NewOperationService(preparations, collections, operationsRepo)
 	require.NoError(t, err)
-	operations, err = operations.WithExecution(authority)
+	var operationAuthority preparation.OperationExecutionAuthorizer = authority
+	if shop.firstDraft != nil {
+		operationAuthority = shop.firstDraft.operationAuthority
+	}
+	operations, err = operations.WithExecution(operationAuthority)
 	require.NoError(t, err)
 	plansRepo, err := prepstore.NewUploadPlanRepository(ctx, db)
 	require.NoError(t, err)
-	listing := &listingapp.Application{ShopifyChannel: service, Preparations: preparations, Sources: sources, Operations: operations, Authorization: authority,
+	listing := &listingapp.Application{ShopifyChannel: service, Preparations: preparations, Sources: sources, Operations: operations, Authorization: requestAuthority,
 		Products: effective, Records: targets, TargetMerchants: shop, Uploader: uploader, PublicationReceipts: official, Assets: inventory, Approvals: approvals}
+	if shop.firstDraft != nil {
+		listing.ShopifyStatus = &listingapp.ShopifyStatusService{Store: shop.firstDraft.access, Attempts: effects,
+			Kernel: kernel, Intents: official, Resolutions: official, Records: targets, Assets: inventory}
+	}
 	listing.Targets, err = record.NewTargetService(record.TargetDependencies{ShopifyStores: shop, Sources: sources, Products: effective, Assets: inventory,
-		Rules: unused, Records: targets, Images: unused, Authorizer: authority})
+		Rules: unused, Records: targets, Images: unused, Authorizer: requestAuthority})
 	require.NoError(t, err)
-	listing.UploadPlans, err = preparation.NewUploadPlanService(authority, plansRepo, listingapp.UploadPlanInputs{Application: listing, Operations: plansRepo, ShopifyStore: shop})
+	listing.UploadPlans, err = preparation.NewUploadPlanService(requestAuthority, plansRepo, listingapp.UploadPlanInputs{Application: listing, Operations: plansRepo, ShopifyStore: shop})
 	require.NoError(t, err)
 	listing.Execution = listingapp.OperationApplication{Service: operations, Repository: operationsRepo, Starter: &titleListingOperationStarter{}}
 	worker := listingapp.OperationActivities{Operations: operations, Repository: operationsRepo, Sources: sources, Products: effective, TargetMerchants: shop, Targets: targets, Uploader: uploader}
-	chat.scopes.reader.Store = func(_ context.Context, owner aiworkbench.Scope, store string) (aiworkbench.StoreScopeFacts, error) {
-		if owner.OrganizationID != scope.OrganizationID || owner.ActorID != scope.ActorID || store != binding.StoreID || shop.readDenied.Load() {
-			return aiworkbench.StoreScopeFacts{}, aiworkbench.ErrNotFound
-		}
-		return aiworkbench.StoreScopeFacts{ID: binding.StoreID, Name: "Isolated Online Store", Platform: "shopify", Version: 1}, nil
-	}
-	revocation := &revocableOwnProductReader{delegate: collections}
-	chat.agent.ownProducts = revocation
-	chat.listingReferences = true
-	chat.attachMessageListings(ctx, chatDB, collections, listing)
-	require.NotNil(t, chat.messageListings)
-	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, revocation: revocation, snapshots: snapshots, shop: shop, kernel: channelKernel, imageSources: selections}
+	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, snapshots: snapshots, shop: shop, kernel: channelKernel, imageSources: selections}
 }
 
 func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 	all := listinghttp.ListingRoutes(f.listing, (productReviewCapabilityBinder{}).Bind)
 	var selected []httproute.Descriptor
 	for _, route := range collectionhttp.Routes(f.collections, (productReviewCapabilityBinder{}).Bind) {
-		if route.Path == collectionhttp.BasePath+"/commands" {
+		if route.Path == collectionhttp.BasePath+"/commands" ||
+			(f.shop.firstDraft != nil && route.Path == collectionhttp.BasePath+"/batches/:batch_id") {
 			selected = append(selected, route)
 		}
 	}
@@ -209,6 +251,19 @@ func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 			r.Path == listinghttp.ListingBasePath+"/target-rules" || r.Path == listinghttp.ListingBasePath+"/sources/:source_id/targets/:store_id" ||
 			f.listing.Approvals != nil && r.Path == listinghttp.ListingBasePath+"/images/approve" {
 			selected = append(selected, r)
+		}
+		if f.shop.firstDraft != nil {
+			switch r.Path {
+			case listinghttp.ListingBasePath + "/transfer", listinghttp.ListingBasePath + "/:preparation_id/sources", listinghttp.ListingBasePath + "/targets":
+				selected = append(selected, r)
+			case listinghttp.ListingBasePath + "/upload-plans", listinghttp.ListingBasePath + "/upload-plans/:plan_id/continue",
+				listinghttp.ListingBasePath + "/upload-plans/:plan_id/commands/:key",
+				listinghttp.ListingBasePath + "/sources/:source_id/publications/:store_id/status",
+				listinghttp.ListingBasePath + "/sources/:source_id/publications/:store_id/status/:receipt_id":
+				if r.Method == http.MethodPost || strings.Contains(r.Path, "/publications/") || strings.Contains(r.Path, "/commands/") {
+					selected = append(selected, r)
+				}
+			}
 		}
 	}
 	return selected
@@ -396,6 +451,10 @@ func (f *titleToShopifyFixture) correctMissingVariantOption(t *testing.T, server
 
 func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Server, conversation, item string, adopted listingapp.AdoptedSourceContent) {
 	t.Helper()
+	var usage firstDraftUsageSnapshot
+	if f.shop.firstDraft != nil {
+		usage = f.firstDraftUsageBeforeListing(t)
+	}
 	source := titleListingSourceMessage(t, server, conversation, item)
 	f.checkContentReviewPage(t, server, conversation, source, adopted.ApplyReceiptID)
 	path := workbenchChatBase + "/" + conversation + "/listing/messages/" + source.ID
@@ -532,6 +591,10 @@ func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Ser
 	require.Equal(t, beforeCounts, afterCounts, "late losing request creates no records")
 	plan := preparation.UploadPlanInput{PreparationID: transferred.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID,
 		SourceIDs: []string{transferred.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
+	if f.shop.firstDraft != nil {
+		f.checkTwoShopifyDrafts(t, server, plan, rulesInput, adopted.Title, wantSKUs, prices, usage)
+		return
+	}
 	var prepared messageListingView
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, path+"/plan", uuid.NewString(), plan, http.StatusOK), &prepared))
 	require.NotEmpty(t, prepared.PlanID)
@@ -734,15 +797,31 @@ type titleListingStore struct {
 	active, published, revealActivation, revealPublication bool
 	rejectPublicationPreflight                             bool
 	readDenied                                             atomic.Bool
+	firstDraft                                             *firstShopifyDraftFixture
 }
 
-func (s *titleListingStore) Binding(context.Context, collection.Scope, string, string) (storecenter.ProductMerchantBinding, error) {
+func (s *titleListingStore) Binding(ctx context.Context, scope collection.Scope, storeID, purpose string) (storecenter.ProductMerchantBinding, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.Binding(ctx, scope, storeID, purpose)
+	}
 	return s.binding, nil
 }
-func (s *titleListingStore) ShopifyPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error) {
+func (s *titleListingStore) ShopifyPlanDomain(ctx context.Context, scope collection.Scope, binding storecenter.ProductMerchantBinding) (string, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.ShopifyPlanDomain(ctx, scope, binding)
+	}
 	return "example.myshopify.com", nil
 }
-func (s *titleListingStore) VerifyDraftWrite(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (listingapp.ShopifyDraftWriter, error) {
+func (s *titleListingStore) ShopifyDraftPlanDomain(ctx context.Context, scope collection.Scope, binding storecenter.ProductMerchantBinding) (string, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.ShopifyDraftPlanDomain(ctx, scope, binding)
+	}
+	return s.ShopifyPlanDomain(ctx, scope, binding)
+}
+func (s *titleListingStore) VerifyDraftWrite(ctx context.Context, scope collection.Scope, binding storecenter.ProductMerchantBinding) (listingapp.ShopifyDraftWriter, error) {
+	if s.firstDraft != nil {
+		return s.firstDraft.execution.VerifyDraftWrite(ctx, scope, binding)
+	}
 	return s, nil
 }
 func (s *titleListingStore) StartDeadline() time.Time { return time.Now().Add(5 * time.Second) }
@@ -808,7 +887,10 @@ func (a titleListingAuth) AuthorizeOperationExecution(_ context.Context, op prep
 	}
 	return nil
 }
-func (s *titleListingStore) ReadTargetMerchant(_ context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
+func (s *titleListingStore) ReadTargetMerchant(ctx context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
+	if s.firstDraft != nil {
+		return (listingapp.OfficialTargetMerchantStore{Access: s.firstDraft.access}).ReadTargetMerchant(ctx, scope, store)
+	}
 	if scope.OrganizationID != s.binding.OrganizationID || store != s.binding.StoreID {
 		return storecenter.ProductMerchantBinding{}, preparation.ErrForbidden
 	}

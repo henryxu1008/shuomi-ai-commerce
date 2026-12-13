@@ -21,7 +21,7 @@ type UploadPlanInputs struct {
 	Application  *Application
 	Operations   preparation.UploadPlanOperationReader
 	ShopifyStore interface {
-		ShopifyPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error)
+		ShopifyDraftPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error)
 	}
 	WalmartAttempts interface {
 		ReadWalmartAttempt(context.Context, submission.ExecutionScope, submission.ExecutionTarget) (submission.ExecutionAttempt, error)
@@ -109,7 +109,7 @@ func (r UploadPlanInputs) ReadUploadPlanFacts(ctx context.Context, plan preparat
 			if r.ShopifyStore == nil {
 				return facts, preparation.ErrUnavailable
 			}
-			domain, e := r.ShopifyStore.ShopifyPlanDomain(ctx, scope, saved.Merchant)
+			domain, e := r.ShopifyStore.ShopifyDraftPlanDomain(ctx, scope, saved.Merchant)
 			if e != nil || domain == "" {
 				facts.Ready = false
 				facts.ManualTargetRequired = true

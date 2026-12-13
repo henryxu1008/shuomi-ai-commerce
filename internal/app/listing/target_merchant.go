@@ -20,7 +20,7 @@ func (s OfficialTargetMerchantStore) ReadTargetMerchant(ctx context.Context, sco
 	if s.Access == nil {
 		return storecenter.ProductMerchantBinding{}, record.ErrUnavailable
 	}
-	return s.Access.ReadTargetMerchantBinding(ctx, storecenter.ProductExecutionSubject{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID, Purpose: storecenter.ProductPurposeRules}, storeID)
+	return s.Access.ReadTargetMerchantBinding(ctx, storecenter.ProductExecutionSubject{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID, Purpose: storecenter.ProductPurposeListingTarget}, storeID)
 }
 
 func validTargetMerchant(scope collection.Scope, storeID string, b storecenter.ProductMerchantBinding) bool {

@@ -247,7 +247,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 	mounted := append(append([]httproute.Descriptor{}, routes...), ph.Routes(module.(projectModule).handler)...)
 	var titleListing *titleToShopifyFixture
 	if isTitleToShopifyFixture(t) {
-		titleListing = newTitleToShopifyFixture(t, actor, owner, chat)
+		titleListing = newTitleToShopifyFixture(t, actor, owner, chat, authDependencies, policy)
 		mounted = append(mounted, titleListing.routes()...)
 	}
 	server := httptest.NewServer(buildCurrentApplicationHTTPServer(mounted, authDependencies).Handler)

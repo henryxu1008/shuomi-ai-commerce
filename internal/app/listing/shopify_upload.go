@@ -39,15 +39,19 @@ func (s OfficialShopifyExecutionStore) Binding(ctx context.Context, scope collec
 }
 
 func (s OfficialShopifyExecutionStore) ShopifyTargetBinding(ctx context.Context, scope collection.Scope, storeID string) (storecenter.ProductMerchantBinding, error) {
-	return s.Binding(ctx, scope, storeID, storecenter.ProductPurposeRules)
+	return s.Binding(ctx, scope, storeID, storecenter.ProductPurposeListingTarget)
 }
 
 func (s OfficialShopifyExecutionStore) ShopifyPlanDomain(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) (string, error) {
 	return s.Access.ShopifyPlanDomain(ctx, shopifyProductSubject(scope, storecenter.ProductPurposeRules), expected)
 }
 
+func (s OfficialShopifyExecutionStore) ShopifyDraftPlanDomain(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) (string, error) {
+	return s.Access.ShopifyPlanDomain(ctx, shopifyProductSubject(scope, storecenter.ProductPurposeListingTarget), expected)
+}
+
 func (s OfficialShopifyExecutionStore) VerifyDraftWrite(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) (ShopifyDraftWriter, error) {
-	writer, err := s.Access.VerifyShopifyDraftWrite(ctx, shopifyProductSubject(scope, storecenter.ProductPurposePublish), expected)
+	writer, err := s.Access.VerifyShopifyDraftWrite(ctx, shopifyProductSubject(scope, storecenter.ProductPurposeShopifyDraftWrite), expected)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +70,7 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 	if stores == nil || !supported {
 		return UploadResult{}, record.ErrUnavailable
 	}
-	binding, err := stores.Binding(ctx, scope, saved.Merchant.StoreID, storecenter.ProductPurposePublish)
+	binding, err := stores.Binding(ctx, scope, saved.Merchant.StoreID, storecenter.ProductPurposeShopifyDraftWrite)
 	if err != nil || !binding.ValidShopifyApplication() || binding.Shopify.ShopKey != saved.Merchant.Shopify.ShopKey {
 		return UploadResult{}, record.ErrForbidden
 	}

@@ -15,6 +15,12 @@ import (
 
 const ShopifyDraftAction = "create_shopify_draft"
 
+// A basic draft may be captured before any Store service period exists.
+// The original Shopify-specific intent and receipt validation still applies.
+func shopifyDraftMayHaveNoServicePeriod(target ExecutionTarget, kind string, channel bool) bool {
+	return target.Platform == "shopify" && kind == "publish" && !channel
+}
+
 func ShopifyDraftTarget(binding storecenter.ProductMerchantBinding, productKey string) (ExecutionTarget, error) {
 	if !binding.ValidShopifyApplication() || !authidentity.IsBoundedIdentifier(productKey) {
 		return ExecutionTarget{}, ErrExecutionEvidenceRequired

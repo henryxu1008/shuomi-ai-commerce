@@ -246,3 +246,16 @@ func newSourceAdmissionSafetyFixture(t *testing.T) sourceAdmissionSafetyFixture 
 	authorization := &sourceAdmissionSafetyAuthorization{value: ProductExecutionAuthorization{Access: StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}, Allowed: true}}
 	return sourceAdmissionSafetyFixture{db: db, repo: &MemberScopedStoreRepository{db: db}, authorization: authorization, subject: subject, storeID: storeID, now: now}
 }
+
+func TestShopifyDraftPurposesDoNotAdmitExpiredSheinService(t *testing.T) {
+	fixture := newSourceAdmissionSafetyFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	expired := fixture.now.Add(time.Hour)
+	for _, purpose := range []string{ProductPurposeListingTarget, ProductPurposePlannedUpload, ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead} {
+		subject := fixture.subject
+		subject.Purpose = purpose
+		_, err := fixture.repo.ReadProductExecution(ctx, subject, fixture.storeID, fixture.authorization, expired)
+		require.ErrorIs(t, err, ErrNotFound, "an expired SHEIN store cannot use %s", purpose)
+	}
+}

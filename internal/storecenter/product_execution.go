@@ -22,12 +22,16 @@ type ProductExecutionSubject struct {
 }
 
 const (
-	ProductPurposeRules          = "product_rules"
-	ProductPurposePublish        = "product_publish"
-	ProductPurposeImage          = "supply_image_transform"
-	ProductPurposeStatus         = "product_status"
-	ProductPurposeShelfOn        = "product_shelf_on"
-	ProductPurposeShopifyChannel = "shopify_channel_publish"
+	ProductPurposeRules             = "product_rules"
+	ProductPurposePublish           = "product_publish"
+	ProductPurposeImage             = "supply_image_transform"
+	ProductPurposeStatus            = "product_status"
+	ProductPurposeShelfOn           = "product_shelf_on"
+	ProductPurposeShopifyChannel    = "shopify_channel_publish"
+	ProductPurposeListingTarget     = "listing_target"
+	ProductPurposePlannedUpload     = "listing_planned_upload"
+	ProductPurposeShopifyDraftWrite = "shopify_draft_write"
+	ProductPurposeShopifyDraftRead  = "shopify_draft_read"
 )
 
 type ProductExecutionAuthorization struct {
@@ -198,22 +202,28 @@ func (r *MemberScopedStoreRepository) ShopifyPreviewReader() ProductExecutionRea
 }
 
 func (r shopifyPreviewProductReader) ReadProductExecution(ctx context.Context, subject ProductExecutionSubject, storeID string, authorization ProductExecutionAuthorizer, now time.Time) (ProductExecutionMaterial, error) {
-	if isNilDependency(authorization) || subject.Purpose != ProductPurposeRules && subject.Purpose != ProductPurposeStatus {
+	if isNilDependency(authorization) || (subject.Purpose != ProductPurposeRules && subject.Purpose != ProductPurposeStatus && subject.Purpose != ProductPurposeListingTarget) {
 		return ProductExecutionMaterial{}, ErrNotFound
 	}
 	access := StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}
 	return r.stores.readOfficialMaterialFor(ctx, access, storeID, now, func(ctx context.Context) (ProductExecutionAuthorization, error) {
 		return authorization.AuthorizeProductExecution(ctx, subject)
-	}, true)
+	}, true, "")
 }
 
 func (r *MemberScopedStoreRepository) ReadProductExecution(ctx context.Context, subject ProductExecutionSubject, storeID string, authorization ProductExecutionAuthorizer, now time.Time) (ProductExecutionMaterial, error) {
-	if isNilDependency(authorization) || (subject.Purpose != ProductPurposeRules && subject.Purpose != ProductPurposePublish && subject.Purpose != ProductPurposeImage && subject.Purpose != ProductPurposeStatus && subject.Purpose != ProductPurposeShelfOn && subject.Purpose != ProductPurposeShopifyChannel) {
+	if isNilDependency(authorization) {
 		return ProductExecutionMaterial{}, ErrNotFound
 	}
-	material, err := r.readOfficialMaterial(ctx, StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}, storeID, now, func(ctx context.Context) (ProductExecutionAuthorization, error) {
+	switch subject.Purpose {
+	case ProductPurposeRules, ProductPurposePublish, ProductPurposeImage, ProductPurposeStatus, ProductPurposeShelfOn,
+		ProductPurposeShopifyChannel, ProductPurposeListingTarget, ProductPurposePlannedUpload, ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead:
+	default:
+		return ProductExecutionMaterial{}, ErrNotFound
+	}
+	material, err := r.readOfficialMaterialFor(ctx, StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}, storeID, now, func(ctx context.Context) (ProductExecutionAuthorization, error) {
 		return authorization.AuthorizeProductExecution(ctx, subject)
-	})
+	}, false, subject.Purpose)
 	if err != nil {
 		return ProductExecutionMaterial{}, err
 	}
@@ -226,10 +236,10 @@ func (r *MemberScopedStoreRepository) ReadProductExecution(ctx context.Context, 
 // Borrow the same current Store transaction and material checks for each
 // explicitly admitted purpose. The callback is live, never a durable proof.
 func (r *MemberScopedStoreRepository) readOfficialMaterial(ctx context.Context, subject StoreMemberAccess, storeID string, now time.Time, authorize func(context.Context) (ProductExecutionAuthorization, error)) (ProductExecutionMaterial, error) {
-	return r.readOfficialMaterialFor(ctx, subject, storeID, now, authorize, false)
+	return r.readOfficialMaterialFor(ctx, subject, storeID, now, authorize, false, "")
 }
 
-func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Context, subject StoreMemberAccess, storeID string, now time.Time, authorize func(context.Context) (ProductExecutionAuthorization, error), shopifyPreview bool) (ProductExecutionMaterial, error) {
+func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Context, subject StoreMemberAccess, storeID string, now time.Time, authorize func(context.Context) (ProductExecutionAuthorization, error), shopifyPreview bool, purpose string) (ProductExecutionMaterial, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return ProductExecutionMaterial{}, ErrDependencyUnavailable
 	}
@@ -281,7 +291,8 @@ func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Contex
 		if err := store.Take(&stored).Error; err != nil {
 			return err
 		}
-		if stored.Platform != "shein" && stored.Platform != "temu" && stored.Platform != "tiktokshop" && stored.Platform != "walmart" && stored.Platform != "shopify" || stored.RecordStatus != "active" || stored.ServiceStatus == nil || *stored.ServiceStatus != "active" || stored.ServiceStartedAt == nil || stored.ServiceExpiresAt == nil || now.Before(*stored.ServiceStartedAt) || !now.Before(*stored.ServiceExpiresAt) || stored.ConnectionRef == "" {
+		if stored.Platform != "shein" && stored.Platform != "temu" && stored.Platform != "tiktokshop" && stored.Platform != "walmart" && stored.Platform != "shopify" || stored.RecordStatus != "active" || stored.ConnectionRef == "" ||
+			!productServiceAllows(stored, purpose, now) {
 			return ErrNotFound
 		}
 		if stored.Platform == "shopify" {
@@ -293,7 +304,10 @@ func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Contex
 			if err != nil {
 				return err
 			}
-			material = ProductExecutionMaterial{StoreVersion: stored.Version, Platform: PlatformShopify, ServiceExpiresAt: stored.ServiceExpiresAt.UTC(), Shopify: &binding}
+			material = ProductExecutionMaterial{StoreVersion: stored.Version, Platform: PlatformShopify, Shopify: &binding}
+			if stored.ServiceExpiresAt != nil {
+				material.ServiceExpiresAt = stored.ServiceExpiresAt.UTC()
+			}
 			return ctx.Err()
 		}
 		var connection officialConnectionRow
@@ -355,6 +369,30 @@ func (r *MemberScopedStoreRepository) readOfficialMaterialFor(ctx context.Contex
 		return ProductExecutionMaterial{}, productExecutionReadError(err)
 	}
 	return material, nil
+}
+
+func productServiceAllows(stored workbenchStoreRecord, purpose string, now time.Time) bool {
+	if stored.ServiceStatus == nil {
+		return false
+	}
+	switch purpose {
+	case ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead:
+		if stored.Platform != string(PlatformShopify) {
+			return false
+		}
+		fallthrough
+	case ProductPurposeListingTarget, ProductPurposePlannedUpload:
+		if stored.Platform == string(PlatformShopify) {
+			switch ServiceStatus(*stored.ServiceStatus) {
+			case ServiceStatusPendingActivation, ServiceStatusActive, ServiceStatusExpired:
+				return true
+			default:
+				return false
+			}
+		}
+	}
+	return *stored.ServiceStatus == "active" && stored.ServiceStartedAt != nil && stored.ServiceExpiresAt != nil &&
+		!now.Before(*stored.ServiceStartedAt) && now.Before(*stored.ServiceExpiresAt)
 }
 
 func productExecutionReadError(err error) error {
