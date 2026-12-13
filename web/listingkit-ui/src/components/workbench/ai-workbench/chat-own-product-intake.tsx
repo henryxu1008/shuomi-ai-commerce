@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {useEffect,useRef,useState} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
@@ -134,7 +135,10 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
 
   if(view?.state==="saved")return <div className="space-y-2">
     <p role="status">{view.title?`已保存「${view.title}」`:"已保存为自有商品"}</p>
+    <div className="flex flex-wrap gap-2">
+    <Button asChild variant="outline"><Link href={`/workbench/data/mine/own/${view.itemId}`}>查看自有商品</Link></Button>
     {onListing?<Button onClick={()=>onListing({id:view.itemId,title:view.title})}>继续刊登到 Shopify</Button>:null}
+    </div>
   </div>;
   if(view?.state==="recheck")return <p role="status">商品已保存，原资料版本发生变化。请先在自有商品库核对。</p>;
   return <section aria-label="录入自有商品" className="space-y-3">
