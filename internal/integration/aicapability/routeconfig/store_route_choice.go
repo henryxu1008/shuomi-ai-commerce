@@ -96,7 +96,7 @@ func (s *PlatformChannels) QualifyStoreRouteChoice(ctx context.Context, org stri
 	} else if !payer.matchesMetadata(meta, b.CredentialVersion) || meta.BaseURL != credential.OfficialOpenAIBaseURL {
 		return empty, noPolicy, d.ErrNeedsConfiguration
 	}
-	tariff, err := s.storeRouteChoiceTariff(ctx, expectedPrice)
+	tariff, err := s.publishedPlatformTariff(ctx, expectedPrice)
 	if err != nil {
 		return empty, noPolicy, err
 	}
@@ -175,7 +175,7 @@ func (s *PlatformChannels) verifyStoreRouteChoicePayer(ctx context.Context, paye
 	return nil
 }
 
-func (s *PlatformChannels) storeRouteChoiceTariff(ctx context.Context, expected d.PublishedModelPrice) (aicapability.OfficialModelTariff, error) {
+func (s *PlatformChannels) publishedPlatformTariff(ctx context.Context, expected d.PublishedModelPrice) (aicapability.OfficialModelTariff, error) {
 	publication, err := s.Catalog.Prices.Current(ctx)
 	if err != nil {
 		return aicapability.OfficialModelTariff{}, err

@@ -48,6 +48,9 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"POST", "/enterprise/text-choice/select", "select", false},
 		{"GET", "/enterprise/text-choice/receipts/:key", "receipt", false},
 		{"GET", "/platform-channels", "list", true},
+		{"GET", "/platform-acquisition-title", "acquisition-title-approval", true},
+		{"POST", "/platform-acquisition-title/publish", "acquisition-title-approval-publish", true},
+		{"GET", "/platform-acquisition-title/receipts/:key", "acquisition-title-approval-receipt", true},
 		{"GET", "/platform-store-route-choice", "store-route-choice-approval", true},
 		{"POST", "/platform-store-route-choice/publish", "store-route-choice-approval-publish", true},
 		{"GET", "/platform-store-route-choice/receipts/:key", "store-route-choice-approval-receipt", true},
@@ -112,7 +115,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "list" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-planning-default" ||
+	isRead := action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-planning-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -246,6 +249,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		c.JSON(200, out)
 	}
 	switch action {
+	case "acquisition-title-approval", "acquisition-title-approval-publish", "acquisition-title-approval-receipt":
+		m.serveBailianAcquisitionTitleApproval(c, id, action, key, out)
 	case "store-route-choice-approval", "store-route-choice-approval-publish", "store-route-choice-approval-receipt":
 		m.serveBailianStoreRouteChoiceApproval(c, id, action, key, out)
 	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start",

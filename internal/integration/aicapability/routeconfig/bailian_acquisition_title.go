@@ -44,16 +44,20 @@ func (s *PlatformChannels) QualifyBailianAcquisitionTitle(ctx context.Context, b
 	}) {
 		return stopped, d.ErrUnavailable
 	}
-	tariff, err := s.storeRouteChoiceTariff(ctx, d.PublishedModelPrice{
-		// The published Qwen tariff uses the model manufacturer, while the connection uses the Bailian channel provider.
-		ID: approval.PriceID, Version: profile.OfficialTariff.PriceVersion, Model: profile.ModelID, Provider: "qwen",
-		PlatformConnectionID: profile.ConnectionID, Channel: credential.BailianResponsesChannel,
-		Region: credential.BailianResponsesRegion, UsageVersion: profile.OfficialTariff.UsageVersion,
-	})
+	tariff, err := s.bailianAcquisitionTitleTariff(ctx, approval.PriceID, profile)
 	if err != nil || tariff != profile.OfficialTariff {
 		return stopped, d.ErrUnavailable
 	}
 	return approval.Policy, nil
+}
+
+func (s *PlatformChannels) bailianAcquisitionTitleTariff(ctx context.Context, priceID string, profile aicapability.ModelProfile) (aicapability.OfficialModelTariff, error) {
+	// The published tariff uses the manufacturer, while the connection uses the channel provider.
+	return s.publishedPlatformTariff(ctx, d.PublishedModelPrice{
+		ID: priceID, Version: profile.OfficialTariff.PriceVersion, Model: profile.ModelID, Provider: "qwen",
+		PlatformConnectionID: profile.ConnectionID, Channel: credential.BailianResponsesChannel,
+		Region: credential.BailianResponsesRegion, UsageVersion: profile.OfficialTariff.UsageVersion,
+	})
 }
 
 func matchesBailianAcquisitionTitleApproval(a *d.BailianAcquisitionTitleApproval, org string, profile aicapability.ModelProfile) bool {
