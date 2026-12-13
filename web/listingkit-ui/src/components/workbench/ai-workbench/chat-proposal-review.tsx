@@ -34,13 +34,13 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     enabled: opened, retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
   const refetchTask = taskQuery.refetch;
-  const verifyOriginalTask = useCallback(async () => {
-    setOutsideTaskVerifiedAt(undefined);
-    const result = await refetchTask();
-    if (result.isSuccess) setOutsideTaskVerifiedAt(historyReadAt);
+  const verifyOriginalTask = useCallback(() => {
+    void refetchTask().then(result => {
+      if (result.isSuccess) setOutsideTaskVerifiedAt(historyReadAt);
+    });
   }, [refetchTask, historyReadAt]);
   useEffect(() => {
-    if (opened && outsidePage) void verifyOriginalTask();
+    if (opened && outsidePage) verifyOriginalTask();
   }, [opened, outsidePage, verifyOriginalTask]);
   const task = taskQuery.data?.task;
   if (!opened) return <Button type="button" variant="outline" onClick={() => setOpened(true)}>查看商品建议</Button>;
@@ -55,7 +55,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   return <section aria-label="商品建议审核" className={styles.messageReview}>
     {!outsidePage && <Button type="button" variant="ghost" disabled={locked} onClick={() => setOpened(false)}>收起商品建议</Button>}
     {outsideTaskUnverified && <p role="status">{taskQuery.isError ? "暂时无法核对原任务。" : "正在重新核对原任务。"}</p>}
-    {outsidePage && taskQuery.isError && <Button variant="outline" onClick={()=>void verifyOriginalTask()}>重新读取原任务</Button>}
+    {outsidePage && taskQuery.isError && <Button variant="outline" onClick={verifyOriginalTask}>重新读取原任务</Button>}
     <ProposalSession key={task.reviewId} proposalId={task.reviewId} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
       interactionLocked={recheckingHistory || outsideTaskUnverified} recoveryOnly={outsidePage}
