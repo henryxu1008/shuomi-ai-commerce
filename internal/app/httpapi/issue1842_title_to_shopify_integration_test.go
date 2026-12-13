@@ -252,13 +252,88 @@ func (f *titleToShopifyFixture) checkRevokedRead(t *testing.T, server *httptest.
 	var page struct {
 		Messages                []projectedWorkbenchMessage
 		MessageListingAvailable bool
+		ContentReviewLinks      []chatContentReviewLink
 	}
 	require.NoError(t, json.Unmarshal(reopened, &page))
 	require.True(t, page.MessageListingAvailable)
 	require.NotEmpty(t, page.Messages)
+	require.Empty(t, page.ContentReviewLinks)
 	for _, message := range page.Messages {
 		require.Nil(t, message.ListingTitle)
 	}
+}
+
+func (f *titleToShopifyFixture) checkContentReviewPage(t *testing.T, server *httptest.Server, conversation string, source projectedWorkbenchMessage, reviewID string) {
+	t.Helper()
+	var originalAssistant string
+	require.NoError(t, f.ownerDB.Raw("SELECT assistant_message_id::text FROM ai_workbench.execution_proposals WHERE id = ?", source.ListingTitle.ProposalID).Scan(&originalAssistant).Error)
+	pagePath := workbenchChatBase + "/" + conversation
+	getPage := func(query string) (page struct {
+		Messages           []projectedWorkbenchMessage
+		Proposals          []workbenchProposalCard
+		ContentReviewLinks []chatContentReviewLink
+		Before             string
+	}) {
+		raw := titleListingHTTP(t, server, http.MethodGet, pagePath+query, "", nil, http.StatusOK)
+		require.NoError(t, json.Unmarshal(raw, &page))
+		return page
+	}
+	wantLink := chatContentReviewLink{AssistantMessageID: originalAssistant, ProposalID: source.ListingTitle.ProposalID,
+		TaskID: source.ListingTitle.TaskID, ReviewID: reviewID}
+	page := getPage("")
+	require.Equal(t, []chatContentReviewLink{wantLink}, page.ContentReviewLinks)
+	require.Len(t, page.Proposals, 1)
+	require.Equal(t, wantLink.TaskID, page.Proposals[0].ConfirmedTaskID)
+	var original projectedWorkbenchMessage
+	for _, message := range page.Messages {
+		if message.ID == originalAssistant {
+			original = message
+			break
+		}
+	}
+	require.Equal(t, aiworkbench.AuthorAssistant, original.Author)
+	require.Greater(t, original.Sequence, source.Sequence)
+	isolatedPage := getPage(fmt.Sprintf("?limit=1&before=%d", original.Sequence+1))
+	require.Len(t, isolatedPage.Messages, 1)
+	require.Equal(t, originalAssistant, isolatedPage.Messages[0].ID)
+	require.Equal(t, []chatContentReviewLink{wantLink}, isolatedPage.ContentReviewLinks)
+	require.Empty(t, getPage(fmt.Sprintf("?limit=1&before=%d", original.Sequence)).ContentReviewLinks)
+
+	// Insert disposable messages only in this isolated PostgreSQL fixture.
+	// The same text carries no binding, and the large following messages make
+	// the HTTP serializer trim the original assistant from the first page.
+	var extraIDs []string
+	defer func() {
+		if len(extraIDs) != 0 {
+			require.NoError(t, f.ownerDB.Exec("DELETE FROM ai_workbench.messages WHERE conversation_id = ? AND id IN ?", conversation, extraIDs).Error)
+		}
+	}()
+	addMessage := func(author, text string) string {
+		msgID := uuid.NewString()
+		require.NoError(t, f.ownerDB.Exec(`
+			INSERT INTO ai_workbench.messages (id, organization_id, owner_user_id, conversation_id, sequence, author_kind, content, created_at)
+			SELECT ?, base.organization_id, base.owner_user_id, base.conversation_id,
+			       (SELECT MAX(sequence) + 1 FROM ai_workbench.messages WHERE conversation_id = base.conversation_id),
+			       ?, ?, base.created_at
+			FROM ai_workbench.messages AS base WHERE base.id = ?`, msgID, author, text, originalAssistant).Error)
+		extraIDs = append(extraIDs, msgID)
+		return msgID
+	}
+	lookalike := addMessage(string(aiworkbench.AuthorAssistant), original.Content)
+	latestTwo := getPage("?limit=2")
+	require.Len(t, latestTwo.Messages, 2)
+	require.Equal(t, lookalike, latestTwo.Messages[1].ID)
+	var lookalikeText string
+	require.NoError(t, f.ownerDB.Raw("SELECT content FROM ai_workbench.messages WHERE id = ?", lookalike).Scan(&lookalikeText).Error)
+	require.Equal(t, original.Content, lookalikeText)
+	require.Equal(t, []chatContentReviewLink{wantLink}, latestTwo.ContentReviewLinks)
+	for range 17 {
+		addMessage(string(aiworkbench.AuthorUser), strings.Repeat("x", 16384))
+	}
+	clipped := getPage("?limit=50")
+	require.NotEmpty(t, clipped.Before)
+	require.Empty(t, clipped.ContentReviewLinks)
+	require.Equal(t, []chatContentReviewLink{wantLink}, getPage("?limit=50&before="+clipped.Before).ContentReviewLinks)
 }
 
 func (f *titleToShopifyFixture) correctMissingVariantOption(t *testing.T, server *httptest.Server, item string) collection.Item {
@@ -312,6 +387,7 @@ func (f *titleToShopifyFixture) correctMissingVariantOption(t *testing.T, server
 func (f *titleToShopifyFixture) saveAndReopen(t *testing.T, server *httptest.Server, conversation, item string, adopted listingapp.AdoptedSourceContent) {
 	t.Helper()
 	source := titleListingSourceMessage(t, server, conversation, item)
+	f.checkContentReviewPage(t, server, conversation, source, adopted.ApplyReceiptID)
 	path := workbenchChatBase + "/" + conversation + "/listing/messages/" + source.ID
 	call := func(method, url, key string, input any, status int) []byte {
 		t.Helper()

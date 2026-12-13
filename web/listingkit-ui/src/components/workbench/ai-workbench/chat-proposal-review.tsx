@@ -10,7 +10,7 @@ import styles from "./chat-page.module.css";
 
 const noop = () => {};
 
-export type ChatReviewAnchor = { proposalId: string; taskId: string; sourceMessageId: string };
+export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string };
 
 export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onLocked }: {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
@@ -20,16 +20,16 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   historyReadAt: number;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
 }) {
-  const { proposalId, taskId, sourceMessageId } = anchor;
+  const { proposalId, taskId, messageId, reviewId } = anchor;
   const { roles, permissions } = useWorkbenchContext();
   const [opened, setOpened] = useState(false);
   const [outsideTaskVerifiedAt, setOutsideTaskVerifiedAt] = useState<number>();
-  const setLocked = useCallback((locked: boolean) => onLocked({ proposalId, taskId, sourceMessageId }, locked),
-    [onLocked, proposalId, taskId, sourceMessageId]);
+  const setLocked = useCallback((locked: boolean) => onLocked({ proposalId, taskId, messageId, reviewId }, locked),
+    [onLocked, proposalId, taskId, messageId, reviewId]);
   const unlock = useCallback(() => setLocked(false), [setLocked]);
   useEffect(() => unlock, [unlock]);
   const taskQuery = useQuery({
-    queryKey: ["chat-proposal-review", scope.userId, scope.organizationId, authorizationKey, conversationId, proposalId, taskId, sourceMessageId],
+    queryKey: ["chat-proposal-review", scope.userId, scope.organizationId, authorizationKey, conversationId, proposalId, taskId, messageId, reviewId],
     queryFn: ({ signal }) => requestAIWorkbench({ route: "task-read", method: "GET", path: `tasks/${taskId}`, scope, signal }),
     enabled: opened, retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
@@ -43,11 +43,11 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     if (opened && outsidePage) verifyOriginalTask();
   }, [opened, outsidePage, verifyOriginalTask]);
   const task = taskQuery.data?.task;
-  if (!opened) return <Button type="button" variant="outline" onClick={() => setOpened(true)}>查看商品建议</Button>;
+  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>查看商品建议</Button>;
   if (taskQuery.isPending || (!locked && taskQuery.isFetching)) return <p role="status">正在读取商品建议…</p>;
   if ((!outsidePage && taskQuery.isError) || !task?.projectionAvailable || task.scopeUnavailable || task.historyUnavailable ||
     task.id !== taskId || task.proposalId !== proposalId || task.conversationId !== conversationId ||
-    task.chatOrigin?.messageId !== sourceMessageId) {
+    (reviewId ? task.reviewId !== reviewId : task.chatOrigin?.messageId !== messageId)) {
     return <p role="status">当前无法在会话中查看商品建议，请打开原任务。</p>;
   }
   if (!task.reviewId) return <p role="status">原任务暂无可查看的商品审核记录。</p>;

@@ -14,6 +14,9 @@ for (const width of [1440, 390]) {
     const conversation = id("1"), taskId = id("2"), userMessage = id("3"), planId = id("6"), runId = id("7");
     const itemId = id("8"), storeId = id("9"), adoptedVersion = "9007199254740994";
     const fixture = contentProposalFixture(), reviewId = fixture.proposal_id;
+    const otherTaskId = id("a"), otherPlanId = id("b"), otherRunId = id("c"), otherReviewId = id("d");
+    const otherSelection = {targetLanguage:"en-US",title:true};
+    const otherTitle="Only the other reply";
     const selection = width === 1440 ? {targetLanguage:"en-US", title:true} : {targetLanguage:"en-US", sellingPoints:true};
     const before = width === 1440 ? fixture.content.before.slice(0, 1) : [{field:"selling_points", value:JSON.stringify(["Original fact"])}];
     const after = width === 1440 ? fixture.content.after.slice(0, 1) : [{field:"selling_points", value:JSON.stringify(["First supported fact", "Second supported fact"])}];
@@ -45,27 +48,40 @@ for (const width of [1440, 390]) {
       });
       if (url.pathname === `/api/workbench/chat/conversations/${conversation}`) return json({
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"Original product",Favorite:false,Archived:false,
-          MetadataRevision:1,NextSequence:4,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+          MetadataRevision:1,NextSequence:5,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
         messages:[
           {ID:userMessage,ConversationID:conversation,Sequence:1,Author:"USER",Content:"Original content request",CreatedAt:date,
             ...(applied && {listingBound:true,listingTitle:{itemId,taskId,proposalId:planId}})},
           {ID:id("4"),ConversationID:conversation,Sequence:2,Author:"ASSISTANT",Content:"## The same reply",CreatedAt:date},
           {ID:id("5"),ConversationID:conversation,Sequence:3,Author:"ASSISTANT",Content:"## The same reply",CreatedAt:date},
+          {ID:id("e"),ConversationID:conversation,Sequence:4,Author:"ASSISTANT",Content:"## The same reply",CreatedAt:date},
         ],
         proposals:[{id:planId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"Original content plan",
           confirmedTaskId:taskId,humanReviewRequired:true,detailsAvailable:!applied,titleProfileReady:true,executionAuthorized:true}],before:"",
         messageListingAvailable:applied,
+        contentReviewLinks:[
+          {assistantMessageId:id("4"),proposalId:planId,taskId,reviewId},
+          {assistantMessageId:id("5"),proposalId:otherPlanId,taskId:otherTaskId,reviewId:otherReviewId},
+        ],
       });
       if (url.pathname === `/api/workbench/chat/conversations/${conversation}/listing/messages/${userMessage}` && request.method() === "GET") {
         return json({bound:true,itemId,storeId,storeName:"Shopify fixture",
           selectedProduct:{itemId,productKey:fixture.input.product_key,boundVersion:adoptedVersion,currentVersion:adoptedVersion,title:"Suggested title"}});
       }
-      if (url.pathname === `/api/workbench/tasks/${taskId}`) return json({task:{
+      const originalTask = {
         id:taskId,conversationId:conversation,proposalId:planId,kind:"product.content.localize",agentRunId:runId,
         chatOrigin:{messageId:userMessage,before:2},reviewId,reviewState:review().state,title:"Content task",goalSummary:"Confirmed plan",createdAt:date,
         projectionAvailable:true,state:applied ? "COMPLETED" : "WAITING_CONFIRMATION",canStart:false,canReconcile:false,
         canResume:false,canReview:false,productDetailsAvailable:!applied,
-      }});
+      };
+      if (url.pathname === `/api/workbench/tasks/${taskId}`) return json({task:originalTask});
+      if (url.pathname === `/api/workbench/tasks/${otherTaskId}`) return json({task:{...originalTask,
+        id:otherTaskId,proposalId:otherPlanId,agentRunId:otherRunId,reviewId:otherReviewId,reviewState:"pending"}});
+      if (url.pathname === `/api/product/text-proposals/${otherReviewId}`) return json({
+        ...fixture,proposal_id:otherReviewId,owner:"user",
+        content:{selection:otherSelection,before:fixture.content.before.slice(0,1),after:[{field:"title",value:otherTitle}],decisions:[]},
+        execution:{...fixture.execution,ContentSelection:otherSelection,runId:otherRunId,scope:{OrganizationID:"org",ActorID:"user"}},
+      });
       const reviewPath = `/api/product/text-proposals/${reviewId}`;
       if (url.pathname === reviewPath) return json(review());
       if (url.pathname === reviewPath + "/decisions") {
@@ -86,10 +102,16 @@ for (const width of [1440, 390]) {
 
     await page.goto(`/workbench/ai/chat/${conversation}`);
     const source = page.getByText("Original content request").locator("..");
-    const card = source.getByRole("region",{name:"商品建议审核"});
-    await expect(page.getByRole("heading",{name:"The same reply"})).toHaveCount(2);
+    const identicalReplies = page.getByRole("heading",{name:"The same reply"});
+    const firstReply = identicalReplies.nth(0).locator("../..");
+    const secondReply = identicalReplies.nth(1).locator("../..");
+    const card = firstReply.getByRole("region",{name:"商品建议审核"});
+    const other = secondReply.getByRole("region",{name:"商品建议审核"});
+    await expect(identicalReplies).toHaveCount(3);
     await expect(source.getByRole("link",{name:"查看已确认任务"})).toBeVisible();
-    await source.getByRole("button",{name:"查看商品建议"}).click();
+    await expect(source.getByRole("button",{name:"查看商品建议"})).toHaveCount(0);
+    await expect(identicalReplies.nth(2).locator("../..").getByRole("button",{name:"查看商品建议"})).toHaveCount(0);
+    await firstReply.getByRole("button",{name:"查看商品建议"}).click();
     const candidate = card.getByText(width === 1440 ? "Suggested title" : "Second supported fact",{exact:true});
     await expect(candidate).toBeVisible();
     await expect(page.getByRole("region",{name:"商品建议审核"})).toHaveCount(1);
@@ -116,7 +138,12 @@ for (const width of [1440, 390]) {
       await expect(card.getByRole("button",{name:"应用到标准商品"})).toHaveCount(0);
     }
     await page.reload();
-    await source.getByRole("button",{name:"查看商品建议"}).click();
+    await secondReply.getByRole("button",{name:"查看商品建议"}).click();
+    await expect(other.getByText(otherTitle,{exact:true})).toBeVisible();
+    await firstReply.getByRole("button",{name:"查看商品建议"}).click();
+    await expect(candidate).toBeVisible();
+    await expect(card.getByText(otherTitle,{exact:true})).toHaveCount(0);
+    await expect(other.getByText(width === 1440 ? "Suggested title" : "Second supported fact",{exact:true})).toHaveCount(0);
     if (width === 1440) {
       await expect(card.getByText(adoptedVersion,{exact:true})).toBeVisible();
       await source.getByRole("button",{name:"查看刊登"}).click();
