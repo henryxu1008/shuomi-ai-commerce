@@ -113,12 +113,6 @@ func TestProductExecutionRequiresCurrentOriginalMemberGrantServiceAndConnection(
 	require.NoError(t, err, "current administrator follows existing Store grant policy")
 	_, err = repo.ReadProductExecution(ctx, subject, id, authorization, end)
 	require.ErrorIs(t, err, ErrNotFound)
-	for _, purpose := range []string{ProductPurposeListingTarget, ProductPurposePlannedUpload, ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead} {
-		nonShopify := subject
-		nonShopify.Purpose = purpose
-		_, err = repo.ReadProductExecution(ctx, nonShopify, id, authorization, end)
-		require.ErrorIs(t, err, ErrNotFound, "an expired SHEIN store cannot use %s", purpose)
-	}
 	require.NoError(t, db.Model(&officialConnectionRow{}).Where("organization_id = ?", "org-a").Update("status", "expired").Error)
 	_, err = repo.ReadProductExecution(ctx, subject, id, authorization, now)
 	require.ErrorIs(t, err, ErrNotFound)
@@ -251,4 +245,17 @@ func newSourceAdmissionSafetyFixture(t *testing.T) sourceAdmissionSafetyFixture 
 	subject := ProductExecutionSubject{OrganizationID: "org-a", ActorID: "actor-a", MemberID: "member-a", Purpose: ProductPurposePublish}
 	authorization := &sourceAdmissionSafetyAuthorization{value: ProductExecutionAuthorization{Access: StoreMemberAccess{OrganizationID: subject.OrganizationID, ActorID: subject.ActorID, MemberID: subject.MemberID}, Allowed: true}}
 	return sourceAdmissionSafetyFixture{db: db, repo: &MemberScopedStoreRepository{db: db}, authorization: authorization, subject: subject, storeID: storeID, now: now}
+}
+
+func TestShopifyDraftPurposesDoNotAdmitExpiredSheinService(t *testing.T) {
+	fixture := newSourceAdmissionSafetyFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	expired := fixture.now.Add(time.Hour)
+	for _, purpose := range []string{ProductPurposeListingTarget, ProductPurposePlannedUpload, ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead} {
+		subject := fixture.subject
+		subject.Purpose = purpose
+		_, err := fixture.repo.ReadProductExecution(ctx, subject, fixture.storeID, fixture.authorization, expired)
+		require.ErrorIs(t, err, ErrNotFound, "an expired SHEIN store cannot use %s", purpose)
+	}
 }
