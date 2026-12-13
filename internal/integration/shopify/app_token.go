@@ -71,6 +71,9 @@ func (c *AppTokenIssuer) issue(ctx context.Context, shop string, requireProducts
 	if c == nil || ctx == nil || ctx.Err() != nil || !shopDomainPattern.MatchString(shop) {
 		return AccessToken{}, ErrInvalidRequest
 	}
+	if c.method == nil {
+		return AccessToken{}, ErrTokenUnavailable
+	}
 	id, err := uuid.NewRandom()
 	if err != nil {
 		return AccessToken{}, ErrTokenUnavailable

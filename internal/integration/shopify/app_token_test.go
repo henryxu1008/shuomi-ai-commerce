@@ -90,6 +90,13 @@ func TestApplicationTokenRejectsUnadmittedSigningKeys(t *testing.T) {
 	}
 }
 
+func TestUninitializedApplicationTokenIssuerFailsClosed(t *testing.T) {
+	var issuer AppTokenIssuer
+	if _, err := issuer.Issue(context.Background(), fixtureShop); err != ErrTokenUnavailable {
+		t.Fatalf("expected unavailable token, got %v", err)
+	}
+}
+
 func TestApplicationTokenHasBoundedColdConnectionBudget(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
