@@ -1675,7 +1675,9 @@ it("requires current compatible placements before regenerating a historical SHEI
  fireEvent.change(position,{target:{value:"spu:0:0"}});
  expect(slot.getByLabelText("官方图片类型")).toHaveValue("2");
  fireEvent.change(slot.getByLabelText("官方图片排序"),{target:{value:"3"}});
- expect(prepareSubset).toBeEnabled();fireEvent.click(prepareSubset);
+ // The placement rules can arrive before the route and skill selectors are ready.
+ await waitFor(()=>expect(prepareSubset).toBeEnabled());
+ fireEvent.click(prepareSubset);
  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/regenerate"))).toBe(true));
  const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/regenerate"))!;
  expect(JSON.parse(String(request[1]!.body))).toMatchObject({target:sheinTarget,effectiveCatalogVersion:"2",applyReceiptId:operation,selectedTaskIds:["main"],officialPlacements:{main:{...officialPlacement,Type:2,Sort:3}}});
