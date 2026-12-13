@@ -49,6 +49,7 @@ it.each([
   {result:"access revoked", status:403, code:"ORGANIZATION_ACCESS_REVOKED", notice:"当前企业访问已撤销"},
   {result:"organization changed", status:409, code:"ORGANIZATION_CONTEXT_CHANGED", notice:"企业上下文已变化"},
   {result:"unknown response", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实"},
+  {result:"original moved off page", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实"},
 ])("reads the original Review by task identity, without guessing from matching reply text ($result)", async ({result,status,code,notice}) => {
   const taskId = "22222222-2222-4222-8222-222222222222";
   const reviewId = "12345678-1234-4234-8234-123456789abc";
@@ -60,11 +61,15 @@ it.each([
   ];
   const product = { ...conversation, businessScope:{version:"workbench-scope-v1", kind:"general"} };
   let anotherTabSentMessage = false;
+  const originalOutsidePage = result === "original moved off page";
+  const newMessages = Array.from({length:originalOutsidePage ? 50 : 1}, (_, index) => ({
+    ...messages[0], ID:`66666666-6666-4666-8666-${String(index).padStart(12,"0")}`,
+    Sequence:index+4, Content:index === 0 ? "另一标签页的新消息" : "更多消息",
+  }));
   fixture.request.mockImplementation(async ({route}) => route === "task-read" ? {task:{
     id:taskId, proposalId:result === "different proposal" ? reviewId : operationId, conversationId, kind:"product.title.optimize", reviewId,
     projectionAvailable:true, chatOrigin:{messageId:messages[0].ID, before:2},
-  }} : {conversation:product, messages:anotherTabSentMessage ? [...messages,{...messages[0],
-    ID:"66666666-6666-4666-8666-666666666666", Sequence:4, Content:"另一标签页的新消息"}] : messages,
+  }} : {conversation:product, messages:anotherTabSentMessage ? (originalOutsidePage ? newMessages : [...messages,...newMessages]) : messages,
     proposals:[{id:operationId, digest:"a".repeat(64), kind:"product.title.optimize", sourceSequence:1,
     confirmedTaskId:taskId, goalSummary:"原标题方案", humanReviewRequired:true, detailsAvailable:true, titleProfileReady:true, executionAuthorized:true}], before:""});
   const writes: (string | null)[] = [];
@@ -86,6 +91,9 @@ it.each([
     if (result !== "different proposal") {
       expect(await within(source).findByText("Suggested title")).toBeVisible();
       expect(fetchReview).toHaveBeenCalledWith(`/api/product/text-proposals/${reviewId}`, expect.objectContaining({method:"GET"}));
+      for (const message of screen.getAllByText("同一段回复")) {
+        expect(within(message.parentElement!.parentElement!).queryByText("Suggested title")).not.toBeInTheDocument();
+      }
       if (notice) {
         fireEvent.click(within(source).getByRole("button",{name:"接受提案"}));
         expect(await within(source).findByText(notice)).toBeVisible();
@@ -96,6 +104,12 @@ it.each([
           await act(async () => window.dispatchEvent(new Event("focus")));
           expect(await screen.findByText("另一标签页的新消息")).toBeVisible();
           expect(screen.getByRole("button",{name:/^刷新$/})).toBeDisabled();
+          if (originalOutsidePage) {
+            expect(within(source).getByText("原消息已移出当前页，可在这里核实原审核。")).toBeVisible();
+            expect(screen.queryByText("核对原标题")).not.toBeInTheDocument();
+            expect(screen.queryByText("Suggested title")).not.toBeInTheDocument();
+            expect(fixture.request.mock.calls.filter(([request])=>request.route==="task-read")).toHaveLength(2);
+          }
           const recover = await within(source).findByRole("button",{name:"核实本次操作"});
           await waitFor(()=>expect(recover).toBeEnabled());
           fireEvent.click(recover);
@@ -108,9 +122,6 @@ it.each([
     } else {
       expect(await within(source).findByText("当前无法在会话中查看商品建议，请打开原任务。")).toBeVisible();
       expect(fetchReview.mock.calls.some(([url]) => url.startsWith("/api/product/text-proposals/"))).toBe(false);
-    }
-    for (const message of screen.getAllByText("同一段回复")) {
-      expect(within(message.parentElement!.parentElement!).queryByText("Suggested title")).not.toBeInTheDocument();
     }
   } finally {
     if (notice) fixture.context.permissions.pop();

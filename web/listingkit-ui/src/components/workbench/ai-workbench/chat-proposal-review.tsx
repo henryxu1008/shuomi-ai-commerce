@@ -12,15 +12,18 @@ const noop = () => {};
 
 export type ChatReviewAnchor = { proposalId: string; taskId: string; sourceMessageId: string };
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, onLocked }: {
+export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onLocked }: {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
   locked: boolean;
   recheckingHistory: boolean;
+  outsidePage: boolean;
+  historyReadAt: number;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
 }) {
   const { proposalId, taskId, sourceMessageId } = anchor;
   const { roles, permissions } = useWorkbenchContext();
   const [opened, setOpened] = useState(false);
+  const [outsideTaskVerifiedAt, setOutsideTaskVerifiedAt] = useState<number>();
   const setLocked = useCallback((locked: boolean) => onLocked({ proposalId, taskId, sourceMessageId }, locked),
     [onLocked, proposalId, taskId, sourceMessageId]);
   const unlock = useCallback(() => setLocked(false), [setLocked]);
@@ -30,20 +33,33 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     queryFn: ({ signal }) => requestAIWorkbench({ route: "task-read", method: "GET", path: `tasks/${taskId}`, scope, signal }),
     enabled: opened, retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
+  const refetchTask = taskQuery.refetch;
+  const verifyOriginalTask = useCallback(async () => {
+    setOutsideTaskVerifiedAt(undefined);
+    const result = await refetchTask();
+    if (result.isSuccess) setOutsideTaskVerifiedAt(historyReadAt);
+  }, [refetchTask, historyReadAt]);
+  useEffect(() => {
+    if (opened && outsidePage) void verifyOriginalTask();
+  }, [opened, outsidePage, verifyOriginalTask]);
   const task = taskQuery.data?.task;
   if (!opened) return <Button type="button" variant="outline" onClick={() => setOpened(true)}>查看商品建议</Button>;
-  if (taskQuery.isPending || taskQuery.isFetching) return <p role="status">正在读取商品建议…</p>;
-  if (taskQuery.isError || !task?.projectionAvailable || task.scopeUnavailable || task.historyUnavailable ||
+  if (taskQuery.isPending || (!locked && taskQuery.isFetching)) return <p role="status">正在读取商品建议…</p>;
+  if ((!outsidePage && taskQuery.isError) || !task?.projectionAvailable || task.scopeUnavailable || task.historyUnavailable ||
     task.id !== taskId || task.proposalId !== proposalId || task.conversationId !== conversationId ||
     task.chatOrigin?.messageId !== sourceMessageId) {
     return <p role="status">当前无法在会话中查看商品建议，请打开原任务。</p>;
   }
   if (!task.reviewId) return <p role="status">原任务暂无可查看的商品审核记录。</p>;
+  const outsideTaskUnverified = outsidePage && (outsideTaskVerifiedAt !== historyReadAt || taskQuery.isFetching || taskQuery.isError);
   return <section aria-label="商品建议审核" className={styles.messageReview}>
-    <Button type="button" variant="ghost" disabled={locked} onClick={() => setOpened(false)}>收起商品建议</Button>
+    {!outsidePage && <Button type="button" variant="ghost" disabled={locked} onClick={() => setOpened(false)}>收起商品建议</Button>}
+    {outsideTaskUnverified && <p role="status">{taskQuery.isError ? "暂时无法核对原任务。" : "正在重新核对原任务。"}</p>}
+    {outsidePage && taskQuery.isError && <Button variant="outline" onClick={()=>void verifyOriginalTask()}>重新读取原任务</Button>}
     <ProposalSession key={task.reviewId} proposalId={task.reviewId} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
-      interactionLocked={recheckingHistory} onLocked={setLocked} onDenied={noop} onChanged={noop}
+      interactionLocked={recheckingHistory || outsideTaskUnverified} recoveryOnly={outsidePage}
+      onLocked={setLocked} onDenied={noop} onChanged={noop}
       acceptsProposal={proposal => {
         if (proposal.policy === "title-review-v1") return task.kind === "product.title.optimize";
         const selection = proposal.content.selection;
