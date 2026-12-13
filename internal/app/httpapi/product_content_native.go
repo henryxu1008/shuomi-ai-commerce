@@ -26,7 +26,18 @@ import (
 
 // A configured enterprise leaves the old title entry even while qualification is unavailable.
 func (a *productAgentApplication) formalTitleSelected(org string) bool {
-	return a.config.BailianAcquisitionTitle != nil && a.config.BailianAcquisitionTitle.OrganizationID == org
+	return a.platformTextTitleSelected(org) ||
+		a.config.BailianAcquisitionTitle != nil && a.config.BailianAcquisitionTitle.OrganizationID == org
+}
+
+func (a *productAgentApplication) hasFormalTitleAssembly() bool {
+	return a.config.BailianAcquisitionTitle != nil ||
+		a.config.PlatformChannels != nil && a.config.PlatformChannels.IsolatedPlatformTextTitle != nil
+}
+
+func (a *productAgentApplication) platformTextTitleSelected(org string) bool {
+	return a.config.PlatformChannels != nil && a.config.PlatformChannels.IsolatedPlatformTextTitle != nil &&
+		slices.Contains(a.config.AllowedOrganizationIDs, org)
 }
 
 func (a *productAgentApplication) qualifiesFormalTitle(ctx context.Context, org string, base aicapability.ModelProfile) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
@@ -44,6 +55,13 @@ func (a *productAgentApplication) qualifiesFormalTitle(ctx context.Context, org 
 }
 
 func (a *productAgentApplication) currentFormalTitle(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
+	if a.platformTextTitleSelected(org) {
+		profile, policy, err := a.config.PlatformChannels.ReadPlatformTextTitle(ctx, org)
+		if err != nil {
+			return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+		}
+		return profile, policy, nil
+	}
 	if a.titleRoutes == nil {
 		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
@@ -84,7 +102,7 @@ func (a *productAgentApplication) nativeContentAvailable(selection reviewproposa
 	if selection.DescriptionOnly() {
 		return a.isolatedNativeDescriptionAvailable()
 	}
-	return a.config.BailianAcquisitionTitle != nil || a.isolatedNativeTitleAvailable()
+	return a.hasFormalTitleAssembly() || a.isolatedNativeTitleAvailable()
 }
 
 func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
@@ -395,10 +413,18 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 	if agentconfig.IsNativeTextWorkbenchPrompt(snap.Request.PromptVersion) && source != nil {
 		return nil, agent.ErrModelNotDispatched
 	}
-	reply, err := executor.GenerateNativeProductContent(ctx, aicapability.TextInputIdentity{
+	input := aicapability.TextInputIdentity{
 		OrganizationID: member.OrganizationID, ActorID: member.ActorID, MemberID: member.MemberID, AgentRunID: in.AgentRunID,
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
-	}, messages, source, admission)
+	}
+	if a.platformTextTitleSelected(member.OrganizationID) && agentconfig.BailianNativeTitleProfile(input.Profile) {
+		request := snap.Request
+		request.ConfigurationSnapshotRef = in.ConfigurationSnapshotRef
+		ctx = context.WithValue(ctx, platformTextTitleRoundKey{}, platformTextTitleRound{
+			input: input, request: request, beforeSend: beforeSend,
+		})
+	}
+	reply, err := executor.GenerateNativeProductContent(ctx, input, messages, source, admission)
 	if errors.Is(err, governed.ErrObservedInvalidSettled) {
 		return reply, errors.Join(agent.ErrModelInvalidOutput, err)
 	}

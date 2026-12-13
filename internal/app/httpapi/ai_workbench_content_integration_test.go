@@ -454,14 +454,21 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		routePolicies = map[string]governed.RoutePolicy{"B": storeRoute}
 	}
 	var intentPolicies map[string]governed.RoutePolicy
-	chatTurns := !testStoreBudget && (ownedRuntime || platformRuntime || qwenDaily)
+	chatTurns := !isDualTenantAcquisitionTitleFixture(t) && !testStoreBudget && (ownedRuntime || platformRuntime || qwenDaily)
 	if chatTurns {
 		intentPolicies = map[string]governed.RoutePolicy{"B": fixtureChatIntentPolicy(policy)}
 	}
-	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
+	organizations := []string{"B"}
+	var secondTenantBinding *agent.Binding
+	if isDualTenantAcquisitionTitleFixture(t) {
+		organizations = append(organizations, "A")
+		binding := acquireDualTenantTitleProduct(t, ctx, f, a, configuration)
+		secondTenantBinding = &binding
+	}
+	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
-	if qwenDaily && !sharedPlanning {
+	if qwenDaily && !sharedPlanning && !isDualTenantAcquisitionTitleFixture(t) {
 		t.Run("mounts Qwen intent under a usable smaller task budget", func(t *testing.T) {
 			current, err := a.config.CurrentTextPolicies.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationAIWorkbenchChatIntent})
 			require.NoError(t, err)
@@ -509,7 +516,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return aiworkbench.ProjectScopeFacts{ID: projectID, Title: "Fixture project", Goal: goal.Load().(string), Revision: 1}, nil
 	}
 	require.Equal(t, aiworkbench.ContentTaskKind, wm.(aiWorkbenchModule).ExecutionKind())
-	require.Equal(t, "AVAILABLE", wm.(aiWorkbenchModule).PlanningReadiness(ctx, "B"))
+	wantPlanning := "AVAILABLE"
+	if secondTenantBinding != nil {
+		wantPlanning = "UNAVAILABLE"
+	}
+	require.Equal(t, wantPlanning, wm.(aiWorkbenchModule).PlanningReadiness(ctx, "B"))
 	require.Equal(t, "UNAVAILABLE", wm.(aiWorkbenchModule).TitleReadiness(ctx, "B"))
 	routes := append(m.routes, wm.(aiWorkbenchModule).routes...)
 	if qwenDaily {
@@ -535,6 +546,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	if isAcquisitionTitleRetirementFixture(t) {
 		checkPendingLegacyAcquisitionTitleAtNativeCutover(t, actor, f.owner, app, server, operationID, calls, planningCalls)
+		return
+	}
+	if secondTenantBinding != nil {
+		testDualTenantTitleDefault(t, ctx, f, app, server, binding, *secondTenantBinding, calls, planningCalls)
 		return
 	}
 	if usesFormalAcquisitionTitleFixture(t) {
