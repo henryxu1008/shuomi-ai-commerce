@@ -311,12 +311,30 @@ func TestFlareAdminPublicationIsolatesAutomaticAndManualConnections(t *testing.T
 	require.Equal(t, published, readPublication(httpCall(http.MethodGet, manualPath+"/receipts/fixture-shared-grsai", "", nil)))
 	t.Log("Normal publish and credential rotation both waited on the same connection lock. Rotation of a separate manual connection succeeded while that lock was held.")
 
-	_ = readPublication(httpCall(http.MethodPost, autoPath+"/publish", "withdraw-auto", toJSON(map[string]any{
+	withdrawn := readPublication(httpCall(http.MethodPost, autoPath+"/publish", "withdraw-auto", toJSON(map[string]any{
 		"expectedMemberId": member, "expectedRevision": republished.Revision, "default": map[string]bool{"enabled": false},
 	})))
+	require.False(t, withdrawn.Result.Enabled)
+	require.Equal(t, shared.ConnectionID, withdrawn.Result.ConnectionID)
+	require.Equal(t, withdrawn, readPublication(httpCall(http.MethodGet, autoPath+"/receipts/withdraw-auto", "", nil)))
 	_, err = sharedCatalog.QualifiedImagePurposePair(ctx, enterprise)
 	require.ErrorIs(t, err, d.ErrNotFound)
 	require.Equal(t, http.StatusConflict, httpCall(http.MethodPost, manualPath+"/publish", "withdrawn-auto-stays-protected",
 		publishBody(manual.Revision, shared.ConnectionID, "shared-flare-price")).Code)
 	require.Equal(t, manual, readPublication(httpCall(http.MethodGet, manualPath, "", nil)))
+
+	t.Run("withdrawn connection stays protected without runtime composition", func(t *testing.T) {
+		platform.PlatformGRSaiAutoFillConnection = ""
+		require.Equal(t, http.StatusConflict, httpCall(http.MethodPost, manualPath+"/publish", "missing-runtime-anchor",
+			publishBody(manual.Revision, shared.ConnectionID, "shared-flare-price")).Code)
+		require.Equal(t, manual, readPublication(httpCall(http.MethodGet, manualPath, "", nil)))
+		_, err := sharedCatalog.QualifiedImagePurposePair(ctx, enterprise)
+		require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+		options, err := optionReader.ReadImageGenerationOptions(productContext, productIdentity)
+		require.NoError(t, err)
+		require.Len(t, options, 1)
+		quote, err := quotes.ReadImageGenerationQuote(productContext, productIdentity, options[0].Route)
+		require.NoError(t, err)
+		require.Equal(t, manualControl.ConnectionID, quote.ConnectionID)
+	})
 }

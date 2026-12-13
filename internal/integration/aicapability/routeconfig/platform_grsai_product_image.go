@@ -2,6 +2,7 @@ package routeconfiguration
 
 import (
 	"context"
+	"errors"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -20,14 +21,39 @@ func (s *PlatformChannels) ReadPlatformGRSaiProductImage(ctx context.Context, or
 	if !selection.Enabled {
 		return d.ModelQualification{}, "", d.ErrNotFound
 	}
-	q, err := s.qualifyPlatformGRSaiProductImage(ctx, org, publication.ID, *selection)
+	if err := s.checkManualGRSaiConnection(ctx, s.Reader, selection.ConnectionID); err != nil {
+		return d.ModelQualification{}, "", err
+	}
+	q, err := s.qualifyManualGRSaiImagePublication(ctx, org, publication.ID, *selection)
 	return q, q.ProfileVersion, err
 }
 
-func (s *PlatformChannels) qualifyPlatformGRSaiProductImage(ctx context.Context, org, revision string, selection d.PlatformProductImageDefault) (d.ModelQualification, error) {
-	if selection.ConnectionID == s.PlatformGRSaiAutoFillConnection {
-		return d.ModelQualification{}, d.ErrConflict
+func storedGRSaiAutoFillConnection(ctx context.Context, reader d.CurrentReader) (string, error) {
+	r, err := currentProductImage(ctx, reader, d.PlatformGRSaiAutoFillScope())
+	if errors.Is(err, d.ErrNotFound) {
+		return "", nil
 	}
+	if err != nil {
+		return "", err
+	}
+	return r.Payload.PlatformGRSaiAutoFill.ConnectionID, nil
+}
+
+func (s *PlatformChannels) checkManualGRSaiConnection(ctx context.Context, reader d.CurrentReader, connection string) error {
+	if connection == s.PlatformGRSaiAutoFillConnection {
+		return d.ErrConflict
+	}
+	protected, err := storedGRSaiAutoFillConnection(ctx, reader)
+	if err != nil {
+		return err
+	}
+	if connection == protected {
+		return d.ErrConflict
+	}
+	return nil
+}
+
+func (s *PlatformChannels) qualifyManualGRSaiImagePublication(ctx context.Context, org, revision string, selection d.PlatformProductImageDefault) (d.ModelQualification, error) {
 	return s.qualifyGRSaiImagePublication(ctx, org, revision, selection, d.PlatformGRSaiProductImageBinding)
 }
 

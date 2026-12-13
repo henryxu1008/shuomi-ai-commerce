@@ -26,6 +26,14 @@ func (c *SharedCatalog) QualifiedImagePurposePair(ctx context.Context, org strin
 	readFill := c.Platform.ReadPlatformGRSaiProductImage
 	if c.Platform.PlatformGRSaiAutoFillConnection != "" {
 		readFill = c.Platform.ReadPlatformGRSaiAutoFill
+	} else {
+		protected, err := storedGRSaiAutoFillConnection(ctx, c.Platform.Reader)
+		if err != nil {
+			return d.ImagePurposePair{}, err
+		}
+		if protected != "" {
+			return d.ImagePurposePair{}, d.ErrNeedsConfiguration
+		}
 	}
 	fill, _, err := readFill(ctx, org)
 	if err != nil {
