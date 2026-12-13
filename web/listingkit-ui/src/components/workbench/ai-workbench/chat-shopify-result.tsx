@@ -20,6 +20,8 @@ function headline({channel,awaitingPublish,loading,draft}:Props) {
   if (loading) return "正在查询发布状态…";
   if (channel?.published) return "已发布到在线商店";
   if (channel) {
+    if (channel.observed && channel.active && !channel.publication && channel.canContinue && channel.continuation)
+      return "商品已启用，待发布到在线商店";
     const phase = channel.active ? channel.publication : channel.activation;
     if (phase==="not_sent") return channel.active ? "商品已启用，尚未发布到在线商店" : "发布请求尚未发送";
     if (phase==="failed_definitive") return "发布失败";
@@ -93,7 +95,7 @@ export function ChatShopifyResult(props:Props) {
       </Button>}
       <Button variant="outline" size="sm" disabled={busy||loading} onClick={refresh}>{busy?"请稍候…":"查看最新状态"}</Button>
     </div>
-    {complete && draft?.shopifyAdminUrl && <p className="text-muted-foreground">可在 Shopify 后台打开商品，选择「预览」查看店面。</p>}
+    {complete && <p className="text-muted-foreground">请在 Shopify 后台预览商品，切换到目标市场，逐一检查各规格能否加入购物车。有库存却显示售罄时，请检查库存地点到该市场的配送设置。</p>}
     {productId && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">刊登记录</summary>
       <p className="mt-2">Shopify 商品编号 {productId.split("/").at(-1)}</p>
       {draft?.observedAt && <p>草稿记录时间 {new Date(draft.observedAt).toLocaleString("zh-CN")}</p>}

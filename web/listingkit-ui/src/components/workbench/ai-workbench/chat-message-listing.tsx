@@ -45,8 +45,8 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,title,intakeProduct,onClose,onChanged}:{
-  scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,intakeProduct,onClose,onChanged}:{
+  scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
   title?:TitleChoice;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
@@ -367,7 +367,9 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         </dl></details>
         {!selectedProduct.currentVersion?
           <p role="status">暂时无法核对最新商品资料。请查看最新状态后再继续。</p>:
-          view.stale?<p role="status">商品资料或目标店铺已变化。仍可查看之前的刊登记录。要使用当前资料，请从新的消息重新核对。</p>:null}
+          view.stale?<p role="status">商品资料或店铺信息已变化，这条记录仅供查看。
+            {canManage&&!hasResult&&!staged("draft")&&canPrepareInChat?
+              "返回原消息，点击「在对话中准备刊登」，选择店铺，再从自有商品库选回原商品。无需重新上传图片。":null}</p>:null}
         {!view.stale&&!view.sourceId&&!staged("transfer")&&!staged("publish")&&!view.channel?
           <p role="status">请确认要刊登的商品。</p>:null}
         {!view.sourceId&&canManage&&!staged("transfer")&&!staged("publish")&&!view.channel?<Button disabled={locked} onClick={()=>void run(async signal=>{
