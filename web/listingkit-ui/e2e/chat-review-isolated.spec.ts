@@ -224,3 +224,52 @@ for (const width of [1440,390]) {
     expect(writes).toEqual([]);
   });
 }
+
+for (const width of [1440,390]) {
+  test(`batches and reorders Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL})=>{
+    const origin=baseURL!,date="2026-12-10T00:00:00Z";
+    const conversation="d2943868-4e71-4a73-87f5-02283efb2202",message="4e6de892-c115-40b2-a986-87642c6a19b7";
+    await signIn(context,origin);
+    await page.setViewportSize({width,height:844});
+    const path="/api/workbench/chat/conversations/"+conversation;
+    const writes:string[]=[];
+    const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+    await page.route("**/*",async route=>{
+      const request=route.request(),url=new URL(request.url());
+      if(url.origin!==origin)return route.abort();
+      if(!url.pathname.startsWith("/api/"))return route.continue();
+      const json=(body:unknown)=>route.fulfill({json:body});
+      if(request.method()!=="GET")writes.push(url.pathname);
+      if(url.pathname==="/api/workbench/context")return json({
+        user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"UNAVAILABLE",
+        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage"],
+          capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}],
+      });
+      if(url.pathname===path)return json({
+        conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
+          MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}],
+        proposals:[],before:"",ownProductIntakeAvailable:true,
+      });
+      if(url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message});
+      if(url.pathname==="/api/workbench/collections/media"){
+        const bytes=request.postDataBuffer()!;
+        return json({hash:createHash("sha256").update(bytes).digest("hex"),bytes:bytes.length,url:`https://fixture.invalid/${writes.length}.png`,width:1,height:1,mediaType:"image/png"});
+      }
+      if(url.pathname==="/api/image-proxy")return route.fulfill({contentType:"image/png",body:png});
+      return json({});
+    });
+    await page.goto("/workbench/ai/chat/"+conversation);
+    const images=page.getByRole("region",{name:"商品图片"});
+    await expect(images).toBeVisible({timeout:15000});
+    await expect(page.getByText("只读会话")).toHaveCount(0);
+    await images.getByLabel("图片文件").setInputFiles([1,2,3].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
+    await images.getByRole("button",{name:"上传 3 张图片"}).click();
+    await expect(images.getByRole("img")).toHaveCount(3);
+    await images.getByRole("button",{name:"前移图片 2"}).click();
+    await expect(images.getByAltText("商品图片 1")).toHaveAttribute("src",/2\.png/);
+    expect(writes).toEqual(Array(3).fill("/api/workbench/collections/media"));
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}

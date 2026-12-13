@@ -262,3 +262,15 @@ it("clears product details and the admin link after read access is denied",async
   expect(screen.queryByText("Thermos")).toBeNull();
   expect(screen.queryByText(/Shopify 商品编号/)).toBeNull();
 });
+
+it("reads an unresolved draft automatically without starting an operation",async()=>{
+  remember();
+  fixture.readDraft.mockResolvedValue({sourceId,storeId,shopifyAttemptStatus:"outcome_unknown"});
+  fixture.readDraftStatus.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:"gid://shopify/Product/55"}});
+  fixture.lookup.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+  open();
+  await screen.findByText("已创建 Shopify 草稿",{}, {timeout:3500});
+  expect(fixture.readDraftStatus).toHaveBeenCalledOnce();
+  expect(fixture.operation).not.toHaveBeenCalled();
+  expect(fixture.confirm).not.toHaveBeenCalled();
+});

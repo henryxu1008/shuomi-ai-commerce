@@ -9,43 +9,119 @@ import {mediaHashSchema,type mediaImageSchema} from "@/lib/contracts/product-col
 const key="shuomi_source_media_intent";
 const pendingSchema=z.object({userId:z.string().min(1).max(128),organizationId:z.string().min(1).max(128),hash:mediaHashSchema,bytes:z.number().int().positive().max(3*1024*1024)}).strict();
 function load(storageKey:string):MediaIntent|null{try{if(typeof window==="undefined")return null;const raw=localStorage.getItem(storageKey);return raw?pendingSchema.parse(JSON.parse(raw)):null;}catch{return null;}}
-export function SourceImageUploader({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key}:{scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string}){
- const context=useWorkbenchContext(),flight=useRef(false),abort=useRef<AbortController|null>(null),raw=useRef<ArrayBuffer|null>(null);
- const current=useRef({scope,disabled,onImage,onMedia});useEffect(()=>{current.current={scope,disabled,onImage,onMedia}},[scope,disabled,onImage,onMedia]);
- const [pending,setPending]=useState<MediaIntent|null>(()=>load(storageKey)),[selected,setSelected]=useState<MediaIntent|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[canReplay,setCanReplay]=useState(false),[fileName,setFileName]=useState("");
+type UploadProps={maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
+
+export function SourceImageUploader(props:UploadProps){
+ const {userId,organizationId}=props.scope;
+ return <UploadQueue key={JSON.stringify([organizationId,userId,props.storageKey])} {...props}/>;
+}
+
+function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles}:UploadProps){
+ const context=useWorkbenchContext(),flight=useRef(false),abort=useRef<AbortController|null>(null);
+ const current=useRef({scope,disabled,onImage,onMedia});
+ useEffect(()=>{current.current={scope,disabled,onImage,onMedia}},[scope,disabled,onImage,onMedia]);
+ const [pending,setPending]=useState<MediaIntent|null>(()=>load(storageKey));
+ const [files,setFiles]=useState<File[]>([]);
+ const [busy,setBusy]=useState(false),[error,setError]=useState(""),[canReplay,setCanReplay]=useState(false);
  const foreign=!!pending&&(pending.userId!==scope.userId||pending.organizationId!==scope.organizationId);
- useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current),[context]);useEffect(()=>()=>abort.current?.abort(),[]);
- useEffect(()=>{onBlocked(busy||!!pending);},[busy,pending,onBlocked]);
- async function choose(file:File){
-  if(flight.current||disabled||foreign||!pending&&!allowNewUpload)return;const controller=new AbortController();abort.current=controller;flight.current=true;setBusy(true);setError("");raw.current=null;setSelected(null);
-  try{
-   if(file.size<1||file.size>3*1024*1024)throw new Error("每张图片最多 3 MB。");
-   const bytes=await file.arrayBuffer();const digest=await crypto.subtle.digest("SHA-256",bytes);const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
-   if(controller.signal.aborted)return;
-   const intent={...scope,hash,bytes:bytes.byteLength};if(pending&&(hash!==pending.hash||intent.bytes!==pending.bytes))throw new Error("待核实的操作只允许重新选择原文件。");
-   raw.current=bytes;setSelected(intent);setFileName(file.name);
-  }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:"无法读取图片。");}
-  finally{flight.current=false;if(!controller.signal.aborted)setBusy(false);}
+ const multiple=maxFiles!==undefined;
+ const blocked=busy||!!pending||(multiple&&files.length>0);
+ const locked=disabled||busy||foreign||(pending?!canReplay:!allowNewUpload);
+ useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current),[context]);
+ useEffect(()=>()=>abort.current?.abort(),[]);
+ useEffect(()=>{onBlocked(blocked);},[blocked,onBlocked]);
+
+ function choose(list:FileList|null){
+  if(!list?.length||flight.current||locked)return;
+  const batch=Array.from(list);
+  if(batch.length>(pending?1:maxFiles??1)){setError(pending?"请重新选择原文件。":"本次最多还可选择 "+maxFiles+" 张图片。");return;}
+  if(multiple&&batch.some(file=>!["image/jpeg","image/png"].includes(file.type))){
+   setError("请选择 JPEG 或 PNG 图片。");return;
+  }
+  if(batch.some(file=>!file.size||file.size>3*1024*1024)){setError("请选择非空图片，每张最多 3 MB。");return;}
+  setFiles(pending?[batch[0],...files.slice(1)]:batch);
+  setError("");
  }
+
  async function run(verify:boolean){
-  const intent=pending??selected;if(!intent||flight.current||disabled||foreign||!verify&&!raw.current||!verify&&!pending&&!allowNewUpload)return;
-  const controller=new AbortController();abort.current=controller;flight.current=true;setBusy(true);setError("");
+  if(flight.current||disabled||foreign||(verify?!pending:locked||!files.length))return;
+  const controller=new AbortController();
+  abort.current=controller;flight.current=true;setBusy(true);setError("");
+  let activeIntent:MediaIntent|null=null;
+  const valid=()=>!controller.signal.aborted&&!current.current.disabled&&
+    current.current.scope.userId===scope.userId&&current.current.scope.organizationId===scope.organizationId;
   try{
-   if(!verify){localStorage.setItem(storageKey,JSON.stringify(intent));setPending(intent);}
-   const result=verify?await readSourceImage(intent,controller.signal):await uploadSourceImage(intent,raw.current!,controller.signal);
-   if(controller.signal.aborted)return;
-   if(verify){setCanReplay(true);setError("原图片可读取，上传确认尚未完成。请使用同一文件重试原上传。");return;}
-   if(current.current.disabled||current.current.scope.userId!==intent.userId||current.current.scope.organizationId!==intent.organizationId){setError("身份或权限已变化，保留原图片意图，请恢复原身份与权限后核实。");return;}
-   localStorage.removeItem(storageKey);setPending(null);setSelected(null);raw.current=null;setFileName("");setCanReplay(false);current.current.onImage(result.url);current.current.onMedia?.(result);
+   if(verify&&pending){
+    await readSourceImage(pending,controller.signal);
+    if(valid()){setCanReplay(true);setError("原图片可读取，上传确认尚未完成。请使用同一文件重试原上传。");}
+    return;
+   }
+   // Keep one outstanding upload. A later file must never replace a pending proof.
+   for(const [index,file] of files.entries()){
+    if(!valid())return;
+    const bytes=await file.arrayBuffer();
+    const digest=await crypto.subtle.digest("SHA-256",bytes);
+    if(!valid())return;
+    const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+    const intent={...scope,hash,bytes:bytes.byteLength};
+    if(index===0&&pending&&(hash!==pending.hash||intent.bytes!==pending.bytes)){
+     setError("待核实的操作只允许重新选择原文件。");return;
+    }
+    try{
+     const stored=localStorage.getItem(storageKey);
+     if(stored!==null){
+      const prior=load(storageKey);
+      if(!pending||index!==0||!prior||prior.userId!==intent.userId||prior.organizationId!==intent.organizationId||
+         prior.hash!==intent.hash||prior.bytes!==intent.bytes){
+       setError("另一个窗口有待核对的上传，请先在原窗口处理。");return;
+      }
+     }
+     localStorage.setItem(storageKey,JSON.stringify(intent));
+    }
+    catch{setError("浏览器无法保留上传记录，请检查存储空间后再试。");return;}
+    activeIntent=intent;
+    setPending(intent);setCanReplay(false);
+    const result=await uploadSourceImage(intent,bytes,controller.signal);
+    if(controller.signal.aborted)return;
+    if(!valid()){setError("身份或权限已变化，请恢复原身份与权限后核实图片。");return;}
+    if(localStorage.getItem(storageKey)===JSON.stringify(intent))localStorage.removeItem(storageKey);
+    setPending(null);setFiles(files.slice(index+1));
+    current.current.onImage(result.url);current.current.onMedia?.(result);
+   }
   }catch(e){
    if(controller.signal.aborted)return;
-   if(e instanceof CollectionAPIError){setCanReplay(verify&&e.code==="NOT_FOUND");if(!verify&&e.status>=400&&e.status<500&&e.code!=="OUTCOME_UNKNOWN"){localStorage.removeItem(storageKey);setPending(null);}
-    setError(e.code==="STORAGE_LIMIT_EXCEEDED"?"企业存储空间不足，请在资源与额度购买扩容后重新上传。已有图片不会被删除。":verify&&e.code==="NOT_FOUND"?"未发现原图片，可重新选择同一文件后重试。":e.code==="INVALID_REQUEST"?"请选择有效 JPEG 或 PNG 图片，每张最多 3 MB。":"上传结果尚未确认，请核实原图片。");
-   }else{setError("无法保存上传意图，请检查浏览器存储是否可用。");}
+   if(e instanceof CollectionAPIError){
+    setCanReplay(verify&&e.code==="NOT_FOUND");
+    if(!verify&&e.status>=400&&e.status<500&&e.code!=="OUTCOME_UNKNOWN"){
+     if(localStorage.getItem(storageKey)===JSON.stringify(activeIntent))localStorage.removeItem(storageKey);
+     setPending(null);
+    }
+    setError(e.code==="STORAGE_LIMIT_EXCEEDED"?"企业存储空间不足，请在资源与额度购买扩容后重新上传。已有图片不会被删除。":
+     verify&&e.code==="NOT_FOUND"?"未发现原图片，可重新选择同一文件后重试。":
+     e.code==="INVALID_REQUEST"?"请选择有效 JPEG 或 PNG 图片，每张最多 3 MB。":"上传结果尚未确认，请核实原图片。");
+   }else setError("图片处理未完成，请核对当前文件后再继续。");
   }finally{flight.current=false;if(!controller.signal.aborted)setBusy(false);}
  }
- return <div className="space-y-3 rounded-lg border border-border bg-muted p-4"><p className="text-sm text-muted-foreground">上传 JPEG / PNG 文件后会生成公开商品图片链接；本地试用链接仅本机可访问。每张最多 3 MB；图片仍需在适配时确认。</p>
- {foreign?<p role="alert">原身份与企业下有待核实的图片，请切回后处理。</p>:<><label className="grid gap-2 text-sm">图片文件<Input type="file" accept="image/jpeg,image/png" disabled={disabled||busy||!!pending&&!canReplay||!pending&&!allowNewUpload} onChange={e=>{const file=e.target.files?.[0];if(file)void choose(file);e.target.value="";}}/></label>{fileName?<p className="break-all text-xs">{fileName}</p>:null}
- {pending?<div className="space-y-2"><p className="text-xs">{storageKey===key?`原图片待核实：${pending.hash.slice(0,16)}`:"图片上传结果待核实"}</p><div className="flex gap-2"><Button type="button" size="sm" disabled={disabled||busy} onClick={()=>void run(true)}>核实原图片</Button>{canReplay&&selected?<Button type="button" size="sm" variant="outline" disabled={disabled||busy} onClick={()=>void run(false)}>重试原文件</Button>:null}</div></div>:<Button type="button" size="sm" disabled={disabled||busy||!selected||!allowNewUpload} onClick={()=>void run(false)}>{uploadLabel}</Button>}</>}
- {busy?<p role="status" className="text-sm">正在处理图片…</p>:null}{error?<p role="alert" className="text-sm text-destructive">{error}</p>:null}</div>;
+ return <div className="space-y-3 rounded-lg border border-dashed border-border bg-muted p-4"
+  onDragOver={multiple?event=>event.preventDefault():undefined}
+  onDrop={multiple?event=>{event.preventDefault();choose(event.dataTransfer.files)}:undefined}>
+  <p className="text-sm text-muted-foreground">{multiple&&!pending?"可多选或拖入图片。":""}支持 JPEG / PNG，每张最多 3 MB。上传后会生成公开商品图片链接，本地试用链接仅本机可访问。</p>
+  {foreign?<p role="alert">原身份与企业下有待核实的图片，请切回后处理。</p>:<>
+   <label className="grid gap-2 text-sm">图片文件<Input type="file" multiple={multiple&&!pending} accept="image/jpeg,image/png" disabled={locked}
+    onChange={e=>{choose(e.target.files);e.target.value="";}}/></label>
+   {files.length>0&&<ul className="max-h-40 overflow-auto break-all text-xs">{files.map((file,i)=><li key={i}>
+    {i===0&&busy?"正在处理 · ":null}{file.name}
+    {multiple&&!pending&&!busy&&<Button size="sm" type="button" variant="ghost" disabled={disabled} aria-label={"移除待上传图片 "+(i+1)}
+     onClick={()=>{setFiles(files.filter((_,n)=>n!==i));setError("")}}>移除</Button>}
+   </li>)}</ul>}
+   {pending?<div className="space-y-2"><p className="text-xs">{storageKey===key?`原图片待核实：${pending.hash.slice(0,16)}`:"图片上传结果待核实"}</p>
+    <div className="flex flex-wrap gap-2">
+     <Button type="button" size="sm" disabled={disabled||busy} onClick={()=>void run(true)}>核实原图片</Button>
+     {canReplay&&files.length>0?<Button type="button" size="sm" variant="outline" disabled={disabled||busy} onClick={()=>void run(false)}>重试原文件</Button>:null}
+    </div></div>:<Button type="button" size="sm" disabled={locked||!files.length} onClick={()=>void run(false)}>
+     {files.length>1?`上传 ${files.length} 张图片`:uploadLabel}</Button>}
+  </>}
+  {busy?<p role="status" className="text-sm">正在处理图片…</p>:null}
+  {error?<p role="alert" className="text-sm text-destructive">{error}</p>:null}
+ </div>;
 }

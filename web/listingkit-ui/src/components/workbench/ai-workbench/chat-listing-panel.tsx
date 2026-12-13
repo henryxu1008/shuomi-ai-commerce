@@ -28,6 +28,7 @@ import {CollectionPicker} from "../pod/collection-picker";
 import {ProposalSession} from "../task-center/review-session";
 import {ListingCommandFeedback} from "../listing/command-feedback";
 import {ShopifyDraftEditor} from "../listing/shopify-draft";
+import {awaitingChannel,ShopifySteps,useShopifyRecheck} from "./shopify-recheck";
 import {ChatShopifyResult} from "./chat-shopify-result";
 import {UploadPlanPanel} from "../listing/upload-plan-panel";
 import {useListingCommand} from "../listing/use-listing-command";
@@ -260,7 +261,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     try { await action(); }
     catch (e) {
       setError(e instanceof SupplyAPIError && e.code==="OUTCOME_UNKNOWN" ? "结果待确认，请查看最新状态。" :
-        e instanceof SupplyAPIError && e.code==="NOT_READY" ? "请检查商品资料、店铺授权和在线商店是否可用。" : "操作暂未完成，请重新核对商品和店铺。");
+        e instanceof SupplyAPIError && e.code==="NOT_READY" ? "请核对商品资料、店铺授权、在线商店渠道及开发店发布窗口。" : "操作暂未完成，请重新核对商品和店铺。");
     } finally { setBusy(false); }
   }
 
@@ -325,6 +326,13 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     });
   }
 
+  const pendingChannel=!!release&&awaitingChannel(channel);
+  const checking=useShopifyRecheck(ready&&open&&enabled&&!statusDenied&&(checkingDraft||pendingChannel)
+    ?JSON.stringify([authorizationKey,key,sourceId,storeId,release?.key,savedDraft?.shopifyAttemptId]):undefined,async()=>{
+      if(busy||checkRequest.current)return;
+      if(checkingDraft)await run(checkStatus);
+      else if(current&&!current.unavailable)setRefresh(value=>value+1);
+    });
   const canUseTitle = !!refs.itemId && !!onPrepareTitle && !originalDraft && !checkingDraft && !refs.release && !refs.planId;
   if (!ready) return null;
   return <Card className="grid min-w-0 grid-cols-1 gap-3 p-4 [overflow-wrap:anywhere]">
@@ -332,6 +340,8 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       {!open ? <Button variant="outline" onClick={()=>setOpen(true)}>在对话中准备刊登</Button> : null}</div>
     {error ? <p role="alert">{error}</p> : null}
     {open ? <>
+      <ShopifySteps stage={channel?.published?3:originalDraft||release?2:refs.planId||checkingDraft?1:0}/>
+      {checking?<p role="status">正在自动核对 Shopify 结果，请勿重复提交。</p>:null}
       <ListingCommandFeedback state={command} chat/>
       {refs.planId || originalDraft || release ? <p className="text-sm text-muted-foreground">{store?.name || "Shopify"}{displayTitle && (!originalDraft || savedTarget?.id!==savedDraft?.recordId) ? " · "+displayTitle : ""}</p> :
       <label className="grid gap-1 text-sm">目标店铺

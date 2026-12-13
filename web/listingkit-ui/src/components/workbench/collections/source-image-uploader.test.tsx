@@ -66,3 +66,43 @@ it("does not consume a late upload after navigation and retains its same-file in
  await waitFor(()=>expect(state.upload).toHaveBeenCalledOnce());view.unmount();await act(async()=>finish(image));
  expect(onImage).not.toHaveBeenCalled();expect(localStorage.getItem("shuomi_source_media_intent")).not.toBeNull();
 });
+
+it("uploads a dropped batch in order, stops at uncertainty and resumes only after verifying that file",async()=>{
+ const onImage=vi.fn();
+ const files=[originalFile(),originalFile(),originalFile()];
+ state.upload.mockResolvedValueOnce({...image,url:"first"}).mockRejectedValueOnce(new CollectionAPIError("OUTCOME_UNKNOWN",503))
+  .mockResolvedValueOnce({...image,url:"second"}).mockResolvedValueOnce({...image,url:"last"});
+ render(<SourceImageUploader storageKey="batch" maxFiles={3} scope={intent} disabled={false} onImage={onImage} onBlocked={vi.fn()}/>);
+ const input=screen.getByLabelText("图片文件");
+ expect(input).toHaveAttribute("multiple");
+ fireEvent.drop(input,{dataTransfer:{files}});
+ await userEvent.click(await screen.findByRole("button",{name:/上传 3 张图片/}));
+ await userEvent.click(await screen.findByRole("button",{name:"核实原图片"}));
+ expect(state.upload).toHaveBeenCalledTimes(2);
+ expect(onImage.mock.calls).toEqual([["first"]]);
+ await userEvent.click(await screen.findByRole("button",{name:"重试原文件"}));
+ await waitFor(()=>expect(onImage.mock.calls).toEqual([["first"],["second"],["last"]]));
+ expect(state.upload).toHaveBeenCalledTimes(4);
+ expect(localStorage.getItem("batch")).toBeNull();
+});
+
+it("discards the unsent queue when the active organization changes",async()=>{
+ const props={storageKey:"batch",maxFiles:3,disabled:false,onImage:vi.fn(),onBlocked:vi.fn()};
+ const page=render(<SourceImageUploader {...props} scope={intent}/>);
+ fireEvent.change(screen.getByLabelText("图片文件"),{target:{files:[originalFile(),originalFile()]}});
+ expect(screen.getByRole("button",{name:"上传 2 张图片"})).toBeEnabled();
+ page.rerender(<SourceImageUploader {...props} scope={{...intent,organizationId:"new"}}/>);
+ expect(screen.queryByText("original.png")).toBeNull();
+ expect(state.upload).not.toHaveBeenCalled();
+});
+
+it("preserves a different file's pending proof when another tab starts before upload",async()=>{
+ render(<SourceImageUploader storageKey="batch" maxFiles={3} scope={intent} disabled={false} onImage={vi.fn()} onBlocked={vi.fn()}/>);
+ fireEvent.change(screen.getByLabelText("图片文件"),{target:{files:[originalFile(),originalFile()]}});
+ const other=JSON.stringify({...intent,hash:"11".repeat(32)});
+ localStorage.setItem("batch",other);
+ await userEvent.click(screen.getByRole("button",{name:"上传 2 张图片"}));
+ await screen.findByRole("alert");
+ expect(localStorage.getItem("batch")).toBe(other);
+ expect(state.upload).not.toHaveBeenCalled();
+});

@@ -64,10 +64,10 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const variants = source.product.variants?.length ? source.product.variants : [{sku: "", attributes: []}];
  const variantNames = variants.map((variant, index) => variant.sku || (variants.length === 1 ? "商品" : `规格 ${index + 1}`));
  const [shopifyRules, setShopifyRules] = useState<{request: string; value?: RulesView}>();
- const [prices, setPrices] = useState(existing?.input.shopify.prices ?? variants.map(() => ""));
+ const [editedPrices, setPrices] = useState<string[]>();
  const [images, setImages] = useState<ApprovedImage[]>();
  const [imageRefresh, setImageRefresh] = useState(0);
- const [selectedImages, setSelectedImages] = useState(existing?.input.shopify.imageIds ?? []);
+ const [editedImages, setSelectedImages] = useState<string[]>();
  const [variantImages, setVariantImages] = useState(existing?.input.shopify.variantImageIds ?? variants.map(() => ""));
  const [imageError, setImageError] = useState(false);
  const sourceId = source.source.id;
@@ -79,6 +79,14 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const currencyError = !!currentRules && !currentRules.value;
  const productCheck = currentRules?.value?.productCheck;
  const variantCountMatches = productCheck?.priceCount === variants.length;
+ const prefill = chat && original.kind==="own" && !existing && !previewOnly && !currentRules?.value?.priorRevision;
+ const prices = editedPrices ?? existing?.input.shopify.prices ?? variants.map(variant=>{
+  const price=variant.price;
+  if(!prefill||!currency||price?.currency!==currency||price.amount===undefined)return "";
+  const amount=String(price.amount);
+  if(!priceFormat.safeParse(amount).success)return "";
+  return currency==="USD" && /^\d+(\.\d)?$/.test(amount)?price.amount.toFixed(2):amount;
+ });
  const missingPrices = variantCountMatches && !productCheck?.problem ? variantNames.filter((_, index) => !prices[index]?.trim()) : [];
  useEffect(() => {
   const controller = new AbortController();
@@ -116,6 +124,14 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   return () => controller.abort();
  }, [scope, sourceId, original.version, original.publicationId, original.productKey, version, applied, imageRefresh, inventoryRevision, previewOnly]);
  const usableImages = images?.filter(image => image.role !== "design" && image.url.startsWith("https://"));
+ const uploaded = source.images.filter(image=>image.uploaded);
+ const originals = uploaded.flatMap(original=>{
+  const matches=usableImages?.filter(asset=>asset.url===original.url);
+  return matches?.length===1?[matches[0]]:[];
+ });
+ const suggested=Array.from(new Set(originals.sort((a,b)=>Number(b.role==="main")-Number(a.role==="main")).map(asset=>asset.id)));
+ const selectedImages = editedImages ?? existing?.input.shopify.imageIds ??
+  (prefill && suggested.length<=SHOPIFY_MAX_DRAFT_IMAGES ? suggested : []);
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
  const input = shopifyTargetInputSchema.safeParse({
@@ -139,7 +155,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
      <span className="break-words">{variantNames[index]}{specs ? ` · ${specs}` : ""}</span>
      <Input value={prices[index] ?? ""} inputMode="decimal" maxLength={17}
       aria-invalid={!!prices[index] && !priceFormat.safeParse(prices[index]).success}
-      onChange={event => setPrices(values => values.map((price, position) => position === index ? event.target.value : price))}/>
+      onChange={event => setPrices(prices.map((price, position) => position === index ? event.target.value : price))}/>
     </label>;
    })}
    {prices.some(price => price.trim() && !priceFormat.safeParse(price).success) ? <p role="alert">请填写有效的售价，最多可保留 4 位小数。</p> : null}
@@ -170,9 +186,11 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   {selectedDescription ? <details className="text-sm"><summary>查看商品描述</summary>
    <p className="max-h-36 overflow-auto whitespace-pre-wrap">{selectedDescription}</p>
   </details> : null}
+  {prefill&&currency&&!editedPrices&&prices.some(Boolean)&&<p className="text-sm text-muted-foreground">已带入自有商品的同币种售价，可直接修改。</p>}
   {priceFields}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片（可选）</legend>
+   {prefill && !editedImages && imageIds.length>0 && <p className="text-sm text-muted-foreground">已选中 {imageIds.length} 张采用的原图，可取消或调整顺序。</p>}
    {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">
     <p>部分已选图片或规格配图已失效，请核对后再保存。</p>
     <Button type="button" variant="outline" size="sm" onClick={() => {
@@ -182,7 +200,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
     }}>移除失效的选择</Button>
    </div> : null}
    {imageError ? <p>暂时无法读取已批准图片。</p> : !usableImages ? <p role="status">正在读取已批准图片…</p> :
-    usableImages.length === 0 ? <p>暂无可上传的已批准图片。</p> : <div className="flex flex-wrap gap-3">
+    usableImages.length === 0 ? <p>{prefill&&uploaded.length?"请先确认采用下方原图。直接保存将创建无图刊登资料。":"暂无可上传的已批准图片。"}</p> : <div className="flex flex-wrap gap-3">
      {usableImages.map((image, index) => <label key={image.id} className="grid items-center justify-items-center gap-2 rounded border p-2">
       <Image src={image.url} alt="" width={64} height={64} unoptimized className="size-16 rounded object-cover"/>
       <input type="checkbox" aria-label={`选择图片 ${index + 1}`} checked={imageIds.includes(image.id)}
@@ -197,7 +215,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
     </div>}
   </fieldset>
  {source.images.some(image => image.uploaded) ? <UploadedOriginalsControl key={JSON.stringify([scope.organizationId, scope.userId, sourceId, version, applied])}
-  scope={scope} source={source} version={version} applyReceiptId={applied} available={images?.length === 0 && !imageError} disabled={disabled || !!command?.busy}
+  scope={scope} source={source} version={version} applyReceiptId={applied} preselect={prefill} available={images?.length === 0 && !imageError} disabled={disabled || !!command?.busy}
   onAdopted={() => { setImages(undefined); setImageRefresh(value => value + 1); }} /> : null}
   {chat && imageIds.length > 0 && variants.length <= 30 ? <fieldset className="min-w-0 space-y-3" disabled={disabled}>
    <legend className="font-medium">为每个规格选择配图（可选）</legend>

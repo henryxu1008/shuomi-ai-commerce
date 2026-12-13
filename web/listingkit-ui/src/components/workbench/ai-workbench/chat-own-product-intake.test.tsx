@@ -39,6 +39,7 @@ it("recovers a saved product after a lost response and passes only that item to 
   view.unmount();
   render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSave/>);
   fireEvent.click(await screen.findByRole("button",{name:"继续刊登到 Shopify"}));
+  expect(screen.getByRole("link",{name:"查看自有商品"})).toHaveAttribute("href","/workbench/data/mine/own/"+itemId);
   expect(onListing).toHaveBeenCalledExactlyOnceWith({id:itemId,title:"Desk tray"});
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET","POST","GET"]);
 });

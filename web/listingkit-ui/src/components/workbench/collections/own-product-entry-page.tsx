@@ -85,6 +85,14 @@ export function OwnProductForm({scope,edit,continuation,inChat}:{scope:Collectio
   const added=next.filter(url=>!imagesRef.current.includes(url)&&!originalSKUImages.has(url));
   imagesRef.current=next;setImages(next);setCommonImages(prior=>[...prior,...added]);setImageURL("");setError("");
  },[originalSKUImages]);
+ function moveImage(index:number,step:number){
+  const next=[...imagesRef.current],to=index+step;
+  if(to<0||to>=next.length||mediaBlocked||disabled)return;
+  [next[index],next[to]]=[next[to],next[index]];
+  imagesRef.current=next;
+  setImages(next);
+  setCommonImages(prior=>next.filter(url=>prior.includes(url)));
+ }
  function removeImage(url:string){const next=imagesRef.current.filter(v=>v!==url);imagesRef.current=next;setImages(next);setCommonImages(prior=>prior.filter(v=>v!==url));setRows(prior=>prior.map(v=>removeVariantImage(v,url)));setSingle(v=>removeVariantImage(v,url))}
  function generate(){try{const attributeCount=Object.keys(prepareProductAttributes(attributes)).length;setRows(buildVariantRows(specs,rows,commonImages.length,attributeCount));setGenerated(specificationSignature(specs));setError("")}catch(failure){setError((failure as Error).message)}}
  function applyBulk(){
@@ -152,13 +160,17 @@ export function OwnProductForm({scope,edit,continuation,inChat}:{scope:Collectio
       <DescriptionEditor label="商品描述" value={description} format={descriptionFormat} images={[...new Set([...images,...activeRows.flatMap(v=>v.images)])]} disabled={disabled} maxBytes={8192} onChange={(value,format)=>{setDescription(value);setDescriptionFormat(format)}}/>
      </Card>
      <Card role="region" aria-label="商品图片" className="space-y-5 p-6"><div><h2 className="text-lg font-semibold">商品图片</h2><p className="mt-1 text-sm text-muted-foreground">公共图片供所有 SKU 共用，第一张公共图片是商品主图。仅适用于某些 SKU 的图片可取消公共勾选，再到下方为对应 SKU 添加。每个 SKU 的第一张图片是该 SKU 的首图。</p></div>
-      <SourceImageUploader scope={scope} storageKey={inChat?.mediaKey} allowNewUpload={images.length<40} disabled={disabled} onBlocked={setMediaBlocked} onImage={url=>addImages([url])} onMedia={media=>{
+      <SourceImageUploader scope={scope} maxFiles={inChat?40-images.length:undefined} storageKey={inChat?.mediaKey} allowNewUpload={images.length<40} disabled={disabled} onBlocked={setMediaBlocked} onImage={url=>addImages([url])} onMedia={media=>{
         if(inChat) chatImages.current.set(media.url,{url:media.url,hash:media.hash,bytes:media.bytes});
         else setUploaded(prior=>new Set([...prior,media.url]));
       }} uploadLabel="上传图片"/>
-      {images.length?<div className="grid grid-cols-3 gap-3">{images.map((url,index)=><div key={url} className="min-w-0 space-y-2 rounded-lg border border-border p-2">
+      {images.length?<div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{images.map((url,index)=><div key={url} className="min-w-0 space-y-2 rounded-lg border border-border p-2">
        <Image unoptimized src={`/api/image-proxy?url=${encodeURIComponent(url)}`} alt={`商品图片 ${index+1}`} width={120} height={120} className="aspect-square w-full rounded-md object-contain"/>
        <div className="flex items-center justify-between text-xs"><span>{commonImages.includes(url)?commonImages[0]===url?"公共主图":"公共图片":"SKU专属"}</span><Button type="button" size="icon" variant="ghost" aria-label={`移除图片 ${index+1}`} disabled={mediaBlocked} onClick={()=>removeImage(url)}><Trash2 size={14}/></Button></div>
+       {inChat&&images.length>1&&<div className="flex flex-wrap gap-1">
+        <Button size="sm" type="button" variant="outline" aria-label={`前移图片 ${index+1}`} disabled={mediaBlocked||index===0} onClick={()=>moveImage(index,-1)}>前移</Button>
+        <Button size="sm" type="button" variant="outline" aria-label={`后移图片 ${index+1}`} disabled={mediaBlocked||index===images.length-1} onClick={()=>moveImage(index,1)}>后移</Button>
+       </div>}
        <label className="flex items-center gap-2 text-xs"><Checkbox aria-label={`公共图片 ${index+1}`} checked={commonImages.includes(url)} disabled={mediaBlocked} onChange={e=>{const checked=e.target.checked;confirmedGallery.current.add(url);setCommonImages(prior=>checked?images.filter(v=>v===url||prior.includes(v)):prior.filter(v=>v!==url))}}/>作为公共图片</label>
       </div>)}</div>:<p className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">尚未添加图片</p>}
       {!inChat?<><label className="grid gap-2 text-sm">图片链接<Textarea rows={2} disabled={mediaBlocked} value={imageURL} placeholder="每行一个HTTPS图片链接" onChange={e=>setImageURL(e.target.value)}/></label>
