@@ -45,7 +45,7 @@ func isDualTenantAcquisitionTitleFixture(t *testing.T) bool {
 }
 
 func usesDualTenantPlatformTextFixture(t *testing.T) bool {
-	return isDualTenantAcquisitionTitleFixture(t) || isSharedDescriptionAcceptance(t)
+	return isDualTenantAcquisitionTitleFixture(t) || isSharedDescriptionAcceptance(t) || isSharedSellingPointsAcceptance(t)
 }
 
 type dualTenantTitleRoutes struct {
@@ -55,7 +55,7 @@ type dualTenantTitleRoutes struct {
 
 func (r dualTenantTitleRoutes) Current(ctx context.Context, scope qualification.Scope) (qualification.Revision, error) {
 	if scope == qualification.PlatformTextDefaultScope() || scope == qualification.PlatformTextTitleScope(scope.OrganizationID) ||
-		scope == qualification.PlatformTextDescriptionScope(scope.OrganizationID) {
+		scope == qualification.PlatformTextDescriptionScope(scope.OrganizationID) || scope == qualification.PlatformTextSellingPointsScope(scope.OrganizationID) {
 		return r.store.Current(ctx, scope)
 	}
 	return r.CurrentReader.Current(ctx, scope)

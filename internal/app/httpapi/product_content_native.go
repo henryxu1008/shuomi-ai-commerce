@@ -48,16 +48,36 @@ func platformTextDescriptionProfile(profile aicapability.ModelProfile) bool {
 	return profile.PromptVersion == agentconfig.NativeDescriptionPromptVersion && agentconfig.NativeTextWorkbenchProfile(profile)
 }
 
+func (a *productAgentApplication) platformTextSellingPointsSelected(org string) bool {
+	return a.config.platformTextSellingPoints && a.platformTextTitleSelected(org)
+}
+
+func platformTextSellingPointsProfile(profile aicapability.ModelProfile) bool {
+	return profile.PromptVersion == agentconfig.NativeSellingPointsPromptVersion && agentconfig.NativeTextWorkbenchProfile(profile)
+}
+
 func (a *productAgentApplication) formalNativeContentSelected(org string, selection reviewproposal.ContentSelection) bool {
 	return selection.TitleOnly() && a.formalTitleSelected(org) ||
-		selection.DescriptionOnly() && a.platformTextDescriptionSelected(org)
+		selection.DescriptionOnly() && a.platformTextDescriptionSelected(org) ||
+		selection.SellingPointsOnly() && a.platformTextSellingPointsSelected(org)
 }
 
 func (a *productAgentApplication) currentFormalNativeContent(ctx context.Context, org string, selection reviewproposal.ContentSelection) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
 	if selection.DescriptionOnly() {
 		return a.currentPlatformTextDescription(ctx, org)
 	}
+	if selection.SellingPointsOnly() {
+		return a.currentPlatformTextSellingPoints(ctx, org)
+	}
 	return a.currentFormalTitle(ctx, org)
+}
+
+func (a *productAgentApplication) currentPlatformTextSellingPoints(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
+	profile, policy, err := a.config.PlatformChannels.ReadPlatformTextSellingPoints(ctx, org)
+	if err != nil || !platformTextSellingPointsProfile(profile) {
+		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
+	}
+	return profile, policy, nil
 }
 
 func (a *productAgentApplication) currentPlatformTextDescription(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
@@ -124,7 +144,7 @@ func (a *productAgentApplication) nativeContentAvailable(org string, selection r
 		return false
 	}
 	if selection.SellingPointsOnly() {
-		return a.isolatedNativeSellingPointsAvailable()
+		return a.platformTextSellingPointsSelected(org) || a.isolatedNativeSellingPointsAvailable()
 	}
 	if selection.DescriptionOnly() {
 		return a.platformTextDescriptionSelected(org) || a.isolatedNativeDescriptionAvailable()
@@ -389,7 +409,8 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 	if err != nil {
 		return nil, errors.Join(agent.ErrModelNotDispatched, err)
 	}
-	if !a.nativeContentAvailable(member.OrganizationID, in.ContentSelection) {
+	if !a.nativeContentAvailable(member.OrganizationID, in.ContentSelection) ||
+		a.confirmedChatVerificationReserved(in.WorkbenchContextRef.ConversationID, snap.Request.Key) {
 		return nil, agent.ErrModelNotDispatched
 	}
 	owner := aiworkbench.Scope{OrganizationID: member.OrganizationID, ActorID: member.ActorID}
@@ -445,7 +466,8 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
 	}
 	if a.platformTextTitleSelected(member.OrganizationID) && agentconfig.BailianNativeTitleProfile(input.Profile) ||
-		a.platformTextDescriptionSelected(member.OrganizationID) && platformTextDescriptionProfile(input.Profile) {
+		a.platformTextDescriptionSelected(member.OrganizationID) && platformTextDescriptionProfile(input.Profile) ||
+		a.platformTextSellingPointsSelected(member.OrganizationID) && platformTextSellingPointsProfile(input.Profile) {
 		request := snap.Request
 		request.ConfigurationSnapshotRef = in.ConfigurationSnapshotRef
 		ctx = context.WithValue(ctx, platformTextTitleRoundKey{}, platformTextTitleRound{

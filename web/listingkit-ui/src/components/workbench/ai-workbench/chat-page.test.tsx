@@ -1573,9 +1573,9 @@ it.each([
     .toMatchObject({requestedSellingPointsCount: count, taskSelection: selection});
 });
 
-it("sends an exact selling-points request when only native selling points are available", async () => {
+it.each(["AVAILABLE", "UNAVAILABLE"] as const)("requires an exact native selling-points count with planner readiness %s", async (readiness) => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
-  fixture.context.aiWorkbenchPlanningReadiness = "UNAVAILABLE";
+  fixture.context.aiWorkbenchPlanningReadiness = readiness;
   const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
   const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
   fixture.request.mockImplementation(async ({route}) => {
@@ -1594,13 +1594,73 @@ it("sends an exact selling-points request when only native selling points are av
   const sellingPoints = screen.getByRole<HTMLInputElement>("checkbox", {name: "卖点"});
   if (!sellingPoints.checked) fireEvent.click(sellingPoints);
   fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: "en-US"}});
-  fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: "5"}});
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "根据已保存资料生成卖点"}});
   const send = screen.getByRole("button", {name: "发送消息"});
+  const count = screen.getByLabelText("卖点条数（必填）");
+  expect(count).toBeRequired();
+  expect(send).toBeDisabled();
+  fireEvent.click(send);
+  expect(fixture.request.mock.calls.some(([input]) => input.route === "message")).toBe(false);
+  fireEvent.change(count, {target: {value: "0"}});
+  expect(send).toBeDisabled();
+  fireEvent.change(count, {target: {value: "5"}});
   await waitFor(() => expect(send).toBeEnabled());
   fireEvent.click(send);
   await waitFor(() => expect(fixture.request.mock.calls.find(([input]) => input.route === "message")?.[0].body)
     .toMatchObject({requestedSellingPointsCount: 5, taskSelection: {subject, parameters: {sellingPoints: true, targetLanguage: "en-US"}}}));
+});
+
+it.each(["create", "revise"] as const)("sends a skill %s after selecting native selling points without a valid count", async (action) => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.aiWorkbenchChatTurnsReady = true;
+  fixture.context.aiWorkbenchChatIntentReadiness = "AVAILABLE";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  const skill = {version: 2, digest: "a".repeat(64)};
+  const draft = {name: "title", displayName: "标题", description: "整理标题", instructions: "保留已有品牌和型号。"};
+  const messages = action === "create" ? [] : [{ID: operationId, ConversationID: conversationId, Sequence: 1,
+    Author: "ASSISTANT", Content: "技能", CreatedAt: conversation.CreatedAt, kind: "AGENT_SKILL_REF", turnKey: operationId}];
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, messages, proposals: [], before: "", nativeSellingPointsAvailable: true};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "skill-authoring-catalog") return {skill: {...skill, id: operationId, name: "创建技能", description: "创建个人标题技能"}, ready: true};
+    if (route === "chat-turn-read") return {state: "COMPLETE", kind: "CREATE_TITLE_SKILL", skill,
+      authoring: {key: operationId, generationKey: operationId, revision: operationId, state: "COMPLETE",
+        requirement: "生成", billing: "committed", savePending: false, savedSkillId: null, draft}};
+    if (route === "skill-authoring-validate") return {valid: true};
+    if (route === "chat-turn-submit") return {state: "COMPLETE", kind: "CLARIFY"};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  for (const name of ["标题", "描述", "SEO关键词"]) {
+    const other = screen.queryByRole<HTMLInputElement>("checkbox", {name});
+    if (other?.checked) fireEvent.click(other);
+  }
+  const sellingPoints = screen.getByRole<HTMLInputElement>("checkbox", {name: "卖点"});
+  if (!sellingPoints.checked) fireEvent.click(sellingPoints);
+  const count = screen.getByLabelText("卖点条数（必填）");
+  if (action === "revise") fireEvent.change(count, {target: {value: "0"}});
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: "先整理卖点"}});
+  const send = screen.getByRole("button", {name: "发送消息"});
+  expect(send).toBeDisabled();
+
+  if (action === "create") {
+    fireEvent.click(screen.getByRole("button", {name: "选择技能"}));
+    fireEvent.click(await screen.findByRole("button", {name: /创建技能.*官方 v2/}));
+  } else {
+    fireEvent.click(await screen.findByRole("button", {name: "让 Chat 修改"}));
+  }
+  const content = "请在标题规范里保留型号";
+  fireEvent.change(screen.getByLabelText("需求"), {target: {value: content}});
+  await waitFor(() => expect(send).toBeEnabled());
+  expect(screen.queryByLabelText("卖点条数（必填）")).toBeNull();
+  fireEvent.click(send);
+  const expected = action === "create" ? {content, creatorOnly: true}
+    : {content, skill, revision: {root: operationId, baseRevision: operationId, snapshot: draft}};
+  await waitFor(() => expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route: "chat-turn-submit", body: expected})));
+  expect(fixture.request.mock.calls.some(([input]) => input.route === "message")).toBe(false);
 });
 
 it("sends the ordinary acquisition title without planner readiness", async () => {

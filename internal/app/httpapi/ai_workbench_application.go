@@ -392,6 +392,10 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if formalDescription && !input.NativeDescriptionRequest() {
 		return nil, aiworkbench.ErrInvalid
 	}
+	formalSellingPoints := !projectStep && p.agent.isPlatformTextSellingPointsSelection(scope.OrganizationID, frozen, work)
+	if formalSellingPoints && (input.RequestedSellingPointsCount == nil || !input.ValidSelection()) {
+		return nil, aiworkbench.ErrInvalid
+	}
 	nativeTitle := formalTitle || p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
 	nativeDescription := (p.agent.config.nativeDescription != nil || p.agent.platformTextDescriptionSelected(scope.OrganizationID)) && input.NativeDescriptionRequest() && !projectStep &&
@@ -849,7 +853,8 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	if p.agent.isFormalTitleSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
-		p.agent.isPlatformTextDescriptionSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
+		p.agent.isPlatformTextDescriptionSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
+		p.agent.isPlatformTextSellingPointsSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
 		_, err := p.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
@@ -1467,6 +1472,15 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrUnavailable
 	}
 	profile := modelSnapshot.Profile
+	if profile.IsConfirmedChatVerification() && (managedProject || !manualOnly) {
+		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+	}
+	ctx, err = a.authorizeConfirmedChatVerification(ctx, agent.ExecutionIdentity{
+		OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID,
+	}, p, key, modelSnapshot)
+	if err != nil {
+		return aiworkbench.PreparedTask{}, err
+	}
 	if p.UsesNativeContentExecution() {
 		if managedProject || scheduledExecutionContext(ctx) {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
@@ -1494,15 +1508,6 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
-	}
-	if profile.IsConfirmedChatVerification() && (managedProject || !manualOnly) {
-		return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
-	}
-	ctx, err = a.authorizeConfirmedChatVerification(ctx, agent.ExecutionIdentity{
-		OrganizationID: i.TenantID, ActorID: i.UserID, MemberID: i.EffectiveMemberID,
-	}, p, key, modelSnapshot)
-	if err != nil {
-		return aiworkbench.PreparedTask{}, err
 	}
 	confirmedChat := profile.AdapterPolicyVersion == aicapability.BailianConfirmedChatSellingPointsPolicy
 	scopedSellingPoints := p.ContentSelection.SellingPointsOnly() && frozen.Scope.Kind == "general" &&

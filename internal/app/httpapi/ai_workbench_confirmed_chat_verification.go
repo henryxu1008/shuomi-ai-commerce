@@ -25,6 +25,11 @@ func confirmedChatVerificationFrom(ctx context.Context) (qualified.BailianConfir
 	return grant, ok
 }
 
+func (a *productAgentApplication) confirmedChatVerificationReserved(conversationID, confirmationKey string) bool {
+	grant := a.confirmedChatVerification()
+	return grant != nil && (conversationID == grant.ConversationID || confirmationKey == grant.ConfirmationKey)
+}
+
 func (a *aiWorkbenchApplication) confirmedChatVerificationMessage(ctx context.Context, owner aiworkbench.Scope, id, key string, input aiworkbench.MessageInput) (context.Context, error) {
 	grant := a.agent.confirmedChatVerification()
 	if grant == nil || id != grant.ConversationID && key != grant.MessageKey {
@@ -61,7 +66,7 @@ func (a *productAgentApplication) authorizeConfirmedChatVerification(ctx context
 	p aiworkbench.ExecutionProposal, key string, snapshot aicapability.TextProfileSnapshot) (context.Context, error) {
 	grant := a.confirmedChatVerification()
 	if !snapshot.Profile.IsConfirmedChatVerification() {
-		if grant != nil && (p.ConversationID == grant.ConversationID || key == grant.ConfirmationKey) {
+		if a.confirmedChatVerificationReserved(p.ConversationID, key) {
 			return ctx, aiworkbench.ErrProposalStale
 		}
 		return ctx, nil

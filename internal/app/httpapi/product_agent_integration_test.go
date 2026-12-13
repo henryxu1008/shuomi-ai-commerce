@@ -954,12 +954,18 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		if isSharedDescriptionAcceptance(t) {
 			configureSharedDescriptionFixture(t, &settings)
 		}
+		if isSharedSellingPointsAcceptance(t) {
+			configureSharedSellingPointsFixture(t, &settings)
+		}
 	}
 	if nativeBailianTitle {
 		settings.TextTransport = nativeBailianTitleFixtureTransport(t, f.owner, &calls, nativeBailianDiagnostics)
 	}
 	if isSharedDescriptionAcceptance(t) {
 		settings.TextTransport = sharedDescriptionFixtureTransport(t, &calls)
+	}
+	if isSharedSellingPointsAcceptance(t) {
+		settings.TextTransport = sharedSellingPointsFixtureTransport(t, &calls)
 	}
 	if nativeSellingPoints {
 		settings.nativeSellingPoints = nativeTextTestSettings()
