@@ -110,10 +110,21 @@ func (a *productAgentApplication) workbenchContentContext(ctx context.Context, i
 				return nil, err
 			}
 		}
-		input, err := a.authorizedContentWorkbenchInput(ctx, identity, ref)
+		var field *aiworkbench.ExecutionProposal
+		if request.RuntimeVersion.UsesNativeContentADK() && task.ScheduledOccurrenceID == "" {
+			field, err = w.store.ClaimedListingCopyProposal(ctx, owner, ref, task.ProposalID, task.ProposalDigest, key)
+			if err != nil || field != nil && !field.MatchesRequest(request) {
+				return nil, agent.ErrUnavailable
+			}
+		}
+		input, err := a.contentWorkbenchInput(ctx, identity, ref, field)
 		if work, ok := input.(aiworkbench.ProductTaskContext); ok && work.DirectContentSelection != nil {
 			command, readErr := w.store.GetCommand(ctx, owner, ref.CommandKey)
-			if readErr != nil || task.ProposalID != command.ProposalID || task.SourceMessageID != command.UserMessageID ||
+			proposalID := command.ProposalID
+			if field != nil {
+				proposalID = field.ID
+			}
+			if readErr != nil || task.ProposalID != proposalID || task.SourceMessageID != command.UserMessageID ||
 				request.ContentSelection != *work.DirectContentSelection || !request.ManualReviewOnly ||
 				!request.ScheduledSource.Absent() {
 				return nil, agent.ErrUnavailable
@@ -141,6 +152,10 @@ func (a *productAgentApplication) workbenchContentContext(ctx context.Context, i
 }
 
 func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Context, identity agent.ExecutionIdentity, ref agent.WorkbenchContextRef) (any, error) {
+	return a.contentWorkbenchInput(ctx, identity, ref, nil)
+}
+
+func (a *productAgentApplication) contentWorkbenchInput(ctx context.Context, identity agent.ExecutionIdentity, ref agent.WorkbenchContextRef, field *aiworkbench.ExecutionProposal) (any, error) {
 	if a == nil || a.workbenchScopes == nil {
 		return nil, agent.ErrUnavailable
 	}
@@ -172,12 +187,25 @@ func (a *productAgentApplication) authorizedContentWorkbenchInput(ctx context.Co
 		return nil, agent.ErrUnavailable
 	}
 	input, err := w.contentWorkbenchModelInput(ctx, command)
-	if err != nil || !command.DirectContentAccepted() {
-		return input, err
+	if err != nil {
+		return nil, err
 	}
-	proposal, err := w.store.GetProposal(ctx, owner, command.ProposalID)
-	if err != nil || !command.MatchesDirectContentProposal(proposal) {
-		return nil, agent.ErrUnavailable
+	var proposal aiworkbench.ExecutionProposal
+	if field != nil {
+		if !command.DirectContentAccepted() || field.Scope != owner || field.WorkbenchContextRef != ref ||
+			field.SourceUserMessageID != command.UserMessageID || field.AssistantMessageID != command.AssistantMessageID ||
+			field.SourceSequence != command.SourceSequence {
+			return nil, agent.ErrUnavailable
+		}
+		proposal = *field
+	} else {
+		if !command.DirectContentAccepted() {
+			return input, nil
+		}
+		proposal, err = w.store.GetProposal(ctx, owner, command.ProposalID)
+		if err != nil || !command.MatchesDirectContentProposal(proposal) {
+			return nil, agent.ErrUnavailable
+		}
 	}
 	work, ok := input.(aiworkbench.ProductTaskContext)
 	if !ok {

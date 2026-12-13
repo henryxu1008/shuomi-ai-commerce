@@ -192,6 +192,12 @@ func testProductAgentOwnersWithTitleRehearsal(t *testing.T, mode string, rehears
 type productPlanningFixture func(*ProductAgentDependencies, *atomic.Int32) func(testing.TB, string)
 
 func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *titleRehearsal, sharedPlanning productPlanningFixture, imageProvider ...string) {
+	testProductAgentOwnersWithFixtures(t, mode, rehearsal, sharedPlanning, nil, imageProvider...)
+}
+
+func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *titleRehearsal, sharedPlanning productPlanningFixture,
+	contentFixture *productContentHTTPFixture, imageProvider ...string,
+) {
 	mode, unifiedADK := strings.CutPrefix(mode, "unified adk ")
 	mode, lowOwnTitleBudget := strings.CutSuffix(mode, " low task budget")
 	mode, miniAllocation := strings.CutSuffix(mode, " mini budget allocation")
@@ -967,6 +973,9 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 	if isSharedSellingPointsAcceptance(t) {
 		settings.TextTransport = sharedSellingPointsFixtureTransport(t, &calls)
 	}
+	if contentFixture != nil {
+		settings.TextTransport = contentFixture.transport(t, &calls)
+	}
 	if nativeSellingPoints {
 		settings.nativeSellingPoints = nativeTextTestSettings()
 		settings.TextTransport = nativeSellingPointsFixtureTransport(t, &calls)
@@ -1142,7 +1151,7 @@ func testProductAgentOwnersWithPlanning(t *testing.T, mode string, rehearsal *ti
 		return
 	}
 	if chatTasks {
-		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning, miniAllocation, turnBudgetFixture, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture)
+		testChatContentThroughOwners(t, f, module.(productAgentModule), deps, auth, configuration, op.OperationID, &calls, &plannerCalls, strings.HasPrefix(mode, "own content chat"), strings.Contains(mode, "full_access"), fullRuntime, strings.Contains(mode, "chat scheduled"), managedCompatible, ownedRuntime, platformRuntime, strings.TrimPrefix(mode, "own content chat qwen pilot"), kf, qwenShared || sharedPlanning != nil, selectSharedPlanning, miniAllocation, turnBudgetFixture, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture, contentFixture)
 		return
 	}
 	if strings.HasPrefix(mode, "own content ") {

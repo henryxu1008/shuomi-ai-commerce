@@ -19,4 +19,14 @@ func TestFormalBailianAcquisitionTitleHTTP(t *testing.T) {
 	}
 	t.Run("shared-description-release", func(t *testing.T) { testProductAgentOwners(t, "content flow chat") })
 	t.Run("shared-selling-points-release", func(t *testing.T) { testProductAgentOwners(t, "content flow chat") })
+	t.Run("listing-copy", func(t *testing.T) {
+		for _, scenario := range []string{"completed", "source-expired", "unknown"} {
+			t.Run(scenario, func(t *testing.T) {
+				testProductAgentOwnersWithFixtures(t, "content flow chat", nil, nil, &productContentHTTPFixture{
+					transport: listingCopyFixtureTransport,
+					exercise:  exerciseListingCopyFieldExecution,
+				})
+			})
+		}
+	})
 }

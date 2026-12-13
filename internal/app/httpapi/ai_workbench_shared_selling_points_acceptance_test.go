@@ -61,7 +61,7 @@ var sharedSellingPointsProducts = []sharedSellingPointsFixtureProduct{
 }
 
 func isSharedSellingPointsAcceptance(t *testing.T) bool {
-	return t.Name() == formalAcquisitionTitleFixture+"shared-selling-points-release"
+	return t.Name() == formalAcquisitionTitleFixture+"shared-selling-points-release" || strings.HasPrefix(t.Name(), formalAcquisitionTitleFixture+"listing-copy/")
 }
 
 func configureSharedSellingPointsFixture(t *testing.T, settings *ProductAgentDependencies) {
@@ -80,6 +80,10 @@ func configureSharedSellingPointsFixture(t *testing.T, settings *ProductAgentDep
 }
 
 func sharedSellingPointsFixtureTransport(t *testing.T, calls *atomic.Int32) http.RoundTripper {
+	return sharedSellingPointsTransport(t, calls, sharedSellingPointsProducts)
+}
+
+func sharedSellingPointsTransport(t *testing.T, calls *atomic.Int32, products []sharedSellingPointsFixtureProduct) http.RoundTripper {
 	transport := &sharedDescriptionTransport{}
 	transport.acquisitionHTTPTransport = func(r *http.Request) (*http.Response, error) {
 		require.Equal(t, "https", r.URL.Scheme)
@@ -105,14 +109,14 @@ func sharedSellingPointsFixtureTransport(t *testing.T, calls *atomic.Int32) http
 		require.NoError(t, json.Unmarshal([]byte(raw), &input))
 		require.Equal(t, "en-US", input.WorkContext.Language)
 		require.Len(t, input.Canonical.Snapshot.Sources, 1)
-		for _, product := range sharedSellingPointsProducts {
+		for _, product := range products {
 			if input.Canonical.Snapshot.Title != product.title {
 				continue
 			}
 			require.Contains(t, raw, product.facts)
 			require.Equal(t, len(product.points), input.WorkContext.Count)
 			n := calls.Add(1)
-			require.LessOrEqual(t, n, int32(len(sharedSellingPointsProducts)), "no duplicate send")
+			require.LessOrEqual(t, n, int32(len(products)), "no duplicate send")
 			answer, err := json.Marshal(product.points)
 			require.NoError(t, err)
 			usage := ""
