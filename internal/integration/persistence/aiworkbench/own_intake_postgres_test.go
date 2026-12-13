@@ -126,3 +126,34 @@ func TestOwnIntakeKeepsAnExistingProposalCurrent(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, current, "a newer text request still supersedes the older proposal")
 }
+
+func TestOwnIntakeIsExcludedFromProductHistoryAtAdmissionAndReplay(t *testing.T) {
+	db := workbenchDB(t)
+	ctx := context.Background()
+	store, err := New(db)
+	require.NoError(t, err)
+	scope := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
+	conversation, _, err := store.Create(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{})
+	require.NoError(t, err)
+	require.NoError(t, store.OpenOwnIntake(ctx, scope, conversation.ID, uuid.NewString()))
+
+	input := aiworkbench.MessageInput{Content: "请根据商品生成标题。", OperationID: "operation-1", TargetPlatform: "shein"}
+	key := uuid.NewString()
+	var admitted []aiworkbench.Message
+	command, _, err := store.AppendUser(ctx, scope, conversation.ID, key, input,
+		func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
+			admitted = history
+			plan, err := testPlanPreparer(history, invocationID)
+			plan.ProductTaskContext = true
+			return plan, err
+		})
+	require.NoError(t, err)
+	require.Len(t, admitted, 1)
+	require.EqualValues(t, 2, command.SourceSequence)
+	require.Equal(t, command.UserMessageID, admitted[0].ID)
+
+	require.NoError(t, store.OpenOwnIntake(ctx, scope, conversation.ID, uuid.NewString()))
+	recovered, _, err := store.HistoryForCommand(ctx, scope, key)
+	require.NoError(t, err)
+	require.Equal(t, admitted, recovered)
+}

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/stretchr/testify/require"
 )
@@ -36,6 +38,8 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	media := productsourcing.SourceMedia{Storage: &ownIntakeFixtureMedia{objects: map[string]s3.ImmutableObjectPut{}},
 		Authorization: titleListingAuth{collection.Scope{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}}}
 	chat.ownIntake = fixture.collections.WithMedia(media)
+	fixture.listing.Approvals.WithUploadedOriginals(media.ReadUploadedOriginal, fixture.imageSources.RequireCurrentUploadedOriginal)
+	fixture.listing.MatchesUploadedOriginal = media.MatchesPublishedReference
 	upload := func(red uint8) collection.MediaImage {
 		t.Helper()
 		imageData := image.NewNRGBA(image.Rect(0, 0, 8, 8))
@@ -47,7 +51,7 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		require.NoError(t, err)
 		return result
 	}
-	picture, variantPic := upload(20), upload(40)
+	picture, variantPic, detailPic := upload(20), upload(40), upload(60)
 	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	selection := aiworkbench.ScopeSelection{Kind: "general"}
 	_, confirmation, err := chat.scopes.reader.Preview(fixture.ctx, scope, selection)
@@ -88,15 +92,16 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	opened := call(http.MethodPost, intakes, message, nil, http.StatusOK)
 	require.JSONEq(t, string(opened), string(call(http.MethodPost, intakes, message, nil, http.StatusOK)))
 
-	stock := 0
+	stock := 100
 	command := collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{
-		Title: "Intake fixture tray", Images: []string{picture.URL},
+		Title: "Intake fixture tray", Images: []string{picture.URL, detailPic.URL},
 		Variants: []collection.OwnVariant{{SourceID: uuid.NewString(), SKU: "TRAY-01", Currency: "USD", Price: 9.90, Stock: &stock, Images: []string{variantPic.URL}}},
 	}}
 	raw, err := json.Marshal(command)
 	require.NoError(t, err)
 	input := ownIntakeInput{Command: raw, Images: []collection.OwnIntakeImage{
 		{Hash: picture.Hash, Bytes: picture.Bytes, URL: picture.URL}, {Hash: variantPic.Hash, Bytes: variantPic.Bytes, URL: variantPic.URL},
+		{Hash: detailPic.Hash, Bytes: detailPic.Bytes, URL: detailPic.URL},
 	}}
 	wrong := input
 	wrong.Images = wrong.Images[:1]
@@ -118,7 +123,7 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	product, err := fixture.collections.ReadItem(fixture.ctx, result.ItemID)
 	require.NoError(t, err)
 	require.Equal(t, command.Product.Title, product.Product.Title)
-	require.Len(t, product.Product.Images, 1)
+	require.Len(t, product.Product.Images, 2)
 	require.Equal(t, picture.URL, product.Product.Images[0].URL)
 	require.Len(t, product.Product.Variants, 1)
 	require.Len(t, product.Product.Variants[0].Images, 1)
@@ -139,13 +144,33 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.Equal(t, result.ItemID, listing.ItemID)
 	source, err := fixture.listing.Source(fixture.ctx, listing.SourceID)
 	require.NoError(t, err)
-	require.Len(t, source.Images, 2)
+	require.Len(t, source.Images, 3)
 	require.Equal(t, picture.URL, source.Images[0].URL)
-	require.Equal(t, variantPic.URL, source.Images[1].URL)
+	require.Equal(t, detailPic.URL, source.Images[1].URL)
+	require.Equal(t, variantPic.URL, source.Images[2].URL)
+	v := strconv.FormatUint(product.Item.Source.Version, 10)
+	call(http.MethodPost, listinghttp.ListingBasePath+"/images/approve", uuid.NewString(), map[string]any{
+		"uploadedOriginals": true,
+		"selection": map[string]any{"itemId": listing.SourceID, "originalPublicationId": product.Item.Source.PublicationID,
+			"originalSnapshotVersion": v, "effectiveCatalogVersion": v, "targetPlatform": "product"},
+		"images": []asset.SourceImageChoice{{ID: source.Images[0].ID, Role: asset.RoleMain},
+			{ID: source.Images[1].ID, Role: asset.RoleGallery}, {ID: source.Images[2].ID, Role: asset.RoleGallery}},
+	}, http.StatusOK)
+	inventory, err := fixture.listing.Assets.GetApprovedInventory(fixture.ctx, asset.InventoryScope{
+		TenantID: scope.OrganizationID, ProductKey: product.Item.Source.ProductKey, TargetPlatform: "product",
+		SourceSnapshotVersion: product.Item.Source.Version,
+	})
+	require.NoError(t, err)
+	ids := make(map[string]string, len(inventory.Assets))
+	for _, approved := range inventory.Assets {
+		ids[approved.URL] = approved.ID
+	}
+	require.Len(t, ids, 3)
 	require.Zero(t, fixture.shop.drafts, "product save and transfer must not create a Shopify draft")
 
 	target := record.TargetInput{SourceID: listing.SourceID, StoreID: bind.StoreID, EffectiveVersion: product.Item.Source.Version,
-		Shopify: &shopify.Input{Currency: "USD", Prices: []string{"9.90"}}}
+		Shopify: &shopify.Input{Currency: "USD", Prices: []string{"9.90"},
+			ImageIDs: []string{ids[picture.URL], ids[detailPic.URL], ids[variantPic.URL]}, VariantImageIDs: []string{ids[variantPic.URL]}}}
 	call(http.MethodPost, listingPath+"/target", uuid.NewString(), target, http.StatusOK)
 	plan := preparation.UploadPlanInput{PreparationID: listing.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID,
 		SourceIDs: []string{listing.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
@@ -170,6 +195,12 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.Equal(t, 1, fixture.shop.drafts)
 	require.Equal(t, command.Product.Title, fixture.shop.observedDraft.Title)
 	require.Equal(t, "TRAY-01", fixture.shop.observedDraft.Variants[0].SKU)
+	require.Equal(t, "9.90", fixture.shop.observedDraft.Variants[0].Price)
+	require.Len(t, fixture.shop.observedDraft.Images, 3)
+	require.Equal(t, picture.URL, fixture.shop.observedDraft.Images[0].URL)
+	require.Equal(t, detailPic.URL, fixture.shop.observedDraft.Images[1].URL)
+	require.Equal(t, variantPic.URL, fixture.shop.observedDraft.Images[2].URL)
+	require.Equal(t, 3, fixture.shop.observedDraft.Variants[0].ImageIndex)
 	require.Zero(t, fixture.shop.publishes)
 
 	confirm := listingapp.ShopifyChannelInput{SourceID: listing.SourceID, StoreID: bind.StoreID, ReceiptID: processed.ResultReference}

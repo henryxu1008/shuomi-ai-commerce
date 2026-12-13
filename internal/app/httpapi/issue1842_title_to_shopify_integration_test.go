@@ -27,6 +27,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
 	effectsstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
+	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
@@ -64,15 +65,16 @@ func isTitleToShopifyFixture(t *testing.T) bool {
 }
 
 type titleToShopifyFixture struct {
-	ctx         context.Context
-	ownerDB     *gorm.DB
-	listing     *listingapp.Application
-	worker      listingapp.OperationActivities
-	collections *collection.Service
-	revocation  *revocableOwnProductReader
-	snapshots   *titleListingSnapshots
-	shop        *titleListingStore
-	kernel      *titleListingKernel
+	ctx          context.Context
+	ownerDB      *gorm.DB
+	listing      *listingapp.Application
+	worker       listingapp.OperationActivities
+	collections  *collection.Service
+	revocation   *revocableOwnProductReader
+	snapshots    *titleListingSnapshots
+	shop         *titleListingStore
+	kernel       *titleListingKernel
+	imageSources listingapp.SourceImageReader
 }
 
 type titleListingSnapshots struct {
@@ -149,7 +151,14 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	shop := &titleListingStore{binding: binding, window: storeapp.ShopifyChannelWindow{Channel: wire.OnlineStorePublication{
 		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
 	unused := titleListingUnused{}
-	inventory := titleListingAssets{}
+	var inventory record.ApprovedAssetReader = titleListingAssets{}
+	var approvals *asset.SourceApprovalService
+	selections := listingapp.SourceImageReader{Sources: sources, Products: effective, Authorization: authority}
+	if isChatOwnIntakeFixture(t) {
+		require.NoError(t, assetstore.InstallSourceApprovalSchema(ownerDB))
+		inventory, approvals, err = composeSourceApprovals(ownerDB, selections)
+		require.NoError(t, err)
+	}
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{Sources: sources, Products: effective, Assets: inventory, Rules: unused,
 		Records: targets, Authorization: authority, Stores: unused, ShopifyStores: shop, Images: unused, Kernel: channelKernel, Intents: official, Receipts: official})
 	require.NoError(t, err)
@@ -164,7 +173,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	plansRepo, err := prepstore.NewUploadPlanRepository(ctx, db)
 	require.NoError(t, err)
 	listing := &listingapp.Application{ShopifyChannel: service, Preparations: preparations, Sources: sources, Operations: operations, Authorization: authority,
-		Products: effective, Records: targets, TargetMerchants: shop, Uploader: uploader, PublicationReceipts: official}
+		Products: effective, Records: targets, TargetMerchants: shop, Uploader: uploader, PublicationReceipts: official, Assets: inventory, Approvals: approvals}
 	listing.Targets, err = record.NewTargetService(record.TargetDependencies{ShopifyStores: shop, Sources: sources, Products: effective, Assets: inventory,
 		Rules: unused, Records: targets, Images: unused, Authorizer: authority})
 	require.NoError(t, err)
@@ -183,7 +192,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	chat.listingReferences = true
 	chat.attachMessageListings(ctx, chatDB, collections, listing)
 	require.NotNil(t, chat.messageListings)
-	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, revocation: revocation, snapshots: snapshots, shop: shop, kernel: channelKernel}
+	return &titleToShopifyFixture{ctx: ctx, ownerDB: ownerDB, listing: listing, worker: worker, collections: collections, revocation: revocation, snapshots: snapshots, shop: shop, kernel: channelKernel, imageSources: selections}
 }
 
 func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
@@ -197,7 +206,8 @@ func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 	for _, r := range all {
 		if r.Path == listinghttp.ListingBasePath+"/upload-plans/:plan_id/preview" ||
 			r.Path == listinghttp.ListingBasePath+"/shopify-channel/preview" ||
-			r.Path == listinghttp.ListingBasePath+"/target-rules" || r.Path == listinghttp.ListingBasePath+"/sources/:source_id/targets/:store_id" {
+			r.Path == listinghttp.ListingBasePath+"/target-rules" || r.Path == listinghttp.ListingBasePath+"/sources/:source_id/targets/:store_id" ||
+			f.listing.Approvals != nil && r.Path == listinghttp.ListingBasePath+"/images/approve" {
 			selected = append(selected, r)
 		}
 	}

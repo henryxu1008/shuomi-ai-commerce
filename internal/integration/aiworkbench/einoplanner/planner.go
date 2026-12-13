@@ -168,22 +168,23 @@ func Prepare(request Request) (Prepared, error) {
 	var total int
 	var previous uint64
 	if request.RequireFullHistory && request.HistoryStartSequence != 0 {
-		if request.History[0].Sequence != request.HistoryStartSequence {
+		if request.History[0].Sequence != request.HistoryStartSequence || request.History[0].HistorySequence() == 0 {
 			return Prepared{}, aicapability.ErrTextInputLimit
 		}
-		previous = request.HistoryStartSequence - 1
+		previous = request.History[0].HistorySequence() - 1
 	}
 	for index, message := range request.History {
-		if !identifier.MatchString(message.ID) || message.Sequence <= previous ||
+		sequence := message.HistorySequence()
+		if !identifier.MatchString(message.ID) || sequence <= previous ||
 			(message.Author != aiworkbench.AuthorUser && message.Author != aiworkbench.AuthorAssistant) ||
 			message.Content == "" || !utf8.ValidString(message.Content) ||
 			len(message.Content) > 16<<10 || message.Author == aiworkbench.AuthorUser && len(message.Content) > 8<<10 {
 			return Prepared{}, aiworkbench.ErrInvalid
 		}
-		if (fullFacts || request.RequireFullHistory) && message.Sequence != previous+1 {
+		if (fullFacts || request.RequireFullHistory) && sequence != previous+1 {
 			return Prepared{}, aicapability.ErrTextInputLimit
 		}
-		previous = message.Sequence
+		previous = sequence
 		total += len(message.Content)
 		if fullFacts && total > 64<<10 {
 			return Prepared{}, aicapability.ErrTextInputLimit
@@ -319,7 +320,7 @@ func prepareRecentHistory(request Request, productContext bool, checkGeneration 
 	for start >= 2 && history[start-2].Author == aiworkbench.AuthorUser && history[start-1].Author == aiworkbench.AuthorAssistant {
 		start -= 2
 	}
-	if start == 0 && (!productContext || history[0].Sequence == 1) {
+	if start == 0 && (!productContext || history[0].HistorySequence() == 1) {
 		start += 2
 	}
 	for ; start < last; start += 2 {
