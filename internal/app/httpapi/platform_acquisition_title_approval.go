@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 )
 
 func (m modelRoutePricingModule) serveBailianAcquisitionTitleApproval(c *gin.Context, id authidentity.AuthenticatedIdentity, action, key string, out gin.H) {
@@ -67,9 +68,20 @@ func (m modelRoutePricingModule) serveBailianAcquisitionTitleApproval(c *gin.Con
 		modelRouteFailure(c, err)
 		return
 	}
-	out["revision"], out["result"] = revision.ID, revision.Payload.BailianAcquisitionTitleApproval
-	if revision.Parent != d.NoRevision && action != "acquisition-title-approval" {
-		out["parentRevision"] = revision.Parent
+	approval := revision.Payload.BailianAcquisitionTitleApproval
+	out["revision"], out["result"] = revision.ID, approval
+	if action != "acquisition-title-approval" {
+		if approval.Enabled {
+			version := qualified.BailianAcquisitionTitleApprovalVersion(*approval)
+			if version == "" {
+				modelRouteFailure(c, d.ErrOutcomeUnknown)
+				return
+			}
+			out["targetVersion"] = version
+		}
+		if revision.Parent != d.NoRevision {
+			out["parentRevision"] = revision.Parent
+		}
 	}
 	c.JSON(http.StatusOK, out)
 }

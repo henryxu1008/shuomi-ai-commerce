@@ -53,32 +53,83 @@ export const currentStoreRouteChoiceApproval = z.strictObject({
  result:z.discriminatedUnion("enabled",[storeRouteChoiceApproval,inactiveStoreRouteChoiceApproval]),
  target:z.strictObject({version:approvalTargetVersion,approval:storeRouteChoiceApproval}).nullable(),
 });
-const storeRouteChoicePublication = z.strictObject({
+const purposePublication = z.strictObject({
  expectedRevision:routeFact,expectedTargetVersion:approvalTargetVersion,enabled:z.literal(true),
 });
-const storeRouteChoiceWithdrawal = z.strictObject({
+const purposeWithdrawal = z.strictObject({
  expectedRevision:routeFact.refine(value=>value!=="NONE"),enabled:z.literal(false),
 });
-export const storeRouteChoiceApprovalConfirmation = z.discriminatedUnion("enabled",[
- storeRouteChoicePublication,storeRouteChoiceWithdrawal,
+export const purposeApprovalConfirmation = z.discriminatedUnion("enabled",[
+ purposePublication,purposeWithdrawal,
 ]);
 export const publishStoreRouteChoiceApproval = z.discriminatedUnion("enabled",[
- storeRouteChoicePublication.extend({expectedMemberId:routeFact}),storeRouteChoiceWithdrawal.extend({expectedMemberId:routeFact}),
+ purposePublication.extend({expectedMemberId:routeFact}),purposeWithdrawal.extend({expectedMemberId:routeFact}),
 ]);
-const storeRouteChoicePublicationReceipt = z.strictObject({
+const purposePublicationReceipt = z.strictObject({
  ...receipt,revision:routeFact,targetVersion:approvalTargetVersion,result:storeRouteChoiceApproval,
 });
-const storeRouteChoiceWithdrawalReceipt = z.strictObject({
- ...receipt,revision:routeFact,parentRevision:storeRouteChoiceWithdrawal.shape.expectedRevision,result:inactiveStoreRouteChoiceApproval,
+const purposeWithdrawalReceipt = z.strictObject({
+ ...receipt,revision:routeFact,parentRevision:purposeWithdrawal.shape.expectedRevision,result:inactiveStoreRouteChoiceApproval,
 });
-export const storeRouteChoiceApprovalReceipt = z.union([storeRouteChoicePublicationReceipt,storeRouteChoiceWithdrawalReceipt]);
+export const storeRouteChoiceApprovalReceipt = z.union([purposePublicationReceipt,purposeWithdrawalReceipt]);
 export function matchesStoreRouteChoiceApprovalReceipt(
  result:z.infer<typeof storeRouteChoiceApprovalReceipt>,
- confirmation:z.infer<typeof storeRouteChoiceApprovalConfirmation>,
+ confirmation:z.infer<typeof purposeApprovalConfirmation>,
 ) {
  return confirmation.enabled
   ? "targetVersion" in result&&result.targetVersion===confirmation.expectedTargetVersion
   : "parentRevision" in result&&result.parentRevision===confirmation.expectedRevision;
+}
+
+export const acquisitionTitleApprovalPath = "/platform-acquisition-title";
+
+const activeAcquisitionTitle = z.strictObject({
+ enabled:z.literal(true),organizationId:routeFact,validUntil:z.iso.datetime({offset:true}),priceVersion:routeFact,
+});
+const inactiveAcquisitionTitle = z.strictObject({enabled:z.literal(false),organizationId:z.union([routeFact,z.literal("")])});
+const acquisitionTitle = z.discriminatedUnion("enabled",[activeAcquisitionTitle,inactiveAcquisitionTitle]);
+
+// The native record includes payment policy and the complete frozen profile.
+// Project only the facts the browser needs to identify and confirm the approval.
+const nativeActiveAcquisitionTitle = z.object({
+ enabled:z.literal(true),organizationId:routeFact,operation:z.literal("product.content.decision"),
+ contextKind:z.literal("acquisition"),targetLanguage:z.literal("en-US"),titleOnly:z.literal(true),
+ profile:z.object({ProviderID:z.literal("bailian"),ModelID:z.literal("qwen4-max"),AdapterPolicyVersion:z.literal("bailian-responses-native-title-v1"),
+  OfficialTariff:z.object({priceVersion:routeFact})}),
+ validUntil:z.iso.datetime({offset:true}),
+}).transform(({enabled,organizationId,profile,validUntil})=>({enabled,organizationId,validUntil,priceVersion:profile.OfficialTariff.priceVersion}));
+const nativeInactiveAcquisitionTitle = z.object(inactiveAcquisitionTitle.shape);
+const nativeAcquisitionTitle = z.discriminatedUnion("enabled",[nativeActiveAcquisitionTitle,nativeInactiveAcquisitionTitle]);
+export const currentAcquisitionTitleApproval = z.strictObject({...context,revision:routeFact,result:acquisitionTitle,
+ target:z.strictObject({version:approvalTargetVersion,approval:activeAcquisitionTitle}).nullable(),
+});
+const nativeCurrentAcquisitionTitleApproval = currentAcquisitionTitleApproval.extend({
+ result:nativeAcquisitionTitle,target:z.strictObject({version:approvalTargetVersion,approval:nativeActiveAcquisitionTitle}).nullable(),
+});
+
+export const publishAcquisitionTitleApproval = z.discriminatedUnion("enabled",[
+ purposePublication.extend({expectedMemberId:routeFact}),purposeWithdrawal.extend({expectedMemberId:routeFact}),
+]);
+const titleApprovalParent = purposeWithdrawal.shape.expectedRevision;
+const titlePublishReceipt = z.strictObject({...receipt,revision:titleApprovalParent,parentRevision:titleApprovalParent.optional(),
+ targetVersion:approvalTargetVersion,result:activeAcquisitionTitle,
+});
+const titleWithdrawReceipt = z.strictObject({...receipt,revision:titleApprovalParent,parentRevision:titleApprovalParent,
+ result:inactiveAcquisitionTitle,
+});
+export const acquisitionTitleApprovalReceipt = z.union([titlePublishReceipt,titleWithdrawReceipt]);
+const nativeAcquisitionTitleApprovalReceipt = z.union([
+ titlePublishReceipt.extend({result:nativeActiveAcquisitionTitle}),
+ titleWithdrawReceipt.extend({result:nativeInactiveAcquisitionTitle}),
+]);
+
+export function matchesAcquisitionTitleApprovalReceipt(
+ result:z.infer<typeof acquisitionTitleApprovalReceipt>,
+ confirmation:z.infer<typeof purposeApprovalConfirmation>,
+) {
+ return (result.parentRevision??"NONE")===confirmation.expectedRevision && (confirmation.enabled
+  ? "targetVersion" in result&&result.targetVersion===confirmation.expectedTargetVersion
+  : !result.result.enabled);
 }
 
 const platformCredential = z.union(credentialInput.options.map(option=>option.extend({expectedMemberId:routeFact})));
@@ -152,6 +203,12 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (get && length === 2) return {output:currentTextChoice};
   if (post && length === 3 && second === "select") return {input:selectTextChoice,output:textChoiceReceipt};
   if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:textChoiceReceipt,receiptKey:third};
+ }
+ if ("/"+family === acquisitionTitleApprovalPath) {
+  if (get && length===1) return {output:currentAcquisitionTitleApproval,nativeOutput:nativeCurrentAcquisitionTitleApproval};
+  if (post && length===2 && first==="publish") return {input:publishAcquisitionTitleApproval,output:acquisitionTitleApprovalReceipt,nativeOutput:nativeAcquisitionTitleApprovalReceipt};
+  if (get && length===3 && first==="receipts" && routeFact.safeParse(second).success)
+   return {output:acquisitionTitleApprovalReceipt,nativeOutput:nativeAcquisitionTitleApprovalReceipt,receiptKey:second};
  }
  if ("/"+family === storeRouteChoiceApprovalPath) {
   if (get && length===1) return {output:currentStoreRouteChoiceApproval};

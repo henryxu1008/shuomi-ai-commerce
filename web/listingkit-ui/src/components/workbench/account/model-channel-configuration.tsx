@@ -7,8 +7,9 @@ import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
- storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,storeRouteChoiceApprovalConfirmation,storeRouteChoiceApprovalReceipt,
- matchesStoreRouteChoiceApprovalReceipt} from "@/lib/contracts/platform-model-channels";
+ storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,purposeApprovalConfirmation,storeRouteChoiceApprovalReceipt,
+ matchesStoreRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,currentAcquisitionTitleApproval,acquisitionTitleApprovalReceipt,
+ matchesAcquisitionTitleApprovalReceipt} from "@/lib/contracts/platform-model-channels";
 import {openAIQueryModel} from "@/lib/contracts/channel-credentials";
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
@@ -17,7 +18,7 @@ import {BailianVerification} from "./bailian-verification";
 import styles from "./model-route-pricing.module.css";
 
 const intentSchema=z.strictObject({
- key:z.uuid(),receiptPath:z.string().max(260),approval:storeRouteChoiceApprovalConfirmation.optional(),
+ key:z.uuid(),receiptPath:z.string().max(260),approval:purposeApprovalConfirmation.optional(),
 });
 const operationLabels:Record<string,string>={
  aiworkbench_chat_plan:"硕米 Chat",
@@ -45,6 +46,7 @@ const explanation:Record<string,string>={
 function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(receiptPath:string,result:unknown)=>Promise<unknown>,family:string,
  needsConfiguration="渠道暂不可选，请重新读取状态并查看原因。") {
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["channel-configuration",family,member],intentSchema,{storage:"session"});
+ const titleApproval=family==="acquisition-title-approval";
  const active=useRef<AbortController|null>(null);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState("");
@@ -52,6 +54,7 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
  async function run(intent:z.infer<typeof intentSchema>,path:string,body?:unknown) {
   const endpoint=selectionEndpoint(path.slice(1).split("/"),body===undefined?"GET":"POST");
   if(!endpoint||active.current||body===undefined&&endpoint.receiptKey!==intent.key)return;
+  if(titleApproval&&(!intent.approval||intent.receiptPath!==acquisitionTitleApprovalPath+"/receipts/"+intent.key))return;
   const controller=new AbortController();
   active.current=controller;
   setBusy(true);
@@ -63,8 +66,10 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
    });
    if(controller.signal.aborted)return;
    if(intent.approval){
-    const receipt=storeRouteChoiceApprovalReceipt.parse(result);
-    if(receipt.requestKey!==intent.key||!matchesStoreRouteChoiceApprovalReceipt(receipt,intent.approval))
+    const matches=titleApproval
+     ? matchesAcquisitionTitleApprovalReceipt(acquisitionTitleApprovalReceipt.parse(result),intent.approval)
+     : matchesStoreRouteChoiceApprovalReceipt(storeRouteChoiceApprovalReceipt.parse(result),intent.approval);
+    if((result as {requestKey:string}).requestKey!==intent.key||!matches)
      throw new ModelRouteError("OUTCOME_UNKNOWN");
    }
    pending.clear(intent);
@@ -88,7 +93,7 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
   if(!pending.ready||pending.error||pending.command||active.current||!member)return;
   try {
    const key=crypto.randomUUID();
-   const approval=path===storeRouteChoiceApprovalPath+"/publish"?storeRouteChoiceApprovalConfirmation.parse(body):undefined;
+   const approval=path===storeRouteChoiceApprovalPath+"/publish"||titleApproval?purposeApprovalConfirmation.parse(body):undefined;
    const intent={key,receiptPath:receiptPrefix+key,approval};
    pending.persist(intent);
    return run(intent,path,{...body,expectedMemberId:member});
@@ -175,6 +180,80 @@ export function PlatformStoreRouteChoiceApproval({scope,member,organizationName,
      void command.send(path+"/publish",path+"/receipts/",input);
      setConfirmation(undefined);
     }}>{confirmation.action==="publish"?"确认发布":"确认撤回"}</Button>
+   </div>
+  </AccountDialog>}
+ </Card>;
+}
+
+export function PlatformAcquisitionTitleApproval({scope,member,organizationName,canPublish,disabled}:{
+ scope:ModelRouteScope;member:string;organizationName:string;canPublish:boolean;disabled:boolean;
+}) {
+ const path=acquisitionTitleApprovalPath;
+ const current=useQuery({
+  queryKey:["model-services",scope,"acquisition-title-approval"],
+  queryFn:({signal})=>modelRouteRequest(scope,path,currentAcquisitionTitleApproval,{signal}),
+  retry:false,gcTime:0,
+ });
+ type Approval=Extract<z.infer<typeof currentAcquisitionTitleApproval>["result"],{enabled:true}>;
+ type Confirmation=z.infer<typeof purposeApprovalConfirmation>;
+ const [confirmation,setConfirmation]=useState<{approval:Approval;command:Confirmation}>();
+ const [receipt,setReceipt]=useState<z.infer<typeof acquisitionTitleApprovalReceipt>>();
+ const publishButton=useRef<HTMLButtonElement>(null);
+ const withdrawButton=useRef<HTMLButtonElement>(null);
+ const command=useConfigurationCommand(scope,member,async(_path,result)=>{
+  setReceipt(acquisitionTitleApprovalReceipt.parse(result));
+  const refreshed=await current.refetch();
+  if(refreshed.error)throw refreshed.error;
+ },"acquisition-title-approval","标题批准条件已变化，请重新读取。");
+ const view=current.isError?undefined:current.data;
+ const target=view?.target;
+ const active=view?.result.enabled?view.result:undefined;
+ const expected=confirmation?.command;
+ const stale=expected&&(expected.expectedRevision!==view?.revision||
+  expected.enabled&&expected.expectedTargetVersion!==target?.version);
+ const blocked=disabled||!member||command.blocked||current.isFetching||!view;
+ const organization=(id:string)=>id===scope.organizationId?organizationName:id;
+ const expiry=(value:string)=>new Intl.DateTimeFormat("zh-CN",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Shanghai"}).format(new Date(value));
+
+ return <Card className={styles.panel} aria-label="商品标题用途批准">
+  <h2>商品标题用途批准</h2>
+  <p>适用于普通 Chat 生成采集商品的英文标题。发布后仍需单独启用 Chat，生成结果沿用人工审核。</p>
+  {current.isError?<p role="alert">暂时无法读取标题批准状态。</p>:!view?<p role="status">正在读取标题批准…</p>:
+   <p>{active?(`当前批准适用企业：${organization(active.organizationId)}`):
+    view.revision==="NONE"?"尚未发布标题批准。":"当前标题批准已撤回。"}</p>}
+  {view&&<p>{target?`待发布企业：${organization(target.approval.organizationId)}`:"平台尚未配置可发布的标题用途。"}</p>}
+  <div className={styles.actions}>
+   <Button variant="outline" disabled={disabled||current.isFetching} onClick={()=>void current.refetch()}>重新读取标题批准</Button>
+   {canPublish&&target&&view&&<Button ref={publishButton} disabled={blocked} onClick={()=>setConfirmation({
+    approval:target.approval,command:{enabled:true,expectedRevision:view.revision,expectedTargetVersion:target.version},
+   })}>发布标题批准</Button>}
+   {canPublish&&active&&view&&<Button ref={withdrawButton} variant="outline" disabled={blocked} onClick={()=>setConfirmation({
+    approval:active,command:{enabled:false,expectedRevision:view.revision},
+   })}>撤回标题批准</Button>}
+   {command.hasPending&&<Button disabled={disabled||command.busy} onClick={command.verify}>查询本次标题批准结果</Button>}
+  </div>
+  {command.message&&<p role="status">{command.message}</p>}
+  {receipt&&<section aria-label="本次标题批准回执">
+   <h3>{receipt.result.enabled?"标题批准发布回执":"标题批准撤回回执"}</h3>
+   <dl><dt>适用企业</dt><dd>{organization(receipt.result.organizationId)}</dd>
+    <dt>批准版本</dt><dd className="break-all">{receipt.revision}</dd>
+    <dt>请求编号</dt><dd className="break-all">{receipt.requestKey}</dd></dl>
+  </section>}
+  {confirmation&&<AccountDialog title={confirmation.command.enabled?"确认发布标题批准":"确认撤回标题批准"}
+   onClose={()=>setConfirmation(undefined)} returnFocusRef={confirmation.command.enabled?publishButton:withdrawButton}>
+   {!confirmation.command.enabled&&<p>撤回后停止新的标题生成请求，已有任务和审核结果仍可查询。</p>}
+   <dl><dt>适用企业</dt><dd>{organization(confirmation.approval.organizationId)}</dd>
+    <dt>用途</dt><dd>普通 Chat 生成采集商品英文标题</dd>
+    <dt>模型</dt><dd>北京百炼 Qwen4-Max</dd>
+    <dt>参考价版本</dt><dd className="break-all">{confirmation.approval.priceVersion}</dd>
+    <dt>有效期至（北京时间）</dt><dd><time dateTime={confirmation.approval.validUntil}>{expiry(confirmation.approval.validUntil)}</time></dd></dl>
+   {stale&&<p role="alert">标题用途或当前批准已更新，请重新确认。</p>}
+   <div className={styles.actions}>
+    <Button variant="outline" onClick={()=>setConfirmation(undefined)}>取消</Button>
+    <Button disabled={!canPublish||blocked||!!stale} onClick={()=>{
+     void command.send(path+"/publish",path+"/receipts/",confirmation.command);
+     setConfirmation(undefined);
+    }}>{confirmation.command.enabled?"确认发布标题批准":"确认撤回标题批准"}</Button>
    </div>
   </AccountDialog>}
  </Card>;

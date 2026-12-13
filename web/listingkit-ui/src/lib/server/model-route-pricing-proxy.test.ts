@@ -336,3 +336,56 @@ it("withdraws only the confirmed approval and reads the original withdrawal rece
  fetch.mockResolvedValueOnce(Response.json(response));
  expect(await (await proxy(request(undefined,{},purposePath+"/receipts/original","GET"))).json()).toEqual(response);
 });
+
+it("projects and binds acquisition title approval receipts without exposing credentials or payment policy", async () => {
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const path="/platform-acquisition-title",version="a".repeat(64);
+ const nativeApproval={
+  enabled:true,organizationId:"approved-enterprise",operation:"product.content.decision",contextKind:"acquisition",
+  targetLanguage:"en-US",titleOnly:true,validUntil:"2027-01-01T00:00:00Z",
+  profile:{ProviderID:"bailian",ModelID:"qwen4-max",AdapterPolicyVersion:"bailian-responses-native-title-v1",
+   CredentialVersion:"unused-credential",EndpointIdentityDigest:"unused-endpoint",OfficialTariff:{priceVersion:"title-price"}},
+  sendPolicy:{account:"unused-payer"},
+ };
+ const summary={enabled:true,organizationId:nativeApproval.organizationId,validUntil:nativeApproval.validUntil,priceVersion:"title-price"};
+ const inactive={enabled:false,organizationId:""};
+ const confirmed={expectedRevision:"NONE",expectedMemberId:"member",enabled:true,expectedTargetVersion:version};
+ const origin={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"title-revision"};
+ const receipt={...origin,targetVersion:version,result:nativeApproval};
+ const proxy=(req:Request)=>proxyModelRoutePricing(req,"token","maintainer");
+
+ fetch.mockResolvedValueOnce(Response.json({organizationId:"org-a",revision:"NONE",
+  result:{...inactive,profile:{},sendPolicy:{}},target:{version,approval:nativeApproval}}));
+ expect(await (await proxy(request(undefined,{},path,"GET"))).json()).toEqual({
+  organizationId:"org-a",revision:"NONE",result:inactive,target:{version,approval:summary},
+ });
+ expect((await proxy(request(confirmed,{Origin:"https://other.test"},path+"/publish"))).status).toBe(403);
+ expect((await proxy(request(confirmed,{purpose:"prefetch"},path+"/publish"))).status).toBe(403);
+ expect((await proxy(request({...confirmed,profile:nativeApproval}, {},path+"/publish"))).status).toBe(400);
+ expect(fetch).toHaveBeenCalledTimes(1);
+
+ fetch.mockResolvedValueOnce(Response.json({code:"NEEDS_CONFIGURATION"},{status:409}));
+ const refused=await proxy(request(confirmed,{},path+"/publish"));
+ expect(refused.status).toBe(409);
+ expect(await refused.json()).toEqual({code:"NEEDS_CONFIGURATION"});
+ fetch.mockResolvedValueOnce(Response.json({...receipt,targetVersion:"b".repeat(64)}));
+ expect(await (await proxy(request(confirmed,{},path+"/publish"))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect(await (await proxy(request(confirmed,{},path+"/publish"))).json()).toEqual({...receipt,result:summary});
+
+ fetch.mockResolvedValueOnce(Response.json({...receipt,actorId:"another-actor"}));
+ expect((await proxy(request(undefined,{},path+"/receipts/original","GET"))).status).toBe(502);
+ fetch.mockResolvedValueOnce(Response.json({...receipt,requestKey:"another-key"}));
+ expect((await proxy(request(undefined,{},path+"/receipts/original","GET"))).status).toBe(502);
+ fetch.mockResolvedValueOnce(Response.json({...receipt,organizationId:"other-org"}));
+ expect((await proxy(request(undefined,{},path+"/receipts/original","GET"))).status).toBe(502);
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect(await (await proxy(request(undefined,{},path+"/receipts/original","GET"))).json()).toEqual({...receipt,result:summary});
+
+ const withdrawal={expectedRevision:"title-revision",expectedMemberId:"member",enabled:false};
+ const withdrawn={...origin,revision:"title-withdrawn",parentRevision:"title-revision",result:{enabled:false,organizationId:"approved-enterprise"}};
+ fetch.mockResolvedValueOnce(Response.json({...withdrawn,parentRevision:"different-title"}));
+ expect(await (await proxy(request(withdrawal,{},path+"/publish"))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json(withdrawn));
+ expect(await (await proxy(request(withdrawal,{},path+"/publish"))).json()).toEqual(withdrawn);
+});

@@ -2,7 +2,8 @@ import {z} from "zod";
 import {publicSearchEndpoint} from "../contracts/web-search";
 import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,matchesStoreRouteChoiceApprovalReceipt,
  publishStoreRouteChoiceApproval,selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,
- storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt} from "../contracts/platform-model-channels";
+ storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,acquisitionTitleApprovalReceipt,
+ matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -21,12 +22,13 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const managed=family==="managed-channels"?managedChannelRoute(path,request.method):null;
  const flow=selectionEndpoint(parts,request.method);
  const purposeApproval="/"+family===storeRouteChoiceApprovalPath;
+ const titleApproval="/"+family===acquisitionTitleApprovalPath;
  const publicSearch=publicSearchEndpoint(parts,request.method);
  const fxControl=platform&&write&&parts.length===3&&op==="automatic-fx"&&["start","prepare"].includes(parts[2]),uncertain=publish||fxControl||!!flow?.input||!!managed?.input||!!publicSearch?.input;
  const modelQuery=credentials&&write&&parts.length===3&&parts[2]==="model-query"&&routeFact.safeParse(parts[1]).success;
  let output:z.ZodType;
  if(publicSearch)output=publicSearch.output;
- else if(flow)output=flow.output;
+ else if(flow)output=flow.nativeOutput??flow.output;
  else if(!path&&request.method==="GET")output=routeCapabilities;
  else if(managed)output=managed.output;
  else if(credentials){
@@ -60,7 +62,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   }else if(op!=="history"||url.searchParams.getAll(k).length!==1||(k==="cursor"?!routeFact.safeParse(v).success:k==="limit"?!/^[1-9][0-9]?$/.test(v)||Number(v)>50:true))return routeFailure(400,"INVALID");
  }
  if(write&&!hasTrustedSameOriginWrite(request))return routeFailure(403,"FORBIDDEN");
- if((modelQuery||write&&(purposeApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
+ if((modelQuery||write&&(purposeApproval||titleApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
  const cookies=(request.headers.get("cookie")??"").split(";").map(v=>v.trim()).filter(v=>v.startsWith(WORKBENCH_COOKIE_NAME+"="));let org="";
  try{if(cookies.length===1)org=decodeURIComponent(cookies[0].slice(WORKBENCH_COOKIE_NAME.length+1))}catch{}
  if(!routeFact.safeParse(org).success||org!==request.headers.get("X-Expected-Organization-ID"))return routeFailure(409,"ORGANIZATION_CONTEXT_CHANGED");
@@ -113,6 +115,9 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    }
    if(purposeApproval&&body&&!matchesStoreRouteChoiceApprovalReceipt(
     storeRouteChoiceApprovalReceipt.parse(parsed),publishStoreRouteChoiceApproval.parse(JSON.parse(body)),
+   ))throw new Error();
+   if(titleApproval&&body&&!matchesAcquisitionTitleApprovalReceipt(
+    acquisitionTitleApprovalReceipt.parse(parsed),publishAcquisitionTitleApproval.parse(JSON.parse(body)),
    ))throw new Error();
    if(body&&"reference" in parsed){
     const sent=JSON.parse(body);
