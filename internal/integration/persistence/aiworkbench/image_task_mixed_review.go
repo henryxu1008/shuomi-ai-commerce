@@ -90,7 +90,8 @@ func (s *Store) LastReviewedOriginalImageTask(ctx context.Context, scope aiworkb
 	err = s.db.WithContext(ctx).
 		Where("organization_id = ? AND owner_user_id = ? AND operation_id = ? AND product_key = ? AND source_kind = ?",
 			scope.OrganizationID, scope.ActorID, wanted.Input.Source.ItemID, wanted.ProductKey, imageTaskSourceKind).
-		Where("execution_request->>'version' = ? AND execution_request->>'memberId' = ?", aiworkbench.AutonomousImageTaskIntentVersion, wanted.MemberID).
+		Where("execution_request->>'version' IN ? AND execution_request->>'memberId' = ?",
+			[]string{aiworkbench.AutonomousImageTaskIntentVersion, aiworkbench.PurposeBoundImageTaskIntentVersion}, wanted.MemberID).
 		Where("execution_request#>'{input,source}' = CAST(? AS jsonb) AND execution_request#>>'{input,count}' = ?",
 			string(source), strconv.Itoa(wanted.Input.Count)).
 		Where("coalesce(execution_request->'style', 'null'::jsonb) = CAST(? AS jsonb) AND coalesce(execution_request#>>'{input,consent,brief}', '') = ?",

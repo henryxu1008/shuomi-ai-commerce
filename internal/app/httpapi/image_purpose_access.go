@@ -4,10 +4,12 @@ import (
 	"context"
 
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	zitadelruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
@@ -18,30 +20,77 @@ type imagePurposeConsumerAccess interface {
 	AuthorizeCurrentImagePurposePair(context.Context, string, d.ModelBindingReference, d.ModelBindingReference) error
 }
 
-func (m *modelRoutePricingModule) attachImagePurposeAccess(app *fullImageApplication, policies d.SharedCategoryReader) {
+func (m *modelRoutePricingModule) attachImagePurposeAccess(app *fullImageApplication, policies d.SharedCategoryReader) error {
+	consumer, ok := policies.(imagePurposeConsumerAccess)
+	if !ok {
+		if m != nil && app != nil && app.autonomous != nil {
+			app.autonomous.imagePurposes = m.services.Shared
+		}
+		return nil
+	}
 	if m == nil || m.services.Shared == nil || m.organizationResolver == nil ||
 		app == nil || app.executionDisabled || !app.platformDefaultEnabled || !app.deliveryTaskStartEnabled ||
 		app.delivery == nil || !app.delivery.BatchEnabled {
-		return
+		return aiworkbench.ErrUnavailable
 	}
 	runtime := app.autonomous
 	if !runtime.available() || runtime.authorizeDirectPlanning == nil ||
-		runtime.authorizePlanningWorker == nil || runtime.planningWorkerQueue == nil {
-		return
+		runtime.authorizePlanningWorker == nil || runtime.planningWorkerQueue == nil ||
+		runtime.sharedImagePlanningPolicy == nil {
+		return aiworkbench.ErrUnavailable
 	}
-	consumer, ok := policies.(imagePurposeConsumerAccess)
 	catalog, catalogOK := m.services.Shared.Catalog.(*qualified.SharedCatalog)
-	if !ok || !catalogOK || catalog == nil || catalog.Platform == nil {
-		return
+	if !catalogOK || catalog == nil || catalog.Platform == nil {
+		return aiworkbench.ErrUnavailable
 	}
 
-	// Keep the existing runtime catalog unmodified. This instance serves the
-	// authorized enterprise settings routes only.
+	// Settings and execution share the service. The authority underneath it
+	// verifies the two publications without calling the resolver.
 	configuredCatalog := *catalog
 	configuredCatalog.ImagePurposeAccess = consumer.AuthorizeCurrentImagePurposePair
 	service := *m.services.Shared
 	service.Catalog = &configuredCatalog
 	m.services.Shared = &service
+	runtime.imagePurposes = &service
+	runtime.imagePurposeConsumer = true
+	return nil
+}
+
+func (r *autonomousImageRuntime) checkNewImagePurposeRoutes(ctx context.Context, org, profileDigest string, fill imageagent.ImageRouteSelection, direct bool) (bool, error) {
+	if r.imagePurposes == nil {
+		return false, nil
+	}
+	if !r.imagePurposeConsumer {
+		selected, err := r.imagePurposes.HasImagePurposeSelections(ctx, org)
+		if err != nil || selected {
+			return false, aiworkbench.ErrUnavailable
+		}
+		return false, nil
+	}
+	if !direct {
+		return false, aiworkbench.ErrUnavailable
+	}
+	return true, r.checkImagePurposeRoutes(ctx, org, profileDigest, fill)
+}
+
+func (r *autonomousImageRuntime) checkImagePurposeRoutes(ctx context.Context, org, profileDigest string, fill imageagent.ImageRouteSelection) error {
+	if !r.imagePurposeConsumer || r.imagePurposes == nil || r.sharedImagePlanningPolicy == nil {
+		return aiworkbench.ErrUnavailable
+	}
+	pair, err := r.imagePurposes.ResolveImagePurposePair(ctx, org)
+	if err != nil || pair.Planning.Text == nil || pair.Planning.Reference.ID != d.PlatformProductImagePlanningDefaultBinding ||
+		pair.SingleFill.Reference.ID != d.PlatformGRSaiProductImageBinding ||
+		fill != (imageagent.ImageRouteSelection{BindingID: pair.SingleFill.Reference.ID, RevisionID: pair.SingleFill.ProfileVersion}) {
+		return aiworkbench.ErrUnavailable
+	}
+	profile := *pair.Planning.Text
+	// Use the same qualification version as SharedTextReader.
+	profile.RoutingPolicyVersion = pair.Planning.ProfileVersion
+	digest, err := profile.Digest()
+	if err != nil || !profile.BailianProductVisionProfile() || digest != profileDigest {
+		return aiworkbench.ErrUnavailable
+	}
+	return nil
 }
 
 func (m modelRoutePricingModule) reauthorizeImagePurposeChange(ctx context.Context, org, actor, member string) error {

@@ -236,8 +236,18 @@ func (s *SharedModelService) qualifyImagePurposeChange(ctx context.Context, tx C
 	return pair, nil
 }
 
-// ResolveImagePurposePair is used by the isolated consumer contract. Without an
-// exact currently qualified pair it never substitutes an unrelated image route.
+// HasImagePurposeSelections reads saved choices even when the consumer is
+// unavailable. A caller must not treat such a selection as a current grant.
+func (s *SharedModelService) HasImagePurposeSelections(ctx context.Context, org string) (bool, error) {
+	if s == nil || s.Repository == nil || !ValidFact(org, 128) {
+		return false, ErrUnavailable
+	}
+	old, _, err := readSharedSnapshot(ctx, s.Repository, Scope{OrganizationID: org, Capability: SharedModelCapability})
+	return len(old.ImagePurposes) != 0, err
+}
+
+// ResolveImagePurposePair requires a currently qualified pair and preserves
+// both explicitly saved selections and the platform's defaults.
 func (s *SharedModelService) ResolveImagePurposePair(ctx context.Context, org string) (ImagePurposePair, error) {
 	if s == nil || s.Repository == nil || !ValidFact(org, 128) {
 		return ImagePurposePair{}, ErrUnavailable

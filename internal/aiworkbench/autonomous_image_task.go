@@ -15,6 +15,9 @@ import (
 )
 
 const AutonomousImageTaskIntentVersion = "workbench-autonomous-product-image-v1"
+
+// Purpose-bound tasks require the enterprise purpose authority at every new send.
+const PurposeBoundImageTaskIntentVersion = "workbench-purpose-bound-product-image-v1"
 const ImagePlanningReceiptVersion = "workbench-product-image-plan-v1"
 
 // Consent is supplied on task start. New guided tasks authorize use of
