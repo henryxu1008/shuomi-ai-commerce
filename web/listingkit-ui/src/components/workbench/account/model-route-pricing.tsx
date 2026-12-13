@@ -18,7 +18,7 @@ import styles from "./model-route-pricing.module.css";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration,PlatformStoreRouteChoiceApproval,type PlatformTextPriceTarget} from "./model-channel-configuration";
+import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformAcquisitionTitleApproval,PlatformChannelConfiguration,PlatformStoreRouteChoiceApproval,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 const defaults:RouteInput["selection"]={schemaVersion:1,unitVersion:"ai-micropoint-v1",defaultChannel:"openai-direct",text:{id:"openai-mini",version:"approved-default-v1"},image:{id:"openai-flare",version:"approved-default-v1"},multimodal:{id:"openai-mini",version:"approved-default-v1"}};
@@ -221,8 +221,12 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
        : area==="platform-images"||area==="platform-multimodal"?<PlatformChannelConfiguration key={area} scope={scope} member={context.effectiveMemberId??""}
           imagePurpose={area==="platform-images"?"generation":"planning"} disabled={blocked} onSaved={()=>refresh(true)}
           onManageImagePrices={()=>openSettings({area:"platform-prices"})}/>
-       : area==="platform-choice-approval"?<PlatformStoreRouteChoiceApproval scope={scope} member={context.effectiveMemberId??""}
-          organizationName={name} canPublish={canMaintain} disabled={blocked}/>
+       : area==="platform-choice-approval"?<>
+          <PlatformStoreRouteChoiceApproval scope={scope} member={context.effectiveMemberId??""}
+            organizationName={name} canPublish={canMaintain} disabled={blocked}/>
+          <PlatformAcquisitionTitleApproval scope={scope} member={context.effectiveMemberId??""}
+            organizationName={name} canPublish={canMaintain} disabled={blocked}/>
+         </>
        : area==="platform-text"?<PlatformChannelConfiguration key="platform-channels" scope={scope} member={context.effectiveMemberId??""}
           organizations={context.organizations} disabled={blocked} onSaved={()=>refresh(true)}
           renderTextPrice={(target,onSaved,onClose)=><OfficialPriceEditor key={target?`${target.platformConnectionId}:${target.model}`:"price-status"}

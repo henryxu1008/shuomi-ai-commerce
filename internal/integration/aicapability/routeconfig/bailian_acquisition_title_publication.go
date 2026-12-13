@@ -25,12 +25,19 @@ func (s *PlatformChannels) AcquisitionTitleApprovalTarget() (d.BailianAcquisitio
 		return d.BailianAcquisitionTitleApproval{}, ""
 	}
 	a.ValidUntil = a.ValidUntil.UTC()
+	return a, BailianAcquisitionTitleApprovalVersion(a)
+}
+
+// BailianAcquisitionTitleApprovalVersion binds the complete approved target to
+// its receipt, independently of the currently staged target.
+func BailianAcquisitionTitleApprovalVersion(a d.BailianAcquisitionTitleApproval) string {
+	a.ValidUntil = a.ValidUntil.UTC()
 	raw, err := json.Marshal(a)
 	if err != nil {
-		return d.BailianAcquisitionTitleApproval{}, ""
+		return ""
 	}
 	digest := sha256.Sum256(raw)
-	return a, hex.EncodeToString(digest[:])
+	return hex.EncodeToString(digest[:])
 }
 
 func validAcquisitionTitleTarget(a d.BailianAcquisitionTitleApproval) bool {

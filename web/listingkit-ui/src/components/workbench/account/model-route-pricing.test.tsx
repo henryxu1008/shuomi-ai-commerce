@@ -1019,3 +1019,70 @@ it("withdraws an existing Chat approval without a current target and recovers th
  expect(fetch.mock.calls.filter(([url])=>url===path+"/publish")).toHaveLength(1);
  expect(fetch.mock.calls.filter(([url,init])=>url===path+"/receipts/"+key&&!init?.method)).toHaveLength(2);
 });
+
+it("keeps title approval recovery on its own key, then withdraws on the same page after a definite refusal",async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+ state.context.effectiveMemberId="member-a";
+ state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];
+ const fetch=fixture(),fallback=fetch.getMockImplementation()!;
+ const path="/api/model-route-pricing/platform-acquisition-title";
+ const approval={enabled:true,organizationId:"org-a",priceVersion:"title-price",validUntil:"2027-01-01T00:00:00Z"};
+ const target={version:"a".repeat(64),approval};
+ let revision="NONE",key="",match=false,replacement=false;
+ fetch.mockImplementation(async(url,init={})=>{
+  if(url===path)return Response.json({organizationId:"org-a",revision,
+   result:revision==="title-v1"?approval:{enabled:false,organizationId:revision==="NONE"?"":"org-a"},
+   target:revision==="NONE"?target:replacement?{...target,version:"c".repeat(64)}:null});
+  if(url===path+"/publish"){
+   const command=JSON.parse(String(init.body));
+   expect(command.expectedMemberId).toBe("member-a");
+   if(command.enabled&&revision==="NONE"){
+    expect(command).toEqual({enabled:true,expectedMemberId:"member-a",expectedRevision:"NONE",expectedTargetVersion:target.version});
+    key=new Headers(init.headers).get("Idempotency-Key")!;
+    revision="title-v1";
+    throw new Error("lost response after commit");
+   }
+   if(command.enabled)return Response.json({code:"NEEDS_CONFIGURATION"},{status:409});
+   expect(command).toEqual({enabled:false,expectedMemberId:"member-a",expectedRevision:"title-v1"});
+   revision="title-v2";
+   return Response.json({organizationId:"org-a",actorId:"maintainer",requestKey:new Headers(init.headers).get("Idempotency-Key"),
+    revision,parentRevision:"title-v1",result:{enabled:false,organizationId:"org-a"}});
+  }
+  if(url===path+"/receipts/"+key)return Response.json({organizationId:"org-a",actorId:"maintainer",requestKey:key,
+   revision:"title-v1",targetVersion:match?target.version:"b".repeat(64),result:approval});
+  return fallback(url,init);
+ });
+ const user=userEvent.setup();
+ const first=mount(true,"platform");
+ await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"发布标题批准"}));
+ const dialog=await screen.findByRole("dialog",{name:"确认发布标题批准"});
+ expect(within(dialog).getByText("title-price")).toBeVisible();
+ await user.click(within(dialog).getByRole("button",{name:"确认发布标题批准"}));
+ expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
+ first.unmount();
+
+ replacement=true;
+ mount(true,"platform");
+ await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"查询本次标题批准结果"}));
+ expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
+ expect(screen.queryByText("标题批准发布回执")).not.toBeInTheDocument();
+ match=true;
+ await user.click(screen.getByRole("button",{name:"查询本次标题批准结果"}));
+ expect(await screen.findByText("标题批准发布回执")).toBeVisible();
+ expect(fetch.mock.calls.filter(([url])=>url===path+"/publish")).toHaveLength(1);
+ expect(fetch.mock.calls.filter(([url,init])=>url===path+"/receipts/"+key&&!init?.method)).toHaveLength(2);
+
+ await user.click(await screen.findByRole("button",{name:"发布标题批准"}));
+ await user.click(within(await screen.findByRole("dialog",{name:"确认发布标题批准"})).getByRole("button",{name:"确认发布标题批准"}));
+ expect(await screen.findByText("标题批准条件已变化，请重新读取。")).toBeVisible();
+ replacement=false;
+ await user.click(screen.getByRole("button",{name:"重新读取标题批准"}));
+ expect(await screen.findByText("平台尚未配置可发布的标题用途。")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"撤回标题批准"}));
+ await user.click(within(await screen.findByRole("dialog",{name:"确认撤回标题批准"})).getByRole("button",{name:"确认撤回标题批准"}));
+ expect(await screen.findByText("标题批准撤回回执")).toBeVisible();
+ expect(await screen.findByText("当前标题批准已撤回。")).toBeVisible();
+});
