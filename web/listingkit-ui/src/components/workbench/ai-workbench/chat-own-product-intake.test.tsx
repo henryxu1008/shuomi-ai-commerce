@@ -1,10 +1,11 @@
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {ChatOwnProductIntake} from "./chat-own-product-intake";
+import {AIWorkbenchError} from "@/lib/api/ai-workbench";
 import type {OwnIntakeBody} from "@/lib/contracts/ai-workbench";
 
 const fixture=vi.hoisted(()=>({request:vi.fn()}));
-vi.mock("@/lib/api/ai-workbench",()=>({requestAIWorkbench:fixture.request}));
+vi.mock("@/lib/api/ai-workbench",async original=>({...await original<object>(),requestAIWorkbench:fixture.request}));
 vi.mock("../collections/own-product-entry-page",()=>({OwnProductForm:({inChat}:{inChat:{save:(body:OwnIntakeBody)=>void}})=>
   <button onClick={()=>inChat.save({
     command:{action:"create_product",product:{title:"Desk tray",description:"",images:["https://product.example.test/one.png"]}},
@@ -53,4 +54,41 @@ it("does not send a write when the original save cannot be retained",async()=>{
   }finally{
     storage.mockRestore();
   }
+});
+
+it("restores editing after a definite input rejection and never resends the rejected command",async()=>{
+  const editing={state:"editing",messageId:message};
+  fixture.request.mockResolvedValueOnce(editing)
+    .mockRejectedValueOnce(new AIWorkbenchError("INVALID_REQUEST",undefined,undefined,false))
+    .mockResolvedValueOnce(editing)
+    .mockResolvedValueOnce(saved);
+  const props={scope,member,conversation,message,canSave:true};
+  const view=render(<ChatOwnProductIntake {...props}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"保存为自有商品"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("请检查商品资料和图片");
+  expect(screen.getByRole("button",{name:"保存为自有商品"})).toBeVisible();
+  view.unmount();
+
+  render(<ChatOwnProductIntake {...props}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"保存为自有商品"}));
+  expect(await screen.findByText("已保存「Desk tray」")).toBeVisible();
+  const requests=fixture.request.mock.calls.map(([request])=>request);
+  expect(requests.map(request=>request.method)).toEqual(["GET","POST","GET","POST"]);
+  expect(requests[1].key).not.toBe(requests[3].key);
+});
+
+it("keeps an unproven rejection on the original command after reopening",async()=>{
+  const editing={state:"editing",messageId:message};
+  fixture.request.mockResolvedValueOnce(editing)
+    .mockRejectedValueOnce(new AIWorkbenchError("INVALID_REQUEST"))
+    .mockResolvedValueOnce(editing);
+  const props={scope,member,conversation,message,canSave:true};
+  const view=render(<ChatOwnProductIntake {...props}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"保存为自有商品"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法核对");
+  view.unmount();
+  render(<ChatOwnProductIntake {...props}/>);
+  expect(await screen.findByRole("button",{name:"继续原保存"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"保存为自有商品"})).not.toBeInTheDocument();
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET","POST","GET"]);
 });

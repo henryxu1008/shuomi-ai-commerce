@@ -105,9 +105,11 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	}}
 	wrong := input
 	wrong.Images = wrong.Images[:1]
-	call(http.MethodPost, path, saveKey, wrong, http.StatusBadRequest)
+	require.JSONEq(t, `{"code":"INVALID_REQUEST","commandAccepted":false}`,
+		string(call(http.MethodPost, path, saveKey, wrong, http.StatusBadRequest)))
 	require.JSONEq(t, string(opened), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
 	call(http.MethodPost, path, saveKey, input, http.StatusOK)
+	require.NotContains(t, string(call(http.MethodPost, path, saveKey, wrong, http.StatusBadRequest)), "commandAccepted")
 	var result ownIntakeView
 	saved := call(http.MethodGet, path, "", nil, http.StatusOK)
 	require.NoError(t, json.Unmarshal(saved, &result))

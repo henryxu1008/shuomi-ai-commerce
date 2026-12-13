@@ -15,6 +15,8 @@ import (
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 )
 
+var errOwnIntakeInputRejected = errors.New("workbench own product input rejected before save")
+
 type ownIntakeInput struct {
 	Command json.RawMessage             `json:"command"`
 	Images  []collection.OwnIntakeImage `json:"images"`
@@ -68,6 +70,10 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 		return
 	}
 	view, err := a.runOwnIntake(c, ctx, scope, conversationID, message, identity.EffectiveMemberID, action)
+	if errors.Is(err, errOwnIntakeInputRejected) {
+		workbenchReply(c, http.StatusBadRequest, gin.H{"code": "INVALID_REQUEST", "commandAccepted": false})
+		return
+	}
 	if err != nil {
 		writeAIWorkbenchError(c, messageListingError(err))
 		return
@@ -122,11 +128,11 @@ func (a *aiWorkbenchApplication) freezeAndSaveOwnIntake(c *gin.Context, ctx cont
 	}
 	command, err := collectionhttp.ParseMutation(input.Command)
 	if err != nil {
-		return ownIntakeView{}, err
+		return ownIntakeView{}, a.ownIntakeInputError(ctx, scope, conversation, message, member, err)
 	}
 	digest, err := a.ownIntake.PrepareOwnIntake(ctx, key, command, input.Images)
 	if err != nil {
-		return ownIntakeView{}, err
+		return ownIntakeView{}, a.ownIntakeInputError(ctx, scope, conversation, message, member, err)
 	}
 	input.Command, err = json.Marshal(command)
 	if err != nil {
@@ -145,6 +151,22 @@ func (a *aiWorkbenchApplication) freezeAndSaveOwnIntake(c *gin.Context, ctx cont
 		return a.projectOwnIntake(ctx, message, &record)
 	}
 	return a.executeOwnIntake(ctx, message, record)
+}
+
+// An invalid submission leaves editing available only while no confirmation for
+// this message already exists. A later valid submission still has to win FreezeOwnIntake.
+func (a *aiWorkbenchApplication) ownIntakeInputError(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, cause error) error {
+	if !errors.Is(cause, collection.ErrInvalid) {
+		return cause
+	}
+	record, err := a.store.ReadOwnIntake(ctx, scope, conversation, message, member)
+	if err != nil {
+		return err
+	}
+	if record == nil {
+		return errOwnIntakeInputRejected
+	}
+	return cause
 }
 
 func ownIntakeCommand(record workstore.OwnIntakeRecord) (collection.Mutation, []collection.OwnIntakeImage, error) {

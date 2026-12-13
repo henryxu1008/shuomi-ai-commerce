@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {OwnProductForm} from "../collections/own-product-entry-page";
-import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
+import {AIWorkbenchError,requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {ownIntakeBody} from "@/lib/contracts/ai-workbench";
 
 type Intake = Awaited<ReturnType<typeof requestAIWorkbench<"own-intake-read">>>;
@@ -111,8 +111,21 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
         setPending(undefined);
       }
       setView(reply);
-    }catch{
-      if(!controller.signal.aborted)setError("暂时无法核对商品保存结果，请查看最新状态。");
+    }catch(error){
+      if(controller.signal.aborted)return;
+      if(action==="save"&&original&&error instanceof AIWorkbenchError&&error.commandAccepted===false){
+        try{
+          const stored=localStorage.getItem(keyStore);
+          const current=stored===null?undefined:pendingSchema.parse(JSON.parse(stored));
+          if(current?.key===original.key)localStorage.removeItem(keyStore);
+          setPending(current?.key===original.key?undefined:current);
+          setError("商品未保存。请检查商品资料和图片后再试。");
+          return;
+        }catch{
+          // Keep the original request available if storage cannot be checked.
+        }
+      }
+      setError("暂时无法核对商品保存结果，请查看最新状态。");
     }finally{
       if(active.current===controller)active.current=null;
       if(!controller.signal.aborted)setBusy(false);
@@ -126,9 +139,9 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   if(view?.state==="recheck")return <p role="status">商品已保存，原资料版本发生变化。请先在自有商品库核对。</p>;
   return <section aria-label="录入自有商品" className="space-y-3">
     {error?<p role="alert">{error}</p>:null}
-    {view?.state==="editing"&&!pending&&canSave?<OwnProductForm scope={scope} inChat={{
-      mediaKey:keyStore+":media",busy,save:body=>void request("save",{key:crypto.randomUUID(),body}),
-    }}/>:null}
+    {view?.state==="editing"&&canSave?<div hidden={!!pending}><OwnProductForm scope={scope} inChat={{
+      mediaKey:keyStore+":media",busy:busy||!!pending,save:body=>void request("save",{key:crypto.randomUUID(),body}),
+    }}/></div>:null}
     {view?.state==="editing"&&!pending&&!canSave?<p>当前没有保存这件商品的权限。</p>:null}
     {view?.state==="pending"||pending?<p role="status">商品保存结果待核实。</p>:null}
     {!view||view.state==="pending"||pending?<Button variant="outline" disabled={busy} onClick={()=>void request("read")}>查看最新状态</Button>:null}
