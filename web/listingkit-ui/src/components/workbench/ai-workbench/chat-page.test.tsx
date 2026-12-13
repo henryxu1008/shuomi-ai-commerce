@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectError } from "@/lib/api/project-center";
 import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { ChatPage } from "./chat-page";
+import { titleProposalFixture } from "@/test/product-title-review-fixture";
 import ChatLanding from "@/app/workbench/ai/chat/page";
 import { stageProjectPlanGeneration } from "./chat-project-planning";
 
@@ -40,6 +41,130 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
   Archived: false, MetadataRevision: 1, NextSequence: 1, CreatedAt: "2026-10-03T00:00:00Z", UpdatedAt: "2026-10-03T00:00:00Z" };
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
+
+it.each([
+  {result:"linked"},
+  {result:"different proposal"},
+  {result:"session expired", status:401, code:"AUTHENTICATION_REQUIRED", notice:"登录状态已失效"},
+  {result:"access revoked", status:403, code:"ORGANIZATION_ACCESS_REVOKED", notice:"当前企业访问已撤销"},
+  {result:"organization changed", status:409, code:"ORGANIZATION_CONTEXT_CHANGED", notice:"企业上下文已变化"},
+  {result:"unknown response", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实"},
+  {result:"original moved off page", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实"},
+  {result:"frozen scope temporarily unavailable", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实", unavailable:"scopeUnavailable"},
+  {result:"history temporarily unavailable", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实", unavailable:"historyUnavailable"},
+  {result:"conversation refresh lost", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实", chatBlocked:"error"},
+  {result:"conversation scope hidden", status:502, code:"RESULT_UNVERIFIED", notice:"结果待核实", chatBlocked:"scope"},
+])("reads the original Review by task identity, without guessing from matching reply text ($result)", async ({result,status,code,notice,unavailable,chatBlocked}) => {
+  const taskId = "22222222-2222-4222-8222-222222222222";
+  const reviewId = "12345678-1234-4234-8234-123456789abc";
+  const reply = {ConversationID:conversationId, Author:"ASSISTANT", Content:"同一段回复", CreatedAt:conversation.CreatedAt};
+  const messages = [
+    {...reply, ID:"33333333-3333-4333-8333-333333333333", Sequence:1, Author:"USER", Content:"核对原标题"},
+    {...reply, ID:"44444444-4444-4444-8444-444444444444", Sequence:2},
+    {...reply, ID:"55555555-5555-4555-8555-555555555555", Sequence:3},
+  ];
+  const product = { ...conversation, businessScope:{version:"workbench-scope-v1", kind:"general"} };
+  let anotherTabSentMessage = false;
+  const originalOutsidePage = result === "original moved off page" || Boolean(unavailable || chatBlocked);
+  const useAssistantAnchor = Boolean(unavailable || chatBlocked);
+  let taskUnavailable = false;
+  let conversationUnavailable = false;
+  const newMessages = Array.from({length:originalOutsidePage ? 50 : 1}, (_, index) => ({
+    ...messages[0], ID:`66666666-6666-4666-8666-${String(index).padStart(12,"0")}`,
+    Sequence:index+4, Content:index === 0 ? "另一标签页的新消息" : "更多消息",
+  }));
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "task-read") return {task:taskUnavailable && unavailable ? {id:taskId, [unavailable]:true} : {
+      id:taskId, proposalId:result === "different proposal" ? reviewId : operationId, conversationId, kind:"product.title.optimize", reviewId,
+      projectionAvailable:true, chatOrigin:{messageId:messages[0].ID, before:2},
+    }};
+    if (conversationUnavailable && chatBlocked === "error") throw new Error("conversation read unavailable");
+    if (conversationUnavailable && chatBlocked === "scope") {
+      return {conversation, messages:[], proposals:[], before:"", scopeUnavailable:true};
+    }
+    return {conversation:product, messages:anotherTabSentMessage ? (originalOutsidePage ? newMessages : [...messages,...newMessages]) : messages,
+      proposals:[{id:operationId, digest:"a".repeat(64), kind:"product.title.optimize", sourceSequence:1,
+        confirmedTaskId:taskId, goalSummary:"原标题方案", humanReviewRequired:true, detailsAvailable:true, titleProfileReady:true, executionAuthorized:true}], before:"",
+      contentReviewLinks:useAssistantAnchor && !anotherTabSentMessage ? [{
+        assistantMessageId:messages[1].ID, proposalId:operationId,taskId,reviewId,
+      }] : undefined};
+  });
+  const writes: (string | null)[] = [];
+  const fetchReview = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/decisions") && status) {
+      writes.push(new Headers(init?.headers).get("Idempotency-Key"));
+      if (status === 502 && writes.length === 2) return Response.json({...titleProposalFixture(), state:"accepted", revision:"2"});
+      return Response.json({code, message:"Review response", requestId:"", fieldErrors:[], outcome:status === 502 ? "unknown" : "not_sent"},{status});
+    }
+    return Response.json(url.startsWith("/api/product/text-proposals/") ? titleProposalFixture() : {});
+  });
+  if (notice) fixture.context.permissions.push("listingkit.admin.write");
+  vi.stubGlobal("fetch", fetchReview);
+  try {
+    render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
+    const request = (await screen.findByText("核对原标题")).parentElement!;
+    expect(within(request).getByRole("link", {name:"查看已确认任务"})).toHaveAttribute("href", `/workbench/ai/tasks/${taskId}`);
+    const source = useAssistantAnchor ? screen.getAllByText("同一段回复")[0].parentElement!.parentElement! : request;
+    fireEvent.click(within(source).getByRole("button", {name:"查看商品建议"}));
+    if (result !== "different proposal") {
+      expect(await within(source).findByText("Suggested title")).toBeVisible();
+      expect(fetchReview).toHaveBeenCalledWith(`/api/product/text-proposals/${reviewId}`, expect.objectContaining({method:"GET"}));
+      for (const message of screen.getAllByText("同一段回复")) {
+        const reply = message.parentElement!.parentElement!;
+        if (reply !== source) expect(within(reply).queryByText("Suggested title")).not.toBeInTheDocument();
+      }
+      if (notice) {
+        fireEvent.click(within(source).getByRole("button",{name:"接受提案"}));
+        expect(await within(source).findByText(notice)).toBeVisible();
+        expect(within(source).queryByRole("button",{name:"接受提案"})).not.toBeInTheDocument();
+        expect(writes).toHaveLength(1);
+        if (status === 502) {
+          anotherTabSentMessage = true;
+          taskUnavailable = Boolean(unavailable);
+          conversationUnavailable = Boolean(chatBlocked);
+          await act(async () => window.dispatchEvent(new Event("focus")));
+          if (chatBlocked) {
+            expect(await screen.findByText(chatBlocked === "scope" ? "工作范围暂不可读" : "会话不可用")).toBeVisible();
+            expect(screen.queryByText("核对原标题")).not.toBeInTheDocument();
+            expect(screen.queryByText("Suggested title")).not.toBeInTheDocument();
+            expect(within(source).getByRole("button",{name:"核实本次操作"})).toBeDisabled();
+            expect(writes).toHaveLength(1);
+            conversationUnavailable = false;
+            fireEvent.click(screen.getByRole("button",{name:chatBlocked === "scope" ? "重新读取" : "重试"}));
+          }
+          expect(await screen.findByText("另一标签页的新消息")).toBeVisible();
+          expect(screen.getByRole("button",{name:/^刷新$/})).toBeDisabled();
+          if (originalOutsidePage) {
+            expect(within(source).getByText("原消息已移出当前页，可在这里核实原审核。")).toBeVisible();
+            expect(screen.queryByText("核对原标题")).not.toBeInTheDocument();
+            expect(screen.queryByText("Suggested title")).not.toBeInTheDocument();
+            await waitFor(()=>expect(fixture.request.mock.calls.filter(([request])=>request.route==="task-read")).toHaveLength(2));
+          }
+          const recover = await within(source).findByRole("button",{name:"核实本次操作"});
+          if (unavailable) {
+            const retry = await within(source).findByRole("button",{name:"重新读取原任务"});
+            expect(recover).toBeDisabled();
+            expect(fetchReview.mock.calls.filter(([url])=>url.endsWith("/decisions"))).toHaveLength(1);
+            taskUnavailable = false;
+            fireEvent.click(retry);
+          }
+          await waitFor(()=>expect(recover).toBeEnabled());
+          fireEvent.click(recover);
+          await waitFor(()=>expect(writes).toEqual([expect.any(String),writes[0]]));
+          await waitFor(()=>expect(screen.getByRole("button",{name:/^刷新$/})).toBeEnabled());
+        } else {
+          expect(within(source).queryByText("Suggested title")).not.toBeInTheDocument();
+        }
+      }
+    } else {
+      expect(await within(source).findByText("当前无法在会话中查看商品建议，请打开原任务。")).toBeVisible();
+      expect(fetchReview.mock.calls.some(([url]) => url.startsWith("/api/product/text-proposals/"))).toBe(false);
+    }
+  } finally {
+    if (notice) fixture.context.permissions.pop();
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each(["exact", "other ID", "other conversation", "wrong sequence", "hidden scope"] as const)(
   "opens an older original message only when its authorized identity matches: %s", async (scenario) => {
