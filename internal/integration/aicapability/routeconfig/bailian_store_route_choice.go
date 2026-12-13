@@ -137,7 +137,7 @@ func (s *PlatformChannels) verifyStoreRouteChoiceApproval(ctx context.Context, a
 	if err != nil || !matchesSystemOneChoiceCredential(meta, payer, approval.CredentialVersion, approval.EndpointDigest) {
 		return d.ErrNeedsConfiguration
 	}
-	_, err = s.storeRouteChoiceTariff(ctx, d.PublishedModelPrice{
+	_, err = s.publishedPlatformTariff(ctx, d.PublishedModelPrice{
 		ID: approval.PriceID, Version: approval.PriceVersion, PlatformConnectionID: approval.ConnectionID,
 		Provider: payer.provider, Channel: approval.Adapter, Model: approval.Model, Region: approval.Region, UsageVersion: approval.UsageVersion,
 	})
