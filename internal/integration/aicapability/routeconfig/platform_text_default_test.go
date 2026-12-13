@@ -191,6 +191,101 @@ func TestPlatformTextTitleChecksEachEnterpriseBeforeReadingCredentials(t *testin
 		require.Equal(t, 1, reads.reads)
 	})
 
+	t.Run("selling points require independent enterprise authorization", func(t *testing.T) {
+		sellingA := d.PlatformTextSellingPointsScope("enterprise-a")
+		sellingB := d.PlatformTextSellingPointsScope("enterprise-b")
+		grant := &d.PlatformTextPurposeGrant{Enabled: true, PublicationRevision: defaultVersion, Model: ref, ValidUntil: at}
+		put(d.PlatformTextDescriptionScope(sellingA.OrganizationID), "description-control-a", d.Payload{PlatformTextDescriptionGrant: grant})
+		put(d.PlatformTextDescriptionScope(sellingB.OrganizationID), "description-control-b", d.Payload{PlatformTextDescriptionGrant: grant})
+		put(sellingA, "selling-a", d.Payload{PlatformTextSellingPointsGrant: grant})
+		_, _, err := service.ReadPlatformTextSellingPoints(ctx, sellingA.OrganizationID)
+		require.ErrorIs(t, err, d.ErrUnavailable, "a persisted grant alone does not enable selling points")
+		service.IsolatedPlatformTextTitle.AuthorizeDescription = service.IsolatedPlatformTextTitle.Authorize
+		service.IsolatedPlatformTextTitle.AuthorizeSellingPoints = func(_ context.Context, live aicapability.TextInputIdentity) error {
+			if live.AgentRunID != input.AgentRunID || live.ActorID != input.ActorID ||
+				live.MemberID != input.MemberID || live.BusinessTaskID != input.BusinessTaskID || live.InvocationID != input.InvocationID {
+				return d.ErrUnavailable
+			}
+			return nil
+		}
+		t.Cleanup(func() {
+			service.IsolatedPlatformTextTitle.AuthorizeDescription = nil
+			service.IsolatedPlatformTextTitle.AuthorizeSellingPoints = nil
+		})
+		desc, descPolicy, err := service.ReadPlatformTextDescription(ctx, sellingA.OrganizationID)
+		require.NoError(t, err)
+		_, _, err = service.ReadPlatformTextSellingPoints(ctx, sellingB.OrganizationID)
+		require.ErrorIs(t, err, d.ErrNotFound, "existing title and description grants cannot authorize selling points")
+
+		selling, sellingPolicy, err := service.ReadPlatformTextSellingPoints(ctx, sellingA.OrganizationID)
+		require.NoError(t, err)
+		require.Equal(t, payerA, sellingPolicy)
+		require.Equal(t, descPolicy, sellingPolicy)
+		require.Equal(t, a.CredentialVersion, selling.CredentialVersion)
+		require.Equal(t, a.OfficialTariff, selling.OfficialTariff)
+		require.Equal(t, governed.BailianResponsesPolicy, selling.AdapterPolicyVersion)
+		require.Equal(t, agentconfig.NativeSellingPointsPromptVersion, selling.PromptVersion)
+		require.Equal(t, agentconfig.NativeSellingPointsOutputSchemaVersion, selling.OutputSchemaVersion)
+		require.NotEqual(t, a.RoutingPolicyVersion, selling.RoutingPolicyVersion)
+		require.NotEqual(t, desc.RoutingPolicyVersion, selling.RoutingPolicyVersion)
+
+		reads := &textDefaultSecretSpy{source: repo}
+		sellingInput := input
+		sellingInput.Profile = selling
+		invalid := sellingInput
+		invalid.OrganizationID = sellingB.OrganizationID
+		_, err = service.ResolvePlatformTextSellingPoints(ctx, invalid, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		invalid = sellingInput
+		invalid.AgentRunID = "wrong-run"
+		_, err = service.ResolvePlatformTextSellingPoints(ctx, invalid, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		invalid = sellingInput
+		invalid.Profile = desc
+		_, err = service.ResolvePlatformTextSellingPoints(ctx, invalid, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		_, err = service.ResolvePlatformTextTitle(ctx, sellingInput, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		_, err = service.ResolvePlatformTextDescription(ctx, sellingInput, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		require.Zero(t, reads.reads)
+
+		choiceScope := d.Scope{OrganizationID: sellingA.OrganizationID, Capability: d.SharedModelCapability}
+		put(choiceScope, "stale-selling-choice", d.Payload{SharedModels: &d.SharedModelSelection{
+			SchemaVersion: 2, UnitVersion: aicapability.AIPointMicrounitV1,
+			Text: d.PlatformTextDefaultReference("expired-release"),
+		}})
+		_, err = service.ResolvePlatformTextSellingPoints(ctx, sellingInput, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		require.Zero(t, reads.reads)
+		delete(repo.heads, choiceScope)
+		route, err := service.ResolvePlatformTextSellingPoints(ctx, sellingInput, reads)
+		require.NoError(t, err)
+		require.Equal(t, selling, route.Profile)
+		require.Equal(t, 1, reads.reads)
+
+		put(sellingB, "selling-b", d.Payload{PlatformTextSellingPointsGrant: grant})
+		otherSelling, otherPolicy, err := service.ReadPlatformTextSellingPoints(ctx, sellingB.OrganizationID)
+		require.NoError(t, err)
+		require.Equal(t, sellingPolicy, otherPolicy)
+		require.NotEqual(t, selling.RoutingPolicyVersion, otherSelling.RoutingPolicyVersion)
+		disabled := *grant
+		disabled.Enabled = false
+		put(sellingA, "selling-revoked-a", d.Payload{PlatformTextSellingPointsGrant: &disabled})
+		_, err = service.ResolvePlatformTextSellingPoints(ctx, sellingInput, reads)
+		require.ErrorIs(t, err, governed.ErrNotDispatched)
+		titleAfter, _, err := service.ReadPlatformTextTitle(ctx, sellingA.OrganizationID)
+		require.NoError(t, err)
+		require.Equal(t, a, titleAfter)
+		descAfter, _, err := service.ReadPlatformTextDescription(ctx, sellingA.OrganizationID)
+		require.NoError(t, err)
+		require.Equal(t, desc, descAfter)
+		otherAfter, _, err := service.ReadPlatformTextSellingPoints(ctx, sellingB.OrganizationID)
+		require.NoError(t, err)
+		require.Equal(t, otherSelling, otherAfter)
+		require.Equal(t, 1, reads.reads)
+	})
+
 	scopeA := d.PlatformTextTitleScope("enterprise-a")
 	rev := repo.heads[scopeA]
 	rev.Payload.PlatformTextTitleGrant.Enabled = false

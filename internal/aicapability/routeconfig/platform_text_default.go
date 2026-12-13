@@ -12,6 +12,7 @@ import (
 const PlatformTextDefaultBinding = "platform-text-default"
 const platformTextTitleCapability = "ai.models.platform-text-title"
 const platformTextDescriptionCapability = "ai.models.platform-text-description"
+const platformTextSellingPointsCapability = "ai.models.platform-text-selling-points"
 
 func PlatformTextDefaultScope() Scope {
 	return Scope{OrganizationID: credential.PlatformOwner, Capability: "ai.models.platform-text-default"}
@@ -23,6 +24,10 @@ func PlatformTextTitleScope(org string) Scope {
 
 func PlatformTextDescriptionScope(org string) Scope {
 	return Scope{OrganizationID: org, Capability: platformTextDescriptionCapability}
+}
+
+func PlatformTextSellingPointsScope(org string) Scope {
+	return Scope{OrganizationID: org, Capability: platformTextSellingPointsCapability}
 }
 
 // PlatformTextDefault publishes one shared text route. A disabled publication

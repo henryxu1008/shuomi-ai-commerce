@@ -15,9 +15,10 @@ import (
 // IsolatedPlatformTextTitle pins the protected connection and the existing
 // Workbench business authorization. Startup leaves this assembly unset.
 type IsolatedPlatformTextTitle struct {
-	ConnectionID         string
-	Authorize            func(context.Context, aicapability.TextInputIdentity) error
-	AuthorizeDescription func(context.Context, aicapability.TextInputIdentity) error
+	ConnectionID           string
+	Authorize              func(context.Context, aicapability.TextInputIdentity) error
+	AuthorizeDescription   func(context.Context, aicapability.TextInputIdentity) error
+	AuthorizeSellingPoints func(context.Context, aicapability.TextInputIdentity) error
 }
 
 type platformTextPurpose uint8
@@ -25,7 +26,47 @@ type platformTextPurpose uint8
 const (
 	platformTextTitle platformTextPurpose = iota
 	platformTextDescription
+	platformTextSellingPoints
 )
+
+type platformTextQualification struct {
+	scope         d.Scope
+	grant         func(d.Payload) *d.PlatformTextPurposeGrant
+	authorize     func(context.Context, aicapability.TextInputIdentity) error
+	promptVersion string
+	outputSchema  string
+}
+
+func (a *IsolatedPlatformTextTitle) qualification(org string, purpose platformTextPurpose) platformTextQualification {
+	switch purpose {
+	case platformTextTitle:
+		return platformTextQualification{
+			scope:         d.PlatformTextTitleScope(org),
+			grant:         func(p d.Payload) *d.PlatformTextPurposeGrant { return p.PlatformTextTitleGrant },
+			authorize:     a.Authorize,
+			promptVersion: agentconfig.BailianScopedContentPromptVersion,
+			outputSchema:  agentconfig.ContentActionVersion,
+		}
+	case platformTextDescription:
+		return platformTextQualification{
+			scope:         d.PlatformTextDescriptionScope(org),
+			grant:         func(p d.Payload) *d.PlatformTextPurposeGrant { return p.PlatformTextDescriptionGrant },
+			authorize:     a.AuthorizeDescription,
+			promptVersion: agentconfig.NativeDescriptionPromptVersion,
+			outputSchema:  agentconfig.NativeDescriptionOutputSchemaVersion,
+		}
+	case platformTextSellingPoints:
+		return platformTextQualification{
+			scope:         d.PlatformTextSellingPointsScope(org),
+			grant:         func(p d.Payload) *d.PlatformTextPurposeGrant { return p.PlatformTextSellingPointsGrant },
+			authorize:     a.AuthorizeSellingPoints,
+			promptVersion: agentconfig.NativeSellingPointsPromptVersion,
+			outputSchema:  agentconfig.NativeSellingPointsOutputSchemaVersion,
+		}
+	default:
+		return platformTextQualification{}
+	}
+}
 
 func (s *PlatformChannels) readPlatformTextDefault(ctx context.Context) (d.Revision, error) {
 	if s == nil || s.IsolatedPlatformTextTitle == nil || s.Reader == nil || ctx == nil || ctx.Err() != nil ||
@@ -72,6 +113,13 @@ func (s *PlatformChannels) ReadPlatformTextDescription(ctx context.Context, org 
 	return profile, policy, err
 }
 
+// ReadPlatformTextSellingPoints projects the original own-product selling
+// points profile using metadata and the enterprise's selling points grant.
+func (s *PlatformChannels) ReadPlatformTextSellingPoints(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
+	profile, policy, _, err := s.platformText(ctx, org, platformTextSellingPoints)
+	return profile, policy, err
+}
+
 func (s *PlatformChannels) platformText(ctx context.Context, org string, purpose platformTextPurpose) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, credential.Metadata, error) {
 	stopped := func(err error) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, credential.Metadata, error) {
 		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, credential.Metadata{}, err
@@ -80,13 +128,11 @@ func (s *PlatformChannels) platformText(ctx context.Context, org string, purpose
 		s.Catalog.Managed.Registrations == nil || s.Catalog.Managed.Metadata == nil {
 		return stopped(d.ErrUnavailable)
 	}
-	scope := d.PlatformTextTitleScope(org)
-	if purpose == platformTextDescription {
-		if s.IsolatedPlatformTextTitle.AuthorizeDescription == nil {
-			return stopped(d.ErrUnavailable)
-		}
-		scope = d.PlatformTextDescriptionScope(org)
+	use := s.IsolatedPlatformTextTitle.qualification(org, purpose)
+	if use.grant == nil || purpose != platformTextTitle && use.authorize == nil {
+		return stopped(d.ErrUnavailable)
 	}
+	scope := use.scope
 	chosen, err := d.ReadEnterpriseTextChoice(ctx, s.Reader, org)
 	if err != nil {
 		return stopped(err)
@@ -108,10 +154,7 @@ func (s *PlatformChannels) platformText(ctx context.Context, org string, purpose
 		return stopped(err)
 	}
 	now := s.Catalog.now()
-	grant := grantRev.Payload.PlatformTextTitleGrant
-	if purpose == platformTextDescription {
-		grant = grantRev.Payload.PlatformTextDescriptionGrant
-	}
+	grant := use.grant(grantRev.Payload)
 	if grantRev.Scope != scope || grantRev.SchemaVersion != 1 ||
 		!d.ValidFact(grantRev.ID, 128) || grantRev.ID == d.NoRevision ||
 		grant == nil || !grant.Enabled || grant.Model != ref || grant.PublicationRevision != rev.ID || !now.Before(grant.ValidUntil) {
@@ -124,26 +167,22 @@ func (s *PlatformChannels) platformText(ctx context.Context, org string, purpose
 		return stopped(d.ErrNeedsConfiguration)
 	}
 	routeIdentity := rev.ID + "\x00" + grantRev.ID
-	wire.PromptVersion, wire.OutputSchemaVersion = agentconfig.BailianScopedContentPromptVersion, agentconfig.ContentActionVersion
-	if purpose == platformTextDescription {
+	wire.PromptVersion, wire.OutputSchemaVersion = use.promptVersion, use.outputSchema
+	if purpose != platformTextTitle {
 		routeIdentity += "\x00" + scope.Capability
-		wire.PromptVersion, wire.OutputSchemaVersion = agentconfig.NativeDescriptionPromptVersion, agentconfig.NativeDescriptionOutputSchemaVersion
 	}
 	wire.RoutingPolicyVersion = governed.EndpointIdentityDigest(routeIdentity)
 	if !governed.ValidRouteProfile(wire, aicapability.OperationProductContentDecision) {
 		return stopped(d.ErrNeedsConfiguration)
 	}
 	profile := wire
-	switch purpose {
-	case platformTextTitle:
+	if purpose == platformTextTitle {
 		profile.AdapterPolicyVersion = agentconfig.BailianNativeTitlePolicy
 		if !agentconfig.BailianNativeTitleProfile(profile) {
 			return stopped(d.ErrNeedsConfiguration)
 		}
-	case platformTextDescription:
-		if !agentconfig.NativeTextWorkbenchProfile(profile) {
-			return stopped(d.ErrNeedsConfiguration)
-		}
+	} else if !agentconfig.NativeTextWorkbenchProfile(profile) {
+		return stopped(d.ErrNeedsConfiguration)
 	}
 	managed := s.Catalog.Managed
 	reg, err := managed.Registrations.Registration(ctx, credential.PlatformOwner, profile.ConnectionID)
@@ -204,6 +243,12 @@ func (s *PlatformChannels) ResolvePlatformTextDescription(ctx context.Context, i
 	return s.resolvePlatformText(ctx, input, credentials, platformTextDescription)
 }
 
+// ResolvePlatformTextSellingPoints requires a trusted selling points Task/Run
+// and its exact frozen route before releasing the shared credential.
+func (s *PlatformChannels) ResolvePlatformTextSellingPoints(ctx context.Context, input aicapability.TextInputIdentity, credentials credential.SecretReader) (governed.QualifiedRoute, error) {
+	return s.resolvePlatformText(ctx, input, credentials, platformTextSellingPoints)
+}
+
 func (s *PlatformChannels) resolvePlatformText(ctx context.Context, input aicapability.TextInputIdentity, credentials credential.SecretReader, purpose platformTextPurpose) (governed.QualifiedRoute, error) {
 	if s == nil || s.IsolatedPlatformTextTitle == nil || ctx == nil || ctx.Err() != nil ||
 		credentials == nil || input.Operation != aicapability.OperationProductContentDecision ||
@@ -211,10 +256,7 @@ func (s *PlatformChannels) resolvePlatformText(ctx context.Context, input aicapa
 		!d.ValidFact(input.BusinessTaskID, 128) || !d.ValidFact(input.AgentRunID, 128) || !d.ValidFact(input.InvocationID, 128) {
 		return governed.QualifiedRoute{}, governed.ErrNotDispatched
 	}
-	authorize := s.IsolatedPlatformTextTitle.Authorize
-	if purpose == platformTextDescription {
-		authorize = s.IsolatedPlatformTextTitle.AuthorizeDescription
-	}
+	authorize := s.IsolatedPlatformTextTitle.qualification(input.OrganizationID, purpose).authorize
 	if authorize == nil || authorize(ctx, input) != nil {
 		return governed.QualifiedRoute{}, governed.ErrNotDispatched
 	}
