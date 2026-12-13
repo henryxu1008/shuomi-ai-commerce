@@ -169,7 +169,7 @@ func (s *PlatformChannels) verifyStoreRouteChoicePayer(ctx context.Context, paye
 		}
 		if err == nil && r.Payload.PlatformProductImagePlanningDefault.Enabled &&
 			r.Payload.PlatformProductImagePlanningDefault.ConnectionID == payer.connection {
-			return d.ErrUnavailable
+			return d.ErrNeedsConfiguration
 		}
 	}
 	return nil

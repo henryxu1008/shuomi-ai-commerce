@@ -35,7 +35,7 @@ func TestBailianStoreRoutePayerRejectsSameConnectionImagePlanning(t *testing.T) 
 			Enabled: true, ConnectionID: connection, PriceID: "vision-price", DeadlineSeconds: 40,
 		}},
 	}
-	require.ErrorIs(t, channels.verifyStoreRouteChoicePayer(t.Context(), payer), d.ErrUnavailable)
+	require.ErrorIs(t, channels.verifyStoreRouteChoicePayer(t.Context(), payer), d.ErrNeedsConfiguration)
 
 	repo.defaultRevision.Payload.PlatformProductImagePlanningDefault.ConnectionID =
 		aicapability.ScopedCommandID("uc-", "choice-payer-fixture", platform, "admin", "other")
