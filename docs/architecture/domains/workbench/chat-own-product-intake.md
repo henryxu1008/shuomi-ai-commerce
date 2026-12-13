@@ -1,11 +1,11 @@
 # Chat 自有商品录入与 Shopify 刊登 (#2059)
 
-Design Basis: **Independent Architecture**. Admission: **NOT_READY / DESIGN_REVIEW_PENDING**.
-Baseline: `2651dacb79825af60bde5a2e60559bdc7fc55183`.
-[执行 Issue #2059](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2059)。Henry 已确认用户结果；本稿为指定产品/架构顾问设计候选，非独立评审通过或真实写入授权。
+Design Basis: **Independent Architecture**. Admission: **IMPLEMENTATION_READY**（独立设计复核及原顾问裁定已完成）；实施：**已合入主线，隔离验证通过**。
+原设计基线：`2651dacb79825af60bde5a2e60559bdc7fc55183`。实施：[PR #2062](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2062)，合入 `00ec660d78ddca7484d235885cac82e4cb7d29e9`。
+[执行 Issue #2059](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2059)。37544 数据库安装、部署和真实 Shopify 写入不包含在本批实施验收或授权中。
 
 ## Product Outcome / Scope
-在同一私有 Chat 会话明确选择“添加自有商品”，上传用户提供的几张照片，核对并显式保存一件自有商品；使用该准确商品创建 Shopify DRAFT，再独立确认发布 Online Store，重开会话回查同一商品和渠道。37544 隔离验收。支持现有单规格/多规格和 SKU 配图；一件商品一个店铺为本批操作范围。复用原工作台组件及现行 UI/IA；会话内非模态录入区域，原独立录入页不变。自然语言触发非 Must。
+在同一私有 Chat 会话明确选择“添加自有商品”，上传用户提供的几张照片，核对并显式保存一件自有商品；使用该准确商品创建 Shopify DRAFT，再独立确认发布 Online Store，重开会话回查同一商品和渠道。已在独立合成环境验收；37544 实例实测另行进行。支持现有单规格/多规格和 SKU 配图；一件商品一个店铺为本批操作范围。复用原工作台组件及现行 UI/IA；会话内非模态录入区域，原独立录入页不变。自然语言触发非 Must。
 Out of Scope: 通用 Chat 私有附件采用、自动识别多商品、强制模型、批量自动化、新商品/媒体/刊登 owner、公开商家开通、生产部署、历史迁移。用户未授予本批真实 Shopify 写入、其他照片或店铺许可。
 
 ## 产品决定与复用
@@ -22,11 +22,11 @@ Chat 非模态录入 → 原媒体上传 → 人工核对 → Workbench 确认�
 ## 持久化、权限、恢复（唯一新增合同）
 1. 专用确定性消息动作在原 ACTIVE general 会话事务内，复用 lookupConversation(...,true)/原消息序号分配，按稳定入口请求键创建 USER 消息（固定录入展示文本，不经模型）；入口请求键作为服务端消息 UUID，重复按准确 scope/message 读取，异用途冲突。不得把任意历史 TEXT 消息认领为入口。新增专用 message_kind OWN_PRODUCT_INTAKE，扩展原消息 presentation CHECK，仅 USER、固定文本、无 store_query_status/turn_key；旧 kind 不变。原消息持久化是入口权威，未确认表单可本地编辑，未保存编辑不承诺跨设备恢复。
 2. 新增唯一窄表 ai_workbench.message_own_product_intakes，复用 internal/integration/persistence/aiworkbench/message_listing.go 的会话锁、INSERT ON CONFLICT DO NOTHING 和 scope 检查模式，而非复用现有 listing binding/stage（需已有 item/store，stage 仅五种且 input<=4096）或 listing_reference CAS。表为不可变冻结记录：message_id PK，organization_id/owner_user_id/conversation_id/member_id，request_key UUID，input_hash char(64)，input（原严格解析的 create_product Mutation 可重建输入及媒体身份清单），created_at；复合 FK (organization_id,owner_user_id,conversation_id,message_id) → messages 同列，UNIQUE(org,actor,request_key)，非空有界身份、合法摘要及输入结构/体积约束。输入上限采用原 collection.MaxPayloadBytes 加有界媒体清单（最多原允许图片引用数，单对象身份 hash/bytes/URL，重复引用可去重）；不沿4096限制，不存照片字节或凭据。原 commands 的 planner/operation CHECK 不改。冻结前核对专用消息 kind、当前会话及成员；同事务原子插入，赢家首次提交，重复准确输入读回，异键/摘要/媒体清单冲突。服务端冻结权威，不依赖全局浏览器 pending。入口创建与冻结分别为明确 POST；冻结前无商品写。冻结后只按原键继续。
-3. Collection owner 新增内部窄 ReadOwnCreateProof(ctx,key,expectedMutation)（名称为设计建议），不扩大通用 ReadOperation DTO。复用 Service.Mutate 的严格解析、validMutationShape、MaxPayloadBytes、OwnEnvelope/库存声明校验与 Digest(input) 计算接缝，expectedMutation 必须为 create_product；不从 JS 或 JSONB 文本重算。原 operationID=StableID(org,actor,key)。在原 Product owner 只读一致性快照读取 product_collection_operations 的 id/member_id/command_key/input_hash/receipt_json，核对当前 scope、冻结 member/key、计算摘要、operationID 与 receipt.OperationID、非空 itemId、初始 revision=1。action 未独立存列，不能声称从 receipt 直接读出；由预期 create_product 的完整 Mutation digest 与存储 hash 全等证明，另核对原 own source operation lineage。无需新增 Collection 字段。读取准确 itemId 的原 item.source.kind=own、operationId=该 operationID、productKey/publication/version，沿原 VersionedSnapshotReader 核对准确原始版本及来源证据。若 item 已 revise/move/archive，不能把当前 head 当创建版本；若原历史接口不能从 operationID 证明初始 publication/version，保持未能证明，不补猜测；历史回执可按原权限显示，继续刊登必须当前有效版重新核对。开工欠项：须证明 reviseOwn 后原创建 publication/version 的准确历史读取接口或明确本批仅在原创建版仍可验证时恢复，旧版不可刊登；本稿选择后者为最小安全范围，不新增历史索引。当前 item 不匹配时返回已保存回执但关联版本待核实，禁止创建新商品。读 proof 无写、无网络发送、无跨库 SQL。
+3. Collection owner 新增内部窄 ReadOwnCreateProof(ctx,key,expectedMutation)（名称为设计建议），不扩大通用 ReadOperation DTO。复用 Service.Mutate 的严格解析、validMutationShape、MaxPayloadBytes、OwnEnvelope/库存声明校验与 Digest(input) 计算接缝，expectedMutation 必须为 create_product；不从 JS 或 JSONB 文本重算。原 operationID=StableID(org,actor,key)。在原 Product owner 只读一致性快照读取 product_collection_operations 的 id/member_id/command_key/input_hash/receipt_json，核对当前 scope、冻结 member/key、计算摘要、operationID 与 receipt.OperationID、非空 itemId、初始 revision=1。action 未独立存列，不能声称从 receipt 直接读出；由预期 create_product 的完整 Mutation digest 与存储 hash 全等证明，另核对原 own source operation lineage。无需新增 Collection 字段。读取准确 itemId 的原 item.source.kind=own、operationId=该 operationID、productKey/publication/version，沿原 VersionedSnapshotReader 核对准确原始版本及来源证据。若 item 已 revise/move/archive，不能把当前 head 当创建版本；若原历史接口不能从 operationID 证明初始 publication/version，保持未能证明，不补猜测；历史回执可按原权限显示，继续刊登必须当前有效版重新核对。本批仅在原创建版仍可证明且为当前可刊登版本时继续，不新增历史索引。当前 item 不匹配时返回已保存回执但关联版本待核实，禁止创建新商品。读 proof 无写、无网络发送、无跨库 SQL。
 4. 会话关联采用只读派生：冻结记录 + 上述准确 proof 即为本消息已保存商品引用，不再持久化第二份成功绑定。Collection commit 后响应丢失或投影失败，GET 按原键重新核对即可恢复同一 item；GET 不写绑定、不创建、不采用、不派发。原刊登绑定仍在用户选择店铺后按原 POST 创建，失败不影响商品事实；继续刊登使用该准确 item/version 而非会话最新商品。旧稿“显式恢复关联只写 Workbench”由本条替代。缺回执保持待核实；仅原合同允许、当前授权且完整冻结输入时显式同键继续。空读不证明未接受；普通400/409不证明终局。已冻结键不替换，明确终局可显式新录入，独立卡片不做全局 SKU 去重。
 5. 多窗口/刷新/换设备按服务端消息和冻结记录；本地 pending 限 org/actor/member/conversation/message/key，原媒体 pending 不被别卡认领。迟到响应只影响准确键，身份切换不搬运，撤权拒绝；归档禁止写，历史读沿原权限。当前会话、collection.manage/read、supply/manage/submit、店铺及渠道分别重验。
 6. 媒体：本批仅接受用户通过专用入口明确选择的受管商品上传图；原独立录入合法外链不变。复用 Collection.Service.ReadMedia → productsourcing.SourceMedia.Read(MediaIdentity{Hash,Bytes})：scope() 当前 manage，mediaKey=product-source/Digest(org,actor)/hash，固定对象存储 ReadObject，检查字节长度、SHA256、JPEG/PNG、元数据，objectURL 规范生成及读后重新授权。专用 create 接缝由 Collection owner 在原 Mutate 前校验所有公共及 SKU 图 URL 与该 Read 返回 URL 精确全等，清单覆盖全部引用、无多余或缺失、不得仅凭 URL 前缀/客户端 hash；同一冻结输入重试同样校验。原通用 Mutate 不增加外链限制。媒体证明为当前 org/actor 所有，不声称物理对象按会话隔离；卡片只认领自己显式选择并冻结的媒体身份，不自动采用其他卡片 pending。无字节/身份证明拒绝，不能走任意 URL 下载。上传沿已批准商品媒体模型：普通配置精确 URL 可公开读取；37544 既有配置仅本机可达、精确 URL 无登录保护；不改 ACL/网络/代理、不扩大公网访问，不把可按地址读取等同于 Shopify 外发或店面发布。用户明确商品用途后上传，不走问答/模型；取消沿原生命周期。原 Asset 采用及草稿确认后才允许 Shopify 暂存发送，发布独立确认。
-7. Schema/角色开工边界：现有 schema.sql 的 messages kind/presentation CHECK 必须窄扩展，保留其他 kind；新表按原消息复合 FK 和唯一键。privileges.go 的 validateWorkbenchPrivilegesForEdit / GrantRuntime 已有 append-only 表模式；将新表加入两处明确清单，runtime 仅 SELECT/INSERT，禁止 UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER/DDL，保留 PUBLIC、继承、跨 owner 检查。原 Product schema 不变，Workbench 无 Product DB 权限。隔离新库用原 initializer；37544 非空保留库不能假定已有新 schema，也不授权迁移。欠项：原 owner 提供固定版本 initializer/保留库增量安装入口、事务内精确 schema/ACL 验证、现有数据和角色保持及失败回滚证据；未证明前不得启用或实施环境安装。禁止临时手工 DDL、重建库或放宽权限。新入口默认关闭，schema/角色/owner 依赖不满足时 fail closed，原功能不变。
+7. Schema/角色及安装边界：现有 schema.sql 的 messages kind/presentation CHECK 必须窄扩展，保留其他 kind；新表按原消息复合 FK 和唯一键。privileges.go 的 validateWorkbenchPrivilegesForEdit / GrantRuntime 已有 append-only 表模式；将新表加入两处明确清单，runtime 仅 SELECT/INSERT，禁止 UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER/DDL，保留 PUBLIC、继承、跨 owner 检查。原 Product schema 不变，Workbench 无 Product DB 权限。隔离新库用原 initializer；37544 非空保留库不能假定已有新 schema，也不授权迁移。原 Workbench owner 已提供 `ai-workbench-schema-init --own-intake-only` 窄安装入口；[隔离 PostgreSQL 回归](https://github.com/henryxu1008/shuomi-ai-commerce/blob/00ec660d78ddca7484d235885cac82e4cb7d29e9/internal/integration/persistence/aiworkbench/own_intake_postgres_test.go) 覆盖既有消息保持、权限及失败回滚。实际运行前须单独核对目标、角色、事务和回滚方案，不可将隔离结果视为 37544 已装配。禁止临时手工 DDL、重建库或放宽权限。新入口默认关闭，schema/角色/owner 依赖不满足时 fail closed，原功能不变。
 
 ## 原刊登及发布边界
 从准确已保存 item/version 开始，继续原 Chat 刊登绑定，原 Target/Plan/Asset 及 Store 权限不变；旧版本按原重新核对，不静默改用最新商品。复用 #1842/#2054/#2058 的原图采用、SKU 价格配图、草稿与渠道原回查证据。草稿和渠道各独立确认；发布沿原主确认、激活/Publication 子意图、SendPermit、安装 fencing、唯一索引、UNKNOWN 只读及原受控窗口。只有同一 Product GID ACTIVE 且指定 Publication 实际 published 才显示已发布；不等于公众可访问或成交。现有在线渠道付费及资格合同不变；#1613 免费草稿不扩展渠道。原 Shopify 店主 OAuth account_owner=true、本地有权人员确认店铺、逐件确认不变。37544 当前发布窗口已关闭；不得复用旧授权。实际写入前另获本轮准确图片/商品、店铺、安装、操作者、渠道、期限及写入许可，满足原独占窗口、渠道覆盖、自动发布及当前权限核验；缺条件停在实际阶段。不得为验收改 app、公开分发或部署。
@@ -34,9 +34,9 @@ Chat 非模态录入 → 原媒体上传 → 人工核对 → Workbench 确认�
 ## Legacy decision
 N/A：现行 Product/Collection/Workbench/Listing；不迁移历史、不双写商品、不增加 fallback，不改原独立录入页或通用问答。原冻结/安全/计费/恢复合同保留。新增关联仅本批入口，原历史记录不推断补绑。
 
-## 独立评审及测试
+## 设计验收清单
 Must: 原命令与关联的真实存储/事务/唯一键落点；原 Collection 原键只读及规范摘要、原回执身份；媒体 pending 隔离及归属；无跨 owner 假原子性；三确认及原渠道资格。缺接口先举证最窄接缝，未评审不改生产路径。
-隔离正常 HTTP + 原 PostgreSQL + Shopify transport 替身：
+以下为设计验收矩阵；已核实的实施证据和实际环境边界列在下节。隔离采用正常 HTTP、原 PostgreSQL 与 Shopify transport 替身：
 T1 用户多图、人工字段、原 SourceMedia、保存一次，准确 item/publication/version、公共及 SKU 图读回；零模型/AI账本。
 T2 保存失败原 UoW 回滚；无成功卡片、无刊登；未知库存不变0。
 T3 冻结前/后崩溃、Collection commit 后响应丢失、关联投影失败；原键只读恢复同一 item，不写第二份关联；GET 零业务写入。
@@ -47,8 +47,10 @@ T7 原草稿一次发送、丢响应原键读回同一 DRAFT/GID；重复不创�
 T8 原渠道两阶段各一次，丢响应原对象核对；撤权/旧安装/窗口关闭/其他渠道风险阻断；只读不重发；原账本与商业准入不扩大。
 T9 浏览器同会话录入、刷新、继续刊登、返回、权限/错误/不同屏宽；原商品库准确读回。复用有效后半段证据，仅对新接缝定向回归。
 实际37544：先核对固定实现HEAD、CI、独立评审及环境授权；用户自己的照片和人工字段，核对真实商品库和原会话引用。仅在另获准确真实写入许可且原窗口门禁满足时创建 DRAFT，再由用户独立确认发布，读回同一 GID、实际 SKU/价格/图片及 Online Store；缺权限标注停点，不冒充通过。不得继承其他照片/店铺许可。
-## Admission
-产品结果已确认；入口 A、非模态、单商品、无强制模型为顾问限域决定，无新增商业决策。用户实际字段及真实平台写入/窗口需届时明确；不要求现在授权。Design Review Pending / NOT_READY，原独立 Reviewer 通过且顾问明确准入后才正式实现。设计 PR 不授权合并、部署、真实店铺操作。所有测试 NOT_RUN。
 
-## 2026-12-13 定向复核准入
-原 HEAD ebb343274dd83f5fc88ff89030e9ee7411373bce 常规评审无发现不覆盖上述接缝。新增消息 kind 与不可变窄表、Collection proof 和媒体读取接缝是本次明确设计决定；仍需独立 Reviewer 对准确增量核对，尤其原消息创建/分页接线、原历史版读取限制、原严格解析库存 presence 保持及 37544 保留库 initializer/ACL 安装路径。未证明项 NOT_READY，不交 Writer 临时选型。无真实环境或商品操作、无实施、无合并授权。测试 NOT_RUN。
+## 实施状态与验收证据
+
+- **设计已批准：** [设计提交 `44c2b8b` 的独立复核](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2060#issuecomment-7675183027) 和 [顾问最终裁定](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2059#issuecomment-7675277880) 仅批准代码实现及合成隔离验证。原设计中的 `NOT_READY` 不再是当前代码开工状态。
+- **实现已合入：** [#2062](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2062) 的 [正式复评](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2062#issuecomment-7675778859) 和 [合并后的主线必需 CI](https://github.com/henryxu1008/shuomi-ai-commerce/actions/runs/49137813368/job/151158836646) 已通过。
+- **隔离已核实：** [正常 HTTP、PostgreSQL 及 Shopify 替身](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2059#issuecomment-7675779088) 验证了保存一次、公共图及 SKU 图、原键回查、同会话创建草稿及独立渠道确认；[增量回归](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2062#discussion_r4905100100) 验证了明确拒绝后可修改、结果未知时保留原请求。不能用模拟回执证明真实 Shopify 发布或公众可访问。
+- **实际环境仍未验收：** 37544 保留库增量安装、以用户实际照片从浏览器录入及查回、真实 Shopify 草稿与发布均未经本批验证。安装、部署和真实写入应分别取得对应授权。
