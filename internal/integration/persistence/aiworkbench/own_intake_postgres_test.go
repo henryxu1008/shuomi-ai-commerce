@@ -99,3 +99,30 @@ func TestOwnIntakeInstallerRetainsMessagesAndRestoresNothingOnFailure(t *testing
 	require.NoError(t, db.Exec("GRANT UPDATE ON ai_workbench.message_own_product_intakes TO "+role).Error)
 	require.Error(t, InstallOwnIntake(ctx, db, role, target))
 }
+
+func TestOwnIntakeKeepsAnExistingProposalCurrent(t *testing.T) {
+	db := workbenchDB(t)
+	ctx := context.Background()
+	store, err := New(db)
+	require.NoError(t, err)
+	scope := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
+	conversation, _, err := store.Create(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{})
+	require.NoError(t, err)
+	source := messageRow{ID: uuid.NewString(), OrganizationID: scope.OrganizationID, OwnerUserID: scope.ActorID,
+		ConversationID: conversation.ID, Sequence: 1, AuthorKind: "USER", Content: "生成标题", Kind: "TEXT"}
+	require.NoError(t, db.Create(&source).Error)
+	require.NoError(t, db.Model(&conversationRow{}).Where("id = ?", conversation.ID).Update("next_sequence", 2).Error)
+	require.NoError(t, store.OpenOwnIntake(ctx, scope, conversation.ID, uuid.NewString()))
+
+	proposal := proposalRow{ConversationID: conversation.ID, SourceUserMessageID: source.ID, SourceSequence: source.Sequence}
+	current, err := isCurrentProposalSource(db, scope, proposal)
+	require.NoError(t, err)
+	require.True(t, current, "opening a product intake is not a new proposal request")
+
+	newer := source
+	newer.ID, newer.Sequence, newer.Content = uuid.NewString(), 3, "改为生成卖点"
+	require.NoError(t, db.Create(&newer).Error)
+	current, err = isCurrentProposalSource(db, scope, proposal)
+	require.NoError(t, err)
+	require.False(t, current, "a newer text request still supersedes the older proposal")
+}

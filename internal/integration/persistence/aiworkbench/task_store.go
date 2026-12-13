@@ -424,8 +424,8 @@ func (s *Store) ReplayOrFail(ctx context.Context, scope aiworkbench.Scope, conve
 
 func isCurrentProposalSource(tx *gorm.DB, scope aiworkbench.Scope, proposal proposalRow) (bool, error) {
 	var latest messageRow
-	if err := tx.Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND author_kind = ?",
-		scope.OrganizationID, scope.ActorID, proposal.ConversationID, string(aiworkbench.AuthorUser)).
+	if err := tx.Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND author_kind = ? AND message_kind <> ?",
+		scope.OrganizationID, scope.ActorID, proposal.ConversationID, string(aiworkbench.AuthorUser), aiworkbench.OwnIntakeMessageKind).
 		Order("sequence DESC").Take(&latest).Error; err != nil {
 		return false, missing(err)
 	}
