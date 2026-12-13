@@ -33,11 +33,18 @@ type messageListingView struct {
 	PreparationID    string                                `json:"preparationId,omitempty"`
 	SourceID         string                                `json:"sourceId,omitempty"`
 	TargetID         string                                `json:"targetId,omitempty"`
+	TargetStage      *messageListingTargetStageView        `json:"targetStage,omitempty"`
 	PlanID           string                                `json:"planId,omitempty"`
 	DraftCanContinue bool                                  `json:"draftCanContinue,omitempty"`
 	Stages           []aiworkbench.MessageListingStageKind `json:"stages,omitempty"`
 	Draft            *listingapp.PublicationView           `json:"draft,omitempty"`
 	Channel          *listingapp.ShopifyChannelResult      `json:"channel,omitempty"`
+}
+
+type messageListingTargetStageView struct {
+	Key     string `json:"key"`
+	Digest  string `json:"digest"`
+	Version uint64 `json:"version,string"`
 }
 
 type messageListingDraftInput struct {
@@ -49,6 +56,37 @@ type messageListingTargetHandoff struct {
 	SourceID string `json:"sourceId"`
 	StoreID  string `json:"storeId"`
 	Digest   string `json:"digest"`
+}
+
+// Compare through the same Go decoding and digest path used by the original
+// target write. A request key by itself does not establish input identity.
+func messageListingTargetMatches(stage aiworkbench.MessageListingStage, key string, input record.TargetInput, version uint64) bool {
+	if input.EffectiveVersion != version {
+		return false
+	}
+	requested, err := aiworkbench.NewMessageListingStage(aiworkbench.MessageListingTarget, key,
+		messageListingTargetHandoff{SourceID: input.SourceID, StoreID: input.StoreID, Digest: collection.Digest(&input)})
+	return err == nil && requested == stage
+}
+
+func messageListingTargetCheckState(view messageListingView, stage aiworkbench.MessageListingStage, key string, input record.TargetInput, version uint64) string {
+	if view.Stale || input.SourceID != view.SourceID || input.StoreID != view.StoreID || input.EffectiveVersion != version {
+		return "conflict"
+	}
+	if stage.Key == "" {
+		return "pending"
+	}
+	// The immutable message-stage freeze precedes every target write.
+	if stage.Key != key {
+		return "superseded"
+	}
+	if !messageListingTargetMatches(stage, key, input, version) {
+		return "conflict"
+	}
+	if view.TargetID == "" {
+		return "pending"
+	}
+	return "complete"
 }
 
 const (
@@ -103,6 +141,7 @@ func (a *aiWorkbenchApplication) readMessageListing(ctx context.Context, scope a
 		if json.Unmarshal([]byte(stage.Input), &in) != nil || in.SourceID != view.SourceID || in.StoreID != view.StoreID {
 			return view, aiworkbench.ErrUnavailable
 		}
+		view.TargetStage = &messageListingTargetStageView{Key: stage.Key, Digest: in.Digest, Version: sel.ItemVersion}
 		target, err := supply.ReadTargetCommand(ctx, stage.Key)
 		if err == nil {
 			if target.Record.Source.ID != in.SourceID || target.Record.Input.StoreID != in.StoreID ||

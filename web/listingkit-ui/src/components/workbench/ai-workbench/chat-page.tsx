@@ -1225,6 +1225,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {messageListingAvailable&&listingOrigin?.conversation===id?<ChatMessageListing
       key={JSON.stringify([authorizationKey,id,listingOrigin.message])}
       scope={scope} conversation={id} message={listingOrigin.message} authorizationKey={authorizationKey}
+      memberId={execution.effectiveMemberId!}
       canManage={listingManage} canSubmit={listingSubmit}
       title={listingTitle}
       onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}

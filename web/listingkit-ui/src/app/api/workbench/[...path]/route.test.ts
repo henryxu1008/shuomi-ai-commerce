@@ -75,6 +75,23 @@ it("retains a dispatched SHEIN timeout as UNKNOWN and reads the original result 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
 
+it("forwards a message target check with the original key and input",async()=>{
+  authState.session={accessToken:"fixture"};authState.token="fixture";authState.identity={userId:"user-a"};
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValue(Response.json({state:"pending"}));vi.stubGlobal("fetch",fetcher);
+  const path=["chat","conversations",storeId,"listing","messages",operationKey,"target-check"];
+  const command={sourceId:operationKey,storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"USD",prices:["12.50"]}};
+  const headers={cookie:"shuomi_effective_organization=org-b",Origin:"http://localhost","Content-Type":"application/json",
+    "Idempotency-Key":operationKey,"X-Expected-Organization-ID":"org-b","X-Expected-User-ID":"user-a"};
+  const response=await call(POST,new NextRequest("http://localhost/api/workbench/"+path.join("/"),{method:"POST",headers,body:JSON.stringify(command)}),path);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({state:"pending"});
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(String(fetcher.mock.calls[0][0])).toContain("/target-check");
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(command);
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("Idempotency-Key")).toBe(operationKey);
+});
+
 it.each(["publish", "continue-publication", "resume-publication-preview", "resume-publication"])(
   "keeps the original Chat Shopify %s request alive through the publication preflight", async (action) => {
   vi.useFakeTimers();

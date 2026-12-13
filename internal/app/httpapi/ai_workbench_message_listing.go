@@ -183,6 +183,26 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 	}
 	if action == "message-listing-action" {
 		switch stageKind {
+		case "target-check":
+			key, keyErr := workbenchKey(c)
+			var input record.TargetInput
+			if keyErr != nil || workbenchJSONLimit(c, &input, record.MaxPayloadBytes) != nil {
+				writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+				return
+			}
+			view, readErr := a.readMessageListing(ctx, scope, owner, binding, false)
+			if readErr != nil {
+				writeAIWorkbenchError(c, messageListingError(readErr))
+				return
+			}
+			stage := messageListingStage(binding, aiworkbench.MessageListingTarget)
+			state := messageListingTargetCheckState(view, stage, key, input, binding.Selection.ItemVersion)
+			result := gin.H{"state": state}
+			if state == "complete" {
+				result["targetId"] = view.TargetID
+			}
+			workbenchReply(c, http.StatusOK, result)
+			return
 		case messageListingResumePublicationPreview:
 			preview, err := a.previewMessageListingPublicationRecovery(c, ctx, scope, owner, binding)
 			if err != nil {

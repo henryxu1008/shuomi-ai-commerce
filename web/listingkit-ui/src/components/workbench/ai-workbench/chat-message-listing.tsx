@@ -1,14 +1,16 @@
 "use client";
 
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
-import type {z} from "zod";
+import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
 import {AIWorkbenchError,requestAIWorkbench} from "@/lib/api/ai-workbench";
+import {listTargetIntents,removeTargetIntent,saveTargetIntent,type TargetIntentOwner} from "@/lib/api/chat-listing-intent";
+import {shopifyTargetInputSchema} from "@/lib/contracts/supply-chain";
 import {readCollectionBatch,readCollectionItem} from "@/lib/api/product-collection";
 import {
   listSupplyPreparations,listSupplySources,previewShopifyChannel,previewUploadPlan,readSupplyPreparation,readSupplyPublication,
-  readSupplySavedTarget,readSupplySource,readSupplyTargetRecord,readUploadPlan,type SupplyScope,
+  readSupplySavedTarget,readSupplySource,readSupplyTargetRecord,readSupplyCommand,readUploadPlan,type SupplyScope,
 } from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
@@ -27,6 +29,8 @@ import styles from "./chat-message-listing.module.css";
 type View = Extract<z.infer<typeof messageListingView>,{bound:true}>;
 type BindInput = z.infer<typeof messageListingBind>;
 type TitleChoice = {itemId:string;taskId:string;proposalId:string};
+class TargetStorageError extends Error {}
+class TargetAlreadyPendingError extends Error {}
 
 type OriginalChoice = {draft:SupplyPublication;source:SupplySourceDetail;target?:ShopifySupplyTarget};
 
@@ -40,12 +44,13 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,authorizationKey,canManage,canSubmit,title,onClose,onChanged}:{
-  scope:SupplyScope;conversation:string;message:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,title,onClose,onChanged}:{
+  scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;
   title?:TitleChoice;onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
+  const owner=useMemo<TargetIntentOwner>(()=>({organizationId,userId,memberId,conversation,message}),[organizationId,userId,memberId,conversation,message]);
   const path = `chat/conversations/${conversation}/listing/messages/${message}`;
   const [view,setView] = useState<View|null>();
   const [stores,setStores] = useState<WorkbenchStore[]>([]);
@@ -68,11 +73,37 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
   const active = useRef(false);
   const keys = useRef(new Map<string,{payload:string;key:string}>());
   const pending = useRef<AbortController|null>(null);
+  const savingTarget = useRef(false);
+  const uncertainTarget = useRef<{key:string;command:object}|null>(null);
+  const targetRequest = useRef<{key:string;command:object}|null>(null);
 
   const read = useCallback(async (signal?:AbortSignal)=>{
     try {
       const result = await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
-      if (!signal?.aborted) setView(result.bound?result:null);
+      if (!signal?.aborted) {
+        const intents=listTargetIntents(owner);
+        let superseded=false,pendingVerification=false;
+        for(const intent of intents){
+          const checked=await requestAIWorkbench({route:"message-listing-target-check",method:"POST",path:`${path}/target-check`,scope,key:intent.key,body:intent.command,signal});
+          if(signal?.aborted)return "pending";
+          if(checked.state==="superseded" && result.bound && !result.stale && result.targetStage && result.targetStage.key!==intent.key){
+            removeTargetIntent(intent);superseded=true;continue;
+          }
+          if(checked.state!=="complete" || !result.bound || result.stale || result.targetStage?.key!==intent.key || checked.targetId!==result.targetId){
+            pendingVerification=true;continue;
+          }
+          const receipt=await readSupplyCommand({...scope,route:"save-target",key:intent.key,command:intent.command},signal);
+          const parsed=z.object({record:z.object({id:z.uuid()})}).safeParse(receipt);
+          if(signal?.aborted)return "pending";
+          if(!parsed.success || parsed.data.record.id!==checked.targetId){pendingVerification=true;continue;}
+          removeTargetIntent(intent);
+          uncertainTarget.current=null;targetRequest.current=null;setEditingTarget(false);
+        }
+        if(pendingVerification){setView(undefined);setError("价格和图片保存结果待核实。");return "pending";}
+        setError(superseded?"本次价格保存未生效。这条消息已在其他窗口提交，请查看原操作结果。":"");
+        setView(result.bound?result:null);
+        return superseded?"superseded":"complete";
+      }
     } catch (failure) {
       if (!signal?.aborted) {
         setView(undefined);
@@ -80,15 +111,16 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
       }
       throw failure;
     }
-  },[path,scope]);
+  },[path,scope,owner]);
 
   useEffect(()=>{
     const controller = new AbortController();
-    void requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal:controller.signal})
-      .then(result=>{if (!controller.signal.aborted) setView(result.bound?result:null);})
-      .catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取这条消息的刊登资料。");});
+    queueMicrotask(()=>{
+      if (!controller.signal.aborted) void read(controller.signal)
+        .catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取这条消息的刊登资料。");});
+    });
     return ()=>{controller.abort();pending.current?.abort();};
-  },[path,scope]);
+  },[read]);
 
   const choosing = view===null;
   useEffect(()=>{
@@ -149,14 +181,17 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
     catch(failure){
       if (!controller.signal.aborted) {
         const unknown = failure instanceof AIWorkbenchError && ["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE"].includes(failure.code);
-        if (unknown) {
+        const targetPending=savingTarget.current;
+        if (targetPending) uncertainTarget.current=targetRequest.current;
+        savingTarget.current=false;
+        if (unknown || targetPending || failure instanceof TargetAlreadyPendingError) {
           setView(undefined);
           setDetails(undefined);
           setDraftPreview(undefined);
           setChannelPreview(undefined);
           setRecoveryPreview(undefined);
         }
-        setError(unknown?"结果待确认，请查看最新状态。":"操作暂未完成，请重新核对商品资料及店铺权限。");
+        setError(failure instanceof TargetAlreadyPendingError?"价格和图片保存结果待核实。":failure instanceof TargetStorageError?"当前无法保存恢复信息，本次尚未提交。请检查浏览器存储后重试。":targetPending?"价格和图片保存结果待核实。":unknown?"结果待确认，请查看最新状态。":"操作暂未完成，请重新核对商品资料及店铺权限。");
       }
     } finally {
       active.current=false;
@@ -170,13 +205,27 @@ export function ChatMessageListing({scope:actorScope,conversation,message,author
     const previous=keys.current.get(kind);
     const key=previous?.payload===payload?previous.key:crypto.randomUUID();
     keys.current.set(kind,{payload,key});
+    if (kind==="target") {
+      const command=shopifyTargetInputSchema.parse(body);
+      let existing;
+      try {existing=listTargetIntents(owner);} catch {throw new TargetStorageError();}
+      if(existing.length)throw new TargetAlreadyPendingError();
+      try {
+        saveTargetIntent({version:1,...owner,key,command});
+      } catch {throw new TargetStorageError();}
+      savingTarget.current=true;targetRequest.current={key,command};
+    }
     const value=await requestAIWorkbench({
       route:kind==="bind"?"message-listing-bind":"message-listing-action",
       method:"POST",path:kind==="bind"?path:`${path}/${kind}`,scope,key,signal,body,
     });
     if (signal.aborted || !value.bound) return;
+    if(kind==="target"){
+      const recovered=await read(signal);
+      if(recovered!=="complete" || listTargetIntents(owner).length) return;
+      savingTarget.current=false;setRefresh(n=>n+1);onChanged();onClose();return;
+    }
     setView(value);setRefresh(n=>n+1);onChanged();
-    if (kind==="target") onClose();
     if (kind==="draft" || kind==="publish") await read(signal);
   }
 

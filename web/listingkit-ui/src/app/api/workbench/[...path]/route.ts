@@ -207,7 +207,7 @@ function isSourceMutation(method: string, path: string[]) {
   if (collectionPath(method.toUpperCase(), path) === "command") return true;
   const workbench = aiWorkbenchPath(method, path);
   if (workbench?.startsWith("project-plan-")) return workbench === "project-plan-generate";
-  if (workbench === "message-listing-recovery-preview") return false;
+  if (workbench === "message-listing-recovery-preview" || workbench === "message-listing-target-check") return false;
   if (workbench && !["chat-turn-read", "conversation-list", "conversation-read", "task-list", "task-cockpit-metrics", "task-read", "scope-options", "task-scope-options"].includes(workbench)) return true;
   if(method.toUpperCase()==="POST" && agentPath(path)!==null)return true;
   if (method === "POST" && isBrowserCapturePath(method, path)) return true;

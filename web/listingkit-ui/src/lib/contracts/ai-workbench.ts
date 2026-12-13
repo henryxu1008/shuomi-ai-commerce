@@ -258,7 +258,7 @@ const projectPlanJob=z.strictObject({
 }).refine(value=>(value.state==="COMPLETE")===Boolean(value.draft));
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
 export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" |
-  "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-continue" |
+  "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-check" | "message-listing-continue" |
   "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
@@ -325,6 +325,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path.length === 4 && path[3] === "listing") return method === "GET" ? "listing-reference-read" : method === "PATCH" ? "listing-reference-save" : null;
     if (path[3] === "listing" && path[4] === "messages" && isAcquisitionUUID(path[5] ?? "")) {
       if (path.length === 6) return method === "GET" ? "message-listing-read" : method === "POST" ? "message-listing-bind" : null;
+      if (path.length === 7 && method === "POST" && path[6] === "target-check") return "message-listing-target-check";
       if (path.length === 7 && method === "POST" && (path[6] === "continue-publication" || path[6] === "continue-draft")) return "message-listing-continue";
       if (path.length === 7 && method === "POST" && path[6] === "resume-publication-preview") return "message-listing-recovery-preview";
       if (path.length === 7 && method === "POST" && path[6] === "resume-publication") return "message-listing-recovery-confirm";
@@ -400,6 +401,7 @@ export const aiResponseSchemas = {
     "message-listing-read": messageListingView,
     "message-listing-bind": messageListingView,
     "message-listing-action": messageListingView,
+    "message-listing-target-check": z.strictObject({state:z.enum(["pending","conflict","superseded","complete"]),targetId:id.optional()}).refine(v=>(v.state==="complete")===Boolean(v.targetId)),
     "message-listing-continue": messageListingView,
     "message-listing-recovery-preview": shopifyChannelPreview,
     "message-listing-recovery-confirm": messageListingView,
