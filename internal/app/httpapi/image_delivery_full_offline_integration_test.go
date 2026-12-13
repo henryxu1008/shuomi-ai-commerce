@@ -869,6 +869,33 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 			require.Zero(t, fixture.sends.Load())
 		})
 	}
+	if fillBinding == routeconfig.PlatformGRSaiAutoFillBinding && !t.Run("withdrawn platform auto fill stops cold product authorization", func(t *testing.T) {
+		policy := fixture.runtime.sharedImagePlanningPolicy
+		fixture.runtime.imagePurposeConsumer, fixture.runtime.sharedImagePlanningPolicy = false, nil
+		selectionCatalog.autoFillConfigured.Store(true)
+		planningQueue.failBeforeStart.Store(true)
+		defer func() {
+			fixture.runtime.imagePurposeConsumer, fixture.runtime.sharedImagePlanningPolicy = true, policy
+			selectionCatalog.autoFillConfigured.Store(false)
+			planningQueue.failBeforeStart.Store(false)
+			planningQueue.unsubmitted.Store(nil)
+		}()
+		denied := start
+		denied.TaskKey = uuid.NewString()
+		response := request(http.MethodPost, "/start", denied)
+		require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
+		require.Nil(t, planningQueue.unsubmitted.Load(), response.Body.String())
+		var tasks int64
+		require.NoError(t, db.Table("ai_workbench.business_tasks").
+			Where("organization_id = ? AND owner_user_id = ? AND execution_request_key = ?", organization, identity.UserID, denied.TaskKey).
+			Count(&tasks).Error)
+		require.Zero(t, tasks)
+		require.Zero(t, fixture.vision.Load())
+		require.Zero(t, fixture.sends.Load())
+		assertOfflineImageDebits(t, db, organization, 0, 0)
+	}) {
+		t.FailNow()
+	}
 	if !t.Run("missing image purpose consumer closes new authorizations", func(t *testing.T) {
 		selectionCatalog.consumerReady.Store(false)
 		defer selectionCatalog.consumerReady.Store(true)
@@ -1357,9 +1384,14 @@ func assertOfflineImageTaskActions(t *testing.T, db *gorm.DB, task, authorizatio
 
 type offlineImagePurposeCatalog struct {
 	httpSharedCatalogFixture
-	current atomic.Pointer[routeconfig.ImagePurposePair]
+	current            atomic.Pointer[routeconfig.ImagePurposePair]
+	autoFillConfigured atomic.Bool
 	// Test availability of the trusted consumer independently of publication changes.
 	consumerReady atomic.Bool
+}
+
+func (c *offlineImagePurposeCatalog) HasDedicatedGRSaiAutoFill(context.Context) (bool, error) {
+	return c.autoFillConfigured.Load(), nil
 }
 
 func (c *offlineImagePurposeCatalog) QualifiedImagePurposePair(_ context.Context, org string) (routeconfig.ImagePurposePair, error) {

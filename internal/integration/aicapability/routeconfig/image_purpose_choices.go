@@ -12,6 +12,19 @@ func (c *SharedCatalog) ImagePurposeChoiceEnabled() bool {
 	return c != nil && c.Platform != nil && c.ImagePurposeAccess != nil
 }
 
+// HasDedicatedGRSaiAutoFill also sees a withdrawn publication so a cold image
+// runtime cannot silently choose the manual route in its place.
+func (c *SharedCatalog) HasDedicatedGRSaiAutoFill(ctx context.Context) (bool, error) {
+	if c == nil || c.Platform == nil {
+		return false, nil
+	}
+	if c.Platform.PlatformGRSaiAutoFillConnection != "" {
+		return true, nil
+	}
+	protected, err := storedGRSaiAutoFillConnection(ctx, c.Platform.Reader)
+	return protected != "", err
+}
+
 func (c *SharedCatalog) QualifiedImagePurposePair(ctx context.Context, org string) (d.ImagePurposePair, error) {
 	if !c.ImagePurposeChoiceEnabled() {
 		return d.ImagePurposePair{}, d.ErrNeedsConfiguration
@@ -24,16 +37,12 @@ func (c *SharedCatalog) QualifiedImagePurposePair(ctx context.Context, org strin
 		return d.ImagePurposePair{}, d.ErrNeedsConfiguration
 	}
 	readFill := c.Platform.ReadPlatformGRSaiProductImage
-	if c.Platform.PlatformGRSaiAutoFillConnection != "" {
+	dedicated, err := c.HasDedicatedGRSaiAutoFill(ctx)
+	if err != nil {
+		return d.ImagePurposePair{}, err
+	}
+	if dedicated {
 		readFill = c.Platform.ReadPlatformGRSaiAutoFill
-	} else {
-		protected, err := storedGRSaiAutoFillConnection(ctx, c.Platform.Reader)
-		if err != nil {
-			return d.ImagePurposePair{}, err
-		}
-		if protected != "" {
-			return d.ImagePurposePair{}, d.ErrNeedsConfiguration
-		}
 	}
 	fill, _, err := readFill(ctx, org)
 	if err != nil {

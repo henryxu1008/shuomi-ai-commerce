@@ -208,6 +208,9 @@ func TestFlareAdminPublicationIsolatesAutomaticAndManualConnections(t *testing.T
 	require.Equal(t, shared.ConnectionID, published.Result.ConnectionID)
 	dedicatedBody := publishBody(d.NoRevision, shared.ConnectionID, "shared-flare-price")
 	require.Equal(t, http.StatusConflict, httpCall(http.MethodPost, autoPath+"/publish", "auto-disabled", dedicatedBody).Code)
+	configured, err := sharedCatalog.HasDedicatedGRSaiAutoFill(ctx)
+	require.NoError(t, err)
+	require.False(t, configured)
 	platform.PlatformGRSaiAutoFillConnection = shared.ConnectionID
 	require.Equal(t, http.StatusConflict, httpCall(http.MethodPost, autoPath+"/publish", "auto-conflicts-with-existing-manual", dedicatedBody).Code)
 	manual := readPublication(httpCall(http.MethodPost, manualPath+"/publish", "restore-independent-manual",
@@ -325,10 +328,13 @@ func TestFlareAdminPublicationIsolatesAutomaticAndManualConnections(t *testing.T
 
 	t.Run("withdrawn connection stays protected without runtime composition", func(t *testing.T) {
 		platform.PlatformGRSaiAutoFillConnection = ""
+		configured, err := sharedCatalog.HasDedicatedGRSaiAutoFill(ctx)
+		require.NoError(t, err)
+		require.True(t, configured)
 		require.Equal(t, http.StatusConflict, httpCall(http.MethodPost, manualPath+"/publish", "missing-runtime-anchor",
 			publishBody(manual.Revision, shared.ConnectionID, "shared-flare-price")).Code)
 		require.Equal(t, manual, readPublication(httpCall(http.MethodGet, manualPath, "", nil)))
-		_, err := sharedCatalog.QualifiedImagePurposePair(ctx, enterprise)
+		_, err = sharedCatalog.QualifiedImagePurposePair(ctx, enterprise)
 		require.ErrorIs(t, err, d.ErrNeedsConfiguration)
 		options, err := optionReader.ReadImageGenerationOptions(productContext, productIdentity)
 		require.NoError(t, err)

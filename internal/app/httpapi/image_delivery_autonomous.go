@@ -416,6 +416,16 @@ func imagePlanningUsesPlatformFlare(profile aicapability.ModelProfile) bool {
 }
 
 func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec imageagent.ExecutionIdentity, requireGRSai bool) (imageagent.ImageRouteSelection, error) {
+	if !r.imagePurposeConsumer && r.imagePurposes != nil {
+		if catalog, ok := r.imagePurposes.Catalog.(interface {
+			HasDedicatedGRSaiAutoFill(context.Context) (bool, error)
+		}); ok {
+			dedicated, err := catalog.HasDedicatedGRSaiAutoFill(ctx)
+			if dedicated || err != nil {
+				return imageagent.ImageRouteSelection{}, aiworkbench.ErrUnavailable
+			}
+		}
+	}
 	if requireGRSai && r.imagePurposeConsumer && r.imagePurposes != nil {
 		pair, err := r.imagePurposes.ResolveImagePurposePair(ctx, exec.TenantID)
 		if err != nil {
