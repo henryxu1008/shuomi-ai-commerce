@@ -10,17 +10,18 @@ import {useListingCommand} from "./use-listing-command";
 
 const uploadedImageRoles = ["main", "gallery"] as const;
 
-export function UploadedOriginalsControl({scope, source, version, applyReceiptId, available, disabled, onAdopted}: {
+export function UploadedOriginalsControl({scope, source, version, applyReceiptId, available, disabled, preselect, onAdopted}: {
   scope: SupplyScope;
   source: SupplySourceDetail;
   version: string;
   applyReceiptId?: string;
   available: boolean;
+  preselect?: boolean;
   disabled: boolean;
   onAdopted: () => void;
 }) {
   const context = useWorkbenchContext();
-  const [selected, setSelected] = useState<Record<string, SourceImageRole>>({});
+  const [edited, setSelected] = useState<Record<string, SourceImageRole>>();
   const original = source.source.source;
   const selection = listingInventorySelectionSchema.safeParse({
     itemId: source.source.id,
@@ -31,6 +32,8 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
     targetPlatform: "product",
   });
   const images = source.images.filter(image => image.uploaded);
+  const selected:Record<string,SourceImageRole> = edited ?? (preselect && images.length<=40
+    ? Object.fromEntries(images.map((image,index)=>[image.id,index===0?"main":"gallery"])) : {});
   const canManage = !context.isLoading && !context.isSwitching && !context.error && !context.blockingError &&
     !context.selectionRequired && context.user?.id === scope.userId && context.effectiveOrganization?.id === scope.organizationId &&
     context.permissions.includes("workbench.supply.manage");
@@ -68,7 +71,7 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
 
   return <section aria-label="采用已上传原图" className="space-y-3">
     <h3 className="font-medium">采用已上传原图</h3>
-    <p className="text-sm text-muted-foreground">确认后，可在下方选择刊登图片和规格配图。</p>
+    <p className="text-sm text-muted-foreground">确认采用后可核对刊登图片和规格配图。仅在确认创建草稿时发送到 Shopify。</p>
     <SourceImageSelection images={images} selected={pendingChoices} disabled={locked} onChange={setSelected} allowedRoles={uploadedImageRoles}/>
     {ownPending ? <div className="space-y-2" role="status">
       <p>图片采用结果待核实。</p>

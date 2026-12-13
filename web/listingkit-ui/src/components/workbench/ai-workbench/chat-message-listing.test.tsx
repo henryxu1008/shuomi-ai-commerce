@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {parseAIWorkbenchResponse} from "@/lib/contracts/ai-workbench";
 import {listTargetIntents,saveTargetIntent} from "@/lib/api/chat-listing-intent";
@@ -482,4 +482,41 @@ it("requires a read after an ambiguous publication response before offering any 
   expect(screen.queryByRole("button",{name:"核对发布信息"})).toBeNull();
   expect(screen.getByRole("button",{name:"查看最新状态"})).toBeEnabled();
   expect(fixture.request.mock.calls.filter(([input])=>input.method==="POST")).toHaveLength(1);
+});
+
+it("automatically reconciles the original publication once after a lost response without another send",async()=>{
+ let sent=false;
+ fixture.request.mockImplementation(async input=>{
+  if(input.method==="POST"){sent=true;throw Object.assign(new Error("unknown"),{code:"OUTCOME_UNKNOWN"});}
+  return sent?{...selection,draft,stages:["draft","publish"],channel}:{...selection,draft};
+ });
+ fixture.preview.mockResolvedValue({productId:draft.shopify.id,title:"Tray",shopDomain:"demo.myshopify.com"});
+ open(first);
+ fireEvent.click(await screen.findByRole("button",{name:"核对发布信息"}));
+ fireEvent.click(await screen.findByRole("button",{name:"确认发布到在线商店"}));
+ await screen.findByText("已发布到在线商店",{}, {timeout:3500});
+ expect(fixture.request.mock.calls.filter(([i])=>i.method==="POST")).toHaveLength(1);
+ expect(fixture.request.mock.calls.at(-1)?.[0]).toMatchObject({method:"GET",route:"message-listing-read"});
+});
+
+it("does not unlock draft creation on an inconclusive automatic read",async()=>{
+ fixture.request.mockResolvedValue({...selection,stages:["draft"],draft:{sourceId,storeId,shopifyAttemptStatus:"outcome_unknown"}});
+ open(first);
+ await waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(2),{timeout:3000});
+ expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
+ expect(screen.queryByRole("button",{name:"确认创建草稿"})).toBeNull();
+ cleanup();
+});
+
+it("stops checking after three reads, retaining a manual check and never replaying",async()=>{
+ vi.useFakeTimers();
+ try{
+  fixture.request.mockResolvedValue({...selection,draft,stages:["draft","publish"]});
+  open(first);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+  for(const delay of [800,1800,3500,60000])await act(async()=>{await vi.advanceTimersByTimeAsync(delay);});
+  expect(fixture.request.mock.calls.map(([i])=>i.method)).toEqual(["GET","GET","GET","GET"]);
+  expect(screen.getByRole("button",{name:"查看最新状态"})).toBeEnabled();
+  expect(screen.queryByRole("button",{name:"确认发布到在线商店"})).toBeNull();
+ }finally{vi.useRealTimers();}
 });

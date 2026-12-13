@@ -20,6 +20,7 @@ import type {shopifyChannelPreview} from "@/lib/contracts/shopify-channel";
 import type {ShopifySupplyTarget,SupplyPreparation,SupplyPublication,SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import type {UploadPlanPreview} from "@/lib/contracts/upload-plan";
 import {ShopifyDraftEditor} from "../listing/shopify-draft";
+import {awaitingChannel,ShopifySteps,useShopifyRecheck} from "./shopify-recheck";
 import {ChatShopifyResult} from "./chat-shopify-result";
 import {ShopifyDraftDetails} from "../listing/upload-plan-panel";
 import {CollectionPicker} from "../pod/collection-picker";
@@ -74,12 +75,20 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const active = useRef(false);
   const keys = useRef(new Map<string,{payload:string;key:string}>());
   const pending = useRef<AbortController|null>(null);
+  const [uncertain,setUncertain]=useState<"draft"|"publish">();
   const savingTarget = useRef(false);
 
-  const read = useCallback(async (signal?:AbortSignal)=>{
+  const read = useCallback(async (signal?:AbortSignal,expected?:"draft"|"publish")=>{
     try {
       const result = await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
       if (!signal?.aborted) {
+        if(expected && (!result.bound || !(result.stages?.includes(expected) ||
+          (expected==="publish"?result.channel:result.draft?.receiptId)))){
+          setView(undefined);
+          setError("尚未查到本次操作结果，请稍后查看最新状态，无需重复提交。");
+          return "pending";
+        }
+        setUncertain(undefined);
         const intents=listTargetIntents(owner);
         let superseded=false,pendingVerification=false;
         for(const intent of intents){
@@ -188,7 +197,14 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           setChannelPreview(undefined);
           setRecoveryPreview(undefined);
         }
-        setError(failure instanceof TargetAlreadyPendingError?"价格和图片保存结果待核实。":failure instanceof TargetStorageError?"当前无法保存恢复信息，本次尚未提交。请检查浏览器存储后重试。":targetPending?"价格和图片保存结果待核实。":unknown?"结果待确认，请查看最新状态。":"操作暂未完成，请重新核对商品资料及店铺权限。");
+        if(failure instanceof TargetAlreadyPendingError||targetPending)setError("价格和图片保存结果待核实。");
+        else if(failure instanceof TargetStorageError)setError("当前无法保存恢复信息，本次尚未提交。请检查浏览器存储后重试。");
+        else if(unknown)setError("结果待确认，请查看最新状态。");
+        else if((failure instanceof SupplyAPIError||failure instanceof AIWorkbenchError)&&failure.code==="PERMISSION_DENIED")
+          setError("当前账号无权进行这项操作，请联系管理员核对授权。");
+        else if(failure instanceof SupplyAPIError&&failure.code==="NOT_READY"&&view?.draft?.receiptId)
+          setError("暂时无法核对发布条件。请检查开发店发布窗口、在线商店渠道和店铺授权。");
+        else setError("操作暂未完成，请重新核对商品资料及店铺权限。");
       }
     } finally {
       savingTarget.current=false;
@@ -229,13 +245,21 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     const previous=keys.current.get(kind);
     const key=previous?.payload===payload?previous.key:crypto.randomUUID();
     keys.current.set(kind,{payload,key});
+    const stage=kind==="draft"||kind==="publish"?kind:undefined;
     const value=await requestAIWorkbench({
       route:kind==="bind"?"message-listing-bind":"message-listing-action",
       method:"POST",path:kind==="bind"?path:`${path}/${kind}`,scope,key,signal,body,
+    }).catch(failure=>{
+      if(!signal.aborted && stage && failure instanceof AIWorkbenchError &&
+        ["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE"].includes(failure.code))setUncertain(stage);
+      throw failure;
     });
     if (signal.aborted || !value.bound) return;
     setView(value);setRefresh(n=>n+1);onChanged();
-    if (kind==="draft" || kind==="publish") await read(signal);
+    if(stage){
+      setUncertain(stage);
+      await read(signal,stage);
+    }
   }
 
   function bind(value:BindInput){void run(signal=>save("bind",value,signal));}
@@ -259,13 +283,23 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const checked = draftPreview?.items[0]?.facts.shopifyConfirmation;
 
   const hasResult = !!originalDraft || !!view?.channel || staged("publish");
+  const draftAttempt=view?.draft?.shopifyAttemptStatus;
+  const checkStage=uncertain ?? (view&&!view.stale&&staged("publish")&&awaitingChannel(view.channel)?"publish":
+    view&&!view.stale&&staged("draft")&&!originalDraft&&!view.draftCanContinue&&
+      (!draftAttempt||draftAttempt==="claimed"||draftAttempt==="outcome_unknown")?"draft":undefined);
+  const checking=useShopifyRecheck(checkStage?JSON.stringify([authorizationKey,owner,checkStage]):undefined,async()=>{
+    if(busy||active.current||!checkStage)return;
+    await run(async signal=>{await read(signal,checkStage);});
+  });
   function refreshListing(){
     void run(async signal=>{
-      setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);await read(signal);setRefresh(n=>n+1);
+      setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);await read(signal,uncertain);setRefresh(n=>n+1);
     });
   }
   return <ResourceDialog title="核对商品刊登" closeLabel="返回原消息" onClose={onClose} locked={busy} className={styles.panel}>
     <div className="grid grid-cols-1 gap-4 px-4 pb-4 [overflow-wrap:anywhere]">
+      <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>
+      {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":"发布"}结果，请勿重复提交。</p>:null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {!hasResult && (view || error) ? <Button variant="ghost" size="sm" disabled={busy} onClick={refreshListing}>查看最新状态</Button> : null}
       {view===undefined&&!error?<p role="status">正在读取商品资料…</p>:null}
@@ -374,7 +408,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         </div>:null}
         {view.draftCanContinue&&canSubmit?<Button disabled={locked}
           onClick={()=>void run(signal=>continueOriginal("draft",signal))}>继续保存原草稿</Button>:null}
-        {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{view.draft?.shopifyAttemptStatus==="not_sent"?"原草稿未发送。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
+        {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{draftAttempt==="not_sent"?"原草稿未发送。":draftAttempt==="failed_definitive"?"草稿创建失败，请核对商品资料。":draftAttempt==="cancelled"?"草稿创建已取消。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
         {hasResult ? <ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
           channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/> : null}
         {originalDraft&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<Button disabled={locked} onClick={()=>void run(async signal=>{

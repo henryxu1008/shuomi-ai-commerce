@@ -81,6 +81,7 @@ export function ChatShopifyResult(props:Props) {
       </Button>}
       <Button variant="outline" size="sm" disabled={busy||loading} onClick={refresh}>{busy?"请稍候…":"查看最新状态"}</Button>
     </div>
+    {complete && draft?.shopifyAdminUrl && <p className="text-muted-foreground">可在 Shopify 后台打开商品，选择「预览」查看店面。</p>}
     {productId && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">刊登记录</summary>
       <p className="mt-2">Shopify 商品编号 {productId.split("/").at(-1)}</p>
       {draft?.observedAt && <p>草稿记录时间 {new Date(draft.observedAt).toLocaleString("zh-CN")}</p>}

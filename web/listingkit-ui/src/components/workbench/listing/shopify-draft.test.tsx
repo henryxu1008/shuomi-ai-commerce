@@ -381,3 +381,29 @@ it("shows the missing option from the authorized product instead of asking for g
  expect(screen.getByRole("button",{name:"保存待上传资料"})).toBeDisabled();
  expect(command.execute).not.toHaveBeenCalled();
 });
+
+it("prepares matching own prices and approved originals for Chat without sending or overwriting changes",async()=>{
+ const url="https://cdn.example.org/item.jpg";
+ const source:SupplySourceDetail={
+  source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+  product:{title:"Slippers",variants:[{sku:"A",price:{amount:9.9,currency:"USD"}},{sku:"B",price:{amount:12,currency:"EUR"}}]},
+  images:[{id:sourceId,url,width:16,height:20,uploaded:true}],
+ };
+ vi.mocked(supplyInventory).mockResolvedValue({scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"},assets:[{id:"approved",role:"gallery",url},{id:"other",role:"main",url:url+"2"}]});
+ vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:2}}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ const execute=vi.fn();
+ const editor=<ShopifyDraftEditor chat scope={mediaScope} source={source} storeId={storeId} storeName="开发店" command={{execute,busy:false}} disabled={false}/>;
+ const page=render(editor);
+ const fields=await screen.findAllByRole("textbox");
+ expect(Number((fields[0] as HTMLInputElement).value)).toBe(9.9);
+ expect(fields[1]).toHaveValue("");
+ const main=await screen.findByRole("checkbox",{name:"选择图片 1"});
+ expect(main).toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"选择图片 2"})).not.toBeChecked();
+ fireEvent.click(main);
+ fireEvent.change(fields[0],{target:{value:"11.25"}});
+ page.rerender(editor);
+ expect(fields[0]).toHaveValue("11.25");
+ expect(main).not.toBeChecked();
+ expect(execute).not.toHaveBeenCalled();
+});
