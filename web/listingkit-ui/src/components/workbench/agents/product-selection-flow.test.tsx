@@ -456,7 +456,7 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
   vi.stubGlobal("fetch", vi.fn((url, init) => {
     const path = String(url);
     if (path.includes("/recent-runs")) return Promise.resolve(Response.json({items: [{runId: id, operationId: contextId, requestKey: other, contextKind: "product-selection-v1", productKey: "", targetPlatform: "product", phase: "interrupted", revision: "3", startedAt: "2026-10-14T00:00:00Z"}], nextCursor: ""}));
-    if (path.endsWith(`/contexts/${contextId}/runs/${other}`)) return Promise.resolve(Response.json({runId: id, contextId, requestKey: other, phase: "interrupted", canResume, revision: "3", configurationSnapshotRef: {Kind: "agent-configuration-v1", ID: id, Digest: "a".repeat(64)}, modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: other, Digest: "b".repeat(64)}, executionMode: "read_only", modeRevision: "0", goalSummary: "优先比较棉质候选的规格", validated: false, unresolved: [], tokens: 0, costMicros: 0, currency: "CNY", billingMode:"platform_points", usageStatus: "observed"}));
+    if (path.endsWith(`/contexts/${contextId}/runs/${other}`)) return Promise.resolve(Response.json({runId: id, contextId, requestKey: other, phase: "interrupted", canResume: canResume && writes.length === 0, revision: "3", configurationSnapshotRef: {Kind: "agent-configuration-v1", ID: id, Digest: "a".repeat(64)}, modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: other, Digest: "b".repeat(64)}, executionMode: "read_only", modeRevision: "0", goalSummary: "优先比较棉质候选的规格", validated: false, unresolved: [], tokens: 0, costMicros: 0, currency: "CNY", billingMode:"platform_points", usageStatus: "observed"}));
     return baseFetch(url, init);
   }));
   show({...entry, canReadRuns: true});
@@ -473,6 +473,13 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
   expect(writes[0].path).toMatch(/resume$/);
   expect(writes[0].key).toBe(other);
   expect(writes[0].body).toMatchObject({revision: "3", feedback: "优先比较棉质候选的规格"});
+  fireEvent.click(await screen.findByRole("button", {name:"核实原请求"}));
+  await screen.findByRole("status", {name:"分析已暂停"});
+  expect(screen.getByRole("button", {name:"重试原请求"})).toBeDisabled();
+  fireEvent.click(await screen.findByRole("button", {name:"保留记录并退出核实"}));
+  await waitFor(() => expect(screen.queryByRole("button", {name:"核实原请求"})).toBeNull());
+  expect(screen.getByRole("status", {name:"分析已暂停"})).toBeVisible();
+  expect(writes).toHaveLength(1);
 });
 
 it("compares exact saved versions without an agent entry or AI requests", async () => {

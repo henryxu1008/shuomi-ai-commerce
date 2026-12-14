@@ -1,5 +1,5 @@
 "use client";
-import {analysisStopMessage,ownedDecisionUsage} from "@/lib/contracts/product-selection";
+import {analysisStopMessage,canLeaveResumeVerification,canRetryResume,matchesDecisionRequest,ownedDecisionUsage} from "@/lib/contracts/product-selection";
 import Link from "next/link";
 import {useEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
@@ -119,14 +119,15 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
   }else setFailure(e);
  }finally{flight.current=false;if(active.current)setBusy(false);}
  }
- async function verify(){const intent=pending.command;if(!intent||flight.current)return;flight.current=true;setBusy(true);setFailure(undefined);setAbsentKey(undefined);const abort=new AbortController();controller.current=abort;
+ async function verify(leave=false){const intent=pending.command;if(!intent||flight.current)return;flight.current=true;setBusy(true);setFailure(undefined);setAbsentKey(undefined);const abort=new AbortController();controller.current=abort;
  try{if(intent.kind==="prepare"){
  const prepared=await readResearchPreparation(scope,projectId,intent.key,abort.signal);if(prepared.contextId!==projectId||prepared.requestKey!==intent.key)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
  if(active.current){queries.setQueryData([...keys,"receipt",intent.key],prepared);preparation.persist({key:intent.key,projectId});pending.clear(intent);setChosen(intent.key);}
  }else{
  const result=await readResearchRun(scope,projectId,intent.key,abort.signal);if(!active.current)return;
+ if(intent.projectId!==projectId||!matchesDecisionRequest(intent,result))throw new MarketAPIError("OUTCOME_UNKNOWN",502);
  setChosen(intent.key);queries.setQueryData([...keys,"run",intent.key,evidenceReadKey],result);
- if(intent.kind==="start"||BigInt(result.revision)>BigInt(intent.body.revision))pending.clear(intent);
+ if(intent.kind==="start"||BigInt(result.revision)>BigInt(intent.body.revision)||(leave&&canLeaveResumeVerification(intent,result)))pending.clear(intent);
  }
  }catch(e){if(active.current){setFailure(e);setAbsentKey(e instanceof MarketAPIError&&e.status===404&&e.operationMayExist===false?intent.key:undefined);}}finally{flight.current=false;if(active.current)setBusy(false);}}
  const noRun=run.error instanceof MarketAPIError&&run.error.status===404;
@@ -139,7 +140,12 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  </Card>
  {failure?<p role="alert">{failure instanceof Error&&!(failure instanceof MarketAPIError)?failure.message:configurationError(failure)}</p>:null}
  {pending.error||preparation.error?<p role="alert">本次操作记录暂时无法读取，请检查浏览器设置后继续。</p>:null}
- {pending.command?<Card className={styles.section}><h3>查询本次分析结果</h3><p>操作编号 {pending.command.key}，分析结果还待确认。</p><div className={styles.actions}><Button disabled={busy} onClick={()=>void verify()}>查询本次分析结果</Button><Button variant="outline" disabled={busy||archived||pending.command.kind==="resume"&&showRun?.requestKey===pending.command.key&&showRun.canResume!==true} onClick={()=>void send(pending.command!)}>{pending.command.kind==="prepare"?"按原内容重新准备":"按原内容重试分析"}</Button>{absent&&pending.command.kind==="prepare"?<Button variant="outline" disabled={busy} onClick={()=>{const intent=pending.command;if(!intent||intent.kind!=="prepare"||intent.key!==absentKey||flight.current)return;pending.clear(intent);setAbsentKey(undefined);setChosen(undefined);setFailure(undefined);void queries.resetQueries({queryKey:[...keys,"facts"]});}}>取消本次准备并重新选择</Button>:null}</div>{absent?<p>尚未查到这次操作记录，可以按原内容重试；尚未提交的准备也可以取消后重新选择商品。</p>:null}</Card>:null}
+ {pending.command?<Card className={styles.section}><h3>查询本次分析结果</h3><p>操作编号 {pending.command.key}，分析结果还待确认。</p><div className={styles.actions}><Button disabled={busy} onClick={()=>void verify()}>查询本次分析结果</Button><Button variant="outline" disabled={busy||archived||pending.command.kind==="resume"&&(!showRun||!canRetryResume(pending.command,showRun))} onClick={()=>void send(pending.command!)}>{pending.command.kind==="prepare"?"按原内容重新准备":"按原内容重试分析"}</Button>
+ {pending.command.kind==="resume"&&showRun&&canLeaveResumeVerification(pending.command,showRun)?<>
+ <p>上次继续请求是否生效仍需查看原记录。退出只关闭本页提示，不会再次提交。</p>
+ <Button variant="outline" disabled={busy} onClick={()=>void verify(true)}>保留记录并退出核实</Button>
+ </>:null}
+ {absent&&pending.command.kind==="prepare"?<Button variant="outline" disabled={busy} onClick={()=>{const intent=pending.command;if(!intent||intent.kind!=="prepare"||intent.key!==absentKey||flight.current)return;pending.clear(intent);setAbsentKey(undefined);setChosen(undefined);setFailure(undefined);void queries.resetQueries({queryKey:[...keys,"facts"]});}}>取消本次准备并重新选择</Button>:null}</div>{absent?<p>尚未查到这次操作记录，可以按原内容重试；尚未提交的准备也可以取消后重新选择商品。</p>:null}</Card>:null}
  {pointer&&evidencePending?<p role="status">正在重新确认本次分析使用的资料，比较结果和建议暂时不显示。</p>:null}
  {view==="selection"?<Card id="research-analysis" tabIndex={-1} className={styles.section}><div className={styles.heading}><div><h3>AI分析建议</h3><p>AI 建议会保存在本次分析记录中。是否选择商品以及选择理由，仍由你逐件确认。</p></div><Button asChild variant="outline"><Link href="/workbench/agents/mine/product.research.agent" prefetch={false}>AI分析设置</Link></Button></div>
  {!textReady?<p>AI 分析暂未开通。你仍可比较商品资料并记录选品决定。</p>:null}
