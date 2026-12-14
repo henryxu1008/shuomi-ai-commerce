@@ -79,11 +79,16 @@ func installFull(ctx context.Context, db *gorm.DB, target fullInstallTarget) err
 		if err := tx.Raw(`SELECT current_database()=? AND current_database() NOT IN ('postgres','template0','template1')
  AND host(inet_server_addr())=? AND inet_server_port()=? AND current_user=?
  AND current_user=session_user AND current_user=pg_get_userbyid(d.datdba)
- AND current_schema()='public' AND NOT d.datistemplate
+ AND current_schema()='public' AND NOT d.datistemplate AND pg_my_temp_schema()=0
+ AND EXISTS (SELECT FROM pg_roles r WHERE r.oid=d.datdba AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+ AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=r.oid OR roleid=r.oid))
+ AND NOT EXISTS (SELECT FROM pg_event_trigger WHERE evtenabled<>'D')
+ AND NOT EXISTS (SELECT FROM aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) a WHERE a.grantee NOT IN (d.datdba,'ai_projects_runtime'::regrole))
  AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN ('information_schema','public') AND nspname !~ '^pg_')
  AND NOT EXISTS (SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass AND refobjid='public'::regnamespace)
  AND NOT EXISTS (SELECT FROM pg_default_acl)
- AND EXISTS (SELECT FROM pg_roles r WHERE r.rolname=? AND r.rolcanlogin AND r.oid<>d.datdba
+ AND EXISTS (SELECT FROM pg_roles r WHERE r.rolname=? AND r.rolcanlogin AND r.rolconnlimit<>0 AND (rolvaliduntil IS NULL OR rolvaliduntil>now()) AND r.oid<>d.datdba
+ AND NOT EXISTS(SELECT FROM pg_database o WHERE o.datdba=r.oid OR (o.datname<>current_database() AND EXISTS(SELECT FROM aclexplode(o.datacl) a WHERE a.grantee=r.oid)))
  AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
  AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid OR roleid=r.oid)
  AND has_database_privilege(r.oid,d.oid,'CONNECT')
