@@ -1,5 +1,5 @@
 "use client";
-import {ShopifyDelivery,DeliverySummary,type DeliveryProof} from "./shopify-delivery";
+import {useDeliveryChoice,ShopifyDelivery,DeliverySummary,type DeliveryProof} from "./shopify-delivery";
 
 import {useEffect,useRef,useState} from "react";
 import Link from "next/link";
@@ -205,6 +205,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const sourceId = release?.preview.sourceId ?? refs.sourceId;
   const storeId = release?.preview.storeId ?? refs.storeId;
   const receiptId = release?.preview.receiptId ?? savedDraft?.receiptId;
+  const deliveryChoice=useDeliveryChoice(JSON.stringify([authorizationKey,scope.organizationId,scope.userId,conversationId,receiptId]));
   const lookupKey = JSON.stringify([sourceId,storeId,receiptId,productId,publicationId,refresh]);
   const current = lookup?.key===lookupKey ? lookup : undefined;
   const channel = current?.channel;
@@ -409,7 +410,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         target={savedTarget} channel={channel} awaitingPublish={!!release||!!current?.unavailable} loading={!current}
         busy={busy} refresh={()=>void run(checkStatus)}/> : null}
       {!statusDenied && originalDraft && ((checkedDraft??savedDraft)?.shopifyInventory?.verified || !(checkedDraft??savedDraft)?.shopifyInventory&&!savedTarget?.shopify.initialInventory) && source && store && !release && current && !current.unavailable && !channel && !preview ?
-        <ShopifyDelivery key={authorizationKey+savedDraft.receiptId} scope={scope} disabled={busy||!canSubmit} draft={{sourceId:source.source.id,storeId:store.id,receiptId:savedDraft.receiptId!}} onReady={delivery=>void run(()=>prepareChannel(delivery))}/> : null}
+        <ShopifyDelivery {...deliveryChoice} key={authorizationKey+savedDraft.receiptId} scope={scope} disabled={busy||!canSubmit} draft={{sourceId:source.source.id,storeId:store.id,receiptId:savedDraft.receiptId!}} onReady={delivery=>void run(()=>prepareChannel(delivery))}/> : null}
       {!statusDenied && preview && !refs.release && current && !current.unavailable && !channel ? <div className="grid gap-2 rounded border p-3">
         <DeliverySummary proof={preview.delivery}/><p>{preview.title} · {preview.shopDomain} · 在线商店</p>
         <p>确认后，商品将发布到这家店铺的在线商店。</p>

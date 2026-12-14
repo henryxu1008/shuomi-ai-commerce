@@ -330,6 +330,11 @@ export function parseSupplyResponse(route:SupplyRoute,payload:unknown,expected?:
      if(v.check&&(q.destination?.marketId!==v.check.destination.marketId||q.destination.country!==v.check.destination.country))return null;
      return v;
    }
+   if(route==="shopify-channel-preview"){
+     const incoming=shopifyChannelRequest(route)!.parse(JSON.parse(expected??""));
+     const a="delivery" in incoming?incoming.delivery:undefined,b=shopifyChannelPreview.parse(result.data).delivery;
+     if(JSON.stringify(a)!==JSON.stringify(b))return null;
+   }
    const request=shopifyChannelRequest(route)?.parse(JSON.parse(expected??""));
    const view=route==="shopify-channel-preview"?shopifyChannelPreview.parse(result.data):shopifyChannelResult.parse(result.data);
    if (!request || request.sourceId!==view.sourceId || request.storeId!==view.storeId || request.receiptId!==view.receiptId ||

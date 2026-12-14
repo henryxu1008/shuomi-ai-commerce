@@ -6,10 +6,10 @@ import {CheckCircle2,MapPin,Truck} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
 import {readShopifyDelivery,type SupplyScope} from "@/lib/api/supply-chain";
-import type {deliveryProof,deliveryView,shopifyChannelBase} from "@/lib/contracts/shopify-channel";
+import type {deliveryProof,messageDeliveryView,deliveryAddition,shopifyChannelBase} from "@/lib/contracts/shopify-channel";
 
 export type DeliveryProof=z.infer<typeof deliveryProof>;
-type View=z.infer<typeof deliveryView>;
+type View=z.infer<typeof messageDeliveryView>;
 type Destination=Pick<DeliveryProof,"marketId"|"country">;
 
 const guidance:Record<string,string>={
@@ -35,33 +35,42 @@ export function DeliverySummary({proof}:{proof?:DeliveryProof}){
   return <p className="flex items-center gap-2 text-sm"><CheckCircle2 size={16} aria-hidden/>{region.of(proof.country)} · 各规格已匹配配送规则，结账运费以店面为准。</p>;
 }
 
-export function ShopifyDelivery({scope,draft,disabled,onReady}:{
+export function useDeliveryChoice(key:string){
+  const [choice,setChoice]=useState<{key:string;destination:Destination}>();
+  return {initial:choice?.key===key?choice.destination:undefined,onChoose:(destination:Destination)=>setChoice({key,destination})};
+}
+
+export function ShopifyDelivery({scope,draft,disabled,onReady,messagePath,onRepair,initial,onChoose}:{
   scope:SupplyScope; draft:z.infer<typeof shopifyChannelBase>;disabled:boolean;
   onReady:(proof?:DeliveryProof)=>void;
+  initial?:Destination;onChoose?:(d:Destination)=>void;
+  messagePath?:string;onRepair?:(input:z.infer<typeof deliveryAddition>)=>void;
 }){
   const [view,setView]=useState<View>();
-  const [selection,setSelection]=useState<Destination>();
+  const [selection,setSelection]=useState<Destination|undefined>(initial);
   const [busy,setBusy]=useState(false);
   const [failed,setFailed]=useState(false);
   const current=useRef<AbortController|null>(null);
-  useEffect(()=>()=>current.current?.abort(),[]);
+  useEffect(()=>()=>{current.current?.abort();current.current=null},[]);
   async function read(destination?:Destination){
     if(disabled||current.current)return;
     const controller=new AbortController();
     current.current=controller;
+    if(destination)onChoose?.(destination);
     setSelection(destination);setBusy(true);setFailed(false);
     try{
-      const result=await readShopifyDelivery(scope,{...draft,destination},controller.signal);
+      const result=await readShopifyDelivery(scope,{...draft,destination},controller.signal,messagePath);
       if(controller.signal.aborted)return;
       if(!result.enabled){setView(undefined);onReady();return}
       setView(result);
     }catch{if(!controller.signal.aborted)setFailed(true)}
     finally{if(!controller.signal.aborted){setBusy(false);current.current=null}}
   }
-  if(!view&&!failed)return <Button disabled={disabled||busy} onClick={()=>void read()}>{busy?"正在读取配送设置…":"核对发布信息"}</Button>;
+  if(!view&&!failed)return <Button disabled={disabled||busy} onClick={()=>void read(selection)}>{busy?"正在读取配送设置…":selection?`重新核对${region.of(selection.country)}配送`:"核对发布信息"}</Button>;
   const choices=view?.markets?.flatMap(m=>m.countries.map(country=>({marketId:m.id,name:m.name,country})))??[];
   const index=choices.findIndex(v=>v.marketId===selection?.marketId&&v.country===selection?.country);
-  const check=!failed&&!busy&&index>=0?view?.check:undefined;
+  const check=!failed&&!busy&&index>=0&&view?.check?.destination.marketId===selection?.marketId&&view?.check?.destination.country===selection?.country?view?.check:undefined;
+  const proposal=check&&!view?.reason&&check.status==="blocked"&&messagePath&&onRepair?view?.proposal:undefined;
   const ready=check?.status==="matched"&&check.rows.every(r=>r.status==="matched")&&check.digest&&!view?.reason;
   return <section aria-label="目标市场与配送检查" className="min-w-0 space-y-3 rounded-xl border bg-muted/20 p-4 text-sm [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -95,6 +104,12 @@ export function ShopifyDelivery({scope,draft,disabled,onReady}:{
         <p className="text-xs text-muted-foreground">{view?.checkedAt?new Date(view.checkedAt).toLocaleTimeString("zh-CN")+" 核对 · ":""}仅核对配送设置，尚未测试加购和结账。</p>
       </>:!failed&&view?.reason?explain(view.reason):null}
     </div>
+    {proposal&&onRepair?<div className="space-y-2 rounded-lg border bg-background p-3">
+      <strong>将「{proposal.title}」加入「{proposal.collection}」</strong>
+      <p>{proposal.domain} · {view?.location} → {region.of(proposal.input.delivery.country)}</p>
+      <p>只加入这件商品，所有规格都将适用这个系列的既有规则。加入后仍需单独确认发布。</p>
+      <Button disabled={disabled||busy} onClick={()=>onRepair(proposal.input)}>确认加入此系列</Button>
+    </div>:check?.rows.some(r=>r.reason==="collection_missing")?<p>请在 Shopify 核对商品系列和发货地点，确认配送规则覆盖这些规格后再检查。</p>:null}
     <div className="flex flex-wrap gap-2">
       {ready&&check?.digest?<Button disabled={disabled||busy} onClick={()=>onReady({...check.destination,digest:check.digest!,version:1})}>继续核对发布信息</Button>:null}
       <Button variant="outline" disabled={disabled||busy} onClick={()=>void read(selection)}>重新检查</Button>

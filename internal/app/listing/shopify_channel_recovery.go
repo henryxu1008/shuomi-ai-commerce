@@ -110,6 +110,9 @@ func (s *ShopifyChannelPublicationService) PreviewRecovery(ctx context.Context, 
 	if err := s.checkDelivery(ctx, state.original, window, p.Delivery); err != nil {
 		return ShopifyChannelPreview{}, err
 	}
+	if !s.now().Before(until) {
+		return ShopifyChannelPreview{}, record.ErrNotReady
+	}
 	base := shopifyChannelPreviewHash(state.original, window, until, p.Delivery)
 	return ShopifyChannelPreview{Delivery: p.Delivery, SourceID: origin.SourceID, StoreID: origin.StoreID, ReceiptID: origin.ReceiptID,
 		ProductID: p.ProductID, PublicationID: p.PublicationID, Title: draft.Title, ShopDomain: window.Domain, ExpiresAt: until,
@@ -163,10 +166,17 @@ func (s *ShopifyChannelPublicationService) ConfirmRecovery(ctx context.Context, 
 		if err != nil {
 			return ShopifyChannelResult{}, err
 		}
+		now = s.now().UTC()
+		if !now.Before(input.ExpiresAt) {
+			return ShopifyChannelResult{}, record.ErrNotReady
+		}
 		commit, err := submission.PrepareShopifyChannelRecovery(ctx, proof, state.root, state.alias, state.previous,
 			activation, key, input.PreviewHash, input.ExpiresAt, now)
 		if err != nil {
 			return ShopifyChannelResult{}, err
+		}
+		if !s.now().Before(input.ExpiresAt) {
+			return ShopifyChannelResult{}, record.ErrNotReady
 		}
 		successor, err = s.Upload.dependencies.Intents.PrepareOfficial(ctx, commit)
 		if errors.Is(err, submission.ErrExecutionIntentConflict) {

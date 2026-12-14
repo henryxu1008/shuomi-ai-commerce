@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/pgschema"
 	"gorm.io/gorm"
+	"strings"
 )
 
 var OfficialTables = []string{"listing_submission_official_intents", "listing_submission_official_receipts", WalmartSKUStateTable, WalmartObservationTable}
@@ -62,18 +63,33 @@ func verifyOfficialSchema(ctx context.Context, db *gorm.DB, requireChannel bool)
 		}
 	}
 	var kinds []struct {
+		Name       string
+		Valid      bool
 		Relation   string
 		Definition string
 	}
-	if db.WithContext(ctx).Raw(`SELECT c.conrelid::regclass::text AS relation, pg_get_constraintdef(c.oid) AS definition FROM pg_constraint c
+	if db.WithContext(ctx).Raw(`SELECT c.conrelid::regclass::text AS relation,c.conname AS name,c.convalidated AND NOT c.condeferrable AS valid, pg_get_constraintdef(c.oid) AS definition FROM pg_constraint c
  WHERE c.conrelid IN (to_regclass('listing_submission_official_intents'),to_regclass('listing_submission_official_receipts'))
- AND c.contype='c' AND c.convalidated AND NOT c.condeferrable`).Scan(&kinds).Error != nil {
+ AND c.contype='c' AND EXISTS(SELECT FROM pg_attribute a WHERE a.attrelid=c.conrelid AND a.attnum=ANY(c.conkey) AND a.attname='kind')`).Scan(&kinds).Error != nil {
 		return submission.ErrExecutionUnavailable
 	}
 	const legacyKindCheck = `CHECK (((kind)::text = ANY ((ARRAY['publish'::character varying, 'image'::character varying, 'global_create'::character varying, 'shelf_on'::character varying])::text[])))`
-	const channelKindCheck = `CHECK (((kind)::text = ANY ((ARRAY['publish'::character varying, 'image'::character varying, 'global_create'::character varying, 'shelf_on'::character varying, 'shopify_release'::character varying, 'shopify_request'::character varying, 'shopify_activate'::character varying, 'shopify_channel'::character varying])::text[])))`
+	channelKindCheck := `CHECK (((kind)::text = ANY ((ARRAY['publish'::character varying, 'image'::character varying, 'global_create'::character varying, 'shelf_on'::character varying, 'shopify_release'::character varying, 'shopify_request'::character varying, 'shopify_activate'::character varying, 'shopify_channel'::character varying])::text[])))`
+	delivery, err := shopifyguard.DeliveryInstalled(db.WithContext(ctx))
+	if err != nil {
+		return submission.ErrExecutionUnavailable
+	}
+	if delivery {
+		channelKindCheck = strings.Replace(channelKindCheck, "'shopify_channel'::character varying", "'shopify_channel'::character varying, 'shopify_repair'::character varying", 1)
+	}
 	legacy, channel := map[string]bool{}, map[string]bool{}
+	if len(kinds) != 2 {
+		return submission.ErrExecutionUnavailable
+	}
 	for _, c := range kinds {
+		if !c.Valid || c.Name != strings.TrimPrefix(c.Relation, "public.")+"_kind_check" {
+			return submission.ErrExecutionUnavailable
+		}
 		if pgschema.SchemaConstraintEqual(c.Definition, legacyKindCheck) {
 			legacy[c.Relation] = true
 		}
@@ -85,7 +101,7 @@ func verifyOfficialSchema(ctx context.Context, db *gorm.DB, requireChannel bool)
 		return submission.ErrExecutionUnavailable
 	}
 	var ready bool
-	err := db.WithContext(ctx).Raw(`WITH expected(relation,kind,columns,reference,reference_columns) AS (VALUES
+	err = db.WithContext(ctx).Raw(`WITH expected(relation,kind,columns,reference,reference_columns) AS (VALUES
  ('listing_submission_official_intents','p',ARRAY['organization_id','intent_key'],NULL::text,NULL::text[]),
  ('listing_submission_official_intents','f',ARRAY['organization_id','actor_id','record_id'],'listing_target_records',ARRAY['organization_id','actor_id','id']),
  ('listing_submission_official_receipts','p',ARRAY['organization_id','attempt_id'],NULL,NULL),

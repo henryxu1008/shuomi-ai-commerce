@@ -15,11 +15,13 @@ const createInventoryDraftQuery = `mutation CreateShopifyDraft($input: ProductSe
 const checkInventoryQuery = `query InitialInventory($id:ID!,$location:ID!){
  product(id:$id) {` + initialInventoryFields + `}}
 `
-const initialInventoryFields = `
+const initialInventoryFields = inventoryProductFields + inventoryQuantityFields
+const inventoryProductFields = `
  id status metafield(namespace:"$app",key:"product_upload_source"){value}
  variants(first:31){pageInfo{hasNextPage} nodes{
  id sku selectedOptions{name value} inventoryPolicy
- inventoryItem { id tracked inventoryLevel(locationId:$location,includeInactive:true) {
+ inventoryItem { id `
+const inventoryQuantityFields = `tracked inventoryLevel(locationId:$location,includeInactive:true) {
  isActive location {id} quantities(names:["available"]){name quantity}
  } }
  }}

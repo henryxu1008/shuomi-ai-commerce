@@ -3,15 +3,14 @@ package shopify
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
 	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 )
 
-var deliveryInventoryQuery = `query DeliveryStock($id:ID!,$location:ID!){
+const deliveryInventoryQuery = `query DeliveryStock($id:ID!,$location:ID!){
  location(id:$location){id isActive fulfillsOnlineOrders isFulfillmentService}
- product(id:$id){requiresSellingPlan ` + strings.Replace(initialInventoryFields, "id tracked", "id requiresShipping tracked", 1) + `}
+ product(id:$id){requiresSellingPlan ` + inventoryProductFields + "requiresShipping " + inventoryQuantityFields + `}
 }`
 
 func (r *deliveryReader) stock(ctx context.Context, d Draft, f *domain.DeliveryFacts) error {

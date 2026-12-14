@@ -5,6 +5,7 @@ import (
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"time"
 )
 
 // Both purposes require the exact channel window, service term and an explicit
@@ -72,4 +73,72 @@ func (a ShopifyChannelAccess) verifyDelivery(ctx context.Context, subject storec
 		return ErrProductAccessChanged
 	}
 	return nil
+}
+
+type DeliveryWriter interface {
+	StartDeadline() time.Time
+	Add(context.Context) (wire.DeliveryResponse, error)
+}
+type checkedDeliveryWriter struct {
+	writer *wire.DeliveryAddition
+	check  func(context.Context) error
+}
+
+func (w checkedDeliveryWriter) StartDeadline() time.Time { return w.writer.StartDeadline() }
+func (w checkedDeliveryWriter) Add(ctx context.Context) (wire.DeliveryResponse, error) {
+	if err := w.check(ctx); err != nil {
+		return wire.DeliveryResponse{}, err
+	}
+	return w.writer.Add(ctx)
+}
+func (a ShopifyChannelAccess) CanRepairDelivery(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, window ShopifyChannelWindow) bool {
+	_, err := a.deliveryMaterial(ctx, subject, expected, window, true)
+	return err == nil
+}
+func (a ShopifyChannelAccess) VerifyDeliveryAddition(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, window ShopifyChannelWindow, product string, draft shopify.Draft, images []string, proof shopify.DeliveryProof) (DeliveryWriter, error) {
+	value, err := a.deliveryMaterial(ctx, subject, expected, window, true)
+	if err != nil {
+		return nil, err
+	}
+	current, seen, err := a.Preview(ctx, subject, expected, product, draft, images)
+	if err != nil || current != window || seen.Active || seen.Published || seen.ProductID != product {
+		return nil, ErrProductAccessChanged
+	}
+	_, check, err := a.Delivery(ctx, subject, expected, window, product, draft, proof.Destination())
+	if err != nil || check.Repair == nil || check.Proof() != proof || !proof.Valid() {
+		return nil, ErrProductAccessChanged
+	}
+	app := a.Access.applications.shopify
+	token, err := app.Issuer.Issue(ctx, value.Domain)
+	if err != nil {
+		return nil, ErrProductAccessChanged
+	}
+	writer, err := app.Admin.PrepareDeliveryAddition(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, *check.Repair)
+	if err != nil || writer == nil {
+		return nil, ErrProductAccessChanged
+	}
+	recheck := func(ctx context.Context) error {
+		exact, err := a.deliveryMaterial(ctx, subject, expected, window, true)
+		if err != nil || exact != value {
+			return ErrProductAccessChanged
+		}
+		return nil
+	}
+	if err := recheck(ctx); err != nil {
+		return nil, err
+	}
+	return checkedDeliveryWriter{writer, recheck}, nil
+}
+func (a ShopifyChannelAccess) DeliveryMember(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, window ShopifyChannelWindow, product, id, source, job string) bool {
+	value, err := a.deliveryMaterial(ctx, subject, expected, window, false)
+	if err != nil {
+		return false
+	}
+	app := a.Access.applications.shopify
+	token, err := app.Issuer.Issue(ctx, value.Domain)
+	if err != nil || !app.Admin.VerifyDeliveryMember(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, id, source, job) {
+		return false
+	}
+	exact, err := a.deliveryMaterial(ctx, subject, expected, window, false)
+	return err == nil && exact == value
 }

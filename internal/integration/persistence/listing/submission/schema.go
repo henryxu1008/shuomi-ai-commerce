@@ -597,8 +597,26 @@ func matchesNoSendConstraint(actual string, shopify, isolatedAmazon bool) bool {
 		shopify && matchesShopifyChannelConstraint(actual, isolatedAmazon)
 }
 
+func deliveryConstraint(google, amazon bool) string {
+	return strings.Replace(shopifyChannelConstraint(google, amazon), "'publish_shopify_channel'::character varying", "'publish_shopify_channel'::character varying, 'add_shopify_collection'::character varying", 1)
+}
+func matchesDeliveryConstraint(actual string, amazon bool) bool {
+	return pgschema.SchemaConstraintEqual(actual, deliveryConstraint(false, amazon)) || pgschema.SchemaConstraintEqual(actual, deliveryConstraint(true, amazon))
+}
+func InstallDeliveryConstraint(tx *gorm.DB) error {
+	var actual string
+	var amazon bool
+	if err := tx.Raw("SELECT pg_get_constraintdef(oid), "+isolatedAmazonNoSendSchemaPresent+" FROM pg_constraint WHERE conrelid='public.listing_submission_execution_attempts'::regclass AND conname=? AND convalidated", noSendConstraintName).Row().Scan(&actual, &amazon); err != nil {
+		return err
+	}
+	if !matchesShopifyChannelConstraint(actual, amazon) || matchesDeliveryConstraint(actual, amazon) {
+		return errors.New("unexpected channel layout")
+	}
+	def := deliveryConstraint(pgschema.SchemaConstraintEqual(actual, shopifyChannelConstraint(true, amazon)), amazon)
+	return tx.Exec("ALTER TABLE public." + AttemptTable + " DROP CONSTRAINT " + noSendConstraintName + ", ADD CONSTRAINT " + noSendConstraintName + " " + def).Error
+}
 func matchesShopifyChannelConstraint(actual string, isolatedAmazon bool) bool {
-	return pgschema.SchemaConstraintEqual(actual, shopifyChannelConstraint(false, isolatedAmazon)) ||
+	return matchesDeliveryConstraint(actual, isolatedAmazon) || pgschema.SchemaConstraintEqual(actual, shopifyChannelConstraint(false, isolatedAmazon)) ||
 		pgschema.SchemaConstraintEqual(actual, shopifyChannelConstraint(true, isolatedAmazon))
 }
 
@@ -613,7 +631,11 @@ func VerifyShopifyChannelSchema(ctx context.Context, db *gorm.DB) error {
 	if err := db.WithContext(ctx).Raw(query, noSendConstraintName).Row().Scan(&definition, &isolatedAmazon); err != nil {
 		return err
 	}
-	if !matchesShopifyChannelConstraint(definition, isolatedAmazon) {
+	var delivery bool
+	if err := db.WithContext(ctx).Raw("SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.listing_shopify_dispatches') AND attname='delivery_response_v1' AND NOT attisdropped)").Row().Scan(&delivery); err != nil {
+		return err
+	}
+	if delivery != matchesDeliveryConstraint(definition, isolatedAmazon) || !matchesShopifyChannelConstraint(definition, isolatedAmazon) {
 		return fmt.Errorf("submission schema lacks the Shopify channel execution actions")
 	}
 	return nil
@@ -638,7 +660,9 @@ func InstallIsolatedAmazonNoSendSchemaTx(ctx context.Context, tx *sql.Tx) error 
 	}
 	hasGoogle := pgschema.SchemaConstraintEqual(actual, noSendConstraintDefinition(hasShopify, true, false))
 	next := noSendConstraintDefinition(hasShopify, hasGoogle, true)
-	if matchesShopifyChannelConstraint(actual, false) {
+	if matchesDeliveryConstraint(actual, false) {
+		next = deliveryConstraint(pgschema.SchemaConstraintEqual(actual, deliveryConstraint(true, false)), true)
+	} else if matchesShopifyChannelConstraint(actual, false) {
 		next = shopifyChannelConstraint(pgschema.SchemaConstraintEqual(actual, shopifyChannelConstraint(true, false)), true)
 	}
 	_, err := tx.ExecContext(ctx, `ALTER TABLE public.listing_submission_execution_attempts DROP CONSTRAINT `+

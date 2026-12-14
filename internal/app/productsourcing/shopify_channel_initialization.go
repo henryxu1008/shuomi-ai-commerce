@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
+	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	researchstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/research"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
@@ -17,6 +18,12 @@ import (
 // PrepareShopifyChannelTrial prepares only the protection for an already
 // installed Product/Listing database. A verified existing group is read-only.
 func PrepareShopifyChannelTrial(ctx context.Context, manifest, confirmedDatabase string) (bool, error) {
+	return prepareShopifyTrial(ctx, manifest, confirmedDatabase, false)
+}
+func PrepareShopifyDeliveryTrial(ctx context.Context, manifest, confirmedDatabase string) (bool, error) {
+	return prepareShopifyTrial(ctx, manifest, confirmedDatabase, true)
+}
+func prepareShopifyTrial(ctx context.Context, manifest, confirmedDatabase string, delivery bool) (bool, error) {
 	refused := errors.New("Shopify channel preparation refused")
 	if ctx == nil {
 		return false, refused
@@ -45,6 +52,9 @@ func PrepareShopifyChannelTrial(ctx context.Context, manifest, confirmedDatabase
 		if err := verifyShopifyPreparationOwner(tx, d.Database, d.User); err != nil {
 			return fmt.Errorf("%w: target or Product/Listing ownership mismatch", refused)
 		}
+		if delivery && tx.Exec("LOCK TABLE public.listing_submission_official_intents,public.listing_submission_official_receipts,public.listing_submission_execution_attempts,public.listing_shopify_dispatches IN ACCESS EXCLUSIVE MODE NOWAIT").Error != nil {
+			return refused
+		}
 		ready, err := shopifyguard.ChannelSchemaReady(ctx, tx)
 		if err != nil {
 			return fmt.Errorf("%w: Shopify protection layout is partial or has drifted", refused)
@@ -62,6 +72,28 @@ func PrepareShopifyChannelTrial(ctx context.Context, manifest, confirmedDatabase
 			cfg.DataServices && acquisitionstore.VerifyDataServicesOwnerPermissions(ctx, tx, false) != nil ||
 			cfg.SupplierReview && researchstore.VerifySchema(ctx, tx) != nil {
 			return fmt.Errorf("%w: existing Product/Listing schema or runtime permissions do not match", refused)
+		}
+		if delivery {
+			if !ready {
+				return refused
+			}
+			applied, err := shopifyguard.DeliveryInstalled(tx)
+			if err != nil || applied {
+				return err
+			}
+			for _, table := range []string{"listing_submission_official_intents", "listing_submission_official_receipts"} {
+				if tx.Exec("ALTER TABLE public."+table+" DROP CONSTRAINT "+table+"_kind_check, ADD CONSTRAINT "+table+"_kind_check CHECK(kind IN ('publish','image','global_create','shelf_on','shopify_release','shopify_request','shopify_activate','shopify_channel','shopify_repair'))").Error != nil {
+					return fmt.Errorf("%w: unexpected official layout", refused)
+				}
+			}
+			if submissionstore.InstallDeliveryConstraint(tx) != nil || tx.Exec("ALTER TABLE public.listing_shopify_dispatches ADD COLUMN delivery_response_v1 jsonb").Error != nil || tx.Exec("GRANT UPDATE(delivery_response_v1) ON public.listing_shopify_dispatches TO source_acquisition_runtime").Error != nil {
+				return fmt.Errorf("%w: could not prepare delivery response", refused)
+			}
+			if acquisitionstore.VerifyShopifyChannelGrantBoundary(ctx, tx) != nil || acquisitionstore.VerifyOwnerRuntimePermissions(ctx, tx, capabilities) != nil {
+				return fmt.Errorf("%w: delivery layout verification failed", refused)
+			}
+			installed = true
+			return nil
 		}
 		if ready {
 			return nil

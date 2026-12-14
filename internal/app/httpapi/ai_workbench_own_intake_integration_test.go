@@ -255,6 +255,64 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.Zero(t, fixture.shop.publishes)
 
 	confirm := listingapp.ShopifyChannelInput{SourceID: listing.SourceID, StoreID: bind.StoreID, ReceiptID: processed.ResultReference}
+	if strings.Contains(t.Name(), "/delivery") {
+		fixture.shop.window.DeliveryVersion = 1
+		fixture.shop.lost = strings.Contains(t.Name(), "/delivery-lost")
+		fixture.shop.revoked = strings.Contains(t.Name(), "/delivery-revoked")
+		fixture.shop.changed = strings.Contains(t.Name(), "/delivery-changed")
+		req := map[string]any{"sourceId": confirm.SourceID, "storeId": confirm.StoreID, "receiptId": confirm.ReceiptID, "destination": shopify.DeliveryDestination{MarketID: "gid://shopify/Market/10", Country: "US"}}
+		check := func() listingapp.ShopifyDeliveryView {
+			var v listingapp.ShopifyDeliveryView
+			require.NoError(t, json.Unmarshal(call(http.MethodPost, listingPath+"/delivery-check", "", req, http.StatusOK), &v))
+			require.NotNil(t, v.Check, "%+v", v)
+			require.Len(t, v.Check.Rows, 3)
+			return v
+		}
+		v := check()
+		require.NotNil(t, v.Proposal, "%+v", v.Check)
+		key := uuid.NewString()
+		changed := v.Proposal.Input
+		changed.CollectionID = "gid://shopify/Collection/99"
+		call(http.MethodPost, listingPath+"/delivery_repair", key, changed, http.StatusConflict)
+		require.Zero(t, fixture.shop.additions)
+		call(http.MethodPost, listingPath+"/delivery_repair", key, v.Proposal.Input, http.StatusOK)
+		call(http.MethodPost, listingPath+"/delivery_repair", key, v.Proposal.Input, http.StatusOK)
+		call(http.MethodPost, listingPath+"/delivery_repair", uuid.NewString(), v.Proposal.Input, http.StatusConflict)
+		readRepair := func() string {
+			var status struct {
+				Repair listingapp.DeliveryResult `json:"repair"`
+			}
+			require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &status))
+			return status.Repair.State
+		}
+		if fixture.shop.revoked {
+			require.Equal(t, "stopped", readRepair())
+			call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
+			require.Equal(t, "stopped", readRepair())
+			require.Zero(t, fixture.shop.additions)
+			return
+		}
+		require.Equal(t, 1, fixture.shop.additions)
+		require.Equal(t, "pending", readRepair())
+		before := check()
+		require.Nil(t, before.Proposal)
+		require.Equal(t, shopify.DeliveryMatched, before.Check.Status)
+		premature := confirm
+		premature.Delivery = before.Check.Proof()
+		call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", premature, http.StatusConflict)
+		fixture.shop.jobDone = true
+		require.Equal(t, "pending", readRepair(), "GET cannot settle a pending job")
+		call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
+		require.Equal(t, 1, fixture.shop.additions)
+		require.Zero(t, fixture.shop.activates)
+		if fixture.shop.lost {
+			require.Equal(t, "pending", readRepair())
+			return
+		}
+		require.Equal(t, "complete", readRepair())
+		call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", confirm, http.StatusConflict)
+		confirm.Delivery = check().Check.Proof()
+	}
 	var channel listingapp.ShopifyChannelPreview
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview",
 		"", confirm, http.StatusOK), &channel))
@@ -264,6 +322,15 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	fixture.shop.revealActivation = true
 	call(http.MethodGet, listingPath, "", nil, http.StatusOK)
 	call(http.MethodPost, listingPath+"/continue-publication", "", nil, http.StatusOK)
+	if fixture.shop.changed {
+		var stopped messageListingView
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &stopped))
+		require.NotNil(t, stopped.Channel)
+		require.Equal(t, submission.ExecutionNotSent, stopped.Channel.Publication)
+		require.Equal(t, 1, fixture.shop.activates)
+		require.Zero(t, fixture.shop.publishes)
+		return
+	}
 	fixture.shop.revealPublication = true
 	var published messageListingView
 	require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &published))

@@ -102,6 +102,15 @@ func (s *Store) FreezeMessageListingStage(ctx context.Context, scope aiworkbench
 		if _, err := readMessageListing(tx, scope, conversation, message, member); err != nil {
 			return err
 		}
+		if stage.Kind == aiworkbench.MessageListingDelivery {
+			if ready, err := hasDeliveryStage(tx); err != nil || !ready {
+				return aiworkbench.ErrUnavailable
+			}
+			var published bool
+			if err := tx.Raw("SELECT EXISTS(SELECT FROM ai_workbench.message_listing_stages WHERE message_id=? AND kind='publish')", message).Row().Scan(&published); err != nil || published {
+				return aiworkbench.ErrProposalStale
+			}
+		}
 		write := tx.Exec(`INSERT INTO ai_workbench.message_listing_stages
 			(message_id, organization_id, owner_user_id, kind, request_key, fingerprint, input)
 			VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
@@ -229,4 +238,9 @@ func (s *Store) MessageListingProposals(ctx context.Context, scope aiworkbench.S
 		}
 	}
 	return result, nil
+}
+
+func (s *Store) MessageDeliveryEnabled(ctx context.Context) bool {
+	ok, err := hasDeliveryStage(s.db.WithContext(ctx))
+	return err == nil && ok
 }
