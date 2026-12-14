@@ -116,6 +116,7 @@ type DeliveryCheck struct {
 	Groups              []DeliveryGroup               `json:"groups,omitempty"`
 	Repair              *DeliveryRepair               `json:"repair,omitempty"`
 	Digest              string                        `json:"digest,omitempty"`
+	PublicationProof    DeliveryProof                 `json:"publicationProof,omitzero"`
 	Checkout            string                        `json:"checkout"`
 	ObservedCollections map[string]DeliveryCollection `json:"-"`
 }
@@ -381,8 +382,38 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 			}
 		}
 	}
+	if out.Status == DeliveryMatched {
+		out.PublicationProof = DeliveryProof{
+			Version: DeliveryPublicationProofVersion, MarketID: to.MarketID, Country: to.Country,
+			Digest: publicationDeliveryDigest(f, to),
+		}
+	}
 	return out
 }
+
+// Keep observation-only collection revisions available to the adapter and the
+// original addition protocol. A new publication compares independent reads.
+func publicationDeliveryDigest(f DeliveryFacts, to DeliveryDestination) string {
+	type collectionFacts struct {
+		ID, Title, SourceID string
+		Member, CanAdd      bool
+		Variants            []string
+		SourceEvidence      DeliverySourceEvidence
+	}
+	collections := make(map[string]collectionFacts, len(f.Collections))
+	for id, c := range f.Collections {
+		collections[id] = collectionFacts{
+			ID: c.ID, Title: c.Title, SourceID: c.SourceID, Member: c.Member, CanAdd: c.CanAdd,
+			Variants: c.Variants, SourceEvidence: c.SourceEvidence,
+		}
+	}
+	return inventoryDigest([]any{
+		"shopify-publication-delivery-v2", to, f.Version, f.ProductID, f.LocationID, f.RuleMarketID,
+		f.LocationReady, f.MarketDriven, f.Markets, f.Profiles, f.MerchantProfiles, f.Stock, f.Groups, collections,
+	})
+}
+
+const DeliveryPublicationProofVersion = 2
 
 // DeliveryProof is comparable so the existing phase / alias identity comparison
 // is exact after a JSON round trip. A zero value preserves historical bytes.
@@ -398,7 +429,7 @@ var deliveryCountry = regexp.MustCompile(`^[A-Z]{2}$`)
 
 func (p DeliveryProof) Valid() bool {
 	data, err := hex.DecodeString(p.Digest)
-	return p.Version == 1 && len(data) == 32 && err == nil && deliveryMarketID.MatchString(p.MarketID) && deliveryCountry.MatchString(p.Country)
+	return (p.Version == 1 || p.Version == DeliveryPublicationProofVersion) && len(data) == 32 && err == nil && deliveryMarketID.MatchString(p.MarketID) && deliveryCountry.MatchString(p.Country)
 }
 func (p DeliveryProof) Destination() DeliveryDestination {
 	return DeliveryDestination{MarketID: p.MarketID, Country: p.Country}
@@ -407,7 +438,13 @@ func (p DeliveryProof) Allows(version int, check DeliveryCheck) bool {
 	if version == 0 {
 		return p == (DeliveryProof{})
 	}
-	return version == 1 && p.Valid() && check.Status == DeliveryMatched && check.Destination == p.Destination() && check.Digest == p.Digest
+	if version != 1 || !p.Valid() || check.Status != DeliveryMatched || check.Destination != p.Destination() {
+		return false
+	}
+	if p.Version == DeliveryPublicationProofVersion {
+		return p == check.PublicationProof
+	}
+	return p == check.Proof()
 }
 func (c DeliveryCheck) Proof() DeliveryProof {
 	return DeliveryProof{Version: 1, MarketID: c.Destination.MarketID, Country: c.Destination.Country, Digest: c.Digest}

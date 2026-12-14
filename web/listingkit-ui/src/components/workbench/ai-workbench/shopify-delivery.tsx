@@ -54,9 +54,18 @@ const guidance:Record<string,string>={
 };
 function explain(reason?:string){return guidance[reason??""]??"暂时无法核实，请重新检查。"}
 const region=new Intl.DisplayNames(["zh-Hans"],{type:"region"});
-export function DeliverySummary({proof}:{proof?:DeliveryProof}){
+type DeliveryGroup=NonNullable<NonNullable<View["check"]>["groups"]>[number];
+
+function DeliveryRateSummary({group}:{group:DeliveryGroup}){
+  return <p>{group.option} · {group.rates.map(rate=>(rate.max||rate.min!=="0"?rate.min+"–"+(rate.max??"以上")+" 订单金额，":"")+rate.currency+" "+rate.price).join(" / ")}{group.freeOver?"，满 "+group.freeOver+" 免邮":""}</p>;
+}
+
+export function DeliverySummary({proof,check}:{proof?:DeliveryProof;check?:View["check"]}){
   if(!proof)return null;
-  return <p className="flex items-center gap-2 text-sm"><CheckCircle2 size={16} aria-hidden/>{region.of(proof.country)} · 各规格已匹配配送规则，结账运费以店面为准。</p>;
+  return <div className="space-y-1 text-sm">
+    <p className="flex items-center gap-2"><CheckCircle2 size={16} aria-hidden/>{region.of(proof.country)} · 各规格已匹配配送规则，结账运费以店面为准。</p>
+    {check?.groups?.map(group=><DeliveryRateSummary key={group.id} group={group}/>)}
+  </div>;
 }
 
 export function useDeliveryChoice(key:string){
@@ -95,7 +104,8 @@ export function ShopifyDelivery({scope,draft,disabled,onReady,messagePath,onRepa
   const index=choices.findIndex(v=>v.marketId===selection?.marketId&&v.country===selection?.country);
   const check=!failed&&!busy&&index>=0&&view?.check?.destination.marketId===selection?.marketId&&view?.check?.destination.country===selection?.country?view?.check:undefined;
   const proposal=check&&!view?.reason&&check.status==="blocked"&&messagePath&&onRepair?view?.proposal:undefined;
-  const ready=check?.status==="matched"&&check.rows.every(r=>r.status==="matched")&&check.digest&&!view?.reason;
+  const ready=check?.status==="matched"&&check.rows.every(r=>r.status==="matched")&&!view?.reason;
+  const publication=ready?check.publicationProof:undefined;
   return <section aria-label="目标市场与配送检查" className="min-w-0 space-y-3 rounded-xl border bg-muted/20 p-4 text-sm [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong className="flex items-center gap-2"><Truck size={18} aria-hidden/>配送检查</strong>
@@ -124,7 +134,7 @@ export function ShopifyDelivery({scope,draft,disabled,onReady,messagePath,onRepa
             </li>;
           })}
         </ul>
-        {check.groups?.map(g=><p key={g.id}>{g.option} · {g.rates.map(r=>(r.max||r.min!=="0"?r.min+"–"+(r.max??"以上")+" 订单金额，":"")+r.currency+" "+r.price).join(" / ")}{g.freeOver?"，满 "+g.freeOver+" 免邮":""}</p>)}
+        {check.groups?.map(group=><DeliveryRateSummary key={group.id} group={group}/>)}
         <p className="text-xs text-muted-foreground">{view?.checkedAt?new Date(view.checkedAt).toLocaleTimeString("zh-CN")+" 核对 · ":""}仅核对配送设置，尚未测试加购和结账。</p>
       </>:!failed&&view?.reason?explain(view.reason):null}
     </div>
@@ -135,7 +145,7 @@ export function ShopifyDelivery({scope,draft,disabled,onReady,messagePath,onRepa
       <Button disabled={disabled||busy} onClick={()=>onRepair(proposal.input)}>确认加入此系列</Button>
     </div>:check&&!check.reason&&check.rows.some(r=>r.reason==="collection_missing")?<p>请在 Shopify 核对商品系列和发货地点，确认配送规则覆盖这些规格后再检查。</p>:null}
     <div className="flex flex-wrap gap-2">
-      {ready&&check?.digest?<Button disabled={disabled||busy} onClick={()=>onReady({...check.destination,digest:check.digest!,version:1})}>继续核对发布信息</Button>:null}
+      {publication?<Button disabled={disabled||busy} onClick={()=>onReady(publication)}>继续核对发布信息</Button>:null}
       <Button variant="outline" disabled={disabled||busy} onClick={()=>void read(selection)}>重新检查</Button>
     </div>
   </section>

@@ -24,10 +24,11 @@ it("chooses a destination explicitly and checks coverage without sending a repai
  expect(screen.getByText("40-41")).toBeTruthy();
  expect(next).not.toHaveBeenCalled();
  expect(screen.queryByRole("button",{name:/确认加入/})).toBeNull();
- query.mockResolvedValueOnce({...offered,check:{...check,status:"matched",rows:check.rows.map(row=>({...row,status:"matched",reason:undefined}))}});
+ const publicationProof={...target,version:2,digest:"c".repeat(64)};
+ query.mockResolvedValueOnce({...offered,check:{...check,status:"matched",publicationProof,rows:check.rows.map(row=>({...row,status:"matched",reason:undefined}))}});
  fireEvent.click(screen.getByRole("button",{name:"重新检查"}));
  fireEvent.click(await screen.findByRole("button",{name:"继续核对发布信息"}));
- await waitFor(()=>expect(next).toHaveBeenCalledWith({...target,digest:check.digest,version:1}));
+ await waitFor(()=>expect(next).toHaveBeenCalledWith(publicationProof));
 });
 it("explains a shared source without offering a write or hiding the SKU failures",async()=>{
  const approve=vi.fn(),publish=vi.fn();

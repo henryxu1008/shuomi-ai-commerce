@@ -125,20 +125,34 @@ func (s *ShopifyChannelPublicationService) checkDelivery(ctx context.Context, o 
 		}
 		return record.ErrNotReady
 	}
-	if !p.Valid() || window.DeliveryVersion != 1 {
+	if !p.Valid() {
 		return record.ErrNotReady
+	}
+	current, err := s.releaseDelivery(ctx, o, window, p.Destination())
+	if err != nil {
+		return err
+	}
+	if !p.Allows(window.DeliveryVersion, current) {
+		return record.ErrNotReady
+	}
+	return nil
+}
+
+func (s *ShopifyChannelPublicationService) releaseDelivery(ctx context.Context, o shopifyChannelDraft, window storeapp.ShopifyChannelWindow, to shopify.DeliveryDestination) (shopify.DeliveryCheck, error) {
+	if window.DeliveryVersion != 1 {
+		return shopify.DeliveryCheck{}, record.ErrNotReady
 	}
 	repo, ok := s.Resolutions.(interface {
 		DeliveryAllowsRelease(context.Context, string, string, string) bool
 	})
 	if !ok || !repo.DeliveryAllowsRelease(ctx, o.receipt.Owner.OrganizationID, o.target.Merchant.Shopify.ShopKey, o.receipt.Shopify.ID) {
-		return record.ErrConflict
+		return shopify.DeliveryCheck{}, record.ErrConflict
 	}
-	v, err := s.readDelivery(ctx, o, window, p.Destination())
-	if err != nil || v.Reason != "" || v.Check == nil || !p.Allows(window.DeliveryVersion, *v.Check) {
-		return record.ErrNotReady
+	v, err := s.readDelivery(ctx, o, window, to)
+	if err != nil || v.Reason != "" || v.Check == nil || !v.Check.PublicationProof.Allows(window.DeliveryVersion, *v.Check) {
+		return shopify.DeliveryCheck{}, record.ErrNotReady
 	}
-	return nil
+	return *v.Check, nil
 }
 
 // A fresh preview must still use the source frozen by an existing restricted

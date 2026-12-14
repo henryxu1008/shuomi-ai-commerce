@@ -52,7 +52,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed", "own-intake-inventory/delivery-shopify-web", "own-intake-inventory/delivery-shopify-web-lost", "own-intake-inventory/delivery-shopify-web-refused", "own-proposal"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed", "own-intake-inventory/delivery-shopify-web", "own-intake-inventory/delivery-shopify-web-recovery", "own-intake-inventory/delivery-shopify-web-lost", "own-intake-inventory/delivery-shopify-web-refused", "own-proposal"} {
 		t.Run(fixture, func(t *testing.T) {
 			if fixture == "own-proposal" {
 				t.Run("frozen-output/0", func(t *testing.T) {
@@ -825,6 +825,7 @@ type titleListingStore struct {
 	drafts, activates, publishes                           int
 	active, published, revealActivation, revealPublication bool
 	rejectPublicationPreflight                             bool
+	deliveryRate                                           string
 	readDenied                                             atomic.Bool
 	firstDraft                                             *firstShopifyDraftFixture
 	additions                                              int
@@ -877,7 +878,7 @@ func (s *titleListingStore) Channel(context.Context, storecenter.ProductExecutio
 func (s *titleListingStore) Preview(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string) (storeapp.ShopifyChannelWindow, wire.ChannelPublicationObservation, error) {
 	return s.window, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
-func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string, window storeapp.ShopifyChannelWindow, _ shopify.DeliveryProof) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
+func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, draft shopify.Draft, _ []string, window storeapp.ShopifyChannelWindow, proof shopify.DeliveryProof) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
 	if product != "gid://shopify/Product/55" || window.Channel.PublicationID != s.window.Channel.PublicationID || window.Channel.ChannelID != s.window.Channel.ChannelID {
 		return nil, wire.ChannelPublicationObservation{}, errors.New("unexpected isolated shop publication target")
 	}
@@ -885,6 +886,12 @@ func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.Product
 	defer s.mu.Unlock()
 	if s.active && (s.rejectPublicationPreflight || s.changed) {
 		return nil, wire.ChannelPublicationObservation{}, errors.New("isolated channel preflight stopped before sending")
+	}
+	if window.DeliveryVersion == 1 {
+		_, checked, err := s.Delivery(context.Background(), storecenter.ProductExecutionSubject{}, s.binding, window, product, draft, proof.Destination())
+		if err != nil || !proof.Allows(window.DeliveryVersion, checked) {
+			return nil, wire.ChannelPublicationObservation{}, errors.New("isolated shipping preflight stopped before sending")
+		}
 	}
 	return s, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
@@ -976,6 +983,14 @@ func (s *titleListingStore) Delivery(_ context.Context, _ storecenter.ProductExe
 		Markets:     []shopify.DeliveryMarket{{ID: market, Name: "USA", Countries: []string{"US"}, Shipping: "enabled"}},
 		Groups:      []shopify.DeliveryGroup{{ID: "group", Option: "Standard", Origins: []string{fixtureLocation.ID}, Collections: []string{id}, Rates: []shopify.DeliveryRate{{Currency: "USD", Price: "8", Min: "0"}}}},
 		Collections: map[string]shopify.DeliveryCollection{id: {ID: id, Title: "Toronto", SourceID: "gid://shopify/CollectionConditionsSource/53", CanAdd: !s.joined, Member: s.joined, Revision: "1"}}}
+	if s.active {
+		c := f.Collections[id]
+		c.Revision = "refreshed-by-activation"
+		f.Collections[id] = c
+	}
+	if s.deliveryRate != "" {
+		f.Groups[0].Rates[0].Price = s.deliveryRate
+	}
 	if s.deliveryShippingOff {
 		f.Markets[0].Shipping = "disabled"
 	}

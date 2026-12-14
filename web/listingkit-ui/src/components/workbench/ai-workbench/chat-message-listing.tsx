@@ -478,7 +478,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           setRecoveryPreview(preview);
         })}>核对发布信息</Button>:null}
         {recoveryPreview&&view.channel?.recoveryAvailable&&canSubmit?<div className="space-y-3 rounded border p-4">
-          <DeliverySummary proof={recoveryPreview.delivery}/><p>{recoveryPreview.title} · {recoveryPreview.shopDomain} · 在线商店</p>
+          <DeliverySummary proof={recoveryPreview.delivery} check={recoveryPreview.deliveryCheck}/><p>{recoveryPreview.title} · {recoveryPreview.shopDomain} · 在线商店</p>
           <p>商品已激活。确认后只发布到在线商店。</p>
           <Button disabled={locked} onClick={()=>void run(async signal=>{
             const {previewHash,expiresAt}=recoveryPreview;

@@ -176,7 +176,7 @@ func validateShopifyChannelIntent(v OfficialIntent) error {
 		return ErrExecutionEvidenceRequired
 	}
 	if v.Kind == ShopifyRepairKind {
-		if v.Key == target.SubjectID && p.Delivery.Valid() && p.Repair.Valid() && p.Recovery == nil && collection.ValidID(p.RequestKey) && p.ParentHash == "" && p.ActivationReceiptID == "" {
+		if v.Key == target.SubjectID && p.Delivery.Version == 1 && p.Delivery.Valid() && p.Repair.Valid() && p.Recovery == nil && collection.ValidID(p.RequestKey) && p.ParentHash == "" && p.ActivationReceiptID == "" {
 			return nil
 		}
 		return ErrExecutionEvidenceRequired
@@ -283,7 +283,7 @@ func PrepareShopifyChannelPhase(ctx context.Context, proof preparation.Authorize
 }
 
 func PrepareShopifyChannelRecovery(ctx context.Context, proof preparation.AuthorizedSource, root, alias OfficialIntent, previous ExecutionAttempt,
-	activation OfficialReceipt, key, previewHash string, until, now time.Time,
+	activation OfficialReceipt, key, previewHash string, until, now time.Time, delivery shopify.DeliveryProof,
 ) (OfficialIntentCommit, error) {
 	phase, err := PrepareShopifyChannelPhase(ctx, proof, root, ShopifyChannelKind, &activation)
 	if err != nil || !ShopifyChannelRequestMatchesRoot(alias, root) || !CanRecoverShopifyChannel(previous) {
@@ -297,6 +297,10 @@ func PrepareShopifyChannelRecovery(ctx context.Context, proof preparation.Author
 	body.Key = ShopifyChannelRecoveryKey(root.Key, previous.AttemptID)
 	body.CreatedAt = now.UTC().Truncate(time.Microsecond)
 	p := body.ShopifyChannel
+	if !validRecoveryDelivery(p.Delivery, delivery) {
+		return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+	}
+	p.Delivery = delivery
 	p.PreviewHash, p.ConfirmationUntil = previewHash, until.UTC().Truncate(time.Microsecond)
 	p.Recovery = &ShopifyChannelRecovery{AttemptID: previous.AttemptID, OriginKey: alias.ShopifyChannel.RequestKey,
 		OriginHash: collection.Digest(alias), RequestKey: key}
@@ -344,10 +348,22 @@ func ShopifyChannelRecoveryMatchesRoot(child, root, alias OfficialIntent) bool {
 		p.ParentHash != collection.Digest(root) {
 		return false
 	}
+	if !validRecoveryDelivery(root.ShopifyChannel.Delivery, p.Delivery) {
+		return false
+	}
 	p.ParentHash, p.ActivationReceiptID, p.Recovery = "", "", nil
 	p.PreviewHash, p.ConfirmationUntil = root.ShopifyChannel.PreviewHash, root.ShopifyChannel.ConfirmationUntil
+	p.Delivery = root.ShopifyChannel.Delivery
 	return p == *root.ShopifyChannel
 }
+
+func validRecoveryDelivery(original, next shopify.DeliveryProof) bool {
+	// Previously saved successors retain their exact proof. A new proof
+	// can only refresh the originally authorized destination.
+	return original == next || original.Valid() && next.Valid() &&
+		next.Version == shopify.DeliveryPublicationProofVersion && original.Destination() == next.Destination()
+}
+
 func ShopifyChannelRequestKey(key string) string {
 	return "shopify-command-" + digestExecutionParts(key)
 }

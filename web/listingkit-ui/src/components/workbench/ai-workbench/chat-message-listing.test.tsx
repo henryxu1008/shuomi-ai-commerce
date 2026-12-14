@@ -338,11 +338,13 @@ it("only continues a confirmed unsent stage after an explicit click",async()=>{
 it("confirms only the unsent Online Store phase and reads back the original message",async()=>{
   const confirmation={previewHash:"b".repeat(64),expiresAt:"2026-12-09T23:50:00Z"};
   const target={...channel,receiptId:draftId,publicationId:"gid://shopify/Publication/77",activation:"succeeded"};
+  const delivery={marketId:"gid://shopify/Market/10",country:"US",digest:"d".repeat(64),version:2};
+  const deliveryCheck={groups:[{id:"standard",option:"Standard - Toronto",rates:[{currency:"USD",price:"8",min:"0"}],freeOver:"70"}]};
   let published=false;
   fixture.request.mockImplementation(async (input:{route:string})=>{
     if (input.route==="message-listing-recovery-preview") return {
       sourceId,storeId,receiptId:draftId,productId:target.productId,publicationId:target.publicationId,
-      title:"Steel thermal tray",shopDomain:"test.myshopify.com",...confirmation,
+      title:"Steel thermal tray",shopDomain:"test.myshopify.com",delivery,deliveryCheck,...confirmation,
     };
     if (input.route==="message-listing-recovery-confirm") published=true;
     return {...selection,draft,stages:["publish"],channel:{...target,published,
@@ -350,6 +352,7 @@ it("confirms only the unsent Online Store phase and reads back the original mess
   });
   open(first);
   fireEvent.click(await screen.findByRole("button",{name:"核对发布信息"}));
+  expect(await screen.findByText(/Standard - Toronto.*USD 8.*70.*免邮/)).toBeVisible();
   expect(fixture.request).not.toHaveBeenCalledWith(expect.objectContaining({path:path(first)+"/resume-publication"}));
   fireEvent.click(await screen.findByRole("button",{name:/^确认发布到在线商店$/}));
   expect(await screen.findByText(/已发布到在线商店/)).toBeInTheDocument();

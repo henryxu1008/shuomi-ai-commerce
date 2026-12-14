@@ -45,16 +45,17 @@ type ShopifyChannelInput struct {
 }
 
 type ShopifyChannelPreview struct {
-	Delivery      shopify.DeliveryProof `json:"delivery,omitzero"`
-	SourceID      string                `json:"sourceId"`
-	StoreID       string                `json:"storeId"`
-	ReceiptID     string                `json:"receiptId"`
-	ProductID     string                `json:"productId"`
-	PublicationID string                `json:"publicationId"`
-	Title         string                `json:"title"`
-	ShopDomain    string                `json:"shopDomain"`
-	PreviewHash   string                `json:"previewHash"`
-	ExpiresAt     time.Time             `json:"expiresAt"`
+	Delivery      shopify.DeliveryProof  `json:"delivery,omitzero"`
+	DeliveryCheck *shopify.DeliveryCheck `json:"deliveryCheck,omitempty"`
+	SourceID      string                 `json:"sourceId"`
+	StoreID       string                 `json:"storeId"`
+	ReceiptID     string                 `json:"receiptId"`
+	ProductID     string                 `json:"productId"`
+	PublicationID string                 `json:"publicationId"`
+	Title         string                 `json:"title"`
+	ShopDomain    string                 `json:"shopDomain"`
+	PreviewHash   string                 `json:"previewHash"`
+	ExpiresAt     time.Time              `json:"expiresAt"`
 }
 
 type ShopifyChannelResult struct {
@@ -92,6 +93,9 @@ func (s *ShopifyChannelPublicationService) Preview(ctx context.Context, scope co
 	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
 	window, observed, err := s.Store.Preview(ctx, subject, original.target.Merchant, original.receipt.Shopify.ID, draft, original.imageHashes)
 	if err != nil || observed.Active || observed.Published || observed.ProductID != original.receipt.Shopify.ID {
+		return ShopifyChannelPreview{}, record.ErrNotReady
+	}
+	if window.DeliveryVersion == 1 && in.Delivery.Version != shopify.DeliveryPublicationProofVersion {
 		return ShopifyChannelPreview{}, record.ErrNotReady
 	}
 	if err := s.checkDelivery(ctx, original, window, in.Delivery); err != nil {
@@ -139,6 +143,7 @@ func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope co
 		return ShopifyChannelResult{}, err
 	}
 
+	var frozenRequest bool
 	if command, e := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, submission.ShopifyChannelRequestKey(key)); e == nil {
 		if command.Kind != submission.ShopifyRequestKind || command.ShopifyChannel == nil || command.ShopifyChannel.RequestKey != key ||
 			command.ShopifyChannel.Delivery != in.Delivery || command.ShopifyChannel.PreviewHash != in.PreviewHash || !command.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
@@ -152,12 +157,13 @@ func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope co
 		if !errors.Is(readErr, submission.ErrExecutionNotFound) {
 			return ShopifyChannelResult{}, readErr
 		}
+		frozenRequest = true
 	} else if !errors.Is(e, submission.ErrExecutionNotFound) {
 		return ShopifyChannelResult{}, e
 	}
 
 	now := s.now().UTC()
-	window, err := s.confirmationWindow(ctx, scope, original, in, now)
+	window, err := s.confirmationWindow(ctx, scope, original, in, now, frozenRequest)
 	if err != nil {
 		return ShopifyChannelResult{}, err
 	}
@@ -201,11 +207,11 @@ func (s *ShopifyChannelPublicationService) CheckConfirmation(ctx context.Context
 	if err != nil {
 		return err
 	}
-	_, err = s.confirmationWindow(ctx, scope, original, in, s.now().UTC())
+	_, err = s.confirmationWindow(ctx, scope, original, in, s.now().UTC(), false)
 	return err
 }
 
-func (s *ShopifyChannelPublicationService) confirmationWindow(ctx context.Context, scope collection.Scope, original shopifyChannelDraft, in ShopifyChannelInput, now time.Time) (storeapp.ShopifyChannelWindow, error) {
+func (s *ShopifyChannelPublicationService) confirmationWindow(ctx context.Context, scope collection.Scope, original shopifyChannelDraft, in ShopifyChannelInput, now time.Time, frozenRequest bool) (storeapp.ShopifyChannelWindow, error) {
 	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
 	window, err := s.Store.Channel(ctx, subject, original.target.Merchant)
 	if err != nil || !now.Before(in.ExpiresAt) || in.ExpiresAt.After(now.Add(5*time.Minute)) ||
@@ -221,6 +227,9 @@ func (s *ShopifyChannelPublicationService) confirmationWindow(ctx context.Contex
 		if e != nil || check != window || observed.Active || observed.Published || observed.ProductID != original.receipt.Shopify.ID || !s.now().Before(in.ExpiresAt) {
 			return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
 		}
+	}
+	if !frozenRequest && window.DeliveryVersion == 1 && in.Delivery.Version != shopify.DeliveryPublicationProofVersion {
+		return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
 	}
 	if err := s.checkDelivery(ctx, original, window, in.Delivery); err != nil || !s.now().Before(in.ExpiresAt) {
 		return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
