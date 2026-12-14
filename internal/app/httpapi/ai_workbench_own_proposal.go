@@ -21,6 +21,7 @@ type proposalContext struct {
 	Request   string
 	Hash      string
 	Materials intake.Materials
+	Analysis  *aiworkbench.OwnAnalysis `json:",omitempty"`
 }
 
 // Both methods use the original Run. Read must verify the original invocation
@@ -38,6 +39,7 @@ type proposalReceipt struct {
 }
 
 type chatProposalService struct {
+	structured   bool
 	organization string
 	ready        func(context.Context, workstore.OwnDraftCard) bool
 	allowSend    func(context.Context, proposalContext) bool
@@ -51,6 +53,8 @@ type proposalSelection struct {
 	Fields []string `json:"fields"`
 }
 type proposalCommand struct {
+	Protocol         string             `json:"protocol,omitempty"`
+	Previous         string             `json:"previous,omitempty"`
 	Expected         int64              `json:"expected"`
 	Kind             string             `json:"kind"`
 	Input            *proposalInput     `json:"input,omitempty"`
@@ -67,6 +71,9 @@ var (
 )
 
 type proposalView struct {
+	CanReanalyze      bool                 `json:"canReanalyze,omitempty"`
+	Reason            string               `json:"reason,omitempty"`
+	Reanalyzed        bool                 `json:"reanalyzed,omitempty"`
 	Available         bool                 `json:"available"`
 	CanAnalyze        bool                 `json:"canAnalyze"`
 	Outcome           string               `json:"outcome,omitempty"`
@@ -94,7 +101,7 @@ func (a *aiWorkbenchApplication) canPropose(ctx context.Context, c workstore.Own
 }
 
 func (w proposalWorkingCopy) context(card workstore.OwnDraftCard, d workstore.OwnDraft) proposalContext {
-	return proposalContext{card, d.ModelRevision, d.Request, d.ModelHash, w.Input.materials(w.References)}
+	return proposalContext{card, d.ModelRevision, d.Request, d.ModelHash, w.Input.materials(w.References), d.Analysis}
 }
 
 func (w proposalWorkingCopy) modelHash() string {
@@ -107,7 +114,7 @@ func (w proposalWorkingCopy) modelHash() string {
 
 func draftCopy(d workstore.OwnDraft) (proposalWorkingCopy, error) {
 	var w proposalWorkingCopy
-	if d.Revision != 0 && (json.Unmarshal([]byte(d.Data), &w) != nil || w.modelHash() != d.ModelHash) {
+	if d.Revision != 0 && (json.Unmarshal([]byte(d.Data), &w) != nil || !w.matches(d)) {
 		return w, aiworkbench.ErrUnavailable
 	}
 	return w, nil
@@ -130,7 +137,12 @@ func (a *aiWorkbenchApplication) projectRevision(ctx context.Context, c workstor
 		return nil, err
 	}
 	view.Copy = &w
-	view.CanAnalyze = view.Available && a.proposals.allowSend(ctx, w.context(c, d))
+	context := w.context(c, d)
+	if a.proposals.structured && d.Request == "" {
+		context = context.forAnalysis(confirmedFailure{})
+	}
+	view.CanAnalyze = view.Available && d.Request == "" && a.proposals.allowSend(ctx, context)
+	view.Reanalyzed = d.Analysis != nil && d.Analysis.Previous != ""
 	if err = a.proposalPhotos(ctx, w.Input); err != nil {
 		if errors.Is(err, aiworkbench.ErrUnavailable) {
 			view.PhotosPending = true
@@ -148,6 +160,16 @@ func (a *aiWorkbenchApplication) projectRevision(ctx context.Context, c workstor
 			switch {
 			case errors.Is(err, errNoProposal):
 				view.Outcome = "invalid"
+				var rejected proposalRejection
+				if errors.As(err, &rejected) {
+					view.Reason = rejected.hint
+				}
+				var failure confirmedFailure
+				if a.proposals.structured && d.Analysis == nil && errors.As(err, &failure) && view.Available && a.proposals.allowSend(ctx, context.forAnalysis(failure)) {
+					latest, e := a.store.OwnDraft(ctx, c)
+					frozen, ferr := a.store.ReadOwnIntake(ctx, c.Scope, c.Conversation, c.Message, c.Member)
+					view.CanReanalyze = e == nil && latest.Revision == d.Revision && latest.Request == d.Request && ferr == nil && frozen == nil
+				}
 			case errors.Is(err, errProposalNotSent):
 				view.Outcome = "not_sent"
 			}
@@ -245,13 +267,21 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 		return ownIntakeView{}, aiworkbench.ErrInvalid
 	}
 	var group [][]byte
+	if in.Kind != "claim" && (in.Protocol != "" || in.Previous != "") {
+		return ownIntakeView{}, aiworkbench.ErrInvalid
+	}
 	switch in.Kind {
 	case "claim":
-		if in.Input != nil || in.Form != nil || d.Revision == 0 || d.Request != "" {
+		if in.Input != nil || in.Form != nil || d.Revision == 0 {
 			return ownIntakeView{}, aiworkbench.ErrIdempotencyConflict
 		}
-		if !a.proposals.ready(ctx, card) || !a.proposals.allowSend(ctx, w.context(card, d)) {
-			return ownIntakeView{}, aiworkbench.ErrUnavailable
+		approved, e := a.authorizeProposal(ctx, in, w.context(card, d))
+		if e != nil {
+			return ownIntakeView{}, e
+		}
+		if approved.Analysis != nil {
+			act.Receipt = approved.Analysis.Receipt()
+			act.ModelHash = approved.Hash
 		}
 		group, err = a.proposalBytes(ctx, card, w)
 		if err != nil {
@@ -295,7 +325,7 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 			}
 		}
 		if in.Kind == "adopt" {
-			if d.Request == "" || w.modelHash() != d.ModelHash {
+			if d.Request == "" || !w.matches(d) {
 				return ownIntakeView{}, aiworkbench.ErrIdempotencyConflict
 			}
 			if _, err = a.proposalBytes(ctx, card, w); err != nil {
@@ -343,7 +373,10 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 	if err != nil || len(raw) > 144<<10 {
 		return ownIntakeView{}, aiworkbench.ErrInvalid
 	}
-	act.ModelHash, act.Data = w.modelHash(), string(raw)
+	if act.ModelHash == "" {
+		act.ModelHash = w.modelHash()
+	}
+	act.Data = string(raw)
 	next, won, err := a.store.AppendOwnDraft(ctx, card, act)
 	if err != nil {
 		return ownIntakeView{}, err

@@ -59,7 +59,7 @@ func (chat *aiWorkbenchApplication) mountIntakeProposal(organization string, pri
 			return app.proposalReadyWithPolicy(ctx, card, policy.ReadPolicy)
 		}
 	}
-	chat.proposals = &chatProposalService{organization: organization, private: private, read: read, runner: app, ready: ready, allowSend: allowSend}
+	chat.proposals = &chatProposalService{structured: policy != nil, organization: organization, private: private, read: read, runner: app, ready: ready, allowSend: allowSend}
 	return nil
 }
 
@@ -109,7 +109,7 @@ func (a *ownIntakeApplication) allowsProposal(ctx context.Context, c proposalCon
 		c.Revision > 0 && c.binding().Valid() && c.Materials.Valid() && a.proposals.canPropose(ctx, c.Card)
 }
 func (a *ownIntakeApplication) matchesProposal(ctx context.Context, s agentconfig.Snapshot, c proposalContext, id agent.ExecutionIdentity) bool {
-	return a.allowsProposal(ctx, c, id) && s.Scope == intakeScope(id) && s.MemberID == id.MemberID && s.Request.Key == c.Request && s.Request.Binding == c.binding() &&
+	return (s.Request.PromptVersion == aicapability.IntakeProposalPromptV2) == (c.Analysis != nil) && a.allowsProposal(ctx, c, id) && s.Scope == intakeScope(id) && s.MemberID == id.MemberID && s.Request.Key == c.Request && s.Request.Binding == c.binding() &&
 		s.AgentID == agentconfig.OwnIntakeAgentID && s.AgentVersion == agentconfig.OwnIntakeAgentVersion && agentconfig.IntakeProposalRequest(s.Request) && s.Request.PromptVersion == s.ExecutionModelProfile.PromptVersion && s.ExecutionModelProfile.IntakeProposalProfile()
 }
 func (a *ownIntakeApplication) matchesExecution(ctx context.Context, e ownIntakeExecution, id agent.ExecutionIdentity, key string) bool {
@@ -154,24 +154,16 @@ func (a *ownIntakeApplication) StartProposal(ctx context.Context, c proposalCont
 	if err != nil || !a.allowsProposal(ctx, c, id) || !a.proposals.proposals.allowSend(ctx, c) {
 		return agentconfig.ErrForbidden
 	}
-	images, err := inspectChatImages(group)
-	hashes := append(slices.Clone(c.Materials.Photos), c.Materials.References...)
-	if err != nil || len(hashes) != len(images) || len(c.Materials.Photos) == 0 {
-		return agent.ErrInvalid
-	}
-	in := ownIntakeTransient{binding: c.binding(), proposal: &c, contents: group}
-	for i, img := range images {
-		if img.SHA256 != hashes[i] {
-			return agent.ErrConflict
-		}
-		in.images = append(in.images, img.ModelInput(in.binding.OwnProductIntake.InputSHA256))
+	in, err := proposalTransient(c, group)
+	if err != nil {
+		return err
 	}
 	mode, err := a.parent.configuration.ReadExecutionMode(ctx, id, agentconfig.OwnIntakeSubject())
 	if err != nil {
 		return err
 	}
 	route, err := a.resolve(ctx, aicapability.TextInputIdentity{OrganizationID: id.OrganizationID, ActorID: id.ActorID, MemberID: id.MemberID, Operation: aicapability.OperationOwnProductIntake})
-	if err != nil || route.CredentialOwner != "" || !route.Profile.IntakeProposalProfile() || !governed.ValidRouteProfile(route.Profile, aicapability.OperationOwnProductIntake) {
+	if err != nil || (route.Profile.PromptVersion == aicapability.IntakeProposalPromptV2) != (c.Analysis != nil) || route.CredentialOwner != "" || !route.Profile.IntakeProposalProfile() || !governed.ValidRouteProfile(route.Profile, aicapability.OperationOwnProductIntake) {
 		return agent.ErrUnavailable
 	}
 	limits := a.parent.config.Limits
@@ -217,7 +209,7 @@ func (a *ownIntakeApplication) ReadProposal(ctx context.Context, c proposalConte
 			return nil, errProposalNotSent
 		}
 		if st.StopReason == agent.StopInvalidOutput && call.ObservedUsage != nil && call.ObservedUsage.Known {
-			return nil, errNoProposal
+			return nil, proposalRejection{a.proposalFailure(ctx, c, s, st), proposalIssueHint(st)}
 		}
 	}
 	if st.Phase != agent.HumanReviewRequired || st.Validation == nil || !st.Validation.Valid || st.DomainProposal == nil {

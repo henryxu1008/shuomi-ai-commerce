@@ -34,6 +34,7 @@ type OwnDraftAction struct {
 }
 
 type OwnDraft struct {
+	Analysis                *aiworkbench.OwnAnalysis `gorm:"-"`
 	OwnDraftAction          `gorm:"embedded"`
 	Revision, ModelRevision int64
 	Request                 string
@@ -58,7 +59,35 @@ func readDraft(db *gorm.DB, c OwnDraftCard, key string) (OwnDraft, error) {
 	if row.Revision != 0 && row.MemberID != c.Member {
 		return OwnDraft{}, aiworkbench.ErrNotFound
 	}
+	if row.Request != "" {
+		claim := row
+		if row.Kind != "claim" {
+			var err error
+			claim, err = readDraftClaim(db, c, row.Request)
+			if err != nil {
+				return OwnDraft{}, err
+			}
+		}
+		if claim.Key != row.Request || claim.Request != claim.Key || claim.ModelHash != row.ModelHash || claim.ModelRevision != row.ModelRevision {
+			return OwnDraft{}, aiworkbench.ErrUnavailable
+		}
+		if claim.Receipt != "" {
+			a, err := aiworkbench.ParseOwnAnalysis(claim.Receipt, row.ModelHash)
+			if err != nil {
+				return OwnDraft{}, err
+			}
+			row.Analysis = a
+		}
+	}
 	return row, nil
+}
+
+func readDraftClaim(db *gorm.DB, c OwnDraftCard, key string) (OwnDraft, error) {
+	var claim OwnDraft
+	if err := db.Table(draftTable).Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND message_id=? AND member_id=? AND kind='claim' AND key=?", c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, key).Take(&claim).Error; err != nil {
+		return OwnDraft{}, unavailable(err)
+	}
+	return claim, nil
 }
 
 func (s *Store) HasOwnDraft(ctx context.Context, c OwnDraftCard) (bool, error) {
@@ -108,7 +137,7 @@ func validDraftHash(h string) bool {
 func (s *Store) AppendOwnDraft(ctx context.Context, c OwnDraftCard, in OwnDraftAction) (OwnDraft, bool, error) {
 	if !c.valid() || !validKey(in.Key) || in.Expected < 0 || !validDraftHash(in.CommandHash) || !validDraftHash(in.ModelHash) || in.SaveHash != "" && !validDraftHash(in.SaveHash) ||
 		len(in.Data) < 2 || len(in.Data) > MaxOwnIntakeBytes || in.Data[0] != '{' || !json.Valid([]byte(in.Data)) || len(in.Receipt) > 16384 ||
-		(in.Kind == "adopt") != (in.Receipt != "") {
+		in.Kind != "claim" && (in.Kind == "adopt") != (in.Receipt != "") {
 		return OwnDraft{}, false, aiworkbench.ErrInvalid
 	}
 	var out OwnDraft
@@ -125,6 +154,9 @@ func (s *Store) AppendOwnDraft(ctx context.Context, c OwnDraftCard, in OwnDraftA
 			return err
 		}
 		if existing.Revision != 0 {
+			if in.Kind != "claim" && existing.ModelHash == aiworkbench.OwnAnalysisHash(in.ModelHash) {
+				in.ModelHash = existing.ModelHash
+			}
 			if existing.OwnDraftAction != in {
 				return aiworkbench.ErrIdempotencyConflict
 			}
@@ -146,21 +178,38 @@ func (s *Store) AppendOwnDraft(ctx context.Context, c OwnDraftCard, in OwnDraftA
 			return aiworkbench.ErrIdempotencyConflict
 		}
 		out = OwnDraft{OwnDraftAction: in, Revision: prev.Revision + 1, MemberID: c.Member, ModelRevision: prev.ModelRevision, Request: prev.Request}
-		if prev.ModelHash != in.ModelHash {
+		out.Analysis = prev.Analysis
+		if in.Kind != "claim" && prev.ModelHash == aiworkbench.OwnAnalysisHash(in.ModelHash) {
+			out.ModelHash = prev.ModelHash
+		} else if in.Kind != "claim" && prev.ModelHash != in.ModelHash {
+			out.Analysis = nil
 			out.ModelRevision = out.Revision
 			// A -> B -> A must resume the original attempt, including UNKNOWN.
 			var prior OwnDraft
-			if err := tx.Table(draftTable).Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND message_id=? AND member_id=? AND kind='claim' AND model_hash=?", c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, in.ModelHash).Limit(1).Find(&prior).Error; err != nil {
+			if err := tx.Table(draftTable).Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND message_id=? AND member_id=? AND kind='claim' AND model_hash IN ?", c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, []string{in.ModelHash, aiworkbench.OwnAnalysisHash(in.ModelHash)}).Order("revision DESC").Limit(1).Find(&prior).Error; err != nil {
 				return unavailable(err)
 			}
 			out.Request = prior.Request
 			if prior.Revision > 0 {
 				out.ModelRevision = prior.ModelRevision
+				out.ModelHash = prior.ModelHash
+				if prior.Receipt != "" {
+					out.Analysis, err = aiworkbench.ParseOwnAnalysis(prior.Receipt, prior.ModelHash)
+					if err != nil {
+						return err
+					}
+				}
 			}
 		}
 		switch in.Kind {
 		case "claim":
-			if prev.ModelHash != in.ModelHash || out.Request != "" || in.Data != prev.Data {
+			if in.Receipt != "" {
+				proof, err := aiworkbench.ParseOwnAnalysis(in.Receipt, in.ModelHash)
+				if err != nil || prev.Analysis != nil || prev.ModelHash != proof.Material || prev.Request != proof.Previous || in.Data != prev.Data || in.SaveHash != "" {
+					return aiworkbench.ErrIdempotencyConflict
+				}
+				out.Analysis = proof
+			} else if prev.ModelHash != in.ModelHash || out.Request != "" || in.Data != prev.Data {
 				return aiworkbench.ErrIdempotencyConflict
 			}
 			out.Request = in.Key
@@ -174,7 +223,7 @@ func (s *Store) AppendOwnDraft(ctx context.Context, c OwnDraftCard, in OwnDraftA
 		}
 		res := tx.Exec(`INSERT INTO ai_workbench.own_product_intake_draft_revisions
  (organization_id,owner_user_id,conversation_id,message_id,member_id,revision,expected,key,kind,command_hash,model_hash,model_revision,request,save_hash,data,receipt)
- VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, out.Revision, in.Expected, in.Key, in.Kind, in.CommandHash, in.ModelHash, out.ModelRevision, out.Request, in.SaveHash, in.Data, in.Receipt)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, out.Revision, in.Expected, in.Key, in.Kind, in.CommandHash, out.ModelHash, out.ModelRevision, out.Request, in.SaveHash, in.Data, in.Receipt)
 		if res.Error != nil {
 			return unavailable(res.Error)
 		}

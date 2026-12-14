@@ -36,6 +36,7 @@ func TestOwnIntakeTrialQualifiesOnlyThePinnedEnterpriseConnection(t *testing.T) 
 	require.NoError(t, err)
 	profile := p.ShapeProfile()
 	require.True(t, profile.IntakeProposalProfile())
+	require.Equal(t, "chat-own-intake-evidence-v2", profile.PromptVersion)
 	require.Equal(t, connection, profile.ConnectionID)
 	require.LessOrEqual(t, profile.MaximumPromptTokens+profile.MaximumCompletionTokens, int64(40960))
 	for _, other := range []governed.RouteKey{{OrganizationID: "other", Operation: key.Operation}, {OrganizationID: org, Operation: aicapability.OperationAIWorkbenchChatImages}} {

@@ -3,7 +3,6 @@ package httpapi
 import (
 	"encoding/json"
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
@@ -42,10 +41,7 @@ func proposalSources(m intake.Materials, snapshot string) proposalInputTable {
 	// Keep contiguous literal spans within the original evidence byte limit.
 	split := func(prefix, value string) {
 		for i := 1; len(value) > 0; i++ {
-			n := min(len(value), 512)
-			for n < len(value) && !utf8.RuneStart(value[n]) {
-				n--
-			}
+			n := intake.EvidenceSpan(value)
 			out.Text[prefix+strconv.Itoa(i)+suffix] = value[:n]
 			value = value[n:]
 		}
