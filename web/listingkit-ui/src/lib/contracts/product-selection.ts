@@ -41,11 +41,11 @@ const value = z
       amount: z.number().finite().nonnegative(),
       currency: text(16).min(1),
     }),
-    product.specifications.unwrap(),
     z.strictObject({
       needs_review: z.boolean(),
       reasons: z.array(text(512)).optional(),
     }),
+    product.specifications.unwrap(),
     product.warnings.unwrap(),
   ])
   .refine((v) => new TextEncoder().encode(JSON.stringify(v)).length <= 512);
