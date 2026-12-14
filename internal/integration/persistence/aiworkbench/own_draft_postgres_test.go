@@ -12,7 +12,39 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func TestRetainedOwnDraftInstallerTargetsOnlyExpectedDatabaseAndRejectsDrift(t *testing.T) {
+	db := workbenchDB(t)
+	ctx := context.Background()
+	const role = "ai_workbench_runtime"
+	require.NoError(t, db.Exec("CREATE ROLE "+role+" LOGIN").Error)
+	require.NoError(t, db.Exec("DROP TABLE "+draftTable).Error)
+	require.NoError(t, GrantRuntime(db, role))
+	target := chatTurnTestTarget(t, db)
+	wrong := target
+	wrong.Database = "different"
+	require.Error(t, PrepareOwnDrafts(ctx, db, role, wrong))
+	require.False(t, db.Migrator().HasTable(draftTable))
+	require.NoError(t, PrepareOwnDrafts(ctx, db, role, target))
+	var oid int64
+	require.NoError(t, db.Raw("SELECT to_regclass(?)::oid", draftTable).Scan(&oid).Error)
+	require.NoError(t, PrepareOwnDrafts(ctx, db, role, target))
+	var after int64
+	require.NoError(t, db.Raw("SELECT to_regclass(?)::oid", draftTable).Scan(&after).Error)
+	require.Equal(t, oid, after)
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		require.NoError(t, tx.Exec("SET LOCAL ROLE "+role).Error)
+		return VerifyOwnDrafts(ctx, tx)
+	}))
+	require.NoError(t, db.Exec("GRANT UPDATE ON "+draftTable+" TO "+role).Error)
+	require.Error(t, PrepareOwnDrafts(ctx, db, role, target))
+	require.NoError(t, db.Exec("REVOKE UPDATE ON "+draftTable+" FROM "+role).Error)
+	require.NoError(t, db.Exec("DROP INDEX ai_workbench.own_product_intake_one_claim").Error)
+	require.Error(t, PrepareOwnDrafts(ctx, db, role, target))
+	require.False(t, db.Migrator().HasIndex(draftTable, "own_product_intake_one_claim"))
+}
 
 func TestOwnDraftSerializedWithClaimsAndFreeze(t *testing.T) {
 	ctx := context.Background()

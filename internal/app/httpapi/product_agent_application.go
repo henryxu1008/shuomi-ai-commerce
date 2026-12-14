@@ -119,6 +119,7 @@ type productAgentApplication struct {
 	workbenchScopes         *aiWorkbenchApplication
 	ownProducts             ownProductReader
 	ownIntake               *ownIntakeApplication
+	ownIntakeTrial          *ownedProposalRoute
 	skills                  *skillstore.Store
 	materials               *listingMaterialsApplication
 	content                 *productAgentApplication

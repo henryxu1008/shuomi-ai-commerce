@@ -36,6 +36,7 @@ import (
 
 type AIWorkbenchDependencies struct {
 	intakeProposal          *isolatedIntakeProposal
+	OwnIntakeTrial          *aiworkbench.OwnIntakeTrial
 	listingReferences       bool
 	ChatImages              *ChatImageStorage
 	Search                  *websearch.Service

@@ -346,6 +346,9 @@ func (a *ownIntakeApplication) checkExecution(ctx context.Context, in agent.Mode
 		in.ConfigurationSnapshotRef != ownIntakeRef(e.frozen) || in.ModeSnapshotRef != e.frozen.Request.ModeSnapshotRef || len(in.History) != 0 {
 		return agent.ErrConflict
 	}
+	if e.input.proposal != nil && !a.proposals.proposals.allowSend(ctx, *e.input.proposal) {
+		return agent.ErrUnavailable
+	}
 	mode, err := a.parent.configuration.CheckRegisteredTextExecutionMode(ctx, id, in.ConfigurationSnapshotRef, in.ModeSnapshotRef)
 	if err != nil {
 		return err

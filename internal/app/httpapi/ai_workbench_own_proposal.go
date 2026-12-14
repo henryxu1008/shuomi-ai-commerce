@@ -40,6 +40,7 @@ type proposalReceipt struct {
 type chatProposalService struct {
 	organization string
 	ready        func(context.Context, workstore.OwnDraftCard) bool
+	allowSend    func(context.Context, proposalContext) bool
 	private      *ChatImageStorage
 	read         ownIntakeMediaReader
 	runner       proposalRunner
@@ -67,6 +68,7 @@ var (
 
 type proposalView struct {
 	Available         bool                 `json:"available"`
+	CanAnalyze        bool                 `json:"canAnalyze"`
 	Outcome           string               `json:"outcome,omitempty"`
 	PhotosPending     bool                 `json:"photosPending,omitempty"`
 	ReferencesPending bool                 `json:"referencesPending,omitempty"`
@@ -128,6 +130,7 @@ func (a *aiWorkbenchApplication) projectRevision(ctx context.Context, c workstor
 		return nil, err
 	}
 	view.Copy = &w
+	view.CanAnalyze = view.Available && a.proposals.allowSend(ctx, w.context(c, d))
 	if err = a.proposalPhotos(ctx, w.Input); err != nil {
 		if errors.Is(err, aiworkbench.ErrUnavailable) {
 			view.PhotosPending = true
@@ -247,7 +250,7 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 		if in.Input != nil || in.Form != nil || d.Revision == 0 || d.Request != "" {
 			return ownIntakeView{}, aiworkbench.ErrIdempotencyConflict
 		}
-		if !a.proposals.ready(ctx, card) {
+		if !a.proposals.ready(ctx, card) || !a.proposals.allowSend(ctx, w.context(card, d)) {
 			return ownIntakeView{}, aiworkbench.ErrUnavailable
 		}
 		group, err = a.proposalBytes(ctx, card, w)
@@ -292,7 +295,7 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 			}
 		}
 		if in.Kind == "adopt" {
-			if !a.proposals.ready(ctx, card) || d.Request == "" || w.modelHash() != d.ModelHash {
+			if d.Request == "" || w.modelHash() != d.ModelHash {
 				return ownIntakeView{}, aiworkbench.ErrIdempotencyConflict
 			}
 			if _, err = a.proposalBytes(ctx, card, w); err != nil {

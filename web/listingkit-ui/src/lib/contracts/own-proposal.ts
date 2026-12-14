@@ -36,7 +36,7 @@ const result=z.strictObject({title:suggestion.optional(),brand:suggestion.option
  questions:z.array(suggestion).optional(),gaps:z.array(suggestion).optional(),
 });
 export const draftView=z.strictObject({
- outcome:z.enum(["invalid","not_sent"]).optional(),photosPending:z.boolean().optional(),available:z.boolean().optional(),referencesPending:z.boolean().optional(),revision:z.int().nonnegative(),copy:draftCopy.optional(),request:z.uuid().optional(),lastAction:z.uuid().optional(),
+ outcome:z.enum(["invalid","not_sent"]).optional(),photosPending:z.boolean().optional(),available:z.boolean().optional(),canAnalyze:z.boolean().optional(),referencesPending:z.boolean().optional(),revision:z.int().nonnegative(),copy:draftCopy.optional(),request:z.uuid().optional(),lastAction:z.uuid().optional(),
  proposal:z.strictObject({run:str,invocation:str,digest:sha,result}).optional(),adopted:z.array(str).optional(),
 });
 export const proposalAction=z.strictObject({kind:z.enum(["claim","edit","reference","adopt"]),expected:z.int().nonnegative(),input:input.optional(),form:form.optional(),

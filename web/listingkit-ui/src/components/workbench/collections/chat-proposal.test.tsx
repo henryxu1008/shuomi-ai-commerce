@@ -18,6 +18,18 @@ const base:DraftView={revision:1,copy:{
 }};
 const opts={message:"m",member:"member",path:"chat/conversations/c/own-product-intakes/m",draft:base};
 const chat={proposal:opts,busy:false,mediaKey:"demo",save:vi.fn()};
+it("keeps drafts and previously returned suggestions usable while new analysis is unavailable",()=>{
+ const draft:DraftView={...base,canAnalyze:false,available:false,request:crypto.randomUUID(),proposal:{
+  digest:"a".repeat(64),invocation:"i",run:"r",result:{title:{value:"可采用标题",sources:[photo.hash]},photos:[{id:photo.hash,use:"common",reason:"原图可以复用"}]}
+ }};
+ render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ expect(screen.getByLabelText("采用商品名称")).toBeEnabled();
+ expect(screen.getByRole("button",{name:"同步草稿"})).toBeEnabled();
+ fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"新增资料"}});
+ expect(screen.getByRole("button",{name:"按新资料整理"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"同步草稿"})).toBeEnabled();
+ expect(send).not.toHaveBeenCalled();
+});
 it("takes only explicit choices into the existing form without creating products or repeating analysis",async()=>{
  let draft=base;
  send.mockImplementation(async({body,key})=>{
