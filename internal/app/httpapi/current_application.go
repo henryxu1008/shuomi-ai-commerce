@@ -1444,7 +1444,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 						return nil, errors.New("conflicting Chat new product runtime")
 					}
 					// A missing trial dependency leaves manual intake available.
-					if e = projectChat.installOwnedIntakeTrial(ctx, &chatConfig, source.ReadOwnIntake); e != nil {
+					if e = projectChat.installOwnedIntakeTrial(ctx, productRuntime, &chatConfig, source.ReadOwnIntake); e != nil {
 						logger.WithError(e).Warn("Chat new product trial is unavailable")
 					}
 				} else if e = projectChat.installIntakeProposal(chatConfig.intakeProposal, source.ReadOwnIntake); e != nil {

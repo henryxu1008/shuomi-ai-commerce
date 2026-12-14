@@ -50,13 +50,13 @@ func (r ownedProposalRoute) ReadPolicy(ctx context.Context, key governed.RouteKe
 	return policy, nil
 }
 
-func (chat *aiWorkbenchApplication) installOwnedIntakeTrial(ctx context.Context, cfg *AIWorkbenchDependencies, read ownIntakeMediaReader) error {
+func (chat *aiWorkbenchApplication) installOwnedIntakeTrial(ctx context.Context, root *productAgentApplication, cfg *AIWorkbenchDependencies, read ownIntakeMediaReader) error {
 	trial := cfg.OwnIntakeTrial
 	if trial == nil {
 		return nil
 	}
 	parent := chat.agent
-	if !trial.Valid() || parent == nil || !parent.config.ContentImageConfigurationOnly ||
+	if !trial.Valid() || parent == nil || root == nil || root.content != parent || !parent.config.ContentImageConfigurationOnly ||
 		parent.config.CurrentTextPolicies == nil || parent.config.ChannelCredentials == nil ||
 		!slices.Equal(cfg.AllowedOrganizationIDs, []string{trial.Organization}) || workstore.VerifyOwnDrafts(ctx, cfg.DB) != nil {
 		return agent.ErrUnavailable
@@ -72,6 +72,6 @@ func (chat *aiWorkbenchApplication) installOwnedIntakeTrial(ctx context.Context,
 		}, policy); err != nil {
 		return err
 	}
-	parent.ownIntakeTrial = &policy
+	root.ownIntakeTrial = &policy
 	return nil
 }
