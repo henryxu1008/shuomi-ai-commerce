@@ -274,6 +274,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			require.NoError(t, f.owner.Table("product_agent_runs").Select("payload").Find(&records).Error)
 			if strings.Contains(t.Name(), "/own-proposal/") {
 				expected := 6 // Two v1, three v2 and one failed manual retry.
+				expected += 2 // One more invalid v2 and its claimed, but never dispatched, retry.
 				if strings.Contains(t.Name(), "/frozen-output/") {
 					expected++
 				} // Manual recovery of a historical v2 failure.
