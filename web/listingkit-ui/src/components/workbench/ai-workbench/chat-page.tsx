@@ -67,9 +67,10 @@ function ChatViewNavigation({ mode, operationId }: { mode: ChatMode | "detail"; 
     ["saved", conversationLists.saved.title],
     ["archived", conversationLists.archived.title],
   ] as const;
+  const visibleViews = mode === "detail" ? views.slice(0, 2) : views;
   const className = mode === "new" || mode === "detail" ? styles.viewNavigation : styles.collectionNavigation;
   return <WorkbenchViewNav className={className} label="会话视图">
-    {views.map(([view, label]) => {
+    {visibleViews.map(([view, label]) => {
       const Icon = icons[view];
       return <Link key={view} title={label} aria-label={label} href={`/workbench/ai/chat/${view}${query}`} prefetch={false}
       aria-current={mode === view ? "page" : undefined}>{(mode==="detail"||mode==="new")&&<Icon aria-hidden="true" size={16}/> }
