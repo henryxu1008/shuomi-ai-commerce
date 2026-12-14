@@ -99,3 +99,51 @@ func TestOwnedImageEvidenceRejectsDuplicateModelsAndExcessOptions(t *testing.T) 
 	require.NoError(t, ValidateOwnedImageEvidence(rows[:MaximumExtraOwnedImageModelsPerOrganization]))
 	require.Error(t, ValidateOwnedImageEvidence(rows))
 }
+
+func TestOwnedOpenAIRequiresFreshOfficialProductImageApproval(t *testing.T) {
+	const org = "test-org"
+	id := aicapability.ScopedCommandID("uc-", "create-channel-v1", org, "editor", "key")
+	f := &ownedImageCatalogFixture{row: credential.Registration{OrganizationID: org, ConnectionID: id, Template: credential.OfficialMiniTemplate, Name: "Text"},
+		meta: (credential.Metadata{OrganizationID: org, ConnectionID: id, Provider: "openai", Channel: credential.OfficialOpenAIChannel, BaseURL: credential.OfficialOpenAIBaseURL, Region: "global", Account: "fixture", Enabled: true, KeyPresent: true, Revision: 1}).WithIdentity()}
+	catalog := &SharedCatalog{Managed: &ManagedDefinitions{Registrations: f, Metadata: f}}
+	read := func() []string {
+		opts, err := catalog.ReadOwnedProductImages(t.Context(), org)
+		require.NoError(t, err)
+		var ids []string
+		for _, o := range opts {
+			require.Equal(t, id, o.ConnectionID)
+			require.Equal(t, f.meta.Reference, o.CredentialVersion)
+			require.Equal(t, aicapability.FlareImageProtocol, o.Protocol)
+			ids = append(ids, o.RevisionID)
+		}
+		return ids
+	}
+	require.Empty(t, read())
+	e := OwnedImageEvidence{Purpose: aicapability.OwnedFlarePurpose, OrganizationID: org, ConnectionID: id, CredentialReference: f.meta.Reference, EndpointDigest: f.meta.EndpointDigest, Model: aicapability.FlareImageModel, Version: "approval-1", MaximumReferences: 3}
+	catalog.Managed.OwnedImageEvidence = []OwnedImageEvidence{e}
+	require.NoError(t, ValidateOwnedImageEvidence(catalog.Managed.OwnedImageEvidence))
+	initial := read()
+	require.Len(t, initial, 1)
+	for _, change := range []func(*OwnedImageEvidence){
+		func(e *OwnedImageEvidence) { e.Purpose = "" }, func(e *OwnedImageEvidence) { e.Model = "other" }, func(e *OwnedImageEvidence) { e.OrganizationID = "other" },
+		func(e *OwnedImageEvidence) { e.MaximumReferences = 9 }, func(e *OwnedImageEvidence) { e.EndpointDigest = ownedProductImageDigest("other") },
+		func(e *OwnedImageEvidence) { e.CredentialReference = "old" },
+	} {
+		bad := e
+		change(&bad)
+		catalog.Managed.OwnedImageEvidence[0] = bad
+		require.Empty(t, read())
+	}
+	catalog.Managed.OwnedImageEvidence[0] = e
+	catalog.Managed.OwnedImageEvidence[0].MaximumReferences = 2
+	require.NotEqual(t, initial, read())
+	catalog.Managed.OwnedImageEvidence[0] = e
+	catalog.Managed.OwnedImageEvidence[0].Version = "approval-2"
+	require.NotEqual(t, initial, read())
+	f.row.Template = "compatible"
+	require.Empty(t, read())
+	f.row.Template = credential.OfficialMiniTemplate
+	f.meta.Revision++
+	f.meta = f.meta.WithIdentity()
+	require.Empty(t, read())
+}

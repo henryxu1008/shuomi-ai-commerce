@@ -32,10 +32,13 @@ func NormalizeUsageAuthorization(quote UsageQuote, operation string) (UsageQuote
 		!isCanonicalToken(quote.Operation) || !isCanonicalRequired(quote.Provider) ||
 		!isCanonicalRequired(quote.RouteReference) || !isCanonicalRequired(quote.Model) ||
 		!isCanonicalRequired(quote.CredentialReference) || !isCanonicalRequired(quote.ConfigurationVersion) ||
-		!isCanonicalRequired(quote.PricingVersion) || !isCanonicalRequired(quote.Fingerprint) ||
+		!quote.OwnedFlare && !isCanonicalRequired(quote.PricingVersion) || !isCanonicalRequired(quote.Fingerprint) ||
 		quote.MaximumOutputs < 1 || quote.MaximumOutputs > maxSceneCandidates ||
 		quote.MaximumModelCalls < 0 || quote.MaximumCostMicros < 0 ||
 		!quote.CostUpperBoundKnown && quote.ReferencePriceVersion == "" && quote.MaximumCostMicros != 0 {
+		return UsageQuote{}, ErrInputInvalid
+	}
+	if quote.OwnedFlare && (operation != SourceEditOperation || quote.Provider != "openai" || quote.Model != "gpt-image-2.5-flare-2026-09-08" || quote.MaximumOutputs != 1 || quote.MaximumModelCalls != 1 || quote.PricingVersion != "" || quote.ReferencePriceVersion != "" || quote.MaximumCostMicros != 0 || quote.CostUpperBoundKnown) {
 		return UsageQuote{}, ErrInputInvalid
 	}
 	if quote.ReferencePriceVersion != "" && (quote.ReferencePriceVersion != quote.PricingVersion || quote.Provider != "openai" || quote.Model != "gpt-image-2.5-flare-2026-09-08" || quote.CostUpperBoundKnown || quote.MaximumCostMicros <= 0 || quote.MaximumModelCalls != 1) {

@@ -371,7 +371,10 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	if input.PerSlot == nil && input.ColorImages != nil && (!quote.UsesProviderUsage() || !input.ColorImages.Matches(resolved.ColorOptions)) {
 		return PreparedImageSet{}, ErrValidation
 	}
-	if quote.UsesAsyncProductImage() || quote.UsesPlatformProductImageDefault() {
+	if quote.UsesOwnedFlare() && (input.ContextKind != ImageSourceListing || input.autonomous != nil || input.Route == nil) {
+		return PreparedImageSet{}, ErrValidation
+	}
+	if quote.isProductRoute() {
 		if !resolved.OwnProduct || !input.ContextKind.AllowsOwnedGeneration(input.autonomous != nil) || input.Target.Platform != "product" ||
 			len(input.SharedOriginalIDs) > 1 || len(input.CarouselOriginalIDs) > 1 || len(input.DetailOriginalIDs) > 1 {
 			return PreparedImageSet{}, ErrValidation

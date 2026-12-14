@@ -296,3 +296,19 @@ func TestCurrentImageAgentTrialGeneratedBaseIsExplicitAndFixed(t *testing.T) {
 }
 
 type fakeImageWorkflowClient struct{ imageagent.WorkflowClient }
+
+func TestManualEnterpriseOpenAIRejectsAnUnrestrictedInstance(t *testing.T) {
+	cfg := fullImageGenericRuntimeConfig(t)
+	generation := &cfg.ImageAgent.Generation
+	generation.Enabled = true
+	generation.UnitVersion = "provider-image-count-v1"
+	generation.MaximumMicropoints = 0
+	generation.OwnedOpenAIOrganization = cfg.ImageAgent.AllowedOrganizationIDs[0]
+	require.True(t, generation.Configured())
+	require.ErrorContains(t, cfg.validate(), "manual OpenAI image generation")
+	generation.MaximumMicropoints = 1
+	require.False(t, generation.Configured())
+	generation.MaximumMicropoints = 0
+	generation.PlatformDefaultProductImage = true
+	require.False(t, generation.Configured())
+}

@@ -56,6 +56,7 @@ type UsageQuoteRequest struct {
 }
 
 type UsageQuote struct {
+	OwnedFlare            bool   `json:",omitempty"`
 	ReferencePriceVersion string `json:",omitempty"`
 	Operation             string
 	Provider              string

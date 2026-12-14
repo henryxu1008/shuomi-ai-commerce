@@ -331,6 +331,14 @@ func testOwnedMultiReferenceConfirmation(t *testing.T, configured, platform bool
 }
 
 func TestPlatformProductImageConfirmsOneOutputWithOrderedPrivateReferences(t *testing.T) {
+	testProductImageOrderedReferences(t, false)
+}
+
+func TestOwnedFlareConfirmsOneOutputWithThreePrivateOriginals(t *testing.T) {
+	testProductImageOrderedReferences(t, true)
+}
+
+func testProductImageOrderedReferences(t *testing.T, owned bool) {
 	_, repo, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
 	input.ContextKind = imageagent.ImageSourceListing
 	input.Route = &imageagent.ImageRouteSelection{BindingID: d.PlatformProductImageDefaultBinding, RevisionID: strings.Repeat("c", 64)}
@@ -355,7 +363,7 @@ func TestPlatformProductImageConfirmsOneOutputWithOrderedPrivateReferences(t *te
 	for i, id := range []string{"source-a", "source-m", "source-z"} {
 		digest := strings.Repeat(string(rune('a'+i)), 64)
 		asset := imageagent.ManagedProductOriginal(id, digest, 1024, 1024)
-		if id == "source-m" {
+		if !owned && id == "source-m" {
 			asset = imageagent.AuthorizedAsset{ID: id, Type: imageagent.AuthorizedAssetSource, URL: "https://source.example/detail.png", Width: 1024, Height: 1024}
 		}
 		assets = append(assets, asset)
@@ -382,10 +390,19 @@ func TestPlatformProductImageConfirmsOneOutputWithOrderedPrivateReferences(t *te
 		Points: estimate, PriceVersion: "price", CredentialReference: "credential", ConfigurationVersion: input.Route.RevisionID,
 		RouteReference: d.PlatformProductImageRouteReference("platform-fixture"),
 	}.ImageQuote()
+	limits := agentconfig.ImageRunLimits{UnitVersion: aicapability.AIPointMicrounitV1, Images: 32, Points: 10000, ElapsedSeconds: 3600}
+	if owned {
+		limits.UnitVersion, limits.Points = agentconfig.ProviderImageUsageUnit, 0
+		estimate = 0
+		input.Route.BindingID = strings.Repeat("b", 64)
+		quotes.quote = imageagent.GenerationProviderMetadata{Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol, BillingMode: aicapability.ModelUsageOnly, ConnectionID: aicapability.ScopedCommandID("uc-", "create-channel-v1", "org", "actor", "key"), ConfiguredMaximumReferences: 3, CredentialReference: "credential", ConfigurationVersion: input.Route.RevisionID, RouteReference: input.Route.BindingID}.ImageQuote()
+		require.True(t, quotes.quote.Valid())
+		require.False(t, quotes.quote.UsesAsyncProductImage())
+	}
 	service, err := imageagent.NewService(repo, workflows, staticCatalogResolver{catalog: preparation.Catalog},
 		imageagent.WithOrganizationScope(), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{
-			PlatformDefaultEnabled: true, Configuration: config, Contexts: contexts, Quotes: quotes,
-			HardLimits: agentconfig.ImageRunLimits{UnitVersion: aicapability.AIPointMicrounitV1, Images: 32, Points: 10000, ElapsedSeconds: 3600},
+			PlatformDefaultEnabled: !owned, Configuration: config, Contexts: contexts, Quotes: quotes,
+			HardLimits: limits,
 		}))
 	require.NoError(t, err)
 	prepared, err := service.PrepareImageSet(ctx, input)
@@ -447,16 +464,25 @@ func TestPlatformProductImageConfirmsOneOutputWithOrderedPrivateReferences(t *te
 		return nil
 	})
 	require.NoError(t, err)
-	adapter, err := openai.NewSourceImageAdapter(openai.SourceImageAdapterConfig{ImageClient: client, Provider: "openai", ImageModel: quotes.quote.Model,
+	settings := openai.SourceImageAdapterConfig{ImageClient: client, Provider: "openai", ImageModel: quotes.quote.Model,
 		RouteReference: quotes.quote.RouteReference, CredentialReference: quotes.quote.CredentialReference, ConfigurationVersion: input.Route.RevisionID,
 		PricingVersion: quotes.quote.PriceVersion, ReferenceEstimate: openai.SourceImageReferenceQuote{PriceVersion: quotes.quote.PriceVersion,
-			ProfileDigest: strings.Repeat("d", 64), MaximumCostMicros: aicapability.ReferenceImageCNYMicros(estimate)}})
+			ProfileDigest: strings.Repeat("d", 64), MaximumCostMicros: aicapability.ReferenceImageCNYMicros(estimate)}}
+	if owned {
+		settings.ReferenceEstimate = openai.SourceImageReferenceQuote{}
+		settings.OwnedFlare = true
+	}
+	adapter, err := openai.NewSourceImageAdapter(settings)
 	require.NoError(t, err)
 	editor, err := productimage.NewSourceEditCapability(adapter)
 	require.NoError(t, err)
 	executor := tools.NewSourceGenerationExecutor(tools.SourceGenerationDependencies{SourceEditor: editor, UsageQuoter: adapter})
 	quote, err := executor.QuoteSlot(ctx, execution, imageagent.BudgetPolicy{})
 	require.NoError(t, err)
+	if owned {
+		require.Empty(t, quote.PricingVersion)
+		require.Zero(t, quote.Maximum.CostMicros)
+	}
 	require.Zero(t, calls)
 	result, err := executor.GenerateQuotedSlot(ctx, execution, quote)
 	require.NoError(t, err)

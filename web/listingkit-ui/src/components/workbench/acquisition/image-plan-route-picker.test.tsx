@@ -53,9 +53,31 @@ it("uses the server limit for explicitly selected GRSai Flare and accepts every 
  fireEvent.change(picker,{target:{value:"grsai-0-true/test-revision"}});
  expect(change).toHaveBeenCalledExactlyOnceWith(owned(0,true).route);
  view.rerender(<ImagePlanRoutePicker {...props} value={owned(0,true).route}/>);
- await waitFor(()=>expect(selection).toHaveBeenLastCalledWith(true,true,false,3));
+ await waitFor(()=>expect(selection).toHaveBeenLastCalledWith(true,"grsai",false,3));
  view.rerender(<ImagePlanRoutePicker {...props} value={owned(0,false).route}/>);
- await waitFor(()=>expect(selection).toHaveBeenLastCalledWith(true,true,false,1));
+ await waitFor(()=>expect(selection).toHaveBeenLastCalledWith(true,"grsai",false,1));
  view.rerender(<ImagePlanRoutePicker {...props} value={configured[0].route}/>);
- await waitFor(()=>expect(selection).toHaveBeenLastCalledWith(true,true,false,2));
+ await waitFor(()=>expect(selection).toHaveBeenLastCalledWith(true,"grsai",false,2));
+});
+
+it("requires explicit selection and identifies enterprise OpenAI, never falling back to platform",async()=>{
+ const selected={BindingID:"b".repeat(64),RevisionID:"c".repeat(64)};
+ const option={unitVersion:"provider-image-count-v1",provider:"openai",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"0",channelName:"企业原连接",route:selected,maximumReferences:3};
+ const fetcher=vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[option,{...response.options[0],route:{BindingID:"platform-product-image-default",RevisionID:"platform-fixture"}}]}));
+ vi.stubGlobal("fetch",fetcher);
+ const change=vi.fn(),validity=vi.fn(),selection=vi.fn();
+ const props={scope:{...scope,kind:"supply" as const},value:null,disabled:false,onChange:change,onValidity:validity,onOwnedSelection:selection,allowOwned:true,preferPlatformDefault:true};
+ const view=render(<ImagePlanRoutePicker {...props}/>);
+ const picker=await screen.findByRole("combobox");
+ expect(change).not.toHaveBeenCalled();
+ fireEvent.change(picker,{target:{value:selected.BindingID+"/"+selected.RevisionID}});
+ expect(change).toHaveBeenCalledExactlyOnceWith(selected);
+ view.rerender(<ImagePlanRoutePicker {...props} value={selected}/>);
+ expect(await screen.findByText(/企业自有 OpenAI/)).toHaveTextContent("硕米不扣");
+ expect(screen.getByText(/发送给 OpenAI/)).toBeVisible();
+ expect(selection).toHaveBeenLastCalledWith(true,"openai",false,3);
+ view.rerender(<ImagePlanRoutePicker {...props} value={route}/>);
+ await waitFor(()=>expect(validity).toHaveBeenLastCalledWith(false));
+ expect(change).toHaveBeenCalledTimes(1);
+ expect(fetcher).toHaveBeenCalledTimes(1);
 });

@@ -22,6 +22,9 @@ func (f generationProviderFactory) observeFlare(ctx context.Context, input image
 		return imageagent.ErrProviderContractViolation
 	}
 	proof := imageagent.GenerationSuccess{BillableUsage: u, UsageKnown: true, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens, TotalTokens: t.TotalTokens, ResponseID: o.ResponseID, RequestID: o.RequestID, ResultDigest: o.ResultDigest, ResultUnavailable: o.ResultUnavailable}
+	if input.Slot.Recipe != nil && input.Slot.Recipe.Quote.UsesOwnedFlare() {
+		proof.ProviderImageCount = 1
+	}
 	var preserveErr error
 	if o.ResultUnavailable == "" {
 		mime, w, h, err := httpimage.InspectGeneratedArtifact(o.ImageBytes)

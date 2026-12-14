@@ -59,7 +59,7 @@ func (i GenerationIntent) imageQuote() ImageGenerationQuote {
 }
 
 func (i GenerationIntent) UsesAsyncProductImage() bool {
-	return i.UsesProviderUsage() || i.UsesPlatformGRSaiProductImage()
+	return i.imageQuote().UsesAsyncProductImage()
 }
 
 func (f GenerationFact) ReleasesReservationWithoutOutput() bool {
@@ -67,7 +67,12 @@ func (f GenerationFact) ReleasesReservationWithoutOutput() bool {
 		f.State == GenerationSupplierFailed && f.Intent.UsesPlatformGRSaiProductImage()
 }
 
+func (i GenerationIntent) UsesOwnedFlare() bool { return i.imageQuote().UsesOwnedFlare() }
+
 func (i GenerationIntent) validProviderUsage() bool {
+	if i.UsesOwnedFlare() && !i.imageQuote().Valid() {
+		return false
+	}
 	quality := aicapability.OwnedProductImageQuality(i.Provider, i.Model, i.Protocol, i.ConfiguredMaximumReferences)
 	return quality != "" && i.Quality == quality &&
 		i.InputProtocol == ImageSetSchema && validImageSetPromptVersion(i.PromptVersion) &&

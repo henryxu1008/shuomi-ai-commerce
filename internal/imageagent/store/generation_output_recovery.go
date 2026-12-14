@@ -49,6 +49,9 @@ func (r *gormRepository) RecoverGenerationStaging(ctx context.Context, reservati
 		if err != nil {
 			return err
 		}
+		if intent.UsesOwnedFlare() && (fact.Success.ResultLocatorKind != "artifact_bundle" || ref.ProviderReceiptID != fact.Success.ResultDigest) {
+			return imageagent.ErrRevisionConflict
+		}
 		if fact.Intent != intent || fact.State != imageagent.GenerationSucceeded || fact.ProviderOutputInvalid || fact.TerminalProofDigest() != proof {
 			return imageagent.ErrRevisionConflict
 		}
@@ -157,6 +160,8 @@ func (r *gormRepository) RecoverGenerationStaging(ctx context.Context, reservati
 			}
 			expectedCost := int64(0)
 			switch {
+			case intent.UsesOwnedFlare():
+				receipt.ProviderRequestIDs = []string{fact.Success.ResultDigest}
 			case intent.Billing.OfficialTariff.IsReferenceImageEstimate():
 				expectedCost = aicapability.ReferenceImageCNYMicros(intent.Points)
 				receipt.ProviderRequestIDs = []string{fact.Success.ResultDigest}

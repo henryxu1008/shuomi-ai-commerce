@@ -393,7 +393,14 @@ func quoteGenerationProvider(ctx context.Context, p PreparedGenerationProvider, 
 	if m.ImageQuote().UsesAsyncProductImage() {
 		return quoteProviderUsageImage(p, input)
 	}
-	if p.Executor == nil || !validImageBilling(m.Billing, m.Model, m.PriceVersion, m.Points) || !validGenerationRoute(m.Provider, m.Model, m.Protocol) || m.Points <= 0 || m.PriceVersion == "" || m.RouteReference == "" || m.CredentialReference == "" || m.ConfigurationVersion == "" || m.PromptVersion == "" {
+	q := m.ImageQuote()
+	if q.UsesOwnedFlare() {
+		if p.Executor == nil || p.ProviderUsage != nil || !q.Valid() || input.ImageSet == nil || input.Artwork != nil || input.ImageSet.Autonomous != nil || input.ImageSet.Route == nil ||
+			input.ImageSet.Source.ContextKind != ImageSourceListing || !input.ImageSet.Source.OwnProduct || input.TargetPlatform != "product" || input.ImageSet.Target.Platform != "product" || input.ImageSet.MaxPoints != 0 || input.Slot.Recipe == nil || input.Slot.Recipe.Quote != q ||
+			input.ImageSet.Route.BindingID != q.RouteReference || input.ImageSet.Route.RevisionID != q.ConfigurationVersion {
+			return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
+		}
+	} else if p.Executor == nil || !validImageBilling(m.Billing, m.Model, m.PriceVersion, m.Points) || !validGenerationRoute(m.Provider, m.Model, m.Protocol) || m.Points <= 0 || m.PriceVersion == "" || m.RouteReference == "" || m.CredentialReference == "" || m.ConfigurationVersion == "" || m.PromptVersion == "" {
 		return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
 	}
 	if err := validateGenerationRouteInput(m, input); err != nil {
@@ -421,6 +428,9 @@ func quoteGenerationProvider(ctx context.Context, p PreparedGenerationProvider, 
 		if !q.Valid() || q.Billing != m.Billing || q.Provider != m.Provider || q.Model != m.Model || q.Protocol != m.Protocol || q.PriceVersion != m.PriceVersion || q.Points != m.Points || q.RouteReference != m.RouteReference || q.CredentialReference != m.CredentialReference || q.ConfigurationVersion != m.ConfigurationVersion {
 			return SlotUsageQuote{}, SlotUsageQuote{}, ErrRevisionConflict
 		}
+	}
+	if q.UsesOwnedFlare() && (base.Maximum.CostMicros != 0 || base.PricingVersion != "" || op.PricingVersion != "") {
+		return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
 	}
 	if op.Name != operation || op.Provider != m.Provider || op.Model != m.Model || op.MaximumOutputs != 1 {
 		return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable

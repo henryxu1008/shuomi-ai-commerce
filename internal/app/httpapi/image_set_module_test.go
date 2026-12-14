@@ -693,3 +693,57 @@ func TestRestrictedImageScope(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnedFlareProjectsOnlyOriginalUsageIncludingExplicitZero(t *testing.T) {
+	ctx := context.Background()
+	digest := strings.Repeat("a", 64)
+	run := imageagent.Run{ID: "run", TenantID: "org", UserID: "actor", MemberID: "member", Status: imageagent.RunStatusExecuting}
+	p := imageagent.RunProjection{Run: run, Plan: imageagent.Plan{Revision: 1}}
+	p.AssetCatalog.Manifest.Hash = "catalog-v2:" + digest
+	metadata := imageagent.GenerationProviderMetadata{Provider: "openai", Model: aicapability.FlareImageModel,
+		Protocol: aicapability.FlareImageProtocol, RouteReference: digest, CredentialReference: "credential",
+		ConfigurationVersion: digest, PromptVersion: imageagent.ImageSetSchema, BillingMode: aicapability.ModelUsageOnly,
+		ConfiguredMaximumReferences: 3, ConnectionID: aicapability.ScopedCommandID("uc-", "create-channel-v1", "org", "editor", "key")}
+	quote := metadata.ImageQuote()
+	refs := []imageagent.ImageSourceObservation{{AssetID: "source", SHA256: digest}}
+	recipe := &imageagent.ImageSlotRecipe{Quote: quote, References: refs}
+	detail := imageagent.Slot{ID: "detail", Recipe: recipe, Status: imageagent.SlotStatusPending}
+	detailProjection := imageagent.SlotProjection{Slot: detail}
+	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(run), PlanRevision: 1, SlotID: detail.ID, Attempt: 1}
+	fact, err := imageagent.NewGenerationFact(imageagent.GenerationIntent{
+		Identity: id, MemberID: run.MemberID, CatalogHash: p.AssetCatalog.Manifest.Hash, SourceDigest: imageagent.ImageSourceBundleDigest(refs),
+		PromptVersion: metadata.PromptVersion, RouteReference: quote.RouteReference, CredentialReference: quote.CredentialReference,
+		ConfigurationVersion: quote.ConfigurationVersion, Provider: quote.Provider, Model: quote.Model, Protocol: quote.Protocol,
+		Resolution: quote.Resolution, Quality: quote.Quality, InputProtocol: imageagent.ImageSetSchema, InputDigest: digest,
+		BillingMode: quote.BillingMode, ConnectionID: quote.ConnectionID, ConfiguredMaximumReferences: 3,
+	})
+	require.NoError(t, err)
+	fact, won, err := fact.BeginDispatch()
+	require.NoError(t, err)
+	require.True(t, won)
+
+	a := &fullImageApplication{generationFacts: imageReleaseFactReader(func(_ context.Context, actual imageagent.SlotExternalEffectIdentity) (imageagent.GenerationFact, error) {
+		require.Equal(t, id, actual)
+		return fact, nil
+	})}
+	fact, err = fact.MarkUnknown()
+	require.NoError(t, err)
+	observed, err := a.ownedFlareObservation(ctx, p, detail, detailProjection)
+	require.NoError(t, err)
+	require.Equal(t, false, observed["known"])
+	require.NotContains(t, observed, "total")
+	fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{ProviderImageCount: 1, UsageKnown: true, ResponseID: "response", RequestID: "request", ResultDigest: digest, ResultUnavailable: "invalid_result",
+		BillableUsage: aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceImagesTotalsV1, Complete: true, ReferenceImageTotals: aicapability.ReferenceImageTotals{Known: true}}})
+	require.NoError(t, err)
+	detailProjection.Attempt = 1
+	detailProjection.Closure, err = imageagent.ImageGenerationClosure(fact)
+	require.NoError(t, err)
+	observed, err = a.ownedFlareObservation(ctx, p, detail, detailProjection)
+	require.NoError(t, err)
+	require.Equal(t, true, observed["known"])
+	require.EqualValues(t, 0, observed["total"])
+	require.Equal(t, "request", observed["requestId"])
+	p.Run.MemberID = "other"
+	_, err = a.ownedFlareObservation(ctx, p, detail, detailProjection)
+	require.Error(t, err)
+}

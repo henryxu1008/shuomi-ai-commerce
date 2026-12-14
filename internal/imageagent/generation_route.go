@@ -36,7 +36,7 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 	}
 	if m.Provider == "openai" && m.Model == aicapability.FlareImageModel && m.Protocol == aicapability.FlareImageProtocol {
 		e := m.Billing.ReferenceEstimate
-		if e.Validate() != nil || !m.Billing.OfficialTariff.IsReferenceImageEstimate() {
+		if !m.ImageQuote().UsesOwnedFlare() && (e.Validate() != nil || !m.Billing.OfficialTariff.IsReferenceImageEstimate()) {
 			return ErrBudgetQuoteUnavailable
 		}
 		prompt := ""
@@ -50,6 +50,9 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 				if err != nil {
 					return err
 				}
+			}
+			if m.ImageQuote().UsesOwnedFlare() {
+				return validateOwnedFlareInput(m.ImageQuote(), prompt, input.Slot.Recipe.References)
 			}
 			if err := validateFlareImageReferences(e, input.Slot.Recipe.References); err != nil {
 				return err
@@ -94,17 +97,33 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 }
 
 func validateFlareImageReferences(estimate aicapability.ReferenceImageEstimate, refs []ImageSourceObservation) error {
-	if len(refs) < 1 || len(refs) > estimate.MaximumReferenceImages {
+	return validateFlareLimits(estimate.MaximumReferenceImages, estimate.MaximumReferenceBytes, estimate.MaximumReferencePixels, refs)
+}
+
+func validateOwnedFlareInput(q ImageGenerationQuote, prompt string, refs []ImageSourceObservation) error {
+	p := aicapability.ManualFlareProfile(q.ProductImageReferenceLimit())
+	if !q.Valid() || !q.UsesOwnedFlare() || len(prompt) > p.MaximumPromptBytes {
+		return ErrValidation
+	}
+	for _, ref := range refs {
+		if ref.MediaType != "image/jpeg" && ref.MediaType != "image/png" {
+			return ErrValidation
+		}
+	}
+	return validateFlareLimits(p.MaximumReferences, int64(p.MaximumBytes), int64(p.MaximumPixels), refs)
+}
+func validateFlareLimits(maxImages int, maxBytes, maxPixels int64, refs []ImageSourceObservation) error {
+	if len(refs) < 1 || len(refs) > maxImages {
 		return ErrValidation
 	}
 	var bytes, pixels int64
 	for _, ref := range refs {
-		if ref.Bytes <= 0 || ref.Bytes > estimate.MaximumReferenceBytes || ref.Width < 1 || ref.Width > 8192 || ref.Height < 1 || ref.Height > 8192 {
+		if ref.Bytes <= 0 || ref.Bytes > maxBytes || ref.Width < 1 || ref.Width > 8192 || ref.Height < 1 || ref.Height > 8192 {
 			return ErrValidation
 		}
 		bytes += ref.Bytes
 		pixels += int64(ref.Width) * int64(ref.Height)
-		if bytes > estimate.MaximumReferenceBytes || pixels > estimate.MaximumReferencePixels {
+		if bytes > maxBytes || pixels > maxPixels {
 			return ErrValidation
 		}
 	}

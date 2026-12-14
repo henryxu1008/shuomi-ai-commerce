@@ -15,6 +15,7 @@ type ImageAgentConfig struct {
 // Generation contains only an explicit admission ceiling, never a customer price.
 // Every charge comes from the shared official tariff and the original ledger.
 type ImageAgentGenerationConfig struct {
+	OwnedOpenAIOrganization       string `mapstructure:"ownedOpenAIOrganization" yaml:"ownedOpenAIOrganization" json:"ownedOpenAIOrganization,omitempty"`
 	Enabled                       bool   `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
 	UnitVersion                   string `mapstructure:"unitVersion" yaml:"unitVersion" json:"unitVersion"`
 	MaximumMicropoints            int64  `mapstructure:"maximumMicropoints" yaml:"maximumMicropoints" json:"maximumMicropoints,string"`
@@ -25,6 +26,9 @@ type ImageAgentGenerationConfig struct {
 }
 
 func (c ImageAgentGenerationConfig) Configured() bool {
+	if c.OwnedOpenAIOrganization != "" {
+		return c.Enabled && c.UnitVersion == "provider-image-count-v1" && c.MaximumMicropoints == 0 && !c.PlatformDefaultProductImage && !c.PlatformImageActualUsageDebit && !c.OwnedGRSaiProductImage && !c.OwnedToAPIsProductImage
+	}
 	return c.Enabled && c.UnitVersion == "ai-micropoint-v1" && c.MaximumMicropoints > 0
 }
 

@@ -151,7 +151,11 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 		if !intent.validProviderUsage() {
 			return GenerationFact{}, ErrValidation
 		}
-		return GenerationFact{Version: 4, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
+		version := 4
+		if intent.UsesOwnedFlare() {
+			version = 6
+		}
+		return GenerationFact{Version: version, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
 	}
 	if intent.UsesPlatformGRSaiProductImage() {
 		if !intent.imageQuote().Valid() || intent.LimitVersion <= 0 || !validGenerationMonth(intent.MonthStart) ||
@@ -266,10 +270,14 @@ func (f GenerationFact) RecordSuccess(success GenerationSuccess) (GenerationFact
 	if f.Intent.UsesAsyncProductImage() {
 		return f.recordProviderSuccess(success)
 	}
-	if success.ProviderImageCount != 0 {
+	if f.Intent.UsesOwnedFlare() {
+		if !validOwnedFlareSuccess(success) {
+			return f, ErrValidation
+		}
+	} else if success.ProviderImageCount != 0 {
 		return f, ErrValidation
 	}
-	if !validGenerationSuccess(success) || success.BillableUsage.MappingVersion == aicapability.ReferenceImagesTotalsV1 && !f.Intent.Billing.OfficialTariff.IsReferenceImageEstimate() {
+	if !validGenerationSuccess(success) || !f.Intent.UsesOwnedFlare() && success.BillableUsage.MappingVersion == aicapability.ReferenceImagesTotalsV1 && !f.Intent.Billing.OfficialTariff.IsReferenceImageEstimate() {
 		return f, ErrValidation
 	}
 	if f.ObservedOverage != (GenerationSuccess{}) {
@@ -309,6 +317,24 @@ func (f GenerationFact) Validate() error {
 	}
 	if f.Intent.UsesAsyncProductImage() {
 		return f.validateAsyncProductImage()
+	}
+	if f.Intent.UsesOwnedFlare() {
+		if f.ProviderTask != (GenerationProviderTask{}) || f.ProviderOutputInvalid || f.Reservation != (GenerationReservationReceipt{}) || f.Settlement != (GenerationSettlementReceipt{}) || f.ObservedOverage != (GenerationSuccess{}) {
+			return ErrValidation
+		}
+		switch f.State {
+		case GenerationPrepared, GenerationNoEffect, GenerationDispatchStarted, GenerationUnknown:
+			if f.Success != (GenerationSuccess{}) {
+				return ErrValidation
+			}
+		case GenerationSucceeded:
+			if !validOwnedFlareSuccess(f.Success) {
+				return ErrValidation
+			}
+		default:
+			return ErrValidation
+		}
+		return nil
 	}
 	if f.ProviderTask != (GenerationProviderTask{}) || f.ProviderOutputInvalid || f.Success.ProviderImageCount != 0 || f.ObservedOverage.ProviderImageCount != 0 {
 		return ErrValidation
@@ -424,6 +450,10 @@ func (f GenerationFact) matchesReceipt(r GenerationReservationReceipt) bool {
 	return r.UnitVersion == aicapability.AIPointMicrounitV1 && r.IntentID == f.IntentID && r.Fingerprint == f.Fingerprint && r.OrganizationID == f.Intent.Identity.TenantID && r.MemberID == f.Intent.MemberID &&
 		r.OperationID == "image-reserve:"+f.IntentID && r.ReservationID != "" && strings.TrimSpace(r.ReservationID) == r.ReservationID && len(r.ReservationID) <= 128 &&
 		r.ResourceType == "ai_point" && r.Points == f.Intent.Points && r.PriceVersion == f.Intent.PriceVersion && r.LimitVersion == f.Intent.LimitVersion && r.MonthStart == f.Intent.MonthStart
+}
+
+func validOwnedFlareSuccess(s GenerationSuccess) bool {
+	return s.ProviderImageCount == 1 && s.ResultURL == "" && s.BillableUsage.MappingVersion == aicapability.ReferenceImagesTotalsV1 && validGenerationSuccess(s)
 }
 
 func validGenerationSuccess(s GenerationSuccess) bool {
