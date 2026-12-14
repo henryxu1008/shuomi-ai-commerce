@@ -155,7 +155,8 @@ const deliveryCollectionQuery = `query DeliveryCollection($id:ID!,$product:ID!,$
  collection(id:$id){id title updatedAt
   resourcePublications:resourcePublicationsV2(first:1,onlyPublished:false){pageInfo{hasNextPage}nodes{__typename}}
   sources {__typename id app{id} ... on CollectionConditionsSource{
-    shareable targetType inclusion{conditions{__typename}} exclusion{__typename}
+    shareable targetType inclusion{conditions{__typename}}
+    exclusion{matchType conditions{__typename} selections(first:1){pageInfo{hasNextPage} nodes{__typename}}}
   }}
  }
  product(id:$product){id inCollection(id:$id)
@@ -181,6 +182,35 @@ type collectionNode struct {
 	Sources      []sourceNode                       `json:"sources"`
 }
 
+func deliveryExclusionRestriction(raw json.RawMessage) string {
+	if string(raw) == "null" {
+		return ""
+	}
+	var exclusion struct {
+		MatchType  json.RawMessage                    `json:"matchType"`
+		Conditions []json.RawMessage                  `json:"conditions"`
+		Selections channelConnection[json.RawMessage] `json:"selections"`
+	}
+	if !decodeAdminJSON(raw, &exclusion) || exclusion.Conditions == nil || exclusion.Selections.Nodes == nil ||
+		exclusion.Selections.PageInfo.HasNextPage == nil {
+		return "collection_rules_unverified"
+	}
+	switch string(exclusion.MatchType) {
+	case "null", `"ALL"`, `"ANY"`:
+	default:
+		return "collection_rules_unverified"
+	}
+	if len(exclusion.Conditions) > 0 || len(exclusion.Selections.Nodes) > 0 {
+		return "collection_excluded"
+	}
+	// This query starts at the beginning. Only a complete empty first page
+	// establishes there are no manual exclusions.
+	if !completeDeliveryPage(exclusion.Selections) {
+		return "collection_rules_unverified"
+	}
+	return ""
+}
+
 func (n collectionNode) source() (id, restriction string) {
 	switch {
 	case len(n.Sources) != 1:
@@ -202,12 +232,13 @@ func (n collectionNode) source() (id, restriction string) {
 		return "", "collection_shared"
 	case string(s.App) != "null":
 		return "", "collection_app"
-	case s.Inclusion.Conditions == nil || len(s.Exclusion) == 0:
+	case s.Inclusion.Conditions == nil:
 		return "", "collection_rules_unverified"
 	case len(s.Inclusion.Conditions) != 0:
 		return "", "collection_automatic"
-	case string(s.Exclusion) != "null":
-		return "", "collection_excluded"
+	}
+	if reason := deliveryExclusionRestriction(s.Exclusion); reason != "" {
+		return "", reason
 	}
 	return s.ID, ""
 }
