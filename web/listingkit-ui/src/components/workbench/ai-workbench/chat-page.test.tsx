@@ -409,6 +409,25 @@ it("unlocks the original question only after a definite unavailable-route receip
  expect(await screen.findByText(/请求尚未发送到模型/)).toBeInTheDocument();expect(screen.getByLabelText("需求")).toHaveValue("我有几个店铺");expect(screen.getByLabelText("需求")).toBeEnabled();
 });
 
+it("shows shortcuts only while the docked conversation input is empty", async () => {
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockImplementation(async ({route})=>{
+  if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:""};
+  throw new Error("unexpected operation");
+ });
+ render(tree());
+ const input=await screen.findByRole("textbox",{name:"需求"});
+ await waitFor(()=>expect(input).toBeEnabled());
+ expect(screen.getByRole("button",{name:"查看全部可见店铺概况"})).toBeVisible();
+ fireEvent.change(input,{target:{value:"请整理这件商品的资料"}});
+ expect(screen.queryByRole("button",{name:"查看全部可见店铺概况"})).toBeNull();
+ expect(input).toHaveValue("请整理这件商品的资料");
+ fireEvent.change(input,{target:{value:""}});
+ expect(screen.getByRole("button",{name:"查看全部可见店铺概况"})).toBeVisible();
+ expect(fixture.request.mock.calls.some(([input])=>input.method==="POST")).toBe(false);
+});
+
 it("uses a separate idempotent no-model store overview action", async () => {
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  let calls=0;

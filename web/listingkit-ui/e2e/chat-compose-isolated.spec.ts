@@ -5,6 +5,56 @@ import { expect, test } from "@playwright/test";
 const secret = "codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE !== "1" || process.env.AUTH_SECRET !== secret, "requires the explicit isolated synthetic UI fixture");
 
+test("keeps the conversation readable while composing on desktop and mobile", async ({page,context,baseURL},info)=>{
+ test.setTimeout(60_000);
+ const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";
+ const name=`shuomi.${createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32)}.session-token`;
+ const token=await encode({secret,salt:name,maxAge:600,token:{accessToken:"synthetic-chat-layout",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
+ await context.addCookies([{name,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
+ const id="11111111-1111-4111-8111-111111111111",date="2026-11-18T00:00:00Z";
+ const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品整理",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const messages=[{ID:"22222222-2222-4222-8222-222222222222",ConversationID:id,Sequence:1,Author:"USER",Content:"请核对原商品照片。",CreatedAt:date}];
+ await page.route("**/*",async route=>{
+  const req=route.request(),url=new URL(req.url()),path=url.pathname;
+  if(url.origin!==origin)return route.abort();
+  if(!path.startsWith("/api/"))return route.continue();
+  const json=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
+  expect(req.method()).toBe("GET");
+  if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read","workbench.collection.read","workbench.collection.manage"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+  if(path===`/api/workbench/chat/conversations/${id}`)return json({conversation,messages,ownProductIntakeAvailable:true,proposals:[],before:""});
+  return json({code:"NOT_FOUND"},404);
+ });
+ await page.goto("/workbench/ai/chat/"+id);
+ const input=page.getByRole("textbox",{name:"需求",exact:true});
+ const shortcuts=page.getByRole("group",{name:"常用操作",exact:true});
+ for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+  await page.setViewportSize(viewport);
+  await expect(input).toBeEnabled();
+  await expect(shortcuts.getByRole("button",{name:"查看全部可见店铺概况"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"添加自有商品"})).toHaveCount(0);
+  const initialHeight=(await input.boundingBox())!.height;
+  expect(initialHeight).toBeLessThanOrEqual(36);
+  await input.fill("请整理商品资料");
+  await expect(shortcuts).toHaveCount(0);
+  await page.screenshot({path:info.outputPath(`composer-typing-${viewport.width}.png`)});
+  await input.fill(Array.from({length:16},(_,index)=>`资料 ${index+1}`).join("\n"));
+  const expandedHeight=(await input.boundingBox())!.height;
+  expect(expandedHeight).toBeGreaterThan(initialHeight);
+  expect(expandedHeight).toBeLessThanOrEqual(128);
+  await expect(page.getByText("请核对原商品照片。",{exact:true})).toBeInViewport();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await input.clear();
+ }
+ await input.fill("整理这张商品照片");
+ await page.locator('input[aria-label="选择商品照片"]').setInputFiles({
+  name:"product.png",mimeType:"image/png",
+  buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC","base64"),
+ });
+ await expect(page.getByRole("button",{name:"添加自有商品"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"查看全部可见店铺概况"})).toHaveCount(0);
+ await expect(input).toHaveValue("整理这张商品照片");
+});
+
 for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"manual selection":"automatic invocation"} and recovers original requests`,async({page,context,baseURL},info)=>{
  test.setTimeout(60_000);
  const origin=baseURL!,namespace=createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32),name=`shuomi.${namespace}.session-token`;

@@ -1265,9 +1265,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         onResume={()=>{setGeneralAuthoring(undefined);setShowAuthoring(true);}}
         onResumeText={canStartSkillAuthoring ? openTextAuthoring : undefined}/>;
   const skillPicker=renderPicker();
+  const modelUsageNotice="平台渠道按用量扣 AI 点数，企业自有渠道由厂商计费。模型规划不会直接修改商品。";
   const renderResources=(fields:React.ReactNode)=>renderPicker({
     checking:checkingProduct,
-    data:canReadProducts?taskSelection:<p>需要查看商品的权限才能从我的数据选择商品。</p>,
+    data:<>
+      {canReadProducts?taskSelection:<p>需要查看商品的权限才能从我的数据选择商品。</p>}
+      <p className="text-xs text-muted-foreground">{modelUsageNotice}</p>
+    </>,
     knowledge:<>
       <p>模板和知识库仅用于所选商品的内容任务。</p>
       {!canReadTemplates&&<p>当前没有查看模板的权限。</p>}
@@ -1302,21 +1306,27 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     composerInput.current?.focus();
   }
   const listingShortcut=docked&&listingVisible&&listingManage;
+  const showDefaultShortcuts=!docked||(!content.trim()&&!pendingMessage&&!photosBusy);
+  const photoShortcut=canSaveIntake&&photosBusy&&!photos.target;
+  const showIntakeShortcut=canSaveIntake&&(!docked||photoShortcut);
+  const showListingShortcut=listingShortcut&&!inListing&&showDefaultShortcuts;
+  const showOverviewShortcut=canUse&&!current?.Archived&&current?.businessScope?.kind==="general"&&
+    !current.businessScope.trialQuoteOnly&&(showDefaultShortcuts||overviewBusy||pendingOverview);
   function openListing(){
     revealListing.current?.();
   }
-  const shortcuts=current && canDisplayConversation ? <>
-    {canSaveIntake?<ChatOwnProductStart key={JSON.stringify([authorizationKey,id])}
+  const shortcuts=current&&canDisplayConversation&&(showIntakeShortcut||showListingShortcut||showOverviewShortcut) ? <>
+    {showIntakeShortcut?<ChatOwnProductStart key={JSON.stringify([authorizationKey,id])}
       photos={photos} disabled={photoLocked||pending||reviewLocked} scope={scope} member={execution.effectiveMemberId!} conversation={id} onOpened={()=>{void detail.refetch();}}/>:null}
-    {listingShortcut&&!inListing&&<Button type="button" variant="outline" title="在对话中准备刊登" onClick={openListing}>
+    {showListingShortcut&&<Button type="button" variant="outline" title="在对话中准备刊登" onClick={openListing}>
       <ShoppingBag aria-hidden/>商品刊登
     </Button>}
-    {canUse && !current.Archived && current.businessScope?.kind === "general" && !current.businessScope.trialQuoteOnly ? <Button variant="outline" disabled={!overviewReady||overviewBusy||reviewLocked} aria-label={!overviewBusy&&!pendingOverview?"查看全部可见店铺概况":undefined} onClick={()=>void explicitStoreOverview()}><ChartNoAxesCombined aria-hidden/>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"店铺概况"}</Button> : null}
+    {showOverviewShortcut ? <Button variant="outline" disabled={!overviewReady||overviewBusy||reviewLocked} aria-label={!overviewBusy&&!pendingOverview?"查看全部可见店铺概况":undefined} onClick={()=>void explicitStoreOverview()}><ChartNoAxesCombined aria-hidden/>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"店铺概况"}</Button> : null}
   </> : null;
   const controls=current && canDisplayConversation && (canUse || projectAvailable && canCreateProject) && !current.Archived && !current.businessScope?.trialQuoteOnly ? <div className={styles.contextControls}>
       {canSaveIntake&&<ChatProductPhotos photos={photos} disabled={photoLocked||pending||reviewLocked} onOpened={()=>{void detail.refetch()}}/>}
       {(projectAvailable || contentTasks) && !pendingMessage ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"conversation:"+id}
-        onListing={listingVisible&&listingManage&&!projectTask?openListing:undefined}
+        onListing={listingVisible&&listingManage&&!projectTask&&!showListingShortcut&&!inListing?openListing:undefined}
         disabled={pending||projectSaveLocked||awaitingConfirm||usingTextSkill} baseStoreName={!projectTask&&current.businessScope?.storeId?"原会话店铺":undefined}
         onChange={setConversationStore} onUserChange={invalidateProposal}/> : null}
       {canUse&&(!docked?skillPicker:<ChatContextPicker canReadTemplates={canReadTemplates} canReadKnowledge={canReadKnowledge} scope={scope} authorizationKey={authorizationKey} agentId={contentTasks?"product.content.agent":"product.title.agent"} target={contentTasks?"product":platform} enabled={contextExpanded||Boolean(templateId)||Boolean(knowledgeBaseId)} disabled={pending||Boolean(pendingMessage)} templateId={templateId} templateRevision={templateRevision} knowledgeBaseId={knowledgeBaseId} onTemplate={(id,revision)=>{invalidateProposal();setTemplateId(id);setTemplateRevision(revision)}} onKnowledge={value=>{invalidateProposal();setKnowledgeBaseId(value);}} onReady={setContextReady}
@@ -1489,7 +1499,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       </div>
     </Card> : null}
     {current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || nativeAcquisitionTitleAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card data-input={docked||undefined} className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
-      {contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
+      {!docked&&contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
       {!docked&&taskSelection}
       {canSpecifySellingPoints ? (
         <label className={styles.promptLabel}>
@@ -1502,7 +1512,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       ) : null}
       {!contentTasks&&canPlan?<div className={styles.formGrid}><fieldset disabled={pending||Boolean(pendingMessage)}><legend>选择商品</legend><CollectionPicker authorizationKey={authorizationKey} scope={scope} kind="product" disabled={pending||Boolean(pendingMessage)} isEligible={item=>item.source.kind==="acquisition"&&isAcquisitionUUID(item.source.operationId??"")} emptyMessage="当前页没有可用于标题任务的采集商品。" onSelect={item=>{setOperationId(item.source.operationId??"");setSelectedProductName(item.title||"未命名商品")}}/>{operationId?<p>已选择：{selectedProductName||"已保存商品"}</p>:<p>请选择已保存的采集商品。</p>}</fieldset>
         <label>目标平台<Select disabled={Boolean(pendingMessage)} value={platform} onChange={e => setPlatform(e.target.value as typeof platform)}><option value="shein">SHEIN</option><option value="temu">Temu</option><option value="amazon">Amazon</option></Select></label></div>:null}
-      <label className={styles.promptLabel}><span className={docked?styles.visuallyHidden:undefined}>需求</span><Textarea ref={composerInput} disabled={Boolean(pendingMessage)||Boolean(conversationImages.pending)||conversationImages.recoveryBlocked||conversationImages.busy||!draftHydrated||projectAvailable&&awaitingConfirm} rows={docked?welcome?3:2:4} value={conversationImages.pending?.content??content}
+      <label className={styles.promptLabel}><span className={docked?styles.visuallyHidden:undefined}>需求</span><Textarea ref={composerInput} disabled={Boolean(pendingMessage)||Boolean(conversationImages.pending)||conversationImages.recoveryBlocked||conversationImages.busy||!draftHydrated||projectAvailable&&awaitingConfirm} rows={docked?1:4} value={conversationImages.pending?.content??content}
         onPaste={privateInput?conversationImages.paste:event=>{
           if(event.clipboardData.files.length){event.preventDefault();if(canAddPhotos)photos.add(event.clipboardData.files)}
         }}
@@ -1536,7 +1546,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {(conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={reviewLocked||pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>:
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : plannedIntake ? "生成文案方案" : simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>}
-        {intakeCopy&&!pendingMessage&&<p className="text-sm text-muted-foreground">
+        {intakeCopy&&!pendingMessage&&(selectedTaskStore||plannedIntake)&&<p className="text-sm text-muted-foreground">
           {selectedTaskStore?"所选店铺仅用于刊登。":""}
           {plannedIntake?"使用当前模型规划文案，确认方案后再生成。企业自有渠道由模型供应商计费。":""}
         </p>}
@@ -1550,9 +1560,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           <span>选择一件自有商品并仅勾选商品描述。规划和生成合计最多预留 {pilotOffer.maximumMicropoints / 1_000_000} AI 点，按实际用量结算。</span>
         </> : null}
         </div>
-        <span className={styles.billing}>平台渠道按用量扣 AI 点数，企业自有渠道由厂商计费。模型规划不会直接修改商品。</span></Card> : current.Archived ? <ConsoleState kind="unavailable" title="会话已归档">已保存的任务仍可从任务中心查看。</ConsoleState> :
+        {!docked&&<span className={styles.billing}>{modelUsageNotice}</span>}</Card> : current.Archived ? <ConsoleState kind="unavailable" title="会话已归档">已保存的任务仍可从任务中心查看。</ConsoleState> :
       <>{inListing && canUse && !current.Archived ? null : <ConsoleState kind="unavailable" title={canWorkOnProducts ? "智能对话暂不可用" : "只读会话"}><p>{canWorkOnProducts ? canSaveIntake ? "仍可在本会话添加自有商品，填写资料并保存。" : "仍可在本会话核对商品刊登资料。" : canUse ? planningStatus(planningReadiness) : "当前企业没有发送或确认权限，可查看已有对话和提案。"}</p>{canUse&&!canPlan&&<ModelServicesLink category="text"/>}</ConsoleState>}{content ? <label className={styles.promptLabel}>保留的需求<Textarea rows={4} value={content} readOnly /></label> : null}</>}
-    {docked&&<div className={styles.quickTools} role="group" aria-label="常用操作" data-photos={photosBusy&&!photos.target||undefined}>{shortcuts}</div>}
+    {docked&&shortcuts&&<div className={styles.quickTools} role="group" aria-label="常用操作" data-photos={photoShortcut||undefined}>{shortcuts}</div>}
     {!draftHydrated && draftSaveError ? <Button type="button" variant="outline" onClick={()=>setDraftRetry(value=>value+1)}>重新读取草稿</Button> : null}
     {deferredDraft ? <Card className={styles.composer}><h2>另有保留的需求</h2><p>{deferredDraft.text}</p><Button type="button" variant="outline" disabled={pending || !!pendingMessage || hasRecoveredRevision || !!content.trim() || !canUse || !canPlan && !(canRoute && current.businessScope?.kind === "general")} onClick={()=>{try{const existing=readLocalDraft(sessionStorage.getItem(conversationDraftKey(scope,id)));if(!existing || existing.id!==deferredDraft.id)throw new Error("draft changed");const prior=activeDraft.current;if(prior?.slot==="resolved"){const old=readLocalDraft(sessionStorage.getItem(resolvedDraftKey(scope,id)));if(old?.id===prior.id && old.text==="")sessionStorage.removeItem(resolvedDraftKey(scope,id));}activeDraft.current={id:existing.id,slot:"handoff"};setContent(existing.text);setClarifySkillPurpose(!!existing.clarifySkillPurpose);setCreatorSelected(!!existing.clarifySkillPurpose);setRevisionContext(existing.skillRevision);setHasRecoveredRevision(Boolean(existing.skillRevision));setDeferredDraft(null);}catch{setDraftSaveError("无法读取保留的需求，请检查浏览器存储。");}}}>使用保留的需求</Button></Card> : null}
     </>}

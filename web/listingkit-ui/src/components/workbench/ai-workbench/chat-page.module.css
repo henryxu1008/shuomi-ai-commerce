@@ -258,15 +258,22 @@
 .detail[data-docked] .messagePanel:has(.messages) > h2 { display:none; }
 .detail[data-docked] .userMessage { border:none; background:color-mix(in srgb,var(--primary) 12%,var(--card)); border-radius:1.125rem 1.125rem .25rem 1.125rem; box-shadow:none; }
 .detail[data-docked] .assistantMessage { border:none; background:transparent; box-shadow:none; padding-inline:.25rem; }
-.detail[data-docked]:not([data-welcome]) .composer[data-input] { gap:.4rem; padding:.75rem; }
-.detail[data-docked]:not([data-welcome]) .promptLabel textarea { min-height:3.5rem; }
-.detail[data-docked] .dock { max-height:55dvh; padding-block:.375rem; }
+.detail[data-docked] .composer[data-input] { gap:.25rem; padding:.5rem .625rem; }
+.detail[data-docked] .composer[data-input] .promptLabel textarea {
+  field-sizing:content;
+  min-height:2rem;
+  max-height:min(8rem,24dvh);
+  padding:.25rem .375rem;
+  line-height:1.5;
+  resize:none;
+  overflow-y:auto;
+}
+.detail[data-docked] .dock { gap:.375rem; max-height:50dvh; padding-block:.25rem; }
 .dock .chip { min-width:0; max-width:100%; }
 .composer[data-input] > h2:first-child,.composer[data-input] > h2:first-child + p { display:none; }
 .composer[data-input] .promptLabel,.composer[data-input] p { margin:0; }
 .composer[data-input] .toolbar > button:not(.send) { max-width:100%; height:auto; white-space:normal; }
 .billing { display:block; color:var(--muted-foreground); margin-top:.75rem; font-size:.8125rem; }
-.composer[data-input] .billing { margin:0; padding:.625rem .375rem 0; border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent); font-size:.75rem; line-height:1.55; }
 .quickTools { display:flex; flex-wrap:wrap; gap:.625rem; align-items:center; justify-content:center; min-width:0; }
 .quickTools button {
   flex:0 1 auto; height:auto; min-height:2.5rem; max-width:100%; white-space:normal;

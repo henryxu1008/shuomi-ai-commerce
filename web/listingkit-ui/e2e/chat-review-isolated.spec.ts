@@ -404,9 +404,10 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
       const input=page.getByRole("textbox",{name:"需求",exact:true});
       await expect(input).toBeInViewport({timeout:15000});
       await expect(page.getByRole("button",{name:"商品刊登",exact:true})).toBeInViewport();
-      await expect(page.getByRole("button",{name:"添加自有商品"})).toBeInViewport();
+      await expect(page.getByRole("button",{name:"商品图片",exact:true})).toBeInViewport();
       await page.screenshot({path:testInfo.outputPath("welcome.png")});
       await input.fill("留在本地的文字");
+      await expect(page.getByRole("group",{name:"常用操作",exact:true})).toHaveCount(0);
       await page.getByRole("button",{name:"资源与能力",exact:true}).click();
       const drawer=page.getByRole("dialog",{name:"资源与能力"});
       await expect(drawer.getByRole("button",{name:"我的数据"})).toBeVisible();
