@@ -146,6 +146,10 @@ beforeEach(() => {
                     path: "title",
                     value: "商品A",
                   },
+                  { id: "fact:"+"c".repeat(64), path:"variants.0.price", value:{amount:12.5,currency:"USD"} },
+                  { id: "fact:"+"d".repeat(64), path:"variants.0.attributes", value:[["Color","Ink"]] },
+                  { id: "fact:"+"e".repeat(64), path:"specifications", value:{weight:{value:0.23,unit:"kg"},package:{quantity:2}} },
+                  { id: "fact:"+"f".repeat(64), path:"review", value:{needs_review:true,reasons:["需核实尺寸"]} },
                 ],
                 missing: ["sales", "landed_cost"],
               },
@@ -461,7 +465,12 @@ it("compares exact saved versions without an agent entry or AI requests", async 
   expect(inspect).toBeDisabled();
   choose();
   fireEvent.click(inspect);
-  expect(await screen.findByRole("table")).toBeVisible();
+  const table = await screen.findByRole("table");
+  expect(table).toHaveTextContent("12.5 USD");
+  expect(table).toHaveTextContent("Color：Ink");
+  expect(table).toHaveTextContent("0.23 kg");
+  expect(table).toHaveTextContent("包装数量 2");
+  expect(table).toHaveTextContent("需核实尺寸");
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(writes[0].path).toBe("/api/workbench/product-selection/inspect");
   expect(writes[0].body).toMatchObject({candidates:[
