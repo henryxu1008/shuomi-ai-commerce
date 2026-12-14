@@ -1404,7 +1404,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
             scope={scope} itemId={product.id} titleAvailable={canPrepareTitle} descriptionAvailable={canPrepareDescription}
             onChoose={(value,field)=>prepareSavedProduct(value,field,product.title)}/>:undefined}
         onListing={listingManage&&!item.listingBound&&listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&(!(projectAvailable||contentTasks)||conversationStore.ready)?
-          product=>messageListingAvailable?setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):revealListing.current?.({itemId:product.id,storeId:conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}):
+          product=>messageListingAvailable&&changedProduct?.itemId!==product.id?setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):revealListing.current?.({itemId:product.id,storeId:conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}):
           messageListingAvailable&&listingManage&&!item.listingBound&&!listingVisible?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
       />:null}
       {messageListingAvailable && item?.Author==="USER" && (item.listingBound || listingManage && item.kind!=="OWN_PRODUCT_INTAKE") ?
@@ -1423,6 +1423,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       memberId={execution.effectiveMemberId!}
       canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
       title={listingTitle} intakeProduct={listingOrigin.intakeProduct}
+      imagesAvailable={shopifyImagesAvailable&&execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("listingkit.image_agent.write")}
+      onCurrentVersion={listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&listingManage?(itemId,storeId)=>{
+        setListingOrigin(undefined);
+        revealListing.current?.({itemId,storeId});
+      }:undefined}
       suggestedStoreId={listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
       onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
     />:null}

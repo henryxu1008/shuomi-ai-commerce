@@ -564,3 +564,19 @@ it("stops checking after three reads, retaining a manual check and never replayi
   expect(screen.queryByRole("button",{name:"确认发布到在线商店"})).toBeNull();
  }finally{vi.useRealTimers();}
 });
+
+
+it("keeps the selected authorized shop and offers the current version outside the frozen intake when the original is stale",async()=>{
+ const current=vi.fn();
+ fixture.request.mockImplementation(async input=>{
+  if(input.method==="GET")return {bound:false};
+  throw Object.assign(new Error("stale"),{code:"PROPOSAL_STALE"});
+ });
+ render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+  canManage canSubmit intakeProduct={{id:itemId,title:"New item"}} suggestedStoreId={storeId} onCurrentVersion={current} onClose={vi.fn()} onChanged={vi.fn()}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"核对刚保存的商品"}));
+ expect(current).not.toHaveBeenCalled();
+ fireEvent.click(await screen.findByRole("button",{name:"核对当前版本"}));
+ expect(current).toHaveBeenCalledWith(itemId,storeId);
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(1);
+});

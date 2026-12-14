@@ -47,9 +47,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,intakeProduct,suggestedStoreId,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,intakeProduct,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  suggestedStoreId?:string;title?:TitleChoice;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
+  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -71,6 +71,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const [recoveryPreview,setRecoveryPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
+  const [staleIntake,setStaleIntake]=useState(false);
   const [selectionOpen,setSelectionOpen] = useState(false);
   const [refresh,setRefresh] = useState(0);
   const [priceRulesRevision,setPriceRulesRevision] = useState(0);
@@ -206,6 +207,10 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         }
         if(failure instanceof TargetAlreadyPendingError||targetPending)setError("价格和图片保存结果待核实。");
         else if(failure instanceof TargetStorageError)setError("当前无法保存恢复信息，本次尚未提交。请检查浏览器存储后重试。");
+        else if(failure instanceof AIWorkbenchError&&failure.code==="PROPOSAL_STALE"&&view===null&&intakeProduct&&onCurrentVersion){
+          setStaleIntake(true);
+          setError("商品或店铺已有变化。可用当前版本重新核对，原消息仍保留之前的资料。");
+        }
         else if(unknown)setError("结果待确认，请查看最新状态。");
         else if((failure instanceof SupplyAPIError||failure instanceof AIWorkbenchError)&&failure.code==="PERMISSION_DENIED")
           setError("当前账号无权进行这项操作，请联系管理员核对授权。");
@@ -322,7 +327,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           </Select>
         </label>
         {intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
-          {storeId?<Button disabled={busy} onClick={()=>bind({itemId:intakeProduct.id,storeId})}>核对刚保存的商品</Button>:null}
+          {storeId&&staleIntake&&onCurrentVersion?<Button disabled={busy} onClick={()=>onCurrentVersion(intakeProduct.id,storeId)}>核对当前版本</Button>:storeId?<Button disabled={busy} onClick={()=>bind({itemId:intakeProduct.id,storeId})}>核对刚保存的商品</Button>:null}
         </>:<><CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={busy}
           isEligible={item=>item.source.kind==="own"} onSelect={setProduct} emptyMessage="还没有已保存的自有商品。"/>
         {product?<p>{product.title||"已选择自有商品"}</p>:null}
@@ -405,7 +410,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         {validTarget&&canManage&&!editingTarget&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?
           <Button variant="outline" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
         {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale&&(!view.rechecked||view.recheckedMainId)?<ShopifyDraftEditor
-          chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
+          imagesAvailable={imagesAvailable&&!locked&&!view.rechecked} chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
           rulesRevision={priceRulesRevision} requiredMainImageId={view.recheckedMainId}
           priorTargetRevision={view.rechecked ? target?.revision : undefined}
           command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
