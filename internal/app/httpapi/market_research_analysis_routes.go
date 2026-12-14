@@ -263,7 +263,7 @@ type decisionUsageDTO struct {
 	ReferencePriceVersion string                        `json:"referencePriceVersion,omitempty"`
 }
 
-func decisionUsage(s agent.State, frozen agentconfig.Snapshot) decisionUsageDTO {
+func decisionUsage(ctx context.Context, parent *productAgentApplication, s agent.State, frozen agentconfig.Snapshot) decisionUsageDTO {
 	out := decisionUsageDTO{BillingMode: decisionBillingMode(frozen.ExecutionModelProfile), UsageStatus: "observed"}
 	pending := s.PendingInvocationID != "" || s.Phase == agent.Running || s.StopReason == agent.StopUsageUnknown || s.StopReason == agent.StopModelUnknown || s.StopReason == agent.StopExecutionOutcomeUnknown
 	if out.BillingMode != aicapability.ModelUsageOnly {
@@ -282,6 +282,19 @@ func decisionUsage(s agent.State, frozen agentconfig.Snapshot) decisionUsageDTO 
 			continue
 		}
 		u := o.ObservedUsage
+		// An unacknowledged terminal write may already be durable. Only a
+		// matching invocation can supplement an unresolved Run observation.
+		if (u == nil || !u.Known) && parent != nil && parent.config.Ledger != nil && o.InvocationID == s.PendingInvocationID {
+			fact, err := parent.config.Ledger.ReadModelInvocation(ctx, s.Scope.OrganizationID, o.InvocationID)
+			if err == nil && fact.InvocationID == o.InvocationID && fact.AgentRunID == s.RunID &&
+				fact.TenantID == s.Scope.OrganizationID && fact.UserID == s.Scope.ActorID && fact.MemberID == frozen.MemberID &&
+				fact.BillingMode == aicapability.ModelUsageOnly && fact.ModelID == frozen.ExecutionModelProfile.ModelID &&
+				(frozen.AgentID == agentconfig.SelectionAgentID && fact.Operation == aicapability.OperationProductSelectionDecision ||
+					frozen.AgentID == agentconfig.ResearchAgentID && fact.Operation == aicapability.OperationProductResearchDecision) &&
+				fact.UsageKnown && (fact.Outcome == aicapability.InvocationSucceeded || fact.Outcome == aicapability.InvocationUsageObservedFailed) {
+				u = &agent.ObservedUsage{Known: true, UsageOnly: true, Tokens: int64(fact.TotalTokens)}
+			}
+		}
 		if u == nil || !u.Known || !u.UsageOnly || u.Tokens < 0 || u.Tokens > s.Request.Limits.Tokens-total {
 			pending = true
 			continue

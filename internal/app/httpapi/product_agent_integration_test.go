@@ -922,7 +922,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		settings.TextPolicies = nil
 		settings.ContentOnly, settings.ContentImageConfigurationOnly, settings.OwnedResearchSelection = true, true, true
 		settings.AssetDB = nil
-		spy := &decisionCommercialSpy{ProductAgentInvocationLedger: ledger}
+		spy := &decisionCommercialSpy{ProductAgentInvocationLedger: ledger, failure: failure}
 		settings.Ledger = spy
 		t.Cleanup(func() { require.Zero(t, spy.calls.Load()) })
 	}
@@ -1975,14 +1975,16 @@ func credentialcmdForFixture(f httpModelFixture) credential.Command {
 }
 
 func TestOwnedDecisionHTTP(t *testing.T) {
-	for _, mode := range []string{"owned selection", "owned research", "owned selection/unknown", "owned selection/invalid"} {
+	for _, mode := range []string{"owned selection", "owned research", "owned selection/unknown", "owned selection/invalid", "owned selection/terminal", "owned selection/claim"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }
 
 type decisionCommercialSpy struct {
 	ProductAgentInvocationLedger
-	calls atomic.Int32
+	failure         string
+	claims, records atomic.Int32
+	calls           atomic.Int32
 }
 
 func (s *decisionCommercialSpy) SetUsageSettler(aicapability.InvocationUsageSettler) {
@@ -1999,4 +2001,19 @@ func (s *decisionCommercialSpy) ReleaseAIInvocationUsage(context.Context, string
 func (s *decisionCommercialSpy) SettleAIInvocationUsage(context.Context, string, string, string, int64, time.Time) error {
 	s.calls.Add(1)
 	return errors.New("commercial settlement")
+}
+
+func (s *decisionCommercialSpy) ClaimInvocation(ctx context.Context, record aicapability.InvocationRecord) (bool, error) {
+	acquired, err := s.ProductAgentInvocationLedger.ClaimInvocation(ctx, record)
+	if err == nil && acquired && s.claims.Add(1) == 2 && s.failure == "claim" {
+		return false, errors.New("lost claim acknowledgement")
+	}
+	return acquired, err
+}
+func (s *decisionCommercialSpy) RecordInvocation(ctx context.Context, record aicapability.InvocationRecord) error {
+	err := s.ProductAgentInvocationLedger.RecordInvocation(ctx, record)
+	if err == nil && s.records.Add(1) == 2 && s.failure == "terminal" {
+		return errors.New("lost terminal acknowledgement")
+	}
+	return err
 }

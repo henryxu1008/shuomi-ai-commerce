@@ -257,6 +257,7 @@ export const selectionIntentSchema = z.discriminatedUnion("kind", [
 export function matchesSelectionInput(a:z.infer<typeof selectionPrepareSchema>,b:z.infer<typeof selectionPrepareSchema>){
  return a.requestKey===b.requestKey&&a.contextId===b.contextId&&a.expectedModeRevision===b.expectedModeRevision&&a.goalSummary===b.goalSummary&&a.candidates.length===b.candidates.length&&a.candidates.every(x=>b.candidates.some(y=>x.itemId===y.itemId&&x.expectedRevision===y.expectedRevision&&x.originalPublicationId===y.originalPublicationId&&x.originalVersion===y.originalVersion));
 }
+export const selectionPointerSchema = z.object({input:selectionPrepareSchema});
 export const selectionSavedPreparationSchema = z
   .strictObject({
     input: selectionPrepareSchema,
@@ -328,4 +329,22 @@ export function ownedDecisionUsage(run:{tokens?:number;usageStatus:"pending"|"no
  if(run.usageStatus==="not_sent")return "未向厂商发送请求。";
  const known=run.tokens===undefined?"":"已确认 "+run.tokens+" tokens。";
  return known+(run.usageStatus==="pending"?"仍有用量待核实，请保留原请求。":"");
+}
+
+export function analysisStopMessage(reason:string){
+ switch(reason){
+  case "usage_unknown":return "用量尚未确认，请保留原请求。";
+  case "model_outcome_unknown":
+  case "execution_outcome_unknown":return "分析结果尚未确认，请查询原记录。";
+  case "unauthorized":return "当前权限不足，请核对商品和项目的读取权限。";
+  case "invalid_model_output":
+  case "repair_limit":return "建议未通过校验，请先查看原始资料。";
+  case "cancelled":return "本次分析已取消。";
+  case "budget_runtime":return "本次分析超过了运行时限。";
+  case "budget_steps":
+  case "budget_model_calls":
+  case "budget_tokens":
+  case "budget_cost":return "本次分析已达到使用上限。";
+  default:return "分析未能完成，请核对资料与分析设置。";
+ }
 }

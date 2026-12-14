@@ -283,16 +283,22 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 		require.False(t, result.Validated)
 		require.Nil(t, result.Proposal)
 		require.NotNil(t, result.Tokens)
-		if failure == "unknown" {
+		if failure == "unknown" || failure == "claim" {
 			require.Equal(t, "pending", result.UsageStatus)
 			require.EqualValues(t, 30, *result.Tokens)
+		} else if failure == "terminal" {
+			require.EqualValues(t, 60, *result.Tokens)
 		} else {
 			require.Equal(t, "observed", result.UsageStatus)
 			require.EqualValues(t, 60, *result.Tokens)
 		}
 		require.JSONEq(t, string(raw), string(call("GET", path, "", nil, http.StatusOK)))
 		require.JSONEq(t, string(raw), string(call("POST", productSelectionBase+"/contexts/"+in.ContextID+"/runs", key, body, http.StatusOK)))
-		require.EqualValues(t, 2, calls.Load())
+		if failure == "claim" {
+			require.EqualValues(t, 1, calls.Load())
+		} else {
+			require.EqualValues(t, 2, calls.Load())
+		}
 		return
 	}
 	require.True(t, result.Validated, string(raw))
@@ -347,6 +353,29 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	recentPath := confighttp.Base + "/" + agentconfig.SelectionAgentID + "/recent-runs?pageSize=20"
 	currentRecent := call("GET", recentPath, "", nil, http.StatusOK)
 	require.Contains(t, string(currentRecent), result.RunID)
+	if parent.config.OwnedResearchSelection {
+		off := *parent
+		off.config.OwnedResearchSelection = false
+		off.config.SelectionTextPolicies, off.config.ResearchTextPolicies = nil, nil
+		disabled, e := buildProductSelectionApplication(ctx, &off, collections, f.owner, deps.organizationResolver, permissions)
+		require.NoError(t, e)
+		module, e := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, permissions, nil, &off, nil, disabled, nil, nil)
+		require.NoError(t, e)
+		reg := kernelmodule.NewRegistry()
+		require.NoError(t, module.Register(reg))
+		closed := httptest.NewServer(buildCurrentApplicationHTTPServer(append(productSelectionRoutes(disabled, disabled.bindRequest), reg.Routes()...), deps).Handler)
+		defer closed.Close()
+		for route, want := range map[string][]byte{recentPath: currentRecent, receiptPath: originalReceipt, path: raw} {
+			code, data, e := acquisitionHTTPRequest(closed, "GET", route, "admin", "B", "", "")
+			require.NoError(t, e)
+			require.Equal(t, 200, code, route)
+			require.JSONEq(t, string(want), string(data))
+		}
+		code, _, e := acquisitionHTTPRequest(closed, "GET", confighttp.Base+"/"+agentconfig.SelectionAgentID, "admin", "B", "", "")
+		require.NoError(t, e)
+		require.Equal(t, 404, code)
+		require.EqualValues(t, 2, calls.Load())
+	}
 	memberReplaced.Store(true)
 	call("GET", receiptPath, "", nil, http.StatusForbidden)
 	rejoinedRecent := call("GET", recentPath, "", nil, http.StatusOK)

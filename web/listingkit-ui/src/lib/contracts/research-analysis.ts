@@ -32,7 +32,7 @@ export const researchAnalysisIntent=z.discriminatedUnion("kind",[
  z.strictObject({kind:z.literal("start"),projectId:collectionID,key:collectionID,body:start}),
  z.strictObject({kind:z.literal("resume"),projectId:collectionID,key:collectionID,body:resume})
 ]);
-export const researchSavedPreparation=z.strictObject({key:collectionID,projectId:collectionID,input:researchPrepareSchema,prepared:researchPreparedSchema}).refine(v=>v.key===v.prepared.requestKey&&v.projectId===v.prepared.contextId&&v.input.requestKey===v.prepared.requestKey);
+export const researchSavedPreparation=z.object({key:collectionID,projectId:collectionID,input:researchPrepareSchema}).refine(v=>v.key===v.input.requestKey);
 export const researchAnalysisFailure=z.strictObject({code:z.string().regex(/^[A-Z_]{1,80}$/),contextId:collectionID.optional(),requestKey:collectionID.optional(),operationMayExist:z.boolean().optional()});
 export type ResearchInspection=z.infer<typeof researchInspectionSchema>;
 export type ResearchAnalysisIntent=z.infer<typeof researchAnalysisIntent>;

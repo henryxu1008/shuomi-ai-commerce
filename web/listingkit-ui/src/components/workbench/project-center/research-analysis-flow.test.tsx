@@ -3,6 +3,7 @@ import {render,screen,fireEvent,waitFor,cleanup,act,within} from "@testing-libra
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {ResearchAnalysisFlow} from "./research-analysis-flow";
 import {ResearchPanel} from "./research-panel";
+import {ConfigurationError} from "@/lib/api/agent-configuration";
 import {MarketAPIError} from "@/lib/api/supply-market";
 import type {ResearchCandidate} from "@/lib/contracts/market-research";
 const mock=vi.hoisted(()=>({page:vi.fn(),inspect:vi.fn(),prepare:vi.fn(),execute:vi.fn(),preparation:vi.fn(),run:vi.fn(),recent:vi.fn(),config:vi.fn(),context:{effectiveMemberId:"member",permissions:["workbench.collection.read","workbench.project.manage"],registerOrganizationSwitchGuard:()=>()=>{}}}));
@@ -287,4 +288,16 @@ it("keeps confirmed owned usage separate from the unresolved second call",async(
  await screen.findByText(/已确认 30 tokens。仍有用量待核实/);
  expect(screen.getByRole("button",{name:"分析另一组商品"})).toBeDisabled();
  expect(mock.execute).toHaveBeenCalledOnce();
+});
+
+it("keeps authorized project history readable with the agent absent from the catalog",async()=>{
+ mock.config.mockRejectedValue(new ConfigurationError("NOT_FOUND",404));
+ mock.recent.mockResolvedValue({items:[{runId:other,requestKey:key,phase:"human_review_required",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
+ mock.run.mockResolvedValue(result);
+ open();
+ fireEvent.click(await screen.findByRole("button",{name:/查看建议/}));
+ await screen.findByText("Saved advisory overview");
+ expect(screen.getByRole("button",{name:"准备AI分析"})).toBeDisabled();
+ expect(mock.prepare).not.toHaveBeenCalled();
+ expect(mock.execute).not.toHaveBeenCalled();
 });
