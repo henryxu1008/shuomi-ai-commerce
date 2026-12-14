@@ -181,17 +181,35 @@ type collectionNode struct {
 	Sources      []sourceNode                       `json:"sources"`
 }
 
-func (n collectionNode) source() string {
-	if len(n.Sources) != 1 || !completeDeliveryPage(n.Publications) || len(n.Publications.Nodes) != 0 {
-		return ""
+func (n collectionNode) source() (id, restriction string) {
+	switch {
+	case len(n.Sources) != 1:
+		return "", "collection_sources"
+	case len(n.Publications.Nodes) != 0:
+		return "", "collection_channels"
+	case !completeDeliveryPage(n.Publications):
+		return "", "collection_visibility"
 	}
 	s := n.Sources[0]
-	if s.Type != "CollectionConditionsSource" || !validGID(s.ID, "CollectionConditionsSource") || s.Target != "PRODUCTS" ||
-		s.Shareable == nil || *s.Shareable || string(s.App) != "null" || s.Inclusion.Conditions == nil ||
-		len(s.Inclusion.Conditions) != 0 || string(s.Exclusion) != "null" {
-		return ""
+	switch {
+	case s.Type != "CollectionConditionsSource" || s.Target != "PRODUCTS":
+		return "", "collection_type"
+	case !validGID(s.ID, "CollectionConditionsSource"):
+		return "", "collection_identity"
+	case s.Shareable == nil || len(s.App) == 0:
+		return "", "collection_owner"
+	case *s.Shareable:
+		return "", "collection_shared"
+	case string(s.App) != "null":
+		return "", "collection_app"
+	case s.Inclusion.Conditions == nil || len(s.Exclusion) == 0:
+		return "", "collection_rules_unverified"
+	case len(s.Inclusion.Conditions) != 0:
+		return "", "collection_automatic"
+	case string(s.Exclusion) != "null":
+		return "", "collection_excluded"
 	}
-	return s.ID
+	return s.ID, ""
 }
 func (r *deliveryReader) collection(ctx context.Context, product, id string) (domain.DeliveryCollection, error) {
 	var out domain.DeliveryCollection
@@ -212,11 +230,12 @@ func (r *deliveryReader) collection(ctx context.Context, product, id string) (do
 			return page, ErrDeliveryIncomplete
 		}
 		rev := n.UpdatedAt.UTC().Format(time.RFC3339Nano)
+		source, restriction := n.source()
 		if after == nil {
-			out = domain.DeliveryCollection{ID: id, Title: n.Title, SourceID: n.source(), Revision: rev, Member: *p.Member}
+			out = domain.DeliveryCollection{ID: id, Title: n.Title, SourceID: source, Revision: rev, Member: *p.Member, AddRestriction: restriction}
 			out.CanAdd = !out.Member && out.SourceID != ""
 			whole = string(p.Variants) == "null"
-		} else if out.Revision != rev || out.SourceID != n.source() || out.Member != *p.Member || string(p.Variants) == "null" {
+		} else if out.Revision != rev || out.SourceID != source || out.Member != *p.Member || string(p.Variants) == "null" {
 			return page, ErrDeliveryIncomplete
 		}
 		if whole {

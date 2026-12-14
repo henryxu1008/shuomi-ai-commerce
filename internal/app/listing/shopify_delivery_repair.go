@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
+	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
@@ -68,7 +69,15 @@ func (s *ShopifyChannelPublicationService) deliveryProposal(ctx context.Context,
 	access, ok := s.Store.(deliveryRepairAccess)
 	responses, ready := s.Resolutions.(deliveryResponses)
 	product := o.receipt.Shopify.ID
-	if !ok || !ready || !collection.ValidID(message) || !responses.CanPrepareDelivery(ctx, scope.OrganizationID, o.target.Merchant.Shopify.ShopKey, product) || !access.CanRepairDelivery(ctx, subject, o.target.Merchant, w) {
+	switch {
+	case !ok || !ready || !collection.ValidID(message):
+		v.Check.Reason = "collection_read_only"
+		return v, o, w, nil
+	case !responses.CanPrepareDelivery(ctx, scope.OrganizationID, o.target.Merchant.Shopify.ShopKey, product):
+		v.Check.Reason = "collection_history"
+		return v, o, w, nil
+	case !access.CanRepairDelivery(ctx, subject, o.target.Merchant, w):
+		v.Check.Reason = "collection_access"
 		return v, o, w, nil
 	}
 	draft, _, err := submission.ShopifyDraftPayload(o.target)
@@ -77,6 +86,18 @@ func (s *ShopifyChannelPublicationService) deliveryProposal(ctx context.Context,
 	}
 	current, seen, err := s.Store.Preview(ctx, subject, o.target.Merchant, product, draft, o.imageHashes)
 	if err != nil || w != current || seen.ProductID != product || seen.Active || seen.Published {
+		switch {
+		case errors.Is(err, wire.ErrChannelScopeUnverified):
+			v.Check.Reason = "draft_channel"
+		case errors.Is(err, wire.ErrChannelProductChanged):
+			v.Check.Reason = "draft_product"
+		case errors.Is(err, storeapp.ErrProductAccessChanged):
+			v.Check.Reason = "draft_access"
+		case err != nil:
+			v.Check.Reason = "draft_unverified"
+		default:
+			v.Check.Reason = "draft_changed"
+		}
 		return v, o, w, nil
 	}
 	now := s.now().UTC()
@@ -89,10 +110,12 @@ func (s *ShopifyChannelPublicationService) deliveryProposal(ctx context.Context,
 		until = limit.Truncate(time.Microsecond)
 	}
 	if !until.After(now) || until.After(limit) {
+		v.Check.Reason = "collection_expired"
 		return v, o, w, nil
 	}
 	req := DeliveryAddition{ShopifyChannelInput: ShopifyChannelInput{SourceID: v.SourceID, StoreID: v.StoreID, ReceiptID: v.ReceiptID, ExpiresAt: until, Delivery: v.Check.Proof()}, CollectionID: c.CollectionID, CollectionSourceID: c.SourceID}
 	if !req.Delivery.Valid() || !req.payload(message).Valid() {
+		v.Check.Reason = "collection_details"
 		return v, o, w, nil
 	}
 	req.PreviewHash = repairHash(o, w, until, req.Delivery, req.payload(message))

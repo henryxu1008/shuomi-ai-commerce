@@ -29,6 +29,19 @@ it("chooses a destination explicitly and checks coverage without sending a repai
  fireEvent.click(await screen.findByRole("button",{name:"继续核对发布信息"}));
  await waitFor(()=>expect(next).toHaveBeenCalledWith({...target,digest:check.digest,version:1}));
 });
+it("explains a shared source without offering a write or hiding the SKU failures",async()=>{
+ const approve=vi.fn(),publish=vi.fn();
+ query.mockResolvedValueOnce(offered).mockResolvedValueOnce({...offered,check:{...check,reason:"collection_shared"}});
+ render(<ShopifyDelivery scope={Object.create(null)} draft={receipt} disabled={false} onReady={publish} messagePath="message" onRepair={approve}/>);
+ fireEvent.click(screen.getByRole("button",{name:"核对发布信息"}));
+ fireEvent.change(await screen.findByRole("combobox"),{target:{value:"0"}});
+ await screen.findByText("36-37");
+ expect(screen.getByRole("status")).toHaveTextContent(/共享/);
+ expect(screen.getByRole("status")).not.toHaveTextContent("collection_shared");
+ expect(screen.queryByRole("button",{name:/确认加入|继续核对发布/})).toBeNull();
+ expect(approve).not.toHaveBeenCalled();
+ expect(publish).not.toHaveBeenCalled();
+});
 it("does not let an unavailable check proceed",async()=>{
  const next=vi.fn();
  query.mockRejectedValueOnce(new Error("private"));

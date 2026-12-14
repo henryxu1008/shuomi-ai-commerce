@@ -273,7 +273,14 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 			require.Len(t, v.Check.Rows, 3)
 			return v
 		}
+		fixture.shop.active = true
+		unavailable := check()
+		require.Nil(t, unavailable.Proposal)
+		require.Equal(t, "draft_changed", unavailable.Check.Reason)
+		require.Zero(t, fixture.shop.additions)
+		fixture.shop.active = false
 		v := check()
+		require.Empty(t, v.Check.Reason)
 		require.NotNil(t, v.Proposal, "%+v", v.Check)
 		key := uuid.NewString()
 		changed := v.Proposal.Input

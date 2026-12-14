@@ -51,6 +51,8 @@ type DeliveryCollection struct {
 	ID, Title, SourceID, Revision string
 	Member, CanAdd                bool
 	Variants                      []string // null when whole product, meaningful only with Member.
+	// Guidance only. Never part of the signed delivery snapshot or write eligibility.
+	AddRestriction string `json:"-"`
 }
 type DeliveryFacts struct {
 	Version, ProductID, LocationID, RuleMarketID string
@@ -271,6 +273,7 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 	}
 	out.Digest = inventoryDigest([]any{1, to, f})
 	candidates := map[string]string{}
+	originCollections := map[string]DeliveryCollection{}
 	for _, g := range f.Groups {
 		if !slices.Contains(g.Origins, f.LocationID) {
 			continue
@@ -278,6 +281,7 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 		out.Groups = append(out.Groups, g)
 		for _, id := range g.Collections {
 			c := f.Collections[id]
+			originCollections[id] = c
 			if !c.Member && c.CanAdd && c.SourceID != "" && c.Title != "" {
 				candidates[id] = g.ID
 			}
@@ -285,6 +289,7 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 	}
 	slices.SortFunc(out.Groups, func(a, b DeliveryGroup) int { return cmp.Compare(a.ID, b.ID) })
 	canRepair := len(candidates) == 1
+	missing := false
 	for i, s := range f.Stock {
 		row := &out.Rows[i]
 		row.Available = s.Available
@@ -304,6 +309,7 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 			}
 			if row.GroupID == "" {
 				row.Reason = "collection_missing"
+				missing = true
 			}
 		}
 		row.Status = DeliveryMatched
@@ -312,6 +318,18 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 			out.Status = DeliveryBlocked
 			if row.Reason != "collection_missing" {
 				canRepair = false
+			}
+		}
+	}
+	if missing && len(candidates) != 1 {
+		if len(originCollections) > 1 {
+			out.Reason = "collection_choice"
+		} else {
+			for _, c := range originCollections {
+				out.Reason = c.AddRestriction
+				if c.Member {
+					out.Reason = "collection_partial"
+				}
 			}
 		}
 	}
