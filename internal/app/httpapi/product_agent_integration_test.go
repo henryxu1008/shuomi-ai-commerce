@@ -272,6 +272,10 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			}
 			var records []struct{ Payload []byte }
 			require.NoError(t, f.owner.Table("product_agent_runs").Select("payload").Find(&records).Error)
+			if strings.Contains(t.Name(), "/own-proposal/") {
+				require.Len(t, records, 2)
+				return
+			}
 			if isChatOwnIntakeFixture(t) {
 				require.Empty(t, records, "explicit product intake must not dispatch a model")
 				return

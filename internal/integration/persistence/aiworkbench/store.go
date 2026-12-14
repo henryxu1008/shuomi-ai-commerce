@@ -25,7 +25,7 @@ import (
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
-//go:embed schema.sql project_steps.sql message_listing.sql own_intake.sql
+//go:embed schema.sql project_steps.sql message_listing.sql own_intake.sql own_draft.sql
 var schemaFiles embed.FS
 
 const (
@@ -169,6 +169,9 @@ func InstallSchema(db *gorm.DB) error {
 		return err
 	}
 	if err := installOwnIntakeTable(db); err != nil {
+		return err
+	}
+	if err := InstallOwnDrafts(db); err != nil {
 		return err
 	}
 	return installImageTaskSchema(db)

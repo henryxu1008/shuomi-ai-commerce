@@ -330,11 +330,19 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if input.ChatTextSkill && (input.Operation != OperationAIWorkbenchChatPlan || input.Image != nil) {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Profile.BillingMode == ModelUsageOnly && (input.Image != nil || VisionTextOperation(input.Operation)) {
+	proposal := input.IntakeProposal()
+	if (input.Profile.PromptVersion == IntakeProposalPrompt || input.Profile.OutputSchemaVersion == IntakeProposalOutput) && !proposal {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	if input.Profile.BillingMode == ModelUsageOnly && !proposal && (input.Image != nil || VisionTextOperation(input.Operation)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImages := input.Operation == OperationAIWorkbenchChatImages
-	if MultiImageTextOperation(input.Operation) {
+	if proposal {
+		if input.Image != nil || len(input.ImageContent) != 0 || !ValidChatImages(input.Images) || input.Budget != (TextBudgetRequest{}) || input.TaskBudget != (TextTaskBudget{}) || input.BusinessTaskID != "" {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	} else if MultiImageTextOperation(input.Operation) {
 		if input.Image != nil || len(input.ImageContent) != 0 || !ValidMultiImageInput(input.Operation, input.Images) ||
 			!trialImageBudget && !publicGRSaiImageBudget &&
 				(!ChatImageProfile(input.Profile) && !(productImageBudget && input.Profile.BailianProductVisionProfile()) ||
@@ -353,7 +361,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	} else if input.Operation == OperationProductImageAnalysis || len(input.ImageContent) != 0 {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Operation == OperationOwnProductIntake && !SingleImageProfile(input.Profile) {
+	if input.Operation == OperationOwnProductIntake && !proposal && !SingleImageProfile(input.Profile) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.Operation == OperationAIWorkbenchChatPlan || input.Operation == OperationAIWorkbenchStoreRoute || input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring || input.Operation == OperationAIWorkbenchProjectPlan || chatImages {
