@@ -13,7 +13,7 @@ import {CollectionProductImage} from "../collections/collection-product-image";
 import productGrid from "../collections/product-grid.module.css";
 import {useResourcePending} from "../resources/resource-pending";
 import {ResearchAnalysisFlow,analysisChoices} from "./research-analysis-flow";
-import {researchAnalysisInput} from "@/lib/contracts/research-analysis";
+import {encodeResearchSample,resolveResearchSample} from "@/lib/workbench/research-sample";
 import {ResearchComparison} from "./research-comparison";
 import {amazonMarket,researchMissingLabel,researchQuote} from "./research-comparison-results";
 import {SheinUSTrialPanel} from "./shein-us-trial-panel";
@@ -60,6 +60,20 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
  const [openedAssessment,setOpenedAssessment]=useState<string|null>(null);
  const [assessmentChoices,setAssessmentChoices]=useState<Record<string,{ref:AssessmentRef;readKey:string}|undefined>>({});
  const costPageKey=JSON.stringify([scope.userId,scope.organizationId,projectId,after,refresh,canRead,canWrite,archived]);
+ const selected=items.filter(v=>chosen.includes(v.id)&&v.observation&&!("shein" in v.observation));
+ const sampleContext=JSON.stringify([scope.userId,scope.organizationId,projectId]);
+ const outgoingChoices=selected.length>=2?JSON.stringify(analysisChoices(selected)):"";
+ const [sampleLink,setSampleLink]=useState<{context:string;choices:string;value:string}>();
+ const currentLink=sampleLink?.context===sampleContext && sampleLink.choices===outgoingChoices?sampleLink:undefined;
+ useEffect(()=>{
+  if(!outgoingChoices || special || view==="embedded") return;
+  let cancelled=false;
+  function finish(value:string) {
+    if(!cancelled) setSampleLink({context:sampleContext,choices:outgoingChoices,value});
+  }
+  void encodeResearchSample(sampleContext,outgoingChoices).then(finish,()=>finish(""));
+  return()=>{cancelled=true;};
+ },[outgoingChoices,sampleContext,special,view]);
  const lifetime=useRef<AbortController|null>(null),flight=useRef(false),handoff=useRef(false);
  const section=view==="embedded"?undefined:researchStep(view,workflowStep)?.section;
  useEffect(()=>{if(loading||!section)return;const target=document.getElementById(section);target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"start"});},[loading,section]);
@@ -67,9 +81,23 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
  const register=context.registerOrganizationSwitchGuard;
  useEffect(()=>register(()=>!flight.current&&!pending.command&&!pending.error),[register,pending.command,pending.error]);
  useEffect(()=>{const controller=new AbortController();void Promise.resolve().then(async()=>{if(controller.signal.aborted)return;setLoading(true);setItems([]);setCompare(false);setError("");if(!canRead){setLoading(false);return;}try{const page=await researchRequest(scope,projectId,researchPage,controller.signal,{after});if(!controller.signal.aborted){setItems(page.items);setNext(page.nextCursor??"");setIncomplete(page.incomplete);setLoadedCostPage(costPageKey);
- if(!handoff.current&&sample){handoff.current=true;try{if(sample.length>16384)throw Error();const input=researchAnalysisInput.parse({candidates:JSON.parse(sample)}),current=analysisChoices(page.items.filter(v=>v.observation&&!("shein" in v.observation)));const matching=input.candidates.filter(choice=>current.some(c=>JSON.stringify(c)===JSON.stringify(choice)));if(matching.length!==input.candidates.length){setChosen([]);setError("所选商品资料已更新或暂时无法查看，请重新选择。");}else setChosen(matching.map(c=>c.candidateId));}catch{setChosen([]);setError("之前选择的商品暂时无法确认，请重新选择。");}}
+ if(!handoff.current&&sample){
+  const current=analysisChoices(page.items.filter(v=>v.observation&&!("shein" in v.observation)));
+  try {
+   const matching=await resolveResearchSample(sample,sampleContext,current);
+   if(controller.signal.aborted)return;
+   handoff.current=true;
+   setChosen(matching??[]);
+   if(!matching)setError("所选商品资料已更新或暂时无法查看，请重新选择。");
+  } catch {
+   if(controller.signal.aborted)return;
+   handoff.current=true;
+   setChosen([]);
+   setError("之前选择的商品暂时无法确认，请重新选择。");
+  }
+ }
  else setChosen(old=>old.filter(id=>page.items.some(c=>c.id===id&&c.observation)));
-}}catch(e){if(!controller.signal.aborted)setError(message(e));}finally{if(!controller.signal.aborted)setLoading(false);}});return()=>controller.abort();},[scope,projectId,after,refresh,canRead,sample,costPageKey]);
+}}catch(e){if(!controller.signal.aborted)setError(message(e));}finally{if(!controller.signal.aborted)setLoading(false);}});return()=>controller.abort();},[scope,projectId,after,refresh,canRead,sample,sampleContext,costPageKey]);
  const reload=()=>setRefresh(v=>v+1);
  const locked=busy||loading||!!pending.command||!pending.ready||pending.error||!canWrite;
 
@@ -133,14 +161,22 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
   finally{flight.current=false;if(!controller.signal.aborted)setBusy(false);}
  }
  async function lookup(){const intent=pending.command,controller=lifetime.current;if(!intent||!controller||flight.current)return;flight.current=true;setBusy(true);setError("");try{const receipt=await researchRequest(scope,projectId,researchReceipt,controller.signal,{lookup:intent.key});if(!controller.signal.aborted){if(active&&"candidateId" in intent.body)advanceRevision(active,intent.body.candidateId,intent.body.expectedRevision,receipt.revisions[intent.body.candidateId],intent.body.action==="decide"&&intent.body.state==="APPROVED_FOR_TEST");pending.clear(intent);setAbsent(false);reload();}}catch(e){if(!controller.signal.aborted){setAbsent(e instanceof ResearchError&&e.code==="NOT_FOUND");setError(e instanceof ResearchError&&e.code==="NOT_FOUND"?"尚未查到这次操作记录，可以按原内容重试。":message(e));}}finally{flight.current=false;if(!controller.signal.aborted)setBusy(false);}}
- const selected=items.filter(v=>chosen.includes(v.id)&&v.observation&&!("shein" in v.observation));
  const groups=new Map<string,ResearchCandidate[]>();for(const v of selected.filter(v=>v.state==="APPROVED_FOR_TEST")){const batch=v.observation!.batchId;groups.set(batch,[...(groups.get(batch)??[]),v]);}
- const target=(center:"research"|"selection")=>{const query=new URLSearchParams(returnQuery);query.delete("step");if(selected.length>=2){query.set("sample",JSON.stringify(analysisChoices(selected)));if(after)query.set("candidateAfter",after);}return (center==="research"?"/workbench/data/research/":"/workbench/supply/selection/")+projectId+(query.size?"?"+query:"");};
- const comparisonQuery=new URLSearchParams(returnQuery);
+ const navigationQuery=new URLSearchParams(returnQuery);
+ navigationQuery.delete("step");
+ navigationQuery.delete("sample");
+ navigationQuery.delete("candidateAfter");
+ if(currentLink?.value){
+  navigationQuery.set("sample",currentLink.value);
+  if(after)navigationQuery.set("candidateAfter",after);
+ }
+ const target=(center:"research"|"selection")=>(center==="research"?"/workbench/data/research/":"/workbench/supply/selection/")+projectId+(navigationQuery.size?"?"+navigationQuery:"");
+ const comparisonQuery=new URLSearchParams(navigationQuery);
  comparisonQuery.set("step","summary");
- if(sample)comparisonQuery.set("sample",sample);
- if(initialAfter)comparisonQuery.set("candidateAfter",initialAfter);
- return <section className={styles.panel+(view!=="embedded"?" "+styles.center:"")} aria-label="研究选品"><header className={styles.heading}><div><small>产品研究</small><h2>{view==="embedded"?"研究选品":view==="research"?"调研资料":"商品评估"}</h2><p>查看收集到的商品资料，比较重点商品，再记录选品理由。</p></div><div className={styles.actions}><Button variant="outline" disabled={busy} onClick={reload}>刷新商品资料</Button>{view!=="embedded" && !(view==="research" && bound)?<Button variant="outline" asChild><Link href={special?"/workbench/data/research/"+projectId:target(view==="research"?"selection":"research")} prefetch={false}>{view==="research"?"进入智能选品":"返回市场调研"}</Link></Button>:null}</div></header>
+ const comparing=!!outgoingChoices&&!currentLink?.value;
+ const centerLinkLabel=view==="research"?"进入智能选品":"返回市场调研";
+ return <section className={styles.panel+(view!=="embedded"?" "+styles.center:"")} aria-label="研究选品"><header className={styles.heading}><div><small>产品研究</small><h2>{view==="embedded"?"研究选品":view==="research"?"调研资料":"商品评估"}</h2><p>查看收集到的商品资料，比较重点商品，再记录选品理由。</p></div><div className={styles.actions}><Button variant="outline" disabled={busy} onClick={reload}>刷新商品资料</Button>{view!=="embedded" && !(view==="research" && bound)?comparing&&!special?<Button variant="outline" disabled>{centerLinkLabel}</Button>:<Button variant="outline" asChild><Link href={special?"/workbench/data/research/"+projectId:target(view==="research"?"selection":"research")} prefetch={false}>{centerLinkLabel}</Link></Button>:null}</div></header>
+ {currentLink && !currentLink.value?<p role="status">暂时无法携带所选商品，请重新选择。</p>:null}
  {archived?<p role="status">项目已归档，研究记录只读。</p>:null}
  {view==="research" && store && scopeKey && canWrite && researchHandoffAllowed(context.permissions)?
   <ResearchOpportunity scope={scope} scopeKey={scopeKey} projectId={projectId} store={store} draft={bound} selected={selected} after={after}
@@ -163,7 +199,7 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
  {incomplete?<p role="status">部分商品资料暂时无法确认，请刷新后再查看。</p>:null}
  <div className={productGrid.grid} role="group" aria-label="已收集的商品">{items.map(v=><CandidateCard view={view} key={v.id+":"+v.revision} value={v} checked={selected.some(c=>c.id===v.id)} toggle={()=>{invalidateChoice();setCompare(false);setChosen(old=>old.includes(v.id)?old.filter(id=>id!==v.id):old.length<5?[...old,v.id]:old);}} disabled={locked} canWrite={canWrite} chooseDisabled={!v.observation||"shein" in v.observation||busy||!!pending.command||(!chosen.includes(v.id)&&chosen.length>=5)} command={body=>void submit(body,null)}/>)}</div>
  <div className={styles.actions}>{after?<Button variant="outline" onClick={()=>{invalidateChoice();setChosen([]);setAfter("");}}>返回第一页商品</Button>:null}{next?<Button variant="outline" onClick={()=>{invalidateChoice();setChosen([]);setAfter(next);}}>下一页商品</Button>:null}
- {view==="research"&&section==="research-evidence"&&!archived&&selected.length>=2?<Button asChild><Link href={`/workbench/data/research/${projectId}?${comparisonQuery}`} prefetch={false} scroll={false}>前往比较</Link></Button>:null}
+ {view==="research"&&section==="research-evidence"&&!archived&&selected.length>=2?comparing?<Button disabled>前往比较</Button>:<Button asChild><Link href={`/workbench/data/research/${projectId}?${comparisonQuery}`} prefetch={false} scroll={false}>前往比较</Link></Button>:null}
  </div></Card>:null}
  {special?null:view==="embedded"?<Card className={styles.section}><h3>重点商品比较</h3><p>选择2–5件商品，比较价格和特点。需要 AI 建议时，先确认分析设置和费用；现有资料不能代表整个市场。</p><Button disabled={selected.length<2||selected.length>5||busy||loading} onClick={()=>setCompare(true)}>比较所选商品</Button>{compare&&selected.length>=2?<ResearchComparison key={JSON.stringify(selected.map(v=>v.evidenceDigest))} scope={scope} items={selected.map(v=>v.observation!.item)}/>:null}</Card>:<ResearchAnalysisFlow scope={scope} projectId={projectId} selected={selected} archived={archived} view={view} showComparison={view==="selection"||section==="research-summary"} evidenceReadKey={JSON.stringify([refresh,after])} evidenceReadable={canRead&&!loading&&!error&&!incomplete} comparisonReadable={canRead&&!loading&&!error&&loadedCostPage===costPageKey}/>}
  {view==="selection"?<Card id="research-decisions" tabIndex={-1} className={styles.section}>
