@@ -515,6 +515,20 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 		if rules.Shopify == nil || in.Shopify.Currency != rules.Shopify.Currency || !rules.Shopify.ProductCheck.AcceptsPrices(in.Shopify.Prices) {
 			return errMessageListingTargetRejected
 		}
+		if selection.StoppedPlanID != "" {
+			// The old target may be readable but stale for content and images.
+			// Its revision still belongs to the same target owner and CAS.
+			expected := rules.Shopify.PriorRevision
+			current, err := supply.ReadTarget(ctx, view.SourceID, view.StoreID)
+			if err == nil {
+				expected = current.Revision
+			} else if !errors.Is(err, record.ErrNotFound) {
+				return err
+			}
+			if in.ExpectedRevision != expected {
+				return errMessageListingTargetRejected
+			}
+		}
 	case *preparation.UploadPlanInput:
 		if in.Validate() != nil || view.SourceID == "" || view.Draft != nil || in.PreparationID != view.PreparationID || in.StoreID != view.StoreID ||
 			in.PublicationMode != "platform_draft" || in.TitleTemplateID != "" || len(in.SourceIDs) != 1 || in.SourceIDs[0] != view.SourceID {

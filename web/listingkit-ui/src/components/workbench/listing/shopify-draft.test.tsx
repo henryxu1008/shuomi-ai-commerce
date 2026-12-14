@@ -141,7 +141,7 @@ it("shows the current permission error and keeps the original request available"
  expect(submit.mock.calls[1]?.slice(0,3)).toEqual(submit.mock.calls[0]?.slice(0,3));
 });
 
-it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopify prices at target revision %s using existing adoption %s", async (priorRevision, useAdopted) => {
+it.each([[undefined,false,undefined],[4,false,undefined],[undefined,true,undefined],[undefined,true,3]] as const)("submits Shopify prices at target revision %s using adoption %s and prior target %s", async (priorRevision, useAdopted, priorTargetRevision) => {
  const adopted = useAdopted ? {version:"2",applyReceiptId:"33333333-3333-4333-8333-333333333333",title:"Reviewed English travel pouch"} : undefined;
  vi.mocked(shopifySupplyRules).mockImplementation(async () => ({
   merchant: {store_id: storeId}, shopify: {currency: "USD", priorRevision, productCheck:{priceCount:1}},
@@ -163,7 +163,7 @@ it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopif
  const command: ListingCommandState = {execute, busy: false, error: null, foreign: false, ready: true,
   pending: null, verify: vi.fn(), retry: vi.fn()};
  render(<ShopifyDraftEditor scope={{organizationId: "org", userId: "user"}} source={source}
-  storeId={storeId} storeName="Fixture shop" imagesAvailable={useAdopted} command={command} disabled={false}/>);
+  storeId={storeId} storeName="Fixture shop" imagesAvailable={useAdopted} priorTargetRevision={priorTargetRevision} command={command} disabled={false}/>);
  if(adopted)expect(imagePanel).toHaveBeenCalledWith(expect.objectContaining({
   kind:"supply",contextId:sourceId,effectiveVersion:adopted.version,applyReceiptId:adopted.applyReceiptId,
  }));
@@ -175,7 +175,7 @@ it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopif
  expect(screen.queryByText("请补充售价（USD）：SAMPLE。")).toBeNull();
  fireEvent.click(screen.getByRole("button", {name: "保存待上传资料"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("save-target", {
-  sourceId, storeId, expectedRevision: priorRevision ?? 0, effectiveVersion: adopted?.version ?? "1",
+  sourceId, storeId, expectedRevision: priorTargetRevision ?? priorRevision ?? 0, effectiveVersion: adopted?.version ?? "1",
   ...(adopted ? {applyReceiptId:adopted.applyReceiptId} : {}),
   shopify: {currency: "USD", prices: ["12.50"], imageIds: []},
  });

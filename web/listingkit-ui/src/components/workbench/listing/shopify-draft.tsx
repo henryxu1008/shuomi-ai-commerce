@@ -36,7 +36,7 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
@@ -50,6 +50,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  inventoryRevision?: number;
  rulesRevision?: number;
  requiredMainImageId?: string;
+ priorTargetRevision?: number;
 } & (
  {previewOnly:true;existing:ShopifySupplyTarget;command?:never} |
  {previewOnly?:false;existing?:ShopifySupplyTarget;command:Pick<ListingCommandState,"execute"|"busy">}
@@ -153,7 +154,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  });
  const stockReady=!!selected&&stockRows.length===variants.length&&stockRows.every(row=>row.quantity!==undefined&&variants.some(v=>v.sku===row.sku));
  const input = shopifyTargetInputSchema.safeParse({
-  sourceId, storeId, expectedRevision: existing?.revision ?? currentRules?.value?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds,
+  sourceId, storeId, expectedRevision: existing?.revision ?? priorTargetRevision ?? currentRules?.value?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds,
    ...(withStock?{initialInventory:{version:1,locationId:selected?.id,locationHash:selected?.hash,rows:stockRows.map(({sourceId,quantity})=>({sourceId,quantity}))}}:{}), ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
  });
  const staleSelection = images !== undefined &&

@@ -234,6 +234,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             failure.code !== "INVALID_REQUEST" || failure.commandAccepted !== false) throw failure;
         removeTargetIntent(intent);
         setPriceRulesRevision(revision=>revision+1);
+        if(view?.rechecked)setRefresh(revision=>revision+1);
         setError(command.shopify.initialInventory?"资料未保存。请重新核对售价、库存地点和各规格数量。":"价格和图片未保存。请按店铺当前币种核对售价后重新保存。");
         return;
       }
@@ -398,6 +399,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale&&(!view.rechecked||view.recheckedMainId)?<ShopifyDraftEditor
           chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
           rulesRevision={priceRulesRevision} requiredMainImageId={view.recheckedMainId}
+          priorTargetRevision={view.rechecked ? target?.revision : undefined}
           command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
         />:null}
         {staged("target")&&!view.targetId?<p role="status">价格和图片保存结果待核实。</p>:null}
