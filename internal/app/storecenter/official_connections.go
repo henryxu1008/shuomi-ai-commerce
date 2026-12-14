@@ -366,15 +366,10 @@ func (a *OfficialConnections) Read(ctx context.Context, org, store string) (stor
 		return view, err
 	}
 	if view.Platform == storecenter.PlatformShopify {
-		view.Status, view.State = storecenter.ConnectionStatusUnavailable, "disconnected"
 		if a.shopify == nil {
-			return view, nil
+			return storecenter.OfficialConnectionView{Platform: view.Platform, Status: storecenter.ConnectionStatusUnavailable, State: "disconnected"}, nil
 		}
-		view.Status, err = a.shopify.Status(ctx, org, store)
-		if view.Status == storecenter.ConnectionStatusConnected {
-			view.State = "bound"
-		}
-		return view, err
+		return a.shopify.store.ReadShopifyConnection(ctx, org, store, a.shopify.app.AppID)
 	}
 	if a.applications == nil {
 		view.Status = storecenter.ConnectionStatusUnavailable

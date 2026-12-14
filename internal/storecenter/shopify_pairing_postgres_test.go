@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
+	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -43,6 +45,18 @@ func TestShopifyAmazonAndGoogleStoreSchemasComposeOnEmptyStore(t *testing.T) {
 				storecenter.RuntimeCapabilities{TikTokShop: true, WalmartUS: true, AmazonAuthorization: true, Shopify: true, GoogleMerchant: true}))
 		})
 	}
+}
+
+func shopifyReader(t *testing.T, repo *storecenter.MemberScopedStoreRepository, appID string) *storeapp.OfficialConnections {
+	t.Helper()
+	// No transport, platform credentials or token issuer is configured for a local read.
+	registry, err := storeapp.WithShopifyApplication(nil, storeapp.ShopifyApplication{
+		AppID: appID, InstallURL: "https://admin.shopify.com/store/fixture", OAuth: &wire.OAuthClient{}, Admin: &wire.AdminClient{}, Issuer: &wire.AppTokenIssuer{}, Protection: &wire.PairingProtection{},
+	})
+	require.NoError(t, err)
+	reader, err := storeapp.NewOfficialConnections(repo, registry)
+	require.NoError(t, err)
+	return reader
 }
 
 func TestShopifyPairingIsConsumedOnceAndShopRemainsExclusive(t *testing.T) {
@@ -110,6 +124,47 @@ func TestShopifyPairingIsConsumedOnceAndShopRemainsExclusive(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), result.Generation)
 	require.NotEmpty(t, result.ShopKey)
+	reader := shopifyReader(t, repo, provider.AppID)
+	initial, err := reader.Read(ctx, result.OrganizationID, result.StoreID)
+	require.NoError(t, err)
+	require.Equal(t, storecenter.ConnectionStatusConnected, initial.Status)
+	require.Equal(t, a.StoreVersion+1, initial.Version)
+	require.Equal(t, &now, initial.ObservedAt)
+	wrongApp, err := shopifyReader(t, repo, "gid://shopify/App/999").Read(ctx, result.OrganizationID, result.StoreID)
+	require.NoError(t, err)
+	require.Equal(t, storecenter.ConnectionStatusUnavailable, wrongApp.Status)
+	require.Nil(t, wrongApp.ObservedAt)
+
+	t.Run("a read holds one binding through version and timestamp verification", func(t *testing.T) {
+		tx := db.Begin()
+		require.NoError(t, tx.Error)
+		defer tx.Rollback()
+		locked, err := storecenter.NewMemberScopedStoreRepository(tx, authorizer)
+		require.NoError(t, err)
+		got, err := shopifyReader(t, locked, provider.AppID).Read(ctx, result.OrganizationID, result.StoreID)
+		require.NoError(t, err)
+		require.Equal(t, initial, got)
+		// Other sessions cannot move this shop or replace its authorization mid-read.
+		for _, table := range []string{"workbench_store_shopify_shops", "workbench_store_shopify_authorizations"} {
+			var generation int64
+			err := pool.QueryRowContext(ctx, "SELECT generation FROM "+table+" WHERE organization_id=$1 AND shop_key=$2 FOR UPDATE NOWAIT", result.OrganizationID, result.ShopKey).Scan(&generation)
+			var lockErr interface{ SQLState() string }
+			require.ErrorAs(t, err, &lockErr)
+			require.Equal(t, "55P03", lockErr.SQLState())
+		}
+	})
+	t.Run("zero authorization time does not manufacture an observation", func(t *testing.T) {
+		tx := db.Begin()
+		require.NoError(t, tx.Error)
+		defer tx.Rollback()
+		require.NoError(t, tx.Exec("UPDATE workbench_store_shopify_authorizations SET approved_at=? WHERE organization_id=? AND shop_key=?", time.Time{}, result.OrganizationID, result.ShopKey).Error)
+		isolated, err := storecenter.NewMemberScopedStoreRepository(tx, authorizer)
+		require.NoError(t, err)
+		empty, err := shopifyReader(t, isolated, provider.AppID).Read(ctx, result.OrganizationID, result.StoreID)
+		require.NoError(t, err)
+		require.NotEqual(t, storecenter.ConnectionStatusConnected, empty.Status)
+		require.Nil(t, empty.ObservedAt)
+	})
 	pairedAgain, err := repo.ConfirmShopifyPairing(ctx, staged.Key(), session, provider, now, 0)
 	require.NoError(t, err)
 	require.Equal(t, result, pairedAgain)
@@ -200,6 +255,35 @@ func TestShopifyPairingIsConsumedOnceAndShopRemainsExclusive(t *testing.T) {
 	require.NoError(t, err, "a concurrent permission check on the old Store must not block the rebind")
 	require.Equal(t, destination.StoreID, moved.StoreID)
 	require.Equal(t, result.Generation+1, moved.Generation)
+	require.NoError(t, oldGrantRead.Rollback())
+	t.Run("the same local store can receive a different shop at the original generation", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		old, err := reader.Read(ctx, result.OrganizationID, result.StoreID)
+		require.NoError(t, err)
+		require.Equal(t, storecenter.ConnectionStatusDisconnected, old.Status)
+		require.Nil(t, old.ObservedAt)
+		next := provider
+		next.ShopID = "gid://shopify/Shop/419"
+		next.InstallationID = "gid://shopify/AppInstallation/427"
+		next.Domain = "replacement.myshopify.com"
+		at := now.Add(time.Minute)
+		cmd := storecenter.OfficialConnectionCommand{OrganizationID: result.OrganizationID, StoreID: result.StoreID, AttemptID: uuid.NewString(), ExpectedStoreVersion: initial.Version}
+		pair, err := repo.BeginShopifyPairing(ctx, cmd, next.AppID, session, state, at)
+		require.NoError(t, err)
+		_, err = repo.ClaimShopifyPairing(ctx, pair.Key(), session, state, at)
+		require.NoError(t, err)
+		_, err = repo.StageShopifyPairing(ctx, pair.Key(), session, next, 0, "fixture-key", "fixture-ciphertext", at)
+		require.NoError(t, err)
+		replacement, err := repo.WithShopifyLifecycle(true).ConfirmShopifyPairing(ctx, pair.Key(), session, next, at, 0)
+		require.NoError(t, err)
+		require.Equal(t, result.Generation, replacement.Generation)
+		require.NotEqual(t, result.ShopKey, replacement.ShopKey)
+		view, err := reader.Read(ctx, result.OrganizationID, result.StoreID)
+		require.NoError(t, err)
+		require.Greater(t, view.Version, initial.Version)
+		require.Equal(t, &at, view.ObservedAt)
+	})
 
 	t.Run("reads the granted Shopify installation without admitting sends or revoked members", func(t *testing.T) {
 		require.NoError(t, db.Exec("UPDATE workbench_stores SET service_status='active',service_started_at=?,service_expires_at=? WHERE organization_id=? AND id=?", now.Add(-time.Hour), now.Add(time.Hour), moved.OrganizationID, moved.StoreID).Error)
@@ -232,6 +316,10 @@ func TestShopifyPairingIsConsumedOnceAndShopRemainsExclusive(t *testing.T) {
 			require.ErrorIs(t, err, storecenter.ErrNotFound)
 		})
 		require.NoError(t, db.Exec("UPDATE workbench_store_member_grants SET active=false WHERE organization_id=? AND store_id=? AND member_id=?", moved.OrganizationID, moved.StoreID, subject.MemberID).Error)
+		denied, err := reader.Read(ctx, moved.OrganizationID, moved.StoreID)
+		require.ErrorIs(t, err, storecenter.ErrNotFound)
+		require.NotEqual(t, storecenter.ConnectionStatusConnected, denied.Status)
+		require.Nil(t, denied.ObservedAt)
 		read(func(reader storecenter.ProductExecutionReader) {
 			_, err := reader.ReadProductExecution(limited, subject, moved.StoreID, authorize, now)
 			require.ErrorIs(t, err, storecenter.ErrNotFound)

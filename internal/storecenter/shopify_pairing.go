@@ -370,27 +370,32 @@ func shopifyBindingValue(shop shopifyShopRow, consent shopifyAuthorizationRow) S
 }
 
 func (r *MemberScopedStoreRepository) currentShopifyBinding(tx *gorm.DB, shop shopifyShopRow, key ShopifyPairingKey) (ShopifyBinding, error) {
+	binding, _, err := r.currentShopifyApproval(tx, shop, key)
+	return binding, err
+}
+
+func (r *MemberScopedStoreRepository) currentShopifyApproval(tx *gorm.DB, shop shopifyShopRow, key ShopifyPairingKey) (ShopifyBinding, time.Time, error) {
 	if shop.ShopKey == "" || shop.OrganizationID != key.OrganizationID || shop.StoreID != key.StoreID {
-		return ShopifyBinding{}, ErrNotFound
+		return ShopifyBinding{}, time.Time{}, ErrNotFound
 	}
 	var auth shopifyAuthorizationRow
 	err := tx.Where("organization_id=? AND shop_key=? AND generation=? AND revoked_at IS NULL", shop.OrganizationID, shop.ShopKey, shop.Generation).Take(&auth).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ShopifyBinding{}, ErrNotFound
+		return ShopifyBinding{}, time.Time{}, ErrNotFound
 	}
 	if err != nil {
-		return ShopifyBinding{}, ErrOfficialConnectionUnavailable
+		return ShopifyBinding{}, time.Time{}, ErrOfficialConnectionUnavailable
 	}
 	if r.shopifyLifecycle {
 		pending, err := shopifyAuthorizationPending(tx, shop)
 		if err != nil {
-			return ShopifyBinding{}, ErrOfficialConnectionUnavailable
+			return ShopifyBinding{}, time.Time{}, ErrOfficialConnectionUnavailable
 		}
 		if pending {
-			return ShopifyBinding{}, ErrShopifyLifecyclePending
+			return ShopifyBinding{}, time.Time{}, ErrShopifyLifecyclePending
 		}
 	}
-	return shopifyBindingValue(shop, auth), nil
+	return shopifyBindingValue(shop, auth), auth.ApprovedAt.UTC(), nil
 }
 
 func (r *MemberScopedStoreRepository) ReadShopifyBinding(ctx context.Context, org, storeID string) (ShopifyBinding, error) {
@@ -405,14 +410,50 @@ func (r *MemberScopedStoreRepository) ReadShopifyBinding(ctx context.Context, or
 
 // Both lookups inherit the caller's row lock when used for a service effect.
 func (r *MemberScopedStoreRepository) readShopifyBinding(tx *gorm.DB, org, storeID, shopKey string) (ShopifyBinding, error) {
+	binding, _, err := r.readShopifyApproval(tx, org, storeID, shopKey)
+	return binding, err
+}
+
+func (r *MemberScopedStoreRepository) readShopifyApproval(tx *gorm.DB, org, storeID, shopKey string) (ShopifyBinding, time.Time, error) {
 	tx = tx.Session(&gorm.Session{})
 	var shop shopifyShopRow
 	err := tx.Where("organization_id=? AND store_id=? AND shop_key=?", org, storeID, shopKey).Take(&shop).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ShopifyBinding{}, ErrNotFound
+		return ShopifyBinding{}, time.Time{}, ErrNotFound
 	}
 	if err != nil {
-		return ShopifyBinding{}, ErrOfficialConnectionUnavailable
+		return ShopifyBinding{}, time.Time{}, ErrOfficialConnectionUnavailable
 	}
-	return r.currentShopifyBinding(tx, shop, ShopifyPairingKey{OrganizationID: org, StoreID: storeID})
+	return r.currentShopifyApproval(tx, shop, ShopifyPairingKey{OrganizationID: org, StoreID: storeID})
+}
+
+// ReadShopifyConnection projects the last confirmed authorization, not a live probe.
+// A different shop can replace the old one at generation 1. Store.Version advances
+// on every successful pairing, including moves and replacement bindings.
+func (r *MemberScopedStoreRepository) ReadShopifyConnection(ctx context.Context, org, storeID, appID string) (OfficialConnectionView, error) {
+	view := OfficialConnectionView{Platform: PlatformShopify, Status: ConnectionStatusUnavailable, State: "disconnected"}
+	err := r.shopifyTx(ctx, org, storeID, false, func(tx *gorm.DB, _ StoreMemberAccess, store workbenchStoreRecord) error {
+		binding, approvedAt, err := r.readShopifyApproval(tx.Clauses(clause.Locking{Strength: "SHARE"}), org, storeID, store.ConnectionRef)
+		if err != nil {
+			return err
+		}
+		if store.Version <= 0 || approvedAt.IsZero() || binding.AppID != appID {
+			return nil
+		}
+		view.Status, view.State = ConnectionStatusConnected, "bound"
+		view.Version, view.ObservedAt = store.Version, &approvedAt
+		return nil
+	})
+	// The pending sentinel also matches ErrNotFound.
+	if errors.Is(err, ErrShopifyLifecyclePending) {
+		return view, nil
+	}
+	if errors.Is(err, ErrNotFound) {
+		view.Status = ConnectionStatusDisconnected
+		return view, nil
+	}
+	if err != nil {
+		return OfficialConnectionView{}, err
+	}
+	return view, nil
 }
