@@ -81,3 +81,19 @@ it("filters verified stores locally and discards a staged switch when the drawer
  expect(onChange).toHaveBeenLastCalledWith({choice:undefined,ready:true});
  expect(calls.scope).toHaveBeenCalledTimes(1);
 });
+
+it("keeps a bound Shopify store with no observation out of general chat and offers the separate listing entry",async()=>{
+ calls.scope.mockResolvedValue({options:[option(a,"Shopify 1613")],next:"",incomplete:false});
+ calls.connection.mockResolvedValue({platform:"shopify",connectionStatus:"connected",state:"bound",version:0});
+ const onChange=vi.fn(),onListing=vi.fn();
+ render(<QueryClientProvider client={new QueryClient()}><ChatStorePicker scope={scope} authorizationKey="auth" context="conversation:one" disabled={false} onChange={onChange} onListing={onListing}/></QueryClientProvider>);
+ fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));
+ const entry=await screen.findByRole("button",{name:"前往商品刊登"});
+ expect(screen.queryByText("Shopify 1613")).toBeNull();
+ expect(screen.getByRole("button",{name:"确认关联"})).toBeDisabled();
+ expect(onListing).not.toHaveBeenCalled();
+ fireEvent.click(entry);
+ expect(onListing).toHaveBeenCalledTimes(1);
+ expect(onChange).toHaveBeenLastCalledWith({choice:undefined,ready:true});
+ expect(sessionStorage.getItem(chatStoreChoiceKey(scope,"conversation:one"))).toBeNull();
+});

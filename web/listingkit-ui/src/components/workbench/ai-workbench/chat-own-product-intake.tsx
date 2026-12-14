@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import {ImagePlus} from "lucide-react";
+import {ImagePlus,PackagePlus} from "lucide-react";
 import {ImagePreview} from "./chat-image-draft";
 import {photoSelectionError,type StagedPhotos} from "../collections/source-image-uploader";
 import {useEffect,useRef,useState} from "react";
@@ -39,12 +39,30 @@ export function useProductPhotos(){
  };
 }
 
+export function ChatProductPhotos({photos,disabled,onOpened}:{
+  photos:ReturnType<typeof useProductPhotos>;disabled:boolean;onOpened:()=>void;
+}){
+  const input=useRef<HTMLInputElement>(null);
+  const {opening:busy,files,target}=photos;
+  return <>
+    <Button type="button" variant="outline" disabled={disabled||busy||!!target} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/>商品图片</Button>
+    <input ref={input} type="file" hidden aria-label="选择商品照片" multiple accept="image/jpeg,image/png" disabled={disabled||busy||!!target}
+      onChange={e=>{if(e.target.files)photos.add(e.target.files);e.target.value=""}}/>
+    {files.length>0&&<div className="grid min-w-0 basis-full gap-2 text-sm">
+      <div aria-label="待添加的商品照片" className="flex max-h-36 flex-wrap gap-2 overflow-auto">
+        {files.map((file,index)=><ImagePreview key={index} blob={file} index={index} onRemove={busy||target?undefined:()=>photos.remove(index)}/>)}
+      </div>
+      <p>{target?"正在查找刚创建的商品录入，请在会话中核对。":"照片仅在本页预览。添加自有商品后，请在录入表单确认上传，上传后的图片可通过链接访问。"}</p>
+      {target&&<div><Button type="button" variant="outline" onClick={onOpened}>刷新会话</Button><Button type="button" variant="ghost" onClick={photos.clear}>放弃待添加照片</Button></div>}
+    </div>}
+  </>;
+}
+
 export function ChatOwnProductStart({scope,member,conversation,onOpened,photos,disabled}:{
   scope:AIScope;member:string;conversation:string;onOpened:()=>void;
   photos:ReturnType<typeof useProductPhotos>;disabled:boolean;
 }){
   const {opening:busy,setOpening:setBusy,files,target}=photos;
-  const input=useRef<HTMLInputElement>(null);
   const original=useRef<string>("");
   const [error,setError]=useState("");
   const active=useRef<AbortController|null>(null);
@@ -80,17 +98,7 @@ export function ChatOwnProductStart({scope,member,conversation,onOpened,photos,d
     }
   }
   return <>
-    <Button type="button" variant="outline" disabled={disabled||busy||!!target} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/>商品图片</Button>
-    <input ref={input} type="file" hidden aria-label="选择商品照片" multiple accept="image/jpeg,image/png" disabled={disabled||busy||!!target}
-      onChange={e=>{if(e.target.files)photos.add(e.target.files);e.target.value=""}}/>
-    {files.length>0&&<div className="grid min-w-0 basis-full gap-2 text-sm">
-      <div aria-label="待添加的商品照片" className="flex max-h-36 flex-wrap gap-2 overflow-auto">
-        {files.map((file,index)=><ImagePreview key={index} blob={file} index={index} onRemove={busy||target?undefined:()=>photos.remove(index)}/>)}
-      </div>
-      <p>{target?"正在查找刚创建的商品录入，请在会话中核对。":"照片仅在本页预览。添加自有商品后，请在录入表单确认上传，上传后的图片可通过链接访问。"}</p>
-      {target&&<div><Button type="button" variant="outline" onClick={onOpened}>刷新会话</Button><Button type="button" variant="ghost" onClick={photos.clear}>放弃待添加照片</Button></div>}
-    </div>}
-    {!target&&<Button type="button" variant={files.length?"default":"outline"} disabled={busy||disabled} onClick={()=>void open()}>{busy?"正在打开…":"添加自有商品"}</Button>}
+    {!target&&<Button type="button" variant={files.length?"default":"outline"} disabled={busy||disabled} onClick={()=>void open()}><PackagePlus aria-hidden/>{busy?"正在打开…":"添加自有商品"}</Button>}
     {(error||photos.problem)&&<p role="alert">{error||photos.problem}</p>}
   </>;
 }

@@ -369,7 +369,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           <p role="status">暂时无法核对最新商品资料。请查看最新状态后再继续。</p>:
           view.stale?<p role="status">商品资料或店铺信息已变化，这条记录仅供查看。
             {canManage&&!hasResult&&!staged("draft")&&canPrepareInChat?
-              "返回原消息，点击「在对话中准备刊登」，选择店铺，再从自有商品库选回原商品。无需重新上传图片。":null}</p>:null}
+              "返回会话，在「商品刊登」中选择店铺，再从自有商品库选回原商品。无需重新上传图片。":null}</p>:null}
         {!view.stale&&!view.sourceId&&!staged("transfer")&&!staged("publish")&&!view.channel?
           <p role="status">请确认要刊登的商品。</p>:null}
         {!view.sourceId&&canManage&&!staged("transfer")&&!staged("publish")&&!view.channel?<Button disabled={locked} onClick={()=>void run(async signal=>{

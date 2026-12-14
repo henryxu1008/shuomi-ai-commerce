@@ -348,3 +348,15 @@ it("reads an unresolved draft automatically without starting an operation",async
   expect(fixture.operation).not.toHaveBeenCalled();
   expect(fixture.confirm).not.toHaveBeenCalled();
 });
+
+it("retries a failed listing reference read from the shortcut without a write",async()=>{
+  fixture.listingReference.mockRejectedValueOnce(new Error("offline"));
+  const reveal={current:null as (()=>void)|null};
+  render(<ChatListingPanel scope={scope} conversationId={conversationId} authorizationKey="authorization"
+    externalTrigger reveal={reveal} enabled titleTasks={[]}/>);
+  await act(async()=>{reveal.current?.()});
+  fireEvent.click(await screen.findByRole("button",{name:"重新读取刊登资料"}));
+  await screen.findByRole("combobox",{name:"目标店铺"});
+  expect(fixture.listingReference.mock.calls.map(([request])=>request.method)).toEqual(["GET","GET"]);
+  expect(fixture.operation).not.toHaveBeenCalled();
+});

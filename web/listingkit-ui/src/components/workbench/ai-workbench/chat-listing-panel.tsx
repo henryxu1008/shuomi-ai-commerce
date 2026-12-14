@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useEffectEvent,useLayoutEffect,useRef,useState} from "react";
+import {useEffect,useEffectEvent,useImperativeHandle,useLayoutEffect,useRef,useState,type Ref} from "react";
 import Link from "next/link";
 import {useRouter} from "next/navigation";
 import {z} from "zod";
@@ -40,17 +40,37 @@ type ChannelResult = z.infer<typeof shopifyChannelResult>;
 type Preview = z.infer<typeof shopifyChannelPreview>;
 type ReleaseReference = NonNullable<References["release"]>["preview"];
 type Props = {
+  reveal?:Ref<()=>void>; externalTrigger?:boolean;
   scope:SupplyScope;conversationId:string;authorizationKey:string;enabled:boolean;
   onListingChange?:(listing?:{title:string;publishedItemId?:string})=>void;titleTasks:readonly TaskLink[];onPrepareTitle?: (subject:AITaskSubject)=>void;
 };
 
-export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,titleTasks,onPrepareTitle,onListingChange}:Props) {
+export function ChatListingPanel({reveal,externalTrigger,scope,conversationId,authorizationKey,enabled,titleTasks,onPrepareTitle,onListingChange}:Props) {
   const context = useWorkbenchContext();
   const router = useRouter();
   const key = JSON.stringify(["chat-listing",scope.organizationId,scope.userId,context.effectiveMemberId,conversationId]);
-  const [open,setOpen] = useState(false);
+  const [expanded,setExpanded] = useState(false);
   const [refs,setRefs] = useState<References>({});
-  const [ready,setReady] = useState(false);
+  const [referenceState,setReferenceState]=useState<"loading"|"ready"|"failed">("loading");
+  const [readAttempt,retryReference]=useState(0);
+  const ready=referenceState==="ready";
+  const open=ready&&expanded;
+  const heading=useRef<HTMLHeadingElement>(null);
+  const [focusRequest,requestFocus]=useState(0);
+  useImperativeHandle(reveal,()=>()=>{
+    if(!enabled)return;
+    setExpanded(true);
+    requestFocus(value=>value+1);
+  },[enabled]);
+  useEffect(()=>{
+    if(!focusRequest||!enabled)return;
+    // Let the closing store dialog restore its trigger before handing focus to the panel.
+    const frame=requestAnimationFrame(()=>{
+      heading.current?.focus({preventScroll:true});
+      heading.current?.scrollIntoView?.({block:"start"});
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[focusRequest,referenceState,enabled]);
   const [savingReference,setSavingReference] = useState(false);
   const referenceRevision = useRef(0), referenceWrite = useRef(false);
   const referencePath = "chat/conversations/"+conversationId+"/listing";
@@ -101,11 +121,11 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         if (abort.signal.aborted) return;
         referenceRevision.current=saved.revision;
         setRefs(saved.reference);
-        setOpen(Object.keys(saved.reference).length>0);
-        setReady(true);
-      }).catch(()=>{});
+        if(Object.keys(saved.reference).length>0)setExpanded(true);
+        setReferenceState("ready");
+      }).catch(()=>{if(!abort.signal.aborted)setReferenceState("failed")});
     return ()=>abort.abort();
-  },[referencePath,scope]);
+  },[referencePath,scope,readAttempt]);
 
   const command = useListingCommand(scope,(result,intent)=>{
     if (intent.route === "save-target") setEditing(false);
@@ -364,10 +384,25 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       else if(pendingChannel&&current&&!current.unavailable)setRefresh(value=>value+1);
     });
   const canUseTitle = !!refs.itemId && !!onPrepareTitle && !originalDraft && !checkingDraft && !refs.release && !refs.planId;
-  if (!ready) return null;
+  if (!ready) {
+    if(!enabled||!expanded&&(externalTrigger||referenceState==="loading"))return null;
+    return <Card className="grid gap-2 p-4">
+      <h2 tabIndex={-1} ref={heading}>商品刊登</h2>
+      {referenceState==="failed"?<>
+        <p role="alert">暂时无法读取本次会话的刊登资料。</p>
+        <Button type="button" variant="outline" onClick={()=>{
+          requestFocus(value=>value+1);
+          setExpanded(true);
+          setReferenceState("loading");
+          retryReference(value=>value+1);
+        }}>重新读取刊登资料</Button>
+      </>:<p role="status">正在读取刊登资料…</p>}
+    </Card>;
+  }
+  if (externalTrigger && !open && !error) return null;
   return <Card className="grid min-w-0 grid-cols-1 gap-3 p-4 [overflow-wrap:anywhere]">
-    <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">商品刊登</h2>
-      {!open ? <Button variant="outline" onClick={()=>setOpen(true)}>在对话中准备刊登</Button> : null}</div>
+    <div className="flex items-center justify-between gap-3"><h2 ref={heading} tabIndex={-1} className="scroll-mt-6 font-semibold">商品刊登</h2>
+      {!open ? <Button variant="outline" onClick={()=>setExpanded(true)}>在对话中准备刊登</Button> : null}</div>
     {error ? <p role="alert">{error}</p> : null}
     {open ? <>
       <ShopifySteps stage={channel?.published?3:originalDraft||release?2:refs.planId||checkingDraft?1:0}/>

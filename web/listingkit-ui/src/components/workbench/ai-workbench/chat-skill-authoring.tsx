@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, SquarePen } from "lucide-react";
+import { ChevronRight, Layers3, SquarePen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -75,7 +75,7 @@ export function ChatSkillDrawer({ resources,scope, authorizationKey, disabled, o
     retry: false,
   });
   return <>
-    <Button ref={trigger} variant="outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => {setTab("data");setOpen(true)}}>{title}</Button>
+    <Button ref={trigger} variant="outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => {setTab("data");setOpen(true)}}><Layers3 aria-hidden/>{title}</Button>
     {open ? <AccountDialog title={title} drawer className={styles.skillDrawer} onClose={() => {if(!resources?.checking)setOpen(false)}} returnFocusRef={trigger}>
       <div className={styles.drawerContent}>
         {resources&&<div role="group" aria-label="资源分类" className="flex flex-wrap gap-2">

@@ -266,8 +266,16 @@ for (const fromComposer of [false,true]) for (const width of [1440,390]) {
       if(url.pathname==="/api/workbench/context")return json({
         user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
         aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:fromComposer?"AVAILABLE":"UNAVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchTitleReadiness:"AVAILABLE",
-        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage",...(width===1440?["workbench.knowledge.read"]:[])],
+        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage","workbench.supply.read","workbench.supply.manage",...(width===1440?["workbench.knowledge.read"]:[])],
           capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}],
+      });
+      if(url.pathname===path+"/listing")return json({revision:0,reference:{}});
+      if(url.pathname==="/api/workbench/stores")return json({items:[],pagination:{page:1,pageSize:100,total:0}});
+      if(url.pathname==="/api/workbench/chat/conversations/scopes")return json({
+        options:[{scope:{version:"workbench-scope-v1",kind:"store",storeId:conversation},storeName:"Shopify 1613",confirmation:"b".repeat(64)}],next:"",incomplete:false
+      });
+      if(url.pathname==="/api/workbench/stores/"+conversation+"/connection")return json({
+        platform:"shopify",attemptId:"",state:"bound",connectionStatus:"connected",version:0,observedAt:null
       });
       if(url.pathname.endsWith("/image-questions"))return json({available:width===390});
       if(url.pathname===path+"/own-product-intakes"&&request.method()==="POST"){
@@ -278,7 +286,7 @@ for (const fromComposer of [false,true]) for (const width of [1440,390]) {
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
         messages:opened?[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],
-        proposals:[],before:"",ownProductIntakeAvailable:true,
+        proposals:[],before:"",listingAvailable:fromComposer,ownProductIntakeAvailable:true,
       });
       if(url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message});
       if(url.pathname==="/api/workbench/collections/media"){
@@ -292,6 +300,9 @@ for (const fromComposer of [false,true]) for (const width of [1440,390]) {
     if(fromComposer){
       const input=page.getByRole("textbox",{name:"需求",exact:true});
       await expect(input).toBeInViewport({timeout:15000});
+      await expect(page.getByRole("button",{name:"商品刊登",exact:true})).toBeInViewport();
+      await expect(page.getByRole("button",{name:"添加自有商品"})).toBeInViewport();
+      await page.screenshot({path:testInfo.outputPath("welcome.png")});
       await input.fill("留在本地的文字");
       await page.getByRole("button",{name:"资源与能力",exact:true}).click();
       const drawer=page.getByRole("dialog",{name:"资源与能力"});
@@ -300,6 +311,16 @@ for (const fromComposer of [false,true]) for (const width of [1440,390]) {
       await expect(drawer.getByText(width===1440?/请先在「我的数据」选择商品/:/没有查看知识库的权限/)).toBeVisible();
       await page.keyboard.press("Escape");
       await page.screenshot({path:testInfo.outputPath("composer.png")});
+      await page.getByRole("button",{name:"选择店铺",exact:true}).click();
+      const stores=page.getByRole("dialog",{name:"选择店铺"});
+      await expect(stores.getByRole("button",{name:"前往商品刊登"})).toBeVisible();
+      await expect(stores.getByRole("button",{name:"确认关联"})).toBeDisabled();
+      await expect(stores.getByText("Shopify 1613")).toHaveCount(0);
+      await stores.getByRole("button",{name:"前往商品刊登"}).click();
+      await expect(page.getByRole("heading",{name:"商品刊登",exact:true})).toBeFocused();
+      await expect(page.getByRole("combobox",{name:"目标店铺"})).toBeInViewport();
+      await expect(input).toHaveValue("留在本地的文字");
+      expect(writes).toEqual([]);
       await page.getByLabel("选择商品照片").setInputFiles({name:"1.png",mimeType:"image/png",buffer:png});
       for(const kind of ["paste","drop"]){
         await input.evaluate((el,{kind,bytes})=>{

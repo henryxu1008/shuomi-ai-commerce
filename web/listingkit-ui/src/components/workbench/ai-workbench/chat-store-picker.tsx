@@ -36,7 +36,7 @@ export async function verifyChatStoreChoice(scope:AIScope,choice:Extract<ChatSto
   return item.storeName||"已连接店铺";
  }
 
-export function ChatStorePicker({scope,authorizationKey,context,disabled,baseStoreName,onChange,onUserChange}:{scope:AIScope;authorizationKey:string;context:string;disabled:boolean;baseStoreName?:string;onChange:(value:ChatStoreState)=>void;onUserChange?:()=>void}) {
+export function ChatStorePicker({scope,authorizationKey,context,disabled,baseStoreName,onChange,onUserChange,onListing}:{onListing?:()=>void;scope:AIScope;authorizationKey:string;context:string;disabled:boolean;baseStoreName?:string;onChange:(value:ChatStoreState)=>void;onUserChange?:()=>void}) {
  const [open,setOpen]=useState(false),[value,setValue]=useState<ChatStoreChoice>(),[name,setName]=useState(""),[error,setError]=useState("");
  const [filters,setFilters]=useState(emptyFilters);
  const [pending,setPending]=useState<ChatStoreChoice>();
@@ -82,9 +82,10 @@ export function ChatStorePicker({scope,authorizationKey,context,disabled,baseSto
    const checks=await Promise.allSettled(page.options.map(async option=>{
     if(option.scope.kind!=="store"||!option.scope.storeId)throw new Error("invalid");
     const c=await getStoreConnection(identity,option.scope.storeId,signal);
+    if(c.platform==="shopify"&&c.state==="bound"&&c.connectionStatus==="connected"&&(!c.version||!c.observedAt))return "listingOnly" as const;
     return c.connectionStatus==="connected"&&c.version>0&&!!c.observedAt&&(!c.credentialExpiresAt||Date.parse(c.credentialExpiresAt)>Date.now())?{option,version:c.version,...storeDetails(c)}:null;
    }));
-   return {items:checks.flatMap(result=>result.status==="fulfilled"&&result.value?[result.value]:[]),incomplete:page.incomplete||checks.some(result=>result.status==="rejected"),next:page.next};
+   return {items:checks.flatMap(result=>result.status==="fulfilled"&&result.value&&result.value!=="listingOnly"?[result.value]:[]),shopifyPending:checks.some(r=>r.status==="fulfilled"&&r.value==="listingOnly"),incomplete:page.incomplete||checks.some(result=>result.status==="rejected"),next:page.next};
   },getNextPageParam:page=>page.next||undefined});
  function save(choice:ChatStoreChoice,label:string) {
   try {sessionStorage.setItem(key,JSON.stringify(choice));generation.current++;setValue(choice);setName(label);setError("");callback.current({choice,ready:true,...(label?{name:label}:{})});onUserChange?.();setOpen(false);}
@@ -92,6 +93,7 @@ export function ChatStorePicker({scope,authorizationKey,context,disabled,baseSto
  }
  const visible=!rows.isFetching&&!rows.isError?rows.data?.pages.flatMap(page=>page.items):undefined;
  const list=visible??[];
+ const shopifyPending=visible&&rows.data?.pages.some(page=>page.shopifyPending);
  const matches=list.filter(row=>filterKeys.every(key=>!filters[key]||filters[key]===row[key])&&
    [row.option.storeName,row.platform,row.site,row.type].join(" ").toLowerCase().includes(filters.search.trim().toLowerCase()));
  const selected=pending?.kind==="store"?matches.find(row=>row.option.scope.storeId===pending.storeId&&row.option.confirmation===pending.scopeConfirmation&&row.version===pending.connectionVersion):undefined;
@@ -101,6 +103,11 @@ export function ChatStorePicker({scope,authorizationKey,context,disabled,baseSto
   {chosen?<Button type="button" aria-label="取消选择" title="取消选择" variant="ghost" size="icon" disabled={disabled} onClick={()=>save({kind:"none"},"")}><X size={16} aria-hidden/></Button>:null}
   {error?<p role="status">{error}</p>:null}
   {open?<AccountDialog title="选择店铺" drawer className={styles.drawer} onClose={()=>setOpen(false)}><div className={styles.content}><p className={styles.intro}>选择一家已连接的店铺，确认后用于本次对话。</p>
+   {shopifyPending&&<div className="grid gap-2 rounded-lg bg-muted p-3 text-sm">
+    <p role="status">Shopify 已授权，当前对话还无法核实店铺连接。{onListing&&"刊登商品时，可在「商品刊登」中单独选择目标店铺。"}</p>
+    {onListing&&<Button type="button" variant="outline" disabled={disabled} onClick={()=>{setOpen(false);onListing()}}>前往商品刊登</Button>}
+   </div>}
+   {(!shopifyPending||list.length>0)&&<>
    <div className={styles.filters}>{filterKeys.map(key=>{
     const options=[...new Set(list.map(row=>row[key]).filter(Boolean))];
     if(!options.length&&!filters[key])return null;
@@ -110,8 +117,8 @@ export function ChatStorePicker({scope,authorizationKey,context,disabled,baseSto
    })}</div>
    <Input type="search" aria-label="搜索店铺" placeholder="搜索店铺名称、平台、站点或类型" value={filters.search} onChange={event=>setFilters({...filters,search:event.target.value})}/>
    <div className={styles.bar}><span role="status">{rows.hasNextPage?"已加载 "+list.length+" 家，":""}匹配 {matches.length} 家</span>
-    <Button type="button" variant="ghost" size="sm" onClick={()=>setFilters(emptyFilters)}>重置筛选</Button></div>
-   {rows.isPending||rows.isFetching?<p role="status">正在读取店铺…</p>:rows.isError?<p role="status">无法读取店铺，请重试。</p>:visible?.length===0?<p>{rows.data?.pages.some(page=>page.incomplete)?"暂未找到可选择的店铺。":"当前没有可选择的已连接店铺。"}</p>:null}
+    <Button type="button" variant="ghost" size="sm" onClick={()=>setFilters(emptyFilters)}>重置筛选</Button></div></>}
+   {rows.isPending||rows.isFetching?<p role="status">正在读取店铺…</p>:rows.isError?<p role="status">无法读取店铺，请重试。</p>:visible?.length===0&&!shopifyPending?<p>{rows.data?.pages.some(page=>page.incomplete)?"暂未找到可选择的店铺。":"当前没有可选择的已连接店铺。"}</p>:null}
    {rows.data?.pages.some(page=>page.incomplete)?<p role="status">部分店铺暂无法确认连接状态。</p>:null}
    {!!list.length&&!matches.length&&<p>没有匹配的店铺，请更换筛选条件{rows.hasNextPage?"或加载更多":""}。</p>}
    {matches.map(row=>{

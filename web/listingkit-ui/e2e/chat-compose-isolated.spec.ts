@@ -284,7 +284,9 @@ test("retains the input through the original create retry without dispatching a 
       await page.screenshot({path:info.outputPath(`chat-compose-${viewport.width}-${theme}.png`)});
     }
   }
+  const top=(await page.getByLabel("需求").boundingBox())!.y;
   await page.getByLabel("需求").fill("【合成测试】请整理商品描述");
+  expect(Math.abs((await page.getByLabel("需求").boundingBox())!.y-top)).toBeLessThan(2);
   expect(await page.evaluate(() => (window as unknown as {voiceFixture:{starts:number}}).voiceFixture.starts)).toBe(0);
   await page.getByRole("button",{name:"开始语音输入"}).click();
   await page.evaluate(() => {

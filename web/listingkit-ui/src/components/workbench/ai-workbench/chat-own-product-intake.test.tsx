@@ -1,6 +1,6 @@
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {ChatOwnProductStart,useProductPhotos,ChatOwnProductIntake} from "./chat-own-product-intake";
+import {ChatProductPhotos,ChatOwnProductStart,useProductPhotos,ChatOwnProductIntake} from "./chat-own-product-intake";
 import {AIWorkbenchError} from "@/lib/api/ai-workbench";
 import type {OwnIntakeBody} from "@/lib/contracts/ai-workbench";
 
@@ -111,6 +111,7 @@ it("keeps an unproven rejection on the original command after reopening",async()
 function PhotoHarness({visible=true}:{visible?:boolean}){
   const photos=useProductPhotos();
   return <>
+    {visible&&<ChatProductPhotos photos={photos} disabled={false} onOpened={()=>{}}/>}
     {visible&&<ChatOwnProductStart photos={photos} disabled={false} scope={scope} member={member} conversation={conversation} onOpened={()=>{}}/>}
     <output aria-label="待转交">{photos.target}</output>
   </>;
