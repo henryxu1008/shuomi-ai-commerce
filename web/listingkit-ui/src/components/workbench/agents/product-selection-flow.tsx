@@ -183,20 +183,9 @@ export function ProductSelectionFlow({
   );
   const factsReady = entry.capabilities.some(c => c.id === "product.selection.inspect" && c.readiness === "AVAILABLE");
   const goalCheck = selectionPrepareSchema.shape.goalSummary.safeParse(goal.trim());
-  const input = () =>
-    selectionInputSchema.parse({
-      contextId: crypto.randomUUID(),
-      candidates: selected.map((i) => ({
-        itemId: i.id,
-        expectedRevision: String(i.revision),
-        originalPublicationId: i.source.publicationId,
-        originalVersion: i.source.version,
-      })),
-    });
-  const matchesFacts = (candidates: SelectionPreparation["input"]["candidates"]) =>
-    !!facts && facts.products.length === candidates.length && candidates.every(c => facts.products.some(p => p.ref.ItemID === c.itemId && p.ref.ItemRevision === c.expectedRevision && p.ref.PublicationID === c.originalPublicationId && p.ref.CatalogVersion === c.originalVersion));
-  const selectedFactsMatch = selected.length >= 2 && matchesFacts(selected.map(i => ({itemId:i.id,expectedRevision:String(i.revision),originalPublicationId:i.source.publicationId,originalVersion:i.source.version})));
-  const preparedFactsMatch = !!saved && matchesFacts(saved.input.candidates);
+  const input = () => selectionInput(selected);
+  const selectedFactsMatch = selected.length >= 2 && matchesFacts(facts, selected.map(candidate));
+  const preparedFactsMatch = !!saved && matchesFacts(facts, saved.input.candidates);
   const preparedModeMatch = !!saved && !!mode.data && saved.prepared.modeRevision === mode.data.revision;
   function savePreparation(value: SelectionPreparation) {
     const raw = JSON.stringify(selectionSavedPreparationSchema.parse(value));
@@ -363,43 +352,9 @@ export function ProductSelectionFlow({
       {abandonedPreparation ? <p role="status">已放弃本页准备 {abandonedPreparation}。不会启动分析，也不会删除已形成的原回执。</p> : null}
       {!saved && !pending.command ? (
         <>
-          <CollectionPicker
-            scope={scope}
-            kind="product"
-            productLayout={productLayout}
-            disabled={locked || selected.length >= 5}
-            isEligible={(item) => item.source.kind !== "shein_us_data"}
-            onSelect={(item) => {
-              if (item.source.kind === "shein_us_data" || selected.some((i) => i.id === item.id)) return;
-              setSelected([...selected, item]);
-              setFacts(undefined);
-            }}
-          />
-          <ul className={productLayout === "grid" ? productGrid.grid : undefined} role="list">
-            {selected.map((i) => (
-              <li key={i.id} className={productLayout === "grid" ? productGrid.card : undefined}>
-                {productLayout === "grid" ? <CollectionProductImage url={i.thumbnailUrl} alt="" /> : null}
-                {i.title || i.source.productKey}
-                <Button
-                  variant="ghost"
-                  disabled={locked}
-                  onClick={() => {
-                    setSelected(selected.filter((p) => p.id !== i.id));
-                    setFacts(undefined);
-                  }}
-                >
-                  移除候选
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <Button
-            variant="outline"
-            disabled={locked || !factsReady || selected.length < 2}
-            onClick={() => void inspect()}
-          >
-            读取事实对比
-          </Button>
+          <SelectionPicker scope={scope} productLayout={productLayout} selected={selected}
+            locked={locked} factsReady={factsReady} inspect={inspect}
+            onChange={(items) => { setSelected(items); setFacts(undefined); }} />
           <label className="mt-4 block">
             本次比较目标
             <Input
@@ -759,7 +714,7 @@ export function FactTable({ inspection, productLayout }: { inspection: Selection
                       p.ref.ProductKey,
                   )}
                   <br />
-                  <Link href={"/workbench/data/mine?item=" + p.ref.ItemID}>
+                  <Link prefetch={false} href={"/workbench/data/mine?item=" + p.ref.ItemID}>
                     原商品 · 版本 {p.ref.CatalogVersion}
                   </Link>
                 </TableHead>
@@ -792,5 +747,138 @@ export function FactTable({ inspection, productLayout }: { inspection: Selection
         </p>
       ))}
     </section>
+  );
+}
+
+function candidate(item: CollectionItem) {
+  return {
+    itemId: item.id,
+    expectedRevision: String(item.revision),
+    originalPublicationId: item.source.publicationId,
+    originalVersion: item.source.version,
+  };
+}
+
+function selectionInput(items: CollectionItem[]) {
+  return selectionInputSchema.parse({
+    contextId: crypto.randomUUID(),
+    candidates: items.map(candidate),
+  });
+}
+
+function matchesFacts(facts: SelectionInspection | undefined, candidates: SelectionPreparation["input"]["candidates"]) {
+  return !!facts && facts.products.length === candidates.length &&
+    candidates.every(c => facts.products.some(p =>
+      p.ref.ItemID === c.itemId && p.ref.ItemRevision === c.expectedRevision &&
+      p.ref.PublicationID === c.originalPublicationId && p.ref.CatalogVersion === c.originalVersion));
+}
+
+function SelectionPicker({ scope, selected, productLayout, locked, factsReady, onChange, inspect }: {
+  scope: ConfigurationScope;
+  selected: CollectionItem[];
+  productLayout?: "grid";
+  locked: boolean;
+  factsReady: boolean;
+  onChange: (items: CollectionItem[]) => void;
+  inspect: () => Promise<void>;
+}) {
+  return (
+    <>
+      <CollectionPicker
+        scope={scope}
+        kind="product"
+        authorizationKey="product-selection"
+        productLayout={productLayout}
+        disabled={locked || selected.length >= 5}
+        isEligible={(item) => item.source.kind !== "shein_us_data"}
+        onSelect={(item) => {
+          if (locked || selected.length >= 5 || item.source.kind === "shein_us_data" || selected.some((i) => i.id === item.id)) return;
+          onChange([...selected, item]);
+        }}
+      />
+      <ul className={productLayout === "grid" ? productGrid.grid : undefined} role="list">
+        {selected.map((i) => (
+          <li key={i.id} className={productLayout === "grid" ? productGrid.card : undefined}>
+            {productLayout === "grid" ? <CollectionProductImage url={i.thumbnailUrl} alt="" /> : null}
+            {i.title || i.source.productKey}
+            <Button
+              variant="ghost"
+              disabled={locked}
+              onClick={() => {
+                onChange(selected.filter((p) => p.id !== i.id));
+              }}
+            >
+              移除候选
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <Button
+        variant="outline"
+        disabled={locked || !factsReady || selected.length < 2}
+        onClick={() => void inspect()}
+      >
+        读取事实对比
+      </Button>
+    </>
+  );
+}
+
+export function SavedProductComparison({ scope }: { scope: ConfigurationScope }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className={styles.panel}>
+      <div className={styles.actions}>
+        <Button variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "收起商品对比" : "比较已保存商品"}
+        </Button>
+        <p>从“我的数据”选 2–5 件商品，核对价格、规格和缺失信息。无需 AI，不消耗点数。</p>
+      </div>
+      {open && <SavedFacts scope={scope} />}
+    </Card>
+  );
+}
+
+function SavedFacts({ scope }: { scope: ConfigurationScope }) {
+  const [selected, setSelected] = useState<CollectionItem[]>([]);
+  const [facts, setFacts] = useState<SelectionInspection>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function inspect() {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setFacts(undefined);
+    setError("");
+    try {
+      const input = selectionInput(selected);
+      const result = await inspectSelection(scope, input, controller.signal);
+      if (controller.signal.aborted) return;
+      if (matchesFacts(result, input.candidates)) setFacts(result);
+      else setError("商品版本已变化，请重新选择商品。");
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setError(e instanceof MarketAPIError && (e.status === 403 || e.status === 401)
+          ? "请确认当前企业的智能体使用权限和商品读取权限。"
+          : "暂时无法比较这些商品，请重新选择或稍后重试。");
+      }
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <SelectionPicker scope={scope} selected={selected} locked={busy} factsReady inspect={inspect}
+        onChange={(items) => { setSelected(items); setFacts(undefined); setError(""); }} />
+      <p role="status">{busy ? "正在读取商品资料…" : "已选 " + selected.length + " 件，最多 5 件。"}</p>
+      {error && <p role="alert">{error}</p>}
+      {facts && <FactTable inspection={facts} />}
+    </>
   );
 }
