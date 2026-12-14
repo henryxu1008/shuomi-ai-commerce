@@ -2,6 +2,7 @@ package listinghttp
 
 import (
 	"context"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"net/http"
 
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
@@ -15,6 +16,18 @@ func handleShopifyChannel(ctx context.Context, app *listingapp.Application, acti
 	scope, err := app.Authorization.Authorize(ctx, permission)
 	if err != nil {
 		return nil, err
+	}
+	if action == "shopify-channel-delivery" {
+		var q struct {
+			SourceID    string                      `json:"sourceId"`
+			StoreID     string                      `json:"storeId"`
+			ReceiptID   string                      `json:"receiptId"`
+			Destination shopify.DeliveryDestination `json:"destination,omitempty"`
+		}
+		if _, e := listingBody(r, &q, false); e != nil {
+			return nil, e
+		}
+		return app.ShopifyChannel.DeliveryPreview(ctx, scope, listingapp.ShopifyChannelInput{SourceID: q.SourceID, StoreID: q.StoreID, ReceiptID: q.ReceiptID}, q.Destination)
 	}
 	var in struct {
 		listingapp.ShopifyChannelInput

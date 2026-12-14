@@ -34,6 +34,7 @@ var (
 type AdminClient struct {
 	http                  *http.Client
 	developmentStoresOnly bool
+	responseVersion       string
 }
 
 func NewAdminClient(transport *http.Client) *AdminClient {
@@ -73,7 +74,7 @@ func (c *AdminClient) query(ctx context.Context, shop, token, document string, v
 	if err != nil {
 		return ErrInvalidRequest
 	}
-	raw, err := postShopify(ctx, c.http, shop, adminPath, token, "application/json", wire, maxAdminResponse)
+	raw, err := postShopifyVersion(ctx, c.http, shop, adminPath, token, "application/json", wire, maxAdminResponse, c.responseVersion)
 	if err != nil {
 		return err
 	}
@@ -89,6 +90,10 @@ func (c *AdminClient) query(ctx context.Context, shop, token, document string, v
 }
 
 func postShopify(ctx context.Context, client *http.Client, shop, path, token, contentType string, wire []byte, limit int64) ([]byte, error) {
+	return postShopifyVersion(ctx, client, shop, path, token, contentType, wire, limit, "")
+}
+
+func postShopifyVersion(ctx context.Context, client *http.Client, shop, path, token, contentType string, wire []byte, limit int64, version string) ([]byte, error) {
 	if client == nil || ctx == nil || ctx.Err() != nil || !shopDomainPattern.MatchString(shop) {
 		return nil, ErrInvalidRequest
 	}
@@ -106,7 +111,7 @@ func postShopify(ctx context.Context, client *http.Client, shop, path, token, co
 		return nil, errAdminResponse
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK || version != "" && (len(resp.Header.Values("X-Shopify-API-Version")) != 1 || resp.Header.Get("X-Shopify-API-Version") != version) {
 		return nil, errAdminResponse
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))

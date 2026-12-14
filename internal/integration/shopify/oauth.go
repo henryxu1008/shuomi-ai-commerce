@@ -231,3 +231,12 @@ func (c *OAuthClient) exchangeOwnerCode(ctx context.Context, proof OwnerCallback
 func writeScope(scope string) bool {
 	return slices.Contains(strings.Split(scope, ","), productWriteScope)
 }
+
+// Preserve the existing combined grant. No market, shipping or inventory write scope.
+func DeliveryPairingScopes() string { return InventoryScopes(true) + ",read_markets,read_shipping" }
+func (c *OAuthClient) DeliveryAuthorizationURL(shop, state string) (string, error) {
+	return c.authorizationURL(shop, state, DeliveryPairingScopes())
+}
+func (c *OAuthClient) ExchangeDeliveryOwnerCode(ctx context.Context, proof OwnerCallback) (OwnerAccessToken, error) {
+	return c.exchangeOwnerCode(ctx, proof, DeliveryPairingScopes())
+}

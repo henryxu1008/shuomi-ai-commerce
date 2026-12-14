@@ -159,7 +159,7 @@ func (a OrganizationExecutionAuthorizer) AuthorizeProductExecution(ctx context.C
 	canWrite := false
 	switch subject.Purpose {
 	case storecenter.ProductPurposeRules, storecenter.ProductPurposeStatus, storecenter.ProductPurposeListingTarget, storecenter.ProductPurposeShopifyDraftRead:
-	case storecenter.ProductPurposePublish, storecenter.ProductPurposeImage, storecenter.ProductPurposeShelfOn, storecenter.ProductPurposeShopifyChannel,
+	case storecenter.ProductPurposePublish, storecenter.ProductPurposeImage, storecenter.ProductPurposeShelfOn, storecenter.ProductPurposeShopifyChannel, storecenter.ProductPurposeShopifyDelivery, storecenter.ProductPurposeShopifyRepair,
 		storecenter.ProductPurposePlannedUpload, storecenter.ProductPurposeShopifyDraftWrite:
 		permissions = append(permissions, collection.PermissionRead, preparation.PermissionManage, preparation.PermissionSubmit)
 		canWrite = true

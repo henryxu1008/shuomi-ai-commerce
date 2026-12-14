@@ -856,7 +856,7 @@ func (s *titleListingStore) Channel(context.Context, storecenter.ProductExecutio
 func (s *titleListingStore) Preview(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string) (storeapp.ShopifyChannelWindow, wire.ChannelPublicationObservation, error) {
 	return s.window, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
-func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string, window storeapp.ShopifyChannelWindow) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
+func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string, window storeapp.ShopifyChannelWindow, _ shopify.DeliveryProof) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
 	if product != "gid://shopify/Product/55" || window.Channel.PublicationID != s.window.Channel.PublicationID || window.Channel.ChannelID != s.window.Channel.ChannelID {
 		return nil, wire.ChannelPublicationObservation{}, errors.New("unexpected isolated shop publication target")
 	}

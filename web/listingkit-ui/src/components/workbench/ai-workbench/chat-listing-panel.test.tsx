@@ -30,7 +30,7 @@ vi.mock("@/lib/api/supply-chain",()=>({
   readSupplyPublicationStatus:fixture.readDraftStatus,
   readSupplySavedTarget:fixture.readTarget,
   readShopifyChannel:fixture.lookup,
-  previewShopifyChannel:vi.fn(),confirmShopifyChannel:fixture.confirm,
+  readShopifyDelivery:async()=>({enabled:false}),previewShopifyChannel:vi.fn(),confirmShopifyChannel:fixture.confirm,
 }));
 vi.mock("@/lib/api/product-title-review-client",()=>({fetchProductTitleProposal:fixture.readReview}));
 vi.mock("@/lib/api/product-collection",()=>({readCollectionItem:()=>Promise.resolve({item:fixture.item})}));

@@ -19,7 +19,7 @@ vi.mock("@/lib/api/workbench-stores",()=>({
 }));
 vi.mock("@/lib/api/supply-chain",()=>({
   listSupplyPreparations:fixture.preparations,listSupplySources:fixture.sources,previewUploadPlan:vi.fn(),readSupplyPreparation:vi.fn(),readUploadPlan:vi.fn(),
-  readSupplyPublication:fixture.existing,previewShopifyChannel:fixture.preview,
+  readSupplyPublication:fixture.existing,readShopifyDelivery:async()=>({enabled:false}),previewShopifyChannel:fixture.preview,
   readSupplyCommand:fixture.readCommand,
   readSupplyTargetRecord:fixture.record,shopifySupplyRules:fixture.rules,supplyInventory:fixture.inventory,
   readSupplySource:fixture.readSource,

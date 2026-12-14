@@ -7,7 +7,23 @@ const previewHash = z.string().regex(/^[0-9a-f]{64}$/);
 const expiresAt = z.iso.datetime({ offset: true });
 const phase = z.enum(["claimed","outcome_unknown","succeeded","failed_definitive","cancelled","not_sent"]).optional();
 export const shopifyChannelBase = z.strictObject({sourceId:collectionID,storeId:collectionID,receiptId:collectionID});
-export const shopifyChannelConfirmation = shopifyChannelBase.extend({previewHash,expiresAt});
+const marketId=z.string().regex(/^gid:\/\/shopify\/Market\/[1-9][0-9]{0,19}$/);
+const destination=z.strictObject({marketId,country:z.string().regex(/^[A-Z]{2}$/)});
+const status=z.enum(["matched","blocked","undetermined"]);
+export const deliveryProof=destination.extend({version:z.literal(1),digest:previewHash});
+export const deliveryQuery=shopifyChannelBase.extend({destination:destination.optional()});
+const rate=z.strictObject({currency:z.string(),price:z.string(),min:z.string(),max:z.string().optional()});
+const rule=z.strictObject({id:z.string(),optionId:z.string(),option:z.string(),origins:z.array(z.string()),collections:z.array(z.string()).nullable(),rates:z.array(rate),freeOver:z.string().optional()});
+export const deliveryView=shopifyChannelBase.extend({
+ enabled:z.boolean(),location:z.string().optional(),checkedAt:z.string().optional(),reason:z.string().optional(),
+ markets:z.array(z.strictObject({id:marketId,name:z.string(),countries:z.array(destination.shape.country),parents:z.array(z.string()).optional(),shipping:z.enum(["enabled","disabled","inherit"])})).optional(),
+ check:z.strictObject({
+   destination,status,reason:z.string().optional(),groups:z.array(rule).optional(),digest:previewHash.optional(),checkout:z.literal("not_tested"),
+   rows:z.array(z.strictObject({sku:z.string(),available:z.number().int().nullable(),status,reason:z.string().optional(),groupId:z.string().optional()})).min(1).max(30),
+ }).optional(),
+});
+export const shopifyPreviewRequest=shopifyChannelBase.extend({delivery:deliveryProof.optional()});
+export const shopifyChannelConfirmation = shopifyPreviewRequest.extend({previewHash,expiresAt});
 export const shopifyChannelRecoveryConfirmation = z.strictObject({previewHash,expiresAt});
 export const shopifyChannelQuery = shopifyChannelBase.extend({publicationId:publicationID.optional()});
 export const shopifyChannelPreview = shopifyChannelConfirmation.extend({
@@ -35,7 +51,8 @@ export const chatListingReferenceVersion = z.strictObject({
 
 export function shopifyChannelRequest(route:string) {
   switch (route) {
-    case "shopify-channel-preview": return shopifyChannelBase;
+    case "shopify-channel-delivery": return deliveryQuery;
+    case "shopify-channel-preview": return shopifyPreviewRequest;
     case "shopify-channel-confirm": return shopifyChannelConfirmation;
     case "shopify-channel-result": return shopifyChannelQuery;
     default: return null;

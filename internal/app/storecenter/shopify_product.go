@@ -24,6 +24,10 @@ func (a *OfficialProductAccess) shopifyMaterial(ctx context.Context, subject sto
 		return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
 	}
 	switch subject.Purpose {
+	case storecenter.ProductPurposeShopifyDelivery, storecenter.ProductPurposeShopifyRepair:
+		if !inventory {
+			return storecenter.ShopifyBinding{}, MerchantBinding{}, ErrProductAccessChanged
+		}
 	case storecenter.ProductPurposeRules, storecenter.ProductPurposePublish, storecenter.ProductPurposeStatus, storecenter.ProductPurposeShopifyChannel,
 		storecenter.ProductPurposeListingTarget, storecenter.ProductPurposeShopifyDraftWrite, storecenter.ProductPurposeShopifyDraftRead:
 	default:

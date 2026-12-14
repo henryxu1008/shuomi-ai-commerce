@@ -50,7 +50,7 @@ func (a *ShopifyConnections) Begin(ctx context.Context, c storecenter.OfficialCo
 	return a.beginPairing(ctx, c, browser, state, "")
 }
 func (a *ShopifyConnections) BeginInventory(ctx context.Context, c storecenter.OfficialConnectionCommand, browser, state, purpose string) (storecenter.OfficialConnectionBegin, error) {
-	if purpose != "inventory" && purpose != "inventory_channel" {
+	if purpose != "inventory" && purpose != "inventory_channel" && purpose != "delivery_channel" {
 		return storecenter.OfficialConnectionBegin{}, storecenter.ErrNotFound
 	}
 	return a.beginPairing(ctx, c, browser, state, purpose)
@@ -70,7 +70,12 @@ func (a *ShopifyConnections) beginPairing(ctx context.Context, c storecenter.Off
 		if purpose == "inventory" {
 			digest = inventoryPairingDigest(owner, state, nil)
 		} else if window := a.channelPairingWindow(ctx, owner, "", now); window != nil {
-			if purpose == "inventory_channel" {
+			if purpose == "delivery_channel" {
+				if window.DeliveryVersion != 1 {
+					return storecenter.OfficialConnectionBegin{}, storecenter.ErrVersionConflict
+				}
+				digest = deliveryPairingDigest(owner, state, *window)
+			} else if purpose == "inventory_channel" {
 				digest = inventoryPairingDigest(owner, state, window)
 			} else {
 				digest = channelPairingDigest(owner, state, *window)
@@ -105,6 +110,9 @@ func (a *ShopifyConnections) Launch(ctx context.Context, key storecenter.Shopify
 	if err != nil {
 		return "", err
 	}
+	if row.DeliveryConsent() {
+		return a.app.OAuth.DeliveryAuthorizationURL(shop, state)
+	}
 	if row.InventoryConsent() {
 		return a.app.OAuth.InventoryAuthorizationURL(shop, state, row.ChannelConsent())
 	}
@@ -136,7 +144,9 @@ func (a *ShopifyConnections) Stage(ctx context.Context, key storecenter.ShopifyP
 		return "", false, err
 	}
 	exchange := a.app.OAuth.ExchangeOwnerCode
-	if row.InventoryConsent() {
+	if row.DeliveryConsent() {
+		exchange = a.app.OAuth.ExchangeDeliveryOwnerCode
+	} else if row.InventoryConsent() {
 		exchange = func(ctx context.Context, proof wire.OwnerCallback) (wire.OwnerAccessToken, error) {
 			return a.app.OAuth.ExchangeInventoryOwnerCode(ctx, proof, row.ChannelConsent())
 		}
@@ -154,7 +164,7 @@ func (a *ShopifyConnections) Stage(ctx context.Context, key storecenter.ShopifyP
 	if err != nil {
 		return "", false, storecenter.ErrOfficialConnectionUnavailable
 	}
-	if row.InventoryConsent() && a.app.Admin.VerifyInventoryInstallation(ctx, installation, token.Value, row.ChannelConsent()) != nil {
+	if row.DeliveryConsent() && a.app.Admin.VerifyDeliveryInstallation(ctx, installation, token.Value) != nil || row.InventoryConsent() && a.app.Admin.VerifyInventoryInstallation(ctx, installation, token.Value, row.ChannelConsent()) != nil {
 		return "", false, storecenter.ErrShopifyOwnerRequired
 	}
 	if window != nil {
@@ -219,7 +229,7 @@ func (a *ShopifyConnections) Confirm(ctx context.Context, key storecenter.Shopif
 	if err != nil || actual != expected {
 		return storecenter.ShopifyBinding{}, storecenter.ErrVersionConflict
 	}
-	if row.InventoryConsent() && a.app.Admin.VerifyInventoryInstallation(ctx, actual, token.Value, row.ChannelConsent()) != nil {
+	if row.DeliveryConsent() && a.app.Admin.VerifyDeliveryInstallation(ctx, actual, token.Value) != nil || row.InventoryConsent() && a.app.Admin.VerifyInventoryInstallation(ctx, actual, token.Value, row.ChannelConsent()) != nil {
 		return storecenter.ShopifyBinding{}, storecenter.ErrShopifyOwnerRequired
 	}
 	if row.ChannelConsent() {
