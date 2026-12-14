@@ -23,24 +23,37 @@ func main() {
 	assessment := flag.Bool("enable-research-assessments", false, "explicitly add only the approved Research assessment table; preserve existing Product facts")
 	priceAlignment := flag.Bool("align-acquisition-price-snapshot", false, "explicit native owner price column alignment; preserve existing tasks and reject execution without frozen prices")
 	featureDatabase := flag.String("confirm-database", "", "exact existing dedicated Product database name for feature initialization")
+	retained := flag.Bool("enable-retained-research", false, "install Data Services and Research on the confirmed retained Product target")
+	inspect := flag.Bool("check-retained-research", false, "only verify retained installation state under the same lock")
+	address := flag.String("expected-server-address", "", "approved PostgreSQL server IP for retained research")
+	port := flag.Int("expected-server-port", 0, "approved PostgreSQL server port for retained research")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var err error
 	var shopifyInstalled bool
 	features := 0
-	for _, enabled := range []bool{*feature, *adoptedDrafts, *completion, *supply, *delivery, *shopifyChannel, *sheinTrial, *assessment, *priceAlignment} {
+	for _, enabled := range []bool{*feature, *adoptedDrafts, *completion, *supply, *delivery, *shopifyChannel, *sheinTrial, *assessment, *priceAlignment, *retained, *inspect} {
 		if enabled {
 			features++
 		}
 	}
 	if flag.NArg() != 0 {
 		err = fmt.Errorf("unexpected positional arguments")
+	} else if !*retained && !*inspect && (*address != "" || *port != 0) {
+		err = fmt.Errorf("server confirmation requires retained research mode")
 	} else if features > 1 {
 		err = fmt.Errorf("feature initialization switches are mutually exclusive")
 	} else if features == 1 {
 		if *confirmed != "" {
 			err = fmt.Errorf("empty-database confirmation cannot be combined with feature initialization")
+		} else if *retained || *inspect {
+			var state string
+			state, err = productsourcing.EnableRetainedResearch(ctx, *manifest, *featureDatabase, *address, *port, *inspect)
+			if err == nil {
+				fmt.Println("Retained research schema:", state)
+				return
+			}
 		} else if *priceAlignment {
 			err = productsourcing.AlignAcquisitionPriceSnapshot(ctx, *manifest, *featureDatabase)
 		} else if *assessment {

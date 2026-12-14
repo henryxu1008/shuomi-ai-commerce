@@ -19,6 +19,14 @@
 
 本节以下原命令仍只适用于fresh安装。37544的保留库缺失模块追加沿[独立专项合同](../../architecture/domains/research/market-research-retained-product-install.md)准备原owner窄增量入口；不能直接重跑以下命令或将其作为修复安装，现场操作仍单独准入。
 
+37544 专项使用原私密 owner 清单，目标为 PostgreSQL 17.2 的 `product_acquisition` 和 `acquisition_owner`。启用 `collections`、`supplyCompletionDrafts`、`supplyChain`、`shopifyChannelTrial`、`imageSets`、`dataServices`，其他可选项关闭。管理员预置两个受限登录角色，独立项目库按[项目中心说明](../../operations/user-guides/project-center.md)准备。现场操作前须确认窗口、原配置、角色及一致性备份和恢复验证。
+
+```powershell
+go run ./cmd/product-acquisition-init --config $PrivateOwnerManifest --confirm-database product_acquisition --expected-server-address $ApprovedServerIP --expected-server-port $ApprovedServerPort --check-retained-research
+```
+
+检查为 `absent` 且操作已获准时，改用互斥的 `--enable-retained-research`。返回 `added` 表示新增，`installed` 表示已完整。提交不明只重跑检查，差异停止，不改写授权或重装。用实际受限连接复核后再单独切换配置。采集关闭时仍保留原密钥和定制路由。回退应用使用原镜像和清单，保留期间写入。
+
 只用于**获授权的全新空业务安装**。三个显式 owner installer 在当前 Product 专用数据库按顺序执行：
 
 1. `internal/integration/persistence/dataservice.InstallSchema`：credentials、commands、quota 三表。
