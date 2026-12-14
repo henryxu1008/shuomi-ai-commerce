@@ -418,7 +418,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
+	guardCfg := GuardConfig{operation: input.Operation, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,

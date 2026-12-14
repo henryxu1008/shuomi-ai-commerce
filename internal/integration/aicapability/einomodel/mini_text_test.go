@@ -47,6 +47,7 @@ func TestOpenAIMiniTextUsesBoundedOfficialWireForChatAndContent(t *testing.T) {
 			require.Equal(t, 1, sends)
 			require.NotNil(t, out.Usage.BillableUsage)
 			require.NotContains(t, wire, "max_tokens")
+			require.NotContains(t, wire, "response_format")
 			require.JSONEq(t, fmt.Sprint(p.MaximumCompletionTokens), string(wire["max_completion_tokens"]))
 			require.JSONEq(t, `"none"`, string(wire["reasoning_effort"]))
 			require.JSONEq(t, `"default"`, string(wire["service_tier"]))
@@ -148,7 +149,7 @@ func TestOpenAIMiniTextCannotBorrowAnotherPurposeOrProvider(t *testing.T) {
 
 func TestOpenAIMiniTextRejectsUnboundedOrExtraWire(t *testing.T) {
 	base := `{"model":"gpt-5.4-mini-2026-03-17","messages":[{"role":"system","content":"system"},{"role":"user","content":"prompt"}],"max_completion_tokens":512,"reasoning_effort":"none","service_tier":"default","n":1,"store":false}`
-	require.True(t, validBoundedOpenAITextWire([]byte(base), aicapability.SingleImageMiniModel, 512))
+	require.True(t, validBoundedOpenAITextWire([]byte(base), aicapability.SingleImageMiniModel, 512, false))
 	for name, changed := range map[string]string{
 		"other model":  strings.Replace(base, "gpt-5.4-mini-2026-03-17", "gpt-5.4-mini", 1),
 		"old limit":    strings.Replace(base, "max_completion_tokens", "max_tokens", 1),
@@ -159,7 +160,7 @@ func TestOpenAIMiniTextRejectsUnboundedOrExtraWire(t *testing.T) {
 		"duplicate":    strings.Replace(base, `"store":false`, `"store":false,"n":1`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.False(t, validBoundedOpenAITextWire([]byte(changed), aicapability.SingleImageMiniModel, 512))
+			require.False(t, validBoundedOpenAITextWire([]byte(changed), aicapability.SingleImageMiniModel, 512, false))
 		})
 	}
 }
@@ -347,4 +348,31 @@ func TestOwnedDecisionRoutes(t *testing.T) {
 			require.False(t, ValidRouteShape(x, tc.op))
 		}
 	}
+}
+
+func TestOwnedDecisionWireFormatIsPurposeBound(t *testing.T) {
+	const base = `{"model":"gpt-5.4-mini-2026-03-17","messages":[{"role":"system","content":"Return JSON"},{"role":"user","content":"prompt"}],"max_completion_tokens":512,"reasoning_effort":"none","service_tier":"default","n":1,"store":false}`
+	with := func(f string) []byte { return []byte(strings.TrimSuffix(base, "}") + `,"response_format":` + f + "}") }
+	good := with(`{"type":"json_object"}`)
+	cfg := GuardConfig{Adapter: AdapterOpenAICompatible, Endpoint: TitlePilotOpenAIEndpoint, ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel, AdapterPolicyVersion: OpenAIMiniTextAdapterPolicy, MaximumOutputTokens: 512, UsageOnly: true}
+	for _, op := range []aicapability.Operation{aicapability.OperationProductSelectionDecision, aicapability.OperationProductResearchDecision} {
+		cfg.operation = op
+		require.True(t, validWire(good, cfg))
+		require.False(t, validWire([]byte(base), cfg))
+		for _, wrong := range []string{`null`, `{}`, `{"type":"text"}`, `{"type":"json_schema"}`, `{"type":"json_object","other":true}`, `{"type":"json_object","type":"json_object"}`, `{"type":"json_object"},"response_format":{"type":"json_object"}`} {
+			require.False(t, validWire(with(wrong), cfg), wrong)
+		}
+	}
+	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision} {
+		cfg.operation = op
+		require.True(t, validWire([]byte(base), cfg))
+		require.False(t, validWire(good, cfg))
+		require.False(t, validWire(with("null"), cfg))
+	}
+	cfg.operation = aicapability.OperationProductSelectionDecision
+	cfg.UsageOnly = false
+	require.False(t, validWire(good, cfg))
+	cfg.UsageOnly = true
+	cfg.AdapterPolicyVersion = RegisteredCompatibleMiniPolicy
+	require.False(t, validWire(good, cfg))
 }

@@ -48,6 +48,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -500,13 +501,18 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			rehearsal.reply(w, r)
 			return
 		}
-		if !ownedDecision && (mode == "research" || mode == "selection") {
+		if mode == "research" || mode == "selection" {
 			raw, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			var request map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(raw, &request))
-			require.Equal(t, "false", string(request["enable_thinking"]))
-			require.JSONEq(t, `"deepseek-v4.1-flash"`, string(request["model"]))
+			if ownedDecision {
+				assert.JSONEq(t, `{"type":"json_object"}`, string(request["response_format"]), "official owned %s", mode)
+			} else {
+				require.NotContains(t, request, "response_format")
+				require.Equal(t, "false", string(request["enable_thinking"]))
+				require.JSONEq(t, `"deepseek-v4.1-flash"`, string(request["model"]))
+			}
 			r.Body = io.NopCloser(strings.NewReader(string(raw)))
 		}
 		if withSkill {
@@ -633,6 +639,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			}
 			require.Len(t, disclosure.Products, 2, "proposal must cite the actual tool disclosure")
 			proposal := selection.Proposal{Overview: "根据已保存资料，先核实完整成本", RecommendedItemID: disclosure.Products[0].Ref.ItemID, Assessments: []selection.Assessment{{ItemID: disclosure.Products[0].Ref.ItemID, Advice: "先核实今日供货条件", EvidenceIDs: []string{disclosure.Products[0].Facts[0].ID}}}}
+			if failure == "cross-evidence" {
+				proposal.Assessments[0].EvidenceIDs[0] = disclosure.Products[1].Facts[0].ID
+			}
 			action, err := json.Marshal(agent.Action{Kind: "propose", DomainProposal: &agent.DomainProposal{Kind: agentconfig.SelectionProposalKind, Payload: mustSelectionJSON(t, proposal)}})
 			require.NoError(t, err)
 			content = string(action)
@@ -793,6 +802,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		if googleTitle {
 			googleTitleFixtureReply(t, w, content)
 			return
+		}
+		if failure == "malformed" && step == 2 {
+			content = `{"Kind":"propose",`
 		}
 		if failure == "invalid" && step == 2 {
 			content = "{}"
@@ -1979,7 +1991,7 @@ func credentialcmdForFixture(f httpModelFixture) credential.Command {
 }
 
 func TestOwnedDecisionHTTP(t *testing.T) {
-	for _, mode := range []string{"owned selection", "owned research", "owned selection/unknown", "owned selection/invalid", "owned selection/terminal", "owned selection/claim"} {
+	for _, mode := range []string{"owned selection", "owned research", "owned selection/unknown", "owned selection/invalid", "owned selection/malformed", "owned selection/cross-evidence", "owned selection/terminal", "owned selection/claim"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }

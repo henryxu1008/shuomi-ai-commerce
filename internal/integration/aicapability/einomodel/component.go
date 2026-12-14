@@ -128,9 +128,13 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 				MaxTokens: &maxTokens, HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false}})
 		}
 		if cfg.AdapterPolicyVersion == aicapability.SingleImageMiniAdapterPolicy || cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy || cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
+			var format *openaimodel.ChatCompletionResponseFormat
+			if guard.cfg.ownedDecisionJSON() {
+				format = &openaimodel.ChatCompletionResponseFormat{Type: openaimodel.ChatCompletionResponseFormatTypeJSONObject}
+			}
 			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{
 				APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID,
-				MaxCompletionTokens: &maxTokens, ReasoningEffort: openaimodel.ReasoningEffortLevel("none"),
+				MaxCompletionTokens: &maxTokens, ResponseFormat: format, ReasoningEffort: openaimodel.ReasoningEffortLevel("none"),
 				HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false, "service_tier": "default"},
 			})
 		}
@@ -154,6 +158,7 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 }
 
 type GuardConfig struct {
+	operation            aicapability.Operation
 	estimatedSettlement  bool
 	directSettlement     bool
 	ProductPlanning      bool
@@ -611,6 +616,12 @@ func (g *GuardedClient) matchesWire(req *http.Request, body []byte) bool {
 		responseWireDigest(body) == *digest && validNativeProductContentWire(body, g.cfg.ModelID, g.cfg.MaximumOutputTokens)
 }
 
+// Use only the authorized operation. The prompt and client cannot choose a format.
+func (cfg GuardConfig) ownedDecisionJSON() bool {
+	return cfg.UsageOnly && cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy &&
+		(cfg.operation == aicapability.OperationProductSelectionDecision || cfg.operation == aicapability.OperationProductResearchDecision)
+}
+
 func validWire(raw []byte, cfg GuardConfig) bool {
 	if cfg.Adapter == AdapterGRSaiGenerateContent {
 		return validGRSaiProductVisionWire(raw, cfg)
@@ -619,7 +630,7 @@ func validWire(raw []byte, cfg GuardConfig) bool {
 		return validResponsesTextWire(raw, cfg)
 	}
 	if cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
-		return validBoundedOpenAITextWire(raw, cfg.ModelID, cfg.MaximumOutputTokens)
+		return validBoundedOpenAITextWire(raw, cfg.ModelID, cfg.MaximumOutputTokens, cfg.ownedDecisionJSON())
 	}
 	if cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy {
 		return validTitlePilotWire(raw, cfg.ModelID)
