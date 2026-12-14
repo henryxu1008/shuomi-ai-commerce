@@ -311,6 +311,9 @@ func (e *Executor) GenerateWithGate(ctx context.Context, input aicapability.Text
 // before resource reservation. Both gates must be bounded and side-effect free.
 func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.TextInputIdentity, expected aicapability.TextQuote,
 	validate func(string) error, beforeReserve func(context.Context) error, beforeSend func(context.Context) (func(), error)) (TextOutput, error) {
+	if input.IntakeProposal() && (validate == nil || beforeSend == nil || e.BaseTransport == nil) {
+		return TextOutput{}, ErrNotDispatched
+	}
 	if input.Operation == aicapability.OperationProductImagePlanning && (validate == nil || beforeReserve == nil || beforeSend == nil) {
 		return TextOutput{}, ErrNotDispatched
 	}
@@ -325,7 +328,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, ErrNotDispatched
 	}
 	if len(input.Images) != 0 {
-		if !aicapability.ValidMultiImageInput(input.Operation, input.Images) || len(input.Images) != len(input.ImageContents) {
+		if !(aicapability.ValidMultiImageInput(input.Operation, input.Images) || input.IntakeProposal() && aicapability.ValidChatImages(input.Images)) || len(input.Images) != len(input.ImageContents) {
 			return TextOutput{}, ErrNotDispatched
 		}
 		input.Images = append([]aicapability.SingleImageInput(nil), input.Images...)
@@ -437,7 +440,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	if input.Image != nil {
 		guardCfg.SingleImage = &SingleImageRequest{Image: *input.Image, System: input.System, Prompt: input.Prompt}
-	} else if aicapability.MultiImageTextOperation(input.Operation) {
+	} else if aicapability.MultiImageTextOperation(input.Operation) || input.IntakeProposal() {
 		guardCfg.chatImages = &chatImageRequest{Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
 	} else if input.Operation == aicapability.OperationOwnProductIntake {
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
@@ -551,6 +554,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	if sharedClaimer == nil {
 		acquired, err := e.Ledger.ClaimInvocation(ctx, record)
+
 		if err != nil || !acquired {
 			category := "existing"
 			if err != nil {

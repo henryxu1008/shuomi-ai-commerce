@@ -571,6 +571,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes", authz.PermissionWorkbenchChatUse, "own-intake-open", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id", authz.PermissionWorkbenchChatRead, "own-intake-read", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id", authz.PermissionWorkbenchChatUse, "own-intake-save", 2 * time.Minute},
+		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/proposal", authz.PermissionWorkbenchChatUse, "own-intake-proposal", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/continue", authz.PermissionWorkbenchChatUse, "own-intake-continue", 2 * time.Minute},
 		{"PATCH", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatUse, "listing-reference", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/recheck", authz.PermissionWorkbenchChatUse, "listing-recheck", 15 * time.Second},
@@ -669,7 +670,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.listingReference(c, ctx, scope)
 				case "listing-recheck":
 					a.openStoppedShopifyRecheck(c, ctx, scope)
-				case "own-intake-open", "own-intake-read", "own-intake-save", "own-intake-continue":
+				case "own-intake-open", "own-intake-read", "own-intake-proposal", "own-intake-save", "own-intake-continue":
 					a.ownProductIntake(c, ctx, scope, spec.action)
 				case "message-listing", "message-listing-bind", "message-listing-action":
 					a.messageListing(c, ctx, scope, spec.action)

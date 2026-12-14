@@ -329,6 +329,9 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if p.PromptVersion == aicapability.IntakeProposalPrompt || p.OutputSchemaVersion == aicapability.IntakeProposalOutput {
+		return operation == aicapability.OperationOwnProductIntake && p.IntakeProposalProfile() && p.EndpointIdentityDigest == EndpointIdentityDigest(TitlePilotOpenAIEndpoint) && credential.IsRegisteredConnection(p.ConnectionID)
+	}
 	if agentconfig.SellingPointFactsAction(p.OutputSchemaVersion) &&
 		(operation != aicapability.OperationProductContentDecision || !agentconfig.ContentSellingPointFactsProfile(p)) {
 		return false
@@ -458,7 +461,7 @@ var _ interface {
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		return credential.IsRegisteredConnection(p.ConnectionID) &&
-			(p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
+			(p.IntakeProposalProfile() || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
 				p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy && p.UsageMappingVersion == "openai-text-v1") &&
 			p.Validate() == nil && ValidRouteShape(p, operation)
 	}

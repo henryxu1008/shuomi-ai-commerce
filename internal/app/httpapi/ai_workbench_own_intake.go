@@ -18,16 +18,18 @@ import (
 var errOwnIntakeInputRejected = errors.New("workbench own product input rejected before save")
 
 type ownIntakeInput struct {
-	Command json.RawMessage             `json:"command"`
-	Images  []collection.OwnIntakeImage `json:"images"`
+	DraftRevision int64                       `json:"draftRevision,omitempty"`
+	Command       json.RawMessage             `json:"command"`
+	Images        []collection.OwnIntakeImage `json:"images"`
 }
 
 type ownIntakeView struct {
-	State     string `json:"state"`
-	MessageID string `json:"messageId"`
-	Key       string `json:"key,omitempty"`
-	ItemID    string `json:"itemId,omitempty"`
-	Title     string `json:"title,omitempty"`
+	Draft     *proposalView `json:"draft,omitempty"`
+	State     string        `json:"state"`
+	MessageID string        `json:"messageId"`
+	Key       string        `json:"key,omitempty"`
+	ItemID    string        `json:"itemId,omitempty"`
+	Title     string        `json:"title,omitempty"`
 }
 
 func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, action string) {
@@ -92,6 +94,8 @@ func (a *aiWorkbenchApplication) runOwnIntake(c *gin.Context, ctx context.Contex
 			return ownIntakeView{}, err
 		}
 		return ownIntakeView{State: "editing", MessageID: id}, nil
+	case "own-intake-proposal":
+		return a.writeProposal(c, ctx, workstore.OwnDraftCard{Scope: scope, Member: member, Conversation: conversation, Message: message})
 	case "own-intake-save":
 		return a.freezeAndSaveOwnIntake(c, ctx, scope, conversation, message, member)
 	case "own-intake-continue":
@@ -116,7 +120,19 @@ func (a *aiWorkbenchApplication) runOwnIntake(c *gin.Context, ctx context.Contex
 		if err != nil {
 			return ownIntakeView{}, err
 		}
-		return a.projectOwnIntake(ctx, message, record)
+		view, err := a.projectOwnIntake(ctx, message, record)
+		card := workstore.OwnDraftCard{Scope: scope, Member: member, Conversation: conversation, Message: message}
+		if err == nil && record == nil {
+			if a.canPropose(ctx, card) {
+				view.Draft, err = a.projectProposal(ctx, card)
+			} else if existing, e := a.store.HasOwnDraft(ctx, card); e != nil || existing {
+				if e != nil {
+					return ownIntakeView{}, e
+				}
+				view.State = "draft_unavailable"
+			}
+		}
+		return view, err
 	}
 }
 
@@ -142,8 +158,8 @@ func (a *aiWorkbenchApplication) freezeAndSaveOwnIntake(c *gin.Context, ctx cont
 	if err != nil {
 		return ownIntakeView{}, aiworkbench.ErrInvalid
 	}
-	record, first, err := a.store.FreezeOwnIntake(ctx, scope, conversation, message, member,
-		workstore.OwnIntakeRecord{Key: key, InputHash: digest, Input: string(raw)})
+	record, first, err := a.store.FreezeOwnIntakeRevision(ctx, scope, conversation, message, member,
+		workstore.OwnIntakeRecord{Key: key, InputHash: digest, Input: string(raw)}, input.DraftRevision)
 	if err != nil {
 		return ownIntakeView{}, err
 	}

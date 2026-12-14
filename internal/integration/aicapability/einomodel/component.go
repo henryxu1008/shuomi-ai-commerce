@@ -347,8 +347,9 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		cfg.chatImages = &frozen
 	} else if cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy {
 		if cfg.chatImages == nil || cfg.SingleImage != nil || cfg.visionText != nil || cfg.Endpoint != TitlePilotOpenAIEndpoint ||
-			cfg.UsageOnly || cfg.BillingUsageVersion != "openai-text-v1" || cfg.chatImages.System == "" || cfg.chatImages.Prompt == "" ||
-			!aicapability.ValidMultiImageInput(cfg.chatImages.Operation, cfg.chatImages.Images) {
+			cfg.BillingUsageVersion != "openai-text-v1" || cfg.chatImages.System == "" || cfg.chatImages.Prompt == "" ||
+			cfg.UsageOnly && (cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || !aicapability.ValidChatImages(cfg.chatImages.Images)) ||
+			!cfg.UsageOnly && !aicapability.ValidMultiImageInput(cfg.chatImages.Operation, cfg.chatImages.Images) {
 			return nil, ErrInvalid
 		}
 		frozen := *cfg.chatImages

@@ -38,6 +38,23 @@ const (
 	GRSaiPublicProductImageAdapterPolicy = "grsai-gemini-public-product-vision-v1"
 )
 
+const (
+	IntakeProposalPrompt = "chat-own-intake-evidence-v1"
+	IntakeProposalOutput = "own-product-intake-proposal-v1"
+)
+
+// Reuse the bounded OpenAI image transport, never the Chat purpose grant.
+func (p ModelProfile) IntakeProposalProfile() bool {
+	return p.BillingMode == ModelUsageOnly && p.AdapterPolicyVersion == ChatImageAdapterPolicy &&
+		p.PromptVersion == IntakeProposalPrompt && p.OutputSchemaVersion == IntakeProposalOutput &&
+		p.ProviderID == "openai" && p.ModelID == SingleImageMiniModel && p.UsageMappingVersion == "openai-text-v1" &&
+		p.MaximumInputBytes <= MaximumChatImageWire && p.MaximumPromptTokens > SingleImagePromptTokenBound &&
+		p.MaximumPromptTokens+p.MaximumCompletionTokens <= chatImageModelContext && p.Validate() == nil
+}
+func (in TextInputIdentity) IntakeProposal() bool {
+	return in.Operation == OperationOwnProductIntake && in.Profile.IntakeProposalProfile()
+}
+
 // ValidChatImages applies the group limit without relaxing any single image limit.
 // Position matters: the caller must preserve the slice in the quote and on the wire.
 func ValidChatImages(images []SingleImageInput) bool {

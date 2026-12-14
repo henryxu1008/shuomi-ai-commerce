@@ -35,6 +35,7 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
+	intakeProposal          *isolatedIntakeProposal
 	listingReferences       bool
 	ChatImages              *ChatImageStorage
 	Search                  *websearch.Service
@@ -67,6 +68,7 @@ type AIWorkbenchDependencies struct {
 
 type aiWorkbenchApplication struct {
 	imageRuntime           *fullImageApplication
+	proposals              *chatProposalService
 	ownIntake              *collection.Service
 	listingReferences      bool
 	messageListings        *messageListingDependencies

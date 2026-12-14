@@ -10,6 +10,7 @@ import (
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	podhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/pod/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/scheduledreport"
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	billinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing/httpapi"
@@ -1440,6 +1441,16 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if chatConfig.OwnProductIntakeEnabled && supplied.collectionSourceMedia != nil && planCollections != nil &&
 			workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
 			projectChat.ownIntake = planCollections
+			if chatConfig.intakeProposal != nil {
+				authority, e := collection.NewContextAuthorizer(&productReviewLiveOrganizationAccess{resolver: workbench.authDependencies.organizationResolver, now: time.Now}, authorizer)
+				if e != nil {
+					return nil, e
+				}
+				source := productsourcing.SourceMedia{Storage: supplied.collectionSourceMedia.Storage, Authorization: authority, TrialURLs: supplied.collectionSourceMedia.TrialURLs}
+				if e = projectChat.installIntakeProposal(chatConfig.intakeProposal, source.ReadOwnIntake); e != nil {
+					return nil, e
+				}
+			}
 		}
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			modelPointRecovery = projectChat.storeRoute.Gateway.(*workbenchStoreRouter).points.RecoverDue

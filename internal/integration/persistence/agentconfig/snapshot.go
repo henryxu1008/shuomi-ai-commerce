@@ -20,7 +20,7 @@ func validTextConfigurationRequest(id string, request agent.Request) bool {
 		return false
 	}
 	if id == agentconfig.OwnIntakeAgentID {
-		return agentconfig.OwnIntakeRequest(request)
+		return agentconfig.OwnIntakeRequest(request) || agentconfig.IntakeProposalRequest(request)
 	}
 	if request.Binding.ContextKind == agent.OwnProductIntakeContextKind {
 		return false
@@ -215,6 +215,9 @@ func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
 		request.PromptVersion = agentconfig.TitlePromptVersion
 		return validTextConfigurationRequest(v.AgentID, request)
 	}
+	if v.AgentID == agentconfig.OwnIntakeAgentID && (v.Request.PromptVersion != v.ExecutionModelProfile.PromptVersion || v.Template != nil || v.ImageAnalysis != nil) {
+		return false
+	}
 	if !validProjectSellingPointsConfiguration(v.AgentID, v.Request, v.ExecutionModelProfile, v.KnowledgeBaseID, v.Template) {
 		return false
 	}
@@ -232,7 +235,7 @@ func validStoredTextConfiguration(v agentconfig.Snapshot) bool {
 	return validTextConfigurationRequest(v.AgentID, request)
 }
 func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentconfig.Snapshot, error) {
-	if c.AgentID == agentconfig.OwnIntakeAgentID && (c.ImageAnalysis != nil || c.Template != nil || !validOwnIntakeConfiguration(c.AgentVersion, c.KnowledgeBaseID, c.ExecutionModelProfile)) {
+	if c.AgentID == agentconfig.OwnIntakeAgentID && (c.ImageAnalysis != nil || c.Template != nil || c.Request.PromptVersion != c.ExecutionModelProfile.PromptVersion || !validOwnIntakeConfiguration(c.AgentVersion, c.KnowledgeBaseID, c.ExecutionModelProfile)) {
 		return agentconfig.Snapshot{}, agentconfig.ErrInvalid
 	}
 	if c.ImageAnalysis != nil {
@@ -490,7 +493,7 @@ func validMaterialsTextConfiguration(id, version, knowledge string, profile aica
 }
 
 func validOwnIntakeConfiguration(version, knowledge string, profile aicapability.ModelProfile) bool {
-	return version == agentconfig.OwnIntakeAgentVersion && knowledge == "" && agentconfig.OwnIntakeProfile(profile)
+	return version == agentconfig.OwnIntakeAgentVersion && knowledge == "" && (agentconfig.OwnIntakeProfile(profile) || profile.IntakeProposalProfile())
 }
 
 func validSelectionTextProfile(p aicapability.ModelProfile) bool {

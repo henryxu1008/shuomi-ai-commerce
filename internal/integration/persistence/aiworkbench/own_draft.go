@@ -1,0 +1,211 @@
+package aiworkbenchpersistence
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"gorm.io/gorm"
+)
+
+// Only the explicit Workbench schema preparer calls this. Existing manual-only
+// installations do not need to install proposal storage to keep saving.
+func InstallOwnDrafts(db *gorm.DB) error {
+	raw, err := schemaFiles.ReadFile("own_draft.sql")
+	if err != nil {
+		return err
+	}
+	return db.Exec(string(raw)).Error
+}
+
+type OwnDraftCard struct {
+	Scope                         aiworkbench.Scope
+	Conversation, Message, Member string
+}
+
+type OwnDraftAction struct {
+	Key, Kind                        string
+	Expected                         int64
+	CommandHash, ModelHash, SaveHash string
+	// Data is the recoverable working copy. Receipt records only the exact
+	// adoption choices and original Run reference, never the model output.
+	Data, Receipt string
+}
+
+type OwnDraft struct {
+	OwnDraftAction          `gorm:"embedded"`
+	Revision, ModelRevision int64
+	Request                 string
+	MemberID                string
+}
+
+func (c OwnDraftCard) valid() bool {
+	return validScope(c.Scope) && validKey(c.Message) && validKey(c.Conversation) && c.Member != "" && len(c.Member) <= 128
+}
+
+const draftTable = "ai_workbench.own_product_intake_draft_revisions"
+
+func readDraft(db *gorm.DB, c OwnDraftCard, key string) (OwnDraft, error) {
+	var row OwnDraft
+	q := db.Table(draftTable).Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND message_id=?", c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message)
+	if key != "" {
+		q = q.Where("key=?", key)
+	}
+	if err := q.Order("revision DESC").Limit(1).Find(&row).Error; err != nil {
+		return OwnDraft{}, unavailable(err)
+	}
+	if row.Revision != 0 && row.MemberID != c.Member {
+		return OwnDraft{}, aiworkbench.ErrNotFound
+	}
+	return row, nil
+}
+
+func (s *Store) HasOwnDraft(ctx context.Context, c OwnDraftCard) (bool, error) {
+	if !c.valid() {
+		return false, aiworkbench.ErrInvalid
+	}
+	db := s.db.WithContext(ctx)
+	var installed bool
+	if err := db.Raw("SELECT to_regclass(?) IS NOT NULL", draftTable).Scan(&installed).Error; err != nil {
+		return false, unavailable(err)
+	}
+	if !installed {
+		return false, nil
+	}
+	d, err := readDraft(db, c, "")
+	return d.Revision > 0, err
+}
+
+func (s *Store) OwnDraft(ctx context.Context, c OwnDraftCard) (OwnDraft, error) {
+	if !c.valid() {
+		return OwnDraft{}, aiworkbench.ErrInvalid
+	}
+	db := s.db.WithContext(ctx)
+	if err := verifyOwnIntakeMessage(db, c.Scope, c.Conversation, c.Message); err != nil {
+		return OwnDraft{}, err
+	}
+	return readDraft(db, c, "")
+}
+
+func (s *Store) OwnDraftByKey(ctx context.Context, c OwnDraftCard, key string) (OwnDraft, error) {
+	if !c.valid() || !validKey(key) {
+		return OwnDraft{}, aiworkbench.ErrInvalid
+	}
+	return readDraft(s.db.WithContext(ctx), c, key)
+}
+
+func validDraftHash(h string) bool {
+	if len(h) != 64 {
+		return false
+	}
+	raw, err := hex.DecodeString(h)
+	return err == nil && hex.EncodeToString(raw) == h
+}
+
+// Only the transaction winning the claim may start a Run. A missing Run is
+// not evidence of a failed dispatch, even if a reader arrives immediately.
+func (s *Store) AppendOwnDraft(ctx context.Context, c OwnDraftCard, in OwnDraftAction) (OwnDraft, bool, error) {
+	if !c.valid() || !validKey(in.Key) || in.Expected < 0 || !validDraftHash(in.CommandHash) || !validDraftHash(in.ModelHash) || in.SaveHash != "" && !validDraftHash(in.SaveHash) ||
+		len(in.Data) < 2 || len(in.Data) > MaxOwnIntakeBytes || in.Data[0] != '{' || !json.Valid([]byte(in.Data)) || len(in.Receipt) > 16384 ||
+		(in.Kind == "adopt") != (in.Receipt != "") {
+		return OwnDraft{}, false, aiworkbench.ErrInvalid
+	}
+	var out OwnDraft
+	var inserted bool
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := s.lockOwnIntakeConversation(tx, c.Scope, c.Conversation); err != nil {
+			return err
+		}
+		if err := verifyOwnIntakeMessage(tx, c.Scope, c.Conversation, c.Message); err != nil {
+			return err
+		}
+		existing, err := readDraft(tx, c, in.Key)
+		if err != nil {
+			return err
+		}
+		if existing.Revision != 0 {
+			if existing.OwnDraftAction != in {
+				return aiworkbench.ErrIdempotencyConflict
+			}
+			out = existing
+			return nil
+		}
+		frozen, err := readOwnIntakeRecord(tx, c.Scope, c.Conversation, c.Message, c.Member)
+		if err != nil {
+			return err
+		}
+		if frozen != nil {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		prev, err := readDraft(tx, c, "")
+		if err != nil {
+			return err
+		}
+		if prev.Revision != in.Expected {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		out = OwnDraft{OwnDraftAction: in, Revision: prev.Revision + 1, MemberID: c.Member, ModelRevision: prev.ModelRevision, Request: prev.Request}
+		if prev.ModelHash != in.ModelHash {
+			out.ModelRevision = out.Revision
+			// A -> B -> A must resume the original attempt, including UNKNOWN.
+			var prior OwnDraft
+			if err := tx.Table(draftTable).Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND message_id=? AND member_id=? AND kind='claim' AND model_hash=?", c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, in.ModelHash).Limit(1).Find(&prior).Error; err != nil {
+				return unavailable(err)
+			}
+			out.Request = prior.Request
+			if prior.Revision > 0 {
+				out.ModelRevision = prior.ModelRevision
+			}
+		}
+		switch in.Kind {
+		case "claim":
+			if prev.ModelHash != in.ModelHash || out.Request != "" || in.Data != prev.Data {
+				return aiworkbench.ErrIdempotencyConflict
+			}
+			out.Request = in.Key
+		case "adopt":
+			if out.Request == "" {
+				return aiworkbench.ErrIdempotencyConflict
+			}
+		case "edit", "reference":
+		default:
+			return aiworkbench.ErrInvalid
+		}
+		res := tx.Exec(`INSERT INTO ai_workbench.own_product_intake_draft_revisions
+ (organization_id,owner_user_id,conversation_id,message_id,member_id,revision,expected,key,kind,command_hash,model_hash,model_revision,request,save_hash,data,receipt)
+ VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, out.Revision, in.Expected, in.Key, in.Kind, in.CommandHash, in.ModelHash, out.ModelRevision, out.Request, in.SaveHash, in.Data, in.Receipt)
+		if res.Error != nil {
+			return unavailable(res.Error)
+		}
+		if res.RowsAffected != 1 {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		inserted = true
+		return nil
+	})
+	return out, inserted && err == nil, err
+}
+
+// Called under the same conversation lock as a draft append. Optional schema
+// absence can only occur on installations that have never enabled drafts.
+func checkDraftFreeze(tx *gorm.DB, c OwnDraftCard, expected int64, hash string) error {
+	var installed bool
+	if err := tx.Raw("SELECT to_regclass(?) IS NOT NULL", draftTable).Scan(&installed).Error; err != nil {
+		return unavailable(err)
+	}
+	if !installed {
+		if expected != 0 {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		return nil
+	}
+	latest, err := readDraft(tx, c, "")
+	if err != nil {
+		return err
+	}
+	if latest.Revision != expected || expected > 0 && latest.SaveHash != hash {
+		return aiworkbench.ErrIdempotencyConflict
+	}
+	return nil
+}

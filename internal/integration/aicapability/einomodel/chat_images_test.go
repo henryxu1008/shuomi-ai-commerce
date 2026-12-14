@@ -55,6 +55,106 @@ func budgetedChatImageExecution(t *testing.T, output int64) (aicapability.TextIn
 	return in, q
 }
 
+func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
+	for _, kind := range []string{"ok", "invalid", "zero", "unknown", "rotated", "wrong-bytes"} {
+		t.Run(kind, func(t *testing.T) {
+			in := chatImageExecutionInput(t)
+			in.Operation = aicapability.OperationOwnProductIntake
+			in.AgentRunID = "intake-run"
+			in.Profile.BillingMode = aicapability.ModelUsageOnly
+			p := &in.Profile
+			p.ClientName = aicapability.ScopedCommandID("um-", "test", "org-1", "user-1", "owned")
+			p.ConnectionID = aicapability.ScopedCommandID("uc-", "test", "org-1", "user-1", "owned")
+			p.Currency, p.CostPricingVersion = "", ""
+			p.InputMicrosPerMillion, p.OutputMicrosPerMillion, p.ImagePromptTokenEstimate = 0, 0, 0
+			p.OfficialTariff = aicapability.OfficialModelTariff{}
+			p.PromptVersion, p.OutputSchemaVersion = "chat-own-intake-evidence-v1", "own-product-intake-proposal-v1"
+			q, e := aicapability.QuoteText(in)
+			require.NoError(t, e)
+			require.True(t, ValidRouteProfile(*p, in.Operation))
+			for _, wrong := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatImages, aicapability.OperationProductImagePlanning, aicapability.OperationAIWorkbenchChatPlan} {
+				require.False(t, ValidRouteProfile(*p, wrong))
+			}
+			invalid := in
+			invalid.Profile.PromptVersion = aicapability.ChatImagePromptVersion
+			_, err := aicapability.QuoteText(invalid)
+			require.Error(t, err)
+			invalid = in
+			invalid.Images = nil
+			invalid.ImageContents = nil
+			_, err = aicapability.QuoteText(invalid)
+			require.Error(t, err)
+			current := *p
+			ledger := &recordingLedger{}
+			sends := 0
+			executor := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+				return QualifiedRoute{Profile: current, Endpoint: TitlePilotOpenAIEndpoint, APIKey: "synthetic"}, nil
+			},
+				Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil },
+				AuthorizeInvocation: func(_ context.Context, r aicapability.InvocationRecord) error {
+					require.Equal(t, in.Operation, r.Operation)
+					if kind == "rotated" {
+						current.CredentialVersion = "rotated"
+					}
+					return nil
+				},
+				BaseTransport: managedFixtureTransport(func(req *http.Request) (*http.Response, error) {
+					sends++
+					raw, _ := io.ReadAll(req.Body)
+					first := bytes.Index(raw, []byte(base64.StdEncoding.EncodeToString(in.ImageContents[0])))
+					second := bytes.Index(raw, []byte(base64.StdEncoding.EncodeToString(in.ImageContents[1])))
+					require.GreaterOrEqual(t, first, 0)
+					require.Greater(t, second, first)
+					resp := `{"id":"fake","model":"` + p.ModelID + `","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":`
+					switch kind {
+					case "unknown":
+						resp += "null}"
+					case "zero":
+						resp += `{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0,"prompt_tokens_details":{"cached_tokens":0}}}`
+					default:
+						resp += `{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`
+					}
+					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(resp))}, nil
+				})}
+			if kind == "wrong-bytes" {
+				in.ImageContents[0] = in.ImageContents[1]
+			}
+			_, err = executor.GenerateWithGate(context.Background(), in, q, func(string) error {
+				if kind == "invalid" {
+					return ErrInvalid
+				}
+				return nil
+			}, func(context.Context) (func(), error) { return nil, nil })
+			require.False(t, ledger.reserved)
+			if kind == "wrong-bytes" || kind == "rotated" {
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, sends)
+				return
+			}
+			require.Equal(t, 1, sends)
+			last := ledger.records[len(ledger.records)-1]
+			require.False(t, last.EstimatedCostKnown)
+			if kind == "unknown" {
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.False(t, last.UsageKnown)
+				return
+			}
+			if kind == "invalid" {
+				require.ErrorIs(t, err, ErrObservedInvalidSettled)
+				require.Equal(t, aicapability.InvocationUsageObservedFailed, last.Outcome)
+			} else {
+				require.NoError(t, err)
+			}
+			require.True(t, last.UsageKnown)
+			if kind == "zero" {
+				require.Zero(t, last.TotalTokens)
+			} else {
+				require.Equal(t, 15, last.TotalTokens)
+			}
+		})
+	}
+}
+
 func TestChatImagesExecutorSendsBothInOrderOnce(t *testing.T) {
 	const output = int64(8)
 	in, q := budgetedChatImageExecution(t, output)
