@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import {ImagePlus} from "lucide-react";
+import {ImagePreview} from "./chat-image-draft";
+import {photoSelectionError,type StagedPhotos} from "../collections/source-image-uploader";
 import {useEffect,useRef,useState} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
@@ -16,16 +19,39 @@ function storageKey(scope:AIScope,member:string,conversation:string,operation:st
   return "shuomi_chat_own_intake:"+JSON.stringify([scope.userId,scope.organizationId,member,conversation,operation]);
 }
 
-export function ChatOwnProductStart({scope,member,conversation,onOpened}:{
+// Owned by the identity-keyed conversation. Files never enter a message or browser storage.
+export function useProductPhotos(){
+ const [files,setFiles]=useState<File[]>([]);
+ const [problem,setProblem]=useState("");
+ const [target,setTarget]=useState("");
+ const [opening,setOpening]=useState(false);
+ function clear(){setTarget("");setFiles([]);setProblem("")}
+ function add(list:FileList){
+  if(opening||target||!list.length)return;
+  const batch=Array.from(list);
+  const error=batch.length+files.length>40?"最多选择 40 张商品照片。":photoSelectionError(batch);
+  setProblem(error);
+  if(!error)setFiles(current=>[...current,...batch]);
+ }
+ return {files,problem,opening,setOpening,add,clear,target,setTarget,
+  remove:(index:number)=>{setProblem("");setFiles(current=>current.filter((_,n)=>n!==index))},
+  staged:(message:string):StagedPhotos|undefined=>message===target&&files.length?{files,onTaken:clear}:undefined,
+ };
+}
+
+export function ChatOwnProductStart({scope,member,conversation,onOpened,photos,disabled}:{
   scope:AIScope;member:string;conversation:string;onOpened:()=>void;
+  photos:ReturnType<typeof useProductPhotos>;disabled:boolean;
 }){
-  const [busy,setBusy]=useState(false);
+  const {opening:busy,setOpening:setBusy,files,target}=photos;
+  const input=useRef<HTMLInputElement>(null);
+  const original=useRef<string>("");
   const [error,setError]=useState("");
   const active=useRef<AbortController|null>(null);
-  useEffect(()=>()=>active.current?.abort(),[]);
+  useEffect(()=>()=>{if(active.current){active.current.abort();setBusy(false)}},[setBusy]);
   const keyStore=storageKey(scope,member,conversation,"open");
   async function open(){
-    if(active.current)return;
+    if(active.current||disabled||target)return;
     const controller=new AbortController();
     active.current=controller;
     setBusy(true);
@@ -33,12 +59,18 @@ export function ChatOwnProductStart({scope,member,conversation,onOpened}:{
     try{
       const prior=localStorage.getItem(keyStore);
       const key=prior===null?crypto.randomUUID():z.uuid().parse(prior);
+      if(!prior)original.current=key;
       localStorage.setItem(keyStore,key);
       const result=await requestAIWorkbench({route:"own-intake-open",method:"POST",
         path:`chat/conversations/${conversation}/own-product-intakes`,scope,key,expectedMember:member,signal:controller.signal});
       if(controller.signal.aborted)return;
       if(result.messageId!==key)throw new Error("unexpected intake message");
-      localStorage.removeItem(keyStore);
+      if(localStorage.getItem(keyStore)===key)localStorage.removeItem(keyStore);
+      if(files.length){
+        if(result.state==="editing"&&original.current===key)photos.setTarget(key);
+        else setError("已找回之前的录入。照片仍在输入区，请另行添加。");
+      }
+      original.current="";
       onOpened();
     }catch{
       if(!controller.signal.aborted)setError("暂时无法核对商品录入入口。请再点一次，系统会查找原操作。");
@@ -47,13 +79,24 @@ export function ChatOwnProductStart({scope,member,conversation,onOpened}:{
       if(!controller.signal.aborted)setBusy(false);
     }
   }
-  return <div className="space-y-2">
-    <Button variant="outline" disabled={busy} onClick={()=>void open()}>{busy?"正在打开…":"添加自有商品"}</Button>
-    {error?<p role="alert">{error}</p>:null}
-  </div>;
+  return <>
+    <Button type="button" variant="outline" disabled={disabled||busy||!!target} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/>商品图片</Button>
+    <input ref={input} type="file" hidden aria-label="选择商品照片" multiple accept="image/jpeg,image/png" disabled={disabled||busy||!!target}
+      onChange={e=>{if(e.target.files)photos.add(e.target.files);e.target.value=""}}/>
+    {files.length>0&&<div className="grid min-w-0 basis-full gap-2 text-sm">
+      <div aria-label="待添加的商品照片" className="flex max-h-36 flex-wrap gap-2 overflow-auto">
+        {files.map((file,index)=><ImagePreview key={index} blob={file} index={index} onRemove={busy||target?undefined:()=>photos.remove(index)}/>)}
+      </div>
+      <p>{target?"正在查找刚创建的商品录入，请在会话中核对。":"照片仅在本页预览。添加自有商品后，请在录入表单确认上传，上传后的图片可通过链接访问。"}</p>
+      {target&&<div><Button type="button" variant="outline" onClick={onOpened}>刷新会话</Button><Button type="button" variant="ghost" onClick={photos.clear}>放弃待添加照片</Button></div>}
+    </div>}
+    {!target&&<Button type="button" variant={files.length?"default":"outline"} disabled={busy||disabled} onClick={()=>void open()}>{busy?"正在打开…":"添加自有商品"}</Button>}
+    {(error||photos.problem)&&<p role="alert">{error||photos.problem}</p>}
+  </>;
 }
 
-export function ChatOwnProductIntake({scope,member,conversation,message,canSave,onListing,publishedItemId}:{
+export function ChatOwnProductIntake({scope,member,conversation,message,canSave,onListing,publishedItemId,staged}:{
+  staged?:StagedPhotos;
   scope:AIScope;member:string;conversation:string;message:string;canSave:boolean;
   publishedItemId?:string;
   onListing?:(product:{id:string;title?:string})=>void;
@@ -146,7 +189,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   return <section aria-label="录入自有商品" className="space-y-3">
     {error?<p role="alert">{error}</p>:null}
     {view?.state==="editing"&&canSave?<div hidden={!!pending}><OwnProductForm scope={scope} inChat={{
-      mediaKey:keyStore+":media",busy:busy||!!pending,save:body=>void request("save",{key:crypto.randomUUID(),body}),
+      mediaKey:keyStore+":media",staged:pending?undefined:staged,busy:busy||!!pending,save:body=>void request("save",{key:crypto.randomUUID(),body}),
     }}/></div>:null}
     {view?.state==="editing"&&!pending&&!canSave?<p>当前没有保存这件商品的权限。</p>:null}
     {view?.state==="pending"||pending?<p role="status">商品保存结果待核实。</p>:null}

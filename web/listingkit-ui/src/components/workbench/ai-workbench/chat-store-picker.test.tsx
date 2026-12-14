@@ -24,6 +24,8 @@ it("reads only after opening, offers confirmed connections and allows clearing w
  expect(await screen.findByRole("button",{name:"店铺 A"})).toBeVisible();expect(screen.queryByRole("button",{name:"店铺 B"})).toBeNull();
  expect(screen.getByRole("link",{name:"连接新店铺"})).toHaveAttribute("href","/workbench/stores");
  fireEvent.click(screen.getByRole("button",{name:"店铺 A"}));
+ expect(onChange).toHaveBeenLastCalledWith({choice:undefined,ready:true});
+ fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
  expect(onChange).toHaveBeenLastCalledWith({choice:{kind:"store",storeId:a,scopeConfirmation:token,connectionVersion:3},ready:true,name:"店铺 A"});
  fireEvent.click(screen.getByRole("button",{name:"取消选择"}));
  expect(onChange).toHaveBeenLastCalledWith({choice:{kind:"none"},ready:true});
@@ -41,8 +43,8 @@ it("switches and clears in the same conversation without changing the saved draf
  calls.scope.mockResolvedValue({options:[option(a,"店铺 A"),option(b,"店铺 B")],next:"",incomplete:false});
  calls.connection.mockResolvedValue({connectionStatus:"connected",version:3,observedAt:"2026-11-14T00:00:00Z"});
  sessionStorage.setItem("unrelated-draft","保留原文");const onChange=vi.fn();render(wrapper(onChange));
- fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));fireEvent.click(await screen.findByRole("button",{name:"店铺 A"}));
- fireEvent.click(screen.getByRole("button",{name:"店铺 A"}));fireEvent.click(await screen.findByRole("button",{name:"店铺 B"}));
+ fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));fireEvent.click(await screen.findByRole("button",{name:"店铺 A"}));fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
+ fireEvent.click(screen.getByRole("button",{name:"店铺 A"}));fireEvent.click(await screen.findByRole("button",{name:"店铺 B"}));fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
  expect(onChange).toHaveBeenLastCalledWith({choice:{kind:"store",storeId:b,scopeConfirmation:token,connectionVersion:3},ready:true,name:"店铺 B"});
  fireEvent.click(screen.getByRole("button",{name:"取消选择"}));
  expect(JSON.parse(sessionStorage.getItem(chatStoreChoiceKey(scope,"conversation:one"))!)).toEqual({kind:"none"});
@@ -58,4 +60,24 @@ it("opens an accessible drawer and restores focus after Escape",async()=>{
  fireEvent(dialog,new Event("cancel",{cancelable:true}));
  await waitFor(()=>expect(screen.queryByRole("dialog",{name:"选择店铺"})).toBeNull());
  expect(trigger).toHaveFocus();
+});
+
+it("filters verified stores locally and discards a staged switch when the drawer closes",async()=>{
+ calls.scope.mockResolvedValue({options:[option(a,"北店"),option(b,"南店")],next:"",incomplete:false});
+ calls.connection.mockImplementation(async(_scope,id)=>({connectionStatus:"connected",version:3,observedAt:"2026-11-14T00:00:00Z",...(id===a?{platform:"shopify"}:{platform:"walmart",walmart:{market:"US"}})}));
+ const onChange=vi.fn(); render(wrapper(onChange));
+ fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));
+ await screen.findByRole("button",{name:"北店"});
+ fireEvent.change(screen.getByRole("combobox",{name:"平台"}),{target:{value:"Shopify"}});
+ expect(screen.queryByRole("button",{name:"南店"})).toBeNull();
+ fireEvent.change(screen.getByRole("searchbox"),{target:{value:"南"}});
+ expect(screen.queryByRole("button",{name:"北店"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"重置筛选"}));
+ fireEvent.click(screen.getByRole("button",{name:"南店"}));
+ fireEvent.change(screen.getByRole("searchbox"),{target:{value:"北"}});
+ expect(screen.getByRole("button",{name:"确认关联"})).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"关闭选择店铺"}));
+ expect(sessionStorage.getItem(chatStoreChoiceKey(scope,"conversation:one"))).toBeNull();
+ expect(onChange).toHaveBeenLastCalledWith({choice:undefined,ready:true});
+ expect(calls.scope).toHaveBeenCalledTimes(1);
 });

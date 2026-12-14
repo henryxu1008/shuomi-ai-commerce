@@ -89,7 +89,7 @@ test("creates a private text skill and uses it with original-message recovery", 
   const conversation = {ID:conversationId,Scope:scope,Title:"交接笔记",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:1,CreatedAt:now,UpdatedAt:now,businessScope:{version:"workbench-scope-v1",kind:"general"}};
   const conversationPath = `/api/workbench/chat/conversations/${conversationId}`;
   const authoringPath = conversationPath + "/skill-authoring";
-  const key = "019aaf91-67a0-7000-8000-aaaaaaaaaaaa";
+  let key = "";
   const v3Digest = "a".repeat(64);
   const savedSkill = {id:"22222222-2222-4222-8222-222222222222",version:1,digest:"b".repeat(64)};
   const requirement = "把交接笔记整理成待办事项";
@@ -121,13 +121,12 @@ test("creates a private text skill and uses it with original-message recovery", 
       return json({state:"COMPLETE",kind:"CLARIFY"});
     }
     if (path === authoringPath) return json({drafts:generated?[job()]:[]});
-    if (path === authoringPath + "/preview") {
-      expect(req.postDataJSON()).toEqual({requirement,skillVersion:3,skillDigest:v3Digest});
-      return json({key,quote:"Q".repeat(43),expiresAt:new Date(Date.now()+60_000).toISOString()});
-    }
-    if (path === authoringPath + "/" + key + "/confirm") {
+    if (path.startsWith(authoringPath+"/")&&path.endsWith("/start")) {
       generationRequests++;
-      expect(req.postDataJSON()).toEqual({requirement,skillVersion:3,skillDigest:v3Digest,quote:"Q".repeat(43)});
+      key=req.headers()["idempotency-key"];
+      expect(key).toMatch(/^[0-9a-f-]{36}$/);
+      expect(path).toBe(authoringPath+"/"+key+"/start");
+      expect(req.postDataJSON()).toEqual({requirement,skillVersion:3,skillDigest:v3Digest});
       return json({code:"OUTCOME_UNKNOWN"},503);
     }
     if (path === authoringPath + "/" + key + "/recover-generation") {
@@ -421,6 +420,7 @@ test("keeps project operations out of Chat and resumes its rebound conversation"
   await expect(page.getByText("本次任务店铺：未选择")).toBeVisible();
   await page.getByRole("button",{name:"选择店铺",exact:true}).click();
   await page.getByRole("button",{name:"乙店",exact:true}).click();
+  await page.getByRole("button",{name:"确认关联"}).click();
   await expect(page.getByText("本次任务店铺：乙店")).toBeVisible();
   expect(conversationsCreated).toBe(1);
   expect(modelCalls).toBe(0);

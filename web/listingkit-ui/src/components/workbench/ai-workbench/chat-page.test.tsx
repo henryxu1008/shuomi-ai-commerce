@@ -263,11 +263,14 @@ it("shows the saved fact shortfall on the normal saved-product request and retai
       {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"});
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 8/);
   fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
   fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  closeProductResources();
   fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: "5"}});
   const message = "给保温杯第 8 版生成五条英文卖点";
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: message}});
@@ -576,6 +579,7 @@ it("carries a selected store into the same new conversation without sending or q
   await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());
   fireEvent.change(screen.getByLabelText("需求"),{target:{value:"请处理这家店"}});
   fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));fireEvent.click(await screen.findByRole("button",{name:"测试店铺"}));
+  fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
   expect(screen.getByLabelText("需求")).toHaveValue("请处理这家店");
   expect(fixture.request.mock.calls.every(([v])=>["scope-options","image-question-readiness"].includes(v.route))).toBe(true);
   fireEvent.click(screen.getByRole("button",{name:"开始对话"}));await waitFor(()=>expect(fixture.push).toHaveBeenCalled());
@@ -1513,11 +1517,14 @@ it.each([
     if (route === "message") return {state: "COMPLETE", sourceSequence: 1, userMessageId: operationId};
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 3/);
   fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
   fireEvent.click(screen.getByRole("checkbox", {name: "标题"}));
+  closeProductResources();
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "按已选商品拟写英文标题"}});
   if (!ready) expect(screen.queryByRole("button", {name: "直接准备标题方案"})).toBeNull();
   if (!planning) expect(screen.getByRole("button", {name: "发送消息"})).toBeDisabled();
@@ -1556,13 +1563,16 @@ it.each([
     }
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 3/);
   fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: language}});
   fireEvent.click(screen.getByRole("checkbox", {name: "标题"}));
   if (!description) fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
   fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  closeProductResources();
   fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: String(count)}});
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "按已选商品生成内容"}});
   const send = screen.getByRole("button", {name: "发送消息"});
@@ -1584,7 +1594,9 @@ it.each(["AVAILABLE", "UNAVAILABLE"] as const)("requires an exact native selling
     if (route === "message") return {state: "COMPLETE", userMessageId: operationId, sourceSequence: 1};
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 3/);
   for (const name of ["标题", "描述", "SEO关键词"]) {
@@ -1594,6 +1606,7 @@ it.each(["AVAILABLE", "UNAVAILABLE"] as const)("requires an exact native selling
   const sellingPoints = screen.getByRole<HTMLInputElement>("checkbox", {name: "卖点"});
   if (!sellingPoints.checked) fireEvent.click(sellingPoints);
   fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: "en-US"}});
+  closeProductResources();
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "根据已保存资料生成卖点"}});
   const send = screen.getByRole("button", {name: "发送消息"});
   const count = screen.getByLabelText("卖点条数（必填）");
@@ -1631,7 +1644,9 @@ it.each(["create", "revise"] as const)("sends a skill %s after selecting native 
     if (route === "chat-turn-submit") return {state: "COMPLETE", kind: "CLARIFY"};
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 3/);
   for (const name of ["标题", "描述", "SEO关键词"]) {
@@ -1640,6 +1655,7 @@ it.each(["create", "revise"] as const)("sends a skill %s after selecting native 
   }
   const sellingPoints = screen.getByRole<HTMLInputElement>("checkbox", {name: "卖点"});
   if (!sellingPoints.checked) fireEvent.click(sellingPoints);
+  closeProductResources();
   const count = screen.getByLabelText("卖点条数（必填）");
   if (action === "revise") fireEvent.change(count, {target: {value: "0"}});
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "先整理卖点"}});
@@ -1647,7 +1663,8 @@ it.each(["create", "revise"] as const)("sends a skill %s after selecting native 
   expect(send).toBeDisabled();
 
   if (action === "create") {
-    fireEvent.click(screen.getByRole("button", {name: "选择技能"}));
+    fireEvent.click(screen.getByRole("button", {name: "资源与能力"}));
+    fireEvent.click(screen.getByRole("button", {name: "技能"}));
     fireEvent.click(await screen.findByRole("button", {name: /创建技能.*官方 v2/}));
   } else {
     fireEvent.click(await screen.findByRole("button", {name: "让 Chat 修改"}));
@@ -2088,6 +2105,7 @@ it("continues a rebound project in a fresh conversation with the unsent draft an
   expect(generate).toBeDisabled();
   fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));
   fireEvent.click(await screen.findByRole("button",{name:"乙店"}));
+  fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
   fireEvent.click(screen.getByRole("button",{name:"选择我的商品"}));
   await waitFor(()=>expect(generate).toBeEnabled());
   fireEvent.click(generate);
@@ -2737,4 +2755,100 @@ it("retires stored fee approvals without replaying or blocking the conversation"
  render(tree());
  await waitFor(()=>expect(screen.getByLabelText("需求")).toHaveValue("原商品需求"));
  expect(fixture.request.mock.calls.some(([input])=>input.route==="message")).toBe(false);
+});
+
+async function openProductResources(){
+ await waitFor(()=>expect(screen.queryByRole("button",{name:"资源与能力"})??screen.queryByRole("button",{name:"选择我的商品"})).toBeEnabled());
+ const button=screen.queryByRole("button",{name:"资源与能力"});
+ if(button)fireEvent.click(button);
+}
+function closeProductResources(){
+ const button=screen.queryByRole("button",{name:"返回对话"});
+ if(button)fireEvent.click(button);
+}
+
+it.each(["","  \n","待选商品"])("enters a product conversation with %j without starting a turn",async(text)=>{
+  const keys:string[]=[];
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.aiWorkbenchChatTurnsReady=true;
+  fixture.context.aiWorkbenchChatIntentReadiness="AVAILABLE";
+  fixture.context.aiWorkbenchStoreChoiceSelected=true;
+  fixture.context.permissions.push("workbench.collection.read","workbench.collection.manage");
+  fixture.request.mockImplementation(async ({route,key})=>{
+    if(route==="scope-options")return scopeOptions;
+    if(route==="conversation-create"){
+      keys.push(key);
+      if(text&&!text.trim()&&keys.length===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+      return {conversation};
+    }
+    if(route==="image-question-readiness")return {available:false};
+    throw new Error("unexpected request");
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="new"/></QueryClientProvider>);
+  const start=await screen.findByRole("button",{name:"进入会话选择商品或图片"});
+  await waitFor(()=>expect(start).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("需求"),{target:{value:text}});
+  fireEvent.click(start);
+  if(text&&!text.trim()){
+    const retry=await screen.findByRole("button",{name:"核对原创建请求"});
+    expect(retry).toBeEnabled();fireEvent.click(retry);
+  }
+  await waitFor(()=>expect(fixture.push).toHaveBeenCalledWith("/workbench/ai/chat/"+conversationId));
+  expect(keys).toHaveLength(text&&!text.trim()?2:1);
+  expect(new Set(keys).size).toBe(1);
+  expect(fixture.request.mock.calls.filter(([v])=>v.method==="POST").map(([v])=>v.route)).toEqual(keys.map(()=>"conversation-create"));
+});
+
+it("keeps an in-flight product check open and keeps knowledge out of skill creation",async()=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions.push("workbench.collection.read");
+  const selected={kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"published"};
+  const gate=Promise.withResolvers<{subject:typeof selected}>();
+  fixture.knowledge.mockResolvedValue({items:[{id:operationId,name:"品牌知识",state:"ACTIVE"}],pagination:{page:1,pageSize:100,total:1}});
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="subject-read")return gate.promise;
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""};
+    throw new Error("unexpected");
+  });
+  render(tree());
+  await openProductResources();
+  fireEvent.click(await screen.findByRole("button",{name:"选择我的商品"}));
+  expect(screen.getByRole("button",{name:"返回对话"})).toBeDisabled();
+  fireEvent(screen.getByRole("dialog"),new Event("cancel",{cancelable:true}));
+  const knowledge=screen.getByRole("button",{name:"模板与知识库"});
+  expect(knowledge).toBeDisabled();
+  gate.resolve({subject:selected});
+  await waitFor(()=>expect(knowledge).toBeEnabled());
+  fireEvent.click(knowledge);
+  await screen.findByRole("option",{name:"品牌知识"});
+  fireEvent.change(screen.getByLabelText("知识库"),{target:{value:operationId}});
+  fireEvent.click(screen.getByRole("button",{name:"技能"}));
+  expect(screen.queryByRole("button",{name:"官方模板"})).toBeNull();
+  closeProductResources();
+  fireEvent.change(screen.getByLabelText("需求"),{target:{value:"帮我看看"}});
+  fireEvent.click(screen.getByTitle("移除商品"));
+  expect(screen.getByRole("button",{name:"发送消息"})).toBeDisabled();
+  fireEvent.click(screen.getByTitle("移除知识库"));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"发送消息"})).toBeEnabled());
+  expect(fixture.request.mock.calls.some(([v])=>v.method==="POST")).toBe(false);
+});
+
+it("allows authorized product templates without requesting knowledge bases",async()=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions=fixture.context.permissions.filter(p=>p!=="workbench.knowledge.read").concat("workbench.collection.read");
+  fixture.templates.mockResolvedValue({items:[{templateId:operationId,agentId:"product.content.agent",name:"英文模板",version:"3",lifecycle:"ACTIVE",targetPlatform:"product"}],nextCursor:""});
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="subject-read")return {subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"published"}};
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""};
+    throw new Error("unexpected");
+  });
+  render(tree());
+  await openProductResources();
+  fireEvent.click(await screen.findByRole("button",{name:"选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  fireEvent.click(screen.getByRole("button",{name:"模板与知识库"}));
+  const option=await screen.findByRole("option",{name:"英文模板"});
+  expect(option).toBeVisible();
+  expect(fixture.knowledge).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("知识库")).toBeNull();
 });

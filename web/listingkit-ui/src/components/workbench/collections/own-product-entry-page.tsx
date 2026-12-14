@@ -18,7 +18,7 @@ import {DescriptionEditor} from "../description-editor";
 import {OwnProductIntake} from "./own-product-intake";
 import {applyIntakeVariants} from "./own-product-intake-model";
 import type {IntakeCandidate} from "@/lib/contracts/own-product-intake";
-import {SourceImageUploader} from "./source-image-uploader";
+import {SourceImageUploader,type StagedPhotos} from "./source-image-uploader";
 import {useCollectionCommand} from "./use-collection-command";
 import {CollectionCommandFeedback} from "./collection-command-feedback";
 import {buildVariantRows,newVariantRow,prepareOwnProduct,prepareProductAttributes,removeVariantImage,specificationSignature,variantCombinationKey,type ProductAttributeRow,type Specification,type VariantRow} from "./own-product-model";
@@ -48,7 +48,7 @@ export function OwnProductRecovery({scope,continuation}:{scope:CollectionScope;c
  return <ConsolePage title="自有商品操作" description="当前没有编辑权限，可以核实原操作的保存结果。"><CollectionCommandFeedback state={commands} canRetry={false}/></ConsolePage>;
 }
 
-export function OwnProductForm({scope,edit,continuation,inChat}:{scope:CollectionScope;continuation?:"official";edit?:{detail:CollectionDetail;initial:OwnProductFormState};inChat?:{mediaKey:string;busy:boolean;save:(body:OwnIntakeBody)=>void}}){
+export function OwnProductForm({scope,edit,continuation,inChat}:{scope:CollectionScope;continuation?:"official";edit?:{detail:CollectionDetail;initial:OwnProductFormState};inChat?:{staged?:StagedPhotos;mediaKey:string;busy:boolean;save:(body:OwnIntakeBody)=>void}}){
  const context=useWorkbenchContext(),router=useRouter();
  const [frozen]=useState(()=>{const pending=context.pendingCollectionIntent;if(inChat||!pending||pending.userId!==scope.userId||pending.organizationId!==scope.organizationId)return null;if(!edit&&pending.command.action==="create_product")return pending.command;if(edit&&pending.command.action==="revise_product"&&pending.command.itemId===edit.detail.item.id)return pending.command;return null});
  const frozenRevision=frozen?.action==="revise_product"?frozen:null;
@@ -160,7 +160,7 @@ export function OwnProductForm({scope,edit,continuation,inChat}:{scope:Collectio
       <DescriptionEditor label="商品描述" value={description} format={descriptionFormat} images={[...new Set([...images,...activeRows.flatMap(v=>v.images)])]} disabled={disabled} maxBytes={8192} onChange={(value,format)=>{setDescription(value);setDescriptionFormat(format)}}/>
      </Card>
      <Card role="region" aria-label="商品图片" className="space-y-5 p-6"><div><h2 className="text-lg font-semibold">商品图片</h2><p className="mt-1 text-sm text-muted-foreground">公共图片供所有 SKU 共用，第一张公共图片是商品主图。仅适用于某些 SKU 的图片可取消公共勾选，再到下方为对应 SKU 添加。每个 SKU 的第一张图片是该 SKU 的首图。</p></div>
-      <SourceImageUploader scope={scope} maxFiles={inChat?40-images.length:undefined} storageKey={inChat?.mediaKey} allowNewUpload={images.length<40} disabled={disabled} onBlocked={setMediaBlocked} onImage={url=>addImages([url])} onMedia={media=>{
+      <SourceImageUploader staged={inChat?.staged} scope={scope} maxFiles={inChat?40-images.length:undefined} storageKey={inChat?.mediaKey} allowNewUpload={images.length<40} disabled={disabled} onBlocked={setMediaBlocked} onImage={url=>addImages([url])} onMedia={media=>{
         if(inChat) chatImages.current.set(media.url,{url:media.url,hash:media.hash,bytes:media.bytes});
         else setUploaded(prior=>new Set([...prior,media.url]));
       }} uploadLabel="上传图片"/>

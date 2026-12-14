@@ -1,6 +1,6 @@
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {ChatOwnProductIntake} from "./chat-own-product-intake";
+import {ChatOwnProductStart,useProductPhotos,ChatOwnProductIntake} from "./chat-own-product-intake";
 import {AIWorkbenchError} from "@/lib/api/ai-workbench";
 import type {OwnIntakeBody} from "@/lib/contracts/ai-workbench";
 
@@ -106,4 +106,40 @@ it("keeps an unproven rejection on the original command after reopening",async()
   expect(await screen.findByRole("button",{name:"继续原保存"})).toBeVisible();
   expect(screen.queryByRole("button",{name:"保存为自有商品"})).not.toBeInTheDocument();
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET","POST","GET"]);
+});
+
+function PhotoHarness({visible=true}:{visible?:boolean}){
+  const photos=useProductPhotos();
+  return <>
+    {visible&&<ChatOwnProductStart photos={photos} disabled={false} scope={scope} member={member} conversation={conversation} onOpened={()=>{}}/>}
+    <output aria-label="待转交">{photos.target}</output>
+  </>;
+}
+
+it("keeps staged images local across interrupted opens and never transfers them to a recovered message from another window",async()=>{
+  const preview=vi.spyOn(URL,"createObjectURL").mockReturnValue("blob:local-image");
+  try{
+    const key="shuomi_chat_own_intake:"+JSON.stringify([scope.userId,scope.organizationId,member,conversation,"open"]);
+    const view=render(<PhotoHarness/>);
+    const input=screen.getByLabelText("选择商品照片");
+    fireEvent.change(input,{target:{files:[new File(["x"],"1.txt",{type:"text/plain"})]}});
+    expect(screen.getByRole("alert")).toBeVisible();
+    fireEvent.change(input,{target:{files:[new File(["x"],"1.png",{type:"image/png"})]}});
+    expect(await screen.findByRole("img")).toBeVisible();
+    expect(fixture.request).not.toHaveBeenCalled();
+    fixture.request.mockImplementationOnce(()=>new Promise(()=>{}));
+    fireEvent.click(screen.getByRole("button",{name:"添加自有商品"}));
+    expect(localStorage.getItem(key)).not.toBeNull();
+    view.rerender(<PhotoHarness visible={false}/>);
+    view.rerender(<PhotoHarness/>);
+    const open=screen.getByRole("button",{name:"添加自有商品"});
+    expect(open).toBeEnabled();
+    localStorage.setItem(key,message);
+    fixture.request.mockResolvedValueOnce({messageId:message,state:"editing"});
+    fireEvent.click(open);
+    await waitFor(()=>expect(localStorage.getItem(key)).toBeNull());
+    expect(screen.getByLabelText("待转交")).toBeEmptyDOMElement();
+    expect(screen.getByRole("img")).toBeVisible();
+    expect(fixture.request.mock.calls.map(([r])=>r.route)).toEqual(["own-intake-open","own-intake-open"]);
+  }finally{preview.mockRestore()}
 });

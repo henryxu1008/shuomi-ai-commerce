@@ -9,19 +9,36 @@ import {mediaHashSchema,type mediaImageSchema} from "@/lib/contracts/product-col
 const key="shuomi_source_media_intent";
 const pendingSchema=z.object({userId:z.string().min(1).max(128),organizationId:z.string().min(1).max(128),hash:mediaHashSchema,bytes:z.number().int().positive().max(3*1024*1024)}).strict();
 function load(storageKey:string):MediaIntent|null{try{if(typeof window==="undefined")return null;const raw=localStorage.getItem(storageKey);return raw?pendingSchema.parse(JSON.parse(raw)):null;}catch{return null;}}
-type UploadProps={maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
+export function photoSelectionError(batch:File[],multiple=true){
+ if(multiple&&batch.some(file=>!["image/jpeg","image/png"].includes(file.type)))return "请选择 JPEG 或 PNG 图片。";
+ if(batch.some(file=>!file.size||file.size>3*1024*1024))return "请选择非空图片，每张最多 3 MB。";
+ return "";
+}
+
+export type StagedPhotos={files:File[];onTaken:()=>void};
+type UploadProps={staged?:StagedPhotos;maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
 
 export function SourceImageUploader(props:UploadProps){
  const {userId,organizationId}=props.scope;
  return <UploadQueue key={JSON.stringify([organizationId,userId,props.storageKey])} {...props}/>;
 }
 
-function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles}:UploadProps){
+function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles,staged}:UploadProps){
  const context=useWorkbenchContext(),flight=useRef(false),abort=useRef<AbortController|null>(null);
  const current=useRef({scope,disabled,onImage,onMedia});
  useEffect(()=>{current.current={scope,disabled,onImage,onMedia}},[scope,disabled,onImage,onMedia]);
  const [pending,setPending]=useState<MediaIntent|null>(()=>load(storageKey));
  const [files,setFiles]=useState<File[]>([]);
+ const received=useRef(false);
+ const queue=useRef<HTMLDivElement>(null);
+ useEffect(()=>{
+  if(!staged||received.current||pending||disabled||files.length||!maxFiles||staged.files.length>maxFiles)return;
+  received.current=true;
+  // Consume only the local queue for this new message. Upload still requires a click.
+  setFiles(staged.files);
+  staged.onTaken();
+  queue.current?.scrollIntoView?.({block:"center"});
+ },[disabled,files.length,maxFiles,pending,staged]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[canReplay,setCanReplay]=useState(false);
  const foreign=!!pending&&(pending.userId!==scope.userId||pending.organizationId!==scope.organizationId);
  const multiple=maxFiles!==undefined;
@@ -35,10 +52,8 @@ function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=tr
   if(!list?.length||flight.current||locked)return;
   const batch=Array.from(list);
   if(batch.length>(pending?1:maxFiles??1)){setError(pending?"请重新选择原文件。":"本次最多还可选择 "+maxFiles+" 张图片。");return;}
-  if(multiple&&batch.some(file=>!["image/jpeg","image/png"].includes(file.type))){
-   setError("请选择 JPEG 或 PNG 图片。");return;
-  }
-  if(batch.some(file=>!file.size||file.size>3*1024*1024)){setError("请选择非空图片，每张最多 3 MB。");return;}
+  const problem=photoSelectionError(batch,multiple);
+  if(problem){setError(problem);return;}
   setFiles(pending?[batch[0],...files.slice(1)]:batch);
   setError("");
  }
@@ -102,7 +117,7 @@ function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=tr
    }else setError("图片处理未完成，请核对当前文件后再继续。");
   }finally{flight.current=false;if(!controller.signal.aborted)setBusy(false);}
  }
- return <div className="space-y-3 rounded-lg border border-dashed border-border bg-muted p-4"
+ return <div ref={queue} className="space-y-3 rounded-lg border border-dashed border-border bg-muted p-4"
   onDragOver={multiple?event=>event.preventDefault():undefined}
   onDrop={multiple?event=>{event.preventDefault();choose(event.dataTransfer.files)}:undefined}>
   <p className="text-sm text-muted-foreground">{multiple&&!pending?"可多选或拖入图片。":""}支持 JPEG / PNG，每张最多 3 MB。上传后会生成公开商品图片链接，本地试用链接仅本机可访问。</p>

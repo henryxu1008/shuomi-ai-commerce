@@ -184,3 +184,40 @@
   .userMessage, .assistantMessage { max-width: 100%; }
   .proposal dl { grid-template-columns: 6rem minmax(0, 1fr); }
 }
+
+.timeline,.dock { display:contents; }
+.intakeMessage { width:100%; min-width:0; padding:1rem; overflow-wrap:anywhere; }
+.chatPage:has(.detail[data-docked]) > :global(.console-breadcrumb),
+.chatPage:has(.detail[data-docked]) > :global(.console-page-header) { display:none; }
+.detail[data-docked] {
+  grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto;
+  min-width:0; height:calc(100dvh - 8rem); min-height:22rem; gap:.75rem;
+}
+.detail[data-docked] .timeline,.detail[data-docked] .dock {
+  display:grid; gap:.75rem; grid-template-columns:minmax(0,1fr); min-width:0;
+  align-content:start; min-height:0; overflow-y:auto; overscroll-behavior:contain;
+}
+.detail[data-docked] .timeline { padding-inline-end:.25rem; }
+.detail[data-docked] .messages { max-height:none; overflow:visible; min-height:5rem; grid-template-columns:minmax(0,1fr); }
+.detail[data-docked] .dock {
+  max-height:52dvh; padding:.75rem; border:1px solid var(--border); border-radius:var(--radius); background:var(--card);
+}
+.dock .chip { min-width:0; max-width:100%; }
+.detail[data-docked] .composer { padding:0; border:0; box-shadow:none; gap:.5rem; }
+.detail[data-docked] .composer > h2:first-child,.detail[data-docked] .composer > h2:first-child + p { display:none; }
+.detail[data-docked] .promptLabel,.detail[data-docked] .composer .toolbar { margin-top:0; }
+.detail[data-docked] .composer .toolbar > span:last-child { font-size:.75rem; }
+.detail[data-docked] .composer .toolbar > button:first-child { margin-inline-start:auto; }
+.detail[data-docked] .composer .toolbar > span:last-child { order:-1; }
+.detail[data-docked] .promptLabel textarea { min-height:3.75rem; max-height:18dvh; }
+.detail[data-docked] .contextControls > button,.detail[data-docked] .contextControls > div > button {
+  height:auto; min-height:2rem; padding:.375rem .625rem; font-size:.8125rem;
+}
+@media(max-width:640px){
+ .detail[data-docked] { height:calc(100dvh - 7rem); }
+ .detail[data-docked] .dock { gap:.375rem; padding:.5rem; }
+ .detail[data-docked] .contextControls { gap:.25rem; }
+ .detail[data-docked] .composer .toolbar { gap:.375rem; }
+ .detail[data-docked] .composer .toolbar > span:last-child { flex:1 1 10rem; }
+ .detail[data-docked] .messagePanel,.detail[data-docked] .messages,.intakeMessage { padding:.375rem; }
+}

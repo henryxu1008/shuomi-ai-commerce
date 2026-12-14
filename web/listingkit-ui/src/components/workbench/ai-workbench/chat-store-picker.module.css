@@ -6,3 +6,14 @@
 @keyframes slide-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) { .drawer[open] { animation: none; } }
 .drawer .content p { flex: 0 0 auto; }
+
+.choice,.bar,.filters { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; min-width:0; max-width:100%; }
+.choice { flex-wrap:nowrap; gap:.125rem; }
+.choice button:first-child { min-width:0; max-width:100%; }
+.filters select { flex:1 1 7rem; min-width:0; }
+.filters:empty { display:none; }
+.bar,.content .store { justify-content:space-between; }
+.bar,.content small,.connect p { color:var(--muted-foreground); font-size:.8125rem; }
+.content .store { flex:none; height:auto; padding:.75rem; }
+.store[aria-pressed=true] { border-color:var(--primary); background:var(--accent); }
+.content .connect { position:sticky; bottom:0; background:var(--background); padding-block:.75rem; display:grid; gap:.625rem; }

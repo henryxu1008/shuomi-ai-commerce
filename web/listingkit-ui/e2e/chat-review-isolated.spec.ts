@@ -247,10 +247,11 @@ for (const width of [1440,390]) {
   });
 }
 
-for (const width of [1440,390]) {
-  test(`batches and reorders Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL})=>{
+for (const fromComposer of [false,true]) for (const width of [1440,390]) {
+  test(`batches and reorders ${fromComposer?'composer':'existing'} Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL},testInfo)=>{
     const origin=baseURL!,date="2026-12-10T00:00:00Z";
-    const conversation="d2943868-4e71-4a73-87f5-02283efb2202",message="4e6de892-c115-40b2-a986-87642c6a19b7";
+    const conversation="d2943868-4e71-4a73-87f5-02283efb2202";
+    let opened=!fromComposer,message="4e6de892-c115-40b2-a986-87642c6a19b7";
     await signIn(context,origin);
     await page.setViewportSize({width,height:844});
     const path="/api/workbench/chat/conversations/"+conversation;
@@ -264,14 +265,19 @@ for (const width of [1440,390]) {
       if(request.method()!=="GET")writes.push(url.pathname);
       if(url.pathname==="/api/workbench/context")return json({
         user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
-        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"UNAVAILABLE",
-        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage"],
+        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:fromComposer?"AVAILABLE":"UNAVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchTitleReadiness:"AVAILABLE",
+        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage",...(width===1440?["workbench.knowledge.read"]:[])],
           capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}],
       });
+      if(url.pathname.endsWith("/image-questions"))return json({available:width===390});
+      if(url.pathname===path+"/own-product-intakes"&&request.method()==="POST"){
+        opened=true;message=request.headers()["idempotency-key"];
+        return json({state:"editing",messageId:message});
+      }
       if(url.pathname===path)return json({
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
-        messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}],
+        messages:opened?[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],
         proposals:[],before:"",ownProductIntakeAvailable:true,
       });
       if(url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message});
@@ -283,10 +289,38 @@ for (const width of [1440,390]) {
       return json({});
     });
     await page.goto("/workbench/ai/chat/"+conversation);
+    if(fromComposer){
+      const input=page.getByRole("textbox",{name:"需求",exact:true});
+      await expect(input).toBeInViewport({timeout:15000});
+      await input.fill("留在本地的文字");
+      await page.getByRole("button",{name:"资源与能力",exact:true}).click();
+      const drawer=page.getByRole("dialog",{name:"资源与能力"});
+      await expect(drawer.getByRole("button",{name:"我的数据"})).toBeVisible();
+      await drawer.getByRole("button",{name:"模板与知识库"}).click();
+      await expect(drawer.getByText(width===1440?/请先在「我的数据」选择商品/:/没有查看知识库的权限/)).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.screenshot({path:testInfo.outputPath("composer.png")});
+      await page.getByLabel("选择商品照片").setInputFiles({name:"1.png",mimeType:"image/png",buffer:png});
+      for(const kind of ["paste","drop"]){
+        await input.evaluate((el,{kind,bytes})=>{
+          const transfer=new DataTransfer();
+          transfer.items.add(new File([Uint8Array.from(bytes)],kind+".png",{type:"image/png"}));
+          el.dispatchEvent(kind==="paste"?new ClipboardEvent(kind,{clipboardData:transfer,bubbles:true,cancelable:true}):new DragEvent(kind,{dataTransfer:transfer,bubbles:true,cancelable:true}));
+        },{kind,bytes:Array.from(png)});
+      }
+      await expect(page.getByLabel("待添加的商品照片").getByRole("img")).toHaveCount(3);
+      await expect.poll(()=>page.getByLabel("待添加的商品照片").getByRole("img").evaluateAll(images=>images.filter(img=>(img as HTMLImageElement).naturalWidth>0).length)).toBe(3);
+      await expect(page.getByLabel("已选图片")).toHaveCount(0);
+      await expect(input).toHaveValue("留在本地的文字");
+      expect(writes).toEqual([]);
+      await page.screenshot({path:testInfo.outputPath("photos.png")});
+      await page.getByRole("button",{name:"添加自有商品",exact:true}).click();
+    }
     const images=page.getByRole("region",{name:"商品图片"});
     await expect(images).toBeVisible({timeout:15000});
     await expect(page.getByText("只读会话")).toHaveCount(0);
-    await images.getByLabel("图片文件").setInputFiles([1,2,3].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
+    if(fromComposer)expect(writes.splice(0)).toEqual([path+"/own-product-intakes"]);
+    else await images.getByLabel("图片文件").setInputFiles([1,2,3].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
     await images.getByRole("button",{name:"上传 3 张图片"}).click();
     await expect(images.getByRole("img")).toHaveCount(3);
     await images.getByRole("button",{name:"前移图片 2"}).click();
