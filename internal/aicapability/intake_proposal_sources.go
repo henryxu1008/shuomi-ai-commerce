@@ -2,14 +2,12 @@ package aicapability
 
 import (
 	"encoding/json"
+	"io"
 	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/invopop/jsonschema"
-	strict "sigs.k8s.io/json"
 )
 
 // IntakeSourceTable is serialized by the Workbench from a verified snapshot.
@@ -36,8 +34,7 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 		return intakeProposalSchema, nil
 	}
 	var table IntakeSourceTable
-	errs, err := strict.UnmarshalStrict([]byte(in.Prompt), &table, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
-	if err != nil || len(errs) > 0 || len(table.Photos) == 0 || len(table.Photos)+len(table.References) != len(in.Images) || !firstPhotoAlias.MatchString(table.Photos[0]) || table.Text == nil {
+	if !decodeIntakeSourceTable(in.Prompt, &table) || len(table.Photos) == 0 || len(table.Photos)+len(table.References) != len(in.Images) || !firstPhotoAlias.MatchString(table.Photos[0]) || table.Text == nil {
 		return "", ErrTextEnvelope
 	}
 	suffix := table.Photos[0][2:]
@@ -63,23 +60,32 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 		}
 		texts = append(texts, id)
 	}
-	var schema jsonschema.Schema
+	var schema map[string]any
 	if json.Unmarshal([]byte(intakeProposalSchema), &schema) != nil {
 		return "", ErrTextEnvelope
 	}
-	defs := schema.Definitions
-	for _, name := range []string{"suggestion", "variant"} {
-		props := defs[name].Properties
-		props.Value("text").Enum = texts
-		props.Value("sources").Items.Enum = sources
+	defs, ok := schema["$defs"].(map[string]any)
+	if !ok {
+		return "", ErrTextEnvelope
 	}
-	defs["photo"].Properties.Value("id").Enum = photos
+	for _, name := range []string{"suggestion", "variant"} {
+		if !setIntakeEnum(defs, name, "text", "", texts) || !setIntakeEnum(defs, name, "sources", "items", sources) {
+			return "", ErrTextEnvelope
+		}
+	}
+	if !setIntakeEnum(defs, "photo", "id", "", photos) {
+		return "", ErrTextEnvelope
+	}
 	for _, name := range []string{"price", "stock"} {
 		if len(texts) == 1 {
-			defs["variant"].Properties.Set(name, &jsonschema.Schema{Type: "null"})
+			props := intakeDefinitionProperties(defs, "variant")
+			if _, ok := props[name]; !ok {
+				return "", ErrTextEnvelope
+			}
+			props[name] = map[string]any{"type": "null"}
 			delete(defs, name)
-		} else {
-			defs[name].Properties.Value("text").Enum = texts[1:]
+		} else if !setIntakeEnum(defs, name, "text", "", texts[1:]) {
+			return "", ErrTextEnvelope
 		}
 	}
 	raw, err := json.Marshal(schema)
@@ -87,4 +93,92 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 		return "", ErrTextEnvelope
 	}
 	return string(raw), nil
+}
+
+func intakeDefinitionProperties(defs map[string]any, definition string) map[string]any {
+	def, _ := defs[definition].(map[string]any)
+	props, _ := def["properties"].(map[string]any)
+	return props
+}
+
+func setIntakeEnum(defs map[string]any, definition, property, child string, values []any) bool {
+	target, ok := intakeDefinitionProperties(defs, definition)[property].(map[string]any)
+	if ok && child != "" {
+		target, ok = target[child].(map[string]any)
+	}
+	if ok {
+		target["enum"] = values
+	}
+	return ok
+}
+
+// Decode only the known closed source table. The text properties are its only
+// nested object; duplicate names are rejected before any later decoding.
+func decodeIntakeSourceTable(raw string, table *IntakeSourceTable) bool {
+	d := json.NewDecoder(strings.NewReader(raw))
+	start, err := d.Token()
+	if err != nil || start != json.Delim('{') {
+		return false
+	}
+	seen := make(map[string]bool)
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		if err != nil || !ok || seen[name] {
+			return false
+		}
+		seen[name] = true
+		switch name {
+		case "photos":
+			err = d.Decode(&table.Photos)
+		case "references":
+			err = d.Decode(&table.References)
+		case "goal":
+			err = d.Decode(&table.Goal)
+		case "style":
+			err = d.Decode(&table.Style)
+		case "unquoted":
+			err = d.Decode(&table.Unquoted)
+		case "text":
+			if !decodeIntakeSourceText(d, table) {
+				return false
+			}
+		default:
+			return false
+		}
+		if err != nil {
+			return false
+		}
+	}
+	end, err := d.Token()
+	if err != nil || end != json.Delim('}') {
+		return false
+	}
+	_, err = d.Token()
+	return err == io.EOF
+}
+
+func decodeIntakeSourceText(d *json.Decoder, table *IntakeSourceTable) bool {
+	start, err := d.Token()
+	if err != nil || start != json.Delim('{') {
+		return false
+	}
+	table.Text = make(map[string]string)
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		if err != nil || !ok {
+			return false
+		}
+		if _, found := table.Text[name]; found {
+			return false
+		}
+		var value string
+		if d.Decode(&value) != nil {
+			return false
+		}
+		table.Text[name] = value
+	}
+	end, err := d.Token()
+	return err == nil && end == json.Delim('}')
 }

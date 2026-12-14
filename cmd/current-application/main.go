@@ -384,7 +384,6 @@ func execute() error {
 					chat.ScheduleStop = features.AIWorkbenchScheduleStop
 				}
 				chat.OwnProductIntakeEnabled = features.AIWorkbench.OwnProductIntakeEnabled
-				chat.OwnIntakeTrial = features.AIWorkbench.OwnIntakeTrial
 				options = append(options, httpapi.WithAIWorkbench(chat))
 			}
 			if features.RuntimeContext != nil {

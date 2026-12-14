@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
 )
 
@@ -87,7 +88,7 @@ type structuredResponse struct {
 func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot, output string) (intake.Proposal, error) {
 	var response structuredResponse
 	var p intake.Proposal
-	if !m.Valid() || snapshot == "" || !aicapability.ValidIntakeResponse(raw) || json.Unmarshal(raw, &response) != nil {
+	if !m.Valid() || snapshot == "" || !governed.ValidIntakeResponse(raw) || json.Unmarshal(raw, &response) != nil {
 		return p, intake.ValidationIssue{Field: "candidate", Code: "invalid_schema"}
 	}
 	table := proposalSources(m, snapshot, output)
