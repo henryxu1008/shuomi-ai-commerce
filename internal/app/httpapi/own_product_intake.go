@@ -391,10 +391,11 @@ func (a *ownIntakeApplication) Decide(ctx context.Context, in agent.ModelInput) 
 		return r, err
 	}
 	text.InvocationID = in.InvocationID
+	var proposalIssue error
 	out, err := a.executor.GenerateWithGate(ctx, text, q, func(raw string) error {
 		if e.input.proposal != nil {
-			_, err := intake.DecodeProposal([]byte(raw), e.input.proposal.Materials)
-			return err
+			_, proposalIssue = intake.DecodeProposal([]byte(raw), e.input.proposal.Materials)
+			return proposalIssue
 		}
 		_, err := intake.Decode([]byte(raw), e.input.input)
 		return err
@@ -419,6 +420,10 @@ func (a *ownIntakeApplication) Decide(ctx context.Context, in agent.ModelInput) 
 	r.Usage = agent.ObservedUsage{Known: true, UsageOnly: upper.UsageOnly, Tokens: int64(out.Usage.TotalTokens), CostMicros: cost, Currency: q.Currency}
 	if invalid {
 		if e.input.proposal != nil {
+			if proposalIssue == nil {
+				proposalIssue = intake.ValidationIssue{Field: "candidate", Code: "provider_response"}
+			}
+			r.Action.Unresolved = []string{intake.IssueToken(proposalIssue)}
 			return r, agent.ErrModelInvalidOutput
 		}
 		_, validationErr := intake.Decode([]byte(out.Content), e.input.input)
