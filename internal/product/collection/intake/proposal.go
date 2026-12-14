@@ -3,6 +3,7 @@ package intake
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -125,21 +126,39 @@ func (p Proposal) validate(m Materials) error {
 		}
 		return len(seen) > 0 || e.Quote != ""
 	}
-	valid := func(value *Suggestion, limit int) bool {
-		return value == nil || plain(value.Value, limit) && evidence(value.Evidence)
+	validateSuggestion := func(field string, value *Suggestion, limit int) error {
+		if value == nil {
+			return nil
+		}
+		if !plain(value.Value, limit) {
+			return ValidationIssue{field, "invalid_value"}
+		}
+		if !evidence(value.Evidence) {
+			return ValidationIssue{field, "source_evidence"}
+		}
+		return nil
 	}
-	if !valid(p.Title, 2000) || !valid(p.Description, 8192) || !valid(p.Brand, 512) {
-		return ValidationIssue{"candidate", "invalid_value"}
+	if err := validateSuggestion("title", p.Title, 2000); err != nil {
+		return err
+	}
+	if err := validateSuggestion("description", p.Description, 8192); err != nil {
+		return err
+	}
+	if err := validateSuggestion("brand", p.Brand, 512); err != nil {
+		return err
 	}
 	for name, a := range p.Attributes {
-		if !plain(name, 200) || !valid(&a, 512) {
+		if !plain(name, 200) {
 			return ValidationIssue{"attributes", "invalid_value"}
+		}
+		if err := validateSuggestion("attributes", &a, 512); err != nil {
+			return err
 		}
 	}
 	for _, list := range [][]Suggestion{p.Gaps, p.Questions} {
 		for _, s := range list {
-			if !valid(&s, 512) {
-				return ValidationIssue{"questions", "invalid_value"}
+			if err := validateSuggestion("questions", &s, 512); err != nil {
+				return err
 			}
 		}
 	}
@@ -163,37 +182,47 @@ func (p Proposal) validate(m Materials) error {
 		}
 	}
 	combinations, skus := map[string]bool{}, map[string]bool{}
-	for _, v := range p.Variants {
+	for i, v := range p.Variants {
+		issue := func(field, code string) error { return ValidationIssue{fmt.Sprintf("rows[%d].%s", i, field), code} }
 		if !evidence(v.Evidence) {
-			return ValidationIssue{"rows", "source_evidence"}
+			return issue("evidence", "source_evidence")
 		}
 		if v.Attributes == nil || len(v.Attributes) > 12 || len(v.Attributes) == 0 && len(p.Variants) > 1 {
-			return ValidationIssue{"rows", "invalid_value"}
+			return issue("attributes", "invalid_value")
 		}
 		for name, value := range v.Attributes {
-			if !plain(name, 200) || !plain(value, 512) || strings.ContainsAny(value, ",，、\r\n") || len(v.Sources) == 0 && !containsValue(v.Quote, value) {
-				return ValidationIssue{"attributes", "invalid_value"}
+			if !plain(name, 200) || !plain(value, 512) || strings.ContainsAny(value, ",，、\r\n") {
+				return issue("attributes", "invalid_value")
+			}
+			if len(v.Sources) == 0 && !containsValue(v.Quote, value) {
+				return issue("attributes", "source_evidence")
 			}
 		}
 		combo, _ := json.Marshal(v.Attributes)
 		if combinations[string(combo)] {
-			return ValidationIssue{"rows", "duplicate_variant"}
+			return issue("attributes", "duplicate_variant")
 		}
 		combinations[string(combo)] = true
 		if v.SKU != "" {
 			key := strings.ToLower(v.SKU)
-			if !plain(v.SKU, 200) || skus[key] || !containsValue(v.Quote, v.SKU) {
-				return ValidationIssue{"rows", "source_evidence"}
+			if !plain(v.SKU, 200) {
+				return issue("sku", "invalid_value")
+			}
+			if !containsValue(v.Quote, v.SKU) {
+				return issue("sku", "source_evidence")
+			}
+			if skus[key] {
+				return issue("sku", "duplicate_sku")
 			}
 			skus[key] = true
 		}
 		// Preserve the existing literal evidence contract. A screenshot can support
 		// a variation but is never transcribed into a price/quantity proof.
 		if price := v.PriceSuggestion; price != nil && (!quoted(price.Evidence) || price.Amount == nil || *price.Amount < 0 || price.Currency != "" && !currencyCode.MatchString(price.Currency)) {
-			return ValidationIssue{"rows", "price_evidence"}
+			return issue("price", "price_evidence")
 		}
 		if stock := v.StockSuggestion; stock != nil && (!quoted(stock.Evidence) || stock.Quantity == nil || *stock.Quantity < 0 || *stock.Quantity > 9007199254740991) {
-			return ValidationIssue{"rows", "stock_evidence"}
+			return issue("stock", "stock_evidence")
 		}
 	}
 	return nil
