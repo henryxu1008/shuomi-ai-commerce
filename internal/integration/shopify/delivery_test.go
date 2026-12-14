@@ -112,7 +112,7 @@ func TestDeliverySourceNeedsPositiveEvidence(t *testing.T) {
 
 func TestDeliveryReadRulesAndSources(t *testing.T) {
 	ctx := context.Background()
-	for _, scenario := range []string{"ok", "incomplete", "shared", "automatic", "excluded", "app", "public", "member", "variant", "missing", "inactive", "unsupported", "multiple pages"} {
+	for _, scenario := range []string{"ok", "incomplete", "shared", "automatic", "excluded", "empty exclusions", "unread exclusions", "missing exclusion fields", "exclusion field error", "app", "public", "member", "variant", "missing", "inactive", "unsupported", "multiple pages"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
 			client := testDeliveryAdmin(t, "", func(q string, v map[string]any) string {
@@ -138,7 +138,15 @@ func TestDeliveryReadRulesAndSources(t *testing.T) {
 				case "automatic":
 					return strings.Replace(sourceFixture, `"conditions":[]`, `"conditions":[{}]`, 1)
 				case "excluded":
-					return strings.Replace(sourceFixture, `"exclusion":null`, `"exclusion":{}`, 1)
+					return strings.Replace(sourceFixture, `"exclusion":null`, `"exclusion":{"matchType":"ALL","conditions":[{"__typename":"CollectionSourceExclusionProductCondition"}],"selections":{"pageInfo":{"hasNextPage":false},"nodes":[]}}`, 1)
+				case "empty exclusions":
+					return strings.Replace(sourceFixture, `"exclusion":null`, `"exclusion":{"matchType":"ALL","conditions":[],"selections":{"pageInfo":{"hasNextPage":false},"nodes":[]}}`, 1)
+				case "unread exclusions":
+					return strings.Replace(sourceFixture, `"exclusion":null`, `"exclusion":{"matchType":"ALL","conditions":[],"selections":{"pageInfo":{"hasNextPage":true},"nodes":[]}}`, 1)
+				case "missing exclusion fields":
+					return strings.Replace(sourceFixture, `"exclusion":null`, `"exclusion":{"matchType":"ALL","conditions":[]}`, 1)
+				case "exclusion field error":
+					return strings.Replace(sourceFixture, `{"data":`, `{"errors":[{"message":"Access denied","path":["collection","sources",0,"exclusion"]}],"data":`, 1)
 				case "app":
 					return strings.Replace(sourceFixture, `"app":null`, `"app":{}`, 1)
 				case "public":
@@ -165,13 +173,13 @@ func TestDeliveryReadRulesAndSources(t *testing.T) {
 			require.Len(t, groups, 1)
 			require.Equal(t, "70", groups[0].FreeOver)
 			c, err := r.collection(ctx, "gid://shopify/Product/9", "gid://shopify/Collection/2")
-			if scenario == "missing" {
+			if scenario == "missing" || scenario == "exclusion field error" {
 				require.Error(t, err)
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, scenario == "ok", c.CanAdd)
-			want := map[string]string{"shared": "collection_shared", "automatic": "collection_automatic", "excluded": "collection_excluded", "app": "collection_app", "public": "collection_channels"}
+			require.Equal(t, scenario == "ok" || scenario == "empty exclusions", c.CanAdd)
+			want := map[string]string{"shared": "collection_shared", "automatic": "collection_automatic", "excluded": "collection_excluded", "unread exclusions": "collection_rules_unverified", "missing exclusion fields": "collection_rules_unverified", "app": "collection_app", "public": "collection_channels"}
 			require.Equal(t, want[scenario], c.AddRestriction)
 			if scenario == "multiple pages" {
 				require.Len(t, c.Variants, 2)
