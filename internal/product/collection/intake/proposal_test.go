@@ -24,6 +24,35 @@ func TestProposalValidationReasonsDoNotIncludeProviderText(t *testing.T) {
 	}
 }
 
+func TestProposalDistinguishesEvidenceAndDuplicateSKU(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	input := Materials{Photos: []string{id}, Notes: "36–37 A1，38–39 A1"}
+	p := Proposal{
+		Photos: []PhotoChoice{{ID: id, Use: "common", Reason: "Front view"}},
+		Variants: []ProposedVariant{
+			{Attributes: map[string]string{"Size": "36–37"}, SKU: "A1", Evidence: Evidence{Quote: "36–37 A1"}},
+			{Attributes: map[string]string{"Size": "38–39"}, SKU: "A1", Evidence: Evidence{Quote: "38–39 A1"}},
+		},
+	}
+	check := func(field, code string) {
+		t.Helper()
+		raw, err := json.Marshal(p)
+		require.NoError(t, err)
+		_, err = DecodeProposal(raw, input)
+		require.ErrorIs(t, err, ErrInvalid)
+		require.Equal(t, &ValidationIssue{field, code}, IssueFromToken(IssueToken(err)))
+	}
+	check("rows[1].sku", "duplicate_sku")
+	p.Variants[1].SKU = "B2"
+	check("rows[1].sku", "source_evidence")
+	p.Variants[1].SKU = ""
+	p.Variants[1].Attributes["Size"] = "38-39"
+	check("rows[1].attributes", "source_evidence")
+	p.Variants[1].Attributes["Size"] = "38–39"
+	p.Title = &Suggestion{Value: "Slippers", Evidence: Evidence{Sources: []string{id}, Quote: "unverified OCR"}}
+	check("title", "source_evidence")
+}
+
 func TestProposalTracksPhotoPurposeAndEvidence(t *testing.T) {
 	ids := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
 	ref := strings.Repeat("d", 64)
