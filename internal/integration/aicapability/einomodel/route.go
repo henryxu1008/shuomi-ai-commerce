@@ -422,13 +422,16 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 			p.MaximumPromptTokens == TitlePilotPromptTokens && p.MaximumCompletionTokens == TitlePilotCompletionTokens &&
 			p.EndpointIdentityDigest == EndpointIdentityDigest(TitlePilotOpenAIEndpoint)
 	}
-	if p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
+	if p.AdapterPolicyVersion == OwnedDecisionPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
 		identity := p.EndpointIdentityDigest == EndpointIdentityDigest(TitlePilotOpenAIEndpoint) && p.UsageMappingVersion == "openai-text-v1"
 		if operation == aicapability.OperationProductResearchDecision || operation == aicapability.OperationProductSelectionDecision {
-			return p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && identity && p.BillingMode == aicapability.ModelUsageOnly &&
+			return p.AdapterPolicyVersion == OwnedDecisionPolicy && identity && p.BillingMode == aicapability.ModelUsageOnly &&
 				p.ImagePromptTokenEstimate == 0 && p.MaximumCompletionTokens <= 4096 &&
 				(operation == aicapability.OperationProductResearchDecision && p.PromptVersion == agentconfig.ResearchPromptVersion && p.OutputSchemaVersion == agentconfig.ResearchActionVersion ||
 					operation == aicapability.OperationProductSelectionDecision && p.PromptVersion == agentconfig.SelectionPromptVersion && p.OutputSchemaVersion == agentconfig.SelectionActionVersion)
+		}
+		if p.AdapterPolicyVersion == OwnedDecisionPolicy {
+			return false
 		}
 		if p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
 			identity = (p.ConnectionID == "" || credential.IsRegisteredConnection(p.ConnectionID)) && p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1
@@ -473,7 +476,7 @@ var _ interface {
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		return credential.IsRegisteredConnection(p.ConnectionID) &&
-			(p.IntakeProposalProfile() || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
+			(p.IntakeProposalProfile() || p.AdapterPolicyVersion == OwnedDecisionPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
 				p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy && p.UsageMappingVersion == "openai-text-v1") &&
 			p.Validate() == nil && ValidRouteShape(p, operation)
 	}
@@ -523,7 +526,7 @@ func OwnedDecisionTemplates(orgs []string, research, selection map[string]RouteP
 	}
 	valid := func(p RoutePolicy, op aicapability.Operation) bool {
 		profile := p.ShapeProfile()
-		return p.CredentialOwner == "" && profile.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy &&
+		return p.CredentialOwner == "" && profile.AdapterPolicyVersion == OwnedDecisionPolicy &&
 			ValidRouteShape(profile, op) && profile.MaximumCompletionTokens <= tokens/2 && profile.MaximumPromptTokens <= tokens/2-profile.MaximumCompletionTokens
 	}
 	return valid(research[orgs[0]], aicapability.OperationProductResearchDecision) && valid(selection[orgs[0]], aicapability.OperationProductSelectionDecision)

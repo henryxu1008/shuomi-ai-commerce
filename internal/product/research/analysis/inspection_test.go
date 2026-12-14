@@ -74,6 +74,12 @@ func TestResearchDisclosurePinsOriginalMetadataAndMasksUnknownFields(t *testing.
 	require.True(t, b.Valid())
 	raw, err := json.Marshal(out)
 	require.NoError(t, err)
+	_, err = (ModelAdmission{}).ProjectBoundEvidence(b, raw)
+	require.NoError(t, err)
+	other := b
+	other.ContextID = uuid.NewString()
+	_, err = (ModelAdmission{}).ProjectBoundEvidence(other, raw)
+	require.Error(t, err)
 	require.LessOrEqual(t, len(raw), MaxInspectionBytes)
 	require.NotContains(t, string(raw), "private.example")
 	require.Contains(t, string(raw), "desk organizer")

@@ -205,6 +205,8 @@ func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (i
 }
 
 type TextInputIdentity struct {
+	// Server-selected provider schema, frozen into the quote and byte bounds.
+	DecisionFormat      string `json:"-"`
 	DirectImagePlanning bool   `json:"-"`
 	EstimateApproval    string `json:"-"`
 	TaskBinding         string `json:"-"`
@@ -265,9 +267,18 @@ func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completio
 	return p.textReferenceCost(promptTokens, completionTokens)
 }
 
+const OwnedDecisionPolicy = "openai-mini-owned-decision-v1"
+
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
 // allowance for SDK framing; the transport checks the final serialized wire.
 func QuoteText(input TextInputIdentity) (TextQuote, error) {
+	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
+		if input.DecisionFormat == "" || input.Profile.BillingMode != ModelUsageOnly || (input.Operation != OperationProductSelectionDecision && input.Operation != OperationProductResearchDecision) {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	} else if input.DecisionFormat != "" {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	if err := input.Profile.Validate(); err != nil {
 		return TextQuote{}, err
 	}
@@ -389,8 +400,9 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		TaskBinding    string             `json:",omitempty"`
 		Image          *SingleImageInput  `json:",omitempty"`
 		Images         []SingleImageInput `json:",omitempty"`
+		DecisionFormat json.RawMessage    `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, json.RawMessage(input.DecisionFormat)}
 	wire, err := json.Marshal(envelope)
 	if err != nil {
 		return TextQuote{}, ErrTextEnvelope

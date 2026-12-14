@@ -125,6 +125,7 @@ func TestContentImageScope(t *testing.T) {
 		profile.OfficialTariff.Model = profile.ModelID
 		p.ContentTextPolicies["org"] = policy
 		profile.BillingMode = aicapability.ModelUsageOnly
+		profile.AdapterPolicyVersion = governed.OwnedDecisionPolicy
 		profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 32000, 4000
 		profile.Currency, profile.CostPricingVersion = "", ""
 		profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = 0, 0

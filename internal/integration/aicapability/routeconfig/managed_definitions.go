@@ -60,7 +60,7 @@ func (r *ManagedDefinitions) templates(org, template, endpoint, connection, bind
 			}
 			adapterPolicy := candidate.Text.ShapeProfile().AdapterPolicyVersion
 			if adapterPolicy == governed.OpenAIMiniTextAdapterPolicy ||
-				template == credential.OfficialMiniTemplate && adapterPolicy == governed.TitlePilotOpenAIAdapterPolicy {
+				template == credential.OfficialMiniTemplate && (adapterPolicy == governed.TitlePilotOpenAIAdapterPolicy || adapterPolicy == governed.OwnedDecisionPolicy) {
 				anchor = candidate
 				break
 			}
@@ -75,7 +75,7 @@ func (r *ManagedDefinitions) templates(org, template, endpoint, connection, bind
 		}
 		profile := anchor.Text.ShapeProfile()
 		profile.ClientName, profile.ConnectionID = id, connection
-		if profile.AdapterPolicyVersion != governed.TitlePilotOpenAIAdapterPolicy {
+		if profile.AdapterPolicyVersion != governed.TitlePilotOpenAIAdapterPolicy && profile.AdapterPolicyVersion != governed.OwnedDecisionPolicy {
 			profile.AdapterPolicyVersion = policy
 		}
 		profile.UsageMappingVersion = usage

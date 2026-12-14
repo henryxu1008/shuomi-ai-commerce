@@ -264,6 +264,29 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 		_, e = disabled.prepare(actor, fresh)
 		require.Error(t, e)
 		original := a.profile
+		require.Equal(t, aicapability.OwnedDecisionPolicy, frozenSelection.ExecutionModelProfile.AdapterPolicyVersion)
+		if failure == "" {
+			// Persist an unsent preparation under the previous adapter. The current
+			// route must recover its receipt, but cannot issue its first invocation.
+			old := preparation
+			old.RequestKey = uuid.NewString()
+			a.profile = func(context.Context, string) (aicapability.ModelProfile, error) {
+				legacy := frozenSelection.ExecutionModelProfile
+				legacy.AdapterPolicyVersion = aicapability.OpenAIMiniTextPolicy
+				return legacy, nil
+			}
+			prior, err := a.prepare(actor, old)
+			require.NoError(t, err)
+			a.profile = original
+			recovered, err := a.prepare(actor, old)
+			require.NoError(t, err)
+			require.Equal(t, prior.Digest, recovered.Digest)
+			require.Equal(t, aicapability.OpenAIMiniTextPolicy, recovered.ExecutionModelProfile.AdapterPolicyVersion)
+			ref := agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: prior.ID, Digest: prior.Digest}
+			_, _, err = a.start(actor, in.ContextID, old.RequestKey, ref)
+			require.ErrorIs(t, err, agentconfig.ErrChanged)
+			require.Zero(t, calls.Load())
+		}
 		a.profile = func(context.Context, string) (aicapability.ModelProfile, error) {
 			changed := frozenSelection.ExecutionModelProfile
 			changed.RoutingPolicyVersion = "different"
@@ -280,6 +303,11 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	require.NoError(t, json.Unmarshal(raw, &result))
 	require.Equal(t, prepared.ReferencePriceVersion, result.ReferencePriceVersion)
 	if failure != "" {
+		// A route change must not cause a lookup/repeat of a terminal or
+		// unknown run to attempt another dispatch.
+		a.profile = func(context.Context, string) (aicapability.ModelProfile, error) {
+			return aicapability.ModelProfile{}, agent.ErrUnavailable
+		}
 		require.False(t, result.Validated)
 		require.Nil(t, result.Proposal)
 		require.NotNil(t, result.Tokens)

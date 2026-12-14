@@ -15,6 +15,14 @@ func (ModelAdmission) ProjectEvidence(raw json.RawMessage) (json.RawMessage, err
 	}
 	return append(json.RawMessage(nil), raw...), nil
 }
+func (ModelAdmission) ProjectBoundEvidence(binding agent.Binding, raw json.RawMessage) (json.RawMessage, error) {
+	out, err := ParseInspection(raw)
+	if err != nil || !InspectionMatchesBinding(out, binding) {
+		return nil, agent.ErrInvalid
+	}
+	return append(json.RawMessage(nil), raw...), nil
+}
+
 func (ModelAdmission) ValidateAction(a agent.Action) error {
 	// The native validator can append one diagnostic; reserve its place in
 	// the unchanged 4096-entry response rather than truncating paid history.

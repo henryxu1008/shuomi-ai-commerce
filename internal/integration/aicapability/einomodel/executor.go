@@ -110,6 +110,11 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 }
 
 func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInputIdentity, quote aicapability.TextQuote) (QualifiedRoute, error) {
+	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
+		if _, ok := matchDecision(input.Operation, input.DecisionFormat); !ok {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+	}
 	if !dispatchContextActive(ctx) || !ValidRouteProfile(input.Profile, input.Operation) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -418,7 +423,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{operation: input.Operation, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
+	guardCfg := GuardConfig{operation: input.Operation, decisionFormat: input.DecisionFormat, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
@@ -434,7 +439,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		if isResponsesTextAdapter(guardCfg.Adapter) {
 			guardCfg.responsesInput = &boundVisionText{System: input.System, Prompt: input.Prompt}
 		}
-	} else if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || isResponsesTextAdapter(guardCfg.Adapter) {
+	} else if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || officialMiniPolicy(p.AdapterPolicyVersion) || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || isResponsesTextAdapter(guardCfg.Adapter) {
 		// Keep the actual SDK wire and framing within the amount quoted and reserved.
 		guardCfg.MaximumRequestBytes = min(guardCfg.MaximumRequestBytes, quote.MaximumTokens-p.MaximumCompletionTokens-128)
 	}

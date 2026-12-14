@@ -16,7 +16,7 @@ const (
 )
 
 func validTitlePilotWire(raw []byte, modelID string) bool {
-	return validBoundedOpenAITextWire(raw, modelID, TitlePilotCompletionTokens, false)
+	return validBoundedOpenAITextWire(raw, modelID, TitlePilotCompletionTokens, "")
 }
 
 type boundedOpenAITextControls struct {
@@ -35,7 +35,7 @@ func (body boundedOpenAITextControls) valid(modelID string, maximumOutputTokens 
 		body.Store != nil && !*body.Store && (body.Stream == nil || !*body.Stream)
 }
 
-func validBoundedOpenAITextWire(raw []byte, modelID string, maximumOutputTokens int, requireJSON bool) bool {
+func validBoundedOpenAITextWire(raw []byte, modelID string, maximumOutputTokens int, expectedFormat string) bool {
 	var body struct {
 		ResponseFormat json.RawMessage `json:"response_format"`
 		boundedOpenAITextControls
@@ -47,14 +47,8 @@ func validBoundedOpenAITextWire(raw []byte, modelID string, maximumOutputTokens 
 	if !decodeClosedSingleImageJSON(raw, &body) || !body.valid(modelID, maximumOutputTokens) {
 		return false
 	}
-	if requireJSON {
-		var format struct {
-			Type string `json:"type"`
-		}
-		if !decodeClosedSingleImageJSON(body.ResponseFormat, &format) || format.Type != "json_object" {
-			return false
-		}
-	} else if body.ResponseFormat != nil {
+	// The strict format is the exact SDK encoding frozen at quote time.
+	if string(body.ResponseFormat) != expectedFormat {
 		return false
 	}
 	return len(body.Messages) == 2 && body.Messages[0].Role == "system" && body.Messages[0].Content != "" &&

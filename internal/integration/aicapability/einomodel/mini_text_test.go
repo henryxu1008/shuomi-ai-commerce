@@ -149,7 +149,7 @@ func TestOpenAIMiniTextCannotBorrowAnotherPurposeOrProvider(t *testing.T) {
 
 func TestOpenAIMiniTextRejectsUnboundedOrExtraWire(t *testing.T) {
 	base := `{"model":"gpt-5.4-mini-2026-03-17","messages":[{"role":"system","content":"system"},{"role":"user","content":"prompt"}],"max_completion_tokens":512,"reasoning_effort":"none","service_tier":"default","n":1,"store":false}`
-	require.True(t, validBoundedOpenAITextWire([]byte(base), aicapability.SingleImageMiniModel, 512, false))
+	require.True(t, validBoundedOpenAITextWire([]byte(base), aicapability.SingleImageMiniModel, 512, ""))
 	for name, changed := range map[string]string{
 		"other model":  strings.Replace(base, "gpt-5.4-mini-2026-03-17", "gpt-5.4-mini", 1),
 		"old limit":    strings.Replace(base, "max_completion_tokens", "max_tokens", 1),
@@ -160,7 +160,7 @@ func TestOpenAIMiniTextRejectsUnboundedOrExtraWire(t *testing.T) {
 		"duplicate":    strings.Replace(base, `"store":false`, `"store":false,"n":1`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.False(t, validBoundedOpenAITextWire([]byte(changed), aicapability.SingleImageMiniModel, 512, false))
+			require.False(t, validBoundedOpenAITextWire([]byte(changed), aicapability.SingleImageMiniModel, 512, ""))
 		})
 	}
 }
@@ -321,7 +321,7 @@ func TestOwnedDecisionRoutes(t *testing.T) {
 	} {
 		p := testTextProfile(TitlePilotOpenAIEndpoint)
 		p.ProviderID, p.ModelID = "openai", aicapability.SingleImageMiniModel
-		p.AdapterPolicyVersion, p.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
+		p.AdapterPolicyVersion, p.UsageMappingVersion = OwnedDecisionPolicy, "openai-text-v1"
 		p.PromptVersion, p.OutputSchemaVersion = tc.prompt, tc.schema
 		p.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "mini")
 		require.False(t, ValidRouteShape(p, tc.op))
@@ -331,6 +331,26 @@ func TestOwnedDecisionRoutes(t *testing.T) {
 		p.OfficialTariff = aicapability.OfficialModelTariff{}
 		require.NoError(t, p.Validate())
 		require.True(t, ValidRouteProfile(p, tc.op))
+		legacy := p
+		legacy.AdapterPolicyVersion = OpenAIMiniTextAdapterPolicy
+		require.False(t, ValidRouteProfile(legacy, tc.op))
+		require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchChatPlan))
+		input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: tc.op, InvocationID: "fixture", AgentRunID: "run", System: "system", Prompt: "prompt", Profile: p}
+		_, err := aicapability.QuoteText(input)
+		require.Error(t, err)
+		input.DecisionFormat, err = OwnedDecisionFormat(tc.op, false)
+		require.NoError(t, err)
+		first, err := aicapability.QuoteText(input)
+		require.NoError(t, err)
+		input.DecisionFormat, err = OwnedDecisionFormat(tc.op, true)
+		require.NoError(t, err)
+		second, err := aicapability.QuoteText(input)
+		require.NoError(t, err)
+		require.NotEqual(t, first.InputHash, second.InputHash)
+		require.Greater(t, second.MaximumTokens, first.MaximumTokens)
+		input.Profile.MaximumPromptTokens = second.MaximumTokens - p.MaximumCompletionTokens - 1
+		_, err = aicapability.QuoteText(input)
+		require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
 		for _, change := range []func(*aicapability.ModelProfile){
 			func(x *aicapability.ModelProfile) {
 				x.AdapterPolicyVersion = RegisteredCompatibleMiniPolicy
@@ -353,18 +373,30 @@ func TestOwnedDecisionRoutes(t *testing.T) {
 func TestOwnedDecisionWireFormatIsPurposeBound(t *testing.T) {
 	const base = `{"model":"gpt-5.4-mini-2026-03-17","messages":[{"role":"system","content":"Return JSON"},{"role":"user","content":"prompt"}],"max_completion_tokens":512,"reasoning_effort":"none","service_tier":"default","n":1,"store":false}`
 	with := func(f string) []byte { return []byte(strings.TrimSuffix(base, "}") + `,"response_format":` + f + "}") }
-	good := with(`{"type":"json_object"}`)
-	cfg := GuardConfig{Adapter: AdapterOpenAICompatible, Endpoint: TitlePilotOpenAIEndpoint, ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel, AdapterPolicyVersion: OpenAIMiniTextAdapterPolicy, MaximumOutputTokens: 512, UsageOnly: true}
+	cfg := GuardConfig{Adapter: AdapterOpenAICompatible, Endpoint: TitlePilotOpenAIEndpoint, ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel, AdapterPolicyVersion: OwnedDecisionPolicy, MaximumOutputTokens: 512, UsageOnly: true}
+	var good []byte
 	for _, op := range []aicapability.Operation{aicapability.OperationProductSelectionDecision, aicapability.OperationProductResearchDecision} {
 		cfg.operation = op
-		require.True(t, validWire(good, cfg))
-		require.False(t, validWire([]byte(base), cfg))
-		for _, wrong := range []string{`null`, `{}`, `{"type":"text"}`, `{"type":"json_schema"}`, `{"type":"json_object","other":true}`, `{"type":"json_object","type":"json_object"}`, `{"type":"json_object"},"response_format":{"type":"json_object"}`} {
-			require.False(t, validWire(with(wrong), cfg), wrong)
+		for _, observed := range []bool{false, true} {
+			f, err := OwnedDecisionFormat(op, observed)
+			require.NoError(t, err)
+			cfg.decisionFormat = f
+			good = with(f)
+			require.True(t, validWire(good, cfg))
+			require.False(t, validWire([]byte(base), cfg))
+			other, err := OwnedDecisionFormat(op, !observed)
+			require.NoError(t, err)
+			for _, wrong := range []string{`null`, `{}`, `{"type":"json_object"}`, `{"type":"json_schema"}`, other, strings.Replace(f, `"strict":true`, `"strict":false`, 1), strings.Replace(f, `"additionalProperties":false`, `"additionalProperties":true`, 1), strings.Replace(f, `"strict":true`, `"strict":true,"strict":true`, 1), f + `,"response_format":` + f} {
+				require.False(t, validWire(with(wrong), cfg), wrong)
+			}
+			cfg.decisionFormat = ""
+			require.False(t, validWire(good, cfg))
+			require.False(t, validWire([]byte(base), cfg))
 		}
 	}
 	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision} {
 		cfg.operation = op
+		cfg.AdapterPolicyVersion = OpenAIMiniTextAdapterPolicy
 		require.True(t, validWire([]byte(base), cfg))
 		require.False(t, validWire(good, cfg))
 		require.False(t, validWire(with("null"), cfg))
