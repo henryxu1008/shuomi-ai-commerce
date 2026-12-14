@@ -56,7 +56,7 @@ func (chat *aiWorkbenchApplication) installOwnedIntakeTrial(ctx context.Context,
 		return nil
 	}
 	parent := chat.agent
-	if !trial.Valid() || parent == nil || root == nil || root.content != parent || !parent.config.ContentImageConfigurationOnly ||
+	if !trial.Valid() || parent == nil || root == nil || root.content != parent || !parent.config.isolatedOwnIntakeTrial ||
 		parent.config.CurrentTextPolicies == nil || parent.config.ChannelCredentials == nil ||
 		!slices.Equal(cfg.AllowedOrganizationIDs, []string{trial.Organization}) || workstore.VerifyOwnDrafts(ctx, cfg.DB) != nil {
 		return agent.ErrUnavailable

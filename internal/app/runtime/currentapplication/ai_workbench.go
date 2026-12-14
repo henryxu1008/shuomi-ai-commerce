@@ -47,13 +47,10 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
 	}
-	if trial := w.OwnIntakeTrial; trial != nil && (!trial.Valid() || !w.Enabled || !w.OwnProductIntakeEnabled || w.ConversationOnly ||
-		!w.ContentTasks || w.ChatImageStorage == nil || !cfg.StorageCapacity || cfg.SourceMedia == nil ||
-		cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || !cfg.ProductAgent.ContentOnly || !cfg.ProductAgent.ContentImageConfigurationOnly ||
-		cfg.ProductAgent.ContentTitleOnly || !cfg.channelManagementEnabled() ||
-		!slices.Equal(w.AllowedOrganizationIDs, []string{trial.Organization}) ||
-		!slices.Equal(cfg.ProductAgent.AllowedOrganizationIDs, []string{trial.Organization})) {
-		return errors.New("Chat new product trial requires private storage and the existing single-enterprise runtime")
+
+	// This review candidate does not include the isolated content/image runtime prerequisite.
+	if w.OwnIntakeTrial != nil {
+		return errors.New("Chat new product trial is not enabled in this build")
 	}
 	if choice := w.StoreRouteChoice; choice != nil {
 		if !w.Enabled || w.ConversationOnly || cfg.ProductAgent == nil || !choice.Valid() ||

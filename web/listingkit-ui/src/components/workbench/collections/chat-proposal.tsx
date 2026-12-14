@@ -220,7 +220,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
    </label>
    {!!refs.length&&<div>{clear?"下次同步时移除":files.length?"新选择将替换这组资料":draft.referencesPending?"上传未完成，请按原顺序重选同一组图片或移除":"已同步"} · {refs.map((r,i)=>"资料图 "+(i+1)+"（"+r.w+"×"+r.h+"）").join("、")}
     {!files.length&&<Button type="button" variant="ghost" size="sm" onClick={()=>setClear(!clear)}>{clear?"撤销移除":"移除资料图"}</Button>}</div>}
-   {!!files.length&&<><p>{draft.referencesPending?"请保持原来的截图和顺序，同步时将继续完成上次上传。":"资料图仅在本页预览，刷新前请同步。"}</p><div className="flex flex-wrap gap-2">{files.map((blob,i)=><ImagePreview key={i} blob={blob} index={i} compact onRemove={()=>setFiles(files.filter((_,n)=>n!==i))}/>)}</div></>}
+   {!!files.length&&<><p>{draft.referencesPending?"请保持原来的截图和顺序，同步时将继续完成上次上传。":"资料图仅在本页预览，刷新前请同步。"}</p><div className="flex flex-wrap gap-2">{files.map((blob,i)=><ImagePreview key={i} blob={blob} index={i} onRemove={()=>setFiles(files.filter((_,n)=>n!==i))}/>)}</div></>}
   </div>
   {result&&<div className="space-y-3">
    <h3 className="font-semibold">商品方案</h3>

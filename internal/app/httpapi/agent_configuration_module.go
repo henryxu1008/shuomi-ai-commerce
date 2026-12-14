@@ -46,7 +46,7 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{ contentOnly, contentImageOnly, ownIntakeTrial bool }
+type productAgentCatalog struct{ contentOnly, ownIntakeTrial bool }
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
@@ -66,13 +66,12 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 		{Definition: productImageRegistration(), Name: "商品图片智能体", Description: "基于真实商品素材规划整套主图和详情图，确认点数后分别生成，人工选择并批准商品图片。", ParameterSchema: agentconfig.ImageParameterSchema},
 		{Definition: d, Name: "商品标题优化智能体", Description: "读取商品证据生成标题建议，经过人工审核后显式应用。", ParameterSchema: agentconfig.ParameterSchema},
 	}
-	if catalog.contentOnly || catalog.contentImageOnly {
+	if catalog.contentOnly {
 		entries = slices.DeleteFunc(entries, func(entry agentconfig.CatalogEntry) bool {
 			switch entry.Definition.ID {
 			case agentconfig.ContentAgentID:
 				return false
-			case agentconfig.ImageAgentID:
-				return !catalog.contentImageOnly
+
 			case agentconfig.OwnIntakeAgentID:
 				return !catalog.ownIntakeTrial
 			default:

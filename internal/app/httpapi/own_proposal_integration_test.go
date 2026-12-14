@@ -138,7 +138,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Nil(t, chat.proposals)
 	rootRuntime := &productAgentApplication{content: parent}
 	originalConfig := parent.config
-	parent.config.ContentImageConfigurationOnly = true
+	parent.config.isolatedOwnIntakeTrial = true
 	parent.config.CurrentTextPolicies = &proposalPolicyReader{}
 	parent.config.ChannelCredentials = selectionChannelSecrets{}
 	production := &AIWorkbenchDependencies{DB: fixture.ownerDB, ChatImages: private, AllowedOrganizationIDs: []string{"B"}, OwnIntakeTrial: &aiworkbench.OwnIntakeTrial{

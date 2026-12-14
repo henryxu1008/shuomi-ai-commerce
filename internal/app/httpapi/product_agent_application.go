@@ -56,6 +56,8 @@ import (
 // and the manager are caller-owned. Construction never installs schema, creates
 // entitlements, calls the model or edits a Product.
 type ProductAgentDependencies struct {
+	// No production builder sets this without the separately reviewed trial runtime.
+	isolatedOwnIntakeTrial     bool
 	ConfirmedSellingPointScope *contentagent.ConfirmedSellingPointScope
 
 	ImagePlanningTrial       *imageagent.ProductImageTrialScope

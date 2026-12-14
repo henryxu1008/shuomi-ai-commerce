@@ -9,21 +9,14 @@ import {mediaHashSchema,type mediaImageSchema} from "@/lib/contracts/product-col
 const key="shuomi_source_media_intent";
 const pendingSchema=z.object({userId:z.string().min(1).max(128),organizationId:z.string().min(1).max(128),hash:mediaHashSchema,bytes:z.number().int().positive().max(3*1024*1024)}).strict();
 function load(storageKey:string):MediaIntent|null{try{if(typeof window==="undefined")return null;const raw=localStorage.getItem(storageKey);return raw?pendingSchema.parse(JSON.parse(raw)):null;}catch{return null;}}
-export function photoSelectionError(batch:File[],multiple=true){
- if(multiple&&batch.some(file=>!["image/jpeg","image/png"].includes(file.type)))return "请选择 JPEG 或 PNG 图片。";
- if(batch.some(file=>!file.size||file.size>3*1024*1024))return "请选择非空图片，每张最多 3 MB。";
- return "";
-}
-
-export type StagedPhotos={files:File[];onTaken:()=>void};
-type UploadProps={onReference?:(file:File)=>boolean;staged?:StagedPhotos;maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
+type UploadProps={onReference?:(file:File)=>boolean;maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
 
 export function SourceImageUploader(props:UploadProps){
  const {userId,organizationId}=props.scope;
  return <UploadQueue key={JSON.stringify([organizationId,userId,props.storageKey])} {...props}/>;
 }
 
-function UploadQueue({onReference,scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles,staged}:UploadProps){
+function UploadQueue({onReference,scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles}:UploadProps){
  const context=useWorkbenchContext(),flight=useRef(false),abort=useRef<AbortController|null>(null);
  const current=useRef({scope,disabled,onImage,onMedia});
  useEffect(()=>{current.current={scope,disabled,onImage,onMedia}},[scope,disabled,onImage,onMedia]);

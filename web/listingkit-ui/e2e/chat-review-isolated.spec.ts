@@ -290,15 +290,12 @@ for (const width of [1440,390]) {
 }
 
 for (const mode of ["existing","proposal","reanalysis","manual-retry"]) for (const width of [1440,390]) {
-  test(`batches and reorders ${mode} Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL},testInfo)=>{
+  test(`batches and reorders ${mode} Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL})=>{
     const origin=baseURL!,date="2026-12-10T00:00:00Z";
     const conversation="d2943868-4e71-4a73-87f5-02283efb2202";
-    const savedId="fe340240-39ad-4ecc-87aa-d8fb2255d223";
-    let saved=false;
     test.setTimeout(120000);
-    const fromComposer=mode==="composer";
     let draft:DraftView={revision:0};
-    let opened=!fromComposer,message="4e6de892-c115-40b2-a986-87642c6a19b7";
+    const message="4e6de892-c115-40b2-a986-87642c6a19b7";
     await signIn(context,origin);
     await page.setViewportSize({width,height:844});
     const path="/api/workbench/chat/conversations/"+conversation;
@@ -319,8 +316,8 @@ for (const mode of ["existing","proposal","reanalysis","manual-retry"]) for (con
       if(url.pathname===path)return json({
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
-        messages:opened?[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],
-        proposals:[],before:"",listingAvailable:fromComposer,ownProductIntakeAvailable:true,...(saved?{directProductContentAvailable:true}:{}),
+        messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}],
+        proposals:[],before:"",ownProductIntakeAvailable:true,
       });
       if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))&&url.pathname===path+"/own-product-intakes/"+message+"/proposal"){
         const {expected,kind,input,form,files,select}=request.postDataJSON();
@@ -364,11 +361,7 @@ for (const mode of ["existing","proposal","reanalysis","manual-retry"]) for (con
         return json({state:"editing",messageId:message,draft});
       }
       if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))&&url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message,draft});
-      if(url.pathname===path+"/own-product-intakes/"+message)return json(saved?
-        {state:"saved",messageId:message,itemId:savedId,title:"Desk tray"}:{state:"editing",messageId:message});
-      if(url.pathname==="/api/workbench/chat/subjects/own_product/"+savedId)return json({
-        subject:{kind:"own_product",id:savedId,publicationId:savedId,catalogVersion:"2"},productKey:"tray",
-      });
+      if(url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message});
       if(url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message});
       if(url.pathname==="/api/workbench/collections/media"){
         const bytes=request.postDataBuffer()!;
@@ -381,8 +374,7 @@ for (const mode of ["existing","proposal","reanalysis","manual-retry"]) for (con
     const images=page.getByRole("region",{name:"商品图片"});
     await expect(images).toBeVisible({timeout:15000});
     await expect(page.getByText("只读会话")).toHaveCount(0);
-    if(fromComposer)expect(writes.splice(0)).toEqual([path+"/own-product-intakes"]);
-    else await images.getByLabel("图片文件").setInputFiles([1,2,3].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
+    await images.getByLabel("图片文件").setInputFiles([1,2,3].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
     if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))){
       await page.getByLabel("选择资料截图",{exact:true}).setInputFiles({name:"notes.png",mimeType:"image/png",buffer:png});
     }
@@ -412,16 +404,6 @@ for (const mode of ["existing","proposal","reanalysis","manual-retry"]) for (con
       await expect(images.getByRole("img")).toHaveCount(3);
       expect(writes).toEqual([]);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    }
-    if(fromComposer){
-      // Reopen an already saved intake without executing any product command.
-      saved=true;
-      await page.reload();
-      await page.getByRole("button",{name:"优化英文标题"}).click();
-      await expect(page.getByText(/Desk tray · 版本 2/)).toBeVisible();
-      await expect(page.getByRole("textbox",{name:"需求",exact:true})).toBeFocused();
-      await expect(page.getByRole("button",{name:"继续刊登到 Shopify"})).toBeVisible();
-      expect(writes).toEqual([]);
     }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
