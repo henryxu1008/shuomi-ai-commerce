@@ -185,7 +185,13 @@ func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, pare
 		ReferencePriceVersion    string                         `json:"referencePriceVersion"`
 	}
 	require.NoError(t, json.Unmarshal(prepared, &dto))
-	require.NotEmpty(t, dto.ReferencePriceVersion)
+	if parent.config.OwnedResearchSelection {
+		require.Contains(t, string(prepared), `"billingMode":"usage_only"`)
+		require.NotContains(t, string(prepared), "maximumCostMicros")
+		require.NotContains(t, string(prepared), "currency")
+	} else {
+		require.NotEmpty(t, dto.ReferencePriceVersion)
+	}
 	start := materialsStartBody{ConfigurationSnapshotRef: dto.ConfigurationSnapshotRef}
 	oldProfile := a.profile
 	a.profile = func(context.Context, string) (aicapability.ModelProfile, error) {
@@ -202,6 +208,13 @@ func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, pare
 	var result researchRunDTO
 	require.NoError(t, json.Unmarshal(raw, &result))
 	require.True(t, result.Validated, string(raw))
+	if parent.config.OwnedResearchSelection {
+		require.Contains(t, string(raw), `"tokens":60`)
+		require.NotContains(t, string(raw), "costMicros")
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(raw, &fields))
+		require.NotContains(t, fields, "currency")
+	}
 	require.Equal(t, dto.ReferencePriceVersion, result.ReferencePriceVersion)
 	require.Len(t, result.Inspection.Candidates, 2)
 	require.EqualValues(t, 2, calls.Load())

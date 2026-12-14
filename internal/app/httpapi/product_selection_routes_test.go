@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/stretchr/testify/require"
@@ -31,7 +34,7 @@ func TestOwnProductImageRoutesAreAdmittedWithCollectionsAndKeepTheirOwnPermissio
 
 func TestSelectionRoutesAlwaysPreserveLiveBoundaryWithoutStoreModule(t *testing.T) {
 	routes := productSelectionRoutes(nil, nil)
-	require.Len(t, routes, 5)
+	require.Len(t, routes, 6)
 	var base []httproute.Descriptor
 	for _, r := range currentWorkbenchApplicationRoutes {
 		base = append(base, httproute.Descriptor{Method: r.Method, Path: r.Path})
@@ -48,4 +51,22 @@ func TestSelectionRoutesAlwaysPreserveLiveBoundaryWithoutStoreModule(t *testing.
 		require.Error(t, validateCurrentApplicationRoutesInternal(mutated, false, false, false, false, false, false, false, currentApplicationOptionalRoutes{Collections: true, ProductSelection: true}))
 		require.Error(t, validateCurrentApplicationRoutesInternal(all, false, false, false, false, false, false, false, currentApplicationOptionalRoutes{}))
 	}
+}
+
+func TestDecisionUsageDistinguishesNoSendZeroAndUnknown(t *testing.T) {
+	frozen := agentconfig.Snapshot{ExecutionModelProfile: aicapability.ModelProfile{BillingMode: aicapability.ModelUsageOnly}}
+	s := agent.State{Phase: agent.Stopped, History: []agent.Observation{{InvocationID: "first", NotDispatched: true}}}
+	u := decisionUsage(s, frozen)
+	require.Equal(t, "not_sent", u.UsageStatus)
+	require.Nil(t, u.Tokens)
+	s.History[0].NotDispatched = false
+	u = decisionUsage(s, frozen)
+	require.Equal(t, "pending", u.UsageStatus)
+	require.Nil(t, u.Tokens)
+	s.History[0].ObservedUsage = &agent.ObservedUsage{Known: true, UsageOnly: true}
+	u = decisionUsage(s, frozen)
+	require.Equal(t, "observed", u.UsageStatus)
+	require.Zero(t, *u.Tokens)
+	require.Nil(t, u.CostMicros)
+	require.Empty(t, u.Currency)
 }

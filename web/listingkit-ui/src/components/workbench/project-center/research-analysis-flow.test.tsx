@@ -13,8 +13,8 @@ vi.mock("@/lib/api/agent-configuration",async original=>({...await original<obje
 const project="11111111-1111-4111-8111-111111111111",key="22222222-2222-4222-8222-222222222222",other="33333333-3333-4333-8333-333333333333",hash="a".repeat(64);
 const selected=[key,other].map<ResearchCandidate>(id=>({id,revision:1,state:"TO_RESEARCH",selectedLinkId:id,evidenceDigest:hash,evidence:[],history:[],observation:{title:"Saved sample",site:"us",asin:"B000123456",batchId:project,sourceUrl:"https://www.amazon.com/dp/B000123456",capturedAt:"2026-11-02T00:00:00Z",parserVersion:"amazon-v1",missing:[],query:{mode:"keyword",keyword:"sample",asinCount:0,limit:2,fields:["title"]},ref:{selection:{itemId:id,revision:1,publicationId:id,version:"1"},source:{kind:"amazon_data",productKey:id,publicationId:id,operationId:id,version:"1"},jobId:id,checksum:hash},item:{id,batchId:project,revision:1,createdAt:"2026-11-02T00:00:00Z",source:{kind:"amazon_data",productKey:id,publicationId:id,operationId:id,version:"1"}}}}));
 const facts={version:"market-research-inspection-v1",projectId:project,candidates:selected.map((c,n)=>({ref:{ItemID:c.id,ItemRevision:"1",ProductKey:c.id,PublicationID:c.id,CatalogVersion:"1"},research:{CandidateID:c.id,CandidateRevision:"1",SelectedLinkID:c.id,EvidenceDigest:hash},observation:{site:"us",asin:"B000123456",capturedAt:"2026-11-02T00:00:00Z",parserVersion:"amazon-v1",checksum:hash,query:{mode:"keyword",keyword:"sample",asinCount:0,limit:2,fields:["title"]}},facts:[{id:"fact:"+(n?"b":"a").repeat(64),path:"title",value:n?"Sample B":"Sample A"}],missing:["sales","landed_cost"],warnings:[]})),summary:{selected:2,unpriced:2,prices:[]}};
-const prepared={contextId:project,requestKey:key,configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:key,Digest:hash},modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:key,Digest:hash},modeRevision:"0",maximumTokens:10000,maximumCostMicros:1000000,maximumCallCostMicros:500000,referencePriceVersion:"reference-v1",currency:"CNY"};
-const result={runId:other,contextId:project,requestKey:key,phase:"human_review_required",revision:"4",configurationSnapshotRef:prepared.configurationSnapshotRef,modeSnapshotRef:prepared.modeSnapshotRef,modeRevision:"0",executionMode:"default",goalSummary:"Saved goal",validated:true,inspection:facts,proposal:{overview:"Saved advisory overview",overviewEvidenceIds:[facts.candidates[0].facts[0].id],assessments:[{candidateId:key,recommendation:"RESEARCH_MORE",advice:"Verify complete costs",evidenceIds:[facts.candidates[0].facts[0].id]}]},unresolved:[],tokens:60,costMicros:30,currency:"CNY",usageStatus:"observed"};
+const prepared={billingMode:"platform_points",contextId:project,requestKey:key,configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:key,Digest:hash},modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:key,Digest:hash},modeRevision:"0",maximumTokens:10000,maximumCostMicros:1000000,maximumCallCostMicros:500000,referencePriceVersion:"reference-v1",currency:"CNY"};
+const result={billingMode:"platform_points",runId:other,contextId:project,requestKey:key,phase:"human_review_required",revision:"4",configurationSnapshotRef:prepared.configurationSnapshotRef,modeSnapshotRef:prepared.modeSnapshotRef,modeRevision:"0",executionMode:"default",goalSummary:"Saved goal",validated:true,inspection:facts,proposal:{overview:"Saved advisory overview",overviewEvidenceIds:[facts.candidates[0].facts[0].id],assessments:[{candidateId:key,recommendation:"RESEARCH_MORE",advice:"Verify complete costs",evidenceIds:[facts.candidates[0].facts[0].id]}]},unresolved:[],tokens:60,costMicros:30,currency:"CNY",usageStatus:"observed"};
 let queries:QueryClient;
 function open(items=selected,view:"research"|"selection"="selection"){queries=new QueryClient({defaultOptions:{queries:{retry:false}}});return render(<QueryClientProvider client={queries}><ResearchAnalysisFlow scope={{userId:"user",organizationId:"org"}} projectId={project} selected={items} archived={false} view={view}/></QueryClientProvider>);}
 beforeEach(()=>{localStorage.clear();for(const f of [mock.inspect,mock.prepare,mock.execute,mock.preparation,mock.run,mock.recent,mock.config])f.mockReset();mock.config.mockImplementation(async(_s,path)=>path.startsWith("execution-modes")?{mode:"default",revision:"0"}:{agent:{activation:"ENABLED"},canUse:true,canReadRuns:true,capabilities:[{id:"text.generate",readiness:"AVAILABLE"}]});mock.inspect.mockResolvedValue(facts);mock.prepare.mockImplementation(async(_s,intent)=>({...prepared,requestKey:intent.key}));mock.preparation.mockResolvedValue(prepared);mock.run.mockRejectedValue(new MarketAPIError("NOT_FOUND",404,true));mock.recent.mockResolvedValue({items:[],nextCursor:""});mock.execute.mockImplementation(async(_s,intent)=>({...result,requestKey:intent.key}));});
@@ -219,7 +219,7 @@ async function openIncompletePage(view:"research"|"selection"="research") {
 }
 
 it("compares the two readable originals through the existing endpoint when the other 48 time out",async()=>{
-  const fetcher = vi.fn(async (_path:string,_init:RequestInit) => Response.json(sampleInspection));
+  const fetcher = vi.fn<(path:string,init:RequestInit)=>Promise<Response>>(async () => Response.json(sampleInspection));
   vi.stubGlobal("fetch",fetcher);
   const comparison = await openIncompletePage("selection");
   expect(screen.getByText("部分商品资料暂时无法确认，请刷新后再查看。")).toBeVisible();
@@ -271,4 +271,20 @@ it.each(["version","digest"] as const)("rejects a successful response with the w
   expect(screen.queryByText("本次比较 2 件")).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("keeps confirmed owned usage separate from the unresolved second call",async()=>{
+ const owned=JSON.parse(JSON.stringify({...prepared,billingMode:"usage_only",referencePriceVersion:undefined,maximumCostMicros:undefined,maximumCallCostMicros:undefined,currency:undefined}));
+ mock.prepare.mockImplementation(async(_s,intent)=>({...owned,requestKey:intent.key}));
+ mock.execute.mockImplementation(async(_s,intent)=>({...result,requestKey:intent.key,billingMode:"usage_only",currency:undefined,costMicros:undefined,tokens:30,phase:"stopped",validated:false,proposal:undefined,usageStatus:"pending"}));
+ open();
+ await prepare();
+ await screen.findByText(/不消耗硕米 AI 点数/);
+ expect(screen.queryByText(/费用估算上限/)).toBeNull();
+ expect(mock.execute).not.toHaveBeenCalled();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"确认生成AI建议"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"确认生成AI建议"}));
+ await screen.findByText(/已确认 30 tokens。仍有用量待核实/);
+ expect(screen.getByRole("button",{name:"分析另一组商品"})).toBeDisabled();
+ expect(mock.execute).toHaveBeenCalledOnce();
 });
