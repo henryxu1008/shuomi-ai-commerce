@@ -9,7 +9,7 @@ import (
 func validateShopifyChannelReceipt(value OfficialReceipt) error {
 	result := value.ShopifyChannel
 	if result == nil || value.Target.Platform != "shopify" || !value.Binding.ValidShopifyApplication() ||
-		!collection.ValidID(value.RecordID) || value.ProductKey == "" || !result.Active ||
+		!collection.ValidID(value.RecordID) || value.ProductKey == "" || value.Kind != ShopifyRepairKind && !result.Active ||
 		value.Kind == ShopifyChannelKind && !result.Published || ShopifyChannelActionForKind(value.Kind) == "" ||
 		value.Shopify != nil || value.Shelf != nil || value.Image != nil || value.TikTok != nil || value.Walmart != nil ||
 		value.TemuImage != nil || value.TemuProduct != nil || value.Product.SPUName != "" || len(value.Product.SKCs) != 0 ||
@@ -22,6 +22,15 @@ func validateShopifyChannelReceipt(value OfficialReceipt) error {
 	}
 	root, err := ShopifyChannelConfirmationKey(value.Owner.OrganizationID, value.Binding.Shopify.ShopKey, result.ProductID, result.PublicationID)
 	if err != nil {
+		return ErrExecutionEvidenceRequired
+	}
+	if value.Kind == ShopifyRepairKind {
+		if value.IntentKey != target.SubjectID || result.Active || result.Published || !result.Repair.Valid() || !isExecutionDigest(result.RepairDigest) || result.RecoveryFrom != "" {
+			return ErrExecutionEvidenceRequired
+		}
+		return nil
+	}
+	if result.Repair != (ShopifyRepairPayload{}) || result.RepairDigest != "" {
 		return ErrExecutionEvidenceRequired
 	}
 	if result.RecoveryFrom != "" {
@@ -44,7 +53,7 @@ func ShopifyChannelReceiptMatchesIntent(receipt OfficialReceipt, intent Official
 	if p.Recovery != nil {
 		recoveryFrom = p.Recovery.AttemptID
 	}
-	return result.RecoveryFrom == recoveryFrom && receipt.RecordID == intent.RecordID &&
+	return result.Repair == p.Repair && result.RecoveryFrom == recoveryFrom && receipt.RecordID == intent.RecordID &&
 		receipt.Kind == intent.Kind && receipt.ProductKey == intent.Source.Source.ProductKey &&
 		result.ProductID == p.ProductID && result.PublicationID == p.PublicationID
 }
@@ -69,6 +78,9 @@ func shopifyChannelReceipt(intent OfficialIntent, attempt ExecutionAttempt, resu
 }
 
 func NewShopifyChannelCompletion(intent OfficialIntent, attempt ExecutionAttempt, claim ExecutionClaim, result ShopifyChannelEvidence) (OfficialCompletion, error) {
+	if intent.Kind == ShopifyRepairKind {
+		return OfficialCompletion{}, ErrExecutionEvidenceRequired
+	}
 	body, err := shopifyChannelReceipt(intent, attempt, result)
 	if err != nil {
 		return OfficialCompletion{}, err

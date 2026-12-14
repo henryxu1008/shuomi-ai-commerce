@@ -1404,7 +1404,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
             scope={scope} itemId={product.id} titleAvailable={canPrepareTitle} descriptionAvailable={canPrepareDescription}
             onChoose={(value,field)=>prepareSavedProduct(value,field,product.title)}/>:undefined}
         onListing={listingManage&&!item.listingBound&&listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&(!(projectAvailable||contentTasks)||conversationStore.ready)?
-          product=>revealListing.current?.({itemId:product.id,storeId:conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}):
+          product=>messageListingAvailable?setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):revealListing.current?.({itemId:product.id,storeId:conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}):
           messageListingAvailable&&listingManage&&!item.listingBound&&!listingVisible?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
       />:null}
       {messageListingAvailable && item?.Author==="USER" && (item.listingBound || listingManage && item.kind!=="OWN_PRODUCT_INTAKE") ?
@@ -1423,6 +1423,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       memberId={execution.effectiveMemberId!}
       canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
       title={listingTitle} intakeProduct={listingOrigin.intakeProduct}
+      suggestedStoreId={listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
       onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
     />:null}
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}

@@ -112,6 +112,15 @@ func TestRetainedShopifyChannelMaintenanceCLI(t *testing.T) {
 		runtime := openChannelFixture(t, runtimeURL.String())
 		require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, runtime, caps))
 		require.NoError(t, officialstore.VerifyShopifyChannelSchema(ctx, runtime))
+		for i := 0; i < 2; i++ {
+			result, err := exec.CommandContext(ctx, binary, "--config", manifest, "--confirm-database", ownerURL.Path[1:], "--enable-shopify-delivery-trial").CombinedOutput()
+			require.NoError(t, err, "%s", result)
+			require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, runtime, caps))
+			require.NoError(t, officialstore.VerifyShopifyChannelSchema(ctx, runtime))
+			require.Equal(t, before, channelFixtureSnapshot(t, owner, true))
+		}
+		require.NoError(t, runtime.Exec("UPDATE listing_shopify_dispatches SET delivery_response_v1=NULL WHERE false").Error)
+		require.Error(t, runtime.Exec("UPDATE listing_shopify_dispatches SET generation=1 WHERE false").Error)
 	})
 
 	for _, scenario := range []struct {

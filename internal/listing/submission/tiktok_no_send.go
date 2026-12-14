@@ -276,5 +276,5 @@ func validNoSendAttempt(a ExecutionAttempt) bool {
 		a.FinishedAt != nil && a.FinishedAt.Before(a.LeaseExpiresAt)
 }
 func shopifyGuardedAction(action string) bool {
-	return action == ShopifyDraftAction || action == ShopifyActivateAction || action == ShopifyChannelAction
+	return action == ShopifyDraftAction || action == ShopifyActivateAction || action == ShopifyChannelAction || action == ShopifyRepairAction
 }

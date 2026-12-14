@@ -94,6 +94,9 @@ func (r *OfficialRepository) PrepareOfficial(ctx context.Context, proof submissi
 	} else if !errors.Is(err, submission.ErrExecutionNotFound) {
 		return submission.OfficialIntent{}, err
 	}
+	if err := guardDeliveryEffect(tx, body); err != nil {
+		return submission.OfficialIntent{}, err
+	}
 	// Match the actual Record owner fact, not a caller's similarly shaped DTO.
 	records, err := recordstore.NewRepository(ctx, tx)
 	if err != nil {

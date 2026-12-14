@@ -52,6 +52,7 @@ const (
 	MessageListingTarget   MessageListingStageKind = "target"
 	MessageListingPlan     MessageListingStageKind = "plan"
 	MessageListingDraft    MessageListingStageKind = "draft"
+	MessageListingDelivery MessageListingStageKind = "delivery_repair"
 	MessageListingPublish  MessageListingStageKind = "publish"
 )
 
@@ -79,7 +80,7 @@ func NewMessageListingStage(kind MessageListingStageKind, key string, input any)
 
 func (s MessageListingStage) Valid() bool {
 	switch s.Kind {
-	case MessageListingTransfer, MessageListingTarget, MessageListingPlan, MessageListingDraft, MessageListingPublish:
+	case MessageListingTransfer, MessageListingTarget, MessageListingPlan, MessageListingDraft, MessageListingDelivery, MessageListingPublish:
 		return listingUUID(s.Key) && len(s.Input) > 1 && len(s.Input) <= 4096 &&
 			s.Input[0] == '{' && json.Valid([]byte(s.Input)) && s.Fingerprint == listingInputDigest([]byte(s.Input))
 	default:

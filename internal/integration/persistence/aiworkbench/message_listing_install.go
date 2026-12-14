@@ -19,6 +19,12 @@ func installMessageListingTables(db *gorm.DB) error {
 
 // InstallMessageListings prepares only the message listing tables in an approved Workbench database.
 func InstallMessageListings(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget) error {
+	return installMessageListings(ctx, db, role, target, false)
+}
+func InstallMessageDelivery(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget) error {
+	return installMessageListings(ctx, db, role, target, true)
+}
+func installMessageListings(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget, delivery bool) error {
 	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" || role != "ai_workbench_runtime" ||
 		target.Database == "" || target.Address == "" || target.Port < 1 || target.Port > 65535 {
 		return aiworkbench.ErrInvalid
@@ -56,7 +62,7 @@ func InstallMessageListings(ctx context.Context, db *gorm.DB, role string, targe
 			to_regclass('ai_workbench.message_listing_stages') IS NOT NULL AS stages`).Scan(&layout).Error; err != nil {
 			return err
 		}
-		if layout.Bindings != layout.Stages {
+		if layout.Bindings != layout.Stages || delivery && !layout.Bindings {
 			return fmt.Errorf("partial message listing layout: %w", aiworkbench.ErrUnavailable)
 		}
 		if layout.Bindings {
@@ -74,6 +80,16 @@ func InstallMessageListings(ctx context.Context, db *gorm.DB, role string, targe
 		if err := validateWorkbenchPrivilegeBounds(tx, role, []string{"message_listing_bindings", "message_listing_stages"}, nil); err != nil {
 			return err
 		}
+		if err := verifyMessageListingLayout(tx, role); err != nil || !delivery {
+			return err
+		}
+		installed, err := hasDeliveryStage(tx)
+		if err != nil || installed {
+			return err
+		}
+		if err := tx.Exec("ALTER TABLE ai_workbench.message_listing_stages DROP CONSTRAINT message_listing_stages_kind_check, ADD CONSTRAINT message_listing_stages_kind_check CHECK(kind IN ('transfer','target','plan','draft','publish','delivery_repair'))").Error; err != nil {
+			return err
+		}
 		return verifyMessageListingLayout(tx, role)
 	})
 }
@@ -84,7 +100,20 @@ type messageListingTableContract struct {
 	constraints []string
 }
 
+const deliveryStageCheck = "CHECK (kind = ANY (ARRAY['transfer'::text, 'target'::text, 'plan'::text, 'draft'::text, 'publish'::text, 'delivery_repair'::text]))"
+
+func hasDeliveryStage(tx *gorm.DB) (bool, error) {
+	var definition string
+	err := tx.Raw("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=to_regclass('ai_workbench.message_listing_stages') AND conname='message_listing_stages_kind_check' AND contype='c' AND convalidated").Row().Scan(&definition)
+	return pgschema.SchemaConstraintEqual(definition, deliveryStageCheck), err
+}
 func verifyMessageListingLayout(tx *gorm.DB, role string) error {
+	kindCheck := "CHECK (kind = ANY (ARRAY['transfer'::text, 'target'::text, 'plan'::text, 'draft'::text, 'publish'::text]))"
+	if delivery, err := hasDeliveryStage(tx); err != nil {
+		return err
+	} else if delivery {
+		kindCheck = deliveryStageCheck
+	}
 	for _, table := range []messageListingTableContract{
 		{
 			name:    "message_listing_bindings",
@@ -105,7 +134,7 @@ func verifyMessageListingLayout(tx *gorm.DB, role string) error {
 				"PRIMARY KEY (message_id, kind)",
 				"UNIQUE (organization_id, owner_user_id, request_key)",
 				"FOREIGN KEY (organization_id, owner_user_id, message_id) REFERENCES ai_workbench.message_listing_bindings(organization_id, owner_user_id, message_id)",
-				"CHECK (kind = ANY (ARRAY['transfer'::text, 'target'::text, 'plan'::text, 'draft'::text, 'publish'::text]))",
+				kindCheck,
 				"CHECK (fingerprint ~ '^[a-f0-9]{64}$'::text)",
 				"CHECK (octet_length(input) >= 2 AND octet_length(input) <= 4096 AND jsonb_typeof(input::jsonb) = 'object'::text)",
 			},

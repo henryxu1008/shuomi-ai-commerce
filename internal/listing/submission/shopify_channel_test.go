@@ -25,6 +25,15 @@ func TestShopifyChannelPhaseIdentityKeepsActivationAndPublicationSeparate(t *tes
 	require.NotEqual(t, ShopifyChannelPhaseKey(root, ShopifyActivateKind), ShopifyChannelPhaseKey(root, ShopifyChannelKind))
 
 	const another = "gid://shopify/Publication/11"
+	repair, err := ShopifyChannelExecutionTarget(org, shop, product, publication, ShopifyRepairKind)
+	require.NoError(t, err)
+	resumed, err := ShopifyChannelExecutionTarget(org, shop, product, another, ShopifyRepairKind)
+	require.NoError(t, err)
+	require.Equal(t, repair, resumed)
+	require.NotEqual(t, repair, publish)
+	require.NotEqual(t, repair, activate)
+	require.Equal(t, ShopifyRepairAction, ShopifyChannelActionForKind(ShopifyRepairKind))
+	require.Empty(t, ShopifyChannelPhaseKey(root, ShopifyRepairKind))
 	second, err := ShopifyChannelExecutionTarget(org, shop, product, another, ShopifyActivateKind)
 	require.NoError(t, err)
 	require.Equal(t, activate, second, "activation applies to the product as a whole")

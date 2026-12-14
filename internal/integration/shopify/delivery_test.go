@@ -208,3 +208,59 @@ func TestDeliverySnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliveryRepairOneDelta(t *testing.T) {
+	product := "gid://shopify/Product/9"
+	target := domain.DeliveryRepair{CollectionID: "gid://shopify/Collection/2", SourceID: "gid://shopify/CollectionConditionsSource/2", Title: "Existing", Revision: "2026-12-01T00:00:00Z"}
+	for _, scenario := range []string{"success", "job", "lost", "userErrors", "unknown", "member", "drift"} {
+		t.Run(scenario, func(t *testing.T) {
+			count := 0
+			client := testDeliveryAdmin(t, "", func(q string, v map[string]any) string {
+				if strings.Contains(q, "variantsInCollection") {
+					if scenario == "drift" {
+						return strings.Replace(sourceFixture, "2026-12-01", "2026-12-02", 1)
+					}
+					if scenario == "member" {
+						return strings.Replace(sourceFixture, `"inCollection":false`, `"inCollection":true`, 1)
+					}
+					return sourceFixture
+				}
+				require.Contains(t, q, "collectionUpdate(")
+				require.NotContains(t, q, "variantIds")
+				require.Equal(t, map[string]any{"id": target.CollectionID, "source": target.SourceID, "product": product}, v)
+				count++
+				const reply = `{"data":{"collectionUpdate":{"collection":{"id":"gid://shopify/Collection/2","updatedAt":"2026-12-14T10:30:00Z"},"job":null,"userErrors":[]}}}`
+				switch scenario {
+				case "job":
+					return strings.Replace(reply, `"job":null`, `"job":{"id":"gid://shopify/Job/7c3e9f2a-4b1d-4e6a-9f08-2d5c81b7a3e4"}`, 1)
+				case "userErrors":
+					return strings.Replace(reply, `"userErrors":[]`, `"userErrors":[{}]`, 1)
+				case "unknown":
+					return strings.Replace(reply, `"job":null,`, "", 1)
+				case "lost":
+					return ""
+				}
+				return reply
+			})
+			writer, err := client.PrepareDeliveryAddition(context.Background(), productInstallation(), "test", product, target)
+			if scenario == "drift" || scenario == "member" {
+				require.Error(t, err)
+				require.Zero(t, count)
+				return
+			}
+			require.NoError(t, err)
+			copy := *writer
+			got, err := writer.Add(context.Background())
+			if scenario == "success" || scenario == "job" {
+				require.NoError(t, err)
+				require.Equal(t, scenario == "job", got.JobID != "")
+				require.NotEmpty(t, got.Digest)
+			} else {
+				require.Error(t, err)
+			}
+			_, err = copy.Add(context.Background())
+			require.Error(t, err)
+			require.Equal(t, 1, count)
+		})
+	}
+}

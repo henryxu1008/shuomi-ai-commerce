@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
@@ -24,6 +25,7 @@ type messageListingProductView struct {
 }
 
 type messageListingView struct {
+	Repair           *listingapp.DeliveryResult            `json:"repair,omitempty"`
 	Rechecked        bool                                  `json:"rechecked,omitempty"`
 	RecheckedMainID  string                                `json:"recheckedMainId,omitempty"`
 	RecheckedMain    *asset.ContentMainImagePreview        `json:"recheckedMain,omitempty"`
@@ -155,6 +157,13 @@ func (a *aiWorkbenchApplication) readMessageListing(ctx context.Context, scope a
 		} else if !errors.Is(err, record.ErrNotFound) {
 			return view, err
 		}
+	}
+	if messageListingStage(binding, aiworkbench.MessageListingDelivery).Key != "" {
+		result, e := a.messageRepairResult(ctx, owner, binding, false)
+		if e != nil {
+			result.State = "unavailable"
+		}
+		view.Repair = &result
 	}
 	if sel.DraftReceiptID != "" {
 		draft, err := supply.ReadSelectedShopifyDraft(ctx, sel.SourceID, sel.StoreID, sel.DraftReceiptID, 0)
@@ -338,6 +347,56 @@ func readMessageListingTransfer(ctx context.Context, supply *listingapp.Applicat
 	return nil
 }
 
+func (a *aiWorkbenchApplication) messageRepairResult(ctx context.Context, owner collection.Scope, binding aiworkbench.MessageListingBinding, reconcile bool) (listingapp.DeliveryResult, error) {
+	stage := messageListingStage(binding, aiworkbench.MessageListingDelivery)
+	var in listingapp.DeliveryAddition
+	svc := a.messageListings.supply.ShopifyChannel
+	if stage.Key == "" || svc == nil || json.Unmarshal([]byte(stage.Input), &in) != nil || in.StoreID != binding.Selection.StoreID {
+		return listingapp.DeliveryResult{}, aiworkbench.ErrInvalid
+	}
+	return svc.DeliveryAdditionResult(ctx, owner, binding.MessageID, stage.Key, in, reconcile)
+}
+
+func (a *aiWorkbenchApplication) messageDeliveryCheck(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, binding aiworkbench.MessageListingBinding) (listingapp.ShopifyDeliveryView, error) {
+	var empty listingapp.ShopifyDeliveryView
+	var q struct {
+		SourceID    string                      `json:"sourceId"`
+		StoreID     string                      `json:"storeId"`
+		ReceiptID   string                      `json:"receiptId"`
+		Destination shopify.DeliveryDestination `json:"destination,omitempty"`
+	}
+	svc := a.messageListings.supply.ShopifyChannel
+	if svc == nil || workbenchJSONLimit(c, &q, 2048) != nil {
+		return empty, aiworkbench.ErrInvalid
+	}
+	if messageListingStage(binding, aiworkbench.MessageListingPublish).Key != "" {
+		return empty, aiworkbench.ErrProposalStale
+	}
+	v, err := a.readMessageListing(ctx, scope, owner, binding, false)
+	if err != nil {
+		return empty, err
+	}
+	if v.Stale || q.SourceID != v.SourceID || q.StoreID != v.StoreID {
+		return empty, aiworkbench.ErrProposalStale
+	}
+	in := listingapp.ShopifyChannelInput{SourceID: q.SourceID, StoreID: q.StoreID, ReceiptID: q.ReceiptID}
+	if stage := messageListingStage(binding, aiworkbench.MessageListingDraft); stage.Key != "" {
+		op, e := readMessageListingUploadOperation(ctx, a.messageListings.supply, stage, v)
+		if e != nil {
+			return empty, e
+		}
+		if err = svc.CheckDeliveryDraft(ctx, owner, op.ID, op.Input.TargetApprovals[0].RecordID, binding.Selection.ItemVersion, in); err != nil {
+			return empty, err
+		}
+		if v.Repair == nil && a.store.MessageDeliveryEnabled(ctx) {
+			return svc.MessageDelivery(ctx, owner, binding.MessageID, in, q.Destination)
+		}
+	} else if v.Draft == nil || v.Draft.Shopify == nil || q.ReceiptID != v.Draft.ReceiptID {
+		return empty, aiworkbench.ErrProposalStale
+	}
+	return svc.DeliveryPreview(ctx, owner, in, q.Destination)
+}
+
 func readMessageListingPlan(ctx context.Context, supply *listingapp.Application, stage aiworkbench.MessageListingStage, view *messageListingView) error {
 	var in preparation.UploadPlanInput
 	if json.Unmarshal([]byte(stage.Input), &in) != nil || in.PreparationID != view.PreparationID || in.StoreID != view.StoreID ||
@@ -409,6 +468,8 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 		input = &preparation.UploadPlanInput{}
 	case aiworkbench.MessageListingDraft:
 		input = &messageListingDraftInput{}
+	case aiworkbench.MessageListingDelivery:
+		input = &listingapp.DeliveryAddition{}
 	case aiworkbench.MessageListingPublish:
 		input = &listingapp.ShopifyChannelInput{}
 	default:
@@ -433,9 +494,18 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 		if existing != stage {
 			return aiworkbench.ErrIdempotencyConflict
 		}
-		return nil
+		if kind != aiworkbench.MessageListingDelivery {
+			return nil
+		}
+		result, e := a.messageRepairResult(ctx, owner, binding, false)
+		if e != nil || result.State != "unobserved" {
+			return e
+		}
 	}
-	view, err := a.readMessageListing(ctx, scope, owner, binding, kind == aiworkbench.MessageListingPublish)
+	if kind == aiworkbench.MessageListingDelivery && (messageListingStage(binding, aiworkbench.MessageListingPublish).Key != "" || binding.Selection.DraftReceiptID != "") {
+		return aiworkbench.ErrProposalStale
+	}
+	view, err := a.readMessageListing(ctx, scope, owner, binding, kind == aiworkbench.MessageListingPublish || kind == aiworkbench.MessageListingDelivery)
 	if err != nil {
 		return err
 	}
@@ -445,7 +515,14 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 	if messageListingStage(binding, aiworkbench.MessageListingTarget).Key != "" && view.TargetID == "" {
 		return aiworkbench.ErrUnavailable
 	}
-	if err := a.preflightMessageListingStage(ctx, owner, binding.Selection, view, input); err != nil {
+	if addition, ok := input.(*listingapp.DeliveryAddition); ok {
+		if a.messageListings.supply.ShopifyChannel == nil || !a.store.MessageDeliveryEnabled(ctx) || messageListingStage(binding, aiworkbench.MessageListingDraft).Key == "" || messageListingStage(binding, aiworkbench.MessageListingPublish).Key != "" || view.Channel != nil || view.Draft == nil || view.Draft.Shopify == nil || addition.SourceID != view.SourceID || addition.StoreID != view.StoreID || addition.ReceiptID != view.Draft.ReceiptID {
+			return aiworkbench.ErrProposalStale
+		}
+		if err := a.messageListings.supply.ShopifyChannel.CheckDeliveryAddition(ctx, owner, binding.MessageID, *addition); err != nil {
+			return err
+		}
+	} else if err := a.preflightMessageListingStage(ctx, owner, binding.Selection, view, input); err != nil {
 		return err
 	}
 	if confirmation, ok := input.(*listingapp.ShopifyChannelInput); ok {
@@ -454,7 +531,7 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 		}
 	}
 	_, first, err := a.store.FreezeMessageListingStage(ctx, scope, conversation, binding.MessageID, owner.MemberID, stage)
-	if err != nil || !first {
+	if err != nil || !first && kind != aiworkbench.MessageListingDelivery {
 		return err
 	}
 	supply := a.messageListings.supply
@@ -475,6 +552,8 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 				return err
 			}
 		}
+	case *listingapp.DeliveryAddition:
+		err = supply.ShopifyChannel.ConfirmDeliveryAddition(ctx, owner, binding.MessageID, key, *in)
 	case *listingapp.ShopifyChannelInput:
 		_, err = supply.ShopifyChannel.Confirm(ctx, owner, key, *in)
 	}
@@ -566,7 +645,7 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 			return aiworkbench.ErrProposalStale
 		}
 	case *listingapp.ShopifyChannelInput:
-		if len(in.PreviewHash) != 64 || in.ExpiresAt.IsZero() || view.Draft == nil || view.Draft.Shopify == nil ||
+		if view.Repair != nil && view.Repair.State != "complete" || len(in.PreviewHash) != 64 || in.ExpiresAt.IsZero() || view.Draft == nil || view.Draft.Shopify == nil ||
 			view.Channel != nil && !samePendingChannelRequest(view.Channel, *in) ||
 			in.SourceID != view.SourceID || in.StoreID != view.StoreID || in.ReceiptID != view.Draft.ReceiptID {
 			return aiworkbench.ErrProposalStale

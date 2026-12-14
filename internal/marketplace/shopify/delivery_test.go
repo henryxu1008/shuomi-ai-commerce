@@ -103,3 +103,16 @@ func TestDeliveryDoesNotJoinDifferentGroups(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDeliveryStockUsesSKUNoPosition(t *testing.T) {
+	d, f, to := deliveryFixture()
+	slices.Reverse(d.InitialInventory.Rows)
+	got := CheckDelivery(d, f, to)
+	if got.Repair == nil {
+		t.Fatal(got)
+	}
+	d.InitialInventory.Rows[2].Quantity--
+	if changed := CheckDelivery(d, f, to); changed.Repair != nil || changed.Rows[0].Reason != "stock_changed" {
+		t.Fatal(changed)
+	}
+}

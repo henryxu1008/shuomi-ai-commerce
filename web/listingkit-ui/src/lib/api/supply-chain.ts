@@ -1,3 +1,4 @@
+import {requestAIWorkbench} from "./ai-workbench";
 import {deliveryQuery,deliveryView,shopifyPreviewRequest,shopifyChannelConfirmation,shopifyChannelPreview,shopifyChannelQuery,shopifyChannelResult} from "../contracts/shopify-channel";
 import {
  matchesShopifyMediaPreview, shopifyMediaConfirmInput, shopifyMediaConfirmSchema,
@@ -279,7 +280,8 @@ export async function previewUploadPlan(scope:SupplyScope,id:string,input:z.inpu
 export async function previewColorSplit(scope:SupplyScope,request:z.input<typeof c.colorSplitRequestSchema>,signal?:AbortSignal){const command=c.colorSplitRequestSchema.parse(request),value=await send(base+"/shein-color-split-preview",scope,c.colorSplitPlanSchema,signal,{method:"POST",command});if(JSON.stringify(value.request)!==JSON.stringify(command))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;}
 
 export async function listColorSplitFamilies(scope:SupplyScope,source:string,store:string,signal?:AbortSignal){const value=await send(`${base}/sources/${collectionID.parse(source)}/stores/${collectionID.parse(store)}/color-splits`,scope,z.object({items:z.array(c.colorSplitReceiptSchema).max(40)}).strict(),signal);if(value.items.some(f=>f.records.some(r=>r.source.id!==source||r.input.storeId!==store)))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;}
-export function readShopifyDelivery(scope:SupplyScope,input:z.input<typeof deliveryQuery>,signal?:AbortSignal){
+export function readShopifyDelivery(scope:SupplyScope,input:z.input<typeof deliveryQuery>,signal?:AbortSignal,messagePath?:string){
+ if(messagePath)return requestAIWorkbench({route:"message-listing-delivery",method:"POST",scope,signal,path:messagePath+"/delivery-check",body:deliveryQuery.parse(input)});
  return send(base+"/shopify-channel/delivery",scope,deliveryView,signal,{method:"POST",command:deliveryQuery.parse(input)});
 }
 export function previewShopifyChannel(scope:SupplyScope,input:z.input<typeof shopifyPreviewRequest>,signal?:AbortSignal) {

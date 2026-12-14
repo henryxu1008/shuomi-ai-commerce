@@ -17,6 +17,7 @@ type shopifyDeliveryReader interface {
 	Delivery(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, storeapp.ShopifyChannelWindow, string, shopify.Draft, shopify.DeliveryDestination) ([]shopify.DeliveryMarket, shopify.DeliveryCheck, error)
 }
 type ShopifyDeliveryView struct {
+	Proposal  *DeliveryProposal        `json:"proposal,omitempty"`
 	SourceID  string                   `json:"sourceId"`
 	StoreID   string                   `json:"storeId"`
 	ReceiptID string                   `json:"receiptId"`
@@ -105,6 +106,12 @@ func (s *ShopifyChannelPublicationService) checkDelivery(ctx context.Context, o 
 	}
 	if !p.Valid() || window.DeliveryVersion != 1 {
 		return record.ErrNotReady
+	}
+	repo, ok := s.Resolutions.(interface {
+		DeliveryAllowsRelease(context.Context, string, string, string) bool
+	})
+	if !ok || !repo.DeliveryAllowsRelease(ctx, o.receipt.Owner.OrganizationID, o.target.Merchant.Shopify.ShopKey, o.receipt.Shopify.ID) {
+		return record.ErrConflict
 	}
 	v, err := s.readDelivery(ctx, o, window, p.Destination())
 	if err != nil || v.Reason != "" || v.Check == nil || !p.Allows(window.DeliveryVersion, *v.Check) {

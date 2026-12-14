@@ -76,6 +76,7 @@ type DeliveryRow struct {
 	GroupID   string `json:"groupId,omitempty"`
 }
 type DeliveryRepair struct {
+	Revision     string `json:"-"`
 	CollectionID string `json:"collectionId"`
 	SourceID     string `json:"sourceId"`
 	Title        string `json:"title"`
@@ -187,7 +188,7 @@ func (g DeliveryGroup) coversAmounts(code string) bool {
 func (c DeliveryCollection) contains(variant string) bool {
 	return c.Member && (c.Variants == nil || slices.Contains(c.Variants, variant))
 }
-func (f DeliveryFacts) issue(d Draft, to DeliveryDestination) string {
+func (f DeliveryFacts) issue(d Draft, to DeliveryDestination, quantities map[string]int) string {
 	if f.Version != "2026-10" || !f.MarketDriven {
 		return "market_model"
 	}
@@ -195,10 +196,19 @@ func (f DeliveryFacts) issue(d Draft, to DeliveryDestination) string {
 		len(f.Stock) != len(d.Variants) || len(f.Stock) != len(d.InventoryIDs) || len(f.Stock) != len(d.InitialInventory.Rows) {
 		return "stock_unverified"
 	}
-	for i, s := range f.Stock {
-		if s.Identity.ItemID == "" || s.Identity.VariantID == "" || s.Identity != d.InventoryIDs[i] || s.SKU != d.Variants[i].SKU || s.SKU != d.InitialInventory.Rows[i].SKU || s.Available == nil || !s.Physical {
+	for _, row := range d.InitialInventory.Rows {
+		if _, duplicate := quantities[row.SKU]; duplicate || row.SKU == "" {
 			return "stock_unverified"
 		}
+		quantities[row.SKU] = row.Quantity
+	}
+	seenSKU := map[string]bool{}
+	for i, s := range f.Stock {
+		_, present := quantities[s.SKU]
+		if s.Identity.ItemID == "" || s.Identity.VariantID == "" || s.Identity != d.InventoryIDs[i] || s.SKU != d.Variants[i].SKU || !present || seenSKU[s.SKU] || s.Available == nil || !s.Physical {
+			return "stock_unverified"
+		}
+		seenSKU[s.SKU] = true
 	}
 	if !f.LocationReady {
 		return "location_unavailable"
@@ -245,7 +255,8 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 	for i, v := range d.Variants {
 		out.Rows[i].SKU = v.SKU
 	}
-	issue := f.issue(d, to)
+	quantities := map[string]int{}
+	issue := f.issue(d, to, quantities)
 	if issue != "" {
 		out.Status = DeliveryUnknown
 		if issue == "shipping_off" || issue == "location_unavailable" {
@@ -280,7 +291,7 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 		switch {
 		case *s.Available < 1:
 			row.Reason = "no_stock"
-		case !s.Matches || *s.Available != d.InitialInventory.Rows[i].Quantity:
+		case !s.Matches || *s.Available != quantities[s.SKU]:
 			row.Reason = "stock_changed"
 		case len(out.Groups) == 0:
 			row.Reason = "origin_missing"
@@ -307,7 +318,7 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 	if out.Status == DeliveryBlocked && canRepair {
 		for id, group := range candidates {
 			c := f.Collections[id]
-			out.Repair = &DeliveryRepair{CollectionID: id, SourceID: c.SourceID, Title: c.Title}
+			out.Repair = &DeliveryRepair{CollectionID: id, SourceID: c.SourceID, Title: c.Title, Revision: c.Revision}
 			for i := range out.Rows {
 				if out.Rows[i].Status == DeliveryBlocked {
 					out.Rows[i].GroupID = group

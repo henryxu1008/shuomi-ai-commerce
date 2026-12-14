@@ -33,7 +33,7 @@ func VerifyShopifyChannelGrantBoundary(ctx context.Context, tx *gorm.DB) error {
 		CROSS JOIN LATERAL aclexplode(c.attacl) a WHERE c.attnum>0 AND NOT c.attisdropped
 		AND a.grantee<>g.relowner
 		AND (a.grantee<>?::regrole::oid OR a.is_grantable OR g.relname<>'listing_shopify_dispatches'
-			OR c.attname<>'response_observed' OR a.privilege_type<>'UPDATE')
+			OR c.attname NOT IN ('response_observed','delivery_response_v1') OR a.privilege_type<>'UPDATE')
 	)`, RuntimeRole, RuntimeRole).Scan(&clean).Error; err != nil || !clean {
 		return sourcing.ErrAcquisitionUnavailable
 	}

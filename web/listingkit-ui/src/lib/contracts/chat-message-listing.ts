@@ -1,10 +1,10 @@
 import {z} from "zod";
 import {adoptedProductTitleSchema, collectionID, collectionVersion} from "./product-collection";
-import {shopifyChannelConfirmation, shopifyChannelResult} from "./shopify-channel";
+import {destination,deliveryAddition,shopifyChannelConfirmation, shopifyChannelResult} from "./shopify-channel";
 import {publicationSchema, shopifyTargetInputSchema, transferInputSchema} from "./supply-chain";
 import {uploadPlanContinueIntentSchema, uploadPlanInputSchema} from "./upload-plan";
 
-export const messageListingStage = z.enum(["transfer", "target", "plan", "draft", "publish"]);
+export const messageListingStage = z.enum(["transfer", "target", "plan", "draft","delivery_repair", "publish"]);
 export type MessageListingStage = z.infer<typeof messageListingStage>;
 
 export const messageListingBind = z.strictObject({
@@ -23,6 +23,7 @@ export const messageListingActions = {
   target: shopifyTargetInputSchema,
   plan: uploadPlanInputSchema.safeExtend({sourceIds: z.tuple([collectionID]), publicationMode: z.literal("platform_draft")}),
   draft: uploadPlanContinueIntentSchema.extend({sourceIds: z.tuple([collectionID])}),
+  delivery_repair:deliveryAddition,
   publish: shopifyChannelConfirmation,
 } as const;
 
@@ -45,7 +46,8 @@ export const messageListingView = z.discriminatedUnion("bound", [
     preparationId: collectionID.optional(), sourceId: collectionID.optional(), targetId: collectionID.optional(), planId: collectionID.optional(),
     targetStage: z.strictObject({key:collectionID,digest:z.string().regex(/^[a-f0-9]{64}$/),version:collectionVersion}).optional(),
     draftCanContinue: z.boolean().optional(),
-    stages: z.array(messageListingStage).max(5).optional(),
+    repair:z.strictObject({state:z.enum(["pending","unobserved","unavailable","stopped","complete"]),destination}).optional(),
+    stages: z.array(messageListingStage).max(6).optional(),
     draft: publicationSchema.optional(), channel: shopifyChannelResult.optional(),
   }),
 ]);

@@ -8,7 +8,7 @@ const expiresAt = z.iso.datetime({ offset: true });
 const phase = z.enum(["claimed","outcome_unknown","succeeded","failed_definitive","cancelled","not_sent"]).optional();
 export const shopifyChannelBase = z.strictObject({sourceId:collectionID,storeId:collectionID,receiptId:collectionID});
 const marketId=z.string().regex(/^gid:\/\/shopify\/Market\/[1-9][0-9]{0,19}$/);
-const destination=z.strictObject({marketId,country:z.string().regex(/^[A-Z]{2}$/)});
+export const destination=z.strictObject({marketId,country:z.string().regex(/^[A-Z]{2}$/)});
 const status=z.enum(["matched","blocked","undetermined"]);
 export const deliveryProof=destination.extend({version:z.literal(1),digest:previewHash});
 export const deliveryQuery=shopifyChannelBase.extend({destination:destination.optional()});
@@ -24,6 +24,25 @@ export const deliveryView=shopifyChannelBase.extend({
 });
 export const shopifyPreviewRequest=shopifyChannelBase.extend({delivery:deliveryProof.optional()});
 export const shopifyChannelConfirmation = shopifyPreviewRequest.extend({previewHash,expiresAt});
+export const deliveryAddition=shopifyChannelConfirmation.extend({
+ delivery:deliveryProof,
+ collectionId:z.string().regex(/^gid:\/\/shopify\/Collection\/[1-9][0-9]{0,19}$/),
+ collectionSourceId:z.string().regex(/^gid:\/\/shopify\/CollectionConditionsSource\/[1-9][0-9]{0,19}$/),
+});
+export const messageDeliveryView=deliveryView.extend({
+ proposal:z.strictObject({input:deliveryAddition,title:z.string().min(1),collection:z.string().min(1),domain:z.string().regex(/^[a-z0-9-]+\.myshopify\.com$/)}).optional(),
+}).refine(v=>{
+ const p=v.proposal?.input;
+ if(!p)return true;
+ return v.enabled&&!v.reason&&!!v.location&&v.check?.status==="blocked"&&v.check.rows.some(r=>r.reason==="collection_missing")&&
+ p.sourceId===v.sourceId&&p.storeId===v.storeId&&p.receiptId===v.receiptId&&p.delivery.digest===v.check.digest&&
+ p.delivery.marketId===v.check.destination.marketId&&p.delivery.country===v.check.destination.country&&
+ !!v.check.groups?.some(g=>g.collections?.includes(p.collectionId)&&g.rates.length>0);
+});
+export function matchesDeliveryQuery(q:z.infer<typeof deliveryQuery>,v:z.infer<typeof deliveryView>){
+ return q.sourceId===v.sourceId&&q.storeId===v.storeId&&q.receiptId===v.receiptId&&
+ (!v.check||q.destination?.marketId===v.check.destination.marketId&&q.destination.country===v.check.destination.country);
+}
 export const shopifyChannelRecoveryConfirmation = z.strictObject({previewHash,expiresAt});
 export const shopifyChannelQuery = shopifyChannelBase.extend({publicationId:publicationID.optional()});
 export const shopifyChannelPreview = shopifyChannelConfirmation.extend({
