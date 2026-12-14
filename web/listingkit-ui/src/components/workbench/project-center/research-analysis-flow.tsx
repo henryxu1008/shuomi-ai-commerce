@@ -44,7 +44,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
   queryFn:({signal})=>readResearchPreparation(scope,projectId,cached!.key,signal),
   enabled:!!cached&&evidenceReadable&&view==="selection",retry:false,staleTime:Infinity,gcTime:0,
  });
- const saved=cached&&restored.data&&!restored.error&&cached.projectId===projectId&&restored.data.contextId===projectId&&restored.data.requestKey===cached.key&&restored.data.modeRevision===cached.input.expectedModeRevision?{...cached,prepared:restored.data}:undefined;
+ const saved=cached&&restored.data&&!restored.error&&cached.projectId===projectId&&restored.data.contextId===projectId&&restored.data.requestKey===cached.key&&restored.data.modeRevision===restored.data.input.expectedModeRevision?{...cached,input:restored.data.input,prepared:restored.data}:undefined;
  const facts=useQuery({queryKey:[...keys,"facts",evidenceReadKey,signature],queryFn:({signal})=>inspectResearch(scope,projectId,input.success?input.data:null,signal),enabled:false,retry:false});
  const catalog=useQuery({queryKey:[...keys,"catalog"],queryFn:({signal})=>configurationRequest(scope,"product.research.agent",catalogEntrySchema,{signal}),enabled:view==="selection",retry:false});
  const entry=catalog.data;
@@ -99,7 +99,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  pending.persist(intent);
  if(intent.kind==="prepare"){
  const prepared=await prepareResearch(scope,intent,abort.signal);if(prepared.contextId!==projectId||prepared.requestKey!==intent.key)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
- if(active.current){queries.setQueryData([...keys,"receipt",intent.key],prepared);preparation.persist({key:intent.key,projectId,input:intent.body});pending.clear(intent);setChosen(intent.key);}
+ if(active.current){queries.setQueryData([...keys,"receipt",intent.key],prepared);preparation.persist({key:intent.key,projectId});pending.clear(intent);setChosen(intent.key);}
  }else{
  const result=await executeResearch(scope,intent,abort.signal);if(result.contextId!==projectId||result.requestKey!==intent.key)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
  if(active.current){setChosen(intent.key);queries.setQueryData([...keys,"run",intent.key,evidenceReadKey],result);pending.clear(intent);void recent.refetch();}
@@ -122,7 +122,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  async function verify(){const intent=pending.command;if(!intent||flight.current)return;flight.current=true;setBusy(true);setFailure(undefined);setAbsentKey(undefined);const abort=new AbortController();controller.current=abort;
  try{if(intent.kind==="prepare"){
  const prepared=await readResearchPreparation(scope,projectId,intent.key,abort.signal);if(prepared.contextId!==projectId||prepared.requestKey!==intent.key)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
- if(active.current){queries.setQueryData([...keys,"receipt",intent.key],prepared);preparation.persist({key:intent.key,projectId,input:intent.body});pending.clear(intent);setChosen(intent.key);}
+ if(active.current){queries.setQueryData([...keys,"receipt",intent.key],prepared);preparation.persist({key:intent.key,projectId});pending.clear(intent);setChosen(intent.key);}
  }else{
  const result=await readResearchRun(scope,projectId,intent.key,abort.signal);if(!active.current)return;
  setChosen(intent.key);queries.setQueryData([...keys,"run",intent.key,evidenceReadKey],result);
@@ -154,7 +154,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
   <div className={productGrid.grid}>{showRun.proposal.assessments.map(a=><article className={productGrid.card} key={a.candidateId}><h4>{recommendationNames[a.recommendation]} · {String(showRun.inspection?.candidates.find(c=>c.research.CandidateID===a.candidateId)?.facts.find(f=>f.path==="title")?.value??a.candidateId)}</h4><p>{a.advice}</p><Citations ids={a.evidenceIds} inspection={showRun.inspection!}/></article>)}</div>
  </>:null}{showRun.unresolved.length?<p>待核实：{showRun.unresolved.join("；")}</p>:null}
  {showRun.canResume===true&&showRun.phase==="interrupted"?<Button disabled={locked||archived||!textReady} onClick={()=>void send({kind:"resume",projectId,key:showRun.requestKey,body:{configurationSnapshotRef:showRun.configurationSnapshotRef,revision:showRun.revision,feedback:showRun.goalSummary}})}>继续本次分析</Button>:null}</section>:null}
- {historyAvailable?<section><h4>我的分析记录</h4>{recent.error?<p role="alert">分析记录暂时无法完整显示。</p>:recent.data?.items.length?<ul>{recent.data.items.map(r=><li key={r.runId}><Button variant="ghost" disabled={locked} onClick={()=>{setChosen(r.requestKey);setFailure(undefined);}}>{new Date(r.startedAt).toLocaleString("zh-CN")} · {r.phase==="human_review_required"?"查看建议":"查看分析进度"}</Button></li>)}</ul>:<p>这页还没有可查看的分析记录。</p>}<div className={styles.actions}><Button variant="outline" disabled={busy} onClick={()=>void recent.refetch()}>刷新分析记录</Button>{after?<Button variant="outline" disabled={busy} onClick={()=>setAfter("")}>返回第一页记录</Button>:null}{recent.data?.nextCursor?<Button variant="outline" disabled={busy} onClick={()=>setAfter(recent.data!.nextCursor)}>下一页分析记录</Button>:null}</div></section>:null}
+ {historyAvailable?<section><h4>我的分析记录</h4>{recent.error?<p role="alert">分析记录暂时无法完整显示。</p>:recent.data?.items.length?<ul>{recent.data.items.map(r=><li key={r.runId}><Button variant="ghost" disabled={busy||!evidenceReadable||!!pending.command} onClick={()=>{setChosen(r.requestKey);setFailure(undefined);}}>{new Date(r.startedAt).toLocaleString("zh-CN")} · {r.phase==="human_review_required"?"查看建议":"查看分析进度"}</Button></li>)}</ul>:<p>这页还没有可查看的分析记录。</p>}<div className={styles.actions}><Button variant="outline" disabled={busy} onClick={()=>void recent.refetch()}>刷新分析记录</Button>{after?<Button variant="outline" disabled={busy} onClick={()=>setAfter("")}>返回第一页记录</Button>:null}{recent.data?.nextCursor?<Button variant="outline" disabled={busy} onClick={()=>setAfter(recent.data!.nextCursor)}>下一页分析记录</Button>:null}</div></section>:null}
  </Card>:null}
  </>;
 }

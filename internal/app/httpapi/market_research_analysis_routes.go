@@ -236,6 +236,9 @@ func writeResearchAnalysisError(c *gin.Context, e error, contextID, key string, 
 func researchPreparationDTO(snapshot agentconfig.Snapshot) (gin.H, error) {
 	profile := snapshot.ExecutionModelProfile
 	out := gin.H{"contextId": snapshot.Request.Binding.ContextID, "requestKey": snapshot.Request.Key, "configurationSnapshotRef": agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: snapshot.ID, Digest: snapshot.Digest}, "modeSnapshotRef": snapshot.Request.ModeSnapshotRef, "modeRevision": snapshot.ExpectedModeRevision, "maximumTokens": snapshot.Request.Limits.Tokens, "billingMode": decisionBillingMode(profile)}
+	if snapshot.AgentID == agentconfig.ResearchAgentID {
+		out["input"] = researchFrozenInput(snapshot)
+	}
 	if profile.BillingMode == aicapability.ModelUsageOnly {
 		return out, nil
 	}

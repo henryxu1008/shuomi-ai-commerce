@@ -13,7 +13,7 @@ export const researchInspectionSchema=z.strictObject({version:z.literal("market-
 const choice=z.strictObject({candidateId:collectionID,expectedRevision:configVersion,linkId:collectionID,evidenceDigest:digest,selection:selectionInputSchema.shape.candidates.element});
 export const researchAnalysisInput=z.strictObject({candidates:z.array(choice).min(2).max(5)}).refine(v=>new Set(v.candidates.map(c=>c.candidateId)).size===v.candidates.length&&new Set(v.candidates.map(c=>c.selection.itemId)).size===v.candidates.length);
 export const researchPrepareSchema=researchAnalysisInput.safeExtend({requestKey:collectionID,expectedModeRevision:modeRevisionSchema,goalSummary:text(512).min(1).refine(v=>v.trim()===v)});
-export const researchPreparedSchema=decisionPreparedSchema;
+export const researchPreparedSchema=decisionPreparedSchema.options[0].extend({input:researchPrepareSchema}).or(decisionPreparedSchema.options[1].extend({input:researchPrepareSchema})).refine(p=>p.input.requestKey===p.requestKey && p.modeRevision===p.input.expectedModeRevision);
 const proposal=z.strictObject({overview:text(512).min(1),overviewEvidenceIds:z.array(factID).min(1).max(12),recommendedCandidateId:collectionID.optional(),assessments:z.array(z.strictObject({candidateId:collectionID,recommendation:z.enum(["TEST_CANDIDATE","RESEARCH_MORE","NOT_RECOMMENDED"]),advice:text(512).min(1),evidenceIds:z.array(factID).min(1).max(6)})).min(1).max(5)});
 export const researchRunSchema=withDecisionUsage({...selectionRunBaseSchema.shape,inspection:researchInspectionSchema.optional(),proposal:proposal.optional()}).superRefine((r,ctx)=>{
  const fail=()=>ctx.addIssue({code:"custom",message:"研究建议与原依据不一致"});
@@ -32,7 +32,7 @@ export const researchAnalysisIntent=z.discriminatedUnion("kind",[
  z.strictObject({kind:z.literal("start"),projectId:collectionID,key:collectionID,body:start}),
  z.strictObject({kind:z.literal("resume"),projectId:collectionID,key:collectionID,body:resume})
 ]);
-export const researchSavedPreparation=z.object({key:collectionID,projectId:collectionID,input:researchPrepareSchema}).refine(v=>v.key===v.input.requestKey);
+export const researchSavedPreparation=z.object({key:collectionID,projectId:collectionID});
 export const researchAnalysisFailure=z.strictObject({code:z.string().regex(/^[A-Z_]{1,80}$/),contextId:collectionID.optional(),requestKey:collectionID.optional(),operationMayExist:z.boolean().optional()});
 export type ResearchInspection=z.infer<typeof researchInspectionSchema>;
 export type ResearchAnalysisIntent=z.infer<typeof researchAnalysisIntent>;

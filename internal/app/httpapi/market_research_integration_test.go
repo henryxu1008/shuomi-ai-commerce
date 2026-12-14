@@ -181,10 +181,15 @@ func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, pare
 	prepare := researchPrepareInput{researchInput: in, RequestKey: key, ExpectedModeRevision: "0", GoalSummary: "Compare selected saved observations"}
 	prepared := call("POST", base+"/prepare", key, prepare, http.StatusOK)
 	var dto struct {
+		Input                    researchPrepareInput           `json:"input"`
 		ConfigurationSnapshotRef agent.ConfigurationSnapshotRef `json:"configurationSnapshotRef"`
 		ReferencePriceVersion    string                         `json:"referencePriceVersion"`
 	}
 	require.NoError(t, json.Unmarshal(prepared, &dto))
+	require.Equal(t, prepare.RequestKey, dto.Input.RequestKey)
+	require.Equal(t, prepare.GoalSummary, dto.Input.GoalSummary)
+	require.Equal(t, prepare.ExpectedModeRevision, dto.Input.ExpectedModeRevision)
+	require.ElementsMatch(t, prepare.Candidates, dto.Input.Candidates)
 	if parent.config.OwnedResearchSelection {
 		require.Contains(t, string(prepared), `"billingMode":"usage_only"`)
 		require.NotContains(t, string(prepared), "maximumCostMicros")

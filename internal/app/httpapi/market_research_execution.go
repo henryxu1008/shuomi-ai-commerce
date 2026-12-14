@@ -70,6 +70,22 @@ func (a *marketResearchApplication) inspectInput(ctx context.Context, in researc
 	}
 	return a.inspector.Prepare(authidentity.WithAuthenticatedIdentity(ctx, id), in.ProjectID, choices)
 }
+func researchFrozenInput(s agentconfig.Snapshot) researchPrepareInput {
+	common := selectionFrozenInput(s)
+	in := researchPrepareInput{
+		researchInput: researchInput{ProjectID: common.ContextID}, RequestKey: common.RequestKey,
+		ExpectedModeRevision: common.ExpectedModeRevision, GoalSummary: common.GoalSummary,
+	}
+	for i, choice := range common.Candidates {
+		r := s.Request.Binding.ResearchSelection.Candidates[i]
+		in.Candidates = append(in.Candidates, researchChoice{
+			CandidateID: r.CandidateID, ExpectedRevision: r.CandidateRevision, LinkID: r.SelectedLinkID,
+			EvidenceDigest: r.EvidenceDigest, Selection: choice,
+		})
+	}
+	return in
+}
+
 func researchIntentMatches(s agentconfig.Snapshot, in researchPrepareInput) bool {
 	choices, e := in.researchInput.inputs()
 	if e != nil || s.Request.Key != in.RequestKey || s.Request.Binding.ContextID != in.ProjectID || s.Request.GoalSummary != in.GoalSummary || s.ExpectedModeRevision != in.ExpectedModeRevision {
