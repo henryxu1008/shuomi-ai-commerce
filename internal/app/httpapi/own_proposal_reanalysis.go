@@ -45,7 +45,7 @@ func (confirmedFailure) Unwrap() error { return errNoProposal }
 // Rebuild v1's original input fingerprint, including the four (or fewer)
 // immutable media descriptors, before checking its terminal usage receipt.
 func (a *ownIntakeApplication) proposalFailure(ctx context.Context, c proposalContext, s agentconfig.Snapshot, st agent.State) error {
-	if c.Analysis != nil || s.Request.PromptVersion != aicapability.IntakeProposalPrompt || st.PendingInvocationID != "" || st.DomainProposal != nil || st.Validation != nil || st.Repairs != 0 || st.RunID == "" || st.RejectedPayload != nil {
+	if c.Analysis != nil || s.Request.PromptVersion != aicapability.IntakeProposalPrompt || st.PendingInvocationID != "" || st.DomainProposal != nil || len(st.Candidate.Changes) != 0 || st.Validation != nil || st.Repairs != 0 || st.RunID == "" || st.RejectedPayload != nil {
 		return errNoProposal
 	}
 	call := st.History[0]
