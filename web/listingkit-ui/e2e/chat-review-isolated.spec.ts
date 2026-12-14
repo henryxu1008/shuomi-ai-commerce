@@ -403,7 +403,7 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
     if(fromComposer){
       const input=page.getByRole("textbox",{name:"需求",exact:true});
       await expect(input).toBeInViewport({timeout:15000});
-      await expect(page.getByRole("button",{name:"商品刊登",exact:true})).toBeInViewport();
+      await expect(page.getByRole("button",{name:"商品刊登",exact:true})).toHaveCount(0);
       await expect(page.getByRole("button",{name:"商品图片",exact:true})).toBeInViewport();
       await page.screenshot({path:testInfo.outputPath("welcome.png")});
       await input.fill("留在本地的文字");

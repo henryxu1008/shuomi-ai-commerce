@@ -36,7 +36,7 @@ export async function verifyChatStoreChoice(scope:AIScope,choice:Extract<ChatSto
   return item.storeName||"已连接店铺";
  }
 
-export function ChatStorePicker({scope,authorizationKey,context,disabled,baseStoreName,onChange,onUserChange,onListing}:{onListing?:()=>void;scope:AIScope;authorizationKey:string;context:string;disabled:boolean;baseStoreName?:string;onChange:(value:ChatStoreState)=>void;onUserChange?:()=>void}) {
+export function ChatStorePicker({scope,authorizationKey,context,disabled,baseStoreName,onChange,onUserChange,onListing,overview}:{onListing?:()=>void;overview?:{label:string;disabled:boolean;onSelect:()=>void};scope:AIScope;authorizationKey:string;context:string;disabled:boolean;baseStoreName?:string;onChange:(value:ChatStoreState)=>void;onUserChange?:()=>void}) {
  const [open,setOpen]=useState(false),[value,setValue]=useState<ChatStoreChoice>(),[name,setName]=useState(""),[error,setError]=useState("");
  const [filters,setFilters]=useState(emptyFilters);
  const [pending,setPending]=useState<ChatStoreChoice>();
@@ -103,9 +103,12 @@ export function ChatStorePicker({scope,authorizationKey,context,disabled,baseSto
   {chosen?<Button type="button" aria-label="取消选择" title="取消选择" variant="ghost" size="icon" disabled={disabled} onClick={()=>save({kind:"none"},"")}><X size={16} aria-hidden/></Button>:null}
   {error?<p role="status">{error}</p>:null}
   {open?<AccountDialog title="选择店铺" drawer className={styles.drawer} onClose={()=>setOpen(false)}><div className={styles.content}><p className={styles.intro}>选择一家已连接的店铺，确认后用于本次对话。</p>
+   {(onListing||overview)&&<div className="flex flex-wrap gap-2">
+    {onListing&&<Button type="button" variant="outline" disabled={disabled} onClick={()=>{setOpen(false);onListing()}}>前往商品刊登</Button>}
+    {overview&&<Button type="button" variant="outline" disabled={disabled||overview.disabled} onClick={()=>{setOpen(false);overview.onSelect()}}>{overview.label}</Button>}
+   </div>}
    {shopifyPending&&<div className="grid gap-2 rounded-lg bg-muted p-3 text-sm">
     <p role="status">Shopify 已授权，当前对话还无法核实店铺连接。{onListing&&"刊登商品时，可在「商品刊登」中单独选择目标店铺。"}</p>
-    {onListing&&<Button type="button" variant="outline" disabled={disabled} onClick={()=>{setOpen(false);onListing()}}>前往商品刊登</Button>}
    </div>}
    {(!shopifyPending||list.length>0)&&<>
    <div className={styles.filters}>{filterKeys.map(key=>{

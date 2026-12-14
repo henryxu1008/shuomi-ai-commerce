@@ -1,6 +1,6 @@
 "use client";
 
-import {Archive, ArrowUp, ChartNoAxesCombined, History, Package, Pencil, RefreshCw, ShoppingBag, SquarePen, Star} from "lucide-react";
+import {Archive, ArrowUp, ChartNoAxesCombined, History, Package, Pencil, RefreshCw, SquarePen, Star} from "lucide-react";
 import Link from "next/link";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -1306,27 +1306,25 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     composerInput.current?.focus();
   }
   const listingShortcut=docked&&listingVisible&&listingManage;
-  const showDefaultShortcuts=!docked||(!content.trim()&&!pendingMessage&&!photosBusy);
   const photoShortcut=canSaveIntake&&photosBusy&&!photos.target;
   const showIntakeShortcut=canSaveIntake&&(!docked||photoShortcut);
-  const showListingShortcut=listingShortcut&&!inListing&&showDefaultShortcuts;
-  const showOverviewShortcut=canUse&&!current?.Archived&&current?.businessScope?.kind==="general"&&
-    !current.businessScope.trialQuoteOnly&&(showDefaultShortcuts||overviewBusy||pendingOverview);
+  const overview=canUse&&!current?.Archived&&current?.businessScope?.kind==="general"&&!current.businessScope.trialQuoteOnly?{
+    label:overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况",
+    disabled:!overviewReady||overviewBusy||reviewLocked,
+    onSelect:()=>void explicitStoreOverview(),
+  }:undefined;
   function openListing(){
     revealListing.current?.();
   }
-  const shortcuts=current&&canDisplayConversation&&(showIntakeShortcut||showListingShortcut||showOverviewShortcut) ? <>
+  const shortcuts=current&&canDisplayConversation&&(showIntakeShortcut||!docked&&overview) ? <>
     {showIntakeShortcut?<ChatOwnProductStart key={JSON.stringify([authorizationKey,id])}
       photos={photos} disabled={photoLocked||pending||reviewLocked} scope={scope} member={execution.effectiveMemberId!} conversation={id} onOpened={()=>{void detail.refetch();}}/>:null}
-    {showListingShortcut&&<Button type="button" variant="outline" title="在对话中准备刊登" onClick={openListing}>
-      <ShoppingBag aria-hidden/>商品刊登
-    </Button>}
-    {showOverviewShortcut ? <Button variant="outline" disabled={!overviewReady||overviewBusy||reviewLocked} aria-label={!overviewBusy&&!pendingOverview?"查看全部可见店铺概况":undefined} onClick={()=>void explicitStoreOverview()}><ChartNoAxesCombined aria-hidden/>{overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"店铺概况"}</Button> : null}
+    {!docked&&overview ? <Button variant="outline" disabled={overview.disabled} aria-label={overview.label} onClick={overview.onSelect}><ChartNoAxesCombined aria-hidden/>{overview.label==="查看全部可见店铺概况"?"店铺概况":overview.label}</Button> : null}
   </> : null;
   const controls=current && canDisplayConversation && (canUse || projectAvailable && canCreateProject) && !current.Archived && !current.businessScope?.trialQuoteOnly ? <div className={styles.contextControls}>
       {canSaveIntake&&<ChatProductPhotos photos={photos} disabled={photoLocked||pending||reviewLocked} onOpened={()=>{void detail.refetch()}}/>}
       {(projectAvailable || contentTasks) && !pendingMessage ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"conversation:"+id}
-        onListing={listingVisible&&listingManage&&!projectTask&&!showListingShortcut&&!inListing?openListing:undefined}
+        onListing={listingVisible&&listingManage&&!projectTask&&!inListing?openListing:undefined} overview={docked?overview:undefined}
         disabled={pending||projectSaveLocked||awaitingConfirm||usingTextSkill} baseStoreName={!projectTask&&current.businessScope?.storeId?"原会话店铺":undefined}
         onChange={setConversationStore} onUserChange={invalidateProposal}/> : null}
       {canUse&&(!docked?skillPicker:<ChatContextPicker canReadTemplates={canReadTemplates} canReadKnowledge={canReadKnowledge} scope={scope} authorizationKey={authorizationKey} agentId={contentTasks?"product.content.agent":"product.title.agent"} target={contentTasks?"product":platform} enabled={contextExpanded||Boolean(templateId)||Boolean(knowledgeBaseId)} disabled={pending||Boolean(pendingMessage)} templateId={templateId} templateRevision={templateRevision} knowledgeBaseId={knowledgeBaseId} onTemplate={(id,revision)=>{invalidateProposal();setTemplateId(id);setTemplateRevision(revision)}} onKnowledge={value=>{invalidateProposal();setKnowledgeBaseId(value);}} onReady={setContextReady}

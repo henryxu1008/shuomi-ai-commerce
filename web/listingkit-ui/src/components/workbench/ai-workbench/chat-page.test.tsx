@@ -409,7 +409,7 @@ it("unlocks the original question only after a definite unavailable-route receip
  expect(await screen.findByText(/请求尚未发送到模型/)).toBeInTheDocument();expect(screen.getByLabelText("需求")).toHaveValue("我有几个店铺");expect(screen.getByLabelText("需求")).toBeEnabled();
 });
 
-it("shows shortcuts only while the docked conversation input is empty", async () => {
+it("keeps store actions inside the store picker when the docked input is empty or edited", async () => {
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  fixture.request.mockImplementation(async ({route})=>{
@@ -419,16 +419,22 @@ it("shows shortcuts only while the docked conversation input is empty", async ()
  render(tree());
  const input=await screen.findByRole("textbox",{name:"需求"});
  await waitFor(()=>expect(input).toBeEnabled());
- expect(screen.getByRole("button",{name:"查看全部可见店铺概况"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"查看全部可见店铺概况"})).toBeNull();
  fireEvent.change(input,{target:{value:"请整理这件商品的资料"}});
  expect(screen.queryByRole("button",{name:"查看全部可见店铺概况"})).toBeNull();
+ await openOverviewPicker();
+ expect(screen.getByRole("dialog",{name:"选择店铺"})).toContainElement(screen.getByRole("button",{name:"查看全部可见店铺概况"}));
+ fireEvent.keyDown(document,{key:"Escape"});
  expect(input).toHaveValue("请整理这件商品的资料");
- fireEvent.change(input,{target:{value:""}});
- expect(screen.getByRole("button",{name:"查看全部可见店铺概况"})).toBeVisible();
  expect(fixture.request.mock.calls.some(([input])=>input.method==="POST")).toBe(false);
 });
 
+async function openOverviewPicker() {
+ fireEvent.click(await screen.findByRole("button",{name:/^选择店铺$/}));
+}
+
 it("uses a separate idempotent no-model store overview action", async () => {
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  let calls=0;
  fixture.request.mockImplementation(async ({route})=>{
@@ -437,7 +443,10 @@ it("uses a separate idempotent no-model store overview action", async () => {
    throw new Error("unexpected model call");
  });
  render(tree());
+ await openOverviewPicker();
  fireEvent.click(await screen.findByRole("button",{name:"查看全部可见店铺概况"}));
+ await openOverviewPicker();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"核对原店铺查询"})).toBeEnabled());
  fireEvent.click(await screen.findByRole("button",{name:"核对原店铺查询"}));
  await waitFor(()=>expect(fixture.request.mock.calls.filter(([input])=>input.route==="store-overview")).toHaveLength(2));
  const sent=fixture.request.mock.calls.map(([input])=>input).filter(input=>input.route==="store-overview");
@@ -446,11 +455,14 @@ it("uses a separate idempotent no-model store overview action", async () => {
 });
 
 it("does not carry a pending store query key into a different conversation",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const secondId="33333333-3333-4333-8333-333333333333",pendingKey="44444444-4444-4444-8444-444444444444";
  sessionStorage.setItem(`ai-workbench:store-overview:${JSON.stringify(["user-a","org-a",conversationId])}`,pendingKey);
  fixture.request.mockImplementation(async({route,path})=>{if(route!=="conversation-read")throw new Error("unexpected");return {conversation:{...conversation,ID:path.includes(secondId)?secondId:conversationId,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""}});
- const view=render(tree());expect(await screen.findByRole("button",{name:"核对原店铺查询"})).toBeEnabled();
+ const view=render(tree());await openOverviewPicker();expect(await screen.findByRole("button",{name:"核对原店铺查询"})).toBeEnabled();
  view.rerender(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={secondId}/></QueryClientProvider>);
+ await waitFor(()=>expect(screen.queryByRole("dialog",{name:"选择店铺"})).toBeNull());
+ await openOverviewPicker();
  await waitFor(()=>expect(screen.getByRole("button",{name:"查看全部可见店铺概况"})).toBeEnabled());expect(screen.queryByRole("button",{name:"核对原店铺查询"})).toBeNull();
 });
 

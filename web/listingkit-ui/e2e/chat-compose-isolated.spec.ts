@@ -30,7 +30,8 @@ test("keeps the conversation readable while composing on desktop and mobile", as
  for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
   await page.setViewportSize(viewport);
   await expect(input).toBeEnabled();
-  await expect(shortcuts.getByRole("button",{name:"查看全部可见店铺概况"})).toBeVisible();
+  await expect(shortcuts).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"查看全部可见店铺概况"})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"添加自有商品"})).toHaveCount(0);
   const initialHeight=(await input.boundingBox())!.height;
   expect(initialHeight).toBeLessThanOrEqual(36);
@@ -44,6 +45,9 @@ test("keeps the conversation readable while composing on desktop and mobile", as
   await expect(page.getByText("请核对原商品照片。",{exact:true})).toBeInViewport();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await input.clear();
+  await page.getByRole("button",{name:"选择店铺",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"选择店铺"}).getByRole("button",{name:"查看全部可见店铺概况"})).toBeVisible();
+  await page.keyboard.press("Escape");
  }
  await input.fill("整理这张商品照片");
  await page.locator('input[aria-label="选择商品照片"]').setInputFiles({
