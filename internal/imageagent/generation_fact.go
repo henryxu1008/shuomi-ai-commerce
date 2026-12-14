@@ -453,7 +453,11 @@ func (f GenerationFact) matchesReceipt(r GenerationReservationReceipt) bool {
 }
 
 func validOwnedFlareSuccess(s GenerationSuccess) bool {
-	return s.ProviderImageCount == 1 && s.ResultURL == "" && s.BillableUsage.MappingVersion == aicapability.ReferenceImagesTotalsV1 && validGenerationSuccess(s)
+	var count int64
+	if s.ResultLocatorKind == "artifact_bundle" {
+		count = 1
+	}
+	return s.ProviderImageCount == count && s.ResultURL == "" && s.BillableUsage.MappingVersion == aicapability.ReferenceImagesTotalsV1 && validGenerationSuccess(s)
 }
 
 func validGenerationSuccess(s GenerationSuccess) bool {

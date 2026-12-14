@@ -156,6 +156,15 @@ func TestOwnedFlareRequiresSynchronousEvidenceWithoutSettlement(t *testing.T) {
 	invalid.ProviderImageCount = 0
 	_, err = unknown.RecordSuccess(invalid)
 	require.Error(t, err)
+	invalid.ResultLocatorKind = ""
+	invalid.ResultUnavailable = "invalid_result"
+	badImage, err := unknown.RecordSuccess(invalid)
+	require.NoError(t, err)
+	require.True(t, badImage.HasSuccessProof())
+	require.Zero(t, badImage.Success.ProviderImageCount)
+	invalid.ProviderImageCount = 1
+	_, err = unknown.RecordSuccess(invalid)
+	require.Error(t, err)
 	invalid = proof
 	invalid.ResultLocatorKind = ""
 	invalid.ResultURL = "https://example.org/image"

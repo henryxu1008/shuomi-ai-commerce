@@ -732,7 +732,7 @@ func TestOwnedFlareProjectsOnlyOriginalUsageIncludingExplicitZero(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, false, observed["known"])
 	require.NotContains(t, observed, "total")
-	fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{ProviderImageCount: 1, UsageKnown: true, ResponseID: "response", RequestID: "request", ResultDigest: digest, ResultUnavailable: "invalid_result",
+	fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{UsageKnown: true, ResponseID: "response", RequestID: "request", ResultDigest: digest, ResultUnavailable: "invalid_result",
 		BillableUsage: aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceImagesTotalsV1, Complete: true, ReferenceImageTotals: aicapability.ReferenceImageTotals{Known: true}}})
 	require.NoError(t, err)
 	detailProjection.Attempt = 1
@@ -741,6 +741,7 @@ func TestOwnedFlareProjectsOnlyOriginalUsageIncludingExplicitZero(t *testing.T) 
 	observed, err = a.ownedFlareObservation(ctx, p, detail, detailProjection)
 	require.NoError(t, err)
 	require.Equal(t, true, observed["known"])
+	require.Equal(t, false, observed["imageReturned"])
 	require.EqualValues(t, 0, observed["total"])
 	require.Equal(t, "request", observed["requestId"])
 	p.Run.MemberID = "other"

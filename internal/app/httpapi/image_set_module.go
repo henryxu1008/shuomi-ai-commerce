@@ -900,7 +900,7 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 			if err != nil {
 				return nil, err
 			}
-			if usage["known"] == true {
+			if usage["imageReturned"] == true {
 				providerImageCount++
 			}
 		} else if definition.Recipe != nil && definition.Recipe.Quote.UsesProviderUsage() {
@@ -1170,7 +1170,7 @@ func (a *fullImageApplication) ownedFlareObservation(ctx context.Context, p imag
 		return gin.H{"known": false}, nil
 	case imageagent.GenerationSucceeded:
 		s := fact.Success
-		out := gin.H{"known": true, "input": s.InputTokens, "output": s.OutputTokens, "total": s.TotalTokens}
+		out := gin.H{"known": true, "imageReturned": s.ProviderImageCount == 1, "input": s.InputTokens, "output": s.OutputTokens, "total": s.TotalTokens}
 		if s.RequestID != "" {
 			out["requestId"] = s.RequestID
 		}
