@@ -118,7 +118,7 @@ it("does not convert a failed preselected pairing into a Shopify-first authoriza
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it.each(["inventory", "inventory_channel"])("binds the original state through %s confirmation", async (purpose) => {
+it.each(["inventory", "inventory_channel","delivery_channel"])("binds the original state through %s confirmation", async (purpose) => {
   vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", workbench);
   auth.user = "actor-a";
   const headers = { cookie: "shuomi_effective_organization=org-a", origin: workbench, "content-type": "application/json",
@@ -126,7 +126,7 @@ it.each(["inventory", "inventory_channel"])("binds the original state through %s
   const fetcher = vi.fn<typeof fetch>()
     .mockImplementationOnce(async (_, init) => Response.json({ attemptId: new Headers(init?.headers).get("idempotency-key"),
       authorizationUrl: "https://admin.shopify.com/install" }))
-    .mockResolvedValueOnce(Response.json({ domain: shop, ...(purpose === "inventory_channel" ? {channelConsent:true} : {}) }))
+    .mockResolvedValueOnce(Response.json({ domain: shop, ...(purpose !== "inventory" ? {channelConsent:true} : {}) }))
     .mockResolvedValueOnce(Response.json({ domain: shop }));
   vi.stubGlobal("fetch", fetcher);
   const start = await POST(request("begin", { method: "POST", headers, body: JSON.stringify({ store, version: 4, purpose }) }));

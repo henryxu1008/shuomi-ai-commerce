@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 )
 
 // ListingReference links a private conversation to records owned by Product and
@@ -25,13 +26,14 @@ type ListingReleaseReference struct {
 }
 
 type ListingReleasePreview struct {
-	SourceID      string    `json:"sourceId"`
-	StoreID       string    `json:"storeId"`
-	ReceiptID     string    `json:"receiptId"`
-	ProductID     string    `json:"productId"`
-	PublicationID string    `json:"publicationId"`
-	PreviewHash   string    `json:"previewHash"`
-	ExpiresAt     time.Time `json:"expiresAt"`
+	Delivery      shopify.DeliveryProof `json:"delivery,omitzero"`
+	SourceID      string                `json:"sourceId"`
+	StoreID       string                `json:"storeId"`
+	ReceiptID     string                `json:"receiptId"`
+	ProductID     string                `json:"productId"`
+	PublicationID string                `json:"publicationId"`
+	PreviewHash   string                `json:"previewHash"`
+	ExpiresAt     time.Time             `json:"expiresAt"`
 }
 
 var listingProductGID = regexp.MustCompile(`^gid://shopify/Product/[1-9][0-9]{0,19}$`)
@@ -51,7 +53,7 @@ func (r ListingReference) Valid() bool {
 	}
 	p := r.Release.Preview
 	hash, err := hex.DecodeString(p.PreviewHash)
-	return listingUUID(r.Release.Key) && listingUUID(p.ReceiptID) && r.SourceID != "" && r.StoreID != "" &&
+	return (p.Delivery == (shopify.DeliveryProof{}) || p.Delivery.Valid()) && listingUUID(r.Release.Key) && listingUUID(p.ReceiptID) && r.SourceID != "" && r.StoreID != "" &&
 		p.SourceID == r.SourceID && p.StoreID == r.StoreID && listingProductGID.MatchString(p.ProductID) &&
 		listingPublicationGID.MatchString(p.PublicationID) && err == nil && len(hash) == 32 && !p.ExpiresAt.IsZero()
 }

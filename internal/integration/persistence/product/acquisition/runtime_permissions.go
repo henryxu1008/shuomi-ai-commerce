@@ -128,12 +128,13 @@ func runtimePermissionsFor(capability RuntimeCapabilities) string {
 	if capability.ShopifyChannelTrial {
 		query = strings.Replace(query, " AS required_privileges", `
 			AND has_column_privilege(subject.runtime_role,'public.listing_shopify_dispatches','response_observed','UPDATE')
+ AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid='public.listing_shopify_dispatches'::regclass AND attname='delivery_response_v1' AND NOT has_column_privilege(subject.runtime_role,attrelid,attnum,'UPDATE'))
 			AS required_privileges`, 1)
 		query = strings.Replace(query, "AND NOT EXISTS(SELECT 1 FROM admitted a WHERE", `AND NOT (
 			n.nspname='public' AND c.relname='listing_shopify_dispatches' AND p.privilege_type='UPDATE'
 			AND NOT has_table_privilege(subject.runtime_role,c.oid,'UPDATE')
 			AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-				AND a.attname<>'response_observed' AND has_column_privilege(subject.runtime_role,c.oid,a.attnum,'UPDATE'))
+				AND a.attname NOT IN ('response_observed','delivery_response_v1') AND has_column_privilege(subject.runtime_role,c.oid,a.attnum,'UPDATE'))
 			) AND NOT EXISTS(SELECT 1 FROM admitted a WHERE`, 1)
 	}
 	return query

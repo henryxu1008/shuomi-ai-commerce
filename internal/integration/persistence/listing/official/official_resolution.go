@@ -63,6 +63,16 @@ func (r *OfficialRepository) ResolveOfficial(ctx context.Context, proof submissi
 			return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
 		}
 	}
+	if intent.Kind == submission.ShopifyRepairKind {
+		fact, err := repairResponse(tx, intent, body.ID, data.FenceEpoch, nil, nil)
+		if err != nil || fact.Rejected || collection.Digest(fact) != body.ShopifyChannel.RepairDigest || attempt.Action != submission.ShopifyRepairAction {
+			return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
+		}
+		closed := tx.Exec("UPDATE public.listing_shopify_dispatches SET response_observed=true WHERE organization_id=? AND attempt_id=? AND epoch=? AND NOT response_observed", body.Owner.OrganizationID, body.ID, data.FenceEpoch)
+		if closed.Error != nil || closed.RowsAffected != 1 {
+			return submission.OfficialReceipt{}, submission.ErrExecutionUnavailable
+		}
+	}
 	_, err = kernel.ResolveUnknown(ctx, scope, body.ID, data.FenceEpoch, submission.ExecutionEvidence{Kind: submission.EvidenceProviderReadBack, Outcome: submission.ExecutionSucceeded, Reference: body.ID, Fingerprint: body.ResponseHash, ObservedAt: body.ObservedAt})
 	if err != nil {
 		return submission.OfficialReceipt{}, err

@@ -121,7 +121,7 @@ func (h *Handler) beginShopify(c *gin.Context, values map[string]string) {
 		service, available := h.shopifyConnections.(interface {
 			BeginInventory(context.Context, storecenter.OfficialConnectionCommand, string, string, string) (storecenter.OfficialConnectionBegin, error)
 		})
-		if !available || (purpose != "inventory" && purpose != "inventory_channel") {
+		if !available || (purpose != "inventory" && purpose != "inventory_channel" && purpose != "delivery_channel") {
 			writeInvalid(c, "purpose", "invalid")
 			return
 		}

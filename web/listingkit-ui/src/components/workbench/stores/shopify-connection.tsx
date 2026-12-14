@@ -9,7 +9,7 @@ import type { WorkbenchStore } from "@/lib/api/workbench-stores";
 
 const pendingInstall = z.object({
   domain: z.string(),
-  purpose: z.enum(["inventory", "inventory_channel"]).optional(),
+  purpose: z.enum(["inventory", "inventory_channel","delivery_channel"]).optional(),
   attempt: z.uuid().optional(),
   version: z.number().int().min(1).optional(),
 });
@@ -90,11 +90,13 @@ export function ShopifyConnection({store, scope, canWrite, onChanged}: {
           <option value="">按原设置连接</option>
           <option value="inventory">创建草稿并设置首次库存</option>
           <option value="inventory_channel">设置首次库存和授权在线商店发布</option>
+          <option value="delivery_channel">首次库存、配送检查与在线商店发布（需开放时段）</option>
         </select>
       </label>}
       {(pending.data ? pending.data.purpose : purpose) && <p className="mb-2 text-sm">
-        请由店主授权读取地点和本次新商品的库存。只在创建草稿时设置库存，不改已有商品。
-        {(pending.data?.purpose ?? purpose) === "inventory_channel" ? "还需在指定时段授权发布。实际发布另行确认，需有效店铺服务期。" : "本次连接不含发布授权。"}
+        请由店主授权读取地点和本次新商品的库存。只在创建草稿时设置库存。
+        {(pending.data?.purpose??purpose)==="delivery_channel" ? "还会读取市场、配送设置和系列范围。仅在你单独确认后，将本次新草稿加入指定的已有系列。配送检查、调整系列和发布需要有效店铺服务，发布另行确认。" : null}
+        {(pending.data?.purpose ?? purpose) === "inventory_channel" ? "还需在指定时段授权发布。实际发布另行确认，需有效店铺服务期。" : (pending.data?.purpose??purpose)==="inventory"?"本次连接不含发布授权。":null}
       </p>}
       <Button disabled={working || pending.isPending} onClick={() => void run()}>
         {pending.data ? "确认连接店铺" : store.connectionStatus === "connected" ? "重新连接 Shopify" : "连接 Shopify"}

@@ -191,3 +191,24 @@ it("requires the original key and checks the draft identity for a Shopify channe
  expect((await browser(result)).status).toBe(200);
  expect(await (await browser({...result,receiptId:"550e8400-e29b-41d4-a716-446655440001"})).json()).toMatchObject({code:"OUTCOME_UNKNOWN"});
 });
+
+it("binds delivery checks and market choices to the exact draft without dispatch",async()=>{
+ vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+ for(const path of [["supply-preparations","shopify-channel","delivery"],["chat","conversations",id,"listing","messages",id,"delivery-check"]]){
+ const base={sourceId:id,storeId:id,receiptId:id};
+ const destination={marketId:"gid://shopify/Market/1",country:"US"};
+ const markets=[{id:destination.marketId,name:"US",countries:["US"],shipping:"enabled"}];
+ const check={destination,status:"blocked",rows:[{sku:"A",available:33,status:"blocked",reason:"collection_missing"}],checkout:"not_tested"};
+ for(const [body,reply] of [[base,{...base,enabled:false}],[base,{...base,enabled:true,markets}],[{...base,destination},{...base,enabled:true,markets,check}]] as const){
+ const request=new Request("http://localhost/api/workbench/"+path.join("/"),{
+  method:"POST",headers:{...scope,Origin:"http://localhost","Content-Type":"application/json"},body:JSON.stringify(body)});
+ const up=await buildWorkbenchUpstreamRequest(request,path,"server-token","actor-a");
+ expect(up).not.toBeInstanceOf(Response);if(up instanceof Response)return;
+ expect(up.sourceMutation).toBeFalsy();
+ const send=(v:unknown)=>buildWorkbenchBrowserResponse(Response.json(v),up.responseContract,up.expectedStoreId);
+ expect(await (await send(reply)).json()).toEqual(reply);
+ expect((await send({...reply,receiptId:"550e8400-e29b-41d4-a716-446655440001"})).ok).toBe(false);
+ expect((await send({...reply,check:{...check,destination:{...destination,country:"CA"}}})).ok).toBe(false);
+ }
+ }
+});

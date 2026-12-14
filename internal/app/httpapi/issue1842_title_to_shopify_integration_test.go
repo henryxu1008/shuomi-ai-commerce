@@ -52,7 +52,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed", "own-intake-inventory/delivery-shopify-web", "own-intake-inventory/delivery-shopify-web-recovery", "own-intake-inventory/delivery-shopify-web-lost", "own-intake-inventory/delivery-shopify-web-refused"} {
 		t.Run(fixture, func(t *testing.T) {
 			if fixture == "first-isolated-draft" {
 				t.Run("inventory-confirmed/0", func(t *testing.T) {
@@ -111,6 +111,22 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	require.NoError(t, err)
 	caps := acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true, ShopifyChannelTrial: true}
 	require.NoError(t, acquisitionstore.GrantRuntimePermissions(ctx, ownerDB, caps))
+	if strings.Contains(t.Name(), "/delivery") {
+		require.NoError(t, ownerDB.Transaction(func(tx *gorm.DB) error {
+			for _, table := range []string{"listing_submission_official_intents", "listing_submission_official_receipts"} {
+				if err := tx.Exec("ALTER TABLE public." + table + " DROP CONSTRAINT " + table + "_kind_check, ADD CONSTRAINT " + table + "_kind_check CHECK(kind IN ('publish','image','global_create','shelf_on','shopify_release','shopify_request','shopify_activate','shopify_channel','shopify_repair'))").Error; err != nil {
+					return err
+				}
+			}
+			if err := effectsstore.InstallDeliveryConstraint(tx); err != nil {
+				return err
+			}
+			if err := tx.Exec("ALTER TABLE public.listing_shopify_dispatches ADD COLUMN delivery_response_v1 jsonb; GRANT UPDATE(delivery_response_v1) ON public.listing_shopify_dispatches TO source_acquisition_runtime").Error; err != nil {
+				return err
+			}
+			return tx.Exec("ALTER TABLE ai_workbench.message_listing_stages DROP CONSTRAINT message_listing_stages_kind_check, ADD CONSTRAINT message_listing_stages_kind_check CHECK(kind IN ('transfer','target','plan','draft','publish','delivery_repair'))").Error
+		}))
+	}
 	var database string
 	require.NoError(t, ownerDB.Raw("SELECT current_database()").Scan(&database).Error)
 	// Only the task-owned fixture has this generated role and database.
@@ -804,8 +820,14 @@ type titleListingStore struct {
 	drafts, activates, publishes                           int
 	active, published, revealActivation, revealPublication bool
 	rejectPublicationPreflight                             bool
+	deliveryRate                                           string
 	readDenied                                             atomic.Bool
 	firstDraft                                             *firstShopifyDraftFixture
+	additions                                              int
+	joined, jobDone, lost, revoked, changed                bool
+	deliveryBindingDigest                                  string
+	deliveryRefused, deliveryShortage                      bool
+	deliveryShippingOff                                    bool
 }
 
 func (s *titleListingStore) Binding(ctx context.Context, scope collection.Scope, storeID, purpose string) (storecenter.ProductMerchantBinding, error) {
@@ -851,14 +873,20 @@ func (s *titleListingStore) Channel(context.Context, storecenter.ProductExecutio
 func (s *titleListingStore) Preview(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string) (storeapp.ShopifyChannelWindow, wire.ChannelPublicationObservation, error) {
 	return s.window, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
-func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string, window storeapp.ShopifyChannelWindow) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
+func (s *titleListingStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, draft shopify.Draft, _ []string, window storeapp.ShopifyChannelWindow, proof shopify.DeliveryProof) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
 	if product != "gid://shopify/Product/55" || window.Channel.PublicationID != s.window.Channel.PublicationID || window.Channel.ChannelID != s.window.Channel.ChannelID {
 		return nil, wire.ChannelPublicationObservation{}, errors.New("unexpected isolated shop publication target")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.active && s.rejectPublicationPreflight {
+	if s.active && (s.rejectPublicationPreflight || s.changed) {
 		return nil, wire.ChannelPublicationObservation{}, errors.New("isolated channel preflight stopped before sending")
+	}
+	if window.DeliveryVersion == 1 {
+		_, checked, err := s.Delivery(context.Background(), storecenter.ProductExecutionSubject{}, s.binding, window, product, draft, proof.Destination())
+		if err != nil || !proof.Allows(window.DeliveryVersion, checked) {
+			return nil, wire.ChannelPublicationObservation{}, errors.New("isolated shipping preflight stopped before sending")
+		}
 	}
 	return s, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
@@ -940,4 +968,76 @@ func (s *titleListingStore) VerifyInitialDraftWrite(ctx context.Context, scope c
 		return nil, record.ErrForbidden
 	}
 	return s.VerifyDraftWrite(ctx, scope, b)
+}
+
+func (s *titleListingStore) Delivery(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, _ storeapp.ShopifyChannelWindow, product string, d shopify.Draft, to shopify.DeliveryDestination) ([]shopify.DeliveryMarket, shopify.DeliveryCheck, error) {
+	const id = "gid://shopify/Collection/23"
+	const market = "gid://shopify/Market/10"
+	f := shopify.DeliveryFacts{Version: "2026-10", ProductID: product, RuleMarketID: market, LocationID: fixtureLocation.ID, LocationReady: true, MarketDriven: true,
+		Profiles: []shopify.DeliveryProfile{{ID: "A"}}, MerchantProfiles: []shopify.DeliveryProfile{{ID: "A"}},
+		Markets:     []shopify.DeliveryMarket{{ID: market, Name: "USA", Countries: []string{"US"}, Shipping: "enabled"}},
+		Groups:      []shopify.DeliveryGroup{{ID: "group", Option: "Standard", Origins: []string{fixtureLocation.ID}, Collections: []string{id}, Rates: []shopify.DeliveryRate{{Currency: "USD", Price: "8", Min: "0"}}}},
+		Collections: map[string]shopify.DeliveryCollection{id: {ID: id, Title: "Toronto", SourceID: "gid://shopify/CollectionConditionsSource/53", CanAdd: !s.joined, Member: s.joined, Revision: "1"}}}
+	if s.active {
+		c := f.Collections[id]
+		c.Revision = "refreshed-by-activation"
+		f.Collections[id] = c
+	}
+	if s.deliveryRate != "" {
+		f.Groups[0].Rates[0].Price = s.deliveryRate
+	}
+	if s.deliveryShippingOff {
+		f.Markets[0].Shipping = "disabled"
+	}
+	if s.deliveryBindingDigest != "" {
+		c := f.Collections[id]
+		e := s.deliveryCompletionEvidence()
+		c.SourceEvidence = e
+		if !s.joined {
+			c.SourceEvidence.MembersDigest = collection.Digest([]string{"another product"})
+		}
+		c.ExpectedMembersDigest = e.MembersDigest
+		f.Collections[id] = c
+	}
+	for i, v := range d.Variants {
+		qty := 33
+		if v.SKU == "TRAY-01" {
+			qty = 34
+		} else if s.deliveryShortage && i == 1 {
+			qty = 0
+		}
+		f.Stock = append(f.Stock, shopify.DeliveryStock{Identity: d.InventoryIDs[i], SKU: v.SKU, Available: &qty, Matches: true, Physical: true})
+	}
+	return f.Markets, shopify.CheckDelivery(d, f, to), nil
+}
+func (s *titleListingStore) CanRepairDelivery(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, storeapp.ShopifyChannelWindow) bool {
+	return true
+}
+func (s *titleListingStore) VerifyDeliveryAddition(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, storeapp.ShopifyChannelWindow, string, shopify.Draft, []string, shopify.DeliveryProof) (storeapp.DeliveryWriter, error) {
+	if s.revoked {
+		return nil, storeapp.ErrProductAccessChanged
+	}
+	return s, nil
+}
+func (s *titleListingStore) Add(context.Context) (wire.DeliveryResponse, error) {
+	s.additions++
+	s.joined = true
+	if s.lost {
+		return wire.DeliveryResponse{}, errors.New("response lost")
+	}
+	if s.deliveryRefused {
+		return wire.DeliveryResponse{Rejected: true, Digest: collection.Digest("Shopify refused this source update")}, nil
+	}
+	return wire.DeliveryResponse{JobID: "gid://shopify/Job/90", Digest: collection.Digest("response")}, nil
+}
+func (s *titleListingStore) deliveryCompletionEvidence() shopify.DeliverySourceEvidence {
+	if s.deliveryBindingDigest == "" {
+		return shopify.DeliverySourceEvidence{}
+	}
+	return shopify.DeliverySourceEvidence{BindingDigest: s.deliveryBindingDigest, MembersDigest: collection.Digest([]string{"another product", "gid://shopify/Product/55"})}
+}
+
+func (s *titleListingStore) DeliveryMember(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, _ storeapp.ShopifyChannelWindow, product, id, source, job string, evidence shopify.DeliverySourceEvidence) bool {
+	return s.jobDone && s.joined && job == "gid://shopify/Job/90" && product == "gid://shopify/Product/55" &&
+		id == "gid://shopify/Collection/23" && source == "gid://shopify/CollectionConditionsSource/53" && evidence == s.deliveryCompletionEvidence()
 }

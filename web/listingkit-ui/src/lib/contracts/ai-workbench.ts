@@ -5,7 +5,7 @@ import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
 import {collectionCommandSchema,collectionVersion,mediaImageSchema} from "./product-collection";
-import {chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
+import {messageDeliveryView,chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
 import {messageListingStage,messageListingView} from "./chat-message-listing";
 import { isAcquisitionUUID } from "./product-acquisition";
 import { productKnowledgeSchema } from "./product-knowledge";
@@ -273,7 +273,7 @@ export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
 export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" |
   "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
   "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" |
-  "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
+  "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
@@ -348,7 +348,8 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if (path.length === 6) return method === "GET" ? "message-listing-read" : method === "POST" ? "message-listing-bind" : null;
       if (path.length === 7 && method === "POST" && path[6] === "target-check") return "message-listing-target-check";
       if (path.length === 7 && method === "POST" && path[6] === "target") return "message-listing-target-save";
-      if (path.length === 7 && method === "POST" && (path[6] === "continue-publication" || path[6] === "continue-draft")) return "message-listing-continue";
+      if(path.length===7&&method==="POST"&&path[6]==="delivery-check")return "message-listing-delivery";
+      if (path.length === 7 && method === "POST" && (path[6] === "continue-publication" || path[6]==="delivery-recheck" || path[6] === "continue-draft")) return "message-listing-continue";
       if (path.length === 7 && method === "POST" && path[6] === "resume-publication-preview") return "message-listing-recovery-preview";
       if (path.length === 7 && method === "POST" && path[6] === "resume-publication") return "message-listing-recovery-confirm";
       if (path.length === 7 && method === "POST" && messageListingStage.safeParse(path[6]).success) return "message-listing-action";
@@ -430,6 +431,7 @@ export const aiResponseSchemas = {
     "message-listing-target-save": messageListingView,
     "message-listing-target-check": z.strictObject({state:z.enum(["pending","conflict","superseded","complete"]),targetId:id.optional()}).refine(v=>(v.state==="complete")===Boolean(v.targetId)),
     "message-listing-continue": messageListingView,
+    "message-listing-delivery":messageDeliveryView,
     "message-listing-recovery-preview": shopifyChannelPreview,
     "message-listing-recovery-confirm": messageListingView,
     "image-question-readiness": z.strictObject({available:z.boolean()}),

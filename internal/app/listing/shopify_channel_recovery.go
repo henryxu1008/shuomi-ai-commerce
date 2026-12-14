@@ -5,8 +5,10 @@ import (
 	"errors"
 	"time"
 
+	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
@@ -73,6 +75,17 @@ func (s *ShopifyChannelPublicationService) readChannelSuccessor(ctx context.Cont
 	return intent, nil
 }
 
+func (s *ShopifyChannelPublicationService) recoveryDelivery(ctx context.Context, original shopifyChannelDraft, window storeapp.ShopifyChannelWindow, frozen shopify.DeliveryProof) (shopify.DeliveryProof, *shopify.DeliveryCheck, error) {
+	if frozen == (shopify.DeliveryProof{}) {
+		return frozen, nil, s.checkDelivery(ctx, original, window, frozen)
+	}
+	check, err := s.releaseDelivery(ctx, original, window, frozen.Destination())
+	if err != nil {
+		return shopify.DeliveryProof{}, nil, err
+	}
+	return check.PublicationProof, &check, nil
+}
+
 func (s *ShopifyChannelPublicationService) PreviewRecovery(ctx context.Context, scope collection.Scope, originKey string, origin ShopifyChannelInput) (ShopifyChannelPreview, error) {
 	state, err := s.channelRecoveryState(ctx, scope, originKey, origin)
 	if err != nil {
@@ -107,8 +120,15 @@ func (s *ShopifyChannelPublicationService) PreviewRecovery(ctx context.Context, 
 	if !until.After(now) {
 		return ShopifyChannelPreview{}, record.ErrNotReady
 	}
-	base := shopifyChannelPreviewHash(state.original, window, until)
-	return ShopifyChannelPreview{SourceID: origin.SourceID, StoreID: origin.StoreID, ReceiptID: origin.ReceiptID,
+	delivery, check, err := s.recoveryDelivery(ctx, state.original, window, p.Delivery)
+	if err != nil {
+		return ShopifyChannelPreview{}, err
+	}
+	if !s.now().Before(until) {
+		return ShopifyChannelPreview{}, record.ErrNotReady
+	}
+	base := shopifyChannelPreviewHash(state.original, window, until, delivery)
+	return ShopifyChannelPreview{Delivery: delivery, DeliveryCheck: check, SourceID: origin.SourceID, StoreID: origin.StoreID, ReceiptID: origin.ReceiptID,
 		ProductID: p.ProductID, PublicationID: p.PublicationID, Title: draft.Title, ShopDomain: window.Domain, ExpiresAt: until,
 		PreviewHash: shopifyRecoveryPreviewHash(base, state.root, collection.Digest(state.alias), state.previous.AttemptID)}, nil
 }
@@ -141,11 +161,23 @@ func (s *ShopifyChannelPublicationService) ConfirmRecovery(ctx context.Context, 
 	now := s.now().UTC()
 	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
 	window, err := s.Store.Channel(ctx, subject, state.root.Binding)
-	base := shopifyChannelPreviewHash(state.original, window, input.ExpiresAt)
 	p := state.root.ShopifyChannel
 	if err != nil || !now.Before(input.ExpiresAt) || input.ExpiresAt.After(now.Add(5*time.Minute)) ||
-		input.ExpiresAt.After(window.ClosesAt) || window.Channel.PublicationID != p.PublicationID || window.Channel.ChannelID != p.ChannelID ||
-		shopifyRecoveryPreviewHash(base, state.root, collection.Digest(state.alias), state.previous.AttemptID) != input.PreviewHash {
+		input.ExpiresAt.After(window.ClosesAt) || window.Channel.PublicationID != p.PublicationID || window.Channel.ChannelID != p.ChannelID {
+		return ShopifyChannelResult{}, record.ErrNotReady
+	}
+	delivery := p.Delivery
+	if successor.Key == "" {
+		delivery, _, err = s.recoveryDelivery(ctx, state.original, window, delivery)
+	} else {
+		delivery = successor.ShopifyChannel.Delivery
+		err = s.checkDelivery(ctx, state.original, window, delivery)
+	}
+	if err != nil {
+		return ShopifyChannelResult{}, err
+	}
+	base := shopifyChannelPreviewHash(state.original, window, input.ExpiresAt, delivery)
+	if shopifyRecoveryPreviewHash(base, state.root, collection.Digest(state.alias), state.previous.AttemptID) != input.PreviewHash {
 		return ShopifyChannelResult{}, record.ErrNotReady
 	}
 	if successor.Key == "" {
@@ -157,10 +189,17 @@ func (s *ShopifyChannelPublicationService) ConfirmRecovery(ctx context.Context, 
 		if err != nil {
 			return ShopifyChannelResult{}, err
 		}
+		now = s.now().UTC()
+		if !now.Before(input.ExpiresAt) {
+			return ShopifyChannelResult{}, record.ErrNotReady
+		}
 		commit, err := submission.PrepareShopifyChannelRecovery(ctx, proof, state.root, state.alias, state.previous,
-			activation, key, input.PreviewHash, input.ExpiresAt, now)
+			activation, key, input.PreviewHash, input.ExpiresAt, now, delivery)
 		if err != nil {
 			return ShopifyChannelResult{}, err
+		}
+		if !s.now().Before(input.ExpiresAt) {
+			return ShopifyChannelResult{}, record.ErrNotReady
 		}
 		successor, err = s.Upload.dependencies.Intents.PrepareOfficial(ctx, commit)
 		if errors.Is(err, submission.ErrExecutionIntentConflict) {

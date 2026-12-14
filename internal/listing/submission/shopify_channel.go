@@ -10,10 +10,13 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
 const (
+	ShopifyRepairKind     = "shopify_repair"
+	ShopifyRepairAction   = "add_shopify_collection"
 	ShopifyReleaseKind    = "shopify_release"
 	ShopifyRequestKind    = "shopify_request"
 	ShopifyActivateKind   = "shopify_activate"
@@ -22,7 +25,21 @@ const (
 	ShopifyChannelAction  = "publish_shopify_channel"
 )
 
+type ShopifyRepairPayload struct {
+	MessageID          string                         `json:"messageId"`
+	CollectionID       string                         `json:"collectionId"`
+	SourceID           string                         `json:"sourceId"`
+	CompletionEvidence shopify.DeliverySourceEvidence `json:"completionEvidence,omitzero"`
+}
+
+func (p ShopifyRepairPayload) Valid() bool {
+	return collection.ValidID(p.MessageID) && shopifyNumericGID(p.CollectionID, "Collection") && shopifyNumericGID(p.SourceID, "CollectionConditionsSource") &&
+		(p.CompletionEvidence == (shopify.DeliverySourceEvidence{}) || p.CompletionEvidence.Valid())
+}
+
 type ShopifyChannelIntent struct {
+	Repair              ShopifyRepairPayload    `json:"repair,omitzero"`
+	Delivery            shopify.DeliveryProof   `json:"delivery,omitzero"`
 	DraftReceiptID      string                  `json:"draftReceiptId"`
 	DraftHash           string                  `json:"draftHash"`
 	ProductID           string                  `json:"productId"`
@@ -44,11 +61,13 @@ type ShopifyChannelRecovery struct {
 }
 
 type ShopifyChannelEvidence struct {
-	ProductID     string `json:"productId"`
-	PublicationID string `json:"publicationId"`
-	Active        bool   `json:"active"`
-	Published     bool   `json:"published"`
-	RecoveryFrom  string `json:"recoveryFrom,omitempty"`
+	Repair        ShopifyRepairPayload `json:"repair,omitzero"`
+	RepairDigest  string               `json:"repairDigest,omitempty"`
+	ProductID     string               `json:"productId"`
+	PublicationID string               `json:"publicationId"`
+	Active        bool                 `json:"active"`
+	Published     bool                 `json:"published"`
+	RecoveryFrom  string               `json:"recoveryFrom,omitempty"`
 }
 
 func shopifyNumericGID(value, kind string) bool {
@@ -67,6 +86,12 @@ func ShopifyChannelConfirmationKey(org, shop, product, publication string) (stri
 	return "shopify-release-" + digestExecutionParts(org, shop, product, publication), nil
 }
 
+func ShopifyRepairTarget(org, shop, product string) (ExecutionTarget, error) {
+	if !authidentity.IsBoundedIdentifier(org) || !collection.ValidID(shop) || !shopifyNumericGID(product, "Product") {
+		return ExecutionTarget{}, ErrExecutionInvalid
+	}
+	return ExecutionTarget{Platform: "shopify", StoreID: shop, SubjectID: "shopify-repair-" + digestExecutionParts(org, shop, product)}, nil
+}
 func ShopifyChannelExecutionTarget(org, shop, product, publication, kind string) (ExecutionTarget, error) {
 	key, err := ShopifyChannelConfirmationKey(org, shop, product, publication)
 	if err != nil {
@@ -74,6 +99,8 @@ func ShopifyChannelExecutionTarget(org, shop, product, publication, kind string)
 	}
 	target := ExecutionTarget{Platform: "shopify", StoreID: shop}
 	switch kind {
+	case ShopifyRepairKind:
+		return ShopifyRepairTarget(org, shop, product)
 	case ShopifyReleaseKind, ShopifyRequestKind:
 		target.SubjectID = key
 	case ShopifyActivateKind:
@@ -88,6 +115,8 @@ func ShopifyChannelExecutionTarget(org, shop, product, publication, kind string)
 
 func ShopifyChannelActionForKind(kind string) string {
 	switch kind {
+	case ShopifyRepairKind:
+		return ShopifyRepairAction
 	case ShopifyActivateKind:
 		return ShopifyActivateAction
 	case ShopifyChannelKind:
@@ -98,7 +127,7 @@ func ShopifyChannelActionForKind(kind string) string {
 }
 
 func ShopifyChannelPhaseKey(root, kind string) string {
-	if ShopifyChannelActionForKind(kind) == "" {
+	if kind == ShopifyRepairKind || ShopifyChannelActionForKind(kind) == "" {
 		return ""
 	}
 	return kind + "-" + digestExecutionParts(root, kind)
@@ -131,7 +160,7 @@ func shopifyChannelPayloadFingerprint(value OfficialIntent) string {
 
 func validateShopifyChannelIntent(v OfficialIntent) error {
 	p := v.ShopifyChannel
-	if p == nil || !v.Binding.ValidShopifyApplication() || !collection.ValidID(p.DraftReceiptID) ||
+	if p == nil || p.Delivery != (shopify.DeliveryProof{}) && !p.Delivery.Valid() || !v.Binding.ValidShopifyApplication() || !collection.ValidID(p.DraftReceiptID) ||
 		!isExecutionDigest(p.DraftHash) || !isExecutionDigest(p.PreviewHash) || !shopifyNumericGID(p.ChannelID, "Channel") ||
 		!p.ConfirmationUntil.After(v.CreatedAt) || p.ConfirmationUntil.After(v.CreatedAt.Add(5*time.Minute)) ||
 		v.Amazon != nil || v.Shelf != nil || v.Image != nil || v.TikTok != nil || v.Walmart != nil ||
@@ -144,6 +173,15 @@ func validateShopifyChannelIntent(v OfficialIntent) error {
 	}
 	target, err := ShopifyChannelExecutionTarget(v.Owner.OrganizationID, v.Binding.Shopify.ShopKey, p.ProductID, p.PublicationID, v.Kind)
 	if err != nil || v.Target != target || v.PayloadFingerprint != shopifyChannelPayloadFingerprint(v) {
+		return ErrExecutionEvidenceRequired
+	}
+	if v.Kind == ShopifyRepairKind {
+		if v.Key == target.SubjectID && p.Delivery.Version == 1 && p.Delivery.Valid() && p.Repair.Valid() && p.Recovery == nil && collection.ValidID(p.RequestKey) && p.ParentHash == "" && p.ActivationReceiptID == "" {
+			return nil
+		}
+		return ErrExecutionEvidenceRequired
+	}
+	if p.Repair != (ShopifyRepairPayload{}) {
 		return ErrExecutionEvidenceRequired
 	}
 	if recovery := p.Recovery; recovery != nil {
@@ -178,7 +216,7 @@ func validateShopifyChannelIntent(v OfficialIntent) error {
 	return nil
 }
 
-func PrepareShopifyChannelConfirmation(ctx context.Context, proof preparation.AuthorizedSource, saved record.TargetRecord, original OfficialReceipt, publicationID, channelID, previewHash string, until, now time.Time) (OfficialIntentCommit, error) {
+func PrepareShopifyChannelConfirmation(ctx context.Context, proof preparation.AuthorizedSource, saved record.TargetRecord, original OfficialReceipt, publicationID, channelID, previewHash string, until, now time.Time, delivery shopify.DeliveryProof) (OfficialIntentCommit, error) {
 	owner, source, _, err := proof.Read(ctx)
 	if err != nil || ValidateOfficialReceipt(original) != nil || original.Owner != owner || original.Shopify == nil || original.Shopify.Status != "DRAFT" ||
 		source != saved.Source || original.RecordID != saved.ID || original.Binding != saved.Merchant ||
@@ -192,8 +230,26 @@ func PrepareShopifyChannelConfirmation(ctx context.Context, proof preparation.Au
 	body := OfficialIntent{Key: target.SubjectID, Owner: owner, Kind: ShopifyReleaseKind, RecordID: saved.ID, RecordHash: collection.Digest(saved),
 		Source: source, Target: target, Binding: saved.Merchant, CreatedAt: now.UTC().Truncate(time.Microsecond), ShopifyChannel: &ShopifyChannelIntent{
 			DraftReceiptID: original.ID, DraftHash: collection.Digest(original), ProductID: original.Shopify.ID, PublicationID: publicationID,
-			ChannelID: channelID, PreviewHash: previewHash, ConfirmationUntil: until.UTC().Truncate(time.Microsecond),
+			Delivery: delivery, ChannelID: channelID, PreviewHash: previewHash, ConfirmationUntil: until.UTC().Truncate(time.Microsecond),
 		}}
+	return sealShopifyChannelIntent(proof, body)
+}
+
+func PrepareShopifyRepair(ctx context.Context, proof preparation.AuthorizedSource, saved record.TargetRecord, original OfficialReceipt, publicationID, channelID, previewHash string, until, now time.Time, delivery shopify.DeliveryProof, payload ShopifyRepairPayload, requestKey string) (OfficialIntentCommit, error) {
+	root, err := PrepareShopifyChannelConfirmation(ctx, proof, saved, original, publicationID, channelID, previewHash, until, now, delivery)
+	if err != nil {
+		return OfficialIntentCommit{}, err
+	}
+	body, err := root.Read(ctx)
+	if err != nil {
+		return OfficialIntentCommit{}, err
+	}
+	target, err := ShopifyChannelExecutionTarget(body.Owner.OrganizationID, body.Binding.Shopify.ShopKey, body.ShopifyChannel.ProductID, publicationID, ShopifyRepairKind)
+	if err != nil {
+		return OfficialIntentCommit{}, err
+	}
+	body.Target, body.Key, body.Kind = target, target.SubjectID, ShopifyRepairKind
+	body.ShopifyChannel.Repair, body.ShopifyChannel.RequestKey = payload, requestKey
 	return sealShopifyChannelIntent(proof, body)
 }
 
@@ -227,7 +283,7 @@ func PrepareShopifyChannelPhase(ctx context.Context, proof preparation.Authorize
 }
 
 func PrepareShopifyChannelRecovery(ctx context.Context, proof preparation.AuthorizedSource, root, alias OfficialIntent, previous ExecutionAttempt,
-	activation OfficialReceipt, key, previewHash string, until, now time.Time,
+	activation OfficialReceipt, key, previewHash string, until, now time.Time, delivery shopify.DeliveryProof,
 ) (OfficialIntentCommit, error) {
 	phase, err := PrepareShopifyChannelPhase(ctx, proof, root, ShopifyChannelKind, &activation)
 	if err != nil || !ShopifyChannelRequestMatchesRoot(alias, root) || !CanRecoverShopifyChannel(previous) {
@@ -241,6 +297,10 @@ func PrepareShopifyChannelRecovery(ctx context.Context, proof preparation.Author
 	body.Key = ShopifyChannelRecoveryKey(root.Key, previous.AttemptID)
 	body.CreatedAt = now.UTC().Truncate(time.Microsecond)
 	p := body.ShopifyChannel
+	if !validRecoveryDelivery(p.Delivery, delivery) {
+		return OfficialIntentCommit{}, ErrExecutionEvidenceRequired
+	}
+	p.Delivery = delivery
 	p.PreviewHash, p.ConfirmationUntil = previewHash, until.UTC().Truncate(time.Microsecond)
 	p.Recovery = &ShopifyChannelRecovery{AttemptID: previous.AttemptID, OriginKey: alias.ShopifyChannel.RequestKey,
 		OriginHash: collection.Digest(alias), RequestKey: key}
@@ -288,10 +348,22 @@ func ShopifyChannelRecoveryMatchesRoot(child, root, alias OfficialIntent) bool {
 		p.ParentHash != collection.Digest(root) {
 		return false
 	}
+	if !validRecoveryDelivery(root.ShopifyChannel.Delivery, p.Delivery) {
+		return false
+	}
 	p.ParentHash, p.ActivationReceiptID, p.Recovery = "", "", nil
 	p.PreviewHash, p.ConfirmationUntil = root.ShopifyChannel.PreviewHash, root.ShopifyChannel.ConfirmationUntil
+	p.Delivery = root.ShopifyChannel.Delivery
 	return p == *root.ShopifyChannel
 }
+
+func validRecoveryDelivery(original, next shopify.DeliveryProof) bool {
+	// Previously saved successors retain their exact proof. A new proof
+	// can only refresh the originally authorized destination.
+	return original == next || original.Valid() && next.Valid() &&
+		next.Version == shopify.DeliveryPublicationProofVersion && original.Destination() == next.Destination()
+}
+
 func ShopifyChannelRequestKey(key string) string {
 	return "shopify-command-" + digestExecutionParts(key)
 }
@@ -332,4 +404,19 @@ func PrepareShopifyChannelRequest(ctx context.Context, proof preparation.Authori
 	p.RequestKey = key
 	body.Kind, body.Key, body.ShopifyChannel = ShopifyRequestKind, ShopifyChannelRequestKey(key), &p
 	return sealShopifyChannelIntent(proof, body)
+}
+
+// The immutable, normalized provider response is independent of the final receipt.
+type ShopifyRepairResponse struct {
+	Digest   string `json:"digest"`
+	JobID    string `json:"jobId,omitempty"`
+	Rejected bool   `json:"rejected,omitempty"`
+}
+
+func (r ShopifyRepairResponse) Valid() bool {
+	id, job := strings.CutPrefix(r.JobID, "gid://shopify/Job/")
+	if r.Rejected {
+		return r.JobID == "" && isExecutionDigest(r.Digest)
+	}
+	return isExecutionDigest(r.Digest) && (r.JobID == "" || shopifyNumericGID(r.JobID, "Job") || job && collection.ValidID(id) && len(id) == 36)
 }

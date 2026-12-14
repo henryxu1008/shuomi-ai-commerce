@@ -153,8 +153,9 @@ async function handleWorkbenchRequest(
   const supplyAction=supplyPath(request.method,path)??"";
   const shopifyChannelRequest = supplyAction.startsWith("shopify-channel-") ||
     workbenchAction === "message-listing-recovery-preview" || workbenchAction === "message-listing-recovery-confirm" ||
-    (workbenchAction === "message-listing-action" && path.at(-1) === "publish") ||
-    (workbenchAction === "message-listing-continue" && path.at(-1) === "continue-publication");
+    workbenchAction==="message-listing-delivery" ||
+    (workbenchAction === "message-listing-action" && ["publish","delivery_repair"].includes(path.at(-1)??"")) ||
+    (workbenchAction === "message-listing-continue" && ["continue-publication","delivery-recheck"].includes(path.at(-1)??""));
   const sheinPublicationRequest=["shein-status","shein-shelf-prepare","shein-shelf-confirm","shein-shelf-result"].includes(supplyAction);
   const amazonListingRequest=supplyAction.startsWith("amazon-");
   const shopifyMediaPreviewRequest=supplyAction==="shopify-draft-media-preview";

@@ -1,7 +1,10 @@
 package submission
 
 import (
+	"strings"
 	"testing"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 
 	"github.com/stretchr/testify/require"
 )
@@ -25,6 +28,15 @@ func TestShopifyChannelPhaseIdentityKeepsActivationAndPublicationSeparate(t *tes
 	require.NotEqual(t, ShopifyChannelPhaseKey(root, ShopifyActivateKind), ShopifyChannelPhaseKey(root, ShopifyChannelKind))
 
 	const another = "gid://shopify/Publication/11"
+	repair, err := ShopifyChannelExecutionTarget(org, shop, product, publication, ShopifyRepairKind)
+	require.NoError(t, err)
+	resumed, err := ShopifyChannelExecutionTarget(org, shop, product, another, ShopifyRepairKind)
+	require.NoError(t, err)
+	require.Equal(t, repair, resumed)
+	require.NotEqual(t, repair, publish)
+	require.NotEqual(t, repair, activate)
+	require.Equal(t, ShopifyRepairAction, ShopifyChannelActionForKind(ShopifyRepairKind))
+	require.Empty(t, ShopifyChannelPhaseKey(root, ShopifyRepairKind))
 	second, err := ShopifyChannelExecutionTarget(org, shop, product, another, ShopifyActivateKind)
 	require.NoError(t, err)
 	require.Equal(t, activate, second, "activation applies to the product as a whole")
@@ -40,4 +52,20 @@ func mustChannelKey(t *testing.T, org, shop, product, publication string) string
 	key, err := ShopifyChannelConfirmationKey(org, shop, product, publication)
 	require.NoError(t, err)
 	return key
+}
+
+func TestShopifyRecoveryDeliveryKeepsTheOriginalDestination(t *testing.T) {
+	old := shopify.DeliveryProof{Version: 1, MarketID: "gid://shopify/Market/10", Country: "US", Digest: strings.Repeat("a", 64)}
+	fresh := shopify.DeliveryProof{Version: shopify.DeliveryPublicationProofVersion, MarketID: old.MarketID, Country: old.Country, Digest: strings.Repeat("b", 64)}
+	require.True(t, validRecoveryDelivery(old, old), "preserve a previously frozen v1 successor")
+	require.True(t, validRecoveryDelivery(old, fresh), "a new confirmation may use the stable proof at the same destination")
+	require.False(t, validRecoveryDelivery(fresh, old), "a new confirmation cannot downgrade to the old algorithm")
+	require.False(t, validRecoveryDelivery(old, shopify.DeliveryProof{}), "an original delivery requirement cannot be removed")
+	require.False(t, validRecoveryDelivery(shopify.DeliveryProof{}, fresh), "an unbound historical destination cannot be inferred")
+	wrongCountry := fresh
+	wrongCountry.Country = "CA"
+	require.False(t, validRecoveryDelivery(old, wrongCountry))
+	wrongMarket := fresh
+	wrongMarket.MarketID = "gid://shopify/Market/11"
+	require.False(t, validRecoveryDelivery(old, wrongMarket))
 }

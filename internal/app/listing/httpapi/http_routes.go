@@ -103,6 +103,7 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		{"GET", "/temu-create-metrics", "temu-create-metrics", preparation.PermissionRead},
 		{"GET", "/submission-overview-metrics", "submission-overview-metrics", preparation.PermissionRead},
 		{"POST", "/shein-sales-mapping-preview", "shein-sales-mapping-preview", preparation.PermissionManage},
+		{"POST", "/shopify-channel/delivery", "shopify-channel-delivery", preparation.PermissionSubmit},
 		{"POST", "/shopify-channel/preview", "shopify-channel-preview", preparation.PermissionSubmit},
 		{"POST", "/shopify-channel/confirm", "shopify-channel-confirm", preparation.PermissionSubmit},
 		{"POST", "/shopify-channel/result", "shopify-channel-result", preparation.PermissionRead},
@@ -269,7 +270,7 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 						}
 					}
 				}
-			case "shopify-channel-preview", "shopify-channel-confirm", "shopify-channel-result":
+			case "shopify-channel-delivery", "shopify-channel-preview", "shopify-channel-confirm", "shopify-channel-result":
 				output, err = handleShopifyChannel(ctx, app, spec.action, spec.permission, c.Request)
 			case "shein-status", "shein-shelf-prepare", "shein-shelf-confirm", "shein-shelf-result":
 				var in listingapp.SheinShelfInput

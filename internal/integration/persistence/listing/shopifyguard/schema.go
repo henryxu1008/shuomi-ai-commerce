@@ -89,6 +89,12 @@ type channelTableContract struct {
 
 // ChannelSchemaReady distinguishes an absent group from partial or drifting
 // protection. It is for assembly and maintenance, outside the send hot path.
+func DeliveryInstalled(db *gorm.DB) (bool, error) {
+	var enabled bool
+	err := db.Raw("SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.listing_shopify_dispatches') AND attname='delivery_response_v1' AND NOT attisdropped)").Row().Scan(&enabled)
+	return enabled, err
+}
+
 func ChannelSchemaReady(ctx context.Context, db *gorm.DB) (bool, error) {
 	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" {
 		return false, ErrUnavailable
@@ -105,6 +111,10 @@ func ChannelSchemaReady(ctx context.Context, db *gorm.DB) (bool, error) {
 	if !ready {
 		return false, nil
 	}
+	delivery, err := DeliveryInstalled(db)
+	if err != nil {
+		return false, err
+	}
 	for _, table := range []channelTableContract{
 		{commandTable, "id:uuid:,organization_id:text:,shop_key:uuid:,generation:bigint:,source_keys:jsonb:,sealed_locally:boolean:",
 			[]string{"PRIMARY KEY (id)", "UNIQUE (organization_id, shop_key, generation)", "CHECK (generation > 0)", "CHECK (jsonb_typeof(source_keys) = 'array'::text)"}},
@@ -113,6 +123,9 @@ func ChannelSchemaReady(ctx context.Context, db *gorm.DB) (bool, error) {
 		{dispatchTable, "organization_id:text:,shop_key:uuid:,generation:bigint:,attempt_id:uuid:,epoch:bigint:,response_observed:boolean:false",
 			[]string{"PRIMARY KEY (organization_id, attempt_id)", "CHECK (generation > 0)", "CHECK (epoch > 0)"}},
 	} {
+		if delivery && table.name == dispatchTable {
+			table.columns += ",delivery_response_v1:jsonb:"
+		}
 		if err := verifyChannelTable(db, table); err != nil {
 			return false, fmt.Errorf("%s: %w", table.name, err)
 		}
@@ -140,7 +153,7 @@ func verifyChannelTable(db *gorm.DB, table channelTableContract) error {
 			FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
 			WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)=?
 		AND NOT EXISTS (SELECT 1 FROM pg_attribute a LEFT JOIN pg_type t ON t.oid=a.atttypid WHERE a.attrelid=c.oid AND a.attnum>0 AND
-			(a.attisdropped OR t.oid IS NULL OR NOT a.attnotnull OR a.attidentity<>'' OR a.attgenerated<>'' OR a.attcollation<>t.typcollation))
+			(a.attisdropped OR t.oid IS NULL OR a.attnotnull=(a.attname='delivery_response_v1') OR a.attidentity<>'' OR a.attgenerated<>'' OR a.attcollation<>t.typcollation))
 		AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid
 			AND NOT (c.oid=to_regclass('public.listing_shopify_dispatches')
 				AND i.indexrelid IS NOT DISTINCT FROM to_regclass('public.listing_shopify_dispatches_open'))

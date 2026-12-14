@@ -15,7 +15,7 @@ const cookieOptions = { path: "/", httpOnly: true, sameSite: "lax", secure: true
 const domain = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$/);
 const identifier = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,199}$/);
 const nonce = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
-const purpose = z.enum(["inventory","inventory_channel"]).optional();
+const purpose = z.enum(["inventory","inventory_channel","delivery_channel"]).optional();
 const pairing = z.strictObject({
   store: z.uuid(), attempt: z.uuid(), organization: identifier, actor: identifier,
   purpose, browser: nonce, state: nonce, domain: domain.optional(), launched: z.boolean().optional(), channelConsent: z.literal(true).optional(),
@@ -224,7 +224,7 @@ const authenticated = serverAuth(async (request: NextRequest & { auth?: unknown 
     return output?.response.ok && url ? savePairing(redirect(url), { ...flow, launched: true }) : savePairing(redirect(`${returning}?shopify=restart#authorization`), null);
   }
   const staged = shopReply.safeParse(output?.body);
-  if (output?.response.ok && staged.success && (!flow.purpose || Boolean(staged.data.channelConsent) === (flow.purpose === 'inventory_channel'))) return savePairing(redirect(selectedStore), { ...flow, ...staged.data });
+  if (output?.response.ok && staged.success && (!flow.purpose || Boolean(staged.data.channelConsent) === (flow.purpose !== 'inventory'))) return savePairing(redirect(selectedStore), { ...flow, ...staged.data });
   const error = z.object({ code: z.string() }).safeParse(output?.body);
   const status = error.success && error.data.code === "SHOPIFY_OWNER_REQUIRED" ? "owner" : "restart";
   return savePairing(redirect(`${returning}?shopify=${status}#authorization`), null);

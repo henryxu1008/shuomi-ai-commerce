@@ -89,6 +89,11 @@ func TestInstallMessageListingsPreservesRetainedWorkbench(t *testing.T) {
 	require.Error(t, InstallMessageListings(ctx, db, role, target))
 	require.NoError(t, db.Exec("ALTER TABLE "+stages+" DROP CONSTRAINT drift_check").Error)
 	require.NoError(t, InstallMessageListings(ctx, db, role, target))
+	require.Error(t, InstallMessageDelivery(ctx, db, role, wrong))
+	for range 2 {
+		require.NoError(t, InstallMessageDelivery(ctx, db, role, target))
+	}
+	require.NoError(t, InstallMessageListings(ctx, db, role, target))
 	require.NoError(t, db.Exec("ALTER TABLE "+stages+" ADD COLUMN drift text").Error)
 	require.NoError(t, db.Exec("ALTER TABLE "+stages+" DROP COLUMN drift").Error)
 	require.Error(t, InstallMessageListings(ctx, db, role, target), "a dropped column is still a layout change")

@@ -1,4 +1,5 @@
 "use client";
+import {useDeliveryChoice,ShopifyDelivery,DeliverySummary} from "./shopify-delivery";
 
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {z} from "zod";
@@ -45,9 +46,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,intakeProduct,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,intakeProduct,suggestedStoreId,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  title?:TitleChoice;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
+  suggestedStoreId?:string;title?:TitleChoice;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -75,15 +76,15 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const active = useRef(false);
   const keys = useRef(new Map<string,{payload:string;key:string}>());
   const pending = useRef<AbortController|null>(null);
-  const [uncertain,setUncertain]=useState<"draft"|"publish">();
+  const [uncertain,setUncertain]=useState<"draft"|"publish"|"delivery_repair">();
   const savingTarget = useRef(false);
 
-  const read = useCallback(async (signal?:AbortSignal,expected?:"draft"|"publish")=>{
+  const read = useCallback(async (signal?:AbortSignal,expected?:"draft"|"publish"|"delivery_repair")=>{
     try {
       const result = await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
       if (!signal?.aborted) {
         if(expected && (!result.bound || !(result.stages?.includes(expected) ||
-          (expected==="publish"?result.channel:result.draft?.receiptId)))){
+          (expected==="delivery_repair"?result.repair:expected==="publish"?result.channel:result.draft?.receiptId)))){
           setView(undefined);
           setError("尚未查到本次操作结果，请稍后查看最新状态，无需重复提交。");
           return "pending";
@@ -135,10 +136,15 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     if (!choosing) return;
     const controller = new AbortController();
     void listWorkbenchStores({page:1,pageSize:100,status:"active"},scope.organizationId,controller.signal)
-      .then(value=>{if (!controller.signal.aborted) setStores(value.items.filter(store=>store.platform==="shopify"));})
+      .then(value=>{
+        if(controller.signal.aborted)return;
+        const shops=value.items.filter(store=>store.platform==="shopify");
+        setStores(shops);
+        if(suggestedStoreId&&shops.some(store=>store.id===suggestedStoreId))setStoreId(suggestedStoreId);
+      })
       .catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取已授权店铺。");});
     return ()=>controller.abort();
-  },[choosing,scope.organizationId]);
+  },[choosing,scope.organizationId,suggestedStoreId]);
 
   useEffect(()=>{
     if (!selectionOpen) return;
@@ -245,7 +251,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     const previous=keys.current.get(kind);
     const key=previous?.payload===payload?previous.key:crypto.randomUUID();
     keys.current.set(kind,{payload,key});
-    const stage=kind==="draft"||kind==="publish"?kind:undefined;
+    const stage=kind==="draft"||kind==="publish"||kind==="delivery_repair"?kind:undefined;
     const value=await requestAIWorkbench({
       route:kind==="bind"?"message-listing-bind":"message-listing-action",
       method:"POST",path:kind==="bind"?path:`${path}/${kind}`,scope,key,signal,body,
@@ -280,6 +286,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     (!view.targetId || target.id===view.targetId);
   const originalDraft = view?.draft?.shopify && view.draft.receiptId ? view.draft : undefined;
   const recoveryContinuation = view?.channel?.recoveryContinuation;
+  const deliveryChoice=useDeliveryChoice(JSON.stringify([authorizationKey,owner,originalDraft?.receiptId]));
+  const awaitingRepair=staged("delivery_repair")&&view?.repair?.state!=="complete";
   const checked = draftPreview?.items[0]?.facts.shopifyConfirmation;
 
   const hasResult = !!originalDraft || !!view?.channel || staged("publish");
@@ -298,8 +306,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   }
   return <ResourceDialog title="核对商品刊登" closeLabel="返回原消息" onClose={onClose} locked={busy} className={styles.panel}>
     <div className="grid grid-cols-1 gap-4 px-4 pb-4 [overflow-wrap:anywhere]">
-      <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>
-      {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":"发布"}结果，请勿重复提交。</p>:null}
+      {view!==undefined && !view?.stale && <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>}
+      {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":checkStage==="delivery_repair"?"加入系列":"发布"}结果，请勿重复提交。</p>:null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {!hasResult && (view || error) ? <Button variant="ghost" size="sm" disabled={busy} onClick={refreshListing}>查看最新状态</Button> : null}
       {view===undefined&&!error?<p role="status">正在读取商品资料…</p>:null}
@@ -413,17 +421,30 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{draftAttempt==="not_sent"?"原草稿未发送。":draftAttempt==="failed_definitive"?"草稿创建失败，请核对商品资料。":draftAttempt==="cancelled"?"草稿创建已取消。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
         {hasResult ? <ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
           channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/> : null}
-        {originalDraft&&(originalDraft.shopifyInventory?.verified||!originalDraft.shopifyInventory&&!target?.shopify.initialInventory)&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<Button disabled={locked} onClick={()=>void run(async signal=>{
-          const value=await previewShopifyChannel(scope,{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!},signal);
+        {awaitingRepair&&!view.channel?<div role="status" className="space-y-2 rounded-xl border p-4 text-sm">
+          {view.repair?.state==="stopped"?<p>加入系列的操作已停止，没有发布。请核对店铺权限和商品资料。</p>:<>
+            <p>{view.repair?.state==="unobserved"?"尚未查到加入系列的回执。":"加入系列的结果仍待核实。"}请查询原操作，暂时无法发布。</p>
+            {canSubmit?<Button variant="outline" disabled={locked} onClick={()=>void run(async signal=>{
+              await requestAIWorkbench({route:"message-listing-continue",method:"POST",path:`${path}/delivery-recheck`,scope,signal});
+              await read(signal);
+            })}>查询加入结果</Button>:null}
+          </>}
+        </div>:null}
+        {view.repair?.state==="complete"&&!view.channel&&!channelPreview?<p role="status">已核实本次加入系列的结果。请重新核对配送，再确认发布。</p>:null}
+        {!awaitingRepair&&!uncertain&&originalDraft&&(originalDraft.shopifyInventory?.verified||!originalDraft.shopifyInventory&&!target?.shopify.initialInventory)&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<ShopifyDelivery {...deliveryChoice} initial={deliveryChoice.initial??view.repair?.destination} key={authorizationKey+originalDraft.receiptId+(view.repair?.state??"")}
+          messagePath={path} onRepair={input=>void run(signal=>save("delivery_repair",input,signal))} scope={scope} disabled={locked}
+          draft={{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!}}
+          onReady={delivery=>void run(async signal=>{
+          const value=await previewShopifyChannel(scope,{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!,delivery},signal);
           if (value.productId!==originalDraft.shopify?.id) throw new Error("changed draft");
           setChannelPreview(value);
-        })}>核对发布信息</Button>:null}
+        })}/>:null}
         {channelPreview&&!staged("publish")?<div className="space-y-3 rounded border p-4">
-          <p>{channelPreview.title} · {channelPreview.shopDomain} · 在线商店</p>
+          <DeliverySummary proof={channelPreview.delivery}/><p>{channelPreview.title} · {channelPreview.shopDomain} · 在线商店</p>
           <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
             const {sourceId,storeId,receiptId,previewHash,expiresAt}=channelPreview;
             setChannelPreview(undefined);
-            return save("publish",{sourceId,storeId,receiptId,previewHash,expiresAt},signal);
+            return save("publish",{sourceId,storeId,receiptId,previewHash,expiresAt,...(channelPreview.delivery?{delivery:channelPreview.delivery}:{})},signal);
           })}>确认发布到在线商店</Button>
           <Button variant="outline" disabled={busy} onClick={()=>setChannelPreview(undefined)}>保留草稿</Button>
         </div>:null}
@@ -434,7 +455,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           setRecoveryPreview(preview);
         })}>核对发布信息</Button>:null}
         {recoveryPreview&&view.channel?.recoveryAvailable&&canSubmit?<div className="space-y-3 rounded border p-4">
-          <p>{recoveryPreview.title} · {recoveryPreview.shopDomain} · 在线商店</p>
+          <DeliverySummary proof={recoveryPreview.delivery} check={recoveryPreview.deliveryCheck}/><p>{recoveryPreview.title} · {recoveryPreview.shopDomain} · 在线商店</p>
           <p>商品已激活。确认后只发布到在线商店。</p>
           <Button disabled={locked} onClick={()=>void run(async signal=>{
             const {previewHash,expiresAt}=recoveryPreview;

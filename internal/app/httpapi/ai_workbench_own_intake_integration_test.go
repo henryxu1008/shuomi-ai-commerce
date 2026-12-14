@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
@@ -23,6 +25,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -255,15 +258,209 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.Zero(t, fixture.shop.publishes)
 
 	confirm := listingapp.ShopifyChannelInput{SourceID: listing.SourceID, StoreID: bind.StoreID, ReceiptID: processed.ResultReference}
+	recovery := strings.Contains(t.Name(), "delivery-shopify-web-recovery")
+	var legacyProof shopify.DeliveryProof
+	if strings.Contains(t.Name(), "/delivery") {
+		fixture.shop.window.DeliveryVersion = 1
+		fixture.shop.lost = strings.Contains(t.Name(), "/delivery-lost") || strings.Contains(t.Name(), "/delivery-shopify-web-lost")
+		fixture.shop.revoked = strings.Contains(t.Name(), "/delivery-revoked")
+		fixture.shop.changed = strings.Contains(t.Name(), "/delivery-changed")
+		fixture.shop.deliveryRefused = strings.Contains(t.Name(), "/delivery-shopify-web-refused")
+		bound := strings.Contains(t.Name(), "/delivery-shopify-web")
+		originalBindingDigest := collection.Digest("original registered Shopify Web source")
+		if bound {
+			fixture.shop.deliveryBindingDigest = originalBindingDigest
+		}
+		req := map[string]any{"sourceId": confirm.SourceID, "storeId": confirm.StoreID, "receiptId": confirm.ReceiptID, "destination": shopify.DeliveryDestination{MarketID: "gid://shopify/Market/10", Country: "US"}}
+		readCheck := func() listingapp.ShopifyDeliveryView {
+			var v listingapp.ShopifyDeliveryView
+			require.NoError(t, json.Unmarshal(call(http.MethodPost, listingPath+"/delivery-check", "", req, http.StatusOK), &v))
+			return v
+		}
+		check := func() listingapp.ShopifyDeliveryView {
+			v := readCheck()
+			require.NotNil(t, v.Check, "%+v", v)
+			require.Len(t, v.Check.Rows, 3)
+			return v
+		}
+		fixture.shop.active = true
+		unavailable := check()
+		require.Nil(t, unavailable.Proposal)
+		require.Equal(t, "draft_changed", unavailable.Check.Reason)
+		require.Zero(t, fixture.shop.additions)
+		fixture.shop.active = false
+		v := check()
+		require.Empty(t, v.Check.Reason)
+		require.NotNil(t, v.Proposal, "%+v", v.Check)
+		key := uuid.NewString()
+		changed := v.Proposal.Input
+		changed.CollectionID = "gid://shopify/Collection/99"
+		call(http.MethodPost, listingPath+"/delivery_repair", key, changed, http.StatusConflict)
+		require.Zero(t, fixture.shop.additions)
+		if bound {
+			fixture.shop.deliveryBindingDigest = collection.Digest("mutated registration at same window")
+			call(http.MethodPost, listingPath+"/delivery_repair", key, v.Proposal.Input, http.StatusConflict)
+			require.Zero(t, fixture.shop.additions)
+			fixture.shop.deliveryBindingDigest = originalBindingDigest
+			// A binding change invalidates the prior confirmation. Use the
+			// current fresh preview after restoring the fixture registration.
+			v = check()
+			require.NotNil(t, v.Proposal)
+			key = uuid.NewString()
+		}
+		call(http.MethodPost, listingPath+"/delivery_repair", key, v.Proposal.Input, http.StatusOK)
+		call(http.MethodPost, listingPath+"/delivery_repair", key, v.Proposal.Input, http.StatusOK)
+		call(http.MethodPost, listingPath+"/delivery_repair", uuid.NewString(), v.Proposal.Input, http.StatusConflict)
+		readRepair := func() string {
+			var status struct {
+				Repair listingapp.DeliveryResult `json:"repair"`
+			}
+			require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &status))
+			return status.Repair.State
+		}
+		if fixture.shop.revoked {
+			require.Equal(t, "stopped", readRepair())
+			call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
+			require.Equal(t, "stopped", readRepair())
+			require.Zero(t, fixture.shop.additions)
+			return
+		}
+		require.Equal(t, 1, fixture.shop.additions)
+		if fixture.shop.deliveryRefused {
+			var rejected bool
+			require.NoError(t, fixture.ownerDB.Raw("SELECT EXISTS (SELECT 1 FROM public.listing_shopify_dispatches WHERE delivery_response_v1->>'rejected'='true' AND NOT response_observed)").Row().Scan(&rejected))
+			require.True(t, rejected, "keep the refusal against the original send without settling it")
+			require.Equal(t, "stopped", readRepair(), "Shopify's refusal is visible without recovering a write")
+			fixture.shop.jobDone = true
+			call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
+			require.Equal(t, "stopped", readRepair(), "visible membership cannot override a refusal")
+			blocked := confirm
+			blocked.Delivery = check().Check.PublicationProof
+			call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", blocked, http.StatusConflict)
+			require.Equal(t, 1, fixture.shop.additions)
+			return
+		}
+		require.Equal(t, "pending", readRepair())
+		before := check()
+		require.Nil(t, before.Proposal)
+		require.Equal(t, shopify.DeliveryMatched, before.Check.Status)
+		premature := confirm
+		premature.Delivery = before.Check.PublicationProof
+		call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", premature, http.StatusConflict)
+		fixture.shop.jobDone = true
+		require.Equal(t, "pending", readRepair(), "GET cannot settle a pending job")
+		if bound {
+			fixture.shop.deliveryBindingDigest = collection.Digest("mutated registration after send")
+			call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
+			require.Equal(t, "pending", readRepair())
+			require.Equal(t, 1, fixture.shop.additions)
+			fixture.shop.deliveryBindingDigest = originalBindingDigest
+		}
+		call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
+		require.Equal(t, 1, fixture.shop.additions)
+		require.Zero(t, fixture.shop.activates)
+		if fixture.shop.lost {
+			require.Equal(t, "pending", readRepair())
+			return
+		}
+		require.Equal(t, "complete", readRepair())
+		call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", confirm, http.StatusConflict)
+		if bound {
+			fixture.shop.deliveryBindingDigest = ""
+			changed := readCheck()
+			require.Equal(t, "delivery_source_changed", changed.Reason)
+			require.Nil(t, changed.Proposal)
+			call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", premature, http.StatusConflict)
+			fixture.shop.window.DeliveryVersion = 0
+			call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", confirm, http.StatusConflict)
+			fixture.shop.window.DeliveryVersion = 1
+			fixture.shop.deliveryBindingDigest = originalBindingDigest
+			fixture.shop.deliveryShippingOff = true
+			noShipping := check().Check
+			require.Equal(t, shopify.DeliveryBlocked, noShipping.Status)
+			require.Equal(t, "shipping_off", noShipping.Reason)
+			fixture.shop.deliveryShippingOff = false
+			fixture.shop.deliveryShortage = true
+			lowStock := check().Check
+			require.Equal(t, shopify.DeliveryBlocked, lowStock.Status)
+			blocked := confirm
+			blocked.Delivery = confirm.Delivery
+			call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", blocked, http.StatusConflict)
+			require.Equal(t, "complete", readRepair(), "a delivery mismatch does not erase the addition receipt")
+			fixture.shop.deliveryShortage = false
+		}
+		covered := check().Check
+		legacy := confirm
+		legacyProof = covered.Proof()
+		legacy.Delivery = legacyProof
+		call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", legacy, http.StatusConflict)
+		confirm.Delivery = covered.PublicationProof
+	}
 	var channel listingapp.ShopifyChannelPreview
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview",
 		"", confirm, http.StatusOK), &channel))
 	require.Zero(t, fixture.shop.activates)
 	confirm.PreviewHash, confirm.ExpiresAt = channel.PreviewHash, channel.ExpiresAt
-	call(http.MethodPost, listingPath+"/publish", uuid.NewString(), confirm, http.StatusOK)
+	var originalRoot submission.OfficialIntent
+	owner := collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: "member-B-admin"}
+	originKey := uuid.NewString()
+	if recovery {
+		confirm.Delivery = legacyProof
+		originalRoot = seedOldShopifyRelease(t, fixture, owner, originKey, &confirm)
+		stage, err := aiworkbench.NewMessageListingStage(aiworkbench.MessageListingPublish, originKey, confirm)
+		require.NoError(t, err)
+		_, first, err := chat.store.FreezeMessageListingStage(fixture.ctx, scope, created.Conversation.ID, message, owner.MemberID, stage)
+		require.NoError(t, err)
+		require.True(t, first)
+		_, err = fixture.listing.ShopifyChannel.Confirm(fixture.ctx, owner, originKey, confirm)
+		require.NoError(t, err)
+	} else {
+		call(http.MethodPost, listingPath+"/publish", originKey, confirm, http.StatusOK)
+	}
 	fixture.shop.revealActivation = true
 	call(http.MethodGet, listingPath, "", nil, http.StatusOK)
+	if recovery {
+		fixture.shop.deliveryRate = "9"
+	}
 	call(http.MethodPost, listingPath+"/continue-publication", "", nil, http.StatusOK)
+	if recovery {
+		var stopped messageListingView
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &stopped))
+		require.NotNil(t, stopped.Channel)
+		require.Equal(t, submission.ExecutionSucceeded, stopped.Channel.Activation)
+		require.Equal(t, submission.ExecutionNotSent, stopped.Channel.Publication)
+		require.True(t, stopped.Channel.RecoveryAvailable)
+		require.Equal(t, []int{1, 1, 1, 0}, []int{fixture.shop.drafts, fixture.shop.additions, fixture.shop.activates, fixture.shop.publishes})
+		var corrected listingapp.ShopifyChannelPreview
+		require.NoError(t, json.Unmarshal(call(http.MethodPost, listingPath+"/resume-publication-preview", "", nil, http.StatusOK), &corrected))
+		require.Equal(t, channel.Delivery.Destination(), corrected.Delivery.Destination())
+		require.NotEqual(t, channel.Delivery.Digest, corrected.Delivery.Digest)
+		require.NotNil(t, corrected.DeliveryCheck)
+		require.Equal(t, "9", corrected.DeliveryCheck.Groups[0].Rates[0].Price)
+		require.Zero(t, fixture.shop.publishes)
+		next := listingapp.ShopifyChannelRecoveryConfirmation{PreviewHash: corrected.PreviewHash, ExpiresAt: corrected.ExpiresAt}
+		fixture.shop.deliveryRate = "10"
+		call(http.MethodPost, listingPath+"/resume-publication", uuid.NewString(), next, http.StatusConflict)
+		require.Zero(t, fixture.shop.publishes)
+		fixture.shop.deliveryRate = "9"
+		key := uuid.NewString()
+		call(http.MethodPost, listingPath+"/resume-publication", key, next, http.StatusOK)
+		call(http.MethodPost, listingPath+"/resume-publication", key, next, http.StatusOK)
+		require.Equal(t, []int{1, 1, 1, 1}, []int{fixture.shop.drafts, fixture.shop.additions, fixture.shop.activates, fixture.shop.publishes})
+		history := fixture.listing.PublicationReceipts.(submission.OfficialIntentRepository)
+		storedRoot, err := history.ReadOfficialIntent(fixture.ctx, owner, originalRoot.Key)
+		require.NoError(t, err)
+		require.Equal(t, originalRoot, storedRoot, "the v1 parent and its frozen data must survive a v2 recovery")
+	}
+	if fixture.shop.changed {
+		var stopped messageListingView
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &stopped))
+		require.NotNil(t, stopped.Channel)
+		require.Equal(t, submission.ExecutionNotSent, stopped.Channel.Publication)
+		require.Equal(t, 1, fixture.shop.activates)
+		require.Zero(t, fixture.shop.publishes)
+		return
+	}
 	fixture.shop.revealPublication = true
 	var published messageListingView
 	require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &published))
@@ -273,4 +470,36 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.Equal(t, channel.PublicationID, published.Channel.PublicationID)
 	require.Equal(t, []int{1, 1, 1}, []int{fixture.shop.drafts, fixture.shop.activates, fixture.shop.publishes})
 	require.JSONEq(t, string(saved), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
+}
+
+// Seed the accepted records a v1 release created before the upgrade. The
+// current endpoint intentionally refuses to create brand-new v1 requests.
+func seedOldShopifyRelease(t *testing.T, fixture *titleToShopifyFixture, owner collection.Scope, key string, in *listingapp.ShopifyChannelInput) submission.OfficialIntent {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(fixture.ctx, time.Minute)
+	defer cancel()
+	repo := fixture.listing.PublicationReceipts
+	intents := repo.(submission.OfficialIntentRepository)
+	draft, err := repo.ReadOfficial(ctx, owner, in.ReceiptID)
+	require.NoError(t, err)
+	target, err := fixture.listing.Records.ReadTargetRecord(ctx, owner, draft.RecordID)
+	require.NoError(t, err)
+	target.Shopify.InventoryIDs = draft.InventoryIdentities(*target.Shopify)
+	proof, err := fixture.listing.Sources.SelectForExecution(ctx, owner, in.SourceID)
+	require.NoError(t, err)
+	require.Equal(t, 1, in.Delivery.Version)
+	window := fixture.shop.window
+	in.PreviewHash = collection.Digest([]any{draft, collection.Digest(target), window, in.ExpiresAt.UTC(), in.Delivery})
+	frozen, err := submission.PrepareShopifyChannelConfirmation(ctx, proof, target, draft, window.Channel.PublicationID, window.Channel.ChannelID,
+		in.PreviewHash, in.ExpiresAt, time.Now().UTC(), in.Delivery)
+	require.NoError(t, err)
+	root, err := frozen.Read(ctx)
+	require.NoError(t, err)
+	alias, err := submission.PrepareShopifyChannelRequest(ctx, proof, root, key)
+	require.NoError(t, err)
+	_, err = intents.PrepareOfficial(ctx, alias)
+	require.NoError(t, err)
+	stored, err := intents.PrepareOfficial(ctx, frozen)
+	require.NoError(t, err)
+	return stored
 }

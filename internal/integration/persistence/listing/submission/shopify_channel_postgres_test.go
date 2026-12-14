@@ -78,7 +78,7 @@ func (s *channelTestStore) Channel(context.Context, storecenter.ProductExecution
 func (s *channelTestStore) Preview(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string) (storeapp.ShopifyChannelWindow, wire.ChannelPublicationObservation, error) {
 	return s.window, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil
 }
-func (s *channelTestStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string, _ storeapp.ShopifyChannelWindow) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
+func (s *channelTestStore) VerifyWrite(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, product string, _ shopify.Draft, _ []string, _ storeapp.ShopifyChannelWindow, _ shopify.DeliveryProof) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s, wire.ChannelPublicationObservation{ProductID: product, Active: s.active, Published: s.published}, nil

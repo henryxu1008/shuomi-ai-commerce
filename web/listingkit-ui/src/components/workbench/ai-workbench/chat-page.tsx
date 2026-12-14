@@ -1237,6 +1237,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       memberId={execution.effectiveMemberId!}
       canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
       title={listingTitle} intakeProduct={listingOrigin.intakeProduct}
+      suggestedStoreId={listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
       onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
     />:null}
     {canSaveIntake?<ChatOwnProductStart key={JSON.stringify([authorizationKey,id])}

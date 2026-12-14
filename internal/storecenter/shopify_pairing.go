@@ -19,12 +19,13 @@ const shopifyPairingLifetime = 10 * time.Minute
 
 const ShopifyInventoryPairingPrefix = "iv1:"
 const ShopifyCombinedPairingPrefix = "ic1:"
+const ShopifyDeliveryPairingPrefix = "dc1:"
 const ShopifyChannelPairingPrefix = "ch1:"
 
 var (
 	ErrShopifyOwnerRequired = errors.New("Shopify store owner authorization required")
 	shopifyDigest           = regexp.MustCompile(`^[a-f0-9]{64}$`)
-	shopifyPairingState     = regexp.MustCompile(`^(?:[a-f0-9]{64}|(?:ch1|iv1|ic1):[a-f0-9]{60})$`)
+	shopifyPairingState     = regexp.MustCompile(`^(?:[a-f0-9]{64}|(?:ch1|iv1|ic1|dc1):[a-f0-9]{60})$`)
 	shopifyAppID            = regexp.MustCompile(`^gid://shopify/App/[1-9][0-9]{0,19}$`)
 	shopifyShopID           = regexp.MustCompile(`^gid://shopify/Shop/[1-9][0-9]{0,19}$`)
 	shopifyInstallID        = regexp.MustCompile(`^gid://shopify/AppInstallation/[1-9][0-9]{0,19}$`)
@@ -58,13 +59,16 @@ type ShopifyPairing struct {
 
 func (ShopifyPairing) TableName() string { return "workbench_store_shopify_pairings" }
 func (p ShopifyPairing) ChannelConsent() bool {
-	return strings.HasPrefix(p.StateDigest, ShopifyChannelPairingPrefix) || strings.HasPrefix(p.StateDigest, ShopifyCombinedPairingPrefix)
+	return strings.HasPrefix(p.StateDigest, ShopifyChannelPairingPrefix) || strings.HasPrefix(p.StateDigest, ShopifyCombinedPairingPrefix) || p.DeliveryConsent()
 }
 
 func (p ShopifyPairing) InventoryConsent() bool {
-	return shopifyPairingState.MatchString(p.StateDigest) && (strings.HasPrefix(p.StateDigest, ShopifyInventoryPairingPrefix) || strings.HasPrefix(p.StateDigest, ShopifyCombinedPairingPrefix))
+	return shopifyPairingState.MatchString(p.StateDigest) && (strings.HasPrefix(p.StateDigest, ShopifyInventoryPairingPrefix) || strings.HasPrefix(p.StateDigest, ShopifyCombinedPairingPrefix) || p.DeliveryConsent())
 }
 
+func (p ShopifyPairing) DeliveryConsent() bool {
+	return shopifyPairingState.MatchString(p.StateDigest) && strings.HasPrefix(p.StateDigest, ShopifyDeliveryPairingPrefix)
+}
 func (p ShopifyPairing) Key() ShopifyPairingKey {
 	return ShopifyPairingKey{p.OrganizationID, p.StoreID, p.AttemptID}
 }

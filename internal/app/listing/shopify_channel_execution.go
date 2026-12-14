@@ -62,14 +62,14 @@ func (s *ShopifyChannelPublicationService) sendChannelIntent(ctx context.Context
 	if call.Err() != nil {
 		return stop(submission.NoSendPreflightUnavailable)
 	}
-	hash := shopifyChannelPreviewHash(original, window, p.ConfirmationUntil)
+	hash := shopifyChannelPreviewHash(original, window, p.ConfirmationUntil, p.Delivery)
 	if p.Recovery != nil {
 		hash = shopifyRecoveryPreviewHash(hash, root, p.Recovery.OriginHash, p.Recovery.AttemptID)
 	}
 	if err != nil || hash != p.PreviewHash || !s.now().Before(p.ConfirmationUntil) {
 		return stop(submission.NoSendAccessRecheckFailed)
 	}
-	writer, before, err := s.Store.VerifyWrite(call, subject, root.Binding, p.ProductID, draft, original.imageHashes, window)
+	writer, before, err := s.Store.VerifyWrite(call, subject, root.Binding, p.ProductID, draft, original.imageHashes, window, p.Delivery)
 	if call.Err() != nil {
 		return stop(submission.NoSendPreflightUnavailable)
 	}
@@ -232,7 +232,7 @@ func (state *ShopifyChannelResult) allowContinuation(p *submission.ShopifyChanne
 	state.CanContinue = true
 	state.Continuation = &ShopifyChannelInput{
 		SourceID: state.SourceID, StoreID: state.StoreID, ReceiptID: state.ReceiptID,
-		PreviewHash: p.PreviewHash, ExpiresAt: p.ConfirmationUntil,
+		Delivery: p.Delivery, PreviewHash: p.PreviewHash, ExpiresAt: p.ConfirmationUntil,
 	}
 }
 

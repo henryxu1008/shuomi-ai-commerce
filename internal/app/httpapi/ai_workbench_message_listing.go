@@ -134,7 +134,7 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 		permission = authz.PermissionWorkbenchListingManage
 	}
 	stageKind := aiworkbench.MessageListingStageKind(c.Param("listing_action"))
-	if stageKind == aiworkbench.MessageListingDraft || stageKind == aiworkbench.MessageListingPublish ||
+	if stageKind == aiworkbench.MessageListingDelivery || stageKind == "delivery-check" || stageKind == "delivery-recheck" || stageKind == aiworkbench.MessageListingDraft || stageKind == aiworkbench.MessageListingPublish ||
 		stageKind == messageListingContinuePublication || stageKind == messageListingContinueDraft ||
 		stageKind == messageListingResumePublicationPreview || stageKind == messageListingResumePublication {
 		permission = authz.PermissionWorkbenchListingSubmit
@@ -183,6 +183,20 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 	}
 	if action == "message-listing-action" {
 		switch stageKind {
+		case "delivery-check":
+			preview, e := a.messageDeliveryCheck(c, ctx, scope, owner, binding)
+			if e != nil {
+				writeAIWorkbenchError(c, messageListingError(e))
+				return
+			}
+			workbenchReply(c, http.StatusOK, preview)
+			return
+		case "delivery-recheck":
+			if c.Request.ContentLength != 0 {
+				err = aiworkbench.ErrInvalid
+			} else {
+				_, err = a.messageRepairResult(ctx, owner, binding, true)
+			}
 		case "target-check":
 			key, keyErr := workbenchKey(c)
 			var input record.TargetInput

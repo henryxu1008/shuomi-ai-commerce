@@ -137,6 +137,15 @@ func (r *Repository) requireShopifyChannelPhase(ctx context.Context, tx *gorm.DB
 		!r.now().Before(p.ConfirmationUntil) {
 		return submission.ErrExecutionEvidenceRequired
 	}
+	original, err := r.readOfficialPrecedingReceipt(ctx, tx, attempt.OrganizationID, p.DraftReceiptID, "shopify", p.DraftHash)
+	if err != nil || original.Owner != intent.Owner || original.Binding != intent.Binding || original.RecordID != intent.RecordID ||
+		original.ProductKey != intent.Source.Source.ProductKey || original.Shopify == nil ||
+		original.Shopify.ID != p.ProductID || original.Shopify.Status != "DRAFT" {
+		return submission.ErrExecutionEvidenceRequired
+	}
+	if intent.Kind == submission.ShopifyRepairKind {
+		return nil
+	}
 	rootKey, err := submission.ShopifyChannelConfirmationKey(attempt.OrganizationID, intent.Binding.Shopify.ShopKey, p.ProductID, p.PublicationID)
 	if err != nil {
 		return err
@@ -150,12 +159,6 @@ func (r *Repository) requireShopifyChannelPhase(ctx context.Context, tx *gorm.DB
 			return err
 		}
 	} else if !submission.ShopifyChannelPhaseMatchesRoot(intent, root) {
-		return submission.ErrExecutionEvidenceRequired
-	}
-	original, err := r.readOfficialPrecedingReceipt(ctx, tx, attempt.OrganizationID, p.DraftReceiptID, "shopify", p.DraftHash)
-	if err != nil || original.Owner != intent.Owner || original.Binding != intent.Binding || original.RecordID != intent.RecordID ||
-		original.ProductKey != intent.Source.Source.ProductKey || original.Shopify == nil ||
-		original.Shopify.ID != p.ProductID || original.Shopify.Status != "DRAFT" {
 		return submission.ErrExecutionEvidenceRequired
 	}
 	if intent.Kind == submission.ShopifyChannelKind {
