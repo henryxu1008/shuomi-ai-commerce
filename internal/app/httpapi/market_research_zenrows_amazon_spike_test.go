@@ -174,6 +174,12 @@ func startOfflineZenRows(t *testing.T) (*httptest.Server, *atomic.Int32) {
 			price := 9.95
 			card.Price = &price
 		}
+		switch n {
+		case 1:
+			page.Parsed.Results = append(page.Parsed.Results, offlineSearchCard{ASIN: asin, Title: " "})
+		case 2:
+			page.Parsed.Results = append(page.Parsed.Results, offlineSearchCard{ASIN: asin, Title: strings.Repeat("x", 2001)})
+		}
 		page.Parsed.Results = append(page.Parsed.Results, card)
 		fmt.Fprintf(&raw, `<div data-component-type="s-search-result" data-asin="%s"><img class="s-image" src="https://m.media-amazon.com/images/I/sample-%d.jpg">`, asin, n)
 		switch n {
