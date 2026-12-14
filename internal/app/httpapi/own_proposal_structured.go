@@ -89,12 +89,12 @@ func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot string) (
 		return p, intake.ValidationIssue{Field: "candidate", Code: "invalid_schema"}
 	}
 	table := proposalSources(m, snapshot)
-	evidence := func(r sourceRefs) (intake.Evidence, error) {
+	evidence := func(field string, r sourceRefs) (intake.Evidence, error) {
 		var e intake.Evidence
 		if r.Text != "" {
 			e.Quote = table.Text[r.Text]
 			if e.Quote == "" {
-				return e, intake.ValidationIssue{Field: "candidate", Code: "source_evidence"}
+				return e, intake.ValidationIssue{Field: field, Code: "source_evidence"}
 			}
 		}
 		for _, id := range r.Sources {
@@ -102,21 +102,21 @@ func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot string) (
 		}
 		return e, nil
 	}
-	suggestion := func(s *structuredSuggestion) (*intake.Suggestion, error) {
+	suggestion := func(field string, s *structuredSuggestion) (*intake.Suggestion, error) {
 		if s == nil {
 			return nil, nil
 		}
-		e, err := evidence(s.sourceRefs)
+		e, err := evidence(field, s.sourceRefs)
 		return &intake.Suggestion{Value: s.Value, Evidence: e}, err
 	}
 	var err error
-	if p.Title, err = suggestion(response.Title); err != nil {
+	if p.Title, err = suggestion("title", response.Title); err != nil {
 		return p, err
 	}
-	if p.Description, err = suggestion(response.Description); err != nil {
+	if p.Description, err = suggestion("description", response.Description); err != nil {
 		return p, err
 	}
-	if p.Brand, err = suggestion(response.Brand); err != nil {
+	if p.Brand, err = suggestion("brand", response.Brand); err != nil {
 		return p, err
 	}
 	p.Attributes = map[string]intake.Suggestion{}
@@ -124,14 +124,14 @@ func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot string) (
 		if _, ok := p.Attributes[a.Name]; ok {
 			return p, intake.ValidationIssue{Field: "attributes", Code: "invalid_schema"}
 		}
-		s, err := suggestion(&a.Suggestion)
+		s, err := suggestion("attributes", &a.Suggestion)
 		if err != nil {
 			return p, err
 		}
 		p.Attributes[a.Name] = *s
 	}
-	for _, v := range response.Variants {
-		e, err := evidence(v.sourceRefs)
+	for i, v := range response.Variants {
+		e, err := evidence("rows["+strconv.Itoa(i)+"].evidence", v.sourceRefs)
 		if err != nil {
 			return p, err
 		}
@@ -155,11 +155,12 @@ func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot string) (
 		p.Photos = append(p.Photos, c)
 	}
 	for _, list := range []struct {
-		from []structuredSuggestion
-		to   *[]intake.Suggestion
-	}{{response.Questions, &p.Questions}, {response.Gaps, &p.Gaps}} {
+		field string
+		from  []structuredSuggestion
+		to    *[]intake.Suggestion
+	}{{"questions", response.Questions, &p.Questions}, {"gaps", response.Gaps, &p.Gaps}} {
 		for _, v := range list.from {
-			s, err := suggestion(&v)
+			s, err := suggestion(list.field, &v)
 			if err != nil {
 				return p, err
 			}
