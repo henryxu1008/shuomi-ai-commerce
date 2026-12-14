@@ -273,7 +273,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			var records []struct{ Payload []byte }
 			require.NoError(t, f.owner.Table("product_agent_runs").Select("payload").Find(&records).Error)
 			if strings.Contains(t.Name(), "/own-proposal/") {
-				require.Len(t, records, 2)
+				require.Len(t, records, 4, "v1 success and invalid plus v2 confirmed analysis and separate invalid")
 				return
 			}
 			if isChatOwnIntakeFixture(t) {

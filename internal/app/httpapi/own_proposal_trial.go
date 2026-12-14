@@ -33,12 +33,12 @@ func (r ownedProposalRoute) ReadPolicy(ctx context.Context, key governed.RouteKe
 		p.ConnectionID != r.trial.Connection || p.CredentialVersion != r.trial.Credential || p.EndpointIdentityDigest != endpoint {
 		return governed.RoutePolicy{}, agent.ErrUnavailable
 	}
-	revision, _ := json.Marshal([]string{key.OrganizationID, p.ConnectionID, p.CredentialVersion, p.RoutingPolicyVersion, aicapability.IntakeProposalPrompt})
+	revision, _ := json.Marshal([]string{key.OrganizationID, p.ConnectionID, p.CredentialVersion, p.RoutingPolicyVersion, aicapability.IntakeProposalPromptV2, intakeDigest([]byte(aicapability.IntakeProposalFormat()))})
 	profile := aicapability.ModelProfile{
 		BillingMode: aicapability.ModelUsageOnly, ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel,
-		ConnectionID: p.ConnectionID, ClientName: aicapability.ScopedCommandID("um-", "intake-trial", key.OrganizationID, p.ConnectionID, aicapability.IntakeProposalOutput),
+		ConnectionID: p.ConnectionID, ClientName: aicapability.ScopedCommandID("um-", "intake-trial", key.OrganizationID, p.ConnectionID, aicapability.IntakeProposalOutputV2),
 		AdapterKind: string(governed.AdapterOpenAICompatible), AdapterPolicyVersion: aicapability.ChatImageAdapterPolicy,
-		PromptVersion: aicapability.IntakeProposalPrompt, OutputSchemaVersion: aicapability.IntakeProposalOutput,
+		PromptVersion: aicapability.IntakeProposalPromptV2, OutputSchemaVersion: aicapability.IntakeProposalOutputV2,
 		UsageMappingVersion: "openai-text-v1", RoutingPolicyVersion: intakeDigest(revision),
 		MaximumPromptTokens: 32000, MaximumCompletionTokens: 4000,
 		MaximumInputBytes: aicapability.MaximumChatImageWire, MaximumOutputBytes: 28 << 10, DeadlineBound: 45 * time.Second,
@@ -68,7 +68,7 @@ func (chat *aiWorkbenchApplication) installOwnedIntakeTrial(ctx context.Context,
 	}
 	if err = chat.mountIntakeProposal(trial.Organization, cfg.ChatImages, read, resolver.Resolve,
 		governed.NewRegisteredChannelTransport(), func(_ context.Context, p proposalContext) bool {
-			return trial.AllowsSend(time.Now(), p.Card.Scope, p.Card.Member, p.Card.Conversation, p.Card.Message, p.Hash)
+			return p.Analysis != nil && p.Analysis.Protocol == aiworkbench.OwnProposalV2 && p.Hash == aiworkbench.OwnAnalysisHash(p.Analysis.Material) && trial.AllowsSend(time.Now(), p.Card.Scope, p.Card.Member, p.Card.Conversation, p.Card.Message, p.Analysis.Material, p.Analysis.Previous)
 		}, policy); err != nil {
 		return err
 	}

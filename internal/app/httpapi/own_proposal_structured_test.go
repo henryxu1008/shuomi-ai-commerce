@@ -8,6 +8,16 @@ import (
 	"testing"
 )
 
+func TestStructuredProposalKeepsCompleteTextTokens(t *testing.T) {
+	for _, v := range []string{"ABC-123", "XXX_6789"} {
+		notes := strings.Repeat("x", 508) + " " + v
+		table := proposalSources(intake.Materials{Notes: notes}, "original")
+		suffix := sourcePrefix("original")
+		require.Equal(t, v, table.Text["N2"+suffix])
+		require.Equal(t, notes, table.Text["N1"+suffix]+table.Text["N2"+suffix])
+	}
+}
+
 func TestStructuredProposalRestoresOnlyOriginalEvidence(t *testing.T) {
 	m := intake.Materials{Notes: "每款 USD 9.90。36–37 库存 34 件，38–39 库存 33 件，40–41 库存 33 件。", Goal: "English", Answers: "盒装", Photos: []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}, References: []string{strings.Repeat("d", 64)}}
 	b, _ := json.Marshal(proposalSources(m, "snapshot-A"))

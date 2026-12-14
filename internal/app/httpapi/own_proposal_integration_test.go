@@ -98,7 +98,22 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		resp := httptest.NewRecorder()
 		resp.Header().Set("Content-Type", "application/json")
 		encoded, _ := json.Marshal(runner.output)
-		if runner.sends == 2 {
+		if profile.PromptVersion == aicapability.IntakeProposalPromptV2 {
+			require.Contains(t, string(body), `"strict":true`)
+			var wire struct {
+				Messages []struct{ Content json.RawMessage }
+			}
+			require.NoError(t, json.Unmarshal(body, &wire))
+			var parts []struct{ Text string }
+			require.NoError(t, json.Unmarshal(wire.Messages[1].Content, &parts))
+			var table proposalInputTable
+			require.NoError(t, json.Unmarshal([]byte(parts[0].Text), &table))
+			require.Len(t, table.Photos, 3)
+			require.Len(t, table.References, 1)
+			output := fmt.Sprintf(`{"title":{"value":"New title","sources":[%q],"text":""},"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":%q,"use":"common","reason":"Use white background","variant":0},{"id":%q,"use":"common","reason":"Context","variant":0},{"id":%q,"use":"skip","reason":"Same angle","variant":0}],"questions":[],"gaps":[]}`, table.Photos[0], table.Photos[0], table.Photos[1], table.Photos[2])
+			encoded, _ = json.Marshal(output)
+		}
+		if runner.sends == 2 || runner.sends == 4 {
 			encoded = []byte(`"{}"`)
 		}
 		_, _ = fmt.Fprintf(resp, `{"id":"simulated","model":"%s","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":53,"total_tokens":153,"prompt_tokens_details":{"cached_tokens":0}}}`, profile.ModelID, encoded)
@@ -279,6 +294,87 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Equal(t, 2, runner.sends)
 	require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM ai_invocations WHERE billing_mode='usage_only' AND total_tokens=153").Scan(&count).Error)
 	require.Equal(t, 2, count)
+
+	// Simulate the version switch after a terminal v1 failure on an existing card.
+	chat.proposals.structured = true
+	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputV2
+	chat.proposals.allowSend = denyIntakeProposalSend
+	retry := proposalCommand{Kind: "claim", Expected: invalid.Revision, Previous: secondKey, Protocol: aiworkbench.OwnProposalV2}
+	require.False(t, read().Draft.CanReanalyze)
+	post(uuid.NewString(), retry, 503)
+	chat.proposals.allowSend = only.allowSend
+	runner.hide = true
+	post(uuid.NewString(), retry, 409)
+	runner.hide = false
+	require.True(t, read().Draft.CanReanalyze)
+	wrongRetry := retry
+	wrongRetry.Previous = uuid.NewString()
+	post(uuid.NewString(), wrongRetry, 409)
+	wrongRetry = retry
+	wrongRetry.Protocol = ""
+	post(uuid.NewString(), wrongRetry, 409)
+	require.Equal(t, 2, runner.sends)
+	nextKey := uuid.NewString()
+	retryResult := post(nextKey, retry, 200)
+	require.True(t, retryResult.Reanalyzed)
+	require.NotNil(t, retryResult.Proposal)
+	require.Equal(t, "New title", retryResult.Proposal.Result.Title.Value)
+	require.Equal(t, invalid.Copy, retryResult.Copy)
+	require.Equal(t, retryResult, post(nextKey, retry, 200))
+	post(uuid.NewString(), retry, 409)
+	require.Equal(t, retryResult, read().Draft)
+	require.False(t, post(secondKey, claim, 200).CanReanalyze)
+	require.Equal(t, 3, runner.sends)
+	// Close dispatch. Restore, adopt only the selected title, then save and
+	// replay the same creation receipt. The existing gallery stays unchanged.
+	chat.proposals.allowSend = denyIntakeProposalSend
+	require.NotNil(t, read().Draft.Proposal)
+	form.Title = "New title"
+	adopt.Form, _ = json.Marshal(form)
+	adopt.Expected = retryResult.Revision
+	post(uuid.NewString(), adopt, 409)
+	adopt.Select.Digest = retryResult.Proposal.Digest
+	accepted := post(uuid.NewString(), adopt, 200)
+	require.Equal(t, []string{"title"}, accepted.Adopted)
+	require.Equal(t, accepted, read().Draft)
+	form.Single.SKU = "TRAY-02"
+	row["sku"] = form.Single.SKU
+	row["title"], product["title"] = form.Title, form.Title
+	save.Command, _ = json.Marshal(command)
+	save.DraftRevision = 0
+	edit.Form, _ = json.Marshal(form)
+	edit.Expected = accepted.Revision
+	save.DraftRevision = post(uuid.NewString(), edit, 200).Revision
+	newSaveKey := uuid.NewString()
+	call("POST", path, newSaveKey, save, 200)
+	saved := read()
+	require.Equal(t, "saved", saved.State)
+	require.NotEmpty(t, saved.ItemID)
+	require.NotEqual(t, actual.ItemID, saved.ItemID)
+	require.Equal(t, form.Title, saved.Title)
+	call("POST", path, newSaveKey, save, 200)
+	require.Equal(t, saved.ItemID, read().ItemID)
+	post(uuid.NewString(), retry, 409)
+	require.Equal(t, 3, runner.sends)
+	chat.proposals.allowSend = only.allowSend
+	t.Log("Reopened the confirmed v2 suggestion and recovered its one saved item with no repeat inference")
+	// A new v2 attempt that failed is always final for this material.
+	message = uuid.NewString()
+	call("POST", root, message, nil, 200)
+	path = root + "/" + message
+	post(uuid.NewString(), cmd, 200)
+	firstV2 := proposalCommand{Kind: "claim", Expected: 1, Protocol: aiworkbench.OwnProposalV2}
+	v2Key := uuid.NewString()
+	final := post(v2Key, firstV2, 200)
+	require.Equal(t, "invalid", final.Outcome)
+	require.NotEmpty(t, final.Reason)
+	require.False(t, final.CanReanalyze)
+	retry.Previous = v2Key
+	post(uuid.NewString(), retry, 409)
+	require.Equal(t, final, read().Draft)
+	require.Equal(t, 4, runner.sends)
+	require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM ai_invocations WHERE billing_mode='usage_only' AND total_tokens=153").Scan(&count).Error)
+	require.Equal(t, 4, count)
 	require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM saas_organization_resource_reservations").Scan(&count).Error)
 	require.Zero(t, count)
 }

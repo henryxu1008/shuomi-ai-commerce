@@ -18,6 +18,21 @@ const base:DraftView={revision:1,copy:{
 }};
 const opts={message:"m",member:"member",path:"chat/conversations/c/own-product-intakes/m",draft:base};
 const chat={proposal:opts,busy:false,mediaKey:"demo",save:vi.fn()};
+it("requires explicit confirmation for the same material and never resends an uncertain request",async()=>{
+ const previous=crypto.randomUUID();
+ const draft:DraftView={...base,available:true,canAnalyze:false,canReanalyze:true,request:previous,outcome:"invalid"};
+ send.mockRejectedValueOnce(new Error("lost response"));
+ render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ expect(send).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"重新整理这份资料"}));
+ expect(send).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"确认付费整理一次"}));
+ await waitFor(()=>expect(send).toHaveBeenCalledTimes(1));
+ expect(send.mock.calls[0][0].body).toEqual({kind:"claim",protocol:"own-product-intake-proposal-v2",previous,expected:1});
+ await screen.findByText(/还没有确认本次操作/);
+ expect(screen.queryByRole("button",{name:"确认付费整理一次"})).not.toBeInTheDocument();
+ expect(chat.save).not.toHaveBeenCalled();
+});
 it("keeps drafts and previously returned suggestions usable while new analysis is unavailable",()=>{
  const draft:DraftView={...base,canAnalyze:false,available:false,request:crypto.randomUUID(),proposal:{
   digest:"a".repeat(64),invocation:"i",run:"r",result:{title:{value:"可采用标题",sources:[photo.hash]},photos:[{id:photo.hash,use:"common",reason:"原图可以复用"}]}

@@ -10,7 +10,7 @@ import {Checkbox} from "@/components/ui/checkbox";
 import {base64,ImagePreview} from "../ai-workbench/chat-image-draft";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {maximumChatImageBytes,type OwnIntakeBody} from "@/lib/contracts/ai-workbench";
-import {type DraftCopy,type DraftView,draftCopy} from "@/lib/contracts/own-proposal";
+import {proposalProtocol,type DraftCopy,type DraftView,draftCopy} from "@/lib/contracts/own-proposal";
 import {variantCombinationKey} from "./own-product-model";
 import {mergeProposal,restoreProposal} from "./chat-proposal-model";
 
@@ -43,6 +43,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
  const [storageIssue,setStorageIssue]=useState(!!opened?.unavailable);
  const [conflict,setConflict]=useState(!!opened?.conflict);
  const [busy,setBusy]=useState(false);
+ const [confirm,setConfirm]=useState<string>();
  const [files,setFiles]=useState<File[]>([]);
  const [clear,setClear]=useState(false);
  const [choose,setChoose]=useState<string[]>([]);
@@ -76,8 +77,10 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
   setDraft(v);setValues(v.copy.input);apply(v.copy);setConflict(false);
   setFiles([]);setClear(false);setChoose([]);setCheck(false);setProblem("");
  }
- async function act(intent:"sync"|"claim"|"adopt"|"read"|"save",save?:OwnIntakeBody){
+ async function act(intent:"sync"|"claim"|"reanalyze"|"adopt"|"read"|"save",save?:OwnIntakeBody){
   if(!card||running.current||blocked||conflict&&intent!=="read")return;
+   if(intent==="reanalyze"&&(!draft.canReanalyze||draft.outcome!=="invalid"||!draft.request||changed||check||confirm!==serialized))return;
+   setConfirm(undefined);
   const controller=new AbortController();
   const signal=controller.signal;
   running.current=controller;setBusy(true);setProblem("");
@@ -148,7 +151,10 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     return {...save,draftRevision:current.revision};
    }
    if(intent==="claim"&&!current.request){
-    await post({kind:"claim",expected:current.revision});
+    await post({kind:"claim",protocol:proposalProtocol,expected:current.revision});
+   }
+   if(intent==="reanalyze"&&current.request===draft.request&&current.canReanalyze){
+    await post({kind:"claim",protocol:proposalProtocol,previous:current.request,expected:current.revision});
    }
    if(intent==="adopt"&&draft.proposal&&merged){
     await post({kind:"adopt",expected:current.revision,input,form:merged,select:{fields:choose,digest:draft.proposal.digest}});
@@ -239,7 +245,17 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
   {draft.photosPending&&<p role="alert">暂时无法核实商品照片，已保留草稿。请稍后查看最新进度。</p>}
   {draft.available===false&&<p role="status">当前无法发起新的整理，可继续填写商品。</p>}
   {draft.available!==false&&draft.canAnalyze===false&&(!draft.request||changed)&&<p role="status">这份资料尚未获准发送给模型。可以同步草稿或继续手动填写。</p>}
-  {draft.request&&!result&&<p role="status">{draft.outcome==="invalid"?"整理已结束，返回的内容无法采用。请继续手动填写，或补充新资料后重新整理。":draft.outcome==="not_sent"?"本次未发送到模型，请核对智能体设置。":"已提交整理，结果待核实。可以继续填写商品。"}</p>}
+  {draft.reanalyzed&&<p className="text-xs text-muted-foreground">上一次整理未能生成可用建议，已保留原记录。以下是重新整理的进度。</p>}
+  {draft.request&&!result&&<p role="status">{draft.outcome==="invalid"?(draft.reason||"整理已结束，返回的内容无法采用。")+(draft.canReanalyze&&!changed?" 原图和资料已保留。":" 可继续手动填写，或补充新资料后重新整理。"):draft.outcome==="not_sent"?"本次未发送到模型，请核对智能体设置。":"已提交整理，结果待核实。可以继续填写商品。"}</p>}
+  {draft.request&&draft.outcome==="invalid"&&draft.canReanalyze&&!changed&&!locked&&!over&&!draft.referencesPending&&draft.available!==false&&(
+   confirm===serialized?<div role="group" aria-label="重新整理确认" className="space-y-2 rounded-md border p-3">
+    <p>将使用更新后的分析方式，把原商品照片、资料图和文字再发给 OpenAI 一次。费用由企业承担，即使未能生成建议也可能收费。不会覆盖已填内容。</p>
+    <div className="flex flex-wrap gap-2">
+     <Button type="button" onClick={()=>void act("reanalyze")}>确认付费整理一次</Button>
+     <Button type="button" variant="ghost" onClick={()=>setConfirm(undefined)}>取消</Button>
+    </div>
+   </div>:<Button type="button" variant="outline" onClick={()=>setConfirm(serialized)}>重新整理这份资料</Button>
+  )}
   {conflict&&<p role="alert">保留了本页的改动。请先复制要保留的内容，再载入其他窗口的版本。</p>}
   {problem&&<p role="alert">{problem}</p>}
   <div className="flex flex-wrap gap-2">
