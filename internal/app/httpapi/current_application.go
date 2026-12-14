@@ -596,7 +596,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	}
 	if p := supplied.productAgent; p != nil && (p.ContentConfigurationOnly || p.ContentImageConfigurationOnly) {
 		chat := supplied.aiWorkbench
-		if !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
+		if p.OwnedResearchSelection && (supplied.marketResearchDB == nil || supplied.productCollections != 1) || !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
 			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
 			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
 			p.ContentConfigurationOnly && (supplied.imageAgents != 0 || p.ContentImageConfigurationOnly) || supplied.agentCustomizations != 0 {

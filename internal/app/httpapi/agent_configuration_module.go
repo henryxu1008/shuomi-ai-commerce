@@ -45,7 +45,7 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{ contentOnly, contentImageOnly bool }
+type productAgentCatalog struct{ contentOnly, contentImageOnly, ownedResearchSelection bool }
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
@@ -67,6 +67,9 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 	}
 	if catalog.contentOnly || catalog.contentImageOnly {
 		entries = slices.DeleteFunc(entries, func(entry agentconfig.CatalogEntry) bool {
+			if catalog.ownedResearchSelection && (entry.Definition.ID == agentconfig.ResearchAgentID || entry.Definition.ID == agentconfig.SelectionAgentID) {
+				return false
+			}
 			return entry.Definition.ID != agentconfig.ContentAgentID && !(catalog.contentImageOnly && entry.Definition.ID == agentconfig.ImageAgentID)
 		})
 	}
@@ -100,7 +103,7 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	}
 	contentImageOnly := runtime != nil && runtime.config.ContentImageConfigurationOnly
 	contentConfigurationOnly := runtime != nil && runtime.config.ContentConfigurationOnly
-	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	h.Authorize = func(ctx context.Context, permissions ...string) (agent.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || !agent.ValidID(id.EffectiveOrganizationID) || !agent.ValidID(id.UserID) || !agent.ValidID(id.EffectiveMemberID) || id.TenantID != id.EffectiveOrganizationID {
