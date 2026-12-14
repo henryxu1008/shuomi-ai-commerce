@@ -39,6 +39,15 @@ it("takes only explicit choices into the existing form without creating products
  expect(send.mock.calls.filter(([v])=>v.body.kind==="claim")).toHaveLength(1);
  expect(chat.save).not.toHaveBeenCalled();
 });
+it("puts the current price and explicit zero beside conflicting SKU suggestions",()=>{
+ const draft:DraftView={...base,copy:{...base.copy!,form:{...base.copy!.form,single:{...base.copy!.form.single,stock:"0",currency:"USD",price:"9.90",sku:"ORIGINAL-1"}}},request:crypto.randomUUID(),proposal:{digest:"f".repeat(64),run:"r",invocation:"i",result:{
+  photos:[{id:photo.hash,use:"common",reason:"Front view"}],
+  variants:[{attributes:{},sku:"NEW-1",sources:[photo.hash],stockSuggestion:{quantity:8,evidence:"8"},priceSuggestion:{amount:20,currency:"USD",evidence:"USD 20"}}]
+ }}};
+ render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ expect(screen.getByText(/ORIGINAL-1.*USD 9\.90.*0/)).toBeVisible();
+ expect(send).not.toHaveBeenCalled();
+});
 it("retains a missing-view question and the current selection while checking progress",async()=>{
  const source={sources:[photo.hash]};
  const draft:DraftView={...base,request:crypto.randomUUID(),proposal:{digest:"f".repeat(64),run:"r",invocation:"i",result:{
@@ -58,11 +67,12 @@ it("retains a missing-view question and the current selection while checking pro
 });
 
 it.each([true,false])("recovers only the original pending screenshot action when the response is lost (same window %s)",async same=>{
- let key="",attempts=0;
- const latest=()=>({...base,revision:2,lastAction:key,referencesPending:attempts===1,copy:{...base.copy!,references:{key,images:[{sha256:"b".repeat(64),mime:"image/png",bytes:5,w:16,h:16}]}}});
+ let key="",attempts=0,original=base.copy!;
+ const latest=()=>({...base,revision:2,lastAction:key,referencesPending:attempts===1,copy:{...original,references:{key,images:[{sha256:"b".repeat(64),mime:"image/png",bytes:5,w:16,h:16}]}}});
  send.mockImplementation(async v=>{
   if(v.method==="POST"&&++attempts===1){
    key=same?v.key:crypto.randomUUID();
+   original=JSON.parse(JSON.stringify({...base.copy,input:v.body.input,form:v.body.form}));
    throw new Error();
   }
   return {state:"editing",messageId:"m",draft:latest()};
@@ -81,7 +91,23 @@ it.each([true,false])("recovers only the original pending screenshot action when
  await waitFor(()=>expect(sync()).toBeEnabled());
  fireEvent.click(sync());
  await waitFor(()=>expect(send).toHaveBeenCalledTimes(3));
- expect(send.mock.calls[2][0]).toMatchObject({key,body:send.mock.calls[0][0].body});
+ expect(send.mock.calls[2][0].key).toBe(key);
+ expect(JSON.stringify(send.mock.calls[2][0].body)).toBe(JSON.stringify(send.mock.calls[0][0].body));
+});
+it("finishes an interrupted screenshot under its original key before syncing later edits",async()=>{
+ const key=crypto.randomUUID();
+ const pending:DraftView={...base,revision:2,lastAction:key,referencesPending:true,copy:{...base.copy!,references:{key,images:[{sha256:"b".repeat(64),mime:"image/png",bytes:5,w:16,h:16}]}}};
+ send.mockImplementation(async v=>({state:"editing",messageId:"m",draft:{...pending,revision:v.body.expected+1,lastAction:v.key,referencesPending:false,copy:{...pending.copy!,form:v.body.form}}}));
+ render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft:pending}}}/>);
+ fireEvent.change(screen.getByLabelText("选择资料截图"),{target:{files:[new File(["local"],"notes.png",{type:"image/png"})]}});
+ fireEvent.change(screen.getByLabelText("商品名称"),{target:{value:"补充标题"}});
+ fireEvent.click(screen.getByRole("button",{name:"同步草稿"}));
+ await waitFor(()=>expect(send).toHaveBeenCalled());
+ expect(send.mock.calls[0][0]).toMatchObject({key,body:{kind:"reference",expected:1,form:base.copy!.form}});
+ await waitFor(()=>expect(send).toHaveBeenCalledTimes(2));
+ expect(send.mock.calls[1][0]).toMatchObject({body:{kind:"edit",expected:2,form:{title:"补充标题"}}});
+ expect(send.mock.calls[1][0].body.files).toBeUndefined();
+ expect(screen.getByLabelText("商品名称")).toHaveValue("补充标题");
 });
 it("restores a cleared field in the same tab, never auto-sends or crosses member scope",async()=>{
  const draft={...base,request:crypto.randomUUID()};

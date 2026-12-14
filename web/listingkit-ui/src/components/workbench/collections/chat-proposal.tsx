@@ -11,6 +11,7 @@ import {base64,ImagePreview} from "../ai-workbench/chat-image-draft";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {maximumChatImageBytes,type OwnIntakeBody} from "@/lib/contracts/ai-workbench";
 import {type DraftCopy,type DraftView,draftCopy} from "@/lib/contracts/own-proposal";
+import {variantCombinationKey} from "./own-product-model";
 import {mergeProposal,restoreProposal} from "./chat-proposal-model";
 
 export type ProposalCard={member:string;message:string;path:string;draft:DraftView};
@@ -96,12 +97,18 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     const v=await requestAIWorkbench({...common,route:"own-intake-read",method:"GET",path:card.path});
     if(signal.aborted||v.messageId!==card.message||v.state!=="editing"||!v.draft)throw new Error();
     const sent=submitted.current;
+    if(sent&&v.draft.copy&&sent.id===v.draft.lastAction&&sent.files===files&&sent.clear===clear&&files.length){
+     // The upload may have settled while the user edited the title. A
+     // receipt for the original group never overwrites newer form values.
+     submitted.current=null;
+     if(!v.draft.referencesPending)setFiles([]);
+     if(draft.request!==v.draft.request||draft.proposal?.digest!==v.draft.proposal?.digest)setChoose([]);
+     setDraft(v.draft);setCheck(false);return;
+    }
     if(sent&&v.draft.copy&&sent.id===v.draft.lastAction&&sent.serialized===serialized&&sent.files===files&&sent.clear===clear){
-     // Only an exact acknowledgement can replace unsynced edits. Keep the
-     // original bytes for an explicit same-key retry of incomplete uploads.
+     // Only an exact acknowledgement can replace unsynced edits.
      submitted.current=null;
      restore(v.draft);
-     if(v.draft.referencesPending)setFiles(files);
      return;
     }
     if(v.draft.revision!==draft.revision&&(dirty||!!files.length||clear)){
@@ -121,11 +128,18 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     catch(e){setProblem((e as Error).message);return}
    }
    if(files.length||clear){
-    const resume=files.length&&draft.referencesPending&&draft.copy?.references.key===draft.lastAction&&!dirty;
+    const resume=files.length>0&&draft.referencesPending;
     const data=files.length?{files:await Promise.all(files.map(base64))}:{removeReferences:true};
-    await post({kind:"reference",expected:current.revision-(resume?1:0),input,form:editor,...data},resume?draft.lastAction:undefined);
+    if(resume){
+     const original=draft.copy;
+     if(!original||!draft.lastAction||original.references.key!==draft.lastAction)throw new Error();
+     await post({kind:"reference",expected:draft.revision-1,input:original.input,form:original.form,...data},draft.lastAction);
+    }else{
+     await post({kind:"reference",expected:current.revision,input,form:editor,...data});
+    }
     if(current.referencesPending)throw new Error();
     setFiles([]);setClear(false);
+    if(resume&&dirty&&intent!=="save")await post({kind:"edit",expected:current.revision,input,form:editor});
    }else if(dirty&&intent!=="save"){
     await post({kind:"edit",expected:current.revision,input,form:editor});
    }
@@ -151,6 +165,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
  const sizes=[...media.map(p=>p.bytes),...(files.length?files.map(f=>f.size):clear?[]:refs.map(r=>r.bytes))];
  const over=sizes.length>4||sizes.some(n=>n>maximumChatImageBytes)||sizes.reduce((a,b)=>a+b,0)>2*1024*1024;
  const result=draft.proposal?.result;
+ const existing=new Map((form.mode==="single"?[form.single]:form.rows).map(r=>[variantCombinationKey(r.attributes),r]));
  const evidence=(v:{quote?:string;sources?:string[]})=>[...(v.sources??[]).map(hash=>{
   const i=draft.copy?.input.photos.findIndex(p=>p.hash===hash)??-1;
   return i>=0?"原图 "+(i+1):"资料图 "+(1+refs.findIndex(r=>r.sha256===hash));
@@ -181,7 +196,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
    </label>
    {!!refs.length&&<div>{clear?"下次同步时移除":files.length?"新选择将替换这组资料":draft.referencesPending?"上传未完成，请按原顺序重选同一组图片或移除":"已同步"} · {refs.map((r,i)=>"资料图 "+(i+1)+"（"+r.w+"×"+r.h+"）").join("、")}
     {!files.length&&<Button type="button" variant="ghost" size="sm" onClick={()=>setClear(!clear)}>{clear?"撤销移除":"移除资料图"}</Button>}</div>}
-   {!!files.length&&<><p>资料图仅在本页预览，刷新前请同步。</p><div className="flex flex-wrap gap-2">{files.map((blob,i)=><ImagePreview key={i} blob={blob} index={i} compact onRemove={()=>setFiles(files.filter((_,n)=>n!==i))}/>)}</div></>}
+   {!!files.length&&<><p>{draft.referencesPending?"请保持原来的截图和顺序，同步时将继续完成上次上传。":"资料图仅在本页预览，刷新前请同步。"}</p><div className="flex flex-wrap gap-2">{files.map((blob,i)=><ImagePreview key={i} blob={blob} index={i} compact onRemove={()=>setFiles(files.filter((_,n)=>n!==i))}/>)}</div></>}
   </div>
   {result&&<div className="space-y-3">
    <h3 className="font-semibold">商品方案</h3>
@@ -194,15 +209,18 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     {!!result.variants?.length&&<div className="space-y-2 rounded-lg border bg-background p-3">
      {select("variants","建议的规格组合")}
      <p className="text-xs">核对原文后逐项选择。勾选的值会替换对应规格的现有内容。</p>
-     {result.variants.map((v,i)=><div key={i} className="space-y-1 border-t pt-2">
+     {result.variants.map((v,i)=>{
+      const row=existing.get(variantCombinationKey(v.attributes));
+      return <div key={i} className="space-y-1 border-t pt-2">
       <p>规格 {i+1} · {Object.entries(v.attributes).map(([k,x])=>k+" "+x).join(" / ")||"单规格"}</p>
+      {row&&(row.sku||row.currency||row.price||row.stock)&&<p className="text-xs text-muted-foreground">当前编码 {row.sku||"未填"} · 售价 {[row.currency,row.price].filter(Boolean).join(" ")||"未填"} · 库存 {row.stock||"未填"}</p>}
       <div className="flex flex-wrap gap-x-4 gap-y-2">
        {v.sku&&select("sku:"+(i+1),"编码 "+v.sku)}
        {v.priceSuggestion?.currency?select("price:"+(i+1),v.priceSuggestion.currency+" "+v.priceSuggestion.amount):v.priceSuggestion&&<span>售价 {v.priceSuggestion.amount}，请核实币种</span>}
        {v.stockSuggestion&&select("stock:"+(i+1),"库存 "+v.stockSuggestion.quantity)}
       </div>
       <p className="text-xs text-muted-foreground">{[evidence(v),v.priceSuggestion?.evidence,v.stockSuggestion?.evidence].filter(Boolean).join(" · ")}</p>
-     </div>)}
+     </div>})}
     </div>}
     <div className="space-y-2 rounded-lg border bg-background p-3">{select("photos","建议的图片顺序和分配")}
      {result.photos.map((p,i)=>{

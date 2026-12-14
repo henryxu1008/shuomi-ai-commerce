@@ -22,7 +22,20 @@ type intakeMissingClose struct {
 func (intakeMissingClose) CloseWrite(context.Context, string, string, storagecapacity.CloseProof) error {
 	return storagecapacity.ErrUnknown
 }
+
+type intakeMissingConfirmation struct {
+	storagecapacity.WriteAdmissionRecorder
+}
+
+func (intakeMissingConfirmation) ConfirmStored(context.Context, string, string, string, string, string, int64) error {
+	return storagecapacity.ErrUnknown
+}
 func TestIntakeRequiresCapacityCompletion(t *testing.T) {
+	for _, step := range []string{"confirm", "close"} {
+		t.Run(step, func(t *testing.T) { testIntakeCompletion(t, step) })
+	}
+}
+func testIntakeCompletion(t *testing.T, step string) {
 	ctx := context.Background()
 	card := workstore.OwnDraftCard{Scope: aiworkbench.Scope{OrganizationID: "org", ActorID: "writer"}, Member: "member", Conversation: uuid.NewString(), Message: uuid.NewString()}
 	id := uuid.NewString()
@@ -35,6 +48,9 @@ func TestIntakeRequiresCapacityCompletion(t *testing.T) {
 	objects := &interruptedChatImageObjects{objects: map[string]s3.ImmutableObjectPut{}, writes: map[string]int{}}
 	capacity := chatImageStorageCapacityFixture(t)
 	private := &ChatImageStorage{Objects: objects, Capacity: intakeMissingClose{capacity}, Namespace: "test-private"}
+	if step == "confirm" {
+		private.Capacity = intakeMissingConfirmation{capacity}
+	}
 	_, err = storeReferences(ctx, private, card, id, files)
 	require.Error(t, err)
 	require.Len(t, objects.objects, 1)

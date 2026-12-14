@@ -140,7 +140,22 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		return v.Draft
 	}
 	id := uuid.NewString()
+	capacity := private.Capacity
+	private.Capacity = intakeMissingClose{capacity}
+	post(id, cmd, 503)
+	pending := read().Draft
+	require.True(t, pending.ReferencesPending)
+	require.Equal(t, id, pending.LastAction)
+	private.Capacity = capacity
+	changed := cmd
+	changed.Expected = pending.Revision
+	edited := form
+	edited.Title = "Updated while pending"
+	changed.Form, _ = json.Marshal(edited)
+	post(uuid.NewString(), changed, 409)
+	require.Len(t, objects.objects, 1)
 	require.EqualValues(t, 1, post(id, cmd, 200).Revision)
+	require.False(t, read().Draft.ReferencesPending)
 	require.EqualValues(t, 1, post(id, cmd, 200).Revision)
 	cmd.Input.Notes = "Changed"
 	post(id, cmd, 409)
@@ -168,6 +183,14 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	post(uuid.NewString(), claim, 409)
 	require.Equal(t, v, read().Draft)
 	receipt := v.Proposal
+	chat.ownIntake.WithMedia(nil)
+	outage := read().Draft
+	require.True(t, outage.PhotosPending)
+	require.Equal(t, key, outage.Request)
+	require.Equal(t, v.Copy, outage.Copy)
+	require.Nil(t, outage.Proposal)
+	chat.ownIntake.WithMedia(media)
+	require.Equal(t, v, read().Draft)
 	runner.hide = true
 	require.Equal(t, key, read().Draft.Request)
 	require.Nil(t, read().Draft.Proposal)
