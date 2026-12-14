@@ -446,7 +446,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if input.Image != nil {
 		guardCfg.SingleImage = &SingleImageRequest{Image: *input.Image, System: input.System, Prompt: input.Prompt}
 	} else if aicapability.MultiImageTextOperation(input.Operation) || input.IntakeProposal() {
-		guardCfg.chatImages = &chatImageRequest{Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
+		guardCfg.chatImages = &chatImageRequest{strictProposal: input.IntakeProposal() && p.PromptVersion == aicapability.IntakeProposalPromptV2, Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
 	} else if input.Operation == aicapability.OperationOwnProductIntake {
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}

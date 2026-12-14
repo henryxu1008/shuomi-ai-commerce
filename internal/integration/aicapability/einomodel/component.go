@@ -26,6 +26,7 @@ import (
 	qwen "github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	jsonschema "github.com/eino-contrib/jsonschema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/googleinteractions"
@@ -133,6 +134,13 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 				if !guard.cfg.validDecisionFormat() || json.Unmarshal([]byte(guard.cfg.decisionFormat), &format) != nil {
 					return nil, ErrInvalid
 				}
+			}
+			if guard.cfg.chatImages != nil && guard.cfg.chatImages.strictProposal {
+				var spec jsonschema.Schema
+				if guard.cfg.decisionFormat != "" || cfg.AdapterPolicyVersion != aicapability.ChatImageAdapterPolicy || !guard.cfg.UsageOnly || guard.cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || json.Unmarshal([]byte(aicapability.IntakeProposalSchema()), &spec) != nil {
+					return nil, ErrInvalid
+				}
+				format = &openaimodel.ChatCompletionResponseFormat{Type: openaimodel.ChatCompletionResponseFormatTypeJSONSchema, JSONSchema: &openaimodel.ChatCompletionResponseFormatJSONSchema{Name: "own_intake_proposal", Strict: true, JSONSchema: &spec}}
 			}
 			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{
 				APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID,

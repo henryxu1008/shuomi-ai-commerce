@@ -342,7 +342,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	proposal := input.IntakeProposal()
-	if (input.Profile.PromptVersion == IntakeProposalPrompt || input.Profile.OutputSchemaVersion == IntakeProposalOutput) && !proposal {
+	if HasIntakeVersion(input.Profile.PromptVersion, input.Profile.OutputSchemaVersion) && !proposal {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.Profile.BillingMode == ModelUsageOnly && !proposal && (input.Image != nil || VisionTextOperation(input.Operation)) {
@@ -401,8 +401,12 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		Image          *SingleImageInput  `json:",omitempty"`
 		Images         []SingleImageInput `json:",omitempty"`
 		DecisionFormat json.RawMessage    `json:",omitempty"`
+		ResponseFormat json.RawMessage    `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, json.RawMessage(input.DecisionFormat)}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, json.RawMessage(input.DecisionFormat), nil}
+	if proposal && input.Profile.PromptVersion == IntakeProposalPromptV2 {
+		envelope.ResponseFormat = json.RawMessage(IntakeProposalFormat())
+	}
 	wire, err := json.Marshal(envelope)
 	if err != nil {
 		return TextQuote{}, ErrTextEnvelope

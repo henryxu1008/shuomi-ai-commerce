@@ -56,7 +56,7 @@ func budgetedChatImageExecution(t *testing.T, output int64) (aicapability.TextIn
 }
 
 func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
-	for _, kind := range []string{"ok", "invalid", "zero", "unknown", "rotated", "wrong-bytes"} {
+	for _, kind := range []string{"ok", "invalid", "zero", "unknown", "rotated", "wrong-bytes", "strict"} {
 		t.Run(kind, func(t *testing.T) {
 			in := chatImageExecutionInput(t)
 			in.Operation = aicapability.OperationOwnProductIntake
@@ -69,6 +69,10 @@ func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
 			p.InputMicrosPerMillion, p.OutputMicrosPerMillion, p.ImagePromptTokenEstimate = 0, 0, 0
 			p.OfficialTariff = aicapability.OfficialModelTariff{}
 			p.PromptVersion, p.OutputSchemaVersion = "chat-own-intake-evidence-v1", "own-product-intake-proposal-v1"
+			if kind == "strict" {
+				p.PromptVersion, p.OutputSchemaVersion = "chat-own-intake-evidence-v2", "own-product-intake-proposal-v2"
+				p.MaximumPromptTokens = 32000
+			}
 			q, e := aicapability.QuoteText(in)
 			require.NoError(t, e)
 			require.True(t, ValidRouteProfile(*p, in.Operation))
@@ -101,6 +105,18 @@ func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
 				BaseTransport: managedFixtureTransport(func(req *http.Request) (*http.Response, error) {
 					sends++
 					raw, _ := io.ReadAll(req.Body)
+					if kind == "strict" {
+						require.Contains(t, string(raw), `"strict":true`)
+						cfg := GuardConfig{ModelID: p.ModelID, MaximumOutputTokens: int(p.MaximumCompletionTokens), UsageOnly: true, chatImages: &chatImageRequest{Operation: in.Operation, Images: in.Images, System: in.System, Prompt: in.Prompt, strictProposal: true}}
+						require.True(t, validOpenAIImageWire(raw, cfg))
+						for _, modified := range []string{`"strict":false`, `"strict":true,"strict":true`, `"strict":true,"bogus":false`} {
+							require.False(t, validOpenAIImageWire(bytes.Replace(raw, []byte(`"strict":true`), []byte(modified), 1), cfg))
+						}
+						cfg.chatImages.strictProposal = false
+						require.False(t, validOpenAIImageWire(raw, cfg))
+					} else {
+						require.NotContains(t, string(raw), "response_format")
+					}
 					first := bytes.Index(raw, []byte(base64.StdEncoding.EncodeToString(in.ImageContents[0])))
 					second := bytes.Index(raw, []byte(base64.StdEncoding.EncodeToString(in.ImageContents[1])))
 					require.GreaterOrEqual(t, first, 0)

@@ -90,13 +90,16 @@ func DecodeProposal(raw []byte, m Materials) (Proposal, error) {
 	if err != nil || len(issues) != 0 {
 		return Proposal{}, ValidationIssue{"candidate", "invalid_schema"}
 	}
-	if err := p.validate(m); err != nil {
+	if err := p.Validate(m); err != nil {
 		return Proposal{}, err
 	}
 	return p, nil
 }
 
-func (p Proposal) validate(m Materials) error {
+func (p Proposal) Validate(m Materials) error {
+	if !m.Valid() || len(m.Photos) == 0 {
+		return ErrInvalid
+	}
 	if len(p.Photos) != len(m.Photos) {
 		return ValidationIssue{"candidate", "image_reference"}
 	}
