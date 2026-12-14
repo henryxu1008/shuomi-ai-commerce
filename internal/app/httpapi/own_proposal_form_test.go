@@ -9,6 +9,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProposalFormRespectsRemovedCombination(t *testing.T) {
+	f := proposalForm{Mode: "multiple", Removed: []string{`[["Size","M"],["Color","Blue"]]`}}
+	attrs := map[string]string{"Color": "Blue", "Size": "M"}
+	after := f
+	after.Rows = []editorRow{{ID: "new", Attributes: attrs}}
+	p := intake.Proposal{Variants: []intake.ProposedVariant{{Attributes: attrs}}}
+	require.False(t, f.accepts(after, proposalInput{}, p, []string{"variants"}))
+	f.Removed = []string{`[["Color","Blue"],["Size","S"]]`}
+	after.Removed = f.Removed
+	require.True(t, f.accepts(after, proposalInput{}, p, []string{"variants"}))
+}
+
 func TestProposalFormConfirmation(t *testing.T) {
 	const photo = "https://example.org/p"
 	input := proposalInput{Photos: []collection.OwnIntakeImage{{URL: photo}}}

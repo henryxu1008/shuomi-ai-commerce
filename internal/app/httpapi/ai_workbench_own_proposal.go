@@ -258,8 +258,13 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 		if in.Input == nil || len(in.Form) == 0 || in.Form[0] != '{' || len(in.Form) > 96<<10 || !in.Input.materials(intakeReferences{}).Valid() {
 			return ownIntakeView{}, aiworkbench.ErrInvalid
 		}
-		if in.Kind != "reference" && len(w.References.Images) > 0 {
+		// Until the original upload is confirmed, replacement under a new
+		// key cannot assume that the previous capacity write did not happen.
+		if !in.RemoveReferences && len(w.References.Images) > 0 {
 			if _, e := w.References.bytes(ctx, a.proposals.private, card); e != nil {
+				if in.Kind == "reference" {
+					return ownIntakeView{}, aiworkbench.ErrIdempotencyConflict
+				}
 				return ownIntakeView{}, e
 			}
 		}

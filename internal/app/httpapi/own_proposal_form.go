@@ -247,6 +247,24 @@ func (f proposalForm) accepts(after proposalForm, in proposalInput, p intake.Pro
 	}
 	assignments := make([][]string, len(rows))
 	if pick("variants") {
+		// The editor records a deleted combination as name/value pairs.
+		// Attribute order depends on the browser locale, not its identity.
+		for _, key := range f.Removed {
+			var pairs [][]string
+			if json.Unmarshal([]byte(key), &pairs) != nil || pairs == nil {
+				return false
+			}
+			attrs := make(map[string]string, len(pairs))
+			for _, pair := range pairs {
+				if len(pair) != 2 {
+					return false
+				}
+				attrs[pair[0]] = pair[1]
+			}
+			if slices.ContainsFunc(p.Variants, func(v intake.ProposedVariant) bool { return maps.Equal(attrs, v.Attributes) }) {
+				return false
+			}
+		}
 		for _, v := range p.Variants {
 			if pos(v.Attributes) < 0 {
 				return false
