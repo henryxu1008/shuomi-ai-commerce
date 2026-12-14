@@ -1343,10 +1343,19 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const plannedIntake=plannedContentAvailable&&intakeCopy&&
     !showDirectContentAction&&!pendingMessage&&!productHistoryOffer&&!offerRecentHistory&&!skillAuthoringSelected&&!usingTextSkill;
   const simpleSend=!plannedIntake&&docked&&!pending&&!pendingMessage&&!conversationImages.pending&&!productHistoryOffer&&!offerRecentHistory;
+  const scopeKind=current?.businessScope?.kind;
+  const scopedContextLabel=scopeKind==="project"?"项目工作范围":scopeKind==="store"?"店铺工作范围":null;
   return <div className={styles.detail} data-welcome={welcome||undefined} data-authoring={showAuthoring || undefined} data-docked={docked||undefined}>
     {canDisplayConversation && current && <div className={styles.detailHeader}>
     <ChatViewNavigation mode="detail" />
-    <Card className={styles.conversationHeader}><div className={styles.conversationIdentity}><h2>{current.Title || (inListing ? listingHeading : "未命名会话")}</h2><div className={styles.tags}>{current.Favorite ? <Badge variant="neutral">已收藏</Badge> : null}{current.Archived ? <Badge variant="neutral">已归档</Badge> : null}<span>当前企业：{execution.effectiveOrganization?.name || "当前企业"}</span><span>{current.businessScope?.kind === "general" ? "通用业务" : current.businessScope?.kind === "project" ? "项目工作范围" : current.businessScope?.kind === "store" ? "店铺工作范围" : "未记录工作范围"}</span></div></div><div className={styles.toolbar}>
+    <Card className={styles.conversationHeader}><div className={styles.conversationIdentity}>
+      <h2>{current.Title || (inListing ? listingHeading : "未命名会话")}</h2>
+      {(current.Favorite||current.Archived||scopedContextLabel)&&<div className={styles.tags}>
+        {current.Favorite?<Badge variant="neutral">已收藏</Badge>:null}
+        {current.Archived?<Badge variant="neutral">已归档</Badge>:null}
+        {scopedContextLabel?<span>{scopedContextLabel}</span>:null}
+      </div>}
+    </div><div className={styles.toolbar}>
       {canUse && !editingTitle ? <Button variant="outline" disabled={pending} onClick={() => { setTitleDraft(current.Title); setEditingTitle(true); }} title="修改标题">{docked&&<Pencil aria-hidden/>}<span>修改标题</span></Button> : null}
       {canUse ? <Button variant="outline" disabled={pending} onClick={() => void change({ favorite: !current.Favorite })} title={current.Favorite ? "取消收藏" : "收藏"}>{docked&&<Star aria-hidden fill={current.Favorite?"currentColor":"none"}/>}<span>{current.Favorite ? "取消收藏" : "收藏"}</span></Button> : null}
       {canUse ? <Button variant="outline" disabled={pending} onClick={() => void change({ archived: !current.Archived })} title={current.Archived ? "恢复会话" : "归档"}>{docked&&<Archive aria-hidden/>}<span>{current.Archived ? "恢复会话" : "归档"}</span></Button> : null}

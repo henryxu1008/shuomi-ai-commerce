@@ -237,7 +237,6 @@
 .detail[data-docked] .conversationHeader svg,.contextControls > button svg,.composeHeader button svg { flex:none; width:1.0625rem; height:1.0625rem; }
 .detail[data-docked] .conversationHeader button:hover { background:var(--secondary); color:var(--foreground); }
 .detail[data-docked] .conversationIdentity .tags { display:block; max-width:21rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.75rem; margin-top:.125rem; }
-.detail[data-docked] .conversationIdentity .tags > span:last-child::before { content:"  ·  "; }
 .detail[data-docked] .conversationIdentity .tags > :not(:last-child) { margin-inline-end:.25rem; }
 .detail[data-docked] .conversationHeader button span {
   position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%);

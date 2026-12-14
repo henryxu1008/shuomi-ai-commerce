@@ -32,6 +32,7 @@ test("keeps the conversation readable while composing on desktop and mobile", as
  await expect(navigation.getByRole("link",{name:/收藏会话|归档会话/})).toHaveCount(0);
  await expect(page.getByRole("button",{name:"收藏",exact:true})).toHaveCount(1);
  await expect(page.getByRole("button",{name:"归档",exact:true})).toHaveCount(1);
+ await expect(page.getByText(/当前企业：|^通用业务$/)).toHaveCount(0);
  for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
   await page.setViewportSize(viewport);
   await expect(input).toBeEnabled();
