@@ -2,6 +2,7 @@
 
 > Design Basis: **Independent Architecture**  
 > 合同标识：**CHAT-SHOPIFY-DELIVERY-PREFLIGHT-v1.0**  
+> 本轮已审补充：**Shopify Web 纯手选来源 §6.1 / 定向验收 §12.1**；原基线与历史回执保留，当前固定登记提交及增量评审回执见 [执行 Issue #2081](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2081)。  
 > 产品依据：Henry 于 2026-12-14 在指定顾问会话批准先设计、独立评审，再本地开发；本轮仅登记本设计草稿、评审结论和一个专项执行 Issue。  
 > 源码核对基线：`b6b8fc313d671851a4efca08c03cf92719977bd0`。  
 > 本文是增量设计，不是已实现或已部署声明。准确文档提交的独立评审及正式开工结论由关联执行 Issue / 设计 PR 记录；允许的实施上限为本地代码与合成隔离验证，应用代码不得推送。真实权限、店铺读取/写入、环境变更、合并、部署均未授权。
@@ -118,7 +119,7 @@
 
 - 原确切 DRAFT 未被激活/发布，无已存在的在途或 UNKNOWN 修复/发布；当前商品、版本、店铺及来源仍通过原守卫。
 - 服务器从该市场适用 rate group 找到一个既有 Collection ID，其对应地点正确；加入这个系列足以解除**已证实的系列成员缺项**，其他必要条件已可判定。
-- 本片只接受一个来源：`CollectionConditionsSource`、`targetType=PRODUCTS`、`shareable=false`、`app==null`、无 inclusion 条件、无 exclusion 条件或手选排除。完整读取，拒未知/共享/app-owned/复合/子系列/变体来源。此为本片限制，不是 Shopify 的通用“手动系列”定义。
+- 本片只接受一个来源：`CollectionConditionsSource`、`targetType=PRODUCTS`、`shareable=false`、无 inclusion 条件、无实际 exclusion 条件或手选排除。创建应用须为正常业务性 `app==null`，或精确命中 §6.1 已核验 Shopify Web 受限绑定；排除完整性与前后核验统一按 §6.1。除该准确例外外，仍拒未知/共享/未准入的 app 来源/复合/子系列/变体来源。此为本片限制，不是 Shopify 的通用“手动系列”定义。
 - 该系列为原已存在且未向渠道公开的受信对象；来源、公开状态及摘要发送前复核。未公开不代表完全没有其他业务影响；确认页明确“将此商品加入既有系列，相关既有规则将据此适用”，不承诺只有运费受影响。
 - 用户看到当前商品、系列、市场、地点、受影响 SKU、既有费率规则、实际缺项和明确的单一动作，再确认。多个候选不擅选；不能用系列名字关键词或前端传来的 URL/GID 认领。
 - 若已成员匹配，返回“当前已满足，无需执行”，不发送，也不冒认为本请求曾成功。
@@ -148,6 +149,82 @@ collectionUpdate(collection: {
 成员读回使用 2026-10 的 `Product.inCollection` 与 `Product.variantsInCollection`：前者 true 且后者业务性 null 表示整商品成员；后者为 connection 时完整分页逐 variant 核对。字段错误不当作业务 null。不得使用仅 2027-01+ 的成员 API。[S8]
 
 本片不提供修复撤销，也不自动恢复用户后来删除的成员关系。若已成功后又变动，保留历史成功，当前检查显示不再匹配；不换键再次加入。
+
+### 6.1 Shopify Web 纯手选来源增量（已独立评审）
+
+> 本补充登记本会话已经独立 Reviewer 无 BLOCKER 通过的条款 A—D；原合同基线为 `04b417619cedfb446dac58b16a48396f12f89abf`，原文档 blob 为 `0ce431523fca15823dad55a062637108aa6c98c2`。  
+> 设计者：Henry 原指定产品/架构顾问（ChatGPT）；独立 Reviewer：`/root/shopify_delivery_independent_review`，未参与本次条款及定向测试起草。  
+> 独立审查对象为原固定合同加本会话 A—D 和定向测试，不冒称 Reviewer 已读取后续登记提交、应用源码或真实店铺原件。准确登记提交和转录回执在 [原执行 Issue #2081](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2081) 与 [原设计 Draft PR #2080](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2080) 关联。  
+> **独立增量设计评审通过，无设计 BLOCKER；IMPLEMENTATION_READY（仅本地代码与合成隔离）。** Henry 已批准登记及由原唯一 Writer 在原本地分支实现验证；本次登记不授权推送应用代码、合并、部署、实例或真实 Shopify 操作、扩权、付费模型。现场身份原件和证据保持私有，GitHub 不登记实际 GID、凭据或图片。
+
+#### A. Shopify Web 身份的受限绑定
+
+**A1. 官方定义与身份区分。** Shopify Admin 2026-10 的 `CollectionConditionsSource.app` 表示创建来源的应用；可共享来源的条件和选择由该创建应用专管。`App.id` 是全局唯一标识，`shopifyDeveloped` 表示是否由 Shopify 开发，`title` 是名称；`currentAppInstallation` 标识当前认证应用的安装及已授予权限。[S9]
+
+- 当前调用应用继续匹配原指定开发应用、原 Store 绑定和安装代次；来源创建应用匹配本次通过可信 Shopify 回包核验的 Shopify Web 创建应用 GID。
+- 两个 App GID 不同，不构成本新增分支的自动拒绝理由；不因此更换调用应用、借用创建应用凭据或放宽原绑定。
+- 本次核查的官方定义与迁移文档没有给出可作为稳定接口合同的全球固定 Shopify Web App GID。现场回包只作为本次受限观察的准确身份依据，不将所见 GID 硬编码成所有店铺通用的可信常量。
+
+**A2. 受限 gate 的准确绑定。** 复用原 Store、Listing 和受限试用 gate，不另建身份或执行系统。新增分支同时绑定：
+
+| 绑定内容 | 要求 |
+| --- | --- |
+| 原企业、Store、稳定 shop | 与原配对、原消息及原商品所属店铺一致 |
+| 当前调用 App、安装 generation、原绑定版本 | 继续通过原整值比较、生命周期和撤权检查 |
+| Collection ID、Source ID | 精确限定本次核验的既有系列及唯一来源 |
+| 创建应用 App GID | 精确等于可信 Shopify 回包核验并登记在受限 gate 中的值 |
+| 身份证据引用 | 可追溯到原受信连接、实际 API 版本、核验时间、完整性及平台返回的应用信息；原件私有 |
+| 用途、有效期及撤销状态 | 仅本次受限配送成员修复，沿原 gate 和短时窗口生效 |
+
+- 名称与 `shopifyDeveloped=true` 仅为核验佐证，不能单独放行；不能运行时自动登记一个看似 Shopify Web 的 GID。
+- Chat 文本、前端参数和浏览器提交的 GID 不得设置可信绑定。其他 Shopify 应用、其他创建 GID，以及同一创建应用下未绑定的店铺、系列或来源均不自动纳入。
+- 已按本分支冻结的动作，若创建应用变为 null、缺失或其他 GID，停止核验；不得回退旧 `app==null` 分支继续执行。
+- 原符合 `app==null` 的来源仍按原规则处理；本次不扩大其他应用来源。上述精确绑定是项目批准的受限实验规则，不是 Shopify 公布的通用身份规则。
+
+**A3. 权威材料与能力边界。** 实际登记及独立工程复核须能对照受保护现场证据，核对准确 shop、调用应用、创建应用、Collection、Source 和回包完整性。已有完整原件无需为设计重复读取，也不得将真实 GID 或凭据贴入 GitHub。只有口头结论、截图或被默认值补齐的对象不足以登记可信绑定。已有 `write_products` 不证明跨应用写入必然成功；字段访问、用户权限、店铺套餐和实际接口行为仍受 Shopify 限制。[S6]
+
+#### B. 排除状态按完整证据分类
+
+`CollectionSourceExclusion` 的 `conditions` 和手工排除 `selections` 是实际排除条目，`matchType` 描述条件组合方式，不单独指定被排除商品。[S9] 判定只有三种语义：无实际排除、存在排除、无法判定；不要求新增持久工作流状态。
+
+| 观察结果 | 判定 | 本片准入 |
+| --- | --- | --- |
+| 查询明确请求 `exclusion`，平台正常返回业务性 null，且无影响该结果的错误 | 无实际排除 | 此项通过 |
+| 对象完整，`conditions=[]`，手工排除从连接起点连续完整读取，累计零条且分页结束 | 无实际排除 | 此项通过 |
+| 字段未返回、未请求，或解码器不能区分缺字段与 null | 无法判定 | 拦截 |
+| GraphQL 局部错误导致 null、缺字段或部分对象 | 无法判定 | 拦截 |
+| conditions、selections、必要分页信息缺失或类型异常 | 无法判定 | 拦截 |
+| 当前页为空但有下一页、仅读取末页、读取预算耗尽或游标链不完整 | 无法判定 | 拦截 |
+| 任一排除条件或手工排除条目存在 | 存在排除 | 超出本窄类，拦截 |
+
+- 完整空对象即使 `matchType=ALL`，也没有实际排除条目；不以 `exclusion!=null` 拒绝，不以空数组的本地布尔求值推导排除所有商品，不向平台删除空对象或改写 matchType。最终有效成员仍由平台回读证明。
+- `hasNextPage=false` 只说明当前页后无后续页；须证明从起点连续读取并累计结果，不能用末页为空证明全列表为空。
+- 实际排除项即使看起来不影响本件，也不在本次范围内；不新增排除规则求值。缺字段不以空数组代填。已请求的 matchType 返回 schema 允许的业务性 null 可以保留；缺失、未知枚举或异常类型不能伪装成完整结果。
+
+#### C. 前置与后置使用同一核验口径
+
+沿原确定性验证接缝，统一核验来源身份绑定、唯一来源结构、PRODUCTS、非共享、纯手选、排除完整性和系列公开状态，并覆盖：配送检查/预览、确认后重验、取得许可及实际发送前、原响应/job 回读、修复后配送复核与独立发布预览。
+
+- 不得仅预览允许 Shopify Web，而确认或后置仍用 `app!=null` 拦截；不得前置接受完整空排除对象而后置又用 `exclusion!=null` 判失败。
+- 明确 null 与完整空对象仅在“是否有实际排除”维度规范化为相同结果，原始形态仍留观察证据。语义等价不免除原版本、来源身份、公开状态或其他配置变化检查。
+- 新规则进入原证据摘要的算法版本，绑定受限身份规则及证据引用；旧意图、旧摘要、旧回执不重算。canonical effect identity、原请求键和恢复规则不变，不得靠换算法版本或消息生成第二次加入效果。
+- “未对渠道公开”核验系列本身的公开状态，不以创建 App 的 channels 为空或目标商品仍为 DRAFT 代替。
+
+#### D. 唯一业务差量及完成标准
+
+**D1. 可确认预览。** A—C 通过之外，继续要求唯一 CollectionConditionsSource、PRODUCTS、shareable=false、纳入条件明确为空、手选列表完整及整商品选择。手选对象的 variantIds 业务性 null 表示没有规格级手选；未读取不能当 null。[S9] 目标草稿不在手选或有效成员中，状态不一致先诊断而非重复添加。原市场、地点、rate group、全部 SKU 及其他必要证据仍可判定；原消息/商品/店铺绑定、用途、服务期、用户权限、独占窗口和修复/发布互斥全部成立。新增判断只给来源候选资格，不替代原守卫。
+
+**D2. 唯一允许的写入。** 继续使用本节原 collectionUpdate：仅向已冻结 Collection/Source 的 inclusion.selectionsToAdd 提交一个元素、一个原草稿 productId。不携带 variantIds，不替换完整列表，不修改排除对象、条件、matchType、来源或发布设置，不加其他商品。每个原修复 intent 最多一次 mutation，通用写重试保持关闭。[S6][S7]
+
+后置成员按精确集合验证：若前置完整手选为 `{已有商品甲, 已有商品乙}`，预期后置为 `{已有商品甲, 已有商品乙, 本件草稿}`；不能只验数量增加或本件出现。该例是合成断言，不登记现场商品身份，也不把两条既有手选或三个 SKU 写成产品限制。
+
+**D3. 原回执、成员及配送复核。** 修复完成须有原准确请求对应成功响应或原准确 job 完成证据；同一系列/来源仍通过 A—C；整商品成员符合预期且既有手选未被替换；结果与回执按原 owner 保存。成员沿原 2026-10 inCollection/variantsInCollection 口径；业务性 null 与字段缺失/错误分开。[S8]
+
+- 随后重新检查全部 SKU 库存、市场/继承、实际 rate group、原 app-profile 守卫和系列覆盖。加入已完成但配送未通过时，保留成功回执、显示当前缺项并阻止发布。
+- 只有当前成员 true 而无原响应/job 因果证据，不能冒认本次成功；UNKNOWN 与发布占用继续保留。许可后超时、回执缺失或不能证明完全未执行，不换键、不重发。
+- 平台明确拒绝时，保留已发送及拒绝的准确证据，不改写成“未发送”，不自动换应用、接口或来源重试。
+- 原短时独占继续覆盖后台及其他外部写入者；Shopify Web 创建不证明独占成立。窗口到期不解除在途/job/UNKNOWN 占用。
+- 全 SKU 配送复核通过后只进入新发布预览，Online Store 发布仍单独确认；加购、结账和最终报价仍为 NOT_TESTED。
 
 ## 7. Owner、调用路径和最小持久化增量
 
@@ -233,7 +310,7 @@ collectionUpdate(collection: {
 | 真实 API 形态 | 固定 2026-10 出站 query/mutation/响应版本；市场配送启用与 legacy 分支；mock 形态与官方字段一致，不能当真实店能力证明 |
 | 地点/目的地/系列配对 | 合成三 SKU 34/33/33，L2 库存、L1 全店规则不能满足 L2；L2 仅 C 系列规则，未加入阻断，加入后逐 SKU 匹配；规则组不得交叉拼接；非三个 SKU 亦按原上限工作 |
 | 市场与证据完整性 | 国家/必要行政区、单父继承、无父/关闭、重叠/多父/不支持条件；分页截断、未知 enum、读错误、app A−M 非空、列表变化均不可判定；不误用旧费率/shipsInventory |
-| 系列范围 | 整商品/变体成员分页；已满足 no-op；混合/共享/app-owned/排除/公开系列/任意 GID 拒绝；准确 delta 只有一个 product，不替换列表 |
+| 系列范围 | 整商品/变体成员分页；已满足 no-op；混合/共享/未按 §6.1 准入的 app 来源/实际排除或排除不完整/公开系列/任意 GID 拒绝；准确 delta 只有一个 product，不替换列表；§12.1 覆盖本次 Shopify Web 窄增量 |
 | 权限/服务期 | 跨企业/成员/店/shop/generation、撤权、缺 read_markets/read_shipping、只具草稿用途拒绝修复；免费草稿/库存保留，过期服务期阻止渠道准备/修复/发布，无新扣费/模型 |
 | 并发 | 两标签同键、异键、不同消息/成员，repair 对 repair / activate / publish 双向竞争；事务后崩溃、窗口到期不释放 UNKNOWN；外部源变化拒绝发送 |
 | 部分完成/UNKNOWN | job 延迟，HTTP200+userErrors，许可后断线、落库失败、迟到响应、成员 true 但原因果证据缺失、成员 false、旧 key 缺失与迟到 POST；mutation 至多一次，GET 零 mutation |
@@ -242,6 +319,35 @@ collectionUpdate(collection: {
 | 真实用户界面 | 正常 Chat 路由、刷新/后退/切企业/多窗口、可访问性及窄屏；已发布样例无修改按钮，不以截图替代行为验证 |
 
 独立工程 Reviewer 对准确应用增量复核真实消费路径、出站报文、数据库互斥及故障结果；实现者自检不替代独立验收。Must 未通过仍阻止相应切片交付，分类为 IMPLEMENTATION_TEST 不等于可忽略。
+
+### 12.1 Shopify Web 增量定向验收（IMPLEMENTATION_TEST）
+
+以下为本次已审条款的验收要求，不是已执行或已通过报告。新增用例从原始 Shopify 形态 JSON 经实际解码、统一核验和消费路径进入，不提前补齐缺字段。
+
+| 编号 | 定向正反例 | 必须结果 |
+| --- | --- | --- |
+| A1 | 绑定全部命中，创建 App 与调用 App 不同，其他条件符合 | 来源候选通过；未确认零 mutation |
+| A2 | 名称 Shopify Web 但未登记准确创建 GID，或仅 shopifyDeveloped=true | 拒绝，不自动登记 |
+| A3 | 同名/同开发标志但创建 GID 不同，或换店/系列/来源/调用 App/安装代次 | 拒绝，不扩大绑定 |
+| A4 | Shopify Web 分支已冻结，创建 App 后变 null、缺失或其他 GID | 停止，不回退旧 null 分支 |
+| B1 | 明确业务 null；完整空排除对象且 matchType=ALL | 均在无实际排除维度通过 |
+| B2 | 缺字段、错误传播 null、部分对象、未知枚举 | 无法判定，不默认空 |
+| B3 | 空页仍有下一页、仅末页为空、前页有条目、预算耗尽 | 不得判为无排除 |
+| B4 | 任一排除条件或手选排除存在，即使不是本件 | 拒绝此窄类 |
+| C1 | 预览、确认、发送前及回读都有完整空排除对象 | 全程同口径，不在后置误拦 |
+| C2 | 前置通过后身份/公开状态/条件在发送前漂移，或发送后出现排除 | 前者零发送；后者不得报告复核通过，不回滚、不重发 |
+| D1 | 正确确认后发送一次 | 出站只有既定 Collection/Source 与一个 Product；原手选集合保留，无额外字段 |
+| D2 | 原成功回执及成员正确，但一个 SKU 配送不匹配 | 保留加入结果，配送不通过，不发布 |
+
+上述核心用例可本地合成验证。复用原测试，将本次来源正例接入原消息/企业/店铺/商品绑定、权限/服务期/撤权、跨消息/标签/请求键竞争、修复/发布双向互斥、GET 零 mutation、至多一次写、job/断线/落库失败/迟到响应/UNKNOWN 恢复及独立发布确认；保留原 app==null 正例回归，不重做原市场解析、库存或执行状态机。
+
+独立 Reviewer 明确的三个工程见证断言（已有条款的实施义务，不新增设计 BLOCKER）：
+
+1. **冻结准确身份，不只保存可变 gate 名称。** 原冻结证据绑定准确身份内容与规则版本/摘要；即使 gate 标识不变，只要改绑创建 GID、安装代次或目标来源，旧确认不能继续发送。
+2. **新摘要不升级或重生旧动作。** 旧冻结输入不改写，新客户端/消息/随机键不绕 canonical effect identity；旧 UNKNOWN 即使当前成员 true 也不解除占用或重发；旧回执/摘要字节保留。
+3. **实际解码与完整集合比较。** 区分业务 null 与错误传播；末页空不覆盖前页排除；后置比较准确集合，不能只验数量或目标出现。
+
+**仍需平台实测的事项：** 当前安装是否接受该准确 Shopify Web 来源的单次 selectionsToAdd，原响应/job 关联、真实空排除回读、整商品成员/既有成员保全和全 SKU 配送复核。合成测试不能证明真实可写。首次真实 mutation 必须是另获授权的那一次业务加入，不能另发探权限写入；拒绝或结果不明沿原回执/UNKNOWN 收口，不扩权或换方案重试。准确实现独立工程复核、现场就绪、实际操作授权及独立发布确认仍分别满足原 §13；本轮设计评审不代授。
 
 ## 13. 实施、真实试用与停止条件
 
@@ -275,3 +381,4 @@ collectionUpdate(collection: {
 - [S6：collectionUpdate](https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/collectionUpdate)、[CollectionUpdateInput](https://shopify.dev/docs/api/admin-graphql/2026-10/input-objects/CollectionUpdateInput)、[CollectionUpdateSourceTargetInput](https://shopify.dev/docs/api/admin-graphql/2026-10/input-objects/CollectionUpdateSourceTargetInput)、[CollectionUpdateSourceInclusionInput](https://shopify.dev/docs/api/admin-graphql/2026-10/input-objects/CollectionUpdateSourceInclusionInput)。
 - [S7：新 collection 模型公告](https://shopify.dev/changelog/posts/new-collection-model-and-apis-now-available)、[官方迁移指南](https://shopify.dev/docs/apps/build/product-merchandising/products-and-collections/migrate-to-flexible-collections)。
 - [S8：Product 的 inCollection / variantsInCollection](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Product)、[2027-01 新成员读取公告](https://shopify.dev/changelog/posts/read-variant-scoped-collection-membership-with-memberships)。
+- [S9：App](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/App)、[CollectionConditionsSource](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/CollectionConditionsSource)、[currentAppInstallation](https://shopify.dev/docs/api/admin-graphql/2026-10/queries/currentAppInstallation)、[CollectionSourceExclusion](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/CollectionSourceExclusion)、[CollectionInclusionProductSelection](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/CollectionInclusionProductSelection)、[PageInfo](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/PageInfo)。本次沿已核官方定义登记，不构成特定店铺写入能力证明。
