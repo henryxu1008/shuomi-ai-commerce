@@ -70,7 +70,7 @@ func TestOwnedDecisionHistoryRequiresSettledSameRunInspection(t *testing.T) {
 		first := agent.Observation{Step: 1, CallID: id, InvocationID: id, ObservedUsage: &agent.ObservedUsage{Known: true, Tokens: 30}}
 		receipt := agent.Observation{Step: 2, CallID: agent.StepCallID("run", 2), Tool: tool, AuditStatus: commercetool.AuditStatusRecorded}
 		in := agent.ModelInput{AgentRunID: "run", History: []agent.Observation{first, receipt}}
-		require.True(t, verifiedDecisionHistory(in, tool))
+		require.True(t, VerifiedDecisionHistory(in, tool))
 		for _, change := range []func(*agent.ModelInput){
 			func(x *agent.ModelInput) { x.AgentRunID = "different" },
 			func(x *agent.ModelInput) { x.History[1].CallID = agent.StepCallID("other", 2) },
@@ -85,7 +85,7 @@ func TestOwnedDecisionHistoryRequiresSettledSameRunInspection(t *testing.T) {
 			x := in
 			x.History = []agent.Observation{first, receipt}
 			change(&x)
-			require.False(t, verifiedDecisionHistory(x, tool))
+			require.False(t, VerifiedDecisionHistory(x, tool))
 		}
 	}
 }

@@ -301,6 +301,21 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	raw = call("POST", productSelectionBase+"/contexts/"+in.ContextID+"/runs", key, body, http.StatusOK)
 	var result selectionRunDTO
 	require.NoError(t, json.Unmarshal(raw, &result))
+	if failure == "interrupt" || failure == "early-interrupt" {
+		expectedCalls := 2
+		if failure == "early-interrupt" {
+			expectedCalls = 1
+		}
+		require.Equal(t, agent.Interrupted, result.Phase)
+		require.False(t, result.CanResume)
+		require.Equal(t, []string{"missing demand"}, result.Unresolved)
+		require.EqualValues(t, 30*expectedCalls, *result.Tokens)
+		resume := materialsResumeBody{ConfigurationSnapshotRef: result.ConfigurationSnapshotRef, Revision: result.Revision, Feedback: result.GoalSummary}
+		call("POST", path+"/resume", key, resume, http.StatusConflict)
+		require.JSONEq(t, string(raw), string(call("GET", path, "", nil, http.StatusOK)))
+		require.EqualValues(t, expectedCalls, calls.Load())
+		return
+	}
 	require.Equal(t, prepared.ReferencePriceVersion, result.ReferencePriceVersion)
 	if failure != "" {
 		// A route change must not cause a lookup/repeat of a terminal or

@@ -463,6 +463,7 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
   fireEvent.click(await screen.findByRole("button", {name: /分析已暂停/}));
   await screen.findByText(/优先比较棉质候选的规格/);
   if (!canResume) {
+    expect(await screen.findByRole("status", {name:"分析已暂停"})).toBeVisible();
     expect(screen.queryByRole("button", {name: "按原请求继续分析"})).toBeNull();
     expect(writes).toHaveLength(0);
     return;
