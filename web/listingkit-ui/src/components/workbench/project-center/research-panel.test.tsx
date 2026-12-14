@@ -1,6 +1,7 @@
 import {beforeEach,afterEach,it,expect,vi} from "vitest";
 import {render,screen,fireEvent,waitFor,cleanup} from "@testing-library/react";
 import {readFileSync} from "node:fs";
+import {webcrypto} from "node:crypto";
 import {ResearchPanel} from "./research-panel";
 import {ResearchError} from "@/lib/api/market-research";
 import {researchPage} from "@/lib/contracts/market-research";
@@ -204,13 +205,58 @@ it("clears a definite unsupported-origin rejection and lets research continue",a
  expect(screen.getByRole("button",{name:"开始评估"})).toBeEnabled();expect(screen.getByText("不支持来源已排除")).toBeInTheDocument();
 });
 
-it("carries exact selected observations into the other center and rejects stale handoff",async()=>{
+it("carries five exact observations through a bounded URL and restores the complete comparison", async () => {
+ vi.stubGlobal("crypto",webcrypto);
+ const scope={userId:"u",organizationId:"o"};
+ const ids=Array.from({length:5},(_,i)=>`11111111-1111-4111-8111-${String(i+1).padStart(12,"0")}`);
+ const rows=ids.map((key,i)=>({
+  ...candidate,id:key,selectedLinkId:key,evidenceDigest:(i+1).toString().repeat(64),
+  observation:{...candidate.observation,title:`已保存观察 ${i+1}`,ref:{...candidate.observation.ref,selection:{...candidate.observation.ref.selection,itemId:key,publicationId:key}}},
+ }));
+ mock.read.mockResolvedValue({items:rows,incomplete:false});
+ const before=render(<ResearchPanel scope={scope} projectId={id} archived={false} view="research"/>);
+ await screen.findByRole("checkbox",{name:"已保存观察 5"});
+ for(const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+ const sample=await waitFor(()=>{
+  const link=screen.getByRole("link",{name:"进入智能选品"});
+  const value=new URL(link.getAttribute("href")!,"https://app.example").searchParams.get("sample");
+  expect(value).toBeTruthy();
+  return value!;
+ });
+ expect(sample.length).toBeLessThan(256);
+ expect(sample).not.toContain("originalPublicationId");
+ before.unmount();
+
+ // The destination may return the same candidates in a different order.
+ mock.read.mockResolvedValue({items:rows.toReversed(),incomplete:false});
+ const after=render(<ResearchPanel scope={scope} projectId={id} archived={false} view="selection" sample={sample}/>);
+ await waitFor(()=>expect(screen.getAllByRole("checkbox",{checked:true})).toHaveLength(5));
+ after.unmount();
+ const variants=[
+  {scope,projectId:id,items:[{...rows[0],revision:3},...rows.slice(1)]},
+  {scope,projectId:id,items:[{...rows[0],selectedLinkId:ids[1]},...rows.slice(1)]},
+  {scope,projectId:id,items:[{...rows[0],observation:{...rows[0].observation,ref:{...rows[0].observation.ref,selection:{...rows[0].observation.ref.selection,version:"2"}}}},...rows.slice(1)]},
+  {scope,projectId:id,items:rows.slice(1)},
+  {scope:{...scope,organizationId:"another-organization"},projectId:id,items:rows},
+  {scope:{...scope,userId:"another-user"},projectId:id,items:rows},
+  {scope,projectId:ids[1],items:rows},
+ ];
+ for(const variant of variants){
+  mock.read.mockResolvedValue({items:variant.items,incomplete:false});
+  const view=render(<ResearchPanel scope={variant.scope} projectId={variant.projectId} archived={false} view="selection" sample={sample}/>);
+  expect(await screen.findByText("所选商品资料已更新或暂时无法查看，请重新选择。")).toBeVisible();
+  expect(screen.queryAllByRole("checkbox",{checked:true})).toHaveLength(0);
+  view.unmount();
+ }
+ expect(mock.read.mock.calls.every(c=>!c[4]?.intent)).toBe(true);
+});
+
+it("keeps rejecting a stale comparison from previously generated links",async()=>{
  const other="33333333-3333-4333-8333-333333333333",second={...candidate,id:other,selectedLinkId:other,observation:{...candidate.observation,title:"第二项观察",ref:{...candidate.observation.ref,selection:{...candidate.observation.ref.selection,itemId:other}}}};
  mock.read.mockResolvedValue({items:[candidate,second],incomplete:false});
  const view=render(<ResearchPanel scope={{userId:"u",organizationId:"o"}} projectId={id} archived={false} view="research"/>);
  await screen.findByText("真实保存商品");for(const checkbox of screen.getAllByRole("checkbox"))fireEvent.click(checkbox);
- const href=screen.getByRole("link",{name:"进入智能选品"}).getAttribute("href")!,sample=new URL(href,"https://app.example").searchParams.get("sample")!;
- expect(JSON.parse(sample).map((c:{candidateId:string})=>c.candidateId)).toEqual([id,other]);expect(JSON.parse(sample)[0].evidenceDigest).toBe(candidate.evidenceDigest);
+ const sample=JSON.stringify([candidate,second].map(row=>({candidateId:row.id,expectedRevision:String(row.revision),linkId:row.selectedLinkId,evidenceDigest:row.evidenceDigest,selection:{itemId:row.observation.ref.selection.itemId,expectedRevision:String(row.observation.ref.selection.revision),originalPublicationId:row.observation.ref.selection.publicationId,originalVersion:row.observation.ref.selection.version}})));
  view.unmount();mock.read.mockResolvedValue({items:[{...candidate,revision:3},second],incomplete:false});
  render(<ResearchPanel scope={{userId:"u",organizationId:"o"}} projectId={id} archived={false} view="selection" sample={sample}/>);
  await screen.findByText("所选商品资料已更新或暂时无法查看，请重新选择。");expect(screen.getAllByRole("checkbox").every(v=>!(v as HTMLInputElement).checked)).toBe(true);
