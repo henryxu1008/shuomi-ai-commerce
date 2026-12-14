@@ -5,6 +5,7 @@ import { useWorkbenchContext } from "@/components/providers/workbench-context-pr
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { FulfillmentScope } from "@/lib/api/fulfillment";
+import { sheinDraftPreparationHref } from "@/lib/workbench/listing-navigation";
 import { availableStoreCenterEntries, type StoreCenterEntryId } from "@/lib/workbench/console-navigation";
 import { useFulfillmentEntryCapability } from "../fulfillment/fulfillment-navigation";
 import { ConsolePage, ConsoleState } from "./console-page";
@@ -28,7 +29,7 @@ const steps = [
   { title: "按需采购与发货准备", description: "开通履约后，可登记采购与收货，核对装箱及发货资料。" },
 ];
 
-export function StoreCenterEntry({ listingAvailable }: { listingAvailable: boolean }) {
+export function StoreCenterEntry({ listingAvailable, productCollectionsAvailable = false }: { listingAvailable: boolean; productCollectionsAvailable?: boolean }) {
   const context = useWorkbenchContext();
   const organization = context.effectiveOrganization;
   const permissions = organization?.permissions ?? [];
@@ -39,7 +40,7 @@ export function StoreCenterEntry({ listingAvailable }: { listingAvailable: boole
   if (isLoading) return <ConsoleState kind="loading" title="正在读取店铺中心…" />;
   if (context.selectionRequired || !organization) return <ConsoleState kind="unavailable" title="请先选择可访问的企业" />;
 
-  const access = { permissions, listingAvailable, storeObservationsAvailable: context.storeObservationsAvailable };
+  const access = { permissions, listingAvailable, productCollectionsAvailable, storeObservationsAvailable: context.storeObservationsAvailable };
   if (scope.organizationId && scope.userId && permissions.includes("workbench.fulfillment.read")) {
     return <FulfillmentStoreCenterContent scope={scope} {...access} />;
   }
@@ -49,6 +50,7 @@ export function StoreCenterEntry({ listingAvailable }: { listingAvailable: boole
 type StoreCenterContentProps = {
   permissions: string[];
   listingAvailable: boolean;
+  productCollectionsAvailable: boolean;
   storeObservationsAvailable: boolean;
 };
 
@@ -62,6 +64,10 @@ function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps 
 }) {
   const fulfillmentAvailable = fulfillment?.data?.available === true;
   const entries = availableStoreCenterEntries({ ...access, fulfillmentAvailable });
+  const canPrepareSheinDraft = access.productCollectionsAvailable && access.permissions.includes("workbench.collection.read");
+  const sheinDraftLink = canPrepareSheinDraft && (
+    <Button asChild variant="outline"><Link href={sheinDraftPreparationHref} prefetch={false}>SHEIN 草稿准备</Link></Button>
+  );
 
   return (
     <ConsolePage
@@ -74,7 +80,7 @@ function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps 
       <div className={styles.content}>
         <section aria-labelledby="store-center-entries">
           <h2 className="sr-only" id="store-center-entries">核心业务入口</h2>
-          {entries.length ? (
+          {entries.length || canPrepareSheinDraft ? (
             <div className={styles.entries} data-layout="store">
               {entries.map(({ id, label, href }) => {
                 const { accent, description, action } = entryDetails[id];
@@ -85,9 +91,17 @@ function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps 
                     <Button asChild variant="outline">
                       <Link href={href} prefetch={false}>{action}</Link>
                     </Button>
+                    {id === "listing" && sheinDraftLink}
                   </Card>
                 );
               })}
+              {canPrepareSheinDraft && !entries.some(({ id }) => id === "listing") && (
+                <Card className={styles.entry} data-accent="teal">
+                  <h3>刊登管理</h3>
+                  <p>预览已采用的自有商品版本，查看 SHEIN 美国站本地草稿。</p>
+                  {sheinDraftLink}
+                </Card>
+              )}
             </div>
           ) : fulfillment?.isFetching ? (
             <ConsoleState kind="loading" title="正在确认可用的业务入口…" />
