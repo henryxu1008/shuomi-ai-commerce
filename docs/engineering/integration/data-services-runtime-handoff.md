@@ -17,6 +17,8 @@
 
 ## 安装与数据库
 
+本节以下原命令仍只适用于fresh安装。37544的保留库缺失模块追加沿[独立专项合同](../../architecture/domains/research/market-research-retained-product-install.md)准备原owner窄增量入口；不能直接重跑以下命令或将其作为修复安装，现场操作仍单独准入。
+
 只用于**获授权的全新空业务安装**。三个显式 owner installer 在当前 Product 专用数据库按顺序执行：
 
 1. `internal/integration/persistence/dataservice.InstallSchema`：credentials、commands、quota 三表。
