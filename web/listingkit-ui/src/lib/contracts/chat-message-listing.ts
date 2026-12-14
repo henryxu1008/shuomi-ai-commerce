@@ -15,6 +15,9 @@ export const messageListingBind = z.strictObject({
   Boolean(value.taskId) === Boolean(value.proposalId) &&
     (!value.draftReceiptId || Boolean(value.sourceId) && !value.taskId));
 
+export const stoppedListingRecheckInput=z.strictObject({planId:collectionID, revision:z.number().int().min(1).max(Number.MAX_SAFE_INTEGER)});
+export const recheckedMainConfirmationInput=z.strictObject({digest:z.string().regex(/^[a-f0-9]{64}$/)});
+
 export const messageListingActions = {
   transfer: transferInputSchema.extend({itemIds: z.tuple([collectionID])}),
   target: shopifyTargetInputSchema,
