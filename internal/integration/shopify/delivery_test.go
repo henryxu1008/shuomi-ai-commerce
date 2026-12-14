@@ -90,6 +90,26 @@ func TestDeliveryConditionNullVsMissing(t *testing.T) {
 const ruleFixture = `{"data":{"market":{"id":"gid://shopify/Market/1","delivery":{"shipping":{"isEnabled":true,"optionDefinitions":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"option","__typename":"DeliveryFlatRateOptionDefinition","isActive":true,"currency":"USD","name":"Standard","freeDeliveryMinimumValue":{"currencyCode":"USD","amount":"70"},"rateGroups":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"g1","conditions":{"collections":null,"originLocations":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/Location/2"}]}},"rate":{"price":{"amount":"8","currencyCode":"USD"}}}]}}]}}}}}}`
 const sourceFixture = `{"data":{"collection":{"id":"gid://shopify/Collection/2","title":"Existing","updatedAt":"2026-12-01T00:00:00Z","resourcePublications":{"pageInfo":{"hasNextPage":false},"nodes":[]},"sources":[{"__typename":"CollectionConditionsSource","id":"gid://shopify/CollectionConditionsSource/2","app":null,"shareable":false,"targetType":"PRODUCTS","inclusion":{"conditions":[]},"exclusion":null}]},"product":{"id":"gid://shopify/Product/9","inCollection":false,"variantsInCollection":null}}}`
 
+func TestDeliverySourceNeedsPositiveEvidence(t *testing.T) {
+	for _, tc := range []struct{ from, to, reason string }{
+		{"CollectionConditionsSource/2", "CollectionConditionsSource/non-numeric", "collection_identity"},
+		{`"shareable":false`, `"shareable":null`, "collection_owner"},
+		{`"conditions":[]`, `"conditions":null`, "collection_rules_unverified"},
+		{`"targetType":"PRODUCTS"`, `"targetType":"VARIANTS"`, "collection_type"},
+		{`"hasNextPage":false`, `"hasNextPage":true`, "collection_visibility"},
+	} {
+		var fixture struct {
+			Data struct {
+				Collection collectionNode `json:"collection"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(strings.Replace(sourceFixture, tc.from, tc.to, 1)), &fixture))
+		source, reason := fixture.Data.Collection.source()
+		require.Empty(t, source)
+		require.Equal(t, tc.reason, reason)
+	}
+}
+
 func TestDeliveryReadRulesAndSources(t *testing.T) {
 	ctx := context.Background()
 	for _, scenario := range []string{"ok", "incomplete", "shared", "automatic", "excluded", "app", "public", "member", "variant", "missing", "inactive", "unsupported", "multiple pages"} {
@@ -151,6 +171,8 @@ func TestDeliveryReadRulesAndSources(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, scenario == "ok", c.CanAdd)
+			want := map[string]string{"shared": "collection_shared", "automatic": "collection_automatic", "excluded": "collection_excluded", "app": "collection_app", "public": "collection_channels"}
+			require.Equal(t, want[scenario], c.AddRestriction)
 			if scenario == "multiple pages" {
 				require.Len(t, c.Variants, 2)
 				require.Equal(t, 2, calls)

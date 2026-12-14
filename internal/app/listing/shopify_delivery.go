@@ -95,8 +95,9 @@ func (s *ShopifyChannelPublicationService) DeliveryPreview(ctx context.Context, 
 		return ShopifyDeliveryView{}, err
 	}
 	v, err := s.readDelivery(ctx, o, window, to)
-	if v.Check != nil {
+	if v.Check != nil && v.Check.Repair != nil {
 		v.Check.Repair = nil
+		v.Check.Reason = "collection_read_only"
 	}
 	return v, err
 }

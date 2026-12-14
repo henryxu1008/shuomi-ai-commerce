@@ -27,6 +27,29 @@ const guidance:Record<string,string>={
   stock_changed:"库存或追踪设置已变化，请重新核对。",
   origin_missing:"未找到从此地点发往目标市场的规则。请在 Shopify 核对发货地点。",
   collection_missing:"此规格还未纳入适用运费的商品系列。",
+  collection_sources:"运费系列的商品来源不唯一或未设置。请在 Shopify 核对该系列包含的商品。",
+  collection_channels:"该系列已有渠道关联或发布安排。请先在 Shopify 核对加入后会影响哪些渠道。",
+  collection_visibility:"未能确认该系列是否已公开，请先在 Shopify 核对系列的发布渠道。",
+  collection_type:"该系列的来源不支持直接添加整件商品。请在 Shopify 核对系列收录的商品或规格。",
+  collection_identity:"未能识别系列的商品来源。请在 Shopify 核对该系列，暂时无法从这里添加。",
+  collection_owner:"未能确认该系列由谁管理或是否共享。请联系店主核对系列来源。",
+  collection_shared:"该系列的来源可共享，加入商品可能影响其他系列。请在 Shopify 核对共享范围。",
+  collection_app:"该系列的来源由应用管理，请在对应应用中核对商品范围。",
+  collection_rules_unverified:"未能读全该系列的筛选或排除条件，请在 Shopify 核对商品范围。",
+  collection_automatic:"该系列按条件收录商品。请在 Shopify 查看商品需要满足哪些条件。",
+  collection_excluded:"该系列返回了排除设置。请在 Shopify 核对排除范围，再决定是否加入。",
+  collection_choice:"该地点涉及多个运费系列，无法确定应加入哪一个。请在 Shopify 核对适用的系列。",
+  collection_partial:"商品已在系列中，但部分规格未覆盖。请在 Shopify 检查系列包含的规格。",
+  collection_read_only:"此处只能核对配送。请从创建草稿的原消息查看可用操作。",
+  collection_history:"暂时无法确认这件商品是否已提交过加入系列或发布请求。请先查看原刊登记录。",
+  collection_access:"未能确认加入系列的权限。请核对店铺授权和服务期限后重新检查。",
+  draft_channel:"未能确认草稿的销售渠道。请在 Shopify 核对渠道关联和自动发布设置。",
+  draft_product:"草稿内容未通过核对。请在 Shopify 检查标题、描述、图片和各规格售价。",
+  draft_access:"未能重新核实店铺授权或各规格库存。请查看最新状态后重新检查。",
+  draft_unverified:"暂时无法复核原草稿。请核对商品资料、图片、库存和店铺授权后重新检查。",
+  draft_changed:"草稿状态或授权时段已变化。请查看商品最新状态后重新检查。",
+  collection_expired:"本次核对已过期。请重新检查配送。",
+  collection_details:"未能确认商品与系列的对应关系。请核对原草稿和系列后重新检查。",
 };
 function explain(reason?:string){return guidance[reason??""]??"暂时无法核实，请重新检查。"}
 const region=new Intl.DisplayNames(["zh-Hans"],{type:"region"});
@@ -109,7 +132,7 @@ export function ShopifyDelivery({scope,draft,disabled,onReady,messagePath,onRepa
       <p>{proposal.domain} · {view?.location} → {region.of(proposal.input.delivery.country)}</p>
       <p>只加入这件商品，所有规格都将适用这个系列的既有规则。加入后仍需单独确认发布。</p>
       <Button disabled={disabled||busy} onClick={()=>onRepair(proposal.input)}>确认加入此系列</Button>
-    </div>:check?.rows.some(r=>r.reason==="collection_missing")?<p>请在 Shopify 核对商品系列和发货地点，确认配送规则覆盖这些规格后再检查。</p>:null}
+    </div>:check&&!check.reason&&check.rows.some(r=>r.reason==="collection_missing")?<p>请在 Shopify 核对商品系列和发货地点，确认配送规则覆盖这些规格后再检查。</p>:null}
     <div className="flex flex-wrap gap-2">
       {ready&&check?.digest?<Button disabled={disabled||busy} onClick={()=>onReady({...check.destination,digest:check.digest!,version:1})}>继续核对发布信息</Button>:null}
       <Button variant="outline" disabled={disabled||busy} onClick={()=>void read(selection)}>重新检查</Button>

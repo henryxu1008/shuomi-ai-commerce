@@ -24,6 +24,25 @@ func deliveryFixture() (Draft, DeliveryFacts, DeliveryDestination) {
 	}
 	return d, f, DeliveryDestination{MarketID: "US", Country: "US"}
 }
+func TestDeliveryExplainsBlockedMembershipWithoutAlteringEvidence(t *testing.T) {
+	d, f, to := deliveryFixture()
+	c := f.Collections["C"]
+	c.SourceID, c.CanAdd = "", false
+	f.Collections["C"] = c
+	original := CheckDelivery(d, f, to)
+	c.AddRestriction = "collection_shared"
+	f.Collections["C"] = c
+	got := CheckDelivery(d, f, to)
+	if got.Status != DeliveryBlocked || got.Reason != "collection_shared" || got.Repair != nil || got.Digest != original.Digest || got.Rows[1].Reason != "collection_missing" {
+		t.Fatalf("missing diagnostic or changed evidence: %+v", got)
+	}
+	c.Member = true
+	f.Collections["C"] = c
+	if got := CheckDelivery(d, f, to); got.Status != DeliveryMatched || got.Reason != "" {
+		t.Fatalf("cannot add is irrelevant to existing membership: %+v", got)
+	}
+}
+
 func TestDeliveryPerVariantAndOrigin(t *testing.T) {
 	d, f, to := deliveryFixture()
 	got := CheckDelivery(d, f, to)
@@ -35,7 +54,7 @@ func TestDeliveryPerVariantAndOrigin(t *testing.T) {
 	c.Variants = []string{"V36-37"}
 	f.Collections["C"] = c
 	got = CheckDelivery(d, f, to)
-	if got.Status != DeliveryBlocked || got.Rows[0].Status != DeliveryMatched || got.Rows[1].Status != DeliveryBlocked || got.Repair != nil {
+	if got.Status != DeliveryBlocked || got.Rows[0].Status != DeliveryMatched || got.Rows[1].Status != DeliveryBlocked || got.Repair != nil || got.Reason != "collection_partial" {
 		t.Fatalf("partial membership %+v", got)
 	}
 	c.Variants = nil
