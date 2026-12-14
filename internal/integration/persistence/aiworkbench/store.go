@@ -859,16 +859,23 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			Content: input.Content, CreatedAt: now}
 		// The prefix is read after locking this Conversation. A concurrent append
 		// cannot change which facts enter this command's immutable model input.
-		history, err := s.historyPrefix(tx, scope, conversationID, 1, row.NextSequence-1, 49, 64<<10-len(message.Content))
-		if err != nil {
-			return err
-		}
+		var history []aiworkbench.Message
 		var intakesBefore int64
-		if err := tx.Model(&messageRow{}).
-			Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND sequence < ? AND message_kind = ?",
-				scope.OrganizationID, scope.ActorID, conversationID, message.Sequence, aiworkbench.OwnIntakeMessageKind).
-			Count(&intakesBefore).Error; err != nil {
-			return err
+		if input.PlainReply != "" {
+			if row.BusinessScope == nil || row.BusinessScope.Kind != "general" || row.BusinessScope.TrialQuoteOnly {
+				return aiworkbench.ErrInvalid
+			}
+		} else {
+			history, err = s.historyPrefix(tx, scope, conversationID, 1, row.NextSequence-1, 49, 64<<10-len(message.Content))
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&messageRow{}).
+				Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND sequence < ? AND message_kind = ?",
+					scope.OrganizationID, scope.ActorID, conversationID, message.Sequence, aiworkbench.OwnIntakeMessageKind).
+				Count(&intakesBefore).Error; err != nil {
+				return err
+			}
 		}
 		history = append(history, aiworkbench.Message{ID: message.ID, ConversationID: message.ConversationID,
 			Sequence: message.Sequence, Author: aiworkbench.AuthorUser, Content: message.Content, CreatedAt: now,
@@ -881,6 +888,9 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			Fingerprint    string
 		}{scope.OrganizationID, scope.ActorID, conversationID, key, fingerprint})
 		prepared, err := prepare(history, invocationID)
+		if input.PlainReply != "" && err == nil && (prepared.DirectContent != nil || prepared.ProductTaskContext || prepared.HistoryStartSequence != 0 || prepared.Unavailable) {
+			return aiworkbench.ErrInvalid
+		}
 		start := prepared.HistoryStartSequence
 		offered := errors.Is(err, aiworkbench.ErrProjectRecentHistoryAvailable)
 		var productOffer *aiworkbench.RecentProductHistoryAvailable
@@ -1047,7 +1057,14 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 		return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 	}
 	var history []aiworkbench.Message
-	if command.WorkScope.ProductTaskContext {
+	if command.WorkScope.PlainReply != "" {
+		if !command.PlainReplyCommand() {
+			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+		}
+		var user messageRow
+		err = s.db.WithContext(ctx).Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND id = ? AND sequence = ? AND author_kind = ? AND message_kind = ?", scope.OrganizationID, scope.ActorID, command.ConversationID, command.UserMessageID, command.SourceSequence, aiworkbench.AuthorUser, "TEXT").Take(&user).Error
+		history = []aiworkbench.Message{{ID: user.ID, ConversationID: user.ConversationID, Sequence: user.Sequence, Author: aiworkbench.AuthorUser, Content: user.Content, CreatedAt: user.CreatedAt}}
+	} else if command.WorkScope.ProductTaskContext {
 		history, err = s.productTaskHistory(ctx, command)
 	} else {
 		history, err = s.historyPrefix(s.db.WithContext(ctx), scope, command.ConversationID, 1, command.SourceSequence, 50, 64<<10)
@@ -1130,7 +1147,8 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 			return aiworkbench.ErrIdempotencyConflict
 		}
 		selection := command(receipt).WorkScope
-		if len(selection.ChatImages) != 0 && (terminal.Mode != aiworkbench.PlanClarify || terminal.Proposal != nil) ||
+		if selection.PlainReply != "" && (!command(receipt).PlainReplyCommand() || terminal.Mode != aiworkbench.PlanClarify || terminal.Proposal != nil || terminal.GoalSummary != "") ||
+			len(selection.ChatImages) != 0 && (terminal.Mode != aiworkbench.PlanClarify || terminal.Proposal != nil) ||
 			selection.TextSkill != nil && terminal.Mode != aiworkbench.PlanClarify {
 			return aiworkbench.ErrInvalid
 		}
@@ -1172,22 +1190,26 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 	return result, replay, nil
 }
 
-// ChatTextReplyVersion identifies an existing no-proposal result by its exact
+// ChatTextReply identifies an existing no-proposal result by its exact
 // assistant message and member. Its content came from no product context.
-func (s *Store) ChatTextReplyVersion(ctx context.Context, scope aiworkbench.Scope, conversation, assistant, member string) uint64 {
+func (s *Store) ChatTextReply(ctx context.Context, scope aiworkbench.Scope, conversation, assistant, member string) (skill uint64, plain, visible bool) {
 	var row commandRow
-	err := s.db.WithContext(ctx).
-		Where("organization_id = ? AND actor_id = ? AND conversation_id = ? AND assistant_message_id = ? AND member_id = ?", scope.OrganizationID, scope.ActorID, conversation, assistant, member).
-		Where("operation = ? AND state = ? AND mode = ? AND proposal_id IS NULL AND jsonb_typeof(work_scope->'text_skill') = 'object'", messageOperation, aiworkbench.PlanningComplete, aiworkbench.PlanClarify).
-		Take(&row).Error
-	if err != nil {
-		return 0
+	err := s.db.WithContext(ctx).Where("organization_id = ? AND actor_id = ? AND conversation_id = ? AND assistant_message_id = ? AND operation = ?", scope.OrganizationID, scope.ActorID, conversation, assistant, messageOperation).
+		Where("jsonb_typeof(work_scope->'text_skill') = 'object' OR work_scope->>'plain_reply' IS NOT NULL").Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, false, true
 	}
-	ref := command(row).WorkScope.TextSkill
-	if ref == nil {
-		return 0
+	if err != nil || row.MemberID == nil || *row.MemberID != member || row.State != string(aiworkbench.PlanningComplete) || row.Mode == nil || *row.Mode != string(aiworkbench.PlanClarify) || row.ProposalID != nil {
+		return 0, false, false
 	}
-	return ref.Version
+	cmd := command(row)
+	if cmd.WorkScope.PlainReply != "" {
+		return 0, true, cmd.PlainReplyCommand()
+	}
+	if cmd.WorkScope.TextSkill == nil {
+		return 0, false, false
+	}
+	return cmd.WorkScope.TextSkill.Version, false, true
 }
 
 // FinalizePlanning records a proven no-send or a bounded unresolved outcome.

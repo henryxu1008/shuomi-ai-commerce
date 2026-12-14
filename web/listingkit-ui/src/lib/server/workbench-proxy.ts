@@ -362,7 +362,7 @@ const workbenchRouteAllowlist = [
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"],
     ["POST", "skill-authoring-start"], ["POST", "skill-authoring-recover-generation"], ["POST", "skill-authoring-save-package"],
     ["POST", "skill-authoring-validate"], ["POST", "skill-authoring-save"], ["POST", "skill-authoring-save-recover"],
-    ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["POST", "message"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
+    ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
     ["GET", "task-list"], ["GET", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
     ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"],
     ["GET","schedule-availability"],["GET","schedule-list"],["GET","schedule-read"],["GET","schedule-history"],
@@ -756,7 +756,7 @@ export async function buildWorkbenchUpstreamRequest(
           if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(member))return protocolError(400,"INVALID_REQUEST","Expected member is invalid");
           headers.set("X-Expected-Member-ID",member);
         }
-        if (action === "listing-reference-read" || action === "message-listing-read" || action === "own-intake-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
+        if (action === "listing-reference-read" || action === "message-listing-read" || action === "own-intake-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "plain-reply-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
           if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         } else {
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);

@@ -136,6 +136,15 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
+	if input.ChatPlainReply {
+		if !input.PlainReplyPurpose() || r.current == nil || policy.CredentialOwner != "" || policy.Profile.BillingMode != aicapability.ModelUsageOnly ||
+			!aicapability.IsScopedCommandID("um-", policy.Profile.ClientName) || !policy.Profile.SupportsMiniTextAllocation() ||
+			!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion != "ai-workbench-plan-decision-v1" {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+		policy.Profile.PromptVersion = aicapability.PlainReplyPrompt
+		policy.Profile.OutputSchemaVersion = aicapability.PlainReplyOutput
+	}
 	if input.Profile.HasProjectSellingPointsVersion() {
 		if r.current == nil || policy.CredentialOwner != credential.PlatformOwner || !policy.ProjectSellingPointsPublished || !policy.ProjectSellingPointsReady ||
 			input.Profile.ProjectSellingPointsOperation() != input.Operation || input.ProductPlanning ||
@@ -259,7 +268,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
 	case AdapterOpenAICompatible:
-		if policy.Profile.IntakeProposalProfile() && (r.current == nil || policy.CredentialOwner != "" ||
+		if (input.ChatPlainReply || policy.Profile.IntakeProposalProfile()) && (r.current == nil || policy.CredentialOwner != "" ||
 			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel ||
 			m.BaseURL != credential.OfficialOpenAIBaseURL || m.Region != "global" ||
 			!ValidRouteProfile(policy.Profile, input.Operation)) {

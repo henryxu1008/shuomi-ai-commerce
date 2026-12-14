@@ -211,7 +211,7 @@ function isSourceMutation(method: string, path: string[]) {
   if (workbench === "own-intake-read") return false;
   if (workbench?.startsWith("project-plan-")) return workbench === "project-plan-generate";
   if (workbench === "message-listing-recovery-preview" || workbench === "message-listing-target-check") return false;
-  if (workbench && !["chat-turn-read", "conversation-list", "conversation-read", "task-list", "task-cockpit-metrics", "task-read", "scope-options", "task-scope-options"].includes(workbench)) return true;
+  if (workbench && !["chat-turn-read", "plain-reply-read", "conversation-list", "conversation-read", "task-list", "task-cockpit-metrics", "task-read", "scope-options", "task-scope-options"].includes(workbench)) return true;
   if(method.toUpperCase()==="POST" && agentPath(path)!==null)return true;
   if (method === "POST" && isBrowserCapturePath(method, path)) return true;
   if (method.toUpperCase() === "GET" && path[3] === "by-key" && isBrowserCapturePath(method, path)) return true;

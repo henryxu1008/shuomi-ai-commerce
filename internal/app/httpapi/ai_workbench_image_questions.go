@@ -32,7 +32,7 @@ type chatImageUpload struct {
 	images [][]byte
 }
 
-func (a *aiWorkbenchApplication) checkChatImageConversation(ctx context.Context, scope aiworkbench.Scope, id, permission string, allowArchived bool) (context.Context, aiworkbench.Conversation, string, error) {
+func (a *aiWorkbenchApplication) checkGeneralConversation(ctx context.Context, scope aiworkbench.Scope, id, permission string, allowArchived bool) (context.Context, aiworkbench.Conversation, string, error) {
 	identity, err := a.freshWorkbenchIdentity(ctx, permission)
 	if err != nil || identity.TenantID != scope.OrganizationID || identity.UserID != scope.ActorID || identity.EffectiveMemberID == "" {
 		return ctx, aiworkbench.Conversation{}, "", aiworkbench.ErrNotFound
@@ -68,7 +68,7 @@ func (a *aiWorkbenchApplication) postChatImages(c *gin.Context, ctx context.Cont
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	fresh, _, member, err := a.checkChatImageConversation(ctx, scope, id, authz.PermissionWorkbenchChatUse, true)
+	fresh, _, member, err := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatUse, true)
 	if err != nil || a.service == nil {
 		writeAIWorkbenchError(c, errors.Join(aiworkbench.ErrUnavailable, err))
 		return
@@ -110,7 +110,7 @@ func (a *aiWorkbenchApplication) postChatImages(c *gin.Context, ctx context.Cont
 		}
 		return
 	}
-	if _, _, current, err := a.checkChatImageConversation(ctx, scope, id, authz.PermissionWorkbenchChatUse, true); err != nil || current != member || member != command.MemberID {
+	if _, _, current, err := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatUse, true); err != nil || current != member || member != command.MemberID {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
@@ -126,7 +126,7 @@ func (a *aiWorkbenchApplication) readChatImage(c *gin.Context, ctx context.Conte
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	fresh, _, member, err := a.checkChatImageConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, true)
+	fresh, _, member, err := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, true)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return
@@ -142,7 +142,7 @@ func (a *aiWorkbenchApplication) readChatImage(c *gin.Context, ctx context.Conte
 		writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 		return
 	}
-	if _, _, current, err := a.checkChatImageConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, true); err != nil || current != member {
+	if _, _, current, err := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, true); err != nil || current != member {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
@@ -166,7 +166,7 @@ func (p *workbenchPlanner) admitChatImages(ctx context.Context, scope aiworkbenc
 	if !ok || a == nil || a.agent == nil || !input.ValidSelection() || !a.chatImages.available() || p.routes == nil || len(upload.images) != len(input.ChatImages) {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	fresh, conversation, member, err := a.checkChatImageConversation(ctx, scope, conversation.ID, authz.PermissionWorkbenchChatUse, false)
+	fresh, conversation, member, err := a.checkGeneralConversation(ctx, scope, conversation.ID, authz.PermissionWorkbenchChatUse, false)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (p *workbenchPlanner) replyWithChatImages(ctx context.Context, command aiwo
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	check := func(ctx context.Context) (context.Context, error) {
-		fresh, _, member, err := a.checkChatImageConversation(ctx, command.Scope, command.ConversationID, authz.PermissionWorkbenchChatUse, false)
+		fresh, _, member, err := a.checkGeneralConversation(ctx, command.Scope, command.ConversationID, authz.PermissionWorkbenchChatUse, false)
 		if err != nil || member != command.MemberID || a.scopes.reader.Check(fresh, *command.FrozenScope, member, true) != nil {
 			return fresh, governed.ErrNotDispatched
 		}

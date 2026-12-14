@@ -169,8 +169,9 @@ func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
 type productContentHTTPFixture struct {
-	transport func(*testing.T, *atomic.Int32) http.RoundTripper
-	exercise  func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
+	plainReply bool
+	transport  func(*testing.T, *atomic.Int32) http.RoundTripper
+	exercise   func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
 }
 
 func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture, testStoreBudget, standaloneSkillBudget, chatImageBudgetFixture bool, contentFixture *productContentHTTPFixture) {
@@ -475,7 +476,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		binding := acquireDualTenantTitleProduct(t, ctx, f, a, configuration)
 		secondTenantBinding = &binding
 	}
-	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
+	plainOrg := ""
+	if contentFixture != nil && contentFixture.plainReply {
+		plainOrg = "B"
+		chatTurns = false
+		intentPolicies = nil
+		routePolicies = nil
+		runStoreRoute = false
+	}
+	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, PlainReplyOrganizationID: plainOrg, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
 	if qwenDaily && !sharedPlanning && !usesDualTenantPlatformTextFixture(t) {
@@ -558,11 +567,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		checkPendingLegacyAcquisitionTitleAtNativeCutover(t, actor, f.owner, app, server, operationID, calls, planningCalls)
 		return
 	}
+	if contentFixture != nil && (secondTenantBinding != nil || contentFixture.plainReply) {
+		contentFixture.exercise(t, ctx, f, app, server, collections, calls, planningCalls)
+		return
+	}
 	if secondTenantBinding != nil {
-		if contentFixture != nil {
-			contentFixture.exercise(t, ctx, f, app, server, collections, calls, planningCalls)
-			return
-		}
 		if isSharedSellingPointsAcceptance(t) {
 			exerciseSharedSellingPointsFixture(t, ctx, f, app, server, collections, binding, calls, planningCalls)
 			return

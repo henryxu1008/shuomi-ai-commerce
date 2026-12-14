@@ -19,6 +19,7 @@ import (
 // AIWorkbenchConfig uses the Product Agent's logical database with its own
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
+	PlainReplyOrganizationID   string                          `json:"plainReplyOrganizationId,omitempty"`
 	OwnIntakeTrial             *aiworkbench.OwnIntakeTrial     `json:"ownIntakeTrial,omitempty"`
 	ChatImageTextPolicies      map[string]governed.RoutePolicy `json:"chatImageTextPolicies,omitempty"`
 	ChatImageStorage           *KnowledgeStorageConfig         `json:"chatImageStorage,omitempty"`
@@ -84,6 +85,9 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		if err := w.ChatImageStorage.validatePrivateEndpoint("Chat image storage"); err != nil {
 			return err
 		}
+	}
+	if org := w.PlainReplyOrganizationID; org != "" && (!w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.ModelRoutePricing == nil || !slices.Contains(w.AllowedOrganizationIDs, org) || w.PlanningTextPolicies[org].Profile.PromptVersion == "") {
+		return errors.New("ordinary Chat replies require an admitted organization with current model pricing")
 	}
 	if w.ChatTurnsEnabled && (!w.Enabled || w.ConversationOnly || cfg.ModelRoutePricing == nil) {
 		return errors.New("Chat turns require an enabled priced-model workbench")

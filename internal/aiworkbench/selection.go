@@ -7,6 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"strconv"
+	"strings"
 )
 
 const TitleTaskKind = "product.title.optimize"
@@ -100,7 +101,24 @@ func (m MessageInput) NativeDescriptionRequest() bool {
 		(m.BudgetVersion == "" || m.BudgetVersion == aicapability.AuthorizedTextBudgetVersion)
 }
 
+func (w WorkScope) OnlyPlainReply() bool {
+	return w.PlainReply == PlainReplyVersion && w.DirectContentVersion == "" && w.RequestedSellingPointsCount == 0 &&
+		!w.ProductTaskContext && w.HistoryStartSequence == 0 && !w.ShortDescriptionPilot && w.ChatImages == nil &&
+		w.TextSkill == nil && w.OperationID == "" && w.TargetPlatform == "" && w.TaskSelection == nil && w.TemplateID == "" &&
+		w.TemplateRevision == "" && w.KnowledgeBaseID == "" && w.StoreChoice == nil
+}
+
+func (c PlanningCommand) PlainReplyCommand() bool {
+	return c.WorkScope.OnlyPlainReply() && c.ScopeRef().Valid() && c.FrozenScope.Scope.Kind == "general" &&
+		!c.FrozenScope.Scope.TrialQuoteOnly && c.FrozenScope.StoreChoice == nil && c.ProposalID == "" && c.SourceSequence > 0 &&
+		c.PlannerInvocationID != "" && c.UserMessageID != "" && (c.State != PlanningComplete || c.Mode == PlanClarify && c.AssistantMessageID != "")
+}
+
 func (m MessageInput) ValidSelection() bool {
+	if m.PlainReply != "" {
+		return m.WorkScope().OnlyPlainReply() && m.RequestedSellingPointsCount == nil && !m.PrepareProductContent && m.BudgetVersion == "" &&
+			m.RecentProductHistory == nil && !m.UseRecentProjectHistory && strings.TrimSpace(m.Content) != ""
+	}
 	if m.WantsDirectContent() {
 		_, valid := m.WorkScope().DirectSelection()
 		if !valid || m.TaskSelection.Subject.Kind != "own_product" || m.RecentProductHistory != nil || m.UseRecentProjectHistory ||

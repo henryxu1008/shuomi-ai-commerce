@@ -177,6 +177,15 @@ func workbenchJSONLimit(c *gin.Context, target any, limit int64) error {
 		return aiworkbench.ErrInvalid
 	}
 	violations, err := sigjson.UnmarshalStrict(raw, target, sigjson.DisallowDuplicateFields, sigjson.DisallowUnknownFields)
+	if message, ok := target.(*workbenchMessageBody); ok {
+		var keys map[string]json.RawMessage
+		if json.Unmarshal(raw, &keys) != nil {
+			return aiworkbench.ErrInvalid
+		}
+		if _, present := keys["plainReply"]; present && (len(keys) != 2 || message.PlainReply != aiworkbench.PlainReplyVersion || !message.input().ValidSelection()) {
+			return aiworkbench.ErrInvalid
+		}
+	}
 	if err != nil || len(violations) != 0 {
 		return aiworkbench.ErrInvalid
 	}
@@ -317,6 +326,7 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
+	PlainReply                  string                           `json:"plainReply,omitempty"`
 	PrepareProductContent       bool                             `json:"prepareProductContent,omitempty"`
 	RequestedSellingPointsCount *int                             `json:"requestedSellingPointsCount,omitempty"`
 	BudgetVersion               string                           `json:"budgetVersion,omitempty"`
@@ -335,7 +345,7 @@ type workbenchMessageBody struct {
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }
@@ -578,6 +588,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"GET", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatRead, "message-listing", time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatUse, "message-listing-bind", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id/:listing_action", authz.PermissionWorkbenchChatUse, "message-listing-action", 2 * time.Minute},
+		{"GET", workbenchChatBase + "/:conversation_id/plain-replies/:message_key", authz.PermissionWorkbenchChatRead, "plain-reply-read", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/messages", authz.PermissionWorkbenchChatUse, "message", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/intent", authz.PermissionWorkbenchChatUse, "store-route", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/store-overview", authz.PermissionWorkbenchChatUse, "store-overview", 15 * time.Second},
@@ -676,6 +687,8 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.messageListing(c, ctx, scope, spec.action)
 				case "metadata":
 					a.changeConversation(c, ctx, scope)
+				case "plain-reply-read":
+					a.readPlainReply(c, ctx, scope)
 				case "message":
 					a.postMessage(c, ctx, scope)
 				case "store-route":

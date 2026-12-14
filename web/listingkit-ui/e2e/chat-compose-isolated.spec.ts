@@ -5,6 +5,58 @@ import { expect, test } from "@playwright/test";
 const secret = "codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE !== "1" || process.env.AUTH_SECRET !== secret, "requires the explicit isolated synthetic UI fixture");
 
+for(const lost of [false,true])test("ordinary reply with a temporary store "+(lost?"reads original receipt":"on the same composer"),async({page,context,baseURL})=>{
+ test.setTimeout(80000);
+ const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";
+ const name=`shuomi.${createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32)}.session-token`;
+ const token=await encode({secret,salt:name,maxAge:600,token:{accessToken:"synthetic-plain",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
+ await context.addCookies([{name,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
+ const id="11111111-1111-4111-8111-111111111111",stamp="2026-11-12T00:00:00Z";
+ const root="/api/workbench/chat/conversations/"+id;
+ const choice={kind:"store",storeId:"33333333-3333-4333-8333-333333333333",scopeConfirmation:"e".repeat(64),connectionVersion:1};
+ const slot="ai-workbench:store-choice:"+JSON.stringify(["user","org","conversation:"+id]);
+ await page.addInitScript(({slot,choice})=>{if(!sessionStorage.getItem("seeded")){sessionStorage.setItem(slot,JSON.stringify(choice));sessionStorage.setItem("seeded","1")}}, {slot,choice});
+ const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:1,CreatedAt:stamp,UpdatedAt:stamp,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const receipt={state:"COMPLETE",sourceSequence:1,plainReply:"chat-plain-reply-v1",userMessageId:"22222222-2222-4222-8222-222222222222",assistantMessageId:"44444444-4444-4444-8444-444444444444"};
+ const messages=[{ID:receipt.userMessageId,ConversationID:id,Sequence:1,Author:"USER",Content:"hello",CreatedAt:stamp},{ID:receipt.assistantMessageId,ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:"Hello there!",CreatedAt:stamp}];
+ let answered=false,posts=0,key="",reads=0;
+ await page.route("**/*",async route=>{
+ const req=route.request(),url=new URL(req.url()),path=url.pathname;
+ if(url.origin!==origin)return route.abort();
+ if(!path.startsWith("/api/"))return route.continue();
+ const json=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
+ if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+ if(path===root&&req.method()==="GET")return json({conversation,messages:answered?messages:[],plainReplyAvailable:true,proposals:[],before:""});
+ if(req.method()!=="GET"){
+ posts++;expect(path).toBe(root+"/messages");expect(req.postDataJSON()).toEqual({content:"hello",plainReply:"chat-plain-reply-v1"});
+ key=req.headers()["idempotency-key"];expect(key).toBeTruthy();
+ if(lost)return json({code:"OUTCOME_UNKNOWN"},503);
+ answered=true;return json(receipt);
+ }
+ if(key&&path===root+"/plain-replies/"+key){reads++;answered=true;return json(receipt)}
+ return json({code:"NOT_FOUND"},404);
+ });
+ await page.goto("/workbench/ai/chat/"+id);
+ const input=page.getByRole("textbox",{name:"需求",exact:true});
+ await expect(input).toBeEnabled({timeout:30000});
+ await input.fill("hello");
+ const send=page.getByRole("button",{name:"发送消息",exact:true});
+ await expect(send).toBeEnabled();
+ await send.click();
+ if(lost){
+ const recover=page.getByRole("button",{name:"核对原消息",exact:true});
+ await expect(recover).toBeEnabled();
+ await page.reload();
+ await recover.click();
+ }
+ await expect(page.getByText("Hello there!",{exact:true})).toBeVisible();
+ await expect(input).toHaveValue("");
+ await page.reload();
+ await expect(page.getByText("Hello there!",{exact:true})).toBeVisible();
+ expect(await page.evaluate(key=>sessionStorage.getItem(key),slot)).toBe(JSON.stringify(choice));
+ expect(posts).toBe(1);expect(reads).toBe(lost?1:0);
+});
+
 test("keeps the conversation readable while composing on desktop and mobile", async ({page,context,baseURL},info)=>{
  test.setTimeout(60_000);
  const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";

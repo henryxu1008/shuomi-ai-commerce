@@ -14,6 +14,48 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
+func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
+	store, err := New(workbenchDB(t))
+	require.NoError(t, err)
+	ctx := context.Background()
+	owner := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
+	scope := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
+	c, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{Selection: &aiworkbench.ScopeSelection{Kind: "general"}, MemberID: "member-a"}, &scope, nil)
+	require.NoError(t, err)
+	for _, text := range []string{"old-only", "hello"} {
+		key := uuid.NewString()
+		input := aiworkbench.MessageInput{PlainReply: aiworkbench.PlainReplyVersion, Content: text}
+		cmd, replay, err := store.AppendUser(ctx, owner, c.ID, key, input, func(history []aiworkbench.Message, invocation string) (aiworkbench.PreparedPlan, error) {
+			require.Len(t, history, 1)
+			require.Equal(t, text, history[0].Content)
+			p, err := testPlanPreparer(history, invocation)
+			p.FrozenScope = &aiworkbench.FrozenScope{Owner: owner, ConversationID: c.ID, MemberID: p.MemberID, Scope: scope}
+			return p, err
+		})
+		require.NoError(t, err)
+		require.False(t, replay)
+		history, frozen, err := store.HistoryForCommand(ctx, owner, key)
+		require.NoError(t, err)
+		require.Len(t, history, 1)
+		require.Equal(t, cmd.UserMessageID, history[0].ID)
+		require.Equal(t, text, history[0].Content)
+		require.True(t, frozen.PlainReplyCommand())
+		_, _, err = store.CompletePlan(ctx, owner, key, aiworkbench.PlanTerminal{AssistantText: "invalid", Mode: aiworkbench.PlanClarify, GoalSummary: "do work"})
+		require.Error(t, err)
+		result, _, err := store.CompletePlan(ctx, owner, key, aiworkbench.PlanTerminal{AssistantText: "hi", Mode: aiworkbench.PlanClarify})
+		require.NoError(t, err)
+		require.Empty(t, result.ProposalID)
+		read, found, err := store.ReplayCommand(ctx, owner, c.ID, key, input)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.True(t, read.PlainReplyCommand())
+		require.Equal(t, result.AssistantMessageID, read.AssistantMessageID)
+		input.Content += "!"
+		_, _, err = store.ReplayCommand(ctx, owner, c.ID, key, input)
+		require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)
+	}
+}
+
 func TestTextSkillReplyKeepsExactVersionAndOriginalReceipt(t *testing.T) {
 	store, err := New(workbenchDB(t))
 	require.NoError(t, err)
@@ -44,8 +86,12 @@ func TestTextSkillReplyKeepsExactVersionAndOriginalReceipt(t *testing.T) {
 	require.Equal(t, result.TerminalDigest, read.TerminalDigest)
 	require.Equal(t, result.PlannerInvocationID, read.PlannerInvocationID)
 	require.True(t, result.CommittedAt.Equal(*read.CommittedAt))
-	require.EqualValues(t, 2, store.ChatTextReplyVersion(ctx, owner, c.ID, read.AssistantMessageID, "member-a"))
-	require.Zero(t, store.ChatTextReplyVersion(ctx, owner, c.ID, read.AssistantMessageID, "member-b"))
+	v, plain, visible := store.ChatTextReply(ctx, owner, c.ID, read.AssistantMessageID, "member-a")
+	require.EqualValues(t, 2, v)
+	require.False(t, plain)
+	require.True(t, visible)
+	_, _, visible = store.ChatTextReply(ctx, owner, c.ID, read.AssistantMessageID, "member-b")
+	require.False(t, visible)
 	selected.Version = 3
 	_, _, err = store.ReplayCommand(ctx, owner, c.ID, key, input)
 	require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)

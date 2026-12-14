@@ -35,6 +35,8 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
+	PlainReplyOrganizationID string
+
 	intakeProposal          *isolatedIntakeProposal
 	OwnIntakeTrial          *aiworkbench.OwnIntakeTrial
 	listingReferences       bool
@@ -68,6 +70,8 @@ type AIWorkbenchDependencies struct {
 }
 
 type aiWorkbenchApplication struct {
+	plainReplyOrganizationID string
+
 	imageRuntime           *fullImageApplication
 	proposals              *chatProposalService
 	ownIntake              *collection.Service
@@ -299,7 +303,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	planner := &workbenchPlanner{agent: a, routes: resolver, text: executor, model: einoplanner.Planner{Text: &titleGatedPlanningText{
 		executor: executor, selectTitleProfile: a.selectTitleProfile,
 	}}}
-	app := &aiWorkbenchApplication{search: cfg.Search, chatTurnsEnabled: cfg.ChatTurnsEnabled, store: store, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
+	app := &aiWorkbenchApplication{search: cfg.Search, plainReplyOrganizationID: cfg.PlainReplyOrganizationID, chatTurnsEnabled: cfg.ChatTurnsEnabled, store: store, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
 	app.chatImages = cfg.ChatImages
 	app.dailyReportsEnabled = cfg.StoreDailyReports
 	app.resolver, app.authorizer = cfg.resolver, cfg.authorizer
@@ -346,6 +350,9 @@ func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	if c.BusinessScope != nil && c.BusinessScope.TrialQuoteOnly {
 		return nil, aiworkbench.ErrProposalStale
+	}
+	if input.PlainReply != "" {
+		return p.admitPlainReply(ctx, scope, c, input)
 	}
 	if input.TextSkill != nil {
 		return p.admitTextSkill(ctx, scope, c, input)
@@ -858,6 +865,9 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if trial, err := p.workbench.isContentVerificationSuccessor(ctx, command.Scope, command.ConversationID); err != nil || trial {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
+	if command.WorkScope.PlainReply != "" {
+		return p.replyPlain(ctx, command, history, modelSnapshot)
+	}
 	if p.agent.isFormalTitleSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
 		p.agent.isPlatformTextDescriptionSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
 		p.agent.isPlatformTextSellingPointsSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
@@ -1356,6 +1366,9 @@ func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.Plann
 		if errors.Is(callErr, governed.ErrNotDispatched) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
 			return aiworkbench.PlanningFailedBeforeDispatch
 		}
+		if c.WorkScope.PlainReply != "" {
+			return aiworkbench.PlanningUnknown
+		}
 		// An authoritative absent fact permits re-claiming this same frozen
 		// invocation. The executor's atomic claim still elects one caller;
 		// the original deadline and final authorization gate still apply.
@@ -1393,6 +1406,9 @@ func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.Plann
 		fact.ErrorCategory == aicapability.ErrorStructuredOutputInvalid &&
 		fact.UsageKnown && fact.EstimatedCostKnown && fact.TotalTokens > 0 {
 		return aiworkbench.PlanningInvalidOutput
+	}
+	if c.WorkScope.PlainReply != "" {
+		return aiworkbench.PlanningUnknown
 	}
 	if err == nil && fact.Operation == operation &&
 		time.Now().Before(c.Deadline.Add(30*time.Second)) {

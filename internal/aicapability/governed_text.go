@@ -225,7 +225,8 @@ type TextInputIdentity struct {
 	Image               *SingleImageInput  `json:",omitempty"`
 	Images              []SingleImageInput `json:",omitempty"`
 	// Set by Workbench for a verified personal text skill on the ChatPlan route.
-	ChatTextSkill bool `json:"-"`
+	ChatTextSkill  bool `json:"-"`
+	ChatPlainReply bool `json:"-"`
 	// Set by Workbench for an authorized project step on the ChatPlan route.
 	ChatProjectStep bool `json:"-"`
 	// Set by Workbench for an authorized product selection in a general conversation.
@@ -269,9 +270,25 @@ func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completio
 
 const OwnedDecisionPolicy = "openai-mini-owned-decision-v1"
 
+const PlainReplyPrompt = "chat-plain-reply-v1"
+const PlainReplyOutput = "chat-plain-text-v1"
+
+func (input TextInputIdentity) PlainReplyPurpose() bool {
+	return input.ChatPlainReply && input.Operation == OperationAIWorkbenchChatPlan && !input.ChatTextSkill &&
+		!input.ChatGeneralProduct && !input.ChatGeneralProductFacts && !input.ChatProjectStep && !input.ProductPlanning &&
+		input.Image == nil && len(input.Images) == 0 && !input.DirectImagePlanning && input.DecisionFormat == "" && input.TaskBinding == "" && input.EstimateApproval == ""
+}
+
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
 // allowance for SDK framing; the transport checks the final serialized wire.
 func QuoteText(input TextInputIdentity) (TextQuote, error) {
+	if input.ChatPlainReply || input.Profile.PromptVersion == PlainReplyPrompt || input.Profile.OutputSchemaVersion == PlainReplyOutput {
+		if !input.PlainReplyPurpose() || input.Profile.PromptVersion != PlainReplyPrompt || input.Profile.OutputSchemaVersion != PlainReplyOutput ||
+			!input.Profile.SupportsMiniTextAllocation() || input.Profile.BillingMode != ModelUsageOnly || !IsScopedCommandID("um-", input.Profile.ClientName) ||
+			input.Budget.AllocationVersion != MiniTextAllocationV1 || input.Budget.ModelCallsRemaining != 1 || input.TaskBudget.ModelCalls != 1 || !input.TaskBudget.ValidFor(input.Profile) {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	}
 	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
 		if input.DecisionFormat == "" || input.Profile.BillingMode != ModelUsageOnly || (input.Operation != OperationProductSelectionDecision && input.Operation != OperationProductResearchDecision) {
 			return TextQuote{}, ErrTextEnvelope
