@@ -2,6 +2,7 @@ import {collectionID} from "@/lib/contracts/product-collection";
 import type {Stage} from "@/lib/contracts/supply-chain";
 
 export const listingHome = "/workbench/listing";
+export const sheinDraftPreparationHref = "/workbench/listing/shein-drafts";
 export const listingStages = [
  {id:"waiting", label:"待上传"},
  {id:"missing", label:"待补全"},

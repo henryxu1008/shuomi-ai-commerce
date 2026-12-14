@@ -30,3 +30,20 @@ it("requires a read of the original draft after an unknown save even when the sa
   await waitFor(()=>expect(screen.getByRole("button",{name:"保存本地草稿"})).toBeEnabled());
   expect(mock.draft).toHaveBeenLastCalledWith(scope,itemId,"7",expect.any(AbortSignal),undefined);
 });
+
+it("opens the exact adopted version selected in Review and reopens its original draft", async () => {
+  mock.preview.mockReset();
+  mock.draft.mockReset();
+  const scope = {userId:"actor",organizationId:"org"};
+  const itemId = "550e8400-e29b-41d4-a716-446655440000";
+  const savedCopy = {itemId,version:"7",title:"Original version seven",sellingPoints:[],skus:[]};
+  mock.preview.mockResolvedValue({...savedCopy,canOpenDraft:true});
+  mock.draft.mockResolvedValue({draftId:"original-draft",preview:savedCopy});
+  render(<OwnProductAdoptedSheinPreview scope={scope} itemId={itemId} initialVersion="7"/>);
+
+  await screen.findByText("Original version seven");
+  expect(mock.preview).toHaveBeenLastCalledWith(scope,itemId,"7",expect.any(AbortSignal));
+  fireEvent.click(screen.getByRole("button",{name:"打开已保存草稿"}));
+  await screen.findByText("已保存本地草稿 · original-draft");
+  expect(mock.draft).toHaveBeenLastCalledWith(scope,itemId,"7",expect.any(AbortSignal),undefined);
+});

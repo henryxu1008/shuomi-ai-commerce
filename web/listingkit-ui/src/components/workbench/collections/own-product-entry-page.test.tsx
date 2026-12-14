@@ -59,7 +59,8 @@ it("unmounts same-scope editor data on revocation and reads fresh facts after re
  await screen.findByDisplayValue("恢复后重新读取");expect(state.item).toHaveBeenCalledTimes(2);
 });
 it("hides the complete same-scope read view after read revocation and reloads on restoration",async()=>{
- state.item.mockResolvedValue(savedDetail);const view=render(<OwnProductDetailPage itemId={itemId}/>);await screen.findByRole("heading",{name:"已有商品",level:1});
+ state.item.mockResolvedValue({...savedDetail,adoptedSheinPreviewAvailable:true});const view=render(<OwnProductDetailPage itemId={itemId}/>);await screen.findByRole("heading",{name:"已有商品",level:1});
+ expect(screen.queryByRole("heading",{name:"SHEIN 草稿预览"})).not.toBeInTheDocument();
  state.context={...state.context,permissions:[]};view.rerender(<OwnProductDetailPage itemId={itemId}/>);
  expect(screen.queryByRole("heading",{name:"已有商品",level:1})).not.toBeInTheDocument();expect(screen.queryByRole("region",{name:"选中SKU资料"})).not.toBeInTheDocument();
  state.item.mockResolvedValue({...savedDetail,product:{...savedDetail.product,title:"恢复读取的新版本"}});

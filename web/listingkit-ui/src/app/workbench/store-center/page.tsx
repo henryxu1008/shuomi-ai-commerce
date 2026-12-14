@@ -4,6 +4,7 @@ import { firstConnectedConsoleEntry } from "@/lib/workbench/console-primary-entr
 import { listingHome } from "@/lib/workbench/listing-navigation";
 
 export default function Page() {
-  const listingAvailable = !!firstConnectedConsoleEntry(listingHome, consolePrimaryDeploymentCapabilities());
-  return <StoreCenterEntry listingAvailable={listingAvailable} />;
+  const capabilities = consolePrimaryDeploymentCapabilities();
+  const listingAvailable = !!firstConnectedConsoleEntry(listingHome, capabilities);
+  return <StoreCenterEntry listingAvailable={listingAvailable} productCollectionsAvailable={capabilities.productCollectionsAvailable} />;
 }

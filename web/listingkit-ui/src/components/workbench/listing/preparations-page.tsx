@@ -15,6 +15,7 @@ import { ListingConfiguration, ListingConfigurationStep, ListingContinuationNoti
 import { listSupplyPreparations, readSupplyPreparation, listSupplySources, readSupplySource, type SupplyScope } from "@/lib/api/supply-chain";
 import { preparationPageSchema, sourcePageSchema, sourceDetailSchema, type SupplyPreparation } from "@/lib/contracts/supply-chain";
 import { isResearchFixtureProduct } from "@/lib/contracts/product-collection";
+import { sheinDraftPreparationHref } from "@/lib/workbench/listing-navigation";
 import { ConsoleState } from "../console/console-page";
 
 function sourceLabel(productKey: string) {
@@ -65,7 +66,7 @@ function ScopedPreparations({ scope, initialPreparation,completionAvailable,sour
   return <ListingStagePage
     current="waiting"
     context={{ preparation: selected, mode: completionAvailable ? "local" : undefined }}
-    contentClassName="space-y-3" description="配置一次上传任务，资料缺失先补全；审核及应用后，明确继续原任务。" actions={<Button variant="outline" disabled={loading} onClick={() => {setLoading(true);setError(false);setDetail(undefined);setDetailID("");setReload(value => value + 1);}}>刷新</Button>}>
+    contentClassName="space-y-3" description="配置一次上传任务，资料缺失先补全；审核及应用后，明确继续原任务。" actions={<>{context.permissions.includes("workbench.collection.read")&&<Button asChild variant="outline"><Link href={sheinDraftPreparationHref} prefetch={false}>SHEIN 草稿准备</Link></Button>}<Button variant="outline" disabled={loading} onClick={() => {setLoading(true);setError(false);setDetail(undefined);setDetailID("");setReload(value => value + 1);}}>刷新</Button></>}>
     {sourceMaterialsAvailable && pendingSource?.targetPlatform==="product" && pendingSource.itemId ? <Button variant="outline" onClick={()=>setMaterialsID(pendingSource.itemId!)}>返回来源素材并核实</Button>:null}
     {materialsID && sourceMaterialsAvailable ? <SourceMaterialsPanel scope={scope} sourceId={materialsID} onClose={()=>setMaterialsID("")}/>:null}
     <ListingConfiguration>
