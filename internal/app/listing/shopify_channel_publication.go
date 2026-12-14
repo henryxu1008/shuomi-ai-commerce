@@ -17,7 +17,7 @@ import (
 type ShopifyChannelProvider interface {
 	Channel(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding) (storeapp.ShopifyChannelWindow, error)
 	Preview(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, string, shopify.Draft, []string) (storeapp.ShopifyChannelWindow, wire.ChannelPublicationObservation, error)
-	VerifyWrite(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, string, shopify.Draft, []string, storeapp.ShopifyChannelWindow) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error)
+	VerifyWrite(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, string, shopify.Draft, []string, storeapp.ShopifyChannelWindow, shopify.DeliveryProof) (storeapp.ShopifyChannelWriter, wire.ChannelPublicationObservation, error)
 	Read(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, string, wire.OnlineStorePublication) (wire.ChannelPublicationObservation, error)
 }
 
@@ -36,23 +36,25 @@ func NewShopifyChannelPublicationService(upload *UploadService, store ShopifyCha
 }
 
 type ShopifyChannelInput struct {
-	SourceID    string    `json:"sourceId"`
-	StoreID     string    `json:"storeId"`
-	ReceiptID   string    `json:"receiptId"`
-	PreviewHash string    `json:"previewHash,omitempty"`
-	ExpiresAt   time.Time `json:"expiresAt,omitempty,omitzero"`
+	Delivery    shopify.DeliveryProof `json:"delivery,omitzero"`
+	SourceID    string                `json:"sourceId"`
+	StoreID     string                `json:"storeId"`
+	ReceiptID   string                `json:"receiptId"`
+	PreviewHash string                `json:"previewHash,omitempty"`
+	ExpiresAt   time.Time             `json:"expiresAt,omitempty,omitzero"`
 }
 
 type ShopifyChannelPreview struct {
-	SourceID      string    `json:"sourceId"`
-	StoreID       string    `json:"storeId"`
-	ReceiptID     string    `json:"receiptId"`
-	ProductID     string    `json:"productId"`
-	PublicationID string    `json:"publicationId"`
-	Title         string    `json:"title"`
-	ShopDomain    string    `json:"shopDomain"`
-	PreviewHash   string    `json:"previewHash"`
-	ExpiresAt     time.Time `json:"expiresAt"`
+	Delivery      shopify.DeliveryProof `json:"delivery,omitzero"`
+	SourceID      string                `json:"sourceId"`
+	StoreID       string                `json:"storeId"`
+	ReceiptID     string                `json:"receiptId"`
+	ProductID     string                `json:"productId"`
+	PublicationID string                `json:"publicationId"`
+	Title         string                `json:"title"`
+	ShopDomain    string                `json:"shopDomain"`
+	PreviewHash   string                `json:"previewHash"`
+	ExpiresAt     time.Time             `json:"expiresAt"`
 }
 
 type ShopifyChannelResult struct {
@@ -92,6 +94,9 @@ func (s *ShopifyChannelPublicationService) Preview(ctx context.Context, scope co
 	if err != nil || observed.Active || observed.Published || observed.ProductID != original.receipt.Shopify.ID {
 		return ShopifyChannelPreview{}, record.ErrNotReady
 	}
+	if err := s.checkDelivery(ctx, original, window, in.Delivery); err != nil {
+		return ShopifyChannelPreview{}, err
+	}
 	domainReader, ok := s.Upload.dependencies.ShopifyStores.(interface {
 		ShopifyPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error)
 	})
@@ -113,10 +118,13 @@ func (s *ShopifyChannelPublicationService) Preview(ctx context.Context, scope co
 	}
 	return ShopifyChannelPreview{SourceID: in.SourceID, StoreID: in.StoreID, ReceiptID: in.ReceiptID, ProductID: original.receipt.Shopify.ID,
 		PublicationID: window.Channel.PublicationID, Title: draft.Title, ShopDomain: domain,
-		PreviewHash: shopifyChannelPreviewHash(original, window, until), ExpiresAt: until}, nil
+		Delivery: in.Delivery, PreviewHash: shopifyChannelPreviewHash(original, window, until, in.Delivery), ExpiresAt: until}, nil
 }
 
-func shopifyChannelPreviewHash(original shopifyChannelDraft, window storeapp.ShopifyChannelWindow, expires time.Time) string {
+func shopifyChannelPreviewHash(original shopifyChannelDraft, window storeapp.ShopifyChannelWindow, expires time.Time, delivery shopify.DeliveryProof) string {
+	if delivery != (shopify.DeliveryProof{}) {
+		return collection.Digest([]any{original.receipt, collection.Digest(original.target), window, expires.UTC(), delivery})
+	}
 	return collection.Digest([]any{original.receipt, collection.Digest(original.target), window, expires.UTC()})
 }
 
@@ -133,7 +141,7 @@ func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope co
 
 	if command, e := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, scope, submission.ShopifyChannelRequestKey(key)); e == nil {
 		if command.Kind != submission.ShopifyRequestKind || command.ShopifyChannel == nil || command.ShopifyChannel.RequestKey != key ||
-			command.ShopifyChannel.PreviewHash != in.PreviewHash || !command.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
+			command.ShopifyChannel.Delivery != in.Delivery || command.ShopifyChannel.PreviewHash != in.PreviewHash || !command.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
 			command.ShopifyChannel.DraftReceiptID != original.receipt.ID || command.RecordHash != collection.Digest(original.target) {
 			return ShopifyChannelResult{}, record.ErrConflict
 		}
@@ -157,7 +165,7 @@ func (s *ShopifyChannelPublicationService) Confirm(ctx context.Context, scope co
 	if err != nil {
 		return ShopifyChannelResult{}, err
 	}
-	confirmation, err := submission.PrepareShopifyChannelConfirmation(ctx, proof, original.target, original.receipt, window.Channel.PublicationID, window.Channel.ChannelID, in.PreviewHash, in.ExpiresAt, now)
+	confirmation, err := submission.PrepareShopifyChannelConfirmation(ctx, proof, original.target, original.receipt, window.Channel.PublicationID, window.Channel.ChannelID, in.PreviewHash, in.ExpiresAt, now, in.Delivery)
 	if err != nil {
 		return ShopifyChannelResult{}, err
 	}
@@ -201,7 +209,7 @@ func (s *ShopifyChannelPublicationService) confirmationWindow(ctx context.Contex
 	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
 	window, err := s.Store.Channel(ctx, subject, original.target.Merchant)
 	if err != nil || !now.Before(in.ExpiresAt) || in.ExpiresAt.After(now.Add(5*time.Minute)) ||
-		in.ExpiresAt.After(window.ClosesAt) || shopifyChannelPreviewHash(original, window, in.ExpiresAt) != in.PreviewHash {
+		in.ExpiresAt.After(window.ClosesAt) || shopifyChannelPreviewHash(original, window, in.ExpiresAt, in.Delivery) != in.PreviewHash {
 		return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
 	}
 	if original.target.Shopify != nil && original.target.Shopify.InitialInventory != nil {
@@ -213,6 +221,9 @@ func (s *ShopifyChannelPublicationService) confirmationWindow(ctx context.Contex
 		if e != nil || check != window || observed.Active || observed.Published || observed.ProductID != original.receipt.Shopify.ID || !s.now().Before(in.ExpiresAt) {
 			return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
 		}
+	}
+	if err := s.checkDelivery(ctx, original, window, in.Delivery); err != nil || !s.now().Before(in.ExpiresAt) {
+		return storeapp.ShopifyChannelWindow{}, record.ErrNotReady
 	}
 	return window, nil
 }
@@ -307,7 +318,7 @@ func (s *ShopifyChannelPublicationService) readOriginalChannelRequest(ctx contex
 		return request, submission.OfficialIntent{}, err
 	}
 	if request.Kind != submission.ShopifyRequestKind || request.ShopifyChannel == nil || request.ShopifyChannel.RequestKey != key ||
-		request.ShopifyChannel.PreviewHash != in.PreviewHash || !request.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
+		request.ShopifyChannel.Delivery != in.Delivery || request.ShopifyChannel.PreviewHash != in.PreviewHash || !request.ShopifyChannel.ConfirmationUntil.Equal(in.ExpiresAt) ||
 		request.ShopifyChannel.DraftReceiptID != original.receipt.ID || request.RecordHash != collection.Digest(original.target) {
 		return request, submission.OfficialIntent{}, record.ErrConflict
 	}

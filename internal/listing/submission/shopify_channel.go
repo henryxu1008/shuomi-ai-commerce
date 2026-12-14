@@ -10,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
@@ -23,6 +24,7 @@ const (
 )
 
 type ShopifyChannelIntent struct {
+	Delivery            shopify.DeliveryProof   `json:"delivery,omitzero"`
 	DraftReceiptID      string                  `json:"draftReceiptId"`
 	DraftHash           string                  `json:"draftHash"`
 	ProductID           string                  `json:"productId"`
@@ -131,7 +133,7 @@ func shopifyChannelPayloadFingerprint(value OfficialIntent) string {
 
 func validateShopifyChannelIntent(v OfficialIntent) error {
 	p := v.ShopifyChannel
-	if p == nil || !v.Binding.ValidShopifyApplication() || !collection.ValidID(p.DraftReceiptID) ||
+	if p == nil || p.Delivery != (shopify.DeliveryProof{}) && !p.Delivery.Valid() || !v.Binding.ValidShopifyApplication() || !collection.ValidID(p.DraftReceiptID) ||
 		!isExecutionDigest(p.DraftHash) || !isExecutionDigest(p.PreviewHash) || !shopifyNumericGID(p.ChannelID, "Channel") ||
 		!p.ConfirmationUntil.After(v.CreatedAt) || p.ConfirmationUntil.After(v.CreatedAt.Add(5*time.Minute)) ||
 		v.Amazon != nil || v.Shelf != nil || v.Image != nil || v.TikTok != nil || v.Walmart != nil ||
@@ -178,7 +180,7 @@ func validateShopifyChannelIntent(v OfficialIntent) error {
 	return nil
 }
 
-func PrepareShopifyChannelConfirmation(ctx context.Context, proof preparation.AuthorizedSource, saved record.TargetRecord, original OfficialReceipt, publicationID, channelID, previewHash string, until, now time.Time) (OfficialIntentCommit, error) {
+func PrepareShopifyChannelConfirmation(ctx context.Context, proof preparation.AuthorizedSource, saved record.TargetRecord, original OfficialReceipt, publicationID, channelID, previewHash string, until, now time.Time, delivery shopify.DeliveryProof) (OfficialIntentCommit, error) {
 	owner, source, _, err := proof.Read(ctx)
 	if err != nil || ValidateOfficialReceipt(original) != nil || original.Owner != owner || original.Shopify == nil || original.Shopify.Status != "DRAFT" ||
 		source != saved.Source || original.RecordID != saved.ID || original.Binding != saved.Merchant ||
@@ -192,7 +194,7 @@ func PrepareShopifyChannelConfirmation(ctx context.Context, proof preparation.Au
 	body := OfficialIntent{Key: target.SubjectID, Owner: owner, Kind: ShopifyReleaseKind, RecordID: saved.ID, RecordHash: collection.Digest(saved),
 		Source: source, Target: target, Binding: saved.Merchant, CreatedAt: now.UTC().Truncate(time.Microsecond), ShopifyChannel: &ShopifyChannelIntent{
 			DraftReceiptID: original.ID, DraftHash: collection.Digest(original), ProductID: original.Shopify.ID, PublicationID: publicationID,
-			ChannelID: channelID, PreviewHash: previewHash, ConfirmationUntil: until.UTC().Truncate(time.Microsecond),
+			Delivery: delivery, ChannelID: channelID, PreviewHash: previewHash, ConfirmationUntil: until.UTC().Truncate(time.Microsecond),
 		}}
 	return sealShopifyChannelIntent(proof, body)
 }

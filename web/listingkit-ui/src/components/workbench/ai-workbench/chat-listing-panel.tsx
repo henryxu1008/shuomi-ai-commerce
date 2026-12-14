@@ -1,4 +1,5 @@
 "use client";
+import {ShopifyDelivery,DeliverySummary,type DeliveryProof} from "./shopify-delivery";
 
 import {useEffect,useRef,useState} from "react";
 import Link from "next/link";
@@ -291,9 +292,9 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       storeId:store.id,sourceIds:[source.source.id],rule:"standard",publicationMode:"platform_draft"});
   }
 
-  async function prepareChannel() {
+  async function prepareChannel(delivery?:DeliveryProof) {
     if (!source || !store || !savedDraft?.receiptId) return;
-    const value = await previewShopifyChannel(scope,{sourceId:source.source.id,storeId:store.id,receiptId:savedDraft.receiptId});
+    const value = await previewShopifyChannel(scope,{sourceId:source.source.id,storeId:store.id,receiptId:savedDraft.receiptId,delivery});
     if (value.productId!==savedDraft.shopify?.id) throw new Error("product");
     setPreview(value);
   }
@@ -304,11 +305,11 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     if (saved && (saved.sourceId!==sourceId || saved.storeId!==storeId || saved.receiptId!==receiptId ||
       saved.productId!==productId || saved.publicationId!==publicationId)) throw new Error("publication");
     const retained=saved?.previewHash===previewHash && saved.expiresAt===expiresAt ? refs.release : undefined;
-    const release=retained ?? {key:crypto.randomUUID(),preview:{sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId}};
+    const release=retained ?? {key:crypto.randomUUID(),preview:{sourceId,storeId,receiptId,previewHash,expiresAt,productId,publicationId,...(value.delivery?{delivery:value.delivery}:{})}};
     if (!retained && !await remember({...refs,release})) return;
     const v=release.preview;
     setStatus(undefined);
-    const result = await confirmShopifyChannel(scope,{sourceId:v.sourceId,storeId:v.storeId,receiptId:v.receiptId,previewHash:v.previewHash,expiresAt:v.expiresAt},release.key);
+    const result = await confirmShopifyChannel(scope,{sourceId:v.sourceId,storeId:v.storeId,receiptId:v.receiptId,previewHash:v.previewHash,expiresAt:v.expiresAt,...(v.delivery?{delivery:v.delivery}:{})},release.key);
     if (result.productId!==v.productId || result.publicationId!==v.publicationId) throw new Error("publication");
     setPreview(undefined);setMissingRelease(undefined);setLookup({key:lookupKey,channel:result});
   }
@@ -408,9 +409,9 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         target={savedTarget} channel={channel} awaitingPublish={!!release||!!current?.unavailable} loading={!current}
         busy={busy} refresh={()=>void run(checkStatus)}/> : null}
       {!statusDenied && originalDraft && ((checkedDraft??savedDraft)?.shopifyInventory?.verified || !(checkedDraft??savedDraft)?.shopifyInventory&&!savedTarget?.shopify.initialInventory) && source && store && !release && current && !current.unavailable && !channel && !preview ?
-        <Button disabled={busy || !canSubmit} onClick={()=>void run(prepareChannel)}>核对发布信息</Button> : null}
+        <ShopifyDelivery key={authorizationKey+savedDraft.receiptId} scope={scope} disabled={busy||!canSubmit} draft={{sourceId:source.source.id,storeId:store.id,receiptId:savedDraft.receiptId!}} onReady={delivery=>void run(()=>prepareChannel(delivery))}/> : null}
       {!statusDenied && preview && !refs.release && current && !current.unavailable && !channel ? <div className="grid gap-2 rounded border p-3">
-        <p>{preview.title} · {preview.shopDomain} · 在线商店</p>
+        <DeliverySummary proof={preview.delivery}/><p>{preview.title} · {preview.shopDomain} · 在线商店</p>
         <p>确认后，商品将发布到这家店铺的在线商店。</p>
         <div className="flex flex-wrap gap-2"><Button disabled={busy || !canSubmit} onClick={()=>void confirmPublication(preview)}>确认发布到在线商店</Button>
         <Button variant="outline" disabled={busy} onClick={()=>setPreview(undefined)}>保留草稿</Button></div>

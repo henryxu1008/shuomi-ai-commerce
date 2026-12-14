@@ -40,6 +40,13 @@ func (a *ShopifyConnections) checkChannelPairing(ctx context.Context, pairing st
 	if pairing.StateDigest == shopifyDigestOf(state) {
 		return nil, nil
 	}
+	if pairing.DeliveryConsent() {
+		window := a.channelPairingWindow(ctx, pairing, domain, time.Now())
+		if window == nil || window.DeliveryVersion != 1 || pairing.StateDigest != deliveryPairingDigest(pairing, state, *window) {
+			return nil, storecenter.ErrVersionConflict
+		}
+		return window, nil
+	}
 	if pairing.InventoryConsent() {
 		var window *ShopifyChannelWindow
 		if pairing.ChannelConsent() {
@@ -66,5 +73,11 @@ func inventoryPairingDigest(row storecenter.ShopifyPairing, state string, window
 		prefix = storecenter.ShopifyCombinedPairingPrefix
 	}
 	digest := collection.Digest([]any{prefix, row.Key(), row.ActorID, row.MemberID, row.AppID, state, wire.InventoryScopes(window != nil), window})
+	return prefix + digest[:60]
+}
+
+func deliveryPairingDigest(row storecenter.ShopifyPairing, state string, window ShopifyChannelWindow) string {
+	const prefix = storecenter.ShopifyDeliveryPairingPrefix
+	digest := collection.Digest([]any{prefix, row.Key(), row.ActorID, row.MemberID, row.AppID, state, wire.DeliveryPairingScopes(), window})
 	return prefix + digest[:60]
 }

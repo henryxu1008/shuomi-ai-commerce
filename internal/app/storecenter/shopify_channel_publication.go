@@ -16,6 +16,8 @@ import (
 // development-store window, independently of existing draft authorization.
 type ShopifyChannelWindow struct {
 	// Store owner attests exclusive control of inventory, locations, transactions and existing writers throughout this window.
+	// Version 1 additionally attests exclusive control over markets, shipping profiles and collection sources.
+	DeliveryVersion                                int `json:",omitempty"`
 	InventoryVersion                               int `json:",omitempty"`
 	Subject                                        storecenter.ProductExecutionSubject
 	StoreID, ShopID, ApplicationID, InstallationID string
@@ -47,7 +49,7 @@ func (w ShopifyChannelWindow) allows(subject storecenter.ProductExecutionSubject
 
 func (w ShopifyChannelWindow) active(now time.Time) bool {
 	decoded, hashErr := hex.DecodeString(w.WritersDigest)
-	return hashErr == nil && len(decoded) == 32 && authidentity.IsBoundedIdentifier(w.AttestationID) &&
+	return (w.DeliveryVersion == 0 || w.DeliveryVersion == 1 && w.InventoryVersion == 1) && hashErr == nil && len(decoded) == 32 && authidentity.IsBoundedIdentifier(w.AttestationID) &&
 		!w.OpensAt.IsZero() && !now.Before(w.OpensAt) && now.Before(w.ClosesAt)
 }
 
@@ -91,7 +93,7 @@ func (a ShopifyChannelAccess) Preview(ctx context.Context, subject storecenter.P
 	return window, observation, nil
 }
 
-func (a ShopifyChannelAccess) VerifyWrite(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, productID string, draft shopify.Draft, imageHashes []string, window ShopifyChannelWindow) (ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
+func (a ShopifyChannelAccess) VerifyWrite(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, productID string, draft shopify.Draft, imageHashes []string, window ShopifyChannelWindow, delivery shopify.DeliveryProof) (ShopifyChannelWriter, wire.ChannelPublicationObservation, error) {
 	value, current, err := a.material(ctx, subject, expected)
 	if err != nil || current != window {
 		return nil, wire.ChannelPublicationObservation{}, ErrProductAccessChanged
@@ -104,6 +106,9 @@ func (a ShopifyChannelAccess) VerifyWrite(ctx context.Context, subject storecent
 	if err := a.verifyChannelDraft(ctx, subject, expected, value, window, token.Value, productID, draft, imageHashes); err != nil {
 		return nil, wire.ChannelPublicationObservation{}, err
 	}
+	if err := a.verifyDelivery(ctx, subject, expected, window, productID, draft, delivery); err != nil {
+		return nil, wire.ChannelPublicationObservation{}, err
+	}
 	writer, observation, err := app.Admin.PrepareGuardedChannelWrite(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, productID, window.Channel)
 	if err != nil {
 		return nil, wire.ChannelPublicationObservation{}, err
@@ -112,6 +117,10 @@ func (a ShopifyChannelAccess) VerifyWrite(ctx context.Context, subject storecent
 		return nil, wire.ChannelPublicationObservation{}, ErrProductAccessChanged
 	}
 	checkWindow := func(ctx context.Context) error {
+		if window.DeliveryVersion == 1 {
+			_, err := a.deliveryMaterial(ctx, subject, expected, window, false)
+			return err
+		}
 		_, current, err := a.material(ctx, subject, expected)
 		if err != nil || current != window {
 			return ErrProductAccessChanged

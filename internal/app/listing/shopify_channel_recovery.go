@@ -107,8 +107,11 @@ func (s *ShopifyChannelPublicationService) PreviewRecovery(ctx context.Context, 
 	if !until.After(now) {
 		return ShopifyChannelPreview{}, record.ErrNotReady
 	}
-	base := shopifyChannelPreviewHash(state.original, window, until)
-	return ShopifyChannelPreview{SourceID: origin.SourceID, StoreID: origin.StoreID, ReceiptID: origin.ReceiptID,
+	if err := s.checkDelivery(ctx, state.original, window, p.Delivery); err != nil {
+		return ShopifyChannelPreview{}, err
+	}
+	base := shopifyChannelPreviewHash(state.original, window, until, p.Delivery)
+	return ShopifyChannelPreview{Delivery: p.Delivery, SourceID: origin.SourceID, StoreID: origin.StoreID, ReceiptID: origin.ReceiptID,
 		ProductID: p.ProductID, PublicationID: p.PublicationID, Title: draft.Title, ShopDomain: window.Domain, ExpiresAt: until,
 		PreviewHash: shopifyRecoveryPreviewHash(base, state.root, collection.Digest(state.alias), state.previous.AttemptID)}, nil
 }
@@ -141,12 +144,15 @@ func (s *ShopifyChannelPublicationService) ConfirmRecovery(ctx context.Context, 
 	now := s.now().UTC()
 	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
 	window, err := s.Store.Channel(ctx, subject, state.root.Binding)
-	base := shopifyChannelPreviewHash(state.original, window, input.ExpiresAt)
+	base := shopifyChannelPreviewHash(state.original, window, input.ExpiresAt, state.root.ShopifyChannel.Delivery)
 	p := state.root.ShopifyChannel
 	if err != nil || !now.Before(input.ExpiresAt) || input.ExpiresAt.After(now.Add(5*time.Minute)) ||
 		input.ExpiresAt.After(window.ClosesAt) || window.Channel.PublicationID != p.PublicationID || window.Channel.ChannelID != p.ChannelID ||
 		shopifyRecoveryPreviewHash(base, state.root, collection.Digest(state.alias), state.previous.AttemptID) != input.PreviewHash {
 		return ShopifyChannelResult{}, record.ErrNotReady
+	}
+	if e := s.checkDelivery(ctx, state.original, window, p.Delivery); e != nil {
+		return ShopifyChannelResult{}, e
 	}
 	if successor.Key == "" {
 		activation, err := s.readActivation(ctx, state.root)

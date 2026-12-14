@@ -13,7 +13,9 @@ const createInventoryDraftQuery = `mutation CreateShopifyDraft($input: ProductSe
  }
 }`
 const checkInventoryQuery = `query InitialInventory($id:ID!,$location:ID!){
- product(id:$id) {
+ product(id:$id) {` + initialInventoryFields + `}}
+`
+const initialInventoryFields = `
  id status metafield(namespace:"$app",key:"product_upload_source"){value}
  variants(first:31){pageInfo{hasNextPage} nodes{
  id sku selectedOptions{name value} inventoryPolicy
@@ -21,8 +23,7 @@ const checkInventoryQuery = `query InitialInventory($id:ID!,$location:ID!){
  isActive location {id} quantities(names:["available"]){name quantity}
  } }
  }}
- }
-}`
+`
 
 type InventoryIdentity struct{ VariantID, ItemID string }
 type InventoryObservation struct {
@@ -40,9 +41,10 @@ type inventoryVariant struct {
 	Options []DraftMediaOption `json:"selectedOptions"`
 	Policy  string             `json:"inventoryPolicy"`
 	Item    struct {
-		ID      string `json:"id"`
-		Tracked *bool  `json:"tracked"`
-		Level   struct {
+		ID               string `json:"id"`
+		Tracked          *bool  `json:"tracked"`
+		RequiresShipping *bool  `json:"requiresShipping"`
+		Level            struct {
 			Active     *bool            `json:"isActive"`
 			Location   channelID        `json:"location"`
 			Quantities []remoteQuantity `json:"quantities"`

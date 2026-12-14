@@ -34,6 +34,20 @@ func TestShopifyChannelPairingBindsOriginalConsentAndRejectsDowngrade(t *testing
 		}
 		return current, nil
 	}}}
+	t.Run("delivery requires separate purpose and exclusive window", func(t *testing.T) {
+		current.InventoryVersion = 1
+		current.DeliveryVersion = 1
+		defer func() { current = window }()
+		row.StateDigest = inventoryPairingDigest(row, state, &current)
+		require.False(t, row.DeliveryConsent())
+		row.StateDigest = deliveryPairingDigest(row, state, current)
+		require.True(t, row.InventoryConsent() && row.ChannelConsent() && row.DeliveryConsent())
+		_, err := connections.checkChannelPairing(ctx, row, state, current.Domain)
+		require.NoError(t, err)
+		current.DeliveryVersion = 0
+		_, err = connections.checkChannelPairing(ctx, row, state, current.Domain)
+		require.Error(t, err)
+	})
 	for _, combined := range []bool{false, true} {
 		var selected *ShopifyChannelWindow
 		if combined {

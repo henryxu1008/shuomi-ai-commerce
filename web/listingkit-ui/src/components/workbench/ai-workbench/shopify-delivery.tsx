@@ -1,0 +1,103 @@
+"use client";
+
+import {useEffect,useRef,useState} from "react";
+import type {z} from "zod";
+import {CheckCircle2,MapPin,Truck} from "lucide-react";
+import {Button} from "@/components/ui/button";
+import {Select} from "@/components/ui/select";
+import {readShopifyDelivery,type SupplyScope} from "@/lib/api/supply-chain";
+import type {deliveryProof,deliveryView,shopifyChannelBase} from "@/lib/contracts/shopify-channel";
+
+export type DeliveryProof=z.infer<typeof deliveryProof>;
+type View=z.infer<typeof deliveryView>;
+type Destination=Pick<DeliveryProof,"marketId"|"country">;
+
+const guidance:Record<string,string>={
+  delivery_access:"请店主在连接店铺时授权配送检查，并确认店铺服务有效。",
+  market_model:"当前店铺的配送设置暂不支持自动核对。请在 Shopify 后台查看配送方式。",
+  market_unclear:"无法确定买家适用的唯一市场，请在 Shopify 核对销售区域和市场继承设置。",
+  shipping_off:"该市场没有启用配送，请先在 Shopify 后台设置。",
+  rules_incomplete:"未能读全配送规则。请稍后重查，或在 Shopify 核对运费选项。",
+  rate_incomplete:"运费条件未能覆盖所有金额，请核对运费币种、分段和计价方式。",
+  other_shipping:"其他应用的配送规则尚未核实，请核对店铺的配送设置。",
+  stock_unverified:"缺少原发货地点或规格的库存凭据，暂时无法核实。",
+  membership_unverified:"无法确认商品所属系列，请核对系列的商品范围。",
+  location_unavailable:"该地点暂不能处理在线订单，请核对地点状态。",
+  no_stock:"该地点没有可售库存。",
+  stock_changed:"库存或追踪设置已变化，请重新核对。",
+  origin_missing:"未找到从此地点发往目标市场的规则。请在 Shopify 核对发货地点。",
+  collection_missing:"此规格还未纳入适用运费的商品系列。",
+};
+function explain(reason?:string){return guidance[reason??""]??"暂时无法核实，请重新检查。"}
+const region=new Intl.DisplayNames(["zh-Hans"],{type:"region"});
+export function DeliverySummary({proof}:{proof?:DeliveryProof}){
+  if(!proof)return null;
+  return <p className="flex items-center gap-2 text-sm"><CheckCircle2 size={16} aria-hidden/>{region.of(proof.country)} · 各规格已匹配配送规则，结账运费以店面为准。</p>;
+}
+
+export function ShopifyDelivery({scope,draft,disabled,onReady}:{
+  scope:SupplyScope; draft:z.infer<typeof shopifyChannelBase>;disabled:boolean;
+  onReady:(proof?:DeliveryProof)=>void;
+}){
+  const [view,setView]=useState<View>();
+  const [selection,setSelection]=useState<Destination>();
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const current=useRef<AbortController|null>(null);
+  useEffect(()=>()=>current.current?.abort(),[]);
+  async function read(destination?:Destination){
+    if(disabled||current.current)return;
+    const controller=new AbortController();
+    current.current=controller;
+    setSelection(destination);setBusy(true);setFailed(false);
+    try{
+      const result=await readShopifyDelivery(scope,{...draft,destination},controller.signal);
+      if(controller.signal.aborted)return;
+      if(!result.enabled){setView(undefined);onReady();return}
+      setView(result);
+    }catch{if(!controller.signal.aborted)setFailed(true)}
+    finally{if(!controller.signal.aborted){setBusy(false);current.current=null}}
+  }
+  if(!view&&!failed)return <Button disabled={disabled||busy} onClick={()=>void read()}>{busy?"正在读取配送设置…":"核对发布信息"}</Button>;
+  const choices=view?.markets?.flatMap(m=>m.countries.map(country=>({marketId:m.id,name:m.name,country})))??[];
+  const index=choices.findIndex(v=>v.marketId===selection?.marketId&&v.country===selection?.country);
+  const check=!failed&&!busy&&index>=0?view?.check:undefined;
+  const ready=check?.status==="matched"&&check.rows.every(r=>r.status==="matched")&&check.digest&&!view?.reason;
+  return <section aria-label="目标市场与配送检查" className="min-w-0 space-y-3 rounded-xl border bg-muted/20 p-4 text-sm [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="flex items-center gap-2"><Truck size={18} aria-hidden/>配送检查</strong>
+      {view?.location?<span className="flex items-center gap-1 text-muted-foreground"><MapPin size={14} aria-hidden/>从 {view.location} 发货</span>:null}
+    </div>
+    {choices.length?<label className="grid gap-1.5">目标市场和收货地区
+      <Select disabled={disabled||busy} value={index<0?"":String(index)} onChange={e=>{
+        const choice=choices[Number(e.target.value)];
+        if(choice)void read({marketId:choice.marketId,country:choice.country});
+      }}>
+        <option value="" disabled>选择买家的收货地区</option>
+        {choices.map((c,i)=><option key={i} value={String(i)}>{c.name} · {region.of(c.country)}</option>)}
+      </Select>
+    </label>:null}
+    {failed?<p role="alert">未能完成配送检查。请确认店铺授权、服务期和发布时段后重查。</p>:null}
+    <div role="status" aria-live="polite" className="space-y-2">
+      {busy?"正在逐项核对库存与运费…":check?<><p className="font-medium">{ready?"所有规格均已匹配配送规则":check.status==="blocked"?"需要先处理以下问题":"尚不能确认配送条件"}</p>
+        {check.reason?<p>{explain(check.reason)}</p>:null}
+        <ul className="divide-y rounded-lg border bg-background px-3">
+          {check.rows.map(row=>{
+            const group=check.groups?.find(g=>g.id===row.groupId);
+            return <li key={row.sku} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
+              <span className="font-medium">{row.sku}</span>
+              <span>{row.available===null?"库存待核实":"可售 "+row.available}</span>
+              <span className="basis-full text-muted-foreground">{row.status==="matched"?group?.option??"规则匹配":row.reason===check.reason?"待核实":explain(row.reason)}</span>
+            </li>;
+          })}
+        </ul>
+        {check.groups?.map(g=><p key={g.id}>{g.option} · {g.rates.map(r=>(r.max||r.min!=="0"?r.min+"–"+(r.max??"以上")+" 订单金额，":"")+r.currency+" "+r.price).join(" / ")}{g.freeOver?"，满 "+g.freeOver+" 免邮":""}</p>)}
+        <p className="text-xs text-muted-foreground">{view?.checkedAt?new Date(view.checkedAt).toLocaleTimeString("zh-CN")+" 核对 · ":""}仅核对配送设置，尚未测试加购和结账。</p>
+      </>:!failed&&view?.reason?explain(view.reason):null}
+    </div>
+    <div className="flex flex-wrap gap-2">
+      {ready&&check?.digest?<Button disabled={disabled||busy} onClick={()=>onReady({...check.destination,digest:check.digest!,version:1})}>继续核对发布信息</Button>:null}
+      <Button variant="outline" disabled={disabled||busy} onClick={()=>void read(selection)}>重新检查</Button>
+    </div>
+  </section>
+}

@@ -27,6 +27,8 @@ const (
 	ProductPurposeImage             = "supply_image_transform"
 	ProductPurposeStatus            = "product_status"
 	ProductPurposeShelfOn           = "product_shelf_on"
+	ProductPurposeShopifyDelivery   = "shopify_delivery_check"
+	ProductPurposeShopifyRepair     = "shopify_delivery_repair"
 	ProductPurposeShopifyChannel    = "shopify_channel_publish"
 	ProductPurposeListingTarget     = "listing_target"
 	ProductPurposePlannedUpload     = "listing_planned_upload"
@@ -418,7 +420,7 @@ func (r *MemberScopedStoreRepository) ReadShopifyInventoryExecution(ctx context.
 		return ProductExecutionMaterial{}, ErrNotFound
 	}
 	switch subject.Purpose {
-	case ProductPurposeListingTarget, ProductPurposePlannedUpload, ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead, ProductPurposeShopifyChannel:
+	case ProductPurposeListingTarget, ProductPurposePlannedUpload, ProductPurposeShopifyDraftWrite, ProductPurposeShopifyDraftRead, ProductPurposeShopifyChannel, ProductPurposeShopifyDelivery, ProductPurposeShopifyRepair:
 	default:
 		return ProductExecutionMaterial{}, ErrNotFound
 	}
@@ -431,5 +433,14 @@ func (r *MemberScopedStoreRepository) ReadShopifyInventoryExecution(ctx context.
 func confirmedInventoryPurpose(tx *gorm.DB, b ShopifyBinding, purpose string) bool {
 	var pairs []ShopifyPairing
 	err := tx.Select("state_digest").Where("organization_id=? AND store_id=? AND shop_key=? AND app_id=? AND generation=? AND state='confirmed'", b.OrganizationID, b.StoreID, b.ShopKey, b.AppID, b.Generation).Limit(2).Find(&pairs).Error
-	return err == nil && len(pairs) == 1 && pairs[0].InventoryConsent() && (purpose != ProductPurposeShopifyChannel || pairs[0].ChannelConsent())
+	if err != nil || len(pairs) != 1 || !pairs[0].InventoryConsent() {
+		return false
+	}
+	switch purpose {
+	case ProductPurposeShopifyDelivery, ProductPurposeShopifyRepair:
+		return pairs[0].DeliveryConsent()
+	case ProductPurposeShopifyChannel:
+		return pairs[0].ChannelConsent()
+	}
+	return true
 }

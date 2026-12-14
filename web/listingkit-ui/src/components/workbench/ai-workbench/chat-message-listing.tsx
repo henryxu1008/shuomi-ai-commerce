@@ -1,4 +1,5 @@
 "use client";
+import {ShopifyDelivery,DeliverySummary} from "./shopify-delivery";
 
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {z} from "zod";
@@ -413,17 +414,19 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{draftAttempt==="not_sent"?"原草稿未发送。":draftAttempt==="failed_definitive"?"草稿创建失败，请核对商品资料。":draftAttempt==="cancelled"?"草稿创建已取消。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
         {hasResult ? <ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
           channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/> : null}
-        {originalDraft&&(originalDraft.shopifyInventory?.verified||!originalDraft.shopifyInventory&&!target?.shopify.initialInventory)&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<Button disabled={locked} onClick={()=>void run(async signal=>{
-          const value=await previewShopifyChannel(scope,{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!},signal);
+        {originalDraft&&(originalDraft.shopifyInventory?.verified||!originalDraft.shopifyInventory&&!target?.shopify.initialInventory)&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<ShopifyDelivery key={authorizationKey+originalDraft.receiptId} scope={scope} disabled={locked}
+          draft={{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!}}
+          onReady={delivery=>void run(async signal=>{
+          const value=await previewShopifyChannel(scope,{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!,delivery},signal);
           if (value.productId!==originalDraft.shopify?.id) throw new Error("changed draft");
           setChannelPreview(value);
-        })}>核对发布信息</Button>:null}
+        })}/>:null}
         {channelPreview&&!staged("publish")?<div className="space-y-3 rounded border p-4">
-          <p>{channelPreview.title} · {channelPreview.shopDomain} · 在线商店</p>
+          <DeliverySummary proof={channelPreview.delivery}/><p>{channelPreview.title} · {channelPreview.shopDomain} · 在线商店</p>
           <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
             const {sourceId,storeId,receiptId,previewHash,expiresAt}=channelPreview;
             setChannelPreview(undefined);
-            return save("publish",{sourceId,storeId,receiptId,previewHash,expiresAt},signal);
+            return save("publish",{sourceId,storeId,receiptId,previewHash,expiresAt,...(channelPreview.delivery?{delivery:channelPreview.delivery}:{})},signal);
           })}>确认发布到在线商店</Button>
           <Button variant="outline" disabled={busy} onClick={()=>setChannelPreview(undefined)}>保留草稿</Button>
         </div>:null}
