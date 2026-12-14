@@ -45,10 +45,11 @@ type Props = {
   imagesAvailable?:boolean; changedProduct?:{itemId:string};
   reveal?:Ref<RevealChatListing>; externalTrigger?:boolean;
   scope:SupplyScope;conversationId:string;authorizationKey:string;enabled:boolean;
+  onRecheckOpened?:(messageId:string)=>void;
   onListingChange?:(listing?:{title:string;publishedItemId?:string})=>void;titleTasks:readonly TaskLink[];beginSelection?:()=>()=>boolean;onPrepareTitle?: (subject:AITaskSubject)=>void;
 };
 
-export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,externalTrigger,scope,conversationId,authorizationKey,enabled,titleTasks,beginSelection,onPrepareTitle,onListingChange}:Props) {
+export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,externalTrigger,scope,conversationId,authorizationKey,enabled,titleTasks,beginSelection,onPrepareTitle,onListingChange,onRecheckOpened}:Props) {
   const context = useWorkbenchContext();
   const router = useRouter();
   const key = JSON.stringify(["chat-listing",scope.organizationId,scope.userId,context.effectiveMemberId,conversationId]);
@@ -532,6 +533,11 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
       {refs.planId && !originalDraft && !release && !checkingDraft && !editing ? <UploadPlanPanel chat scope={scope} storePlatform="shopify" storeName={store?.name}
         planId={refs.planId} reload={refresh} command={command} blocked={blocked} canSubmit={canSubmit}
         onOpen={()=>undefined} onLoaded={()=>undefined}
+        onRecheck={onRecheckOpened && source?.adopted && !statusDenied && !savedDraft?.shopifyAttemptId ? plan=>void run(async()=>{
+          const result=await requestAIWorkbench({route:"listing-recheck",method:"POST",path:referencePath+"/recheck",scope,
+            body:{planId:plan.id,revision:plan.revision}});
+          onRecheckOpened(result.messageId);
+        }) : undefined}
         onItem={()=>router.push(listingStageHref("missing",listingContext))}
         onOperation={operation=>router.push(listingStageHref("waiting",{...listingContext,operation}))}
         onReview={(_,operation)=>router.push(listingStageHref("review",{...listingContext,operation}))}/> : null}

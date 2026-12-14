@@ -270,7 +270,7 @@ const projectPlanJob=z.strictObject({
  id,requirement:z.string().min(1).max(8192),state:z.enum(["PROCESSING","COMPLETE","NOT_SENT","INPUT_LIMIT","INVALID","UNKNOWN"]),draft:projectPlanDraft.optional(),
 }).refine(value=>(value.state==="COMPLETE")===Boolean(value.draft));
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
-export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" |
+export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" | "listing-recheck" | "message-listing-confirm-content-main" |
   "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
   "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" |
   "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
@@ -337,6 +337,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       return null;
     }
     if (path.length === 4 && path[3] === "listing") return method === "GET" ? "listing-reference-read" : method === "PATCH" ? "listing-reference-save" : null;
+    if (path.length === 5 && path[3] === "listing" && path[4] === "recheck" && method === "POST") return "listing-recheck";
     if (path[3] === "own-product-intakes") {
       if (path.length === 4 && method === "POST") return "own-intake-open";
       if (!isAcquisitionUUID(path[4] ?? "")) return null;
@@ -346,6 +347,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     }
     if (path[3] === "listing" && path[4] === "messages" && isAcquisitionUUID(path[5] ?? "")) {
       if (path.length === 6) return method === "GET" ? "message-listing-read" : method === "POST" ? "message-listing-bind" : null;
+      if (path.length === 7 && method === "POST" && path[6] === "confirm-content-main") return "message-listing-confirm-content-main";
       if (path.length === 7 && method === "POST" && path[6] === "target-check") return "message-listing-target-check";
       if (path.length === 7 && method === "POST" && path[6] === "target") return "message-listing-target-save";
       if (path.length === 7 && method === "POST" && (path[6] === "continue-publication" || path[6] === "continue-draft")) return "message-listing-continue";
@@ -420,6 +422,8 @@ export const aiResponseSchemas = {
     "conversation-metadata": z.object({ conversation }),
     "listing-reference-read": chatListingReferenceVersion,
     "listing-reference-save": chatListingReferenceVersion,
+    "listing-recheck": z.strictObject({messageId:z.uuid()}),
+    "message-listing-confirm-content-main": messageListingView,
     "message-listing-read": messageListingView,
     "own-intake-open": ownIntakeView,
     "own-intake-read": ownIntakeView,

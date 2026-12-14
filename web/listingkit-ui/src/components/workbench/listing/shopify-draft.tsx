@@ -36,7 +36,7 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
@@ -49,6 +49,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  imagesAvailable?: boolean;
  inventoryRevision?: number;
  rulesRevision?: number;
+ requiredMainImageId?: string;
 } & (
  {previewOnly:true;existing:ShopifySupplyTarget;command?:never} |
  {previewOnly?:false;existing?:ShopifySupplyTarget;command:Pick<ListingCommandState,"execute"|"busy">}
@@ -135,7 +136,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  });
  const suggested=Array.from(new Set(originals.sort((a,b)=>Number(b.role==="main")-Number(a.role==="main")).map(asset=>asset.id)));
  const selectedImages = editedImages ?? existing?.input.shopify.imageIds ??
-  (prefill && suggested.length<=SHOPIFY_MAX_DRAFT_IMAGES ? suggested : []);
+  (requiredMainImageId ? [requiredMainImageId] : prefill && suggested.length<=SHOPIFY_MAX_DRAFT_IMAGES ? suggested : []);
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
  const locations=currentRules?.value?.locations??[];
@@ -157,7 +158,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  });
  const staleSelection = images !== undefined &&
   (imageIds.length !== selectedImages.length || variantImages.some(id => id && !imageIds.includes(id)));
- const canSave = (!withStock||stockReady)&&variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
+ const canSave = (!requiredMainImageId || imageIds.length===1 && imageIds[0]===requiredMainImageId) &&
+  (!withStock||stockReady)&&variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
   (!imageError && images !== undefined || imageError && selectedImages.length === 0);
  const priceFields = <>
   {rulesFailed && !withStock ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}

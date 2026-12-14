@@ -46,6 +46,8 @@ type imageRunHistory interface {
 }
 
 type fullImageApplication struct {
+	previewContentImage      func(context.Context, collection.Scope, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ContentMainImagePreview, error)
+	confirmContentImage      func(context.Context, collection.Scope, string, string, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ApprovalReceipt, error)
 	restrictedOrganization   string
 	autonomous               *autonomousImageRuntime
 	deliveryTaskStartEnabled bool
@@ -410,6 +412,29 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		dependencies.ArtworkPublisher = artwork
 	}
 	app := &fullImageApplication{restrictedOrganization: restricted, autonomous: autonomous, platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}
+	admitContentImage := imageLocalWriteAdmission(configuration, live, "product.image.selected_main.confirm")
+	contentImageAccess := func(scope collection.Scope, target asset.SourceSelectionRequest, current func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) asset.ContentImageReuseAccess {
+		return asset.ContentImageReuseAccess{
+			Authorize: func(ctx context.Context, source asset.SourceSelection) error {
+				if (restricted != "" && source.TenantID != restricted) || source.TenantID != scope.OrganizationID ||
+					source.ActorID != scope.ActorID || source.MemberID != scope.MemberID {
+					return asset.ErrSourceApprovalForbidden
+				}
+				return admitContentImage(ctx, source)
+			},
+			Current: func(ctx context.Context) (asset.ContentImageReuseSource, error) { return current(ctx, target) },
+			VerifyObject: func(ctx context.Context, source asset.SourceSelection, image asset.ApprovedAsset) error {
+				_, err := generatedMaterials.Read(ctx, source, image, productimage.MaxInlineArtifactBytes)
+				return err
+			},
+		}
+	}
+	app.previewContentImage = func(ctx context.Context, scope collection.Scope, target asset.SourceSelectionRequest, current func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ContentMainImagePreview, error) {
+		return selections.PreviewContentMainImage(ctx, target, contentImageAccess(scope, target, current))
+	}
+	app.confirmContentImage = func(ctx context.Context, scope collection.Scope, key, digest string, target asset.SourceSelectionRequest, current func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ApprovalReceipt, error) {
+		return selections.ConfirmContentMainImage(ctx, key, digest, target, contentImageAccess(scope, target, current))
+	}
 	autonomous.app = app
 	if manual != nil && delivery != nil {
 		autonomous.readExistingFill = sourceMedia.readImageTaskFill(imageMediaScopeAuthority{current: live})

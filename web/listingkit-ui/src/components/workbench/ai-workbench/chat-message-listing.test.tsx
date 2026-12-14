@@ -9,7 +9,7 @@ const fixture = vi.hoisted(()=>{
   return {
     scope:{userId:"operator",organizationId:"merchant"},
     conversation:id(1),first:id(2),second:id(3),itemId:id(4),storeId:id(5),sourceId:id(6),draftId:id(7),targetId:id(8),
-    record:vi.fn(),rules:vi.fn(),inventory:vi.fn(),request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),readCommand:vi.fn(),
+    readSource:vi.fn(),record:vi.fn(),rules:vi.fn(),inventory:vi.fn(),request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),readCommand:vi.fn(),
   };
 });
 
@@ -22,7 +22,7 @@ vi.mock("@/lib/api/supply-chain",()=>({
   readSupplyPublication:fixture.existing,previewShopifyChannel:fixture.preview,
   readSupplyCommand:fixture.readCommand,
   readSupplyTargetRecord:fixture.record,shopifySupplyRules:fixture.rules,supplyInventory:fixture.inventory,
-  readSupplySource:()=>Promise.resolve({source:{id:fixture.sourceId,collectionItemId:fixture.itemId},product:{title:"Steel thermal tray"}}),
+  readSupplySource:fixture.readSource,
   readSupplySavedTarget:()=>Promise.resolve({
     id:fixture.targetId,source:{id:fixture.sourceId},merchant:{store_id:fixture.storeId},shopify:{},
   }),
@@ -63,8 +63,31 @@ beforeEach(()=>{
   fixture.preparations.mockResolvedValue({items:[]});
   fixture.sources.mockResolvedValue({items:[]});
   fixture.record.mockResolvedValue(undefined);
+  fixture.readSource.mockResolvedValue({source:{id:fixture.sourceId,collectionItemId:fixture.itemId,source:{version:"1"}},product:{title:"Steel thermal tray"}});
   HTMLDialogElement.prototype.showModal = function(){this.setAttribute("open","");};
   HTMLDialogElement.prototype.close = function(){this.removeAttribute("open");};
+});
+
+it("confirms the original main image before letting the recheck save a new target",async()=>{
+  const digest="a".repeat(64);
+  const versionTwo={...selection,rechecked:true,selectedProduct:{...firstProduct,boundVersion:"2",currentVersion:"2"}};
+  fixture.readSource.mockResolvedValue({source:{id:sourceId,collectionItemId:itemId,source:{version:"1"}},
+    adopted:{version:"2",title:"新标题",description:"已采用的新描述"},product:{title:"旧标题"}});
+  fixture.request.mockImplementation(async (input:{method:string})=>input.method==="GET"?
+    {...versionTwo,recheckedMain:{url:"https://images.example/white.png",digest}}:
+    {...versionTwo,recheckedMainId:"confirmed-main"});
+  open(first);
+  const confirm=await screen.findByRole("button",{name:"确认将这张主图用于版本 2"});
+  expect(screen.getByText("已采用的新描述")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"保存价格和图片"})).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"核对 Shopify 草稿资料"})).not.toBeInTheDocument();
+  expect(fixture.request.mock.calls.filter(([request])=>request.method==="POST")).toHaveLength(0);
+  fireEvent.click(confirm);
+  await screen.findByRole("button",{name:"保存价格和图片"});
+  expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
+    method:"POST",path:path(first)+"/confirm-content-main",body:{digest},
+  }));
+  expect(screen.queryByRole("button",{name:"核对 Shopify 草稿资料"})).not.toBeInTheDocument();
 });
 
 it("does not accept another window's target receipt as this request",async()=>{

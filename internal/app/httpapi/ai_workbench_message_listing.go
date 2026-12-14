@@ -14,6 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"gorm.io/gorm"
@@ -183,6 +184,8 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 	}
 	if action == "message-listing-action" {
 		switch stageKind {
+		case "confirm-content-main":
+			err = a.confirmRecheckedMainImage(c, ctx, owner, binding)
 		case "target-check":
 			key, keyErr := workbenchKey(c)
 			var input record.TargetInput
@@ -366,12 +369,12 @@ func (a *aiWorkbenchApplication) messageListingAdoption(ctx context.Context, sco
 
 func messageListingError(err error) error {
 	switch {
-	case errors.Is(err, preparation.ErrInvalid), errors.Is(err, record.ErrInvalid), errors.Is(err, collection.ErrInvalid):
+	case errors.Is(err, preparation.ErrInvalid), errors.Is(err, record.ErrInvalid), errors.Is(err, collection.ErrInvalid), errors.Is(err, asset.ErrInvalidApproval):
 		return aiworkbench.ErrInvalid
 	case errors.Is(err, preparation.ErrForbidden), errors.Is(err, record.ErrForbidden), errors.Is(err, collection.ErrForbidden),
-		errors.Is(err, preparation.ErrNotFound), errors.Is(err, record.ErrNotFound), errors.Is(err, collection.ErrNotFound):
+		errors.Is(err, preparation.ErrNotFound), errors.Is(err, record.ErrNotFound), errors.Is(err, collection.ErrNotFound), errors.Is(err, asset.ErrSourceApprovalForbidden):
 		return aiworkbench.ErrNotFound
-	case errors.Is(err, preparation.ErrConflict), errors.Is(err, record.ErrConflict), errors.Is(err, record.ErrNotReady):
+	case errors.Is(err, preparation.ErrConflict), errors.Is(err, record.ErrConflict), errors.Is(err, record.ErrNotReady), errors.Is(err, asset.ErrApprovalConflict), errors.Is(err, asset.ErrApprovedAssetsNotReady):
 		return aiworkbench.ErrProposalStale
 	case errors.Is(err, submission.ErrExecutionNotFound):
 		return aiworkbench.ErrNotFound

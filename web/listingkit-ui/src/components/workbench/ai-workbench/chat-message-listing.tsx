@@ -2,6 +2,7 @@
 
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {z} from "zod";
+import Image from "next/image";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
 import {AIWorkbenchError,requestAIWorkbench} from "@/lib/api/ai-workbench";
@@ -277,7 +278,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const selectedProduct = view?.selectedProduct;
   const locked = busy || !!view?.stale;
   const validTarget = target && source && target.source.id===source.source.id && target.merchant.store_id===view?.storeId &&
-    (!view.targetId || target.id===view.targetId);
+    (!view.targetId || target.id===view.targetId) &&
+    (!view.rechecked || !!view.targetId && canCheckOriginalPrices(source,target));
   const originalDraft = view?.draft?.shopify && view.draft.receiptId ? view.draft : undefined;
   const recoveryContinuation = view?.channel?.recoveryContinuation;
   const checked = draftPreview?.items[0]?.facts.shopifyConfirmation;
@@ -378,11 +380,24 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           await save("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[view.itemId]},signal);
         })}>使用这件商品</Button>:null}
         {!view.sourceId&&staged("transfer")?<p role="status">商品资料待核实。</p>:null}
+        {view.rechecked&&!view.stale&&!hasResult&&!view.planId&&!staged("target")&&canManage && !view.recheckedMainId ?
+          view.recheckedMain && source?.adopted ? <section className="space-y-3 rounded border p-3">
+            <h3 className="font-medium">将上版主图用于版本 {selectedProduct.boundVersion}</h3>
+            <Image src={view.recheckedMain.url} alt="上版已采用的主图" width={240} height={240} unoptimized className="h-auto rounded"/>
+            {source.adopted.description && <p className="whitespace-pre-wrap">{source.adopted.description}</p>}
+            <Button disabled={locked} onClick={()=>void run(async signal=>{
+              const value=await requestAIWorkbench({route:"message-listing-confirm-content-main",method:"POST",path:`${path}/confirm-content-main`,
+                scope,signal,body:{digest:view.recheckedMain!.digest}});
+              if (signal.aborted||!value.bound) return;
+              setView(value);
+              setRefresh(n=>n+1);
+            })}>确认将这张主图用于版本 {selectedProduct.boundVersion}</Button>
+          </section> : <p role="status">暂时无法核对上版主图。请查看最新状态后继续。</p> : null}
         {validTarget&&canManage&&!editingTarget&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?
           <Button variant="outline" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
-        {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?<ShopifyDraftEditor
+        {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale&&(!view.rechecked||view.recheckedMainId)?<ShopifyDraftEditor
           chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
-          rulesRevision={priceRulesRevision}
+          rulesRevision={priceRulesRevision} requiredMainImageId={view.recheckedMainId}
           command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
         />:null}
         {staged("target")&&!view.targetId?<p role="status">价格和图片保存结果待核实。</p>:null}
@@ -396,7 +411,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           <Button disabled={locked} onClick={()=>void run(async signal=>{
             const plan=await readUploadPlan(scope,view.planId!,signal);
             const current=await previewUploadPlan(scope,plan.id,{expectedRevision:plan.revision,sourceIds:[view.sourceId!]},signal);
-            if (current.items.length!==1||current.items[0]?.step!=="upload"||!current.items[0]?.facts.shopifyConfirmation) throw new Error("unavailable draft");
+            if (current.items.length!==1||current.items[0]?.step!=="upload"||!current.items[0]?.facts.shopifyConfirmation ||
+                view.rechecked && (!view.targetId || current.items[0].facts.target.recordId!==view.targetId)) throw new Error("unavailable draft");
             setDraftPreview(current);
           })}>预览草稿</Button>:null}
         {checked&&draftPreview&&!staged("draft")?<div className="space-y-3 rounded border p-4">

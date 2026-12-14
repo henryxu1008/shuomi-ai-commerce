@@ -47,6 +47,10 @@ type imageDeliveryConfiguration interface {
 }
 
 func imageDeliveryAdmission(configuration imageDeliveryConfiguration, live listingapp.OrganizationExecutionAuthorizer) func(context.Context, asset.SourceSelection) error {
+	return imageLocalWriteAdmission(configuration, live, "product.image.delivery.confirm")
+}
+
+func imageLocalWriteAdmission(configuration imageDeliveryConfiguration, live listingapp.OrganizationExecutionAuthorizer, actionRef string) func(context.Context, asset.SourceSelection) error {
 	return func(ctx context.Context, source asset.SourceSelection) error {
 		scope := collection.Scope{OrganizationID: source.TenantID, ActorID: source.ActorID, MemberID: source.MemberID}
 		if err := live.AuthorizeImageWrite(ctx, scope); err != nil {
@@ -65,7 +69,7 @@ func imageDeliveryAdmission(configuration imageDeliveryConfiguration, live listi
 		if err != nil {
 			return err
 		}
-		action := agent.ExecutionAction{Ref: commercetool.ToolRef{ID: "product.image.delivery.confirm", Version: "v1.0.0"},
+		action := agent.ExecutionAction{Ref: commercetool.ToolRef{ID: actionRef, Version: "v1.0.0"},
 			Class: agent.ActionLocalWrite, Risk: commercetool.RiskWrite, SideEffect: commercetool.SideEffectBusinessMutation}
 		if agent.EvaluateExecutionPolicy(mode.Mode, action, agent.ExecutionPolicyChecks{OwnerAuthorized: true,
 			ContentValid: true, HumanContentConfirmed: true}).Outcome != agent.PolicyAllow {
