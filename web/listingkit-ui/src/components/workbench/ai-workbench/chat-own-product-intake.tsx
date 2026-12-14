@@ -12,6 +12,15 @@ type Intake = Awaited<ReturnType<typeof requestAIWorkbench<"own-intake-read">>>;
 const pendingSchema=z.strictObject({key:z.uuid(),body:ownIntakeBody});
 type Pending = z.infer<typeof pendingSchema>;
 
+// The server returns editing only before Freeze. A later committed revision
+// makes the exact older save impossible under the same conversation lock.
+function outdatedSave(store:string,reply:Intake,prior?:Pending){
+ if(!prior||!prior.body.draftRevision||reply.state!=="editing"||!reply.draft||reply.draft.revision<=prior.body.draftRevision)return false;
+ const held=localStorage.getItem(store);
+ if(!held||pendingSchema.parse(JSON.parse(held)).key!==prior.key)return false;
+ localStorage.removeItem(store);
+ return true;
+}
 function storageKey(scope:AIScope,member:string,conversation:string,operation:string){
   return "shuomi_chat_own_intake:"+JSON.stringify([scope.userId,scope.organizationId,member,conversation,operation]);
 }
@@ -71,11 +80,13 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
       if(controller.signal.aborted)return;
       try{
         const prior=localStorage.getItem(keyStore);
-        if(prior!==null)setPending(pendingSchema.parse(JSON.parse(prior)));
+        const held=prior===null?undefined:pendingSchema.parse(JSON.parse(prior));
+        setPending(held);
         const reply=await requestAIWorkbench({route:"own-intake-read",method:"GET",path,
           scope:{organizationId,userId},expectedMember:member,signal:controller.signal});
         if(controller.signal.aborted)return;
         if(reply.messageId!==message)throw new Error("unexpected intake message");
+        if(outdatedSave(keyStore,reply,held)){setPending(undefined);setError("其他窗口已更新草稿，之前的保存未生效。请核对最新资料。")}
         if(reply.state==="saved"||reply.state==="recheck"){
           localStorage.removeItem(keyStore);
           setPending(undefined);
@@ -107,6 +118,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
       }else return;
       if(controller.signal.aborted)return;
       if(reply.messageId!==message)throw new Error("unexpected intake message");
+      if(action==="read"&&outdatedSave(keyStore,reply,pending)){setPending(undefined);setError("其他窗口已更新草稿，之前的保存未生效。请核对最新资料。")}
       if(reply.state==="saved"||reply.state==="recheck"){
         localStorage.removeItem(keyStore);
         setPending(undefined);
@@ -140,10 +152,12 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
     {onListing?<Button onClick={()=>onListing({id:view.itemId,title:view.title})}>继续刊登到 Shopify</Button>:null}
     </div>
   </div>;
+  if(view?.state==="draft_unavailable")return <p role="status">这件商品有已保存的草稿。当前暂时无法读取，请核对账号权限或联系管理员后再打开。</p>;
   if(view?.state==="recheck")return <p role="status">商品已保存，原资料版本发生变化。请先在自有商品库核对。</p>;
   return <section aria-label="录入自有商品" className="space-y-3">
     {error?<p role="alert">{error}</p>:null}
-    {view?.state==="editing"&&canSave?<div hidden={!!pending}><OwnProductForm scope={scope} inChat={{
+    {view?.state==="editing"&&canSave?<div hidden={!!pending}><OwnProductForm key={keyStore+":"+view.draft?.revision} scope={scope} inChat={{
+      proposal:view.draft?{member,path,message,draft:view.draft}:undefined,
       mediaKey:keyStore+":media",busy:busy||!!pending,save:body=>void request("save",{key:crypto.randomUUID(),body}),
     }}/></div>:null}
     {view?.state==="editing"&&!pending&&!canSave?<p>当前没有保存这件商品的权限。</p>:null}

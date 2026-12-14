@@ -9,14 +9,21 @@ import {mediaHashSchema,type mediaImageSchema} from "@/lib/contracts/product-col
 const key="shuomi_source_media_intent";
 const pendingSchema=z.object({userId:z.string().min(1).max(128),organizationId:z.string().min(1).max(128),hash:mediaHashSchema,bytes:z.number().int().positive().max(3*1024*1024)}).strict();
 function load(storageKey:string):MediaIntent|null{try{if(typeof window==="undefined")return null;const raw=localStorage.getItem(storageKey);return raw?pendingSchema.parse(JSON.parse(raw)):null;}catch{return null;}}
-type UploadProps={maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
+export function photoSelectionError(batch:File[],multiple=true){
+ if(multiple&&batch.some(file=>!["image/jpeg","image/png"].includes(file.type)))return "请选择 JPEG 或 PNG 图片。";
+ if(batch.some(file=>!file.size||file.size>3*1024*1024))return "请选择非空图片，每张最多 3 MB。";
+ return "";
+}
+
+export type StagedPhotos={files:File[];onTaken:()=>void};
+type UploadProps={onReference?:(file:File)=>boolean;staged?:StagedPhotos;maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
 
 export function SourceImageUploader(props:UploadProps){
  const {userId,organizationId}=props.scope;
  return <UploadQueue key={JSON.stringify([organizationId,userId,props.storageKey])} {...props}/>;
 }
 
-function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles}:UploadProps){
+function UploadQueue({onReference,scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles,staged}:UploadProps){
  const context=useWorkbenchContext(),flight=useRef(false),abort=useRef<AbortController|null>(null);
  const current=useRef({scope,disabled,onImage,onMedia});
  useEffect(()=>{current.current={scope,disabled,onImage,onMedia}},[scope,disabled,onImage,onMedia]);
@@ -111,6 +118,13 @@ function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=tr
     onChange={e=>{choose(e.target.files);e.target.value="";}}/></label>
    {files.length>0&&<ul className="max-h-40 overflow-auto break-all text-xs">{files.map((file,i)=><li key={i}>
     {i===0&&busy?"正在处理 · ":null}{file.name}
+    {onReference&&!pending&&!busy&&<Button type="button" size="sm" variant="outline" disabled={disabled} aria-label={"仅作资料 "+file.name}
+      onClick={()=>{
+        if(flight.current)return;
+        // Even when private storage is unavailable a reference must never stay in the public queue.
+        setFiles(prior=>prior.filter((_,n)=>n!==i));
+        setError(onReference(file)?"":"资料未加入。请核实资料区的数量和文件大小，重新选择这份资料。");
+      }}>仅作资料</Button>}
     {multiple&&!pending&&!busy&&<Button size="sm" type="button" variant="ghost" disabled={disabled} aria-label={"移除待上传图片 "+(i+1)}
      onClick={()=>{setFiles(files.filter((_,n)=>n!==i));setError("")}}>移除</Button>}
    </li>)}</ul>}

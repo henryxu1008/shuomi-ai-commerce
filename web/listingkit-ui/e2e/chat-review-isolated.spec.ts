@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { encode } from "@auth/core/jwt";
 import { expect, test, type BrowserContext } from "@playwright/test";
+import type { DraftView } from "../src/lib/contracts/own-proposal";
 import { contentProposalFixture } from "../src/test/product-content-review-fixture";
 
 const secret = "codex-chat-compose-synthetic-ui-only";
@@ -288,10 +289,16 @@ for (const width of [1440,390]) {
   });
 }
 
-for (const width of [1440,390]) {
-  test(`batches and reorders Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL})=>{
+for (const mode of ["existing","proposal"]) for (const width of [1440,390]) {
+  test(`batches and reorders ${mode} Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL},testInfo)=>{
     const origin=baseURL!,date="2026-12-10T00:00:00Z";
-    const conversation="d2943868-4e71-4a73-87f5-02283efb2202",message="4e6de892-c115-40b2-a986-87642c6a19b7";
+    const conversation="d2943868-4e71-4a73-87f5-02283efb2202";
+    const savedId="fe340240-39ad-4ecc-87aa-d8fb2255d223";
+    let saved=false;
+    test.setTimeout(120000);
+    const fromComposer=mode==="composer";
+    let draft:DraftView={revision:0};
+    let opened=!fromComposer,message="4e6de892-c115-40b2-a986-87642c6a19b7";
     await signIn(context,origin);
     await page.setViewportSize({width,height:844});
     const path="/api/workbench/chat/conversations/"+conversation;
@@ -312,8 +319,37 @@ for (const width of [1440,390]) {
       if(url.pathname===path)return json({
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
-        messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}],
-        proposals:[],before:"",ownProductIntakeAvailable:true,
+        messages:opened?[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],
+        proposals:[],before:"",listingAvailable:fromComposer,ownProductIntakeAvailable:true,...(saved?{directProductContentAvailable:true}:{}),
+      });
+      if(mode==="proposal"&&url.pathname===path+"/own-product-intakes/"+message+"/proposal"){
+        const {expected,kind,input,form,files,select}=request.postDataJSON();
+        expect(expected).toBe(draft.revision);
+        const key=request.headers()["idempotency-key"];
+        draft={...draft,revision:draft.revision+1,lastAction:key};
+        if(form)draft.copy={form,input,references:draft.copy?.references??{}};
+        if(kind==="reference"){
+          expect(files).toEqual([png.toString("base64")]);
+          draft.copy!.references={key,images:[{sha256:createHash("sha256").update(png).digest("hex"),mime:"image/png",bytes:png.length,w:1,h:1}]};
+        }else if(kind==="claim"){
+          const images=draft.copy!.input.photos;
+          expect(images).toHaveLength(3);
+          draft.request=key;
+          draft.proposal={run:"run",invocation:"invocation",digest:"a".repeat(64),result:{
+            title:{value:"Linen tote",sources:[images[0].hash]},
+            photos:images.map((p,i)=>({id:p.hash,use:"common",reason:["正面全貌","材质近景","使用场景"][i]})),
+            questions:[{value:"请核对包装标识",sources:[images[1].hash,draft.copy!.references.images![0].sha256]}]
+          }};
+        }else if(kind==="adopt"){
+          expect(select.fields).toEqual(["title"]);draft.adopted=select.fields;
+        }else expect(kind).toBe("edit");
+        return json({state:"editing",messageId:message,draft});
+      }
+      if(mode==="proposal"&&url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message,draft});
+      if(url.pathname===path+"/own-product-intakes/"+message)return json(saved?
+        {state:"saved",messageId:message,itemId:savedId,title:"Desk tray"}:{state:"editing",messageId:message});
+      if(url.pathname==="/api/workbench/chat/subjects/own_product/"+savedId)return json({
+        subject:{kind:"own_product",id:savedId,publicationId:savedId,catalogVersion:"2"},productKey:"tray",
       });
       if(url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message});
       if(url.pathname==="/api/workbench/collections/media"){
@@ -327,12 +363,39 @@ for (const width of [1440,390]) {
     const images=page.getByRole("region",{name:"商品图片"});
     await expect(images).toBeVisible({timeout:15000});
     await expect(page.getByText("只读会话")).toHaveCount(0);
-    await images.getByLabel("图片文件").setInputFiles([1,2,3].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
+    if(fromComposer)expect(writes.splice(0)).toEqual([path+"/own-product-intakes"]);
+    else await images.getByLabel("图片文件").setInputFiles([1,2,3].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
+    if(mode==="proposal"){
+      await page.getByLabel("选择资料截图",{exact:true}).setInputFiles({name:"notes.png",mimeType:"image/png",buffer:png});
+    }
     await images.getByRole("button",{name:"上传 3 张图片"}).click();
     await expect(images.getByRole("img")).toHaveCount(3);
     await images.getByRole("button",{name:"前移图片 2"}).click();
     await expect(images.getByAltText("商品图片 1")).toHaveAttribute("src",/2\.png/);
-    expect(writes).toEqual(Array(3).fill("/api/workbench/collections/media"));
+    expect(writes.splice(0)).toEqual(Array(3).fill("/api/workbench/collections/media"));
+    if(mode==="proposal"){
+      await page.getByRole("button",{name:"整理商品资料"}).click();
+      await expect(page.getByText("请核对包装标识")).toBeVisible();
+      await page.getByLabel("采用商品名称",{exact:true}).check();
+      await page.getByRole("button",{name:"采用所选建议"}).click();
+      await expect(page.getByRole("textbox",{name:"商品名称",exact:true})).toHaveValue("Linen tote");
+      expect(writes.splice(0)).toEqual(Array(3).fill(path+"/own-product-intakes/"+message+"/proposal"));
+      await page.reload();
+      await expect(page.getByRole("textbox",{name:"商品名称",exact:true})).toHaveValue("Linen tote");
+      await expect(images.getByRole("img")).toHaveCount(3);
+      expect(writes).toEqual([]);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    if(fromComposer){
+      // Reopen an already saved intake without executing any product command.
+      saved=true;
+      await page.reload();
+      await page.getByRole("button",{name:"优化英文标题"}).click();
+      await expect(page.getByText(/Desk tray · 版本 2/)).toBeVisible();
+      await expect(page.getByRole("textbox",{name:"需求",exact:true})).toBeFocused();
+      await expect(page.getByRole("button",{name:"继续刊登到 Shopify"})).toBeVisible();
+      expect(writes).toEqual([]);
+    }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }

@@ -64,5 +64,5 @@ export function prepareOwnProduct(input:{title:string;brand:string;description:s
 }
 
 export function removeVariantImage(row:VariantRow,url:string):VariantRow{
- return {...row,images:row.images.filter(image=>image!==url),originalImages:row.originalImages?.filter(image=>image!==url)};
+ return {...row,images:row.images.filter(image=>image!==url),...(row.originalImages?{originalImages:row.originalImages.filter(image=>image!==url)}:{})};
 }

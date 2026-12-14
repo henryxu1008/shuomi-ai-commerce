@@ -55,7 +55,7 @@ function readDraft(id:string) {
   });
 }
 
-function base64(blob:Blob):Promise<string>{
+export function base64(blob:Blob):Promise<string>{
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onerror=()=>reject(reader.error);
