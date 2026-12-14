@@ -29,6 +29,7 @@ func (r ownedProposalRoute) ReadPolicy(ctx context.Context, key governed.RouteKe
 	endpoint := governed.EndpointIdentityDigest(governed.TitlePilotOpenAIEndpoint)
 	if err != nil || base.CredentialOwner != "" || p.BillingMode != aicapability.ModelUsageOnly ||
 		p.ProviderID != "openai" || p.AdapterKind != string(governed.AdapterOpenAICompatible) ||
+		p.AdapterPolicyVersion != governed.OpenAIMiniTextAdapterPolicy || p.UsageMappingVersion != "openai-text-v1" ||
 		p.ConnectionID != r.trial.Connection || p.CredentialVersion != r.trial.Credential || p.EndpointIdentityDigest != endpoint {
 		return governed.RoutePolicy{}, agent.ErrUnavailable
 	}
