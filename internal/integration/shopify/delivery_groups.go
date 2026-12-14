@@ -151,12 +151,13 @@ func (r *deliveryReader) groups(ctx context.Context, id string) ([]domain.Delive
 	return out, nil
 }
 
+const deliveryCollectionPublications = `resourcePublications:resourcePublicationsV2(first:1,onlyPublished:false){pageInfo{hasNextPage}nodes{__typename}}`
+const deliveryCollectionExclusion = `exclusion{matchType conditions{__typename} selections(first:1){pageInfo{hasNextPage} nodes{__typename}}}`
 const deliveryCollectionQuery = `query DeliveryCollection($id:ID!,$product:ID!,$after:String) {
  collection(id:$id){id title updatedAt
-  resourcePublications:resourcePublicationsV2(first:1,onlyPublished:false){pageInfo{hasNextPage}nodes{__typename}}
-  sources {__typename id app{id} ... on CollectionConditionsSource{
-    shareable targetType inclusion{conditions{__typename}}
-    exclusion{matchType conditions{__typename} selections(first:1){pageInfo{hasNextPage} nodes{__typename}}}
+  ` + deliveryCollectionPublications + `
+  sources {__typename id app{id shopifyDeveloped} ... on CollectionConditionsSource{
+    shareable targetType inclusion{conditions{__typename}} ` + deliveryCollectionExclusion + `
   }}
  }
  product(id:$product){id inCollection(id:$id)
@@ -170,7 +171,8 @@ type sourceNode struct {
 	Shareable *bool           `json:"shareable"`
 	Target    string          `json:"targetType"`
 	Inclusion struct {
-		Conditions []json.RawMessage `json:"conditions"`
+		Conditions []json.RawMessage                    `json:"conditions"`
+		Selections channelConnection[deliverySelection] `json:"selections"`
 	} `json:"inclusion"`
 	Exclusion json.RawMessage `json:"exclusion"`
 }
@@ -211,7 +213,7 @@ func deliveryExclusionRestriction(raw json.RawMessage) string {
 	return ""
 }
 
-func (n collectionNode) source() (id, restriction string) {
+func (n collectionNode) source(scope DeliverySourceScope) (id, restriction string) {
 	switch {
 	case len(n.Sources) != 1:
 		return "", "collection_sources"
@@ -230,8 +232,15 @@ func (n collectionNode) source() (id, restriction string) {
 		return "", "collection_owner"
 	case *s.Shareable:
 		return "", "collection_shared"
-	case string(s.App) != "null":
+	}
+	if scope.Registration.CollectionID == n.ID && n.ID != "" {
+		if !scope.matches(s) {
+			return "", "collection_app"
+		}
+	} else if string(s.App) != "null" {
 		return "", "collection_app"
+	}
+	switch {
 	case s.Inclusion.Conditions == nil:
 		return "", "collection_rules_unverified"
 	case len(s.Inclusion.Conditions) != 0:
@@ -261,10 +270,13 @@ func (r *deliveryReader) collection(ctx context.Context, product, id string) (do
 			return page, ErrDeliveryIncomplete
 		}
 		rev := n.UpdatedAt.UTC().Format(time.RFC3339Nano)
-		source, restriction := n.source()
+		source, restriction := n.source(r.sourceScope)
 		if after == nil {
 			out = domain.DeliveryCollection{ID: id, Title: n.Title, SourceID: source, Revision: rev, Member: *p.Member, AddRestriction: restriction}
 			out.CanAdd = !out.Member && out.SourceID != ""
+			if r.sourceScope.Registration.CollectionID == id && source != "" {
+				out.ObservedExclusion = n.Sources[0].Exclusion
+			}
 			whole = string(p.Variants) == "null"
 		} else if out.Revision != rev || out.SourceID != source || out.Member != *p.Member || string(p.Variants) == "null" {
 			return page, ErrDeliveryIncomplete
@@ -288,5 +300,18 @@ func (r *deliveryReader) collection(ctx context.Context, product, id string) (do
 		return domain.DeliveryCollection{}, ErrDeliveryIncomplete
 	}
 	slices.Sort(out.Variants)
+	if r.sourceScope.Registration.CollectionID == id {
+		if out.SourceID != "" {
+			evidence, expected, e := r.deliverySelections(ctx, product, out)
+			if e == nil {
+				out.SourceEvidence, out.ExpectedMembersDigest = evidence, expected
+			} else {
+				out.CanAdd, out.SourceID, out.AddRestriction = false, "", "collection_rules_unverified"
+			}
+		}
+		if out.Member && !out.SourceEvidence.Valid() {
+			return domain.DeliveryCollection{}, ErrDeliveryIncomplete
+		}
+	}
 	return out, nil
 }

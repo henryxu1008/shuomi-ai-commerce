@@ -262,13 +262,23 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	confirm := listingapp.ShopifyChannelInput{SourceID: listing.SourceID, StoreID: bind.StoreID, ReceiptID: processed.ResultReference}
 	if strings.Contains(t.Name(), "/delivery") {
 		fixture.shop.window.DeliveryVersion = 1
-		fixture.shop.lost = strings.Contains(t.Name(), "/delivery-lost")
+		fixture.shop.lost = strings.Contains(t.Name(), "/delivery-lost") || strings.Contains(t.Name(), "/delivery-shopify-web-lost")
 		fixture.shop.revoked = strings.Contains(t.Name(), "/delivery-revoked")
 		fixture.shop.changed = strings.Contains(t.Name(), "/delivery-changed")
+		fixture.shop.deliveryRefused = strings.Contains(t.Name(), "/delivery-shopify-web-refused")
+		bound := strings.Contains(t.Name(), "/delivery-shopify-web")
+		originalBindingDigest := collection.Digest("original registered Shopify Web source")
+		if bound {
+			fixture.shop.deliveryBindingDigest = originalBindingDigest
+		}
 		req := map[string]any{"sourceId": confirm.SourceID, "storeId": confirm.StoreID, "receiptId": confirm.ReceiptID, "destination": shopify.DeliveryDestination{MarketID: "gid://shopify/Market/10", Country: "US"}}
-		check := func() listingapp.ShopifyDeliveryView {
+		readCheck := func() listingapp.ShopifyDeliveryView {
 			var v listingapp.ShopifyDeliveryView
 			require.NoError(t, json.Unmarshal(call(http.MethodPost, listingPath+"/delivery-check", "", req, http.StatusOK), &v))
+			return v
+		}
+		check := func() listingapp.ShopifyDeliveryView {
+			v := readCheck()
 			require.NotNil(t, v.Check, "%+v", v)
 			require.Len(t, v.Check.Rows, 3)
 			return v
@@ -287,6 +297,17 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		changed.CollectionID = "gid://shopify/Collection/99"
 		call(http.MethodPost, listingPath+"/delivery_repair", key, changed, http.StatusConflict)
 		require.Zero(t, fixture.shop.additions)
+		if bound {
+			fixture.shop.deliveryBindingDigest = collection.Digest("mutated registration at same window")
+			call(http.MethodPost, listingPath+"/delivery_repair", key, v.Proposal.Input, http.StatusConflict)
+			require.Zero(t, fixture.shop.additions)
+			fixture.shop.deliveryBindingDigest = originalBindingDigest
+			// A binding change invalidates the prior confirmation. Use the
+			// current fresh preview after restoring the fixture registration.
+			v = check()
+			require.NotNil(t, v.Proposal)
+			key = uuid.NewString()
+		}
 		call(http.MethodPost, listingPath+"/delivery_repair", key, v.Proposal.Input, http.StatusOK)
 		call(http.MethodPost, listingPath+"/delivery_repair", key, v.Proposal.Input, http.StatusOK)
 		call(http.MethodPost, listingPath+"/delivery_repair", uuid.NewString(), v.Proposal.Input, http.StatusConflict)
@@ -305,6 +326,20 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 			return
 		}
 		require.Equal(t, 1, fixture.shop.additions)
+		if fixture.shop.deliveryRefused {
+			var rejected bool
+			require.NoError(t, fixture.ownerDB.Raw("SELECT EXISTS (SELECT 1 FROM public.listing_shopify_dispatches WHERE delivery_response_v1->>'rejected'='true' AND NOT response_observed)").Row().Scan(&rejected))
+			require.True(t, rejected, "keep the refusal against the original send without settling it")
+			require.Equal(t, "stopped", readRepair(), "Shopify's refusal is visible without recovering a write")
+			fixture.shop.jobDone = true
+			call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
+			require.Equal(t, "stopped", readRepair(), "visible membership cannot override a refusal")
+			blocked := confirm
+			blocked.Delivery = check().Check.Proof()
+			call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", blocked, http.StatusConflict)
+			require.Equal(t, 1, fixture.shop.additions)
+			return
+		}
 		require.Equal(t, "pending", readRepair())
 		before := check()
 		require.Nil(t, before.Proposal)
@@ -314,6 +349,13 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", premature, http.StatusConflict)
 		fixture.shop.jobDone = true
 		require.Equal(t, "pending", readRepair(), "GET cannot settle a pending job")
+		if bound {
+			fixture.shop.deliveryBindingDigest = collection.Digest("mutated registration after send")
+			call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
+			require.Equal(t, "pending", readRepair())
+			require.Equal(t, 1, fixture.shop.additions)
+			fixture.shop.deliveryBindingDigest = originalBindingDigest
+		}
 		call(http.MethodPost, listingPath+"/delivery-recheck", "", nil, http.StatusOK)
 		require.Equal(t, 1, fixture.shop.additions)
 		require.Zero(t, fixture.shop.activates)
@@ -323,6 +365,30 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		}
 		require.Equal(t, "complete", readRepair())
 		call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", confirm, http.StatusConflict)
+		if bound {
+			fixture.shop.deliveryBindingDigest = ""
+			changed := readCheck()
+			require.Equal(t, "delivery_source_changed", changed.Reason)
+			require.Nil(t, changed.Proposal)
+			call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", premature, http.StatusConflict)
+			fixture.shop.window.DeliveryVersion = 0
+			call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", confirm, http.StatusConflict)
+			fixture.shop.window.DeliveryVersion = 1
+			fixture.shop.deliveryBindingDigest = originalBindingDigest
+			fixture.shop.deliveryShippingOff = true
+			noShipping := check().Check
+			require.Equal(t, shopify.DeliveryBlocked, noShipping.Status)
+			require.Equal(t, "shipping_off", noShipping.Reason)
+			fixture.shop.deliveryShippingOff = false
+			fixture.shop.deliveryShortage = true
+			lowStock := check().Check
+			require.Equal(t, shopify.DeliveryBlocked, lowStock.Status)
+			blocked := confirm
+			blocked.Delivery = lowStock.Proof()
+			call(http.MethodPost, listinghttp.ListingBasePath+"/shopify-channel/preview", "", blocked, http.StatusConflict)
+			require.Equal(t, "complete", readRepair(), "a delivery mismatch does not erase the addition receipt")
+			fixture.shop.deliveryShortage = false
+		}
 		confirm.Delivery = check().Check.Proof()
 	}
 	var channel listingapp.ShopifyChannelPreview

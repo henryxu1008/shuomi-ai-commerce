@@ -4,9 +4,20 @@ import (
 	"context"
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"time"
 )
+
+func (w ShopifyChannelWindow) deliverySourceScope(binding MerchantBinding) wire.DeliverySourceScope {
+	if w.DeliverySource == (wire.DeliverySourceRegistration{}) {
+		return wire.DeliverySourceScope{}
+	}
+	// Identity content survives renewal of the exclusive window, but changing
+	// the registered source, installation or merchant invalidates old consent.
+	digest := collection.Digest([]any{1, w.Subject, binding, w.ShopID, w.InstallationID, w.Domain, w.DeliverySource})
+	return wire.DeliverySourceScope{Registration: w.DeliverySource, BindingDigest: digest}
+}
 
 // Both purposes require the exact channel window, service term and an explicit
 // delivery pairing on this generation, independently of Shopify's live scopes.
@@ -42,7 +53,7 @@ func (a ShopifyChannelAccess) Delivery(ctx context.Context, subject storecenter.
 	if to == (shopify.DeliveryDestination{}) {
 		options, err = app.Admin.DeliveryMarkets(ctx, identity, token.Value)
 	} else {
-		f, err = app.Admin.DeliveryFacts(ctx, identity, token.Value, product, shopifyDraftWire(draft), to)
+		f, err = app.Admin.DeliveryFacts(ctx, identity, token.Value, product, shopifyDraftWire(draft), to, window.deliverySourceScope(expected))
 		options = f.Markets
 	}
 	if err != nil {
@@ -89,7 +100,7 @@ func (w checkedDeliveryWriter) Add(ctx context.Context) (wire.DeliveryResponse, 
 	if err := w.check(ctx); err != nil {
 		return wire.DeliveryResponse{}, err
 	}
-	return w.writer.Add(ctx)
+	return w.writer.Add(ctx, w.check)
 }
 func (a ShopifyChannelAccess) CanRepairDelivery(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, window ShopifyChannelWindow) bool {
 	_, err := a.deliveryMaterial(ctx, subject, expected, window, true)
@@ -113,7 +124,7 @@ func (a ShopifyChannelAccess) VerifyDeliveryAddition(ctx context.Context, subjec
 	if err != nil {
 		return nil, ErrProductAccessChanged
 	}
-	writer, err := app.Admin.PrepareDeliveryAddition(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, *check.Repair)
+	writer, err := app.Admin.PrepareDeliveryAddition(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, *check.Repair, window.deliverySourceScope(expected))
 	if err != nil || writer == nil {
 		return nil, ErrProductAccessChanged
 	}
@@ -129,14 +140,14 @@ func (a ShopifyChannelAccess) VerifyDeliveryAddition(ctx context.Context, subjec
 	}
 	return checkedDeliveryWriter{writer, recheck}, nil
 }
-func (a ShopifyChannelAccess) DeliveryMember(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, window ShopifyChannelWindow, product, id, source, job string) bool {
+func (a ShopifyChannelAccess) DeliveryMember(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, window ShopifyChannelWindow, product, id, source, job string, evidence shopify.DeliverySourceEvidence) bool {
 	value, err := a.deliveryMaterial(ctx, subject, expected, window, false)
 	if err != nil {
 		return false
 	}
 	app := a.Access.applications.shopify
 	token, err := app.Issuer.Issue(ctx, value.Domain)
-	if err != nil || !app.Admin.VerifyDeliveryMember(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, id, source, job) {
+	if err != nil || !app.Admin.VerifyDeliveryMember(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, id, source, job, evidence, window.deliverySourceScope(expected)) {
 		return false
 	}
 	exact, err := a.deliveryMaterial(ctx, subject, expected, window, false)

@@ -77,6 +77,22 @@ func (s *ShopifyChannelPublicationService) readDelivery(ctx context.Context, o s
 	}
 	if to != (shopify.DeliveryDestination{}) {
 		v.Check = &check
+		// A market or inventory prerequisite may stop the check before
+		// collections are read. Preserve that actual blocker for the user.
+		if check.Digest == "" && check.Status != shopify.DeliveryMatched {
+			return v, nil
+		}
+		repair, err := s.originalDeliveryRepair(ctx, o)
+		if err != nil {
+			v.Reason = "rules_incomplete"
+			v.Check = nil
+		} else if repair.CompletionEvidence != (shopify.DeliverySourceEvidence{}) {
+			current := check.ObservedCollections[repair.CollectionID]
+			if current.SourceID != repair.SourceID || current.SourceEvidence.BindingDigest != repair.CompletionEvidence.BindingDigest {
+				v.Reason = "delivery_source_changed"
+				v.Check = nil
+			}
+		}
 	}
 	return v, nil
 }
@@ -103,7 +119,11 @@ func (s *ShopifyChannelPublicationService) DeliveryPreview(ctx context.Context, 
 }
 func (s *ShopifyChannelPublicationService) checkDelivery(ctx context.Context, o shopifyChannelDraft, window storeapp.ShopifyChannelWindow, p shopify.DeliveryProof) error {
 	if window.DeliveryVersion == 0 && p == (shopify.DeliveryProof{}) {
-		return nil
+		repair, err := s.originalDeliveryRepair(ctx, o)
+		if err == nil && repair.CompletionEvidence == (shopify.DeliverySourceEvidence{}) {
+			return nil
+		}
+		return record.ErrNotReady
 	}
 	if !p.Valid() || window.DeliveryVersion != 1 {
 		return record.ErrNotReady
@@ -119,4 +139,27 @@ func (s *ShopifyChannelPublicationService) checkDelivery(ctx context.Context, o 
 		return record.ErrNotReady
 	}
 	return nil
+}
+
+// A fresh preview must still use the source frozen by an existing restricted
+// repair. Reopening a window cannot replace that identity with ordinary membership.
+func (s *ShopifyChannelPublicationService) originalDeliveryRepair(ctx context.Context, o shopifyChannelDraft) (submission.ShopifyRepairPayload, error) {
+	var empty submission.ShopifyRepairPayload
+	if s.Upload == nil || s.Upload.dependencies.Intents == nil || o.receipt.Shopify == nil {
+		return empty, record.ErrNotReady
+	}
+	owner, product := o.receipt.Owner, o.receipt.Shopify.ID
+	target, err := submission.ShopifyRepairTarget(owner.OrganizationID, o.target.Merchant.Shopify.ShopKey, product)
+	if err != nil {
+		return empty, err
+	}
+	intent, err := s.Upload.dependencies.Intents.ReadOfficialIntent(ctx, owner, target.SubjectID)
+	if errors.Is(err, submission.ErrExecutionNotFound) {
+		return empty, nil
+	}
+	if err != nil || intent.Kind != submission.ShopifyRepairKind || intent.Target != target || intent.ShopifyChannel == nil ||
+		intent.ShopifyChannel.ProductID != product || !intent.ShopifyChannel.Repair.Valid() {
+		return empty, record.ErrConflict
+	}
+	return intent.ShopifyChannel.Repair, nil
 }

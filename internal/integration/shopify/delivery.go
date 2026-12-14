@@ -21,6 +21,7 @@ type deliveryReader struct {
 	api         AdminClient
 	shop, token string
 	remaining   int
+	sourceScope DeliverySourceScope
 }
 
 func (c *AdminClient) VerifyDeliveryInstallation(ctx context.Context, expected Installation, token string) error {
