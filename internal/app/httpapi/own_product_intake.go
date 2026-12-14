@@ -394,7 +394,7 @@ func (a *ownIntakeApplication) Decide(ctx context.Context, in agent.ModelInput) 
 	var proposalIssue error
 	out, err := a.executor.GenerateWithGate(ctx, text, q, func(raw string) error {
 		if e.input.proposal != nil {
-			_, proposalIssue = decodeProposalVersion([]byte(raw), e.input.proposal.Materials, e.frozen.Request.PromptVersion, e.frozen.Digest)
+			_, proposalIssue = decodeProposalVersion([]byte(raw), e.input.proposal.Materials, e.frozen.ExecutionModelProfile, e.frozen.Digest)
 			return proposalIssue
 		}
 		_, err := intake.Decode([]byte(raw), e.input.input)
@@ -472,7 +472,7 @@ func (a *ownIntakeApplication) ValidateDomain(ctx context.Context, r agent.Reque
 		return agent.Validation{}, err
 	}
 	if e.input.proposal != nil {
-		_, err = decodeProposalVersion([]byte(out.Output), e.input.proposal.Materials, e.frozen.Request.PromptVersion, e.frozen.Digest)
+		_, err = decodeProposalVersion([]byte(out.Output), e.input.proposal.Materials, e.frozen.ExecutionModelProfile, e.frozen.Digest)
 	} else {
 		_, err = intake.Decode([]byte(out.Output), e.input.input)
 	}

@@ -84,7 +84,7 @@ func singleFramePNG(raw []byte) bool {
 type boundVisionText struct{ System, Prompt string }
 
 type chatImageRequest struct {
-	strictProposal bool
+	proposalSchema string
 	Operation      aicapability.Operation
 	Images         []aicapability.SingleImageInput
 	System, Prompt string
@@ -118,9 +118,9 @@ func validOpenAIImageWire(raw []byte, cfg GuardConfig) bool {
 		envelope.Messages[0].Role != "system" || envelope.Messages[1].Role != "user" {
 		return false
 	}
-	if cfg.chatImages != nil && cfg.chatImages.strictProposal {
+	if cfg.chatImages != nil && cfg.chatImages.proposalSchema != "" {
 		var actual, expected any
-		if !cfg.UsageOnly || cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || !decodeClosedImageJSON(envelope.Format, &actual, 16<<10) || json.Unmarshal([]byte(aicapability.IntakeProposalFormat()), &expected) != nil || !reflect.DeepEqual(actual, expected) {
+		if !cfg.UsageOnly || cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || !decodeClosedImageJSON(envelope.Format, &actual, 16<<10) || json.Unmarshal([]byte(aicapability.IntakeResponseFormat(cfg.chatImages.proposalSchema)), &expected) != nil || !reflect.DeepEqual(actual, expected) {
 			return false
 		}
 	} else if envelope.Format != nil {

@@ -139,7 +139,7 @@ func proposalQuote(s agentconfig.Snapshot, in ownIntakeTransient, text aicapabil
 	text.Images, text.ImageContents = in.images, in.contents
 	text.System, text.Prompt = proposalSystem, string(prompt)
 	if s.Request.PromptVersion == aicapability.IntakeProposalPromptV2 {
-		data, _ := json.Marshal(proposalSources(in.proposal.Materials, s.Digest))
+		data, _ := json.Marshal(proposalSources(in.proposal.Materials, s.Digest, s.ExecutionModelProfile.OutputSchemaVersion))
 		text.System, text.Prompt = structuredProposalSystem, string(data)
 	}
 	q, err := aicapability.QuoteText(text)
@@ -219,7 +219,7 @@ func (a *ownIntakeApplication) ReadProposal(ctx context.Context, c proposalConte
 	if err != nil || out.RunID != st.RunID {
 		return nil, agent.ErrConflict
 	}
-	result, err := decodeProposalVersion([]byte(out.Output), c.Materials, s.Request.PromptVersion, s.Digest)
+	result, err := decodeProposalVersion([]byte(out.Output), c.Materials, s.ExecutionModelProfile, s.Digest)
 	if err != nil {
 		return nil, err
 	}

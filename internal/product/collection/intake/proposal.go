@@ -96,6 +96,11 @@ func DecodeProposal(raw []byte, m Materials) (Proposal, error) {
 	return p, nil
 }
 
+// SupportsQuote is the exact literal evidence rule for suggestions and their source table.
+func (m Materials) SupportsQuote(s string) bool {
+	return text(s, 512, true) && (strings.Contains(m.Notes, s) || strings.Contains(m.Answers, s))
+}
+
 func (p Proposal) Validate(m Materials) error {
 	if !m.Valid() || len(m.Photos) == 0 {
 		return ErrInvalid
@@ -113,9 +118,7 @@ func (p Proposal) Validate(m Materials) error {
 	for _, id := range m.Photos {
 		inputs[id] = true
 	}
-	quoted := func(s string) bool {
-		return text(s, 512, true) && (strings.Contains(m.Notes, s) || strings.Contains(m.Answers, s))
-	}
+	quoted := m.SupportsQuote
 	evidence := func(e Evidence) bool {
 		if e.Quote != "" && !quoted(e.Quote) {
 			return false

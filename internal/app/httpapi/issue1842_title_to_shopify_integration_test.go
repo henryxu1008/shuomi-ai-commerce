@@ -54,6 +54,11 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	})
 	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-proposal"} {
 		t.Run(fixture, func(t *testing.T) {
+			if fixture == "own-proposal" {
+				t.Run("frozen-output/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
+			}
 			if fixture == "first-isolated-draft" {
 				t.Run("inventory-confirmed/0", func(t *testing.T) {
 					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")

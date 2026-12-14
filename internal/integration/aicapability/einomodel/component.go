@@ -135,9 +135,9 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 					return nil, ErrInvalid
 				}
 			}
-			if guard.cfg.chatImages != nil && guard.cfg.chatImages.strictProposal {
+			if guard.cfg.chatImages != nil && guard.cfg.chatImages.proposalSchema != "" {
 				var spec jsonschema.Schema
-				if guard.cfg.decisionFormat != "" || cfg.AdapterPolicyVersion != aicapability.ChatImageAdapterPolicy || !guard.cfg.UsageOnly || guard.cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || json.Unmarshal([]byte(aicapability.IntakeProposalSchema()), &spec) != nil {
+				if guard.cfg.decisionFormat != "" || cfg.AdapterPolicyVersion != aicapability.ChatImageAdapterPolicy || !guard.cfg.UsageOnly || guard.cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || json.Unmarshal([]byte(guard.cfg.chatImages.proposalSchema), &spec) != nil {
 					return nil, ErrInvalid
 				}
 				format = &openaimodel.ChatCompletionResponseFormat{Type: openaimodel.ChatCompletionResponseFormatTypeJSONSchema, JSONSchema: &openaimodel.ChatCompletionResponseFormatJSONSchema{Name: "own_intake_proposal", Strict: true, JSONSchema: &spec}}

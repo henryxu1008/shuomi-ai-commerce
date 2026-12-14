@@ -110,10 +110,21 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 			require.NoError(t, json.Unmarshal([]byte(parts[0].Text), &table))
 			require.Len(t, table.Photos, 3)
 			require.Len(t, table.References, 1)
+			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputBound {
+				textKey := "N1" + table.Photos[0][2:]
+				require.Equal(t, "Cotton", table.Text[textKey])
+				require.Contains(t, string(body), fmt.Sprintf(`"enum":["",%q]`, textKey))
+				require.Contains(t, string(body), fmt.Sprintf(`"enum":[%q,%q,%q]`, table.Photos[0], table.Photos[1], table.Photos[2]))
+				require.Contains(t, string(body), fmt.Sprintf(`"enum":[%q,%q,%q,%q]`, table.Photos[0], table.Photos[1], table.Photos[2], table.References[0]))
+			}
 			output := fmt.Sprintf(`{"title":{"value":"New title","sources":[%q],"text":""},"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":%q,"use":"common","reason":"Use white background","variant":0},{"id":%q,"use":"common","reason":"Context","variant":0},{"id":%q,"use":"skip","reason":"Same angle","variant":0}],"questions":[],"gaps":[]}`, table.Photos[0], table.Photos[0], table.Photos[1], table.Photos[2])
+			if runner.sends == 4 {
+				// A nonconforming response must still be rejected even with strict output.
+				output = strings.Replace(output, `"text":""`, `"text":"not-in-the-source-table"`, 1)
+			}
 			encoded, _ = json.Marshal(output)
 		}
-		if runner.sends == 2 || runner.sends == 4 {
+		if runner.sends == 2 {
 			encoded = []byte(`"{}"`)
 		}
 		_, _ = fmt.Fprintf(resp, `{"id":"simulated","model":"%s","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":53,"total_tokens":153,"prompt_tokens_details":{"cached_tokens":0}}}`, profile.ModelID, encoded)
@@ -297,7 +308,10 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 
 	// Simulate the version switch after a terminal v1 failure on an existing card.
 	chat.proposals.structured = true
-	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputV2
+	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputBound
+	if strings.Contains(t.Name(), "/frozen-output/") {
+		profile.OutputSchemaVersion = aicapability.IntakeProposalOutputV2
+	}
 	chat.proposals.allowSend = denyIntakeProposalSend
 	retry := proposalCommand{Kind: "claim", Expected: invalid.Revision, Previous: secondKey, Protocol: aiworkbench.OwnProposalV2}
 	require.False(t, read().Draft.CanReanalyze)
@@ -324,6 +338,12 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	post(uuid.NewString(), retry, 409)
 	require.Equal(t, retryResult, read().Draft)
 	require.False(t, post(secondKey, claim, 200).CanReanalyze)
+	require.Equal(t, 3, runner.sends)
+	// Read an already-frozen output under the current live route. Its
+	// own snapshot remains authoritative even if the output revision changed.
+	profile.OutputSchemaVersion = aicapability.IntakeProposalOutputBound
+	require.Equal(t, retryResult, read().Draft)
+	post(uuid.NewString(), retry, 409)
 	require.Equal(t, 3, runner.sends)
 	// Close dispatch. Restore, adopt only the selected title, then save and
 	// replay the same creation receipt. The existing gallery stays unchanged.
@@ -368,6 +388,9 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	final := post(v2Key, firstV2, 200)
 	require.Equal(t, "invalid", final.Outcome)
 	require.NotEmpty(t, final.Reason)
+	require.NoError(t, fixture.ownerDB.Raw("SELECT convert_from(payload,'UTF8')::jsonb->'State'->'Unresolved'->>0 FROM product_agent_runs WHERE request_key=?", v2Key).Scan(&rejection).Error)
+	require.Equal(t, &intake.ValidationIssue{Field: "title", Code: "source_evidence"}, intake.IssueFromToken(rejection))
+	require.Nil(t, final.Proposal)
 	require.False(t, final.CanReanalyze)
 	retry.Previous = v2Key
 	post(uuid.NewString(), retry, 409)

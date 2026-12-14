@@ -349,6 +349,14 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 		input.ImageContents = contents
 	}
+	var proposalSchema string
+	if input.IntakeProposal() && input.Profile.PromptVersion == aicapability.IntakeProposalPromptV2 {
+		var err error
+		proposalSchema, err = input.IntakeResponseSchema()
+		if err != nil {
+			return TextOutput{}, ErrNotDispatched
+		}
+	}
 	quote, err := aicapability.QuoteText(input)
 	if err != nil || quote != expected || input.InvocationID == "" || ctx == nil {
 		return TextOutput{}, ErrNotDispatched
@@ -446,7 +454,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if input.Image != nil {
 		guardCfg.SingleImage = &SingleImageRequest{Image: *input.Image, System: input.System, Prompt: input.Prompt}
 	} else if aicapability.MultiImageTextOperation(input.Operation) || input.IntakeProposal() {
-		guardCfg.chatImages = &chatImageRequest{strictProposal: input.IntakeProposal() && p.PromptVersion == aicapability.IntakeProposalPromptV2, Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
+		guardCfg.chatImages = &chatImageRequest{proposalSchema: proposalSchema, Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
 	} else if input.Operation == aicapability.OperationOwnProductIntake {
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}

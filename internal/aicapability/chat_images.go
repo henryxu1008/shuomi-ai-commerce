@@ -41,16 +41,18 @@ const (
 const (
 	IntakeProposalPromptV2 = "chat-own-intake-evidence-v2"
 	IntakeProposalOutputV2 = "own-product-intake-proposal-v2"
-	IntakeProposalPrompt   = "chat-own-intake-evidence-v1"
-	IntakeProposalOutput   = "own-product-intake-proposal-v1"
+	// Source-bound output is a frozen wire revision, not a new analysis identity.
+	IntakeProposalOutputBound = "own-product-intake-proposal-v2-sources-1"
+	IntakeProposalPrompt      = "chat-own-intake-evidence-v1"
+	IntakeProposalOutput      = "own-product-intake-proposal-v1"
 )
 
 func IsIntakeVersion(prompt, output string) bool {
-	return prompt == IntakeProposalPrompt && output == IntakeProposalOutput || prompt == IntakeProposalPromptV2 && output == IntakeProposalOutputV2
+	return prompt == IntakeProposalPrompt && output == IntakeProposalOutput || prompt == IntakeProposalPromptV2 && (output == IntakeProposalOutputV2 || output == IntakeProposalOutputBound)
 }
 
 func HasIntakeVersion(prompt, output string) bool {
-	return prompt == IntakeProposalPrompt || prompt == IntakeProposalPromptV2 || output == IntakeProposalOutput || output == IntakeProposalOutputV2
+	return prompt == IntakeProposalPrompt || prompt == IntakeProposalPromptV2 || output == IntakeProposalOutput || output == IntakeProposalOutputV2 || output == IntakeProposalOutputBound
 }
 
 // Reuse the bounded OpenAI image transport, never the Chat purpose grant.
