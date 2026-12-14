@@ -54,11 +54,12 @@ func issue398AcquisitionAPIViolations(sources []listingKitImageBoundarySource) (
 			// #1205: same explicit owner-only maintenance boundary; serving cannot install.
 			"internal/app/productsourcing/assessment_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
 			// #1233 frozen native price-column alignment; explicit owner only.
-			"internal/app/productsourcing/price_alignment.go": {"OpenExistingWritableContext", "Close", "Config"},
+			"internal/app/productsourcing/price_alignment.go":   {"OpenExistingWritableContext", "Close", "Config"},
+			"internal/app/productsourcing/retained_research.go": {"OpenExistingWritableContext", "Close", "Config"},
 		}},
 		// The retired HTTP provider has no admitted APIs, including siblings.
 		{"internal/integration/acquisition/a1688", issue398HTTP, nil},
-		{"cmd/product-acquisition-init", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"cmd/product-acquisition-init/main.go": {"InitializeAcquisitionDatabase", "EnableAcquisitionPlans", "EnableCompletionDrafts", "EnableListing", "PrepareShopifyChannelTrial", "EnableSHEINUSTrialLedger", "EnableResearchAssessments", "AlignAcquisitionPriceSnapshot"}}},
+		{"cmd/product-acquisition-init", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"cmd/product-acquisition-init/main.go": {"InitializeAcquisitionDatabase", "EnableAcquisitionPlans", "EnableCompletionDrafts", "EnableListing", "PrepareShopifyChannelTrial", "EnableSHEINUSTrialLedger", "EnableResearchAssessments", "AlignAcquisitionPriceSnapshot", "EnableRetainedResearch"}}},
 		// #637: precise composition and additive explicit initializer; no sibling admission.
 		{"internal/app/httpapi/acquisition_plan_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"internal/app/httpapi/acquisition_plan_application.go": {"PlanAuthority", "NewAcquisitionPlanService", "AcquisitionPlanService", "CreatePlanInput"}}},
 		// #902/#903 frozen plugin design: only the free capture composition and
@@ -232,8 +233,11 @@ func TestIssue398CurrentLeafAndInitializerAPIGuard(t *testing.T) {
 		{"assessment maintenance wrong API", "internal/app/productsourcing/assessment_initialization.go", issue398Database, "OpenShared", false},
 		{"assessment maintenance sibling", "internal/app/productsourcing/child/assessment_initialization.go", issue398Database, "OpenExistingWritableContext", false},
 		{"price alignment owner open", "internal/app/productsourcing/price_alignment.go", issue398Database, "OpenExistingWritableContext", true},
+		{"retained research owner open", "internal/app/productsourcing/retained_research.go", issue398Database, "OpenExistingWritableContext", true},
 		{"price alignment owner wrong API", "internal/app/productsourcing/price_alignment.go", issue398Database, "OpenShared", false},
+		{"retained research owner wrong API", "internal/app/productsourcing/retained_research.go", issue398Database, "OpenShared", false},
 		{"price alignment owner sibling", "internal/app/productsourcing/child/price_alignment.go", issue398Database, "OpenExistingWritableContext", false},
+		{"retained research owner sibling", "internal/app/productsourcing/child/retained_research.go", issue398Database, "OpenExistingWritableContext", false},
 		{"source media validator", "internal/app/runtime/currentapplication/source_media_storage.go", issue398HTTP, "ValidatePublicHTTPSURL", true},
 		{"source media legacy provider", "internal/app/runtime/currentapplication/source_media_storage.go", issue398HTTP, "NewProductImageDownloader", false},
 		{"source media sibling", "internal/app/productsourcing/other.go", issue398HTTP, "ValidatePublicHTTPSURL", false},
@@ -294,8 +298,11 @@ func TestIssue398CurrentLeafAndInitializerAPIGuard(t *testing.T) {
 		{"assessment initializer sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableResearchAssessments", false},
 		{"serving cannot initialize assessments", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableResearchAssessments", false},
 		{"price alignment CLI", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "AlignAcquisitionPriceSnapshot", true},
+		{"retained research CLI", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableRetainedResearch", true},
 		{"price alignment CLI sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "AlignAcquisitionPriceSnapshot", false},
+		{"retained research CLI sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableRetainedResearch", false},
 		{"serving cannot align prices", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "AlignAcquisitionPriceSnapshot", false},
+		{"serving cannot install retained research", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableRetainedResearch", false},
 		{"plan exact constructor", "internal/app/httpapi/acquisition_plan_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "NewAcquisitionPlanService", true},
 		{"plan cannot open database", "internal/app/httpapi/acquisition_plan_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "InitializeAcquisitionDatabase", false},
 		{"initializer target subpackage", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing/httpapi", "InitializeAcquisitionDatabase", false},
