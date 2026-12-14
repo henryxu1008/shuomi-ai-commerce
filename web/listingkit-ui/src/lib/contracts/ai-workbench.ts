@@ -4,7 +4,7 @@ import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
-import {collectionCommandSchema,collectionVersion,mediaImageSchema} from "./product-collection";
+import {collectionCommandSchema,collectionVersion} from "./product-collection";
 import {chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
 import {messageListingStage,messageListingView} from "./chat-message-listing";
 import { isAcquisitionUUID } from "./product-acquisition";
@@ -13,14 +13,17 @@ import {executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema,titlePolicy
 
 const id = z.string().refine(isAcquisitionUUID);
 export const maximumOwnIntakeWire = 2359296;
-const ownIntakeImage = z.strictObject({hash:mediaImageSchema.shape.hash,bytes:mediaImageSchema.shape.bytes,url:mediaImageSchema.shape.url});
+import {draftView, ownIntakeImage, proposalAction} from "./own-proposal";
 export const ownIntakeBody = z.strictObject({
   command: collectionCommandSchema.refine(command=>command.action==="create_product"),
   images: z.array(ownIntakeImage).min(1).max(1024),
+  draftRevision:z.int().positive().optional(),
 });
 export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
+export const proposalBody=proposalAction.extend({save:ownIntakeBody.optional()});
 const ownIntakeView = z.discriminatedUnion("state",[
-  z.strictObject({state:z.literal("editing"),messageId:id}),
+  z.strictObject({state:z.literal("draft_unavailable"),messageId:id}),
+  z.strictObject({state:z.literal("editing"),messageId:id,draft:draftView.optional()}),
   z.strictObject({state:z.literal("pending"),messageId:id,key:id}),
   z.strictObject({state:z.literal("saved"),messageId:id,itemId:id,title:z.string().optional()}),
   z.strictObject({state:z.literal("recheck"),messageId:id}),
@@ -272,7 +275,7 @@ const projectPlanJob=z.strictObject({
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
 export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" | "listing-recheck" | "message-listing-confirm-content-main" |
   "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
-  "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" |
+  "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" |
   "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
@@ -342,6 +345,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if (path.length === 4 && method === "POST") return "own-intake-open";
       if (!isAcquisitionUUID(path[4] ?? "")) return null;
       if (path.length === 5) return method === "GET" ? "own-intake-read" : method === "POST" ? "own-intake-save" : null;
+      if (path.length === 6 && path[5] === "proposal" && method === "POST") return "own-intake-proposal";
       if (path.length === 6 && path[5] === "continue" && method === "POST") return "own-intake-continue";
       return null;
     }
@@ -427,6 +431,7 @@ export const aiResponseSchemas = {
     "message-listing-read": messageListingView,
     "own-intake-open": ownIntakeView,
     "own-intake-read": ownIntakeView,
+    "own-intake-proposal":ownIntakeView,
     "own-intake-save": ownIntakeView,
     "own-intake-continue": ownIntakeView,
     "message-listing-bind": messageListingView,

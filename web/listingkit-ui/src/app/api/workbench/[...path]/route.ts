@@ -159,7 +159,7 @@ async function handleWorkbenchRequest(
   const amazonListingRequest=supplyAction.startsWith("amazon-");
   const shopifyMediaPreviewRequest=supplyAction==="shopify-draft-media-preview";
   const skillGeneration = ["skill-authoring-start", "skill-authoring-recover-generation"].includes(workbenchAction);
-  const ownIntakeSave = workbenchAction === "own-intake-save" || workbenchAction === "own-intake-continue";
+  const ownIntakeSave = workbenchAction === "own-intake-proposal" || workbenchAction === "own-intake-save" || workbenchAction === "own-intake-continue";
   const googleListing = path[0] === "supply-preparations" && path[1] === "google";
   const timeout = setTimeout(abort, shopifyChannelRequest ? SHOPIFY_CHANNEL_TIMEOUT_MS : googleListing ? GOOGLE_LISTING_TIMEOUT_MS : shopifyMediaPreviewRequest?SHOPIFY_MEDIA_PREVIEW_TIMEOUT_MS:amazonListingRequest?105000:sheinPublicationRequest?SHEIN_PUBLICATION_TIMEOUT_MS:planPath(request.method,path)?52000:imageSetRequest ? IMAGE_SET_TIMEOUT_MS : agentRequest || skillGeneration || ownIntakeSave ?125000:dispatchState.acquisitionRequest ? ACQUISITION_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
   try {

@@ -23,6 +23,20 @@ const saved={state:"saved",messageId:message,itemId,title:"Desk tray"};
 beforeEach(()=>{localStorage.clear();fixture.request.mockReset()});
 afterEach(cleanup);
 
+it("recovers only an unfrozen save overtaken by a newer server revision",async()=>{
+ const store="shuomi_chat_own_intake:"+JSON.stringify([scope.userId,scope.organizationId,member,conversation,message]);
+ const url="https://product.example.test/one.png";
+ localStorage.setItem(store,JSON.stringify({key:itemId,body:{draftRevision:2,command:{action:"create_product",product:{title:"old",description:"",images:[url]}},images:[{url,hash:"a".repeat(64),bytes:42}]}}));
+ fixture.request.mockResolvedValueOnce({state:"editing",messageId:message,draft:{revision:2}})
+  .mockResolvedValueOnce({state:"editing",messageId:message,draft:{revision:3}});
+ const a=render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ await waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(1));
+ expect(localStorage.getItem(store)).not.toBeNull();a.unmount();
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ await waitFor(()=>expect(localStorage.getItem(store)).toBeNull());
+ expect(fixture.request.mock.calls.map(([r])=>r.method)).toEqual(["GET","GET"]);
+});
+
 it("links only an exact published item to the conversation result without reopening the old binding",async()=>{
   fixture.request.mockResolvedValue(saved);
   const onListing=vi.fn();

@@ -16,6 +16,22 @@ const contextPayload = {
 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
+it("keeps proposal claims scoped to their original member, card and key",async()=>{
+ vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+ try{
+  const path=["chat","conversations",storeId,"own-product-intakes",operationKey,"proposal"];
+  const url="http://localhost/api/workbench/"+path.join("/");
+  const key=crypto.randomUUID();
+  const headers={cookie:WORKBENCH_COOKIE_NAME+"=org-b",Origin:"http://localhost","X-Expected-User-ID":"user-1",
+   "X-Expected-Organization-ID":"org-b","X-Expected-Member-ID":"member","Idempotency-Key":key,"Content-Type":"application/json"};
+  const post=(body:object,member="member")=>buildWorkbenchUpstreamRequest(new Request(url,{method:"POST",headers:{...headers,"X-Expected-Member-ID":member},body:JSON.stringify(body)}),path,"server-token","user-1");
+  const body={kind:"claim",expected:1};
+  const result=await post(body);
+  expect(result).not.toBeInstanceOf(Response);
+  expect(await post(body,"")).toBeInstanceOf(Response);
+  expect(await post({...body,provider:"forged"})).toBeInstanceOf(Response);
+ }finally{vi.unstubAllEnvs()}
+});
 it("accepts a fully escaped project requirement and one scoped history cursor", async () => {
   vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
   try {
