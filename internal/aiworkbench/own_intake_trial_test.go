@@ -27,6 +27,24 @@ func TestOwnIntakeTrialRequiresExactActiveSendApproval(t *testing.T) {
 	trial.Send.Previous = previous
 	require.True(t, trial.AllowsSend(now, scope, member, conversation, message, hash, previous))
 	require.False(t, trial.AllowsSend(now, scope, member, conversation, message, hash, uuid.NewString()))
+	retry := OwnAnalysis{Protocol: OwnProposalV2, Material: hash, Previous: previous, ManualRetry: true, Confirmed: true}
+	oldHash := OwnAnalysisHash(hash)
+	require.False(t, trial.AllowsAnalysis(now, scope, member, conversation, message, retry))
+	trial.Send.RetryOf = oldHash
+	trial.Send.AnalysisHash = OwnManualRetryHash(oldHash)
+	require.True(t, trial.AllowsAnalysis(now, scope, member, conversation, message, retry))
+	require.False(t, trial.AllowsSend(now, scope, member, conversation, message, hash, previous))
+	require.False(t, trial.AllowsAnalysis(trial.Send.ExpiresAt, scope, member, conversation, message, retry))
+	require.False(t, trial.AllowsAnalysis(now, scope, member, conversation, uuid.NewString(), retry))
+	got, err := ParseOwnAnalysis(retry.Receipt(), trial.Send.AnalysisHash)
+	require.NoError(t, err)
+	require.Equal(t, &retry, got)
+	retry.Run, retry.Invocation = "original-run", "original-invocation"
+	_, err = ParseOwnAnalysis(retry.Receipt(), trial.Send.AnalysisHash)
+	require.Error(t, err)
+	retry.Previous, retry.Run, retry.Invocation = "", "", ""
+	require.False(t, trial.AllowsAnalysis(now, scope, member, conversation, message, retry))
+	trial.Send.RetryOf, trial.Send.AnalysisHash = "", oldHash
 	trial.Send.Previous = ""
 	require.False(t, trial.AllowsSend(trial.Send.ExpiresAt, scope, member, conversation, message, hash, ""))
 	require.False(t, trial.AllowsSend(now, Scope{OrganizationID: "other", ActorID: actor}, member, conversation, message, hash, ""))

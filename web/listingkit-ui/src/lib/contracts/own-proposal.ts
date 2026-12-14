@@ -37,11 +37,12 @@ const result=z.strictObject({title:suggestion.optional(),brand:suggestion.option
 });
 export const proposalProtocol="own-product-intake-proposal-v2";
 export const draftView=z.strictObject({
+ canRetryOnce:z.boolean().optional(),retried:z.boolean().optional(),
  canReanalyze:z.boolean().optional(),reanalyzed:z.boolean().optional(),reason:z.string().optional(),
  outcome:z.enum(["invalid","not_sent"]).optional(),photosPending:z.boolean().optional(),available:z.boolean().optional(),canAnalyze:z.boolean().optional(),referencesPending:z.boolean().optional(),revision:z.int().nonnegative(),copy:draftCopy.optional(),request:z.uuid().optional(),lastAction:z.uuid().optional(),
  proposal:z.strictObject({run:str,invocation:str,digest:sha,result}).optional(),adopted:z.array(str).optional(),
 });
-export const proposalAction=z.strictObject({protocol:z.literal(proposalProtocol).optional(),previous:z.uuid().optional(),kind:z.enum(["claim","edit","reference","adopt"]),expected:z.int().nonnegative(),input:input.optional(),form:form.optional(),
+export const proposalAction=z.strictObject({retryOnce:z.literal(true).optional(),protocol:z.literal(proposalProtocol).optional(),previous:z.uuid().optional(),kind:z.enum(["claim","edit","reference","adopt"]),expected:z.int().nonnegative(),input:input.optional(),form:form.optional(),
  files:z.array(z.base64()).min(1).max(4).optional(),removeReferences:z.literal(true).optional(),
  select:z.strictObject({digest:sha,fields:z.array(str).min(1)}).optional(),
 });

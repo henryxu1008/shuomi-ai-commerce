@@ -63,6 +63,7 @@ type proposalCommand struct {
 	RemoveReferences bool               `json:"removeReferences,omitempty"`
 	Select           *proposalSelection `json:"select,omitempty"`
 	Save             *ownIntakeInput    `json:"save,omitempty"`
+	RetryOnce        bool               `json:"retryOnce,omitempty"`
 }
 
 var (
@@ -71,6 +72,8 @@ var (
 )
 
 type proposalView struct {
+	CanRetryOnce      bool                 `json:"canRetryOnce,omitempty"`
+	Retried           bool                 `json:"retried,omitempty"`
 	CanReanalyze      bool                 `json:"canReanalyze,omitempty"`
 	Reason            string               `json:"reason,omitempty"`
 	Reanalyzed        bool                 `json:"reanalyzed,omitempty"`
@@ -142,7 +145,8 @@ func (a *aiWorkbenchApplication) projectRevision(ctx context.Context, c workstor
 		context = context.forAnalysis(confirmedFailure{})
 	}
 	view.CanAnalyze = view.Available && d.Request == "" && a.proposals.allowSend(ctx, context)
-	view.Reanalyzed = d.Analysis != nil && d.Analysis.Previous != ""
+	view.Retried = d.Analysis != nil && d.Analysis.ManualRetry
+	view.Reanalyzed = d.Analysis != nil && d.Analysis.Previous != "" && !view.Retried
 	if err = a.proposalPhotos(ctx, w.Input); err != nil {
 		if errors.Is(err, aiworkbench.ErrUnavailable) {
 			view.PhotosPending = true
@@ -165,10 +169,13 @@ func (a *aiWorkbenchApplication) projectRevision(ctx context.Context, c workstor
 					view.Reason = rejected.hint
 				}
 				var failure confirmedFailure
-				if a.proposals.structured && d.Analysis == nil && errors.As(err, &failure) && view.Available && a.proposals.allowSend(ctx, context.forAnalysis(failure)) {
+				if a.proposals.structured && !view.Retried && errors.As(err, &failure) && view.Available && a.proposals.allowSend(ctx, context.forAnalysis(failure)) {
 					latest, e := a.store.OwnDraft(ctx, c)
 					frozen, ferr := a.store.ReadOwnIntake(ctx, c.Scope, c.Conversation, c.Message, c.Member)
-					view.CanReanalyze = e == nil && latest.Revision == d.Revision && latest.Request == d.Request && ferr == nil && frozen == nil
+					if e == nil && latest.Revision == d.Revision && latest.Request == d.Request && ferr == nil && frozen == nil {
+						view.CanReanalyze = d.Analysis == nil
+						view.CanRetryOnce = d.Analysis != nil
+					}
 				}
 			case errors.Is(err, errProposalNotSent):
 				view.Outcome = "not_sent"
@@ -217,6 +224,16 @@ func adoptionReceipt(s *proposalSelection, result *proposalReceipt) (string, err
 	return string(raw), err
 }
 
+// A competing tab may see the winner, never an acknowledgement of
+// its own key. Only project a claim with the identical parent and command.
+func (a *aiWorkbenchApplication) readWinningRetry(ctx context.Context, card workstore.OwnDraftCard, in proposalCommand, digest string, d workstore.OwnDraft) (ownIntakeView, error) {
+	if !in.RetryOnce || in.Kind != "claim" || d.Kind != "claim" || d.Expected != in.Expected || d.CommandHash != digest || d.Analysis == nil || !d.Analysis.ManualRetry || d.Analysis.Previous != in.Previous {
+		return ownIntakeView{}, aiworkbench.ErrIdempotencyConflict
+	}
+	v, err := a.projectRevision(ctx, card, d)
+	return ownIntakeView{State: "editing", MessageID: card.Message, Draft: v}, err
+}
+
 func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Context, card workstore.OwnDraftCard) (ownIntakeView, error) {
 	var in proposalCommand
 	key, err := workbenchKey(c)
@@ -256,7 +273,7 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 		return ownIntakeView{State: "editing", MessageID: card.Message, Draft: v}, e
 	}
 	if d.Revision != in.Expected {
-		return ownIntakeView{}, aiworkbench.ErrIdempotencyConflict
+		return a.readWinningRetry(ctx, card, in, digest, d)
 	}
 	w, err := draftCopy(d)
 	if err != nil {
@@ -267,7 +284,7 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 		return ownIntakeView{}, aiworkbench.ErrInvalid
 	}
 	var group [][]byte
-	if in.Kind != "claim" && (in.Protocol != "" || in.Previous != "") {
+	if in.Kind != "claim" && (in.Protocol != "" || in.Previous != "" || in.RetryOnce) {
 		return ownIntakeView{}, aiworkbench.ErrInvalid
 	}
 	switch in.Kind {
@@ -378,6 +395,11 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 	}
 	act.Data = string(raw)
 	next, won, err := a.store.AppendOwnDraft(ctx, card, act)
+	if in.RetryOnce && errors.Is(err, aiworkbench.ErrIdempotencyConflict) {
+		if latest, e := a.store.OwnDraft(ctx, card); e == nil {
+			return a.readWinningRetry(ctx, card, in, digest, latest)
+		}
+	}
 	if err != nil {
 		return ownIntakeView{}, err
 	}

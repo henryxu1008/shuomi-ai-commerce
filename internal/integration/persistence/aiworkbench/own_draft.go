@@ -154,7 +154,7 @@ func (s *Store) AppendOwnDraft(ctx context.Context, c OwnDraftCard, in OwnDraftA
 			return err
 		}
 		if existing.Revision != 0 {
-			if in.Kind != "claim" && existing.ModelHash == aiworkbench.OwnAnalysisHash(in.ModelHash) {
+			if in.Kind != "claim" && existing.Analysis != nil && existing.Analysis.Material == in.ModelHash {
 				in.ModelHash = existing.ModelHash
 			}
 			if existing.OwnDraftAction != in {
@@ -179,14 +179,15 @@ func (s *Store) AppendOwnDraft(ctx context.Context, c OwnDraftCard, in OwnDraftA
 		}
 		out = OwnDraft{OwnDraftAction: in, Revision: prev.Revision + 1, MemberID: c.Member, ModelRevision: prev.ModelRevision, Request: prev.Request}
 		out.Analysis = prev.Analysis
-		if in.Kind != "claim" && prev.ModelHash == aiworkbench.OwnAnalysisHash(in.ModelHash) {
+		if in.Kind != "claim" && prev.Analysis != nil && prev.Analysis.Material == in.ModelHash {
 			out.ModelHash = prev.ModelHash
 		} else if in.Kind != "claim" && prev.ModelHash != in.ModelHash {
 			out.Analysis = nil
 			out.ModelRevision = out.Revision
 			// A -> B -> A must resume the original attempt, including UNKNOWN.
+			v2 := aiworkbench.OwnAnalysisHash(in.ModelHash)
 			var prior OwnDraft
-			if err := tx.Table(draftTable).Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND message_id=? AND member_id=? AND kind='claim' AND model_hash IN ?", c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, []string{in.ModelHash, aiworkbench.OwnAnalysisHash(in.ModelHash)}).Order("revision DESC").Limit(1).Find(&prior).Error; err != nil {
+			if err := tx.Table(draftTable).Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND message_id=? AND member_id=? AND kind='claim' AND model_hash IN ?", c.Scope.OrganizationID, c.Scope.ActorID, c.Conversation, c.Message, c.Member, []string{in.ModelHash, v2, aiworkbench.OwnManualRetryHash(v2)}).Order("revision DESC").Limit(1).Find(&prior).Error; err != nil {
 				return unavailable(err)
 			}
 			out.Request = prior.Request
@@ -205,7 +206,14 @@ func (s *Store) AppendOwnDraft(ctx context.Context, c OwnDraftCard, in OwnDraftA
 		case "claim":
 			if in.Receipt != "" {
 				proof, err := aiworkbench.ParseOwnAnalysis(in.Receipt, in.ModelHash)
-				if err != nil || prev.Analysis != nil || prev.ModelHash != proof.Material || prev.Request != proof.Previous || in.Data != prev.Data || in.SaveHash != "" {
+				if err != nil || prev.Request != proof.Previous || in.Data != prev.Data || in.SaveHash != "" {
+					return aiworkbench.ErrIdempotencyConflict
+				}
+				if proof.ManualRetry {
+					if prev.Analysis == nil || prev.Analysis.ManualRetry || prev.Analysis.Material != proof.Material || prev.ModelHash != aiworkbench.OwnAnalysisHash(proof.Material) {
+						return aiworkbench.ErrIdempotencyConflict
+					}
+				} else if prev.Analysis != nil || prev.ModelHash != proof.Material {
 					return aiworkbench.ErrIdempotencyConflict
 				}
 				out.Analysis = proof

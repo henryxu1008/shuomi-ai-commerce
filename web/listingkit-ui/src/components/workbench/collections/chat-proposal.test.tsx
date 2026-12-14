@@ -41,6 +41,48 @@ it("requires explicit confirmation for the same material and never resends an un
  expect(screen.queryByRole("button",{name:"确认付费整理一次"})).not.toBeInTheDocument();
  expect(chat.save).not.toHaveBeenCalled();
 });
+it("binds a single paid manual retry to the prior request and reads the result after disconnect",async()=>{
+ const previous=crypto.randomUUID();
+ const draft:DraftView={...base,available:true,canAnalyze:false,canRetryOnce:true,request:previous,outcome:"invalid"};
+ send.mockRejectedValueOnce(new Error("response lost"));
+ render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
+ click("重新分析一次");
+ click("取消");
+ expect(send).not.toHaveBeenCalled();
+ click("重新分析一次");
+ fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"new"}});
+ expect(screen.queryByRole("button",{name:"确认付费分析一次"})).not.toBeInTheDocument();
+ fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:""}});
+ click("重新分析一次");
+ const submit=screen.getByRole("button",{name:"确认付费分析一次"});
+ fireEvent.click(submit);fireEvent.click(submit);
+ await screen.findByText(/还没有确认本次操作/);
+ expect(send).toHaveBeenCalledTimes(1);
+ const {key,body}=send.mock.calls[0][0];
+ expect(body).toEqual({kind:"claim",protocol:"own-product-intake-proposal-v2",previous,expected:1,retryOnce:true});
+ expect(key).not.toBe(previous);
+ send.mockResolvedValueOnce({state:"editing",messageId:"m",draft:{...base,revision:2,lastAction:key,request:key,retried:true,outcome:"invalid"}});
+ click("查看最新进度");
+ await screen.findByText(/已用完/);
+ expect(send.mock.calls.map(([req])=>req.method)).toEqual(["POST","GET"]);
+ expect(screen.queryByRole("button",{name:"重新分析一次"})).not.toBeInTheDocument();
+ expect(chat.save).not.toHaveBeenCalled();
+});
+it("checks a competing retry winner by GET instead of accepting it as this tab's response",async()=>{
+ const previous=crypto.randomUUID(),winner=crypto.randomUUID();
+ const draft:DraftView={...base,available:true,canAnalyze:false,canRetryOnce:true,request:previous,outcome:"invalid"};
+ send.mockResolvedValue({state:"editing",messageId:"m",draft:{...base,revision:2,lastAction:winner,request:winner,retried:true}});
+ render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"重新分析一次"}));
+ fireEvent.click(screen.getByRole("button",{name:"确认付费分析一次"}));
+ await screen.findByText(/还没有确认本次操作/);
+ expect(send.mock.calls[0][0].key).not.toBe(winner);
+ fireEvent.click(screen.getByRole("button",{name:"查看最新进度"}));
+ await screen.findByText(/已用完/);
+ expect(screen.queryByRole("button",{name:"重新分析一次"})).not.toBeInTheDocument();
+ expect(send.mock.calls.map(([req])=>req.method)).toEqual(["POST","GET"]);
+});
 it("keeps drafts and previously returned suggestions usable while new analysis is unavailable",()=>{
  const draft:DraftView={...base,canAnalyze:false,available:false,request:crypto.randomUUID(),proposal:{
   digest:"a".repeat(64),invocation:"i",run:"r",result:{title:{value:"可采用标题",sources:[photo.hash]},photos:[{id:photo.hash,use:"common",reason:"原图可以复用"}]}

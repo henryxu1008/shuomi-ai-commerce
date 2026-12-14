@@ -68,7 +68,7 @@ func (chat *aiWorkbenchApplication) installOwnedIntakeTrial(ctx context.Context,
 	}
 	if err = chat.mountIntakeProposal(trial.Organization, cfg.ChatImages, read, resolver.Resolve,
 		governed.NewRegisteredChannelTransport(), func(_ context.Context, p proposalContext) bool {
-			return p.Analysis != nil && p.Analysis.Protocol == aiworkbench.OwnProposalV2 && p.Hash == aiworkbench.OwnAnalysisHash(p.Analysis.Material) && trial.AllowsSend(time.Now(), p.Card.Scope, p.Card.Member, p.Card.Conversation, p.Card.Message, p.Analysis.Material, p.Analysis.Previous)
+			return p.Analysis != nil && p.Hash == p.Analysis.Hash() && trial.AllowsAnalysis(time.Now(), p.Card.Scope, p.Card.Member, p.Card.Conversation, p.Card.Message, *p.Analysis)
 		}, policy); err != nil {
 		return err
 	}
