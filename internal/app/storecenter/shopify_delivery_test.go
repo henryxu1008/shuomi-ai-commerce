@@ -8,6 +8,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestShopifyDeliveryReadsRatesOnlyForEnabledMarket(t *testing.T) {
+	const market = "gid://shopify/Market/12"
+	target := shopify.DeliveryDestination{MarketID: market, Country: "US"}
+	for _, tc := range []struct {
+		shipping string
+		want     string
+	}{
+		{shipping: "enabled", want: market},
+		{shipping: "disabled"},
+		{shipping: "inherit"},
+	} {
+		t.Run(tc.shipping, func(t *testing.T) {
+			markets := []wire.DeliveryMarket{{ID: market, Countries: []string{"US"}, Shipping: tc.shipping}}
+			require.Equal(t, tc.want, shopifyDeliveryRuleMarket(markets, target))
+		})
+	}
+}
+
 func TestShopifyDeliveryObservationsPreserveOriginalProof(t *testing.T) {
 	const market, location, series = "gid://shopify/Market/12", "L", "C"
 	quantity := 33

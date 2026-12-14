@@ -2,11 +2,12 @@ package storecenterapp
 
 import (
 	"context"
+	"time"
+
 	wire "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
-	"time"
 )
 
 func (w ShopifyChannelWindow) deliverySourceScope(binding MerchantBinding) wire.DeliverySourceScope {
@@ -55,8 +56,7 @@ func (a ShopifyChannelAccess) Delivery(ctx context.Context, subject storecenter.
 	} else {
 		facts, err = app.Admin.DeliveryFacts(ctx, identity, token.Value, product, shopifyDraftWire(draft), to.MarketID,
 			window.deliverySourceScope(expected), func(markets []wire.DeliveryMarket) string {
-				market, _ := shopify.ResolveDeliveryMarket(shopifyDeliveryMarkets(markets), to)
-				return market
+				return shopifyDeliveryRuleMarket(markets, to)
 			})
 		markets = facts.Markets
 	}
@@ -71,6 +71,14 @@ func (a ShopifyChannelAccess) Delivery(ctx context.Context, subject storecenter.
 		return options, empty, nil
 	}
 	return options, shopify.CheckDelivery(draft, shopifyDeliveryFacts(facts, options), to), nil
+}
+
+func shopifyDeliveryRuleMarket(markets []wire.DeliveryMarket, to shopify.DeliveryDestination) string {
+	market, reason := shopify.ResolveDeliveryMarket(shopifyDeliveryMarkets(markets), to)
+	if reason != "" {
+		return ""
+	}
+	return market
 }
 
 func shopifyDeliveryMarkets(markets []wire.DeliveryMarket) []shopify.DeliveryMarket {
