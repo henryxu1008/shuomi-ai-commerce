@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/knowledgeauth"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
@@ -45,7 +46,7 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{ contentOnly, contentImageOnly bool }
+type productAgentCatalog struct{ contentOnly, contentImageOnly, ownIntakeTrial bool }
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
@@ -67,7 +68,16 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 	}
 	if catalog.contentOnly || catalog.contentImageOnly {
 		entries = slices.DeleteFunc(entries, func(entry agentconfig.CatalogEntry) bool {
-			return entry.Definition.ID != agentconfig.ContentAgentID && !(catalog.contentImageOnly && entry.Definition.ID == agentconfig.ImageAgentID)
+			switch entry.Definition.ID {
+			case agentconfig.ContentAgentID:
+				return false
+			case agentconfig.ImageAgentID:
+				return !catalog.contentImageOnly
+			case agentconfig.OwnIntakeAgentID:
+				return !catalog.ownIntakeTrial
+			default:
+				return true
+			}
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Definition.ID < entries[j].Definition.ID })
@@ -100,7 +110,7 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	}
 	contentImageOnly := runtime != nil && runtime.config.ContentImageConfigurationOnly
 	contentConfigurationOnly := runtime != nil && runtime.config.ContentConfigurationOnly
-	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownIntakeTrial: runtime != nil && runtime.ownIntakeTrial != nil}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	h.Authorize = func(ctx context.Context, permissions ...string) (agent.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || !agent.ValidID(id.EffectiveOrganizationID) || !agent.ValidID(id.UserID) || !agent.ValidID(id.EffectiveMemberID) || id.TenantID != id.EffectiveOrganizationID {
@@ -146,6 +156,16 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	h.Capabilities = func(ctx context.Context, entry agentconfig.CatalogEntry) []agentconfig.Capability {
 		if entry.Definition.ID == agentconfig.OwnIntakeAgentID {
 			capability := agentconfig.Capability{ID: "text.generate", Support: "REQUIRED", Readiness: "NEEDS_CONFIGURATION", Reason: "需要配置自有商品整理模型", ObservedAt: time.Now().UTC()}
+			if runtime != nil && runtime.ownIntakeTrial != nil {
+				if id, ok := authidentity.AuthenticatedIdentityFromContext(ctx); ok {
+					if !authz.AllowedOrganization(ctx, auth, id.UserID, id.EffectiveOrganizationID, id.Roles, authz.PermissionWorkbenchCollectionManage) {
+						capability.Readiness, capability.Reason = "REQUIRES_AUTHORIZATION", "当前成员需要自有商品写入权限"
+					} else if _, err := runtime.ownIntakeTrial.ReadPolicy(ctx, governed.RouteKey{OrganizationID: id.EffectiveOrganizationID, Operation: aicapability.OperationOwnProductIntake}); err == nil {
+						capability.Readiness, capability.Reason = "AVAILABLE", ""
+					}
+				}
+				return []agentconfig.Capability{capability}
+			}
 			if runtime != nil && runtime.ownIntake != nil {
 				id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 				if ok {

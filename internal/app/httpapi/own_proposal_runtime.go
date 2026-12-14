@@ -21,32 +21,59 @@ type isolatedIntakeProposal struct {
 	private      *ChatImageStorage
 	resolve      func(context.Context, aicapability.TextInputIdentity) (governed.QualifiedRoute, error)
 	transport    http.RoundTripper
+	allowSend    func(context.Context, proposalContext) bool
 }
+
+func denyIntakeProposalSend(context.Context, proposalContext) bool { return false }
 
 func (chat *aiWorkbenchApplication) installIntakeProposal(cfg *isolatedIntakeProposal, read ownIntakeMediaReader) error {
 	if cfg == nil {
 		return nil
 	}
+	return chat.mountIntakeProposal(cfg.organization, cfg.private, read, cfg.resolve, cfg.transport, cfg.allowSend, nil)
+}
+
+func (chat *aiWorkbenchApplication) mountIntakeProposal(organization string, private *ChatImageStorage, read ownIntakeMediaReader,
+	resolve func(context.Context, aicapability.TextInputIdentity) (governed.QualifiedRoute, error), transport http.RoundTripper,
+	allowSend func(context.Context, proposalContext) bool, policy governed.RoutePolicyReader) error {
 	parent := chat.agent
 	if parent == nil || parent.configuration == nil || parent.store == nil || parent.textAdmission == nil || chat.ownIntake == nil || chat.conversationOnly ||
-		!parent.config.ContentOnly || parent.config.ContentTitleOnly || cfg.organization == "" || !slices.Equal(parent.config.AllowedOrganizationIDs, []string{cfg.organization}) ||
-		read == nil || cfg.private == nil || !cfg.private.available() || cfg.transport == nil || cfg.resolve == nil {
+		!parent.config.ContentOnly || parent.config.ContentTitleOnly || organization == "" || !slices.Equal(parent.config.AllowedOrganizationIDs, []string{organization}) ||
+		read == nil || private == nil || !private.available() || transport == nil || resolve == nil {
 		return agent.ErrUnavailable
 	}
-	app, err := newIntakeRuntime(parent, read, cfg.resolve, chat)
+	app, err := newIntakeRuntime(parent, read, resolve, chat)
 	if err != nil {
 		return err
 	}
 	if app == nil {
 		return agent.ErrUnavailable
 	}
-	app.executor.BaseTransport = cfg.transport
-	chat.proposals = &chatProposalService{organization: cfg.organization, private: cfg.private, read: read, runner: app, ready: app.proposalReady}
+	app.executor.BaseTransport = transport
+	if allowSend == nil {
+		allowSend = denyIntakeProposalSend
+	}
+	ready := app.proposalReady
+	if policy != nil {
+		ready = func(ctx context.Context, card workstore.OwnDraftCard) bool {
+			return app.proposalReadyWithPolicy(ctx, card, policy.ReadPolicy)
+		}
+	}
+	chat.proposals = &chatProposalService{organization: organization, private: private, read: read, runner: app, ready: ready, allowSend: allowSend}
 	return nil
 }
 
 // No configuration snapshot, claim, invocation or reservation on preflight.
 func (a *ownIntakeApplication) proposalReady(ctx context.Context, card workstore.OwnDraftCard) bool {
+	return a.proposalReadyWithPolicy(ctx, card, func(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+		route, err := a.resolve(ctx, aicapability.TextInputIdentity{OrganizationID: key.OrganizationID, Operation: key.Operation})
+		return governed.RoutePolicy{Profile: route.Profile, CredentialOwner: route.CredentialOwner,
+			AdmittedCredentialVersion: route.Profile.CredentialVersion, AdmittedEndpointIdentityDigest: route.Profile.EndpointIdentityDigest}, err
+	})
+}
+
+func (a *ownIntakeApplication) proposalReadyWithPolicy(ctx context.Context, card workstore.OwnDraftCard,
+	read func(context.Context, governed.RouteKey) (governed.RoutePolicy, error)) bool {
 	id, err := a.identity(ctx)
 	if err != nil || id.OrganizationID != card.Scope.OrganizationID || id.ActorID != card.Scope.ActorID || id.MemberID != card.Member {
 		return false
@@ -59,8 +86,9 @@ func (a *ownIntakeApplication) proposalReady(ctx context.Context, card workstore
 	if err != nil || mode.Mode != agent.ModeDefault && mode.Mode != agent.ModeReadOnly {
 		return false
 	}
-	route, err := a.resolve(ctx, aicapability.TextInputIdentity{OrganizationID: id.OrganizationID, ActorID: id.ActorID, MemberID: id.MemberID, Operation: aicapability.OperationOwnProductIntake})
-	return err == nil && route.CredentialOwner == "" && route.Profile.IntakeProposalProfile() && governed.ValidRouteProfile(route.Profile, aicapability.OperationOwnProductIntake)
+	policy, err := read(ctx, governed.RouteKey{OrganizationID: id.OrganizationID, Operation: aicapability.OperationOwnProductIntake})
+	profile := policy.ShapeProfile()
+	return err == nil && policy.CredentialOwner == "" && profile.IntakeProposalProfile() && governed.ValidRouteProfile(profile, aicapability.OperationOwnProductIntake)
 }
 
 func (a *ownIntakeApplication) proposalKind() string {
@@ -119,7 +147,7 @@ func proposalQuote(s agentconfig.Snapshot, in ownIntakeTransient, text aicapabil
 
 func (a *ownIntakeApplication) StartProposal(ctx context.Context, c proposalContext, group [][]byte) error {
 	id, err := a.identity(ctx)
-	if err != nil || !a.allowsProposal(ctx, c, id) {
+	if err != nil || !a.allowsProposal(ctx, c, id) || !a.proposals.proposals.allowSend(ctx, c) {
 		return agentconfig.ErrForbidden
 	}
 	images, err := inspectChatImages(group)

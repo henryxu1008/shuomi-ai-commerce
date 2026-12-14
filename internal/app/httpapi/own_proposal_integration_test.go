@@ -83,7 +83,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		RoutingPolicyVersion:   "intake-simulation-v1", CredentialVersion: "channel-credential-v1:synthetic",
 		MaximumPromptTokens: 60000, MaximumCompletionTokens: 4000, MaximumInputBytes: aicapability.MaximumChatImageWire, MaximumOutputBytes: 28 << 10, DeadlineBound: 10 * time.Second,
 	}
-	only := &isolatedIntakeProposal{organization: "B", private: private, resolve: func(ctx context.Context, in aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
+	only := &isolatedIntakeProposal{organization: "B", private: private, allowSend: func(context.Context, proposalContext) bool { return true }, resolve: func(ctx context.Context, in aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
 		if in.OrganizationID != "B" || in.Operation != aicapability.OperationOwnProductIntake {
 			return governed.QualifiedRoute{}, intake.ErrInvalid
 		}
@@ -165,6 +165,13 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Zero(t, runner.starts)
 	claim := proposalCommand{Kind: "claim", Expected: 1}
 	key := uuid.NewString()
+	chat.proposals.allowSend = denyIntakeProposalSend
+	blocked := read().Draft
+	require.False(t, blocked.CanAnalyze)
+	post(key, claim, 503)
+	require.Empty(t, read().Draft.Request)
+	require.Zero(t, runner.sends)
+	chat.proposals.allowSend = only.allowSend
 	profile.PromptVersion = "not-intake"
 	require.False(t, read().Draft.Available)
 	post(key, claim, 503)
@@ -199,7 +206,14 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	post(uuid.NewString(), adopt, 400)
 	form.Title = "Confirmed title"
 	adopt.Form, _ = json.Marshal(form)
+	chat.proposals.allowSend = denyIntakeProposalSend
+	profile.PromptVersion = "not-intake"
+	require.False(t, read().Draft.Available)
+	require.NotNil(t, read().Draft.Proposal)
 	require.Equal(t, []string{"title"}, post(uuid.NewString(), adopt, 200).Adopted)
+	require.Equal(t, 1, runner.sends)
+	chat.proposals.allowSend = only.allowSend
+	profile.PromptVersion = aicapability.IntakeProposalPrompt
 	chat.proposals.organization = "elsewhere"
 	require.Equal(t, "draft_unavailable", read().State)
 	chat.proposals.organization = "B"

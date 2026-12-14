@@ -201,7 +201,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
   {result&&<div className="space-y-3">
    <h3 className="font-semibold">商品方案</h3>
    {changed&&<p>资料已改变。原建议仅供核对，请按新资料重新整理。</p>}
-   <fieldset disabled={changed||locked||draft.available===false} className="grid gap-2 disabled:opacity-70">
+   <fieldset disabled={changed||locked} className="grid gap-2 disabled:opacity-70">
     {suggestion("title","商品名称",result.title,form.title)}
     {suggestion("brand","品牌",result.brand,form.brand)}
     {suggestion("description","商品描述",result.description,form.description)}
@@ -237,12 +237,13 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
   <p className="text-xs text-muted-foreground">整理时一并提交本次商品照片、资料图与上方文字。最多 4 张，每张 768 KB 以内，共 2 MB 以内。不会生成图片或自动保存商品。</p>
   {over&&<p role="alert">图片超过整理上限，请减少或压缩图片。仍可手动填写商品。</p>}
   {draft.photosPending&&<p role="alert">暂时无法核实商品照片，已保留草稿。请稍后查看最新进度。</p>}
-  {draft.available===false&&<p role="status">当前无法使用智能整理，可继续手动填写商品。</p>}
+  {draft.available===false&&<p role="status">当前无法发起新的整理，可继续填写商品。</p>}
+  {draft.available!==false&&draft.canAnalyze===false&&(!draft.request||changed)&&<p role="status">这份资料尚未获准发送给模型。可以同步草稿或继续手动填写。</p>}
   {draft.request&&!result&&<p role="status">{draft.outcome==="invalid"?"整理已结束，返回的内容无法采用。请继续手动填写，或补充新资料后重新整理。":draft.outcome==="not_sent"?"本次未发送到模型，请核对智能体设置。":"已提交整理，结果待核实。可以继续填写商品。"}</p>}
   {conflict&&<p role="alert">保留了本页的改动。请先复制要保留的内容，再载入其他窗口的版本。</p>}
   {problem&&<p role="alert">{problem}</p>}
   <div className="flex flex-wrap gap-2">
-   {(!draft.request||changed)&&<Button type="button" disabled={locked||draft.available===false||!media.length||over||draft.referencesPending&&!files.length&&!clear} onClick={()=>void act("claim")}>{draft.request?"按新资料整理":"整理商品资料"}</Button>}
+   {(!draft.request||changed)&&<Button type="button" disabled={locked||draft.available===false||draft.canAnalyze===false||!media.length||over||draft.referencesPending&&!files.length&&!clear} onClick={()=>void act("claim")}>{draft.request?"按新资料整理":"整理商品资料"}</Button>}
    <Button type="button" variant="outline" disabled={locked} onClick={()=>void act("sync")}>同步草稿</Button>
    <Button type="button" variant="ghost" onClick={()=>void act("read")}>查看最新进度</Button>
    {conflict&&draft.copy&&<Button type="button" variant="outline" onClick={()=>restore(draft)}>放弃本页更改并载入会话版本</Button>}

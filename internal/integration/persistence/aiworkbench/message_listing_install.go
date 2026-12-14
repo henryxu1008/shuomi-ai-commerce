@@ -139,6 +139,10 @@ func verifyMessageListingTable(tx *gorm.DB, role string, table messageListingTab
 		return aiworkbench.ErrUnavailable
 	}
 
+	return verifyMessageListingConstraints(tx, qualified, table.constraints)
+}
+
+func verifyMessageListingConstraints(tx *gorm.DB, qualified string, expectedConstraints []string) error {
 	var constraints []struct {
 		Definition string
 		Valid      bool
@@ -147,10 +151,10 @@ func verifyMessageListingTable(tx *gorm.DB, role string, table messageListingTab
 		k.convalidated AND NOT k.condeferrable AND NOT k.condeferred AND
 		(k.contype NOT IN ('p','u') OR (i.indisvalid AND i.indisready AND i.indislive AND i.indisunique AND i.indimmediate)) AS valid
 		FROM pg_constraint k LEFT JOIN pg_index i ON i.indexrelid=k.conindid
-		WHERE k.conrelid=to_regclass(?)`, qualified).Scan(&constraints).Error; err != nil || len(constraints) != len(table.constraints) {
+		WHERE k.conrelid=to_regclass(?)`, qualified).Scan(&constraints).Error; err != nil || len(constraints) != len(expectedConstraints) {
 		return aiworkbench.ErrUnavailable
 	}
-	for _, expected := range table.constraints {
+	for _, expected := range expectedConstraints {
 		matches := false
 		for _, actual := range constraints {
 			if actual.Valid && pgschema.SchemaConstraintEqual(actual.Definition, expected) {
