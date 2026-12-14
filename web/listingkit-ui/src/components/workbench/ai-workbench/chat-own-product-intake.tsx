@@ -105,10 +105,11 @@ export function ChatOwnProductStart({scope,member,conversation,onOpened,photos,d
   </>;
 }
 
-export function ChatOwnProductIntake({scope,member,conversation,message,canSave,onListing,publishedItemId,staged}:{
+export function ChatOwnProductIntake({scope,member,conversation,message,canSave,savedActions,onListing,publishedItemId,staged}:{
   staged?:StagedPhotos;
   scope:AIScope;member:string;conversation:string;message:string;canSave:boolean;
   publishedItemId?:string;
+  savedActions?:(product:{id:string;title?:string})=>React.ReactNode;
   onListing?:(product:{id:string;title?:string})=>void;
 }){
   const {organizationId,userId}=scope;
@@ -190,6 +191,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   if(view?.state==="saved")return <div className="space-y-2">
     <p role="status">{view.title?`已保存「${view.title}」`:"已保存为自有商品"}</p>
     <div className="flex flex-wrap gap-2">
+    {publishedItemId!==view.itemId&&savedActions?.({id:view.itemId,title:view.title})}
     <Button asChild variant="outline"><Link href={`/workbench/data/mine/own/${view.itemId}`}>查看自有商品</Link></Button>
     {publishedItemId===view.itemId?<Button asChild><a href="#chat-published-result">查看发布结果</a></Button>:
       onListing?<Button onClick={()=>onListing({id:view.itemId,title:view.title})}>继续刊登到 Shopify</Button>:null}

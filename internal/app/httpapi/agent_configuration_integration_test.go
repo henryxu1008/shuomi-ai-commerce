@@ -183,10 +183,10 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 	deps.organizationResolver = workbenchcontext.NewResolver(agentFixtureGrants{base: f.grants}, "project", "v1", nil)
 	deps.authorizer = auth
 
-	start := func(restricted bool) *httptest.Server {
+	start := func(restricted, withImages bool) *httptest.Server {
 		t.Helper()
 		runtime := &productAgentApplication{store: run, config: ProductAgentDependencies{
-			RunDB: f.owner, ContentOnly: true, ContentConfigurationOnly: restricted, AllowedOrganizationIDs: []string{"B"},
+			RunDB: f.owner, ContentOnly: true, ContentConfigurationOnly: restricted, ContentImageConfigurationOnly: withImages, AllowedOrganizationIDs: []string{"B"},
 		}}
 		module, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, auth, nil, runtime, nil, nil, nil, nil)
 		require.NoError(t, err)
@@ -220,9 +220,17 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 
 	image := "/" + agentconfig.ImageAgentID
 	content := "/" + agentconfig.ContentAgentID
-	call(start(false), "B", "GET", image, "", http.StatusOK)
+	call(start(false, false), "B", "GET", image, "", http.StatusOK)
+	combined := start(false, true)
+	call(combined, "B", "GET", image, "", http.StatusOK)
+	call(combined, "B", "GET", content, "", http.StatusOK)
+	call(combined, "B", "GET", "/"+agentconfig.ArtworkAgentID, "", http.StatusNotFound)
+	call(combined, "A", "GET", image, "", http.StatusForbidden)
+	call(combined, "A", "POST", image+"/enable", "{}", http.StatusForbidden)
+	call(combined, "A", "POST", image+"/templates", "{}", http.StatusForbidden)
+	call(combined, "A", "PUT", "/execution-modes/registered_agent"+image, "{}", http.StatusForbidden)
 
-	server := start(true)
+	server := start(true, false)
 	require.NotContains(t, call(server, "B", "GET", "/market", "", http.StatusOK), agentconfig.ImageAgentID)
 	require.NotContains(t, call(server, "B", "GET", "/mine", "", http.StatusOK), agentconfig.ImageAgentID)
 	call(server, "B", "GET", image, "", http.StatusNotFound)

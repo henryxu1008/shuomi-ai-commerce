@@ -594,13 +594,21 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if supplied.productAgent != nil && supplied.productAcquisitionDB == nil {
 		return nil, errors.New("product agent requires current acquisition owner")
 	}
-	if p := supplied.productAgent; p != nil && p.ContentConfigurationOnly {
+	if p := supplied.productAgent; p != nil && (p.ContentConfigurationOnly || p.ContentImageConfigurationOnly) {
 		chat := supplied.aiWorkbench
 		if !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
 			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
 			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
-			supplied.imageAgents != 0 || supplied.agentCustomizations != 0 {
-			return nil, errors.New("content configuration scope requires one shared content organization without image or private agent consumers")
+			p.ContentConfigurationOnly && (supplied.imageAgents != 0 || p.ContentImageConfigurationOnly) || supplied.agentCustomizations != 0 {
+			return nil, errors.New("content configuration scope requires one shared content organization without additional consumers")
+		}
+		if p.ContentImageConfigurationOnly {
+			i := cfg.ImageAgent
+			if supplied.imageAgents != 1 || supplied.fullImages == nil || !i.Admission.Enabled || len(i.Admission.AllowedTenantIDs) != 1 ||
+				i.Admission.AllowedTenantIDs[0] != p.AllowedOrganizationIDs[0] || i.RestrictedOrganization != p.AllowedOrganizationIDs[0] ||
+				i.DeliveryStorage != nil || i.DeliveryTaskStartEnabled || i.DeliveryBatchEnabled {
+				return nil, errors.New("content and image configuration requires a shared manual image consumer")
+			}
 		}
 	}
 	if chat := supplied.aiWorkbench; chat != nil {

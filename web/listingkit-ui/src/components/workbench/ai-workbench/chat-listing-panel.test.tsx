@@ -1,3 +1,4 @@
+import {createRef} from "react";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {SupplyAPIError} from "@/lib/api/supply-error";
@@ -12,17 +13,17 @@ const fixture = vi.hoisted(()=>{
     scope:{userId:"user",organizationId:"company"},source,sourceId,storeId,itemId,preparationId,taskId,reviewId,receiptId,conversationId,
     detail:{source,product:{title:"Thermos",variants:[]}},
     item:{id:itemId,title:"Thermos",source:original},
-    navigate:vi.fn(), listingReference:vi.fn(), lookup:vi.fn(), confirm:vi.fn(), readDraft:vi.fn(), readDraftStatus:vi.fn(), readTarget:vi.fn(), readReview:vi.fn(), operation:vi.fn(), title:vi.fn(),
+    pending:false, canManage:true, sourceLookup:vi.fn(), afterTransfer:vi.fn(), navigate:vi.fn(), listingReference:vi.fn(), lookup:vi.fn(), confirm:vi.fn(), readDraft:vi.fn(), readDraftStatus:vi.fn(), readTarget:vi.fn(), readReview:vi.fn(), operation:vi.fn(), title:vi.fn(), subject:vi.fn(),
   };
 });
 vi.mock("next/navigation",()=>({useRouter:()=>({push:fixture.navigate})}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({
-  effectiveMemberId:"member",permissions:["workbench.supply.manage","workbench.listing.submit"],roles:[],
+  effectiveMemberId:"member",permissions:fixture.canManage?["workbench.supply.manage","workbench.listing.submit"]:["workbench.supply.read"],roles:[],
 })}));
-vi.mock("@/lib/api/workbench-stores",()=>({listWorkbenchStores:()=>Promise.resolve({items:[{id:fixture.storeId,platform:"shopify",name:"Shopify Test"}]})}));
+vi.mock("@/lib/api/workbench-stores",()=>({getWorkbenchStore:()=>Promise.resolve({id:fixture.storeId,platform:"shopify",recordStatus:"active",connectionStatus:"connected"}),listWorkbenchStores:()=>Promise.resolve({items:[{id:fixture.storeId,platform:"shopify",name:"Shopify Test"}]})}));
 vi.mock("@/lib/api/supply-chain",()=>({
   listSupplyPreparations:()=>Promise.resolve({items:[]}),
-  listSupplySources:()=>Promise.resolve({items:[fixture.source]}),
+  listSupplySources:fixture.sourceLookup,
   readSupplySource:()=>Promise.resolve(fixture.detail),
   readSupplyPreparation:()=>Promise.resolve({id:fixture.preparationId,revision:1}),
   readSupplyPublication:fixture.readDraft,
@@ -34,15 +35,16 @@ vi.mock("@/lib/api/supply-chain",()=>({
 vi.mock("@/lib/api/product-title-review-client",()=>({fetchProductTitleProposal:fixture.readReview}));
 vi.mock("@/lib/api/product-collection",()=>({readCollectionItem:()=>Promise.resolve({item:fixture.item})}));
 vi.mock("@/lib/api/ai-workbench",()=>({requestAIWorkbench:(input:{route:string})=>
+  input.route==="subject-read"?fixture.subject()??Promise.resolve({subject:{kind:"own_product",id:fixture.itemId,catalogVersion:"3",publicationId:fixture.item.source.publicationId}}):
   input.route.startsWith("listing-reference") ? fixture.listingReference(input) : Promise.resolve({task:{
     conversationId:fixture.conversationId,reviewId:fixture.reviewId,taskSelection:{subject:{id:fixture.itemId}},
   }})}));
-vi.mock("../listing/use-listing-command",()=>({useListingCommand:()=>({ready:true,execute:fixture.operation})}));
+vi.mock("../listing/use-listing-command",()=>({useListingCommand:(_:unknown,done:typeof fixture.afterTransfer)=>{fixture.afterTransfer=done;return {ready:true,pending:fixture.pending,execute:fixture.operation}}}));
 vi.mock("../listing/command-feedback",()=>({ListingCommandFeedback:()=>null}));
 vi.mock("../listing/upload-plan-panel",()=>({UploadPlanPanel:({onOperation}:{onOperation:(id:string)=>void})=>
   <button onClick={()=>onOperation(fixture.taskId)}>查看原操作</button>}));
 vi.mock("../listing/shopify-draft",()=>({
-  ShopifyDraftEditor:({appliedProposal}:{appliedProposal?:{proposal_id:string}})=><div>{appliedProposal?"采用过的标题":"原商品资料"}</div>,
+  ShopifyDraftEditor:({appliedProposal,imagesAvailable}:{appliedProposal?:{proposal_id:string};imagesAvailable?:boolean})=><div>{imagesAvailable&&<button>图片任务</button>}{appliedProposal?"采用过的标题":"原商品资料"}</div>,
   ShopifyDraftResult:()=><div>原草稿</div>,
 }));
 vi.mock("../task-center/review-session",()=>({ProposalSession:()=><div>原标题审核</div>}));
@@ -60,6 +62,8 @@ function open(withTitle=false) {
 
 beforeEach(()=>{
   vi.clearAllMocks();
+  fixture.sourceLookup.mockResolvedValue({items:[fixture.source]});
+  fixture.pending=false;fixture.canManage=true;
   localStorage.clear();
   fixture.listingReference.mockResolvedValue({reference:{},revision:0});
   fixture.readDraftStatus.mockReset();
@@ -77,7 +81,7 @@ it("requests title through the existing conversation and consumes an already ado
   expect(await screen.findByText("采用过的标题")).toBeInTheDocument();
   const control=await screen.findByRole("button",{name:"在对话中准备英文标题"});
   await act(async()=>fireEvent.click(control));
-  expect(fixture.title).toHaveBeenCalledWith({kind:"own_product",id:itemId,catalogVersion:"1",publicationId:fixture.item.source.publicationId});
+  expect(fixture.title).toHaveBeenCalledWith({kind:"own_product",id:itemId,catalogVersion:"3",publicationId:fixture.item.source.publicationId});
 });
 
 it("prepares a ready product without requesting a title or review",async()=>{
@@ -359,4 +363,67 @@ it("retries a failed listing reference read from the shortcut without a write",a
   await screen.findByRole("combobox",{name:"目标店铺"});
   expect(fixture.listingReference.mock.calls.map(([request])=>request.method)).toEqual(["GET","GET"]);
   expect(fixture.operation).not.toHaveBeenCalled();
+});
+
+it.each(["fresh","existing","different","busy","conflict","wrong product","wrong store"])("continues a saved Chat item without a second transfer (%s)",async scenario=>{
+  const reveal=createRef<(saved?:{itemId:string;storeId?:string})=>void>();
+  const reference=scenario==="existing"?retained:scenario==="different"?{itemId:fixture.taskId}:
+    scenario==="busy"?{preparationId}:scenario==="wrong store"?{storeId:fixture.taskId}:{};
+  fixture.listingReference.mockImplementation(async input=>{
+    if(input.method==="GET")return {reference,revision:7};
+    if(scenario==="conflict")throw new Error("revision");
+    return {reference:input.body.reference,revision:8};
+  });
+  const panel=<ChatListingPanel reveal={reveal} scope={scope} conversationId={conversationId} authorizationKey="authorization" enabled titleTasks={[]}/>;
+  const screenState=render(panel);
+  await act(async()=>{});
+  act(()=>reveal.current?.({itemId:scenario==="wrong product"?fixture.taskId:itemId,storeId}));
+  if(scenario==="fresh"){
+    expect(await screen.findByText("Thermos")).toBeVisible();
+    expect(fixture.listingReference).toHaveBeenCalledWith(expect.objectContaining({method:"PATCH",body:{revision:7,reference:{itemId,storeId}}}));
+    expect(screen.getByRole("button",{name:"使用这件商品"})).toBeEnabled();
+    screenState.unmount();
+    fixture.listingReference.mockResolvedValue({reference:{itemId,storeId},revision:8});
+    render(panel);
+    expect(await screen.findByRole("button",{name:"使用这件商品"})).toBeEnabled();
+  }else if(scenario==="existing")await screen.findByText("原商品资料");
+  else expect(await screen.findByRole("alert")).toBeVisible();
+  expect(fixture.listingReference.mock.calls.filter(([v])=>v.method==="PATCH")).toHaveLength(["fresh","conflict"].includes(scenario)?1:0);
+  expect(fixture.operation).not.toHaveBeenCalled();
+});
+
+it.each(["ready","archived","revoke","pending"])("uses the writable listing scope for image editing (%s)",async scenario=>{
+  remember();
+  fixture.pending=scenario==="pending";
+  fixture.canManage=scenario!=="revoke";
+  render(<ChatListingPanel scope={scope} conversationId={conversationId} authorizationKey="authorization" enabled={scenario!=="archived"} imagesAvailable titleTasks={[]}/>);
+  await screen.findByText("原商品资料");
+  expect(!!screen.queryByRole("button",{name:"图片任务"})).toBe(scenario==="ready");
+});
+
+it("ignores the previous transfer lookup after the item is removed",async()=>{
+  fixture.listingReference.mockImplementation(async input=>input.method==="GET"?{reference:{itemId,storeId},revision:2}:{reference:input.body.reference,revision:3});
+  let resolve!:(page:unknown)=>void;
+  fixture.sourceLookup.mockReturnValueOnce(new Promise(ok=>{resolve=ok}));
+  open();
+  const change=await screen.findByRole("button",{name:"更换商品"});
+  act(()=>fixture.afterTransfer({preparation:{id:preparationId,sourceBatchId:itemId,sourceRevision:1,name:"Product",count:1,revision:1,createdAt:"2026-12-07T00:00:00Z"},replayed:false},{route:"transfer",command:{itemIds:[itemId]}}));
+  expect(fixture.sourceLookup).toHaveBeenCalled();
+  await act(async()=>fireEvent.click(change));
+  await act(async()=>resolve({total:1,items:[fixture.source]}));
+  expect(fixture.listingReference.mock.calls.filter(([v])=>v.method==="PATCH").map(([v])=>v.body.reference)).toEqual([{storeId}]);
+});
+
+it("ignores a late listing title after another intake selection",async()=>{
+  remember();
+  let finish!:(subject:unknown)=>void;
+  fixture.subject.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}));
+  let current=true;
+  render(<ChatListingPanel scope={scope} conversationId={conversationId} authorizationKey="authorization" enabled
+    titleTasks={[]} beginSelection={()=>()=>current} onPrepareTitle={fixture.title}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"在对话中准备英文标题"}));
+  await waitFor(()=>expect(fixture.subject).toHaveBeenCalled());
+  current=false;
+  await act(async()=>finish({subject:{kind:"own_product",id:itemId,catalogVersion:"3",publicationId:fixture.item.source.publicationId}}));
+  expect(fixture.title).not.toHaveBeenCalled();
 });

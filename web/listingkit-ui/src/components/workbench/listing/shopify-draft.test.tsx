@@ -15,6 +15,8 @@ vi.mock("@/lib/api/supply-chain", () => ({
  shopifySupplyRules: vi.fn(),
  supplyInventory: vi.fn(),
 }));
+const imagePanel=vi.hoisted(()=>vi.fn());
+vi.mock("../acquisition/product-image-set-panel",()=>({ProductImageSetPanel:(props:unknown)=>{imagePanel(props);return null}}));
 const approveUploaded = vi.hoisted(() => vi.fn());
 vi.mock("@/components/providers/workbench-context-provider", () => ({
  useWorkbenchContext: () => ({user:{id:"user"}, effectiveOrganization:{id:"org"}, permissions:["workbench.supply.manage"]}),
@@ -161,7 +163,11 @@ it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopif
  const command: ListingCommandState = {execute, busy: false, error: null, foreign: false, ready: true,
   pending: null, verify: vi.fn(), retry: vi.fn()};
  render(<ShopifyDraftEditor scope={{organizationId: "org", userId: "user"}} source={source}
-  storeId={storeId} storeName="Fixture shop" command={command} disabled={false}/>);
+  storeId={storeId} storeName="Fixture shop" imagesAvailable={useAdopted} command={command} disabled={false}/>);
+ if(adopted)expect(imagePanel).toHaveBeenCalledWith(expect.objectContaining({
+  kind:"supply",contextId:sourceId,effectiveVersion:adopted.version,applyReceiptId:adopted.applyReceiptId,
+ }));
+ else expect(imagePanel).not.toHaveBeenCalled();
  expect(screen.getByRole("heading",{name:adopted?.title ?? "Test travel pouch"})).toBeInTheDocument();
  expect(await screen.findByText("请补充售价（USD）：SAMPLE。")).toBeInTheDocument();
  expect(screen.getByRole("button", {name: "保存待上传资料"})).toBeDisabled();

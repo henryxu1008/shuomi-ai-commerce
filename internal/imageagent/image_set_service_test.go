@@ -1317,3 +1317,11 @@ func configureOwnedColorSet(t *testing.T, config *setConfigurationFixture, conte
 		CredentialReference: "grsai-key", ConnectionID: "grsai-connection"}.ImageQuote()
 	return input
 }
+
+func TestRestrictedImageService(t *testing.T) {
+	service, _, _, _, _, _, ctx, input := imageSetServiceFixture(t, imageagent.WithRestrictedOrganization("another"))
+	_, err := service.PrepareImageSet(ctx, input)
+	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
+	_, err = service.Get(ctx, "example")
+	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
+}

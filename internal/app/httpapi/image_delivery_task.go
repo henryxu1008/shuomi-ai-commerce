@@ -285,7 +285,7 @@ func (a *aiWorkbenchApplication) imageDeliveryTaskView(ctx context.Context, scop
 	// Keep the rest of the task list available when current access has changed.
 	unavailable := workbenchTaskView{ID: task.ID, Kind: task.Kind, Title: "商品图片当前不可访问", CreatedAt: task.CreatedAt,
 		State: aiworkbench.TaskPaused, ProjectionAvailable: true, Reason: "IMAGE_SOURCE_UNAVAILABLE"}
-	if a.imageRuntime == nil {
+	if a.imageRuntime == nil || a.imageRuntime.restrictedOrganization != "" && a.imageRuntime.restrictedOrganization != scope.OrganizationID {
 		return unavailable, nil
 	}
 	identity, err := a.freshImageTaskIdentity(ctx, authz.PermissionImageAgentRead)

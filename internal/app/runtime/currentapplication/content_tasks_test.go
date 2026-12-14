@@ -79,3 +79,51 @@ func TestContentConfigurationOnlyRequiresScopedContentProfile(t *testing.T) {
 		})
 	}
 }
+
+func TestContentImageScope(t *testing.T) {
+	makeProfile := func() *Config {
+		c := contentTasksConfig(t)
+		c.ProductAgent.ContentImageConfigurationOnly = true
+		c.ProductAgent.Database.Database = "product_agent"
+		c.AIWorkbench.Database.Database = "product_agent"
+		supply := supplyRuntimeConfig(t)
+		c.SupplyChain, c.StoreCenter = supply.SupplyChain, supply.StoreCenter
+		c.Identity.TenantDirectoryToken = "fixture"
+		i := fullImageGenericRuntimeConfig(t).ImageAgent
+		i.Generation.Enabled = false
+		i.Generation.UnitVersion = ""
+		i.Generation.MaximumMicropoints = 0
+		i.AllowedOrganizationIDs = []string{"org"}
+		c.ImageAgent = i
+		i.Database.Host, i.Database.Port, i.Database.Database = c.SourceAccountDatabase.Host, c.SourceAccountDatabase.Port, "retained_assets"
+		i.AssetDatabase = i.Database
+		i.AssetDatabase.User = "supply_asset_runtime"
+		c.SupplyChain.AssetDatabase = i.AssetDatabase
+		reader := i.Database
+		reader.User = "account_audit_image_reader"
+		reader.MaxConnections = 2
+		c.AccountAuditUsage = &AccountAuditUsageConfig{Image: reader}
+		return c
+	}
+	c := makeProfile()
+	require.NoError(t, c.validate())
+	require.Equal(t, "org", c.CoreConfig().ImageAgent.RestrictedOrganization)
+	require.Equal(t, []string{"org"}, c.CoreConfig().ImageAgent.Admission.AllowedTenantIDs)
+	for name, change := range map[string]func(*Config){
+		"plain":            func(c *Config) { c.ProductAgent.ContentImageConfigurationOnly = false },
+		"mixed":            func(c *Config) { c.ProductAgent.ContentConfigurationOnly = true },
+		"no audit":         func(c *Config) { c.AccountAuditUsage = nil },
+		"other reader":     func(c *Config) { c.AccountAuditUsage.Image.User = "image_agent_runtime" },
+		"different ledger": func(c *Config) { c.AccountAuditUsage.Image.Database = "image_agent" },
+		"other owner":      func(c *Config) { c.SupplyChain.AssetDatabase.Database = "another" },
+		"other enterprise": func(c *Config) { c.ImageAgent.AllowedOrganizationIDs = []string{"another"} },
+		"many":             func(c *Config) { c.ImageAgent.AllowedOrganizationIDs = []string{"org", "another"} },
+		"not full":         func(c *Config) { c.ImageAgent.WorkerConfigFile = "" },
+		"missing":          func(c *Config) { c.ImageAgent = nil },
+		"private":          func(c *Config) { c.AgentCustomizationDatabase = &DatabaseConfig{} },
+		"batch":            func(c *Config) { c.ImageAgent.DeliveryBatchEnabled = true },
+		"delivery":         func(c *Config) { c.ImageAgent.DeliveryTaskStartEnabled = true },
+	} {
+		t.Run(name, func(t *testing.T) { c := makeProfile(); change(c); require.Error(t, c.validate()) })
+	}
+}

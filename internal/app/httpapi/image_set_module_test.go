@@ -136,6 +136,7 @@ func TestFullImageHTTPBindsActualRequestCredentialAndRejectsInvalidSessions(t *t
 		status, calls       int
 	}{
 		{"valid", "Bearer controlled-request-token", now.Add(time.Hour), 200, 1},
+		{"scoped disabled", "Bearer controlled-request-token", now.Add(time.Hour), 200, 1},
 		{"missing", "", now.Add(time.Hour), 403, 0},
 		{"expired", "Bearer controlled-request-token", now, 403, 0},
 	} {
@@ -144,6 +145,10 @@ func TestFullImageHTTPBindsActualRequestCredentialAndRejectsInvalidSessions(t *t
 			service, err := imageagent.NewService(imageSetHTTPRepository{}, imageSetHTTPWorkflow{}, closedImageSetCatalog{}, imageagent.WithOrganizationScope())
 			require.NoError(t, err)
 			module := fullImageModule{application: &fullImageApplication{service: service, readSources: source}, bind: (productReviewCapabilityBinder{now: func() time.Time { return now }}).Bind}
+			if test.name == "scoped disabled" {
+				module.application.restrictedOrganization = "org"
+				module.application.executionDisabled = true
+			}
 			router := gin.New()
 			for _, route := range module.routes() {
 				router.Handle(route.Method, route.Path, route.Handler)
@@ -154,6 +159,18 @@ func TestFullImageHTTPBindsActualRequestCredentialAndRejectsInvalidSessions(t *t
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, request)
 			require.Equal(t, test.status, response.Code, response.Body.String())
+			if test.name == "scoped disabled" {
+				for _, action := range []string{"model-options", "prepare", "confirm", "approve"} {
+					w := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(w)
+					c.Request = request.Clone(request.Context())
+					if action != "model-options" {
+						c.Request.Method = http.MethodPost
+					}
+					module.handle(c, "", sourceID, action)
+					require.GreaterOrEqual(t, w.Code, 400)
+				}
+			}
 			require.Equal(t, test.calls, source.calls)
 		})
 	}
@@ -653,5 +670,26 @@ func TestFullImageCurrentRouteRejectsRetiredControlsBeforeSourceRead(t *testing.
 				require.Equal(t, operationID, sources.input.ContextID)
 			}
 		})
+	}
+}
+
+func TestRestrictedImageScope(t *testing.T) {
+	entries, err := (productAgentCatalog{contentImageOnly: true}).ReadCatalog(context.Background())
+	require.NoError(t, err)
+	var ids []string
+	for _, entry := range entries {
+		ids = append(ids, entry.Definition.ID)
+	}
+	require.ElementsMatch(t, []string{agentconfig.ContentAgentID, agentconfig.ImageAgentID}, ids)
+	for _, disabled := range []bool{true, false} {
+		m := fullImageModule{application: &fullImageApplication{restrictedOrganization: "org", executionDisabled: disabled}}
+		for _, route := range m.routes() {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(route.Method, "/", nil)
+			c.Request = c.Request.WithContext(authidentity.WithAuthenticatedIdentity(c.Request.Context(), authidentity.AuthenticatedIdentity{TenantID: "other", EffectiveOrganizationID: "other", UserID: "actor", EffectiveMemberID: "member"}))
+			route.Handler(c)
+			require.Equal(t, 403, w.Code, route.Path)
+		}
 	}
 }

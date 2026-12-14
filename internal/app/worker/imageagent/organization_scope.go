@@ -14,11 +14,12 @@ import (
 // OrganizationExecutionAuthorizer is explicitly assembled; no default worker
 // installs it or obtains service credentials on behalf of the process.
 type OrganizationExecutionAuthorizer struct {
-	Client             *zitadel.AuthorizationClient
-	ServiceToken       func(context.Context) (string, error)
-	ProjectID          string
-	Authorizer         *authz.ListingKitAuthorizer
-	OrganizationStatus workbenchcontext.OrganizationBusinessStatusChecker
+	RestrictedOrganization string
+	Client                 *zitadel.AuthorizationClient
+	ServiceToken           func(context.Context) (string, error)
+	ProjectID              string
+	Authorizer             *authz.ListingKitAuthorizer
+	OrganizationStatus     workbenchcontext.OrganizationBusinessStatusChecker
 }
 
 func (a OrganizationExecutionAuthorizer) SetRolePolicyReader(reader authz.RolePolicyReader) {
@@ -28,7 +29,7 @@ func (a OrganizationExecutionAuthorizer) SetRolePolicyReader(reader authz.RolePo
 }
 
 func (a OrganizationExecutionAuthorizer) AuthorizeExecution(ctx context.Context, identity imageagent.ExecutionIdentity) error {
-	if a.Client == nil || a.ServiceToken == nil || a.Authorizer == nil || a.ProjectID == "" {
+	if a.RestrictedOrganization != "" && identity.TenantID != a.RestrictedOrganization || a.Client == nil || a.ServiceToken == nil || a.Authorizer == nil || a.ProjectID == "" {
 		return imageagent.ErrIdentityRequired
 	}
 	if err := imageagent.ValidateOrganizationExecution(identity, identity.RunID); err != nil {

@@ -120,6 +120,9 @@ type ImageSetDependencies struct {
 }
 
 func (s *Service) imageSetStartAllowed(ctx context.Context, org string, route *ImageRouteSelection, kind ImageSourceContextKind, target string) bool {
+	if s.restrictedOrganization != "" && s.restrictedOrganization != org {
+		return false
+	}
 	if route != nil && d.IsPlatformProductImageBinding(route.BindingID) {
 		return s.imageSets.PlatformDefaultEnabled && org != "" && kind.SupportsProductDelivery() && target == "product"
 	}

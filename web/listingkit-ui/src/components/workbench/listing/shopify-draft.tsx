@@ -185,7 +185,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  </section>;
 
  return <div className="space-y-5">
- {imagesAvailable ? <ProductImageSetPanel colorGroupsAvailable kind="supply" contextId={sourceId} ownProduct={source.source.source.kind==="own"}
+ {imagesAvailable ? <ProductImageSetPanel key={JSON.stringify([sourceId,version,applied])} effectiveVersion={version} applyReceiptId={applied} colorGroupsAvailable kind="supply" contextId={sourceId} ownProduct={source.source.source.kind==="own"}
   translationItemId={source.source.source.kind === "own" ? source.source.collectionItemId : undefined}
   onSaved={() => {
    setImages(undefined);

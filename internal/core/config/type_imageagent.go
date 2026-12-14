@@ -2,6 +2,8 @@ package config
 
 // ImageAgentConfig owns the durable runtime settings consumed by ImageAgent.
 type ImageAgentConfig struct {
+	// Derived only from the application profile. Worker admission still has to match independently.
+	RestrictedOrganization   string                           `json:"-" yaml:"-" mapstructure:"-"`
 	DeliveryStorage          *ImageAgentArtifactStoreS3Config `mapstructure:"deliveryStorage" yaml:"deliveryStorage"`
 	DeliveryTaskStartEnabled bool                             `mapstructure:"deliveryTaskStartEnabled" yaml:"deliveryTaskStartEnabled"`
 	DeliveryBatchEnabled     bool                             `mapstructure:"deliveryBatchEnabled" yaml:"deliveryBatchEnabled"`

@@ -147,6 +147,10 @@ func (a *AccountAuditUsageConfig) validate(cfg *Config) error {
 		{"product", "product_agent", "account_audit_product_reader", a.Product, nil},
 	} {
 		if target.name == "image" && cfg.ImageAgent != nil {
+			if p := cfg.ProductAgent; p != nil && p.ContentImageConfigurationOnly && cfg.ImageAgent.WorkerConfigFile != "" &&
+				cfg.SupplyChain != nil && sameDatabaseTarget(cfg.ImageAgent.AssetDatabase, cfg.ImageAgent.Database) && cfg.ImageAgent.AssetDatabase == cfg.SupplyChain.AssetDatabase {
+				target.database = cfg.ImageAgent.AssetDatabase.Database
+			}
 			if cfg.ImageAgent.WorkerConfigFile == "" {
 				target.execution = &cfg.ImageAgent.Database
 			} else if !sameDatabaseTarget(target.value, cfg.ImageAgent.Database) {
@@ -828,6 +832,9 @@ func (cfg *Config) CoreConfig() *coreconfig.Config {
 		core.ImageAgent.DeliveryBatchEnabled = image.DeliveryBatchEnabled
 		core.ImageAgent.DeliveryTaskStartEnabled = image.DeliveryTaskStartEnabled
 		core.ImageAgent.Admission = coreconfig.ImageAgentAdmissionConfig{Enabled: true, AllowedTenantIDs: append([]string(nil), image.AllowedOrganizationIDs...)}
+		if cfg.ProductAgent != nil && cfg.ProductAgent.ContentImageConfigurationOnly && len(image.AllowedOrganizationIDs) == 1 {
+			core.ImageAgent.RestrictedOrganization = image.AllowedOrganizationIDs[0]
+		}
 		core.ImageAgent.ArtifactStore = coreconfig.ImageAgentArtifactStoreConfig{Enabled: true, Provider: "s3", PublicBase: image.PublicBase, IsolatedTrialGeneratedURLs: image.IsolatedTrialGeneratedURLs, S3: coreconfig.ImageAgentArtifactStoreS3Config{Bucket: image.Bucket}}
 	}
 	if cfg.SourceMedia != nil {

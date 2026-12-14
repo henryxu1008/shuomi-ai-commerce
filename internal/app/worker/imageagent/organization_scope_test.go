@@ -40,6 +40,9 @@ func TestOrganizationExecutionUsesCurrentCustomRolePolicy(t *testing.T) {
 	policy.SetRolePolicyReader(reader)
 	a := OrganizationExecutionAuthorizer{Client: zitadel.NewAuthorizationClient(server.URL, server.Client()), ServiceToken: func(context.Context) (string, error) { return "fixture", nil }, ProjectID: "project-1", Authorizer: policy}
 	identity := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, RunID: "run-1", TenantID: "org-1", UserID: "actor-1", MemberID: "member", BusinessTaskID: "operation-1"}
+	a.RestrictedOrganization = "different"
+	require.ErrorIs(t, a.AuthorizeExecution(context.Background(), identity), imageagent.ErrIdentityRequired)
+	a.RestrictedOrganization = identity.TenantID
 	require.NoError(t, a.AuthorizeExecution(context.Background(), identity))
 	reader.removed.Store(true)
 	require.Error(t, a.AuthorizeExecution(context.Background(), identity), "recovery must not reuse removed module permission")

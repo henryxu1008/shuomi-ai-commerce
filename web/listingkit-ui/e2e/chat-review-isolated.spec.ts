@@ -251,6 +251,8 @@ for (const fromComposer of [false,true]) for (const width of [1440,390]) {
   test(`batches and reorders ${fromComposer?'composer':'existing'} Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL},testInfo)=>{
     const origin=baseURL!,date="2026-12-10T00:00:00Z";
     const conversation="d2943868-4e71-4a73-87f5-02283efb2202";
+    const savedId="fe340240-39ad-4ecc-87aa-d8fb2255d223";
+    let saved=false;
     let opened=!fromComposer,message="4e6de892-c115-40b2-a986-87642c6a19b7";
     await signIn(context,origin);
     await page.setViewportSize({width,height:844});
@@ -286,9 +288,13 @@ for (const fromComposer of [false,true]) for (const width of [1440,390]) {
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
         messages:opened?[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],
-        proposals:[],before:"",listingAvailable:fromComposer,ownProductIntakeAvailable:true,
+        proposals:[],before:"",listingAvailable:fromComposer,ownProductIntakeAvailable:true,...(saved?{directProductContentAvailable:true}:{}),
       });
-      if(url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message});
+      if(url.pathname===path+"/own-product-intakes/"+message)return json(saved?
+        {state:"saved",messageId:message,itemId:savedId,title:"Desk tray"}:{state:"editing",messageId:message});
+      if(url.pathname==="/api/workbench/chat/subjects/own_product/"+savedId)return json({
+        subject:{kind:"own_product",id:savedId,publicationId:savedId,catalogVersion:"2"},productKey:"tray",
+      });
       if(url.pathname==="/api/workbench/collections/media"){
         const bytes=request.postDataBuffer()!;
         return json({hash:createHash("sha256").update(bytes).digest("hex"),bytes:bytes.length,url:`https://fixture.invalid/${writes.length}.png`,width:1,height:1,mediaType:"image/png"});
@@ -346,7 +352,17 @@ for (const fromComposer of [false,true]) for (const width of [1440,390]) {
     await expect(images.getByRole("img")).toHaveCount(3);
     await images.getByRole("button",{name:"前移图片 2"}).click();
     await expect(images.getByAltText("商品图片 1")).toHaveAttribute("src",/2\.png/);
-    expect(writes).toEqual(Array(3).fill("/api/workbench/collections/media"));
+    expect(writes.splice(0)).toEqual(Array(3).fill("/api/workbench/collections/media"));
+    if(fromComposer){
+      // Reopen an already saved intake without executing any product command.
+      saved=true;
+      await page.reload();
+      await page.getByRole("button",{name:"优化英文标题"}).click();
+      await expect(page.getByText(/Desk tray · 版本 2/)).toBeVisible();
+      await expect(page.getByRole("textbox",{name:"需求",exact:true})).toBeFocused();
+      await expect(page.getByRole("button",{name:"继续刊登到 Shopify"})).toBeVisible();
+      expect(writes).toEqual([]);
+    }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }

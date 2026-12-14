@@ -13,12 +13,13 @@ const noop = () => {};
 export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string };
 type ReviewIdentity = { id: string; kind?: string; agentRunId?: string };
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onLocked }: {
+export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onChanged, onLocked }: {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
   locked: boolean;
   recheckingHistory: boolean;
   outsidePage: boolean;
   historyReadAt: number;
+  onChanged?: (product:{itemId:string})=>void;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
 }) {
   const { proposalId, taskId, messageId, reviewId } = anchor;
@@ -77,12 +78,26 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     <ProposalSession key={sessionReview.id} proposalId={sessionReview.id} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
       interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly}
-      onLocked={setSessionLocked} onDenied={noop} onChanged={noop}
+      onLocked={setSessionLocked} onDenied={noop} onChanged={()=>{
+        const subject=task?.taskSelection?.subject;
+        if(subject?.kind==="own_product")onChanged?.({itemId:subject.id});
+      }}
       acceptsProposal={proposal => {
         if (proposal.policy === "title-review-v1") return sessionReview.kind === "product.title.optimize";
         const selection = proposal.content.selection;
-        return sessionReview.kind === "product.content.localize" && proposal.execution.runId === sessionReview.agentRunId &&
-          Boolean(selection.title || selection.sellingPoints) && !selection.description && !selection.seoKeywords;
+        if (sessionReview.kind !== "product.content.localize" || proposal.execution.runId !== sessionReview.agentRunId) return false;
+        if (selection.description) {
+          const subject = task?.taskSelection?.subject;
+          const fields = task?.taskSelection?.parameters;
+          const binding = proposal.execution.binding;
+          return Boolean(reviewId && taskReadable && task?.taskSelection?.capability === sessionReview.kind &&
+            subject?.kind === "own_product" && binding.ContextKind === subject.kind && binding.ContextID === subject.id &&
+            binding.CatalogVersion === subject.catalogVersion && binding.PublicationID === subject.publicationId &&
+            proposal.execution.scope.OrganizationID === scope.organizationId && proposal.execution.scope.ActorID === scope.userId &&
+            fields?.description && !fields.title && !fields.sellingPoints && !fields.seoKeywords &&
+            fields.targetLanguage === selection.targetLanguage && !selection.title && !selection.sellingPoints && !selection.seoKeywords);
+        }
+        return Boolean(selection.title || selection.sellingPoints) && !selection.seoKeywords;
       }} />
   </section>;
 }

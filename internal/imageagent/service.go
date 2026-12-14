@@ -13,15 +13,16 @@ import (
 )
 
 type Service struct {
-	imageMethods      ImageMethodContext
-	imageSets         *ImageSetDependencies
-	artworks          *ArtworkDependencies
-	organizationScope bool
-	repository        Repository
-	workflows         WorkflowClient
-	catalogs          AuthorizedAssetCatalog
-	startGate         TenantStartGate
-	imagePolicies     ImagePolicyAvailability
+	restrictedOrganization string
+	imageMethods           ImageMethodContext
+	imageSets              *ImageSetDependencies
+	artworks               *ArtworkDependencies
+	organizationScope      bool
+	repository             Repository
+	workflows              WorkflowClient
+	catalogs               AuthorizedAssetCatalog
+	startGate              TenantStartGate
+	imagePolicies          ImagePolicyAvailability
 }
 
 // TenantStartGate admits a run before any durable run state or workflow is
@@ -286,6 +287,11 @@ func (s *Service) validateImagePolicyAvailable(ctx context.Context, marketplace 
 }
 
 func (s *Service) Get(ctx context.Context, runID string) (RunProjection, error) {
+	if s.restrictedOrganization != "" {
+		if _, err := s.executionIdentity(ctx); err != nil {
+			return RunProjection{}, err
+		}
+	}
 	return (&RunReader{repository: s.repository}).Get(ctx, runID)
 }
 
@@ -512,12 +518,21 @@ type ExecutionAuthorizer interface {
 	AuthorizeExecution(context.Context, ExecutionIdentity) error
 }
 
+// WithRestrictedOrganization bounds all image commands, including platform routes.
+func WithRestrictedOrganization(org string) ServiceOption {
+	return func(s *Service) error { s.restrictedOrganization = org; return nil }
+}
+
 func WithOrganizationScope() ServiceOption {
 	return func(service *Service) error { service.organizationScope = true; return nil }
 }
 
 func (s *Service) executionIdentity(ctx context.Context) (ExecutionIdentity, error) {
-	return organizationExecutionIdentity(ctx)
+	identity, err := organizationExecutionIdentity(ctx)
+	if err == nil && s.restrictedOrganization != "" && identity.TenantID != s.restrictedOrganization {
+		return ExecutionIdentity{}, ErrIdentityRequired
+	}
+	return identity, err
 }
 
 func ValidateOrganizationExecution(identity ExecutionIdentity, runID string) error {

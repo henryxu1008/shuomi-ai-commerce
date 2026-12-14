@@ -21,33 +21,34 @@ type ProductAgentConfig struct {
 	BailianAcquisitionTitle    *qualification.BailianAcquisitionTitleBinding `json:"bailianAcquisitionTitle,omitempty"`
 	ConfirmedSellingPointScope *contentagent.ConfirmedSellingPointScope      `json:"confirmedSellingPointScope,omitempty"`
 
-	ImagePlanningTrial       *imageagent.ProductImageTrialScope `json:"imagePlanningTrial,omitempty"`
-	ImagePlanningTrialPolicy *governed.RoutePolicy              `json:"imagePlanningTrialPolicy,omitempty"`
-	ScriptSandbox            *skillsandbox.Config               `json:"scriptSandbox,omitempty"`
-	ScriptTrialIdentity      *agent.ExecutionIdentity           `json:"scriptTrialIdentity,omitempty"`
-	Enabled                  bool                               `json:"enabled"`
-	ContentConfigurationOnly bool                               `json:"contentConfigurationOnly,omitempty"`
-	ContentOnly              bool                               `json:"contentOnly,omitempty"`
-	ContentTitleOnly         bool                               `json:"contentTitleOnly,omitempty"`
-	Database                 DatabaseConfig                     `json:"database"`
-	ReviewDatabase           DatabaseConfig                     `json:"reviewDatabase"`
-	AssetDatabase            DatabaseConfig                     `json:"assetDatabase"`
-	AllowedOrganizationIDs   []string                           `json:"allowedOrganizationIds"`
-	TextPolicies             map[string]governed.RoutePolicy    `json:"textPolicies"`
-	ContentTextPolicies      map[string]governed.RoutePolicy    `json:"contentTextPolicies,omitempty"`
-	MaterialsTextPolicies    map[string]governed.RoutePolicy    `json:"materialsTextPolicies,omitempty"`
-	DiagnosisTextPolicies    map[string]governed.RoutePolicy    `json:"diagnosisTextPolicies,omitempty"`
-	ResearchTextPolicies     map[string]governed.RoutePolicy    `json:"researchTextPolicies,omitempty"`
-	SelectionTextPolicies    map[string]governed.RoutePolicy    `json:"selectionTextPolicies,omitempty"`
-	ImagePlanningPolicies    map[string]governed.RoutePolicy    `json:"imagePlanningPolicies,omitempty"`
-	ImageAnalysisPolicies    map[string]governed.RoutePolicy    `json:"imageAnalysisPolicies,omitempty"`
-	OwnIntakePolicies        map[string]governed.RoutePolicy    `json:"ownIntakePolicies,omitempty"`
-	Currency                 string                             `json:"currency"`
-	Steps                    int                                `json:"steps"`
-	ModelCalls               int                                `json:"modelCalls"`
-	Tokens                   int64                              `json:"tokens"`
-	CostMicros               int64                              `json:"costMicros"`
-	RuntimeSeconds           int                                `json:"runtimeSeconds"`
+	ImagePlanningTrial            *imageagent.ProductImageTrialScope `json:"imagePlanningTrial,omitempty"`
+	ImagePlanningTrialPolicy      *governed.RoutePolicy              `json:"imagePlanningTrialPolicy,omitempty"`
+	ScriptSandbox                 *skillsandbox.Config               `json:"scriptSandbox,omitempty"`
+	ScriptTrialIdentity           *agent.ExecutionIdentity           `json:"scriptTrialIdentity,omitempty"`
+	Enabled                       bool                               `json:"enabled"`
+	ContentImageConfigurationOnly bool                               `json:"contentImageConfigurationOnly,omitempty"`
+	ContentConfigurationOnly      bool                               `json:"contentConfigurationOnly,omitempty"`
+	ContentOnly                   bool                               `json:"contentOnly,omitempty"`
+	ContentTitleOnly              bool                               `json:"contentTitleOnly,omitempty"`
+	Database                      DatabaseConfig                     `json:"database"`
+	ReviewDatabase                DatabaseConfig                     `json:"reviewDatabase"`
+	AssetDatabase                 DatabaseConfig                     `json:"assetDatabase"`
+	AllowedOrganizationIDs        []string                           `json:"allowedOrganizationIds"`
+	TextPolicies                  map[string]governed.RoutePolicy    `json:"textPolicies"`
+	ContentTextPolicies           map[string]governed.RoutePolicy    `json:"contentTextPolicies,omitempty"`
+	MaterialsTextPolicies         map[string]governed.RoutePolicy    `json:"materialsTextPolicies,omitempty"`
+	DiagnosisTextPolicies         map[string]governed.RoutePolicy    `json:"diagnosisTextPolicies,omitempty"`
+	ResearchTextPolicies          map[string]governed.RoutePolicy    `json:"researchTextPolicies,omitempty"`
+	SelectionTextPolicies         map[string]governed.RoutePolicy    `json:"selectionTextPolicies,omitempty"`
+	ImagePlanningPolicies         map[string]governed.RoutePolicy    `json:"imagePlanningPolicies,omitempty"`
+	ImageAnalysisPolicies         map[string]governed.RoutePolicy    `json:"imageAnalysisPolicies,omitempty"`
+	OwnIntakePolicies             map[string]governed.RoutePolicy    `json:"ownIntakePolicies,omitempty"`
+	Currency                      string                             `json:"currency"`
+	Steps                         int                                `json:"steps"`
+	ModelCalls                    int                                `json:"modelCalls"`
+	Tokens                        int64                              `json:"tokens"`
+	CostMicros                    int64                              `json:"costMicros"`
+	RuntimeSeconds                int                                `json:"runtimeSeconds"`
 }
 
 func (p *ProductAgentConfig) Limits() agent.Limits {
@@ -72,13 +73,21 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 			return errors.New("invalid product image trial configuration")
 		}
 	}
-	if p.ContentConfigurationOnly {
+	if p.ContentConfigurationOnly || p.ContentImageConfigurationOnly {
 		chat := cfg.AIWorkbench
 		if !p.Enabled || !p.ContentOnly || chat == nil || !chat.Enabled || chat.ConversationOnly || !chat.ContentTasks ||
 			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
 			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
-			cfg.ImageAgent != nil || cfg.AgentCustomizationDatabase != nil {
-			return errors.New("content configuration scope requires one shared content organization without image or private agent consumers")
+			p.ContentConfigurationOnly && (cfg.ImageAgent != nil || p.ContentImageConfigurationOnly) || cfg.AgentCustomizationDatabase != nil {
+			return errors.New("content configuration scope requires one shared content organization without additional consumers")
+		}
+		if p.ContentImageConfigurationOnly {
+			i := cfg.ImageAgent
+			if i == nil || i.WorkerConfigFile == "" || len(i.AllowedOrganizationIDs) != 1 || i.AllowedOrganizationIDs[0] != p.AllowedOrganizationIDs[0] ||
+				cfg.AccountAuditUsage == nil || cfg.SupplyChain == nil || i.AssetDatabase != cfg.SupplyChain.AssetDatabase || !sameDatabaseTarget(i.Database, i.AssetDatabase) ||
+				i.DeliveryStorage != nil || i.DeliveryTaskStartEnabled || i.DeliveryBatchEnabled || p.ImagePlanningTrial != nil || len(p.ImageAnalysisPolicies) > 0 {
+				return errors.New("content and image configuration requires one shared manual image consumer with its current audit reader")
+			}
 		}
 	}
 	if !p.Enabled {

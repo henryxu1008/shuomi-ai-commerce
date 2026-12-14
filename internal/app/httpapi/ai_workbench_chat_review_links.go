@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 )
 
 type chatContentReviewLink struct {
@@ -61,6 +62,9 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 			if err != nil {
 				continue
 			}
+			if p.ContentSelection.Description && (!einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly) {
+				continue
+			}
 			if _, err := a.scopes.reader.View(taskCtx, scope, frozen.Scope); err != nil {
 				continue
 			}
@@ -68,6 +72,15 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 		projection, err := reader.Read(taskCtx, scope, task)
 		if err != nil || !acquisitionHTTPUUID(projection.Review.ID) {
 			continue
+		}
+		if p.ContentSelection.Description {
+			if projection.Run == nil || !p.MatchesRequest(projection.Run.State.Request) {
+				continue
+			}
+			req := projection.Run.State.Request
+			if !p.UsesNativeDescriptionExecution() && (req.BudgetVersion != aicapability.WorkbenchTaskBudgetVersion || !req.ScheduledSource.Absent()) {
+				continue
+			}
 		}
 		links[p.AssistantMessageID] = chatContentReviewLink{
 			AssistantMessageID: p.AssistantMessageID, ProposalID: p.ID, TaskID: task.ID, ReviewID: projection.Review.ID,
@@ -82,7 +95,11 @@ func chatReviewableProposal(p aiworkbench.ExecutionProposal) bool {
 	}
 	if p.Kind == aiworkbench.ContentTaskKind {
 		selection := p.ContentSelection
-		if !(selection.Title || selection.SellingPoints) || selection.Description || selection.SEOKeywords {
+		if selection.Description {
+			if !selection.DescriptionOnly() || p.ContextKind != "own_product" || p.WorkbenchContextRef.Absent() {
+				return false
+			}
+		} else if !(selection.Title || selection.SellingPoints) || selection.SEOKeywords {
 			return false
 		}
 	}

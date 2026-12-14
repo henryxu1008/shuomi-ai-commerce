@@ -394,11 +394,12 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				_, _ = w.Write([]byte(`{"id":"chat-image-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"已按顺序查看两张图片。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1200,"completion_tokens":10,"total_tokens":1210,"prompt_tokens_details":{"cached_tokens":0}}}`))
 				return
 			}
+			allocationRequest := miniAllocation && (strings.Contains(string(raw), miniAllocationFixtureGoal) || strings.Contains(string(raw), miniDescriptionGoal))
 			if miniRuntime {
 				var wire map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(raw, &wire))
 				require.JSONEq(t, `"gpt-5.4-mini-2026-03-17"`, string(wire["model"]))
-				if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) || turnBudgetFixture || storeBudgetFixture || standaloneSkillBudget {
+				if allocationRequest || turnBudgetFixture || storeBudgetFixture || standaloneSkillBudget {
 					var output int
 					require.NoError(t, json.Unmarshal(wire["max_completion_tokens"], &output))
 					require.Positive(t, output)
@@ -458,16 +459,20 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				_, _ = w.Write([]byte(`{"id":"text-skill-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"已核对商品备注"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
 				return
 			}
-			if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) {
+			if allocationRequest {
+				goal, field := miniAllocationFixtureGoal, "title"
+				if strings.Contains(string(raw), miniDescriptionGoal) {
+					goal, field = miniDescriptionGoal, "description"
+				}
 				const reply = `{"id":"mini-allocation-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`
 				w.Header().Set("Content-Type", "application/json")
 				if strings.Contains(string(raw), "Plan one content suggestion for the exact server-selected subject") {
 					plannerCalls.Add(1)
-					_, _ = fmt.Fprintf(w, reply, `{"mode":"READY","assistant_text":"Review the planned title","goal_summary":"`+miniAllocationFixtureGoal+`"}`)
+					_, _ = fmt.Fprintf(w, reply, `{"mode":"READY","assistant_text":"Review the planned content","goal_summary":"`+goal+`"}`)
 				} else if calls.Add(1)%2 == 1 {
 					_, _ = fmt.Fprintf(w, reply, `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`)
 				} else {
-					_, _ = fmt.Fprintf(w, reply, ownContentFixtureProposal(t, r, "title"))
+					_, _ = fmt.Fprintf(w, reply, ownContentFixtureProposal(t, r, field))
 				}
 				return
 			}

@@ -207,6 +207,10 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		writeFullImageError(c, imageagent.ErrIdentityRequired, false)
 		return
 	}
+	if a != nil && a.restrictedOrganization != "" && a.restrictedOrganization != identity.TenantID {
+		writeFullImageError(c, imageagent.ErrIdentityRequired, false)
+		return
+	}
 	if a == nil || a.runs() == nil || m.bind == nil {
 		writeFullImageError(c, imageagent.ErrCommandBlocked, false)
 		return

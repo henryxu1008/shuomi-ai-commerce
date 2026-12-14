@@ -31,12 +31,12 @@ import {executionModeLabels,executionModeAdoptionText} from "../agents/execution
 import {ChatSkillAuthoring, ChatSkillDrawer, ChatSkillTurn, ContinueTextSkill, GeneralSkillAuthoring, TitleSkillDraftFields, type ChatSkillRevision, type SelectedTextSkill} from "./chat-skill-authoring";
 import type {AISkillAuthoringChoice} from "@/lib/contracts/ai-workbench";
 import {ChatProjectCreateCard,readProjectWorkScope,useChatProjectCreation,type ProjectSkill} from "./chat-project-actions";
-import {ChatTaskSelection} from "./chat-task-selection";
+import {ChatTaskSelection,SavedProductTasks} from "./chat-task-selection";
 import {ChatContextPicker} from "./chat-context-picker";
 import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav";
 import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreState} from "./chat-store-picker";
 import {CollectionPicker} from "../pod/collection-picker";
-import {ChatListingPanel} from "./chat-listing-panel";
+import {ChatListingPanel,type RevealChatListing} from "./chat-listing-panel";
 import {ChatMessageListing} from "./chat-message-listing";
 import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import {ChatOwnProductIntake,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
@@ -135,7 +135,7 @@ function errorText(error: unknown) {
   return "请求暂不可用，请稍后重试。";
 }
 
-export function ChatPage({ mode, conversationId, productReviewAvailable = false }: { mode: ChatMode | "detail"; conversationId?: string; productReviewAvailable?: boolean }) {
+export function ChatPage({ mode, conversationId, productReviewAvailable = false, shopifyImagesAvailable = false }: { mode: ChatMode | "detail"; conversationId?: string; productReviewAvailable?: boolean; shopifyImagesAvailable?:boolean }) {
   const context = useWorkbenchContext();
   const list = mode === "new" || mode === "detail" ? undefined : conversationLists[mode];
   const route = findConsoleRoute(list ? `/workbench/ai/chat/${mode}` : "/workbench/ai/chat");
@@ -154,12 +154,12 @@ export function ChatPage({ mode, conversationId, productReviewAvailable = false 
     description={list?.description ?? "发起新会话、继续历史工作、收藏重要讨论。"}>
     {!scope ? <ConsoleState kind={context.isSwitching || context.isLoading ? "loading" : "unavailable"} title="企业上下文不可用">请先选择可访问的企业并登录。</ConsoleState> :
       !context.aiWorkbenchAvailable ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
-      <ScopedChat key={`${scope.userId}:${scope.organizationId}:${authorizationKey}`} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} mode={mode} conversationId={conversationId} productReviewAvailable={productReviewAvailable} />}
+      <ScopedChat key={`${scope.userId}:${scope.organizationId}:${authorizationKey}`} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} mode={mode} conversationId={conversationId} productReviewAvailable={productReviewAvailable} shopifyImagesAvailable={shopifyImagesAvailable} />}
   </ConsolePage>;
 }
 
-function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, mode, conversationId, productReviewAvailable }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; mode: ChatMode | "detail"; conversationId?: string; productReviewAvailable: boolean }) {
-  if (mode === "detail" && conversationId) return <ConversationDetail key={conversationId} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} id={conversationId} productReviewAvailable={productReviewAvailable} />;
+function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, mode, conversationId, productReviewAvailable, shopifyImagesAvailable }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; mode: ChatMode | "detail"; conversationId?: string; productReviewAvailable: boolean; shopifyImagesAvailable:boolean }) {
+  if (mode === "detail" && conversationId) return <ConversationDetail key={conversationId} scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} titleReadiness={titleReadiness} id={conversationId} productReviewAvailable={productReviewAvailable} shopifyImagesAvailable={shopifyImagesAvailable} />;
   return <ChatCollection scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} mode={mode === "detail" ? "new" : mode} />;
 }
 
@@ -487,7 +487,7 @@ function ConversationLink({ item }: { item: AIConversation }) {
   </Link>;
 }
 
-function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, id, productReviewAvailable }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; id: string; productReviewAvailable: boolean }) {
+function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, id, productReviewAvailable, shopifyImagesAvailable }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; id: string; productReviewAvailable: boolean; shopifyImagesAvailable:boolean }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const search = useSearchParams();
@@ -551,7 +551,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [messageChecked,setMessageChecked] = useState("");
   const [messageRecoveryError,setMessageRecoveryError] = useState("");
   const [lastConfirmedTask,setLastConfirmedTask] = useState<{proposalId:string;taskId:string}>();
-  const revealListing=useRef<(()=>void)|null>(null);
+  const revealListing=useRef<RevealChatListing|null>(null);
+  const [changedProduct,setChangedProduct]=useState<{itemId:string}>();
+  const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string}>();
+  const selectionSequence=useRef(0);
   const [listing,setListing] = useState<{title:string;publishedItemId?:string}>();
   const listingHeading=listing?.title;
   const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string;intakeProduct?:{id:string;title?:string}}>();
@@ -1006,6 +1009,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const pendingRecentHistory = pendingMessage && ("useRecentProjectHistory" in pendingMessage.body || "recentProductHistory" in pendingMessage.body);
   const canSendChatTurn = !pendingMessage && canChatTurn &&
     (skillAuthoringSelected || !subject && (contentTasks || !isAcquisitionUUID(operationId)));
+  const intakeCopy=subject && intakeSuggestion?.subject===subject&&!projectTask&&!skillAuthoringSelected&&!usingTextSkill&&
+    !templateId&&!knowledgeBaseId&&!parameters.sellingPoints&&!parameters.seoKeywords&&
+    (titleOnly||parameters.description&&!parameters.title);
   const subjectRequired = !pendingMessage && !canSendChatTurn &&
     (!subject && current?.businessScope?.kind === "general" && (contentTasks || !isAcquisitionUUID(operationId))
       ? !canRoute
@@ -1086,7 +1092,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       : {};
     const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
       content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1",...exactContent}:{operationId,targetPlatform:platform}),
-      ...(knowledgeBaseId ? { knowledgeBaseId } : {}), ...(templateId ? { templateId, templateRevision } : {}), ...(contentTasks&&conversationStore.choice?{storeChoice:conversationStore.choice}:{}),
+      ...(knowledgeBaseId ? { knowledgeBaseId } : {}), ...(templateId ? { templateId, templateRevision } : {}), ...(contentTasks&&conversationStore.choice?{storeChoice:intakeCopy?{kind:"none" as const}:conversationStore.choice}:{}),
       ...(useRecentProjectHistory ? {useRecentProjectHistory:true} : {}),
       ...(confirmedProductHistory ? {recentProductHistory:confirmedProductHistory} : {}),
     } };
@@ -1250,7 +1256,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canReadTemplates=execution.permissions.includes("workbench.agent.read")||execution.permissions.includes("workbench.agent.configure");
   const canReadKnowledge=execution.permissions.includes("workbench.knowledge.read");
   const taskSelection=contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer)?
-    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?setCheckingProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={(value,name)=>{invalidateProposal();setSubject(value);setSelectedProductName(name||"");}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
+    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?setCheckingProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={(value,name)=>{selectionSequence.current++;invalidateProposal();setSubject(value);setSelectedProductName(name||"");}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
   const renderPicker=(resources?:React.ComponentProps<typeof ChatSkillDrawer>["resources"])=><ChatSkillDrawer resources={resources} scope={scope} authorizationKey={authorizationKey}
         disabled={photosBusy||pending||Boolean(pendingMessage)||conversationImages.recoveryBlocked||Boolean(conversationImages.pending)||awaitingConfirm}
         onSelect={canStartSkillAuthoring ? ()=>{if(!selectSkillRevision(undefined))return;library.choose();setTextSkill(undefined);setCreatorSelected(true);clearSkillPurposeHint();closeTitleAuthoring();setGeneralAuthoring(undefined);requestAnimationFrame(()=>composerInput.current?.focus());} : undefined}
@@ -1272,6 +1278,29 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     onKnowledgeOpen:()=>{if(subject&&(canReadKnowledge||canReadTemplates))setContextExpanded(true)},
   });
   const welcome=docked&&!messageRows.length&&!detail.hasNextPage&&!inListing&&!activeProposal&&!editingTitle&&!error;
+  const canChooseSaved=canUse&&contentTasks&&current?.businessScope?.kind==="general"&&!current.Archived&&!current.businessScope.trialQuoteOnly&&
+    !projectTask&&!resourcesLocked&&!photoLocked&&!photosBusy&&!reviewLocked&&!checkingProduct&&!skillAuthoringSelected&&!textSkill&&
+    !library.launch&&!templateId&&!knowledgeBaseId&&draftHydrated&&!draftSaveError&&!messageRecoveryError&&
+    historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!verificationConfirmationOnly;
+  const plannedContentAvailable=canPlan&&execution.aiWorkbenchExecutionReadiness==="AVAILABLE";
+  const canPrepareTitle=directContentAvailable||plannedContentAvailable;
+  const canPrepareDescription=nativeDescriptionAvailable||plannedContentAvailable;
+  function beginSelection(){
+    const choice=++selectionSequence.current;
+    return ()=>selectionSequence.current===choice;
+  }
+  function prepareSavedProduct(value:AITaskSubject,field:"title"|"description",title=""){
+    invalidateProposal();
+    setSubject(value);
+    setSelectedProductName(title);
+    setParameters({targetLanguage:"en-US",[field]:true});
+    const prompt=field==="title"
+      ?"请根据这件商品的已确认资料优化英文标题，保留已核实的规格和材质。"
+      :"请根据这件商品的已确认资料优化英文描述，不添加未经核实的卖点。";
+    if(!content.trim()||content===intakeSuggestion?.prompt)updateConversationDraft(prompt);
+    setIntakeSuggestion({subject:value,prompt});
+    composerInput.current?.focus();
+  }
   const listingShortcut=docked&&listingVisible&&listingManage;
   function openListing(){
     revealListing.current?.();
@@ -1302,7 +1331,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           {(templateId||knowledgeBaseId)&&(incompatibleReferences||!contextReady)&&<p role="status">{incompatibleReferences?"模板和知识库仅用于商品任务，请选择商品或移除引用。":"请重新核对模板和知识库。"}</p>}
         </>}/>)}      {!docked&&shortcuts}
     </div> : null;
-  const simpleSend=docked&&!pending&&!pendingMessage&&!conversationImages.pending&&!productHistoryOffer&&!offerRecentHistory;
+  const plannedIntake=plannedContentAvailable&&intakeCopy&&
+    !showDirectContentAction&&!pendingMessage&&!productHistoryOffer&&!offerRecentHistory&&!skillAuthoringSelected&&!usingTextSkill;
+  const simpleSend=!plannedIntake&&docked&&!pending&&!pendingMessage&&!conversationImages.pending&&!productHistoryOffer&&!offerRecentHistory;
   return <div className={styles.detail} data-welcome={welcome||undefined} data-authoring={showAuthoring || undefined} data-docked={docked||undefined}>
     {canDisplayConversation && current && <div className={styles.detailHeader}>
     <ChatViewNavigation mode="detail" />
@@ -1330,15 +1361,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <ChatSkillAuthoring scope={scope} authorizationKey={authorizationKey} conversation={id} readOnly={!canUse||current.Archived} onClose={closeTitleAuthoring}/>
     </div>}
     {listingVisible &&
-      <ChatListingPanel externalTrigger={!!listingShortcut} reveal={revealListing} onListingChange={setListing} key={JSON.stringify(["listing",scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
+      <ChatListingPanel changedProduct={changedProduct} imagesAvailable={shopifyImagesAvailable&&execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("listingkit.image_agent.write")} externalTrigger={!!listingShortcut} reveal={revealListing} onListingChange={setListing} key={JSON.stringify(["listing",scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
         titleTasks={detail.data?.pages.flatMap(page=>page.proposals.flatMap(proposal=>proposal.confirmedTaskId && proposal.taskSelection?.subject.kind==="own_product" &&
           proposal.taskSelection.parameters.title && !proposal.taskSelection.parameters.description && !proposal.taskSelection.parameters.sellingPoints && !proposal.taskSelection.parameters.seoKeywords
           ? [{id:proposal.confirmedTaskId,itemId:proposal.taskSelection.subject.id}] : []))??[]}
-        onPrepareTitle={contentTasks&&canPlan&&!pending&&!pendingMessage ? value=>{
-          invalidateProposal();setSubject(value);setSelectedProductName("");setParameters({targetLanguage:"en-US",title:true});
-          updateConversationDraft("请使用已保存的商品资料和有来源的事实，拟一个用于刊登的英文商品标题。");
-          composerInput.current?.focus();
-        } : undefined}/>}
+        beginSelection={beginSelection} onPrepareTitle={canChooseSaved&&canPrepareTitle?value=>prepareSavedProduct(value,"title"):undefined}/>}
     {verificationQuote ? <Card className={styles.messagePanel}>
       <h2>单次生成费用预览</h2>
       <p>预计 {verificationQuote.estimatedMicropoints / 1_000_000} AI 点，最高 {verificationQuote.maximumMicropoints / 1_000_000} AI 点。</p>
@@ -1356,7 +1383,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {proposalSourceMessageId === rowId ? activeProposalCard : null}
       {review ? <ChatProposalReview key={review.taskId} scope={scope}
         authorizationKey={authorizationKey} conversationId={id} anchor={review}
-        locked={lockedReview?.messageId===rowId} onLocked={setReviewLocked}
+        locked={lockedReview?.messageId===rowId} onChanged={setChangedProduct} onLocked={setReviewLocked}
         recheckingHistory={!canDisplayConversation || !historyProjectionFresh || detail.isFetching || Boolean(lockedReview && lockedReview.messageId!==rowId)}
         outsidePage={!item || Boolean(lockedReview?.reviewId && lockedReview.messageId===rowId && !lockedReviewProjected)}
         historyReadAt={detail.dataUpdatedAt} /> : null}
@@ -1368,7 +1395,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {intakeAvailable && item?.kind==="OWN_PRODUCT_INTAKE"?<ChatOwnProductIntake
         key={JSON.stringify([authorizationKey,id,item.ID])} scope={scope} member={execution.effectiveMemberId!} conversation={id} message={item.ID} canSave={canSaveIntake} staged={photos.staged(item.ID)}
         publishedItemId={listingVisible?listing?.publishedItemId:undefined}
-        onListing={messageListingAvailable&&listingManage&&!item.listingBound?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
+        savedActions={canChooseSaved&&!item.listingBound&&(canPrepareTitle||canPrepareDescription)?product=>
+          <SavedProductTasks beginSelection={beginSelection} key={JSON.stringify([product.id,subject,canPrepareTitle,canPrepareDescription])}
+            scope={scope} itemId={product.id} titleAvailable={canPrepareTitle} descriptionAvailable={canPrepareDescription}
+            onChoose={(value,field)=>prepareSavedProduct(value,field,product.title)}/>:undefined}
+        onListing={listingManage&&!item.listingBound&&listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&(!(projectAvailable||contentTasks)||conversationStore.ready)?
+          product=>revealListing.current?.({itemId:product.id,storeId:conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}):
+          messageListingAvailable&&listingManage&&!item.listingBound&&!listingVisible?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
       />:null}
       {messageListingAvailable && item?.Author==="USER" && (item.listingBound || listingManage && item.kind!=="OWN_PRODUCT_INTAKE") ?
         <Button size="sm" variant="outline" onClick={()=>setListingOrigin({conversation:id,message:item.ID})}>
@@ -1492,7 +1525,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <ChatImagePicker label={canSaveIntake?"看图提问":undefined} draft={conversationImages} disabled={photosBusy||pending||Boolean(pendingMessage)||Boolean(conversationImages.pending)}/>
       {(conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={reviewLocked||pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>:
-        <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>}
+        <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : plannedIntake ? "生成文案方案" : simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>}
+        {intakeCopy&&!pendingMessage&&<p className="text-sm text-muted-foreground">
+          {selectedTaskStore?"所选店铺仅用于刊登。":""}
+          {plannedIntake?"使用当前模型规划文案，确认方案后再生成。企业自有渠道由模型供应商计费。":""}
+        </p>}
         {showDirectContentAction ? (
           <Button type="button" variant="outline" disabled={messageSendDisabled}
             onClick={() => void send(false, false, undefined, true)}>{titleOnly ? "直接准备标题方案" : "直接准备内容方案"}</Button>
