@@ -405,6 +405,7 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
       await expect(input).toBeInViewport({timeout:15000});
       await expect(page.getByRole("button",{name:"商品刊登",exact:true})).toHaveCount(0);
       await expect(page.getByRole("button",{name:"商品图片",exact:true})).toBeInViewport();
+      await expect(page.getByText("选几张图片添加新品，或从资源中选择已有商品。",{exact:true})).toHaveCount(0);
       await page.screenshot({path:testInfo.outputPath("welcome.png")});
       await input.fill("留在本地的文字");
       await expect(page.getByRole("group",{name:"常用操作",exact:true})).toHaveCount(0);

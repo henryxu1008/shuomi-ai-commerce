@@ -1431,7 +1431,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         </Button> : null}
       {item?.kind === "STORE_OVERVIEW_REF" ? !historyProjectionFresh || detail.isFetching || detail.isError ? <p>正在重新核对店铺权限…</p> : item.currentStoreOverview ? <div><p>全部可见店铺：当前可查看 {item.currentStoreOverview.total} 家店铺。</p><p>平台：{Object.entries(item.currentStoreOverview.platforms).map(([name,count])=>`${name} ${count} 家`).join("、") || "暂无"}。</p><p>状态：启用 {item.currentStoreOverview.statuses.active ?? 0} 家、停用 {item.currentStoreOverview.statuses.disabled ?? 0} 家、删除中 {item.currentStoreOverview.statuses.deleting ?? 0} 家。</p><p>经营类型未确认：{item.currentStoreOverview.operatingTypeUnknown} 家。读取开始时间：{new Date(item.currentStoreOverview.readStartedAt).toLocaleString("zh-CN")}</p><Link href="/workbench/stores">前往店铺中心</Link></div> : <p>当前无权查看或店铺数据暂不可用。</p> : null}</Card>) : inListing ? null : docked ? <ChatGreeting>
         <span className={styles.visuallyHidden}>开始讨论</span>
-        <p>{subject?"已选择商品，描述一下你想完成的任务。":canSaveIntake?"选几张图片添加新品，或从资源中选择已有商品。":canReadProducts?"从资源中选择商品，或直接描述你的需求。":"直接描述问题或工作目标。"}</p>
+        {(subject||!canSaveIntake)&&<p>{subject?"已选择商品，描述一下你想完成的任务。":canReadProducts?"从资源中选择商品，或直接描述你的需求。":"直接描述问题或工作目标。"}</p>}
       </ChatGreeting> : <ConsoleState kind="empty" title="开始讨论">先选定已有商品，再描述任务目标。</ConsoleState>}
       {canDisplayConversation && detail.hasNextPage ? <Button variant="outline" disabled={detail.isFetching} onClick={() => void loadEarlierMessages()}>{detail.isFetchingNextPage ? "正在加载…" : "加载更早消息"}</Button> : null}</div></Card>}
     {canDisplayConversation && current && <>
