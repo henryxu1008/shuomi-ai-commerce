@@ -158,9 +158,12 @@ func (p Proposal) Validate(m Materials) error {
 			return err
 		}
 	}
-	for _, list := range [][]Suggestion{p.Gaps, p.Questions} {
-		for _, s := range list {
-			if err := validateSuggestion("questions", &s, 512); err != nil {
+	for _, list := range []struct {
+		field  string
+		values []Suggestion
+	}{{"gaps", p.Gaps}, {"questions", p.Questions}} {
+		for _, s := range list.values {
+			if err := validateSuggestion(list.field, &s, 512); err != nil {
 				return err
 			}
 		}

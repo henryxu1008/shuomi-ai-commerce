@@ -54,3 +54,33 @@ func TestStructuredProposalRestoresOnlyOriginalEvidence(t *testing.T) {
 		require.NotContains(t, intake.IssueToken(err), "private text")
 	}
 }
+
+func TestStructuredProposalUnknownTextReportsSafeField(t *testing.T) {
+	m := intake.Materials{Notes: "One pair", Photos: []string{strings.Repeat("a", 64)}}
+	table := proposalSources(m, "snapshot")
+	bad := map[string]any{"value": "Pair", "text": "private-invalid-id", "sources": table.Photos}
+	row := func(text string) any {
+		return map[string]any{"attributes": []any{}, "sku": "", "price": nil, "stock": nil, "sources": table.Photos, "text": text}
+	}
+	for _, tc := range []struct {
+		key, field string
+		value      any
+	}{
+		{"title", "title", bad}, {"description", "description", bad}, {"brand", "brand", bad},
+		{"attributes", "attributes", []any{map[string]any{"name": "private-attribute", "suggestion": bad}}},
+		{"questions", "questions", []any{bad}}, {"gaps", "gaps", []any{bad}},
+		{"variants", "rows[1].evidence", []any{row(""), row("private-invalid-id")}},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			wire := map[string]any{"title": nil, "brand": nil, "description": nil, "attributes": []any{}, "variants": []any{}, "photos": []any{map[string]any{"id": table.Photos[0], "variant": 0, "use": "common", "reason": "Front"}}, "gaps": []any{}, "questions": []any{}}
+			wire[tc.key] = tc.value
+			raw, err := json.Marshal(wire)
+			require.NoError(t, err)
+			_, err = decodeStructuredProposal(raw, m, "snapshot")
+			require.ErrorIs(t, err, intake.ErrInvalid)
+			token := intake.IssueToken(err)
+			require.NotContains(t, token, "private")
+			require.Equal(t, &intake.ValidationIssue{Field: tc.field, Code: "source_evidence"}, intake.IssueFromToken(token))
+		})
+	}
+}
