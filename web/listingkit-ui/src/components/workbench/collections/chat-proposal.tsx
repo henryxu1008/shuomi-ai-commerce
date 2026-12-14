@@ -150,7 +150,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     await post({kind:"edit",expected:current.revision,input,form:editor,save});
     return {...save,draftRevision:current.revision};
    }
-   if(intent==="claim"&&!current.request){
+   if(intent==="claim"&&!current.request&&current.available!==false&&current.canAnalyze!==false){
     await post({kind:"claim",protocol:proposalProtocol,expected:current.revision});
    }
    if(intent==="reanalyze"&&current.request===draft.request&&current.canReanalyze){

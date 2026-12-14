@@ -18,6 +18,14 @@ const base:DraftView={revision:1,copy:{
 }};
 const opts={message:"m",member:"member",path:"chat/conversations/c/own-product-intakes/m",draft:base};
 const chat={proposal:opts,busy:false,mediaKey:"demo",save:vi.fn()};
+it("stops after synchronization when the changed materials no longer have a permit",async()=>{
+ send.mockImplementation(async({body,key})=>({state:"editing",messageId:"m",draft:{...base,lastAction:key,revision:2,available:true,canAnalyze:false,copy:{...base.copy!,input:body.input,form:body.form}}}));
+ render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft:{...base,canAnalyze:true}}}}/>);
+ fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"updated"}});
+ fireEvent.click(screen.getByRole("button",{name:"整理商品资料"}));
+ await screen.findByText(/这份资料尚未获准/);
+ expect(send.mock.calls.map(([r])=>r.body.kind)).toEqual(["edit"]);
+});
 it("requires explicit confirmation for the same material and never resends an uncertain request",async()=>{
  const previous=crypto.randomUUID();
  const draft:DraftView={...base,available:true,canAnalyze:false,canReanalyze:true,request:previous,outcome:"invalid"};
