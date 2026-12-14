@@ -106,9 +106,6 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 	if cfg.ProductAcquisitionDatabase == nil || cfg.CommercialOwnerDatabase == nil {
 		return errors.New("product agent requires acquisition and current commercial owner")
 	}
-	if p.OwnedResearchSelection && (!p.ContentOnly || !p.ContentImageConfigurationOnly || !governed.OwnedDecisionTemplates(p.AllowedOrganizationIDs, p.ResearchTextPolicies, p.SelectionTextPolicies, p.Tokens)) {
-		return errors.New("invalid owned research and selection configuration")
-	}
 	if p.ContentOnly && p.ContentTitleOnly {
 		return errors.New("contentOnly and contentTitleOnly are mutually exclusive")
 	}

@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
@@ -232,10 +233,66 @@ func writeResearchAnalysisError(c *gin.Context, e error, contextID, key string, 
 	c.JSON(status, out)
 }
 
-func researchPreparationDTO(snapshot agentconfig.Snapshot) (any, error) {
-	cost, e := snapshot.ExecutionModelProfile.MaximumCost()
+func researchPreparationDTO(snapshot agentconfig.Snapshot) (gin.H, error) {
+	profile := snapshot.ExecutionModelProfile
+	out := gin.H{"contextId": snapshot.Request.Binding.ContextID, "requestKey": snapshot.Request.Key, "configurationSnapshotRef": agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: snapshot.ID, Digest: snapshot.Digest}, "modeSnapshotRef": snapshot.Request.ModeSnapshotRef, "modeRevision": snapshot.ExpectedModeRevision, "maximumTokens": snapshot.Request.Limits.Tokens, "billingMode": decisionBillingMode(profile)}
+	if profile.BillingMode == aicapability.ModelUsageOnly {
+		return out, nil
+	}
+	cost, e := profile.MaximumCost()
 	if e != nil {
 		return nil, e
 	}
-	return gin.H{"contextId": snapshot.Request.Binding.ContextID, "requestKey": snapshot.Request.Key, "configurationSnapshotRef": agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: snapshot.ID, Digest: snapshot.Digest}, "modeSnapshotRef": snapshot.Request.ModeSnapshotRef, "modeRevision": snapshot.ExpectedModeRevision, "maximumTokens": snapshot.Request.Limits.Tokens, "maximumCostMicros": snapshot.Request.Limits.CostMicros, "currency": snapshot.Request.Limits.Currency, "maximumCallCostMicros": cost, "referencePriceVersion": snapshot.ExecutionModelProfile.OfficialTariff.ReferencePriceVersion()}, nil
+	out["maximumCostMicros"], out["currency"], out["maximumCallCostMicros"], out["referencePriceVersion"] = snapshot.Request.Limits.CostMicros, snapshot.Request.Limits.Currency, cost, profile.OfficialTariff.ReferencePriceVersion()
+	return out, nil
+}
+
+func decisionBillingMode(p aicapability.ModelProfile) aicapability.ModelBillingMode {
+	if p.BillingMode == "" {
+		return aicapability.ModelPlatformPoints
+	}
+	return p.BillingMode
+}
+
+type decisionUsageDTO struct {
+	BillingMode           aicapability.ModelBillingMode `json:"billingMode"`
+	Tokens                *int64                        `json:"tokens,omitempty"`
+	CostMicros            *int64                        `json:"costMicros,omitempty"`
+	Currency              string                        `json:"currency,omitempty"`
+	UsageStatus           string                        `json:"usageStatus"`
+	ReferencePriceVersion string                        `json:"referencePriceVersion,omitempty"`
+}
+
+func decisionUsage(s agent.State, frozen agentconfig.Snapshot) decisionUsageDTO {
+	out := decisionUsageDTO{BillingMode: decisionBillingMode(frozen.ExecutionModelProfile), UsageStatus: "observed"}
+	pending := s.PendingInvocationID != "" || s.Phase == agent.Running || s.StopReason == agent.StopUsageUnknown || s.StopReason == agent.StopModelUnknown || s.StopReason == agent.StopExecutionOutcomeUnknown
+	if out.BillingMode != aicapability.ModelUsageOnly {
+		out.Tokens, out.CostMicros, out.Currency = &s.Usage.Tokens, &s.Usage.CostMicros, s.Request.Limits.Currency
+		out.ReferencePriceVersion = frozen.ExecutionModelProfile.OfficialTariff.ReferencePriceVersion()
+		if pending {
+			out.UsageStatus = "unknown_reserved"
+		}
+		return out
+	}
+	// Run.Usage includes unsettled technical reservations. Only observations
+	// represent confirmed tokens, including explicitly reported zero.
+	var total int64
+	for _, o := range s.History {
+		if o.InvocationID == "" || o.NotDispatched {
+			continue
+		}
+		u := o.ObservedUsage
+		if u == nil || !u.Known || !u.UsageOnly || u.Tokens < 0 || u.Tokens > s.Request.Limits.Tokens-total {
+			pending = true
+			continue
+		}
+		total += u.Tokens
+		out.Tokens = &total
+	}
+	if pending {
+		out.UsageStatus = "pending"
+	} else if out.Tokens == nil {
+		out.UsageStatus = "not_sent"
+	}
+	return out
 }
