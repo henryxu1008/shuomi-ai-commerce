@@ -27,7 +27,7 @@ func (a *aiWorkbenchApplication) openStoppedShopifyRecheck(c *gin.Context, ctx c
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	if a.messageListings == nil || a.imageRuntime == nil || a.imageRuntime.confirmContentImage == nil {
+	if a.messageListings == nil || a.messageListings.contentImages == nil || a.messageListings.contentImages.confirmContentImage == nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
@@ -108,19 +108,19 @@ func (a *aiWorkbenchApplication) openStoppedShopifyRecheck(c *gin.Context, ctx c
 
 func (a *aiWorkbenchApplication) recheckedMainInventory(ctx context.Context, owner collection.Scope, selection aiworkbench.MessageListingSelection, productKey string) (asset.ApprovedAssetInventory, error) {
 	var out asset.ApprovedAssetInventory
-	if a.imageRuntime == nil || a.imageRuntime.inventories == nil || a.imageRuntime.approvals == nil || a.messageListings.supply.Assets == nil {
+	if a.messageListings.contentImages == nil || a.messageListings.contentImages.inventories == nil || a.messageListings.contentImages.approvals == nil || a.messageListings.supply.Assets == nil {
 		return out, asset.ErrRepositoryUnavailable
 	}
 	scope := asset.InventoryScope{TenantID: owner.OrganizationID, ProductKey: productKey, TargetPlatform: "product",
 		SourceSnapshotVersion: selection.ItemVersion}
-	inventory, err := a.imageRuntime.inventories.ReadImageSetInventory(ctx, scope)
+	inventory, err := a.messageListings.contentImages.inventories.ReadImageSetInventory(ctx, scope)
 	if err != nil {
 		return out, err
 	}
 	if inventory.ApprovalActionID == "" {
 		return out, asset.ErrApprovedAssetsNotReady
 	}
-	approved, err := a.imageRuntime.approvals.ReadApprovalCommit(ctx, scope.TenantID, inventory.ApprovalActionID)
+	approved, err := a.messageListings.contentImages.approvals.ReadApprovalCommit(ctx, scope.TenantID, inventory.ApprovalActionID)
 	if err != nil {
 		return out, err
 	}
@@ -142,7 +142,7 @@ func (a *aiWorkbenchApplication) recheckedMainInventory(ctx context.Context, own
 
 func (a *aiWorkbenchApplication) confirmRecheckedMainImage(c *gin.Context, ctx context.Context, owner collection.Scope, binding aiworkbench.MessageListingBinding) error {
 	selection := binding.Selection
-	if selection.StoppedPlanID == "" || a.imageRuntime == nil || a.imageRuntime.confirmContentImage == nil {
+	if selection.StoppedPlanID == "" || a.messageListings.contentImages == nil || a.messageListings.contentImages.confirmContentImage == nil {
 		return aiworkbench.ErrNotFound
 	}
 	var in struct {
@@ -156,13 +156,13 @@ func (a *aiWorkbenchApplication) confirmRecheckedMainImage(c *gin.Context, ctx c
 	if err != nil {
 		return err
 	}
-	_, err = a.imageRuntime.confirmContentImage(ctx, owner, collection.StableID("chat-confirm-rechecked-main-image", binding.MessageID), in.Digest, target, supply.CurrentContentImageReuse)
+	_, err = a.messageListings.contentImages.confirmContentImage(ctx, owner, collection.StableID("chat-confirm-rechecked-main-image", binding.MessageID), in.Digest, target, supply.CurrentContentImageReuse)
 	return err
 }
 
 func (a *aiWorkbenchApplication) readRecheckedMain(ctx context.Context, owner collection.Scope, selection aiworkbench.MessageListingSelection, view *messageListingView) {
 	view.Rechecked = true
-	if view.Stale || view.Draft != nil || view.PlanID != "" || view.TargetStage != nil || a.imageRuntime == nil || a.imageRuntime.previewContentImage == nil {
+	if view.Stale || view.Draft != nil || view.PlanID != "" || view.TargetStage != nil || a.messageListings.contentImages == nil || a.messageListings.contentImages.previewContentImage == nil {
 		return
 	}
 	inventory, err := a.recheckedMainInventory(ctx, owner, selection, view.SelectedProduct.ProductKey)
@@ -178,7 +178,7 @@ func (a *aiWorkbenchApplication) readRecheckedMain(ctx context.Context, owner co
 	if err != nil {
 		return
 	}
-	candidate, err := a.imageRuntime.previewContentImage(ctx, owner, target, supply.CurrentContentImageReuse)
+	candidate, err := a.messageListings.contentImages.previewContentImage(ctx, owner, target, supply.CurrentContentImageReuse)
 	if err == nil {
 		view.RecheckedMain = &candidate
 	}

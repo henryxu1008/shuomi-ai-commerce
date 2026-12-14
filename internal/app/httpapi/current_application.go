@@ -1464,6 +1464,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)
+			projectChat.attachMessageListingContentImages(imageRuntime)
 		}
 		if e := projectChat.attachSkillAuthoring(ctx, workbenchSkillService, workbenchSkillRepo, workbenchSkillAccess); e != nil {
 			return nil, fmt.Errorf("build Chat skill authoring: %w", e)

@@ -21,8 +21,9 @@ import (
 )
 
 type messageListingDependencies struct {
-	items  *collection.Service
-	supply *listingapp.Application
+	items         *collection.Service
+	supply        *listingapp.Application
+	contentImages *fullImageApplication
 }
 
 type messageListingItemFacts struct {
@@ -43,6 +44,13 @@ func (a *aiWorkbenchApplication) attachMessageListings(ctx context.Context, db *
 		supply.Preparations != nil && supply.UploadPlans != nil && supply.Operations != nil &&
 		workstore.VerifyMessageListings(ctx, db) == nil {
 		a.messageListings = &messageListingDependencies{items: items, supply: supply}
+	}
+}
+
+func (a *aiWorkbenchApplication) attachMessageListingContentImages(images *fullImageApplication) {
+	if a.messageListings != nil && images != nil && images.inventories != nil && images.approvals != nil &&
+		images.previewContentImage != nil && images.confirmContentImage != nil {
+		a.messageListings.contentImages = images
 	}
 }
 
