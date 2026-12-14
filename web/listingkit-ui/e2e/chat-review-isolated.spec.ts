@@ -170,7 +170,7 @@ for (const width of [1440,390]) {
     const origin=baseURL!, date="2026-12-10T00:00:00Z";
     await signIn(context,origin);
     await page.setViewportSize({width,height:844});
-    const [conversation,sourceId,storeId,itemId,receiptId,recordId,preparationId]=Array.from({length:7},()=>crypto.randomUUID());
+    const [conversation,sourceId,storeId,itemId,receiptId,recordId,preparationId,message]=Array.from({length:8},()=>crypto.randomUUID());
     const productId="gid://shopify/Product/55", publicationId="gid://shopify/Publication/77";
     const receipt={sourceId,storeId,receiptId,recordId,observedAt:date,shopify:{id:productId,status:"DRAFT",media:["PROCESSING"]}};
     const base="/api/workbench/supply-preparations";
@@ -182,6 +182,7 @@ for (const width of [1440,390]) {
     let joined=false;
     const marketId="gid://shopify/Market/12",destination={marketId,country:"US"};
     const proof={...destination,digest:"a".repeat(64),version:1},ids={sourceId,storeId,receiptId};
+    const publicationProof={...destination,digest:"b".repeat(64),version:2};
     const input={...ids,collectionId:"gid://shopify/Collection/42",collectionSourceId:"gid://shopify/CollectionConditionsSource/54",delivery:proof,previewHash:"c".repeat(64),expiresAt:"2027-01-01T00:00:00Z"};
     const rows=["36-37","38-39","40-41"].map((sku,i)=>({sku,available:i?33:34}));
     const draftView=()=>({bound:true,itemId,sourceId,storeId,storeName:"Shopify fixture",selectedProduct:{itemId,productKey:"tray",boundVersion:"1",currentVersion:"1",title:"Two-Tone Desk Tray"},
@@ -200,7 +201,7 @@ for (const width of [1440,390]) {
           const chosen=request.postDataJSON().destination;
           const status=joined?"matched":"blocked";
           return json({...ids,enabled:true,location:"Toronto",markets:[{id:marketId,name:"USA",countries:["US"],shipping:"enabled"}],
-            check:chosen?{status,destination,digest:proof.digest,checkout:"not_tested",
+            check:chosen?{status,destination,digest:proof.digest,publicationProof:joined?publicationProof:undefined,checkout:"not_tested",
               rows:rows.map(r=>({...r,status,groupId:joined?"a":undefined,reason:joined?undefined:"collection_missing"})),
               groups:[{id:"a",optionId:"1",option:"Standard",origins:["Toronto"],collections:[input.collectionId],rates:[{currency:"USD",price:"8",min:"0"}],freeOver:"70"}]}:undefined,
             proposal:chosen&&!joined?{input,title:"Two-Tone Desk Tray",domain:"demo.myshopify.com",collection:"Toronto standard"}:undefined});
@@ -211,7 +212,10 @@ for (const width of [1440,390]) {
           expect(request.headers()["idempotency-key"]).toBeTruthy();
           joined=true;return json(draftView());
         }
-        if(path===base+"/shopify-channel/preview")return json({...ids,productId,publicationId,title:"Two-Tone Desk Tray",shopDomain:"demo.myshopify.com",delivery:proof,previewHash:"e".repeat(64),expiresAt:input.expiresAt});
+        if(path===base+"/shopify-channel/preview"){
+          expect(request.postDataJSON()).toEqual({...ids,delivery:publicationProof});
+          return json({...ids,productId,publicationId,title:"Two-Tone Desk Tray",shopDomain:"demo.myshopify.com",delivery:publicationProof,previewHash:"e".repeat(64),expiresAt:input.expiresAt});
+        }
       }
       if(path===base+"/shopify-channel/result") return unavailable ? json({code:"DEPENDENCY_UNAVAILABLE"},502) :
         json({sourceId,storeId,receiptId,productId,publicationId,active:true,observed:true,published:true,canContinue:false});
@@ -225,7 +229,8 @@ for (const width of [1440,390]) {
       if(path===conversationPath) return json({
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
-        messages:[],proposals:[],before:"",listingAvailable:true,
+        messages:delivery?[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"Prepare the original delivery",CreatedAt:date,listingBound:true}]:[],
+        proposals:[],before:"",listingAvailable:true,messageListingAvailable:delivery,
       });
       if(path===conversationPath+"/listing") return json({revision:1,reference:{itemId,sourceId,storeId,preparationId}});
       if(path==="/api/workbench/stores") return json({items:[],pagination:{page:1,pageSize:100,total:0}});
@@ -242,7 +247,7 @@ for (const width of [1440,390]) {
     });
     await page.goto("/workbench/ai/chat/"+conversation);
     if(delivery){
-      const open=()=>page.getByRole("button",{name:"查看原刊登记录"}).click();
+      const open=()=>page.getByRole("button",{name:"查看刊登",exact:true}).click();
       await open();
       const dialog=page.getByRole("dialog",{name:"核对商品刊登"});
       await dialog.getByRole("button",{name:"核对发布信息"}).click();

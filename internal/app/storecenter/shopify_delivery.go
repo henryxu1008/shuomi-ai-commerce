@@ -48,13 +48,17 @@ func (a ShopifyChannelAccess) Delivery(ctx context.Context, subject storecenter.
 		return nil, empty, ErrProductAccessChanged
 	}
 	identity := shopifyWireIdentity(value.ShopifyInstallation)
-	var options []shopify.DeliveryMarket
-	var f shopify.DeliveryFacts
+	var markets []wire.DeliveryMarket
+	var facts wire.DeliveryFacts
 	if to == (shopify.DeliveryDestination{}) {
-		options, err = app.Admin.DeliveryMarkets(ctx, identity, token.Value)
+		markets, err = app.Admin.DeliveryMarkets(ctx, identity, token.Value)
 	} else {
-		f, err = app.Admin.DeliveryFacts(ctx, identity, token.Value, product, shopifyDraftWire(draft), to, window.deliverySourceScope(expected))
-		options = f.Markets
+		facts, err = app.Admin.DeliveryFacts(ctx, identity, token.Value, product, shopifyDraftWire(draft), to.MarketID,
+			window.deliverySourceScope(expected), func(markets []wire.DeliveryMarket) string {
+				market, _ := shopify.ResolveDeliveryMarket(shopifyDeliveryMarkets(markets), to)
+				return market
+			})
+		markets = facts.Markets
 	}
 	if err != nil {
 		return nil, empty, err
@@ -62,10 +66,70 @@ func (a ShopifyChannelAccess) Delivery(ctx context.Context, subject storecenter.
 	if _, e := a.deliveryMaterial(ctx, subject, expected, window, false); e != nil {
 		return nil, empty, e
 	}
+	options := shopifyDeliveryMarkets(markets)
 	if to == (shopify.DeliveryDestination{}) {
 		return options, empty, nil
 	}
-	return options, shopify.CheckDelivery(draft, f, to), nil
+	return options, shopify.CheckDelivery(draft, shopifyDeliveryFacts(facts, options), to), nil
+}
+
+func shopifyDeliveryMarkets(markets []wire.DeliveryMarket) []shopify.DeliveryMarket {
+	if markets == nil {
+		return nil
+	}
+	out := make([]shopify.DeliveryMarket, len(markets))
+	for i, market := range markets {
+		out[i] = shopify.DeliveryMarket{
+			ID: market.ID, Name: market.Name, Countries: market.Countries, Parents: market.Parents,
+			Shipping: market.Shipping, Unsupported: market.Unsupported,
+		}
+	}
+	return out
+}
+
+func shopifyDeliveryFacts(f wire.DeliveryFacts, markets []shopify.DeliveryMarket) shopify.DeliveryFacts {
+	out := shopify.DeliveryFacts{
+		Version: f.Version, ProductID: f.ProductID, LocationID: f.LocationID, RuleMarketID: f.RuleMarketID,
+		LocationReady: f.LocationReady, MarketDriven: f.MarketDriven, Markets: markets,
+		Profiles: shopifyDeliveryProfiles(f.Profiles), MerchantProfiles: shopifyDeliveryProfiles(f.MerchantProfiles),
+		Collections: make(map[string]shopify.DeliveryCollection, len(f.Collections)),
+	}
+	for _, s := range f.Stock {
+		out.Stock = append(out.Stock, shopify.DeliveryStock{
+			Identity: shopify.InventoryIdentity(s.Identity), SKU: s.SKU, Available: s.Available, Matches: s.Matches, Physical: s.Physical,
+		})
+	}
+	if f.Groups != nil {
+		out.Groups = make([]shopify.DeliveryGroup, len(f.Groups))
+	}
+	for i, g := range f.Groups {
+		group := shopify.DeliveryGroup{
+			ID: g.ID, OptionID: g.OptionID, Option: g.Option, Origins: g.Origins, Collections: g.Collections, FreeOver: g.FreeOver,
+		}
+		for _, rate := range g.Rates {
+			group.Rates = append(group.Rates, shopify.DeliveryRate(rate))
+		}
+		out.Groups[i] = group
+	}
+	for id, c := range f.Collections {
+		out.Collections[id] = shopify.DeliveryCollection{
+			ID: c.ID, Title: c.Title, SourceID: c.SourceID, Revision: c.Revision, Member: c.Member, CanAdd: c.CanAdd,
+			Variants: c.Variants, SourceEvidence: shopify.DeliverySourceEvidence(c.SourceEvidence),
+			ExpectedMembersDigest: c.ExpectedMembersDigest, ObservedExclusion: c.ObservedExclusion, AddRestriction: c.AddRestriction,
+		}
+	}
+	return out
+}
+
+func shopifyDeliveryProfiles(profiles []wire.DeliveryProfile) []shopify.DeliveryProfile {
+	if profiles == nil {
+		return nil
+	}
+	out := make([]shopify.DeliveryProfile, len(profiles))
+	for i, profile := range profiles {
+		out[i] = shopify.DeliveryProfile(profile)
+	}
+	return out
 }
 
 func (a ShopifyChannelAccess) verifyDelivery(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, window ShopifyChannelWindow, product string, draft shopify.Draft, proof shopify.DeliveryProof) error {
@@ -124,7 +188,12 @@ func (a ShopifyChannelAccess) VerifyDeliveryAddition(ctx context.Context, subjec
 	if err != nil {
 		return nil, ErrProductAccessChanged
 	}
-	writer, err := app.Admin.PrepareDeliveryAddition(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, *check.Repair, window.deliverySourceScope(expected))
+	repair := check.Repair
+	target := wire.DeliveryRepairTarget{
+		Revision: repair.Revision, CollectionID: repair.CollectionID, SourceID: repair.SourceID, Title: repair.Title,
+		SourceEvidence: wire.DeliverySourceEvidence(repair.SourceEvidence), ExpectedMembersDigest: repair.ExpectedMembersDigest,
+	}
+	writer, err := app.Admin.PrepareDeliveryAddition(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, target, window.deliverySourceScope(expected))
 	if err != nil || writer == nil {
 		return nil, ErrProductAccessChanged
 	}
@@ -147,7 +216,7 @@ func (a ShopifyChannelAccess) DeliveryMember(ctx context.Context, subject storec
 	}
 	app := a.Access.applications.shopify
 	token, err := app.Issuer.Issue(ctx, value.Domain)
-	if err != nil || !app.Admin.VerifyDeliveryMember(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, id, source, job, evidence, window.deliverySourceScope(expected)) {
+	if err != nil || !app.Admin.VerifyDeliveryMember(ctx, shopifyWireIdentity(value.ShopifyInstallation), token.Value, product, id, source, job, wire.DeliverySourceEvidence(evidence), window.deliverySourceScope(expected)) {
 		return false
 	}
 	exact, err := a.deliveryMaterial(ctx, subject, expected, window, false)

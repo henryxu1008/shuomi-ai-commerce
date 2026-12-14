@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/google/uuid"
-	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,7 +20,7 @@ const deliveryAdditionQuery = `mutation AddDeliveryProduct($id:ID!,$source:ID!,$
 type DeliveryAddition struct {
 	reader                      *deliveryReader
 	product, collection, source string
-	target                      domain.DeliveryRepair
+	target                      DeliveryRepairTarget
 	until                       time.Time
 	used                        *atomic.Bool
 }
@@ -41,7 +40,7 @@ func validDeliveryJob(id string) bool {
 	v, err := uuid.Parse(suffix)
 	return validGID(id, "Job") || ok && err == nil && v != uuid.Nil && v.String() == suffix
 }
-func (c *AdminClient) PrepareDeliveryAddition(ctx context.Context, expected Installation, token, product string, target domain.DeliveryRepair, scope DeliverySourceScope) (*DeliveryAddition, error) {
+func (c *AdminClient) PrepareDeliveryAddition(ctx context.Context, expected Installation, token, product string, target DeliveryRepairTarget, scope DeliverySourceScope) (*DeliveryAddition, error) {
 	if !validGID(product, "Product") || !validGID(target.CollectionID, "Collection") || !validGID(target.SourceID, "CollectionConditionsSource") {
 		return nil, ErrInvalidRequest
 	}
@@ -56,7 +55,7 @@ func (c *AdminClient) PrepareDeliveryAddition(ctx context.Context, expected Inst
 	return &DeliveryAddition{reader: r, product: product, collection: target.CollectionID, source: target.SourceID, target: target, used: &atomic.Bool{}, until: time.Now().Add(adminTimeout)}, nil
 }
 
-func (r *deliveryReader) verifyDeliveryAddition(ctx context.Context, product string, target domain.DeliveryRepair) error {
+func (r *deliveryReader) verifyDeliveryAddition(ctx context.Context, product string, target DeliveryRepairTarget) error {
 	v, err := r.collection(ctx, product, target.CollectionID)
 	if err != nil || !v.CanAdd || target.Revision == "" || v.Revision != target.Revision || v.SourceID != target.SourceID ||
 		v.Title != target.Title || v.SourceEvidence != target.SourceEvidence || v.ExpectedMembersDigest != target.ExpectedMembersDigest {
@@ -80,7 +79,7 @@ func (w *DeliveryAddition) Add(ctx context.Context, verifyStore func(context.Con
 		} `json:"collectionUpdate"`
 	}
 	r := w.reader
-	if w.target.SourceEvidence != (domain.DeliverySourceEvidence{}) {
+	if w.target.SourceEvidence != (DeliverySourceEvidence{}) {
 		if verifyStore == nil || r.verifyDeliveryAddition(ctx, w.product, w.target) != nil ||
 			verifyStore(ctx) != nil || ctx.Err() != nil || !time.Now().Before(w.until) {
 			return blank, ErrDeliveryIncomplete
@@ -94,7 +93,7 @@ func (w *DeliveryAddition) Add(ctx context.Context, verifyStore func(context.Con
 	if len(v.Errors) > 0 {
 		// Keep the response evidence even when Shopify refuses the restricted
 		// write. It cannot establish successful membership or permit a retry.
-		if w.target.SourceEvidence == (domain.DeliverySourceEvidence{}) || string(v.Job) != "null" {
+		if w.target.SourceEvidence == (DeliverySourceEvidence{}) || string(v.Job) != "null" {
 			return blank, ErrChannelOutcomeUnknown
 		}
 		for _, raw := range v.Errors {
@@ -138,7 +137,7 @@ func (c *AdminClient) DeliveryJobDone(ctx context.Context, expected Installation
 	return r.read(ctx, `query DeliveryJob($id:ID!){job(id:$id){id done}}`, map[string]string{"id": id}, &data) == nil && data.Job.ID == id && data.Job.Done
 }
 
-func (c *AdminClient) VerifyDeliveryMember(ctx context.Context, expected Installation, token, product, id, source, job string, evidence domain.DeliverySourceEvidence, scope DeliverySourceScope) bool {
+func (c *AdminClient) VerifyDeliveryMember(ctx context.Context, expected Installation, token, product, id, source, job string, evidence DeliverySourceEvidence, scope DeliverySourceScope) bool {
 	if job != "" && !c.DeliveryJobDone(ctx, expected, token, job) {
 		return false
 	}
@@ -146,8 +145,8 @@ func (c *AdminClient) VerifyDeliveryMember(ctx context.Context, expected Install
 	if e != nil {
 		return false
 	}
-	if evidence != (domain.DeliverySourceEvidence{}) {
-		if !evidence.Valid() || scope.Registration.CollectionID != id || scope.Registration.SourceID != source || scope.BindingDigest != evidence.BindingDigest {
+	if evidence != (DeliverySourceEvidence{}) {
+		if !evidence.valid() || scope.Registration.CollectionID != id || scope.Registration.SourceID != source || scope.BindingDigest != evidence.BindingDigest {
 			return false
 		}
 		r.sourceScope = scope

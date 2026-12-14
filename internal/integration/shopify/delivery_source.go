@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
-
-	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 )
 
 // DeliverySourceRegistration is loaded only from the Store owner's private
@@ -66,7 +64,7 @@ func deliveryMembersDigest(members []string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (r *deliveryReader) deliverySelections(ctx context.Context, product string, observed domain.DeliveryCollection) (domain.DeliverySourceEvidence, string, error) {
+func (r *deliveryReader) deliverySelections(ctx context.Context, product string, observed DeliveryCollection) (DeliverySourceEvidence, string, error) {
 	members := []string{}
 	err := visitChannelPages(func(after *string) (channelConnection[deliverySelection], error) {
 		var data struct {
@@ -91,11 +89,11 @@ func (r *deliveryReader) deliverySelections(ctx context.Context, product string,
 		return true
 	})
 	if err != nil || observed.Member != slices.Contains(members, product) || len(observed.Variants) != 0 {
-		return domain.DeliverySourceEvidence{}, "", ErrDeliveryIncomplete
+		return DeliverySourceEvidence{}, "", ErrDeliveryIncomplete
 	}
-	e := domain.DeliverySourceEvidence{BindingDigest: r.sourceScope.BindingDigest, MembersDigest: deliveryMembersDigest(members)}
-	if !e.Valid() {
-		return domain.DeliverySourceEvidence{}, "", ErrDeliveryIncomplete
+	e := DeliverySourceEvidence{BindingDigest: r.sourceScope.BindingDigest, MembersDigest: deliveryMembersDigest(members)}
+	if !e.valid() {
+		return DeliverySourceEvidence{}, "", ErrDeliveryIncomplete
 	}
 	if !observed.Member {
 		members = append(members, product)
