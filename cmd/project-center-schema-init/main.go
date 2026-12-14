@@ -23,6 +23,7 @@ func main() {
 	expectedDB := flag.String("expected-database", "", "explicit approved database name")
 	expectedAddress := flag.String("expected-server-address", "", "explicit approved PostgreSQL server IP")
 	expectedPort := flag.Int("expected-server-port", 0, "explicit approved PostgreSQL server port")
+	expectedOwner := flag.String("expected-owner", "", "approved database owner for full installation")
 	flag.Parse()
 	if flag.NArg() != 0 || *role != store.RuntimeRole || !regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`).MatchString(*role) {
 		fmt.Fprintln(os.Stderr, "requires --runtime-role with an existing role")
@@ -46,7 +47,7 @@ func main() {
 	}
 	defer raw.Close()
 	if *executionOnly {
-		if *expectedDB == "" || *expectedAddress == "" || *expectedPort < 1 {
+		if *expectedOwner != "" || *expectedDB == "" || *expectedAddress == "" || *expectedPort < 1 {
 			fmt.Fprintln(os.Stderr, "project execution requires the exact database target")
 			os.Exit(2)
 		}
@@ -59,19 +60,41 @@ func main() {
 		fmt.Println("Project execution schema ready")
 		return
 	}
-	if *expectedDB != "" || *expectedAddress != "" || *expectedPort != 0 {
-		fmt.Fprintln(os.Stderr, "target flags require --execution-only")
-		os.Exit(2)
-	}
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := store.InstallSchema(tx); err != nil {
-			return err
-		}
-		return store.GrantRuntime(tx)
-	})
+	err = installFull(ctx, db, fullInstallTarget{*expectedDB, *expectedAddress, *expectedOwner, *expectedPort})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Project Center schema initialization failed")
 		os.Exit(1)
 	}
 	fmt.Println("Project Center schema ready; no business data created")
+}
+
+type fullInstallTarget struct {
+	database, address, owner string
+	port                     int
+}
+
+func installFull(ctx context.Context, db *gorm.DB, target fullInstallTarget) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ready bool
+		if err := tx.Raw(`SELECT current_database()=? AND current_database() NOT IN ('postgres','template0','template1')
+ AND host(inet_server_addr())=? AND inet_server_port()=? AND current_user=?
+ AND current_user=session_user AND current_user=pg_get_userbyid(d.datdba)
+ AND current_schema()='public' AND NOT d.datistemplate
+ AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname NOT IN ('information_schema','public') AND nspname !~ '^pg_')
+ AND NOT EXISTS (SELECT FROM pg_depend WHERE refclassid='pg_namespace'::regclass AND refobjid='public'::regnamespace)
+ AND NOT EXISTS (SELECT FROM pg_default_acl)
+ AND EXISTS (SELECT FROM pg_roles r WHERE r.rolname=? AND r.rolcanlogin AND r.oid<>d.datdba
+ AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+ AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid OR roleid=r.oid)
+ AND has_database_privilege(r.oid,d.oid,'CONNECT')
+ AND NOT has_database_privilege(r.oid,d.oid,'CREATE,TEMPORARY,CONNECT WITH GRANT OPTION')
+ AND NOT has_schema_privilege(r.oid,'public','CREATE,USAGE WITH GRANT OPTION'))
+ FROM pg_database d WHERE datname=current_database()`, target.database, target.address, target.port, target.owner, store.RuntimeRole).Scan(&ready).Error; err != nil || !ready {
+			return fmt.Errorf("expected empty Project Center database, owner and restricted runtime role")
+		}
+		if err := store.InstallSchema(tx); err != nil {
+			return err
+		}
+		return store.GrantRuntime(tx)
+	})
 }
