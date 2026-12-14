@@ -77,6 +77,43 @@ func TestDeliveryPerVariantAndOrigin(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+func TestPublicationDeliveryProofUsesStableFacts(t *testing.T) {
+	d, f, to := deliveryFixture()
+	to.MarketID = "gid://shopify/Market/1"
+	f.RuleMarketID, f.Markets[0].ID = to.MarketID, to.MarketID
+	selected := f.Collections["C"]
+	selected.Member, selected.CanAdd = true, false
+	f.Collections["C"] = selected
+	first := CheckDelivery(d, f, to)
+	v1, v2 := first.Proof(), first.PublicationProof
+	if !v1.Allows(1, first) || v2.Version != 2 || !v2.Allows(1, first) || v1.Digest == v2.Digest {
+		t.Fatalf("expected distinct valid proof versions: v1=%+v v2=%+v", v1, v2)
+	}
+
+	selected.Revision = "refreshed-by-activation"
+	f.Collections["C"] = selected
+	fresh := CheckDelivery(d, f, to)
+	if fresh.ObservedCollections["C"].Revision != selected.Revision || v1.Allows(1, fresh) || !v2.Allows(1, fresh) {
+		t.Fatal("a fresh collection timestamp must still be observed and must not invalidate v2")
+	}
+
+	f.Groups[1].Rates[0].Price = "9"
+	if changed := CheckDelivery(d, f, to); changed.Status != DeliveryMatched || v2.Allows(1, changed) {
+		t.Fatal("a different rate must require a fresh proof even when delivery remains available")
+	}
+	f.Groups[1].Rates[0].Price = "8"
+	selected.SourceID = "different-source"
+	f.Collections["C"] = selected
+	if v2.Allows(1, CheckDelivery(d, f, to)) {
+		t.Fatal("a changed collection source cannot pass the original proof")
+	}
+	selected.SourceID, selected.Member = "S", false
+	f.Collections["C"] = selected
+	if blocked := CheckDelivery(d, f, to); blocked.PublicationProof != (DeliveryProof{}) || v2.Allows(1, blocked) {
+		t.Fatal("an uncovered SKU cannot have a publication proof")
+	}
+}
+
 func TestDeliveryDoesNotJoinDifferentGroups(t *testing.T) {
 	d, f, to := deliveryFixture()
 	f.Groups[1].Collections = nil
