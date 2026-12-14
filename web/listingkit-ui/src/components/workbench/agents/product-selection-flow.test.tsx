@@ -8,7 +8,7 @@ import {
   act,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ProductSelectionFlow } from "./product-selection-flow";
+import { ProductSelectionFlow, SavedProductComparison } from "./product-selection-flow";
 import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 const id = "11111111-1111-4111-8111-111111111111",
   other = "22222222-2222-4222-8222-222222222222";
@@ -88,11 +88,13 @@ let currentModeRevision="0";
 beforeEach(() => {
   localStorage.clear();
   writes = [];
+  let lastReceipt:Response|undefined;
   currentModeRevision="0";
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url, init) => {
       const path = String(url);
+      if(path.includes("/preparations/") && lastReceipt)return lastReceipt.clone();
       if (path.includes("execution-modes"))
         return Response.json({
           subject: { kind: "registered_agent", id: "product.selection.agent" },
@@ -108,8 +110,8 @@ beforeEach(() => {
         const body = JSON.parse(init.body),
           key = new Headers(init.headers).get("Idempotency-Key")!;
         writes.push({ path, key, body });
-        if (path.endsWith("/prepare"))
-          return Response.json({
+        if (path.endsWith("/prepare")){
+          lastReceipt=Response.json({
             contextId: body.contextId,
             requestKey: key,
             configurationSnapshotRef: {
@@ -123,11 +125,13 @@ beforeEach(() => {
               Digest: "b".repeat(64),
             },
             modeRevision: currentModeRevision,
-            maximumTokens: 100,
+            input: body, billingMode:"platform_points", maximumTokens: 100,
             maximumCostMicros: 10000,
             maximumCallCostMicros: 10000,
             currency: "CNY",
           });
+          return lastReceipt.clone();
+        }
         if (path.endsWith("/inspect"))
           return Response.json({
             products: [
@@ -146,6 +150,10 @@ beforeEach(() => {
                     path: "title",
                     value: "商品A",
                   },
+                  { id: "fact:"+"c".repeat(64), path:"variants.0.price", value:{amount:12.5,currency:"USD"} },
+                  { id: "fact:"+"d".repeat(64), path:"variants.0.attributes", value:[["Color","Ink"]] },
+                  { id: "fact:"+"e".repeat(64), path:"specifications", value:{weight:{value:0.23,unit:"kg"},package:{quantity:2}} },
+                  { id: "fact:"+"f".repeat(64), path:"review", value:{needs_review:true,reasons:["需核实尺寸"]} },
                 ],
                 missing: ["sales", "landed_cost"],
               },
@@ -228,27 +236,39 @@ it("can explicitly abandon only an uncertain free preparation and choose new fac
   expect(screen.getByRole("button", {name:"准备分析"})).toBeDisabled();
   expect(writes).toHaveLength(1);
 });
-it("recovers an uncertain prepare through its original receipt owner and retains its key while forbidden", async () => {
-  const baseFetch = fetch;
-  const attempts: Array<{key:string;body:string}> = [];
-  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
-    if (init?.method === "POST" && String(url).endsWith("/prepare")) {
-      attempts.push({key:new Headers(init.headers).get("Idempotency-Key")!,body:String(init.body)});
-      if (attempts.length === 1) return Response.json({code:"OUTCOME_UNKNOWN"}, {status:502});
-      if (attempts.length === 2) return Response.json({code:"FORBIDDEN"}, {status:403});
-    }
-    return baseFetch(url, init);
-  }));
-  show(); choose(); await viewFacts();
-  await waitFor(() => expect(screen.getByRole("button", {name:"准备分析"})).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", {name:"准备分析"}));
-  fireEvent.click(await screen.findByRole("button", {name:"核实原请求"}));
-  await waitFor(() => expect(attempts).toHaveLength(2));
-  expect(attempts[1]).toEqual(attempts[0]);
-  fireEvent.click(await screen.findByRole("button", {name:"核实原请求"}));
-  await screen.findByRole("heading", {name:"确认本次分析"});
-  expect(attempts[2]).toEqual(attempts[0]);
-  expect(writes.every(write => !write.path.endsWith("/runs"))).toBe(true);
+it("reopens with GET only, keeps forbidden receipts and recovers the frozen owned preparation", async () => {
+ const original=fetch;
+ let attempts=0,reads=0,allowed=false,receipt:Record<string,unknown>={};
+ vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+ if(init?.method==="POST"&&String(url).endsWith("/prepare")){
+ attempts++;
+ receipt=await (await original(url,init)).json();
+ for(const key of ["maximumCostMicros","maximumCallCostMicros","currency"])delete receipt[key];
+ receipt.billingMode="usage_only";
+ return Response.json({code:"OUTCOME_UNKNOWN"},{status:502});
+ }
+ if(String(url).includes("/preparations/")){
+ reads++;
+ expect(init?.method??"GET").toBe("GET");
+ expect(String(url)).toContain("/contexts/"+receipt.contextId+"/preparations/"+receipt.requestKey);
+ return allowed?Response.json(receipt):Response.json({code:"PERMISSION_DENIED"},{status:403});
+ }
+ return original(url,init);
+ }));
+ const first=show();choose();await viewFacts();
+ fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
+ await screen.findByRole("button",{name:"核实原请求"});
+ first.unmount();
+ const before=reads;
+ show();
+ await waitFor(()=>expect(reads).toBeGreaterThan(before));
+ allowed=true;
+ fireEvent.click(await screen.findByRole("button",{name:"核实原请求"}));
+ await screen.findByRole("heading",{name:"确认本次分析"});
+ expect(screen.getByText(/不消耗硕米 AI 点数/)).toBeTruthy();
+ expect(screen.queryByText(/费用估算上限/)).toBeNull();
+ expect(attempts).toBe(1);
+ expect(writes.every(write=>!write.path.endsWith("/runs"))).toBe(true);
 });
 it.each(["REVISION_MISMATCH", "CONFIGURATION_CHANGED"])("refetches the current mode after known %s without automatically retrying analysis", async code => {
   const baseFetch = fetch;
@@ -321,6 +341,7 @@ it("prepares an exact original key and retains it through uncertain paid start",
   expect((writes[1].body as { requestKey: string }).requestKey).toBe(
     writes[1].key,
   );
+  await waitFor(()=>expect(screen.getByRole("button", { name: "确认生成建议" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "确认生成建议" }));
   await screen.findByRole("button", { name: "核实原请求" });
   expect(writes).toHaveLength(3);
@@ -341,8 +362,8 @@ it("rechecks the same prepared candidates after reload without creating a new pr
 
 it("never shows standalone facts under a historical run that has no inspection",async()=>{
  const contextId="33333333-3333-4333-8333-333333333333",baseFetch=fetch;
- vi.stubGlobal("fetch",vi.fn((url,init)=>{const path=String(url);if(path.includes("/recent-runs"))return Promise.resolve(Response.json({items:[{runId:id,operationId:contextId,requestKey:other,contextKind:"product-selection-v1",productKey:"",targetPlatform:"product",phase:"stopped",revision:"1",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""}));if(path.endsWith(`/contexts/${contextId}/runs/${other}`))return Promise.resolve(Response.json({runId:id,contextId,requestKey:other,phase:"stopped",revision:"1",configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:id,Digest:"a".repeat(64)},modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:other,Digest:"b".repeat(64)},executionMode:"read_only",modeRevision:"0",goalSummary:"未读取事实的历史目标",validated:false,unresolved:[],tokens:0,costMicros:0,currency:"CNY",usageStatus:"observed"}));return baseFetch(url,init)}));
- show({...entry,canReadRuns:true});choose();await viewFacts();fireEvent.click(await screen.findByRole("button",{name:new RegExp(`stopped.*${id}`)}));await screen.findByText(/未读取事实的历史目标/);expect(screen.queryByRole("heading",{name:"已保存原始事实"})).toBeNull();expect(writes).toHaveLength(1);
+ vi.stubGlobal("fetch",vi.fn((url,init)=>{const path=String(url);if(path.includes("/recent-runs"))return Promise.resolve(Response.json({items:[{runId:id,operationId:contextId,requestKey:other,contextKind:"product-selection-v1",productKey:"",targetPlatform:"product",phase:"stopped",revision:"1",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""}));if(path.endsWith(`/contexts/${contextId}/runs/${other}`))return Promise.resolve(Response.json({runId:id,contextId,requestKey:other,phase:"stopped",revision:"1",configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:id,Digest:"a".repeat(64)},modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:other,Digest:"b".repeat(64)},executionMode:"read_only",modeRevision:"0",goalSummary:"未读取事实的历史目标",validated:false,unresolved:[],tokens:0,costMicros:0,currency:"CNY",billingMode:"platform_points", usageStatus:"observed"}));return baseFetch(url,init)}));
+ show({...entry,canReadRuns:true});choose();await viewFacts();fireEvent.click(await screen.findByRole("button",{name:new RegExp(`分析已停止.*${id}`)}));await screen.findByText(/未读取事实的历史目标/);expect(screen.queryByRole("heading",{name:"已保存原始事实"})).toBeNull();expect(writes).toHaveLength(1);
 });
 
 it("switches from viewed history to the newly prepared exact comparison", async () => {
@@ -397,14 +418,14 @@ it("switches from viewed history to the newly prepared exact comparison", async 
             tokens: 0,
             costMicros: 0,
             currency: "CNY",
-            usageStatus: "observed",
+            billingMode:"platform_points", usageStatus: "observed",
           }),
         );
       return baseFetch(url, init);
     }),
   );
   show({ ...entry, canReadRuns: true });
-  fireEvent.click(await screen.findByRole("button", { name: /stopped/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /分析已停止/ }));
   await screen.findByText(/旧比较目标/);
   choose();
   fireEvent.click(screen.getByRole("button", { name: "读取事实对比" }));
@@ -419,7 +440,7 @@ it("switches from viewed history to the newly prepared exact comparison", async 
   expect(writes).toHaveLength(2);
   expect(writes[1].path).toMatch(/prepare$/);
   const preparedKey = writes[1].key;
-  fireEvent.click(screen.getByRole("button", {name:/stopped/}));
+  fireEvent.click(screen.getByRole("button", {name:/分析已停止/}));
   await screen.findByText(/旧比较目标/);
   fireEvent.click(await screen.findByRole("button", {name:"返回待确认的对比"}));
   await waitFor(()=>expect(screen.getByRole("button", {name:"确认生成建议"})).toBeEnabled());
@@ -435,11 +456,11 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
   vi.stubGlobal("fetch", vi.fn((url, init) => {
     const path = String(url);
     if (path.includes("/recent-runs")) return Promise.resolve(Response.json({items: [{runId: id, operationId: contextId, requestKey: other, contextKind: "product-selection-v1", productKey: "", targetPlatform: "product", phase: "interrupted", revision: "3", startedAt: "2026-10-14T00:00:00Z"}], nextCursor: ""}));
-    if (path.endsWith(`/contexts/${contextId}/runs/${other}`)) return Promise.resolve(Response.json({runId: id, contextId, requestKey: other, phase: "interrupted", canResume, revision: "3", configurationSnapshotRef: {Kind: "agent-configuration-v1", ID: id, Digest: "a".repeat(64)}, modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: other, Digest: "b".repeat(64)}, executionMode: "read_only", modeRevision: "0", goalSummary: "优先比较棉质候选的规格", validated: false, unresolved: [], tokens: 0, costMicros: 0, currency: "CNY", usageStatus: "observed"}));
+    if (path.endsWith(`/contexts/${contextId}/runs/${other}`)) return Promise.resolve(Response.json({runId: id, contextId, requestKey: other, phase: "interrupted", canResume, revision: "3", configurationSnapshotRef: {Kind: "agent-configuration-v1", ID: id, Digest: "a".repeat(64)}, modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: other, Digest: "b".repeat(64)}, executionMode: "read_only", modeRevision: "0", goalSummary: "优先比较棉质候选的规格", validated: false, unresolved: [], tokens: 0, costMicros: 0, currency: "CNY", billingMode:"platform_points", usageStatus: "observed"}));
     return baseFetch(url, init);
   }));
   show({...entry, canReadRuns: true});
-  fireEvent.click(await screen.findByRole("button", {name: /interrupted/}));
+  fireEvent.click(await screen.findByRole("button", {name: /分析已暂停/}));
   await screen.findByText(/优先比较棉质候选的规格/);
   if (!canResume) {
     expect(screen.queryByRole("button", {name: "按原请求继续分析"})).toBeNull();
@@ -451,4 +472,117 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
   expect(writes[0].path).toMatch(/resume$/);
   expect(writes[0].key).toBe(other);
   expect(writes[0].body).toMatchObject({revision: "3", feedback: "优先比较棉质候选的规格"});
+});
+
+it("compares exact saved versions without an agent entry or AI requests", async () => {
+  render(<SavedProductComparison scope={scope}/>);
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"比较已保存商品"}));
+  const inspect = screen.getByRole("button",{name:"读取事实对比"});
+  expect(inspect).toBeDisabled();
+  choose();
+  fireEvent.click(inspect);
+  const table = await screen.findByRole("table");
+  expect(table).toHaveTextContent("12.5 USD");
+  expect(table).toHaveTextContent("Color：Ink");
+  expect(table).toHaveTextContent("0.23 kg");
+  expect(table).toHaveTextContent("包装数量 2");
+  expect(table).toHaveTextContent("需核实尺寸");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(writes[0].path).toBe("/api/workbench/product-selection/inspect");
+  expect(writes[0].body).toMatchObject({candidates:[
+    {itemId:id,expectedRevision:"1",originalPublicationId:"source-a",originalVersion:"1"},
+    {itemId:other,expectedRevision:"1",originalPublicationId:"source-b",originalVersion:"1"},
+  ]});
+  fireEvent.click(screen.getAllByRole("button",{name:"移除候选"})[0]);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(inspect).toBeDisabled();
+  fireEvent.click(screen.getByText("选择商品A"));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({code:"FORBIDDEN"},{status:403}));
+  fireEvent.click(inspect);
+  expect(await screen.findByRole("alert")).toHaveTextContent("权限");
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
+it("rejects an inspection for a different version and clears the selection on close", async () => {
+  const original = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const result = await (await original(url,init)).json();
+    result.products[0].ref.CatalogVersion = "2";
+    return Response.json(result);
+  }));
+  render(<SavedProductComparison scope={scope}/>);
+  fireEvent.click(screen.getByRole("button",{name:"比较已保存商品"}));
+  choose();
+  fireEvent.click(screen.getByRole("button",{name:"读取事实对比"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("版本");
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"收起商品对比"}));
+  fireEvent.click(screen.getByRole("button",{name:"比较已保存商品"}));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button",{name:"读取事实对比"})).toBeDisabled();
+});
+
+it("uses the original key and inputs for an explicit retry after an empty lookup",async()=>{
+ const original=fetch;
+ const inputs:string[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+  if(init?.method==="POST"&&String(url).endsWith("/prepare")){
+   inputs.push(String(init.body));
+   if(inputs.length===1)return Response.json({code:"OUTCOME_UNKNOWN"},{status:502});
+  }
+  return original(url,init);
+ }));
+ show();choose();await viewFacts();
+ fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
+ await screen.findByText(/原请求可能仍在处理/);
+ expect(inputs).toHaveLength(1);
+ fireEvent.click(screen.getByRole("button",{name:"重试原准备"}));
+ await screen.findByRole("heading",{name:"确认本次分析"});
+ expect(inputs).toEqual([inputs[0],inputs[0]]);
+ expect(writes.every(w=>!w.path.endsWith("/runs"))).toBe(true);
+});
+
+it("uses only the original intent from a cached preparation and requires current permission",async()=>{
+ const original=fetch;
+ let allowed=true;
+ vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+  if(String(url).includes("/preparations/")&&!allowed)return Response.json({code:"PERMISSION_DENIED"},{status:403});
+  return original(url,init);
+ }));
+ show();choose();await viewFacts();
+ fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
+ await screen.findByRole("heading",{name:"确认本次分析"});
+ cleanup();
+ const storageKey="product.selection.prepared:"+JSON.stringify([scope.userId,scope.organizationId]);
+ const previous=JSON.parse(localStorage.getItem(storageKey)!);
+ previous.prepared={...previous.prepared,currency:"FAKE"};
+ delete previous.prepared.input;
+ delete previous.prepared.billingMode;
+ localStorage.setItem(storageKey,JSON.stringify(previous));
+ allowed=false;
+ show();
+ await screen.findByText(/暂时无法核实原准备/);
+ expect(screen.queryByText(previous.input.goalSummary)).toBeNull();
+ allowed=true;
+ fireEvent.click(screen.getByRole("button",{name:"核实原准备"}));
+ await screen.findByRole("heading",{name:"确认本次分析"});
+ expect(screen.queryByText(/FAKE/)).toBeNull();
+ expect(writes).toHaveLength(2);
+});
+
+it("reads authorized history without exposing a new dispatch when the agent is unavailable",async()=>{
+ const base=fetch;
+ vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+ const path=String(url);
+ if(path.includes("/recent-runs"))return Response.json({items:[{runId:id,operationId:id,requestKey:other,contextKind:"product-selection-v1",productKey:"",targetPlatform:"product",phase:"stopped",revision:"1",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
+ if(path.endsWith("/contexts/"+id+"/runs/"+other))return Response.json({runId:id,contextId:id,requestKey:other,phase:"stopped",revision:"1",configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:id,Digest:"a".repeat(64)},modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:other,Digest:"b".repeat(64)},executionMode:"read_only",modeRevision:"0",goalSummary:"原目标",validated:false,unresolved:[],tokens:30,billingMode:"usage_only",usageStatus:"pending"});
+ return base(url,init);
+ }));
+ render(<QueryClientProvider client={new QueryClient()}><SavedProductComparison scope={scope}/></QueryClientProvider>);
+ fireEvent.click(screen.getByRole("button",{name:"查看选品历史"}));
+ fireEvent.click(await screen.findByRole("button",{name:new RegExp(id)}));
+ await screen.findByText(/已确认 30 tokens/);
+ expect(screen.queryByText("准备分析")).toBeNull();
+ expect(writes).toHaveLength(0);
 });

@@ -1,4 +1,5 @@
 "use client";
+import {analysisStopMessage,ownedDecisionUsage} from "@/lib/contracts/product-selection";
 import Link from "next/link";
 import {useEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
@@ -6,7 +7,7 @@ import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {Input} from "@/components/ui/input";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
-import {configurationRequest,type ConfigurationScope} from "@/lib/api/agent-configuration";
+import {ConfigurationError,configurationRequest,type ConfigurationScope} from "@/lib/api/agent-configuration";
 import {MarketAPIError} from "@/lib/api/supply-market";
 import {inspectResearch,prepareResearch,executeResearch,readResearchPreparation,readResearchRun,recentResearchRuns} from "@/lib/api/research-analysis";
 import {matchesResearchInspection} from "@/lib/api/research-handoff";
@@ -14,7 +15,7 @@ import {catalogEntrySchema} from "@/lib/contracts/agent-configuration";
 import {executionModeViewSchema} from "@/lib/contracts/execution-mode";
 import {researchAnalysisInput,researchAnalysisIntent,researchPrepareSchema,researchSavedPreparation,type ResearchAnalysisIntent,type ResearchInspection} from "@/lib/contracts/research-analysis";
 import type {ResearchCandidate} from "@/lib/contracts/market-research";
-import {factLabel} from "../agents/product-selection-flow";
+import {factLabel,savedFactValue} from "../agents/product-selection-flow";
 import {executionModeLabels} from "../agents/execution-mode-settings";
 import {configurationError} from "../agents/agent-configuration-hooks";
 import {useResourcePending} from "../resources/resource-pending";
@@ -30,7 +31,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  const namespace=["research-analysis",projectId,context.effectiveMemberId??""];
  const pending=useResourcePending(identity,namespace,researchAnalysisIntent,{storage:"local",maxLength:16384});
  const preparation=useResourcePending(identity,[...namespace,"prepared"],researchSavedPreparation,{storage:"local",maxLength:16384});
- const saved=preparation.command;
+ const cached=preparation.command;
  const [goal,setGoal]=useState("请根据本次保存样本比较差异，说明缺项和后续核实建议。"),[busy,setBusy]=useState(false),[failure,setFailure]=useState<unknown>(),[chosen,setChosen]=useState<string>(),[after,setAfter]=useState(""),[absentKey,setAbsentKey]=useState<string>();
  const absent=!!pending.command&&absentKey===pending.command.key;
  const active=useRef(true),flight=useRef(false),controller=useRef<AbortController|null>(null);
@@ -38,18 +39,25 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  const register=context.registerOrganizationSwitchGuard;
  useEffect(()=>register(()=>!flight.current&&!pending.command&&!pending.error&&!preparation.error),[register,pending.command,pending.error,preparation.error]);
  const keys=[...namespace,scope.userId,scope.organizationId],input=researchAnalysisInput.safeParse({candidates:analysisChoices(selected)}),signature=JSON.stringify(input.success?input.data:null);
+ const restored=useQuery({
+  queryKey:[...keys,"receipt",cached?.key],
+  queryFn:({signal})=>readResearchPreparation(scope,projectId,cached!.key,signal),
+  enabled:!!cached&&evidenceReadable&&view==="selection",retry:false,staleTime:Infinity,gcTime:0,
+ });
+ const saved=cached&&restored.data&&!restored.error&&cached.projectId===projectId&&restored.data.contextId===projectId&&restored.data.requestKey===cached.key&&restored.data.modeRevision===restored.data.input.expectedModeRevision?{...cached,input:restored.data.input,prepared:restored.data}:undefined;
  const facts=useQuery({queryKey:[...keys,"facts",evidenceReadKey,signature],queryFn:({signal})=>inspectResearch(scope,projectId,input.success?input.data:null,signal),enabled:false,retry:false});
  const catalog=useQuery({queryKey:[...keys,"catalog"],queryFn:({signal})=>configurationRequest(scope,"product.research.agent",catalogEntrySchema,{signal}),enabled:view==="selection",retry:false});
  const entry=catalog.data;
  const mode=useQuery({queryKey:[...keys,"mode"],queryFn:({signal})=>configurationRequest(scope,"execution-modes/registered_agent/product.research.agent",executionModeViewSchema,{signal}),enabled:view==="selection"&&!!entry&&entry.agent.activation!=="NOT_ENABLED",retry:false});
- const recent=useQuery({queryKey:[...keys,"recent",after],queryFn:({signal})=>recentResearchRuns(scope,projectId,after,signal),enabled:view==="selection"&&!!entry?.canReadRuns,retry:false});
+ const historyAvailable=entry?.canReadRuns || catalog.error instanceof ConfigurationError && catalog.error.status===404;
+ const recent=useQuery({queryKey:[...keys,"recent",after],queryFn:({signal})=>recentResearchRuns(scope,projectId,after,signal),enabled:view==="selection"&&!!historyAvailable,retry:false});
  const pointer=chosen??(pending.command?.kind!=="prepare"?pending.command?.key:undefined)??saved?.key;
  const runKey=[...keys,"run",pointer,evidenceReadKey];
  const run=useQuery({queryKey:runKey,queryFn:({signal})=>readResearchRun(scope,projectId,pointer!,signal),enabled:!!pointer&&evidenceReadable,retry:false,refetchInterval:q=>q.state.data?.phase==="running"?3000:false,refetchIntervalInBackground:false});
  const denied=(e:unknown)=>e instanceof MarketAPIError&&[403,401].includes(e.status);
  const masked=denied(failure)||denied(facts.error)||denied(run.error)||!!run.error&&!(run.error instanceof MarketAPIError&&run.error.status===404);
  const evidencePending=!evidenceReadable||run.isFetching;
- const operationLocked=busy||!!pending.command||pending.error||!pending.ready||preparation.error||!preparation.ready;
+ const operationLocked=!!cached&&!saved||busy||!!pending.command||pending.error||!pending.ready||preparation.error||!preparation.ready;
  const locked=operationLocked||!evidenceReadable;
  const comparisonLocked=operationLocked||!comparisonReadable;
  const textReady=!!entry?.canUse&&entry.agent.activation==="ENABLED"&&entry.capabilities.some(c=>c.id==="text.generate"&&c.readiness==="AVAILABLE");
@@ -91,7 +99,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  pending.persist(intent);
  if(intent.kind==="prepare"){
  const prepared=await prepareResearch(scope,intent,abort.signal);if(prepared.contextId!==projectId||prepared.requestKey!==intent.key)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
- if(active.current){preparation.persist({key:intent.key,projectId,input:intent.body,prepared});pending.clear(intent);setChosen(intent.key);}
+ if(active.current){queries.setQueryData([...keys,"receipt",intent.key],prepared);preparation.persist({key:intent.key,projectId});pending.clear(intent);setChosen(intent.key);}
  }else{
  const result=await executeResearch(scope,intent,abort.signal);if(result.contextId!==projectId||result.requestKey!==intent.key)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
  if(active.current){setChosen(intent.key);queries.setQueryData([...keys,"run",intent.key,evidenceReadKey],result);pending.clear(intent);void recent.refetch();}
@@ -114,7 +122,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  async function verify(){const intent=pending.command;if(!intent||flight.current)return;flight.current=true;setBusy(true);setFailure(undefined);setAbsentKey(undefined);const abort=new AbortController();controller.current=abort;
  try{if(intent.kind==="prepare"){
  const prepared=await readResearchPreparation(scope,projectId,intent.key,abort.signal);if(prepared.contextId!==projectId||prepared.requestKey!==intent.key)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
- if(active.current){preparation.persist({key:intent.key,projectId,input:intent.body,prepared});pending.clear(intent);setChosen(intent.key);}
+ if(active.current){queries.setQueryData([...keys,"receipt",intent.key],prepared);preparation.persist({key:intent.key,projectId});pending.clear(intent);setChosen(intent.key);}
  }else{
  const result=await readResearchRun(scope,projectId,intent.key,abort.signal);if(!active.current)return;
  setChosen(intent.key);queries.setQueryData([...keys,"run",intent.key,evidenceReadKey],result);
@@ -122,7 +130,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  }
  }catch(e){if(active.current){setFailure(e);setAbsentKey(e instanceof MarketAPIError&&e.status===404&&e.operationMayExist===false?intent.key:undefined);}}finally{flight.current=false;if(active.current)setBusy(false);}}
  const noRun=run.error instanceof MarketAPIError&&run.error.status===404;
- const canClear=!!saved&&!locked&&!masked&&!run.isFetching&&(!!showRun&&showRun.phase!=="running"&&showRun.usageStatus!=="unknown_reserved"||noRun);
+ const canClear=!!saved&&!locked&&!masked&&!run.isFetching&&(!!showRun&&showRun.phase!=="running"&&showRun.usageStatus!=="unknown_reserved"&&showRun.usageStatus!=="pending"||noRun);
  if(view==="research"&&!showComparison)return null;
  return <>
  <Card id="research-summary" tabIndex={-1} className={styles.section}><div className={styles.heading}><div><h3>{view==="research"?"重点商品比较":"价格与特点比较"}</h3><p>选 2–5 件商品。不同币种和报价条件分别比较。</p></div><Button variant={view==="research"?"default":"outline"} disabled={comparisonLocked||archived||!input.success||facts.isFetching} onClick={()=>void inspect()}>查看所选商品比较</Button></div>
@@ -137,16 +145,17 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  {!textReady?<p>AI 分析暂未开通。你仍可比较商品资料并记录选品决定。</p>:null}
  {catalog.error?<p role="status">暂时无法查看 AI 分析设置。</p>:null}
  <Button variant="ghost" disabled={busy} onClick={()=>{void catalog.refetch();void mode.refetch();}}>刷新分析设置</Button>
- {!saved&&!pending.command?<><label className={styles.goal}>这次想重点了解什么<Input aria-label="这次想重点了解什么" value={goal} disabled={locked} onChange={e=>setGoal(e.target.value)}/></label><Button disabled={locked||archived||!textReady||!mode.data||mode.isFetching||!!mode.error||!factsMatch||!goalCheck.success} onClick={()=>{if(!input.success||!goalCheck.success||!mode.data)return;const key=crypto.randomUUID();void send({kind:"prepare",projectId,key,body:{...input.data,requestKey:key,expectedModeRevision:mode.data.revision,goalSummary:goalCheck.data}});}}>准备AI分析</Button></>:null}
- {saved&&!masked?<section className={styles.confirmation} aria-label="确认本次AI分析"><h4>确认本次AI分析</h4><p>{saved.input.goalSummary}</p><p>所选 {saved.input.candidates.length} 件商品 · 最多调用AI2次 · 处理用量上限 {saved.prepared.maximumTokens} tokens</p><p>本次费用估算上限 {(saved.prepared.maximumCostMicros/1e6).toFixed(6)} {saved.prepared.currency} · 每次AI处理费用估算上限 {(saved.prepared.maximumCallCostMicros/1e6).toFixed(6)} {saved.prepared.currency}</p>{saved.prepared.referencePriceVersion?<p>参考价版本：{saved.prepared.referencePriceVersion}。费用按此版本估算，不代表厂商最终账单。</p>:null}<p>本次操作确认方式：{mode.data?executionModeLabels[mode.data.mode]:"待核对"}。点击确认后才开始分析。</p>{!modeMatch?<p role="status">分析的操作设置尚未确认或已变化，请重新确认后再准备。</p>:null}{!preparedFactsMatch?<p>请重新查看本次选中的商品资料，确认与准备分析时一致。</p>:null}<div className={styles.actions}><Button disabled={locked||archived||!textReady||!modeMatch||!preparedFactsMatch||run.isFetching||!!run.data||!!run.error&&!noRun} onClick={()=>void send({kind:"start",projectId,key:saved.key,body:{configurationSnapshotRef:saved.prepared.configurationSnapshotRef}})}>确认生成AI建议</Button><Button variant="outline" disabled={!canClear} onClick={()=>{if(!saved||!canClear)return;preparation.clear(saved);setChosen(undefined);setFailure(undefined);}}>分析另一组商品</Button></div><small>更换商品只结束本页的待确认准备；已有分析记录和已发生的费用仍会保留。</small></section>:null}
+ {cached&&!saved?<p role="status">{restored.isFetching?"正在核实原准备…":"暂时无法核实原准备，已保留请求编号。"}<Button disabled={restored.isFetching||!evidenceReadable} onClick={()=>void restored.refetch()}>核实原准备</Button></p>:null}
+ {!cached&&!pending.command?<><label className={styles.goal}>这次想重点了解什么<Input aria-label="这次想重点了解什么" value={goal} disabled={locked} onChange={e=>setGoal(e.target.value)}/></label><Button disabled={locked||archived||!textReady||!mode.data||mode.isFetching||!!mode.error||!factsMatch||!goalCheck.success} onClick={()=>{if(!input.success||!goalCheck.success||!mode.data)return;const key=crypto.randomUUID();void send({kind:"prepare",projectId,key,body:{...input.data,requestKey:key,expectedModeRevision:mode.data.revision,goalSummary:goalCheck.data}});}}>准备AI分析</Button></>:null}
+ {saved&&!masked?<section className={styles.confirmation} aria-label="确认本次AI分析"><h4>确认本次AI分析</h4><p>{saved.input.goalSummary}</p><p>所选 {saved.input.candidates.length} 件商品 · 最多调用AI2次 · 处理用量上限 {saved.prepared.maximumTokens} tokens</p>{saved.prepared.billingMode==="usage_only"?<p>企业自有模型由企业向厂商付费，不消耗硕米 AI 点数。</p>:<p>本次费用估算上限 {(saved.prepared.maximumCostMicros/1e6).toFixed(6)} {saved.prepared.currency} · 每次AI处理费用估算上限 {(saved.prepared.maximumCallCostMicros/1e6).toFixed(6)} {saved.prepared.currency}</p>}{saved.prepared.billingMode==="platform_points"&&saved.prepared.referencePriceVersion?<p>参考价版本：{saved.prepared.referencePriceVersion}。费用按此版本估算，不代表厂商最终账单。</p>:null}<p>本次操作确认方式：{mode.data?executionModeLabels[mode.data.mode]:"待核对"}。点击确认后才开始分析。</p>{!modeMatch?<p role="status">分析的操作设置尚未确认或已变化，请重新确认后再准备。</p>:null}{!preparedFactsMatch?<p>请重新查看本次选中的商品资料，确认与准备分析时一致。</p>:null}<div className={styles.actions}><Button disabled={locked||archived||!textReady||!modeMatch||!preparedFactsMatch||run.isFetching||!!run.data||!!run.error&&!noRun} onClick={()=>void send({kind:"start",projectId,key:saved.key,body:{configurationSnapshotRef:saved.prepared.configurationSnapshotRef}})}>确认生成AI建议</Button><Button variant="outline" disabled={!canClear} onClick={()=>{if(!saved||!canClear)return;preparation.clear(cached!);setChosen(undefined);setFailure(undefined);}}>分析另一组商品</Button></div><small>更换商品只结束本页的待确认准备；已有分析记录和已发生的费用仍会保留。</small></section>:null}
  {masked?<p role="alert">本次分析使用的部分资料现在无法查看，比较结果和建议暂时不显示；已有操作记录仍会保留。</p>:null}
- {showRun?<section className={styles.result}><h4>{showRun.validated?"AI建议已生成":showRun.phase==="running"?"AI正在分析":"AI分析还未完成"}</h4><p>本次关注的问题：{showRun.goalSummary}</p>{showRun.stopReason?<p>停止原因：{showRun.stopReason}</p>:null}<p>{showRun.usageStatus==="unknown_reserved"?"这次分析的结果或费用还未确认，请查询操作结果。":`已记录处理用量 ${showRun.tokens} tokens · 费用估算 ${(showRun.costMicros/1e6).toFixed(6)} ${showRun.currency}`}</p>
+ {showRun?<section className={styles.result}><h4>{showRun.validated?"AI建议已生成":showRun.phase==="running"?"AI正在分析":"AI分析还未完成"}</h4><p>本次关注的问题：{showRun.goalSummary}</p>{showRun.stopReason?<p>{analysisStopMessage(showRun.stopReason)}</p>:null}<p>{showRun.billingMode==="usage_only"?"企业自有模型，不消耗硕米 AI 点数。"+ownedDecisionUsage(showRun):showRun.usageStatus==="unknown_reserved"?"这次分析的结果或费用还未确认，请查询操作结果。":`已记录处理用量 ${showRun.tokens} tokens · 费用估算 ${(showRun.costMicros/1e6).toFixed(6)} ${showRun.currency}`}</p>
  {showRun.validated&&showRun.proposal?<><p>{showRun.proposal.overview}</p><Citations ids={showRun.proposal.overviewEvidenceIds} inspection={showRun.inspection!}/>
   <div className={productGrid.grid}>{showRun.proposal.assessments.map(a=><article className={productGrid.card} key={a.candidateId}><h4>{recommendationNames[a.recommendation]} · {String(showRun.inspection?.candidates.find(c=>c.research.CandidateID===a.candidateId)?.facts.find(f=>f.path==="title")?.value??a.candidateId)}</h4><p>{a.advice}</p><Citations ids={a.evidenceIds} inspection={showRun.inspection!}/></article>)}</div>
  </>:null}{showRun.unresolved.length?<p>待核实：{showRun.unresolved.join("；")}</p>:null}
  {showRun.canResume===true&&showRun.phase==="interrupted"?<Button disabled={locked||archived||!textReady} onClick={()=>void send({kind:"resume",projectId,key:showRun.requestKey,body:{configurationSnapshotRef:showRun.configurationSnapshotRef,revision:showRun.revision,feedback:showRun.goalSummary}})}>继续本次分析</Button>:null}</section>:null}
- {entry?.canReadRuns?<section><h4>我的分析记录</h4>{recent.error?<p role="alert">分析记录暂时无法完整显示。</p>:recent.data?.items.length?<ul>{recent.data.items.map(r=><li key={r.runId}><Button variant="ghost" disabled={locked} onClick={()=>{setChosen(r.requestKey);setFailure(undefined);}}>{new Date(r.startedAt).toLocaleString("zh-CN")} · {r.phase==="human_review_required"?"查看建议":"查看分析进度"}</Button></li>)}</ul>:<p>这页还没有可查看的分析记录。</p>}<div className={styles.actions}><Button variant="outline" disabled={busy} onClick={()=>void recent.refetch()}>刷新分析记录</Button>{after?<Button variant="outline" disabled={busy} onClick={()=>setAfter("")}>返回第一页记录</Button>:null}{recent.data?.nextCursor?<Button variant="outline" disabled={busy} onClick={()=>setAfter(recent.data!.nextCursor)}>下一页分析记录</Button>:null}</div></section>:null}
+ {historyAvailable?<section><h4>我的分析记录</h4>{recent.error?<p role="alert">分析记录暂时无法完整显示。</p>:recent.data?.items.length?<ul>{recent.data.items.map(r=><li key={r.runId}><Button variant="ghost" disabled={busy||!evidenceReadable||!!pending.command} onClick={()=>{setChosen(r.requestKey);setFailure(undefined);}}>{new Date(r.startedAt).toLocaleString("zh-CN")} · {r.phase==="human_review_required"?"查看建议":"查看分析进度"}</Button></li>)}</ul>:<p>这页还没有可查看的分析记录。</p>}<div className={styles.actions}><Button variant="outline" disabled={busy} onClick={()=>void recent.refetch()}>刷新分析记录</Button>{after?<Button variant="outline" disabled={busy} onClick={()=>setAfter("")}>返回第一页记录</Button>:null}{recent.data?.nextCursor?<Button variant="outline" disabled={busy} onClick={()=>setAfter(recent.data!.nextCursor)}>下一页分析记录</Button>:null}</div></section>:null}
  </Card>:null}
  </>;
 }
-function Citations({ids,inspection}:{ids:string[];inspection:ResearchInspection}){return <ul className={styles.citations}>{ids.map(id=>{const candidate=inspection.candidates.find(c=>c.facts.some(f=>f.id===id)),fact=candidate?.facts.find(f=>f.id===id);return <li key={id}>依据 · {candidate?.observation.site.toUpperCase()} {candidate?.observation.asin} · {fact?factLabel(fact.path):"未提供的信息"}：{JSON.stringify(fact?.value)}</li>;})}</ul>;}
+function Citations({ids,inspection}:{ids:string[];inspection:ResearchInspection}){return <ul className={styles.citations}>{ids.map(id=>{const candidate=inspection.candidates.find(c=>c.facts.some(f=>f.id===id)),fact=candidate?.facts.find(f=>f.id===id);return <li key={id}>依据 · {candidate?.observation.site.toUpperCase()} {candidate?.observation.asin} · {fact?factLabel(fact.path):"未提供的信息"}：{savedFactValue(fact)}</li>;})}</ul>;}

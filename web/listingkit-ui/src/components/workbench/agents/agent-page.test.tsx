@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { AgentPage } from "./agent-page";
-vi.mock("./product-selection-flow",()=>({ProductSelectionFlow:({nonce}:{nonce:number})=><p>业务流程刷新：{nonce}</p>}));
+vi.mock("./product-selection-flow",()=>({SavedProductComparison:()=> <button>比较已保存商品</button>, ProductSelectionFlow:({nonce}:{nonce:number})=><p>业务流程刷新：{nonce}</p>}));
 const scope = vi.hoisted(() => ({
   user: { id: "actor" },
   effectiveOrganization: { id: "org-a", name: "企业A" },
@@ -790,4 +790,19 @@ it("keeps readable history but removes direct task links when the destination is
  expect(screen.queryByRole("link",{name:"查看任务 →"})).toBeNull();
  expect(screen.getByText(runId,{exact:false})).toBeVisible();
  expect(screen.getByText(/该上下文暂无详情入口/)).toBeVisible();
+});
+
+it("keeps saved comparison independent of catalog entries and scoped to both permissions",async()=>{
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({items:[],nextCursor:""})));
+  const page=render(<AgentPage mode="mine" collectionsAvailable/>);
+  const option=()=>screen.queryByRole("button",{name:"比较已保存商品"});
+  expect(option()).toBeNull();
+  scope.permissions.push("workbench.collection.read");
+  page.rerender(<AgentPage mode="mine" collectionsAvailable/>);
+  expect(option()).toBeVisible();
+  page.rerender(<AgentPage mode="mine"/>);
+  expect(option()).toBeNull();
+  scope.permissions=scope.permissions.filter(p=>p!=="workbench.agent.use");
+  page.rerender(<AgentPage mode="mine" collectionsAvailable/>);
+  expect(option()).toBeNull();
 });
