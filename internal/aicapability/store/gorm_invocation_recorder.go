@@ -561,7 +561,7 @@ func ownedIntakeProposal(record aicapability.InvocationRecord) bool {
 	return record.Operation == aicapability.OperationOwnProductIntake && record.BillingMode == aicapability.ModelUsageOnly &&
 		record.AgentRunID != "" && record.BusinessTaskID == "" && record.Capability == aicapability.CapabilityProductEnrichText &&
 		record.ProviderID == "openai" && record.ModelID == aicapability.SingleImageMiniModel && record.PolicyVersion == "openai-text-v1" &&
-		record.PromptVersion == aicapability.IntakeProposalPrompt && record.PromptKey == aicapability.IntakeProposalOutput
+		aicapability.IsIntakeVersion(record.PromptVersion, record.PromptKey)
 }
 func validateOwnedUsage(record aicapability.InvocationRecord) error {
 	if record.OfficialTariff != (aicapability.OfficialModelTariff{}) || record.Currency != "" || record.EstimatedCostKnown || record.EstimatedCostMicros != 0 ||
@@ -592,7 +592,7 @@ func validateOwnedUsage(record aicapability.InvocationRecord) error {
 }
 
 func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool {
-	if record.PromptVersion == aicapability.IntakeProposalPrompt || record.PromptKey == aicapability.IntakeProposalOutput {
+	if aicapability.HasIntakeVersion(record.PromptVersion, record.PromptKey) {
 		return ownedIntakeProposal(record)
 	}
 	if record.IsDirectStoreRouteDecision() || validPlatformProbeIdentity(record) {

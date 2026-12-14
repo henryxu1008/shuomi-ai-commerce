@@ -394,7 +394,7 @@ func (a *ownIntakeApplication) Decide(ctx context.Context, in agent.ModelInput) 
 	var proposalIssue error
 	out, err := a.executor.GenerateWithGate(ctx, text, q, func(raw string) error {
 		if e.input.proposal != nil {
-			_, proposalIssue = intake.DecodeProposal([]byte(raw), e.input.proposal.Materials)
+			_, proposalIssue = decodeProposalVersion([]byte(raw), e.input.proposal.Materials, e.frozen.Request.PromptVersion, e.frozen.Digest)
 			return proposalIssue
 		}
 		_, err := intake.Decode([]byte(raw), e.input.input)
@@ -452,7 +452,7 @@ func (a *ownIntakeApplication) validatedReceipt(ctx context.Context, s agentconf
 	if err != nil {
 		return out, err
 	}
-	if a.proposals != nil && (f.BillingMode != aicapability.ModelUsageOnly || !f.UsageKnown || f.ConfigurationVersion != s.ExecutionModelProfile.RoutingPolicyVersion || f.CredentialReference != s.ExecutionModelProfile.CredentialVersion || f.PromptVersion != s.Request.PromptVersion || f.PromptKey != intake.ProposalSchema || f.RoutingKey != s.ExecutionModelProfile.ClientName || f.ModelID != s.ExecutionModelProfile.ModelID) {
+	if a.proposals != nil && (f.BillingMode != aicapability.ModelUsageOnly || !f.UsageKnown || f.ConfigurationVersion != s.ExecutionModelProfile.RoutingPolicyVersion || f.CredentialReference != s.ExecutionModelProfile.CredentialVersion || f.PromptVersion != s.Request.PromptVersion || f.PromptKey != s.ExecutionModelProfile.OutputSchemaVersion || f.RoutingKey != s.ExecutionModelProfile.ClientName || f.ModelID != s.ExecutionModelProfile.ModelID) {
 		return out, agent.ErrConflict
 	}
 	if !ok || f.UserID != s.Scope.ActorID || f.Operation != aicapability.OperationOwnProductIntake || f.AgentRunID != out.RunID ||
@@ -472,7 +472,7 @@ func (a *ownIntakeApplication) ValidateDomain(ctx context.Context, r agent.Reque
 		return agent.Validation{}, err
 	}
 	if e.input.proposal != nil {
-		_, err = intake.DecodeProposal([]byte(out.Output), e.input.proposal.Materials)
+		_, err = decodeProposalVersion([]byte(out.Output), e.input.proposal.Materials, e.frozen.Request.PromptVersion, e.frozen.Digest)
 	} else {
 		_, err = intake.Decode([]byte(out.Output), e.input.input)
 	}

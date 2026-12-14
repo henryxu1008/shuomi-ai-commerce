@@ -335,7 +335,7 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
-	if p.PromptVersion == aicapability.IntakeProposalPrompt || p.OutputSchemaVersion == aicapability.IntakeProposalOutput {
+	if aicapability.HasIntakeVersion(p.PromptVersion, p.OutputSchemaVersion) {
 		return operation == aicapability.OperationOwnProductIntake && p.IntakeProposalProfile() && p.EndpointIdentityDigest == EndpointIdentityDigest(TitlePilotOpenAIEndpoint) && credential.IsRegisteredConnection(p.ConnectionID)
 	}
 	if agentconfig.SellingPointFactsAction(p.OutputSchemaVersion) &&

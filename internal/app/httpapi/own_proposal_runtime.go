@@ -110,7 +110,7 @@ func (a *ownIntakeApplication) allowsProposal(ctx context.Context, c proposalCon
 }
 func (a *ownIntakeApplication) matchesProposal(ctx context.Context, s agentconfig.Snapshot, c proposalContext, id agent.ExecutionIdentity) bool {
 	return a.allowsProposal(ctx, c, id) && s.Scope == intakeScope(id) && s.MemberID == id.MemberID && s.Request.Key == c.Request && s.Request.Binding == c.binding() &&
-		s.AgentID == agentconfig.OwnIntakeAgentID && s.AgentVersion == agentconfig.OwnIntakeAgentVersion && agentconfig.IntakeProposalRequest(s.Request) && s.ExecutionModelProfile.IntakeProposalProfile()
+		s.AgentID == agentconfig.OwnIntakeAgentID && s.AgentVersion == agentconfig.OwnIntakeAgentVersion && agentconfig.IntakeProposalRequest(s.Request) && s.Request.PromptVersion == s.ExecutionModelProfile.PromptVersion && s.ExecutionModelProfile.IntakeProposalProfile()
 }
 func (a *ownIntakeApplication) matchesExecution(ctx context.Context, e ownIntakeExecution, id agent.ExecutionIdentity, key string) bool {
 	if a.proposals == nil {
@@ -138,6 +138,10 @@ func proposalQuote(s agentconfig.Snapshot, in ownIntakeTransient, text aicapabil
 	}{in.proposal.Materials, s.Digest})
 	text.Images, text.ImageContents = in.images, in.contents
 	text.System, text.Prompt = proposalSystem, string(prompt)
+	if s.Request.PromptVersion == aicapability.IntakeProposalPromptV2 {
+		data, _ := json.Marshal(proposalSources(in.proposal.Materials, s.Digest))
+		text.System, text.Prompt = structuredProposalSystem, string(data)
+	}
 	q, err := aicapability.QuoteText(text)
 	if err != nil || !text.IntakeProposal() || q.MaximumTokens > s.Request.Limits.Tokens {
 		return text, q, agent.ErrUnavailable
@@ -172,7 +176,7 @@ func (a *ownIntakeApplication) StartProposal(ctx context.Context, c proposalCont
 	}
 	limits := a.parent.config.Limits
 	limits.ModelCalls = 1
-	request := agent.Request{Key: c.Request, Binding: in.binding, PolicyVersion: agentconfig.OwnIntakePolicyVersion, PromptVersion: aicapability.IntakeProposalPrompt, Limits: limits}
+	request := agent.Request{Key: c.Request, Binding: in.binding, PolicyVersion: agentconfig.OwnIntakePolicyVersion, PromptVersion: route.Profile.PromptVersion, Limits: limits}
 	s, err := a.parent.configuration.Prepare(ctx, agentconfig.StartCommand{Scope: intakeScope(id), MemberID: id.MemberID, ExpectedModeRevision: mode.Revision, AgentID: agentconfig.OwnIntakeAgentID, AgentVersion: agentconfig.OwnIntakeAgentVersion, Request: request, ExecutionModelProfile: route.Profile})
 	if err != nil {
 		return err
@@ -223,7 +227,7 @@ func (a *ownIntakeApplication) ReadProposal(ctx context.Context, c proposalConte
 	if err != nil || out.RunID != st.RunID {
 		return nil, agent.ErrConflict
 	}
-	result, err := intake.DecodeProposal([]byte(out.Output), c.Materials)
+	result, err := decodeProposalVersion([]byte(out.Output), c.Materials, s.Request.PromptVersion, s.Digest)
 	if err != nil {
 		return nil, err
 	}

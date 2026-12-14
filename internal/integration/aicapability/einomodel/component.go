@@ -26,6 +26,7 @@ import (
 	qwen "github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	jsonschema "github.com/eino-contrib/jsonschema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/googleinteractions"
@@ -128,7 +129,15 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 				MaxTokens: &maxTokens, HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false}})
 		}
 		if cfg.AdapterPolicyVersion == aicapability.SingleImageMiniAdapterPolicy || cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy || cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
-			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{
+			var format *openaimodel.ChatCompletionResponseFormat
+			if guard.cfg.chatImages != nil && guard.cfg.chatImages.strictProposal {
+				var spec jsonschema.Schema
+				if cfg.AdapterPolicyVersion != aicapability.ChatImageAdapterPolicy || !guard.cfg.UsageOnly || guard.cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || json.Unmarshal([]byte(aicapability.IntakeProposalSchema()), &spec) != nil {
+					return nil, ErrInvalid
+				}
+				format = &openaimodel.ChatCompletionResponseFormat{Type: openaimodel.ChatCompletionResponseFormatTypeJSONSchema, JSONSchema: &openaimodel.ChatCompletionResponseFormatJSONSchema{Name: "own_intake_proposal", Strict: true, JSONSchema: &spec}}
+			}
+			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{ResponseFormat: format,
 				APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID,
 				MaxCompletionTokens: &maxTokens, ReasoningEffort: openaimodel.ReasoningEffortLevel("none"),
 				HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false, "service_tier": "default"},

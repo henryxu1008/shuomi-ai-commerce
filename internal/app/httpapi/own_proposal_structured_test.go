@@ -1,0 +1,46 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
+	"github.com/stretchr/testify/require"
+	"strings"
+	"testing"
+)
+
+func TestStructuredProposalRestoresOnlyOriginalEvidence(t *testing.T) {
+	m := intake.Materials{Notes: "每款 USD 9.90。36–37 库存 34 件，38–39 库存 33 件，40–41 库存 33 件。", Goal: "English", Answers: "盒装", Photos: []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}, References: []string{strings.Repeat("d", 64)}}
+	b, _ := json.Marshal(proposalSources(m, "snapshot-A"))
+	require.NotContains(t, string(b), m.Photos[0])
+	require.NotContains(t, string(b), m.References[0])
+	template := `{"title":{"value":"Plush Slippers","sources":["P1@","R1@"],"text":""},"description":null,"brand":null,"attributes":[{"name":"Packaging","suggestion":{"value":"Box","sources":[],"text":"A1@"}}],"variants":[{"attributes":[{"name":"Size","value":"36–37"}],"sources":[],"text":"N1@","sku":"","price":{"amount":9.9,"currency":"USD","text":"N1@"},"stock":{"quantity":34,"text":"N1@"}},{"attributes":[{"name":"Size","value":"38–39"}],"sources":[],"text":"N1@","sku":"","price":{"amount":9.9,"currency":"USD","text":"N1@"},"stock":{"quantity":33,"text":"N1@"}},{"attributes":[{"name":"Size","value":"40–41"}],"sources":[],"text":"N1@","sku":"","price":{"amount":9.9,"currency":"USD","text":"N1@"},"stock":{"quantity":33,"text":"N1@"}}],"photos":[{"id":"P2@","use":"common","variant":0,"reason":"Use existing white background"},{"id":"P1@","use":"common","variant":0,"reason":"Context"},{"id":"P3@","use":"skip","variant":0,"reason":"Repeated angle"}],"questions":[{"value":"Confirm brand","sources":["P1@","R1@"],"text":""}],"gaps":[]}`
+	sample := strings.ReplaceAll(template, "@", sourcePrefix("snapshot-A"))
+	_, cross := decodeStructuredProposal([]byte(sample), m, "snapshot-B")
+	require.Error(t, cross)
+	decode := func(s string) (intake.Proposal, error) { return decodeStructuredProposal([]byte(s), m, "snapshot-A") }
+	p, e := decode(sample)
+	require.NoError(t, e)
+	require.Equal(t, m.Photos[1], p.Photos[0].ID)
+	require.Equal(t, []string{m.Photos[0], m.References[0]}, p.Questions[0].Sources)
+	require.Nil(t, p.Brand)
+	require.Equal(t, m.Answers, p.Attributes["Packaging"].Quote)
+	require.Len(t, p.Variants, 3)
+	for i, v := range p.Variants {
+		require.Equal(t, 9.90, *v.PriceSuggestion.Amount)
+		require.Equal(t, []int64{34, 33, 33}[i], *v.StockSuggestion.Quantity)
+		require.Equal(t, m.Notes, v.StockSuggestion.Evidence)
+	}
+	for _, pair := range [][2]string{
+		{`"id":"P2@"`, `"id":"R1@"`}, {`"id":"P2@"`, `"id":"P1@"`}, {`"id":"P2@"`, `"id":"P02@"`}, {`"P1@","R1@"`, `"P1@","P1@"`}, {`"P1@","R1@"`, `"P1@","R2@"`}, {`"text":"N1@"`, `"text":"goal"`},
+		{`"currency":"USD","text":"N1@"`, `"currency":"USD","text":"R1@"`}, {`"quantity":34,"text":"N1@"`, `"quantity":34,"text":"P1@"`},
+		{`"quantity":34`, `"quantity":null`}, {`"quantity":34`, `"quantity":0,"quantity":34`}, {`"amount":9.9`, `"amount":"9.90"`},
+		{`"name":"Size","value":"36–37"`, `"name":"Size","value":"36–37"},{"name":"Size","value":"38–39"`},
+		{`"brand":null,`, ``}, {`"gaps":[]`, `"gaps":[],"extra":"private text"`},
+	} {
+		altered := strings.ReplaceAll(strings.Replace(template, pair[0], pair[1], 1), "@", sourcePrefix("snapshot-A"))
+		require.NotEqual(t, sample, altered)
+		_, err := decode(altered)
+		require.ErrorIs(t, err, intake.ErrInvalid, pair[0])
+		require.NotContains(t, intake.IssueToken(err), "private text")
+	}
+}

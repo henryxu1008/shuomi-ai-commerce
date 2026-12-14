@@ -39,14 +39,24 @@ const (
 )
 
 const (
-	IntakeProposalPrompt = "chat-own-intake-evidence-v1"
-	IntakeProposalOutput = "own-product-intake-proposal-v1"
+	IntakeProposalPromptV2 = "chat-own-intake-evidence-v2"
+	IntakeProposalOutputV2 = "own-product-intake-proposal-v2"
+	IntakeProposalPrompt   = "chat-own-intake-evidence-v1"
+	IntakeProposalOutput   = "own-product-intake-proposal-v1"
 )
+
+func IsIntakeVersion(prompt, output string) bool {
+	return prompt == IntakeProposalPrompt && output == IntakeProposalOutput || prompt == IntakeProposalPromptV2 && output == IntakeProposalOutputV2
+}
+
+func HasIntakeVersion(prompt, output string) bool {
+	return prompt == IntakeProposalPrompt || prompt == IntakeProposalPromptV2 || output == IntakeProposalOutput || output == IntakeProposalOutputV2
+}
 
 // Reuse the bounded OpenAI image transport, never the Chat purpose grant.
 func (p ModelProfile) IntakeProposalProfile() bool {
 	return p.BillingMode == ModelUsageOnly && p.AdapterPolicyVersion == ChatImageAdapterPolicy &&
-		p.PromptVersion == IntakeProposalPrompt && p.OutputSchemaVersion == IntakeProposalOutput &&
+		IsIntakeVersion(p.PromptVersion, p.OutputSchemaVersion) &&
 		p.ProviderID == "openai" && p.ModelID == SingleImageMiniModel && p.UsageMappingVersion == "openai-text-v1" &&
 		p.MaximumInputBytes <= MaximumChatImageWire && p.MaximumPromptTokens > SingleImagePromptTokenBound &&
 		p.MaximumPromptTokens+p.MaximumCompletionTokens <= chatImageModelContext && p.Validate() == nil
