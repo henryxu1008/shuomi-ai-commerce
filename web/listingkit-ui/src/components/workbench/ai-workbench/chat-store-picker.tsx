@@ -23,7 +23,7 @@ const platforms={shein:"SHEIN",temu:"Temu",tiktokshop:"TikTok Shop",walmart:"Wal
 const modes={fully_managed:"全托管",semi_managed:"半托管",local:"本土店"};
 function storeDetails(c:Awaited<ReturnType<typeof getStoreConnection>>) {
  const market=c.platform==="walmart"?c.walmart?.market:c.platform==="tiktokshop"?c.tiktok?.market:undefined;
- return {platform:platforms[c.platform]??"",site:market==="US"?"美国":"",type:c.mode?modes[c.mode]:c.tiktok?.sellerType==="CROSS_BORDER"?"跨境店":""};
+ return {shopifyApprovedAt:c.platform==="shopify"?c.observedAt:undefined,platform:platforms[c.platform]??"",site:market==="US"?"美国":"",type:c.mode?modes[c.mode]:c.tiktok?.sellerType==="CROSS_BORDER"?"跨境店":""};
 }
 export type ChatStoreState={choice:ChatStoreChoice|undefined; ready:boolean;name?:string};
 
@@ -126,7 +126,9 @@ export function ChatStorePicker({scope,authorizationKey,context,disabled,baseSto
     return <Button className={styles.store} key={row.option.scope.storeId} type="button" variant="ghost"
      disabled={disabled} aria-label={label} aria-pressed={selected===row}
      onClick={()=>setPending({kind:"store",storeId:row.option.scope.storeId!,scopeConfirmation:row.option.confirmation,connectionVersion:row.version})}>
-      <span className="grid gap-1 text-left"><strong>{label}</strong><small>{[row.platform,row.site,row.type].filter(Boolean).join(" · ")}</small></span>
+      <span className="grid gap-1 text-left"><strong>{label}</strong><small>{[row.platform,row.site,row.type].filter(Boolean).join(" · ")}</small>
+       {row.shopifyApprovedAt&&<small>上次授权确认时间 <time dateTime={row.shopifyApprovedAt}>{new Date(row.shopifyApprovedAt).toLocaleString("zh-CN")}</time></small>}
+      </span>
       {selected===row&&<Check aria-hidden size={16}/>}
     </Button>;
    })}

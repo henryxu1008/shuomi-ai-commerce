@@ -2,7 +2,7 @@
 
 import {useEffect,useRef,useState,type ClipboardEvent,type DragEvent} from "react";
 import {useQuery} from "@tanstack/react-query";
-import {ImagePlus} from "lucide-react";
+import {ImagePlus,X} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {AIWorkbenchError,requestAIWorkbench,requestChatImage,type AIScope} from "@/lib/api/ai-workbench";
 import {aiChatImageBody,maximumChatImages,maximumChatImageBytes,maximumChatImagesTotal} from "@/lib/contracts/ai-workbench";
@@ -216,17 +216,19 @@ export function useChatImageDraft(scope:AIScope,member:string,entry:string,enabl
     add,paste,drop,handoff,send,retrySave:()=>{if(buffered)void edit(buffered.pictures)},remove:(index:number)=>void edit(pictures.filter((_,n)=>index!==n))};
 }
 
-export function ImagePreview({blob,index,onRemove}:{blob:Blob;index:number;onRemove?:()=>void}){
+export function ImagePreview({blob,index,onRemove,compact}:{blob:Blob;index:number;onRemove?:()=>void;compact?:boolean}){
   const [source,setSource]=useState("");
   useEffect(()=>{let active=true;
     const url=URL.createObjectURL(blob);
     queueMicrotask(()=>{if(active)setSource(url)});
     return()=>{active=false;URL.revokeObjectURL(url)}},[blob]);
-  return <figure className="grid gap-1">
+  return <figure className={compact?"relative shrink-0":"grid gap-1"}>
     {/* The URL refers to a local preview and is revoked on unmount. */}
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    {source&&<img src={source} alt={`图 ${index+1}`} className="h-20 w-20 rounded-md object-contain"/>}
-    {onRemove&&<Button type="button" size="sm" variant="ghost" onClick={onRemove}>移除图 {index+1}</Button>}
+    {source&&<img src={source} alt={`图 ${index+1}`} className={compact?"h-16 w-16 rounded-xl bg-muted object-contain":"h-20 w-20 rounded-md object-contain"}/>}
+    {onRemove&&<Button type="button" size="sm" variant="ghost" onClick={onRemove}
+      aria-label={`移除图 ${index+1}`} className={compact?"absolute top-0 right-0 size-6 rounded-full bg-black/75 p-0 text-white hover:bg-black hover:text-white":undefined}>
+      {compact?<X aria-hidden size={14}/>:<>移除图 {index+1}</>}</Button>}
   </figure>;
 }
 

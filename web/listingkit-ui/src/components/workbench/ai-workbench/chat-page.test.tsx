@@ -712,18 +712,23 @@ it("does not expose an ambiguous legacy pending record across colliding identiti
   await screen.findByText(/身份无法确认/);
   expect(screen.queryByDisplayValue("别人的私密需求")).toBeNull();
   expect(screen.getByRole("button",{name:"开始对话"})).toBeDisabled();
-  fixture.context.user.id="user-a";
+});
+
+it.each([{ActorID:"user-b",OrganizationID:"org-a"},{ActorID:"user-a",OrganizationID:"org-b"}])("rejects a conversation returned for a different identity %j",async Scope=>{
+  fixture.request.mockImplementation(async ({route})=>route==="conversation-read"?{conversation:{...conversation,Scope,Title:"Other conversation"},messages:[],proposals:[],before:""}:Promise.reject(new Error("unexpected request")));
+  render(tree());
+  expect(await screen.findByText(/会话不可用/)).toBeVisible();
+  expect(screen.queryByText("Other conversation")).toBeNull();
 });
 
 it("does not reveal an ambiguous old pending message to a colliding identity", async () => {
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.user.id="u";fixture.context.effectiveOrganization.id="o:x";
   sessionStorage.setItem(`ai-workbench:pending-message:u:o:x:${conversationId}`,JSON.stringify({key:operationId,body:{content:"私密旧消息",operationId,targetPlatform:"shein"}}));
-  fixture.request.mockImplementation(async ({route})=>route==="conversation-read"?{conversation,messages:[],proposals:[],before:""}:Promise.reject(new Error("unexpected request")));
+  fixture.request.mockImplementation(async ({route})=>route==="conversation-read"?{conversation:{...conversation,Scope:{OrganizationID:"o:x",ActorID:"u"}},messages:[],proposals:[],before:""}:Promise.reject(new Error("unexpected request")));
   render(tree());await screen.findByText(/原消息恢复记录不可读取或身份无法确认/);
   expect(screen.queryByDisplayValue("私密旧消息")).toBeNull();
   expect(fixture.request.mock.calls.every(([input])=>input.route!=="message")).toBe(true);
-  fixture.context.user.id="user-a";
 });
 
 it("preserves a newer unsent draft when an older pending message completes", async () => {
@@ -880,6 +885,7 @@ it("warns if editing a handed-off draft cannot be stored", async () => {
 });
 
 beforeEach(() => {
+  fixture.context.user.id="user-a";
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   fixture.context.effectiveOrganization = { id: "org-a", capabilities: { "workbench.chat.use": true } };
   fixture.context.roles = ["listingkit_operator"]; fixture.context.permissions = ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"];
@@ -2785,7 +2791,7 @@ it.each(["","  \n","待选商品"])("enters a product conversation with %j witho
     throw new Error("unexpected request");
   });
   render(<QueryClientProvider client={client}><ChatPage mode="new"/></QueryClientProvider>);
-  const start=await screen.findByRole("button",{name:"进入会话选择商品或图片"});
+  const start=await screen.findByRole("button",{name:"进入会话选择商品"});
   await waitFor(()=>expect(start).toBeEnabled());
   fireEvent.change(screen.getByLabelText("需求"),{target:{value:text}});
   fireEvent.click(start);

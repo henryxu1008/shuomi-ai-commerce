@@ -328,3 +328,16 @@
   .composeHeading h2 { font-size:1.5rem; }
   .composeHeading p,.messages .composeHeading p { margin-top:.25rem; }
 }
+
+.composeFooter[data-photos] .contextControls { display:contents; }
+.composeFooter[data-photos] { justify-content:flex-start; }
+.composeFooter[data-photos] > .voiceControl { margin-left:0; }
+.composeFooter[data-photos] > .enterWithPhotos {
+  flex-shrink:0;
+  margin-inline-start:auto;
+  border-radius:999px;
+}
+.newWorkspace[data-compose]:has(.composeFooter[data-photos]) .welcome { margin-block-start:0; padding-top:1rem; }
+@media(max-height:50rem) {
+  .newWorkspace:has(.composeFooter[data-photos]) .brand { display:none; }
+}

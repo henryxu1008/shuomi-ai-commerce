@@ -1,6 +1,6 @@
 "use client";
 
-import {Archive, ArrowUp, ChartNoAxesCombined, History, ImagePlus, Package, Pencil, RefreshCw, ShoppingBag, SquarePen, Star} from "lucide-react";
+import {Archive, ArrowUp, ChartNoAxesCombined, History, Package, Pencil, RefreshCw, ShoppingBag, SquarePen, Star} from "lucide-react";
 import Link from "next/link";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -38,6 +38,7 @@ import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreSt
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel} from "./chat-listing-panel";
 import {ChatMessageListing} from "./chat-message-listing";
+import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import {ChatOwnProductIntake,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
@@ -271,13 +272,24 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   }
   const planningProject = !prepareDescriptionPilot && (planMode || Boolean(createIntent?.planGeneration));
 
+  const photoHandoff=useChatPhotoHandoff();
+  const productPhotos=useProductPhotos();
+  const hasProductPhotos=productPhotos.files.length>0;
   const offerProductStart=directCompose&&canUse&&scopeContext==="general"&&!prepareDescriptionPilot&&!planningProject&&
     !selectedOperationId&&!skill&&!creatorSelected&&!library.launch&&!library.error&&!composeImages.pictures.length&&
     !composeImages.pending&&!createIntent&&context.permissions.includes("workbench.collection.read");
+  const canStagePhotos=!!photoHandoff&&!!context.effectiveMemberId&&context.permissions.includes("workbench.collection.manage")&&
+    (offerProductStart||hasProductPhotos);
+  const photoDisabled=creating||!!createIntent||!offerProductStart||projectSaveLocked||composeImages.recoveryBlocked||
+    composeImages.busy||composeImages.unsaved||pendingChecked!==createStorageKey||!!pendingError;
+  const productPaste=canStagePhotos&&(hasProductPhotos||composeImages.unavailable);
+  const questionPaste=!planningProject&&!hasProductPhotos&&composeImages.available&&!creating&&!createIntent;
   const recoveringEmpty=!!createIntent&&createIntent.context==="general"&&typeof createIntent.draft==="string"&&!createIntent.draft.trim()&&!createIntent.turnKey&&
     !createIntent.imageDraft&&!createIntent.authoring&&!createIntent.projectTask&&!createIntent.planGeneration;
   async function create(textAuthoring?:AISkillAuthoringChoice,productStart=false) {
     if(productStart&&(!offerProductStart||textAuthoring))return;
+    if(hasProductPhotos&&(!canStagePhotos||(!createIntent&&!productStart)||createIntent?.turnKey||createIntent?.imageDraft||
+      createIntent?.authoring||createIntent?.planGeneration||createIntent?.projectTask||composeImages.pictures.length))return;
     if(!prepareDescriptionPilot&&(library.launch||library.error)&&!createIntent){setError("请前往所选技能的处理页确认，或取消选择后发送聊天需求。");return;}
     if(!canUse||creating||!prepareDescriptionPilot&&(projectSaveLocked||composeImages.recoveryBlocked||composeImages.busy||composeImages.unsaved||createIntent?.imageDraft&&createIntent.imageMember!==context.effectiveMemberId))return;
     if(directCompose&&(pendingChecked!==createStorageKey||pendingError||!prepareDescriptionPilot&&(voiceActive||!createIntent&&!recheckStore&&!planningProject&&!storeState.ready)))return;
@@ -344,6 +356,9 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           sessionStorage.removeItem(activeCreateKey);setCreateIntent(undefined);
         }
       }else{sessionStorage.removeItem(activeCreateKey);setCreateIntent(undefined);}
+      if(hasProductPhotos&&intent.context==="general"){
+        photoHandoff?.stage({conversation:chat,request:intent.key,authorization:JSON.stringify([scope.userId,scope.organizationId,authorizationKey]),files:productPhotos.files});
+      }
       router.push("/workbench/ai/chat/"+chat+(intent.planGeneration?"?projectPlan=1":intent.authoring?.version===3?`?skillAuthoring=1&skillVersion=3&skillDigest=${intent.authoring.digest}`:intent.projectTask?"?projectTask=1":selectedOperationId&&isAcquisitionUUID(selectedOperationId)?"?operationId="+encodeURIComponent(selectedOperationId):""));
     }catch(cause){if(!controller.signal.aborted){
       if(!recorded){if(!createIntent)setCreateIntent(undefined);setDraftError("无法保存待恢复的请求和需求，请检查浏览器存储设置。");return;}
@@ -356,7 +371,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const visibleSkill = projectSaveLocked || creation.projectId ? "create-project" : skill;
   const changeSkill = (next:ProjectSkill) => {setSkill(next);creation.reset();};
   const authoringControls = canUse ? <>
-    <ChatSkillDrawer scope={scope} authorizationKey={authorizationKey} disabled={creating || Boolean(createIntent) || projectSaveLocked} onSelect={directCompose&&!projectLaunch?()=>{library.choose();setCreatorSelected(true);requestAnimationFrame(()=>composeInput.current?.focus());}:undefined} onSelectLibrary={v=>{setCreatorSelected(false);library.choose(v);}} />
+    <ChatSkillDrawer scope={scope} authorizationKey={authorizationKey} disabled={hasProductPhotos||creating || Boolean(createIntent) || projectSaveLocked} onSelect={directCompose&&!projectLaunch?()=>{library.choose();setCreatorSelected(true);requestAnimationFrame(()=>composeInput.current?.focus());}:undefined} onSelectLibrary={v=>{setCreatorSelected(false);library.choose(v);}} />
     {library.launch && <ChatLibrarySkillSelection launch={library.launch} authorizationKey={authorizationKey} disabled={creating||Boolean(createIntent)} onClear={()=>library.choose()}/>}
     {library.error&&<p role="alert">{library.error}</p>}
     {creatorSelected && <div className={styles.selectedSkill}>
@@ -377,10 +392,15 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       </div>
     </Card> : null;
   const viewNavigation = <ChatViewNavigation mode={mode} operationId={selectedOperationId} />;
+  const startProductButton = offerProductStart&&<Button type="button" className={hasProductPhotos?styles.enterWithPhotos:undefined} variant={hasProductPhotos?"default":"outline"}
+    disabled={creating||voiceActive||invalidContext||projectSaveLocked||!resolvedScope||draftReady!==draftKey||!!draftError||pendingChecked!==createStorageKey||!!pendingError||
+      !storeState.ready||composeImages.recoveryBlocked||composeImages.busy||composeImages.unsaved||new TextEncoder().encode(compose).length>8192}
+    title={hasProductPhotos?"保留文字和图片，进入会话后再添加商品":"先创建会话，保留文字，再选择商品资料"}
+    onClick={()=>void create(undefined,true)}>{hasProductPhotos?"带图进入会话":<><Package aria-hidden/>进入会话选择商品</>}</Button>;
   const workModes = (planAvailability.data?.available || planningProject) && directCompose ?
     <div className={styles.workModes} role="group" aria-label="工作方式">
       <Button type="button" variant="outline" disabled={creating || !!createIntent} aria-pressed={!planningProject} onClick={()=>setPlanMode(false)}>创建会话</Button>
-      <Button type="button" variant="outline" disabled={creating||!!createIntent||!planAvailability.data?.available||voiceActive||!!visibleSkill||creatorSelected||!!library.launch||composeImages.pictures.length>0}
+      <Button type="button" variant="outline" disabled={creating||!!createIntent||!planAvailability.data?.available||voiceActive||hasProductPhotos||!!visibleSkill||creatorSelected||!!library.launch||composeImages.pictures.length>0}
         aria-pressed={planningProject} onClick={()=>{setPlanMode(true);composeInput.current?.focus();}}>发起项目</Button>
     </div> : undefined;
   if (prepareDescriptionPilot) return <>
@@ -403,9 +423,16 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
     {mode === "new" ? <ChatComposeWorkspace userId={scope.userId} directCompose={directCompose} canUse={canUse}
         navigation={viewNavigation} workModes={workModes} workModeLabel={projectLaunch ? "执行项目任务" : undefined}
         examples={planningProject ? projectPlanExamples.map(item=>({...item,prompt:item.requirement})) : undefined}
-        onExample={canUse && directCompose && !creating && !createIntent && !projectSaveLocked && !projectLaunch && !visibleSkill && !creatorSelected && !library.launch && !voiceActive && (!compose || planningProject) && draftReady === draftKey ? prompt=>{updateCompose(prompt);composeInput.current?.focus();} : undefined}
+        onExample={canUse && directCompose && !hasProductPhotos && !creating && !createIntent && !projectSaveLocked && !projectLaunch && !visibleSkill && !creatorSelected && !library.launch && !voiceActive && (!compose || planningProject) && draftReady === draftKey ? prompt=>{updateCompose(prompt);composeInput.current?.focus();} : undefined}
         createAction={canUse ? directCompose ? <>
-        <label className={styles.composeLabel}><span className={styles.visuallyHidden}>{planningProject?"项目需求":"需求"}</span><Textarea ref={composeInput} rows={4} value={createIntent?.draft ?? compose} onPaste={!planningProject&&composeImages.available&&!creating&&!createIntent?composeImages.paste:undefined} onDrop={!planningProject&&composeImages.available&&!creating&&!createIntent?composeImages.drop:undefined} onDragOver={event=>{if(!planningProject&&composeImages.available&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} disabled={creating || !!createIntent || draftReady !== draftKey} onChange={event=>updateCompose(event.target.value)} placeholder={planningProject?"描述项目目标和你想完成的阶段成果":creatorSelected?"描述你想创建的技能":"向硕米提问，或描述你想完成的任务"} /></label>
+        <label className={styles.composeLabel}><span className={styles.visuallyHidden}>{planningProject?"项目需求":"需求"}</span><Textarea ref={composeInput} rows={4} value={createIntent?.draft ?? compose}
+          onPaste={questionPaste?composeImages.paste:event=>{
+            if(event.clipboardData.files.length){event.preventDefault();if(productPaste&&!photoDisabled)productPhotos.add(event.clipboardData.files)}
+          }}
+          onDrop={questionPaste?composeImages.drop:event=>{
+            if(event.dataTransfer.files.length){event.preventDefault();if(productPaste&&!photoDisabled)productPhotos.add(event.dataTransfer.files)}
+          }}
+          onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} disabled={creating || !!createIntent || draftReady !== draftKey} onChange={event=>updateCompose(event.target.value)} placeholder={planningProject?"描述项目目标和你想完成的阶段成果":creatorSelected?"描述你想创建的技能":"向硕米提问，或描述你想完成的任务"} /></label>
         {projectId || storeId ? <p>工作背景：{createIntent ? "原请求待核对" : resolvedScope ? scopeLabel(resolvedScope) : "正在核对或无法读取"}</p> : null}
         {invalidContext ? <p role="status">当前工作背景无效，无法创建会话。</p> : null}
         {scopePreview.isError || scopePreview.isSuccess && !resolvedScope ? <p role="status">工作背景暂不可用。<Button variant="outline" onClick={()=>void scopePreview.refetch()}>重新读取</Button></p> : null}
@@ -413,20 +440,17 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         {draftError ? <p role="status">{draftError}</p> : null}
         {pendingError ? <p role="status">{pendingError}</p> : null}
         {new TextEncoder().encode(createIntent?.draft ?? compose).length > 8192 ? <p role="status">需求不能超过 8192 字节。</p> : null}
-        <div className={styles.composeFooter}>
+        <div className={styles.composeFooter} data-photos={hasProductPhotos||undefined}>
           {!planningProject && (!recheckStore || authoringControls) ? <div className={styles.contextControls}>
+            {canStagePhotos&&<ChatProductPhotos photos={productPhotos} disabled={photoDisabled}/>}
             {!recheckStore ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"new:"+scopeContext} disabled={creating||!!createIntent||projectSaveLocked} baseStoreName={projectEntry?undefined:resolvedScope?.scope.storeId?resolvedScope.storeName:undefined} onChange={setStoreState}/> : null}
             {authoringControls}
-            {offerProductStart&&<Button type="button" variant="outline"
-              disabled={creating||voiceActive||invalidContext||projectSaveLocked||!resolvedScope||draftReady!==draftKey||!!draftError||pendingChecked!==createStorageKey||!!pendingError||
-                !storeState.ready||composeImages.recoveryBlocked||composeImages.busy||composeImages.unsaved||new TextEncoder().encode(compose).length>8192}
-              aria-label={context.permissions.includes("workbench.collection.manage")?"进入会话选择商品或图片":"进入会话选择商品"}
-              title="先创建会话，保留文字，再选择商品资料"
-              onClick={()=>void create(undefined,true)}>{context.permissions.includes("workbench.collection.manage")?<><ImagePlus aria-hidden/>进入会话选商品或图片</>:<><Package aria-hidden/>进入会话选商品</>}</Button>}
+            {!hasProductPhotos&&startProductButton}
           </div> : null}
-          {!planningProject && <ChatImagePicker draft={composeImages} disabled={creating||!!createIntent||composeImages.busy||scopeContext!=="general"}/>}
+          {!planningProject && <ChatImagePicker label={canStagePhotos?"看图提问":undefined} draft={composeImages} disabled={hasProductPhotos||creating||!!createIntent||composeImages.busy||scopeContext!=="general"}/>}
           {!planningProject && <div className={styles.voiceControl}><ChatVoiceInput identity={JSON.stringify([scope.userId,scope.organizationId,scopeContext])} disabled={creating || !!createIntent || draftReady !== draftKey || invalidContext} onText={insertVoiceText} onActiveChange={setVoiceActive} /></div>}
-          {canUse && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button onClick={()=>void create()}
+          {hasProductPhotos&&startProductButton}
+          {canUse && (!hasProductPhotos||createIntent) && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button onClick={()=>void create()}
             className={!creating&&!createIntent&&!planningProject&&!projectLaunch?styles.send:undefined}
             title={!creating&&!createIntent&&!planningProject&&!projectLaunch?"开始对话":undefined}
             aria-label={creating ? "正在创建" : createIntent ? "核对原创建请求" : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : "开始对话"}
@@ -552,7 +576,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const verifiedGeneration=useRef(-1);
   const pageRevalidation=useRef(false);
   const detail = useInfiniteQuery({ queryKey: ["ai-chat", scope.userId, scope.organizationId, authorizationKey, id], initialPageParam: "",
-    queryFn: async ({ signal, pageParam }) => {const generation=focusGeneration.current;const result=await requestAIWorkbench({ route: "conversation-read", method: "GET", path: `chat/conversations/${id}?limit=50${pageParam ? `&before=${pageParam}` : ""}`, scope, signal });if(!signal.aborted)verifiedGeneration.current=generation;return result;},
+    queryFn: async ({ signal, pageParam }) => {const generation=focusGeneration.current;const result=await requestAIWorkbench({ route: "conversation-read", method: "GET", path: `chat/conversations/${id}?limit=50${pageParam ? `&before=${pageParam}` : ""}`, scope, signal });
+      const returned=result.conversation;
+      if(returned.ID!==id||returned.Scope.OrganizationID!==scope.organizationId||returned.Scope.ActorID!==scope.userId)throw new AIWorkbenchError("NOT_FOUND");
+      if(!signal.aborted)verifiedGeneration.current=generation;
+      return result;
+    },
     getNextPageParam: page => page.before || undefined,
     retry: false, staleTime: 0, refetchOnWindowFocus: false });
   const refetchDetail=detail.refetch;
@@ -620,6 +649,27 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const photos=useProductPhotos();
   const photosBusy=canSaveIntake&&(photos.files.length>0||photos.opening);
   const photoLocked=!!pendingMessage||!!conversationImages.pending||!!conversationImages.pictures.length||conversationImages.busy||conversationImages.recoveryBlocked;
+  const photoHandoff=useChatPhotoHandoff();
+  const [photoNotice,setPhotoNotice]=useState("");
+  const restorePhotos=photos.restore;
+  useEffect(()=>{
+    if(!photoHandoff||!canDisplayConversation||!historyProjectionFresh||detail.isFetching||!draftHydrated||
+      conversationImages.recoveryBlocked||conversationImages.busy)return;
+    let active=true;
+    queueMicrotask(()=>{
+      if(!active)return;
+      const draft=activeDraft.current;
+      const files=photoHandoff.take(id,JSON.stringify([scope.userId,scope.organizationId,authorizationKey]),draft?.slot==="handoff"?draft.id:undefined);
+      if(files===undefined)return;
+      if(!canSaveIntake||current?.businessScope?.kind!=="general"||current.businessScope.trialQuoteOnly||projectTask){
+        setPhotoNotice("当前会话未开放商品录入，所选图片没有上传。");
+      }else if(!files||photoLocked||photosBusy){
+        setPhotoNotice("未能将图片与当前草稿匹配，图片没有上传。请核对草稿后重新选择。");
+      }else restorePhotos(files);
+    });
+    return ()=>{active=false};
+  },[photoHandoff,canDisplayConversation,historyProjectionFresh,detail.isFetching,draftHydrated,conversationImages.recoveryBlocked,
+    conversationImages.busy,id,scope.userId,scope.organizationId,authorizationKey,canSaveIntake,current,projectTask,photoLocked,photosBusy,restorePhotos]);
   const productInput=canSaveIntake&&!projectTask&&(photosBusy||conversationImages.unavailable);
   const canAddPhotos=productInput&&!photoLocked&&!photos.opening&&!photos.target;
   const privateInput=conversationImages.available&&!pendingMessage&&!conversationImages.pending&&!photosBusy;
@@ -1355,6 +1405,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     </div>
     <div className={styles.dock}>
     {canDisplayConversation && current && <>
+    {photoNotice&&<p role="status">{photoNotice}</p>}
     {!docked&&controls}
     {library.launch&&<ChatLibrarySkillSelection launch={library.launch} authorizationKey={authorizationKey} disabled={pending||Boolean(pendingMessage)||awaitingConfirm} onClear={()=>library.choose()}/>}
     {library.error&&<p role="alert">{library.error}</p>}

@@ -350,3 +350,108 @@ for (const fromComposer of [false,true]) for (const width of [1440,390]) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+for (const scenario of ["direct","retry","unavailable","mismatch","readOnly"] as const) {
+  test("stages product photos in new Chat without dispatch – "+scenario,async({page,context,baseURL},info)=>{
+    const origin=baseURL!,id="d2943868-4e71-4a73-87f5-02283efb2202",date="2026-12-10T00:00:00Z";
+    const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
+      MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+    const path="/api/workbench/chat/conversations",writes:string[]=[],keys:string[]=[];
+    const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+    await signIn(context,origin);
+    await page.setViewportSize({width:scenario==="retry"?390:1440,height:844});
+    await page.route("**/*",async route=>{
+      const req=route.request(),url=new URL(req.url()),p=url.pathname;
+      if(url.origin!==origin)return route.abort();
+      if(!p.startsWith("/api/"))return route.continue();
+      const json=(data:unknown,status=200)=>route.fulfill({status,json:data});
+      if(req.method()!=="GET")writes.push(p);
+      if(p==="/api/workbench/context")return json({
+        user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",aiWorkbenchChatTurnsReady:true,aiWorkbenchChatIntentReadiness:"AVAILABLE",aiWorkbenchStoreChoiceSelected:true,
+        aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchTitleReadiness:"AVAILABLE",
+        organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read",
+          ...(scenario==="readOnly"?[]:["workbench.collection.manage"])],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}],
+      });
+      if(p===path+"/scopes"&&url.searchParams.get("kind")==="store")return json({options:[{scope:{version:"workbench-scope-v1",kind:"store",storeId:id},storeName:"Shopify 1613",confirmation:"b".repeat(64)}],next:"",incomplete:false});
+      if(p==="/api/workbench/stores/"+id+"/connection")return json({platform:"shopify",attemptId:"",state:"bound",connectionStatus:"connected",version:7,observedAt:date});
+      if(p===path+"/scopes")return json({options:[{scope:conversation.businessScope,confirmation:"b".repeat(64)}],next:"",incomplete:false});
+      if(p===path+"/image-questions")return json({available:scenario==="direct"});
+      if(p===path&&req.method()==="POST"){
+        keys.push(req.headers()["idempotency-key"]);
+        expect(req.postData()).not.toContain("sample-private");
+        if(scenario==="retry"&&keys.length===1)return json({code:"OUTCOME_UNKNOWN"},503);
+        return json({conversation,replay:scenario==="retry"});
+      }
+      if(p===path+"/"+id)return json({conversation:scenario==="mismatch"?{...conversation,ID:"11111111-1111-4111-8111-111111111111"}:conversation,messages:[],proposals:[],before:"",ownProductIntakeAvailable:scenario!=="unavailable"});
+      return json({code:"NOT_FOUND"},404);
+    });
+    await page.goto("/workbench/ai/chat/new");
+    const picker=page.getByRole("button",{name:"商品图片",exact:true}),input=page.getByRole("textbox",{name:"需求",exact:true});
+    await expect(input).toBeEditable();
+    if(scenario==="readOnly"){
+      await expect(picker).toHaveCount(0);
+      await expect(page.getByRole("button",{name:"进入会话选择商品",exact:true})).toBeEnabled();
+      expect(writes).toEqual([]);
+      return;
+    }
+    await expect(picker).toBeEnabled();
+    const text=scenario==="retry"?"":"保留文字，不要发送";
+    await input.fill(text);
+    const store=page.getByRole("button",{name:"Shopify 1613",exact:true});
+    if(scenario==="direct"){
+      await page.getByRole("button",{name:"选择店铺",exact:true}).click();
+      await store.click();
+      await page.getByRole("button",{name:"确认关联"}).click();
+      await expect(store).toBeVisible();
+    }
+    const file={name:"sample-private.png",mimeType:"image/png",buffer:png};
+    await page.getByLabel("选择商品照片").setInputFiles([file,file]);
+    const images=page.getByLabel("待添加的商品照片").getByRole("img");
+    await expect(images).toHaveCount(2);
+    await page.getByRole("button",{name:"移除图 2"}).click();
+    await expect(images).toHaveCount(1);
+    await input.evaluate((el,data)=>{
+      const transfer=new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(data)],"a.png",{type:"image/png"}));
+      el.dispatchEvent(new ClipboardEvent("paste",{clipboardData:transfer,bubbles:true,cancelable:true}));
+    },Array.from(png));
+    await expect(images).toHaveCount(2);
+    await expect(page.getByLabel("已选图片")).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"开始对话",exact:true})).toHaveCount(0);
+    if(scenario==="direct")await expect(page.getByRole("button",{name:"看图提问"})).toBeDisabled();
+    const start=page.getByRole("button",{name:"带图进入会话",exact:true});
+    await expect(start).toBeInViewport();
+    expect(writes).toEqual([]);
+    await page.screenshot({path:info.outputPath("staged.png")});
+    await start.click();
+    if(scenario==="retry"){
+      await page.getByRole("button",{name:"核对原创建请求"}).click();
+      await expect.poll(()=>keys.length).toBe(2);
+      expect(keys[1]).toEqual(keys[0]);
+    }
+    await page.waitForURL("**/chat/"+id);
+    if(scenario==="mismatch"){
+      await expect(page.getByText("会话不可用")).toBeVisible();
+      await expect(images).toHaveCount(0);
+      expect(writes).toEqual([path]);
+      return;
+    }
+    await expect(input).toHaveValue(text);
+    if(scenario==="direct")await expect(store).toBeVisible();
+    expect(await page.evaluate(()=>Object.keys(sessionStorage).some(k=>k.startsWith("chat-image-draft:")))).toBe(false);
+    if(scenario==="unavailable"){
+      await expect(page.getByRole("status").filter({hasText:/商品录入/})).toBeVisible();
+      await expect(images).toHaveCount(0);
+    }else{
+      await expect(images).toHaveCount(2);
+      await expect(page.getByRole("button",{name:"添加自有商品"})).toBeEnabled();
+      await expect(page.getByRole("button",{name:"发送消息"})).toBeDisabled();
+      await page.reload();
+      await expect(input).toBeEditable();
+      await expect(images).toHaveCount(0);
+    }
+    expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain("sample-private");
+    expect(writes).toEqual(scenario==="retry"?[path,path]:[path]);
+  });
+}

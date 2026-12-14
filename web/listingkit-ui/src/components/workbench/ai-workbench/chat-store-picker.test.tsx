@@ -97,3 +97,21 @@ it("keeps a bound Shopify store with no observation out of general chat and offe
  expect(onChange).toHaveBeenLastCalledWith({choice:undefined,ready:true});
  expect(sessionStorage.getItem(chatStoreChoiceKey(scope,"conversation:one"))).toBeNull();
 });
+
+it("shows Shopify approval time and requires a new selection when the local binding changes",async()=>{
+ const connection={platform:"shopify",state:"bound",connectionStatus:"connected",version:9,observedAt:"2026-12-14T00:00:00Z"};
+ calls.scope.mockResolvedValue({options:[option(a,"Shopify 1613")],next:"",incomplete:false});
+ calls.connection.mockResolvedValue(connection);
+ const onChange=vi.fn(),view=render(wrapper(onChange));
+ fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));
+ const choice=await screen.findByRole("button",{name:"Shopify 1613"});
+ expect(choice.querySelector("time")).toHaveAttribute("datetime",connection.observedAt);
+ fireEvent.click(choice);
+ fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
+ expect(onChange).toHaveBeenLastCalledWith({choice:{kind:"store",storeId:a,scopeConfirmation:token,connectionVersion:9},ready:true,name:"Shopify 1613"});
+ view.unmount();
+ calls.connection.mockResolvedValue({...connection,version:10});
+ render(wrapper(onChange));
+ expect(await screen.findByText(/所选店铺暂不可用/)).toBeVisible();
+ expect(onChange).toHaveBeenLastCalledWith({choice:undefined,ready:false});
+});

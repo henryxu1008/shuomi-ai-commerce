@@ -4,7 +4,7 @@ import Link from "next/link";
 import {ImagePlus,PackagePlus} from "lucide-react";
 import {ImagePreview} from "./chat-image-draft";
 import {photoSelectionError,type StagedPhotos} from "../collections/source-image-uploader";
-import {useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {OwnProductForm} from "../collections/own-product-entry-page";
@@ -26,6 +26,7 @@ export function useProductPhotos(){
  const [target,setTarget]=useState("");
  const [opening,setOpening]=useState(false);
  function clear(){setTarget("");setFiles([]);setProblem("")}
+ const restore=useCallback((batch:File[])=>setFiles(current=>current.length?current:batch),[]);
  function add(list:FileList){
   if(opening||target||!list.length)return;
   const batch=Array.from(list);
@@ -33,14 +34,14 @@ export function useProductPhotos(){
   setProblem(error);
   if(!error)setFiles(current=>[...current,...batch]);
  }
- return {files,problem,opening,setOpening,add,clear,target,setTarget,
+ return {files,problem,opening,setOpening,restore,add,clear,target,setTarget,
   remove:(index:number)=>{setProblem("");setFiles(current=>current.filter((_,n)=>n!==index))},
   staged:(message:string):StagedPhotos|undefined=>message===target&&files.length?{files,onTaken:clear}:undefined,
  };
 }
 
 export function ChatProductPhotos({photos,disabled,onOpened}:{
-  photos:ReturnType<typeof useProductPhotos>;disabled:boolean;onOpened:()=>void;
+  photos:ReturnType<typeof useProductPhotos>;disabled:boolean;onOpened?:()=>void;
 }){
   const input=useRef<HTMLInputElement>(null);
   const {opening:busy,files,target}=photos;
@@ -48,13 +49,14 @@ export function ChatProductPhotos({photos,disabled,onOpened}:{
     <Button type="button" variant="outline" disabled={disabled||busy||!!target} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/>商品图片</Button>
     <input ref={input} type="file" hidden aria-label="选择商品照片" multiple accept="image/jpeg,image/png" disabled={disabled||busy||!!target}
       onChange={e=>{if(e.target.files)photos.add(e.target.files);e.target.value=""}}/>
-    {files.length>0&&<div className="grid min-w-0 basis-full gap-2 text-sm">
-      <div aria-label="待添加的商品照片" className="flex max-h-36 flex-wrap gap-2 overflow-auto">
-        {files.map((file,index)=><ImagePreview key={index} blob={file} index={index} onRemove={busy||target?undefined:()=>photos.remove(index)}/>)}
+    {files.length>0&&<div className="order-first grid min-w-0 basis-full gap-2 text-sm">
+      <div aria-label="待添加的商品照片" className="flex gap-2 overflow-x-auto p-1">
+        {files.map((file,index)=><ImagePreview compact key={index} blob={file} index={index} onRemove={busy||target||disabled?undefined:()=>photos.remove(index)}/>)}
       </div>
-      <p>{target?"正在查找刚创建的商品录入，请在会话中核对。":"照片仅在本页预览。添加自有商品后，请在录入表单确认上传，上传后的图片可通过链接访问。"}</p>
-      {target&&<div><Button type="button" variant="outline" onClick={onOpened}>刷新会话</Button><Button type="button" variant="ghost" onClick={photos.clear}>放弃待添加照片</Button></div>}
+      <p>{!onOpened?"图片只在当前标签页预览，刷新后需重选。进入会话后再确认上传。":target?"正在查找刚创建的商品录入，请在会话中核对。":"照片仅在本页预览。添加自有商品后，请在录入表单确认上传，上传后的图片可通过链接访问。"}</p>
+      {target&&onOpened&&<div><Button type="button" variant="outline" onClick={onOpened}>刷新会话</Button><Button type="button" variant="ghost" onClick={photos.clear}>放弃待添加照片</Button></div>}
     </div>}
+    {photos.problem&&<p role="alert">{photos.problem}</p>}
   </>;
 }
 
@@ -99,7 +101,7 @@ export function ChatOwnProductStart({scope,member,conversation,onOpened,photos,d
   }
   return <>
     {!target&&<Button type="button" variant={files.length?"default":"outline"} disabled={busy||disabled} onClick={()=>void open()}><PackagePlus aria-hidden/>{busy?"正在打开…":"添加自有商品"}</Button>}
-    {(error||photos.problem)&&<p role="alert">{error||photos.problem}</p>}
+    {error&&<p role="alert">{error}</p>}
   </>;
 }
 
