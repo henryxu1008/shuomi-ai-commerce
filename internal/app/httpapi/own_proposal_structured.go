@@ -13,21 +13,17 @@ const structuredProposalSystem = `只整理用户这件新品，按给定格式�
 photos按推荐顺序逐一列出所有P编号且各一次。共用图common的首张为主图；仅某规格用variant并填从1开始的规格序号；不采用用skip。非专用图variant填0。reason说明各自去留原因。已有合适照片应直接复用，充分时gaps为空。只对真实缺项建议补拍，不虚构商品结构。`
 
 type proposalInputTable struct {
-	Photos     []string          `json:"photos"`
-	References []string          `json:"references"`
-	Text       map[string]string `json:"text"`
-	Goal       string            `json:"goal"`
-	Style      string            `json:"style"`
-	images     map[string]string
+	aicapability.IntakeSourceTable
+	images map[string]string
 }
 
 // Aliases never identify stored media. Every lookup rebuilds this table
 // from the verified original snapshot and its ordered material binding.
 func sourcePrefix(snapshot string) string { return "-" + intakeDigest([]byte(snapshot))[:12] }
 
-func proposalSources(m intake.Materials, snapshot string) proposalInputTable {
+func proposalSources(m intake.Materials, snapshot, output string) proposalInputTable {
 	suffix := sourcePrefix(snapshot)
-	out := proposalInputTable{Goal: m.Goal, Style: m.Style, Text: map[string]string{}, images: map[string]string{}}
+	out := proposalInputTable{IntakeSourceTable: aicapability.IntakeSourceTable{Goal: m.Goal, Style: m.Style, Text: map[string]string{}}, images: map[string]string{}}
 	images := func(prefix string, items []string) []string {
 		ids := make([]string, len(items))
 		for i, d := range items {
@@ -42,7 +38,13 @@ func proposalSources(m intake.Materials, snapshot string) proposalInputTable {
 	split := func(prefix, value string) {
 		for i := 1; len(value) > 0; i++ {
 			n := intake.EvidenceSpan(value)
-			out.Text[prefix+strconv.Itoa(i)+suffix] = value[:n]
+			// Keep the original span and ordinal even when an indivisible token
+			// is too long for a quotation. It cannot be a selectable source.
+			if output == aicapability.IntakeProposalOutputBound && !m.SupportsQuote(value[:n]) {
+				out.Unquoted = append(out.Unquoted, value[:n])
+			} else {
+				out.Text[prefix+strconv.Itoa(i)+suffix] = value[:n]
+			}
 			value = value[n:]
 		}
 	}
@@ -82,13 +84,13 @@ type structuredResponse struct {
 	Gaps, Questions []structuredSuggestion
 }
 
-func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot string) (intake.Proposal, error) {
+func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot, output string) (intake.Proposal, error) {
 	var response structuredResponse
 	var p intake.Proposal
 	if !m.Valid() || snapshot == "" || !aicapability.ValidIntakeResponse(raw) || json.Unmarshal(raw, &response) != nil {
 		return p, intake.ValidationIssue{Field: "candidate", Code: "invalid_schema"}
 	}
-	table := proposalSources(m, snapshot)
+	table := proposalSources(m, snapshot, output)
 	evidence := func(field string, r sourceRefs) (intake.Evidence, error) {
 		var e intake.Evidence
 		if r.Text != "" {
@@ -170,12 +172,15 @@ func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot string) (
 	return p, p.Validate(m)
 }
 
-func decodeProposalVersion(raw []byte, m intake.Materials, version, snapshot string) (intake.Proposal, error) {
-	switch version {
-	case aicapability.IntakeProposalPrompt:
+func decodeProposalVersion(raw []byte, m intake.Materials, profile aicapability.ModelProfile, snapshot string) (intake.Proposal, error) {
+	if !aicapability.IsIntakeVersion(profile.PromptVersion, profile.OutputSchemaVersion) {
+		return intake.Proposal{}, intake.ErrInvalid
+	}
+	switch profile.OutputSchemaVersion {
+	case aicapability.IntakeProposalOutput:
 		return intake.DecodeProposal(raw, m)
-	case aicapability.IntakeProposalPromptV2:
-		return decodeStructuredProposal(raw, m, snapshot)
+	case aicapability.IntakeProposalOutputV2, aicapability.IntakeProposalOutputBound:
+		return decodeStructuredProposal(raw, m, snapshot, profile.OutputSchemaVersion)
 	}
 	return intake.Proposal{}, intake.ErrInvalid
 }

@@ -43,6 +43,9 @@ func TestProposalFormConfirmation(t *testing.T) {
 	after := f
 	after.Title = "B"
 	require.True(t, f.accepts(after, input, candidate, []string{"title"}))
+	withoutNumbers := after
+	withoutNumbers.Single.Price, withoutNumbers.Single.Stock = "", ""
+	require.False(t, f.accepts(withoutNumbers, input, candidate, []string{"title"}))
 	qty := int64(2)
 	candidate.Variants = []intake.ProposedVariant{{Attributes: map[string]string{}, StockSuggestion: &intake.StockSuggestion{Quantity: &qty, Evidence: "2 units"}}}
 	after.Single.Stock = "2"

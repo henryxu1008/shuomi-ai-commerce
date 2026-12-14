@@ -2,16 +2,19 @@ package httpapi
 
 import (
 	"encoding/json"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
-	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
+	"github.com/stretchr/testify/require"
 )
 
 func TestStructuredProposalKeepsCompleteTextTokens(t *testing.T) {
 	for _, v := range []string{"ABC-123", "XXX_6789"} {
 		notes := strings.Repeat("x", 508) + " " + v
-		table := proposalSources(intake.Materials{Notes: notes}, "original")
+		table := proposalSources(intake.Materials{Notes: notes}, "original", aicapability.IntakeProposalOutputBound)
 		suffix := sourcePrefix("original")
 		require.Equal(t, v, table.Text["N2"+suffix])
 		require.Equal(t, notes, table.Text["N1"+suffix]+table.Text["N2"+suffix])
@@ -20,14 +23,16 @@ func TestStructuredProposalKeepsCompleteTextTokens(t *testing.T) {
 
 func TestStructuredProposalRestoresOnlyOriginalEvidence(t *testing.T) {
 	m := intake.Materials{Notes: "每款 USD 9.90。36–37 库存 34 件，38–39 库存 33 件，40–41 库存 33 件。", Goal: "English", Answers: "盒装", Photos: []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}, References: []string{strings.Repeat("d", 64)}}
-	b, _ := json.Marshal(proposalSources(m, "snapshot-A"))
+	b, _ := json.Marshal(proposalSources(m, "snapshot-A", aicapability.IntakeProposalOutputBound))
 	require.NotContains(t, string(b), m.Photos[0])
 	require.NotContains(t, string(b), m.References[0])
 	template := `{"title":{"value":"Plush Slippers","sources":["P1@","R1@"],"text":""},"description":null,"brand":null,"attributes":[{"name":"Packaging","suggestion":{"value":"Box","sources":[],"text":"A1@"}}],"variants":[{"attributes":[{"name":"Size","value":"36–37"}],"sources":[],"text":"N1@","sku":"","price":{"amount":9.9,"currency":"USD","text":"N1@"},"stock":{"quantity":34,"text":"N1@"}},{"attributes":[{"name":"Size","value":"38–39"}],"sources":[],"text":"N1@","sku":"","price":{"amount":9.9,"currency":"USD","text":"N1@"},"stock":{"quantity":33,"text":"N1@"}},{"attributes":[{"name":"Size","value":"40–41"}],"sources":[],"text":"N1@","sku":"","price":{"amount":9.9,"currency":"USD","text":"N1@"},"stock":{"quantity":33,"text":"N1@"}}],"photos":[{"id":"P2@","use":"common","variant":0,"reason":"Use existing white background"},{"id":"P1@","use":"common","variant":0,"reason":"Context"},{"id":"P3@","use":"skip","variant":0,"reason":"Repeated angle"}],"questions":[{"value":"Confirm brand","sources":["P1@","R1@"],"text":""}],"gaps":[]}`
 	sample := strings.ReplaceAll(template, "@", sourcePrefix("snapshot-A"))
-	_, cross := decodeStructuredProposal([]byte(sample), m, "snapshot-B")
+	_, cross := decodeStructuredProposal([]byte(sample), m, "snapshot-B", aicapability.IntakeProposalOutputBound)
 	require.Error(t, cross)
-	decode := func(s string) (intake.Proposal, error) { return decodeStructuredProposal([]byte(s), m, "snapshot-A") }
+	decode := func(s string) (intake.Proposal, error) {
+		return decodeStructuredProposal([]byte(s), m, "snapshot-A", aicapability.IntakeProposalOutputBound)
+	}
 	p, e := decode(sample)
 	require.NoError(t, e)
 	require.Equal(t, m.Photos[1], p.Photos[0].ID)
@@ -57,7 +62,7 @@ func TestStructuredProposalRestoresOnlyOriginalEvidence(t *testing.T) {
 
 func TestStructuredProposalUnknownTextReportsSafeField(t *testing.T) {
 	m := intake.Materials{Notes: "One pair", Photos: []string{strings.Repeat("a", 64)}}
-	table := proposalSources(m, "snapshot")
+	table := proposalSources(m, "snapshot", aicapability.IntakeProposalOutputBound)
 	bad := map[string]any{"value": "Pair", "text": "private-invalid-id", "sources": table.Photos}
 	row := func(text string) any {
 		return map[string]any{"attributes": []any{}, "sku": "", "price": nil, "stock": nil, "sources": table.Photos, "text": text}
@@ -76,11 +81,54 @@ func TestStructuredProposalUnknownTextReportsSafeField(t *testing.T) {
 			wire[tc.key] = tc.value
 			raw, err := json.Marshal(wire)
 			require.NoError(t, err)
-			_, err = decodeStructuredProposal(raw, m, "snapshot")
+			_, err = decodeStructuredProposal(raw, m, "snapshot", aicapability.IntakeProposalOutputBound)
 			require.ErrorIs(t, err, intake.ErrInvalid)
 			token := intake.IssueToken(err)
 			require.NotContains(t, token, "private")
 			require.Equal(t, &intake.ValidationIssue{Field: tc.field, Code: "source_evidence"}, intake.IssueFromToken(token))
 		})
 	}
+}
+
+func TestIntakeBoundTableKeepsOriginalOrdinalsAndFrozenOutput(t *testing.T) {
+	const snapshot = "snapshot-order"
+	const baseFormatHash = "22e3ef3cdee5cafbfe513ff358a24a56f69dfd3f3917c7c4d7e05ae8098b45e6"
+	require.Equal(t, baseFormatHash, intakeDigest([]byte(aicapability.IntakeProposalFormat())))
+	m := intake.Materials{Photos: []string{strings.Repeat("a", 64)}, Notes: strings.Repeat(" ", 512) + "USD 1.00", Answers: strings.Repeat("A", 513)}
+	old := proposalSources(m, snapshot, aicapability.IntakeProposalOutputV2)
+	newer := proposalSources(m, snapshot, aicapability.IntakeProposalOutputBound)
+	require.Len(t, old.Text, 3)
+	require.Empty(t, old.Unquoted)
+	require.Equal(t, old.Photos, newer.Photos)
+	require.Equal(t, map[string]string{"N2" + sourcePrefix(snapshot): "USD 1.00"}, newer.Text)
+	require.Equal(t, []string{m.Notes[:512], m.Answers}, newer.Unquoted)
+	withWhitespace := intake.Materials{Photos: m.Photos, Notes: "　\n\t"}
+	require.Empty(t, proposalSources(withWhitespace, snapshot, aicapability.IntakeProposalOutputBound).Text)
+	// No textual proof means null, never a zero value backed by a photo.
+	p := aicapability.ModelProfile{PromptVersion: aicapability.IntakeProposalPromptV2, OutputSchemaVersion: aicapability.IntakeProposalOutputBound}
+	raw := strings.ReplaceAll(`{"title":null,"description":null,"brand":null,"attributes":[],"variants":[{"attributes":[],"sku":"","price":null,"stock":null,"sources":["P1@"],"text":""}],"photos":[{"id":"P1@","use":"common","variant":0,"reason":"Front"}],"questions":[],"gaps":[]}`, "@", sourcePrefix(snapshot))
+	_, err := decodeProposalVersion([]byte(raw), withWhitespace, p, snapshot)
+	require.NoError(t, err)
+	for _, pair := range [][2]string{{`"price":null`, `"price":{"amount":0,"currency":"USD","text":""}`}, {`"stock":null`, `"stock":{"quantity":0,"text":"P1` + sourcePrefix(snapshot) + `"}`}} {
+		_, err = decodeProposalVersion([]byte(strings.Replace(raw, pair[0], pair[1], 1)), withWhitespace, p, snapshot)
+		require.ErrorIs(t, err, intake.ErrInvalid)
+	}
+	p.OutputSchemaVersion = aicapability.IntakeProposalOutput
+	_, err = decodeProposalVersion([]byte(raw), withWhitespace, p, snapshot)
+	require.ErrorIs(t, err, intake.ErrInvalid)
+}
+
+func TestIntakeSourceFeedbackDistinguishesFieldsWithoutEchoingInput(t *testing.T) {
+	feedback := func(field string) string {
+		return proposalIssueHint(agent.State{Unresolved: []string{intake.IssueToken(intake.ValidationIssue{Field: field, Code: "source_evidence"})}})
+	}
+	seen := map[string]bool{}
+	for _, field := range []string{"candidate", "title", "description", "brand", "attributes", "questions", "gaps", "rows[0].evidence", "rows[1].evidence"} {
+		hint := feedback(field)
+		require.NotEmpty(t, hint)
+		require.NotContains(t, hint, field)
+		require.False(t, seen[hint], field)
+		seen[hint] = true
+	}
+	require.NotContains(t, feedback("private-attribute"), "private-attribute")
 }

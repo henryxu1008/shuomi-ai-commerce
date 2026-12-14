@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -140,6 +142,26 @@ func proposalIssueHint(st agent.State) string {
 	case "duplicate_sku", "duplicate_variant":
 		return "建议里有重复的商品编码或规格。"
 	case "source_evidence":
+		switch issue.Field {
+		case "title":
+			return "无法从原资料核实建议的商品名称。"
+		case "description":
+			return "无法从原资料核实建议的商品描述。"
+		case "brand":
+			return "无法从原资料核实建议的品牌，请核对商品标识。"
+		case "attributes":
+			return "商品属性建议缺少可核实的依据。"
+		case "questions":
+			return "部分待确认问题无法对应到原资料。"
+		case "gaps":
+			return "补拍建议缺少可核实的依据。"
+		}
+		if rest, ok := strings.CutPrefix(issue.Field, "rows["); ok {
+			index, _, _ := strings.Cut(rest, "]")
+			if i, err := strconv.Atoi(index); err == nil {
+				return "第 " + strconv.Itoa(i+1) + " 个规格的建议无法对应到原资料。"
+			}
+		}
 		return "部分建议无法对应到你提供的资料。"
 	case "invalid_json", "invalid_schema", "provider_response":
 		return "模型返回的内容格式不完整。"

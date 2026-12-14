@@ -56,7 +56,7 @@ func budgetedChatImageExecution(t *testing.T, output int64) (aicapability.TextIn
 }
 
 func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
-	for _, kind := range []string{"ok", "invalid", "zero", "unknown", "rotated", "wrong-bytes", "strict"} {
+	for _, kind := range []string{"ok", "invalid", "zero", "unknown", "rotated", "wrong-bytes", "strict", "bound", "no-text"} {
 		t.Run(kind, func(t *testing.T) {
 			in := chatImageExecutionInput(t)
 			in.Operation = aicapability.OperationOwnProductIntake
@@ -69,13 +69,42 @@ func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
 			p.InputMicrosPerMillion, p.OutputMicrosPerMillion, p.ImagePromptTokenEstimate = 0, 0, 0
 			p.OfficialTariff = aicapability.OfficialModelTariff{}
 			p.PromptVersion, p.OutputSchemaVersion = "chat-own-intake-evidence-v1", "own-product-intake-proposal-v1"
-			if kind == "strict" {
+			bound := kind == "bound" || kind == "no-text"
+			if bound || kind == "strict" {
 				p.PromptVersion, p.OutputSchemaVersion = "chat-own-intake-evidence-v2", "own-product-intake-proposal-v2"
 				p.MaximumPromptTokens = 32000
+			}
+			if bound {
+				p.OutputSchemaVersion = "own-product-intake-proposal-v2-sources-1"
+				in.Prompt = `{"photos":["P1-abcdef123456"],"references":["R1-abcdef123456"],"text":{"N1-abcdef123456":"USD 2.00","A1-abcdef123456":"in stock"},"goal":"","style":""}`
+				if kind == "no-text" {
+					in.Prompt = strings.Replace(in.Prompt, `"N1-abcdef123456":"USD 2.00","A1-abcdef123456":"in stock"`, "", 1)
+				}
 			}
 			q, e := aicapability.QuoteText(in)
 			require.NoError(t, e)
 			require.True(t, ValidRouteProfile(*p, in.Operation))
+			if kind == "bound" {
+				again, err := aicapability.QuoteText(in)
+				require.NoError(t, err)
+				require.Equal(t, q, again)
+				legacy := in
+				legacy.Profile.OutputSchemaVersion = aicapability.IntakeProposalOutputV2
+				oldQuote, err := aicapability.QuoteText(legacy)
+				require.NoError(t, err)
+				require.NotEqual(t, q.InputHash, oldQuote.InputHash)
+				require.Greater(t, q.MaximumTokens, oldQuote.MaximumTokens)
+				capped := in
+				capped.Profile.MaximumPromptTokens = oldQuote.MaximumTokens - p.MaximumCompletionTokens
+				_, err = aicapability.QuoteText(capped)
+				require.Error(t, err)
+				for _, malformed := range []string{"N1-deadbeef1234", "R1-abcdef123456", "goal"} {
+					modified := in
+					modified.Prompt = strings.Replace(in.Prompt, "N1-abcdef123456", malformed, 1)
+					_, err = aicapability.QuoteText(modified)
+					require.Error(t, err)
+				}
+			}
 			for _, wrong := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatImages, aicapability.OperationProductImagePlanning, aicapability.OperationAIWorkbenchChatPlan} {
 				require.False(t, ValidRouteProfile(*p, wrong))
 			}
@@ -105,14 +134,30 @@ func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
 				BaseTransport: managedFixtureTransport(func(req *http.Request) (*http.Response, error) {
 					sends++
 					raw, _ := io.ReadAll(req.Body)
-					if kind == "strict" {
+					if bound || kind == "strict" {
 						require.Contains(t, string(raw), `"strict":true`)
-						cfg := GuardConfig{ModelID: p.ModelID, MaximumOutputTokens: int(p.MaximumCompletionTokens), UsageOnly: true, chatImages: &chatImageRequest{Operation: in.Operation, Images: in.Images, System: in.System, Prompt: in.Prompt, strictProposal: true}}
+						schema, err := in.IntakeResponseSchema()
+						require.NoError(t, err)
+						cfg := GuardConfig{ModelID: p.ModelID, MaximumOutputTokens: int(p.MaximumCompletionTokens), UsageOnly: true, chatImages: &chatImageRequest{Operation: in.Operation, Images: in.Images, System: in.System, Prompt: in.Prompt, proposalSchema: schema}}
 						require.True(t, validOpenAIImageWire(raw, cfg))
+						if bound {
+							require.Contains(t, string(raw), `"enum":["P1-abcdef123456","R1-abcdef123456"]`)
+							require.Contains(t, string(raw), `"enum":["P1-abcdef123456"]`)
+							if kind == "bound" {
+								require.Contains(t, string(raw), `"enum":["","A1-abcdef123456","N1-abcdef123456"]`)
+								require.Contains(t, string(raw), `"enum":["A1-abcdef123456","N1-abcdef123456"]`)
+							} else {
+								require.Contains(t, string(raw), `"price":{"type":"null"}`)
+								require.Contains(t, string(raw), `"stock":{"type":"null"}`)
+								require.Contains(t, string(raw), `"enum":[""]`)
+							}
+							bad := bytes.Replace(raw, []byte(`"enum":["P1-abcdef123456"]`), []byte(`"enum":["R1-abcdef123456"]`), 1)
+							require.False(t, validOpenAIImageWire(bad, cfg))
+						}
 						for _, modified := range []string{`"strict":false`, `"strict":true,"strict":true`, `"strict":true,"bogus":false`} {
 							require.False(t, validOpenAIImageWire(bytes.Replace(raw, []byte(`"strict":true`), []byte(modified), 1), cfg))
 						}
-						cfg.chatImages.strictProposal = false
+						cfg.chatImages.proposalSchema = ""
 						require.False(t, validOpenAIImageWire(raw, cfg))
 					} else {
 						require.NotContains(t, string(raw), "response_format")

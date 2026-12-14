@@ -393,7 +393,11 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
 		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, nil}
 	if proposal && input.Profile.PromptVersion == IntakeProposalPromptV2 {
-		envelope.ResponseFormat = json.RawMessage(IntakeProposalFormat())
+		schema, err := input.IntakeResponseSchema()
+		if err != nil {
+			return TextQuote{}, err
+		}
+		envelope.ResponseFormat = json.RawMessage(IntakeResponseFormat(schema))
 	}
 	wire, err := json.Marshal(envelope)
 	if err != nil {
