@@ -26,13 +26,15 @@ const (
 )
 
 type ShopifyRepairPayload struct {
-	MessageID    string `json:"messageId"`
-	CollectionID string `json:"collectionId"`
-	SourceID     string `json:"sourceId"`
+	MessageID          string                         `json:"messageId"`
+	CollectionID       string                         `json:"collectionId"`
+	SourceID           string                         `json:"sourceId"`
+	CompletionEvidence shopify.DeliverySourceEvidence `json:"completionEvidence,omitzero"`
 }
 
 func (p ShopifyRepairPayload) Valid() bool {
-	return collection.ValidID(p.MessageID) && shopifyNumericGID(p.CollectionID, "Collection") && shopifyNumericGID(p.SourceID, "CollectionConditionsSource")
+	return collection.ValidID(p.MessageID) && shopifyNumericGID(p.CollectionID, "Collection") && shopifyNumericGID(p.SourceID, "CollectionConditionsSource") &&
+		(p.CompletionEvidence == (shopify.DeliverySourceEvidence{}) || p.CompletionEvidence.Valid())
 }
 
 type ShopifyChannelIntent struct {
@@ -390,11 +392,15 @@ func PrepareShopifyChannelRequest(ctx context.Context, proof preparation.Authori
 
 // The immutable, normalized provider response is independent of the final receipt.
 type ShopifyRepairResponse struct {
-	Digest string `json:"digest"`
-	JobID  string `json:"jobId,omitempty"`
+	Digest   string `json:"digest"`
+	JobID    string `json:"jobId,omitempty"`
+	Rejected bool   `json:"rejected,omitempty"`
 }
 
 func (r ShopifyRepairResponse) Valid() bool {
 	id, job := strings.CutPrefix(r.JobID, "gid://shopify/Job/")
+	if r.Rejected {
+		return r.JobID == "" && isExecutionDigest(r.Digest)
+	}
 	return isExecutionDigest(r.Digest) && (r.JobID == "" || shopifyNumericGID(r.JobID, "Job") || job && collection.ValidID(id) && len(id) == 36)
 }

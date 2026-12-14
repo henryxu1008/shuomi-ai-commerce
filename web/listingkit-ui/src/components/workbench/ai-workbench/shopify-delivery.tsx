@@ -14,6 +14,7 @@ type Destination=Pick<DeliveryProof,"marketId"|"country">;
 
 const guidance:Record<string,string>={
   delivery_access:"请店主在连接店铺时授权配送检查，并确认店铺服务有效。",
+  delivery_source_changed:"原配送系列的授权或商品来源已变化。请核对此商品的原配送系列后重新检查。",
   market_model:"当前店铺的配送设置暂不支持自动核对。请在 Shopify 后台查看配送方式。",
   market_unclear:"无法确定买家适用的唯一市场，请在 Shopify 核对销售区域和市场继承设置。",
   shipping_off:"该市场没有启用配送，请先在 Shopify 后台设置。",

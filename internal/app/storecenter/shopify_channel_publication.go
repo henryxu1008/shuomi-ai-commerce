@@ -17,8 +17,9 @@ import (
 type ShopifyChannelWindow struct {
 	// Store owner attests exclusive control of inventory, locations, transactions and existing writers throughout this window.
 	// Version 1 additionally attests exclusive control over markets, shipping profiles and collection sources.
-	DeliveryVersion                                int `json:",omitempty"`
-	InventoryVersion                               int `json:",omitempty"`
+	DeliveryVersion                                int                             `json:",omitempty"`
+	InventoryVersion                               int                             `json:",omitempty"`
+	DeliverySource                                 wire.DeliverySourceRegistration `json:",omitzero"`
 	Subject                                        storecenter.ProductExecutionSubject
 	StoreID, ShopID, ApplicationID, InstallationID string
 	Domain                                         string
@@ -44,13 +45,15 @@ type ShopifyChannelAccess struct {
 func (w ShopifyChannelWindow) allows(subject storecenter.ProductExecutionSubject, expected MerchantBinding, current storecenter.ShopifyBinding, now time.Time) bool {
 	return w.active(now) && subject.Purpose == storecenter.ProductPurposeShopifyChannel && subject == w.Subject && w.StoreID == expected.StoreID &&
 		w.ShopID == current.ShopID && w.Domain == current.Domain && w.ApplicationID == current.AppID &&
-		w.InstallationID == current.InstallationID && w.Generation == current.Generation
+		w.InstallationID == current.InstallationID && w.Generation == current.Generation &&
+		(w.DeliverySource == (wire.DeliverySourceRegistration{}) || w.DeliverySource.StoreVersion == expected.StoreVersion)
 }
 
 func (w ShopifyChannelWindow) active(now time.Time) bool {
 	decoded, hashErr := hex.DecodeString(w.WritersDigest)
 	return (w.DeliveryVersion == 0 || w.DeliveryVersion == 1 && w.InventoryVersion == 1) && hashErr == nil && len(decoded) == 32 && authidentity.IsBoundedIdentifier(w.AttestationID) &&
-		!w.OpensAt.IsZero() && !now.Before(w.OpensAt) && now.Before(w.ClosesAt)
+		!w.OpensAt.IsZero() && !now.Before(w.OpensAt) && now.Before(w.ClosesAt) &&
+		(w.DeliverySource == (wire.DeliverySourceRegistration{}) || w.DeliveryVersion == 1 && w.DeliverySource.Valid(now))
 }
 
 func (a ShopifyChannelAccess) material(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding) (storecenter.ShopifyBinding, ShopifyChannelWindow, error) {

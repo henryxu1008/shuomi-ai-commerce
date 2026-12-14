@@ -52,7 +52,7 @@ func (r *deliveryReader) profilePair(ctx context.Context) ([]domain.DeliveryProf
 	}
 	return all, merchant, nil
 }
-func (c *AdminClient) DeliveryFacts(ctx context.Context, expected Installation, token, productID string, d Draft, to domain.DeliveryDestination) (domain.DeliveryFacts, error) {
+func (c *AdminClient) DeliveryFacts(ctx context.Context, expected Installation, token, productID string, d Draft, to domain.DeliveryDestination, scope DeliverySourceScope) (domain.DeliveryFacts, error) {
 	var empty domain.DeliveryFacts
 	if !validGID(productID, "Product") || !validGID(d.InventoryLocation, "Location") || len(d.InventoryIDs) == 0 ||
 		!sourceKeyPattern.MatchString(d.SourceKey) || !validGID(to.MarketID, "Market") {
@@ -64,6 +64,7 @@ func (c *AdminClient) DeliveryFacts(ctx context.Context, expected Installation, 
 	if err != nil {
 		return empty, err
 	}
+	r.sourceScope = scope
 	f := domain.DeliveryFacts{Version: DeliveryVersion, MarketDriven: true, ProductID: productID, LocationID: d.InventoryLocation, Collections: map[string]domain.DeliveryCollection{}}
 	f.Markets, err = r.markets(ctx)
 	if err != nil {

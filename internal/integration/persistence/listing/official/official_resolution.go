@@ -65,7 +65,7 @@ func (r *OfficialRepository) ResolveOfficial(ctx context.Context, proof submissi
 	}
 	if intent.Kind == submission.ShopifyRepairKind {
 		fact, err := repairResponse(tx, intent, body.ID, data.FenceEpoch, nil, nil)
-		if err != nil || collection.Digest(fact) != body.ShopifyChannel.RepairDigest || attempt.Action != submission.ShopifyRepairAction {
+		if err != nil || fact.Rejected || collection.Digest(fact) != body.ShopifyChannel.RepairDigest || attempt.Action != submission.ShopifyRepairAction {
 			return submission.OfficialReceipt{}, submission.ErrExecutionEvidenceRequired
 		}
 		closed := tx.Exec("UPDATE public.listing_shopify_dispatches SET response_observed=true WHERE organization_id=? AND attempt_id=? AND epoch=? AND NOT response_observed", body.Owner.OrganizationID, body.ID, data.FenceEpoch)

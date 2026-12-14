@@ -3,6 +3,7 @@ package shopify
 import (
 	"cmp"
 	"encoding/hex"
+	"encoding/json"
 	"golang.org/x/text/currency"
 	"math/big"
 	"regexp"
@@ -50,10 +51,32 @@ type DeliveryGroup struct {
 type DeliveryCollection struct {
 	ID, Title, SourceID, Revision string
 	Member, CanAdd                bool
-	Variants                      []string // null when whole product, meaningful only with Member.
+	Variants                      []string               // null when whole product, meaningful only with Member.
+	SourceEvidence                DeliverySourceEvidence `json:",omitzero"`
+	ExpectedMembersDigest         string                 `json:"-"`
+	// Retain the observed shape privately without changing the normalized digest.
+	ObservedExclusion json.RawMessage `json:"-"`
 	// Guidance only. Never part of the signed delivery snapshot or write eligibility.
 	AddRestriction string `json:"-"`
 }
+
+// DeliverySourceEvidence contains the identity and complete selected-product
+// set committed to by the restricted source check.
+type DeliverySourceEvidence struct {
+	BindingDigest string `json:"bindingDigest"`
+	MembersDigest string `json:"membersDigest"`
+}
+
+func (e DeliverySourceEvidence) Valid() bool {
+	for _, digest := range []string{e.BindingDigest, e.MembersDigest} {
+		b, err := hex.DecodeString(digest)
+		if err != nil || len(b) != 32 || hex.EncodeToString(b) != digest {
+			return false
+		}
+	}
+	return true
+}
+
 type DeliveryFacts struct {
 	Version, ProductID, LocationID, RuleMarketID string
 	LocationReady, MarketDriven                  bool
@@ -78,20 +101,23 @@ type DeliveryRow struct {
 	GroupID   string `json:"groupId,omitempty"`
 }
 type DeliveryRepair struct {
-	Revision     string `json:"-"`
-	CollectionID string `json:"collectionId"`
-	SourceID     string `json:"sourceId"`
-	Title        string `json:"title"`
+	Revision              string                 `json:"-"`
+	CollectionID          string                 `json:"collectionId"`
+	SourceID              string                 `json:"sourceId"`
+	Title                 string                 `json:"title"`
+	SourceEvidence        DeliverySourceEvidence `json:"-"`
+	ExpectedMembersDigest string                 `json:"-"`
 }
 type DeliveryCheck struct {
-	Destination DeliveryDestination `json:"destination"`
-	Status      string              `json:"status"`
-	Reason      string              `json:"reason,omitempty"`
-	Rows        []DeliveryRow       `json:"rows"`
-	Groups      []DeliveryGroup     `json:"groups,omitempty"`
-	Repair      *DeliveryRepair     `json:"repair,omitempty"`
-	Digest      string              `json:"digest,omitempty"`
-	Checkout    string              `json:"checkout"`
+	Destination         DeliveryDestination           `json:"destination"`
+	Status              string                        `json:"status"`
+	Reason              string                        `json:"reason,omitempty"`
+	Rows                []DeliveryRow                 `json:"rows"`
+	Groups              []DeliveryGroup               `json:"groups,omitempty"`
+	Repair              *DeliveryRepair               `json:"repair,omitempty"`
+	Digest              string                        `json:"digest,omitempty"`
+	Checkout            string                        `json:"checkout"`
+	ObservedCollections map[string]DeliveryCollection `json:"-"`
 }
 
 // ResolveDeliveryMarket follows one unambiguous active region and its effective
@@ -271,7 +297,15 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 		}
 		return out
 	}
-	out.Digest = inventoryDigest([]any{1, to, f})
+	digestVersion := 1
+	for _, observed := range f.Collections {
+		if observed.SourceEvidence != (DeliverySourceEvidence{}) {
+			digestVersion = 2
+			break
+		}
+	}
+	out.Digest = inventoryDigest([]any{digestVersion, to, f})
+	out.ObservedCollections = f.Collections
 	candidates := map[string]string{}
 	originCollections := map[string]DeliveryCollection{}
 	for _, g := range f.Groups {
@@ -336,7 +370,10 @@ func CheckDelivery(d Draft, f DeliveryFacts, to DeliveryDestination) DeliveryChe
 	if out.Status == DeliveryBlocked && canRepair {
 		for id, group := range candidates {
 			c := f.Collections[id]
-			out.Repair = &DeliveryRepair{CollectionID: id, SourceID: c.SourceID, Title: c.Title, Revision: c.Revision}
+			out.Repair = &DeliveryRepair{
+				CollectionID: id, SourceID: c.SourceID, Title: c.Title, Revision: c.Revision,
+				SourceEvidence: c.SourceEvidence, ExpectedMembersDigest: c.ExpectedMembersDigest,
+			}
 			for i := range out.Rows {
 				if out.Rows[i].Status == DeliveryBlocked {
 					out.Rows[i].GroupID = group

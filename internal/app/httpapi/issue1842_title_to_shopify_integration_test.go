@@ -52,7 +52,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed", "own-intake-inventory/delivery-shopify-web", "own-intake-inventory/delivery-shopify-web-lost", "own-intake-inventory/delivery-shopify-web-refused"} {
 		t.Run(fixture, func(t *testing.T) {
 			if fixture == "first-isolated-draft" {
 				t.Run("inventory-confirmed/0", func(t *testing.T) {
@@ -824,6 +824,9 @@ type titleListingStore struct {
 	firstDraft                                             *firstShopifyDraftFixture
 	additions                                              int
 	joined, jobDone, lost, revoked, changed                bool
+	deliveryBindingDigest                                  string
+	deliveryRefused, deliveryShortage                      bool
+	deliveryShippingOff                                    bool
 }
 
 func (s *titleListingStore) Binding(ctx context.Context, scope collection.Scope, storeID, purpose string) (storecenter.ProductMerchantBinding, error) {
@@ -968,10 +971,25 @@ func (s *titleListingStore) Delivery(_ context.Context, _ storecenter.ProductExe
 		Markets:     []shopify.DeliveryMarket{{ID: market, Name: "USA", Countries: []string{"US"}, Shipping: "enabled"}},
 		Groups:      []shopify.DeliveryGroup{{ID: "group", Option: "Standard", Origins: []string{fixtureLocation.ID}, Collections: []string{id}, Rates: []shopify.DeliveryRate{{Currency: "USD", Price: "8", Min: "0"}}}},
 		Collections: map[string]shopify.DeliveryCollection{id: {ID: id, Title: "Toronto", SourceID: "gid://shopify/CollectionConditionsSource/53", CanAdd: !s.joined, Member: s.joined, Revision: "1"}}}
+	if s.deliveryShippingOff {
+		f.Markets[0].Shipping = "disabled"
+	}
+	if s.deliveryBindingDigest != "" {
+		c := f.Collections[id]
+		e := s.deliveryCompletionEvidence()
+		c.SourceEvidence = e
+		if !s.joined {
+			c.SourceEvidence.MembersDigest = collection.Digest([]string{"another product"})
+		}
+		c.ExpectedMembersDigest = e.MembersDigest
+		f.Collections[id] = c
+	}
 	for i, v := range d.Variants {
 		qty := 33
 		if v.SKU == "TRAY-01" {
 			qty = 34
+		} else if s.deliveryShortage && i == 1 {
+			qty = 0
 		}
 		f.Stock = append(f.Stock, shopify.DeliveryStock{Identity: d.InventoryIDs[i], SKU: v.SKU, Available: &qty, Matches: true, Physical: true})
 	}
@@ -992,8 +1010,19 @@ func (s *titleListingStore) Add(context.Context) (wire.DeliveryResponse, error) 
 	if s.lost {
 		return wire.DeliveryResponse{}, errors.New("response lost")
 	}
+	if s.deliveryRefused {
+		return wire.DeliveryResponse{Rejected: true, Digest: collection.Digest("Shopify refused this source update")}, nil
+	}
 	return wire.DeliveryResponse{JobID: "gid://shopify/Job/90", Digest: collection.Digest("response")}, nil
 }
-func (s *titleListingStore) DeliveryMember(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, _ storeapp.ShopifyChannelWindow, product, id, source, job string) bool {
-	return s.jobDone && s.joined && job == "gid://shopify/Job/90" && product == "gid://shopify/Product/55" && id == "gid://shopify/Collection/23" && source == "gid://shopify/CollectionConditionsSource/53"
+func (s *titleListingStore) deliveryCompletionEvidence() shopify.DeliverySourceEvidence {
+	if s.deliveryBindingDigest == "" {
+		return shopify.DeliverySourceEvidence{}
+	}
+	return shopify.DeliverySourceEvidence{BindingDigest: s.deliveryBindingDigest, MembersDigest: collection.Digest([]string{"another product", "gid://shopify/Product/55"})}
+}
+
+func (s *titleListingStore) DeliveryMember(_ context.Context, _ storecenter.ProductExecutionSubject, _ storecenter.ProductMerchantBinding, _ storeapp.ShopifyChannelWindow, product, id, source, job string, evidence shopify.DeliverySourceEvidence) bool {
+	return s.jobDone && s.joined && job == "gid://shopify/Job/90" && product == "gid://shopify/Product/55" &&
+		id == "gid://shopify/Collection/23" && source == "gid://shopify/CollectionConditionsSource/53" && evidence == s.deliveryCompletionEvidence()
 }

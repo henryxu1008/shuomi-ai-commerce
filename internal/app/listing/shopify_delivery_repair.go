@@ -17,7 +17,7 @@ import (
 type deliveryRepairAccess interface {
 	CanRepairDelivery(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, storeapp.ShopifyChannelWindow) bool
 	VerifyDeliveryAddition(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, storeapp.ShopifyChannelWindow, string, shopify.Draft, []string, shopify.DeliveryProof) (storeapp.DeliveryWriter, error)
-	DeliveryMember(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, storeapp.ShopifyChannelWindow, string, string, string, string) bool
+	DeliveryMember(context.Context, storecenter.ProductExecutionSubject, storecenter.ProductMerchantBinding, storeapp.ShopifyChannelWindow, string, string, string, string, shopify.DeliverySourceEvidence) bool
 }
 type deliveryResponses interface {
 	CanPrepareDelivery(context.Context, string, string, string) bool
@@ -34,6 +34,7 @@ type DeliveryProposal struct {
 	Title      string           `json:"title"`
 	Domain     string           `json:"domain"`
 	Collection string           `json:"collection"`
+	frozen     submission.ShopifyRepairPayload
 }
 
 func (in DeliveryAddition) payload(message string) submission.ShopifyRepairPayload {
@@ -114,33 +115,37 @@ func (s *ShopifyChannelPublicationService) deliveryProposal(ctx context.Context,
 		return v, o, w, nil
 	}
 	req := DeliveryAddition{ShopifyChannelInput: ShopifyChannelInput{SourceID: v.SourceID, StoreID: v.StoreID, ReceiptID: v.ReceiptID, ExpiresAt: until, Delivery: v.Check.Proof()}, CollectionID: c.CollectionID, CollectionSourceID: c.SourceID}
-	if !req.Delivery.Valid() || !req.payload(message).Valid() {
+	frozen := req.payload(message)
+	if c.SourceEvidence != (shopify.DeliverySourceEvidence{}) {
+		frozen.CompletionEvidence = shopify.DeliverySourceEvidence{BindingDigest: c.SourceEvidence.BindingDigest, MembersDigest: c.ExpectedMembersDigest}
+	}
+	if !req.Delivery.Valid() || !frozen.Valid() {
 		v.Check.Reason = "collection_details"
 		return v, o, w, nil
 	}
-	req.PreviewHash = repairHash(o, w, until, req.Delivery, req.payload(message))
-	v.Proposal = &DeliveryProposal{Input: req, Title: draft.Title, Domain: w.Domain, Collection: c.Title}
+	req.PreviewHash = repairHash(o, w, until, req.Delivery, frozen)
+	v.Proposal = &DeliveryProposal{Input: req, Title: draft.Title, Domain: w.Domain, Collection: c.Title, frozen: frozen}
 	return v, o, w, nil
 }
 func (s *ShopifyChannelPublicationService) CheckDeliveryAddition(ctx context.Context, scope collection.Scope, message string, in DeliveryAddition) error {
-	_, _, err := s.validateAddition(ctx, scope, message, in)
+	_, _, _, err := s.validateAddition(ctx, scope, message, in)
 	return err
 }
-func (s *ShopifyChannelPublicationService) validateAddition(ctx context.Context, scope collection.Scope, message string, in DeliveryAddition) (shopifyChannelDraft, storeapp.ShopifyChannelWindow, error) {
+func (s *ShopifyChannelPublicationService) validateAddition(ctx context.Context, scope collection.Scope, message string, in DeliveryAddition) (shopifyChannelDraft, storeapp.ShopifyChannelWindow, submission.ShopifyRepairPayload, error) {
 	v, o, w, err := s.deliveryProposal(ctx, scope, message, in.ShopifyChannelInput, in.Delivery.Destination())
 	if err != nil {
-		return o, w, err
+		return o, w, submission.ShopifyRepairPayload{}, err
 	}
 	if v.Proposal == nil || v.Proposal.Input != in {
-		return o, w, record.ErrConflict
+		return o, w, submission.ShopifyRepairPayload{}, record.ErrConflict
 	}
-	return o, w, nil
+	return o, w, v.Proposal.frozen, nil
 }
 func (s *ShopifyChannelPublicationService) ConfirmDeliveryAddition(ctx context.Context, scope collection.Scope, message, key string, in DeliveryAddition) error {
 	if !collection.ValidID(key) {
 		return record.ErrInvalid
 	}
-	o, w, err := s.validateAddition(ctx, scope, message, in)
+	o, w, frozen, err := s.validateAddition(ctx, scope, message, in)
 	if err != nil {
 		return err
 	}
@@ -148,7 +153,7 @@ func (s *ShopifyChannelPublicationService) ConfirmDeliveryAddition(ctx context.C
 	if err != nil {
 		return err
 	}
-	commit, err := submission.PrepareShopifyRepair(ctx, source, o.target, o.receipt, w.Channel.PublicationID, w.Channel.ChannelID, in.PreviewHash, in.ExpiresAt, s.now(), in.Delivery, in.payload(message), key)
+	commit, err := submission.PrepareShopifyRepair(ctx, source, o.target, o.receipt, w.Channel.PublicationID, w.Channel.ChannelID, in.PreviewHash, in.ExpiresAt, s.now(), in.Delivery, frozen, key)
 	if err != nil {
 		return err
 	}
@@ -156,7 +161,7 @@ func (s *ShopifyChannelPublicationService) ConfirmDeliveryAddition(ctx context.C
 	if err != nil {
 		return err
 	}
-	if v.Kind != submission.ShopifyRepairKind || v.ShopifyChannel == nil || v.ShopifyChannel.RequestKey != key || v.ShopifyChannel.Repair != in.payload(message) || v.ShopifyChannel.PreviewHash != in.PreviewHash {
+	if v.Kind != submission.ShopifyRepairKind || v.ShopifyChannel == nil || v.ShopifyChannel.RequestKey != key || v.ShopifyChannel.Repair != frozen || v.ShopifyChannel.PreviewHash != in.PreviewHash {
 		return record.ErrConflict
 	}
 	if err := s.sendAddition(ctx, o, v, w); err != nil {
@@ -259,7 +264,10 @@ func (s *ShopifyChannelPublicationService) DeliveryAdditionResult(ctx context.Co
 		return result, err
 	}
 	p := v.ShopifyChannel
-	if v.Kind != submission.ShopifyRepairKind || p == nil || v.Target != target || v.Binding != o.receipt.Binding || p.Repair != in.payload(message) || p.RequestKey != key || p.DraftReceiptID != in.ReceiptID || p.DraftHash != collection.Digest(o.receipt) || p.PreviewHash != in.PreviewHash || p.Delivery != in.Delivery || !p.ConfirmationUntil.Equal(in.ExpiresAt) {
+	if v.Kind != submission.ShopifyRepairKind || p == nil || v.Target != target || v.Binding != o.receipt.Binding ||
+		p.Repair.MessageID != message || p.Repair.CollectionID != in.CollectionID || p.Repair.SourceID != in.CollectionSourceID ||
+		p.RequestKey != key || p.DraftReceiptID != in.ReceiptID || p.DraftHash != collection.Digest(o.receipt) ||
+		p.PreviewHash != in.PreviewHash || p.Delivery != in.Delivery || !p.ConfirmationUntil.Equal(in.ExpiresAt) {
 		return result, record.ErrConflict
 	}
 	result.State = "pending"
@@ -284,6 +292,14 @@ func (s *ShopifyChannelPublicationService) DeliveryAdditionResult(ctx context.Co
 		return result, nil
 	}
 	if !reconcile {
+		if attempt.Status == submission.ExecutionOutcomeUnknown && p.Repair.CompletionEvidence.Valid() {
+			if repo, ok := s.Resolutions.(deliveryResponses); ok {
+				fact, e := repo.ReadShopifyRepairResponse(ctx, v, attempt.AttemptID, attempt.FenceEpoch)
+				if e == nil && fact.Rejected {
+					result.State = "stopped"
+				}
+			}
+		}
 		return result, nil
 	}
 	repo, ok := s.Resolutions.(deliveryResponses)
@@ -305,9 +321,16 @@ func (s *ShopifyChannelPublicationService) DeliveryAdditionResult(ctx context.Co
 	if err != nil {
 		return result, err
 	}
+	if fact.Rejected {
+		// Shopify responded with a refusal. Keep the original evidence and
+		// retained occupation; do not claim the product was joined or resend.
+		result.State = "stopped"
+		return result, nil
+	}
 	subject := shopifyProductSubject(scope, storecenter.ProductPurposeShopifyChannel)
 	w, err := s.Store.Channel(ctx, subject, v.Binding)
-	if err != nil || w.Channel.PublicationID != p.PublicationID || w.Channel.ChannelID != p.ChannelID || !access.DeliveryMember(ctx, subject, v.Binding, w, p.ProductID, p.Repair.CollectionID, p.Repair.SourceID, fact.JobID) {
+	if err != nil || w.Channel.PublicationID != p.PublicationID || w.Channel.ChannelID != p.ChannelID ||
+		!access.DeliveryMember(ctx, subject, v.Binding, w, p.ProductID, p.Repair.CollectionID, p.Repair.SourceID, fact.JobID, p.Repair.CompletionEvidence) {
 		return result, nil
 	}
 	resolution, err := submission.NewShopifyChannelResolution(v, attempt, submission.ShopifyChannelEvidence{ProductID: p.ProductID, PublicationID: p.PublicationID, Repair: p.Repair, RepairDigest: collection.Digest(fact)})
