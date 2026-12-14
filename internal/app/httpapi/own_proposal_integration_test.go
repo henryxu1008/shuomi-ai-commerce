@@ -18,6 +18,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
@@ -104,6 +105,17 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		return resp.Result(), nil
 	})}
 	require.Nil(t, chat.proposals)
+	rootRuntime := &productAgentApplication{content: parent}
+	originalConfig := parent.config
+	parent.config.ContentImageConfigurationOnly = true
+	parent.config.CurrentTextPolicies = &proposalPolicyReader{}
+	parent.config.ChannelCredentials = selectionChannelSecrets{}
+	production := &AIWorkbenchDependencies{DB: fixture.ownerDB, ChatImages: private, AllowedOrganizationIDs: []string{"B"}, OwnIntakeTrial: &aiworkbench.OwnIntakeTrial{
+		Organization: "B", Connection: profile.ConnectionID, Credential: profile.CredentialVersion}}
+	require.NoError(t, chat.installOwnedIntakeTrial(fixture.ctx, rootRuntime, production, media.ReadOwnIntake))
+	require.NotNil(t, rootRuntime.ownIntakeTrial, "the main catalog uses the root while Chat uses the content runtime")
+	require.Nil(t, parent.ownIntakeTrial)
+	chat.proposals, parent.config = nil, originalConfig
 	wrong := *only
 	wrong.organization = "foreign"
 	require.Error(t, chat.installIntakeProposal(&wrong, media.ReadOwnIntake))
