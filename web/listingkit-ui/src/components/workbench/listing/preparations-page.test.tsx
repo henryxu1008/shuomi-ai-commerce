@@ -9,7 +9,7 @@ vi.mock("@/lib/api/supply-chain", () => ({ listSupplyPreparations: state.prepara
 const preparation = "11111111-1111-4111-8111-111111111111";
 const source = "22222222-2222-4222-8222-222222222222";
 beforeEach(() => {
-  state.context = { user: { id: "actor-a" }, effectiveOrganization: { id: "org-a" } };
+  state.context = { user: { id: "actor-a" }, effectiveOrganization: { id: "org-a" }, permissions: ["workbench.supply.read", "workbench.collection.read"] };
   state.preparation.mockReset().mockResolvedValue({ id: preparation, name: "单件批次", count: 1 });
   state.preparations.mockReset().mockResolvedValue({ items: [{ id: preparation, name: "单件批次", count: 1 }], total: 1 });
   state.sources.mockReset().mockResolvedValue({ items: [{ id: source, preparationId: preparation, source: { productKey: "product-a", version: 1 } }], total: 1 });
@@ -18,11 +18,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it("labels the synthetic original on the local waiting page and keeps it at that stage", async () => {
+  state.context.permissions = ["workbench.supply.read"];
   const productKey = "research-fixture-v1-sample";
   state.sources.mockResolvedValue({ items: [{ id: source, preparationId: preparation, source: { productKey, version: "1" } }], total: 1 });
   state.detail.mockResolvedValue({ source: { source: { productKey, version: "1" }, collectionItemId: source }, product: { title: "合成商品" } });
   render(<PreparationsPage initialPreparation={preparation} completionAvailable />);
   expect(await screen.findByText("合成原件 · 来源版本 1")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "SHEIN 草稿准备" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "创建 / 编辑待补全草稿" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "查看资料" }));
   expect(await screen.findByText("来源：合成原件 · 版本 1")).toBeInTheDocument();
@@ -35,6 +37,7 @@ it("shows four configuration steps before selection without exposing unavailable
   }
   expect(screen.getByRole("button", { name: "预览本次任务" })).toBeDisabled();
   expect(screen.getByLabelText("目标店铺")).toBeDisabled();
+  expect(screen.getByRole("link", { name: "SHEIN 草稿准备" })).toHaveAttribute("href", "/workbench/listing/shein-drafts");
   expect(state.sources).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "选择商品" }));
   expect(await screen.findByRole("dialog", { name: "选择商品批次" })).toBeInTheDocument();
