@@ -34,6 +34,31 @@ func TestAmazonSearchUsesSamePageEvidence(t *testing.T) {
 	require.NoError(t, got[0].Validate())
 }
 
+func TestAmazonSearchUsesFirstValidStructuredTitleForSameASIN(t *testing.T) {
+	const markup = `<div data-component-type="s-search-result" data-asin="%s"><img class="s-image" src="https://m.media-amazon.com/images/I/sample.jpg"></div>`
+	html := fmt.Sprintf(markup, "B000000001") + fmt.Sprintf(markup, "B000000002") + fmt.Sprintf(markup, "B000000003")
+	body, err := json.Marshal(map[string]any{
+		"html": html,
+		"parsed": map[string]any{"results": []map[string]any{
+			{"asin": "B000000001", "title": "  "},
+			{"asin": "B000000001", "title": "Sponsored title", "is_sponsored": true},
+			{"asin": "B000000001", "title": "First usable title", "is_sponsored": nil},
+			{"asin": "B000000001", "title": "Later usable title"},
+			{"asin": "B000000002", "title": strings.Repeat("x", 2001)},
+			{"asin": "B000000002", "title": "Second usable title"},
+			{"asin": "B000000003", "title": "Sponsored only", "is_sponsored": true},
+			{"asin": "B000000004", "title": "Missing original card"},
+		}},
+	})
+	require.NoError(t, err)
+	got := DecodeAmazonFirstPage(body, time.Now().UTC())
+	require.Len(t, got, 2)
+	require.Equal(t, "B000000001", got[0].ASIN)
+	require.Equal(t, "First usable title", got[0].Title)
+	require.Equal(t, "B000000002", got[1].ASIN)
+	require.Equal(t, "Second usable title", got[1].Title)
+}
+
 func TestAmazonSearchPreservesOnlyUnambiguousSameCardUSPrices(t *testing.T) {
 	const image = `<img class="s-image" src="https://m.media-amazon.com/images/I/lamp.jpg">`
 	offer := func(text string) string {
