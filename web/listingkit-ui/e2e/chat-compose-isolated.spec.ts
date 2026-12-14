@@ -14,6 +14,7 @@ test("keeps the conversation readable while composing on desktop and mobile", as
  const id="11111111-1111-4111-8111-111111111111",date="2026-11-18T00:00:00Z";
  const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品整理",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  const messages=[{ID:"22222222-2222-4222-8222-222222222222",ConversationID:id,Sequence:1,Author:"USER",Content:"请核对原商品照片。",CreatedAt:date}];
+ let hasHistory=false;
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname;
   if(url.origin!==origin)return route.abort();
@@ -21,11 +22,30 @@ test("keeps the conversation readable while composing on desktop and mobile", as
   const json=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
   expect(req.method()).toBe("GET");
   if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read","workbench.collection.read","workbench.collection.manage"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
-  if(path===`/api/workbench/chat/conversations/${id}`)return json({conversation,messages,ownProductIntakeAvailable:true,proposals:[],before:""});
+  if(path===`/api/workbench/chat/conversations/${id}`)return json({conversation,messages:hasHistory?messages:[],ownProductIntakeAvailable:true,proposals:[],before:""});
   return json({code:"NOT_FOUND"},404);
  });
  await page.goto("/workbench/ai/chat/"+id);
  const input=page.getByRole("textbox",{name:"需求",exact:true});
+ const examples=page.getByRole("group",{name:"选用示例填入输入框"});
+ for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+  await page.setViewportSize(viewport);
+  await expect(input).toBeEnabled();
+  await expect(examples.getByRole("button")).toHaveCount(3);
+  const emptyInput=(await input.boundingBox())!;
+  expect(emptyInput.height).toBeGreaterThan(52);
+  expect((await examples.boundingBox())!.y).toBeGreaterThan(emptyInput.y+emptyInput.height);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await examples.getByRole("button",{name:/^整理商品内容/}).click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(/把这个商品的描述和卖点整理成英文/);
+  await expect(examples).toHaveCount(0);
+  await input.clear();
+  await expect(examples).toBeVisible();
+ }
+ hasHistory=true;
+ await page.reload();
+ await expect(examples).toHaveCount(0);
  const shortcuts=page.getByRole("group",{name:"常用操作",exact:true});
  const navigation=page.getByRole("navigation",{name:"会话视图",exact:true});
  await expect(navigation.getByRole("link",{name:"返回最近会话"})).toHaveAttribute("href","/workbench/ai/chat/recent");

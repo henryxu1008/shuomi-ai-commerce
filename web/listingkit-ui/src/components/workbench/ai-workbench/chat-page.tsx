@@ -18,7 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConsolePage, ConsoleState, ConsoleToolbar } from "../console/console-page";
 import { ChatPublicSearch } from "./chat-public-search";
 import { ModelServicesLink } from "../account/model-services-link";
-import { ChatComposeWorkspace, ChatGreeting } from "./chat-introduction";
+import { ChatComposeWorkspace, ChatGreeting, ChatPromptExamples } from "./chat-introduction";
 import { ChatVoiceInput } from "./chat-voice-input";
 import {ChatHistoryImage,ChatImagePicker,imageQuestionFits,imageQuestionLengthNotice,useChatImageDraft} from "./chat-image-draft";
 import { requestAIWorkbench, type AIScope, AIWorkbenchError } from "@/lib/api/ai-workbench";
@@ -424,7 +424,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
     {mode === "new" ? <ChatComposeWorkspace userId={scope.userId} directCompose={directCompose} canUse={canUse}
         navigation={viewNavigation} workModes={workModes} workModeLabel={projectLaunch ? "执行项目任务" : undefined}
         examples={planningProject ? projectPlanExamples.map(item=>({...item,prompt:item.requirement})) : undefined}
-        onExample={canUse && directCompose && !hasProductPhotos && !creating && !createIntent && !projectSaveLocked && !projectLaunch && !visibleSkill && !creatorSelected && !library.launch && !voiceActive && (!compose || planningProject) && draftReady === draftKey ? prompt=>{updateCompose(prompt);composeInput.current?.focus();} : undefined}
+        onExample={canUse && directCompose && !hasProductPhotos && !creating && !createIntent && !projectSaveLocked && !projectLaunch && !visibleSkill && !creatorSelected && !library.launch && !voiceActive && (!compose.trim() || planningProject) && draftReady === draftKey ? prompt=>{updateCompose(prompt);composeInput.current?.focus();} : undefined}
         createAction={canUse ? directCompose ? <>
         <label className={styles.composeLabel}><span className={styles.visuallyHidden}>{planningProject?"项目需求":"需求"}</span><Textarea ref={composeInput} rows={4} value={createIntent?.draft ?? compose}
           onPaste={questionPaste?composeImages.paste:event=>{
@@ -1287,6 +1287,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !projectTask&&!resourcesLocked&&!photoLocked&&!photosBusy&&!reviewLocked&&!checkingProduct&&!skillAuthoringSelected&&!textSkill&&
     !library.launch&&!templateId&&!knowledgeBaseId&&draftHydrated&&!draftSaveError&&!messageRecoveryError&&
     historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!verificationConfirmationOnly;
+  const showWelcomeExamples = welcome && canReadProducts && canChooseSaved && !content.trim() && !deferredDraft;
   const plannedContentAvailable=canPlan&&execution.aiWorkbenchExecutionReadiness==="AVAILABLE";
   const canPrepareTitle=directContentAvailable||plannedContentAvailable;
   const canPrepareDescription=nativeDescriptionAvailable||plannedContentAvailable;
@@ -1520,7 +1521,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       ) : null}
       {!contentTasks&&canPlan?<div className={styles.formGrid}><fieldset disabled={pending||Boolean(pendingMessage)}><legend>选择商品</legend><CollectionPicker authorizationKey={authorizationKey} scope={scope} kind="product" disabled={pending||Boolean(pendingMessage)} isEligible={item=>item.source.kind==="acquisition"&&isAcquisitionUUID(item.source.operationId??"")} emptyMessage="当前页没有可用于标题任务的采集商品。" onSelect={item=>{setOperationId(item.source.operationId??"");setSelectedProductName(item.title||"未命名商品")}}/>{operationId?<p>已选择：{selectedProductName||"已保存商品"}</p>:<p>请选择已保存的采集商品。</p>}</fieldset>
         <label>目标平台<Select disabled={Boolean(pendingMessage)} value={platform} onChange={e => setPlatform(e.target.value as typeof platform)}><option value="shein">SHEIN</option><option value="temu">Temu</option><option value="amazon">Amazon</option></Select></label></div>:null}
-      <label className={styles.promptLabel}><span className={docked?styles.visuallyHidden:undefined}>需求</span><Textarea ref={composerInput} disabled={Boolean(pendingMessage)||Boolean(conversationImages.pending)||conversationImages.recoveryBlocked||conversationImages.busy||!draftHydrated||projectAvailable&&awaitingConfirm} rows={docked?1:4} value={conversationImages.pending?.content??content}
+      <label className={styles.promptLabel}><span className={docked?styles.visuallyHidden:undefined}>需求</span><Textarea ref={composerInput} disabled={Boolean(pendingMessage)||Boolean(conversationImages.pending)||conversationImages.recoveryBlocked||conversationImages.busy||!draftHydrated||projectAvailable&&awaitingConfirm} rows={docked&&!welcome?1:4} value={conversationImages.pending?.content??content}
         onPaste={privateInput?conversationImages.paste:event=>{
           if(event.clipboardData.files.length){event.preventDefault();if(canAddPhotos)photos.add(event.clipboardData.files)}
         }}
@@ -1571,6 +1572,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {!docked&&<span className={styles.billing}>{modelUsageNotice}</span>}</Card> : current.Archived ? <ConsoleState kind="unavailable" title="会话已归档">已保存的任务仍可从任务中心查看。</ConsoleState> :
       <>{inListing && canUse && !current.Archived ? null : <ConsoleState kind="unavailable" title={canWorkOnProducts ? "智能对话暂不可用" : "只读会话"}><p>{canWorkOnProducts ? canSaveIntake ? "仍可在本会话添加自有商品，填写资料并保存。" : "仍可在本会话核对商品刊登资料。" : canUse ? planningStatus(planningReadiness) : "当前企业没有发送或确认权限，可查看已有对话和提案。"}</p>{canUse&&!canPlan&&<ModelServicesLink category="text"/>}</ConsoleState>}{content ? <label className={styles.promptLabel}>保留的需求<Textarea rows={4} value={content} readOnly /></label> : null}</>}
     {docked&&shortcuts&&<div className={styles.quickTools} role="group" aria-label="常用操作" data-photos={photoShortcut||undefined}>{shortcuts}</div>}
+    {showWelcomeExamples&&<ChatPromptExamples onExample={prompt=>{
+      updateConversationDraft(prompt);
+      composerInput.current?.focus();
+    }}/>}
     {!draftHydrated && draftSaveError ? <Button type="button" variant="outline" onClick={()=>setDraftRetry(value=>value+1)}>重新读取草稿</Button> : null}
     {deferredDraft ? <Card className={styles.composer}><h2>另有保留的需求</h2><p>{deferredDraft.text}</p><Button type="button" variant="outline" disabled={pending || !!pendingMessage || hasRecoveredRevision || !!content.trim() || !canUse || !canPlan && !(canRoute && current.businessScope?.kind === "general")} onClick={()=>{try{const existing=readLocalDraft(sessionStorage.getItem(conversationDraftKey(scope,id)));if(!existing || existing.id!==deferredDraft.id)throw new Error("draft changed");const prior=activeDraft.current;if(prior?.slot==="resolved"){const old=readLocalDraft(sessionStorage.getItem(resolvedDraftKey(scope,id)));if(old?.id===prior.id && old.text==="")sessionStorage.removeItem(resolvedDraftKey(scope,id));}activeDraft.current={id:existing.id,slot:"handoff"};setContent(existing.text);setClarifySkillPurpose(!!existing.clarifySkillPurpose);setCreatorSelected(!!existing.clarifySkillPurpose);setRevisionContext(existing.skillRevision);setHasRecoveredRevision(Boolean(existing.skillRevision));setDeferredDraft(null);}catch{setDraftSaveError("无法读取保留的需求，请检查浏览器存储。");}}}>使用保留的需求</Button></Card> : null}
     </>}

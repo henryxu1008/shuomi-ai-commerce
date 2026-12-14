@@ -33,8 +33,23 @@ export function ChatGreeting({ children, titleId }: { children?: ReactNode; titl
   </div>;
 }
 
+export function ChatPromptExamples({ onExample, examples = contentExamples }: {
+  onExample: (prompt: string) => void;
+  examples?: typeof contentExamples;
+}) {
+  return <div className={styles.promptExamples} role="group" aria-label="选用示例填入输入框">
+    {examples.map((example, index) => {
+      const Icon = exampleIcons[index % exampleIcons.length];
+      return <button key={example.title} type="button" onClick={() => onExample(example.prompt)}>
+        <Icon aria-hidden="true"/><span><strong>{example.title}</strong><small>{example.description}</small></span>
+        <ArrowUpRight aria-hidden="true"/>
+      </button>;
+    })}
+  </div>;
+}
+
 export function ChatComposeWorkspace({
-  createAction, directCompose, canUse, userId, navigation, workModes, workModeLabel = "创建会话", onExample, examples = contentExamples,
+  createAction, directCompose, canUse, userId, navigation, workModes, workModeLabel = "创建会话", onExample, examples,
 }: {
   createAction: ReactNode;
   directCompose: boolean;
@@ -71,15 +86,7 @@ export function ChatComposeWorkspace({
         <div className={directCompose ? styles.composePanel : styles.createAction}>{createAction}</div>
         {canUse && <aside id="chat-work-modes" aria-label="工作方式与示例" className={styles.composeSide} hidden={expanded}>
           {workModes ?? <span className={styles.visuallyHidden}>{workModeLabel}</span>}
-          {onExample && <div className={styles.promptExamples} role="group" aria-label="选用示例填入输入框">
-            {examples.map((example, index) => {
-              const Icon = exampleIcons[index % exampleIcons.length];
-              return <button key={example.title} type="button" onClick={() => onExample(example.prompt)}>
-                <Icon aria-hidden="true"/><span><strong>{example.title}</strong><small>{example.description}</small></span>
-                <ArrowUpRight aria-hidden="true"/>
-              </button>;
-            })}
-          </div>}
+          {onExample && <ChatPromptExamples examples={examples} onExample={onExample}/>}
         </aside>}
       </div>
     </section>

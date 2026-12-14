@@ -429,6 +429,27 @@ it("keeps store actions inside the store picker when the docked input is empty o
  expect(fixture.request.mock.calls.some(([input])=>input.method==="POST")).toBe(false);
 });
 
+it("offers the new-chat examples in an empty conversation and only fills the existing draft", async () => {
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ fixture.context.permissions.push("workbench.collection.read");
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockImplementation(async ({route})=>{
+  if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:""};
+  throw new Error("unexpected operation");
+ });
+ render(tree());
+ const input=await screen.findByRole("textbox",{name:"需求"});
+ const examples=await screen.findByRole("group",{name:"选用示例填入输入框"});
+ expect(within(examples).getAllByRole("button")).toHaveLength(3);
+ fireEvent.click(within(examples).getByRole("button",{name:/^整理商品内容/}));
+ expect(input).toHaveFocus();
+ expect((input as HTMLTextAreaElement).value).toContain("把这个商品的描述和卖点整理成英文");
+ expect(screen.queryByRole("group",{name:"选用示例填入输入框"})).toBeNull();
+ fireEvent.change(input,{target:{value:""}});
+ expect(screen.getByRole("group",{name:"选用示例填入输入框"})).toBeVisible();
+ expect(fixture.request.mock.calls.some(([request])=>request.method==="POST")).toBe(false);
+});
+
 async function openOverviewPicker() {
  fireEvent.click(await screen.findByRole("button",{name:/^选择店铺$/}));
 }
