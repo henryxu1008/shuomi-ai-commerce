@@ -82,11 +82,11 @@ func TestPlainReplyHTTP(t *testing.T) {
 			require.EqualValues(t, 30, usage.TotalTokens)
 			require.Equal(t, cmd.InputHash, usage.InputHash)
 			call("GET", workbenchChatBase+"/"+uuid.NewString()+"/plain-replies/"+key, "", "", 404)
-			noAccess := app.plainReplyOrganizationID
+			originalOrg := app.plainReplyOrganizationID
 			app.plainReplyOrganizationID = "A"
 			require.Contains(t, string(call("GET", path, "", "", 200)), `"plainReplyAvailable":false`)
-			call("POST", path+"/messages", uuid.NewString(), text, 400)
-			app.plainReplyOrganizationID = noAccess
+			require.JSONEq(t, `{"code":"PLAIN_REPLY_UNAVAILABLE","messageAccepted":false}`, string(call("POST", path+"/messages", uuid.NewString(), text, 409)))
+			app.plainReplyOrganizationID = originalOrg
 			require.EqualValues(t, 1, calls.Load())
 		},
 	})

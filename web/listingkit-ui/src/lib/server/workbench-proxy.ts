@@ -1377,7 +1377,7 @@ export async function buildWorkbenchBrowserResponse(
     const standard = parseWorkbenchErrorEnvelopePayload(payload);
     const code = typeof payload.code === "string" ? payload.code : standard.success ? standard.data.code : "";
     const statuses: Record<string, number> = { INVALID_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404,
-      IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, PROJECT_STEP_NOT_AVAILABLE: 409, STORAGE_LIMIT_EXCEEDED: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
+      IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, PROJECT_STEP_NOT_AVAILABLE: 409, STORAGE_LIMIT_EXCEEDED: 409, PLAIN_REPLY_UNAVAILABLE: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
       CONVERSATION_ARCHIVED: 409, MANUAL_REVIEW_REQUIRED:409,SCHEDULE_COMMAND_REJECTED:409, TASK_OUTCOME_UNKNOWN: 503, DEPENDENCY_UNAVAILABLE: 503,
       AUTHENTICATION_REQUIRED: 401, ORGANIZATION_SELECTION_REQUIRED: 409, ORGANIZATION_ACCESS_DENIED: 403,
       ORGANIZATION_ACCESS_REVOKED: 403, ORGANIZATION_SUSPENDED: 403, PERMISSION_DENIED: 403,
@@ -1417,7 +1417,7 @@ export async function buildWorkbenchBrowserResponse(
         {status: response.status, headers: response.headers});
     }
     const messageRejected = contract === "ai-message" &&
-      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE", "CONTENT_POINTS_INSUFFICIENT", "CONTENT_QUOTE_LIMIT"].includes(code);
+      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "PLAIN_REPLY_UNAVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE", "CONTENT_POINTS_INSUFFICIENT", "CONTENT_QUOTE_LIMIT"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
     const imageCapacityRejected = contract === "ai-image-question-submit" && ["STORAGE_LIMIT_EXCEEDED", "CONTENT_QUOTE_LIMIT"].includes(code);
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {

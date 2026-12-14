@@ -258,6 +258,8 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "IDEMPOTENCY_CONFLICT"
 	case errors.Is(err, aiworkbench.ErrProposalStale), errors.Is(err, agentconfig.ErrChanged), errors.Is(err, agentconfig.ErrRevision), errors.Is(err, knowledge.ErrSelectionChanged):
 		status, code = http.StatusConflict, "PROPOSAL_STALE"
+	case messageRejected && errors.Is(err, errPlainReplyUnavailable):
+		status, code = http.StatusConflict, "PLAIN_REPLY_UNAVAILABLE"
 	case errors.Is(err, aiworkbench.ErrTextSkillInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "TEXT_SKILL_INPUT_LIMIT"
 	case errors.Is(err, canonicalinspect.ErrProjectionTooLarge):

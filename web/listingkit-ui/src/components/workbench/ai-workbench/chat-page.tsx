@@ -124,6 +124,7 @@ const stateText: Record<string, string> = {
   FORBIDDEN: "当前企业或权限已变化，请重新加载。",
   CONVERSATION_ARCHIVED: "该会话已归档，不能继续发送消息。",
   TEXT_SKILL_INPUT_LIMIT: "技能规则和这段文字合计超过了当前模型的输入上限。请缩短文字或分段发送，原文已保留。",
+  PLAIN_REPLY_UNAVAILABLE: "这条消息尚未发送。请检查企业的模型连接，输入的文字已保留。",
   TEXT_SKILL_UNAVAILABLE: "该技能已不可用，请重新选择。输入的文字已保留。",
 };
 const revisionTooLong = "技能草稿太长。请缩短正文或 Python 代码后再让 Chat 修改。需求已保留。";

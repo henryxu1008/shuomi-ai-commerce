@@ -14,6 +14,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 )
 
+var errPlainReplyUnavailable = errors.New("ordinary reply connection unavailable")
+
 const plainReplySystem = "You are 硕米, a conversational assistant. Answer the current message directly, in the user's language, as concise text or Markdown. You have no tools, history, store access or business data. Never claim to have taken an action. For requests needing a business action, guide the user to select the appropriate product or action in Chat."
 
 func (a *aiWorkbenchApplication) plainReplyEnabled(org string) bool {
@@ -35,7 +37,10 @@ func preparePlainReply(scope aiworkbench.Scope, member, invocation, content stri
 
 func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
 	a := p.workbench
-	if !a.plainReplyEnabled(scope.OrganizationID) || !input.ValidSelection() || input.PlainReply != aiworkbench.PlainReplyVersion || c.BusinessScope == nil || c.BusinessScope.Kind != "general" || c.BusinessScope.TrialQuoteOnly {
+	if !a.plainReplyEnabled(scope.OrganizationID) {
+		return nil, errPlainReplyUnavailable
+	}
+	if !input.ValidSelection() || input.PlainReply != aiworkbench.PlainReplyVersion || c.BusinessScope == nil || c.BusinessScope.Kind != "general" || c.BusinessScope.TrialQuoteOnly {
 		return nil, aiworkbench.ErrInvalid
 	}
 	fresh, conversation, member, err := a.checkGeneralConversation(ctx, scope, c.ID, authz.PermissionWorkbenchChatUse, false)
@@ -48,7 +53,7 @@ func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbenc
 	}
 	route, err := p.routes.Resolve(fresh, plainReplyRoute(scope.OrganizationID))
 	if err != nil {
-		return nil, aiworkbench.ErrUnavailable
+		return nil, errPlainReplyUnavailable
 	}
 	budget := textTaskBudget(p.agent.config.Limits, route.Profile)
 	budget.ModelCalls = min(1, budget.ModelCalls)
@@ -56,7 +61,7 @@ func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbenc
 		Budget: aicapability.MiniTextBudget(route.Profile, budget.Tokens, budget.CostMicros, budget.ModelCalls, 0)}
 	raw, err := snapshot.Encode()
 	if err != nil {
-		return nil, aiworkbench.ErrUnavailable
+		return nil, errPlainReplyUnavailable
 	}
 	return func(history []aiworkbench.Message, invocation string) (aiworkbench.PreparedPlan, error) {
 		if len(history) != 1 || history[0].Author != aiworkbench.AuthorUser || history[0].Content != input.Content || history[0].ConversationID != c.ID {
