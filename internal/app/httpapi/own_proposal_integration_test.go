@@ -270,6 +270,9 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	secondKey := uuid.NewString()
 	invalid := post(secondKey, claim, 200)
 	require.Equal(t, "invalid", invalid.Outcome)
+	var rejection string
+	require.NoError(t, fixture.ownerDB.Raw("SELECT convert_from(payload,'UTF8')::jsonb->'State'->'Unresolved'->>0 FROM product_agent_runs WHERE request_key=?", secondKey).Scan(&rejection).Error)
+	require.Equal(t, &intake.ValidationIssue{Field: "candidate", Code: "image_reference"}, intake.IssueFromToken(rejection))
 	require.Equal(t, invalid, read().Draft)
 	require.Equal(t, invalid, post(secondKey, claim, 200))
 	require.Nil(t, invalid.Proposal)

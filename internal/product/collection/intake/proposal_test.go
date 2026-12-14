@@ -8,6 +8,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestProposalValidationReasonsDoNotIncludeProviderText(t *testing.T) {
+	input := Materials{Photos: []string{strings.Repeat("a", 64)}}
+	for _, tc := range []struct{ raw, code string }{
+		{"not JSON with private text", "invalid_json"},
+		{`{"secretProviderField":"private text"}`, "invalid_schema"},
+		{`{"photos":[]}`, "image_reference"},
+	} {
+		_, err := DecodeProposal([]byte(tc.raw), input)
+		require.ErrorIs(t, err, ErrInvalid)
+		var issue ValidationIssue
+		require.ErrorAs(t, err, &issue)
+		require.Equal(t, tc.code, issue.Code)
+		require.NotContains(t, IssueToken(err), "private text")
+	}
+}
+
 func TestProposalTracksPhotoPurposeAndEvidence(t *testing.T) {
 	ids := []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)}
 	ref := strings.Repeat("d", 64)

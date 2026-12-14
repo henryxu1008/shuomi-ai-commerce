@@ -23,7 +23,7 @@ func (e ValidationIssue) valid() bool {
 		return false
 	}
 	switch e.Code {
-	case "invalid_json", "invalid_schema", "invalid_value", "empty_candidate", "source_evidence", "duplicate_variant", "duplicate_sku", "price_evidence", "stock_evidence", "image_reference":
+	case "invalid_json", "invalid_schema", "provider_response", "invalid_value", "empty_candidate", "source_evidence", "duplicate_variant", "duplicate_sku", "price_evidence", "stock_evidence", "image_reference":
 		return true
 	}
 	return false
