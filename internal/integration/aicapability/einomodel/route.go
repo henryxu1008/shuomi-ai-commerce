@@ -259,6 +259,12 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
 	case AdapterOpenAICompatible:
+		if policy.Profile.IntakeProposalProfile() && (r.current == nil || policy.CredentialOwner != "" ||
+			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel ||
+			m.BaseURL != credential.OfficialOpenAIBaseURL || m.Region != "global" ||
+			!ValidRouteProfile(policy.Profile, input.Operation)) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
 		if policy.Profile.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy &&
 			(r.current == nil || owner != credential.PlatformOwner || credential.BailianResponsesBaseURL(m.BaseURL) != m.BaseURL ||
 				m.Provider != credential.BailianResponsesProvider || m.Channel != credential.BailianResponsesChannel ||

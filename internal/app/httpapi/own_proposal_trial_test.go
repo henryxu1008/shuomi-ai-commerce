@@ -27,7 +27,7 @@ func TestOwnIntakeTrialQualifiesOnlyThePinnedEnterpriseConnection(t *testing.T) 
 	const reference = "channel-credential-v1:fixture"
 	endpoint := governed.EndpointIdentityDigest(governed.TitlePilotOpenAIEndpoint)
 	reader := &proposalPolicyReader{policy: governed.RoutePolicy{
-		Profile:                   aicapability.ModelProfile{ConnectionID: connection, ProviderID: "openai", AdapterKind: "openai-compatible", BillingMode: aicapability.ModelUsageOnly},
+		Profile:                   aicapability.ModelProfile{ConnectionID: connection, ProviderID: "openai", AdapterKind: "openai-compatible", BillingMode: aicapability.ModelUsageOnly, AdapterPolicyVersion: governed.OpenAIMiniTextAdapterPolicy, UsageMappingVersion: "openai-text-v1"},
 		AdmittedCredentialVersion: reference, AdmittedEndpointIdentityDigest: endpoint,
 	}}
 	route := ownedProposalRoute{trial: aiworkbench.OwnIntakeTrial{Organization: org, Connection: connection, Credential: reference}, current: reader}
@@ -54,6 +54,11 @@ func TestOwnIntakeTrialQualifiesOnlyThePinnedEnterpriseConnection(t *testing.T) 
 	reader.policy.Profile.ConnectionID = "different"
 	_, err = route.ReadPolicy(t.Context(), key)
 	require.Error(t, err)
+	reader.policy = prior
+	reader.policy.Profile.AdapterPolicyVersion = governed.RegisteredCompatibleMiniPolicy
+	reader.policy.Profile.UsageMappingVersion = aicapability.ReferenceTextTotalsV1
+	_, err = route.ReadPolicy(t.Context(), key)
+	require.Error(t, err, "a compatible registration with the official endpoint is still a different channel")
 	reader.policy = prior
 	reader.policy.CredentialOwner = "platform"
 	_, err = route.ReadPolicy(t.Context(), key)
