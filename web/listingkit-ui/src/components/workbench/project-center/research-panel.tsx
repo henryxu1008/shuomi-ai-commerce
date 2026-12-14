@@ -20,6 +20,7 @@ import {SheinUSTrialPanel} from "./shein-us-trial-panel";
 import {ResearchSupplierReview} from "./research-supplier-review";
 import {ResearchAssessments} from "./research-assessments";
 import type {AssessmentRef} from "@/lib/contracts/research-assessment";
+import {availableDataServiceEntries} from "@/lib/workbench/console-navigation";
 import {researchStep} from "@/lib/workbench/research-navigation";
 import styles from "./research-panel.module.css";
 import type {ResearchInspection} from "@/lib/contracts/research-analysis";
@@ -44,6 +45,9 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
  const canRead=context.permissions.includes("workbench.collection.read");
  const canWrite=!archived&&context.permissions.includes("workbench.project.manage")&&canRead&&
   (!special||!!active&&!active.transfer?.dispatched);
+ const canOpenMarket=!showResearchFixture && availableDataServiceEntries({
+  dataServicesAvailable:context.dataServicesAvailable, permissions:context.permissions,
+ }).market;
  const transferFlight=useRef<AbortController|null>(null);
  useEffect(()=>()=>transferFlight.current?.abort(),[]);
  useEffect(()=>{
@@ -140,12 +144,19 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
  {archived?<p role="status">项目已归档，研究记录只读。</p>:null}
  {view==="research" && store && scopeKey && canWrite && researchHandoffAllowed(context.permissions)?
   <ResearchOpportunity scope={scope} scopeKey={scopeKey} projectId={projectId} store={store} draft={bound} selected={selected} after={after}
-   showResearchFixture={showResearchFixture} showResearchPaginationFixture={showResearchPaginationFixture} canStartQuery={!showResearchFixture&&context.permissions.includes("workbench.data-market.use")} blocked={locked||!!error||incomplete} onJobChange={()=>{setChosen([]);setCompare(false);}}/>:null}
+   showResearchFixture={showResearchFixture} showResearchPaginationFixture={showResearchPaginationFixture} canStartQuery={canOpenMarket} blocked={locked||!!error||incomplete} onJobChange={()=>{setChosen([]);setCompare(false);}}/>:null}
  {active && opportunityInspection?<ConfirmedOpportunity draft={active} inspection={opportunityInspection}/>:null}
  {pending.error?<p role="alert">本次操作记录暂时无法读取，请检查浏览器设置后刷新。</p>:null}
  {pending.command?<Card className={styles.section}><p>上一次操作还没有确认结果。</p><div className={styles.actions}><Button disabled={busy} onClick={()=>void lookup()}>查询操作结果</Button>{absent&&canWrite?<Button variant="outline" disabled={busy} onClick={()=>void submit(pending.command!.body,pending.command)}>按原内容重试</Button>:null}</div></Card>:null}
  {error?<p role="alert">{error}</p>:null}
- {view!=="selection"?<Card id="research-sources" tabIndex={-1} className={styles.section}><div className={styles.heading}><div><h3>收集与整理资料</h3><p>把已保存的 Amazon 商品资料或 SHEIN 美国站商品卡片添加到项目。SHEIN 卡片可查看和切换资料。</p></div><div className={styles.actions}><Button variant="outline" asChild><Link href="/workbench/data/market" prefetch={false}>去收集资料</Link></Button>{canWrite?<Button disabled={locked} onClick={()=>setPicker(v=>!v)}>添加已有商品资料</Button>:null}</div></div>{picker?<CollectionPicker scope={scope} kind="product" productLayout="grid" authorizationKey={JSON.stringify([projectId,context.permissions])} disabled={locked} isEligible={item=>(item.source.kind==="amazon_data"||item.source.kind==="shein_us_data")&&!unsupported.includes(item.id)} emptyMessage="这页还没有可添加的商品资料。" onSelect={item=>void submit({action:"link",selections:[selectionOf(item)]},null)}/>:null}
+ {view!=="selection"?<Card id="research-sources" tabIndex={-1} className={styles.section}><div className={styles.heading}><div><h3>收集与整理资料</h3><p>把已保存的 Amazon 商品资料或 SHEIN 美国站商品卡片添加到项目。SHEIN 卡片可查看和切换资料。</p></div><div className={styles.actions}>
+  {canOpenMarket?<Button variant="outline" asChild><Link href="/workbench/data/market" prefetch={false}>去收集资料</Link></Button>:null}
+  {canWrite?<Button disabled={locked} onClick={()=>setPicker(v=>!v)}>添加已有商品资料</Button>:null}</div></div>
+  {canWrite&&!canOpenMarket&&!showResearchFixture?<p>
+   {context.dataServicesAvailable?"当前账号没有访问数据市场的权限。":"数据市场暂未启用。"}
+   仍可添加已保存的商品资料。<Link href="/workbench/data" prefetch={false} className="underline">查看数据服务</Link>
+  </p>:null}
+  {picker?<CollectionPicker scope={scope} kind="product" productLayout="grid" authorizationKey={JSON.stringify([projectId,context.permissions])} disabled={locked} isEligible={item=>(item.source.kind==="amazon_data"||item.source.kind==="shein_us_data")&&!unsupported.includes(item.id)} emptyMessage="这页还没有可添加的商品资料。" onSelect={item=>void submit({action:"link",selections:[selectionOf(item)]},null)}/>:null}
  {view==="research"&&showSheinTrial&&canRead&&context.permissions.includes("workbench.data-market.use")?<SheinUSTrialPanel key={JSON.stringify([scope,projectId])} scope={scope} projectId={projectId} canWrite={canWrite}/>:null}</Card>:null}
  {!special?<Card id="research-evidence" tabIndex={-1} className={styles.section}><div className={styles.heading}><div><h3>已收集的商品</h3><p>这里展示已收集的商品资料。销量、市场需求、利润或合规情况尚未核实，不能据此下结论。</p></div><span>{chosen.length} / 5 项已选</span></div>
  {!canRead?<p>当前身份没有商品资料查看权限。</p>:loading?<p role="status">正在加载商品资料…</p>:!items.length&&!error?<p>还没有添加商品资料。</p>:null}

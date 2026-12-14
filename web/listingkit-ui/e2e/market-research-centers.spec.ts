@@ -33,7 +33,7 @@ test("the four native pages share a project and preserve evidence through analys
  const value=await encode({secret,salt:name,maxAge:3600,token:{accessToken:"synthetic-ui-access",expiresAt:Math.floor(Date.now()/1000)+3600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
  await context.addCookies([{name,value,url:origin,httpOnly:true,sameSite:"Lax"}]);
  await page.addInitScript(()=>localStorage.setItem("listingkit-theme","light"));
- const permissions=["workbench.project.read","workbench.project.manage","workbench.collection.read","workbench.agent.use","local_agent.write","workbench.agent.configure"];
+ const permissions=["workbench.project.read","workbench.project.manage","workbench.collection.read","workbench.collection.manage","workbench.data-market.use","workbench.agent.use","local_agent.write","workbench.agent.configure"];
  const currentProject={id:project,title:"美国站桌面收纳研究",goal:"核对美国站桌面收纳盒的保存样本、页面报价和规格缺项，再决定哪些候选值得测试。",kind:"PRODUCT_RESEARCH",dueDate:"",revision:1,archived:false,createdAt:at,updatedAt:at,storeScope:false,references:[],taskTotal:0,taskCompleted:0,taskPending:0,taskSummaryAvailable:true};
  const candidates=ids.map((id,n)=>({id,revision:1,state:"TO_RESEARCH",selectedLinkId:id,evidenceDigest:hash,evidence:[],history:[] as unknown[],observation:{title:n?"模块化桌面收纳盒":"双层桌面文件收纳架",batchId:project,site:"us",asin:n?"B000000002":"B000000001",sourceUrl:"https://www.amazon.com/dp/"+(n?"B000000002":"B000000001"),capturedAt:at,parserVersion:"amazon-v1",currency:n?undefined:"USD",price:n?undefined:19.99,priceBasis:n?undefined:"displayed_listing_offer",missing:n?["rating","review_count","price","currency"]:["rating","review_count"],query:{mode:"keyword",keyword:"desk organizer",asinCount:0,limit:2,fields:["title","price"]},ref:{selection:{itemId:id,revision:1,publicationId:id,version:"1"},source:{kind:"amazon_data",productKey:id,publicationId:id,operationId:id,version:"1"},jobId,checksum:hash},item:{id,batchId:project,revision:1,title:n?"模块化桌面收纳盒":"双层桌面文件收纳架",createdAt:at,thumbnailUrl:n===0?savedThumbnail:undefined,source:{kind:"amazon_data",productKey:id,publicationId:id,operationId:id,version:"1"}}}}));
  const inspection={version:"market-research-inspection-v1",projectId:project,candidates:candidates.map((c,n)=>({ref:{ItemID:c.id,ItemRevision:"1",ProductKey:c.id,CatalogVersion:"1",PublicationID:c.id},research:{CandidateID:c.id,CandidateRevision:String(c.revision),SelectedLinkID:c.id,EvidenceDigest:hash},observation:{site:"us",asin:c.observation.asin,capturedAt:at,parserVersion:"amazon-v1",checksum:hash,query:c.observation.query,currency:c.observation.currency,price:c.observation.price,priceBasis:c.observation.priceBasis},facts:[{id:"fact:"+(n?"b":"a").repeat(64),path:"title",value:c.observation.title}],missing:["sales","market_demand","shipping","landed_cost","observation.availability",...(n?["observation.price"]:[])],warnings:["SAVED_OBSERVATIONS_ONLY"]})),summary:{selected:2,unpriced:1,prices:[{currency:"USD",basis:"displayed_listing_offer",count:1,minimum:19.99,maximum:19.99}]}};
@@ -89,6 +89,14 @@ test("the four native pages share a project and preserve evidence through analys
  }
  const evidence=page.getByRole("group",{name:"已收集的商品"});
  const evidenceCards=evidence.getByRole("article");
+ const marketEntries=page.locator('a[href="/workbench/data/market"]');
+ if(process.env.LISTINGKIT_DATA_SERVICES_ENABLED==="true"){
+  await expect(marketEntries).toHaveCount(2);
+  await expect(page.locator('#research-sources a[href="/workbench/data"]')).toHaveCount(0);
+ }else{
+  await expect(marketEntries).toHaveCount(0);
+  await expect(page.locator('#research-sources a[href="/workbench/data"]')).toBeVisible();
+ }
  const querySelect=page.getByRole("combobox",{name:"本次查询"});
  await expect(querySelect.getByRole("option",{name:/desk organizer/})).toBeAttached();
  const screenshotStyle="nextjs-portal { visibility: hidden; }";
