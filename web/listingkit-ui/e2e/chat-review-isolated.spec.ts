@@ -289,7 +289,7 @@ for (const width of [1440,390]) {
   });
 }
 
-for (const mode of ["existing","proposal","reanalysis"]) for (const width of [1440,390]) {
+for (const mode of ["existing","proposal","reanalysis","manual-retry"]) for (const width of [1440,390]) {
   test(`batches and reorders ${mode} Chat intake photos without planning or posting the product at ${width}px`,async({page,context,baseURL},testInfo)=>{
     const origin=baseURL!,date="2026-12-10T00:00:00Z";
     const conversation="d2943868-4e71-4a73-87f5-02283efb2202";
@@ -322,7 +322,7 @@ for (const mode of ["existing","proposal","reanalysis"]) for (const width of [14
         messages:opened?[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],
         proposals:[],before:"",listingAvailable:fromComposer,ownProductIntakeAvailable:true,...(saved?{directProductContentAvailable:true}:{}),
       });
-      if((mode==="proposal"||mode==="reanalysis")&&url.pathname===path+"/own-product-intakes/"+message+"/proposal"){
+      if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))&&url.pathname===path+"/own-product-intakes/"+message+"/proposal"){
         const {expected,kind,input,form,files,select}=request.postDataJSON();
         expect(expected).toBe(draft.revision);
         const key=request.headers()["idempotency-key"];
@@ -334,17 +334,22 @@ for (const mode of ["existing","proposal","reanalysis"]) for (const width of [14
         }else if(kind==="claim"){
           const images=draft.copy!.input.photos;
           expect(request.postDataJSON().protocol).toBe("own-product-intake-proposal-v2");
-          if(mode==="reanalysis"&&!draft.request){
+          if((mode==="reanalysis"||mode==="manual-retry")&&!draft.request){
             draft.request=key;
             draft.outcome="invalid";
-            draft.canReanalyze=true;
+            if(mode==="manual-retry")draft.canRetryOnce=true;
+            else draft.canReanalyze=true;
             return json({state:"editing",messageId:message,draft});
           }
-          if(mode==="reanalysis"){
+          if((mode==="reanalysis"||mode==="manual-retry")){
             expect(request.postDataJSON().previous).toBe(draft.request);
             delete draft.outcome;
             draft.canReanalyze=false;
-            draft.reanalyzed=true;
+            if(mode==="manual-retry"){
+              expect(request.postDataJSON().retryOnce).toBe(true);
+              draft.canRetryOnce=false;
+              draft.retried=true;
+            }else draft.reanalyzed=true;
           }
           expect(images).toHaveLength(3);
           draft.request=key;
@@ -358,7 +363,7 @@ for (const mode of ["existing","proposal","reanalysis"]) for (const width of [14
         }else expect(kind).toBe("edit");
         return json({state:"editing",messageId:message,draft});
       }
-      if((mode==="proposal"||mode==="reanalysis")&&url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message,draft});
+      if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))&&url.pathname===path+"/own-product-intakes/"+message)return json({state:"editing",messageId:message,draft});
       if(url.pathname===path+"/own-product-intakes/"+message)return json(saved?
         {state:"saved",messageId:message,itemId:savedId,title:"Desk tray"}:{state:"editing",messageId:message});
       if(url.pathname==="/api/workbench/chat/subjects/own_product/"+savedId)return json({
@@ -378,7 +383,7 @@ for (const mode of ["existing","proposal","reanalysis"]) for (const width of [14
     await expect(page.getByText("只读会话")).toHaveCount(0);
     if(fromComposer)expect(writes.splice(0)).toEqual([path+"/own-product-intakes"]);
     else await images.getByLabel("图片文件").setInputFiles([1,2,3].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
-    if((mode==="proposal"||mode==="reanalysis")){
+    if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))){
       await page.getByLabel("选择资料截图",{exact:true}).setInputFiles({name:"notes.png",mimeType:"image/png",buffer:png});
     }
     await images.getByRole("button",{name:"上传 3 张图片"}).click();
@@ -386,22 +391,22 @@ for (const mode of ["existing","proposal","reanalysis"]) for (const width of [14
     await images.getByRole("button",{name:"前移图片 2"}).click();
     await expect(images.getByAltText("商品图片 1")).toHaveAttribute("src",/2\.png/);
     expect(writes.splice(0)).toEqual(Array(3).fill("/api/workbench/collections/media"));
-    if((mode==="proposal"||mode==="reanalysis")){
+    if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))){
       await page.getByRole("button",{name:"整理商品资料"}).click();
-      if(mode==="reanalysis"){
-        const retry=page.getByRole("button",{name:"重新整理这份资料"});
+      if((mode==="reanalysis"||mode==="manual-retry")){
+        const retry=page.getByRole("button",{name:mode==="manual-retry"?"重新分析一次":"重新整理这份资料"});
         await retry.click();
         await expect(page.getByText(/费用由企业承担/)).toBeVisible();
         await page.getByRole("button",{name:"取消",exact:true}).click();
         expect(writes).toHaveLength(2);
         await retry.click();
-        await page.getByRole("button",{name:"确认付费整理一次"}).click();
+        await page.getByRole("button",{name:mode==="manual-retry"?"确认付费分析一次":"确认付费整理一次"}).click();
       }
       await expect(page.getByText("请核对包装标识")).toBeVisible();
       await page.getByLabel("采用商品名称",{exact:true}).check();
       await page.getByRole("button",{name:"采用所选建议"}).click();
       await expect(page.getByRole("textbox",{name:"商品名称",exact:true})).toHaveValue("Linen tote");
-      expect(writes.splice(0)).toEqual(Array(mode==="reanalysis"?4:3).fill(path+"/own-product-intakes/"+message+"/proposal"));
+      expect(writes.splice(0)).toEqual(Array((mode==="reanalysis"||mode==="manual-retry")?4:3).fill(path+"/own-product-intakes/"+message+"/proposal"));
       await page.reload();
       await expect(page.getByRole("textbox",{name:"商品名称",exact:true})).toHaveValue("Linen tote");
       await expect(images.getByRole("img")).toHaveCount(3);

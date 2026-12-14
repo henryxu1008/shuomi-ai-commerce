@@ -44,10 +44,17 @@ func (confirmedFailure) Error() string { return errNoProposal.Error() }
 func (confirmedFailure) Unwrap() error { return errNoProposal }
 
 // An invalid status alone is not proof that another paid analysis is safe.
-// Rebuild v1's original input fingerprint, including the four (or fewer)
+// Rebuild the original input with its frozen output schema and all
 // immutable media descriptors, before checking its terminal usage receipt.
 func (a *ownIntakeApplication) proposalFailure(ctx context.Context, c proposalContext, s agentconfig.Snapshot, st agent.State) error {
-	if c.Analysis != nil || s.Request.PromptVersion != aicapability.IntakeProposalPrompt || st.PendingInvocationID != "" || st.DomainProposal != nil || len(st.Candidate.Changes) != 0 || st.Validation != nil || st.Repairs != 0 || st.RunID == "" || st.RejectedPayload != nil {
+	if c.Analysis == nil {
+		if s.Request.PromptVersion != aicapability.IntakeProposalPrompt {
+			return errNoProposal
+		}
+	} else if c.Analysis.ManualRetry || c.Hash != aiworkbench.OwnAnalysisHash(c.Analysis.Material) || s.Request.PromptVersion != aicapability.IntakeProposalPromptV2 {
+		return errNoProposal
+	}
+	if st.PendingInvocationID != "" || st.DomainProposal != nil || len(st.Candidate.Changes) != 0 || st.Validation != nil || st.Repairs != 0 || st.RunID == "" || st.RejectedPayload != nil {
 		return errNoProposal
 	}
 	call := st.History[0]
@@ -55,7 +62,7 @@ func (a *ownIntakeApplication) proposalFailure(ctx context.Context, c proposalCo
 		return errNoProposal
 	}
 	claim, err := a.proposals.store.OwnDraftByKey(ctx, c.Card, c.Request)
-	if err != nil || claim.Kind != "claim" || claim.Analysis != nil || claim.Request != c.Request || claim.ModelHash != c.Hash || claim.ModelRevision != c.Revision {
+	if err != nil || claim.Kind != "claim" || (claim.Analysis == nil) != (c.Analysis == nil) || claim.Analysis != nil && *claim.Analysis != *c.Analysis || claim.Request != c.Request || claim.ModelHash != c.Hash || claim.ModelRevision != c.Revision {
 		return errNoProposal
 	}
 	w, err := draftCopy(claim)
@@ -86,8 +93,12 @@ func (a *ownIntakeApplication) proposalFailure(ctx context.Context, c proposalCo
 }
 
 func (p proposalContext) forAnalysis(previous confirmedFailure) proposalContext {
-	p.Analysis = &aiworkbench.OwnAnalysis{Protocol: aiworkbench.OwnProposalV2, Material: p.Hash, Previous: p.Request, Run: previous.run, Invocation: previous.invocation, Confirmed: true}
-	p.Hash = aiworkbench.OwnAnalysisHash(p.Hash)
+	if p.Analysis != nil {
+		p.Analysis = &aiworkbench.OwnAnalysis{Protocol: aiworkbench.OwnProposalV2, Material: p.Analysis.Material, Previous: p.Request, Confirmed: true, ManualRetry: true}
+	} else {
+		p.Analysis = &aiworkbench.OwnAnalysis{Protocol: aiworkbench.OwnProposalV2, Material: p.Hash, Previous: p.Request, Run: previous.run, Invocation: previous.invocation, Confirmed: true}
+	}
+	p.Hash = p.Analysis.Hash()
 	return p
 }
 
@@ -96,16 +107,16 @@ func (w proposalWorkingCopy) matches(d workstore.OwnDraft) bool {
 	if d.Analysis == nil {
 		return d.ModelHash == m
 	}
-	return d.Request != "" && d.Analysis.Material == m && d.ModelHash == aiworkbench.OwnAnalysisHash(m)
+	return d.Request != "" && d.Analysis.Material == m && d.ModelHash == d.Analysis.Hash()
 }
 
 func (a *aiWorkbenchApplication) authorizeProposal(ctx context.Context, cmd proposalCommand, p proposalContext) (proposalContext, error) {
 	if !a.proposals.structured {
-		if p.Request != "" || cmd.Protocol != "" || cmd.Previous != "" {
+		if p.Request != "" || cmd.Protocol != "" || cmd.Previous != "" || cmd.RetryOnce {
 			return p, aiworkbench.ErrIdempotencyConflict
 		}
 	} else {
-		if cmd.Protocol != aiworkbench.OwnProposalV2 || p.Analysis != nil || cmd.Previous != p.Request {
+		if cmd.Protocol != aiworkbench.OwnProposalV2 || cmd.Previous != p.Request || cmd.RetryOnce != (p.Analysis != nil) || p.Analysis != nil && (p.Analysis.ManualRetry || p.Request == "") {
 			return p, aiworkbench.ErrIdempotencyConflict
 		}
 		var failure confirmedFailure

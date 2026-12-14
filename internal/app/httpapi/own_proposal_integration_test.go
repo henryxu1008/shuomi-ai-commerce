@@ -28,15 +28,20 @@ import (
 
 // Only the transport is synthetic. The original Run and Invocation owners persist facts.
 type proposalFixture struct {
-	starts  int
-	runtime proposalRunner
-	hide    bool
-	output  string
-	sends   int
+	starts      int
+	runtime     proposalRunner
+	hide        bool
+	reject      bool
+	beforeStart func()
+	output      string
+	sends       int
 }
 
 func (f *proposalFixture) StartProposal(ctx context.Context, in proposalContext, group [][]byte) error {
 	f.starts++
+	if f.beforeStart != nil {
+		f.beforeStart()
+	}
 
 	if len(group) != 4 || len(in.Materials.Photos) != 3 || len(in.Materials.References) != 1 {
 		return intake.ErrInvalid
@@ -118,7 +123,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 				require.Contains(t, string(body), fmt.Sprintf(`"enum":[%q,%q,%q,%q]`, table.Photos[0], table.Photos[1], table.Photos[2], table.References[0]))
 			}
 			output := fmt.Sprintf(`{"title":{"value":"New title","sources":[%q],"text":""},"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":%q,"use":"common","reason":"Use white background","variant":0},{"id":%q,"use":"common","reason":"Context","variant":0},{"id":%q,"use":"skip","reason":"Same angle","variant":0}],"questions":[],"gaps":[]}`, table.Photos[0], table.Photos[0], table.Photos[1], table.Photos[2])
-			if runner.sends == 4 {
+			if runner.reject {
 				// A nonconforming response must still be rejected even with strict output.
 				output = strings.Replace(output, `"text":""`, `"text":"not-in-the-source-table"`, 1)
 			}
@@ -329,22 +334,67 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	post(uuid.NewString(), wrongRetry, 409)
 	require.Equal(t, 2, runner.sends)
 	nextKey := uuid.NewString()
+	historical := profile.OutputSchemaVersion == aicapability.IntakeProposalOutputV2
+	runner.reject = historical
 	retryResult := post(nextKey, retry, 200)
-	require.True(t, retryResult.Reanalyzed)
+	sends := 3
+	if historical {
+		// The same message has a failed v1 and a failed v2. Rebuild the
+		// original v2 fingerprint even though the current schema is bound.
+		require.True(t, retryResult.Reanalyzed)
+		require.Equal(t, "invalid", retryResult.Outcome)
+		require.True(t, retryResult.CanRetryOnce)
+		profile.OutputSchemaVersion = aicapability.IntakeProposalOutputBound
+		require.Equal(t, retryResult, read().Draft)
+		manual := proposalCommand{Kind: "claim", Previous: nextKey, Expected: retryResult.Revision, Protocol: aiworkbench.OwnProposalV2, RetryOnce: true}
+		chat.proposals.allowSend = denyIntakeProposalSend
+		require.False(t, read().Draft.CanRetryOnce)
+		post(uuid.NewString(), manual, 503)
+		chat.proposals.allowSend = only.allowSend
+		runner.hide = true
+		require.False(t, read().Draft.CanRetryOnce)
+		post(uuid.NewString(), manual, 409)
+		runner.hide = false
+		bad := manual
+		bad.RetryOnce = false
+		post(uuid.NewString(), bad, 409)
+		bad = manual
+		bad.Previous = secondKey
+		post(uuid.NewString(), bad, 409)
+		require.Equal(t, sends, runner.sends)
+		runner.reject = false
+		prevKey := nextKey
+		nextKey, retry = uuid.NewString(), manual
+		retryResult = post(nextKey, retry, 200)
+		require.True(t, retryResult.Retried)
+		require.False(t, retryResult.CanRetryOnce)
+		require.Equal(t, nextKey, retryResult.Request)
+		require.NotNil(t, retryResult.Proposal)
+		require.NotEmpty(t, retryResult.Proposal.Run)
+		require.NotEmpty(t, retryResult.Proposal.Invocation)
+		require.Equal(t, retryResult, post(uuid.NewString(), retry, 200))
+		require.Equal(t, prevKey, post(prevKey, proposalCommand{Kind: "claim", Expected: invalid.Revision, Previous: secondKey, Protocol: aiworkbench.OwnProposalV2}, 200).Request)
+		sends++
+	}
+	require.Equal(t, !historical, retryResult.Reanalyzed)
 	require.NotNil(t, retryResult.Proposal)
 	require.Equal(t, "New title", retryResult.Proposal.Result.Title.Value)
 	require.Equal(t, invalid.Copy, retryResult.Copy)
 	require.Equal(t, retryResult, post(nextKey, retry, 200))
-	post(uuid.NewString(), retry, 409)
+	if !historical {
+		post(uuid.NewString(), retry, 409)
+	}
 	require.Equal(t, retryResult, read().Draft)
 	require.False(t, post(secondKey, claim, 200).CanReanalyze)
-	require.Equal(t, 3, runner.sends)
+	require.Equal(t, sends, runner.sends)
 	// Read an already-frozen output under the current live route. Its
 	// own snapshot remains authoritative even if the output revision changed.
 	profile.OutputSchemaVersion = aicapability.IntakeProposalOutputBound
 	require.Equal(t, retryResult, read().Draft)
-	post(uuid.NewString(), retry, 409)
-	require.Equal(t, 3, runner.sends)
+	if !historical {
+		post(uuid.NewString(), retry, 409)
+	}
+	require.Equal(t, sends, runner.sends)
 	// Close dispatch. Restore, adopt only the selected title, then save and
 	// replay the same creation receipt. The existing gallery stays unchanged.
 	chat.proposals.allowSend = denyIntakeProposalSend
@@ -375,10 +425,11 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	call("POST", path, newSaveKey, save, 200)
 	require.Equal(t, saved.ItemID, read().ItemID)
 	post(uuid.NewString(), retry, 409)
-	require.Equal(t, 3, runner.sends)
+	require.Equal(t, sends, runner.sends)
 	chat.proposals.allowSend = only.allowSend
 	t.Log("Reopened the confirmed v2 suggestion and recovered its one saved item with no repeat inference")
-	// A new v2 attempt that failed is always final for this material.
+	// A fresh v2 failure has one manual attempt, even when it also fails.
+	runner.reject = true
 	message = uuid.NewString()
 	call("POST", root, message, nil, 200)
 	path = root + "/" + message
@@ -392,12 +443,49 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Equal(t, &intake.ValidationIssue{Field: "title", Code: "source_evidence"}, intake.IssueFromToken(rejection))
 	require.Nil(t, final.Proposal)
 	require.False(t, final.CanReanalyze)
-	retry.Previous = v2Key
-	post(uuid.NewString(), retry, 409)
+	require.True(t, final.CanRetryOnce)
+	sends++
+	manual := proposalCommand{Kind: "claim", Expected: final.Revision, Protocol: aiworkbench.OwnProposalV2, Previous: v2Key, RetryOnce: true}
+	missing := manual
+	missing.RetryOnce = false
+	post(uuid.NewString(), missing, 409)
 	require.Equal(t, final, read().Draft)
-	require.Equal(t, 4, runner.sends)
+	require.Equal(t, sends, runner.sends)
+	retryID := uuid.NewString()
+	finished := post(retryID, manual, 200)
+	sends++
+	require.Equal(t, "invalid", finished.Outcome)
+	require.True(t, finished.Retried)
+	require.False(t, finished.CanRetryOnce)
+	require.False(t, finished.CanReanalyze)
+	require.Equal(t, finished, post(retryID, manual, 200))
+	require.Equal(t, finished, post(uuid.NewString(), manual, 200))
+	require.Equal(t, finished, read().Draft)
+	require.False(t, post(v2Key, firstV2, 200).CanRetryOnce)
+	manual.Previous, manual.Expected = retryID, finished.Revision
+	post(uuid.NewString(), manual, 409)
+	require.Equal(t, sends, runner.sends)
 	require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM ai_invocations WHERE billing_mode='usage_only' AND total_tokens=153").Scan(&count).Error)
-	require.Equal(t, 4, count)
+	require.Equal(t, sends, count)
+	// Loss of approval after claim leaves the original attempt visible
+	// and spent, even when the worker could not start.
+	message = uuid.NewString()
+	call("POST", root, message, nil, 200)
+	path = root + "/" + message
+	post(uuid.NewString(), cmd, 200)
+	v2Key = uuid.NewString()
+	final = post(v2Key, firstV2, 200)
+	require.True(t, final.CanRetryOnce)
+	manual.Previous, manual.Expected = v2Key, final.Revision
+	runner.beforeStart = func() { chat.proposals.allowSend = denyIntakeProposalSend }
+	post(uuid.NewString(), manual, 403)
+	chat.proposals.allowSend = only.allowSend
+	lost := read().Draft
+	require.True(t, lost.Retried)
+	require.False(t, lost.CanRetryOnce)
+	require.Empty(t, lost.Outcome)
+	require.Equal(t, lost, post(uuid.NewString(), manual, 200))
+	require.Equal(t, sends+1, runner.sends)
 	require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM saas_organization_resource_reservations").Scan(&count).Error)
 	require.Zero(t, count)
 }

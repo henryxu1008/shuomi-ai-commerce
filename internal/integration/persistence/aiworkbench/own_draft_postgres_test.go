@@ -178,19 +178,60 @@ func TestOwnDraftSerializedWithClaimsAndFreeze(t *testing.T) {
 	_, won, err = store.AppendOwnDraft(ctx, card, retry)
 	require.Error(t, err)
 	require.False(t, won)
+	manual := retry
+	manual.ModelHash = aiworkbench.OwnManualRetryHash(last.ModelHash)
+	receipt := aiworkbench.OwnAnalysis{Protocol: aiworkbench.OwnProposalV2, Material: hash, Previous: latest.Request, Confirmed: true, ManualRetry: true}
+	manual.Receipt = receipt.Receipt()
+	owners.Store(0)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := manual
+			r.Key = uuid.NewString()
+			_, ok, _ := store.AppendOwnDraft(ctx, card, r)
+			if ok {
+				owners.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	require.EqualValues(t, 1, owners.Load())
+	history, e := store.OwnDraft(ctx, card)
+	require.NoError(t, e)
+	require.Equal(t, &receipt, history.Analysis)
+	require.NotEqual(t, latest.Request, history.Request)
+	other.Key, other.Expected = uuid.NewString(), 9
+	_, _, err = store.AppendOwnDraft(ctx, card, other)
+	require.NoError(t, err)
+	back.Key, back.Expected = uuid.NewString(), 10
+	backAgain, _, err := store.AppendOwnDraft(ctx, card, back)
+	require.NoError(t, err)
+	require.Equal(t, history.Request, backAgain.Request)
+	require.Equal(t, history.ModelHash, backAgain.ModelHash)
+	require.Equal(t, history.ModelRevision, backAgain.ModelRevision)
+	require.Equal(t, &receipt, backAgain.Analysis)
+	reloaded, already, err := store.AppendOwnDraft(ctx, card, back)
+	require.NoError(t, err)
+	require.False(t, already)
+	require.Equal(t, backAgain, reloaded)
+	manual.Expected, manual.Key = 11, uuid.NewString()
+	_, won, err = store.AppendOwnDraft(ctx, card, manual)
+	require.Error(t, err)
+	require.False(t, won)
 	save := OwnIntakeRecord{Key: uuid.NewString(), InputHash: hash, Input: "{}"}
-	for _, expected := range []int64{0, 1, 2, 3, 4, 5, 6, 7} {
+	for _, expected := range []int64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10} {
 		_, won, err := store.FreezeOwnIntakeRevision(ctx, scope, chat.ID, card.Message, "m", save, expected)
 		require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)
 		require.False(t, won)
 	}
-	_, won, err = store.FreezeOwnIntakeRevision(ctx, scope, chat.ID, card.Message, "m", save, 8)
+	_, won, err = store.FreezeOwnIntakeRevision(ctx, scope, chat.ID, card.Message, "m", save, 11)
 	require.NoError(t, err)
 	require.True(t, won)
 	_, won, err = store.FreezeOwnIntake(ctx, scope, chat.ID, card.Message, "m", save)
 	require.NoError(t, err)
 	require.False(t, won)
-	next.Expected = 8
+	next.Expected = 11
 	next.Key = uuid.NewString()
 	_, _, err = store.AppendOwnDraft(ctx, card, next)
 	require.Error(t, err)

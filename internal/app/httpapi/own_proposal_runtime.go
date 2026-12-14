@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
@@ -100,16 +101,23 @@ func (a *ownIntakeApplication) proposalKind() string {
 
 func (c proposalContext) binding() agent.Binding {
 	raw, _ := json.Marshal(c)
+	evidence := c.Hash
+	if c.manualRetry() {
+		// HR identifies the operation only. Evidence remains the original v2 input.
+		evidence = aiworkbench.OwnAnalysisHash(c.Analysis.Material)
+	}
 	return agent.Binding{ContextKind: agent.OwnProductIntakeContextKind, ContextID: c.Request, TargetPlatform: "product",
-		OwnProductIntake: agent.OwnProductIntakeRef{InputSHA256: intakeDigest(raw), EvidenceSHA256: c.Hash}}
+		OwnProductIntake: agent.OwnProductIntakeRef{InputSHA256: intakeDigest(raw), EvidenceSHA256: evidence}}
 }
+
+func (c proposalContext) manualRetry() bool { return c.Analysis != nil && c.Analysis.ManualRetry }
 
 func (a *ownIntakeApplication) allowsProposal(ctx context.Context, c proposalContext, id agent.ExecutionIdentity) bool {
 	return a.proposals != nil && c.Card.Scope.OrganizationID == id.OrganizationID && c.Card.Scope.ActorID == id.ActorID && c.Card.Member == id.MemberID &&
 		c.Revision > 0 && c.binding().Valid() && c.Materials.Valid() && a.proposals.canPropose(ctx, c.Card)
 }
 func (a *ownIntakeApplication) matchesProposal(ctx context.Context, s agentconfig.Snapshot, c proposalContext, id agent.ExecutionIdentity) bool {
-	return (s.Request.PromptVersion == aicapability.IntakeProposalPromptV2) == (c.Analysis != nil) && a.allowsProposal(ctx, c, id) && s.Scope == intakeScope(id) && s.MemberID == id.MemberID && s.Request.Key == c.Request && s.Request.Binding == c.binding() &&
+	return (!c.manualRetry() || s.ExecutionModelProfile.OutputSchemaVersion == aicapability.IntakeProposalOutputBound) && (s.Request.PromptVersion == aicapability.IntakeProposalPromptV2) == (c.Analysis != nil) && a.allowsProposal(ctx, c, id) && s.Scope == intakeScope(id) && s.MemberID == id.MemberID && s.Request.Key == c.Request && s.Request.Binding == c.binding() &&
 		s.AgentID == agentconfig.OwnIntakeAgentID && s.AgentVersion == agentconfig.OwnIntakeAgentVersion && agentconfig.IntakeProposalRequest(s.Request) && s.Request.PromptVersion == s.ExecutionModelProfile.PromptVersion && s.ExecutionModelProfile.IntakeProposalProfile()
 }
 func (a *ownIntakeApplication) matchesExecution(ctx context.Context, e ownIntakeExecution, id agent.ExecutionIdentity, key string) bool {
@@ -121,7 +129,7 @@ func (a *ownIntakeApplication) matchesExecution(ctx context.Context, e ownIntake
 	}
 	c := *e.input.proposal
 	latest, err := a.proposals.store.OwnDraft(ctx, c.Card)
-	if err != nil || latest.Request != c.Request || latest.ModelHash != c.Hash || latest.ModelRevision != c.Revision {
+	if err != nil || latest.Request != c.Request || latest.ModelHash != c.Hash || latest.ModelRevision != c.Revision || c.manualRetry() && (latest.Kind != "claim" || latest.Key != c.Request || latest.Analysis == nil || *latest.Analysis != *c.Analysis) {
 		return false
 	}
 	frozen, err := a.proposals.store.ReadOwnIntake(ctx, c.Card.Scope, c.Card.Conversation, c.Card.Message, c.Card.Member)
@@ -163,7 +171,7 @@ func (a *ownIntakeApplication) StartProposal(ctx context.Context, c proposalCont
 		return err
 	}
 	route, err := a.resolve(ctx, aicapability.TextInputIdentity{OrganizationID: id.OrganizationID, ActorID: id.ActorID, MemberID: id.MemberID, Operation: aicapability.OperationOwnProductIntake})
-	if err != nil || (route.Profile.PromptVersion == aicapability.IntakeProposalPromptV2) != (c.Analysis != nil) || route.CredentialOwner != "" || !route.Profile.IntakeProposalProfile() || !governed.ValidRouteProfile(route.Profile, aicapability.OperationOwnProductIntake) {
+	if err != nil || c.manualRetry() && route.Profile.OutputSchemaVersion != aicapability.IntakeProposalOutputBound || (route.Profile.PromptVersion == aicapability.IntakeProposalPromptV2) != (c.Analysis != nil) || route.CredentialOwner != "" || !route.Profile.IntakeProposalProfile() || !governed.ValidRouteProfile(route.Profile, aicapability.OperationOwnProductIntake) {
 		return agent.ErrUnavailable
 	}
 	limits := a.parent.config.Limits
