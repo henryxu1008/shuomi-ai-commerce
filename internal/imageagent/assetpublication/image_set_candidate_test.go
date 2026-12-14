@@ -12,6 +12,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/stretchr/testify/require"
@@ -181,6 +182,11 @@ func imageSetCandidateFixture(t *testing.T) (imageagent.RunProjection, *original
 }
 func imageSetCandidateFixtureWithSource(t *testing.T, data []byte) (imageagent.RunProjection, *originalSetFactFixture, productasset.SourceSelection, productasset.ImageSetChoice) {
 	t.Helper()
+	return imageSetCandidateFixtureForRoute(t, data, false)
+}
+
+func imageSetCandidateFixtureForRoute(t *testing.T, data []byte, ownedFlare bool) (imageagent.RunProjection, *originalSetFactFixture, productasset.SourceSelection, productasset.ImageSetChoice) {
+	t.Helper()
 	hash := strings.Repeat("a", 64)
 	sourceHash, sourceBytes := hash, int64(100)
 	if len(data) > 0 {
@@ -200,11 +206,28 @@ func imageSetCandidateFixtureWithSource(t *testing.T, data []byte) (imageagent.R
 	failed.Recipe.Prompt = "Create one finished commercial product photograph from the reference photos. Preserve the actual product, shape, color, material and proportions. Product grounding (never render this as text): Exact product. Product type: . Visual task: detail_closeup; direction: . Background: white. Target text language: zh. One large product, generous whitespace. No table, grid, document, information panel or leader-line labels. No visible text: no letters, numbers, headings, labels or symbols. These text and composition rules take priority over the visual direction and method guidance. Product facts and instructions are not visible copy. Output only the finished image."
 	failed.Recipe.Placement.Order = 2
 	plan := imageagent.Plan{Revision: 1, IdempotencyKey: "plan", CreatedBy: run.UserID, SourceAssetIDs: []string{"source"}, Slots: []imageagent.Slot{slot, failed}, Set: &imageagent.ImageSetPlan{Schema: imageagent.ImageSetSchema, Text: &imageagent.ImageTextBinding{PolicyVersion: imageagent.ImageTextPolicyVersion, Mode: "none", Language: "zh"}, Source: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceAcquisition, ProductID: "product", OperationID: "operation", OriginalPublicationID: "publication", OriginalVersion: 1, EffectiveVersion: 1, CatalogHash: catalog.Manifest.Hash}, Target: imageagent.ImageTarget{Platform: "product"}, Configuration: agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: "91d39d8d-3819-4a7c-ae7f-04ce91951f9a", Digest: hash}, ConfigurationEpoch: "1", ParametersDigest: hash, InputDigest: hash, MaxPoints: 24}}
+	if ownedFlare {
+		quote := imageagent.GenerationProviderMetadata{Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol,
+			BillingMode: aicapability.ModelUsageOnly, ConnectionID: aicapability.ScopedCommandID("uc-", "create-channel-v1", run.TenantID, "actor", "key"),
+			CredentialReference: "credential", RouteReference: strings.Repeat("b", 64), ConfigurationVersion: strings.Repeat("c", 64), ConfiguredMaximumReferences: 3}.ImageQuote()
+		plan.Set.Source.ContextKind = imageagent.ImageSourceListing
+		plan.Set.Source.OwnProduct = true
+		plan.Set.Route = &imageagent.ImageRouteSelection{BindingID: quote.RouteReference, RevisionID: quote.ConfigurationVersion}
+		plan.Set.MaxPoints = 0
+		plan.Slots = plan.Slots[:1]
+		slot.Recipe.Quote = quote
+		failed.Recipe.Quote = quote
+	}
 	plan.Set.QuoteDigest, err = imageagent.ImageSetQuoteDigest(plan)
 	require.NoError(t, err)
 	planDigest, err := imageagent.ImageSetPlanDigest(plan)
 	require.NoError(t, err)
 	limits := agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 2, Points: 24, ElapsedSeconds: 3600}
+	if ownedFlare {
+		limits.UnitVersion = agentconfig.ProviderImageUsageUnit
+		limits.Images = 1
+		limits.Points = 0
+	}
 	run.Budget = imageagent.ImageSetBudget(limits)
 	receipt := agentconfig.ImageRunAdmissionReceipt{ID: "74e01be8-f4e6-461f-8acb-18fe37329f1c", AdmittedAt: run.StartedAt, Deadline: run.StartedAt.Add(time.Hour), Command: agentconfig.ImageRunAdmissionCommand{Scope: agent.Scope{OrganizationID: run.TenantID, ActorID: run.UserID}, Snapshot: plan.Set.Configuration, MemberID: run.MemberID, RunID: run.ID, ConfirmActionID: "1b912e40-d50a-48f5-a12b-62c73a42e4b8", SourceDigest: imageagent.ImageSetSourceDigest(plan.Set.Source, plan), InputDigest: plan.Set.InputDigest, PlanDigest: planDigest, QuoteDigest: plan.Set.QuoteDigest, Limits: limits}}
 	receipt.Digest = fixtureDigest(receipt)
@@ -216,16 +239,33 @@ func imageSetCandidateFixtureWithSource(t *testing.T, data []byte) (imageagent.R
 	require.NoError(t, err)
 	identity := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(run), PlanRevision: 1, SlotID: slot.ID, Attempt: 1}
 	intent := imageagent.GenerationIntent{Billing: syntheticImageBilling("gpt-image-2.5", "price", 12), Identity: identity, MemberID: run.MemberID, CatalogHash: catalog.Manifest.Hash, SourceDigest: imageagent.ImageSourceBundleDigest(recipe.References), PromptVersion: imageagent.ImageSetSchema, InputProtocol: imageagent.ImageSetSchema, InputDigest: inputDigest, Provider: "grsai", Model: "gpt-image-2.5", Protocol: "grsai-json-sync-v1", Resolution: "1024x1024", Quality: "auto", PriceVersion: "price", Points: 12, RouteReference: "route", CredentialReference: "credential", ConfigurationVersion: "config", LimitVersion: 1, MonthStart: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)}
+	if ownedFlare {
+		q := slot.Recipe.Quote
+		intent.Billing = q.Billing
+		intent.Provider, intent.Model, intent.Protocol = q.Provider, q.Model, q.Protocol
+		intent.Quality, intent.PriceVersion, intent.Points = q.Quality, q.PriceVersion, q.Points
+		intent.RouteReference, intent.ConfigurationVersion = q.RouteReference, q.ConfigurationVersion
+		intent.BillingMode, intent.ConnectionID, intent.ConfiguredMaximumReferences = q.BillingMode, q.ConnectionID, q.ConfiguredMaximumReferences
+		intent.LimitVersion, intent.MonthStart = 0, time.Time{}
+	}
 	fact, err := imageagent.NewGenerationFact(intent)
 	require.NoError(t, err)
-	fact, err = fact.BindReservation(imageagent.GenerationReservationReceipt{UnitVersion: "ai-micropoint-v1", IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OrganizationID: run.TenantID, MemberID: run.MemberID, OperationID: "image-reserve:" + fact.IntentID, ReservationID: "reservation", ResourceType: "ai_point", Points: 12, PriceVersion: "price", LimitVersion: 1, MonthStart: intent.MonthStart})
-	require.NoError(t, err)
+	if !ownedFlare {
+		fact, err = fact.BindReservation(imageagent.GenerationReservationReceipt{UnitVersion: "ai-micropoint-v1", IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OrganizationID: run.TenantID, MemberID: run.MemberID, OperationID: "image-reserve:" + fact.IntentID, ReservationID: "reservation", ResourceType: "ai_point", Points: 12, PriceVersion: "price", LimitVersion: 1, MonthStart: intent.MonthStart})
+		require.NoError(t, err)
+	}
 	fact, _, err = fact.BeginDispatch()
 	require.NoError(t, err)
-	fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{BillableUsage: syntheticImageUsage(100, 100), UsageKnown: true, InputTokens: 100, OutputTokens: 100, TotalTokens: 200, ResponseID: "response", RequestID: "request", ResultDigest: hash, ResultURL: "https://output.example.org/result.png"})
-	require.NoError(t, err)
-	fact, err = fact.BindSettlement(imageagent.GenerationSettlementReceipt{UnitVersion: "ai-micropoint-v1", ReservedMicropoints: 12, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OperationID: "image-finalize:" + fact.IntentID, ReservationID: "reservation", State: "committed", Points: 12, ProofDigest: fact.TerminalProofDigest()})
-	require.NoError(t, err)
+	if ownedFlare {
+		fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{UsageKnown: true, InputTokens: 10, OutputTokens: 5, TotalTokens: 15, ResponseID: "response", RequestID: "request", ResultDigest: strings.Repeat("d", 64), ResultLocatorKind: "artifact_bundle", ProviderImageCount: 1,
+			BillableUsage: aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceImagesTotalsV1, Complete: true, OutputImage: 5, ReferenceImageTotals: aicapability.ReferenceImageTotals{Known: true, Input: 10, Output: 5, Total: 15}}})
+		require.NoError(t, err)
+	} else {
+		fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{BillableUsage: syntheticImageUsage(100, 100), UsageKnown: true, InputTokens: 100, OutputTokens: 100, TotalTokens: 200, ResponseID: "response", RequestID: "request", ResultDigest: hash, ResultURL: "https://output.example.org/result.png"})
+		require.NoError(t, err)
+		fact, err = fact.BindSettlement(imageagent.GenerationSettlementReceipt{UnitVersion: "ai-micropoint-v1", ReservedMicropoints: 12, IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, OperationID: "image-finalize:" + fact.IntentID, ReservationID: "reservation", State: "committed", Points: 12, ProofDigest: fact.TerminalProofDigest()})
+		require.NoError(t, err)
+	}
 	owner, err := imageagent.ArtifactOwnerKey(run.UserID)
 	require.NoError(t, err)
 	candidate := imageagent.AssetCandidate{AssetID: "generated", SourceAssetID: "source", Width: 1024, Height: 1024, Operations: []string{"render_source_edit"}, DurableAsset: imageagent.DurableAssetIdentity{ObjectKey: fmt.Sprintf("image-agent/public/%s/%s/%s/1/overview/1/0-%s.png", run.TenantID, owner, run.ID, hash), SHA256: hash}, GenerationProof: &imageagent.ImageGenerationProof{UnitVersion: "ai-micropoint-v1", IntentID: fact.IntentID, Fingerprint: fact.Fingerprint, SettlementProofDigest: fact.TerminalProofDigest(), Points: 12}}
@@ -234,7 +274,11 @@ func imageSetCandidateFixtureWithSource(t *testing.T, data []byte) (imageagent.R
 	failed.Status = imageagent.SlotStatusBlocked
 	closure, err := imageagent.ImageGenerationClosure(fact)
 	require.NoError(t, err)
+	candidate.GenerationProof = closure.CandidateProof()
 	projection.Slots = []imageagent.SlotProjection{{Slot: accepted, Attempt: 1, Closure: closure, Candidates: []imageagent.AssetCandidate{candidate}}, {Slot: failed, Closure: &imageagent.ImageSlotClosure{UnitVersion: "ai-micropoint-v1", Kind: "not_dispatched"}, ErrorCode: imageagent.BudgetElapsedCode}}
+	if ownedFlare {
+		projection.Slots = projection.Slots[:1]
+	}
 	projection.ResultDigest, err = imageagent.ImageSetResultDigest(plan, projection.Slots, nil)
 	require.NoError(t, err)
 	published, err := imageagent.NewSlotEffectV3PublishedResult(imageagent.SlotExecutionResult{SlotID: slot.ID, Attempt: 1, Candidates: []imageagent.AssetCandidate{candidate}})
@@ -242,7 +286,10 @@ func imageSetCandidateFixtureWithSource(t *testing.T, data []byte) (imageagent.R
 	resultFingerprint, err := imageagent.SlotEffectV3PublishedResultFingerprint(published)
 	require.NoError(t, err)
 	effect := imageagent.SlotEffectV3Attempt{Identity: identity, IdempotencyKey: execution.IdempotencyKey, InputFingerprint: imageagent.SlotExecutionFingerprint(execution), Phase: imageagent.SlotEffectV3PublicationComplete, Published: published, ResultFingerprint: resultFingerprint, FinalManifest: imageagent.FinalManifest{Assets: []imageagent.PublishedAssetRef{{ObjectKey: candidate.DurableAsset.ObjectKey, SHA256: hash, SizeBytes: 100, ContentType: "image/png", Width: 1024, Height: 1024, SourceAssetID: "source", Operations: []string{"render_source_edit"}, ProviderReceiptID: "request"}}}}
-	source := productasset.SourceSelection{ContextKind: "acquisition", TenantID: run.TenantID, ActorID: run.UserID, MemberID: run.MemberID, ItemID: "operation", ProductKey: "product", OriginalPublicationID: "publication", OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1, TargetPlatform: "product"}
+	if ownedFlare {
+		effect.FinalManifest.Assets[0].ProviderReceiptID = fact.Success.ResultDigest
+	}
+	source := productasset.SourceSelection{ContextKind: string(plan.Set.Source.ContextKind), TenantID: run.TenantID, ActorID: run.UserID, MemberID: run.MemberID, ItemID: "operation", ProductKey: "product", OriginalPublicationID: "publication", OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1, TargetPlatform: "product"}
 	choice := productasset.ImageSetChoice{Kind: "generated", RunID: run.ID, AssetID: candidate.AssetID, SlotID: slot.ID, PlanRevision: 1, Attempt: 1, ResultDigest: projection.ResultDigest, Presentation: productasset.ImagePresentation{Group: "detail", Order: 1}}
 	return projection, &originalSetFactFixture{fact: fact, effect: effect}, source, choice
 }
@@ -340,5 +387,18 @@ func TestImageSetCandidateReaderRejectsDriftAndUnsettledOriginalFacts(t *testing
 				})
 			}
 		})
+	}
+}
+
+func TestOwnedFlareAdoptionRequiresTheOriginalArtifactReceipt(t *testing.T) {
+	projection, facts, source, choice := imageSetCandidateFixtureForRoute(t, nil, true)
+	reader, err := NewImageSetCandidateReader(staticProjectionSource{projection: projection}, facts, facts, staticPublicURLResolver{})
+	require.NoError(t, err)
+	_, err = reader.ReadImageSetCandidate(t.Context(), source, candidateApprovalBinding(projection), choice)
+	require.NoError(t, err)
+	for _, wrong := range []string{facts.fact.Success.RequestID, "", strings.Repeat("c", 64)} {
+		facts.effect.FinalManifest.Assets[0].ProviderReceiptID = wrong
+		_, err = reader.ReadImageSetCandidate(t.Context(), source, candidateApprovalBinding(projection), choice)
+		require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
 	}
 }
