@@ -3051,6 +3051,39 @@ it("keeps listing without a store picker when only intake and listing are availa
   expect(screen.queryByRole("button",{name:/优化英文/})).toBeNull();
 });
 
+it("keeps each opened listing under its own message, leaving unopened history and the composer alone",async()=>{
+  fixture.context.permissions.push("workbench.collection.read","workbench.supply.read","workbench.supply.manage");
+  const first=operationId,second="985ca3b1-5f62-490e-8422-22a4ede4d756";
+  const listings:string[]=[];
+  fixture.request.mockImplementation(async({route,path})=>{
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      ownProductIntakeAvailable:true,messageListingAvailable:true,proposals:[],before:"",
+      messages:[first,second].map((ID,index)=>({ID,ConversationID:conversationId,Sequence:index+1,Author:"USER",Content:"录入",CreatedAt:conversation.CreatedAt,kind:"OWN_PRODUCT_INTAKE",listingBound:true}))};
+    if(route==="own-intake-read")return {state:"saved",messageId:path.split("/").at(-1),itemId:operationId,title:path.endsWith(first)?"商品一":"商品二"};
+    if(route==="message-listing-read"){
+      listings.push(path);
+      return {bound:true,itemId:operationId,storeId:second,selectedProduct:{itemId:operationId,productKey:"tray",boundVersion:"1",currentVersion:"1",title:path.endsWith(first)?"原记录一":"原记录二"}};
+    }
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  const history=within(await screen.findByLabelText("会话消息"));
+  const [a,b]=await history.findAllByRole("button",{name:"查看原刊登记录"});
+  const firstRow=a.parentElement!,secondRow=b.parentElement!;
+  expect(listings).toEqual([]);
+  fireEvent.click(b);
+  expect(await within(secondRow).findByText("原记录二")).toBeVisible();
+  expect(within(firstRow).queryByRole("region",{name:"核对商品刊登"})).toBeNull();
+  fireEvent.click(a);
+  expect(await within(firstRow).findByText("原记录一")).toBeVisible();
+  expect(within(secondRow).getByText("原记录二")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(within(firstRow).getByRole("button",{name:"收起刊登"}));
+  expect(within(firstRow).queryByText("原记录一")).toBeNull();
+  expect(within(secondRow).getByText("原记录二")).toBeVisible();
+  expect(listings).toEqual([second,first].map(id=>"chat/conversations/"+conversationId+"/listing/messages/"+id));
+});
+
 it.each([true,false])("limits the listing suggestion to the explicit message with manage=%s",async manage=>{
   fixture.context.permissions.push("workbench.supply.read");
   if(manage)fixture.context.permissions.push("workbench.supply.manage");

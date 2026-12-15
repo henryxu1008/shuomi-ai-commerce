@@ -3,6 +3,7 @@ import {useDeliveryChoice,ShopifyDelivery,DeliverySummary} from "./shopify-deliv
 
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {z} from "zod";
+import {ChevronUp, Store} from "lucide-react";
 import Image from "next/image";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
@@ -104,6 +105,12 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const [original,setOriginal] = useState<OriginalChoice>();
   const [details,setDetails] = useState<{sourceId:string;storeId:string;recordId?:string;refresh:number;source:SupplySourceDetail;target?:ShopifySupplyTarget}>();
   const [editingTarget,setEditingTarget] = useState(false);
+  const [showRecord,setShowRecord] = useState(false);
+  const panel=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    panel.current?.focus({preventScroll:true});
+    panel.current?.scrollIntoView?.({block:"nearest"});
+  },[]);
   const [draftPreview,setDraftPreview] = useState<UploadPlanPreview>();
   const [channelPreview,setChannelPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
   const [recoveryPreview,setRecoveryPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
@@ -315,7 +322,6 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       const recovered=await read(signal);
       if(recovered!=="complete" || listTargetIntents(owner).length) return;
       setRefresh(n=>n+1);onChanged();
-      if(!intakeProduct)onClose();
       return;
     }
     const payload=JSON.stringify(body);
@@ -366,6 +372,16 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const deliveryChoice=useDeliveryChoice(JSON.stringify([authorizationKey,owner,originalDraft?.receiptId]));
   const awaitingRepair=staged("delivery_repair")&&view?.repair?.state!=="complete";
   const checked = draftPreview?.items[0]?.facts.shopifyConfirmation;
+  const previewBlock=useRef<HTMLDivElement>(null);
+  const resultBlock=useRef<HTMLDivElement>(null);
+  // After a status read the saved SKU rows arrive separately from the receipt.
+  const resultTarget=originalDraft&&validTarget?target?.id:undefined;
+  useEffect(()=>{
+    // Keep the composer and other messages undisturbed during background checks.
+    if(document.activeElement!==document.body&&!panel.current?.contains(document.activeElement))return;
+    const block=checked?previewBlock.current:resultBlock.current;
+    block?.scrollIntoView?.({block:"nearest"});
+  },[checked,originalDraft?.receiptId,resultTarget]);
 
   const hasResult = !!originalDraft || !!view?.channel || staged("publish");
   const draftAttempt=view?.draft?.shopifyAttemptStatus;
@@ -383,12 +399,27 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       if(!signal.aborted)setRefresh(n=>n+1);
     });
   }
-  return <ResourceDialog title="核对商品刊登" closeLabel="返回原消息" onClose={onClose} locked={busy} className={styles.panel}>
-    <div className="grid grid-cols-1 gap-4 px-4 pb-4 [overflow-wrap:anywhere]">
+  const priceEditor=source&&view&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale&&(!view.rechecked||view.recheckedMainId)?<ShopifyDraftEditor
+    imagesAvailable={imagesAvailable&&!locked&&!view.rechecked} chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
+    rulesRevision={priceRulesRevision} requiredMainImageId={view.recheckedMainId}
+    priorTargetRevision={view.rechecked ? target?.revision : undefined}
+    command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
+  />:null;
+  const issue=error?<p role="alert" className="text-sm text-destructive">{error}</p>:null;
+  return <section ref={panel} tabIndex={-1} aria-label="核对商品刊登" className={styles.inline}>
+    <header className="flex flex-wrap items-center justify-between gap-1">
+      <h3 className="flex items-center gap-2 font-semibold"><Store size={17} aria-hidden/>Shopify 商品刊登</h3>
+      <div className="ml-auto flex flex-wrap items-center">
+        {!hasResult && (view || error) ? <Button variant="ghost" size="sm" disabled={busy} onClick={refreshListing}>查看最新状态</Button> : null}
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+          收起刊登<ChevronUp size={15} aria-hidden/>
+        </Button>
+      </div>
+    </header>
+    <div className="grid min-w-0 grid-cols-1 gap-3">
       {view!==undefined && !view?.stale && <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>}
       {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":checkStage==="delivery_repair"?"加入系列":"发布"}结果，请勿重复提交。</p>:null}
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-      {!hasResult && (view || error) ? <Button variant="ghost" size="sm" disabled={busy} onClick={refreshListing}>查看最新状态</Button> : null}
+      {!editingTarget||!priceEditor?issue:null}
       {view===undefined&&!error?<p role="status">正在读取商品资料…</p>:null}
       {view===null&&canManage?<>
         <label className="grid gap-1">目标店铺
@@ -440,23 +471,27 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       </>:null}
       {view===null&&!canManage?<p>这条消息还没有可查的商品刊登。</p>:null}
       {view && selectedProduct ? <>
-        <dl className="grid gap-2 rounded border p-3 text-sm">
-          <div>
-            <dt>所选商品</dt>
-            <dd className="break-words font-medium">{selectedProduct.title || "已选商品"}</dd>
-          </div>
-          {storeName?<div><dt>目标店铺</dt><dd>{storeName}</dd></div>:null}
-        </dl>
-        <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">商品资料记录</summary><dl>
-          <div><dt>所选商品版本</dt><dd>{selectedProduct.boundVersion}</dd></div>
-          {selectedProduct.currentVersion && selectedProduct.currentVersion!==selectedProduct.boundVersion?
-            <div><dt>当前商品版本</dt><dd>{selectedProduct.currentVersion}</dd></div>:null}
-        </dl></details>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 p-3">
+          <dl className="min-w-0 space-y-1 text-sm">
+            <div><dt className="sr-only">所选商品</dt><dd className="break-words font-medium">{selectedProduct.title || "已选商品"}</dd></div>
+            {storeName?<div className="flex flex-wrap gap-x-2 text-muted-foreground"><dt>目标店铺</dt><dd>{storeName}</dd></div>:null}
+          </dl>
+          <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog" disabled={busy} onClick={()=>setShowRecord(true)}>商品资料记录</Button>
+        </div>
+        {showRecord&&<ResourceDialog title="商品资料记录" closeLabel="返回原消息" className={styles.panel} onClose={()=>setShowRecord(false)}>
+          <dl className="grid gap-4 p-4 text-sm [overflow-wrap:anywhere]">
+            <div><dt>所选商品</dt><dd className="font-medium">{selectedProduct.title || "已选商品"}</dd></div>
+            {storeName&&<div><dt>目标店铺</dt><dd>{storeName}</dd></div>}
+            <div><dt>所选商品版本</dt><dd>{selectedProduct.boundVersion}</dd></div>
+            {selectedProduct.currentVersion && selectedProduct.currentVersion!==selectedProduct.boundVersion?
+              <div><dt>当前商品版本</dt><dd>{selectedProduct.currentVersion}</dd></div>:null}
+          </dl>
+        </ResourceDialog>}
         {!selectedProduct.currentVersion?
           <p role="status">暂时无法核对最新商品资料。请查看最新状态后再继续。</p>:
           view.stale?<p role="status">商品资料或店铺信息已变化，这条记录仅供查看。
             {canManage&&!hasResult&&!staged("draft")&&canPrepareInChat?
-              "返回会话，在「商品刊登」中选择店铺，再从自有商品库选回原商品。无需重新上传图片。":null}</p>:null}
+              "请在「商品刊登」中选择店铺，再从自有商品库选回原商品。无需重新上传图片。":null}</p>:null}
         {!view.stale&&!view.sourceId&&!staged("transfer")&&!staged("publish")&&!view.channel?
           <p role="status">请确认要刊登的商品。</p>:null}
         {!view.sourceId&&canManage&&!staged("transfer")&&!staged("publish")&&!view.channel?<Button disabled={locked} onClick={()=>void run(async signal=>{
@@ -478,14 +513,11 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
               setRefresh(n=>n+1);
             })}>确认将这张主图用于版本 {selectedProduct.boundVersion}</Button>
           </section> : <p role="status">暂时无法核对上版主图。请查看最新状态后继续。</p> : null}
-        {validTarget&&canManage&&!editingTarget&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?
-          <Button variant="outline" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
-        {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale&&(!view.rechecked||view.recheckedMainId)?<ShopifyDraftEditor
-          imagesAvailable={imagesAvailable&&!locked&&!view.rechecked} chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
-          rulesRevision={priceRulesRevision} requiredMainImageId={view.recheckedMainId}
-          priorTargetRevision={view.rechecked ? target?.revision : undefined}
-          command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
-        />:null}
+        {validTarget&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?
+          <Button variant="outline" aria-haspopup="dialog" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
+        {editingTarget&&priceEditor?<ResourceDialog title="编辑价格和图片" closeLabel="返回原消息" locked={busy} className={styles.panel} onClose={()=>setEditingTarget(false)}>
+          <div className="grid min-w-0 gap-3 p-4 [overflow-wrap:anywhere]">{issue}{priceEditor}</div>
+        </ResourceDialog>:priceEditor}
         {staged("target")&&!view.targetId?<p role="status">价格和图片保存结果待核实。</p>:null}
         {!editingTarget&&validTarget&&target&&view.preparationId&&view.sourceId&&!view.planId&&!originalDraft&&!staged("plan")&&canManage?
           <Button disabled={locked||staged("target")&&!view.targetId} onClick={()=>void run(async signal=>{
@@ -501,20 +533,22 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
                 view.rechecked && (!view.targetId || current.items[0].facts.target.recordId!==view.targetId)) throw new Error("unavailable draft");
             setDraftPreview(current);
           })}>预览草稿</Button>:null}
-        {checked&&draftPreview&&!staged("draft")?<div className="space-y-3 rounded border p-4">
+        {checked&&draftPreview&&!staged("draft")?<div ref={previewBlock} className="scroll-my-3 space-y-3 rounded-lg border p-3 sm:p-4">
           <p className="text-sm text-muted-foreground">确认后将在 {checked.shopDomain} 创建草稿，暂不发布到在线商店。</p>
           <ShopifyDraftDetails draft={checked}/>
+          <div className="flex flex-wrap gap-2">
           <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
             setDraftPreview(undefined);
             return save("draft",{planId:draftPreview.plan.id,expectedRevision:draftPreview.plan.revision,previewHash:draftPreview.hash,...(checked.initialInventoryHash?{initialInventoryHash:checked.initialInventoryHash}:{}),sourceIds:[view.sourceId]},signal);
           })}>{checked.initialInventory?"确认创建 Shopify 草稿并设置首次库存":"确认创建草稿"}</Button>
           <Button variant="outline" disabled={busy} onClick={()=>setDraftPreview(undefined)}>返回核对</Button>
+          </div>
         </div>:null}
         {view.draftCanContinue&&canSubmit?<Button disabled={locked}
           onClick={()=>void run(signal=>continueOriginal("draft",signal))}>继续保存原草稿</Button>:null}
         {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{draftAttempt==="not_sent"?"原草稿未发送。":draftAttempt==="failed_definitive"?"草稿创建失败，请核对商品资料。":draftAttempt==="cancelled"?"草稿创建已取消。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
-        {hasResult ? <ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
-          channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/> : null}
+        {hasResult ? <div ref={resultBlock} className="scroll-my-3"><ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
+          channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/></div> : null}
         {awaitingRepair&&!view.channel?<div role="status" className="space-y-2 rounded-xl border p-4 text-sm">
           {view.repair?.state==="stopped"?<p>加入系列的操作已停止，没有发布。请核对店铺权限和商品资料。</p>:<>
             <p>{view.repair?.state==="unobserved"?"尚未查到加入系列的回执。":"加入系列的结果仍待核实。"}请查询原操作，暂时无法发布。</p>
@@ -571,5 +605,5 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           })}>继续发布到在线商店</Button>:null}
       </>:null}
     </div>
-  </ResourceDialog>;
+  </section>;
 }

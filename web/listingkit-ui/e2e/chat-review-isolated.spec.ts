@@ -152,9 +152,13 @@ for (const width of [1440, 390]) {
     if (width === 1440) {
       await expect(card.getByText(adoptedVersion,{exact:true})).toBeVisible();
       await source.getByRole("button",{name:"查看刊登"}).click();
-      const listing = page.getByRole("dialog",{name:"核对商品刊登"});
+      const listing = source.getByRole("region",{name:"核对商品刊登"});
+      await expect(page.getByRole("dialog")).toHaveCount(0);
       await listing.getByText("商品资料记录").click();
-      await expect(listing.getByText(adoptedVersion,{exact:true})).toBeVisible();
+      const details=page.getByRole("dialog",{name:"商品资料记录"});
+      await expect(details.getByText(adoptedVersion,{exact:true})).toBeVisible();
+      await details.getByRole("button",{name:"返回原消息"}).click();
+      await expect(listing).toBeVisible();
     } else {
       await expect(card.getByText("已接受，待应用",{exact:true})).toBeVisible();
     }
@@ -184,6 +188,7 @@ for (const width of [1440,390]) {
     let joined=false;
     const marketId="gid://shopify/Market/12",destination={marketId,country:"US"};
     const proof={...destination,digest:"a".repeat(64),version:1},ids={sourceId,storeId,receiptId};
+    const publicationProof={...destination,digest:"b".repeat(64),version:2};
     const input={...ids,collectionId:"gid://shopify/Collection/42",collectionSourceId:"gid://shopify/CollectionConditionsSource/54",delivery:proof,previewHash:"c".repeat(64),expiresAt:"2027-01-01T00:00:00Z"};
     const rows=["36-37","38-39","40-41"].map((sku,i)=>({sku,available:i?33:34}));
     const draftView=()=>({bound:true,itemId,sourceId,storeId,storeName:"Shopify fixture",selectedProduct:{itemId,productKey:"tray",boundVersion:"1",currentVersion:"1",title:"Two-Tone Desk Tray"},
@@ -202,7 +207,7 @@ for (const width of [1440,390]) {
           const chosen=request.postDataJSON().destination;
           const status=joined?"matched":"blocked";
           return json({...ids,enabled:true,location:"Toronto",markets:[{id:marketId,name:"USA",countries:["US"],shipping:"enabled"}],
-            check:chosen?{status,destination,digest:proof.digest,checkout:"not_tested",
+            check:chosen?{status,destination,digest:proof.digest,checkout:"not_tested",publicationProof:joined?publicationProof:undefined,
               rows:rows.map(r=>({...r,status,groupId:joined?"a":undefined,reason:joined?undefined:"collection_missing"})),
               groups:[{id:"a",optionId:"1",option:"Standard",origins:["Toronto"],collections:[input.collectionId],rates:[{currency:"USD",price:"8",min:"0"}],freeOver:"70"}]}:undefined,
             proposal:chosen&&!joined?{input,title:"Two-Tone Desk Tray",domain:"demo.myshopify.com",collection:"Toronto standard"}:undefined});
@@ -213,7 +218,10 @@ for (const width of [1440,390]) {
           expect(request.headers()["idempotency-key"]).toBeTruthy();
           joined=true;return json(draftView());
         }
-        if(path===base+"/shopify-channel/preview")return json({...ids,productId,publicationId,title:"Two-Tone Desk Tray",shopDomain:"demo.myshopify.com",delivery:proof,previewHash:"e".repeat(64),expiresAt:input.expiresAt});
+        if(path===base+"/shopify-channel/preview"){
+          expect(request.postDataJSON().delivery).toEqual(publicationProof);
+          return json({...ids,productId,publicationId,title:"Two-Tone Desk Tray",shopDomain:"demo.myshopify.com",delivery:publicationProof,previewHash:"e".repeat(64),expiresAt:input.expiresAt});
+        }
       }
       if(path===base+"/shopify-channel/result") return unavailable ? json({code:"DEPENDENCY_UNAVAILABLE"},502) :
         json({sourceId,storeId,receiptId,productId,publicationId,active:true,observed:true,published:true,canContinue:false});
@@ -251,7 +259,8 @@ for (const width of [1440,390]) {
     if(delivery){
       const open=()=>page.getByRole("button",{name:"查看原刊登记录"}).click();
       await open();
-      const dialog=page.getByRole("dialog",{name:"核对商品刊登"});
+      const dialog=page.getByRole("region",{name:"会话消息"}).getByRole("region",{name:"核对商品刊登"});
+      await expect(page.getByRole("dialog")).toHaveCount(0);
       await dialog.getByRole("button",{name:"核对发布信息"}).click();
       await dialog.getByRole("combobox",{name:"目标市场和收货地区"}).selectOption("0");
       await expect(dialog.getByText(/Toronto standard/)).toBeVisible();

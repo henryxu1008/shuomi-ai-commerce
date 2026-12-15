@@ -1,3 +1,20 @@
+.inline {
+  display: grid;
+  gap: .75rem;
+  grid-template-columns: minmax(0,1fr);
+  min-width: 0;
+  margin-top: .875rem;
+  padding-top: .875rem;
+  border-top: 1px solid var(--border);
+  scroll-margin-block: 5rem 9rem;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+}
+
+.inline:focus { outline: none; }
+.inline:focus-visible { outline: 2px solid var(--ring); outline-offset: .25rem; }
+.inline > div > button { justify-self: start; }
+
 .panel:modal {
   margin: 0 0 0 auto;
   width: min(100%, 48rem);

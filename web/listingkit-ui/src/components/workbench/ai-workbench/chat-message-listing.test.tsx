@@ -357,7 +357,7 @@ it("will not offer another item's bound listing on the saved Chat card",async()=
   expect(await screen.findByText(/原消息的刊登记录与/)).toBeVisible();
   expect(screen.queryByText(secondProduct.title)).toBeNull();
 });
-it("saves the price and images for the selected message and returns to that message",async()=>{
+it("keeps the original message open after an explicit price edit on a reopened listing",async()=>{
   const onClose=vi.fn();
   let key="";
   fixture.request.mockImplementation(async (input:{method:string;path:string;key?:string})=>{
@@ -366,9 +366,20 @@ it("saves the price and images for the selected message and returns to that mess
     return key?{...selection,targetId,stages:["target"],targetStage:{key,digest:"a".repeat(64),version:"7"}}:selection;
   });
   open(first,onClose);
-  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  expect(await screen.findByRole("region",{name:"核对商品刊登"})).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const edit=await screen.findByRole("button",{name:"编辑价格和图片"});
+  edit.focus();
+  fireEvent.click(edit);
+  fireEvent.click(screen.getByRole("button",{name:"返回原消息"}));
+  expect(edit).toHaveFocus();
+  fireEvent.click(edit);
+  expect(screen.getByRole("dialog",{name:"编辑价格和图片"})).toBeVisible();
   fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
-  await waitFor(()=>expect(onClose).toHaveBeenCalledOnce());
+  await waitFor(()=>expect(fixture.readCommand).toHaveBeenCalled());
+  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByRole("region",{name:"核对商品刊登"})).toBeVisible();
   expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
     method:"POST",path:path(first)+"/target",body:expect.objectContaining({effectiveVersion:"7",sourceId,storeId}),key:expect.any(String),
   }));
@@ -608,11 +619,16 @@ it("keeps the old draft readable while disabling confirmation for a stale select
   fixture.request.mockResolvedValue({...selection,draft,stale:true,selectedProduct:{...firstProduct,currentVersion:"8"}});
   open(first);
   expect(await screen.findByText("已创建 Shopify 草稿")).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByText("商品资料记录"));
+  expect(screen.getByRole("dialog",{name:"商品资料记录"})).toBeVisible();
   expect(screen.getByText("所选商品版本")).toBeVisible();
   expect(screen.getByText("7")).toBeVisible();
   expect(screen.getByText("当前商品版本")).toBeVisible();
   expect(screen.getByText("8")).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"返回原消息"}));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fixture.request).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button",{name:"核对发布信息"})).toBeDisabled();
   expect(fixture.preview).not.toHaveBeenCalled();
 });

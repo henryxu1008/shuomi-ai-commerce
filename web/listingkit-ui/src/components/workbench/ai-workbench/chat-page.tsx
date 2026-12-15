@@ -603,7 +603,16 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const selectionSequence=useRef(0);
   const [listing,setListing] = useState<{title:string;publishedItemId?:string}>();
   const listingHeading=listing?.title;
-  const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string;intakeProduct?:{id:string;title?:string}}>();
+  // ScopedChat and ConversationDetail already key this state by identity and conversation.
+  // Opening another message must not unmount an editor or interrupt a pending submission.
+  type ListingOrigin={intakeProduct?:{id:string;title?:string}};
+  const [openedListings,setOpenedListings]=useState(()=>new Map<string,ListingOrigin>());
+  function openMessageListing(message:string,intakeProduct?:ListingOrigin["intakeProduct"]){
+    setOpenedListings(current=>current.has(message)?current:new Map(current).set(message,{intakeProduct}));
+  }
+  function closeMessageListing(message:string){
+    setOpenedListings(current=>{const next=new Map(current);next.delete(message);return next;});
+  }
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
   const [pending, setPending] = useState(false);
   const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
@@ -733,7 +742,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingManage = canUse && !current?.Archived && execution.permissions.includes("workbench.supply.manage");
   const canWorkOnProducts = canSaveIntake || (messageListingAvailable || listingVisible) && listingManage;
   const listingSubmit = canUse && !current?.Archived && execution.permissions.includes("workbench.listing.submit");
-  const listingTitle = messages.find(message=>message.ID===listingOrigin?.message)?.listingTitle;
   const latestUser = newest?.messages.filter(m => m.Author === "USER" && m.kind!=="OWN_PRODUCT_INTAKE").at(-1)?.Sequence ?? 0;
   const activeProposal = newest?.proposals.find(p => p.sourceSequence === latestUser);
   const verificationConfirmationOnly = newest?.contentVerificationConfirmationOnly === true;
@@ -779,8 +787,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     }
     reviewAnchors.set(lockedReview.messageId,lockedReview);
   }
-  const messageRows: { id: string; item?: (typeof messages)[number]; review?: ChatReviewAnchor }[] =
-    canDisplayConversation ? messages.map(item => ({id:item.ID,item,review:reviewAnchors.get(item.ID)})) : [];
+  const messageRows: { id: string; item?: (typeof messages)[number]; review?: ChatReviewAnchor; listingOrigin?:ListingOrigin }[] =
+    canDisplayConversation ? messages.map(item => ({id:item.ID,item,review:reviewAnchors.get(item.ID),listingOrigin:messageListingAvailable?openedListings.get(item.ID):undefined})) : [];
   if (lockedReview && !messageRows.some(row=>row.id===lockedReview.messageId)) {
     // Preserve the existing keyed recovery session even when history cannot be
     // read. No message content is copied into the recovery row.
@@ -1487,7 +1495,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {listingVisible &&
       <ChatListingPanel changedProduct={changedProduct}
         onRecheckOpened={messageListingAvailable&&listingManage ? message=>{
-          setListingOrigin({conversation:id,message});
+          openMessageListing(message);
           void detail.refetch();
         } : undefined} imagesAvailable={shopifyImagesAvailable&&execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("listingkit.image_agent.write")} externalTrigger={!!listingShortcut} reveal={revealListing} onListingChange={setListing} key={JSON.stringify(["listing",scope,authorizationKey,id])} scope={scope} conversationId={id} authorizationKey={authorizationKey} enabled={!current.Archived&&canUse}
         titleTasks={detail.data?.pages.flatMap(page=>page.proposals.flatMap(proposal=>proposal.confirmedTaskId && proposal.taskSelection?.subject.kind==="own_product" &&
@@ -1502,14 +1510,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     <ChatTaskOrigin scope={scope} authorizationKey={authorizationKey} conversation={id}
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     </> : conversationProblem}
-    {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,review}) => <Card key={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
+    {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,review,listingOrigin}) => <Card key={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       {item ? intakeAvailable&&item.kind==="OWN_PRODUCT_INTAKE"?null:<><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}
-        {messageListingAvailable && listingManage && item.Author==="USER" && !item.listingBound && !item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE" &&
+        {messageListingAvailable && !listingOrigin && listingManage && item.Author==="USER" && !item.listingBound && !item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE" &&
           <DropdownMenu.Root>
             <DropdownMenu.Trigger type="button" aria-label="消息操作" className={styles.messageOptions}><MoreHorizontal aria-hidden size={16}/></DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content align="end" sideOffset={4} className={styles.messageMenu}>
-                <DropdownMenu.Item onSelect={()=>setListingOrigin({conversation:id,message:item.ID})}>从这条消息开始刊登</DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={()=>openMessageListing(item.ID)}>从这条消息开始刊登</DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>}
@@ -1537,12 +1545,26 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           <SavedProductTasks beginSelection={beginSelection} key={JSON.stringify([product.id,subject,canPrepareTitle,canPrepareDescription])}
             scope={scope} itemId={product.id} titleAvailable={canPrepareTitle} descriptionAvailable={canPrepareDescription}
             onChoose={(value,field)=>prepareSavedProduct(value,field,product.title)}/>:undefined}
-        onListing={listingManage&&!item.listingBound&&listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&(!(projectAvailable||contentTasks)||conversationStore.ready)?
-          product=>messageListingAvailable&&changedProduct?.itemId!==product.id?setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):revealListing.current?.({itemId:product.id,storeId:conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}):
-          messageListingAvailable&&listingManage&&!item.listingBound&&!listingVisible?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
+        onListing={listingOrigin?undefined:listingManage&&!item.listingBound&&listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&(!(projectAvailable||contentTasks)||conversationStore.ready)?
+          product=>messageListingAvailable&&changedProduct?.itemId!==product.id?openMessageListing(item.ID,product):revealListing.current?.({itemId:product.id,storeId:conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}):
+          messageListingAvailable&&listingManage&&!item.listingBound&&!listingVisible?product=>openMessageListing(item.ID,product):undefined}
       />:null}
-      {messageListingAvailable && item?.Author==="USER" && (item.listingBound || listingManage && item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE") ?
-        <Button size="sm" variant="outline" onClick={()=>setListingOrigin({conversation:id,message:item.ID})}>
+      {listingOrigin&&item?<ChatMessageListing
+        key={JSON.stringify(["message-listing",authorizationKey,id,rowId])}
+        scope={scope} conversation={id} message={rowId} authorizationKey={authorizationKey}
+        memberId={execution.effectiveMemberId!}
+        canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
+        title={item.listingTitle} intakeProduct={listingOrigin.intakeProduct}
+        imagesAvailable={shopifyImagesAvailable&&execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("listingkit.image_agent.write")}
+        onCurrentVersion={listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&listingManage?(itemId,storeId)=>{
+          closeMessageListing(rowId);
+          revealListing.current?.({itemId,storeId});
+        }:undefined}
+        suggestedStoreId={listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
+        onClose={()=>closeMessageListing(rowId)} onChanged={()=>{void detail.refetch();}}
+      />:null}
+      {messageListingAvailable && !listingOrigin && item?.Author==="USER" && (item.listingBound || listingManage && item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE") ?
+        <Button size="sm" variant="outline" onClick={()=>openMessageListing(item.ID)}>
           {item.listingBound?(item.kind==="OWN_PRODUCT_INTAKE"?"查看原刊登记录":"查看刊登"):"核对刊登"}
         </Button> : null}
       {item?.kind === "STORE_OVERVIEW_REF" ? !historyProjectionFresh || detail.isFetching || detail.isError ? <p>正在重新核对店铺权限…</p> : item.currentStoreOverview ? <div><p>全部可见店铺：当前可查看 {item.currentStoreOverview.total} 家店铺。</p><p>平台：{Object.entries(item.currentStoreOverview.platforms).map(([name,count])=>`${name} ${count} 家`).join("、") || "暂无"}。</p><p>状态：启用 {item.currentStoreOverview.statuses.active ?? 0} 家、停用 {item.currentStoreOverview.statuses.disabled ?? 0} 家、删除中 {item.currentStoreOverview.statuses.deleting ?? 0} 家。</p><p>经营类型未确认：{item.currentStoreOverview.operatingTypeUnknown} 家。读取开始时间：{new Date(item.currentStoreOverview.readStartedAt).toLocaleString("zh-CN")}</p><Link href="/workbench/stores">前往店铺中心</Link></div> : <p>当前无权查看或店铺数据暂不可用。</p> : null}</Card>) : inListing ? null : docked ? <ChatGreeting>
@@ -1551,20 +1573,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       </ChatGreeting> : <ConsoleState kind="empty" title="开始讨论">先选定已有商品，再描述任务目标。</ConsoleState>}
       {canDisplayConversation && detail.hasNextPage ? <Button variant="outline" disabled={detail.isFetching} onClick={() => void loadEarlierMessages()}>{detail.isFetchingNextPage ? "正在加载…" : "加载更早消息"}</Button> : null}</div></Card>}
     {canDisplayConversation && current && <>
-    {messageListingAvailable&&listingOrigin?.conversation===id?<ChatMessageListing
-      key={JSON.stringify([authorizationKey,id,listingOrigin.message])}
-      scope={scope} conversation={id} message={listingOrigin.message} authorizationKey={authorizationKey}
-      memberId={execution.effectiveMemberId!}
-      canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
-      title={listingTitle} intakeProduct={listingOrigin.intakeProduct}
-      imagesAvailable={shopifyImagesAvailable&&execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("listingkit.image_agent.write")}
-      onCurrentVersion={listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&listingManage?(itemId,storeId)=>{
-        setListingOrigin(undefined);
-        revealListing.current?.({itemId,storeId});
-      }:undefined}
-      suggestedStoreId={listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
-      onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
-    />:null}
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}
     {!proposalSourceMessageId ? activeProposalCard : null}
