@@ -114,7 +114,7 @@ image request; its exact accepted snapshot remains an auditable consent input.
 
 ## Preserving marks on the photographed product in Chat galleries
 
-[#2089](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2089) · 2026-12-15 · Independent Architecture · **Pending independent review**.
+[#2089](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2089) · 2026-12-15 · Independent Architecture · **IMPLEMENTATION_READY for local implementation and isolated tests only** (independently reviewed at `3bcbca6d6d13` in #2089).
 The original #840 admission does not cover this change. The following exception
 to the exclusive no-text instruction applies only to newly prepared, verified
 Chat gallery shots on the local gallery baseline `de3c63b3f`.
