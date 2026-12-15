@@ -3195,7 +3195,7 @@ it.each(["exact", "pair", "wrong version", "wrong publication", "wrong actor", "
 
 it.each(["resume","stale","publication","no access","other origin","other task","other member","read only","duplicate","archived","direct","both","late"])(
   "handles a one-time title revision from a task (%s)",async scenario=>{
-    const {requestTitleReturn,titleReturnKey}=await import("./title-return");
+    const {requestContentReturn,contentReturnKey}=await import("./content-return");
     fixture.context.aiWorkbenchExecutionKind="product.content.localize";
     fixture.context.permissions.push("workbench.collection.read");
     const taskId="33333333-3333-4333-8333-333333333333";
@@ -3203,7 +3203,7 @@ it.each(["resume","stale","publication","no access","other origin","other task",
     const user={userId:"user-a",organizationId:"org-a"};
     if(scenario==="direct")fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
     const access=JSON.stringify([scenario==="other member"?"old":fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
-    if(scenario!=="read only")requestTitleReturn(titleReturnKey(user,access,conversationId,messageId,2,taskId));
+    if(scenario!=="read only")requestContentReturn(contentReturnKey(user,access,conversationId,messageId,2,taskId));
     fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
     if(scenario==="duplicate")fixture.search.append("resumeTitle",taskId);
     const subject={kind:"own_product",id:operationId,catalogVersion:"4",publicationId:"saved-publication"};
@@ -3260,14 +3260,14 @@ it.each(["resume","stale","publication","no access","other origin","other task",
 
 it.each(["origin first","manual first","original product last"])(
   "keeps a newer saved-product choice while returning from a task (%s)",async order=>{
-    const {requestTitleReturn,titleReturnKey}=await import("./title-return");
+    const {requestContentReturn,contentReturnKey}=await import("./content-return");
     fixture.context.aiWorkbenchExecutionKind="product.content.localize";
     fixture.context.permissions.push("workbench.collection.read","workbench.collection.manage");
     const taskId="33333333-3333-4333-8333-333333333333";
     const messageId="22222222-2222-4222-8222-222222222222";
     const newer="44444444-4444-4444-8444-444444444444";
     const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
-    requestTitleReturn(titleReturnKey({userId:"user-a",organizationId:"org-a"},access,conversationId,messageId,2,taskId));
+    requestContentReturn(contentReturnKey({userId:"user-a",organizationId:"org-a"},access,conversationId,messageId,2,taskId));
     fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
     const scoped={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
     const message={ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"原标题要求",CreatedAt:conversation.CreatedAt};
@@ -3325,7 +3325,7 @@ it.each(["origin first","manual first","original product last"])(
 
 it.each(["applied","newer","other publication","other item","no receipt","other status","pending link","pending task","duplicate"])(
   "rechecks the applied task before resuming a title (%s)",async scenario=>{
-    const {requestTitleReturn,titleReturnKey}=await import("./title-return");
+    const {requestContentReturn,contentReturnKey}=await import("./content-return");
     fixture.context.aiWorkbenchExecutionKind="product.content.localize";
     fixture.context.permissions.push("workbench.collection.read");
     const taskId="33333333-3333-4333-8333-333333333333";
@@ -3333,8 +3333,8 @@ it.each(["applied","newer","other publication","other item","no receipt","other 
     const scope={userId:"user-a",organizationId:"org-a"};
     const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
     const pending=scenario==="pending link";
-    requestTitleReturn(titleReturnKey(scope,access,conversationId,messageId,2,taskId,!pending));
-    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",[pending?"resumeTitle":"resumeAppliedTitle"]:taskId});
+    requestContentReturn(contentReturnKey(scope,access,conversationId,messageId,2,taskId,!pending));
+    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",[pending?"resumeTitle":"resumeAppliedContent"]:taskId});
     if(scenario==="duplicate")fixture.search.append("resumeTitle",taskId);
     const old={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"original"};
     const adopted={...old,catalogVersion:"2",publicationId:"review:approved"};
@@ -3349,7 +3349,7 @@ it.each(["applied","newer","other publication","other item","no receipt","other 
         projectionAvailable:true,productDetailsAvailable:true,reviewId:operationId,
         ...(scenario==="pending task"?{state:"WAITING_CONFIRMATION",reviewState:"pending",chatOrigin:{messageId,before:2,resumeOwnTitle:true}}:
           {state:"COMPLETED",reviewState:scenario==="other status"?"rejected":"applied",chatOrigin:{messageId,before:2,
-            appliedTitleSubject:scenario==="no receipt"?undefined:scenario==="other item"?{...adopted,id:messageId}:adopted}})}};
+            appliedContent:scenario==="no receipt"?undefined:{route:"planned",subject:scenario==="other item"?{...adopted,id:messageId}:adopted}}})}};
       if(route==="subject-read")return {subject:{...adopted,catalogVersion:scenario==="newer"?"3":"2",publicationId:scenario==="other publication"?"other":adopted.publicationId}};
       if(route==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:operationId};
       throw new Error("unexpected");
@@ -3373,3 +3373,66 @@ it.each(["applied","newer","other publication","other item","no receipt","other 
     }
   }
 );
+
+it.each([
+  ["规划描述","planned",{description:true},undefined,"生成文案方案"],
+  ["原生描述","native",{description:true},undefined,"发送消息"],
+  ["原生卖点","native",{sellingPoints:true},5,"发送消息"],
+  ["通用卖点","direct",{sellingPoints:true},2,"发送消息"],
+  ["通用描述","direct",{description:true},undefined,"直接准备内容方案"],
+  ["组合无卖点","direct",{title:true,description:true},undefined,"直接准备内容方案"],
+  ["组合含卖点","direct",{title:true,description:true,sellingPoints:true},3,"发送消息"],
+  ["缺少数量","direct",{title:true,sellingPoints:true},undefined,""],
+  ["用途变化","direct",{sellingPoints:true},3,""],
+  ["规划变原生","planned",{description:true},undefined,""],
+  ["商品权限撤销","native",{sellingPoints:true},3,""],
+] as const)("restores the applied content choice only on the original route %s",async (name,route,fields,count,button)=>{
+  const {requestContentReturn,contentReturnKey}=await import("./content-return");
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  if(route!=="planned")fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
+  if(name!=="商品权限撤销")fixture.context.permissions.push("workbench.collection.read");
+  const taskId="33333333-3333-4333-8333-333333333333",messageId="22222222-2222-4222-8222-222222222222";
+  const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+  requestContentReturn(contentReturnKey({userId:"user-a",organizationId:"org-a"},access,conversationId,messageId,2,taskId,true));
+  fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeAppliedContent:taskId});
+  const original={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"original"};
+  const subject={...original,catalogVersion:"2",publicationId:"review:approved"};
+  const parameters={targetLanguage:route==="direct"?"de-DE":"en-US",...fields};
+  const selection={subject:original,capability:"product.content.localize",parameters};
+  const draft="精简一点，保留当前商品的事实";
+  sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]),JSON.stringify({id:operationId,text:draft}));
+  fixture.request.mockImplementation(async({route:api})=>{
+    if(api==="scope-options")return scopeOptions;
+    if(api==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      nativeDescriptionAvailable:name==="原生描述"||name==="规划变原生",
+      nativeSellingPointsAvailable:name==="用途变化"||route==="native"&&"sellingPoints" in fields,
+      directProductContentAvailable:route==="direct",
+      messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"最初的要求",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
+    if(api==="task-read")return {task:{id:taskId,conversationId,kind:selection.capability,taskSelection:selection,
+      projectionAvailable:true,productDetailsAvailable:true,reviewId:operationId,state:"COMPLETED",reviewState:"applied",
+      chatOrigin:{messageId,before:2,appliedContent:{subject,route,sellingPointsCount:count}}}};
+    if(api==="subject-read")return {subject};
+    if(api==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:operationId};
+    throw new Error("unexpected");
+  });
+  render(tree());
+  const input=await screen.findByLabelText("需求");
+  await waitFor(()=>expect(input).toHaveValue(draft));
+  if(!button){
+    expect(await screen.findByText(/请重新选择商品/)).toBeVisible();
+    expect(screen.queryByText(/已采用.*的商品/)).toBeNull();
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+    return;
+  }
+  expect(await screen.findByText(/已采用.*的商品 · 版本 2/)).toBeVisible();
+  expect(input).toHaveValue(draft);
+  expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+  fireEvent.click(await screen.findByRole("button",{name:button}));
+  await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",
+    body:expect.objectContaining({content:draft,taskSelection:{...selection,subject}})})));
+  const body=fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body;
+  if(count)expect(body).toHaveProperty("requestedSellingPointsCount",count);
+  else expect(body).not.toHaveProperty("requestedSellingPointsCount");
+  if(button==="直接准备内容方案")expect(body).toHaveProperty("prepareProductContent",true);
+  else expect(body).not.toHaveProperty("prepareProductContent");
+});

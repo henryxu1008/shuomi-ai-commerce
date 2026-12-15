@@ -1,23 +1,22 @@
 "use client";
 
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
-import {consumeTitleReturn,titleReturnKey} from "./title-return";
+import {consumeContentReturn,contentReturnKey,contentRevision,type ContentRevision} from "./content-return";
 import {resolveTaskSubject} from "./chat-task-selection";
-import type {AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {useQuery} from "@tanstack/react-query";
 import {Card} from "@/components/ui/card";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
 
-type TitleReturn = {
+type ContentReturn = {
   access:string;
   ready:boolean;
   isInitialSelection:()=>boolean;
-  onSelect?: (value:AITaskSubject,applied:boolean)=>void;
+  onSelect?: (choice:ContentRevision)=>boolean;
 };
 
 export function ChatTaskOrigin({scope,authorizationKey,conversation,search,canRead,revision}:{
-  scope:AIScope; authorizationKey:string; conversation:string; search:string; canRead:boolean; revision:TitleReturn;
+  scope:AIScope; authorizationKey:string; conversation:string; search:string; canRead:boolean; revision:ContentReturn;
 }) {
   const params=new URLSearchParams(search);
   const ids=params.getAll("sourceMessage"), cursors=params.getAll("beforeSource");
@@ -44,21 +43,21 @@ export function ChatTaskOrigin({scope,authorizationKey,conversation,search,canRe
     if(revision.isInitialSelection())heading.current?.focus();
   },[authorizationKey,conversation,message,revision]);
   if(!ids.length && !cursors.length){return null;}
-  const adopted=params.getAll("resumeAppliedTitle");
+  const adopted=params.getAll("resumeAppliedContent");
   const tasks=[...params.getAll("resumeTitle"),...adopted];
   return <Card role="region" aria-label="任务原消息">
     <h2 ref={heading} tabIndex={-1}>任务原消息</h2>
     {message ? <><time dateTime={message.CreatedAt}>{new Date(message.CreatedAt).toLocaleString("zh-CN")}</time><p className="whitespace-pre-wrap break-words">{message.Content}</p></>
       : <p role="status">{valid && (!canRead || origin.isPending || origin.isFetching)
         ? "正在核对原消息…" : "无法定位原消息，可继续查看当前会话。"}</p>}
-    {tasks.length>0 && <ResumeTitle key={search} scope={scope} conversation={conversation} messageId={messageId} before={before}
+    {tasks.length>0 && <ResumeContent key={search} scope={scope} conversation={conversation} messageId={messageId} before={before}
       taskId={tasks.length===1?tasks[0]:""} applied={adopted.length===1} verified={!!message} revision={revision}/>}
   </Card>;
 }
 
-const unavailable="无法继续修改原标题，请重新选择商品并检查权限。";
-function ResumeTitle({scope,conversation,messageId,before,taskId,applied,verified,revision}:{
-  scope:AIScope; conversation:string; messageId:string; before:number; taskId:string; applied:boolean; verified:boolean; revision:TitleReturn;
+const unavailable="无法恢复原任务的商品和字段，请重新选择商品并检查权限。";
+function ResumeContent({scope,conversation,messageId,before,taskId,applied,verified,revision}:{
+  scope:AIScope; conversation:string; messageId:string; before:number; taskId:string; applied:boolean; verified:boolean; revision:ContentReturn;
 }){
   const [status,setStatus]=useState("");
   const latest=useRef(revision.onSelect);
@@ -74,8 +73,8 @@ function ResumeTitle({scope,conversation,messageId,before,taskId,applied,verifie
       if(!active||request.current)return;
       const controller=new AbortController();
       request.current=controller;
-      const key=titleReturnKey(scope,revision.access,conversation,messageId,before,taskId,applied);
-      const requested=consumeTitleReturn(key);
+      const key=contentReturnKey(scope,revision.access,conversation,messageId,before,taskId,applied);
+      const requested=consumeContentReturn(key);
       const current=revision.isInitialSelection;
       if(!current())return;
       if(!requested||!isAcquisitionUUID(taskId)||!latest.current){
@@ -86,24 +85,15 @@ function ResumeTitle({scope,conversation,messageId,before,taskId,applied,verifie
       setStatus("正在核对原任务和商品…");
       try{
         const {task}=await requestAIWorkbench({scope,route:"task-read",method:"GET",path:"tasks/"+taskId,signal});
-        const source=task.chatOrigin, selection=task.taskSelection, fields=selection?.parameters;
+        const source=task.chatOrigin, choice=contentRevision(task);
         if(signal.aborted)return;
         if(!current()){setStatus("");return;}
         if(task.id!==taskId || task.conversationId!==conversation || !source ||
-          source.messageId!==messageId || source.before!==before || !task.projectionAvailable ||
-          !task.productDetailsAvailable || task.kind!=="product.content.localize" ||
-          selection?.subject.kind!=="own_product" || fields?.targetLanguage!=="en-US" || !fields.title ||
-          fields.description || fields.sellingPoints || fields.seoKeywords){
+          source.messageId!==messageId || source.before!==before || !choice || choice.applied!==applied){
           setStatus(unavailable);
           return;
         }
-        const expected=applied?source.appliedTitleSubject:selection.subject;
-        const allowed=applied
-          ? !source.resumeOwnTitle && task.state==="COMPLETED" && task.reviewState==="applied" && task.reviewId &&
-            expected?.kind==="own_product" && expected.id===selection.subject.id &&
-            BigInt(expected.catalogVersion)>BigInt(selection.subject.catalogVersion)
-          : source.resumeOwnTitle && !source.appliedTitleSubject && task.state==="WAITING_CONFIRMATION";
-        if(!allowed||!expected){setStatus(unavailable);return;}
+        const expected=choice.subject;
         const subject=await resolveTaskSubject(scope,expected,signal);
         if(signal.aborted)return;
         if(!current()){setStatus("");return;}
@@ -112,8 +102,7 @@ function ResumeTitle({scope,conversation,messageId,before,taskId,applied,verifie
           setStatus("商品资料已更新，请重新选择商品。");
           return;
         }
-        setStatus("");
-        latest.current(subject,applied);
+        setStatus(latest.current({...choice,subject}) ? "" : unavailable);
       }catch{
         if(!signal.aborted)setStatus(current()?unavailable:"");
       }

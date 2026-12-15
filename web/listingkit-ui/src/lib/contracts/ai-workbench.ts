@@ -120,7 +120,9 @@ const task = z.object({
  businessScope:scopeView.optional(),scopeUnavailable:z.boolean().optional(),
  kind:z.enum(["product.title.optimize","product.content.localize","product.image.delivery"]).optional(),taskSelection:aiTaskSelection.optional(),
   executionMode:executionModeSchema.optional(),modeRevision:modeRevisionSchema.optional(),modeSnapshotRef:modeSnapshotRefSchema.optional(),policyAdoption:z.union([titlePolicyAdoptionSchema,contentPolicyAdoptionSchema]).optional(),
-  chatOrigin: z.strictObject({messageId:id,before:z.number().int().min(2).max(Number.MAX_SAFE_INTEGER),resumeOwnTitle:z.literal(true).optional(),appliedTitleSubject:aiTaskSubject.optional()}).optional(),
+  chatOrigin: z.strictObject({messageId:id,before:z.number().int().min(2).max(Number.MAX_SAFE_INTEGER),resumeOwnTitle:z.literal(true).optional(),appliedContent:z.strictObject({
+    subject:aiTaskSubject,route:z.enum(["planned","native","direct"]),sellingPointsCount:z.number().int().positive().optional(),
+  }).optional()}).optional(),
   id, conversationId: z.union([id,z.literal("")]), proposalId: z.union([id,z.literal("")]), scheduleId:id.optional(), scheduledOccurrenceId:id.optional(), title: z.string(), goalSummary: z.string(), createdAt: timestamp,
   projectionAvailable: z.boolean(), state: z.enum(["RUNNING", "WAITING_CONFIRMATION", "COMPLETED", "ERROR", "PAUSED"]).optional(),
   missingDescriptionEvidence: z.array(z.string().min(1).max(512)).max(4).optional(),
@@ -216,6 +218,7 @@ export const aiMetadataBody = z.strictObject({ title: z.string().max(256).option
 export const aiResumeBody = z.strictObject({ revision: z.string().regex(/^[1-9][0-9]*$/),
   feedback: z.string().refine(v => new TextEncoder().encode(v).byteLength <= 8192) });
 
+export type AIWorkbenchTask = z.infer<typeof task>;
 export type AIConversation = z.infer<typeof conversation>;
 export type AIProposal = z.infer<typeof proposal>;
 

@@ -186,9 +186,9 @@ func exerciseAppliedTitleReturn(t *testing.T, server *httptest.Server, owner aiw
 				ReviewID      string
 				TaskSelection aiworkbench.TaskSelection
 				ChatOrigin    struct {
-					MessageID           string
-					ResumeOwnTitle      bool
-					AppliedTitleSubject *aiworkbench.Subject
+					MessageID      string
+					ResumeOwnTitle bool
+					AppliedContent *appliedContentChoice
 				}
 			}
 		}
@@ -197,7 +197,13 @@ func exerciseAppliedTitleReturn(t *testing.T, server *httptest.Server, owner aiw
 		require.Equal(t, title, result.Task.TaskSelection)
 		require.NotEmpty(t, result.Task.ChatOrigin.MessageID)
 		require.False(t, result.Task.ChatOrigin.ResumeOwnTitle)
-		return result.Task.ChatOrigin.AppliedTitleSubject
+		v := result.Task.ChatOrigin.AppliedContent
+		if v == nil {
+			return nil
+		}
+		require.Equal(t, "planned", v.Route)
+		require.Zero(t, v.SellingPointsCount)
+		return &v.Subject
 	}
 	review := titleCall(t, server, "GET", titleBasePath+"/"+link.ReviewID, "admin", "B", "", "", 200)
 	accepted := titleDecision(t, server, review, "accept", "admin", "", 200)

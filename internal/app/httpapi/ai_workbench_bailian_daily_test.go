@@ -56,6 +56,12 @@ func directContentFixtureCandidate(t *testing.T, input string) string {
 	}
 	require.NoError(t, json.Unmarshal([]byte(input), &prompt))
 	selection := prompt.Input.ContentSelection
+	revising := strings.Contains(input, afterApplyText)
+	if revising {
+		require.NotContains(t, input, directContentFixtureMessage)
+		require.NotContains(t, input, priorCopyRequest)
+		require.NotContains(t, input, nextCopyRequest)
+	}
 	body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": input}}})
 	require.NoError(t, err)
 	request := &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}
@@ -84,10 +90,31 @@ func directContentFixtureCandidate(t *testing.T, input string) string {
 			case "de-DE":
 				points = []string{"600 ml Fassungsvermögen", "Aus Edelstahl", "Als Flasche geformt"}
 			}
+			if revising {
+				require.Contains(t, input, points[0])
+				points[0] = "Capacity of 600 mL"
+				if selection.TargetLanguage == "de-DE" {
+					points[0] = "Volumen von 600 ml"
+				}
+			}
 			require.LessOrEqual(t, selection.SellingPointsCount, len(points))
 			value, err := json.Marshal(points[:selection.SellingPointsCount])
 			require.NoError(t, err)
 			change.Value = string(value)
+		}
+		if revising && change.Field != "selling_points" {
+			require.Contains(t, input, change.Value)
+			if change.Field == "title" {
+				change.Value = "600 mL bottle"
+				if selection.TargetLanguage == "de-DE" {
+					change.Value = "Flasche mit 600 ml"
+				}
+			} else {
+				change.Value = "Stainless steel bottle with a 600 mL capacity."
+				if selection.TargetLanguage == "de-DE" {
+					change.Value = "Edelstahlflasche mit 600 ml Inhalt."
+				}
+			}
 		}
 	}
 	result, err := json.Marshal(action)
@@ -430,7 +457,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		}
 		switch wire.MaxOutput {
 		case 280:
-			if !strings.Contains(wire.Input, directContentFixtureMessage) {
+			if !strings.Contains(wire.Input, directContentFixtureMessage) && !strings.Contains(wire.Input, afterApplyText) {
 				return nil, fmt.Errorf("unexpected daily Qwen output cap: %d", wire.MaxOutput)
 			}
 			require.Empty(t, wire.Text)

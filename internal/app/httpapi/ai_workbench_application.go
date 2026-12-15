@@ -411,7 +411,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	nativeTitle := formalTitle || p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
-	nativeDescriptionRoute := (p.agent.config.nativeDescription != nil || p.agent.platformTextDescriptionSelected(scope.OrganizationID)) && !projectStep &&
+	nativeDescriptionRoute := p.agent.nativeDescriptionSelected(scope.OrganizationID) && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
 	nativeDescription := nativeDescriptionRoute && input.NativeDescriptionRequest()
 	ownDescription := !projectStep && einoplanner.IsGeneralScopeWithoutStore(frozen) && input.OwnDescriptionSelection(&frozen.Scope)

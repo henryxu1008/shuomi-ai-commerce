@@ -76,13 +76,21 @@ func nativeSellingPointsFixtureTransport(t *testing.T, calls *atomic.Int32) http
 		}
 		require.NoError(t, json.Unmarshal([]byte(rawInput), &input))
 		require.Equal(t, "en-US", input.WorkContext.Language)
-		if t.Name() == "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/2" {
+		resumed := strings.Contains(rawInput, afterApplyText)
+		if resumed {
+			require.Equal(t, []string{afterApplyText}, input.WorkContext.Requirements.UserRequirements)
+			require.Equal(t, "Holds 600 mL.", input.Canonical.Snapshot.SellingPoints[0])
+		} else if t.Name() == "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/2" {
 			require.Equal(t, []string{priorCopyRequest, "Write English selling points based on the saved tumbler facts. " + nextCopyRequest}, input.WorkContext.Requirements.UserRequirements)
 		}
 		require.Len(t, input.Canonical.Snapshot.Sources, 1)
 		count := input.WorkContext.Count
 		require.Equal(t, nativeSellingPointsFixtureCount(t.Name()), count)
-		require.EqualValues(t, 1, calls.Add(1))
+		if resumed {
+			require.EqualValues(t, 2, calls.Add(1))
+		} else {
+			require.EqualValues(t, 1, calls.Add(1))
+		}
 		answer, err := json.Marshal(nativeSellingPointsFixtureOutput[:count])
 		require.NoError(t, err)
 		usage := `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
@@ -320,5 +328,11 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 	require.Contains(t, string(call("POST", confirmPath, confirmKey, "")), stored.ID)
 	require.Equal(t, baselineCalls+1, calls.Load())
 	require.Equal(t, settled, snapshotOwnedChannelPointLedger(t, db))
-
+	if scenario == "2" || scenario == "5" {
+		var original workbenchMessageBody
+		require.NoError(t, json.Unmarshal(message, &original))
+		exerciseAppliedCopy(t, server, owner, chatPath, taskPath, *original.TaskSelection, "native", count)
+		require.Equal(t, baselineCalls+2, calls.Load())
+		require.Equal(t, baselinePlans, planningCalls.Load())
+	}
 }

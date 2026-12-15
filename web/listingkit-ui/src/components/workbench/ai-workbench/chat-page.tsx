@@ -43,6 +43,7 @@ import {sendProductNotes,notesError} from "./chat-product-notes";
 import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import type {ReplyTarget} from "./chat-product-reply";
 import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
+import {routeAvailable} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
 import type {AppliedOwnTitle} from "../task-center/review-session";
@@ -1382,7 +1383,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canReadTemplates=execution.permissions.includes("workbench.agent.read")||execution.permissions.includes("workbench.agent.configure");
   const canReadKnowledge=execution.permissions.includes("workbench.knowledge.read");
   const taskSelection=contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer)?
-    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={(value,name)=>{selectionSequence.current++;invalidateProposal();setSubject(value);setSelectedProductName(name||"");}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
+    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={(value,name)=>{selectionSequence.current++;invalidateProposal();setSubject(value);setSelectedProductName(name||"");}} onParameters={value=>{selectionSequence.current++;invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
   const renderPicker=(resources?:React.ComponentProps<typeof ChatSkillDrawer>["resources"])=><ChatSkillDrawer resources={resources} scope={scope} authorizationKey={authorizationKey}
         disabled={photosBusy||pending||Boolean(pendingMessage)||conversationImages.recoveryBlocked||Boolean(conversationImages.pending)||awaitingConfirm}
         onSelect={canStartSkillAuthoring ? ()=>{if(!selectSkillRevision(undefined))return;library.choose();setTextSkill(undefined);setCreatorSelected(true);clearSkillPurposeHint();closeTitleAuthoring();setGeneralAuthoring(undefined);requestAnimationFrame(()=>composerInput.current?.focus());} : undefined}
@@ -1414,6 +1415,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!verificationConfirmationOnly;
   const showWelcomeExamples = welcome && canReadProducts && canChooseSaved && !content.trim() && !deferredDraft;
   const plannedContentAvailable=canPlan&&execution.aiWorkbenchExecutionReadiness==="AVAILABLE";
+  const canChooseContentRoute=plannedContentAvailable||directContentAvailable||nativeDescriptionAvailable||nativeSellingPointsAvailable;
   const canPrepareTitle=directContentAvailable||plannedContentAvailable;
   const canPrepareDescription=nativeDescriptionAvailable||plannedContentAvailable;
   function beginSelection(){
@@ -1559,19 +1561,23 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     <ChatTaskOrigin scope={scope} authorizationKey={authorizationKey} conversation={id}
       revision={{
         access:JSON.stringify([execution.effectiveMemberId,execution.roles,execution.permissions]),
-        ready:!docked||!plannedContentAvailable||!!draftSaveError||draftHydrated&&conversationStore.ready,
+        ready:!canChooseContentRoute||!!current?.Archived||!!draftSaveError||draftHydrated&&conversationStore.ready,
         // Navigation precedes any explicit product choice in this conversation.
         isInitialSelection:()=>selectionSequence.current===0,
-        onSelect:docked&&canChooseSaved&&canReadProducts&&plannedContentAvailable&&
+        onSelect:canChooseSaved&&canReadProducts&&canChooseContentRoute&&
           !subject&&conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
           !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory
-          ? (value,applied)=>{
+          ? choice=>{
+            if(!routeAvailable(choice,{planned:plannedContentAvailable,direct:directContentAvailable,
+              nativeDescription:nativeDescriptionAvailable,nativePoints:nativeSellingPointsAvailable}))return false;
             invalidateProposal();
-            setSubject(value);
-            setSelectedProductName(applied?"已采用标题的商品":"");
-            setParameters({targetLanguage:"en-US",title:true});
-            setIntakeSuggestion({subject:value,prompt:""});
+            setSubject(choice.subject);
+            setSelectedProductName(choice.applied?"已采用"+choice.label+"的商品":"");
+            setParameters(choice.parameters);
+            setSellingPointsCount(String(choice.sellingPointsCount??""));
+            setIntakeSuggestion({subject:choice.subject,prompt:""});
             composerInput.current?.focus();
+            return true;
           }:undefined,
       }}
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
@@ -1711,13 +1717,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     </Card>:current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (plainAvailable || conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || nativeAcquisitionTitleAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card data-input={docked||undefined} className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
       {!plainAvailable&&!docked&&contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
       {!docked&&taskSelection}
+      {!docked&&subject&&subject===intakeSuggestion?.subject&&selectedProductName&&
+        <p role="status">{selectedProductName} · 版本 {subject.catalogVersion} · {contentSelectionLabel(parameters)}</p>}
       {canSpecifySellingPoints ? (
         <label className={styles.promptLabel}>
           {requiresSellingPointsCount ? "卖点条数（必填）" : "卖点条数（选填）"}
           <Input type="text" inputMode="numeric" required={requiresSellingPointsCount}
             placeholder={requiresSellingPointsCount ? "填写大于 0 的整数" : undefined}
             value={sellingPointsCount} disabled={pending || Boolean(pendingMessage) || projectAvailable && awaitingConfirm}
-            onChange={event => { invalidateProposal(); setSellingPointsCount(event.target.value); }} />
+            onChange={event => { selectionSequence.current++; invalidateProposal(); setSellingPointsCount(event.target.value); }} />
         </label>
       ) : null}
       {!contentTasks&&canPlan?<div className={styles.formGrid}><fieldset disabled={pending||Boolean(pendingMessage)}><legend>选择商品</legend><CollectionPicker authorizationKey={authorizationKey} scope={scope} kind="product" disabled={pending||Boolean(pendingMessage)} isEligible={item=>item.source.kind==="acquisition"&&isAcquisitionUUID(item.source.operationId??"")} emptyMessage="当前页没有可用于标题任务的采集商品。" onSelect={item=>{setOperationId(item.source.operationId??"");setSelectedProductName(item.title||"未命名商品")}}/>{operationId?<p>已选择：{selectedProductName||"已保存商品"}</p>:<p>请选择已保存的采集商品。</p>}</fieldset>

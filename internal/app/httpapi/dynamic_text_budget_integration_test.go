@@ -169,7 +169,7 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 		var answer string
 		actualOutput := int64(45)
 		switch {
-		case strings.Contains(wire.Input, directContentFixtureMessage):
+		case strings.Contains(wire.Input, directContentFixtureMessage), strings.Contains(wire.Input, afterApplyText):
 			require.Empty(t, wire.Text)
 			answer = directContentFixtureCandidate(t, wire.Input)
 		case strings.Contains(string(wire.Text), `"name":"project_selling_points_plan"`):

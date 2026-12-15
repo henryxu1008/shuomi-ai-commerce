@@ -767,8 +767,16 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  expect(writes).toEqual([]);
 });
 
-for(const width of [390,1440])for(const applied of [false,true]){
-  test("returns to the original Chat to revise a title at "+width+"px without sending"+(applied?" after applying":"" ),async({page,context,baseURL})=>{
+for(const width of [390,1440])for(const [label,fields,choiceRoute,count] of [
+  ["标题",{title:true},"pending",0],
+  ["标题",{title:true},"planned",0],
+  ["描述",{description:true},"native",0],
+  ["卖点",{sellingPoints:true},"native",5],
+  ["组合文案",{title:true,description:true,sellingPoints:true},"direct",3],
+  ["组合文案",{title:true,description:true},"direct",0],
+] as const){
+  const applied=choiceRoute!=="pending";
+  test("returns to the original Chat for "+label+" "+choiceRoute+" "+count+" at "+width+"px without sending",async({page,context,baseURL})=>{
     test.setTimeout(120_000);
     const origin=baseURL!, at="2026-12-15T00:00:00Z";
     const id=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
@@ -777,11 +785,11 @@ for(const width of [390,1440])for(const applied of [false,true]){
     const subject={kind:"own_product",id:product,catalogVersion:"7",publicationId:"original"};
     const current=applied?{...subject,catalogVersion:"8",publicationId:"review:approved"}:subject;
     const task={id:taskId,conversationId:conversation,proposalId:id(5),kind:"product.content.localize",agentRunId:id(6),
-      chatOrigin:{messageId:message,before:2,...(applied?{appliedTitleSubject:current}:{resumeOwnTitle:true})},
-      title:"英文标题",goalSummary:"合成标题",createdAt:at,
+      chatOrigin:{messageId:message,before:2,...(applied?{appliedContent:{subject:current,route:choiceRoute,sellingPointsCount:count||undefined}}:{resumeOwnTitle:true})},
+      title:"修改"+label,goalSummary:"合成"+label,createdAt:at,
       projectionAvailable:true,canStart:false,canReconcile:false,canResume:false,canReview:!applied,
       ...(applied?{state:"COMPLETED",reviewId:id(8),reviewState:"applied"}:{state:"WAITING_CONFIRMATION"}),
-      productDetailsAvailable:true,taskSelection:{subject,capability:"product.content.localize",parameters:{title:true,targetLanguage:"en-US"}}};
+      productDetailsAvailable:true,taskSelection:{subject,capability:"product.content.localize",parameters:{...fields,targetLanguage:choiceRoute==="direct"?"de-DE":"en-US"}}};
     const writes:string[]=[];
     let changed=false;
     await signIn(context,origin);
@@ -800,34 +808,37 @@ for(const width of [390,1440])for(const applied of [false,true]){
       });
       if(url.pathname==="/api/workbench/tasks/"+taskId)return json({task});
       if(url.pathname==="/api/workbench/chat/conversations/"+conversation)return json({
-        conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"标题会话",Favorite:false,Archived:false,
+        conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品文案",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:3,CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
-        messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请优化标题",CreatedAt:at}],
-        proposals:[],before:"",directProductContentAvailable:width===1440?true:undefined,
+        messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请优化"+label,CreatedAt:at}],
+        proposals:[],before:"",directProductContentAvailable:width===1440||choiceRoute==="direct"?true:undefined,
+        nativeDescriptionAvailable:label==="描述"?true:undefined,nativeSellingPointsAvailable:label==="卖点"?true:undefined,
       });
       if(url.pathname==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:changed?{...current,catalogVersion:"9"}:current,productKey:"sample"});
       return route.fulfill({json:{code:"NOT_FOUND"},status:404});
     });
     const path="/workbench/ai/tasks/"+taskId;
     await page.goto(path);
-    const revise=page.getByRole("link",{name:applied?"按已采用版本继续改标题":"回到会话继续改标题"});
+    const revise=page.getByRole("link",{name:applied?"按已采用版本继续改"+label:"回到会话继续改标题"});
     await expect(revise).toBeVisible({timeout:30_000});
     await page.evaluate(({conversation,draft,id})=>sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user","org",conversation]),JSON.stringify({id,text:draft})),{conversation,draft,id:id(7)});
     await revise.click();
-    const chosen=page.getByText(applied?/已采用标题的商品 · 版本 8/:/自有商品 · 版本 7/);
+    const chosen=page.getByText(applied?new RegExp("已采用"+label+"的商品 · 版本 8"):/自有商品 · 版本 7/);
     await expect(chosen).toBeVisible({timeout:30_000});
     const input=page.getByRole("textbox",{name:"需求",exact:true});
     await expect(input).toHaveValue(draft);
     await expect(input).toBeFocused();
-    await expect(page.getByRole("button",{name:width===1440?"发送消息":"生成文案方案",exact:true})).toBeEnabled();
-    if(width===1440)await expect(page.getByRole("button",{name:"直接准备标题方案"})).toBeEnabled();
+    await expect(page.getByRole("button",{name:width===1440||label!=="标题"?"发送消息":"生成文案方案",exact:true})).toBeEnabled();
+    if(width===1440&&label==="标题")await expect(page.getByRole("button",{name:"直接准备标题方案"})).toBeEnabled();
+    if(count)await expect(page.getByRole("textbox",{name:/卖点条数/})).toHaveValue(String(count));
+    if(choiceRoute==="direct"&&!count)await expect(page.getByRole("button",{name:"直接准备内容方案"})).toBeEnabled();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
     await page.reload();
     await expect(page.getByText(/请重新选择商品/)).toBeVisible();
     await expect(chosen).toHaveCount(0);
     await page.goto(path);
     await page.getByRole("link",{name:"查看原消息"}).click();
-    await expect(page.getByRole("region",{name:"任务原消息"})).toContainText("请优化标题");
+    await expect(page.getByRole("region",{name:"任务原消息"})).toContainText("请优化"+label);
     await expect(chosen).toHaveCount(0);
     changed=true;
     await page.goto(path);

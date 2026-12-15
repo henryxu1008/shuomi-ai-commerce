@@ -76,6 +76,18 @@ func exerciseOwnDescriptionRevisions(t *testing.T, server *httptest.Server, titl
 		require.Contains(t, page.ContentReviewLinks, chatContentReviewLink{AssistantMessageID: result.AssistantMessageID, ProposalID: result.ProposalID, TaskID: out.Task.ID, ReviewID: review.Task.ReviewID})
 		require.Equal(t, planned+3, plans.Load())
 		require.Equal(t, generated+2, calls.Load())
+		pending := titleCall(t, server, "GET", titleBasePath+"/"+review.Task.ReviewID, "admin", "B", "", "", 200)
+		applied := titleApply(t, server, titleDecision(t, server, pending, "accept", "admin", "", 200), uuid.NewString(), 200)
+		require.NotNil(t, applied.Receipt)
+		description.Subject = exerciseAppliedCopy(t, server, owner, path, workbenchTaskBase+"/"+out.Task.ID, description, "planned", 0)
+		require.Len(t, wire, 3)
+		for range 3 {
+			request := string(<-wire)
+			require.Contains(t, request, afterApplyText)
+			require.NotContains(t, request, early)
+			require.NotContains(t, request, update)
+		}
+
 	})
 	t.Run("confirmed recent descriptions", func(t *testing.T) {
 		path := open(t)

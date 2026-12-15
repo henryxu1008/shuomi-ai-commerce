@@ -21,11 +21,19 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
+// The original task owns the fields and language. Only the new product
+// version and execution-only constraints belong in the return projection.
+type appliedContentChoice struct {
+	Subject            aiworkbench.Subject `json:"subject"`
+	Route              string              `json:"route"`
+	SellingPointsCount int                 `json:"sellingPointsCount,omitempty"`
+}
+
 type workbenchTaskOrigin struct {
-	MessageID           string               `json:"messageId"`
-	Before              uint64               `json:"before"`
-	ResumeOwnTitle      bool                 `json:"resumeOwnTitle,omitempty"`
-	AppliedTitleSubject *aiworkbench.Subject `json:"appliedTitleSubject,omitempty"`
+	MessageID      string                `json:"messageId"`
+	Before         uint64                `json:"before"`
+	ResumeOwnTitle bool                  `json:"resumeOwnTitle,omitempty"`
+	AppliedContent *appliedContentChoice `json:"appliedContent,omitempty"`
 }
 
 // The proposal owns the original sequence. The task independently owns the
@@ -42,33 +50,70 @@ func taskChatOrigin(task aiworkbench.BusinessTask, proposal aiworkbench.Executio
 	return &workbenchTaskOrigin{MessageID: task.SourceMessageID, Before: proposal.SourceSequence + 1}
 }
 
-// A source cursor alone only allows reading the message. Reopen a selection
-// only when the original plan, its completed reply and the current task agree.
-func (a *aiWorkbenchApplication) canReopenTitle(ctx context.Context, task aiworkbench.BusinessTask, p aiworkbench.ExecutionProposal, request agent.Request, view workbenchTaskView, member string) bool {
+// Opening a message is weaker than restoring its product selection. A
+// return requires a verified command and its original, unscheduled task.
+func (a *aiWorkbenchApplication) contentReturnRoute(ctx context.Context, task aiworkbench.BusinessTask, p aiworkbench.ExecutionProposal, request agent.Request, view workbenchTaskView, member string) string {
 	if view.ChatOrigin == nil || view.TaskSelection == nil || !view.ProductDetailsAvailable ||
-		p.Kind != aiworkbench.ContentTaskKind || p.ContextKind != "own_product" || !p.ContentSelection.TitleOnly() ||
-		*p.Selection() != *view.TaskSelection || !p.MatchesRequest(request) || !request.ScheduledSource.Absent() ||
+		p.Kind != aiworkbench.ContentTaskKind || p.ContextKind != "own_product" ||
+		!p.MatchesRequest(request) || !request.ScheduledSource.Absent() ||
 		!task.WorkbenchContextRef.Valid() || task.WorkbenchContextRef != p.WorkbenchContextRef || request.WorkbenchContextRef != p.WorkbenchContextRef {
-		return false
+		return ""
 	}
 	authorized, err := a.scopeIdentity(ctx, task.Scope, authz.PermissionWorkbenchChatUse)
 	if err != nil {
-		return false
+		return ""
+	}
+	selection := p.Selection()
+	if selection == nil || *selection != *view.TaskSelection {
+		return ""
+	}
+	if p.ContentSelection.DescriptionOnly() && p.UsesNativeDescriptionExecution() != a.agent.nativeDescriptionSelected(task.Scope.OrganizationID) ||
+		p.ContentSelection.SellingPointsOnly() && p.UsesNativeSellingPointsExecution() != a.agent.nativeSellingPointsSelected(task.Scope.OrganizationID) {
+		return ""
 	}
 	_, cmd, err := a.store.HistoryForCommand(authorized, task.Scope, task.WorkbenchContextRef.CommandKey)
-	return err == nil && cmd.PlannedOwnTitle() && cmd.State == aiworkbench.PlanningComplete &&
-		cmd.ScopeRef() == task.WorkbenchContextRef && cmd.MemberID == member && cmd.ConversationID == task.ConversationID &&
-		cmd.UserMessageID == task.SourceMessageID && cmd.SourceSequence == p.SourceSequence &&
-		cmd.ProposalID == task.ProposalID && cmd.AssistantMessageID == p.AssistantMessageID &&
-		*cmd.WorkScope.TaskSelection == *view.TaskSelection
+	if err != nil || cmd.State != aiworkbench.PlanningComplete ||
+		cmd.ScopeRef() != task.WorkbenchContextRef || cmd.MemberID != member || cmd.ConversationID != task.ConversationID ||
+		cmd.UserMessageID != task.SourceMessageID || cmd.SourceSequence != p.SourceSequence ||
+		cmd.ProposalID != task.ProposalID || cmd.AssistantMessageID != p.AssistantMessageID ||
+		cmd.WorkScope.TaskSelection == nil || *cmd.WorkScope.TaskSelection != *selection {
+		return ""
+	}
+	if cmd.PlannedOwnField() {
+		return "planned"
+	}
+	if !cmd.MatchesDirectContentProposal(p) || aicapability.WorkbenchDirectEvidenceDigest(request.BudgetVersion) != "" {
+		return ""
+	}
+	if p.ContentSelection.DescriptionOnly() {
+		// Direct descriptions have a one-message receipt, without a multi-turn seal.
+		f := cmd.FrozenScope
+		if f.Scope.Kind != "general" || f.Scope.TrialQuoteOnly || f.StoreChoice != nil && f.StoreChoice.Kind != "none" ||
+			!f.StoreChoice.Matches(cmd.WorkScope.StoreChoice) || cmd.WorkScope.PlainReply != "" {
+			return ""
+		}
+		seq, err := a.store.AssistantSequence(authorized, task.Scope, p.ConversationID, p.AssistantMessageID)
+		if err != nil || seq != p.SourceSequence+1 {
+			return ""
+		}
+	} else if !cmd.HasDirectCopyHistory() {
+		return ""
+	}
+	if field, err := a.store.ClaimedListingCopyProposal(authorized, task.Scope, p.WorkbenchContextRef, p.ID, p.Digest, request.Key); err != nil || field != nil {
+		return ""
+	}
+	if p.UsesNativeDescriptionExecution() || p.UsesNativeSellingPointsExecution() {
+		return "native"
+	}
+	return "direct"
 }
 
 // The task keeps its original selection. Only a separate, authorized receipt
 // matching the current product head can suggest a new selection in Chat.
-func (a *aiWorkbenchApplication) appliedTitleSubject(ctx context.Context, identity authidentity.AuthenticatedIdentity, view workbenchTaskView, request agent.Request, revision uint64) *aiworkbench.Subject {
+func (a *aiWorkbenchApplication) appliedContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, view workbenchTaskView, request agent.Request, revision uint64, route string) *appliedContentChoice {
 	r, err := a.agent.reviews.Get(ctx, view.ReviewID)
 	if err != nil || r.ID != view.ReviewID || r.Revision != revision || r.State != "applied" || r.Owner != identity.UserID ||
-		r.Execution == nil || r.Receipt == nil || r.Content == nil || !r.Content.Selection.TitleOnly() {
+		r.Execution == nil || r.Receipt == nil || r.Content == nil || r.Content.Selection != request.ContentSelection || r.PolicyAdoption != nil {
 		return nil
 	}
 	exec, receipt, base := r.Execution, r.Receipt, request.Binding
@@ -87,7 +132,11 @@ func (a *aiWorkbenchApplication) appliedTitleSubject(ctx context.Context, identi
 		current.PublicationID != receipt.PublicationID {
 		return nil
 	}
-	return &aiworkbench.Subject{Kind: current.ContextKind, ID: current.ContextID, CatalogVersion: current.CatalogVersion, PublicationID: current.PublicationID}
+	return &appliedContentChoice{
+		Subject:            aiworkbench.Subject{Kind: current.ContextKind, ID: current.ContextID, CatalogVersion: current.CatalogVersion, PublicationID: current.PublicationID},
+		Route:              route,
+		SellingPointsCount: request.ContentSelection.SellingPointsCount,
+	}
 }
 
 type workbenchTaskView struct {
@@ -325,10 +374,11 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 	if found && view.ChatOrigin != nil && freezeErr == nil && identity.EffectiveMemberID == frozen.MemberID && executionErr == nil {
 		pending := view.State == aiworkbench.TaskWaitingConfirmation && (view.CanReview || view.ReviewState == "pending" && view.ReviewID != "")
 		applied := view.State == aiworkbench.TaskCompleted && view.ReviewState == "applied" && view.ReviewID != ""
-		if (pending || applied) && a.canReopenTitle(ctx, task, originProposal, request, view, frozen.MemberID) {
-			if applied {
-				view.ChatOrigin.AppliedTitleSubject = a.appliedTitleSubject(ctx, executionIdentity, view, request, projection.Review.Revision)
-			} else {
+		if applied || pending && request.ContentSelection.TitleOnly() {
+			route := a.contentReturnRoute(ctx, task, originProposal, request, view, frozen.MemberID)
+			if applied && route != "" {
+				view.ChatOrigin.AppliedContent = a.appliedContent(ctx, executionIdentity, view, request, projection.Review.Revision, route)
+			} else if pending && route == "planned" {
 				view.ChatOrigin.ResumeOwnTitle = true
 			}
 		}

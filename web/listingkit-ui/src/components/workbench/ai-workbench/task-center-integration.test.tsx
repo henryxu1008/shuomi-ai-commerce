@@ -380,20 +380,25 @@ it("keeps the read-only link separate from the authorized title revision",async(
   expect(calls.tasks.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
 });
 
-it("links the applied title only to its own fresh revision action",async()=>{
+it.each([
+  ["标题",{title:true},"planned",undefined],
+  ["描述",{description:true},"native",undefined],
+  ["卖点",{sellingPoints:true},"native",5],
+  ["组合文案",{title:true,description:true,sellingPoints:true},"direct",3],
+] as const)("links the applied %s only to its own fresh revision action",async(label,fields,route,sellingPointsCount)=>{
   calls.context.aiWorkbenchAvailable=true;
   const messageId="550e8400-e29b-41d4-a716-446655440004";
   const subject={kind:"own_product",id:messageId,publicationId:"original",catalogVersion:"1"};
   const appliedTitleSubject={...subject,publicationId:"review:approved",catalogVersion:"2"};
-  const taskSelection={subject,parameters:{targetLanguage:"en-US",title:true},capability:"product.content.localize"};
+  const taskSelection={subject,parameters:{targetLanguage:"en-US",...fields},capability:"product.content.localize"};
   const applied={...task,state:"COMPLETED",reviewState:"applied",kind:"product.content.localize",taskSelection,
-    chatOrigin:{messageId,before:27,appliedTitleSubject}};
+    chatOrigin:{messageId,before:27,appliedContent:{subject:appliedTitleSubject,route,sellingPointsCount}}};
   calls.tasks.mockImplementation(({route})=>Promise.resolve(route==="task-read"?{task:applied}:{tasks:[task],next:""}));
   render(tree());
   fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   const href="/workbench/ai/chat/"+task.conversationId+"?sourceMessage="+messageId+"&beforeSource=27";
   expect(await screen.findByRole("link",{name:"查看原消息"})).toHaveAttribute("href",href);
-  expect(screen.getByRole("link",{name:"按已采用版本继续改标题"})).toHaveAttribute("href",href+"&resumeAppliedTitle="+task.id);
+  expect(screen.getByRole("link",{name:"按已采用版本继续改"+label})).toHaveAttribute("href",href+"&resumeAppliedContent="+task.id);
   expect(screen.queryByRole("link",{name:"回到会话继续改标题"})).toBeNull();
   expect(calls.tasks.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
 });

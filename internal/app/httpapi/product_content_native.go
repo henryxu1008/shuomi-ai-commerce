@@ -56,6 +56,16 @@ func platformTextSellingPointsProfile(profile aicapability.ModelProfile) bool {
 	return profile.PromptVersion == agentconfig.NativeSellingPointsPromptVersion && agentconfig.NativeTextWorkbenchProfile(profile)
 }
 
+// Selection precedes readiness. A selected but unavailable native route
+// must not turn an old single-field task into a different kind of request.
+func (a *productAgentApplication) nativeDescriptionSelected(org string) bool {
+	return a.config.nativeDescription != nil || a.platformTextDescriptionSelected(org)
+}
+
+func (a *productAgentApplication) nativeSellingPointsSelected(org string) bool {
+	return a.config.nativeSellingPoints != nil || a.platformTextSellingPointsSelected(org)
+}
+
 func (a *productAgentApplication) formalNativeContentSelected(org string, selection reviewproposal.ContentSelection) bool {
 	return selection.TitleOnly() && a.formalTitleSelected(org) ||
 		selection.DescriptionOnly() && a.platformTextDescriptionSelected(org) ||

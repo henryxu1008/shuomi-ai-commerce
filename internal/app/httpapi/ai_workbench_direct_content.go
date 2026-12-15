@@ -54,8 +54,8 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}
 	grant, verifying := confirmedChatVerificationFrom(ctx)
-	if !verifying && ((a.config.nativeSellingPoints != nil || a.platformTextSellingPointsSelected(identity.TenantID)) && selection.SellingPointsOnly() ||
-		(a.config.nativeDescription != nil || a.platformTextDescriptionSelected(identity.TenantID)) && input.NativeDescriptionRequest()) && !projectStep &&
+	if !verifying && (a.nativeSellingPointsSelected(identity.TenantID) && selection.SellingPointsOnly() ||
+		a.nativeDescriptionSelected(identity.TenantID) && input.NativeDescriptionRequest()) && !projectStep &&
 		!scope.Scope.TrialQuoteOnly && (scope.StoreChoice == nil || scope.StoreChoice.Kind == "none") {
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}

@@ -77,7 +77,7 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 	}
 }
 
-var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german", "pair"}
+var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german", "pair", "description"}
 
 func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
 	for _, name := range []string{"retired-quote-history", "normal-confirmed-evidence", "normal-confirmed-v9", "normal-confirmed-v9-duplicate", "normal-confirmed-v9-unknown", "normal-confirmed-v9-controlled", "normal-confirmed-v9-controlled-unknown", "normal-confirmed-v9-controlled-duplicate", "normal-confirmed-v9-controlled-revoked"} {
@@ -123,6 +123,8 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
 	case "japanese":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true, SellingPointsCount: 2}
+	case "description":
+		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}
 	case "pair":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}
 	case "german":
@@ -563,6 +565,31 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.Equal(t, readReservations(ledgerBefore)+1, readReservations(snapshotOwnedChannelPointLedger(t, db)))
 		})
+	}
+	if titleListing == nil && ordinaryReviewID != "" && (testCase == "german" || testCase == "pair" || testCase == "2" || testCase == "description") {
+		pending := titleCall(t, server, "GET", titleBasePath+"/"+ordinaryReviewID, "admin", "B", "", "", 200)
+		applied := titleApply(t, server, titleDecision(t, server, pending, "accept", "admin", "", 200), uuid.NewString(), 200)
+		require.NotNil(t, applied.Receipt)
+		if exact.SellingPointsOnly() || exact.DescriptionOnly() {
+			// A native route may now own this field even if its transport
+			// isn't ready. A general direct route cannot replace it.
+			cfg := &app.agent.config.nativeDescription
+			if exact.SellingPointsOnly() {
+				cfg = &app.agent.config.nativeSellingPoints
+			}
+			require.Nil(t, *cfg)
+			*cfg = &isolatedNativeContentConfig{}
+			var changed struct{ Task workbenchTaskView }
+			raw := dualTitleHTTP(t, server, scope, "GET", workbenchTaskBase+"/"+ordinaryTaskID, "", "", 200)
+			*cfg = nil
+			require.NoError(t, json.Unmarshal(raw, &changed))
+			require.NotNil(t, changed.Task.ChatOrigin)
+			require.Nil(t, changed.Task.ChatOrigin.AppliedContent)
+		}
+		before, plans := calls.Load(), planningCalls.Load()
+		exerciseAppliedCopy(t, server, scope, workbenchChatBase+"/"+ordinary.Conversation.ID, workbenchTaskBase+"/"+ordinaryTaskID, selected, "direct", count)
+		require.Equal(t, before+1, calls.Load())
+		require.Equal(t, plans, planningCalls.Load())
 	}
 	if (strings.HasSuffix(t.Name(), "/fixed/0") || titleListing != nil) && ordinaryRun.State.RunID != "" {
 		t.Run("current version at dispatch", func(t *testing.T) {

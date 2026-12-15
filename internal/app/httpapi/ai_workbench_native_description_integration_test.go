@@ -25,6 +25,7 @@ import (
 	"gorm.io/gorm"
 )
 
+const editedNativeDescription = "A stainless-steel tumbler with a 600 mL capacity and manual flip lid."
 const nativeDescriptionFixtureCopy = "This 600 mL stainless-steel tumbler has a manual flip lid."
 
 func TestNativeDescriptionUsesWorkbenchAndDirectLedger(t *testing.T) {
@@ -61,7 +62,13 @@ func nativeDescriptionFixtureTransport(t *testing.T, calls *atomic.Int32) http.R
 		require.Equal(t, "en-US", input.WorkContext.Language)
 		require.Len(t, input.Canonical.Snapshot.Sources, 1)
 		require.Contains(t, input.Canonical.Snapshot.Title, "600 mL")
-		require.EqualValues(t, 1, calls.Add(1))
+		if strings.Contains(rawInput, afterApplyText) {
+			require.EqualValues(t, 2, calls.Add(1))
+			require.Equal(t, editedNativeDescription, input.Canonical.Snapshot.Description)
+			require.NotContains(t, rawInput, "from the saved tumbler facts")
+		} else {
+			require.EqualValues(t, 1, calls.Add(1))
+		}
 		answer := fmt.Sprintf(`{"description":%q}`, nativeDescriptionFixtureCopy)
 		usage := `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
 		switch t.Name()[strings.LastIndex(t.Name(), "/")+1:] {
@@ -262,6 +269,16 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 	require.EqualValues(t, 1, calls.Load())
 	require.Zero(t, planningCalls.Load())
 	require.Equal(t, settled, snapshotOwnedChannelPointLedger(t, db))
+	if scenario == "send" || scenario == "prepare" {
+		var original workbenchMessageBody
+		require.NoError(t, json.Unmarshal(message, &original))
+		grants.revoked.Store(true)
+		call("GET", taskPath, "", "", 403)
+		grants.revoked.Store(false)
+		exerciseAppliedCopy(t, server, owner, chatPath, taskPath, *original.TaskSelection, "native", 0)
+		require.EqualValues(t, 2, calls.Load())
+		require.Zero(t, planningCalls.Load())
+	}
 }
 
 func checkNativeDescriptionReview(t *testing.T, ctx context.Context, server *httptest.Server, app *aiWorkbenchApplication, owner aiworkbench.Scope, binding agent.Binding, taskPath string,
@@ -281,7 +298,7 @@ func checkNativeDescriptionReview(t *testing.T, ctx context.Context, server *htt
 	require.Equal(t, nativeDescriptionFixtureCopy, candidate.Content.After[0].Value)
 	require.Len(t, candidate.Evidence, 1)
 	titleApply(t, server, candidate, uuid.NewString(), 409)
-	const editedCopy = "A stainless-steel tumbler with a 600 mL capacity and manual flip lid."
+	const editedCopy = editedNativeDescription
 	edit, err := json.Marshal(review.DecisionInput{Action: "edit", ExpectedRevision: candidate.Revision,
 		Content: []review.ContentValue{{Field: "description", Value: editedCopy}}})
 	require.NoError(t, err)
