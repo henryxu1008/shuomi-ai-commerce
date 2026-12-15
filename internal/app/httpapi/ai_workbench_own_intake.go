@@ -9,12 +9,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
 )
 
 var errOwnIntakeInputRejected = errors.New("workbench own product input rejected before save")
@@ -25,15 +27,22 @@ type ownIntakeInput struct {
 	Images        []collection.OwnIntakeImage `json:"images"`
 }
 
+type homeScene struct {
+	Key   string                   `json:"key"`
+	Image *agentconfig.SetTemplate `json:"image"`
+}
+
 type savedScene struct {
-	TransferKey   string `json:"transferKey"`
-	PlanKey       string `json:"planKey"`
-	ConfirmKey    string `json:"confirmKey"`
-	ApprovalKey   string `json:"approvalKey"`
-	Value         string `json:"value"`
-	Image         string `json:"image"`
-	PublicationID string `json:"publicationId"`
-	Version       uint64 `json:"version,string"`
+	Home          homeScene `json:"home"`
+	Manual        bool      `json:"manual,omitempty"`
+	TransferKey   string    `json:"transferKey"`
+	PlanKey       string    `json:"planKey"`
+	ConfirmKey    string    `json:"confirmKey"`
+	ApprovalKey   string    `json:"approvalKey"`
+	Value         string    `json:"value"`
+	Image         string    `json:"image"`
+	PublicationID string    `json:"publicationId"`
+	Version       uint64    `json:"version,string"`
 }
 type ownIntakeView struct {
 	Scene  *savedScene `json:"scene,omitempty"`
@@ -283,7 +292,7 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 		return nil
 	}
 	receipt, err := a.proposals.runner.ReadProposal(ctx, w.context(card, d))
-	if err != nil || receipt == nil || receipt.Result.Scene == nil {
+	if err != nil || receipt == nil {
 		return nil
 	}
 	scene := receipt.Result.Scene
@@ -292,15 +301,31 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 		return nil
 	}
 	for _, image := range images {
-		if image.Hash == scene.ID && slices.Contains(w.Input.Photos, image) && slices.Contains(command.Product.Images, image.URL) {
+		if sceneReference(receipt.Result, image, w.Input.Photos, command.Product.Images) {
 			// All tabs resolve the same immutable save and one plan. IDs are
 			// lookup keys only. Each owner still checks scope and exact input.
 			key := func(action string) string {
 				data, _ := json.Marshal([]string{"shuomi/chat/scene/v1", card.Scope.OrganizationID, card.Scope.ActorID, card.Member, card.Conversation, card.Message, record.Key, source.PublicationID, action})
 				return uuid.NewSHA1(uuid.NameSpaceURL, data).String()
 			}
-			return &savedScene{Value: scene.Value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: key("prepare"), ConfirmKey: key("confirm"), ApprovalKey: key("approve")}
+			value := "用已保存的商品主图作参考。"
+			if scene != nil {
+				value = scene.Value
+			}
+			return &savedScene{Manual: scene == nil, Home: homeScene{Key: key(agentconfig.HomeScenePreset), Image: agentconfig.HomeSceneInput().Image}, Value: value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: key("prepare"), ConfirmKey: key("confirm"), ApprovalKey: key("approve")}
 		}
 	}
 	return nil
+}
+
+// A manual request starts from the original shared cover. A recommendation
+// stays bound to its precise photo, even if another photo is the cover.
+func sceneReference(p intake.Proposal, image collection.OwnIntakeImage, inputs []collection.OwnIntakeImage, gallery []string) bool {
+	if !slices.Contains(inputs, image) || !slices.Contains(gallery, image.URL) {
+		return false
+	}
+	if p.Scene != nil {
+		return p.Scene.ID == image.Hash
+	}
+	return gallery[0] == image.URL && slices.ContainsFunc(p.Photos, func(c intake.PhotoChoice) bool { return c.ID == image.Hash && c.Use == "common" })
 }

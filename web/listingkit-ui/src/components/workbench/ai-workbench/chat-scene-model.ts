@@ -1,3 +1,5 @@
+import {configurationRequest,ConfigurationError} from "@/lib/api/agent-configuration";
+import {configReceiptSchema} from "@/lib/contracts/agent-configuration";
 import {readCollectionBatch,readCollectionItem,type CollectionScope} from "@/lib/api/product-collection";
 import {listSupplySources,readSupplySource,readSupplyTransfer,SupplyAPIError} from "@/lib/api/supply-chain";
 import {imageSetRequest,ImageSetError,type ImageSetScope} from "@/lib/api/product-image-set";
@@ -42,47 +44,84 @@ export async function sceneSource(scope:CollectionScope,itemId:string,scene:Save
 }
 
 export type Fixed=NonNullable<Awaited<ReturnType<typeof sceneSource>>["fixed"]>;
-async function sceneTemplate(scope:ImageSetScope,query:string,signal:AbortSignal):Promise<ImageAgentTemplate>{
+type SceneTemplate=Pick<ImageAgentTemplate,"image">;
+type Exact={templateId:string;revision:string};
+async function sceneTemplate(scope:ImageSetScope,query:string,signal:AbortSignal,desired:SceneTemplate,exact?:Exact):Promise<ImageAgentTemplate|undefined>{
  let cursor="";
  const visited=new Set<string>();
  do{
   if(visited.has(cursor))throw new SceneIssue(changed);
   visited.add(cursor);
   const page=await imageSetRequest(scope,"member-templates",imageMemberTemplatesSchema,{signal,query:query+(cursor?"&cursor="+encodeURIComponent(cursor):"")});
-  const matched=page.items.find(t=>matchesGenericImagePreset(t,preset));
+  const matched=page.items.find(t=>(!exact||t.templateId===exact.templateId&&t.version===exact.revision)&&matchesGenericImagePreset(t,desired));
   if(matched)return matched;
   cursor=page.nextCursor;
  }while(cursor);
- throw new SceneIssue("还没有可用的「通用使用场景」模板。请在图片智能体中添加后重试。");
 }
 
-export async function scenePlan(fixed:Fixed,scene:SavedScene,signal:AbortSignal){
+// Only an explicit prepare can supply beforeCreate. Reads and confirmation
+// must never change the enterprise catalog.
+async function ensureHome(scope:ImageSetScope,query:string,signal:AbortSignal,home:NonNullable<SavedScene["home"]>,beforeCreate:()=>void){
+ beforeCreate();
+ let exact:Exact|undefined;
+ try{
+  const result=await configurationRequest(scope,"product.image.agent/templates",configReceiptSchema,{
+   method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":home.key},body:JSON.stringify({preset:"home-scene-v1"}),signal
+  });
+  if(result.operation!=="create-template"||result.agentId!=="product.image.agent"||!result.templateId||!result.version)throw new SceneIssue(changed);
+  exact={templateId:result.templateId,revision:result.version};
+ }catch(error){
+  if(error instanceof SceneIssue)throw error;
+  if(error instanceof ConfigurationError&&error.status===403)throw new SceneIssue("你没有保存企业模板的权限，请联系管理员准备居家场景。");
+  if(error instanceof ConfigurationError&&error.status===409)throw new SceneIssue("原居家模板已变更，请先在图片智能体中核对。");
+  signal.throwIfAborted();
+ }
+ // The member read supplies the authoritative version even if the reply was lost.
+ const template=await sceneTemplate(scope,query,signal,home,exact);
+ if(!template)throw new SceneIssue("还没查到可用的居家模板，请稍后核对。不会自动重复创建。");
+ return template;
+}
+
+export function isHome(run:ImageSetRun,scene:SavedScene){
+ return !!(scene.home&&run.memberTemplate&&matchesGenericImagePreset({image:run.memberTemplate,lifecycle:"ACTIVE",targetPlatform:"product"},scene.home));
+}
+
+export async function scenePlan(fixed:Fixed,scene:SavedScene,signal:AbortSignal,home=false,beforeCreate?:()=>void,exact?:Exact){
+ const desired=home?scene.home:preset;
+ if(!desired)throw new SceneIssue(changed);
  const {scope,original,product}=fixed;
  const query=new URLSearchParams({effectiveCatalogVersion:scene.version}).toString();
- const [sources,settings,routes,template]=await Promise.all([
+ const [sources,settings,routes,found]=await Promise.all([
   imageSetRequest(scope,"sources",imageSetSourcesSchema,{query,signal}),
   imageSetRequest(scope,"member-settings",imageMemberSettingsSchema,{query,signal}),
   imageSetRequest(scope,"model-options",imageGenerationOptionsSchema,{signal}),
-  sceneTemplate(scope,query,signal)
+  sceneTemplate(scope,query,signal,desired,exact)
  ]);
  const source=sources.source;
  if(!sources.perSlotReferencesAvailable||source.ProductID!==product||source.OriginalPublicationID!==scene.publicationId||
     source.OriginalVersion!==scene.version||source.EffectiveVersion!==scene.version||source.ApplyReceiptID||
     !sources.originals.some(o=>o.id===original&&(o.managed||o.displayUrl===scene.image)))throw new SceneIssue(changed);
- if(!settings.mode||settings.mode.mode==="read_only")throw new SceneIssue("商品图片智能体还不能生成图片，请核对使用权限。");
+ if(settings.activation!=="ENABLED"||!settings.mode||settings.mode.mode==="read_only")throw new SceneIssue("商品图片智能体还不能生成图片，请核对使用权限。");
  const owned=routes.options.filter(o=>o.provider==="openai"&&o.unitVersion===providerImageUsageUnit&&o.route);
  if(owned.length!==1)throw new SceneIssue("请在图片智能体中核对企业 OpenAI 连接，当前无法确定用哪一个生成。");
  const option=owned[0];
+ let template=found;
+ if(!template){
+  if(exact)throw new SceneIssue(changed);
+  if(!home||!scene.home)throw new SceneIssue("还没有可用的「通用使用场景」模板。请在图片智能体中添加后重试。");
+  if(!beforeCreate)throw new SceneIssue("企业还没有居家模板，请有图片智能体配置权限的成员先准备。");
+  template=await ensureHome(scope,query,signal,scene.home,beforeCreate);
+ }
  const body:ImageSetPrepare={route:option.route,text:{mode:"none"},expectedModeRevision:settings.mode.revision,
   template:{templateId:template.templateId,revision:template.version},target:{Platform:"product"},
   selectedTaskIds:[task.id],effectiveCatalogVersion:scene.version,perSlot:{selections:[{taskId:task.id,originalId:original}]}};
- return {body,option,fixed,scene};
+ return {body,option,fixed,scene,desired};
 }
 type Plan=Awaited<ReturnType<typeof scenePlan>>;
 type Binding=Pick<Plan,"fixed"|"scene">;
 export function verifyScene(run:ImageSetRun,{fixed,scene}:Binding,live?:Plan){
  const option=live?.option;
- if(live && (run.template?.templateId!==live.body.template?.templateId||run.template?.revision!==live.body.template?.revision||
+ if(live && (run.slots[0]?.recipe.Background!==live.desired.image.background||run.template?.templateId!==live.body.template?.templateId||run.template?.revision!==live.body.template?.revision||
    run.plan.Route?.BindingID!==option?.route?.BindingID||run.plan.Route?.RevisionID!==option?.route?.RevisionID||
    run.modeRevision!==live.body.expectedModeRevision||run.slots[0]?.recipe.Quote.Model!==option?.model||
    run.slots[0]?.recipe.Quote.Resolution!==option?.resolution||run.slots[0]?.recipe.Quote.Quality!==option?.quality))throw new SceneIssue(changed);
@@ -108,7 +147,9 @@ export async function readScene(plan:Binding,signal:AbortSignal){
   throw e;
  }
  const current=await imageSetRequest(plan.fixed.scope,"read",imageSetRunSchema,{runId:run.runId,signal});
- if(!current.memberTemplate||!matchesGenericImagePreset({image:current.memberTemplate,lifecycle:"ACTIVE",targetPlatform:"product"},preset)||
+ const desired=isHome(current,plan.scene)?plan.scene.home:preset;
+ if(!desired||!current.memberTemplate||!matchesGenericImagePreset({image:current.memberTemplate,lifecycle:"ACTIVE",targetPlatform:"product"},desired)||
+    current.slots[0]?.recipe.Background!==desired.image.background||
     current.planDigest!==run.planDigest||current.quoteDigest!==run.quoteDigest||current.planRevision!==run.planRevision)throw new SceneIssue(changed);
  return verifyScene(current,plan);
 }

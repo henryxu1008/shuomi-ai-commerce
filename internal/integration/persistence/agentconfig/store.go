@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -378,7 +379,37 @@ func commandReceipt(db *gorm.DB, c agentconfig.Command, fingerprint string) (age
 	return receipt, true, nil
 }
 
+// The organization agent is locked by Execute before checking current and
+// previous revisions. A changed or retired preset must not be recreated.
+func homeUnderAgentLock(tx *gorm.DB, c agentconfig.Command) (*templateRow, error) {
+	parameters, err := json.Marshal(c.Input.Image)
+	if err != nil {
+		return nil, agentconfig.ErrInvalid
+	}
+	var existing templateRow
+	revisions := tx.Model(&revisionRow{}).Where("organization_id=? AND agent_id=? AND target_platform = 'product'", c.Scope.OrganizationID, c.AgentID)
+	active := revisions.Session(&gorm.Session{}).Select("1").Where("template_revisions.template_id=templates.template_id AND version=templates.head_revision AND schema_version=? AND image_parameters=?", agentconfig.ImageParameterSchema, parameters)
+	err = tx.Where("organization_id=? AND agent_id=? AND lifecycle='ACTIVE' AND EXISTS (?)", c.Scope.OrganizationID, c.AgentID, active).Order("template_id").Take(&existing).Error
+	if err == nil {
+		return &existing, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	var found int
+	if err := revisions.Select("1").Where("(name=? OR image_parameters=?)", c.Input.Name, parameters).Limit(1).Scan(&found).Error; err != nil {
+		return nil, err
+	}
+	if found != 0 {
+		return nil, agentconfig.ErrChanged
+	}
+	return nil, nil
+}
+
 func (s *Store) Execute(ctx context.Context, c agentconfig.Command, eligibility ...func(context.Context) error) (agentconfig.Receipt, error) {
+	if c.Preset != "" && (c.Operation != "create-template" || c.AgentID != agentconfig.ImageAgentID || c.Preset != agentconfig.HomeScenePreset || !reflect.DeepEqual(c.Input, agentconfig.HomeSceneInput())) {
+		return agentconfig.Receipt{}, agentconfig.ErrInvalid
+	}
 	if len(eligibility) > 1 {
 		return agentconfig.Receipt{}, agentconfig.ErrInvalid
 	}
@@ -508,6 +539,23 @@ func (s *Store) Execute(ctx context.Context, c agentconfig.Command, eligibility 
 					a.Revision++
 				}
 			case "create-template", "update-template", "archive-template":
+				if c.Preset != "" {
+					if a.Activation != "ENABLED" {
+						return agentconfig.ErrNotEnabled
+					}
+					match, err := homeUnderAgentLock(tx, c)
+					if err != nil {
+						return err
+					}
+					if match != nil {
+						result.TemplateID = match.TemplateID
+						result.Version = decimal(match.HeadRevision)
+						result.Revision = decimal(match.Revision)
+						result.BeforeRevision = result.Revision
+						result.Noop = true
+						break
+					}
+				}
 				t := templateRow{OrganizationID: c.Scope.OrganizationID, AgentID: c.AgentID, TemplateID: uuid.NewString(), Lifecycle: "ACTIVE", HeadRevision: 1, Revision: 1, CreatedBy: c.Scope.ActorID, UpdatedBy: c.Scope.ActorID, CreatedAt: now, UpdatedAt: now}
 				if c.Operation == "create-template" {
 					if e := tx.Create(&t).Error; e != nil {

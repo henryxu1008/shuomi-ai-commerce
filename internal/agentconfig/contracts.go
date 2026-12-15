@@ -138,6 +138,7 @@ type Command struct {
 	Absent                              bool
 	Input                               TemplateInput
 	Default                             *TemplateRef
+	Preset                              string `json:",omitempty"`
 }
 type Receipt struct {
 	CommandID      string    `json:"commandId"`

@@ -3,6 +3,7 @@ package agentconfigpersistence
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -95,4 +96,63 @@ func TestActiveProductImageTemplatesFiltersBeforePaging(t *testing.T) {
 	require.Len(t, second, 1)
 	require.Equal(t, "55555555-5555-4555-8555-555555555555", second[0].TemplateID)
 	require.Empty(t, next)
+}
+
+func TestHomeScenePresetSerializesAcrossMembers(t *testing.T) {
+	db, store, _ := fixture(t)
+	ctx := context.Background()
+	scope := agent.Scope{OrganizationID: "home-org", ActorID: "a"}
+	enable := command(scope, "enable", 0)
+	enable.AgentID, enable.Absent = agentconfig.ImageAgentID, true
+	_, err := store.Execute(ctx, enable)
+	require.NoError(t, err)
+	create := func(actor string) agentconfig.Command {
+		member := scope
+		member.ActorID = actor
+		c := command(member, "create-template", 0)
+		c.AgentID, c.Preset, c.Input = enable.AgentID, agentconfig.HomeScenePreset, agentconfig.HomeSceneInput()
+		return c
+	}
+	a, b := create("a"), create("b")
+	var results [2]agentconfig.Receipt
+	var errs [2]error
+	var group sync.WaitGroup
+	for i, c := range []agentconfig.Command{a, b} {
+		group.Add(1)
+		go func() { defer group.Done(); results[i], errs[i] = store.Execute(ctx, c) }()
+	}
+	group.Wait()
+	for i, c := range []agentconfig.Command{a, b} {
+		require.NoError(t, errs[i])
+		replay, err := store.Execute(ctx, c)
+		require.NoError(t, err)
+		require.Equal(t, results[i].CommandID, replay.CommandID)
+		require.Equal(t, "1", replay.Version)
+	}
+	require.Equal(t, results[0].TemplateID, results[1].TemplateID)
+	require.NotEqual(t, results[0].Noop, results[1].Noop)
+	var owner agentRow
+	require.NoError(t, db.Take(&owner).Error)
+	require.Nil(t, owner.DefaultTemplateID)
+	require.Equal(t, int64(1), owner.Revision)
+	a.Preset = ""
+	_, err = store.Execute(ctx, a)
+	require.ErrorIs(t, err, agentconfig.ErrConflict)
+	update := command(scope, "update-template", 1)
+	update.AgentID, update.TemplateID, update.Input = a.AgentID, results[0].TemplateID, agentconfig.HomeSceneInput()
+	update.Input.Name = "改过的场景"
+	update.Input.Image.Background = "另一背景"
+	_, err = store.Execute(ctx, update)
+	require.NoError(t, err)
+	_, err = store.Execute(ctx, create("a"))
+	require.ErrorIs(t, err, agentconfig.ErrChanged)
+	archive := command(scope, "archive-template", 2)
+	archive.AgentID, archive.TemplateID = update.AgentID, update.TemplateID
+	_, err = store.Execute(ctx, archive)
+	require.NoError(t, err)
+	_, err = store.Execute(ctx, create("b"))
+	require.ErrorIs(t, err, agentconfig.ErrChanged)
+	var count int64
+	require.NoError(t, db.Model(&templateRow{}).Count(&count).Error)
+	require.Equal(t, int64(1), count)
 }

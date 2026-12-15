@@ -12,7 +12,7 @@ export const genericImagePresets = [
 export type GenericImagePreset=typeof genericImagePresets[number];
 export function genericImagePresetForSkill(skill:SkillSelection|undefined){return genericImagePresets.find(preset=>preset.skillId===skill?.skillId)}
 
-export function matchesGenericImagePreset<T extends Pick<ImageAgentTemplate,"image"|"lifecycle"|"targetPlatform">>(template:T,preset:GenericImagePreset){
+export function matchesGenericImagePreset<T extends Pick<ImageAgentTemplate,"image"|"lifecycle"|"targetPlatform">>(template:T,preset:Pick<ImageAgentTemplate,"image">){
   // The existing strict schema fixes field order and rejects extra parameters.
   return template.lifecycle==="ACTIVE"&&template.targetPlatform==="product"&&JSON.stringify(imageSetTemplateSchema.parse(template.image))===JSON.stringify(imageSetTemplateSchema.parse(preset.image));
 }

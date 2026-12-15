@@ -144,3 +144,18 @@ func RequiredTaskEvidence(purpose string) string {
 	}
 	return ""
 }
+
+const HomeScenePreset = "home-scene-v1"
+
+// HomeSceneInput returns the entire reusable recipe, including the constraints
+// shown on the Chat card. Each call owns its slices.
+func HomeSceneInput() TemplateInput {
+	return TemplateInput{Name: "居家场景", TargetPlatform: "product", Image: &SetTemplate{
+		Schema: ImageParameterSchema, Mode: "standard", ShareOriginals: true, Language: "zh",
+		Background: "温馨的居家室内，浅木地板与浅色地毯边缘，柔和自然光，背景轻度虚化",
+		Carousel: []ContentTask{{
+			ID: "generic-product-scene", Purpose: "usage_scene",
+			Brief: "将原图中的商品自然陈列在家中合适的位置。保留原有数量、配对、视角、颜色、图案、标识、材质、结构和比例。只换环境，不补画未知部位，不加入文字、人物或额外配件。",
+		}}, Detail: []ContentTask{},
+	}}
+}

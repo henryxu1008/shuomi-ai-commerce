@@ -9,7 +9,7 @@ import type {SavedScene} from "@/lib/contracts/ai-workbench";
 import {ImageSetError,imageSetRequest} from "@/lib/api/product-image-set";
 import {imageSetRunSchema,imageSetAcceptedSchema,imageSetPreviewSchema,type ImageSetRun,type ImageSetSelection} from "@/lib/contracts/product-image-set";
 import {useListingCommand} from "../listing/use-listing-command";
-import {sceneSource,scenePlan,readScene,sceneSelection,verifyScene,approvedScene,SceneIssue,exactSceneAsset} from "./chat-scene-model";
+import {isHome,sceneSource,scenePlan,readScene,sceneSelection,verifyScene,approvedScene,SceneIssue,exactSceneAsset} from "./chat-scene-model";
 
 type Props={scope:CollectionScope;member:string;itemId:string;scene:SavedScene};
 type Action="read"|"prepare"|"confirm"|"preview"|"approve";
@@ -28,11 +28,14 @@ function SceneSession({scope,scene,itemId}:Props){
  const transfer=useListingCommand(scope,()=>{});
  const [data,setData]=useState<State>();
  const [busy,setBusy]=useState(true),[problem,setProblem]=useState("");
- const [resume,setResume]=useState<"transfer"|"plan"|"confirm"|"approve">();
- const [collapsed,setCollapsed]=useState(false);
+ const [resume,setResume]=useState<"transfer"|"config"|"plan"|"confirm"|"approve">();
+ const [collapsed,setCollapsed]=useState(!!scene.manual);
+ const [home,setHome]=useState(false);
+ const canConfigure=context.permissions.includes("workbench.agent.configure");
  const active=useRef<AbortController|null>(null);
  const marker="shuomi:chat-scene:"+scene.planKey+":";
  const run=data?.run,slot=run?.slots[0],candidate=slot?.candidates[0];
+ const showingHome=run?isHome(run,scene):home;
  const waiting=run&&["planning","executing","evaluating","repairing"].includes(run.status);
  const ownPending=transfer.pending?.key===scene.transferKey&&transfer.pending.route==="transfer"&&!transfer.foreign;
  const uncertain="暂时未核实这次补图的结果，请查看原进度。不会自动重发。";
@@ -53,6 +56,11 @@ function SceneSession({scope,scene,itemId}:Props){
     }
     localStorage.setItem(marker+name,value);
    };
+   if(action==="read"&&localStorage.getItem(marker+"home")===scene.home?.key)setHome(true);
+   const rememberChoice=()=>{
+    if(home&&scene.home)localStorage.setItem(marker+"home",scene.home.key);
+    else localStorage.removeItem(marker+"home");
+   };
    let source=await sceneSource(scope,itemId,scene,signal);
    if(!source.fixed){
     if(localStorage.getItem(marker+"plan")||ownPending)throw new SceneIssue(uncertain);
@@ -62,6 +70,7 @@ function SceneSession({scope,scene,itemId}:Props){
     }
     if(action!=="prepare"){setData(undefined);return}
     if(!transfer.ready||transfer.pending||transfer.busy)throw new SceneIssue("请先核实上一次商品操作。");
+    rememberChoice();
     saveOnce("transfer",JSON.stringify(source.command));
     const received=await transfer.execute("transfer",source.command,scene.transferKey,true);
     signal.throwIfAborted();
@@ -78,20 +87,30 @@ function SceneSession({scope,scene,itemId}:Props){
      setResume("plan");throw new SceneIssue("尚未查到原方案。可按原图和原方案继续准备。");
     }
     if(action!=="prepare"){setData(undefined);return}
-    const live=await scenePlan(fixed,scene,signal);
+    rememberChoice();
+    const configKey=scene.home?.key;
+    const create=canConfigure&&configKey&&!(continueOriginal&&resume==="plan")?()=>{
+     if(localStorage.getItem(marker+"config")===configKey&&!(continueOriginal&&resume==="config")){
+      setResume("config");
+      throw new SceneIssue("未查到原居家模板。可以沿用原请求继续准备，不会生成图片。");
+     }
+     saveOnce("config",configKey);
+    }:undefined;
+    const live=await scenePlan(fixed,scene,signal,home,create);
     saveOnce("plan",JSON.stringify(live.body));
     const prepared=await imageSetRequest(images,"prepare",imageSetRunSchema,{requestKey:scene.planKey,body:live.body,signal});
     verifyScene(prepared,current,live);
     latest=await readScene(current,signal);
     if(!latest||latest.runId!==prepared.runId||latest.planDigest!==prepared.planDigest)throw new SceneIssue(uncertain);
    }
+   if(action==="prepare"&&isHome(latest,scene)!==home)throw new SceneIssue("这件商品已有另一份补图方案。请查看原进度并核对，不会重新生成。");
    if(action!=="read"&&action!=="prepare"&&(!run||run.runId!==latest.runId||run.planDigest!==latest.planDigest||
      run.planRevision!==latest.planRevision||run.quoteDigest!==latest.quoteDigest||run.resultDigest!==latest.resultDigest))
     throw new SceneIssue("补图状态已变化，请查看原进度后再核对。");
    const resumeStart=continueOriginal&&resume==="confirm"&&latest.status==="executing"&&latest.generationAdmitted;
    if(action==="confirm"&&(resumeStart||latest.status==="awaiting_plan_approval"&&!latest.generationAdmitted&&!latest.confirmationActionId)&&latest.generationAllowed&&!latest.pendingCommand){
     // An admitted task can only resume its frozen workflow. Current options govern new dispatch.
-    if(!resumeStart)verifyScene(latest,current,await scenePlan(fixed,scene,signal));
+    if(!resumeStart)verifyScene(latest,current,await scenePlan(fixed,scene,signal,isHome(latest,scene),undefined,latest.template));
     const body={actionId:scene.confirmKey,planRevision:latest.planRevision,planDigest:latest.planDigest,quoteDigest:latest.quoteDigest};
     saveOnce("confirm",JSON.stringify(body));
     await imageSetRequest(images,"confirm",imageSetAcceptedSchema,{runId:latest.runId,body,signal});
@@ -135,7 +154,10 @@ function SceneSession({scope,scene,itemId}:Props){
      throw error;
     }
    }
-   if(!signal.aborted)setData(state);
+   if(!signal.aborted){
+    if(!run)setCollapsed(false);
+    setData(state);
+   }
   }catch(e){
    if(!signal.aborted)setProblem(e instanceof SceneIssue?e.message:uncertain);
   }finally{
@@ -158,30 +180,34 @@ function SceneSession({scope,scene,itemId}:Props){
  });
  const generated=data?.approved??candidate?.url;
  const canChoose=run?.status==="awaiting_final_approval"&&run.candidateSelectionAvailable&&run.approvalAvailable&&slot?.status==="accepted"&&generated;
- if(collapsed)return <button className="text-xs text-muted-foreground underline" onClick={()=>setCollapsed(false)}>查看补图与原图</button>;
+ if(collapsed)return <Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>setCollapsed(false)}>{!run&&scene.manual?"补场景图":"查看补图与原图"}</Button>;
  return <section aria-label="商品补图" className="mx-auto grid w-full min-w-0 max-w-xl gap-3 rounded-xl border bg-muted/30 p-3 text-sm">
   <header className="flex flex-wrap items-center justify-between gap-2">
-   <h4 className="font-medium">{data?.approved?"已采用场景图":generated?"请核对补图":"建议补一张使用场景图"}</h4>
-   <button type="button" className="text-xs text-muted-foreground hover:underline" disabled={busy} onClick={()=>setCollapsed(true)}>{data?.approved||waiting?"收起":"保留原图"}</button>
+   <h4 className="font-medium">{data?.approved?"已采用场景图":generated?"请核对补图":run?showingHome?"居家场景 · 1 张":"通用场景 · 1 张":scene.manual?"补一张场景图":"建议补一张使用场景图"}</h4>
+   <button type="button" className="text-xs text-muted-foreground hover:underline" disabled={busy} onClick={()=>setCollapsed(true)}>{scene.manual||run?"收起":"保留原图"}</button>
   </header>
+  {!run&&scene.home&&!problem&&<div role="group" aria-label="选择场景" className="flex flex-wrap gap-2">
+   <Button type="button" size="sm" variant={home?"default":"outline"} aria-pressed={home} disabled={busy} onClick={()=>setHome(true)}>居家场景</Button>
+   <Button type="button" size="sm" variant={!home?"default":"outline"} aria-pressed={!home} disabled={busy} onClick={()=>setHome(false)}>通用场景</Button>
+  </div>}
   <div className={generated?"grid grid-cols-2 gap-3":"flex flex-wrap items-center gap-3"}>
    <figure className={generated?"min-w-0":"w-20 shrink-0"}>
     <Image unoptimized alt="参考原图" width={320} height={320} className="aspect-square w-full rounded-lg bg-white object-contain" src={"/api/image-proxy?url="+encodeURIComponent(scene.image)}/>
     <figcaption className="mt-1 text-center text-xs text-muted-foreground">商品原图</figcaption>
    </figure>
    {generated?<figure className="min-w-0"><Image unoptimized alt="生成的使用场景图" width={320} height={320} src={generated} className="aspect-square w-full rounded-lg object-contain"/>
-    <figcaption className="mt-1 text-center text-xs text-muted-foreground">{data?.approved?"已采用":"AI 生成 · 待核对"}</figcaption></figure>:
-    <div className="min-w-0 flex-1 space-y-1"><p>{scene.value}</p><p className="text-xs text-muted-foreground">只调整展示环境，保留原图，不补画未知细节。</p></div>}
+    <figcaption className="mt-1 text-center text-xs text-muted-foreground">{data?.approved?"已采用":canChoose?"AI 生成 · 待采用":"AI 生成 · 待核对"}</figcaption></figure>:
+    <div className="min-w-0 flex-1 space-y-1"><p>{showingHome?scene.home?.image.background:scene.value}</p><p className="text-xs text-muted-foreground">保留商品外观、图案和数量，只换环境，不加文字。</p></div>}
   </div>
   {problem?<div role="alert" className="space-y-2"><p>{problem}</p></div>:
    data?.approved?<p role="status">场景图已保存为这件商品的正式素材。商品原图未改动。</p>:
-   !run?<p className="text-xs text-muted-foreground">先固定这件商品的原图并准备方案，确认后才开始生成。</p>:
+   !run?<p className="text-xs text-muted-foreground">{showingHome&&canConfigure?"优先复用企业模板，缺少时会保存居家模板，不改默认。":""}准备方案后，等你确认才生成。</p>:
    waiting?<p role="status">{busy?"正在核对原任务…":"正在生成 1 张场景图，完成后会显示在这里。"}</p>:
    run.status==="awaiting_plan_approval"?<p>生成 1 张 {slot?.recipe.Quote.Resolution} 场景图，不加文字。将原图发送至企业 OpenAI，按企业账户用量计费。</p>:
    canChoose?<p>{data?.preview?"确认后仅将这张场景图存为正式素材，商品原图保留。":"请检查外观、颜色和细节。未采用的补图不会加入正式素材。"}</p>:
    <p role="status">这次补图尚未得到可采用的结果。原图已保留，请核对原任务。</p>}
   <div className="flex flex-wrap gap-2">
-   {resume&&<Button disabled={busy} size="sm" onClick={()=>void step(resume==="approve"?"approve":resume==="confirm"?"confirm":"prepare",true)}>{resume==="approve"?"继续原图片保存":resume==="confirm"?"继续原生成确认":"继续原补图准备"}</Button>}
+   {resume&&<Button disabled={busy||(resume==="config"&&!canConfigure)} size="sm" onClick={()=>void step(resume==="approve"?"approve":resume==="confirm"?"confirm":"prepare",true)}>{resume==="approve"?"继续原图片保存":resume==="confirm"?"继续原生成确认":resume==="config"?"继续原居家模板准备":"继续原补图准备"}</Button>}
    {ownPending&&<Button variant="outline" size="sm" disabled={busy||transfer.busy} onClick={transfer.verify}>核实原商品操作</Button>}
    {problem||waiting||run&&!canChoose&&!data?.approved&&run.status!=="awaiting_plan_approval"?
     <Button size="sm" variant="outline" disabled={busy} onClick={()=>void step("read")}>查看原进度</Button>:
