@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestOwnProductImageRoutesAreAdmittedWithCollectionsAndKeepTheirOwnPermissions(t *testing.T) {
@@ -71,31 +70,4 @@ func TestDecisionUsageDistinguishesNoSendZeroAndUnknown(t *testing.T) {
 	require.Zero(t, *u.Tokens)
 	require.Nil(t, u.CostMicros)
 	require.Empty(t, u.Currency)
-}
-
-func TestDecisionResumeUsesFrozenRun(t *testing.T) {
-	r := agent.Record{State: agent.State{Phase: agent.Interrupted, Deadline: time.Now().Add(time.Minute),
-		Request: agent.Request{RuntimeVersion: agent.RuntimeADKV1, Limits: agent.Limits{ModelCalls: 2, Steps: 6, Tokens: 200}},
-		Usage:   agent.Usage{ModelCalls: 1, Steps: 1, Tokens: 90}}, Checkpoint: []byte("saved")}
-	var frozen agentconfig.Snapshot
-	require.True(t, canResumeDecision(r, frozen))
-	for _, change := range []func(*agent.Record){
-		func(x *agent.Record) { x.State.Usage.ModelCalls = 2 },
-		func(x *agent.Record) { x.State.Usage.Steps = 6 },
-		func(x *agent.Record) { x.State.Usage.Tokens = 200 },
-		func(x *agent.Record) { x.State.Deadline = time.Now().Add(-time.Minute) },
-		func(x *agent.Record) { x.State.PendingInvocationID = "unknown" },
-		func(x *agent.Record) { x.State.Phase = agent.Stopped },
-		func(x *agent.Record) { x.Checkpoint = nil },
-		func(x *agent.Record) { x.State.Request.RuntimeVersion = "" },
-	} {
-		x := r
-		change(&x)
-		require.False(t, canResumeDecision(x, frozen))
-	}
-	frozen.ExecutionModelProfile.AdapterPolicyVersion = aicapability.OwnedDecisionPolicy
-	require.False(t, canResumeDecision(r, frozen), "one call cannot both request the inspection and generate a proposal")
-	r.State.Request.Binding.ContextKind = agent.SelectionContextKind
-	r.State.History = []agent.Observation{{Tool: agentconfig.ResearchInspectToolRef()}}
-	require.False(t, canResumeDecision(r, frozen), "an unrelated tool cannot unlock a proposal")
 }

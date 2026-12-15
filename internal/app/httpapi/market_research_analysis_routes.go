@@ -10,7 +10,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
@@ -256,35 +255,6 @@ func decisionBillingMode(p aicapability.ModelProfile) aicapability.ModelBillingM
 		return aicapability.ModelPlatformPoints
 	}
 	return p.BillingMode
-}
-
-// A paused analysis is still readable after its frozen limits expire.
-// Check the same record when showing a resume action and before claiming it.
-// The store and runtime remain authoritative for races and the actual quote.
-func canResumeDecision(run agent.Record, frozen agentconfig.Snapshot) bool {
-	s := run.State
-	limits := s.Request.Limits
-	if s.Phase != agent.Interrupted || s.Request.RuntimeVersion == "" || len(run.Checkpoint) == 0 ||
-		!time.Now().Before(s.Deadline) || s.PendingInvocationID != "" ||
-		s.Usage.ModelCalls >= limits.ModelCalls || s.Usage.Steps >= limits.Steps || s.Usage.Tokens >= limits.Tokens {
-		return false
-	}
-	if frozen.ExecutionModelProfile.AdapterPolicyVersion != aicapability.OwnedDecisionPolicy {
-		return true
-	}
-	// Without the original inspection, a fresh tool decision and a proposal
-	// would take two calls. A nonempty history must match the adapter's stage.
-	if len(s.History) == 0 {
-		return limits.ModelCalls-s.Usage.ModelCalls >= 2
-	}
-	in := agent.ModelInput{AgentRunID: s.RunID, History: s.History}
-	switch s.Request.Binding.ContextKind {
-	case agent.SelectionContextKind:
-		return texteino.VerifiedDecisionHistory(in, agentconfig.SelectionInspectToolRef())
-	case agent.ResearchSelectionContextKind:
-		return texteino.VerifiedDecisionHistory(in, agentconfig.ResearchInspectToolRef())
-	}
-	return false
 }
 
 type decisionUsageDTO struct {

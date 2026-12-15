@@ -501,7 +501,7 @@ export function ProductSelectionFlow({
           </Button>
           <Button
             variant="outline"
-            disabled={busy || !!waiting && (receipt.isFetching || !!receipt.data || !(receipt.error instanceof MarketAPIError && receipt.error.status===404)) || !!run.data && (pending.command.kind!=="resume" || run.data.phase!=="interrupted" || run.data.canResume!==true || run.data.revision!==pending.command.body.revision)}
+            disabled={busy || !!waiting && (receipt.isFetching || !!receipt.data || !(receipt.error instanceof MarketAPIError && receipt.error.status===404)) || !!run.data && (pending.command.kind!=="resume" || run.data.phase!=="interrupted" || run.data.revision!==pending.command.body.revision)}
             onClick={() => void send(pending.command!)}
           >
             {pending.command.kind === "prepare" ? "重试原准备" : "重试原请求"}
@@ -594,11 +594,6 @@ export function ProductSelectionFlow({
           ) : null}
           {run.data.unresolved.length ? (
             <p>未解决信息：{run.data.unresolved.join("；")}</p>
-          ) : null}
-          {run.data.phase === "interrupted" && run.data.canResume === false ? (
-            <p role="status" aria-label="分析已暂停">
-              本次分析已暂停，无法继续。请先核对缺失信息。如需重新分析，请重新选择商品并确认预算。
-            </p>
           ) : null}
           {entry && run.data.canResume === true && run.data.phase === "interrupted" ? (
             <Button

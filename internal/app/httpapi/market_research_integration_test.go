@@ -73,7 +73,7 @@ func (s *analysisSourcesFixture) Observe(_ context.Context, _ collection.Scope, 
 	}
 	return v, nil
 }
-func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, calls *atomic.Int32, failure string) {
+func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, calls *atomic.Int32) {
 	t.Helper()
 	ctx := context.Background()
 	live := &productReviewLiveOrganizationAccess{resolver: deps.organizationResolver, now: time.Now}
@@ -212,17 +212,6 @@ func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, pare
 	raw := call("POST", base+"/runs", key, start, http.StatusOK)
 	var result researchRunDTO
 	require.NoError(t, json.Unmarshal(raw, &result))
-	if failure == "interrupt" {
-		require.Equal(t, agent.Interrupted, result.Phase)
-		require.False(t, result.CanResume)
-		require.Equal(t, []string{"missing demand"}, result.Unresolved)
-		require.EqualValues(t, 60, *result.Tokens)
-		resume := materialsResumeBody{ConfigurationSnapshotRef: result.ConfigurationSnapshotRef, Revision: result.Revision, Feedback: result.GoalSummary}
-		call("POST", base+"/runs/"+key+"/resume", key, resume, http.StatusConflict)
-		require.JSONEq(t, string(raw), string(call("GET", base+"/runs/"+key, "", nil, http.StatusOK)))
-		require.EqualValues(t, 2, calls.Load())
-		return
-	}
 	require.True(t, result.Validated, string(raw))
 	if parent.config.OwnedResearchSelection {
 		require.Contains(t, string(raw), `"tokens":60`)

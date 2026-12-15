@@ -334,14 +334,3 @@ it("uses the server's frozen goal and candidates on reopen and keeps unrelated h
  await screen.findByText("Saved advisory overview");
  expect(screen.queryByText(original.body.goalSummary)).toBeNull();
 });
-
-it.each([true,false])("respects resume eligibility for saved project analysis (%s)",async canResume=>{
- mock.recent.mockResolvedValue({items:[{runId:other,requestKey:key,phase:"interrupted",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
- mock.run.mockResolvedValue({...result,phase:"interrupted",validated:false,proposal:undefined,canResume,unresolved:["核对库存"]});
- open();
- fireEvent.click(await screen.findByRole("button",{name:/查看分析进度/}));
- await screen.findByText(/核对库存/);
- expect(!!screen.queryByRole("button",{name:"继续本次分析"})).toBe(canResume);
- expect(!!screen.queryByRole("status",{name:"分析已暂停"})).toBe(!canResume);
- expect(mock.execute).not.toHaveBeenCalled();
-});

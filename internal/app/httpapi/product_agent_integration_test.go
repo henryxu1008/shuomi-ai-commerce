@@ -230,7 +230,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		mode = "content flow chat"
 	}
 	failure := ""
-	if strings.HasPrefix(mode, "owned selection/") || strings.HasPrefix(mode, "owned research/") {
+	if strings.HasPrefix(mode, "owned selection/") {
 		mode, failure, _ = strings.Cut(mode, "/")
 	}
 	ownedDecision := mode == "owned research" || mode == "owned selection"
@@ -848,10 +848,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			var fixture agent.Action
 			require.NoError(t, json.Unmarshal([]byte(content), &fixture))
 			action := map[string]any{"Kind": fixture.Kind, "Unresolved": []string{}}
-			if step == 2 && failure == "interrupt" || step == 1 && failure == "early-interrupt" {
-				action["Kind"] = "interrupt"
-				action["Unresolved"] = []string{"missing demand"}
-			} else if step == 1 || failure == "wrong-stage" {
+			if step == 1 || failure == "wrong-stage" {
 				action["Kind"] = "tool"
 				action["Tool"] = map[string]string{"ID": "product." + mode + ".inspect", "Version": "v1.0.0"}
 			} else {
@@ -1278,7 +1275,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		return
 	}
 	if mode == "research" {
-		testResearchHTTPThroughOwners(t, f, module.(productAgentModule).application, deps, auth, &calls, failure)
+		testResearchHTTPThroughOwners(t, f, module.(productAgentModule).application, deps, auth, &calls)
 		if ownedDecision {
 			var count int64
 			require.NoError(t, f.owner.Table("ai_invocations").Where("billing_mode = ? AND operation = ?", aicapability.ModelUsageOnly, aicapability.OperationProductResearchDecision).Count(&count).Error)
@@ -1293,11 +1290,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		if ownedDecision {
 			var count int64
 			require.NoError(t, f.owner.Table("ai_invocations").Where("billing_mode = ? AND operation = ?", aicapability.ModelUsageOnly, aicapability.OperationProductSelectionDecision).Count(&count).Error)
-			if failure == "early-interrupt" {
-				require.EqualValues(t, 1, count)
-			} else {
-				require.EqualValues(t, 2, count)
-			}
+			require.EqualValues(t, 2, count)
 			return
 		}
 		assertSelectionMicropointAccounting(t, f.owner, aicapability.OperationProductSelectionDecision, zeroReferenceUsage)
@@ -2064,7 +2057,7 @@ func credentialcmdForFixture(f httpModelFixture) credential.Command {
 }
 
 func TestOwnedDecisionHTTP(t *testing.T) {
-	for _, mode := range []string{"owned selection", "owned research", "owned selection/early-interrupt", "owned selection/interrupt", "owned research/interrupt", "owned selection/unknown", "owned selection/invalid", "owned selection/extra-field", "owned selection/wrong-stage", "owned selection/refusal", "owned selection/truncated", "owned selection/foreign-id", "owned selection/malformed", "owned selection/cross-evidence", "owned selection/terminal", "owned selection/claim"} {
+	for _, mode := range []string{"owned selection", "owned research", "owned selection/unknown", "owned selection/invalid", "owned selection/extra-field", "owned selection/wrong-stage", "owned selection/refusal", "owned selection/truncated", "owned selection/foreign-id", "owned selection/malformed", "owned selection/cross-evidence", "owned selection/terminal", "owned selection/claim"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }

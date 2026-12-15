@@ -143,9 +143,9 @@ func (m *AgentTextModel) RouteReadinessForVerifiedOrganization(ctx context.Conte
 	}
 }
 
-// VerifiedDecisionHistory checks the original settled invocation and audited
-// inspection. The snapshot, principal and binding are rechecked in prepare.
-func VerifiedDecisionHistory(in agent.ModelInput, expected commercetool.ToolRef) bool {
+// Only the original settled invocation followed by its audited inspection can
+// unlock a proposal. The snapshot, principal and binding are checked in prepare.
+func verifiedDecisionHistory(in agent.ModelInput, expected commercetool.ToolRef) bool {
 	if len(in.History) != 2 {
 		return false
 	}
@@ -343,7 +343,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 	}
 	in.History = append([]agent.Observation(nil), in.History...)
 	strictDecision := p.profile.AdapterPolicyVersion == governed.OwnedDecisionPolicy
-	if strictDecision && (!(m.selection || m.research) || len(m.tools) != 1 || len(in.History) > 0 && !VerifiedDecisionHistory(in, m.tools[0])) {
+	if strictDecision && (!(m.selection || m.research) || len(m.tools) != 1 || len(in.History) > 0 && !verifiedDecisionHistory(in, m.tools[0])) {
 		return p, agent.ErrInvalid
 	}
 	if compactTitle && !options.initialDirectTitleQuote {
