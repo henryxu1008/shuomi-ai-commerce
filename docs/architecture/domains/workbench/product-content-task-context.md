@@ -30,7 +30,7 @@ Workbench 确认当前任务、目标语言、字段、历史起止和用户选�
 
 ## [#2090](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2090) 普通 Chat 采集商品标题的连续用户要求
 
-**Independent Architecture · 本地增量候审，尚未准入实施。**
+**Independent Architecture · IMPLEMENTATION_READY（仅本地实施与隔离验证）。** #2090 记录了对 `b111e1ca42bb` 的独立复核。
 
 仅补充普通 Chat 明确选定已保存采集商品、命中现行 NativeTitleRequest 并按原生标题资格直接生成英文标题的路径。沿用[商品内容直接执行](../ai/product-content-direct-execution.md)的确认、授权、原生工具、实耗直扣与 Review。上文描述和项目卖点的报价、近期对话选择不扩展到此入口。
 
