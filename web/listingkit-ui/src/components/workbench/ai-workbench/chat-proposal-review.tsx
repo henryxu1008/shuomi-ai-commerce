@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
+import { sameContentSelection } from "@/lib/contracts/content-selection";
 import { ProposalSession, type AppliedOwnTitle } from "../task-center/review-session";
 import styles from "./chat-page.module.css";
 
@@ -13,8 +14,9 @@ const noop = () => {};
 export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string };
 type ReviewIdentity = { id: string; kind?: string; agentRunId?: string };
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onChanged, onLocked, renderListingAction }: {
+export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, field, locked, recheckingHistory, outsidePage, historyReadAt, onChanged, onLocked, renderListingAction }: {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
+  field?: "sellingPoints" | "description";
   locked: boolean;
   recheckingHistory: boolean;
   outsidePage: boolean;
@@ -63,7 +65,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     else setHeldReview(undefined);
     setLocked(value);
   }
-  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>查看商品建议</Button>;
+  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>{field === "sellingPoints" ? "查看卖点建议" : field === "description" ? "查看描述建议" : "查看商品建议"}</Button>;
   if (!heldReview && (taskQuery.isPending || taskQuery.isFetching)) return <p role="status">正在读取商品建议…</p>;
   if (!sessionReview) {
     if (!taskReadable) return <p role="status">当前无法在会话中查看商品建议，请打开原任务。</p>;
@@ -85,21 +87,19 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
       }}
       renderAppliedTitleAction={adopted => task?.chatOrigin && renderListingAction?.(anchor, task.chatOrigin.messageId, adopted)}
       acceptsProposal={proposal => {
-        if (proposal.policy === "title-review-v1") return sessionReview.kind === "product.title.optimize";
+        if (proposal.policy === "title-review-v1") return !field && sessionReview.kind === "product.title.optimize";
         const selection = proposal.content.selection;
-        if (sessionReview.kind !== "product.content.localize" || proposal.execution.runId !== sessionReview.agentRunId) return false;
-        if (selection.description) {
-          const subject = task?.taskSelection?.subject;
-          const fields = task?.taskSelection?.parameters;
-          const binding = proposal.execution.binding;
-          return Boolean(reviewId && taskReadable && task?.taskSelection?.capability === sessionReview.kind &&
-            subject?.kind === "own_product" && binding.ContextKind === subject.kind && binding.ContextID === subject.id &&
-            binding.CatalogVersion === subject.catalogVersion && binding.PublicationID === subject.publicationId &&
-            proposal.execution.scope.OrganizationID === scope.organizationId && proposal.execution.scope.ActorID === scope.userId &&
-            fields?.description && !fields.title && !fields.sellingPoints && !fields.seoKeywords &&
-            fields.targetLanguage === selection.targetLanguage && !selection.title && !selection.sellingPoints && !selection.seoKeywords);
-        }
-        return Boolean(selection.title || selection.sellingPoints) && !selection.seoKeywords;
+        const {binding, scope: owner, runId} = proposal.execution;
+        if (sessionReview.kind !== "product.content.localize" || runId !== sessionReview.agentRunId ||
+          owner.ActorID !== scope.userId || owner.OrganizationID !== scope.organizationId || selection.seoKeywords) return false;
+        if (!field && !selection.description) return Boolean(selection.title || selection.sellingPoints);
+        const selected = task?.taskSelection;
+        const subject = selected?.subject;
+        return Boolean(reviewId && taskReadable && task?.productDetailsAvailable && selected?.capability === sessionReview.kind && subject && !selection.title &&
+          (field === "sellingPoints" ? selection.sellingPoints && !selection.description : selection.description && !selection.sellingPoints) &&
+          sameContentSelection(selected.parameters, selection) && subject.kind === "own_product" && subject.kind === binding.ContextKind &&
+          subject.id === binding.ContextID && task.productKey === binding.ProductKey &&
+          subject.catalogVersion === binding.CatalogVersion && subject.publicationId === binding.PublicationID);
       }} />
   </section>;
 }

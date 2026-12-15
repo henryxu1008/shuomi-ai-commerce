@@ -3025,7 +3025,7 @@ it.each(["exact","different item","different run","mixed fields","wrong link"])(
   fixture.request.mockImplementation(async({route})=>{
     if(route==="task-read")return {task:{id:taskId,proposalId:operationId,conversationId,kind:"product.content.localize",
       reviewId:scenario==="wrong link"?operationId:reviewId,agentRunId:scenario==="different run"?operationId:proposal.execution.runId,
-      projectionAvailable:true,taskSelection:{subject:{kind:"own_product",id:scenario==="different item"?operationId:reviewId,
+      projectionAvailable:true,productDetailsAvailable:true,productKey:proposal.execution.binding.ProductKey,taskSelection:{subject:{kind:"own_product",id:scenario==="different item"?operationId:reviewId,
         catalogVersion:"1",publicationId:"publication"},capability:"product.content.localize",parameters}}};
     return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
       messages:[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"已准备描述",Sequence:1,CreatedAt:conversation.CreatedAt}],
@@ -3147,3 +3147,48 @@ it.each([true,false])("limits the listing suggestion to the explicit message wit
   expect(history.getByRole("button",{name:"查看刊登"})).toBeEnabled();
   expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
 });
+
+it.each(["exact", "pair", "wrong version", "wrong publication", "wrong actor", "wrong task", "wrong field", "ambiguous"])(
+  "opens a new description only on its own verified Chat reply (%s)", async scenario => {
+    const f = contentProposalFixture();
+    const taskId = "22222222-2222-4222-8222-222222222222";
+    const reply = "33333333-3333-4333-8333-333333333333";
+    const selection = {targetLanguage:"en-US", description:true};
+    const binding = {...f.execution.binding,ContextID:operationId,ContextKind:"own_product",CatalogVersion:"2",PublicationID:"receipt-points"};
+    const subject = {kind:"own_product",id:operationId,catalogVersion:scenario==="wrong version"?"1":"2",
+      publicationId:scenario==="wrong publication"?"unrelated":binding.PublicationID};
+    const proposal = {...f, owner:"user-a", input:{product_key:"product",base_version:"2"},
+      content:{selection,before:[{field:"description",value:"Saved facts"}],after:[{field:"description",value:"New description"}],decisions:[]},
+      execution:{...f.execution,binding,ContentSelection:selection,scope:{OrganizationID:"org-a",ActorID:"user-a"}}};
+    if(scenario==="wrong actor") proposal.owner=proposal.execution.scope.ActorID="other";
+    const link={assistantMessageId:reply,proposalId:operationId,taskId,reviewId:f.proposal_id};
+    const sibling={assistantMessageId:reply,proposalId:"44444444-4444-4444-8444-444444444444",
+      taskId:"55555555-5555-4555-8555-555555555555",reviewId:"66666666-6666-4666-8666-666666666666"};
+    const message={ConversationID:conversationId, Author:"ASSISTANT",Content:"同一商品",CreatedAt:conversation.CreatedAt};
+    fixture.request.mockImplementation(async ({route})=>route==="task-read" ? {task:{
+      id:scenario==="wrong task"?reply:taskId,proposalId:operationId,conversationId,kind:"product.content.localize",
+      projectionAvailable:true,productDetailsAvailable:true,productKey:"product",reviewId:f.proposal_id,agentRunId:f.execution.runId,
+      taskSelection:{capability:"product.content.localize",subject,parameters:scenario==="wrong field"?{targetLanguage:"en-US",sellingPoints:true}:selection}
+    }} : {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      messages:[{...message,ID:operationId,Sequence:1,Author:"USER",Content:"补描述"},{...message,ID:taskId,Sequence:2},{...message,ID:reply,Sequence:3}],
+      contentReviewLinks:scenario==="pair"?[sibling,link]:scenario==="ambiguous"?[link,{...link,taskId:reply}]:[link],proposals:scenario==="ambiguous"?[{
+        id:operationId,digest:"a".repeat(64),kind:"product.content.localize",sourceSequence:1,confirmedTaskId:taskId,
+        goalSummary:"原描述任务",humanReviewRequired:true,detailsAvailable:true,titleProfileReady:true,executionAuthorized:true}]:[],before:""});
+    const getReview=vi.fn(async()=>Response.json(proposal));
+    vi.stubGlobal("fetch",getReview);
+    try {
+      render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
+      const [first,last]=(await screen.findAllByText("同一商品")).map(el=>within(el.parentElement!.parentElement!));
+      expect(first.queryByRole("button",{name:"查看商品建议"})).toBeNull();
+      if(scenario==="ambiguous") {
+        expect(screen.queryByRole("button",{name:/查看(商品|描述|卖点)建议/})).toBeNull();
+        return;
+      }
+      if(scenario==="pair") expect(last.getByRole("button",{name:"查看卖点建议"})).toBeVisible();
+      fireEvent.click(last.getByRole("button",{name:scenario==="pair"?"查看描述建议":"查看商品建议"}));
+      if(scenario==="exact"||scenario==="pair") expect(await last.findByText("New description")).toBeVisible();
+      else expect(await last.findByText(/当前无法在会话中查看/)).toBeVisible();
+      expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+    } finally {vi.unstubAllGlobals();}
+  }
+);

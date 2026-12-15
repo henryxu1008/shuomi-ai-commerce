@@ -209,7 +209,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	projected := a.projectStoreMessages(ctx, scope, messages)
 	messageListingAvailable := a.projectMessageListings(ctx, scope, conversation, projected)
-	var reviewLinks map[string]chatContentReviewLink
+	var reviewLinks map[string][]chatContentReviewLink
 	if !verificationConfirmationOnly && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
 		reviewLinks = a.chatContentReviewLinks(ctx, scope, id, projected)
 	}
@@ -230,14 +230,16 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	ready := ordinary && a.plan.routes.Readiness(ctx, plainReplyRoute(scope.OrganizationID)) == governed.RouteAvailable
 	for {
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		linkCount := 0
 		if len(reviewLinks) != 0 {
 			var visibleLinks []chatContentReviewLink
 			for _, message := range projected {
 				if link, exists := reviewLinks[message.ID]; exists {
-					visibleLinks = append(visibleLinks, link)
+					visibleLinks = append(visibleLinks, link...)
 				}
 			}
 			if len(visibleLinks) != 0 {
+				linkCount = len(visibleLinks)
 				page["contentReviewLinks"] = visibleLinks
 			}
 		}
@@ -284,7 +286,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 			return
 		}
-		if len(wire) <= workbenchResponseMaxBytes {
+		if linkCount <= 50 && len(wire) <= workbenchResponseMaxBytes {
 			c.Header("Cache-Control", "private, no-store")
 			c.Data(http.StatusOK, "application/json; charset=utf-8", wire)
 			return

@@ -786,42 +786,54 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     : [];
   const proposalSourceMessageId = proposalSource.length===1 && proposalSource[0].Author==="USER" &&
     proposalSource[0].ConversationID===id ? proposalSource[0].ID : undefined;
-  const reviewAnchors = new Map<string,ChatReviewAnchor>();
+  const reviewAnchors = new Map<string, ChatReviewAnchor[]>();
   if (canOpenProductReview && !verificationConfirmationOnly) {
-    const claimed = new Set<string>();
+    const byProposal = new Map<string, string>();
+    const byTask = new Map<string, string>();
+    const byReview = new Map<string, string>();
+    const ambiguous = new Set<string>();
+    function claim(owners: Map<string, string>, key: string, message: string) {
+      const previous = owners.get(key);
+      if (previous) {
+        ambiguous.add(previous);
+        ambiguous.add(message);
+      }
+      owners.set(key, message);
+    }
     for (const page of detail.data?.pages ?? []) {
       if (page.scopeUnavailable || page.conversation.ID !== id) continue;
       const assistantIds = new Set(page.messages.filter(message => message.Author==="ASSISTANT" && message.ConversationID===id).map(message=>message.ID));
-      for (const link of page.contentReviewLinks ?? []) {
-        if (!assistantIds.has(link.assistantMessageId)) continue;
-        if (claimed.has(link.assistantMessageId)) {
-          reviewAnchors.delete(link.assistantMessageId);
-          continue;
-        }
-        claimed.add(link.assistantMessageId);
-        reviewAnchors.set(link.assistantMessageId, {messageId:link.assistantMessageId, proposalId:link.proposalId, taskId:link.taskId, reviewId:link.reviewId});
+      for (const {assistantMessageId:messageId, proposalId, taskId, reviewId} of page.contentReviewLinks ?? []) {
+        if (!assistantIds.has(messageId)) continue;
+        claim(byProposal, proposalId, messageId);
+        claim(byTask, taskId, messageId);
+        claim(byReview, reviewId, messageId);
+        const group = reviewAnchors.get(messageId) ?? [];
+        group.push({messageId, proposalId, taskId, reviewId});
+        reviewAnchors.set(messageId, group);
+        if (group.length > 2) ambiguous.add(messageId);
       }
     }
-    if (activeProposal?.confirmedTaskId && proposalSourceMessageId &&
-      !Array.from(reviewAnchors.values()).some(anchor=>anchor.taskId===activeProposal.confirmedTaskId)) {
-      reviewAnchors.set(proposalSourceMessageId, {messageId:proposalSourceMessageId, proposalId:activeProposal.id, taskId:activeProposal.confirmedTaskId});
+    for (const message of ambiguous) reviewAnchors.delete(message);
+    // The current confirmation is not proof of a content review. Preserve the
+    // separate title task entry only when no assistant link claims its identity.
+    if (activeProposal?.kind === "product.title.optimize" && activeProposal.confirmedTaskId && proposalSourceMessageId &&
+      !byProposal.has(activeProposal.id) && !byTask.has(activeProposal.confirmedTaskId)) {
+      reviewAnchors.set(proposalSourceMessageId, [{messageId:proposalSourceMessageId, proposalId:activeProposal.id, taskId:activeProposal.confirmedTaskId}]);
     }
   }
-  const currentLockedAnchor = lockedReview && reviewAnchors.get(lockedReview.messageId);
-  const lockedReviewProjected = currentLockedAnchor && lockedReview && currentLockedAnchor.taskId===lockedReview.taskId &&
-    currentLockedAnchor.proposalId===lockedReview.proposalId && currentLockedAnchor.reviewId===lockedReview.reviewId;
-  if (lockedReview) {
-    for (const [messageId, anchor] of reviewAnchors) {
-      if (anchor.taskId===lockedReview.taskId) reviewAnchors.delete(messageId);
+  const lockedReviewProjected = lockedReview && reviewAnchors.get(lockedReview.messageId)?.some(anchor =>
+    anchor.taskId === lockedReview.taskId && anchor.proposalId === lockedReview.proposalId && anchor.reviewId === lockedReview.reviewId);
+  if (lockedReview && !lockedReviewProjected) {
+    for (const [messageId, anchors] of reviewAnchors) {
+      reviewAnchors.set(messageId, anchors.filter(anchor => anchor.taskId !== lockedReview.taskId));
     }
-    reviewAnchors.set(lockedReview.messageId,lockedReview);
+    reviewAnchors.set(lockedReview.messageId, [lockedReview]);
   }
-  const messageRows: { id: string; item?: (typeof messages)[number]; review?: ChatReviewAnchor; listingOrigin?:ListingOrigin }[] =
-    canDisplayConversation ? messages.map(item => ({id:item.ID,item,review:reviewAnchors.get(item.ID),listingOrigin:messageListingAvailable?openedListings.get(item.ID):undefined})) : [];
+  const messageRows: { id: string; item?: (typeof messages)[number]; reviews?: ChatReviewAnchor[]; listingOrigin?:ListingOrigin }[] =
+    canDisplayConversation ? messages.map(item => ({id:item.ID,item,reviews:reviewAnchors.get(item.ID),listingOrigin:messageListingAvailable?openedListings.get(item.ID):undefined})) : [];
   if (lockedReview && !messageRows.some(row=>row.id===lockedReview.messageId)) {
-    // Preserve the existing keyed recovery session even when history cannot be
-    // read. No message content is copied into the recovery row.
-    messageRows.unshift({id:lockedReview.messageId,review:lockedReview});
+    messageRows.unshift({id:lockedReview.messageId,reviews:[lockedReview]});
   }
   const pendingConfirmationId = projectAvailable ? Object.keys(confirmReceipts).find(proposalId =>
     confirmReceipts[proposalId]?.pending && !isPrivateConfirmation(proposalId) &&
@@ -1543,7 +1555,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     <ChatTaskOrigin scope={scope} authorizationKey={authorizationKey} conversation={id}
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     </> : conversationProblem}
-    {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,review,listingOrigin}) => <Card key={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
+    {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,reviews,listingOrigin}) => <Card key={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       {item ? intakeAvailable&&item.kind==="OWN_PRODUCT_INTAKE"?null:<><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}
         {messageListingAvailable && !listingOrigin && listingManage && item.Author==="USER" && !item.listingBound && !item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE" &&
           <DropdownMenu.Root>
@@ -1560,13 +1572,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       </div> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?
         "原消息已移出当前页，可在这里核实原审核。" : "会话可读后，可以继续核实原审核。"}</p>}
       {proposalSourceMessageId === rowId ? activeProposalCard : null}
-      {review ? <ChatProposalReview key={review.taskId} scope={scope}
+      {reviews?.map((review, index) => <ChatProposalReview key={review.taskId} scope={scope}
         authorizationKey={authorizationKey} conversationId={id} anchor={review}
-        locked={lockedReview?.messageId===rowId} onChanged={setChangedProduct} onLocked={setReviewLocked}
+        field={reviews.length === 2 ? (index === 0 ? "sellingPoints" : "description") : undefined}
+        locked={lockedReview?.taskId===review.taskId} onChanged={setChangedProduct} onLocked={setReviewLocked}
         renderListingAction={renderListingAction}
-        recheckingHistory={!canDisplayConversation || !historyProjectionFresh || detail.isFetching || Boolean(lockedReview && lockedReview.messageId!==rowId)}
-        outsidePage={!item || Boolean(lockedReview?.reviewId && lockedReview.messageId===rowId && !lockedReviewProjected)}
-        historyReadAt={detail.dataUpdatedAt} /> : null}
+        recheckingHistory={!canDisplayConversation || !historyProjectionFresh || detail.isFetching || Boolean(lockedReview && lockedReview.taskId!==review.taskId)}
+        outsidePage={!item || Boolean(lockedReview?.reviewId && lockedReview.taskId===review.taskId && !lockedReviewProjected)}
+        historyReadAt={detail.dataUpdatedAt} />)}
       {latestFailure && latestFailure.messageId === item?.ID && <p role="status">{textFailureMessage(latestFailure.feedback, false)}</p>}
       {item && Boolean(item.imageCount)&&<div className="flex flex-wrap gap-2" aria-label="消息图片">
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}

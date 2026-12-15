@@ -158,7 +158,10 @@ export function ReviewError({ error, recover }: { error: unknown; recover?: () =
     const org = next?.organizations.find((item) => item.id === next.effectiveOrganizationId);
     if (next && !next.selectionRequired && next.user.id === context.user?.id && org?.id === context.effectiveOrganization?.id && JSON.stringify(org?.roles) === JSON.stringify(context.roles)) recover?.();
   }
-  return <ConsoleState kind="error" title={messages[errorCode(error)] ?? "标题提案请求失败"}><p>未取得可用的当前结果。请重新授权读取；不会自动重发写请求。</p>
+  return <ConsoleState kind="error" title={messages[errorCode(error)] ?? "标题提案请求失败"}>
+    {errorCode(error) === "stale_product_version"
+      ? <p>原建议基于旧版本，未写入当前商品。请核对最新商品资料，只为仍缺少的内容重新发起请求。</p>
+      : <p>未取得可用的当前结果。请重新授权读取；不会自动重发写请求。</p>}
     {recover && denied(error) ? <Button variant="outline" disabled={recovering} onClick={restore}>重新加载企业上下文</Button> : null}
   </ConsoleState>;
 }
