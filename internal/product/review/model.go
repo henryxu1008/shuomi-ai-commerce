@@ -111,6 +111,7 @@ func (r Record) View() View {
 	v := View{ID: r.ID, Owner: r.Owner, Input: r.Input, Before: r.Before, Title: r.Title, Policy: r.Policy, State: r.State, Revision: r.Revision, Quality: r.Original.Quality, History: r.History, Receipt: r.Receipt}
 	if r.Restoration != nil {
 		value := *r.Restoration
+		value.Source.Targets.Positions = append([]int(nil), value.Source.Targets.Positions...)
 		v.Restoration = &value
 	}
 	v.Content = r.Content.clone()

@@ -94,11 +94,27 @@ func validContentValues(selection reviewproposal.ContentSelection, values []Cont
 	return true
 }
 
-func (p *ContentPayload) valid(revision uint64, state string, native bool) bool {
+func (p *ContentPayload) withinScope(values []ContentValue, restore *Restoration) bool {
+	if restore == nil {
+		return p.respectsPosition(values)
+	}
+	if p.Selection.SellingPoints {
+		if len(p.Before) == 0 {
+			return false
+		}
+		points, err := contentArray(p.Before[len(p.Before)-1].Value)
+		if err != nil || len(points) != p.Selection.SellingPointsCount {
+			return false
+		}
+	}
+	return restore.Source.Targets.preserves(p.Before, values)
+}
+
+func (p *ContentPayload) valid(revision uint64, state string, native bool, restore *Restoration) bool {
 	if p == nil || !validContentValues(p.Selection, p.Before, false) || !validContentValues(p.Selection, p.After, true) {
 		return false
 	}
-	if !p.respectsPosition(p.After) {
+	if !p.withinScope(p.After, restore) {
 		return false
 	}
 	previous := uint64(1)
@@ -107,7 +123,7 @@ func (p *ContentPayload) valid(revision uint64, state string, native bool) bool 
 		values = p.Decisions[0].Before
 	}
 	for _, d := range p.Decisions {
-		if !p.respectsPosition(d.Before) || (d.Action != "accept" && d.Action != "edit" && d.Action != "reject") || !ValidKey(d.Actor) || d.Revision != previous+1 || d.Revision > revision || d.At.IsZero() || !validContentValues(p.Selection, d.Before, true) || !validContentValues(p.Selection, d.After, true) || !reflect.DeepEqual(values, d.Before) || d.Action != "edit" && !reflect.DeepEqual(d.Before, d.After) {
+		if !p.withinScope(d.Before, restore) || (d.Action != "accept" && d.Action != "edit" && d.Action != "reject") || !ValidKey(d.Actor) || d.Revision != previous+1 || d.Revision > revision || d.At.IsZero() || !validContentValues(p.Selection, d.Before, true) || !validContentValues(p.Selection, d.After, true) || !reflect.DeepEqual(values, d.Before) || d.Action != "edit" && !reflect.DeepEqual(d.Before, d.After) {
 			return false
 		}
 		previous = d.Revision
@@ -127,7 +143,7 @@ func (r Record) validContentRecord() bool {
 	if r.Policy != reviewproposal.ContentPolicyVersion {
 		return r.Restoration == nil && r.Content == nil && (r.Execution == nil || r.Execution.ContentSelection.Absent())
 	}
-	if !r.Content.valid(r.Revision, r.State, r.PolicyAdoption != nil) || len(r.History) != 0 || r.Before != "" || r.Title != "" {
+	if !r.Content.valid(r.Revision, r.State, r.PolicyAdoption != nil, r.Restoration) || len(r.History) != 0 || r.Before != "" || r.Title != "" {
 		return false
 	}
 	if src := r.Restoration; src != nil {
@@ -155,7 +171,7 @@ func (v View) validContentView() bool {
 	if v.Policy != reviewproposal.ContentPolicyVersion {
 		return v.Restoration == nil && v.Content == nil && (v.Execution == nil || v.Execution.ContentSelection.Absent())
 	}
-	if !v.Content.valid(v.Revision, v.State, v.PolicyAdoption != nil) || len(v.History) != 0 || v.Before != "" || v.Title != "" || v.OriginalTitle != "" {
+	if !v.Content.valid(v.Revision, v.State, v.PolicyAdoption != nil, v.Restoration) || len(v.History) != 0 || v.Before != "" || v.Title != "" || v.OriginalTitle != "" {
 		return false
 	}
 	if src := v.Restoration; src != nil {
@@ -195,7 +211,7 @@ func (r *Record) decideContent(actor string, d DecisionInput) error {
 		if err != nil {
 			return err
 		}
-		if !p.respectsPosition(after) {
+		if !p.withinScope(after, r.Restoration) {
 			return ErrInvalid
 		}
 		p.After = after

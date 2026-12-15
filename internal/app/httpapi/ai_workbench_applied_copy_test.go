@@ -183,6 +183,9 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 			exerciseRestoredPoint(t, server, owner, chat, assistant, submitted.Task.ID, result, grants[0])
 		}
 	}
+	if route == "direct" && next.Parameters.Title && (next.Parameters.TargetLanguage == "ja-JP" || !next.Parameters.SellingPoints && next.Parameters.Description) {
+		exerciseRestoredCopy(t, server, owner, chat, submitted.Task.ID, candidate)
+	}
 	if route == "direct" && original.Parameters.TargetLanguage == "de-DE" && original.Parameters.Title && original.Parameters.Description {
 		narrow := next
 		narrow.Parameters.SellingPoints = false

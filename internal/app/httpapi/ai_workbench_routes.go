@@ -612,7 +612,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"GET", workbenchTaskBase + "/:task_id", authz.PermissionWorkbenchTaskRead, "get-task", 15 * time.Second},
 		{"POST", workbenchTaskBase + "/:task_id/start", authz.PermissionWorkbenchAgentUse, "task-start", 2 * time.Minute},
 		{"POST", workbenchTaskBase + "/:task_id/resume", authz.PermissionWorkbenchAgentUse, "task-resume", 2 * time.Minute},
-		{"POST", workbenchTaskBase + "/:task_id/restore-point", authz.PermissionWorkbenchAgentUse, "task-restore-point", 30 * time.Second},
+		{"POST", workbenchTaskBase + "/:task_id/restore-copy", authz.PermissionWorkbenchAgentUse, "task-restore-copy", 30 * time.Second},
 		{"POST", workbenchTaskBase + "/:task_id/review", authz.PermissionWorkbenchAgentUse, "task-review", 2 * time.Minute},
 	}
 	routes := make([]httproute.Descriptor, 0, len(specs))
@@ -717,8 +717,8 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.taskCockpitMetrics(c, ctx, scope)
 				case "get-task":
 					a.getTask(c, ctx, scope)
-				case "task-restore-point":
-					a.restorePoint(c, ctx, scope)
+				case "task-restore-copy":
+					a.restoreCopy(c, ctx, scope)
 				case "task-start", "task-resume", "task-review":
 					a.taskAction(c, ctx, scope, spec.action)
 				}

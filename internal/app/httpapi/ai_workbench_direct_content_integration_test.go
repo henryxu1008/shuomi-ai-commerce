@@ -580,7 +580,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.ElementsMatch(t, exact.Fields(), fields)
 			taskPath := workbenchTaskBase + "/" + taskID
-			checkInline := route.name == "ordinary" && titleListing == nil && (testCase == "german" || testCase == "pair" || testCase == "2" || testCase == "description")
+			checkInline := route.name == "ordinary" && titleListing == nil && (testCase == "german" || testCase == "japanese" || testCase == "pair" || testCase == "2" || testCase == "description")
 			proposal, err := app.store.GetProposal(ctx, scope, plan.ProposalID)
 			require.NoError(t, err)
 			if checkInline {
@@ -614,7 +614,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.Equal(t, readReservations(ledgerBefore)+1, readReservations(snapshotOwnedChannelPointLedger(t, db)))
 		})
 	}
-	if titleListing == nil && ordinaryReviewID != "" && (testCase == "german" || testCase == "pair" || testCase == "2" || testCase == "description") {
+	if titleListing == nil && ordinaryReviewID != "" && (testCase == "german" || testCase == "japanese" || testCase == "pair" || testCase == "2" || testCase == "description") {
 		chat := workbenchChatBase + "/" + ordinary.Conversation.ID
 		var parallel struct{ Task workbenchTaskView }
 		if testCase == "pair" {

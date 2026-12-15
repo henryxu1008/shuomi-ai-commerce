@@ -54,7 +54,7 @@ type productReviewReceiptDTO struct {
 }
 
 type productReviewViewDTO struct {
-	RestoredFrom         *review.PointSource         `json:"restored_from,omitempty"`
+	RestoredFrom         *review.CopySource          `json:"restored_from,omitempty"`
 	ExecutionMode        *productReviewModeDTO       `json:"execution_mode,omitempty"`
 	SellingPointPosition int                         `json:"selling_point_position,omitempty"`
 	Content              *review.ContentPayload      `json:"content,omitempty"`

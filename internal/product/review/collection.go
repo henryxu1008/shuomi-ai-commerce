@@ -108,7 +108,7 @@ func CollectionItemForPersistence(record Record) (CollectionItem, error) {
 }
 
 func ValidateCollectionItem(item CollectionItem) error {
-	if item.Restoration && (item.Execution == nil || !item.Execution.WorkbenchContextRef.Valid() || !item.ContentSelection.SellingPointsOnly() || item.ContentSelection.SellingPointPosition == 0) {
+	if item.Restoration && (item.Execution == nil || !item.Execution.WorkbenchContextRef.Valid() || !item.ContentSelection.Valid() || item.ContentSelection.SEOKeywords || item.ContentSelection.Title && !item.Execution.ContentSelection.Title || item.ContentSelection.Description && !item.Execution.ContentSelection.Description || item.ContentSelection.SellingPoints && !item.Execution.ContentSelection.SellingPoints) {
 		return ErrUnavailable
 	}
 	if !item.ContentSelection.Absent() && !item.ContentSelection.Valid() {

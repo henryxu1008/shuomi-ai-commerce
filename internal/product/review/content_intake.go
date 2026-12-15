@@ -50,6 +50,16 @@ func validateIntakeProposal(ctx context.Context, base catalog.ProductSnapshot, s
 	return proposal, ValidateTitle(proposal.Changes[0].Value)
 }
 
+func encodeContentList(items []string) (string, error) {
+	var raw bytes.Buffer
+	encoder := json.NewEncoder(&raw)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(items) != nil {
+		return "", ErrInvalid
+	}
+	return strings.TrimSuffix(raw.String(), "\n"), nil
+}
+
 func snapshotContentValues(base catalog.ProductSnapshot, selection reviewproposal.ContentSelection) ([]ContentValue, error) {
 	values := make([]ContentValue, 0, 4)
 	for _, field := range selection.Fields() {
@@ -62,13 +72,11 @@ func snapshotContentValues(base catalog.ProductSnapshot, selection reviewproposa
 			if field == "seo_keywords" {
 				items = base.SEOKeywords
 			}
-			var raw bytes.Buffer
-			encoder := json.NewEncoder(&raw)
-			encoder.SetEscapeHTML(false)
-			if err := encoder.Encode(items); err != nil {
-				return nil, ErrInvalid
+			var err error
+			value, err = encodeContentList(items)
+			if err != nil {
+				return nil, err
 			}
-			value = strings.TrimSuffix(raw.String(), "\n")
 		}
 		values = append(values, ContentValue{Field: field, Value: value})
 	}

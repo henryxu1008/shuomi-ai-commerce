@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 
@@ -11,27 +12,58 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
-type restorePointBody struct {
-	ConversationID     string `json:"conversationId"`
-	AssistantMessageID string `json:"assistantMessageId"`
-	ReviewID           string `json:"reviewId"`
-	Revision           string `json:"revision"`
-	ProductVersion     string `json:"productVersion"`
-	PublicationID      string `json:"publicationId"`
-	Position           int    `json:"position"`
+type restoreCopyBody struct {
+	ConversationID     string                     `json:"conversationId"`
+	AssistantMessageID string                     `json:"assistantMessageId"`
+	ReviewID           string                     `json:"reviewId"`
+	Revision           string                     `json:"revision"`
+	ProductVersion     string                     `json:"productVersion"`
+	PublicationID      string                     `json:"publicationId"`
+	Targets            map[string]json.RawMessage `json:"targets"`
 }
 
-func (a *aiWorkbenchApplication) restorePoint(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
+// Reject explicit false, empty lists and nulls. Omitted items are kept.
+func (b restoreCopyBody) selection() (review.CopyTargets, bool) {
+	var t review.CopyTargets
+	for key, value := range b.Targets {
+		switch key {
+		case "title", "description":
+			var yes bool
+			if json.Unmarshal(value, &yes) != nil || !yes {
+				return t, false
+			}
+			if key == "title" {
+				t.Title = true
+			} else {
+				t.Description = true
+			}
+		case "positions":
+			if json.Unmarshal(value, &t.Positions) != nil || len(t.Positions) == 0 {
+				return t, false
+			}
+		default:
+			return t, false
+		}
+	}
+	return t, t.Valid()
+}
+
+func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
 	id := c.Param("task_id")
 	key, err := workbenchKey(c)
 	if e := reviewBodyDeadline(c); e != nil {
 		writeAIWorkbenchError(c, e)
 		return
 	}
-	var b restorePointBody
+	var b restoreCopyBody
 	if err != nil || !acquisitionHTTPUUID(id) || c.Request.URL.RawQuery != "" || workbenchJSONLimit(c, &b, 2048) != nil ||
 		!acquisitionHTTPUUID(b.ConversationID) || !acquisitionHTTPUUID(b.AssistantMessageID) || !acquisitionHTTPUUID(b.ReviewID) ||
-		b.Position < 1 || b.Position > 10 || !review.ValidKey(b.PublicationID) {
+		!review.ValidKey(b.PublicationID) {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	targets, ok := b.selection()
+	if !ok {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
@@ -63,8 +95,7 @@ func (a *aiWorkbenchApplication) restorePoint(c *gin.Context, ctx context.Contex
 		return
 	}
 	links := a.chatReviewLinksForAssistantIDs(ctx, scope, b.ConversationID, []string{b.AssistantMessageID})[b.AssistantMessageID]
-	if len(links) != 1 || links[0].TaskID != id || links[0].ProposalID != task.ProposalID || links[0].ReviewID != b.ReviewID || links[0].Summary == nil || links[0].Summary.VersionChange == nil ||
-		!links[0].Summary.Parameters.SellingPoints {
+	if len(links) != 1 || links[0].TaskID != id || links[0].ProposalID != task.ProposalID || links[0].ReviewID != b.ReviewID || links[0].Summary == nil || links[0].Summary.VersionChange == nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
 		return
 	}
@@ -83,8 +114,8 @@ func (a *aiWorkbenchApplication) restorePoint(c *gin.Context, ctx context.Contex
 		return
 	}
 	choice := view.ChatOrigin.AppliedContent
-	source := review.PointSource{ConversationID: b.ConversationID, AssistantMessageID: b.AssistantMessageID, TaskID: id, ProposalID: b.ReviewID, Revision: revision, ProductVersion: version, PublicationID: b.PublicationID, Position: b.Position}
-	child, err := a.agent.reviews.RestorePoint(ctx, key, source, !conversation.Archived && choice != nil && choice.Subject == after)
+	source := review.CopySource{ConversationID: b.ConversationID, AssistantMessageID: b.AssistantMessageID, TaskID: id, ProposalID: b.ReviewID, Revision: revision, ProductVersion: version, PublicationID: b.PublicationID, Targets: targets}
+	child, err := a.agent.reviews.RestoreCopy(ctx, key, source, !conversation.Archived && choice != nil && choice.Subject == after)
 	if err != nil {
 		if errors.Is(err, review.ErrConflict) || errors.Is(err, review.ErrInvalid) || errors.Is(err, review.ErrTooLarge) {
 			err = aiworkbench.ErrProposalStale
