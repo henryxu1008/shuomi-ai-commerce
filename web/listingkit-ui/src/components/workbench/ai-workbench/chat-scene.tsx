@@ -201,10 +201,11 @@ function SceneSession({scope,scene,itemId,member,first}:Props&{first?:ImageSetRu
   const confirm=first?"确认首张并生成剩余 "+count+" 张":"生成首张预览";
   return <div className="grid gap-2 border-t pt-3">
    {run&&<GalleryResults run={run} gallery={gallery}/>}
+   {run&&(run.status==="awaiting_plan_approval"||resume==="confirm")&&<p className="text-xs leading-relaxed text-muted-foreground">企业 OpenAI · {run.images} 张 · {slot?.recipe.Quote.Resolution} · 按企业账户实际用量计费。{!first&&count>0?"其余图片等你看过首张再生成。":""}</p>}
    {problem?<p role="alert">{problem}</p>:
     !run?<p className="text-xs leading-relaxed text-muted-foreground">{first?"核对其余 "+count+" 张的方案，不会开始生成。":canConfigure?"优先复用企业套图模板，缺少时会保存一份，不改默认。":"使用企业已有套图模板。"}</p>:
     waiting?<p role="status">正在生成{first?"余图":"首张预览"}，完成后会显示在这里。</p>:
-    run.status==="awaiting_plan_approval"?<p className="text-xs text-muted-foreground">将参考原图交给企业 OpenAI，生成 {run.images} 张 {slot?.recipe.Quote.Resolution} 图片。{!first&&count>0?"其余图片等你看过首张再生成。":""}</p>:
+    run.status==="awaiting_plan_approval"?null:
     ready?<p role="status">{first?"余图已生成，尚未采用。":count?"请先核对首张的外观、纹样和文字。确认后才会生成余图，原图保持不变。":"首张已生成，待你核对。原图保持不变。"}</p>:
     <p role="status">尚未得到完整结果，请核对原任务。不会自动重试。</p>}
    <div className="flex flex-wrap gap-2">
