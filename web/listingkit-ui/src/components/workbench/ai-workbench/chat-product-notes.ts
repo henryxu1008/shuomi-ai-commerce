@@ -90,7 +90,7 @@ export async function sendProductNotes({files,notes,references=[],onProgress,onM
  if(original.messageId!==message||original.state!=="editing")throw Error();
  if(original.draft&&(original.draft.revision!==0||original.draft.copy||original.draft.request||original.draft.lastAction||
   original.draft.referencesPending||original.draft.photosPending||original.draft.proposal||original.draft.outcome))throw Error();
- if(!original.draft||original.draft.available!==true){
+ if(!original.draft){
   if(!onManual)throw Error();
   onManual(message);
   return;
@@ -106,8 +106,7 @@ export async function sendProductNotes({files,notes,references=[],onProgress,onM
  }
  const input={notes:notes.trim(),answers:"",goal:"",style:"",photos};
  const images=photos.map(p=>p.url);
- const form:DraftCopy["form"]={title:"",description:"",brand:"",mode:"single",single:newVariantRow(),rows:[],images,commonImages:images,
-  attributes:[],specs:[],generated:"",removed:[],bulk:{prefix:"",currency:"",price:"",stock:""}};
+ const form=emptyProduct(images);
  onProgress?.("syncing");
  const draft=await postNotes(card,original.draft,privateImages.length?
   {kind:"reference",files:privateImages,form,input}:{kind:"edit",form,input});
@@ -121,6 +120,11 @@ export async function sendProductNotes({files,notes,references=[],onProgress,onM
    actual.photos[i].bytes!==bytes||receipt.form.images[i]!==url||receipt.form.commonImages[i]!==url))throw Error();
  onProgress?.("synced");
  if(readyToAnalyze(draft))await claimNotes(card,draft);
+}
+
+export function emptyProduct(images:string[]=[]):DraftCopy["form"]{
+ return {title:"",description:"",brand:"",mode:"single",single:newVariantRow(),rows:[],images,commonImages:images,
+  attributes:[],specs:[],generated:"",removed:[],bulk:{prefix:"",currency:"",price:"",stock:""}};
 }
 
 // A manual draft can contain commercial data even with no title or SKU.

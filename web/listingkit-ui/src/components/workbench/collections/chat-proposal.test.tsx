@@ -1,6 +1,6 @@
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
-import {OwnProductForm} from "./own-product-entry-page";
+import {ChatProductSummary} from "../ai-workbench/chat-product-summary";
 import {newVariantRow} from "./own-product-model";
 import type {DraftView} from "@/lib/contracts/own-proposal";
 
@@ -12,7 +12,7 @@ vi.mock("./source-image-uploader",()=>({SourceImageUploader:()=>null}));
 afterEach(()=>{cleanup();sessionStorage.clear();send.mockReset()});
 const scope={userId:"u",organizationId:"o"};
 const photo={url:"https://example.org/p",hash:"a".repeat(64),bytes:50};
-const base:DraftView={revision:1,copy:{
+const base:DraftView={available:true,canAnalyze:true,revision:1,copy:{
  input:{notes:"",style:"",answers:"",goal:"",photos:[photo]},references:{},
  form:{title:"已有标题",brand:"",description:"",attributes:[],mode:"single",specs:[],single:newVariantRow(),rows:[],images:[photo.url],commonImages:[photo.url],removed:[],generated:"",bulk:{prefix:"",currency:"",price:"",stock:""}}
 }};
@@ -20,7 +20,8 @@ const opts={message:"m",member:"member",path:"chat/conversations/c/own-product-i
 const chat={proposal:opts,busy:false,mediaKey:"demo",save:vi.fn()};
 it("stops after synchronization when the changed materials no longer have a permit",async()=>{
  send.mockImplementation(async({body,key})=>({state:"editing",messageId:"m",draft:{...base,lastAction:key,revision:2,available:true,canAnalyze:false,copy:{...base.copy!,input:body.input,form:body.form}}}));
- render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft:{...base,canAnalyze:true}}}}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft:{...base,canAnalyze:true}}}}/>);
+ if(!screen.queryByLabelText("商品资料"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"updated"}});
  fireEvent.click(screen.getByRole("button",{name:"整理商品资料"}));
  await screen.findByText(/这份资料尚未获准/);
@@ -30,7 +31,7 @@ it("requires explicit confirmation for the same material and never resends an un
  const previous=crypto.randomUUID();
  const draft:DraftView={...base,available:true,canAnalyze:false,canReanalyze:true,request:previous,outcome:"invalid"};
  send.mockRejectedValueOnce(new Error("lost response"));
- render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
  expect(send).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole("button",{name:"重新整理这份资料"}));
  expect(send).not.toHaveBeenCalled();
@@ -45,14 +46,16 @@ it("binds a single paid manual retry to the prior request and reads the result a
  const previous=crypto.randomUUID();
  const draft:DraftView={...base,available:true,canAnalyze:false,canRetryOnce:true,request:previous,outcome:"invalid"};
  send.mockRejectedValueOnce(new Error("response lost"));
- render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
  const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
  click("重新分析一次");
  click("取消");
  expect(send).not.toHaveBeenCalled();
  click("重新分析一次");
+ if(!screen.queryByLabelText("商品资料"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"new"}});
  expect(screen.queryByRole("button",{name:"确认付费分析一次"})).not.toBeInTheDocument();
+ if(!screen.queryByLabelText("商品资料"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:""}});
  click("重新分析一次");
  const submit=screen.getByRole("button",{name:"确认付费分析一次"});
@@ -73,7 +76,7 @@ it("checks a competing retry winner by GET instead of accepting it as this tab's
  const previous=crypto.randomUUID(),winner=crypto.randomUUID();
  const draft:DraftView={...base,available:true,canAnalyze:false,canRetryOnce:true,request:previous,outcome:"invalid"};
  send.mockResolvedValue({state:"editing",messageId:"m",draft:{...base,revision:2,lastAction:winner,request:winner,retried:true}});
- render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
  fireEvent.click(screen.getByRole("button",{name:"重新分析一次"}));
  fireEvent.click(screen.getByRole("button",{name:"确认付费分析一次"}));
  await screen.findByText(/还没有确认本次操作/);
@@ -87,9 +90,10 @@ it("keeps drafts and previously returned suggestions usable while new analysis i
  const draft:DraftView={...base,canAnalyze:false,available:false,request:crypto.randomUUID(),proposal:{
   digest:"a".repeat(64),invocation:"i",run:"r",result:{title:{value:"可采用标题",sources:[photo.hash]},photos:[{id:photo.hash,use:"common",reason:"原图可以复用"}]}
  }};
- render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
  expect(screen.getByLabelText("采用商品名称")).toBeEnabled();
- expect(screen.getByRole("button",{name:"同步草稿"})).toBeEnabled();
+ expect(screen.getByRole("button",{name:"保存到我的数据"})).toBeEnabled();
+ if(!screen.queryByLabelText("商品资料"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"新增资料"}});
  expect(screen.getByRole("button",{name:"按新资料整理"})).toBeDisabled();
  expect(screen.getByRole("button",{name:"同步草稿"})).toBeEnabled();
@@ -105,14 +109,15 @@ it("takes only explicit choices into the existing form without creating products
   }}};
   return {state:"editing",messageId:"m",draft};
  });
- render(<OwnProductForm scope={scope} inChat={chat}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...chat}/>);
  fireEvent.click(screen.getByRole("button",{name:"整理商品资料"}));
+ fireEvent.click(await screen.findByText("核对原建议"));
  await screen.findByText("请核对品牌标识");
- expect(screen.getByLabelText("商品名称")).toHaveValue("已有标题");
+ expect(screen.getByText("已有标题")).toBeVisible();
  fireEvent.click(screen.getByLabelText("采用商品名称"));
  expect(screen.getByRole("button",{name:"采用所选建议"})).toBeEnabled();
  fireEvent.click(screen.getByRole("button",{name:"采用所选建议"}));
- await waitFor(()=>expect(screen.getByLabelText("商品名称")).toHaveValue("新的建议"));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"修改商品名称"})).toHaveTextContent("新的建议"));
  expect(send.mock.calls.filter(([v])=>v.body.kind==="claim")).toHaveLength(1);
  expect(chat.save).not.toHaveBeenCalled();
 });
@@ -121,7 +126,8 @@ it("puts the current price and explicit zero beside conflicting SKU suggestions"
   photos:[{id:photo.hash,use:"common",reason:"Front view"}],
   variants:[{attributes:{},sku:"NEW-1",sources:[photo.hash],stockSuggestion:{quantity:8,evidence:"8"},priceSuggestion:{amount:20,currency:"USD",evidence:"USD 20"}}]
  }}};
- render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
+ fireEvent.click(screen.getByText("核对原建议"));
  expect(screen.getByText(/ORIGINAL-1.*USD 9\.90.*0/)).toBeVisible();
  expect(send).not.toHaveBeenCalled();
 });
@@ -133,9 +139,11 @@ it("retains a missing-view question and the current selection while checking pro
   questions:[{value:"Can you add an interior photo?",...source}],
  }}};
  send.mockResolvedValue({state:"editing",messageId:"m",draft});
- render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft}}}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
+ fireEvent.click(screen.getByText("核对原建议"));
  expect(screen.getByText("Can you add an interior photo?")).toBeVisible();
  expect(screen.getByText("The inner lining is not visible.")).toBeVisible();
+ if(!screen.queryByLabelText("选择资料截图"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("选择资料截图"),{target:{files:[new File(["local"],"notes.png",{type:"image/png"})]}});
  fireEvent.click(screen.getByRole("button",{name:"查看最新进度"}));
  await waitFor(()=>expect(screen.getByRole("button",{name:"查看最新进度"})).toBeEnabled());
@@ -154,7 +162,8 @@ it.each([true,false])("recovers only the original pending screenshot action when
   }
   return {state:"editing",messageId:"m",draft:latest()};
  });
- render(<OwnProductForm scope={scope} inChat={chat}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...chat}/>);
+ if(!screen.queryByLabelText("选择资料截图"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("选择资料截图"),{target:{files:[new File(["local"],"notes.png",{type:"image/png"})]}});
  const sync=()=>screen.getByRole("button",{name:"同步草稿"});
  fireEvent.click(sync());
@@ -175,25 +184,29 @@ it("finishes an interrupted screenshot under its original key before syncing lat
  const key=crypto.randomUUID();
  const pending:DraftView={...base,revision:2,lastAction:key,referencesPending:true,copy:{...base.copy!,references:{key,images:[{sha256:"b".repeat(64),mime:"image/png",bytes:5,w:16,h:16}]}}};
  send.mockImplementation(async v=>({state:"editing",messageId:"m",draft:{...pending,revision:v.body.expected+1,lastAction:v.key,referencesPending:false,copy:{...pending.copy!,form:v.body.form}}}));
- render(<OwnProductForm scope={scope} inChat={{...chat,proposal:{...opts,draft:pending}}}/>);
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft:pending}}}/>);
+ if(!screen.queryByLabelText("选择资料截图"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("选择资料截图"),{target:{files:[new File(["local"],"notes.png",{type:"image/png"})]}});
+ fireEvent.click(screen.getByRole("button",{name:"修改商品名称"}));
  fireEvent.change(screen.getByLabelText("商品名称"),{target:{value:"补充标题"}});
+ fireEvent.click(screen.getByRole("button",{name:"提交回答"}));
  fireEvent.click(screen.getByRole("button",{name:"同步草稿"}));
  await waitFor(()=>expect(send).toHaveBeenCalled());
  expect(send.mock.calls[0][0]).toMatchObject({key,body:{kind:"reference",expected:1,form:base.copy!.form}});
  await waitFor(()=>expect(send).toHaveBeenCalledTimes(2));
  expect(send.mock.calls[1][0]).toMatchObject({body:{kind:"edit",expected:2,form:{title:"补充标题"}}});
  expect(send.mock.calls[1][0].body.files).toBeUndefined();
- expect(screen.getByLabelText("商品名称")).toHaveValue("补充标题");
+ expect(screen.getByText("补充标题")).toBeVisible();
 });
-it("restores a cleared field in the same tab, never auto-sends or crosses member scope",async()=>{
- const draft={...base,request:crypto.randomUUID()};
- const renderCard=(key:string)=>render(<OwnProductForm scope={scope} inChat={{...chat,mediaKey:key,proposal:{...opts,draft}}}/>);
+it("restores an edited field in the same tab, never auto-sends or crosses member scope",async()=>{
+ const draft={...base};
+ const renderCard=(key:string)=>render(<ChatProductSummary message="m" scope={scope} {...{...chat,mediaKey:key,proposal:{...opts,draft}}}/>);
  const a=renderCard("one");
- expect(screen.getByLabelText("商品名称")).toHaveValue("已有标题");
- fireEvent.change(screen.getByLabelText("商品名称"),{target:{value:""}});
+ fireEvent.click(screen.getByRole("button",{name:"修改商品名称"}));
+ fireEvent.change(screen.getByLabelText("商品名称"),{target:{value:"新名字"}});
+ fireEvent.click(screen.getByRole("button",{name:"提交回答"}));
  a.unmount();
- const b=renderCard("one");expect(screen.getByLabelText("商品名称")).toHaveValue("");b.unmount();
- renderCard("two");expect(screen.getByLabelText("商品名称")).toHaveValue("已有标题");
+ const b=renderCard("one");expect(screen.getByText("新名字")).toBeVisible();b.unmount();
+ renderCard("two");expect(screen.getByText("已有标题")).toBeVisible();
  expect(send).not.toHaveBeenCalled();
 });

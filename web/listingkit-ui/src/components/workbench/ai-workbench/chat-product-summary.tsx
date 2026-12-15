@@ -1,89 +1,38 @@
 "use client";
 
 import Image from "next/image";
-import {useEffect,useRef,useState} from "react";
+import {useMemo,useState} from "react";
+import {Check,Pencil,Sparkles} from "lucide-react";
 import {Button} from "@/components/ui/button";
-import {Input} from "@/components/ui/input";
-import {AIWorkbenchError} from "@/lib/api/ai-workbench";
-import {Sparkles} from "lucide-react";
+import type {AIScope} from "@/lib/api/ai-workbench";
 import type {OwnIntakeBody} from "@/lib/contracts/ai-workbench";
-import type {DraftCopy,DraftView} from "@/lib/contracts/own-proposal";
+import type {DraftCopy} from "@/lib/contracts/own-proposal";
+import {openProposal,useChatProposal,type ProposalCard} from "../collections/chat-proposal";
 import {mergeProposal} from "../collections/chat-proposal-model";
-import {storageKey,activeRows,claimNotes,missingFields,postNotes,readyToAnalyze,summaryFields,summarySave,type Card} from "./chat-product-notes";
+import {SourceImageUploader,type StagedPhotos} from "../collections/source-image-uploader";
+import {specificationSignature} from "../collections/own-product-model";
+import {ProductAnswer,variantName,type Question} from "./chat-product-answer";
+import {activeRows,emptyProduct,missingFields,showSummary,summaryFields,summarySave} from "./chat-product-notes";
 
-type SummaryProps=Omit<Card,"signal">&{
- draft:DraftView&{copy:DraftCopy};disabled:boolean;
- refresh:()=>Promise<boolean>;edit:()=>void;update:(d:DraftView)=>void;save:(body:OwnIntakeBody)=>void;
-};
+type Props={recoverMedia?:boolean;scope:AIScope;message:string;proposal?:ProposalCard;busy:boolean;staged?:StagedPhotos;
+ mediaKey:string;save:(body:OwnIntakeBody)=>void};
+type Product=DraftCopy["form"];
+const money=(v:string)=>Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:20,useGrouping:false});
 
-export function ChatProductSummary({scope,member,conversation,message,draft,disabled,refresh,edit,update,save}:SummaryProps){
- const {copy,proposal}=draft;
- const result=proposal?.result;
- const adopted=!!draft.adopted?.length;
- const [preview]=useState(()=>{
-  if(!result||adopted)return copy.form;
-  try{return mergeProposal(copy,result,summaryFields(result))}catch{return null}
- });
- const [form,setForm]=useState(preview??copy.form);
- const [working,setWorking]=useState(false);
- const [uncertain,setUncertain]=useState(false);
+export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,staged,mediaKey,save}:Props){
+ const [opened]=useState(()=>openProposal(proposal,mediaKey));
+ const [form,setForm]=useState(()=>opened?.copy?.form??emptyProduct());
+ const [media,setMedia]=useState(()=>opened?.copy?.input.photos??[]);
+ const [uploading,setUploading]=useState(false);
+ const [choosing,setChoosing]=useState(false);
+ const [expanded,setExpanded]=useState(false);
+ const [manual,setManual]=useState(false);
+ const [edit,setEdit]=useState<Question>();
  const [error,setError]=useState("");
- const active=useRef<AbortController|null>(null);
- useEffect(()=>()=>active.current?.abort(),[]);
- const locked=working||disabled;
- const rows=activeRows(form);
- const missing=missingFields(form);
- const unassigned=form.images.filter(url=>!form.commonImages.includes(url)&&!rows.some(r=>r.images.includes(url)));
- const fields={price:"售价",currency:"币种",sku:"商品编码",title:"商品名称"};
- const label=(n:number)=>Object.values(rows[n]?.attributes??{}).join(" / ")||"单规格";
- const name=(url:string)=>url===form.commonImages[0]?"主图":form.commonImages.includes(url)?"商品图":
-   unassigned.includes(url)?"建议跳过":label(rows.findIndex(r=>r.images.includes(url)));
- const [required]=useState(()=>missingFields(form));
- function adjust(){
-  if(adopted&&JSON.stringify(form)!==JSON.stringify(copy.form)){
-   try{
-    const key=storageKey(scope,member,conversation,message)+":media:working";
-    if(sessionStorage.getItem(key)!==null)throw Error();
-    sessionStorage.setItem(key,JSON.stringify({revision:draft.revision,copy:{...copy,form}}));
-   }catch{setError("无法将补充内容带入编辑器，请先保留本页改动。");return}
-  }
-  edit();
- }
- function fillCodes(){
-  const next=structuredClone(form);
-  activeRows(next).forEach((r,i)=>{if(!r.sku.trim())r.sku="SM-"+message.slice(0,8).toUpperCase()+"-"+(i+1)});
-  setForm(next);
- }
- async function run(intent:"claim"|"adopt"|"save"){
-  if(active.current||locked||uncertain)return;
-  const controller=new AbortController();
-  active.current=controller;setWorking(true);setError("");
-  const card={scope,member,conversation,message,signal:controller.signal};
-  try{
-   if(intent==="claim"){
-    update(await claimNotes(card,draft));
-   }else if(intent==="adopt"&&proposal&&preview&&!adopted){
-    update(await postNotes(card,draft,{kind:"adopt",form:preview,input:copy.input,
-      select:{digest:proposal.digest,fields:summaryFields(proposal.result)}}));
-   }else if(intent==="save"&&adopted&&!missing.length&&!unassigned.length){
-    let body:OwnIntakeBody;
-    try{body=summarySave({...copy,form})}
-    catch(e){setError((e as Error).message);return}
-    const next=await postNotes(card,draft,{kind:"edit",form,input:copy.input,save:body});
-    save({...body,draftRevision:next.revision});
-   }
-  }catch(e){
-   if(controller.signal.aborted)return;
-   if(e instanceof AIWorkbenchError&&e.commandAccepted===false){
-    setError("这次操作未提交，请核对商品资料后再试。");
-   }else setUncertain(true);
-  }finally{
-   if(!controller.signal.aborted)setWorking(false);
-   active.current=null;
-  }
- }
- const pending=draft.referencesPending||draft.photosPending||!!draft.request&&!result&&!draft.outcome;
- const canContinue=readyToAnalyze(draft)&&!uncertain;
+ const session=useChatProposal(scope,proposal,opened,form,media,uploading||busy,copy=>{
+  setForm(copy.form);setMedia(copy.input.photos);setEdit(undefined);setChoosing(false);setError("");
+ });
+ const {draft,copy,locked,dirty,changed}=session;
  function evidence(value:{quote?:string;sources?:string[]}){
   return [value.quote,...(value.sources??[]).map(hash=>{
    const n=copy.input.photos.findIndex(p=>p.hash===hash);
@@ -92,75 +41,167 @@ export function ChatProductSummary({scope,member,conversation,message,draft,disa
    return ref>=0?"资料图 "+(ref+1):"来源待核实";
   })].filter(Boolean).join(" · ");
  }
- const primary=copy.input.photos.findIndex(p=>p.url===form.commonImages[0]);
- const prefix=adopted?"已采用，尚未保存":result?"商品资料已整理，请核对":"已收到商品资料";
- return <section aria-label="商品资料摘要" className="grid min-w-0 gap-3 text-sm [overflow-wrap:anywhere]">
-  <h3 className="flex items-center gap-2 font-semibold"><Sparkles size={16} aria-hidden className="text-primary"/>{prefix}</h3>
-  <div className="flex flex-wrap gap-2">
-   {form.images.map((url,index)=><figure key={url} className="w-20">
-    <Image unoptimized src={"/api/image-proxy?url="+encodeURIComponent(url)} alt={"商品照片 "+(index+1)} width={80} height={80} className="aspect-square rounded-lg border object-contain"/>
-    {result&&<figcaption className="mt-1 text-center text-xs text-muted-foreground">{name(url)}</figcaption>}
-   </figure>)}
+ const result=draft.proposal?.result;
+ const adopted=!!draft.adopted?.length;
+ const waiting=!!draft.request&&!result&&!draft.outcome;
+ // Only preview the whole proposal on an untouched input. An edit made after
+ // adoption can still have a proposal but no longer carries the adopted flag.
+ const preview=useMemo(()=>{
+  if(!draft.copy||!result||adopted||dirty||changed||!showSummary(draft))return;
+  try{return mergeProposal(draft.copy,result,summaryFields(result))}catch{return null}
+ },[draft,result,adopted,dirty,changed]);
+ const product=preview||form;
+ const rows=activeRows(product);
+ const photos=product.images;
+ const gaps=photos.filter(url=>!product.commonImages.includes(url)&&!rows.some(r=>r.images.includes(url)));
+ const stale=form.mode==="multiple"&&(!form.rows.length||form.generated!==specificationSignature(form.specs));
+ const entered=!!(form.title||form.brand||form.description||activeRows(form).length||form.attributes.length||form.mode==="multiple");
+ const review=!!preview||adopted||entered||manual||!proposal;
+ const editable=review&&!preview&&!waiting&&!session.conflict&&!session.check;
+ const missing=missingFields(product);
+ const question=editable&&photos.length&&!gaps.length&&!stale?(edit??missing[0]):undefined;
+ const referenceCount=copy.references.images?.length??0;
+ const showSources=!draft.copy||!!draft.referencesPending||!!staged||recoverMedia||!photos.length||expanded||uploading;
+ const showNotes=showSources||!draft.copy?.input.notes&&!result&&!entered;
+ const status=preview?"我整理好了，请核对":waiting?"正在整理商品资料":!review?photos.length?"已收到商品资料":"请先添加商品照片":
+  missing.length||gaps.length||!photos.length?"再补充一点信息":"请确认商品资料";
+ const label=(index:number)=>variantName(rows[index]);
+ const photoLabel=(url:string)=>url===product.commonImages[0]?"主图":product.commonImages.includes(url)?"商品图":
+  gaps.includes(url)?"待确认":rows.filter(r=>r.images.includes(url)).map(variantName).join("、");
+ function apply(next:Product){setForm(next);setError("");setEdit(undefined)}
+ function changePhoto(url:string,action:"remove"|"common"|"first"|"back"|"next",index?:number){
+  if(locked||preview)return;
+  const next=structuredClone(form);
+  const i=next.images.indexOf(url);
+  if(i<0)return;
+  if(action==="remove"){
+   next.images.splice(i,1);
+   setMedia(prior=>prior.filter(p=>p.url!==url));
+  }
+  if(action==="back"||action==="next"||action==="first"){
+   const to=action==="first"?0:i+(action==="back"?-1:1);
+   next.images.splice(i,1);next.images.splice(to,0,url);
+  }
+  if(index!==undefined||action==="common"||action==="remove"||action==="first"){
+   for(const r of [next.single,...next.rows])r.images=r.images.filter(u=>u!==url);
+   if(index!==undefined)activeRows(next)[index].images.push(url);
+   if((action==="common"&&index===undefined)||action==="first")next.commonImages.push(url);
+  }
+  next.commonImages=next.images.filter(u=>next.commonImages.includes(u)&&!(u===url&&index!==undefined));
+  for(const r of [next.single,...next.rows])r.images=next.images.filter(u=>r.images.includes(u));
+  apply(next);
+ }
+ async function confirm(){
+  if(!editable||locked||stale||question||gaps.length||!media.length||draft.referencesPending)return;
+  setError("");
+  try{
+   const body=summarySave(copy);
+   const ready=proposal?await session.prepare(body):body;
+   if(ready)save(ready);
+  }catch(e){setError((e as Error).message)}
+ }
+ const correct=(name:Question["name"],row:number,title:string,content:React.ReactNode)=>editable?
+  <button type="button" aria-label={"修改"+title} className="min-w-0 text-left hover:text-primary hover:underline disabled:opacity-60" disabled={locked||!!edit} onClick={()=>setEdit({name,row})}>{content}</button>:content;
+ const sources=
+  <SourceImageUploader scope={scope} storageKey={mediaKey} staged={staged} disabled={session.busy||busy||!!preview||session.conflict||session.check}
+    maxFiles={40-form.images.length} allowNewUpload={form.images.length<40} onBlocked={setUploading}
+    onReference={proposal?file=>session.stage([file]):undefined} uploadLabel="上传图片" onImage={()=>{}}
+    onMedia={({hash,bytes,url})=>{
+     setMedia(prev=>prev.some(p=>p.url===url)?prev:[...prev,{hash,bytes,url}]);
+     setForm(prev=>prev.images.includes(url)?prev:{...prev,images:[...prev.images,url],commonImages:[...prev.commonImages,url]});
+    }}/>;
+ return <section aria-label="商品资料摘要" className="mx-auto grid w-full min-w-0 max-w-2xl gap-2 text-sm [overflow-wrap:anywhere]">
+  <h3 className="flex items-center gap-2 font-medium text-primary" aria-live="polite">
+   {adopted?<Check size={16} aria-hidden/>:<Sparkles size={16} aria-hidden/>}{status}
+  </h3>
+  <div role="region" aria-label="商品图片" className="grid min-w-0 gap-2">
+   {!!photos.length&&<div className="flex min-w-0 gap-2 overflow-x-auto">
+    {photos.map((url,i)=><figure key={url} className="relative w-16 shrink-0 sm:w-20">
+     <Image unoptimized src={"/api/image-proxy?url="+encodeURIComponent(url)} alt={"商品图片 "+(i+1)} width={80} height={80} className="aspect-square rounded-lg border bg-white object-contain"/>
+     {photoLabel(url)!=="商品图"&&<figcaption className="absolute inset-x-0 bottom-0 max-h-full overflow-auto rounded-b-lg bg-black/65 py-0.5 text-center text-xs text-white">{photoLabel(url)}</figcaption>}
+    </figure>)}
+   </div>}
+   {!preview&&photos.length>0&&<details className="text-xs">
+    <summary className="w-fit cursor-pointer text-muted-foreground">调整图片</summary>
+    {photos.map((url,i)=><div key={url} className="flex flex-wrap items-center gap-2 border-b py-1">
+      图 {i+1}
+      <Button variant="ghost" size="sm" aria-label={"前移图片 "+(i+1)} disabled={locked||i===0} onClick={()=>changePhoto(url,"back")}>前移</Button>
+      <Button variant="ghost" size="sm" aria-label={"后移图片 "+(i+1)} disabled={locked||i===photos.length-1} onClick={()=>changePhoto(url,"next")}>后移</Button>
+      {url!==form.commonImages[0]&&<Button size="sm" variant="ghost" disabled={locked} onClick={()=>changePhoto(url,"first")}>设为主图</Button>}
+      {!!rows.length&&<select className="max-w-full rounded-md border bg-background p-1" aria-label={"图片用途 "+(i+1)} disabled={locked} value={form.commonImages.includes(url)?"all":rows.findIndex(r=>r.images.includes(url))}
+        onChange={e=>changePhoto(url,"common",e.target.value==="all"?undefined:Number(e.target.value))}>
+        <option value="-1" disabled>待确认</option><option value="all">所有规格</option>
+        {rows.map((r,n)=><option key={r.id} value={n}>仅 {label(n)}</option>)}
+      </select>}
+      <Button size="sm" variant="ghost" disabled={locked} onClick={()=>changePhoto(url,"remove")}>移除</Button>
+    </div>)}
+   </details>}
+
+   {!preview&&showSources&&sources}
   </div>
-  {!!copy.references.images?.length&&<p className="text-xs text-muted-foreground">另有 {copy.references.images.length} 张资料截图，仅用于整理，不进入商品相册。</p>}
-  {result&&preview?<div className="grid gap-2">
-   {form.title&&<p className="text-base font-semibold">{form.title}</p>}
-   {form.brand&&<p>{form.brand}</p>}
-   {form.description&&<p className="whitespace-pre-line leading-relaxed">{form.description}</p>}
-   {!!form.attributes.length&&<dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">{form.attributes.map(a=><div key={a.id} className="flex gap-1"><dt className="text-muted-foreground">{a.name}</dt><dd>{a.value}</dd></div>)}</dl>}
-   {!!rows.length&&<div className="overflow-x-auto"><table className="w-full text-left text-xs tabular-nums sm:text-sm">
-    <thead className="text-muted-foreground"><tr><th>规格</th><th>售价</th><th>库存</th><th>商品编码</th></tr></thead>
+  {!preview&&showNotes&&session.materials}
+  {review&&<>
+   {product.title&&<div className="font-semibold leading-snug">{correct("title",-1,"商品名称",<span className="text-base">{product.title}{editable&&<Pencil aria-hidden className="ml-2 inline size-3 text-muted-foreground"/>}</span>)}</div>}
+   {(product.brand||product.description||product.attributes.length>0)&&<details className="text-sm">
+    <summary className="w-fit cursor-pointer text-muted-foreground">描述与属性</summary>
+    {product.brand&&<div>{correct("brand",-1,"品牌",product.brand)}</div>}
+    {product.description&&<div className="my-2 whitespace-pre-line leading-relaxed">{product.descriptionFormat?product.description:correct("description",-1,"商品描述",product.description)}</div>}
+    {!!product.attributes.length&&<dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">{product.attributes.map((a,i)=><div key={a.id} className="flex gap-1"><dt className="text-muted-foreground">{a.name}</dt><dd>{correct("attribute",i,a.name,a.value)}</dd></div>)}</dl>}
+   </details>}
+   {!!rows.length&&<table className="w-full table-fixed text-left text-xs tabular-nums sm:text-sm">
+    <thead className="text-muted-foreground"><tr><th className="w-[23%]">规格</th><th className="w-[26%]">售价</th><th className="w-[15%]">库存</th><th>商品编码</th></tr></thead>
     <tbody>{rows.map((r,i)=><tr key={r.id} className="border-t">
-     <td className="py-2 pr-2">{label(i)}</td>
-     <td className="pr-2">{r.currency&&r.price?r.currency+" "+Number(r.price).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:20,useGrouping:false}):"待补充"}</td>
-     <td>{r.stock||"未提供"}</td><td>{r.sku||"待补充"}</td></tr>)}</tbody>
-   </table></div>}
-   {primary>=0&&<p className="text-xs text-muted-foreground">原图 {primary+1} 作主图 · {result.photos.find(p=>p.id===copy.input.photos[primary].hash)?.reason}</p>}
-   {result.gaps?.map((g,i)=><p key={i}>补图建议 · {g.value}</p>)}
-   {!!unassigned.length&&<p>有 {unassigned.length} 张图还没安排用途，请在调整资料时选用或移除。</p>}
-   {!adopted&&!!missing.length&&<p>采用后只需补充{Array.from(new Set(missing.map(v=>fields[v.name]))).join("、")}{missing.some(v=>v.name==="sku")?"，商品编码可一键生成":""}。</p>}
-   {adopted&&!!required.length&&<fieldset disabled={locked||uncertain} className="grid gap-2">
-    <legend className="font-medium">补齐后即可保存</legend>
-    {required.some(v=>v.name==="sku")&&<Button type="button" size="sm" variant="outline" className="w-fit" onClick={fillCodes}>为缺少编码的规格生成新编码</Button>}
-    <div className="grid gap-2 sm:grid-cols-3">{required.map(({name,row})=><label key={row+name} className="grid gap-1 text-xs">
-      {name==="title"?fields[name]:label(row)+" · "+fields[name]}
-      <Input value={name==="title"?form.title:rows[row][name]} onChange={e=>{
-       const next=structuredClone(form);
-       if(name==="title")next.title=e.target.value;
-       else activeRows(next)[row][name]=name==="currency"?e.target.value.toUpperCase():e.target.value;
-       setForm(next);
-      }}/>
-    </label>)}</div>
-   </fieldset>}
-  </div>:<p className="whitespace-pre-line">{copy.input.notes}</p>}
-  {!!result?.questions?.length&&<p className="text-xs">有 {result.questions.length} 条待核实的建议，可展开原始资料查看。</p>}
-  {result&&<details className="text-xs text-muted-foreground"><summary className="cursor-pointer">原始资料与图片选择依据</summary>
+     <td className="py-1.5 pr-1">{label(i)}</td>
+     <td className="pr-1">{editable?<>{correct("currency",i,label(i)+"币种",r.currency||"币种")} {correct("price",i,label(i)+"售价",r.price?money(r.price):"待补")}</>:r.currency&&r.price?r.currency+" "+money(r.price):"待补充"}</td>
+     <td>{correct("stock",i,label(i)+"库存",r.stock||"未知")}</td>
+     <td>{correct("sku",i,label(i)+"商品编码",r.sku||"待补充")}</td>
+    </tr>)}</tbody>
+   </table>}
+   {editable&&!rows.length&&<button type="button" className="w-fit text-xs text-muted-foreground hover:underline" disabled={locked||!!edit} onClick={()=>setEdit({name:"price",row:0})}>添加售价与库存</button>}
+
+  </>}
+  {result?.gaps?.map((g,i)=><span key={i}>补图建议 · {g.value}</span>)}
+  {!preview&&!showNotes&&!copy.input.notes&&!referenceCount&&<button className="w-fit text-xs text-muted-foreground" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</button>}
+  {(result||copy.input.notes||referenceCount>0)&&<details className="text-xs text-muted-foreground">
+   <summary className="cursor-pointer">原始资料{result?"与整理依据":""}{result?.questions?.length?" · "+result.questions.length+" 条待核实建议":""}</summary>
+   {referenceCount>0&&<span>{referenceCount} 张资料截图仅供整理，不会保存为商品图。</span>}
+   {!preview&&!showNotes&&<button type="button" className="ml-2 underline" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</button>}
    <p className="my-2 whitespace-pre-wrap">{copy.input.notes}</p>
-   {result.title&&<p>商品名称 · {evidence(result.title)}</p>}
-   {result.description&&<p>商品描述 · {evidence(result.description)}</p>}
-   {result.brand&&<p>品牌 · {evidence(result.brand)}</p>}
-   {Object.entries(result.attributes??{}).map(([name,value])=><p key={name}>{name} · {evidence(value)}</p>)}
-   {result.photos.map(p=><p key={p.id}>图 {1+copy.input.photos.findIndex(x=>x.hash===p.id)} · {p.reason}</p>)}
-   {result.variants?.map((v,i)=><p key={i}>{label(i)} · {Array.from(new Set([evidence(v),v.priceSuggestion?.evidence,
-    v.stockSuggestion?.evidence].filter(Boolean))).join(" · ")}</p>)}
-   {result.questions?.map((q,i)=><p key={i}>待核实 · {q.value}</p>)}
+   {result?.title&&<p>商品名称 · {evidence(result.title)}</p>}
+   {result?.description&&<p>商品描述 · {evidence(result.description)}</p>}
+   {result?.brand&&<p>品牌 · {evidence(result.brand)}</p>}
+   {Object.entries(result?.attributes??{}).map(([name,value])=><p key={name}>{name} · {evidence(value)}</p>)}
+   {result?.photos.map(p=><p key={p.id}>原图 {1+(draft.copy?.input.photos.findIndex(x=>x.hash===p.id)??-1)} · {p.reason}</p>)}
+   {result?.variants?.map((v,i)=><p key={i}>{Object.values(v.attributes).join(" / ")||"单规格"} · {Array.from(new Set([v.quote,v.priceSuggestion?.evidence,v.stockSuggestion?.evidence,
+    ...v.sources?.map(hash=>{
+     const n=draft.copy?.input.photos.findIndex(p=>p.hash===hash)??-1;
+     return n>=0?"商品图 "+(n+1):"资料图 "+(1+(copy.references.images?.findIndex(p=>p.sha256===hash)??-1));
+    })??[]].filter(Boolean))).join(" · ")}</p>)}
+   {result?.questions?.map((q,i)=><p key={i}>待核实 · {q.value}</p>)}
   </details>}
+  {preview===null&&<p role="alert">有些建议与现有资料冲突，请核对后选择要采用的内容。</p>}
+  {result&&!adopted&&!preview&&<details className="text-xs" open={!review||undefined}>
+    <summary className="cursor-pointer">核对原建议</summary>{session.choices}
+  </details>}
+  {preview&&choosing&&session.choices}
+  {session.feedback}
+  {editable&&gaps.length>0&&<div className="flex flex-wrap items-center gap-2">
+   图 {photos.indexOf(gaps[0])+1} 还没有用途，保留吗？
+   <Button size="sm" disabled={locked} onClick={()=>changePhoto(gaps[0],"common")}>作为商品图</Button>
+   <Button variant="outline" size="sm" disabled={locked} onClick={()=>changePhoto(gaps[0],"remove")}>移除这张</Button>
+  </div>}
+  {editable&&stale&&<p role="alert">这份草稿的规格组合尚未确认，请先核对原规格。</p>}
+  {question&&<ProductAnswer key={[draft.revision,question.name,question.row,!!edit].join("/")} {...{form,question,message}} optional={!!edit} disabled={locked} done={apply} cancel={()=>setEdit(undefined)}/>}
   {error&&<p role="alert">{error}</p>}
-  {uncertain?<p role="status">操作结果还没核实，请查看最新进度。不会自动重新提交。</p>:
-    working?<p role="status">正在{result?adopted?"准备保存":"采用资料":"整理图片和文字"}…</p>:
-    pending?<p role="status">还没有拿到完整结果，请稍后查看进度。</p>:
-    !preview?<p role="alert">建议与现有资料有冲突，请展开核对。</p>:
-    !result?<p role="status">{draft.outcome?draft.reason||"这次未取得可用建议，请核对原资料。":
-      canContinue?"继续整理会将本次图片和文字发送给 OpenAI，费用由企业承担。":"这份资料暂未获准使用智能整理，已保留在本会话。"}</p>:null}
-  <div className="flex flex-wrap gap-2">
-   {!pending&&!uncertain&&preview&&(result?adopted?
-    <Button disabled={locked||!!missing.length||!!unassigned.length} onClick={()=>void run("save")}>保存到我的数据</Button>:
-    <Button disabled={locked} onClick={()=>void run("adopt")}>确认采用</Button>:
-    canContinue?<Button disabled={locked} onClick={()=>void run("claim")}>继续智能整理</Button>:null)}
-   {(uncertain||pending||!result)&&<Button variant="outline" disabled={locked} onClick={async()=>{
-    if(await refresh())setUncertain(false);
-   }}>查看最新进度</Button>}
-   {!uncertain&&!pending&&<Button variant="ghost" disabled={locked} onClick={adjust}>{result?"调整资料":"手动整理"}</Button>}
+  <div className="flex flex-wrap items-center gap-2">
+   {preview&&result&&<>
+    {!choosing&&<Button disabled={locked} onClick={()=>void session.adopt(summaryFields(result),preview)}>确认采用</Button>}
+    <Button size="sm" variant="ghost" disabled={locked} onClick={()=>setChoosing(!choosing)}>{choosing?"返回整份预览":"选择部分内容"}</Button>
+   </>}
+   {editable&&<Button disabled={locked||!!question||!!gaps.length||!photos.length||stale||draft.referencesPending} onClick={()=>void confirm()}>保存到我的数据</Button>}
+   {editable&&!question&&!!rows.length&&<span className="text-xs text-muted-foreground">点名称或数值可修改</span>}
+   {!preview&&(!result||changed||draft.referencesPending)&&!waiting&&session.actions}
+   {!review&&!waiting&&!result&&!session.conflict&&<Button variant="ghost" disabled={locked} onClick={()=>setManual(true)}>自行补充</Button>}
   </div>
  </section>;
 }

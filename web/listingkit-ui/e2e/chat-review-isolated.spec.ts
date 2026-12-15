@@ -307,7 +307,7 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
     let saved=false;
     test.setTimeout(120000);
     const fromComposer=mode==="composer";
-    let draft:DraftView={revision:0};
+    let draft:DraftView={revision:0,available:true,canAnalyze:false};
     let opened=!fromComposer,message="4e6de892-c115-40b2-a986-87642c6a19b7";
     await signIn(context,origin);
     await page.setViewportSize({width,height:844});
@@ -353,7 +353,7 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
         if(form)draft.copy={form,input,references:draft.copy?.references??{}};
         if(kind==="reference"){
           expect(files).toEqual([png.toString("base64")]);
-          draft.copy!.references={key,images:[{sha256:createHash("sha256").update(png).digest("hex"),mime:"image/png",bytes:png.length,w:1,h:1}]};
+          draft.canAnalyze=true;draft.copy!.references={key,images:[{sha256:createHash("sha256").update(png).digest("hex"),mime:"image/png",bytes:png.length,w:1,h:1}]};
         }else if(kind==="claim"){
           const images=draft.copy!.input.photos;
           expect(request.postDataJSON().protocol).toBe("own-product-intake-proposal-v2");
@@ -457,10 +457,12 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
     }
     await images.getByRole("button",{name:"上传 3 张图片"}).click();
     await expect(images.getByRole("img")).toHaveCount(3);
+    await images.getByText("调整图片",{exact:true}).click();
     await images.getByRole("button",{name:"前移图片 2"}).click();
     await expect(images.getByAltText("商品图片 1")).toHaveAttribute("src",/2\.png/);
     expect(writes.splice(0)).toEqual(Array(3).fill("/api/workbench/collections/media"));
     if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))){
+      await page.getByRole("button",{name:"同步草稿"}).click();
       await page.getByRole("button",{name:"整理商品资料"}).click();
       if((mode==="reanalysis"||mode==="manual-retry")){
         const retry=page.getByRole("button",{name:mode==="manual-retry"?"重新分析一次":"重新整理这份资料"});
@@ -471,13 +473,13 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
         await retry.click();
         await page.getByRole("button",{name:mode==="manual-retry"?"确认付费分析一次":"确认付费整理一次"}).click();
       }
-      await expect(page.getByText("请核对包装标识")).toBeVisible();
+      await expect(page.getByText("请核对包装标识",{exact:true})).toBeVisible();
       await page.getByLabel("采用商品名称",{exact:true}).check();
       await page.getByRole("button",{name:"采用所选建议"}).click();
-      await expect(page.getByRole("textbox",{name:"商品名称",exact:true})).toHaveValue("Linen tote");
+      await expect(page.getByRole("button",{name:"修改商品名称"})).toHaveText("Linen tote");
       expect(writes.splice(0)).toEqual(Array((mode==="reanalysis"||mode==="manual-retry")?4:3).fill(path+"/own-product-intakes/"+message+"/proposal"));
       await page.reload();
-      await expect(page.getByRole("textbox",{name:"商品名称",exact:true})).toHaveValue("Linen tote");
+      await expect(page.getByRole("button",{name:"修改商品名称"})).toHaveText("Linen tote");
       await expect(images.getByRole("img")).toHaveCount(3);
       expect(writes).toEqual([]);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -606,12 +608,14 @@ for (const scenario of ["direct","retry","unavailable","mismatch","readOnly"] as
   });
 }
 
-for(const start of ["new","existing"])test("sends photos and notes from "+start+" Chat before confirmation",async({page,context,baseURL},info)=>{
+for(const start of ["new","existing"])test("sends photos and notes from "+start+" Chat through confirmation and read-only reopen",async({page,context,baseURL},info)=>{
  const origin=baseURL!,date="2026-12-10T00:00:00Z",id="d2943868-4e71-4a73-87f5-02283efb2202";
  const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
   MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  const path="/api/workbench/chat/conversations",own=path+"/"+id+"/own-product-intakes";
- const notes="豹纹拖鞋 36-37，USD 9.90，库存 0。",writes:string[]=[];
+ const notes="豹纹拖鞋 36-37、38-39、40-41，USD 9.90，库存 34、33、33。",writes:string[]=[];
+ const saved={state:"saved",messageId:"",itemId:"fe340240-39ad-4ecc-87aa-d8fb2255d223",title:"Leopard Slippers"};
+ let complete=false;
  let mid="",draft:DraftView={revision:0,available:true,canAnalyze:false};
  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
  await signIn(context,origin);
@@ -634,7 +638,17 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
   if(p===path&&req.method()==="POST")return json({conversation,replay:false});
   if(p===path+"/"+id)return json({conversation:{...conversation,NextSequence:mid?2:1},messages:mid?[{ID:mid,ConversationID:id,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],proposals:[],before:"",ownProductIntakeAvailable:true});
   if(p===own){mid=key;return json({state:"editing",messageId:mid})}
-  if(p===own+"/"+mid)return json({state:"editing",messageId:mid,draft});
+  if(p===own+"/"+mid){
+   if(req.method()==="POST"){
+    expect(complete).toBe(false);
+    const {draftRevision,command,images}=req.postDataJSON();
+    expect(draftRevision).toBe(4);expect(images).toHaveLength(3);
+    expect(command.product.images).toEqual(images.map((p:{url:string})=>p.url));
+    expect(command.product.variants.map((v:{stock:number;price:number;currency:string})=>[v.stock,v.price,v.currency])).toEqual([[34,9.9,"USD"],[33,9.9,"USD"],[33,9.9,"USD"]]);
+    complete=true;saved.messageId=mid;
+   }
+   return json(complete?saved:{state:"editing",messageId:mid,draft});
+  }
   if(p==="/api/workbench/collections/media"){
    const bytes=req.postDataBuffer()!;
    return json({hash:createHash("sha256").update(bytes).digest("hex"),bytes:bytes.length,url:"https://fixture.invalid/"+writes.length+".png",width:1,height:1,mediaType:"image/png"});
@@ -643,14 +657,18 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
   if(p===own+"/"+mid+"/proposal"){
    const {expected,kind,input,form}=req.postDataJSON();
    expect(expected).toBe(draft.revision);
-   if(kind==="edit"){
+   if(kind==="adopt"||kind==="edit"){
+    expect(expected).toBe(kind==="adopt"?2:3);
+    draft={...draft,revision:expected+1,lastAction:key,copy:{...draft.copy!,form,input},adopted:req.postDataJSON().select?.fields};
+   }else if(kind==="reference"){
+    expect(req.postDataJSON().files).toEqual([png.toString("base64")]);
     expect(input.notes).toBe(notes);expect(input.photos).toHaveLength(3);
-    draft={revision:1,available:true,canAnalyze:true,lastAction:key,copy:{input,form,references:{}}};
+    draft={revision:1,available:true,canAnalyze:true,lastAction:key,copy:{input,form,references:{key,images:[{sha256:createHash("sha256").update(png).digest("hex"),mime:"image/png",bytes:png.length,w:1,h:1}]}}};
    }else{
     expect(kind).toBe("claim");
     draft={...draft,lastAction:key,revision:2,canAnalyze:false,request:key,proposal:{run:"r",invocation:"i",digest:"a".repeat(64),
      result:{title:{value:"Leopard Slippers",quote:"豹纹拖鞋"},photos:draft.copy!.input.photos.map(p=>({id:p.hash,use:"common",reason:"展示鞋面"})),
-      variants:[{attributes:{size:"36-37"},priceSuggestion:{amount:9.9,currency:"USD",evidence:notes},stockSuggestion:{quantity:0,evidence:notes}}]}}};
+      variants:["36-37","38-39","40-41"].map((size,i)=>({attributes:{size},priceSuggestion:{amount:9.9,currency:"USD",evidence:notes},stockSuggestion:{quantity:i?33:34,evidence:notes}}))}}};
    }
    return json({state:"editing",messageId:mid,draft});
   }
@@ -662,6 +680,7 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  const pick=page.getByLabel("选择商品照片");
  await expect(pick).toBeEnabled();
  await pick.setInputFiles([0,1,2].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
+ await page.getByLabel("附加私有资料截图").setInputFiles({name:"reference.png",mimeType:"image/png",buffer:png});
  const send=page.getByRole("button",{name:"发送并整理商品"});
  await expect(send).toBeDisabled();
  await input.fill(notes);
@@ -670,13 +689,29 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  expect(writes).toEqual([]);
  if(start==="new")await send.click();else await input.press("Enter");
  await expect(page.getByRole("button",{name:"确认采用"})).toBeVisible({timeout:15000});
- await expect(page.getByRole("cell",{name:"USD 9.90",exact:true})).toBeVisible();
+ await expect(page.getByRole("cell",{name:"USD 9.90",exact:true})).toHaveCount(3);
  await expect(input).toHaveValue("");
  await expect(page.getByRole("textbox")).toHaveCount(1);
  await expect(page.getByRole("region",{name:"商品资料摘要"}).getByRole("img")).toHaveCount(3);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await expect(page.getByRole("button",{name:"确认采用"})).toBeInViewport();
  await page.screenshot({path:info.outputPath("summary.png")});
  await page.reload();
  await expect(page.getByText("Leopard Slippers")).toBeVisible();
  expect(writes).toEqual([...(start==="new"?[path]:[]),own,...Array(3).fill("/api/workbench/collections/media"),...Array(2).fill(own+"/"+mid+"/proposal")]);
+ await page.getByRole("button",{name:"确认采用"}).click();
+ await expect(page.getByRole("textbox")).toHaveCount(1);
+ await expect(page.getByRole("button",{name:"保存到我的数据"})).toBeDisabled();
+ await page.getByRole("button",{name:"生成新编码"}).click();
+ await expect(page.getByText("SM-"+mid.slice(0,8).toUpperCase()+"-3")).toBeVisible();
+ await expect(page.getByRole("region",{name:"商品资料摘要"}).locator("form")).toHaveCount(0);
+ await page.screenshot({path:info.outputPath("confirmed.png")});
+ await page.getByRole("button",{name:"保存到我的数据"}).click();
+ const link=page.getByRole("link",{name:"查看自有商品"});
+ await expect(link).toHaveAttribute("href","/workbench/data/mine/own/"+saved.itemId);
+ expect(writes.slice(-3)).toEqual([own+"/"+mid+"/proposal",own+"/"+mid+"/proposal",own+"/"+mid]);
+ writes.splice(0);
+ await page.reload();
+ await expect(link).toHaveAttribute("href","/workbench/data/mine/own/"+saved.itemId);
+ expect(writes).toEqual([]);
 });

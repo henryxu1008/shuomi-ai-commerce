@@ -1503,7 +1503,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     </> : conversationProblem}
     {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,review}) => <Card key={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
-      {item ? <><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}
+      {item ? intakeAvailable&&item.kind==="OWN_PRODUCT_INTAKE"?null:<><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}
         {messageListingAvailable && listingManage && item.Author==="USER" && !item.listingBound && !item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE" &&
           <DropdownMenu.Root>
             <DropdownMenu.Trigger type="button" aria-label="消息操作" className={styles.messageOptions}><MoreHorizontal aria-hidden size={16}/></DropdownMenu.Trigger>

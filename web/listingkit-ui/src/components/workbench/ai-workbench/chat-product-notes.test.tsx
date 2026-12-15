@@ -1,6 +1,7 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {render,screen,cleanup,fireEvent} from "@testing-library/react";
+import {render,screen,cleanup,fireEvent,waitFor,act} from "@testing-library/react";
 import {sendProductNotes,summaryFields,missingFields} from "./chat-product-notes";
+import {AIWorkbenchError} from "@/lib/api/ai-workbench";
 import {ChatOwnProductIntake} from "./chat-own-product-intake";
 import {newVariantRow} from "../collections/own-product-model";
 import {mergeProposal} from "../collections/chat-proposal-model";
@@ -9,7 +10,7 @@ import type {DraftCopy,DraftView,Proposal} from "@/lib/contracts/own-proposal";
 const f=vi.hoisted(()=>({api:vi.fn(),upload:vi.fn()}));
 vi.mock("@/lib/api/ai-workbench",async orig=>({...await orig<object>(),requestAIWorkbench:f.api}));
 vi.mock("@/lib/api/product-collection",async orig=>({...await orig<object>(),uploadSourceImage:f.upload}));
-vi.mock("../collections/own-product-entry-page",()=>({OwnProductForm:()=> <div>full editor</div>}));
+vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({registerOrganizationSwitchGuard:()=>()=>{}})}));
 const scope={userId:"a",organizationId:"o"},member="m",conversation=crypto.randomUUID();
 const url="https://media.example.org/test.png",notes="豹纹拖鞋 USD 9.90，库存 0";
 const args={scope,member,conversation,signal:new AbortController().signal};
@@ -128,7 +129,7 @@ it("explicitly supplies missing codes and keeps the original proposal when savin
  render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
  const save=await screen.findByRole("button",{name:"保存到我的数据"});
  expect(save).toBeDisabled();
- expect(screen.getAllByRole("textbox")).toHaveLength(1);
+ expect(screen.queryByRole("textbox")).toBeNull();
  fireEvent.click(screen.getByRole("button",{name:/生成新编码/}));
  expect(save).toBeEnabled();fireEvent.click(save);
  expect(await screen.findByRole("link",{name:"查看自有商品"})).toBeVisible();
@@ -153,7 +154,8 @@ it.each(["stock","packaging","manual","private","image"])("leaves the old %s dra
  const draft={revision:1,copy:saved,available:true,canAnalyze:true,referencesPending:kind==="private"};
  f.api.mockResolvedValueOnce(view(draft));
  render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
- expect(await screen.findByText("full editor")).toBeVisible();
+ expect(await screen.findByRole("region",{name:"商品资料摘要"})).toBeVisible();
+ expect(screen.queryByText("full editor")).toBeNull();
  expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
 });
 it("uses an exact private reference receipt before one claim",async()=>{
@@ -169,4 +171,104 @@ it("uses an exact private reference receipt before one claim",async()=>{
  await sendProductNotes({...args,files:[file],references:[screenshot],notes});
  expect(f.api.mock.calls.map(([v])=>v.body?.kind??v.route)).toEqual(["own-intake-open","own-intake-read","reference","claim"]);
  expect(f.upload).toHaveBeenCalledTimes(1);
+});
+
+it("asks one missing fact at a time, preserves zero and allows a single focused correction without reopening the editor",async()=>{
+ const form=mergeProposal(copy,result,summaryFields(result));
+ form.rows[0].currency="";form.rows[0].price="";
+ f.api.mockResolvedValue(view({revision:4,copy:{...copy,form},proposal,request:message}));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ expect(await screen.findByRole("button",{name:"修改商品名称"})).toHaveTextContent("Plush slippers");
+ expect(screen.queryByText("full editor")).toBeNull();
+ for(const [label,value] of [["售价","9.90"],["币种","usd"]]){
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  const field=screen.getByRole("textbox",{name:new RegExp(label)});
+  fireEvent.change(field,{target:{value}});
+  fireEvent.click(screen.getByRole("button",{name:"提交回答"}));
+ }
+ expect(screen.getByRole("button",{name:/修改.*售价/})).toHaveTextContent("9.90");
+ expect(screen.getByText("0")).toBeVisible();
+ expect(screen.getByRole("button",{name:"保存到我的数据"})).toBeEnabled();
+ fireEvent.click(screen.getByRole("button",{name:"修改商品名称"}));
+ expect(screen.getAllByRole("textbox")).toHaveLength(1);
+ fireEvent.change(screen.getByRole("textbox"),{target:{value:"New title"}});
+ fireEvent.click(screen.getByRole("button",{name:"提交回答"}));
+ expect(screen.getByText("New title")).toBeVisible();
+ expect(screen.queryByRole("textbox")).toBeNull();
+ expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
+});
+it("uses the exact previous edit after interrupted preparation and does not merge new suggestions on reopen",async()=>{
+ const form=mergeProposal(copy,result,summaryFields(result));
+ form.title="My corrected title";form.rows[0].price="8.80";
+ f.api.mockResolvedValue(view({revision:4,copy:{...copy,form},proposal,request:message}));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ expect(await screen.findByText("My corrected title")).toBeVisible();
+ expect(screen.getByRole("button",{name:/修改.*售价/})).toHaveTextContent("8.80");
+ expect(screen.getByRole("button",{name:"保存到我的数据"})).toBeEnabled();
+ expect(screen.queryByRole("textbox")).toBeNull();
+ expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
+});
+
+it("retains confirmed values after a delayed definite save rejection",async()=>{
+ const form=mergeProposal(copy,result,summaryFields(result));
+ const draft={revision:3,copy:{...copy,form},request:message,proposal,adopted:summaryFields(result)};
+ let reject!:(reason:unknown)=>void;
+ f.api.mockResolvedValueOnce(view(draft)).mockImplementationOnce(async({key,body})=>
+  view({...draft,revision:4,lastAction:key,adopted:undefined,copy:{...copy,form:body.form}}))
+  .mockImplementationOnce(()=>new Promise((_,no)=>{reject=no}));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"修改商品名称"}));
+ fireEvent.change(screen.getByRole("textbox"),{target:{value:"Edited title"}});
+ fireEvent.click(screen.getByRole("button",{name:"提交回答"}));
+ fireEvent.click(screen.getByRole("button",{name:"保存到我的数据"}));
+ await screen.findByText("商品保存结果待核实。");
+ await act(async()=>reject(new AIWorkbenchError("INVALID_REQUEST",undefined,undefined,false)));
+ expect(await screen.findByRole("button",{name:"修改商品名称"})).toHaveTextContent("Edited title");
+ expect(screen.getByRole("button",{name:/修改.*商品编码/})).toHaveTextContent("A1");
+ expect(screen.getByRole("img",{name:"商品图片 1"})).toBeVisible();
+ expect(screen.getByRole("button",{name:"保存到我的数据"})).toBeEnabled();
+ expect(f.api.mock.calls.map(([r])=>r.method)).toEqual(["GET","POST","POST"]);
+});
+it("recovers another window's exact saved receipt through the same read without writing",async()=>{
+ const itemId=crypto.randomUUID();
+ f.api.mockResolvedValueOnce(view({revision:2,copy,request:message})).mockResolvedValueOnce({state:"saved",itemId,messageId:message});
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"查看最新进度"}));
+ expect(await screen.findByRole("link",{name:"查看自有商品"})).toHaveAttribute("href","/workbench/data/mine/own/"+itemId);
+ expect(f.api.mock.calls.map(([r])=>r.method)).toEqual(["GET","GET"]);
+});
+it("commits the displayed order of variant images without changing the order of original evidence",async()=>{
+ const other={...photo,hash:"b".repeat(64),url:"https://media.example.org/other.png"};
+ const form=mergeProposal(copy,result,summaryFields(result));
+ form.images=[url,other.url];form.commonImages=[];form.rows[0].images=[url,other.url];
+ const draft={revision:4,copy:{...copy,form,input:{...copy.input,photos:[photo,other]}}};
+ f.api.mockResolvedValueOnce(view(draft)).mockImplementationOnce(async({key,body})=>view({...draft,revision:5,lastAction:key,copy:{...draft.copy,form:body.form}}))
+  .mockResolvedValueOnce({state:"saved",itemId:crypto.randomUUID(),messageId:message});
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ fireEvent.click(await screen.findByText("调整图片"));
+ fireEvent.click(screen.getByRole("button",{name:"前移图片 2"}));
+ fireEvent.click(screen.getByRole("button",{name:"保存到我的数据"}));
+ await waitFor(()=>expect(f.api).toHaveBeenCalledTimes(3));
+ expect(f.api.mock.calls[1][0].body.input.photos).toEqual([photo,other]);
+ expect(f.api.mock.calls[2][0].body.command.product.variants[0].images).toEqual([other.url,url]);
+});
+
+it("fills only absent codes and prices, preserving supplied codes, amounts and zero",async()=>{
+ const form=mergeProposal(copy,result,summaryFields(result));
+ form.rows[0].sku="SM-"+message.slice(0,8).toUpperCase()+"-2";
+ form.rows.push(newVariantRow({Size:"38-39"}),newVariantRow({Size:"40-41"}));
+ form.rows[1].currency="USD";form.rows[2].currency="USD";
+ const draft={revision:4,copy:{...copy,form}};
+ f.api.mockResolvedValueOnce(view(draft));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"生成新编码"}));
+ expect(screen.getByRole("button",{name:"修改36-37商品编码"})).toHaveTextContent(form.rows[0].sku);
+ expect(screen.getByRole("button",{name:"修改38-39商品编码"})).not.toHaveTextContent(form.rows[0].sku);
+ fireEvent.change(screen.getByRole("textbox"),{target:{value:"7.80"}});
+ fireEvent.click(screen.getByRole("button",{name:/用于缺少售价/}));
+ expect(screen.getByRole("button",{name:"修改36-37售价"})).toHaveTextContent("9.90");
+ expect(screen.getByRole("button",{name:"修改36-37库存"})).toHaveTextContent("0");
+ expect(screen.getByRole("button",{name:"修改40-41售价"})).toHaveTextContent("7.80");
+ expect(screen.getByRole("button",{name:"保存到我的数据"})).toBeEnabled();
+ expect(f.api).toHaveBeenCalledTimes(1);
 });

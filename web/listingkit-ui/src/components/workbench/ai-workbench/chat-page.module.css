@@ -260,6 +260,7 @@
 .detail[data-docked] .timeline { padding-block:1rem; }
 .detail[data-docked] .messagePanel:has(.messages),
 .detail[data-docked] .messages { border:0; box-shadow:none; background:transparent; gap:1.25rem; padding:0; min-width:0; }
+.detail[data-docked] .intakeMessage { max-width:44rem; justify-self:center; border-radius:1rem; }
 .detail[data-docked] .messages { max-height:none; overflow:visible; min-height:0; grid-template-columns:minmax(0,1fr); }
 .detail[data-docked] .messagePanel:has(.messages) > h2 { display:none; }
 .detail[data-docked] .userMessage { border:none; background:color-mix(in srgb,var(--primary) 12%,var(--card)); border-radius:1.125rem 1.125rem .25rem 1.125rem; box-shadow:none; }

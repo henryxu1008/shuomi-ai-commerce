@@ -6,8 +6,8 @@ import type {OwnIntakeBody} from "@/lib/contracts/ai-workbench";
 
 const fixture=vi.hoisted(()=>({request:vi.fn()}));
 vi.mock("@/lib/api/ai-workbench",async original=>({...await original<object>(),requestAIWorkbench:fixture.request}));
-vi.mock("../collections/own-product-entry-page",()=>({OwnProductForm:({inChat}:{inChat:{save:(body:OwnIntakeBody)=>void}})=>
-  <button onClick={()=>inChat.save({
+vi.mock("./chat-product-summary",()=>({ChatProductSummary:({save}:{save:(body:OwnIntakeBody)=>void})=>
+  <button onClick={()=>save({
     command:{action:"create_product",product:{title:"Desk tray",description:"",images:["https://product.example.test/one.png"]}},
     images:[{hash:"a".repeat(64),bytes:42,url:"https://product.example.test/one.png"}],
   })}>保存为自有商品</button>,

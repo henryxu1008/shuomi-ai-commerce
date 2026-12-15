@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import {ImagePlus,PackagePlus} from "lucide-react";
-import {storageKey,notesError,showSummary} from "./chat-product-notes";
+import {storageKey,notesError} from "./chat-product-notes";
 import {ChatProductSummary} from "./chat-product-summary";
 import {ImagePreview} from "./chat-image-draft";
 import {photoSelectionError,type StagedPhotos} from "../collections/source-image-uploader";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
-import {OwnProductForm} from "../collections/own-product-entry-page";
 import {AIWorkbenchError,requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {ownIntakeBody} from "@/lib/contracts/ai-workbench";
 
@@ -83,7 +82,7 @@ export function ChatProductPhotos({photos,disabled,onOpened,notes,manual}:{
         </div>
         {notesError(files,notes,references)&&<p role="status">{notesError(files,notes,references)}</p>}
         {manual&&!references.length&&<details><summary className="cursor-pointer">其他方式</summary>{manual}</details>}
-      </div>:<p>{!onOpened?"图片只在当前标签页预览，刷新后需重选。进入会话后再确认上传。":target?"正在查找刚创建的商品录入，请在会话中核对。":"照片仅在本页预览。添加自有商品后，请在录入表单确认上传，上传后的图片可通过链接访问。"}</p>}
+      </div>:<p>{!onOpened?"图片只在当前标签页预览，刷新后需重选。进入会话后再确认上传。":target?"正在查找刚创建的商品录入，请在会话中核对。":"照片仅在本页预览。添加自有商品后，请在会话中确认上传，上传后的图片可通过链接访问。"}</p>}
       {target&&onOpened&&<div><Button type="button" variant="outline" onClick={onOpened}>刷新会话</Button><Button type="button" variant="ghost" onClick={photos.clear}>放弃待添加照片</Button></div>}
     </div>}
     {photos.problem&&<p role="alert">{photos.problem}</p>}
@@ -146,8 +145,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   const path=`chat/conversations/${conversation}/own-product-intakes/${message}`;
   const keyStore=storageKey(scope,member,conversation,message);
   const [view,setView]=useState<Intake>();
-  const [manual,setManual]=useState(false);
-  const [recovery,setRecovery]=useState(false);
+  const [recoverMedia,setRecoverMedia]=useState(false);
   const [pending,setPending]=useState<Pending>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -159,7 +157,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
       try{
         const prior=localStorage.getItem(keyStore);
         const held=prior===null?undefined:pendingSchema.parse(JSON.parse(prior));
-        setRecovery(!!sessionStorage.getItem(keyStore+":media:working")||!!localStorage.getItem(keyStore+":media"));
+        setRecoverMedia(!!localStorage.getItem(keyStore+":media"));
         setPending(held);
         const reply=await requestAIWorkbench({route:"own-intake-read",method:"GET",path,
           scope:{organizationId,userId},expectedMember:member,signal:controller.signal});
@@ -203,7 +201,6 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
         setPending(undefined);
       }
       setView(reply);
-      return true;
     }catch(error){
       if(controller.signal.aborted)return;
       if(action==="save"&&original&&error instanceof AIWorkbenchError&&error.commandAccepted===false){
@@ -238,15 +235,16 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   if(view?.state==="recheck")return <p role="status">商品已保存，原资料版本发生变化。请先在自有商品库核对。</p>;
   return <section aria-label="录入自有商品" className="space-y-3">
     {error?<p role="alert">{error}</p>:null}
-    {view?.state==="editing"&&canSave?<div hidden={!!pending}>
-    {!pending&&!manual&&!recovery&&!staged&&view.draft?.copy&&showSummary(view.draft)?
-    <ChatProductSummary key={keyStore+":"+view.draft.revision+":"+(view.draft.proposal?.digest??"")} draft={{...view.draft,copy:view.draft.copy}}
-      {...{scope,member,conversation,message}} disabled={busy} refresh={async()=>!!await request("read")} edit={()=>setManual(true)}
-      update={draft=>setView({state:"editing",messageId:message,draft})} save={body=>void request("save",{key:crypto.randomUUID(),body})}/>:
-    <OwnProductForm key={keyStore+":"+view.draft?.revision} scope={scope} inChat={{
-      proposal:view.draft?{member,path,message,draft:view.draft}:undefined,
-      mediaKey:keyStore+":media",staged:pending?undefined:staged,busy:busy||!!pending,save:body=>void request("save",{key:crypto.randomUUID(),body}),
-    }}/>}</div>:null}
+    {view?.state==="editing"&&canSave&&<div hidden={!!pending}><ChatProductSummary key={keyStore+":"+view.draft?.revision}
+      scope={scope} message={message} recoverMedia={recoverMedia} busy={busy||!!pending} staged={pending?undefined:staged} mediaKey={keyStore+":media"}
+      proposal={view.draft?{member,path,message,draft:view.draft,onResolved:reply=>{
+        if(reply.state==="saved"||reply.state==="recheck"){
+          localStorage.removeItem(keyStore);
+          setPending(undefined);
+        }
+        setView(reply);
+      }}:undefined}
+      save={body=>void request("save",{key:crypto.randomUUID(),body})}/></div>}
     {view?.state==="editing"&&!pending&&!canSave?<p>当前没有保存这件商品的权限。</p>:null}
     {view?.state==="pending"||pending?<p role="status">商品保存结果待核实。</p>:null}
     {!view||view.state==="pending"||pending?<Button variant="outline" disabled={busy} onClick={()=>void request("read")}>查看最新状态</Button>:null}
