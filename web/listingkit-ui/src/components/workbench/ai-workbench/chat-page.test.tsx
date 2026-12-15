@@ -3880,7 +3880,7 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","cross versions","cross wrong source","cross regrow","cross read only","cross revoked","draft after blur","draft revision changes","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","cross versions","cross applied","cross wrong source","cross regrow","cross read only","cross revoked","draft after blur","draft revision changes","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture();
@@ -3930,6 +3930,8 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     restored_from:{proposal_id:scenario==="wrong child"?key(3):last.review.proposal_id,revision:"3",product_version:head.catalogVersion,publication_id:head.publicationId,
       conversation_id:conversationId,task_id:last.task.id,assistant_message_id:last.message.ID,...(cross?{history:[{...prior,basePublicationId:scenario==="cross wrong source"?"wrong":"publication"}]}:{}),targets:{positions:choose?[1,2]:[1]}},
     content:{...last.review.content,before:last.review.content.after,after:[{field:"selling_points",value:cross?'["Old A","Saved B"]':choose?'["Saved A","Saved B"]':'["Saved A","New B"]'}]}};
+  if(scenario==="cross applied")Object.assign(child,{state:"applied",revision:"2",apply_receipt:{
+    ...last.review.apply_receipt,revision:"2",proposal_id:childId,product_version:"9007199254740995",publication_id:"applied-next"}});
   let attempts=0,reads=0,childReads=0;
   let hideSource=false,denyOlder=false;
   const decisionKeys:string[]=[];
@@ -4016,6 +4018,12 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
       const payload=fixture.request.mock.calls.find(([r])=>r.route==="task-restore-copy")?.[0].body;
       expect(payload).toMatchObject({targets:{positions:[1,2]},history:[prior]});
       expect(JSON.stringify(payload)).not.toContain("Old A");
+      if(scenario==="cross applied"){
+        await screen.findByRole("region",{name:"应用回执"});
+        expect(screen.getByText("9007199254740995")).toBeVisible();
+        expect(screen.getByText("本次组合基于版本 9007199254740994，上版为版本 8。")).toBeVisible();
+        return;
+      }
       if(scenario==="cross wrong source"){
         await screen.findByRole("button",{name:"重新读取当前状态"});
         expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();

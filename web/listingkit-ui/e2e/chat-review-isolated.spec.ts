@@ -1204,6 +1204,10 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
         }
         await page.getByRole("dialog").getByRole("button",{name:"确认应用"}).click();
         await expect(restored.getByText("已应用",{exact:true})).toBeVisible();
+        if(cross){
+          await expect(restored.getByText("本次组合基于版本 2，上版为版本 1。")).toBeVisible();
+          await expect(restored.getByRole("region",{name:"应用回执"}).getByText("3",{exact:true})).toBeVisible();
+        }
         await restored.getByText("已应用",{exact:true}).evaluate(node=>node.scrollIntoView({block:"center"}));
         await page.screenshot({path:testInfo.outputPath("applied-restoration.png")});
         expect(writes.slice(6)).toEqual(["restore-1","accept-restored","apply-restored"]);

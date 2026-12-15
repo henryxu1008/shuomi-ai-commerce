@@ -116,7 +116,7 @@ export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locke
 
   return <section className={styles.messageReview} aria-label={combined?"组合文案建议":onlyPoint?"恢复卖点建议":"恢复文案建议"}>
     <h3 className="mb-2 font-semibold">{combined?"组合":"恢复"}{copyTargetsLabel(targets)}</h3>
-    {verified&&combined&&proof&&<p className="text-xs text-muted-foreground">当前版本 {proof.after.catalogVersion}，上版为版本 {proof.before.catalogVersion}。</p>}
+    {verified&&combined&&proof&&<p className="text-xs text-muted-foreground">本次组合基于版本 {proof.after.catalogVersion}，上版为版本 {proof.before.catalogVersion}。</p>}
     {!verified&&<p role="status">正在核对会话权限。请确认原消息已加载后再继续。</p>}
     {child?<ProposalSession proposalId={child} organizationId={scope.organizationId} userId={scope.userId}
       roles={member.roles} permissions={member.permissions} scope={JSON.stringify([storage,historyReadAt])} suspended={!verified} interactionLocked={locked||!verified}
