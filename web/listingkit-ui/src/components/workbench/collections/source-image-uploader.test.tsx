@@ -17,6 +17,21 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();localStorage.clear();vi.unstubAllGlobals();});
 function originalFile(){const file=new File([new Uint8Array([1,2,3])],"original.png",{type:"image/png"});Object.defineProperty(file,"arrayBuffer",{value:async()=>new Uint8Array([1,2,3]).buffer});return file;}
+it("separates a reference selected in the product intake before the public upload",async()=>{
+ const sheet=new File(["evidence"],"size.png",{type:"image/png"});
+ const photo=originalFile(),receive=vi.fn().mockReturnValue(true);
+ const files=[photo,sheet];
+ render(<SourceImageUploader maxFiles={40} storageKey="card"
+  scope={intent} disabled={false} onImage={vi.fn()} onBlocked={vi.fn()} onReference={receive}/>);
+ fireEvent.change(screen.getByLabelText(/图片文件/),{target:{files}});
+ expect(state.upload).not.toHaveBeenCalled();
+ await userEvent.click(await screen.findByRole("button",{name:"仅作资料 size.png"}));
+ expect(receive).toHaveBeenCalledWith(sheet);
+ expect(state.upload).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button",{name:"上传并添加图片链接"}));
+ await waitFor(()=>expect(state.upload).toHaveBeenCalledOnce());
+ expect(state.upload).toHaveBeenCalledWith(intent,expect.any(ArrayBuffer),expect.any(AbortSignal));
+});
 it("keeps a verified file pending until the same Upload confirms the original operation",async()=>{
  const onImage=vi.fn(),onMedia=vi.fn(),onBlocked=vi.fn();
  render(<SourceImageUploader scope={intent} disabled={false} onImage={onImage} onMedia={onMedia} onBlocked={onBlocked}/>);

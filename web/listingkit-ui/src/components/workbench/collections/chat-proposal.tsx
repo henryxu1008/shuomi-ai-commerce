@@ -1,0 +1,283 @@
+"use client";
+
+import {useState,useRef,useEffect} from "react";
+import Image from "next/image";
+import {Sparkles,LockKeyhole} from "lucide-react";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {Textarea} from "@/components/ui/textarea";
+import {Checkbox} from "@/components/ui/checkbox";
+import {base64,ImagePreview} from "../ai-workbench/chat-image-draft";
+import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
+import {maximumChatImageBytes,type OwnIntakeBody} from "@/lib/contracts/ai-workbench";
+import {proposalProtocol,type DraftCopy,type DraftView,draftCopy} from "@/lib/contracts/own-proposal";
+import {variantCombinationKey} from "./own-product-model";
+import {mergeProposal,restoreProposal} from "./chat-proposal-model";
+
+export type ProposalCard={member:string;message:string;path:string;draft:DraftView};
+type Editor=DraftCopy["form"];
+const empty={notes:"",goal:"",style:"",answers:"",photos:[]};
+const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+export function openProposal(card?:ProposalCard,mediaKey?:string){
+ const key=mediaKey+":working";
+ const draft=card?.draft;
+ if(!draft)return;
+ try{
+  const raw=sessionStorage.getItem(key);
+  if(raw){
+   const saved=JSON.parse(raw);
+   const local=restoreProposal(saved.copy);
+   if(!local)throw new Error();
+   if(saved.revision===draft.revision)return {key,copy:local};
+   if(!equal(local,draft.copy))return {key,copy:local,conflict:true};
+  }
+  return {key,copy:draft.copy};
+ }catch{return {key,copy:draft.copy,unavailable:true}}
+}
+
+// Remount on any change to the request, revision, materials or action.
+// Cancelling or editing never submits a claim or reuses a confirmation.
+function AnalysisConfirmation({retry,send}:{retry:boolean;send:()=>void}){
+ const [confirm,setConfirm]=useState(false);
+ if(!confirm)return <Button type="button" variant="outline" onClick={()=>setConfirm(true)}>{retry?"重新分析一次":"重新整理这份资料"}</Button>;
+ return <div role="group" aria-label={retry?"确认重新分析":"重新整理确认"} className="space-y-2 rounded-md border bg-background p-3">
+  <p>将把原商品照片、资料图和文字再发给 OpenAI 一次。费用由企业承担，即使未能生成建议也可能收费。不会覆盖已填内容。</p>
+  {retry&&<p>提交成功后，这份资料的重新分析机会就会用完。</p>}
+  <div className="flex flex-wrap gap-2">
+   <Button type="button" onClick={send}>{retry?"确认付费分析一次":"确认付费整理一次"}</Button>
+   <Button type="button" variant="ghost" onClick={()=>setConfirm(false)}>取消</Button>
+  </div>
+ </div>;
+}
+
+export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened:ReturnType<typeof openProposal>,
+ form:Editor,media:OwnIntakeBody["images"],blocked:boolean,apply:(copy:DraftCopy)=>void){
+ const [draft,setDraft]=useState<DraftView>(card?.draft??{revision:0});
+ const [values,setValues]=useState(opened?.copy?.input??empty);
+ const [problem,setProblem]=useState("");
+ const [storageIssue,setStorageIssue]=useState(!!opened?.unavailable);
+ const [conflict,setConflict]=useState(!!opened?.conflict);
+ const [busy,setBusy]=useState(false);
+ const [files,setFiles]=useState<File[]>([]);
+ const [clear,setClear]=useState(false);
+ const [choose,setChoose]=useState<string[]>([]);
+ const [check,setCheck]=useState(false);
+ const submitted=useRef<{id:string;serialized:string;files:File[];clear:boolean}|null>(null);
+ const running=useRef<AbortController|null>(null);
+ useEffect(()=>()=>{running.current?.abort()},[]);
+ const copy:DraftCopy={form,input:{...values,photos:media},references:draft.copy?.references??{}};
+ const typed=draftCopy.safeParse(copy);
+ const baseline=restoreProposal(draft.copy);
+ const dirty=!!card&&(!typed.success||!equal(typed.data,baseline));
+ const changed=files.length>0||clear||!equal(typed.data?.input,baseline?.input);
+ const serialized=typed.success?JSON.stringify({revision:draft.revision,copy:typed.data}):"";
+ const key=opened?.key;
+ useEffect(()=>{
+  if(!key||conflict||!serialized)return;
+  try{
+   if(dirty)sessionStorage.setItem(key,serialized);
+   else sessionStorage.removeItem(key);
+  }catch{queueMicrotask(()=>setStorageIssue(true))}
+ },[key,serialized,dirty,conflict]);
+ function stage(add:File[]){
+  const next=[...files,...add];
+  if(next.length>4||next.some(f=>!["image/jpeg","image/png"].includes(f.type)||!f.size||f.size>maximumChatImageBytes)||next.reduce((n,f)=>n+f.size,0)>2*1024*1024){
+   setProblem("请选用 JPG 或 PNG 资料图，每张不超过 768 KB，合计不超过 2 MB。");return false;
+  }
+  setFiles(next);setClear(false);setProblem("");return true;
+ }
+ function restore(v:DraftView){
+  if(!v.copy)return;
+  setDraft(v);setValues(v.copy.input);apply(v.copy);setConflict(false);
+  setFiles([]);setClear(false);setChoose([]);setCheck(false);setProblem("");
+ }
+ const manual=draft.canRetryOnce===true;
+ const canRepeat=!!draft.request&&draft.outcome==="invalid"&&!draft.proposal&&!draft.retried&&
+   (manual?!draft.canReanalyze&&!dirty:!!draft.canReanalyze)&&!changed&&!check&&!!typed.success&&
+   !draft.photosPending&&!draft.referencesPending&&draft.available!==false;
+ async function act(intent:"sync"|"claim"|"reanalyze"|"adopt"|"read"|"save",save?:OwnIntakeBody){
+  if(!card||running.current||blocked||conflict&&intent!=="read")return;
+  if(intent==="reanalyze"&&!canRepeat)return;
+  const controller=new AbortController();
+  const signal=controller.signal;
+  running.current=controller;setBusy(true);setProblem("");
+  let current=draft;
+  const common={scope,expectedMember:card.member,signal};
+  async function post(body:object,id=crypto.randomUUID() as string){
+   if(signal.aborted||!card)throw new Error();
+   submitted.current={id,serialized,files,clear};
+   const v=await requestAIWorkbench({...common,route:"own-intake-proposal",method:"POST",path:card.path+"/proposal",key:id,body});
+   if(signal.aborted||v.state!=="editing"||v.messageId!==card.message||!v.draft?.copy||v.draft.lastAction!==id)throw new Error();
+   if(current.request!==v.draft.request||current.proposal?.digest!==v.draft.proposal?.digest)setChoose([]);
+   submitted.current=null;
+   current=v.draft;setDraft(current);setCheck(false);
+  }
+  try{
+   if(intent==="read"){
+    const v=await requestAIWorkbench({...common,route:"own-intake-read",method:"GET",path:card.path});
+    if(signal.aborted||v.messageId!==card.message||v.state!=="editing"||!v.draft)throw new Error();
+    const sent=submitted.current;
+    if(sent&&v.draft.copy&&sent.id===v.draft.lastAction&&sent.files===files&&sent.clear===clear&&files.length){
+     // The upload may have settled while the user edited the title. A
+     // receipt for the original group never overwrites newer form values.
+     submitted.current=null;
+     if(!v.draft.referencesPending)setFiles([]);
+     if(draft.request!==v.draft.request||draft.proposal?.digest!==v.draft.proposal?.digest)setChoose([]);
+     setDraft(v.draft);setCheck(false);return;
+    }
+    if(sent&&v.draft.copy&&sent.id===v.draft.lastAction&&sent.serialized===serialized&&sent.files===files&&sent.clear===clear){
+     // Only an exact acknowledgement can replace unsynced edits.
+     submitted.current=null;
+     restore(v.draft);
+     return;
+    }
+    if(v.draft.revision!==draft.revision&&(dirty||!!files.length||clear)){
+     setDraft(v.draft);setConflict(true);return;
+    }
+    if(draft.request!==v.draft.request||draft.proposal?.digest!==v.draft.proposal?.digest)setChoose([]);
+    setDraft(v.draft);setCheck(false);
+    if(!dirty&&!files.length&&!clear&&v.draft.copy)restore(v.draft);
+    return;
+   }
+   if(!typed.success){setProblem("图片或描述未能与当前商品对应，请先核对。");return}
+   if(intent==="adopt"&&(!choose.length||!draft.proposal||changed))return;
+   const {form:editor,input}=typed.data;
+   let merged:Editor|undefined;
+   if(intent==="adopt"&&draft.proposal){
+    try{merged=mergeProposal(typed.data,draft.proposal.result,choose)}
+    catch(e){setProblem((e as Error).message);return}
+   }
+   if(files.length||clear){
+    const resume=files.length>0&&draft.referencesPending;
+    const data=files.length?{files:await Promise.all(files.map(base64))}:{removeReferences:true};
+    if(resume){
+     const original=draft.copy;
+     if(!original||!draft.lastAction||original.references.key!==draft.lastAction)throw new Error();
+     await post({kind:"reference",expected:draft.revision-1,input:original.input,form:original.form,...data},draft.lastAction);
+    }else{
+     await post({kind:"reference",expected:current.revision,input,form:editor,...data});
+    }
+    if(current.referencesPending)throw new Error();
+    setFiles([]);setClear(false);
+    if(resume&&dirty&&intent!=="save")await post({kind:"edit",expected:current.revision,input,form:editor});
+   }else if(dirty&&intent!=="save"){
+    await post({kind:"edit",expected:current.revision,input,form:editor});
+   }
+   if(intent==="save"&&save){
+    await post({kind:"edit",expected:current.revision,input,form:editor,save});
+    return {...save,draftRevision:current.revision};
+   }
+   if(intent==="claim"&&!current.request&&current.available!==false&&current.canAnalyze!==false){
+    await post({kind:"claim",protocol:proposalProtocol,expected:current.revision});
+   }
+   if(intent==="reanalyze"&&current.request===draft.request&&current.outcome==="invalid"&&!current.retried&&
+      (manual?current.canRetryOnce&&current.revision===draft.revision:current.canReanalyze)){
+    await post({kind:"claim",protocol:proposalProtocol,previous:current.request,expected:current.revision,...(manual?{retryOnce:true}:{})});
+   }
+   if(intent==="adopt"&&draft.proposal&&merged){
+    await post({kind:"adopt",expected:current.revision,input,form:merged,select:{fields:choose,digest:draft.proposal.digest}});
+    restore(current);
+   }
+  }catch{
+   if(!signal.aborted){setCheck(true);setProblem("还没有确认本次操作的结果。请先查看最新进度，已提交的整理不会自动重发。")}
+  }finally{
+   running.current=null;
+   if(!signal.aborted)setBusy(false);
+  }
+ }
+ const refs=draft.copy?.references.images??[];
+ const sizes=[...media.map(p=>p.bytes),...(files.length?files.map(f=>f.size):clear?[]:refs.map(r=>r.bytes))];
+ const over=sizes.length>4||sizes.some(n=>n>maximumChatImageBytes)||sizes.reduce((a,b)=>a+b,0)>2*1024*1024;
+ const result=draft.proposal?.result;
+ const existing=new Map((form.mode==="single"?[form.single]:form.rows).map(r=>[variantCombinationKey(r.attributes),r]));
+ const evidence=(v:{quote?:string;sources?:string[]})=>[...(v.sources??[]).map(hash=>{
+  const i=draft.copy?.input.photos.findIndex(p=>p.hash===hash)??-1;
+  return i>=0?"原图 "+(i+1):"资料图 "+(1+refs.findIndex(r=>r.sha256===hash));
+ }),v.quote&&"“"+v.quote+"”"].filter(Boolean).join(" · ");
+ const select=(field:string,label:string)=><label className="flex items-center gap-2 font-medium"><Checkbox aria-label={"采用"+label} checked={choose.includes(field)} onChange={event=>setChoose(event.target.checked?[...choose,field]:choose.filter(x=>x!==field))}/>采用{label}</label>;
+ const suggestion=(field:string,label:string,v:{value:string;quote?:string;sources?:string[]}|undefined,prior?:string)=>v&&<div key={field} className="space-y-1 rounded-lg border bg-background p-3">
+  {select(field,label)}<p className="whitespace-pre-line">{v.value}</p>
+  <p className="text-xs text-muted-foreground">{evidence(v)}</p>
+  {prior!==undefined&&prior!==v.value&&<p className="text-xs">选中后替换当前内容「{prior||"留空"}」</p>}
+ </div>;
+ const locked=blocked||busy||conflict||check||!!draft.photosPending;
+ const panel=card&&<section aria-label="智能整理新品" className="space-y-4 rounded-xl border border-primary/20 bg-muted/25 p-4 text-sm [overflow-wrap:anywhere] sm:p-5">
+  <div className="flex flex-wrap items-center justify-between gap-2">
+   <h2 className="flex items-center gap-2 text-base font-semibold"><Sparkles size={18} aria-hidden/>用照片和资料整理新品</h2>
+   <span role="status" className="text-xs text-muted-foreground">{busy?"正在处理，请稍候…":conflict?"另一窗口已更新":storageIssue||!typed.success?"本页改动未暂存":dirty||files.length||clear?"尚未同步到会话":draft.adopted?.length?"已填入表单，待保存商品":"已同步到会话"}</span>
+  </div>
+  <p>在下方上传商品实拍图。上传后知道链接的人可以查看。参数表、供应商截图请放在这里，仅供整理，不进入商品相册。</p>
+  <div className="grid gap-3 md:grid-cols-2">
+   <label className="grid gap-1">商品资料<Textarea rows={3} placeholder="粘贴材质、规格、价格和库存等已知信息" value={values.notes} onChange={e=>setValues({...values,notes:e.target.value})}/></label>
+   <div className="grid gap-2">
+    <label>销售目标<Input placeholder="销售市场、受众或使用场景" value={values.goal} onChange={e=>setValues({...values,goal:e.target.value})}/></label>
+    <label>文案偏好<Input placeholder="语言、语气和篇幅" value={values.style} onChange={e=>setValues({...values,style:e.target.value})}/></label>
+   </div>
+  </div>
+  <div className="space-y-2 rounded-lg border border-dashed bg-background p-3">
+   <label className="flex flex-wrap items-center gap-2"><LockKeyhole size={15} aria-hidden/>仅作资料的截图
+    <input className="max-w-full text-xs file:mr-2 file:rounded-md file:bg-muted file:p-2" aria-label="选择资料截图" type="file" accept="image/jpeg,image/png" multiple onChange={e=>{stage(Array.from(e.target.files??[]));e.target.value=""}}/>
+   </label>
+   {!!refs.length&&<div>{clear?"下次同步时移除":files.length?"新选择将替换这组资料":draft.referencesPending?"上传未完成，请按原顺序重选同一组图片或移除":"已同步"} · {refs.map((r,i)=>"资料图 "+(i+1)+"（"+r.w+"×"+r.h+"）").join("、")}
+    {!files.length&&<Button type="button" variant="ghost" size="sm" onClick={()=>setClear(!clear)}>{clear?"撤销移除":"移除资料图"}</Button>}</div>}
+   {!!files.length&&<><p>{draft.referencesPending?"请保持原来的截图和顺序，同步时将继续完成上次上传。":"资料图仅在本页预览，刷新前请同步。"}</p><div className="flex flex-wrap gap-2">{files.map((blob,i)=><ImagePreview key={i} blob={blob} index={i} onRemove={()=>setFiles(files.filter((_,n)=>n!==i))}/>)}</div></>}
+  </div>
+  {result&&<div className="space-y-3">
+   <h3 className="font-semibold">商品方案</h3>
+   {changed&&<p>资料已改变。原建议仅供核对，请按新资料重新整理。</p>}
+   <fieldset disabled={changed||locked} className="grid gap-2 disabled:opacity-70">
+    {suggestion("title","商品名称",result.title,form.title)}
+    {suggestion("brand","品牌",result.brand,form.brand)}
+    {suggestion("description","商品描述",result.description,form.description)}
+    {Object.entries(result.attributes??{}).map(([k,v])=>suggestion("attribute:"+k,k,v,form.attributes.find(a=>a.name.trim()===k)?.value))}
+    {!!result.variants?.length&&<div className="space-y-2 rounded-lg border bg-background p-3">
+     {select("variants","建议的规格组合")}
+     <p className="text-xs">核对原文后逐项选择。勾选的值会替换对应规格的现有内容。</p>
+     {result.variants.map((v,i)=>{
+      const row=existing.get(variantCombinationKey(v.attributes));
+      return <div key={i} className="space-y-1 border-t pt-2">
+      <p>规格 {i+1} · {Object.entries(v.attributes).map(([k,x])=>k+" "+x).join(" / ")||"单规格"}</p>
+      {row&&(row.sku||row.currency||row.price||row.stock)&&<p className="text-xs text-muted-foreground">当前编码 {row.sku||"未填"} · 售价 {[row.currency,row.price].filter(Boolean).join(" ")||"未填"} · 库存 {row.stock||"未填"}</p>}
+      <div className="flex flex-wrap gap-x-4 gap-y-2">
+       {v.sku&&select("sku:"+(i+1),"编码 "+v.sku)}
+       {v.priceSuggestion?.currency?select("price:"+(i+1),v.priceSuggestion.currency+" "+v.priceSuggestion.amount):v.priceSuggestion&&<span>售价 {v.priceSuggestion.amount}，请核实币种</span>}
+       {v.stockSuggestion&&select("stock:"+(i+1),"库存 "+v.stockSuggestion.quantity)}
+      </div>
+      <p className="text-xs text-muted-foreground">{[evidence(v),v.priceSuggestion?.evidence,v.stockSuggestion?.evidence].filter(Boolean).join(" · ")}</p>
+     </div>})}
+    </div>}
+    <div className="space-y-2 rounded-lg border bg-background p-3">{select("photos","建议的图片顺序和分配")}
+     {result.photos.map((p,i)=>{
+      const original=draft.copy?.input.photos.find(photo=>photo.hash===p.id);
+      return <div key={p.id} className="flex items-center gap-3 border-t pt-2">
+      {original&&<Image src={"/api/image-proxy?url="+encodeURIComponent(original.url)} alt={evidence({sources:[p.id]})} unoptimized width={56} height={56} className="size-14 shrink-0 rounded-md object-contain"/>}
+      <p>{evidence({sources:[p.id]})} · {p.use==="skip"?"暂不选用，请在图库核对移除":p.use==="variant"?"规格 "+p.variant:i===result.photos.findIndex(x=>x.use==="common")?"商品主图":"共用图"} · {p.reason}</p></div>})}
+    </div>
+    <div><Button type="button" disabled={!choose.length} onClick={()=>void act("adopt")}>采用所选建议</Button></div>
+   </fieldset>
+   {([["建议补充",result.gaps],["请一起核对",result.questions]] as const).map(([label,list])=>!!list?.length&&<div key={label} className="space-y-1"><h4 className="font-medium">{label}</h4>{list.map((s,i)=><div key={i}><p>{s.value}</p><span className="text-xs text-muted-foreground">{evidence(s)}</span></div>)}</div>)}
+  </div>}
+  {(result||values.answers)&&<label className="grid gap-1">补充回答<Textarea value={values.answers} onChange={e=>setValues({...values,answers:e.target.value})}/></label>}
+  <p className="text-xs text-muted-foreground">整理时一并提交本次商品照片、资料图与上方文字。最多 4 张，每张 768 KB 以内，共 2 MB 以内。不会生成图片或自动保存商品。</p>
+  {over&&<p role="alert">图片超过整理上限，请减少或压缩图片。仍可手动填写商品。</p>}
+  {draft.photosPending&&<p role="alert">暂时无法核实商品照片，已保留草稿。请稍后查看最新进度。</p>}
+  {draft.available===false&&<p role="status">当前无法发起新的整理，可继续填写商品。</p>}
+  {draft.available!==false&&draft.canAnalyze===false&&(!draft.request||changed)&&<p role="status">这份资料尚未获准发送给模型。可以同步草稿或继续手动填写。</p>}
+  {draft.reanalyzed&&<p className="text-xs text-muted-foreground">上一次整理未能生成可用建议，已保留原记录。以下是重新整理的进度。</p>}
+  {draft.retried&&<p className="text-xs text-muted-foreground">已保留上次失败记录。这份资料的重新分析机会已用完。</p>}
+  {draft.request&&!result&&!check&&<p role="status">{draft.outcome==="invalid"?
+   (draft.reason||"整理已结束，返回的内容无法采用。")+
+    (manual&&dirty&&!changed?" 请先同步已填内容，再重新分析。":canRepeat?" 原图和资料已保留。":" 可继续手动填写。"):
+   draft.outcome==="not_sent"?"本次未发送到模型，请核对智能体设置。":"结果待核实，请查看最新进度。可以继续填写商品。"}</p>}
+  {canRepeat&&!locked&&!over&&<AnalysisConfirmation key={JSON.stringify([manual,draft.request,serialized])} retry={manual} send={()=>void act("reanalyze")}/>}
+  {conflict&&<p role="alert">保留了本页的改动。请先复制要保留的内容，再载入其他窗口的版本。</p>}
+  {problem&&<p role="alert">{problem}</p>}
+  <div className="flex flex-wrap gap-2">
+   {(!draft.request||changed)&&<Button type="button" disabled={locked||draft.available===false||draft.canAnalyze===false||!media.length||over||draft.referencesPending&&!files.length&&!clear} onClick={()=>void act("claim")}>{draft.request?"按新资料整理":"整理商品资料"}</Button>}
+   <Button type="button" variant="outline" disabled={locked} onClick={()=>void act("sync")}>同步草稿</Button>
+   <Button type="button" variant="ghost" onClick={()=>void act("read")}>查看最新进度</Button>
+   {conflict&&draft.copy&&<Button type="button" variant="outline" onClick={()=>restore(draft)}>放弃本页更改并载入会话版本</Button>}
+  </div>
+ </section>;
+ return {panel,busy,canSave:!locked,stage,prepare:(body:OwnIntakeBody)=>act("save",body)};
+}

@@ -527,6 +527,10 @@ func TestRetiredModelReviewCASWinnerCannotBeSettled(t *testing.T) {
 }
 
 func TestOwnedInvocationReplaysOriginalUsageWithoutCommercialSettlement(t *testing.T) {
+	t.Run("text", func(t *testing.T) { checkOwnedReplay(t, false) })
+	t.Run("intake", func(t *testing.T) { checkOwnedReplay(t, true) })
+}
+func checkOwnedReplay(t *testing.T, proposal bool) {
 	ctx := context.Background()
 	db := newInvocationLedgerDB(t)
 	recorder := NewGormInvocationRecorder(db)
@@ -539,6 +543,21 @@ func TestOwnedInvocationReplaysOriginalUsageWithoutCommercialSettlement(t *testi
 		ProviderID: "openai", ModelID: "gpt-5.4-mini-2026-03-17", BillingMode: aicapability.ModelUsageOnly,
 		RoutingKey: "um-fixture", PolicyVersion: "openai-text-v1", ConfigurationVersion: "fixture-route", CredentialReference: "fixture-key-version",
 		MaximumPromptTokens: 100, MaximumCompletionTokens: 100, Outcome: aicapability.InvocationDispatched,
+	}
+	if proposal {
+		wrong := fact
+		wrong.PromptVersion = aicapability.IntakeProposalPrompt
+		wrong.PromptKey = aicapability.IntakeProposalOutput
+		_, e := recorder.ClaimInvocation(ctx, wrong)
+		require.Error(t, e)
+		fact.AgentRunID = "intake-run"
+		fact.Capability = aicapability.CapabilityProductEnrichText
+		fact.Operation = aicapability.OperationOwnProductIntake
+		_, e = recorder.ClaimInvocation(ctx, fact)
+		require.Error(t, e)
+		fact.PromptVersion = aicapability.IntakeProposalPrompt
+		fact.PromptKey = aicapability.IntakeProposalOutput
+
 	}
 	acquired, err := recorder.ClaimInvocation(ctx, fact)
 	require.NoError(t, err)

@@ -311,6 +311,10 @@ func (e *Executor) GenerateWithGate(ctx context.Context, input aicapability.Text
 // before resource reservation. Both gates must be bounded and side-effect free.
 func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.TextInputIdentity, expected aicapability.TextQuote,
 	validate func(string) error, beforeReserve func(context.Context) error, beforeSend func(context.Context) (func(), error)) (TextOutput, error) {
+	intakeProposal := input.IntakeProposal()
+	if intakeProposal && (validate == nil || beforeSend == nil || e.BaseTransport == nil) {
+		return TextOutput{}, ErrNotDispatched
+	}
 	if input.Operation == aicapability.OperationProductImagePlanning && (validate == nil || beforeReserve == nil || beforeSend == nil) {
 		return TextOutput{}, ErrNotDispatched
 	}
@@ -325,7 +329,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, ErrNotDispatched
 	}
 	if len(input.Images) != 0 {
-		if !aicapability.ValidMultiImageInput(input.Operation, input.Images) || len(input.Images) != len(input.ImageContents) {
+		if !(aicapability.ValidMultiImageInput(input.Operation, input.Images) || input.IntakeProposal() && aicapability.ValidChatImages(input.Images)) || len(input.Images) != len(input.ImageContents) {
 			return TextOutput{}, ErrNotDispatched
 		}
 		input.Images = append([]aicapability.SingleImageInput(nil), input.Images...)
@@ -340,6 +344,14 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			}
 		}
 		input.ImageContents = contents
+	}
+	var proposalSchema string
+	if input.IntakeProposal() && input.Profile.PromptVersion == aicapability.IntakeProposalPromptV2 {
+		var err error
+		proposalSchema, err = input.IntakeResponseSchema()
+		if err != nil {
+			return TextOutput{}, ErrNotDispatched
+		}
 	}
 	quote, err := aicapability.QuoteText(input)
 	if err != nil || quote != expected || input.InvocationID == "" || ctx == nil {
@@ -437,8 +449,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	if input.Image != nil {
 		guardCfg.SingleImage = &SingleImageRequest{Image: *input.Image, System: input.System, Prompt: input.Prompt}
-	} else if aicapability.MultiImageTextOperation(input.Operation) {
-		guardCfg.chatImages = &chatImageRequest{Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
+	} else if aicapability.MultiImageTextOperation(input.Operation) || input.IntakeProposal() {
+		guardCfg.chatImages = &chatImageRequest{proposalSchema: proposalSchema, Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
 	} else if input.Operation == aicapability.OperationOwnProductIntake {
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}
@@ -489,7 +501,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				return ErrNotDispatched
 			}
 		}
-		if beforeSend != nil {
+		if beforeSend != nil && !intakeProposal {
 			var permitErr error
 			cleanup, permitErr = beforeSend(ctx)
 			if permitErr != nil {
@@ -512,6 +524,16 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			current, err := e.admitted(ctx, input, quote)
 			if err != nil || !sameRoute(route, current) {
 				return ErrNotDispatched
+			}
+		}
+		// New-product proposals are usage-only. An edit or a save can win
+		// while authorization or the route is being read. Take the original
+		// card owner's permit once, after both, at the actual handoff.
+		if intakeProposal {
+			var permitErr error
+			cleanup, permitErr = beforeSend(ctx)
+			if permitErr != nil {
+				return permitErr
 			}
 		}
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
@@ -551,6 +573,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	if sharedClaimer == nil {
 		acquired, err := e.Ledger.ClaimInvocation(ctx, record)
+
 		if err != nil || !acquired {
 			category := "existing"
 			if err != nil {

@@ -330,11 +330,19 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if input.ChatTextSkill && (input.Operation != OperationAIWorkbenchChatPlan || input.Image != nil) {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Profile.BillingMode == ModelUsageOnly && (input.Image != nil || VisionTextOperation(input.Operation)) {
+	proposal := input.IntakeProposal()
+	if HasIntakeVersion(input.Profile.PromptVersion, input.Profile.OutputSchemaVersion) && !proposal {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	if input.Profile.BillingMode == ModelUsageOnly && !proposal && (input.Image != nil || VisionTextOperation(input.Operation)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImages := input.Operation == OperationAIWorkbenchChatImages
-	if MultiImageTextOperation(input.Operation) {
+	if proposal {
+		if input.Image != nil || len(input.ImageContent) != 0 || !ValidChatImages(input.Images) || input.Budget != (TextBudgetRequest{}) || input.TaskBudget != (TextTaskBudget{}) || input.BusinessTaskID != "" {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	} else if MultiImageTextOperation(input.Operation) {
 		if input.Image != nil || len(input.ImageContent) != 0 || !ValidMultiImageInput(input.Operation, input.Images) ||
 			!trialImageBudget && !publicGRSaiImageBudget &&
 				(!ChatImageProfile(input.Profile) && !(productImageBudget && input.Profile.BailianProductVisionProfile()) ||
@@ -353,7 +361,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	} else if input.Operation == OperationProductImageAnalysis || len(input.ImageContent) != 0 {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Operation == OperationOwnProductIntake && !SingleImageProfile(input.Profile) {
+	if input.Operation == OperationOwnProductIntake && !proposal && !SingleImageProfile(input.Profile) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.Operation == OperationAIWorkbenchChatPlan || input.Operation == OperationAIWorkbenchStoreRoute || input.Operation == OperationAIWorkbenchChatIntent || input.Operation == OperationAIWorkbenchSkillAuthoring || input.Operation == OperationAIWorkbenchProjectPlan || chatImages {
@@ -381,8 +389,16 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		TaskBinding    string             `json:",omitempty"`
 		Image          *SingleImageInput  `json:",omitempty"`
 		Images         []SingleImageInput `json:",omitempty"`
+		ResponseFormat json.RawMessage    `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, nil}
+	if proposal && input.Profile.PromptVersion == IntakeProposalPromptV2 {
+		schema, err := input.IntakeResponseSchema()
+		if err != nil {
+			return TextQuote{}, err
+		}
+		envelope.ResponseFormat = json.RawMessage(IntakeResponseFormat(schema))
+	}
 	wire, err := json.Marshal(envelope)
 	if err != nil {
 		return TextQuote{}, ErrTextEnvelope

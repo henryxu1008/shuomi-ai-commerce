@@ -52,8 +52,13 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed", "own-intake-inventory/delivery-shopify-web", "own-intake-inventory/delivery-shopify-web-recovery", "own-intake-inventory/delivery-shopify-web-lost", "own-intake-inventory/delivery-shopify-web-refused"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed", "own-intake-inventory/delivery-shopify-web", "own-intake-inventory/delivery-shopify-web-recovery", "own-intake-inventory/delivery-shopify-web-lost", "own-intake-inventory/delivery-shopify-web-refused", "own-proposal"} {
 		t.Run(fixture, func(t *testing.T) {
+			if fixture == "own-proposal" {
+				t.Run("frozen-output/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
+			}
 			if fixture == "first-isolated-draft" {
 				t.Run("inventory-confirmed/0", func(t *testing.T) {
 					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")

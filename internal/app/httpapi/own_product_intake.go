@@ -25,6 +25,7 @@ import (
 type ownIntakeMediaReader func(context.Context, string, int64) ([]byte, bool, error)
 
 type ownIntakeApplication struct {
+	proposals *aiWorkbenchApplication
 	parent    *productAgentApplication
 	readMedia ownIntakeMediaReader
 	resolve   func(context.Context, aicapability.TextInputIdentity) (governed.QualifiedRoute, error)
@@ -41,11 +42,14 @@ func buildOwnIntakeApplication(parent *productAgentApplication, readMedia ownInt
 	if err != nil {
 		return nil, err
 	}
+	return newIntakeRuntime(parent, readMedia, routes.Resolve, nil)
+}
+func newIntakeRuntime(parent *productAgentApplication, readMedia ownIntakeMediaReader, resolve func(context.Context, aicapability.TextInputIdentity) (governed.QualifiedRoute, error), chat *aiWorkbenchApplication) (*ownIntakeApplication, error) {
 	receipts, ok := parent.config.Ledger.(aicapability.InvocationReplayReader)
 	if !ok {
 		return nil, nil
 	}
-	a := &ownIntakeApplication{parent: parent, readMedia: readMedia, resolve: routes.Resolve, receipts: receipts}
+	a := &ownIntakeApplication{parent: parent, readMedia: readMedia, resolve: resolve, receipts: receipts, proposals: chat}
 	a.executor = &governed.Executor{Ledger: parent.config.Ledger, Logger: parent.config.TextLogger, Admission: parent.textAdmission, Resolve: a.resolve, BaseTransport: parent.config.TextTransport,
 		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
 			id, err := a.identity(ctx)
@@ -54,6 +58,11 @@ func buildOwnIntakeApplication(parent *productAgentApplication, readMedia ownInt
 			}
 			return nil
 		},
+	}
+	kind := intake.Schema
+	if chat != nil {
+		kind = intake.ProposalSchema
+		a.executor.AuthorizeInvocation = parent.AuthorizeModelInvocation
 	}
 	guard, err := configstore.NewGuard(parent.config.RunDB, parent.configuration, parent.store, func(id, version string) (agent.Limits, error) {
 		if id != agentconfig.OwnIntakeAgentID || version != agentconfig.OwnIntakeAgentVersion {
@@ -64,7 +73,7 @@ func buildOwnIntakeApplication(parent *productAgentApplication, readMedia ownInt
 	if err != nil {
 		return nil, err
 	}
-	a.runtime, err = einoruntime.New(einoruntime.Config{SingleCallReadOnly: true, Definition: agentconfig.OwnIntakeDefinition(), DomainProposalKind: intake.Schema,
+	a.runtime, err = einoruntime.New(einoruntime.Config{SingleCallReadOnly: true, Definition: agentconfig.OwnIntakeDefinition(), DomainProposalKind: kind,
 		Model: a, DomainValidator: a, Authorizer: a, Store: guard})
 	return a, err
 }
@@ -94,10 +103,13 @@ type ownIntakeBody struct {
 }
 
 type ownIntakeTransient struct {
-	binding agent.Binding
-	input   intake.Input
-	image   *aicapability.SingleImageInput
-	content []byte
+	proposal *proposalContext
+	images   []aicapability.SingleImageInput
+	contents [][]byte
+	binding  agent.Binding
+	input    intake.Input
+	image    *aicapability.SingleImageInput
+	content  []byte
 }
 
 func intakeDigest(b []byte) string {
@@ -293,7 +305,7 @@ func (a *ownIntakeApplication) Authorize(ctx context.Context, b agent.Binding) (
 		return agent.Scope{}, err
 	}
 	e, ok := ctx.Value(ownIntakeExecutionKey{}).(ownIntakeExecution)
-	if !ok || b != e.input.binding || !matchesOwnIntakeSnapshot(e.frozen, id, b.ContextID) {
+	if !ok || b != e.input.binding || !a.matchesExecution(ctx, e, id, b.ContextID) {
 		return agent.Scope{}, agentconfig.ErrForbidden
 	}
 	return intakeScope(id), nil
@@ -313,6 +325,9 @@ func ownIntakeQuote(s agentconfig.Snapshot, in ownIntakeTransient, runID string)
 	}{in.input, s.Digest})
 	text := aicapability.TextInputIdentity{OrganizationID: s.Scope.OrganizationID, ActorID: s.Scope.ActorID, MemberID: s.MemberID, Operation: aicapability.OperationOwnProductIntake,
 		AgentRunID: runID, Profile: s.ExecutionModelProfile, System: ownIntakeSystem, Prompt: string(prompt), Image: in.image, ImageContent: in.content}
+	if in.proposal != nil {
+		return proposalQuote(s, in, text)
+	}
 	q, err := aicapability.QuoteText(text)
 	if err != nil || q.MaximumTokens > s.Request.Limits.Tokens || q.MaximumCostMicros > s.Request.Limits.CostMicros || q.Currency != s.Request.Limits.Currency {
 		return text, q, agent.ErrUnavailable
@@ -325,9 +340,9 @@ func (a *ownIntakeApplication) checkExecution(ctx context.Context, in agent.Mode
 	if err != nil {
 		return err
 	}
-	if !matchesOwnIntakeSnapshot(e.frozen, id, in.Binding.ContextID) || in.Binding != e.input.binding ||
+	if in.Binding != e.input.binding ||
 		in.AgentID != agentconfig.OwnIntakeAgentID || in.AgentVersion != agentconfig.OwnIntakeAgentVersion ||
-		in.PolicyVersion != agentconfig.OwnIntakePolicyVersion || in.PromptVersion != agentconfig.OwnIntakePromptVersion ||
+		in.PolicyVersion != agentconfig.OwnIntakePolicyVersion || in.PromptVersion != e.frozen.Request.PromptVersion ||
 		in.ConfigurationSnapshotRef != ownIntakeRef(e.frozen) || in.ModeSnapshotRef != e.frozen.Request.ModeSnapshotRef || len(in.History) != 0 {
 		return agent.ErrConflict
 	}
@@ -338,11 +353,18 @@ func (a *ownIntakeApplication) checkExecution(ctx context.Context, in agent.Mode
 	if mode.Mode != agent.ModeDefault && mode.Mode != agent.ModeReadOnly {
 		return agent.ErrManualReviewRequired
 	}
+	// No other route or policy lookup after the current card is checked.
+	if !a.matchesExecution(ctx, e, id, in.Binding.ContextID) {
+		return agent.ErrConflict
+	}
+	if e.input.proposal != nil && !a.proposals.proposals.allowSend(ctx, *e.input.proposal) {
+		return agent.ErrUnavailable
+	}
 	return nil
 }
 
 func modelIntakeQuote(q aicapability.TextQuote) agent.Quote {
-	return agent.Quote{Known: true, Reference: q.InputHash, Tokens: q.MaximumTokens, CostMicros: q.MaximumCostMicros, Currency: q.Currency}
+	return agent.Quote{Known: true, UsageOnly: q.BillingMode == aicapability.ModelUsageOnly, Reference: q.InputHash, Tokens: q.MaximumTokens, CostMicros: q.MaximumCostMicros, Currency: q.Currency}
 }
 
 func (a *ownIntakeApplication) Quote(ctx context.Context, in agent.ModelInput) (agent.Quote, error) {
@@ -364,7 +386,7 @@ func (a *ownIntakeApplication) Decide(ctx context.Context, in agent.ModelInput) 
 	r := agent.ModelResult{InvocationID: in.InvocationID}
 	upper, err := a.Quote(ctx, in)
 	if err != nil || upper != in.UpperBound {
-		r.Usage = agent.ObservedUsage{Known: true, Currency: in.UpperBound.Currency}
+		r.Usage = agent.ObservedUsage{Known: true, Currency: in.UpperBound.Currency, UsageOnly: in.UpperBound.UsageOnly}
 		return r, agent.ErrModelNotDispatched
 	}
 	e := ctx.Value(ownIntakeExecutionKey{}).(ownIntakeExecution)
@@ -373,24 +395,41 @@ func (a *ownIntakeApplication) Decide(ctx context.Context, in agent.ModelInput) 
 		return r, err
 	}
 	text.InvocationID = in.InvocationID
+	var proposalIssue error
 	out, err := a.executor.GenerateWithGate(ctx, text, q, func(raw string) error {
+		if e.input.proposal != nil {
+			_, proposalIssue = decodeProposalVersion([]byte(raw), e.input.proposal.Materials, e.frozen.ExecutionModelProfile, e.frozen.Digest)
+			return proposalIssue
+		}
 		_, err := intake.Decode([]byte(raw), e.input.input)
 		return err
 	}, func(ctx context.Context) (func(), error) { return nil, a.checkExecution(ctx, in, e) })
+
 	if errors.Is(err, governed.ErrNotDispatched) {
-		r.Usage = agent.ObservedUsage{Known: true, Currency: q.Currency}
+		r.Usage = agent.ObservedUsage{Known: true, Currency: q.Currency, UsageOnly: upper.UsageOnly}
 		return r, agent.ErrModelNotDispatched
 	}
 	invalid := errors.Is(err, governed.ErrObservedInvalidSettled) && out.Usage.Known
 	if err != nil && !invalid {
 		return r, err
 	}
-	cost, err := text.Profile.CostFor(int64(out.Usage.PromptTokens), int64(out.Usage.CompletionTokens))
+	var cost int64
+	err = nil
+	if !upper.UsageOnly {
+		cost, err = text.Profile.CostFor(int64(out.Usage.PromptTokens), int64(out.Usage.CompletionTokens))
+	}
 	if err != nil || !out.Usage.Known {
 		return r, governed.ErrOutcomeUnknown
 	}
-	r.Usage = agent.ObservedUsage{Known: true, Tokens: int64(out.Usage.TotalTokens), CostMicros: cost, Currency: q.Currency}
+	r.Usage = agent.ObservedUsage{Known: true, UsageOnly: upper.UsageOnly, Tokens: int64(out.Usage.TotalTokens), CostMicros: cost, Currency: q.Currency}
 	if invalid {
+		if e.input.proposal != nil {
+			if proposalIssue == nil {
+				proposalIssue = intake.ValidationIssue{Field: "candidate", Code: "provider_response"}
+			}
+			r.Action.Unresolved = []string{intake.IssueToken(proposalIssue)}
+			return r, agent.ErrModelInvalidOutput
+		}
 		_, validationErr := intake.Decode([]byte(out.Content), e.input.input)
 		r.Action.Unresolved = []string{intake.IssueToken(validationErr)}
 		return r, agent.ErrModelInvalidOutput
@@ -399,7 +438,7 @@ func (a *ownIntakeApplication) Decide(ctx context.Context, in agent.ModelInput) 
 	if err != nil {
 		return r, err
 	}
-	r.Action = agent.Action{Kind: "propose", DomainProposal: &agent.DomainProposal{Kind: intake.Schema, Payload: payload}}
+	r.Action = agent.Action{Kind: "propose", DomainProposal: &agent.DomainProposal{Kind: a.proposalKind(), Payload: payload}}
 	return r, nil
 }
 
@@ -409,13 +448,16 @@ type ownIntakeProposal struct {
 
 func (a *ownIntakeApplication) validatedReceipt(ctx context.Context, s agentconfig.Snapshot, p agent.DomainProposal, history []agent.Observation) (ownIntakeProposal, error) {
 	var out ownIntakeProposal
-	if p.Kind != intake.Schema || json.Unmarshal(p.Payload, &out) != nil || out.ConfigurationDigest != s.Digest || len(history) != 1 ||
+	if p.Kind != a.proposalKind() || json.Unmarshal(p.Payload, &out) != nil || out.ConfigurationDigest != s.Digest || len(history) != 1 ||
 		history[0].InvocationID != out.InvocationID || history[0].ObservedUsage == nil || !history[0].ObservedUsage.Known {
 		return out, agent.ErrInvalid
 	}
 	f, ok, err := a.receipts.FindInvocation(ctx, s.Scope.OrganizationID, s.MemberID, out.InvocationID, out.InputHash)
 	if err != nil {
 		return out, err
+	}
+	if a.proposals != nil && (f.BillingMode != aicapability.ModelUsageOnly || !f.UsageKnown || f.ConfigurationVersion != s.ExecutionModelProfile.RoutingPolicyVersion || f.CredentialReference != s.ExecutionModelProfile.CredentialVersion || f.PromptVersion != s.Request.PromptVersion || f.PromptKey != s.ExecutionModelProfile.OutputSchemaVersion || f.RoutingKey != s.ExecutionModelProfile.ClientName || f.ModelID != s.ExecutionModelProfile.ModelID) {
+		return out, agent.ErrConflict
 	}
 	if !ok || f.UserID != s.Scope.ActorID || f.Operation != aicapability.OperationOwnProductIntake || f.AgentRunID != out.RunID ||
 		f.Outcome != aicapability.InvocationSucceeded || f.OutputHash != intakeDigest([]byte(out.Output)) {
@@ -433,7 +475,11 @@ func (a *ownIntakeApplication) ValidateDomain(ctx context.Context, r agent.Reque
 	if err != nil {
 		return agent.Validation{}, err
 	}
-	_, err = intake.Decode([]byte(out.Output), e.input.input)
+	if e.input.proposal != nil {
+		_, err = decodeProposalVersion([]byte(out.Output), e.input.proposal.Materials, e.frozen.ExecutionModelProfile, e.frozen.Digest)
+	} else {
+		_, err = intake.Decode([]byte(out.Output), e.input.input)
+	}
 	return agent.Validation{PolicyVersion: r.PolicyVersion, Valid: err == nil}, err
 }
 

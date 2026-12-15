@@ -23,8 +23,14 @@ func OwnIntakeSubject() ResolvedModeSubject {
 }
 
 func OwnIntakeRequest(r agent.Request) bool {
+	return r.Binding.OwnProductIntake.EvidenceSHA256 == "" && intakeRequest(r, OwnIntakePromptVersion)
+}
+func IntakeProposalRequest(r agent.Request) bool {
+	return r.Binding.OwnProductIntake.EvidenceSHA256 != "" && (intakeRequest(r, aicapability.IntakeProposalPrompt) || intakeRequest(r, aicapability.IntakeProposalPromptV2))
+}
+func intakeRequest(r agent.Request, prompt string) bool {
 	return r.Binding.ContextKind == agent.OwnProductIntakeContextKind && r.Binding.Valid() && r.Binding.ContextID == r.Key &&
-		r.PolicyVersion == OwnIntakePolicyVersion && r.PromptVersion == OwnIntakePromptVersion && r.Limits.ModelCalls == 1 &&
+		r.PolicyVersion == OwnIntakePolicyVersion && r.PromptVersion == prompt && r.Limits.ModelCalls == 1 &&
 		r.ContentSelection.Absent() && r.SkillVersionRef.Absent() && r.WorkbenchContextRef.Absent() && !r.ManualReviewOnly && r.GoalSummary == ""
 }
 

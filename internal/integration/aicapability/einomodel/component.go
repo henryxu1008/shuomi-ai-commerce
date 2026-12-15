@@ -26,6 +26,7 @@ import (
 	qwen "github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	jsonschema "github.com/eino-contrib/jsonschema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/googleinteractions"
@@ -128,7 +129,15 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 				MaxTokens: &maxTokens, HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false}})
 		}
 		if cfg.AdapterPolicyVersion == aicapability.SingleImageMiniAdapterPolicy || cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy || cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
-			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{
+			var format *openaimodel.ChatCompletionResponseFormat
+			if guard.cfg.chatImages != nil && guard.cfg.chatImages.proposalSchema != "" {
+				var spec jsonschema.Schema
+				if cfg.AdapterPolicyVersion != aicapability.ChatImageAdapterPolicy || !guard.cfg.UsageOnly || guard.cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || json.Unmarshal([]byte(guard.cfg.chatImages.proposalSchema), &spec) != nil {
+					return nil, ErrInvalid
+				}
+				format = &openaimodel.ChatCompletionResponseFormat{Type: openaimodel.ChatCompletionResponseFormatTypeJSONSchema, JSONSchema: &openaimodel.ChatCompletionResponseFormatJSONSchema{Name: "own_intake_proposal", Strict: true, JSONSchema: &spec}}
+			}
+			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{ResponseFormat: format,
 				APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID,
 				MaxCompletionTokens: &maxTokens, ReasoningEffort: openaimodel.ReasoningEffortLevel("none"),
 				HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false, "service_tier": "default"},
@@ -347,8 +356,9 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		cfg.chatImages = &frozen
 	} else if cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy {
 		if cfg.chatImages == nil || cfg.SingleImage != nil || cfg.visionText != nil || cfg.Endpoint != TitlePilotOpenAIEndpoint ||
-			cfg.UsageOnly || cfg.BillingUsageVersion != "openai-text-v1" || cfg.chatImages.System == "" || cfg.chatImages.Prompt == "" ||
-			!aicapability.ValidMultiImageInput(cfg.chatImages.Operation, cfg.chatImages.Images) {
+			cfg.BillingUsageVersion != "openai-text-v1" || cfg.chatImages.System == "" || cfg.chatImages.Prompt == "" ||
+			cfg.UsageOnly && (cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || !aicapability.ValidChatImages(cfg.chatImages.Images)) ||
+			!cfg.UsageOnly && !aicapability.ValidMultiImageInput(cfg.chatImages.Operation, cfg.chatImages.Images) {
 			return nil, ErrInvalid
 		}
 		frozen := *cfg.chatImages

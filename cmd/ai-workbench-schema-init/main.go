@@ -26,6 +26,7 @@ func main() {
 	chatTurnsOnly := flag.Bool("chat-turn-only", false, "install or advance the recognized Chat Turn schema; retain existing requests")
 	delivery := flag.Bool("message-delivery-only", false, "enable delivery repair on installed message listings")
 	messageListingsOnly := flag.Bool("message-listings-only", false, "prepare message listing bindings and stages in the approved Workbench database")
+	ownDraftsOnly := flag.Bool("own-intake-drafts-only", false, "prepare only Chat new product proposal drafts in the approved Workbench database")
 	ownIntakeOnly := flag.Bool("own-intake-only", false, "prepare Chat own-product intake in the approved Workbench database")
 	projectStepsOnly := flag.Bool("project-steps-only", false, "prepare project step bindings and sealed proposals")
 	imageTasksOnly := flag.Bool("image-tasks-only", false, "install the product image task extension on the approved Workbench database")
@@ -35,7 +36,7 @@ func main() {
 	expectedPort := flag.Int("expected-server-port", 0, "explicit approved PostgreSQL server port")
 	flag.Parse()
 	selected := 0
-	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *delivery, *messageListingsOnly, *ownIntakeOnly, *imageTasksOnly, *editPermissions != ""} {
+	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *delivery, *messageListingsOnly, *ownIntakeOnly, *ownDraftsOnly, *imageTasksOnly, *editPermissions != ""} {
 		if enabled {
 			selected++
 		}
@@ -90,6 +91,15 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("Project step schema ready")
+		return
+	}
+	if *ownDraftsOnly {
+		target := store.ChatTurnTarget{Database: *expectedDB, Address: *expectedAddress, Port: *expectedPort}
+		if err := store.PrepareOwnDrafts(ctx, db, *role, target); err != nil {
+			fmt.Fprintln(os.Stderr, "Chat new product draft schema not installed")
+			os.Exit(1)
+		}
+		fmt.Println("Selected Chat new product draft schema verified")
 		return
 	}
 	if *ownIntakeOnly {

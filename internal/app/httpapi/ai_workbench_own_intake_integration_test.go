@@ -35,7 +35,7 @@ import (
 var fixtureLocation = shopify.InventoryLocation{ID: "gid://shopify/Location/72", Name: "Second site", City: "London"}
 
 func isChatOwnIntakeFixture(t *testing.T) bool {
-	return strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake/") || strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake-inventory/")
+	return strings.Contains(t.Name(), "/own-proposal/") || strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake/") || strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake-inventory/")
 }
 
 func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *httptest.Server, fixture *titleToShopifyFixture) {
@@ -118,6 +118,10 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		{Hash: picture.Hash, Bytes: picture.Bytes, URL: picture.URL}, {Hash: variantPic.Hash, Bytes: variantPic.Bytes, URL: variantPic.URL},
 		{Hash: detailPic.Hash, Bytes: detailPic.Bytes, URL: detailPic.URL},
 	}}
+	if strings.Contains(t.Name(), "/own-proposal/") {
+		checkProposalHTTP(t, chat, fixture, media, path, call, input)
+		return
+	}
 	wrong := input
 	wrong.Images = wrong.Images[:1]
 	require.JSONEq(t, `{"code":"INVALID_REQUEST","commandAccepted":false}`,

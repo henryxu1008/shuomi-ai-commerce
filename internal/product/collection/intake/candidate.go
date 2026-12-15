@@ -214,14 +214,35 @@ func matchesNumber(pattern *regexp.Regexp, evidence string, value float64) bool 
 	return false
 }
 
+func evidenceBoundary(b byte) bool {
+	return !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '_')
+}
+
+// EvidenceSpan avoids splitting a SKU or a UTF-8 rune at the quote limit.
+// A longer unbroken token stays visible, but cannot qualify as a bounded quote.
+func EvidenceSpan(value string) int {
+	n := min(512, len(value))
+	for n < len(value) && !utf8.RuneStart(value[n]) {
+		n--
+	}
+	if n < len(value) && !evidenceBoundary(value[n]) {
+		for n > 0 && !evidenceBoundary(value[n-1]) {
+			n--
+		}
+		if n == 0 {
+			for n < len(value) && !evidenceBoundary(value[n]) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 func containsValue(source, value string) bool {
 	// ASCII SKU/size fragments must be complete tokens. CJK evidence may
 	// naturally omit whitespace around a colour or other literal.
 	if strings.IndexFunc(value, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
 		return strings.Contains(source, value)
-	}
-	boundary := func(b byte) bool {
-		return !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' || b == '_')
 	}
 	for off := 0; off < len(source); {
 		i := strings.Index(source[off:], value)
@@ -230,7 +251,7 @@ func containsValue(source, value string) bool {
 		}
 		i += off
 		end := i + len(value)
-		if (i == 0 || boundary(source[i-1])) && (end == len(source) || boundary(source[end])) {
+		if (i == 0 || evidenceBoundary(source[i-1])) && (end == len(source) || evidenceBoundary(source[end])) {
 			return true
 		}
 		off = i + 1

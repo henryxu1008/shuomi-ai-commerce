@@ -16,14 +16,14 @@ type ValidationIssue struct {
 func (e ValidationIssue) Error() string { return ErrInvalid.Error() + ": " + e.Field + ": " + e.Code }
 func (e ValidationIssue) Unwrap() error { return ErrInvalid }
 
-var issueField = regexp.MustCompile(`^(candidate|title|description|brand|attributes|questions|rows|rows\[([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\]\.(attributes|evidence|sku|price|stock|image))$`)
+var issueField = regexp.MustCompile(`^(candidate|title|description|brand|attributes|questions|gaps|rows|rows\[([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\]\.(attributes|evidence|sku|price|stock|image))$`)
 
 func (e ValidationIssue) valid() bool {
 	if !issueField.MatchString(e.Field) {
 		return false
 	}
 	switch e.Code {
-	case "invalid_json", "invalid_schema", "invalid_value", "empty_candidate", "source_evidence", "duplicate_variant", "duplicate_sku", "price_evidence", "stock_evidence", "image_reference":
+	case "invalid_json", "invalid_schema", "provider_response", "invalid_value", "empty_candidate", "source_evidence", "duplicate_variant", "duplicate_sku", "price_evidence", "stock_evidence", "image_reference":
 		return true
 	}
 	return false

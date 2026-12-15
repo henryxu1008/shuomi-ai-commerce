@@ -557,10 +557,16 @@ func validateUsage(record aicapability.InvocationRecord) error {
 	return nil
 }
 
+func ownedIntakeProposal(record aicapability.InvocationRecord) bool {
+	return record.Operation == aicapability.OperationOwnProductIntake && record.BillingMode == aicapability.ModelUsageOnly &&
+		record.AgentRunID != "" && record.BusinessTaskID == "" && record.Capability == aicapability.CapabilityProductEnrichText &&
+		record.ProviderID == "openai" && record.ModelID == aicapability.SingleImageMiniModel && record.PolicyVersion == "openai-text-v1" &&
+		aicapability.IsIntakeVersion(record.PromptVersion, record.PromptKey)
+}
 func validateOwnedUsage(record aicapability.InvocationRecord) error {
 	if record.OfficialTariff != (aicapability.OfficialModelTariff{}) || record.Currency != "" || record.EstimatedCostKnown || record.EstimatedCostMicros != 0 ||
 		record.ProviderRejectionProof != nil || record.ImageCount != 0 || !validPricedTextOperationIdentity(record) ||
-		aicapability.VisionTextOperation(record.Operation) || !aicapability.ValidOwnedTextUsageMapping(record.PolicyVersion) ||
+		aicapability.VisionTextOperation(record.Operation) && !ownedIntakeProposal(record) || !aicapability.ValidOwnedTextUsageMapping(record.PolicyVersion) ||
 		!strings.HasPrefix(record.RoutingKey, "um-") || record.CredentialReference == "" || record.ConfigurationVersion == "" ||
 		record.MaximumPromptTokens < 1 || record.MaximumCompletionTokens < 1 || record.StartedAt.IsZero() {
 		return fmt.Errorf("invalid owned model invocation")
@@ -586,6 +592,9 @@ func validateOwnedUsage(record aicapability.InvocationRecord) error {
 }
 
 func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool {
+	if aicapability.HasIntakeVersion(record.PromptVersion, record.PromptKey) {
+		return ownedIntakeProposal(record)
+	}
 	if record.IsDirectStoreRouteDecision() || validPlatformProbeIdentity(record) {
 		return true
 	}
@@ -616,6 +625,9 @@ func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool
 		return record.ModelID == aicapability.SingleImageMiniModel &&
 			tariff.Channel == "openai-direct" && tariff.UsageVersion == "openai-text-v1"
 	case aicapability.OperationOwnProductIntake:
+		if record.BillingMode == aicapability.ModelUsageOnly {
+			return ownedIntakeProposal(record)
+		}
 		return record.AgentRunID != "" && record.Capability == aicapability.CapabilityProductEnrichText && record.OfficialTariff.MatchesWireModel(record.ModelID)
 	case aicapability.OperationAIWorkbenchChatImages:
 		return record.AgentRunID == "" && record.BusinessTaskID == "" &&

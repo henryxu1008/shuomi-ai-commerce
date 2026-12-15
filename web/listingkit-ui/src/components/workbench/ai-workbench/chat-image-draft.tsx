@@ -55,7 +55,7 @@ function readDraft(id:string) {
   });
 }
 
-function base64(blob:Blob):Promise<string>{
+export function base64(blob:Blob):Promise<string>{
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onerror=()=>reject(reader.error);
@@ -216,7 +216,7 @@ export function useChatImageDraft(scope:AIScope,member:string,entry:string,enabl
     add,paste,drop,handoff,send,retrySave:()=>{if(buffered)void edit(buffered.pictures)},remove:(index:number)=>void edit(pictures.filter((_,n)=>index!==n))};
 }
 
-function ImagePreview({blob,index,onRemove}:{blob:Blob;index:number;onRemove?:()=>void}){
+export function ImagePreview({blob,index,onRemove}:{blob:Blob;index:number;onRemove?:()=>void}){
   const [source,setSource]=useState("");
   useEffect(()=>{let active=true;
     const url=URL.createObjectURL(blob);

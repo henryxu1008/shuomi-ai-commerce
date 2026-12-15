@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"net"
 	"slices"
@@ -18,6 +19,7 @@ import (
 // AIWorkbenchConfig uses the Product Agent's logical database with its own
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
+	OwnIntakeTrial             *aiworkbench.OwnIntakeTrial     `json:"ownIntakeTrial,omitempty"`
 	ChatImageTextPolicies      map[string]governed.RoutePolicy `json:"chatImageTextPolicies,omitempty"`
 	ChatImageStorage           *KnowledgeStorageConfig         `json:"chatImageStorage,omitempty"`
 	PublicWebSearch            bool                            `json:"publicWebSearch,omitempty"`
@@ -44,6 +46,11 @@ type AIWorkbenchConfig struct {
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
+	}
+
+	// This review candidate does not include the isolated content/image runtime prerequisite.
+	if w.OwnIntakeTrial != nil {
+		return errors.New("Chat new product trial is not enabled in this build")
 	}
 	if choice := w.StoreRouteChoice; choice != nil {
 		if !w.Enabled || w.ConversationOnly || cfg.ProductAgent == nil || !choice.Valid() ||

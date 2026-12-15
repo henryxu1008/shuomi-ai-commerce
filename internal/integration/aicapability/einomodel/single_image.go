@@ -11,6 +11,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"reflect"
 	"unicode/utf8"
 
 	"github.com/cloudwego/eino/components/model"
@@ -83,6 +84,7 @@ func singleFramePNG(raw []byte) bool {
 type boundVisionText struct{ System, Prompt string }
 
 type chatImageRequest struct {
+	proposalSchema string
 	Operation      aicapability.Operation
 	Images         []aicapability.SingleImageInput
 	System, Prompt string
@@ -96,13 +98,14 @@ func validOpenAIImageWire(raw []byte, cfg GuardConfig) bool {
 		return false
 	}
 	var envelope struct {
-		Model           string `json:"model"`
-		ReasoningEffort string `json:"reasoning_effort"`
-		ServiceTier     string `json:"service_tier"`
-		Max             int    `json:"max_completion_tokens"`
-		N               int    `json:"n"`
-		Store           *bool  `json:"store"`
-		Stream          *bool  `json:"stream"`
+		Format          json.RawMessage `json:"response_format"`
+		Model           string          `json:"model"`
+		ReasoningEffort string          `json:"reasoning_effort"`
+		ServiceTier     string          `json:"service_tier"`
+		Max             int             `json:"max_completion_tokens"`
+		N               int             `json:"n"`
+		Store           *bool           `json:"store"`
+		Stream          *bool           `json:"stream"`
 		Messages        []struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
@@ -113,6 +116,14 @@ func validOpenAIImageWire(raw []byte, cfg GuardConfig) bool {
 		envelope.Store == nil || *envelope.Store || envelope.Stream != nil && *envelope.Stream ||
 		envelope.ReasoningEffort != "none" || envelope.ServiceTier != "default" || len(envelope.Messages) != 2 ||
 		envelope.Messages[0].Role != "system" || envelope.Messages[1].Role != "user" {
+		return false
+	}
+	if cfg.chatImages != nil && cfg.chatImages.proposalSchema != "" {
+		var actual, expected any
+		if !cfg.UsageOnly || cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || !decodeClosedImageJSON(envelope.Format, &actual, 16<<10) || json.Unmarshal([]byte(aicapability.IntakeResponseFormat(cfg.chatImages.proposalSchema)), &expected) != nil || !reflect.DeepEqual(actual, expected) {
+			return false
+		}
+	} else if envelope.Format != nil {
 		return false
 	}
 	var system string

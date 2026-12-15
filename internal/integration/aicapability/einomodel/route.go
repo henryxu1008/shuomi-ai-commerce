@@ -259,6 +259,12 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
 	case AdapterOpenAICompatible:
+		if policy.Profile.IntakeProposalProfile() && (r.current == nil || policy.CredentialOwner != "" ||
+			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel ||
+			m.BaseURL != credential.OfficialOpenAIBaseURL || m.Region != "global" ||
+			!ValidRouteProfile(policy.Profile, input.Operation)) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
 		if policy.Profile.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy &&
 			(r.current == nil || owner != credential.PlatformOwner || credential.BailianResponsesBaseURL(m.BaseURL) != m.BaseURL ||
 				m.Provider != credential.BailianResponsesProvider || m.Channel != credential.BailianResponsesChannel ||
@@ -329,6 +335,9 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if aicapability.HasIntakeVersion(p.PromptVersion, p.OutputSchemaVersion) {
+		return operation == aicapability.OperationOwnProductIntake && p.IntakeProposalProfile() && p.EndpointIdentityDigest == EndpointIdentityDigest(TitlePilotOpenAIEndpoint) && credential.IsRegisteredConnection(p.ConnectionID)
+	}
 	if agentconfig.SellingPointFactsAction(p.OutputSchemaVersion) &&
 		(operation != aicapability.OperationProductContentDecision || !agentconfig.ContentSellingPointFactsProfile(p)) {
 		return false
@@ -458,7 +467,7 @@ var _ interface {
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		return credential.IsRegisteredConnection(p.ConnectionID) &&
-			(p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
+			(p.IntakeProposalProfile() || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
 				p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy && p.UsageMappingVersion == "openai-text-v1") &&
 			p.Validate() == nil && ValidRouteShape(p, operation)
 	}
