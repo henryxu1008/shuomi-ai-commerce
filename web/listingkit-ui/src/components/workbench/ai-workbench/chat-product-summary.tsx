@@ -6,7 +6,8 @@ import {useMemo,useState} from "react";
 import {Check,Pencil,Sparkles} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import type {AIScope} from "@/lib/api/ai-workbench";
-import type {OwnIntakeBody} from "@/lib/contracts/ai-workbench";
+import {ChatOwnShopifyPreview} from "./chat-own-shopify-preview";
+import type {OwnIntakeBody,OwnShopifyPreview} from "@/lib/contracts/ai-workbench";
 import type {DraftCopy} from "@/lib/contracts/own-proposal";
 import {openProposal,useChatProposal,type ProposalCard} from "../collections/chat-proposal";
 import {mergeProposal} from "../collections/chat-proposal-model";
@@ -16,14 +17,14 @@ import {ProductReply,type ProductReplySlot} from "./chat-product-reply";
 import {ProductAnswer,variantName,withProductCodes,type Question} from "./chat-product-answer";
 import {activeRows,emptyProduct,missingFields,showSummary,summaryFields,summarySave} from "./chat-product-notes";
 
-export type ReviewedProduct={images:string[];variants:{sku:string;price:string;currency:string;images:string[]}[];auto:boolean};
-type Props={reply?:ProductReplySlot;canList?:boolean;skipPics:boolean;setSkipPics:(v:boolean)=>void;recoverMedia?:boolean;scope:AIScope;message:string;proposal?:ProposalCard;busy:boolean;staged?:StagedPhotos;
+export type ReviewedProduct={confirmation?:OwnShopifyPreview;images:string[];variants:{sku:string;price:string;currency:string;images:string[]}[];auto:boolean};
+type Props={reply?:ProductReplySlot;canList?:boolean;canSubmit?:boolean;suggestedStoreId?:string;skipPics:boolean;setSkipPics:(v:boolean)=>void;recoverMedia?:boolean;scope:AIScope;message:string;proposal?:ProposalCard;busy:boolean;staged?:StagedPhotos;
  mediaKey:string;save:(body:OwnIntakeBody,reviewed?:ReviewedProduct)=>void};
 type Product=DraftCopy["form"];
 const reviewLabels={covered:"已有场景图",unnecessary:"无需补场景图",unsure:"场景图还需确认",photograph:"建议实拍场景图"};
 const money=(v:string)=>Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:20,useGrouping:false});
 
-export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,message,proposal,busy,recoverMedia,staged,mediaKey,save}:Props){
+export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,skipPics,setSkipPics,scope,message,proposal,busy,recoverMedia,staged,mediaKey,save}:Props){
  const [opened]=useState(()=>openProposal(proposal,mediaKey));
  const [form,setForm]=useState(()=>opened?.copy?.form??emptyProduct());
  const [media,setMedia]=useState(()=>opened?.copy?.input.photos??[]);
@@ -31,7 +32,7 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
  const [choosing,setChoosing]=useState(false);
  const [answer,setAnswer]=useState("");
  const unsent=!!answer.trim();
- const [adjust,setAdjust]=useState(false);
+ const [chosen,setChosen]=useState<{id:string;suggestion?:string}>();
  const [expanded,setExpanded]=useState(false);
  const [manual,setManual]=useState(false);
  const [edit,setEdit]=useState<Question>();
@@ -79,14 +80,21 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
  const referenceCount=copy.references.images?.length??0;
  const showSources=expanded||!preview&&(!draft.copy||!!draft.referencesPending||!!staged||recoverMedia||!photos.length||uploading);
  const showNotes=showSources||!draft.copy?.input.notes&&!result&&!entered;
- const status=busy?"正在保存商品…":session.busy?unsent?"正在按你的补充更新商品…":"正在核对商品资料…":preview?"我整理好了，请核对":waiting?"正在整理商品资料":!review?photos.length?"已收到商品资料":"请先添加商品照片":
+ const status=busy?"正在保存商品…":session.busy?unsent?"正在按你的补充更新商品…":"正在核对商品资料…":preview?"商品资料已整理，可继续修改":waiting?"正在整理商品资料":!review?photos.length?"已收到商品资料":"请先添加商品照片":
   missing.length||gaps.length||!photos.length?"再补充一点信息":"请确认商品资料";
  const generated=preview&&withProductCodes(preview,message);
  const ready=generated&&canList&&!!rows.length&&!!generated.commonImages.length&&!gaps.length&&
   !missingFields(generated).length&&!choosing&&!expanded&&!draft.referencesPending;
  const needs=[!product.title.trim()&&"商品名称",(!rows.length||rows.some(r=>!r.price||!r.currency))&&"售价和币种",
   (!rows.length||rows.some(r=>!r.stock))&&"库存（可选）"].filter(Boolean).join("、");
- async function prepareDraft(){
+ const autoPreview=!!(ready&&canSubmit&&proposal);
+ let productBody:OwnIntakeBody|undefined;
+ if(autoPreview&&generated){
+  try{productBody=summarySave({...copy,form:generated})}catch{/* Invalid values remain editable. */}
+ }
+ async function prepareDraft(selection:OwnShopifyPreview|"manual"){
+  const confirmation=selection==="manual"?undefined:selection;
+  if(confirmation&&(!autoPreview||confirmation.revision!==draft.revision||confirmation.messageId!==message))return;
   if(unsent||locked||!ready||!generated||!preview||!result)return;
   setError("");
   try{
@@ -95,7 +103,7 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
    if(!checked)return;
    reply?.close();
    setSkipPics(true);
-   save(checked,{images:checked.images.map(image=>image.url),auto:!adjust,variants:activeRows(generated).map(r=>({
+   save(checked,{confirmation,images:checked.images.map(image=>image.url),auto:!!confirmation,variants:activeRows(generated).map(r=>({
     sku:r.sku,price:r.price,currency:r.currency,images:r.images
    }))});
   }catch(e){setError((e as Error).message)}
@@ -145,6 +153,10 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
      setMedia(prev=>prev.some(p=>p.url===url)?prev:[...prev,{hash,bytes,url}]);
      setForm(prev=>prev.images.includes(url)?prev:{...prev,images:[...prev.images,url],commonImages:[...prev.commonImages,url]});
     }}/>;
+ const editActions=preview&&result&&<>
+    {!choosing&&<Button variant={ready?"outline":"default"} disabled={locked||unsent} onClick={()=>{reply?.close();void session.adopt(summaryFields(result),preview)}}>{ready?"仅采用，继续编辑":"确认采用"}</Button>}
+    <Button size="sm" variant="ghost" disabled={locked||unsent} onClick={()=>{reply?.close();setChoosing(!choosing)}}>{choosing?"返回整份预览":"选择部分内容"}</Button>
+ </>;
  return <section aria-label="商品资料摘要" className="mx-auto grid w-full min-w-0 max-w-2xl gap-2 text-sm [overflow-wrap:anywhere]">
   <h3 className="flex items-center gap-2 font-medium text-primary" aria-live="polite">
    {adopted?<Check size={16} aria-hidden/>:<Sparkles size={16} aria-hidden/>}{status}
@@ -153,6 +165,7 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
    {!!photos.length&&<div className="flex min-w-0 gap-2 overflow-x-auto">
     {photos.map((url,i)=><figure key={url} className="relative w-16 shrink-0 sm:w-20">
      <Image unoptimized src={"/api/image-proxy?url="+encodeURIComponent(url)} alt={"商品图片 "+(i+1)} width={80} height={80} className="aspect-square rounded-lg border bg-white object-contain"/>
+     {preview&&<span className="absolute left-0 top-0 rounded bg-black/65 px-1 text-xs text-white">原图 {copy.input.photos.findIndex(p=>p.url===url)+1}</span>}
      {photoLabel(url)!=="商品图"&&<figcaption className="absolute inset-x-0 bottom-0 max-h-full overflow-auto rounded-b-lg bg-black/65 py-0.5 text-center text-xs text-white">{photoLabel(url)}</figcaption>}
     </figure>)}
    </div>}
@@ -238,11 +251,15 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
     <summary className="cursor-pointer">核对原建议</summary>{session.choices}
   </details>}
   {preview&&!choosing&&!expanded&&<>
-   {needs&&<p>可直接回复{needs}。有自己的商品编码也可以一起发来。</p>}
+   {needs&&!ready&&<p>可直接回复{needs}。有自己的商品编码也可以一起发来。</p>}
    {result?.questions?.map((q,i)=><p key={i}>{q.value}</p>)}
    {ready&&<>
-    <p className="text-xs text-muted-foreground">我会保存商品，{!adjust&&"将以上原图加入图库，"}准备 Shopify 草稿。{rows.some(r=>!r.sku)&&"已为缺少编码的规格预填商品编码。"}库存默认只保存在商品资料中，预览后再确认创建。</p>
-    <label className="flex items-center gap-2 text-xs"><input type="checkbox" disabled={locked} checked={adjust} onChange={e=>setAdjust(e.target.checked)}/>先调整售价、配图或设置 Shopify 首次库存</label>
+    <p className="text-xs text-muted-foreground">{rows.some(r=>!r.sku)&&"已为缺少编码的规格预填商品编码。"}库存默认只保存在商品资料中。</p>
+    {autoPreview&&proposal&&(productBody?<ChatOwnShopifyPreview {...{scope,message}} path={proposal.path} member={proposal.member}
+      storeId={chosen?.suggestion===suggestedStoreId&&chosen?chosen.id:suggestedStoreId}
+      choose={id=>setChosen({id,suggestion:suggestedStoreId})}
+      revision={draft.revision} product={productBody} disabled={locked||unsent} confirm={value=>void prepareDraft(value)}/>:
+      <p role="alert">请先核对商品规格、价格和配图，补充后会自动更新预览。</p>)}
    </>}
    {unsent&&<p role="status">还有商品补充未发送，请先发送或清空内容。</p>}
   </>}
@@ -258,10 +275,14 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
   {error&&<p role="alert">{error}</p>}
   <div className="flex flex-wrap items-center gap-2">
    {preview&&result&&<>
-    {ready&&<Button className="h-auto max-w-full whitespace-normal" disabled={locked||unsent} onClick={()=>void prepareDraft()}>{adjust?"采用并核对 Shopify 资料":"采用商品和原图并预览 Shopify 草稿"}</Button>}
     {!choosing&&!expanded&&draft.request&&draft.available!==false&&<ProductReply text={answer} setText={setAnswer} {...{reply,message,locked}} request={draft.request} title={product.title} submit={session.reply}/>}
-    {!choosing&&<Button variant={ready?"outline":"default"} disabled={locked||unsent} onClick={()=>{reply?.close();void session.adopt(summaryFields(result),preview)}}>{ready?"仅采用，继续编辑":"确认采用"}</Button>}
-    <Button size="sm" variant="ghost" disabled={locked||unsent} onClick={()=>{reply?.close();setChoosing(!choosing)}}>{choosing?"返回整份预览":"选择部分内容"}</Button>
+    {ready?<details className="w-full text-xs">
+     <summary className="w-fit cursor-pointer text-muted-foreground">更多编辑选项</summary>
+     <div className="mt-2 flex flex-wrap gap-2">
+      <Button variant="outline" size="sm" className="h-auto max-w-full whitespace-normal" disabled={locked||unsent} onClick={()=>void prepareDraft("manual")}>保存商品，手动设置 Shopify 售价、配图或首次库存</Button>
+      {editActions}
+     </div>
+    </details>:editActions}
    </>}
    {editable&&<Button disabled={locked||!!question||!!gaps.length||!photos.length||stale||draft.referencesPending} onClick={()=>void confirm()}>保存到我的数据</Button>}
    {proposal&&(!suggestPictures||skipPics)&&!showNotes&&<Button type="button" size="sm" variant="ghost" disabled={locked||unsent} onClick={()=>{reply?.close();setExpanded(true)}}>补充原始资料或图片</Button>}

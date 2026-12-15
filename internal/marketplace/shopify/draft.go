@@ -235,7 +235,23 @@ func buildDraftProduct(snapshot catalog.ProductSnapshot, variants []catalog.Vari
 	return result, nil
 }
 
+// PreviewOwnDraft projects owned photo URLs before the user has chosen to
+// save a product. This result cannot be submitted as a target or an approval.
+func PreviewOwnDraft(snapshot catalog.ProductSnapshot, currency string, prices, urls, variantURLs []string) (Draft, error) {
+	return assembleDraft(Input{Currency: currency, Prices: prices, ImageIDs: urls, VariantImageIDs: variantURLs}, snapshot, currency, func(url string) string { return url })
+}
+
 func BuildDraft(input Input, snapshot catalog.ProductSnapshot, inventory asset.ApprovedAssetInventory, currency string) (Draft, error) {
+	return assembleDraft(input, snapshot, currency, func(id string) string {
+		index := slices.IndexFunc(inventory.Assets, func(item asset.ApprovedAsset) bool { return id == item.ID })
+		if index < 0 || inventory.Assets[index].Role == asset.RoleDesign {
+			return ""
+		}
+		return inventory.Assets[index].URL
+	})
+}
+
+func assembleDraft(input Input, snapshot catalog.ProductSnapshot, currency string, imageURL func(string) string) (Draft, error) {
 	if input.InitialInventory != nil || input.InventoryLocations || currency == "" || input.Currency != currency || len(input.ImageIDs) > MaxDraftImages {
 		return Draft{}, ErrDraft
 	}
@@ -260,12 +276,12 @@ func BuildDraft(input Input, snapshot catalog.ProductSnapshot, inventory asset.A
 	}
 	var included []string
 	for _, id := range input.ImageIDs {
-		index := slices.IndexFunc(inventory.Assets, func(item asset.ApprovedAsset) bool { return id == item.ID })
-		if index < 0 || slices.Contains(included, inventory.Assets[index].URL) || !validDraftImageURL(inventory.Assets[index].URL) || inventory.Assets[index].Role == asset.RoleDesign {
+		url := imageURL(id)
+		if slices.Contains(included, url) || !validDraftImageURL(url) {
 			return Draft{}, ErrDraft
 		}
-		included = append(included, inventory.Assets[index].URL)
-		result.Images = append(result.Images, DraftImage{URL: inventory.Assets[index].URL})
+		included = append(included, url)
+		result.Images = append(result.Images, DraftImage{URL: url})
 	}
 	return result, nil
 }

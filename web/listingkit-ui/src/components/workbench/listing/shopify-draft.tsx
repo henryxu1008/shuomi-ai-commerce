@@ -37,7 +37,7 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled:blocked, reviewed, takeApproval, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled:blocked, reviewed, takeApproval, onConfirmedTarget, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
@@ -47,6 +47,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  chat?:boolean;
  reviewed?:ReviewedProduct;
  takeApproval?:()=>boolean;
+ onConfirmedTarget?:(input:z.infer<typeof shopifyTargetInputSchema>)=>Promise<void>;
  onEdit?:()=>void;
  saved?:boolean;
  imagesAvailable?: boolean;
@@ -71,7 +72,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const selectedDescription = source.adopted ? source.adopted.description : source.product.description;
  const variants = source.product.variants?.length ? source.product.variants : [{sku: "", attributes: []}];
  const variantNames = variants.map((variant, index) => variant.sku || (variants.length === 1 ? "商品" : `规格 ${index + 1}`));
- const [shopifyRules, setShopifyRules] = useState<{request: string; value?: RulesView}>();
+ const [shopifyRules, setShopifyRules] = useState<{request: string; value?: RulesView; storeVersion?:number; organization?:string}>();
  const [editedPrices, setPrices] = useState<string[]>();
  const [images, setImages] = useState<ApprovedImage[]>();
  const [imageRefresh, setImageRefresh] = useState(0);
@@ -106,7 +107,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    sourceId, storeId, expectedRevision: revision, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency: "", prices: [], ...(withStock?{inventoryLocations:true as const}:{})},
   }, controller.signal).then(value => {
    if (controller.signal.aborted) return;
-   if (value.merchant.store_id === storeId) setShopifyRules({request:rulesRequest, value:value.shopify});
+   if (value.merchant.store_id === storeId) setShopifyRules({request:rulesRequest, value:value.shopify,storeVersion:value.merchant.store_version,organization:value.merchant.organization_id});
    else setShopifyRules({request:rulesRequest});
   }).catch(() => {
    if (!controller.signal.aborted) setShopifyRules({request:rulesRequest});
@@ -174,9 +175,11 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const exactOriginals=reviewed&&!ambiguous&&prefill&&uploaded.length>0&&uploaded.length<=SHOPIFY_MAX_DRAFT_IMAGES&&
   uploaded.length===reviewed.images.length&&uploaded.every((image,i)=>image.url===reviewed.images[i])&&
   variants.length===reviewed.variants.length&&variants.every((v,i)=>!!v.sku&&v.sku===reviewed.variants[i].sku);
+ const confirmed=reviewed?.confirmation;
  const automatic=exactOriginals&&reviewed?.auto&&!editedPrices&&!withStock&&!editedImages&&
+   (!confirmed||confirmed.storeId===storeId&&confirmed.storeVersion===currentRules?.storeVersion&&currentRules.organization===scope.organizationId)&&
    reviewed.variants.every((row,i)=>row.currency===currency&&!!prices[i]&&Number(row.price)===Number(prices[i]));
- async function adoptAndPreview(approve:()=>Promise<unknown>|undefined){
+ async function adoptAndPreview(approve:()=>Promise<unknown>|undefined,fromConfirmation=false){
   if(!canSave||!input.success||!exactOriginals||!reviewed||preparing.current||!command||previewOnly)return;
   const controller=new AbortController();
   const {signal}=controller;
@@ -199,7 +202,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
     ...(mapped.some(Boolean)?{variantImageIds:mapped}:{})}});
    if(!target.success)return;
    setVariantImages(mapped);
-   await command.execute("save-target",target.data);
+   if(fromConfirmation&&automatic&&confirmed&&onConfirmedTarget)await onConfirmedTarget(target.data);
+   else await command.execute("save-target",target.data);
   }catch{
    if(!signal.aborted)setImageError(true);
   }finally{

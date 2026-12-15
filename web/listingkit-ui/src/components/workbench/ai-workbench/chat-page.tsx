@@ -141,6 +141,10 @@ function errorText(error: unknown) {
 }
 
 const photoInterrupted="图片或资料的提交结果待核实。请在原商品卡查看进度，再处理未完成的上传。未自动重发。";
+const intakeTooLarge="商品资料已保留，未提交整理。请在原卡片精简文字或减少图片后再试。";
+function rejectedAnalysis(error:unknown){
+ return error instanceof AIWorkbenchError&&error.code==="INVALID_REQUEST"&&error.commandAccepted===false;
+}
 const manualPhotoNotice="当前企业未开放智能整理。已将商品照片留在本条录入中，请核对后手动上传。文字保留在输入框，资料截图未上传。";
 
 export function ChatPage({ mode, conversationId, productReviewAvailable = false, shopifyImagesAvailable = false }: { mode: ChatMode | "detail"; conversationId?: string; productReviewAvailable?: boolean; shopifyImagesAvailable?:boolean }) {
@@ -357,7 +361,10 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
               authorization:JSON.stringify([scope.userId,scope.organizationId,authorizationKey])});
           }catch(cause){
             if(signal.aborted)return;
-            if(progress!=="synced"){
+            if(progress==="synced"&&rejectedAnalysis(cause)){
+              photoHandoff?.stage({conversation:chat,request:intent.key,notice:intakeTooLarge,files:[],
+                authorization:JSON.stringify([scope.userId,scope.organizationId,authorizationKey])});
+            }else if(progress!=="synced"){
               const notice=cause instanceof Error&&cause.message==="duplicate"?"有重复的照片，请移除后再发送。":photoInterrupted;
               stage(progress==="uploading"||progress==="syncing"?opened:undefined,notice);
             }
@@ -1424,7 +1431,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     }catch(e){
       if(controller.signal.aborted)return;
       if(progress==="uploading"||progress==="syncing")photos.setTarget(opened);
-      setPhotoNotice(progress?photoInterrupted:e instanceof Error&&e.message==="duplicate"?
+      setPhotoNotice(progress==="synced"&&rejectedAnalysis(e)?intakeTooLarge:progress?photoInterrupted:e instanceof Error&&e.message==="duplicate"?
         "有重复的照片，请移除重复图片。":"暂时无法核对商品录入，请先查看原会话。");
     }finally{
       if(!controller.signal.aborted){
@@ -1557,6 +1564,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           advance:({message,request},next)=>setProductReply(old=>old?.message===message&&old.request===request?
             next?{message,request:next}:undefined:old),
           close:()=>setProductReply(old=>old?.message===item.ID?undefined:old)}:undefined}
+        canSubmit={!!(listingSubmit&&messageListingAvailable)}
         suggestedStoreId={conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
         publishedItemId={listingVisible?listing?.publishedItemId:undefined}
         savedActions={canChooseSaved&&!item.listingBound&&(canPrepareTitle||canPrepareDescription)?product=>

@@ -112,6 +112,16 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 		writeAIWorkbenchError(c, aiworkbench.ErrConversationArchived)
 		return
 	}
+	if action == "own-intake-shopify-preview" {
+		card := workstore.OwnDraftCard{Scope: scope, Conversation: conversationID, Message: message, Member: identity.EffectiveMemberID}
+		preview, e := a.previewOwnShopify(c, ctx, card)
+		if e != nil {
+			writeAIWorkbenchError(c, messageListingError(e))
+			return
+		}
+		workbenchReply(c, http.StatusOK, preview)
+		return
+	}
 	view, err := a.runOwnIntake(c, ctx, scope, conversationID, message, identity.EffectiveMemberID, action)
 	if errors.Is(err, errOwnIntakeInputRejected) {
 		workbenchReply(c, http.StatusBadRequest, gin.H{"code": "INVALID_REQUEST", "commandAccepted": false})
@@ -126,6 +136,65 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 		view.Scene = a.savedSceneAdvice(ctx, card, view.source)
 	}
 	workbenchReply(c, http.StatusOK, view)
+}
+
+func (a *aiWorkbenchApplication) previewOwnShopify(c *gin.Context, ctx context.Context, card workstore.OwnDraftCard) (gin.H, error) {
+	if a.messageListings == nil || a.scopes.reader.Store == nil {
+		return nil, aiworkbench.ErrNotFound
+	}
+	for _, permission := range []string{authz.PermissionWorkbenchListingRead, authz.PermissionWorkbenchListingManage, authz.PermissionWorkbenchListingSubmit} {
+		checked, err := a.scopeIdentity(ctx, card.Scope, permission)
+		if err != nil {
+			return nil, err
+		}
+		ctx = checked
+	}
+	key, err := workbenchKey(c)
+	var in struct {
+		StoreID  string         `json:"storeId"`
+		Expected int64          `json:"expected"`
+		Product  ownIntakeInput `json:"product"`
+	}
+	if err != nil || workbenchJSONLimit(c, &in, workstore.MaxOwnIntakeBytes) != nil || !acquisitionHTTPUUID(in.StoreID) || in.Expected <= 0 || in.Product.DraftRevision != 0 {
+		return nil, aiworkbench.ErrInvalid
+	}
+	d, err := a.store.OwnDraft(ctx, card)
+	if err != nil {
+		return nil, err
+	}
+	record, err := a.store.ReadOwnIntake(ctx, card.Scope, card.Conversation, card.Message, card.Member)
+	if err != nil {
+		return nil, err
+	}
+	if d.Request == "" || d.Revision != in.Expected || d.SaveHash != "" || record != nil {
+		return nil, aiworkbench.ErrProposalStale
+	}
+	copy, err := draftCopy(d)
+	if err != nil {
+		return nil, err
+	}
+	for _, image := range in.Product.Images {
+		if !slices.Contains(copy.Input.Photos, image) {
+			return nil, aiworkbench.ErrInvalid
+		}
+	}
+	command, err := collectionhttp.ParseMutation(in.Product.Command)
+	if err != nil || command.Product == nil {
+		return nil, aiworkbench.ErrInvalid
+	}
+	if _, err = a.ownIntake.PrepareOwnIntake(ctx, key, command, in.Product.Images); err != nil {
+		return nil, err
+	}
+	store, err := a.scopes.reader.Store(ctx, card.Scope, in.StoreID)
+	if err != nil || store.ID != in.StoreID || store.Platform != "shopify" || store.Version == 0 {
+		return nil, aiworkbench.ErrNotFound
+	}
+	owner := collection.Scope{OrganizationID: card.Scope.OrganizationID, ActorID: card.Scope.ActorID, MemberID: card.Member}
+	draft, err := a.messageListings.supply.PreviewOwnShopify(ctx, owner, in.StoreID, store.Version, card.Message, *command.Product)
+	if err != nil {
+		return nil, err
+	}
+	return gin.H{"storeId": in.StoreID, "storeVersion": store.Version, "messageId": card.Message, "revision": d.Revision, "draft": draft}, nil
 }
 
 func (a *aiWorkbenchApplication) runOwnIntake(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, conversation, message, member, action string) (ownIntakeView, error) {

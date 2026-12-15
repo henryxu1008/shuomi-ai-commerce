@@ -17,7 +17,8 @@ import {
   readSupplyPublicationStatus,readSupplySavedTarget,readSupplySource,readSupplyTargetRecord,readSupplyCommand,readUploadPlan,type SupplyScope,
 } from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
-import {listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
+import {listChatShopifyStores} from "./chat-shopify-stores";
+import type {WorkbenchStore} from "@/lib/api/workbench-stores";
 import type {MessageListingStage,messageListingBind,messageListingView} from "@/lib/contracts/chat-message-listing";
 import type {CollectionItem} from "@/lib/contracts/product-collection";
 import type {shopifyChannelPreview} from "@/lib/contracts/shopify-channel";
@@ -26,10 +27,19 @@ import type {UploadPlanPreview} from "@/lib/contracts/upload-plan";
 import {ShopifyDraftEditor} from "../listing/shopify-draft";
 import {awaitingChannel,ShopifySteps,useShopifyRecheck} from "./shopify-recheck";
 import {ChatShopifyResult} from "./chat-shopify-result";
-import {ShopifyDraftDetails} from "../listing/upload-plan-panel";
+import {ShopifyDraftDetails} from "../listing/shopify-draft-details";
+import type {OwnShopifyPreview} from "@/lib/contracts/ai-workbench";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ResourceDialog} from "../resources/resource-dialog";
 import styles from "./chat-message-listing.module.css";
+
+// Both previews use the same strict schema. Ignore only insignificant decimal zeroes.
+export function sameShopifyDraft(reviewed:OwnShopifyPreview["draft"],actual:OwnShopifyPreview["draft"]){
+  const canonical=(draft:OwnShopifyPreview["draft"])=>JSON.stringify({...draft,variants:draft.variants.map(row=>({
+    ...row,price:row.price.includes(".")?row.price.replace(/0+$/,"").replace(/\.$/,""):row.price
+  }))});
+  return !actual.initialInventory&&!actual.initialInventoryHash&&canonical(reviewed)===canonical(actual);
+}
 
 type View = Extract<z.infer<typeof messageListingView>,{bound:true}>;
 type BindInput = z.infer<typeof messageListingBind>;
@@ -128,6 +138,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const savingTarget = useRef(false);
   const creating=useRef<View|undefined>(undefined);
   const [preparedSource,setPreparedSource]=useState<string>();
+  const [confirmedSource,setConfirmedSource]=useState<{id:string;approval:OwnShopifyPreview}>();
   const appliedOriginals=useRef(false);
   const intakeItemId=intakeProduct?.id;
 
@@ -214,24 +225,27 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     return ()=>{controller.abort();pending.current?.abort();};
   },[read]);
 
-  const startIntake=useEffectEvent((store:string)=>{
+  const startIntake=useEffectEvent((shop:WorkbenchStore)=>{
     if(view!==null||!intakeProduct?.reviewed||busy||!canManage||!intakeProduct.takeStart?.())return;
-    setStoreId(store);
-    bind({itemId:intakeProduct.id,storeId:store});
+    const approval=intakeProduct.reviewed.confirmation;
+    if(approval&&(!canSubmit||approval.messageId!==message||approval.storeId!==shop.id||approval.storeVersion!==shop.version)){
+      setError("店铺或权限已变化，请重新核对。尚未创建 Shopify 草稿。");return;
+    }
+    setStoreId(shop.id);
+    bind({itemId:intakeProduct.id,storeId:shop.id},approval);
   });
   const choosing = view===null;
   useEffect(()=>{
     if (!choosing) return;
     const controller = new AbortController();
-    void listWorkbenchStores({page:1,pageSize:100,status:"active"},scope.organizationId,controller.signal)
-      .then(value=>{
+    void listChatShopifyStores(scope.organizationId,controller.signal)
+      .then(shops=>{
         if(controller.signal.aborted)return;
-        const shops=value.items.filter(store=>store.platform==="shopify");
         setStores(shops);
         const selected=suggestedStoreId?shops.find(store=>store.id===suggestedStoreId):
-          shops.length===1&&value.pagination?.total===value.items.length?shops[0]:undefined;
+          shops.length===1?shops[0]:undefined;
         if(suggestedStoreId&&selected)setStoreId(selected.id);
-        if(selected?.connectionStatus==="connected")startIntake(selected.id);
+        if(selected?.connectionStatus==="connected")startIntake(selected);
       })
       .catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取已授权店铺。");});
     return ()=>controller.abort();
@@ -355,7 +369,6 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     const key=previous?.payload===payload?previous.key:crypto.randomUUID();
     keys.current.set(kind,{payload,key});
     const stage=kind==="draft"||kind==="publish"||kind==="delivery_repair"?kind:undefined;
-    if(kind==="draft"&&view)creating.current=view;
     const value=await requestAIWorkbench({
       route:kind==="bind"?"message-listing-bind":"message-listing-action",
       method:"POST",path:kind==="bind"?path:`${path}/${kind}`,scope,key,signal,body,
@@ -377,25 +390,27 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     }else if(!value.stale)await next?.(value);
   }
 
-  function bind(value:BindInput){
+  function bind(value:BindInput,approval?:OwnShopifyPreview){
     void run(signal=>save("bind",value,signal,async bound=>{
       if(!intakeProduct?.reviewed||!canManage||bound.itemId!==value.itemId||bound.storeId!==value.storeId||
         bound.rechecked||bound.stages?.length||bound.sourceId||bound.draft||bound.channel||bound.targetId||bound.planId||
         bound.selectedProduct.currentVersion!==bound.selectedProduct.boundVersion)return;
-      await transfer(bound,signal);
+      await transfer(bound,signal,approval);
     }));
   }
-  async function transfer(bound:View,signal:AbortSignal){
+  async function transfer(bound:View,signal:AbortSignal,approval?:OwnShopifyPreview){
     const item=await readCollectionItem(scope,bound.itemId,signal);
     const batch=await readCollectionBatch(scope,item.item.batchId,signal);
     if(batch.id!==item.item.batchId||item.item.id!==bound.itemId)throw new Error();
     await save("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[bound.itemId]},signal,async current=>{
       if(intakeProduct?.reviewed&&current.sourceId&&current.itemId===bound.itemId&&current.storeId===bound.storeId&&
-         current.selectedProduct.boundVersion===bound.selectedProduct.boundVersion&&!current.targetId&&!current.planId)
+         current.selectedProduct.boundVersion===bound.selectedProduct.boundVersion&&!current.targetId&&!current.planId){
         setPreparedSource(current.sourceId);
+        if(approval)setConfirmedSource({id:current.sourceId,approval});
+      }
     });
   }
-  async function planDraft(current:View,signal:AbortSignal,advance=false){
+  async function planDraft(current:View,signal:AbortSignal,advance=false,approval?:OwnShopifyPreview){
     if(!canManage||current.stale||!current.preparationId||!current.sourceId||current.planId||current.draft||
        current.channel||current.stages?.includes("plan"))return;
     const preparation=await readSupplyPreparation(scope,current.preparationId,signal);
@@ -404,10 +419,10 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       sourceIds:[current.sourceId],rule:"standard",publicationMode:"platform_draft"},signal,async planned=>{
         if(advance&&planned.sourceId===current.sourceId&&planned.storeId===current.storeId&&planned.targetId===current.targetId&&
           planned.preparationId===current.preparationId&&planned.itemId===current.itemId&&
-          planned.selectedProduct.boundVersion===current.selectedProduct.boundVersion)await previewDraft(planned,signal);
+          planned.selectedProduct.boundVersion===current.selectedProduct.boundVersion)await previewDraft(planned,signal,approval);
       });
   }
-  async function previewDraft(current:View,signal:AbortSignal){
+  async function previewDraft(current:View,signal:AbortSignal,approval?:OwnShopifyPreview){
     if(!canSubmit||!current.planId||!current.sourceId||current.stale||current.draft||current.stages?.includes("draft"))return;
     const plan=await readUploadPlan(scope,current.planId,signal);
     if(plan.id!==current.planId||plan.cancelled||plan.input.storeId!==current.storeId||plan.input.publicationMode!=="platform_draft")throw new Error();
@@ -417,6 +432,16 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     if(result.plan.id!==plan.id||result.plan.revision!==plan.revision||result.items.length!==1||
       line?.item.sourceId!==current.sourceId||line.step!=="upload"||!line.facts.shopifyConfirmation||
       ((current.rechecked||current.targetId)&&line.facts.target.recordId!==current.targetId))throw new Error("unavailable draft");
+    if(approval){
+      if(approval.storeId===current.storeId&&approval.messageId===message&&current.itemId===intakeItemId&&
+         current.targetId&&result.hash&&result.plan.input.storeId===current.storeId&&
+         sameShopifyDraft(approval.draft,line.facts.shopifyConfirmation)){
+        creating.current=current;
+        await save("draft",{planId:plan.id,expectedRevision:plan.revision,previewHash:result.hash,sourceIds:[current.sourceId]},signal);
+        return;
+      }
+      setError("店铺或商品资料与刚才确认的预览不一致，尚未创建 Shopify 草稿。请核对最新内容。");
+    }
     setDraftPreview(result);
   }
   async function continueOriginal(kind:"draft"|"publication",signal:AbortSignal){
@@ -474,8 +499,14 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     priorTargetRevision={view.rechecked ? target?.revision : undefined}
     reviewed={preparedSource===view.sourceId&&canSubmit&&!editingTarget&&!view.rechecked?intakeProduct?.reviewed:undefined}
     takeApproval={()=>{
-      if(appliedOriginals.current||active.current||!canManage||!canSubmit)return false;
+      if(appliedOriginals.current||active.current||!canManage||!canSubmit||
+         (intakeProduct?.reviewed?.confirmation&&confirmedSource?.id!==view.sourceId))return false;
       appliedOriginals.current=true;return true;
+    }}
+    onConfirmedTarget={async body=>{
+      if(!canSubmit||!canManage||!confirmedSource||confirmedSource.id!==view.sourceId||
+         body.sourceId!==view.sourceId||body.storeId!==confirmedSource.approval.storeId)return;
+      await run(signal=>save("target",body,signal,current=>planDraft(current,signal,true,confirmedSource.approval)));
     }}
     command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") return run(signal=>save("target",body,signal,
       preparedSource===view.sourceId&&canSubmit?current=>planDraft(current,signal,true):undefined));}}} disabled={locked}
@@ -602,6 +633,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           <div className="flex flex-wrap gap-2">
           <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
             setDraftPreview(undefined);
+            creating.current=view;
             return save("draft",{planId:draftPreview.plan.id,expectedRevision:draftPreview.plan.revision,previewHash:draftPreview.hash,...(checked.initialInventoryHash?{initialInventoryHash:checked.initialInventoryHash}:{}),sourceIds:[view.sourceId]},signal);
           })}>{checked.initialInventory?"确认创建 Shopify 草稿并设置首次库存":"确认创建草稿"}</Button>
           <Button variant="outline" disabled={busy} onClick={()=>setDraftPreview(undefined)}>返回核对</Button>

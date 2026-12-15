@@ -135,8 +135,12 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 				textKey := "N1" + table.Photos[0][2:]
 				if continuousDraftBrowser(t) {
 					require.Equal(t, "整理成英文商品，用原图准备 Shopify 草稿", table.Text[textKey])
-					if runner.sends == 2 {
-						require.Equal(t, "19.99 美元，库存 100，编码你生成", table.Text["A1"+table.Photos[0][2:]])
+					if runner.sends >= 2 {
+						expected := "19.99 美元，库存 100，编码你生成"
+						if runner.sends == 3 {
+							expected += "\n改成 24.99 美元，原图 1 做主图"
+						}
+						require.Equal(t, expected, table.Text["A1"+table.Photos[0][2:]])
 					} else {
 						require.Len(t, table.Text, 1)
 					}
@@ -151,11 +155,18 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			}
 			output := fmt.Sprintf(`{"title":{"value":"New title","sources":[%q],"text":""},"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":%q,"use":"common","reason":"Use white background","variant":0},{"id":%q,"use":"common","reason":"Context","variant":0},{"id":%q,"use":"skip","reason":"Same angle","variant":0}],"questions":[],"gaps":[]}`, table.Photos[0], table.Photos[0], table.Photos[1], table.Photos[2])
 			if proposalToDraftFixture(t) {
-				output = fmt.Sprintf(`{"title":{"value":"Cotton tray","sources":[%[1]q],"text":""},"description":{"value":"Tray with raised rim","sources":[%[2]q],"text":""},"brand":null,"attributes":[],"variants":[{"attributes":[],"sources":[%[3]q],"text":"","sku":"","price":null,"stock":null}],"photos":[{"id":%[1]q,"use":"common","reason":"Front","variant":0},{"id":%[2]q,"use":"common","reason":"Detail","variant":0},{"id":%[3]q,"use":"variant","reason":"Single SKU","variant":1}],"questions":[],"gaps":[]}`, table.Photos[2], table.Photos[0], table.Photos[1])
+				front, detail := table.Photos[2], table.Photos[0]
+				if continuousDraftBrowser(t) && runner.sends == 3 {
+					front, detail = detail, front
+				}
+				output = fmt.Sprintf(`{"title":{"value":"Cotton tray","sources":[%[1]q],"text":""},"description":{"value":"Tray with raised rim","sources":[%[2]q],"text":""},"brand":null,"attributes":[],"variants":[{"attributes":[],"sources":[%[3]q],"text":"","sku":"","price":null,"stock":null}],"photos":[{"id":%[1]q,"use":"common","reason":"Front","variant":0},{"id":%[2]q,"use":"common","reason":"Detail","variant":0},{"id":%[3]q,"use":"variant","reason":"Single SKU","variant":1}],"questions":[],"gaps":[]}`, front, detail, table.Photos[1])
 			}
-			if continuousDraftBrowser(t) && runner.sends == 2 {
+			if continuousDraftBrowser(t) && runner.sends >= 2 {
 				key := "A1" + table.Photos[0][2:]
 				output = strings.Replace(output, `"price":null,"stock":null`, fmt.Sprintf(`"price":{"amount":19.99,"currency":"USD","text":%q},"stock":{"quantity":100,"text":%q}`, key, key), 1)
+			}
+			if continuousDraftBrowser(t) && runner.sends == 3 {
+				output = strings.Replace(output, `"amount":19.99`, `"amount":24.99`, 1)
 			}
 			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
 				require.Contains(t, string(body), `"sceneReview"`)
@@ -299,6 +310,26 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		form.Common, form.Single.Images = form.Images[:2], form.Images[2:]
 		raw, err = json.Marshal(form)
 		require.NoError(t, err)
+		item.Title, item.Description, item.Images = form.Title, form.Description, form.Common
+		r := &item.Variants[0]
+		r.Title, r.SourceID, r.Images, r.Attributes = form.Title, form.Single.ID, form.Single.Images, form.Single.Attributes
+		save.Command, err = json.Marshal(collection.Mutation{Action: "create_product", Product: item})
+		require.NoError(t, err)
+		save.Images = []collection.OwnIntakeImage{photos[2], photos[0], photos[1]}
+		preview := func(expected int64, store string, product ownIntakeInput, status int) []byte {
+			return call("POST", path+"/shopify-preview", uuid.NewString(), map[string]any{"expected": expected, "storeId": store, "product": product}, status)
+		}
+		store := fixture.shop.binding.StoreID
+		preview(v.Revision-1, store, save, 409)
+		preview(v.Revision, uuid.NewString(), save, 404)
+		foreign := save
+		foreign.Images = append([]collection.OwnIntakeImage(nil), save.Images...)
+		foreign.Images[0].Hash = strings.Repeat("0", 64)
+		preview(v.Revision, store, foreign, 400)
+		first := preview(v.Revision, store, save, 200)
+		require.JSONEq(t, string(first), string(preview(v.Revision, store, save, 200)))
+		require.Equal(t, v, read().Draft)
+		require.Zero(t, fixture.shop.drafts)
 		selected := []string{"title", "description", "photos", "variants"}
 		accepted := post(uuid.NewString(), proposalCommand{Kind: "adopt", Input: cmd.Input, Expected: v.Revision, Form: raw, Select: &proposalSelection{Digest: v.Proposal.Digest, Fields: selected}}, 200)
 		require.ElementsMatch(t, selected, accepted.Adopted)
@@ -307,12 +338,6 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		form.Single.SKU, form.Single.Price, form.Single.Currency, form.Single.Stock = "TRAY-01", "9.90", "USD", "100"
 		raw, err = json.Marshal(form)
 		require.NoError(t, err)
-		item.Title, item.Description, item.Images = form.Title, form.Description, form.Common
-		r := &item.Variants[0]
-		r.Title, r.SourceID, r.Images, r.Attributes = form.Title, form.Single.ID, form.Single.Images, form.Single.Attributes
-		save.Command, err = json.Marshal(collection.Mutation{Action: "create_product", Product: item})
-		require.NoError(t, err)
-		save.Images = []collection.OwnIntakeImage{photos[2], photos[0], photos[1]}
 		save.DraftRevision = post(uuid.NewString(), proposalCommand{Kind: "edit", Expected: accepted.Revision, Input: cmd.Input, Form: raw, Save: &save}, 200).Revision
 		require.Equal(t, 1, runner.sends)
 		require.Zero(t, fixture.shop.drafts)

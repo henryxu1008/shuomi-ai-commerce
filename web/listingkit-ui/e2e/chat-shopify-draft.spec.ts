@@ -16,16 +16,20 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  const other=await page.request.get(chatPath,{headers:{"X-Expected-Organization-ID":"other","X-Expected-User-ID":"admin"}});
  expect(other.status()).toBe(409);
  await page.setViewportSize({width:1440,height:920});
- let attempts=0,claims=0,card="";
+ let attempts=0,claims=0,card="",adoptions=0,saves=0,bindings=0,previews=0;
  const checks:string[]=[];
  const listingReads:Promise<void>[]=[];
  const receipts=new Map<string,string>();
  const photos=new Map<string,Buffer>();
  // Only synthetic navigation data and the thumbnail host are supplied here.
  // All business requests go through the signed session and the Next route.
- page.on("response",async response=>{
-   const req=response.request(), path=new URL(response.url()).pathname;
-   if(!response.ok())return;
+ // Viewport changes and navigation can cancel a read after its headers arrive.
+ // Inspect only completed responses, and finish reading each body before reload.
+ page.on("requestfinished",async req=>{
+   const path=new URL(req.url()).pathname;
+   if(path!=="/api/workbench/collections/media"&&!path.startsWith(chatPath+"/listing/messages/"))return;
+   const response=await req.response();
+   if(!response?.ok())return;
    if(path==="/api/workbench/collections/media" && req.method()==="POST"){
      photos.set((await response.json()).url,req.postDataBuffer()!);
    }
@@ -51,11 +55,15 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
     aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchTitleReadiness:"AVAILABLE",
     organizations:[{id:"B",name:"硕米验证",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage","workbench.supply.read","workbench.supply.manage","workbench.listing.submit"],
     capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
-  if(p==="/api/workbench/stores")return json({items:[{id:store,name:"Isolated Online Store",platform:"shopify",region:"US",externalStoreId:"",recordStatus:"active",serviceStatus:"pending_activation",serviceStartedAt:null,serviceExpiresAt:null,connectionStatus:"connected",version:1,createdAt:date,updatedAt:date}],pagination:{page:1,pageSize:100,total:1}});
+  if(p==="/api/workbench/stores")return json({items:[{id:store,name:"Isolated Online Store",platform:"shopify",region:"US",externalStoreId:"",recordStatus:"active",serviceStatus:"pending_activation",serviceStartedAt:null,serviceExpiresAt:null,connectionStatus:"connected",version:Number(process.env.OWN_INTAKE_STORE_VERSION),createdAt:date,updatedAt:date}],pagination:{page:1,pageSize:100,total:1}});
   if(p.endsWith("/image-questions"))return json({available:true});
   if(p.endsWith("/collections/batches"))return json({items:[],total:0});
   if(!/^\/api\/workbench\/(chat\/conversations|collections|supply-preparations)/.test(p))return json({code:"NOT_FOUND"},404);
   if (p===chatPath+"/own-product-intakes"&&req.method()==="POST")card=req.headers()["idempotency-key"];
+  if(p.endsWith("/shopify-preview"))previews++;
+  if(p.endsWith("/proposal")&&req.postDataJSON().kind==="adopt")adoptions++;
+  if(p===chatPath+"/own-product-intakes/"+card&&req.method()==="POST")saves++;
+  if(p===chatPath+"/listing/messages/"+card&&req.method()==="POST")bindings++;
   if (p.endsWith("/draft"))attempts++;
   if (p.includes("/publications/")&&p.includes("/status/"))checks.push(req.method()+" "+p);
   if (p.endsWith("/proposal")&&req.postDataJSON().kind==="claim")claims++;
@@ -81,6 +89,8 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await expect(btn("确认采用")).toBeVisible({timeout:9000});
  await expect.poll(()=>photos.size).toBe(3);
  expect([...photos.values()]).toEqual(expect.arrayContaining(files.slice(0,3).map(file=>file.buffer)));
+ const sku=continuous?"SM-"+card.slice(0,8).toUpperCase()+"-1":"TRAY-01";
+ let selectedPhoto:string|null=null;
  if(continuous){
    const reply=page.getByRole("textbox",{name:"补充商品资料"});
    await expect(reply).toBeEditable();
@@ -90,14 +100,38 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
    await expect(page.getByText("100",{exact:true})).toBeVisible();
    await expect(page.getByRole("dialog")).toHaveCount(0);
    expect(claims).toBe(2);
+   const proposal=page.getByRole("region",{name:"Shopify 草稿预览"});
+   await expect(proposal).toContainText("19.99");
+   const confirm=btn("确认创建 Shopify 草稿");
+   await expect(confirm).toBeEnabled();
+   await expect(btn("采用商品和原图并预览 Shopify 草稿")).toHaveCount(0);
    await reply.fill("价格再改一下");
-   await expect(btn("采用商品和原图并预览 Shopify 草稿")).toBeDisabled();
+   await expect(confirm).toBeDisabled();
    await btn("返回普通聊天").click();
    await btn("补充或修改商品").click();
    await expect(reply).toHaveValue("价格再改一下");
-   await reply.fill("");
-   await snap("reply");
-   await btn("采用商品和原图并预览 Shopify 草稿").click();
+   await reply.fill("改成 24.99 美元，原图 1 做主图");
+   await btn("发送商品补充").click();
+   await expect(proposal).toContainText("24.99");
+   await expect(proposal).not.toContainText("19.99");
+   await expect(confirm).toBeEnabled();
+   await expect(page.getByRole("cell",{name:"100",exact:true})).toBeVisible();
+   const gallery=proposal.getByRole("link",{name:/^查看图片 \d+$/});
+   await expect(gallery).toHaveCount(3);
+   expect(photos.get((await gallery.nth(0).getAttribute("href"))!)).toEqual(files[0].buffer);
+   selectedPhoto=await gallery.nth(2).getAttribute("href");
+   await expect(proposal.getByAltText(sku+" 配图")).toHaveAttribute("src",selectedPhoto!);
+   await expect(proposal).toContainText("first-draft-b.myshopify.com");
+   expect({attempts,adoptions,saves,bindings,previews,claims}).toEqual({attempts:0,adoptions:0,saves:0,bindings:0,previews:2,claims:3});
+   await page.setViewportSize({width:390,height:920});
+   await confirm.scrollIntoViewIfNeeded();
+   await expect.poll(()=>proposal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+   await expect(confirm).toBeInViewport({ratio:1});
+   await snap("preview-mobile");
+   await page.setViewportSize({width:1440,height:920});
+   await confirm.scrollIntoViewIfNeeded();
+   await snap("preview");
+   await confirm.click();
  }else{
  await btn("确认采用").scrollIntoViewIfNeeded();
  await expect(page.getByRole("complementary",{name:"补图建议"})).toContainText("建议在自然环境中展示");
@@ -152,8 +186,6 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await inline();
  await preview.getByRole("button",{name:"核对 Shopify 草稿资料"}).click();
  await btn("预览草稿").click();
- }
- const sku=continuous?"SM-"+card.slice(0,8).toUpperCase()+"-1":"TRAY-01";
  await expect(btn("确认创建草稿")).toBeEnabled();
  expect(attempts).toBe(0);
  await inline();
@@ -168,13 +200,14 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await expect(gallery).toHaveCount(3);
  const urls=await gallery.evaluateAll(nodes=>nodes.map(node=>(node as HTMLAnchorElement).href));
  expect(urls.sort()).toEqual([...photos.keys()].sort());
- const selectedPhoto=await gallery.nth(2).getAttribute("href");
+ selectedPhoto=await gallery.nth(2).getAttribute("href");
  expect(selectedPhoto).toBeTruthy();
  await expect(preview.getByAltText(sku+" 配图")).toHaveAttribute("src",selectedPhoto!);
  await expect.poll(()=>preview.locator("img").evaluateAll(nodes=>nodes.filter(node=>(node as HTMLImageElement).naturalWidth>0).length)).toBe(4);
  await expect(preview.getByRole("button",{name:"确认创建草稿"})).toBeInViewport({ratio:1});
  await snap("preview");
  await btn("确认创建草稿").click();
+ }
  await expect(preview.getByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible({timeout:30000});
  await preview.getByText("刊登记录",{exact:true}).click({timeout:30000});
  await inline();
@@ -206,5 +239,6 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await expect(page.getByAltText(sku+" 配图")).toHaveAttribute("src",selectedPhoto!);
  await expect(receipt).toBeInViewport();
  await snap("receipt");
- expect(previous).toBeTruthy();expect(attempts).toBe(1);expect(claims).toBe(continuous?2:1);
+ expect(previous).toBeTruthy();expect(attempts).toBe(1);expect(claims).toBe(continuous?3:1);
+ if(continuous)expect({saves,adoptions,bindings,attempts}).toEqual({saves:1,adoptions:1,bindings:1,attempts:1});
 });

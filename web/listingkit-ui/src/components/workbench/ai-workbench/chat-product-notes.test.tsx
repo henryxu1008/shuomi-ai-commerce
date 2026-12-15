@@ -7,12 +7,15 @@ import {newVariantRow} from "../collections/own-product-model";
 import {mergeProposal} from "../collections/chat-proposal-model";
 import type {DraftCopy,DraftView,Proposal} from "@/lib/contracts/own-proposal";
 
-const f=vi.hoisted(()=>({api:vi.fn(),upload:vi.fn()}));
+const f=vi.hoisted(()=>({api:vi.fn(),upload:vi.fn(),stores:vi.fn()}));
 vi.mock("@/lib/api/ai-workbench",async orig=>({...await orig<object>(),requestAIWorkbench:f.api}));
 vi.mock("@/lib/api/product-collection",async orig=>({...await orig<object>(),uploadSourceImage:f.upload}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({registerOrganizationSwitchGuard:()=>()=>{}})}));
 const scope={userId:"a",organizationId:"o"},member="m",conversation=crypto.randomUUID();
 const url="https://media.example.org/test.png",notes="豹纹拖鞋 USD 9.90，库存 0";
+vi.mock("@/lib/api/workbench-stores",async orig=>({...await orig<object>(),listWorkbenchStores:f.stores}));
+const shop={id:crypto.randomUUID(),version:1,platform:"shopify",connectionStatus:"connected",name:"Store"};
+const confirmation={storeId:shop.id,storeVersion:1,messageId:"",revision:2,draft:{shopDomain:"shop.myshopify.com",title:"Plush slippers",currency:"USD",variants:[{sku:"A1",price:"9.90"}],images:[{url}]}};
 const args={scope,member,conversation,signal:new AbortController().signal};
 const photo={hash:"a".repeat(64),url,bytes:1};
 const copy:DraftCopy={references:{},input:{photos:[photo],notes,answers:"",goal:"",style:""},form:{
@@ -23,7 +26,7 @@ const result:Proposal={title:{value:"Plush slippers",quote:"拖鞋"},photos:[{id
 const message=crypto.randomUUID(),proposal={digest:"b".repeat(64),run:"r",invocation:"i",result};
 const view=(draft:DraftView)=>({state:"editing",messageId:message,draft});
 const file=Object.assign(new File(["x"],"x.png",{type:"image/png"}),{arrayBuffer:async()=>new Uint8Array([120]).buffer});
-beforeEach(()=>{localStorage.clear();sessionStorage.clear();vi.clearAllMocks()});
+beforeEach(()=>{localStorage.clear();sessionStorage.clear();vi.clearAllMocks();f.stores.mockResolvedValue({items:[shop],pagination:{total:1,page:1,pageSize:100}})});
 afterEach(cleanup);
 it("revises one untouched proposal from one chat reply, keeping the original and zero stock",async()=>{
  const first={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
@@ -55,30 +58,49 @@ it("never claims changed material on a mismatched reply receipt",async()=>{
  await screen.findByText(/还没有确认本次操作的结果/);
  expect(f.api.mock.calls.map(([v])=>v.body?.kind)).toEqual([undefined,"edit"]);
 });
+it("asks for a shop when more than one is connected and rejects a stale store preview",async()=>{
+ const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
+ const other={...shop,name:"Shop B",id:crypto.randomUUID()};
+ f.stores.mockResolvedValueOnce({items:[shop],pagination:{total:2,pageSize:1,page:1}})
+  .mockResolvedValueOnce({items:[other],pagination:{total:2,pageSize:1,page:2}});
+ f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,storeId:other.id,messageId:message,storeVersion:2});
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ const select=await screen.findByRole("combobox",{name:"目标店铺"});
+ expect(f.api).toHaveBeenCalledTimes(1);
+ fireEvent.change(select,{target:{value:other.id}});
+ await screen.findByText(/暂时无法预览/);
+ expect(f.api.mock.calls[1][0].body.storeId).toBe(other.id);
+ expect(screen.queryByRole("button",{name:"确认创建 Shopify 草稿"})).toBeNull();
+ expect(onListing).not.toHaveBeenCalled();
+});
 it("does not continue from a changed product even when adoption returns its own action key",async()=>{
  const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
- f.api.mockResolvedValueOnce(view(draft)).mockImplementationOnce(async({key,body})=>
+ f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,messageId:message}).mockImplementationOnce(async({key,body})=>
   view({...draft,revision:3,copy:{...copy,form:{...body.form,title:"A different product"}},adopted:body.select.fields,lastAction:key}));
- render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSave/>);
- fireEvent.click(await screen.findByRole("button",{name:"采用商品和原图并预览 Shopify 草稿"}));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"确认创建 Shopify 草稿"}));
  await screen.findByText(/还没有确认本次操作的结果/);
  expect(onListing).not.toHaveBeenCalled();
- expect(f.api.mock.calls.map(([v])=>v.body?.kind)).toEqual([undefined,"adopt"]);
+ expect(f.api.mock.calls.map(([v])=>v.body?.kind)).toEqual([undefined,undefined,"adopt"]);
 });
 it("adopts and saves only the reviewed data before continuing on its own saved item",async()=>{
  const itemId=crypto.randomUUID(),onListing=vi.fn();
  const suggestion={...result,questions:[],variants:result.variants!.map(v=>({...v,sku:undefined}))};
  const draft={revision:2,copy,request:crypto.randomUUID(),proposal:{...proposal,result:suggestion},available:true};
- f.api.mockResolvedValueOnce(view(draft))
+ f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,messageId:message})
   .mockImplementationOnce(async({key,body})=>view({...draft,revision:3,copy:{...copy,form:body.form},adopted:body.select.fields,lastAction:key}))
   .mockImplementationOnce(async({key,body})=>view({...draft,revision:4,copy:{...copy,form:body.form},lastAction:key}))
   .mockResolvedValueOnce({state:"saved",messageId:message,itemId,title:"Plush slippers"});
- render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSave/>);
- fireEvent.click(await screen.findByRole("button",{name:"采用商品和原图并预览 Shopify 草稿"}));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ const create=await screen.findByRole("button",{name:"确认创建 Shopify 草稿"});
+ expect(f.api.mock.calls.map(([v])=>v.route)).toEqual(["own-intake-read","own-intake-shopify-preview"]);
+ expect(f.api.mock.calls[1][0].body).toMatchObject({storeId:shop.id,expected:2});
+ expect(onListing).not.toHaveBeenCalled();
+ fireEvent.click(create);
  await waitFor(()=>expect(onListing).toHaveBeenCalledOnce());
- expect(onListing.mock.calls[0][0]).toMatchObject({id:itemId});
- expect(f.api.mock.calls.map(([v])=>v.body?.kind??v.route)).toEqual(["own-intake-read","adopt","edit","own-intake-save"]);
- expect(f.api.mock.calls[3][0].body).toMatchObject({draftRevision:4,command:{product:{variants:[{sku:expect.stringMatching(/^SM-/),price:9.9,stock:0}]}}});
+ expect(onListing.mock.calls[0][0]).toMatchObject({id:itemId,storeId:shop.id,reviewed:{confirmation:{...confirmation,messageId:message}}});
+ expect(f.api.mock.calls.map(([v])=>v.body?.kind??v.route)).toEqual(["own-intake-read","own-intake-shopify-preview","adopt","edit","own-intake-save"]);
+ expect(f.api.mock.calls[4][0].body).toMatchObject({draftRevision:4,command:{product:{variants:[{sku:expect.stringMatching(/^SM-/),price:9.9,stock:0}]}}});
 });
 it("offers only the just-opened manual card when analysis is unavailable, without sending any media",async()=>{
  let id="";

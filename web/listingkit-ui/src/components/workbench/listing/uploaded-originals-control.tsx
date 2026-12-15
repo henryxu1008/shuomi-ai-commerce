@@ -20,7 +20,7 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
   disabled: boolean;
   onAdopted: () => void;
   takeApproval?:()=>boolean;
-  prepare?: (approve:()=>Promise<unknown>|undefined)=>void;
+  prepare?: (approve:()=>Promise<unknown>|undefined,confirmed?:boolean)=>void;
 }) {
   const context = useWorkbenchContext();
   const [edited, setSelected] = useState<Record<string, SourceImageRole>>();
@@ -65,7 +65,7 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
   const auto=!!(canManage&&selection.success&&available&&images.length&&preselect&&!edited&&prepare&&takeApproval&&
     !disabled&&!command.busy&&command.ready&&!pending&&!command.error);
   const continueApproved=useEffectEvent(()=>{
-    if(auto&&takeApproval?.())prepare?.(approve);
+    if(auto&&takeApproval?.())prepare?.(approve,true);
   });
   useEffect(()=>{
     if(!auto)return;
