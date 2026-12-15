@@ -592,9 +592,26 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 		})
 	}
 	if titleListing == nil && ordinaryReviewID != "" && (testCase == "german" || testCase == "pair" || testCase == "2" || testCase == "description") {
+		chat := workbenchChatBase + "/" + ordinary.Conversation.ID
+		var parallel struct{ Task workbenchTaskView }
+		if testCase == "pair" {
+			var second struct{ ProposalID string }
+			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, scope, "POST", chat+"/messages", uuid.NewString(), string(body), 200), &second))
+			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, scope, "POST", chat+"/proposals/"+second.ProposalID+"/confirm", uuid.NewString(), "", 200), &parallel))
+			require.True(t, parallel.Task.CanReview)
+			require.Contains(t, string(dualTitleHTTP(t, server, scope, "GET", chat, "", "", 200)), "contentSubmissionLinks")
+		}
 		pending := titleCall(t, server, "GET", titleBasePath+"/"+ordinaryReviewID, "admin", "B", "", "", 200)
 		applied := titleApply(t, server, titleDecision(t, server, pending, "accept", "admin", "", 200), uuid.NewString(), 200)
 		require.NotNil(t, applied.Receipt)
+		if testCase == "pair" {
+			proposal, err := app.store.GetProposal(ctx, scope, ordinaryProposalID)
+			require.NoError(t, err)
+			checkInlineReviewLinks(t, dualTitleHTTP(t, server, scope, "GET", chat, "", "", 200), proposal, ordinaryTaskID, ordinaryReviewID)
+			var stale struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, scope, "GET", workbenchTaskBase+"/"+parallel.Task.ID, "", "", 200), &stale))
+			require.False(t, stale.Task.CanReview)
+		}
 		if exact.SellingPointsOnly() || exact.DescriptionOnly() {
 			// A native route may now own this field even if its transport
 			// isn't ready. A general direct route cannot replace it.

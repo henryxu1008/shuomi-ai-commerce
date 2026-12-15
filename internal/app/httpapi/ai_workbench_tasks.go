@@ -361,6 +361,12 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 			}
 		}
 		view.CanReview = projection.CanReview && view.ProductDetailsAvailable && found && agentRunReviewable(run.State)
+		if view.CanReview && task.Kind == aiworkbench.ContentTaskKind && request.Binding.ContextKind == "own_product" {
+			// A historical version is readable, but submission must still target
+			// the same current binding required by performTaskAction.
+			current, err := a.agent.workbenchCurrentBinding(ctx, executionIdentity, request.Binding)
+			view.CanReview = err == nil && current == request.Binding
+		}
 		_, modeErr := a.agent.configuration.CheckRegisteredTextExecutionMode(ctx, agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}, request.ConfigurationSnapshotRef, request.ModeSnapshotRef)
 		if freezeErr != nil || modeErr != nil {
 			view.CanStart = false
