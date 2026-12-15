@@ -443,15 +443,17 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		ProfileDigest  string
 		System         string
 		Prompt         string
-		ModelPurpose   string              `json:",omitempty"`
+
 		TaskBinding    string              `json:",omitempty"`
 		Image          *SingleImageInput   `json:",omitempty"`
 		Images         []SingleImageInput  `json:",omitempty"`
+		ModelPurpose   string              `json:",omitempty"`
 		DecisionFormat json.RawMessage     `json:",omitempty"`
 		ResponseFormat json.RawMessage     `json:",omitempty"`
 		PlainMessages  []PlainReplyMessage `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.ModelPurpose, input.TaskBinding, input.Image, input.Images, json.RawMessage(input.DecisionFormat), nil, nil}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, json.RawMessage(input.DecisionFormat), nil, nil}
+
 	if input.ChatPlainReply {
 		envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
 		envelope.System, envelope.Prompt = "", ""
