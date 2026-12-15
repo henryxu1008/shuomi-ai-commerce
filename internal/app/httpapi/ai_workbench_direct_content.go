@@ -13,6 +13,25 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 )
 
+// Re-read through the same owner as the inline "continue" action. A current
+// product version alone does not prove this conversation authored the copy.
+func (a *aiWorkbenchApplication) validRevisionSource(ctx context.Context, scope *aiworkbench.FrozenScope, input aiworkbench.MessageInput) bool {
+	task, err := a.store.ReadTask(ctx, scope.Owner, input.RevisionTaskID)
+	if err != nil || task.ConversationID != scope.ConversationID {
+		return false
+	}
+	view, err := a.taskView(ctx, scope.Owner, task, true)
+	if err != nil || view.ScopeUnavailable || view.HistoryUnavailable || view.ChatOrigin == nil || view.ChatOrigin.AppliedContent == nil || view.TaskSelection == nil {
+		return false
+	}
+	current := view.ChatOrigin.AppliedContent
+	chosen, ok := input.WorkScope().DirectSelection()
+	original := view.TaskSelection.Parameters
+	return ok && current.Subject == input.TaskSelection.Subject && original.TargetLanguage == chosen.TargetLanguage &&
+		!chosen.SEOKeywords && (!chosen.Title || original.Title) && (!chosen.Description || original.Description) &&
+		(!chosen.SellingPoints || original.SellingPoints && current.SellingPointsCount == chosen.SellingPointsCount)
+}
+
 const directContentGoal = "按已选字段和语言为商品生成待审核的内容。"
 
 func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, input aiworkbench.MessageInput, scope *aiworkbench.FrozenScope, projectStep bool, binding agent.Binding) (aiworkbench.PlanPreparer, error) {
@@ -55,11 +74,19 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}
 	grant, verifying := confirmedChatVerificationFrom(ctx)
-	if selection.SellingPointPosition != 0 {
-		if verifying || projectStep || !input.WorkScope().DirectCopySelection(scope.Scope) || scope.StoreChoice != nil && scope.StoreChoice.Kind != "none" {
+	if input.RevisionTaskID != "" {
+		if verifying || projectStep || scope.Scope.Kind != "general" || scope.Scope.TrialQuoteOnly || scope.StoreChoice != nil && scope.StoreChoice.Kind != "none" {
 			return nil, aiworkbench.ErrInvalid
 		}
 		if _, ok := ctx.Value(contentVerificationMessageKey{}).(string); ok {
+			return nil, aiworkbench.ErrInvalid
+		}
+		if !p.workbench.validRevisionSource(ctx, scope, input) {
+			return nil, &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
+		}
+	}
+	if selection.SellingPointPosition != 0 {
+		if !input.WorkScope().DirectCopySelection(scope.Scope) {
 			return nil, aiworkbench.ErrInvalid
 		}
 		raw, e := a.workbenchCanonicalText(ctx, actor, binding)
@@ -81,6 +108,9 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		if err != nil {
 			return nil, &aiworkbench.MessageNotAcceptedError{Cause: err}
 		}
+	}
+	if input.RevisionTaskID != "" && evidenceVersion != "" {
+		return nil, aiworkbench.ErrProposalStale
 	}
 	confirmedChat := evidenceVersion != "" && selection.SellingPointsOnly()
 	if verifying && (!confirmedChat || projectStep || scope.Scope.Kind != "general" ||

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -69,6 +70,30 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 	if targeted {
 		require.NoError(t, json.Unmarshal(raw, &request))
 		request["requestedSellingPointPosition"] = 2
+		missing, err := json.Marshal(request)
+		require.NoError(t, err)
+		dualTitleHTTP(t, server, owner, "POST", chat+"/messages", uuid.NewString(), string(missing), 400)
+		request["revisionTaskId"] = uuid.NewString()
+		wrong, err := json.Marshal(request)
+		require.NoError(t, err)
+		dualTitleHTTP(t, server, owner, "POST", chat+"/messages", uuid.NewString(), string(wrong), 409)
+		request["revisionTaskId"] = strings.TrimPrefix(taskPath, workbenchTaskBase+"/")
+		other := next
+		other.Parameters.TargetLanguage = "fr-FR"
+		request["taskSelection"] = other
+		foreign, err := json.Marshal(request)
+		require.NoError(t, err)
+		dualTitleHTTP(t, server, owner, "POST", chat+"/messages", uuid.NewString(), string(foreign), 409)
+		request["taskSelection"] = next
+		request["requestedSellingPointPosition"] = nil
+		nullPosition, _ := json.Marshal(request)
+		dualTitleHTTP(t, server, owner, "POST", chat+"/messages", uuid.NewString(), string(nullPosition), 400)
+		request["requestedSellingPointPosition"] = 2
+		create := workbenchCreateFixtureBody(t, server, owner.ActorID, owner.OrganizationID, aiworkbench.ScopeSelection{Kind: "general"}, false)
+		var second struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), create), &second))
+		different, _ := json.Marshal(request)
+		dualTitleHTTP(t, server, owner, "POST", workbenchChatBase+"/"+second.Conversation.ID+"/messages", uuid.NewString(), string(different), 409)
 		raw, err = json.Marshal(request)
 		require.NoError(t, err)
 	}
@@ -130,6 +155,35 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 		require.Equal(t, 2, summary.SellingPointPosition)
 		require.Empty(t, summary.FirstSellingPoint)
 		require.Equal(t, after[1], summary.RevisedSellingPoint)
+	}
+	if route == "direct" && original.Parameters.TargetLanguage == "de-DE" && original.Parameters.Title && original.Parameters.Description {
+		narrow := next
+		narrow.Parameters.SellingPoints = false
+		narrow.Parameters.Description = false
+		revision := workbenchMessageBody{RevisionTaskID: strings.TrimPrefix(taskPath, workbenchTaskBase+"/"), TaskSelection: &narrow, Content: afterApplyText, PrepareProductContent: true, StoreChoice: body.StoreChoice, BudgetVersion: body.BudgetVersion}
+		update, err := json.Marshal(revision)
+		require.NoError(t, err)
+		var second struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), string(update)), &second))
+		require.NotEmpty(t, second.ProposalID)
+		var nextTask struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", chat+"/proposals/"+second.ProposalID+"/confirm", uuid.NewString(), ""), &nextTask))
+		require.True(t, nextTask.Task.CanReview, nextTask.Task.Reason)
+		path := workbenchTaskBase + "/" + nextTask.Task.ID
+		var nextReview struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", path+"/review", uuid.NewString(), ""), &nextReview))
+		p := titleCall(t, server, "GET", titleBasePath+"/"+nextReview.Task.ReviewID, owner.ActorID, owner.OrganizationID, "", "", 200)
+		require.Len(t, p.Content.After, 1)
+		require.Equal(t, applied.Content.After[:1], p.Content.Before)
+		require.Equal(t, "title", p.Content.After[0].Field)
+		accepted := titleDecision(t, server, p, "accept", owner.ActorID, "", 200)
+		got := titleApply(t, server, accepted, uuid.NewString(), 200)
+		require.NotNil(t, got.Receipt)
+		var last struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("GET", path, "", ""), &last))
+		require.NotNil(t, last.Task.ChatOrigin)
+		require.NotNil(t, last.Task.ChatOrigin.AppliedContent)
+		require.Equal(t, got.Receipt.PublicationID, last.Task.ChatOrigin.AppliedContent.Subject.PublicationID)
 	}
 	return fresh.Subject
 }

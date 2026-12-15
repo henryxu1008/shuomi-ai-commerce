@@ -23,3 +23,16 @@ func TestPointRevisionScope(t *testing.T) {
 	s.Title = true
 	require.False(t, s.Valid())
 }
+
+func TestScopedSellingPointsPreserveLiteralCharacters(t *testing.T) {
+	s := reviewproposal.ContentSelection{SellingPoints: true, TargetLanguage: "en-US", SellingPointsCount: 2, SellingPointPosition: 2}
+	base := []string{"A & B", "First"}
+	value, err := ScopedSellingPoints(s, base, `["A \u0026 B","Size \u003c M"]`)
+	require.NoError(t, err)
+	require.Equal(t, `["A & B","Size < M"]`, value)
+	require.Equal(t, "First", base[1])
+	for _, v := range []string{`["Unexpected"]`, `["X","x"]`, `[" ","New"]`, `["X","First"]`, `["X","a & b"]`} {
+		_, err = ScopedSellingPoints(s, base, v)
+		require.Error(t, err)
+	}
+}

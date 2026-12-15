@@ -10,7 +10,7 @@ import (
 
 // A position is one-based. It limits which value in an existing complete
 // list may change, never the quantity to generate or the scope of adoption.
-func validPointList(points []string, count int) bool {
+func ValidRevisionPoints(points []string, count int) bool {
 	if len(points) != count || count <= 0 {
 		return false
 	}
@@ -26,7 +26,7 @@ func validPointList(points []string, count int) bool {
 }
 
 func validPointChange(s reviewproposal.ContentSelection, before, after []string) bool {
-	if !s.Valid() || s.SellingPointPosition == 0 || len(before) != s.SellingPointsCount || !validPointList(after, s.SellingPointsCount) {
+	if !s.Valid() || s.SellingPointPosition == 0 || len(before) != s.SellingPointsCount || !ValidRevisionPoints(after, s.SellingPointsCount) {
 		return false
 	}
 	for i, v := range before {
@@ -51,11 +51,11 @@ func (p *ContentPayload) respectsPosition(values []ContentValue) bool {
 // ScopedSellingPoints runs before a model action becomes a hashed candidate.
 // The caller supplies only a server-authorized, version-bound observation.
 func ScopedSellingPoints(s reviewproposal.ContentSelection, base []string, generated string) (string, error) {
-	if !s.Valid() || s.SellingPointPosition == 0 || !validPointList(base, s.SellingPointsCount) {
+	if !s.Valid() || s.SellingPointPosition == 0 || !ValidRevisionPoints(base, s.SellingPointsCount) {
 		return "", ErrInvalid
 	}
-	points, err := contentArray(generated)
-	if err != nil || !validPointList(points, s.SellingPointsCount) {
+	var points []string
+	if json.Unmarshal([]byte(generated), &points) != nil || !ValidRevisionPoints(points, s.SellingPointsCount) {
 		return "", ErrInvalid
 	}
 	next := append([]string(nil), base...)

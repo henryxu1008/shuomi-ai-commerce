@@ -652,8 +652,22 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.Nil(t, changed.Task.ChatOrigin.AppliedContent)
 		}
 		before, plans := calls.Load(), planningCalls.Load()
+		actor, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+		require.True(t, ok)
+		original, err := app.agent.ownSource(ctx, actor, selected.Subject.ID, nil)
+		require.NoError(t, err)
 		exerciseAppliedCopy(t, server, scope, workbenchChatBase+"/"+ordinary.Conversation.ID, workbenchTaskBase+"/"+ordinaryTaskID, selected, "direct", count)
-		require.Equal(t, before+1, calls.Load())
+		wantCalls := before + 1
+		if testCase == "german" {
+			wantCalls++
+			changed, err := app.agent.ownSource(ctx, actor, selected.Subject.ID, nil)
+			require.NoError(t, err)
+			require.NotEqual(t, original.Effective.Snapshot.Title, changed.Effective.Snapshot.Title)
+			require.Equal(t, original.Effective.Snapshot.Description, changed.Effective.Snapshot.Description)
+			require.Equal(t, original.Effective.Snapshot.DescriptionFormat, changed.Effective.Snapshot.DescriptionFormat)
+			require.Equal(t, original.Effective.Snapshot.SellingPoints, changed.Effective.Snapshot.SellingPoints)
+		}
+		require.Equal(t, wantCalls, calls.Load())
 		require.Equal(t, plans, planningCalls.Load())
 	}
 	if (strings.HasSuffix(t.Name(), "/fixed/0") || titleListing != nil) && ordinaryRun.State.RunID != "" {

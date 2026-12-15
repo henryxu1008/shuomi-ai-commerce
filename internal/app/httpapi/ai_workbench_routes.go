@@ -182,6 +182,12 @@ func workbenchJSONLimit(c *gin.Context, target any, limit int64) error {
 		if json.Unmarshal(raw, &keys) != nil {
 			return aiworkbench.ErrInvalid
 		}
+		if _, present := keys["requestedSellingPointPosition"]; present && message.RequestedSellingPointPosition == nil {
+			return aiworkbench.ErrInvalid
+		}
+		if _, present := keys["revisionTaskId"]; present && !acquisitionHTTPUUID(message.RevisionTaskID) {
+			return aiworkbench.ErrInvalid
+		}
 		if _, present := keys["plainReply"]; present && (len(keys) != 2 || message.PlainReply != aiworkbench.PlainReplyVersion || !message.input().ValidSelection()) {
 			return aiworkbench.ErrInvalid
 		}
@@ -330,6 +336,7 @@ func workbenchReply(c *gin.Context, status int, value any) {
 type workbenchMessageBody struct {
 	PlainReply                    string                           `json:"plainReply,omitempty"`
 	PrepareProductContent         bool                             `json:"prepareProductContent,omitempty"`
+	RevisionTaskID                string                           `json:"revisionTaskId,omitempty"`
 	RequestedSellingPointPosition *int                             `json:"requestedSellingPointPosition,omitempty"`
 	RequestedSellingPointsCount   *int                             `json:"requestedSellingPointsCount,omitempty"`
 	BudgetVersion                 string                           `json:"budgetVersion,omitempty"`
@@ -348,7 +355,7 @@ type workbenchMessageBody struct {
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RevisionTaskID: b.RevisionTaskID, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }

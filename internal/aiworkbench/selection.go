@@ -140,7 +140,7 @@ func (m MessageInput) OwnDescriptionSelection(scope *BusinessScope) bool {
 func (w WorkScope) plannedOwnField(scope *BusinessScope) bool {
 	s := w.TaskSelection
 	return scope != nil && scope.Kind == "general" && !scope.TrialQuoteOnly &&
-		w.DirectContentVersion == "" && w.PlainReply == "" && w.RequestedSellingPointsCount == 0 && w.RequestedSellingPointPosition == 0 &&
+		w.DirectContentVersion == "" && w.PlainReply == "" && w.RequestedSellingPointsCount == 0 && w.RequestedSellingPointPosition == 0 && w.RevisionTaskID == "" &&
 		s != nil && s.Valid() && s.Subject.Kind == "own_product" && s.Parameters.TargetLanguage == "en-US" &&
 		!w.ShortDescriptionPilot && w.OperationID == "" && w.TargetPlatform == "" && len(w.ChatImages) == 0 &&
 		w.TextSkill == nil && w.TemplateID == "" && w.TemplateRevision == "" && w.KnowledgeBaseID == "" &&
@@ -203,7 +203,7 @@ func (m MessageInput) NativeDescriptionRequest() bool {
 }
 
 func (w WorkScope) OnlyPlainReply() bool {
-	return w.PlainReply == PlainReplyVersion && w.DirectContentVersion == "" && w.RequestedSellingPointsCount == 0 && w.RequestedSellingPointPosition == 0 &&
+	return w.PlainReply == PlainReplyVersion && w.DirectContentVersion == "" && w.RequestedSellingPointsCount == 0 && w.RequestedSellingPointPosition == 0 && w.RevisionTaskID == "" &&
 		!w.ProductTaskContext && w.HistoryStartSequence == 0 && !w.ShortDescriptionPilot && w.ChatImages == nil &&
 		w.TextSkill == nil && w.OperationID == "" && w.TargetPlatform == "" && w.TaskSelection == nil && w.TemplateID == "" &&
 		w.TemplateRevision == "" && w.KnowledgeBaseID == "" && w.StoreChoice == nil
@@ -231,6 +231,14 @@ func (c PlanningCommand) PlainReplyCommand() bool {
 }
 
 func (m MessageInput) ValidSelection() bool {
+	if m.RevisionTaskID != "" {
+		id, err := uuid.Parse(m.RevisionTaskID)
+		if err != nil || id.String() != m.RevisionTaskID || !m.WantsDirectContent() || m.PlainReply != "" || m.StoreChoice != nil && m.StoreChoice.Kind != "none" {
+			return false
+		}
+	} else if m.RequestedSellingPointPosition != nil {
+		return false
+	}
 	if m.RequestedSellingPointPosition != nil && (*m.RequestedSellingPointPosition <= 0 || m.RequestedSellingPointsCount == nil || m.PrepareProductContent || m.PlainReply != "" || m.StoreChoice != nil && m.StoreChoice.Kind != "none") {
 		return false
 	}

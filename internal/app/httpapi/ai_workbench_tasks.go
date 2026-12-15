@@ -85,8 +85,8 @@ func (a *aiWorkbenchApplication) contentReturnRoute(ctx context.Context, task ai
 	if !cmd.MatchesDirectContentProposal(p) || aicapability.WorkbenchDirectEvidenceDigest(request.BudgetVersion) != "" {
 		return ""
 	}
-	if p.ContentSelection.DescriptionOnly() {
-		// Direct descriptions have a one-message receipt, without a multi-turn seal.
+	if p.ContentSelection.DescriptionOnly() || p.ContentSelection.TitleOnly() && cmd.WorkScope.RevisionTaskID != "" {
+		// Direct descriptions and scoped title revisions have one-message receipts.
 		f := cmd.FrozenScope
 		if f.Scope.Kind != "general" || f.Scope.TrialQuoteOnly || f.StoreChoice != nil && f.StoreChoice.Kind != "none" ||
 			!f.StoreChoice.Matches(cmd.WorkScope.StoreChoice) || cmd.WorkScope.PlainReply != "" {

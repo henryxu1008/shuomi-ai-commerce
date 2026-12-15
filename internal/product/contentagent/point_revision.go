@@ -13,7 +13,7 @@ func PointRevisionBase(raw json.RawMessage, binding agent.Binding, s reviewpropo
 		return nil, agent.ErrInvalid
 	}
 	observation, err := boundCanonicalEvidence(raw, binding)
-	if err != nil || len(observation.Snapshot.SellingPoints) != s.SellingPointsCount {
+	if err != nil || !review.ValidRevisionPoints(observation.Snapshot.SellingPoints, s.SellingPointsCount) {
 		return nil, agent.ErrInvalid
 	}
 	return observation.Snapshot.SellingPoints, nil

@@ -109,6 +109,7 @@ type MessageInput struct {
 	PlainReply                    string `json:",omitempty"`
 	BudgetVersion                 string `json:",omitempty"`
 	PrepareProductContent         bool   `json:",omitempty"`
+	RevisionTaskID                string `json:",omitempty"`
 	RequestedSellingPointPosition *int   `json:",omitempty"`
 	RequestedSellingPointsCount   *int   `json:",omitempty"`
 
@@ -132,6 +133,7 @@ type MessageInput struct {
 type WorkScope struct {
 	PlainReply                    string              `json:"plain_reply,omitempty"`
 	DirectContentVersion          string              `json:"direct_content_version,omitempty"`
+	RevisionTaskID                string              `json:"revision_task_id,omitempty"`
 	RequestedSellingPointPosition int                 `json:"requested_selling_point_position,omitempty"`
 	RequestedSellingPointsCount   int                 `json:"requested_selling_points_count,omitempty"`
 	ProductTaskContext            bool                `json:"product_task_context,omitempty"`
@@ -179,7 +181,7 @@ func (m MessageInput) WorkScope() WorkScope {
 	if m.RequestedSellingPointsCount != nil {
 		count = *m.RequestedSellingPointsCount
 	}
-	return WorkScope{PlainReply: m.PlainReply, RequestedSellingPointsCount: count, RequestedSellingPointPosition: position, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
+	return WorkScope{PlainReply: m.PlainReply, RequestedSellingPointsCount: count, RevisionTaskID: m.RevisionTaskID, RequestedSellingPointPosition: position, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
 		TaskSelection: m.TaskSelection,
 		TemplateID:    m.TemplateID, TemplateRevision: m.TemplateRevision, KnowledgeBaseID: m.KnowledgeBaseID, StoreChoice: m.StoreChoice}
 }
