@@ -4,13 +4,15 @@ package aiworkbenchpersistence
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
-	"strings"
-	"testing"
 )
 
 func TestPlannedOwnTitleHistoryBoundaries(t *testing.T) {
@@ -64,6 +66,25 @@ func TestPlannedOwnTitleHistoryBoundaries(t *testing.T) {
 	turn(a, "old")
 	require.NoError(t, store.OpenOwnIntake(ctx, owner, chat.ID, uuid.NewString()))
 	first := turn(a, "no material claims")
+	// The previous input digest ends at its user message. Verify the
+	// separately committed reply before letting it reach the next planner.
+	answer := db.Model(&messageRow{}).Where("id=?", first.AssistantMessageID)
+	require.NoError(t, answer.Update("content", "different clarification").Error)
+	_, err = appendTurn(a, "must not re-seal an altered clarification")
+	require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
+	require.NoError(t, answer.Update("content", "Clarify the intended audience.").Error)
+	// A modified selection must not masquerade as a legitimate switch.
+	setSelection := func(s aiworkbench.TaskSelection) {
+		work := first.WorkScope
+		work.TaskSelection = &s
+		raw, err := json.Marshal(work)
+		require.NoError(t, err)
+		require.NoError(t, db.Model(&commandRow{}).Where("idempotency_key=?", first.IdempotencyKey).Update("work_scope", string(raw)).Error)
+	}
+	setSelection(b)
+	_, err = appendTurn(a, "do not start over silently")
+	require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
+	setSelection(a)
 	second := turn(a, "for adults")
 	check(second, "no material claims", "for adults")
 	check(turn(b, "other item"), "other item")

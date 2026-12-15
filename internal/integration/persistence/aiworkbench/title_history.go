@@ -1,6 +1,10 @@
 package aiworkbenchpersistence
 
 import (
+	"bytes"
+	"encoding/json"
+	"time"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"gorm.io/gorm"
@@ -141,19 +145,46 @@ func titleWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, sele
 	return history[start:], nil
 }
 
+// The history digest ends at the user message. Seal the reply against its
+// selection too, including clarifications which have no proposal. A proposal
+// acquires row metadata and its profile becomes JSONB after completion.
+func ownTitleTerminalDigest(c aiworkbench.PlanningCommand, terminal aiworkbench.PlanTerminal) string {
+	if terminal.Proposal != nil {
+		p := *terminal.Proposal
+		p.ID, p.Digest, p.ConversationID, p.SourceUserMessageID, p.AssistantMessageID = "", "", "", "", ""
+		p.SourceSequence, p.CreatedAt = 0, time.Time{}
+		decoder := json.NewDecoder(bytes.NewReader(p.ExecutionModelProfile))
+		decoder.UseNumber()
+		var profile any
+		if decoder.Decode(&profile) != nil {
+			return ""
+		}
+		p.ExecutionModelProfile, _ = json.Marshal(profile)
+		terminal.Proposal = &p
+	}
+	return digest(struct {
+		ScopeDigest string
+		Work        aiworkbench.WorkScope
+		Terminal    aiworkbench.PlanTerminal
+	}{c.ScopeDigest, c.WorkScope, terminal})
+}
+
 func validOwnTitleReply(c aiworkbench.PlanningCommand, reply aiworkbench.Message, proposals map[string]proposalRow) bool {
 	if !c.PlannedOwnTitle() || c.State != aiworkbench.PlanningComplete || c.CommittedAt == nil ||
 		c.AssistantMessageID != reply.ID || c.SourceSequence+1 != reply.Sequence || !validDigest(c.TerminalDigest) {
 		return false
 	}
+	terminal := aiworkbench.PlanTerminal{Mode: c.Mode, AssistantText: reply.Content}
 	if c.Mode == aiworkbench.PlanClarify {
-		return c.ProposalID == ""
+		return c.ProposalID == "" && c.TerminalDigest == ownTitleTerminalDigest(c, terminal)
 	}
 	row, ok := proposals[c.ProposalID]
 	if c.Mode != aiworkbench.PlanReady || !ok || !validDigest(row.Digest) || proposalDigest(row) != row.Digest {
 		return false
 	}
-	return matchesOwnTitleProposal(c, proposal(row))
+	p := proposal(row)
+	terminal.Proposal, terminal.GoalSummary = &p, p.GoalSummary
+	return matchesOwnTitleProposal(c, p) && c.TerminalDigest == ownTitleTerminalDigest(c, terminal)
 }
 
 func matchesOwnTitleProposal(c aiworkbench.PlanningCommand, p aiworkbench.ExecutionProposal) bool {

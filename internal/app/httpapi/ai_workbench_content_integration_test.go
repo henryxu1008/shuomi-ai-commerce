@@ -1027,7 +1027,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
 		}
 		if contentFixture != nil && contentFixture.ownTitleWire != nil {
-			exerciseOwnTitleRevisions(t, server, title, contentFixture.ownTitleWire, calls, sharedPlannerCalls)
+			exerciseOwnTitleRevisions(t, f, server, title, contentFixture.ownTitleWire, calls, sharedPlannerCalls)
 			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
 			return
 		}

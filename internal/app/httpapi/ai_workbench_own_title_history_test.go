@@ -18,7 +18,7 @@ func TestPlannedOwnTitleUserRevisions(t *testing.T) {
 		&productContentHTTPFixture{ownTitleWire: make(chan []byte, 16)})
 }
 
-func exerciseOwnTitleRevisions(t *testing.T, server *httptest.Server, title aiworkbench.TaskSelection, wire chan []byte, calls, plans *atomic.Int32) {
+func exerciseOwnTitleRevisions(t *testing.T, f *acquisitionHTTPFixture, server *httptest.Server, title aiworkbench.TaskSelection, wire chan []byte, calls, plans *atomic.Int32) {
 	t.Helper()
 	owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	require.Equal(t, "own_product", title.Subject.Kind)
@@ -29,7 +29,7 @@ func exerciseOwnTitleRevisions(t *testing.T, server *httptest.Server, title aiwo
 		var opened struct{ Conversation aiworkbench.Conversation }
 		require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "POST", workbenchChatBase, uuid.NewString(), create, 200), &opened))
 		path := workbenchChatBase + "/" + opened.Conversation.ID
-		var proposal string
+		var proposal, reply string
 		for j, text := range []string{early, latest} {
 			body, err := json.Marshal(workbenchMessageBody{Content: text, TaskSelection: &title, BudgetVersion: aicapability.AuthorizedTextBudgetVersion, StoreChoice: &aiworkbench.StoreChoiceInput{Kind: "none"}})
 			require.NoError(t, err)
@@ -39,14 +39,27 @@ func exerciseOwnTitleRevisions(t *testing.T, server *httptest.Server, title aiwo
 			}
 			raw := send()
 			require.JSONEq(t, string(raw), string(send()))
-			var result struct{ ProposalID string }
+			var result struct{ ProposalID, AssistantMessageID string }
 			require.NoError(t, json.Unmarshal(raw, &result))
 			require.NotEmpty(t, result.ProposalID, string(raw))
-			proposal = result.ProposalID
+			proposal, reply = result.ProposalID, result.AssistantMessageID
+			require.NotEmpty(t, reply)
 			require.Len(t, wire, 1)
 			request := string(<-wire)
 			require.Equal(t, 1, strings.Count(request, early))
 			require.Equal(t, j, strings.Count(request, latest))
+		}
+		if i == 0 {
+			// An edited READY reply must not be accepted on the next confirmation.
+			setReply := func(text string) {
+				require.NoError(t, f.owner.Table("ai_workbench.messages").Where("id=?", reply).Update("content", text).Error)
+			}
+			setReply("changed after the original plan")
+			status, _, err := acquisitionHTTPRequest(server, "POST", path+"/proposals/"+proposal+"/confirm", "admin", "B", uuid.NewString(), "")
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, status, 400)
+			require.Zero(t, calls.Load())
+			setReply("Review the planned content")
 		}
 		key := uuid.NewString()
 		confirm := func() []byte {
@@ -82,6 +95,9 @@ func exerciseOwnTitleRevisions(t *testing.T, server *httptest.Server, title aiwo
 		var review struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "POST", workbenchTaskBase+"/"+out.Task.ID+"/review", uuid.NewString(), "", 200), &review))
 		require.NotEmpty(t, review.Task.ReviewID)
-		require.Contains(t, string(dualTitleHTTP(t, server, owner, "GET", path, "", "", 200)), review.Task.ReviewID)
+		var page struct{ ContentReviewLinks []chatContentReviewLink }
+		require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", path, "", "", 200), &page))
+		require.Equal(t, []chatContentReviewLink{{AssistantMessageID: reply, ProposalID: proposal, TaskID: out.Task.ID, ReviewID: review.Task.ReviewID}}, page.ContentReviewLinks)
+		t.Logf("case %d: both generated requests preserve both turns; original review link and replay verified", i+1)
 	}
 }

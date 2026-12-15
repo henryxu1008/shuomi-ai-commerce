@@ -1141,16 +1141,16 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 			return nil, aiworkbench.PlanningCommand{}, err
 		}
 		if command.State == aiworkbench.PlanningComplete {
-			seq, err := s.AssistantSequence(ctx, scope, command.ConversationID, command.AssistantMessageID)
-			if err != nil || seq != command.SourceSequence+1 {
+			var reply messageRow
+			db := s.db.WithContext(ctx)
+			err := db.Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND id=? AND author_kind=? AND message_kind=?",
+				scope.OrganizationID, scope.ActorID, command.ConversationID, command.AssistantMessageID, aiworkbench.AuthorAssistant, "TEXT").Take(&reply).Error
+			if err != nil {
 				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 			}
-			if command.Mode == aiworkbench.PlanReady {
-				p, err := s.GetProposal(ctx, scope, command.ProposalID)
-				if err != nil || !matchesOwnTitleProposal(command, p) {
-					return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
-				}
-			} else if command.Mode != aiworkbench.PlanClarify || command.ProposalID != "" {
+			m := aiworkbench.Message{ID: reply.ID, Author: aiworkbench.AuthorAssistant, Sequence: reply.Sequence, Content: reply.Content}
+			receipts, proposals, err := titleHistoryReceipts(db, scope, command.ConversationID, []aiworkbench.Message{m})
+			if err != nil || receipts[m.ID].IdempotencyKey != command.IdempotencyKey || !validOwnTitleReply(command, m, proposals) {
 				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 			}
 		}
@@ -1237,6 +1237,15 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 		}
 		if receipt.Operation != messageOperation || receipt.PlannerInvocationID == nil || command(receipt).WorkScope.DirectContentVersion != "" {
 			return aiworkbench.ErrIdempotencyConflict
+		}
+		if current := command(receipt); current.FrozenScope != nil && current.FrozenScope.OwnTitleHistoryV1 != "" {
+			if !current.PlannedOwnTitle() {
+				return aiworkbench.ErrUnavailable
+			}
+			terminalDigest = ownTitleTerminalDigest(current, terminal)
+			if terminalDigest == "" {
+				return aiworkbench.ErrInvalid
+			}
 		}
 		if receipt.State == string(aiworkbench.PlanningComplete) {
 			if receipt.TerminalDigest == nil || *receipt.TerminalDigest != terminalDigest {
