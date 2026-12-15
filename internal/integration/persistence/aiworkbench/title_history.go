@@ -14,12 +14,12 @@ import (
 // exact frozen interval on read. Each eligible predecessor already committed its
 // start, so an incomplete query cannot turn a suffix into a new first turn.
 func titleHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member string, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
-	return titleWindow(db, target.Scope, target.ConversationID, member, target.Selection(), &target, history, frozen)
+	return fieldHistoryWindow(db, target.Scope, target.ConversationID, member, target.Selection(), &target, history, frozen)
 }
 
 // Direct acquisition titles already have a proposal at admission. For own
 // products only the authorized selection exists until planning completes.
-func titleWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, selected *aiworkbench.TaskSelection, direct *aiworkbench.ExecutionProposal, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
+func fieldHistoryWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, selected *aiworkbench.TaskSelection, direct *aiworkbench.ExecutionProposal, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
 	end := len(history) - 1
 	if selected == nil || end < 0 || history[end].Author != aiworkbench.AuthorUser {
 		return nil, aiworkbench.ErrUnavailable
@@ -39,7 +39,7 @@ func titleWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, sele
 	}
 	if previous := history[end-1]; previous.Author == aiworkbench.AuthorUser {
 		// An in-flight ordinary turn can legitimately have no reply yet. Do
-		// not accept a mislabelled title reply as such a boundary.
+		// not accept a mislabelled field reply as such a boundary.
 		var pending []commandRow
 		if frozen || db.Model(&commandRow{}).Where(
 			"organization_id=? AND actor_id=? AND conversation_id=? AND user_message_id=? AND source_sequence=? AND assistant_message_id IS NULL",
@@ -52,13 +52,19 @@ func titleWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, sele
 		return history[end:], nil
 	}
 
-	byReply, byID, err := titleHistoryReceipts(db, scope, chat, history[:end])
+	byReply, byID, err := fieldHistoryReceipts(db, scope, chat, history[:end])
 	if err != nil {
 		return nil, err
 	}
 
 	start := end
 	var first uint64
+	description := direct == nil && selected.Parameters.DescriptionOnly()
+	if description && frozen {
+		// The current command may have confirmed a shorter interval than its
+		// predecessor. Verify the persisted window without expanding it.
+		first = history[0].Sequence
+	}
 	for start > 0 {
 		answer := history[start-1]
 		if answer.Author != aiworkbench.AuthorAssistant || answer.Sequence+1 != history[start].Sequence {
@@ -95,9 +101,9 @@ func titleWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, sele
 			}
 		} else if c.FrozenScope != nil && c.ScopeRef().Absent() {
 			return nil, aiworkbench.ErrUnavailable
-		} else if c.FrozenScope == nil || c.FrozenScope.OwnTitleHistoryV1 == "" {
+		} else if !c.FrozenScope.HasOwnFieldHistory() {
 			break
-		} else if !validOwnTitleReply(c, answer, byID) {
+		} else if !validOwnFieldReply(c, answer, byID) {
 			return nil, aiworkbench.ErrUnavailable
 		} else if c.MemberID != member || *c.WorkScope.TaskSelection != *selected {
 			break
@@ -105,10 +111,17 @@ func titleWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, sele
 		if first == 0 {
 			first = c.WorkScope.HistoryStartSequence
 		}
-		if c.WorkScope.HistoryStartSequence != first {
+		// Earlier description turns may have started before a subsequent
+		// explicit reduction, but cannot have started after it.
+		if c.WorkScope.HistoryStartSequence > first || !description && c.WorkScope.HistoryStartSequence != first {
 			return nil, aiworkbench.ErrUnavailable
 		}
 		if first < history[0].Sequence {
+			if description {
+				// Admission reads enough to fit the previous sealed interval.
+				// A gap in it is not a request to offer recent history.
+				return nil, aiworkbench.ErrUnavailable
+			}
 			// Report a size limit only for a complete range that the prefix
 			// query could not fit. A missing record is a broken reference.
 			var count int64
@@ -148,7 +161,7 @@ func titleWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, sele
 // The history digest ends at the user message. Seal the reply against its
 // selection too, including clarifications which have no proposal. A proposal
 // acquires row metadata and its profile becomes JSONB after completion.
-func ownTitleTerminalDigest(c aiworkbench.PlanningCommand, terminal aiworkbench.PlanTerminal) string {
+func ownFieldTerminalDigest(c aiworkbench.PlanningCommand, terminal aiworkbench.PlanTerminal) string {
 	if terminal.Proposal != nil {
 		p := *terminal.Proposal
 		p.ID, p.Digest, p.ConversationID, p.SourceUserMessageID, p.AssistantMessageID = "", "", "", "", ""
@@ -169,14 +182,14 @@ func ownTitleTerminalDigest(c aiworkbench.PlanningCommand, terminal aiworkbench.
 	}{c.ScopeDigest, c.WorkScope, terminal})
 }
 
-func validOwnTitleReply(c aiworkbench.PlanningCommand, reply aiworkbench.Message, proposals map[string]proposalRow) bool {
-	if !c.PlannedOwnTitle() || c.State != aiworkbench.PlanningComplete || c.CommittedAt == nil ||
+func validOwnFieldReply(c aiworkbench.PlanningCommand, reply aiworkbench.Message, proposals map[string]proposalRow) bool {
+	if !c.PlannedOwnField() || c.State != aiworkbench.PlanningComplete || c.CommittedAt == nil ||
 		c.AssistantMessageID != reply.ID || c.SourceSequence+1 != reply.Sequence || !validDigest(c.TerminalDigest) {
 		return false
 	}
 	terminal := aiworkbench.PlanTerminal{Mode: c.Mode, AssistantText: reply.Content}
 	if c.Mode == aiworkbench.PlanClarify {
-		return c.ProposalID == "" && c.TerminalDigest == ownTitleTerminalDigest(c, terminal)
+		return c.ProposalID == "" && c.TerminalDigest == ownFieldTerminalDigest(c, terminal)
 	}
 	row, ok := proposals[c.ProposalID]
 	if c.Mode != aiworkbench.PlanReady || !ok || !validDigest(row.Digest) || proposalDigest(row) != row.Digest {
@@ -184,10 +197,10 @@ func validOwnTitleReply(c aiworkbench.PlanningCommand, reply aiworkbench.Message
 	}
 	p := proposal(row)
 	terminal.Proposal, terminal.GoalSummary = &p, p.GoalSummary
-	return matchesOwnTitleProposal(c, p) && c.TerminalDigest == ownTitleTerminalDigest(c, terminal)
+	return matchesOwnFieldProposal(c, p) && c.TerminalDigest == ownFieldTerminalDigest(c, terminal)
 }
 
-func matchesOwnTitleProposal(c aiworkbench.PlanningCommand, p aiworkbench.ExecutionProposal) bool {
+func matchesOwnFieldProposal(c aiworkbench.PlanningCommand, p aiworkbench.ExecutionProposal) bool {
 	s := p.Selection()
 	return c.ProposalID == p.ID && p.ValidCapability() && p.WorkbenchContextRef == c.ScopeRef() && p.Scope == c.Scope &&
 		p.ConversationID == c.ConversationID && p.SourceUserMessageID == c.UserMessageID &&
@@ -197,7 +210,7 @@ func matchesOwnTitleProposal(c aiworkbench.PlanningCommand, p aiworkbench.Execut
 
 // Read candidate pairs in two bounded queries using the original command and
 // proposal owner filters. Only the contiguous matching tail is eligible.
-func titleHistoryReceipts(db *gorm.DB, scope aiworkbench.Scope, chat string, history []aiworkbench.Message) (map[string]commandRow, map[string]proposalRow, error) {
+func fieldHistoryReceipts(db *gorm.DB, scope aiworkbench.Scope, chat string, history []aiworkbench.Message) (map[string]commandRow, map[string]proposalRow, error) {
 	var ids []string
 	for _, m := range history {
 		if m.Author == aiworkbench.AuthorAssistant {

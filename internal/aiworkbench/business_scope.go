@@ -110,7 +110,8 @@ type FrozenScope struct {
 	// Omitted from older scope digests. Title requests bind their exact source turns.
 	TitleHistoryDigest string `json:",omitempty"`
 	// The saved own-product planning path has a different receipt from direct acquisition titles.
-	OwnTitleHistoryV1 string `json:",omitempty"`
+	OwnTitleHistoryV1       string `json:",omitempty"`
+	OwnDescriptionHistoryV1 string `json:",omitempty"`
 }
 
 // EffectiveModelInput projects the current store without changing the frozen base.

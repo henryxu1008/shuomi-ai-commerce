@@ -150,6 +150,12 @@ func validOptionalID(value string) bool { return value == "" || identifier.Match
 // Prepare freezes the exact bounded input. The caller must authorize the
 // selected operation, platform, template and KnowledgeBase before calling it.
 func Prepare(request Request) (Prepared, error) {
+	// An admitted description may contain the previous frozen request plus
+	// its reply and the new message. Only a confirmed suffix can then fit.
+	description := request.FrozenScope != nil && request.FrozenScope.OwnDescriptionHistoryV1 != ""
+	if description && len(request.History) > 50 {
+		return Prepared{}, aicapability.ErrTextInputLimit
+	}
 	if !identifier.MatchString(request.Scope.OrganizationID) || !identifier.MatchString(request.Scope.ActorID) ||
 		!identifier.MatchString(request.MemberID) || !identifier.MatchString(request.InvocationID) ||
 		!(aiworkbench.MessageInput{OperationID: request.OperationID, TargetPlatform: request.TargetPlatform, TaskSelection: request.TaskSelection}).ValidSelection() ||
@@ -186,7 +192,7 @@ func Prepare(request Request) (Prepared, error) {
 		}
 		previous = sequence
 		total += len(message.Content)
-		if fullFacts && total > 64<<10 {
+		if (fullFacts || description) && total > 64<<10 {
 			return Prepared{}, aicapability.ErrTextInputLimit
 		}
 		if total > 64<<10 || index == len(request.History)-1 && message.Author != aiworkbench.AuthorUser {
@@ -293,6 +299,22 @@ func Prepare(request Request) (Prepared, error) {
 	return fitProductContext(request, &stepInput, true)
 }
 
+// WithOwnFieldHistory binds the exact interval before computing the quote.
+// Only fresh admissions call this; dispatch uses its persisted scope as-is.
+func (r Request) WithOwnFieldHistory(history []aiworkbench.Message) Request {
+	r.History = history
+	r.HistoryStartSequence = history[0].Sequence
+	sealed := *r.FrozenScope
+	digest := aiworkbench.TitleHistoryDigest(r.TaskSelection, history)
+	if r.TaskSelection.Parameters.DescriptionOnly() {
+		sealed.OwnDescriptionHistoryV1 = digest
+	} else {
+		sealed.OwnTitleHistoryV1 = digest
+	}
+	r.FrozenScope = &sealed
+	return r
+}
+
 // PrepareRecentProjectStep quotes the longest recent suffix of complete
 // turns that fits. Workbench verifies the message pairs against its commands.
 func PrepareRecentProjectStep(request Request) (Prepared, uint64, error) {
@@ -320,13 +342,17 @@ func prepareRecentHistory(request Request, productContext bool, checkGeneration 
 	for start >= 2 && history[start-2].Author == aiworkbench.AuthorUser && history[start-1].Author == aiworkbench.AuthorAssistant {
 		start -= 2
 	}
-	if start == 0 && (!productContext || history[0].HistorySequence() == 1) {
+	description := request.FrozenScope != nil && request.FrozenScope.OwnDescriptionHistoryV1 != ""
+	if start == 0 && (description || !productContext || history[0].HistorySequence() == 1) {
 		start += 2
 	}
 	for ; start < last; start += 2 {
 		request.History = history[start:]
 		if productContext {
 			request.HistoryStartSequence = history[start].Sequence
+			if description {
+				request = request.WithOwnFieldHistory(request.History)
+			}
 		}
 		prepared, err := Prepare(request)
 		if err == nil && checkGeneration != nil {
@@ -459,7 +485,7 @@ func prepareEnvelope(request Request, scopeInput *aiworkbench.ScopeModelInput, c
 		ProductContext        *ProductContext              `json:"product_context,omitempty"`
 	}{request.OperationID, request.TargetPlatform, request.TemplateID, request.TemplateRevision,
 		request.KnowledgeBaseID, scopeInput, selectedContextDigest, history, taskSelection, request.ProductContext})
-	if (planning.FullProductFacts || sharedPlanning || sharedSellingPoints) && len(prompt) > 64<<10 {
+	if (planning.FullProductFacts || sharedPlanning || sharedSellingPoints || request.FrozenScope != nil && request.FrozenScope.OwnDescriptionHistoryV1 != "") && len(prompt) > 64<<10 {
 		return Prepared{}, aicapability.ErrTextInputLimit
 	}
 	if err != nil || scopeInput != nil && len(prompt) > 64<<10 {

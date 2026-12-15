@@ -107,25 +107,56 @@ func (m MessageInput) WantsDirectContent() bool {
 // resources. It cannot grant a model route or turn a plan into a direct request.
 func (m MessageInput) PlannedOwnTitle(scope *BusinessScope) bool {
 	return !m.WantsDirectContent() && !m.UseRecentProjectHistory && m.RecentProductHistory == nil &&
-		m.WorkScope().plannedOwnTitle(scope)
+		m.TaskSelection != nil && m.TaskSelection.Parameters.TitleOnly() && m.WorkScope().plannedOwnField(scope)
 }
 
-func (w WorkScope) plannedOwnTitle(scope *BusinessScope) bool {
+// OwnDescriptionSelection is a candidate only. Admission selects the actual
+// route, including native sends that use this same request shape.
+func (m MessageInput) OwnDescriptionSelection(scope *BusinessScope) bool {
+	return !m.WantsDirectContent() && !m.UseRecentProjectHistory && m.TaskSelection != nil &&
+		m.TaskSelection.Parameters.DescriptionOnly() && m.WorkScope().plannedOwnField(scope)
+}
+
+func (w WorkScope) plannedOwnField(scope *BusinessScope) bool {
 	s := w.TaskSelection
 	return scope != nil && scope.Kind == "general" && !scope.TrialQuoteOnly &&
 		w.DirectContentVersion == "" && w.PlainReply == "" && w.RequestedSellingPointsCount == 0 &&
-		s != nil && s.Valid() && s.Subject.Kind == "own_product" && s.Parameters.TitleOnly() && s.Parameters.TargetLanguage == "en-US" &&
+		s != nil && s.Valid() && s.Subject.Kind == "own_product" && s.Parameters.TargetLanguage == "en-US" &&
 		!w.ShortDescriptionPilot && w.OperationID == "" && w.TargetPlatform == "" && len(w.ChatImages) == 0 &&
 		w.TextSkill == nil && w.TemplateID == "" && w.TemplateRevision == "" && w.KnowledgeBaseID == "" &&
 		(w.StoreChoice == nil || w.StoreChoice.Kind == "none")
 }
 
+func (f *FrozenScope) HasOwnFieldHistory() bool {
+	return f != nil && (f.OwnTitleHistoryV1 != "" || f.OwnDescriptionHistoryV1 != "")
+}
+
+// OwnFieldDigest only accepts a single seal matching the selected field.
+func (f *FrozenScope) OwnFieldDigest(s *TaskSelection) string {
+	if f == nil || s == nil || f.TitleHistoryDigest != "" {
+		return ""
+	}
+	switch {
+	case s.Parameters.TitleOnly() && f.OwnDescriptionHistoryV1 == "":
+		return f.OwnTitleHistoryV1
+	case s.Parameters.DescriptionOnly() && f.OwnTitleHistoryV1 == "":
+		return f.OwnDescriptionHistoryV1
+	default:
+		return ""
+	}
+}
+
+// PlannedOwnTitle gates title-specific consumers such as task resumption.
+func (c PlanningCommand) PlannedOwnTitle() bool {
+	return c.FrozenScope != nil && c.FrozenScope.OwnTitleHistoryV1 != "" && c.PlannedOwnField()
+}
+
 // This proof also applies while the current planner is waiting for its first
 // reply. Completed predecessor replies are checked separately in the store.
-func (c PlanningCommand) PlannedOwnTitle() bool {
+func (c PlanningCommand) PlannedOwnField() bool {
 	f, w := c.FrozenScope, c.WorkScope
-	return f != nil && len(f.OwnTitleHistoryV1) == 64 && f.TitleHistoryDigest == "" &&
-		w.ProductTaskContext && w.plannedOwnTitle(&f.Scope) && f.StoreChoice.Matches(w.StoreChoice) &&
+	return len(f.OwnFieldDigest(w.TaskSelection)) == 64 && w.plannedOwnField(&f.Scope) &&
+		w.ProductTaskContext && f.StoreChoice.Matches(w.StoreChoice) &&
 		c.Operation == "chat_message_plan" && c.PlannerInvocationID != "" && !c.ScopeRef().Absent() &&
 		w.HistoryStartSequence > 0 && w.HistoryStartSequence <= c.SourceSequence &&
 		(c.SourceSequence-w.HistoryStartSequence)%2 == 0 && c.SourceSequence-w.HistoryStartSequence < 50

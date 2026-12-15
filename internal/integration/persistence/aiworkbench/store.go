@@ -866,7 +866,13 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 				return aiworkbench.ErrInvalid
 			}
 		} else {
-			history, err = s.historyPrefix(tx, scope, conversationID, 1, row.NextSequence-1, 49, 64<<10-len(message.Content))
+			limit, size := 49, 64<<10-len(message.Content)
+			if listing == nil && input.OwnDescriptionSelection(row.BusinessScope) {
+				// Read enough to verify the previous frozen input plus its
+				// reply. The new model request is still limited to 50 / 64 KiB.
+				limit, size = 50, (64<<10)+(16<<10)
+			}
+			history, err = s.historyPrefix(tx, scope, conversationID, 1, row.NextSequence-1, limit, size)
 			if err != nil {
 				return err
 			}
@@ -888,23 +894,37 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			Fingerprint    string
 		}{scope.OrganizationID, scope.ActorID, conversationID, key, fingerprint})
 		ownTitle := listing == nil && input.PlannedOwnTitle(row.BusinessScope)
-		var titleMember string
-		if ownTitle {
+		var prepared aiworkbench.PreparedPlan
+		if !ownTitle {
+			prepared, err = prepare(history, invocationID)
+		}
+		ownDescription := err == nil && prepared.PrepareOwnDescription != nil
+		if ownDescription {
+			if listing != nil || !input.OwnDescriptionSelection(row.BusinessScope) {
+				return aiworkbench.ErrUnavailable
+			}
+			prepare = prepared.PrepareOwnDescription
+		}
+		var fieldMember string
+		if ownTitle || ownDescription {
 			// Read the creation receipt inside the same transaction that owns
 			// this conversation. Do not let a client supply the history start.
 			var members []string
-			err := tx.Model(&commandRow{}).Where("organization_id=? AND actor_id=? AND conversation_id=? AND operation=?",
+			err = tx.Model(&commandRow{}).Where("organization_id=? AND actor_id=? AND conversation_id=? AND operation=?",
 				scope.OrganizationID, scope.ActorID, conversationID, createOperation).Limit(2).Pluck("member_id", &members).Error
 			if err != nil || len(members) != 1 || !validName(members[0]) {
 				return aiworkbench.ErrUnavailable
 			}
-			titleMember = members[0]
-			history, err = titleWindow(tx, scope, conversationID, titleMember, input.TaskSelection, nil, history, false)
+			fieldMember = members[0]
+			if ownDescription && prepared.MemberID != fieldMember {
+				return aiworkbench.ErrUnavailable
+			}
+			history, err = fieldHistoryWindow(tx, scope, conversationID, fieldMember, input.TaskSelection, nil, history, false)
 			if err != nil {
 				return &aiworkbench.MessageNotAcceptedError{Cause: err}
 			}
+			prepared, err = prepare(history, invocationID)
 		}
-		prepared, err := prepare(history, invocationID)
 		if input.PlainReply != "" && err == nil {
 			// The first local quote establishes the admitted member. No I/O in prepare.
 			member := prepared.MemberID
@@ -928,15 +948,24 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		start := prepared.HistoryStartSequence
 		offered := errors.Is(err, aiworkbench.ErrProjectRecentHistoryAvailable)
 		var productOffer *aiworkbench.RecentProductHistoryAvailable
-		if ownTitle && err == nil && !prepared.Unavailable {
-			if !prepared.ProductTaskContext || prepared.MemberID != titleMember || prepared.FrozenScope == nil ||
-				prepared.DirectContent != nil || start != history[0].Sequence {
+		if (ownTitle || ownDescription) && err == nil && !prepared.Unavailable {
+			f := prepared.FrozenScope
+			if !prepared.ProductTaskContext || prepared.MemberID != fieldMember || f == nil || prepared.DirectContent != nil ||
+				prepared.PrepareOwnDescription != nil {
 				return aiworkbench.ErrUnavailable
 			}
-			if prepared.FrozenScope.OwnTitleHistoryV1 != aiworkbench.TitleHistoryDigest(input.TaskSelection, history) {
+			selected := history
+			if input.RecentProductHistory != nil {
+				selected = recentHistoryTail(history, start, false)
+			}
+			if len(selected) == 0 || start != selected[0].Sequence {
 				return aiworkbench.ErrUnavailable
 			}
-		} else if errors.As(err, &productOffer) || input.RecentProductHistory != nil {
+			if f.OwnFieldDigest(input.TaskSelection) != aiworkbench.TitleHistoryDigest(input.TaskSelection, selected) {
+				return aiworkbench.ErrUnavailable
+			}
+		}
+		if errors.As(err, &productOffer) || input.RecentProductHistory != nil {
 			if err != nil && productOffer == nil {
 				return &aiworkbench.MessageNotAcceptedError{Cause: err}
 			}
@@ -946,14 +975,14 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 				productOffer == nil && *input.RecentProductHistory != window {
 				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
 			}
-			complete, pairErr := verifyRecentHistoryPairs(tx, scope, conversationID, recentHistoryTail(history, start, true))
+			complete, pairErr := verifyRecentHistoryPairs(tx, scope, conversationID, recentHistoryTail(history, start, !ownDescription))
 			if pairErr != nil {
 				return pairErr
 			}
 			if !complete {
 				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProjectRecentHistoryUnavailable}
 			}
-		} else if input.PlainReply == "" && (start != 0 || offered) {
+		} else if !ownTitle && !ownDescription && input.PlainReply == "" && (start != 0 || offered) {
 			if start == 0 || offered == input.UseRecentProjectHistory || prepared.Unavailable || err != nil && !offered {
 				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProjectRecentHistoryUnavailable}
 			}
@@ -1136,7 +1165,7 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 	if err != nil {
 		return nil, aiworkbench.PlanningCommand{}, unavailable(err)
 	}
-	if command.FrozenScope != nil && command.FrozenScope.OwnTitleHistoryV1 != "" {
+	if command.FrozenScope.HasOwnFieldHistory() {
 		if _, err := command.ProductTaskContext(history); err != nil {
 			return nil, aiworkbench.PlanningCommand{}, err
 		}
@@ -1149,12 +1178,12 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 			}
 			m := aiworkbench.Message{ID: reply.ID, Author: aiworkbench.AuthorAssistant, Sequence: reply.Sequence, Content: reply.Content}
-			receipts, proposals, err := titleHistoryReceipts(db, scope, command.ConversationID, []aiworkbench.Message{m})
-			if err != nil || receipts[m.ID].IdempotencyKey != command.IdempotencyKey || !validOwnTitleReply(command, m, proposals) {
+			receipts, proposals, err := fieldHistoryReceipts(db, scope, command.ConversationID, []aiworkbench.Message{m})
+			if err != nil || receipts[m.ID].IdempotencyKey != command.IdempotencyKey || !validOwnFieldReply(command, m, proposals) {
 				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 			}
 		}
-		if _, err := titleWindow(s.db.WithContext(ctx), scope, command.ConversationID, command.MemberID, command.WorkScope.TaskSelection, nil, history, true); err != nil {
+		if _, err := fieldHistoryWindow(s.db.WithContext(ctx), scope, command.ConversationID, command.MemberID, command.WorkScope.TaskSelection, nil, history, true); err != nil {
 			return nil, aiworkbench.PlanningCommand{}, unavailable(err)
 		}
 	}
@@ -1238,11 +1267,11 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 		if receipt.Operation != messageOperation || receipt.PlannerInvocationID == nil || command(receipt).WorkScope.DirectContentVersion != "" {
 			return aiworkbench.ErrIdempotencyConflict
 		}
-		if current := command(receipt); current.FrozenScope != nil && current.FrozenScope.OwnTitleHistoryV1 != "" {
-			if !current.PlannedOwnTitle() {
+		if current := command(receipt); current.FrozenScope.HasOwnFieldHistory() {
+			if !current.PlannedOwnField() {
 				return aiworkbench.ErrUnavailable
 			}
-			terminalDigest = ownTitleTerminalDigest(current, terminal)
+			terminalDigest = ownFieldTerminalDigest(current, terminal)
 			if terminalDigest == "" {
 				return aiworkbench.ErrInvalid
 			}

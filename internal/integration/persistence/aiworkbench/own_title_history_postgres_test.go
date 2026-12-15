@@ -16,6 +16,14 @@ import (
 )
 
 func TestPlannedOwnTitleHistoryBoundaries(t *testing.T) {
+	checkPlannedOwnHistoryBoundaries(t, reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true})
+}
+
+func TestPlannedOwnDescriptionHistoryBoundaries(t *testing.T) {
+	checkPlannedOwnHistoryBoundaries(t, reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true})
+}
+
+func checkPlannedOwnHistoryBoundaries(t *testing.T, field reviewproposal.ContentSelection) {
 	ctx := context.Background()
 	db := workbenchDB(t)
 	store, err := New(db)
@@ -25,22 +33,43 @@ func TestPlannedOwnTitleHistoryBoundaries(t *testing.T) {
 	chat, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member-a"}, &scope, nil)
 	require.NoError(t, err)
 	frozen := aiworkbench.FrozenScope{Owner: owner, ConversationID: chat.ID, MemberID: "member-a", Scope: scope}
-	a := aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: "own_product", ID: uuid.NewString(), CatalogVersion: "1", PublicationID: "p1"}, Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}}
+	a := aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: "own_product", ID: uuid.NewString(), CatalogVersion: "1", PublicationID: "p1"}, Capability: aiworkbench.ContentTaskKind, Parameters: field}
 	b := a
 	b.Subject.ID = uuid.NewString()
 	b.Subject.PublicationID = "p2"
 	appendTurn := func(s aiworkbench.TaskSelection, text string) (aiworkbench.PlanningCommand, error) {
 		t.Helper()
 		in := aiworkbench.MessageInput{Content: text, TaskSelection: &s}
-		c, _, err := store.AppendUser(ctx, owner, chat.ID, uuid.NewString(), in, func(h []aiworkbench.Message, id string) (aiworkbench.PreparedPlan, error) {
+		prepare := func(h []aiworkbench.Message, id string) (aiworkbench.PreparedPlan, error) {
 			plan, err := testPlanPreparer(h, id)
 			snapshot := frozen
-			snapshot.OwnTitleHistoryV1 = aiworkbench.TitleHistoryDigest(&s, h)
+			if field.DescriptionOnly() {
+				if len(h) > 50 {
+					return aiworkbench.PreparedPlan{}, agent.ErrContentInputLimit
+				}
+				var size int
+				for _, turn := range h {
+					size += len(turn.Content)
+				}
+				if size > 64<<10 {
+					return aiworkbench.PreparedPlan{}, agent.ErrContentInputLimit
+				}
+				snapshot.OwnDescriptionHistoryV1 = aiworkbench.TitleHistoryDigest(&s, h)
+			} else {
+				snapshot.OwnTitleHistoryV1 = aiworkbench.TitleHistoryDigest(&s, h)
+			}
 			plan.FrozenScope = &snapshot
 			plan.ProductTaskContext = true
 			plan.HistoryStartSequence = h[0].Sequence
 			return plan, err
-		})
+		}
+		admitted := prepare
+		if field.DescriptionOnly() {
+			admitted = func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
+				return aiworkbench.PreparedPlan{MemberID: frozen.MemberID, PrepareOwnDescription: prepare}, nil
+			}
+		}
+		c, _, err := store.AppendUser(ctx, owner, chat.ID, uuid.NewString(), in, admitted)
 		return c, err
 	}
 	finish := func(c aiworkbench.PlanningCommand) aiworkbench.PlanningCommand {
@@ -61,6 +90,7 @@ func TestPlannedOwnTitleHistoryBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		context, err := record.ProductTaskContext(h)
 		require.NoError(t, err)
+		require.Equal(t, field.TitleOnly(), record.PlannedOwnTitle())
 		require.Equal(t, want, context.UserRequirements)
 	}
 	turn(a, "old")

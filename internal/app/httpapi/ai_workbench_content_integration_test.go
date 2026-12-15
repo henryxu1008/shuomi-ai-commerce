@@ -1028,6 +1028,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		}
 		if contentFixture != nil && contentFixture.ownTitleWire != nil {
 			exerciseOwnTitleRevisions(t, f, server, title, contentFixture.ownTitleWire, calls, sharedPlannerCalls)
+			exerciseOwnDescriptionRevisions(t, server, title, contentFixture.ownTitleWire, calls, sharedPlannerCalls)
 			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
 			return
 		}

@@ -116,6 +116,21 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 		BudgetVersion: aicapability.AuthorizedTextBudgetVersion, PrepareProductContent: scenario == "prepare",
 	})
 	require.NoError(t, err)
+	if scenario == "send" {
+		// A recent-history confirmation from a planning route may be stale.
+		// It must never force an ordinary native send onto the planner.
+		var recent workbenchMessageBody
+		require.NoError(t, json.Unmarshal(message, &recent))
+		recent.RecentProductHistory = &aiworkbench.ProductHistoryRange{Start: 3, End: 5}
+		body, err := json.Marshal(recent)
+		require.NoError(t, err)
+		key := uuid.NewString()
+		call("POST", chatPath+"/messages", key, string(body), 409)
+		_, err = app.store.GetCommand(ctx, owner, key)
+		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+		require.Zero(t, planningCalls.Load())
+		require.Zero(t, calls.Load())
+	}
 	if scenario == "send" || scenario == "prepare" {
 		policy := app.agent.config.nativeDescription.sendPolicy
 		app.agent.config.nativeDescription.sendPolicy = nil

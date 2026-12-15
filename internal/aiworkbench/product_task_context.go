@@ -79,9 +79,10 @@ func (c PlanningCommand) ProductTaskContext(history []Message) (ProductTaskConte
 		(!c.DirectContentAccepted() || c.FrozenScope.TitleHistoryDigest != TitleHistoryDigest(c.WorkScope.TaskSelection, history)) {
 		return ProductTaskContext{}, ErrUnavailable
 	}
-	if c.FrozenScope.OwnTitleHistoryV1 != "" &&
-		(!c.PlannedOwnTitle() || c.FrozenScope.OwnTitleHistoryV1 != TitleHistoryDigest(c.WorkScope.TaskSelection, history)) {
-		return ProductTaskContext{}, ErrUnavailable
+	if f := c.FrozenScope; f.HasOwnFieldHistory() {
+		if !c.PlannedOwnField() || f.OwnFieldDigest(c.WorkScope.TaskSelection) != TitleHistoryDigest(c.WorkScope.TaskSelection, history) {
+			return ProductTaskContext{}, ErrUnavailable
+		}
 	}
 	return c.FrozenScope.ProductTaskInput(history), nil
 }

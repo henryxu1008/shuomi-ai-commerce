@@ -180,6 +180,10 @@ func (m MessageInput) WorkScope() WorkScope {
 }
 
 type PreparedPlan struct {
+	// Only the admitted planning route can request this second, pure step.
+	// Direct descriptions never need the conversation's previous turns.
+	PrepareOwnDescription PlanPreparer
+
 	DirectContent        *PlanTerminal
 	ProductTaskContext   bool
 	HistoryStartSequence uint64
