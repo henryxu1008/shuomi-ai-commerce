@@ -635,18 +635,14 @@ func (g *GuardedClient) matchesWire(req *http.Request, body []byte) bool {
 }
 
 func officialMiniPolicy(policy string) bool {
-	return policy == OpenAIMiniTextAdapterPolicy || policy == OwnedDecisionPolicy
+	return policy == OpenAIMiniTextAdapterPolicy
 }
 
 func (cfg GuardConfig) validDecisionFormat() bool {
 	if cfg.plainMessages != nil || cfg.decisionFormat == aicapability.PlainReplyFormat {
 		return len(cfg.plainMessages) >= 2 && cfg.operation == aicapability.OperationAIWorkbenchChatPlan && cfg.decisionFormat == aicapability.PlainReplyFormat && cfg.UsageOnly && cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy
 	}
-	if cfg.AdapterPolicyVersion != OwnedDecisionPolicy {
-		return cfg.decisionFormat == ""
-	}
-	_, ok := matchDecision(cfg.operation, cfg.decisionFormat)
-	return cfg.UsageOnly && ok
+	return cfg.decisionFormat == ""
 }
 
 func validWire(raw []byte, cfg GuardConfig) bool {

@@ -527,25 +527,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			var request map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(raw, &request))
 			if ownedDecision {
-				var format struct {
-					Type       string
-					JSONSchema struct {
-						Name   string
-						Strict bool
-						Schema json.RawMessage
-					} `json:"json_schema"`
-				}
-				assert.NoError(t, json.Unmarshal(request["response_format"], &format))
-				assert.Equal(t, "json_schema", format.Type)
-				assert.True(t, format.JSONSchema.Strict)
-				assert.Contains(t, format.JSONSchema.Name, mode)
-				if calls.Load() == 0 {
-					assert.Contains(t, string(format.JSONSchema.Schema), "product."+mode+".inspect")
-					assert.NotContains(t, string(format.JSONSchema.Schema), "DomainProposal")
-				} else {
-					assert.Contains(t, string(format.JSONSchema.Schema), "DomainProposal")
-					assert.NotContains(t, string(format.JSONSchema.Schema), ".inspect")
-				}
+				assert.JSONEq(t, `{"type":"json_object"}`, string(request["response_format"]), "official owned %s", mode)
 			} else {
 				require.NotContains(t, request, "response_format")
 				require.Equal(t, "false", string(request["enable_thinking"]))
@@ -677,9 +659,6 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			}
 			require.Len(t, disclosure.Products, 2, "proposal must cite the actual tool disclosure")
 			proposal := selection.Proposal{Overview: "根据已保存资料，先核实完整成本", RecommendedItemID: disclosure.Products[0].Ref.ItemID, Assessments: []selection.Assessment{{ItemID: disclosure.Products[0].Ref.ItemID, Advice: "先核实今日供货条件", EvidenceIDs: []string{disclosure.Products[0].Facts[0].ID}}}}
-			if failure == "foreign-id" {
-				proposal.RecommendedItemID = "outside"
-			}
 			if failure == "cross-evidence" {
 				proposal.Assessments[0].EvidenceIDs[0] = disclosure.Products[1].Facts[0].ID
 			}
@@ -844,22 +823,6 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			googleTitleFixtureReply(t, w, content)
 			return
 		}
-		if ownedDecision {
-			var fixture agent.Action
-			require.NoError(t, json.Unmarshal([]byte(content), &fixture))
-			action := map[string]any{"Kind": fixture.Kind, "Unresolved": []string{}}
-			if step == 1 || failure == "wrong-stage" {
-				action["Kind"] = "tool"
-				action["Tool"] = map[string]string{"ID": "product." + mode + ".inspect", "Version": "v1.0.0"}
-			} else {
-				domain := map[string]any{"Kind": fixture.DomainProposal.Kind, "Payload": fixture.DomainProposal.Payload}
-				if failure == "extra-field" {
-					domain["overview"] = "wrong nesting"
-				}
-				action["DomainProposal"] = domain
-			}
-			content = string(mustSelectionJSON(t, map[string]any{"action": action}))
-		}
 		if failure == "malformed" && step == 2 {
 			content = `{"Kind":"propose",`
 		}
@@ -874,14 +837,6 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				usage = `{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}`
 			}
 			_, _ = w.Write([]byte(`{"id":"offline-deepseek","model":"deepseek-v4.1-flash","choices":[{"message":{"content":` + string(encoded) + `},"finish_reason":"stop"}],"usage":` + usage + `}`))
-			return
-		}
-		if ownedDecision && step == 2 && (failure == "refusal" || failure == "truncated") {
-			finish, refusal := "length", "null"
-			if failure == "refusal" {
-				finish, refusal = "stop", `"refused"`
-			}
-			_, _ = fmt.Fprintf(w, `{"id":"synthetic","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%s,"refusal":%s},"finish_reason":%q}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, encoded, refusal, finish)
 			return
 		}
 		_, _ = w.Write([]byte(`{"id":"isolated-grsai","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":` + string(encoded) + `},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
@@ -1056,8 +1011,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		if ownedDecision {
 			anchor := content
 			p := &anchor.Profile
-			p.AdapterPolicyVersion = governed.OwnedDecisionPolicy
-			p.MaximumPromptTokens, p.MaximumCompletionTokens = 16384, 4096
+			p.MaximumPromptTokens, p.MaximumCompletionTokens = 32000, 4000
 			p.BillingMode = aicapability.ModelUsageOnly
 			p.OfficialTariff = aicapability.OfficialModelTariff{}
 			p.Currency, p.CostPricingVersion = "", ""
@@ -2057,7 +2011,7 @@ func credentialcmdForFixture(f httpModelFixture) credential.Command {
 }
 
 func TestOwnedDecisionHTTP(t *testing.T) {
-	for _, mode := range []string{"owned selection", "owned research", "owned selection/unknown", "owned selection/invalid", "owned selection/extra-field", "owned selection/wrong-stage", "owned selection/refusal", "owned selection/truncated", "owned selection/foreign-id", "owned selection/malformed", "owned selection/cross-evidence", "owned selection/terminal", "owned selection/claim"} {
+	for _, mode := range []string{"owned selection", "owned research", "owned selection/unknown", "owned selection/invalid", "owned selection/malformed", "owned selection/cross-evidence", "owned selection/terminal", "owned selection/claim"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }

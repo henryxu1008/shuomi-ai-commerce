@@ -57,7 +57,7 @@ func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.R
 			return governed.RoutePolicy{}, err
 		}
 		owned := policy.Profile.BillingMode == aicapability.ModelUsageOnly
-		if owned != cfg.OwnedResearchSelection || owned && (policy.CredentialOwner != "" || policy.Profile.AdapterPolicyVersion != governed.OwnedDecisionPolicy || !governed.ValidRouteShape(policy.ShapeProfile(), key.Operation)) {
+		if owned != cfg.OwnedResearchSelection || owned && (policy.CredentialOwner != "" || policy.Profile.AdapterPolicyVersion != governed.OpenAIMiniTextAdapterPolicy || !governed.ValidRouteShape(policy.ShapeProfile(), key.Operation)) {
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 		}
 		return policy, nil

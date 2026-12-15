@@ -581,12 +581,6 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		MemberID: identity.MemberID, Operation: operation,
 		AgentRunID: in.AgentRunID,
 		System:     system, Prompt: string(prompt), Profile: p.profile, EstimateApproval: snapshot.Request.EstimatedTextApproval}
-	if strictDecision {
-		p.text.DecisionFormat, err = governed.OwnedDecisionFormat(operation, len(in.History) > 0)
-		if err != nil {
-			return p, agent.ErrUnavailable
-		}
-	}
 	if m.content {
 		p.text.ModelPurpose = agentconfig.ContentPurpose(in.ContentSelection)
 	}

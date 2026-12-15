@@ -205,8 +205,6 @@ func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (i
 }
 
 type TextInputIdentity struct {
-	// Server-selected provider schema, frozen into the quote and byte bounds.
-	DecisionFormat      string `json:"-"`
 	ModelPurpose        string `json:",omitempty"`
 	DirectImagePlanning bool   `json:"-"`
 	EstimateApproval    string `json:"-"`
@@ -270,8 +268,6 @@ func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completio
 	return p.textReferenceCost(promptTokens, completionTokens)
 }
 
-const OwnedDecisionPolicy = "openai-mini-owned-decision-v1"
-
 type PlainReplyTurn struct{ User, Assistant string }
 type PlainReplyMessage struct {
 	Role    string `json:"role"`
@@ -297,7 +293,7 @@ const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_rep
 func (input TextInputIdentity) PlainReplyPurpose() bool {
 	return input.ChatPlainReply && input.Operation == OperationAIWorkbenchChatPlan && !input.ChatTextSkill &&
 		!input.ChatGeneralProduct && !input.ChatGeneralProductFacts && !input.ChatProjectStep && !input.ProductPlanning &&
-		input.Image == nil && len(input.Images) == 0 && !input.DirectImagePlanning && input.DecisionFormat == "" && input.TaskBinding == "" && input.EstimateApproval == ""
+		input.Image == nil && len(input.Images) == 0 && !input.DirectImagePlanning && input.TaskBinding == "" && input.EstimateApproval == ""
 }
 
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
@@ -317,13 +313,6 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			input.Budget.AllocationVersion != MiniTextAllocationV1 || input.Budget.ModelCallsRemaining != 1 || input.TaskBudget.ModelCalls != 1 || !input.TaskBudget.ValidFor(input.Profile) {
 			return TextQuote{}, ErrTextEnvelope
 		}
-	}
-	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
-		if input.DecisionFormat == "" || input.Profile.BillingMode != ModelUsageOnly || (input.Operation != OperationProductSelectionDecision && input.Operation != OperationProductResearchDecision) {
-			return TextQuote{}, ErrTextEnvelope
-		}
-	} else if input.DecisionFormat != "" {
-		return TextQuote{}, ErrTextEnvelope
 	}
 	if err := input.Profile.Validate(); err != nil {
 		return TextQuote{}, err
@@ -447,11 +436,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		Image          *SingleImageInput   `json:",omitempty"`
 		Images         []SingleImageInput  `json:",omitempty"`
 		ModelPurpose   string              `json:",omitempty"`
-		DecisionFormat json.RawMessage     `json:",omitempty"`
 		ResponseFormat json.RawMessage     `json:",omitempty"`
 		PlainMessages  []PlainReplyMessage `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, json.RawMessage(input.DecisionFormat), nil, nil}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, nil, nil}
 	if input.ChatPlainReply {
 		envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
 		envelope.System, envelope.Prompt = "", ""
