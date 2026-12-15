@@ -194,3 +194,67 @@ it("recovers a missing template reply on the same home key, only after an explic
  reply="ok";await click("继续原居家模板准备");await screen.findByRole("button",{name:"确认生成场景图"});
  expect(posts).toEqual(["templates","templates","prepare"]);
 });
+
+function galleryFixture(){
+ const roles=["product_identity","usage_scene","structure","detail_closeup","product_overview","key_benefits"];
+ const tasks=roles.map(purpose=>({id:purpose,purpose,brief:purpose}));
+ const image={...template.image,carousel:tasks.slice(0,3),detail:tasks.slice(3)} as ImageSetTemplate;
+ const gallery={image,originals:[scene.image],key:id(),remainingKey:id(),remainingAction:id(),
+  shots:roles.map((purpose,i)=>({purpose,decision:i===3||i===4?"recommend" as const:"covered" as const,image:scene.image,value:purpose}))};
+ const previous=globalThis.fetch;
+ const ids=[id(),id()],saved=new Map<string,ReturnType<typeof run>>();
+ const requests:Record<string,unknown>[]=[];
+ let fail=false;
+ items.push({...template,image});
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit)=>{
+  const path=url.split("?")[0],action=path.split("/").at(-1)!;
+  const index=action===gallery.remainingKey||path.includes(ids[1])||new Headers(init.headers).get("Idempotency-Key")===gallery.remainingKey?1:0;
+  const current=saved.get(ids[index]);
+  if([scene.planKey,gallery.remainingKey,...ids].includes(action))return current?respond(current):respond({code:"IMAGE_NOT_FOUND"},404);
+  const body=JSON.parse(String(init.body??"{}"));
+  if(action==="prepare"){
+   requests.push(body);posts.push(action);
+   const initial=run(),task=roles[3+index];
+   const result={...initial,runId:ids[index],memberTemplate:image,plan:{...initial.plan,gallery:body.gallery}};
+   result.slots[0].slotId=result.slots[0].recipe.Purpose=task;
+   saved.set(ids[index],result);
+   return respond(result,201);
+  }
+  if(action==="confirm"&&current){
+   posts.push(action);
+   Object.assign(current,{generationAdmitted:true,status:"awaiting_final_approval",approvalAvailable:true,candidateSelectionAvailable:true,confirmationActionId:body.actionId,resultDigest:digest});
+   Object.assign(current.slots[0],{status:"accepted",attempt:1,candidates:[{assetId,url:asset.url,width:1024,height:1024}]});
+   if(fail)throw Error("reply lost");
+   return respond({runId:ids[index],status:"accepted"},202);
+  }
+  return previous(url,init);
+ }));
+ return {open:()=>render(<ChatSceneCard {...props} scene={{...scene,gallery}}/>),gallery,requests,ids,lose:()=>{fail=true},saved};
+}
+
+it("keeps existing images without any submission if nothing is missing",async()=>{
+ const a=galleryFixture();
+ for(const shot of a.gallery.shots)shot.decision="covered";
+ a.open();await screen.findByText(/无需生成/);
+ expect(posts).toEqual([]);expect(f.execute).not.toHaveBeenCalled();
+});
+it("previews just one missing shot and requires an explicit confirmation even for the last one",async()=>{
+ const a=galleryFixture(),view=a.open();
+ await click("准备首张");await click("生成首张预览");
+ await screen.findByRole("button",{name:"核对余图"});
+ expect(posts).toEqual(["prepare","confirm"]);
+ expect(a.requests[0]).toMatchObject({selectedTaskIds:["detail_closeup"],gallery:{firstKey:scene.planKey,shots:[{taskId:"detail_closeup",originalId:original},{taskId:"product_overview",originalId:original}]}});
+ view.unmount();a.open();await click("核对余图");
+ await screen.findByRole("button",{name:"确认首张并生成剩余 1 张"});
+ expect(posts).toEqual(["prepare","confirm","prepare"]);
+ expect(a.requests[1]).toMatchObject({selectedTaskIds:["product_overview"],gallery:{preview:{runId:a.ids[0],planDigest:sha,resultDigest:digest,assetId,attempt:1,slotId:"detail_closeup"}}});
+ await click("确认首张并生成剩余 1 张");
+ await screen.findByText(/余图已生成/);
+ expect(posts).toEqual(["prepare","confirm","prepare","confirm"]);
+});
+it("recovers a lost first confirmation by reading only",async()=>{
+ const a=galleryFixture(),v=a.open();a.lose();
+ await click("准备首张");await click("生成首张预览");await screen.findByRole("alert");
+ v.unmount();a.open();await screen.findByRole("button",{name:"核对余图"});
+ expect(posts).toEqual(["prepare","confirm"]);
+});

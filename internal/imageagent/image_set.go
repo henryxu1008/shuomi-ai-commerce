@@ -58,6 +58,7 @@ type ImageTarget struct {
 }
 
 type ImageSetPlan struct {
+	Gallery                                                        *GalleryStage         `json:"gallery,omitempty"`
 	Autonomous                                                     *AutonomousImageGrant `json:",omitempty"`
 	PerSlotReferences                                              bool                  `json:",omitempty"`
 	ColorImages                                                    *ColorImageSelection  `json:",omitempty"`
@@ -515,6 +516,7 @@ func CloneImageSetPlan(set *ImageSetPlan) *ImageSetPlan {
 		return nil
 	}
 	clone := *set
+	clone.Gallery = set.Gallery.clone()
 	if set.Autonomous != nil {
 		grant := *set.Autonomous
 		clone.Autonomous = &grant

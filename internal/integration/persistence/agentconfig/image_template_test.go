@@ -99,6 +99,11 @@ func TestActiveProductImageTemplatesFiltersBeforePaging(t *testing.T) {
 }
 
 func TestHomeScenePresetSerializesAcrossMembers(t *testing.T) {
+	for _, preset := range []string{agentconfig.HomeScenePreset, agentconfig.GalleryPreset} {
+		t.Run(preset, func(t *testing.T) { testImagePresetMembers(t, preset) })
+	}
+}
+func testImagePresetMembers(t *testing.T, preset string) {
 	db, store, _ := fixture(t)
 	ctx := context.Background()
 	scope := agent.Scope{OrganizationID: "home-org", ActorID: "a"}
@@ -110,7 +115,8 @@ func TestHomeScenePresetSerializesAcrossMembers(t *testing.T) {
 		member := scope
 		member.ActorID = actor
 		c := command(member, "create-template", 0)
-		c.AgentID, c.Preset, c.Input = enable.AgentID, agentconfig.HomeScenePreset, agentconfig.HomeSceneInput()
+		c.AgentID, c.Preset = enable.AgentID, preset
+		c.Input, _ = agentconfig.ImagePresetInput(preset)
 		return c
 	}
 	a, b := create("a"), create("b")
@@ -139,7 +145,8 @@ func TestHomeScenePresetSerializesAcrossMembers(t *testing.T) {
 	_, err = store.Execute(ctx, a)
 	require.ErrorIs(t, err, agentconfig.ErrConflict)
 	update := command(scope, "update-template", 1)
-	update.AgentID, update.TemplateID, update.Input = a.AgentID, results[0].TemplateID, agentconfig.HomeSceneInput()
+	update.AgentID, update.TemplateID = a.AgentID, results[0].TemplateID
+	update.Input, _ = agentconfig.ImagePresetInput(preset)
 	update.Input.Name = "改过的场景"
 	update.Input.Image.Background = "另一背景"
 	_, err = store.Execute(ctx, update)

@@ -22,7 +22,13 @@ export const ownIntakeBody = z.strictObject({
 });
 export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
 export const proposalBody=proposalAction.extend({save:ownIntakeBody.optional()});
-export const savedScene=z.strictObject({manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
+const savedGallery=z.strictObject({
+ key:z.uuid(),image:imageSetTemplateSchema,originals:z.array(ownIntakeImage.shape.url).min(1),
+ remainingKey:z.uuid(),remainingAction:z.uuid(),
+ shots:z.array(z.strictObject({purpose:z.string(),decision:z.enum(["covered","recommend","photograph","unnecessary","unsure"]),
+ value:z.string().min(1),image:ownIntakeImage.shape.url.optional()})).length(6),
+});
+export const savedScene=z.strictObject({gallery:savedGallery.optional(),manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
 export type SavedScene=z.infer<typeof savedScene>;
 const ownIntakeView = z.discriminatedUnion("state",[
   z.strictObject({state:z.literal("draft_unavailable"),messageId:id}),

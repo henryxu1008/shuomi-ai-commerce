@@ -381,7 +381,7 @@ func commandReceipt(db *gorm.DB, c agentconfig.Command, fingerprint string) (age
 
 // The organization agent is locked by Execute before checking current and
 // previous revisions. A changed or retired preset must not be recreated.
-func homeUnderAgentLock(tx *gorm.DB, c agentconfig.Command) (*templateRow, error) {
+func presetUnderAgentLock(tx *gorm.DB, c agentconfig.Command) (*templateRow, error) {
 	parameters, err := json.Marshal(c.Input.Image)
 	if err != nil {
 		return nil, agentconfig.ErrInvalid
@@ -407,7 +407,7 @@ func homeUnderAgentLock(tx *gorm.DB, c agentconfig.Command) (*templateRow, error
 }
 
 func (s *Store) Execute(ctx context.Context, c agentconfig.Command, eligibility ...func(context.Context) error) (agentconfig.Receipt, error) {
-	if c.Preset != "" && (c.Operation != "create-template" || c.AgentID != agentconfig.ImageAgentID || c.Preset != agentconfig.HomeScenePreset || !reflect.DeepEqual(c.Input, agentconfig.HomeSceneInput())) {
+	if expected, ok := agentconfig.ImagePresetInput(c.Preset); c.Preset != "" && (c.Operation != "create-template" || c.AgentID != agentconfig.ImageAgentID || !ok || !reflect.DeepEqual(c.Input, expected)) {
 		return agentconfig.Receipt{}, agentconfig.ErrInvalid
 	}
 	if len(eligibility) > 1 {
@@ -543,7 +543,7 @@ func (s *Store) Execute(ctx context.Context, c agentconfig.Command, eligibility 
 					if a.Activation != "ENABLED" {
 						return agentconfig.ErrNotEnabled
 					}
-					match, err := homeUnderAgentLock(tx, c)
+					match, err := presetUnderAgentLock(tx, c)
 					if err != nil {
 						return err
 					}

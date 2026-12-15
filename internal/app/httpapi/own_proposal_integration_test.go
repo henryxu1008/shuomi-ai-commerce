@@ -157,9 +157,17 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 				key := "A1" + table.Photos[0][2:]
 				output = strings.Replace(output, `"price":null,"stock":null`, fmt.Sprintf(`"price":{"amount":19.99,"currency":"USD","text":%q},"stock":{"quantity":100,"text":%q}`, key, key), 1)
 			}
-			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview {
+			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
 				require.Contains(t, string(body), `"sceneReview"`)
 				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"sceneReview":{"decision":"recommend","id":%q,"value":"建议在自然环境中展示"}}`, table.Photos[0])
+				if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
+					gallery := map[string]any{}
+					for _, purpose := range []string{"product_identity", "structure", "detail_closeup", "product_overview", "key_benefits"} {
+						gallery[purpose] = map[string]string{"decision": "covered", "id": table.Photos[0], "value": "足够"}
+					}
+					b, _ := json.Marshal(gallery)
+					output = strings.TrimSuffix(output, "}") + ",\"gallery\":" + string(b) + "}"
+				}
 			} else if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputScene {
 				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"scene":{"id":%q,"value":"Use in context"}}`, table.Photos[0])
 			}
@@ -441,7 +449,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 
 	// Simulate the version switch after a terminal v1 failure on an existing card.
 	chat.proposals.structured = true
-	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputReview
+	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputGallery
 	if strings.Contains(t.Name(), "/frozen-output/") {
 		profile.OutputSchemaVersion = aicapability.IntakeProposalOutputV2
 	}
@@ -552,6 +560,10 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Equal(t, form.Title, saved.Title)
 	if !historical {
 		require.NotNil(t, saved.Scene)
+		require.NotNil(t, saved.Scene.Gallery)
+		require.Len(t, saved.Scene.Gallery.Shots, 6)
+		require.Equal(t, form.Common, saved.Scene.Gallery.Originals)
+		require.Equal(t, "recommend", saved.Scene.Gallery.Shots[1].Decision)
 		require.Equal(t, cmd.Input.Photos[0].URL, saved.Scene.Image)
 		require.NotEmpty(t, saved.Scene.PublicationID)
 		runner.hide = true

@@ -159,3 +159,31 @@ func HomeSceneInput() TemplateInput {
 		}}, Detail: []ContentTask{},
 	}}
 }
+
+const GalleryPreset = "product-gallery-v1"
+
+func GalleryInput() TemplateInput {
+	return TemplateInput{Name: "商品套图 · 自然光", TargetPlatform: "product", Image: &SetTemplate{
+		Schema: ImageParameterSchema, Mode: "standard", ShareOriginals: true, Language: "zh",
+		Background: "统一柔和自然光，干净中性背景。忠实保留参考商品的数量、结构、视角、比例、原色、纹样、材质和已有标识。保留可见原字，不改写、抹除或添加文字，不补画未展示部位，不虚构功能或配件。",
+		Carousel: []ContentTask{
+			{ID: "product_identity", Purpose: "product_identity", Brief: "以纯白为背景，完整展示参考商品并居中，保留真实接触阴影。"},
+			{ID: "usage_scene", Purpose: "usage_scene", Brief: "根据商品用途，在真实使用环境中自然陈列原商品。家居用品采用浅木与浅色织物的温馨居家背景，不添加人物。"},
+			{ID: "structure", Purpose: "structure", Brief: "以浅灰底和柔和侧光衬出原图可见的轮廓与连接结构，不换角度，不拆解。"},
+		},
+		Detail: []ContentTask{
+			{ID: "detail_closeup", Purpose: "detail_closeup", Brief: "只对原图清楚可见的材质与边缘做微距构图，突出真实纹理和工艺，保留足够轮廓以辨认商品。"},
+			{ID: "product_overview", Purpose: "product_overview", Brief: "画册首屏构图，在温润浅米色背景下方完整展示商品，上方保留大面积干净留白。"},
+			{ID: "key_benefits", Purpose: "key_benefits", Brief: "突出原图最显著的一处可见设计特征，留出周边环境与局部轮廓，不加入营销字样或效果演示。"},
+		},
+	}}
+}
+func ImagePresetInput(preset string) (TemplateInput, bool) {
+	switch preset {
+	case HomeScenePreset:
+		return HomeSceneInput(), true
+	case GalleryPreset:
+		return GalleryInput(), true
+	}
+	return TemplateInput{}, false
+}

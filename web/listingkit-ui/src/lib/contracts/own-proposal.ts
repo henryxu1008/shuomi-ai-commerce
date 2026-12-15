@@ -31,6 +31,7 @@ const variant=z.strictObject({attributes:fields,sku:str.optional(),...evidence,
  stockSuggestion:z.strictObject({quantity:z.int().nonnegative(),evidence:str}).optional(),
 });
 const result=z.strictObject({
+ gallery:z.record(z.string(),z.strictObject({decision:z.enum(["covered","recommend","unnecessary","unsure","photograph"]),id:sha,value:str})).optional(),
  sceneReview:z.strictObject({decision:z.enum(["covered","unnecessary","unsure","photograph"]),id:sha,value:str}).optional(),
  scene:z.strictObject({value:str,id:sha}).optional(),title:suggestion.optional(),brand:suggestion.optional(),description:suggestion.optional(),
  attributes:z.record(str,suggestion).optional(),variants:z.array(variant).max(256).optional(),

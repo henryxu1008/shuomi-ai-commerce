@@ -1351,3 +1351,76 @@ func TestRestrictedImageService(t *testing.T) {
 	_, err = service.Get(ctx, "example")
 	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
 }
+
+func TestGalleryRequiresExactSettledPreviewBeforeAdmittingRemainder(t *testing.T) {
+	s, repo, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
+	input.ContextKind = imageagent.ImageSourceListing
+	input.Route = &imageagent.ImageRouteSelection{BindingID: strings.Repeat("b", 64), RevisionID: strings.Repeat("c", 64)}
+	input.SharedOriginalIDs = nil
+	contexts.preparation.Source.ContextKind = input.ContextKind
+	contexts.preparation.OwnProduct = true
+	quotes.quote = imageagent.GenerationProviderMetadata{Provider: "grsai", Model: aicapability.GRSaiProductImageModel,
+		Protocol: aicapability.GRSaiProductImageProtocol, BillingMode: aicapability.ModelUsageOnly,
+		ConfigurationVersion: input.Route.RevisionID, RouteReference: input.Route.BindingID,
+		CredentialReference: "grsai-key", ConnectionID: "grsai-connection"}.ImageQuote()
+
+	config.template = *agentconfig.GalleryInput().Image
+	input.Template = &agentconfig.TemplateRef{TemplateID: "3f6944ef-7456-4ab6-b233-dc2501c0638a", Revision: "1"}
+	shots := []imageagent.ImageSetSlotOriginal{{TaskID: "usage_scene", OriginalID: "source-1"}, {TaskID: "detail_closeup", OriginalID: "source-1"}}
+	firstAction := confirmSetInput(imageagent.PreparedImageSet{}).ActionID
+	g := &imageagent.GalleryStage{FirstKey: input.RequestID, FirstAction: firstAction, Shots: shots}
+	input.Gallery = g
+	input.SelectedTaskIDs = []string{shots[0].TaskID}
+	input.PerSlot = &imageagent.ImageSetSlotReferences{Selections: shots[:1]}
+	prepared, err := s.PrepareImageSet(ctx, input)
+	require.NoError(t, err)
+	confirmed, err := s.ConfirmImagePlan(ctx, confirmSetInput(prepared))
+	require.NoError(t, err)
+	require.Len(t, workflows.starts, 1)
+	input.RequestID = imageagent.GalleryNext(g.FirstKey)
+	input.SelectedTaskIDs = []string{shots[1].TaskID}
+	input.PerSlot.Selections = shots[1:]
+	_, err = s.PrepareImageSet(ctx, input)
+	require.Error(t, err)
+	proof := &imageagent.GalleryPreview{RunID: confirmed.Run.ID, PlanRevision: 1, PlanDigest: prepared.PlanDigest, SlotID: shots[0].TaskID, Attempt: 1, AssetID: "usage_scene-generated"}
+	g.Preview = proof
+	_, err = s.PrepareImageSet(ctx, input)
+	require.Error(t, err)
+	closed, _ := closeImageFixture(t, ctx, repo, confirmed, imageagent.RunStatusAwaitingFinalApproval)
+	proof.ResultDigest = closed.ResultDigest
+	for _, change := range []func(*imageagent.GalleryPreview){
+		func(p *imageagent.GalleryPreview) { p.AssetID = "previous" },
+		func(p *imageagent.GalleryPreview) { p.Attempt++ },
+		func(p *imageagent.GalleryPreview) { p.PlanDigest = proof.ResultDigest },
+		func(p *imageagent.GalleryPreview) { p.RunID = input.RequestID },
+	} {
+		bad := *proof
+		change(&bad)
+		g.Preview = &bad
+		_, err = s.PrepareImageSet(ctx, input)
+		require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+	}
+	g.Preview = proof
+	contexts.preparation.Source.OriginalPublicationID = "other"
+	_, err = s.PrepareImageSet(ctx, input)
+	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+	contexts.preparation.Source.OriginalPublicationID = "publication"
+	config.receipt = nil
+	rest, err := s.PrepareImageSet(ctx, input)
+	require.NoError(t, err)
+	require.Len(t, workflows.starts, 1)
+	cmd := confirmSetInput(rest)
+	_, err = s.ConfirmImagePlan(ctx, cmd)
+	require.Error(t, err)
+	cmd.ActionID = imageagent.GalleryNext(firstAction)
+	contexts.revalidationErr = imageagent.ErrRevisionConflict
+	_, err = s.ConfirmImagePlan(ctx, cmd)
+	require.Error(t, err)
+	contexts.revalidationErr = nil
+	_, err = s.ConfirmImagePlan(ctx, cmd)
+	require.NoError(t, err)
+	contexts.revalidationErr = imageagent.ErrRevisionConflict
+	_, err = s.ConfirmImagePlan(ctx, cmd)
+	require.NoError(t, err)
+	require.Equal(t, 2, config.admissions)
+}

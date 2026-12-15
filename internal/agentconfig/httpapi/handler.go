@@ -198,10 +198,14 @@ func command(c *gin.Context, scope agent.Scope, s spec) (agentconfig.Command, er
 			var request struct {
 				Preset string `json:"preset"`
 			}
-			if violations, e := strict.UnmarshalStrict(raw, &request); e != nil || len(violations) > 0 || request.Preset != agentconfig.HomeScenePreset || s.operation != "create-template" || cmd.AgentID != agentconfig.ImageAgentID {
+			if violations, e := strict.UnmarshalStrict(raw, &request); e != nil || len(violations) > 0 || s.operation != "create-template" || cmd.AgentID != agentconfig.ImageAgentID {
 				return cmd, agentconfig.ErrInvalid
 			}
-			cmd.Preset, cmd.Input = request.Preset, agentconfig.HomeSceneInput()
+			input, ok := agentconfig.ImagePresetInput(request.Preset)
+			if !ok {
+				return cmd, agentconfig.ErrInvalid
+			}
+			cmd.Preset, cmd.Input = request.Preset, input
 		} else if violations, e := strict.UnmarshalStrict(raw, &cmd.Input); e != nil || len(violations) > 0 {
 			return cmd, agentconfig.ErrInvalid
 		}

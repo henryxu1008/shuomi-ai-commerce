@@ -56,6 +56,7 @@ func (m fullImageModule) Register(reg *kernelmodule.Registry) error {
 }
 
 type fullImagePrepareBody struct {
+	Gallery     *imageagent.GalleryStage            `json:"gallery,omitempty"`
 	PerSlot     *imageagent.ImageSetSlotReferences  `json:"perSlot,omitempty"`
 	ColorImages *imageagent.ColorImageSelection     `json:"colorImages,omitempty"`
 	ColorRework *imageagent.ColorImageReworkRequest `json:"colorRework,omitempty"`
@@ -511,6 +512,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		input.ExpectedModeRevision = body.ExpectedModeRevision
 		input.ColorImages = body.ColorImages
 		input.PerSlot = body.PerSlot
+		input.Gallery = body.Gallery
 		input.ColorRework = body.ColorRework
 		prior, readErr := a.runs().GetPreparedImageSet(ctx, kind, contextID, keys[0])
 		releaseCapacity := func() {}

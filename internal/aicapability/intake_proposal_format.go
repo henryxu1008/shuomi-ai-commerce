@@ -22,9 +22,9 @@ func IntakeResponseFormat(schema string) string {
 
 // Extend each version from the original format. Keep prior schemas, prompts
 // and response digests stable when reopening archived suggestions.
-func withSceneField(key, raw string) string {
+func withProposalField(base, key, raw string) string {
 	var schema jsonschema.Schema
-	if json.Unmarshal([]byte(intakeProposalSchema), &schema) != nil {
+	if json.Unmarshal([]byte(base), &schema) != nil {
 		return ""
 	}
 	var scene jsonschema.Schema
@@ -41,11 +41,27 @@ func withSceneField(key, raw string) string {
 }
 
 var sceneProposalSchema = sync.OnceValue(func() string {
-	return withSceneField("scene", `{"anyOf":[{"type":"object","properties":{"value":{"type":"string"},"id":{"type":"string"}},"required":["value","id"],"additionalProperties":false},{"type":"null"}]}`)
+	return withProposalField(intakeProposalSchema, "scene", `{"anyOf":[{"type":"object","properties":{"value":{"type":"string"},"id":{"type":"string"}},"required":["value","id"],"additionalProperties":false},{"type":"null"}]}`)
 })
 var reviewProposalSchema = sync.OnceValue(func() string {
-	return withSceneField("sceneReview", `{"type":"object","properties":{"decision":{"type":"string","enum":["covered","recommend","photograph","unnecessary","unsure"]},"value":{"type":"string"},"id":{"type":"string"}},"required":["decision","value","id"],"additionalProperties":false}`)
+	return withProposalField(intakeProposalSchema, "sceneReview", assessment)
 })
+
+const assessment = `{"type":"object","properties":{"decision":{"type":"string","enum":["covered","recommend","photograph","unnecessary","unsure"]},"value":{"type":"string"},"id":{"type":"string"}},"required":["decision","value","id"],"additionalProperties":false}`
+
+var galleryRoles = [...]string{"product_identity", "structure", "detail_closeup", "product_overview", "key_benefits"}
+var galleryProposalSchema = sync.OnceValue(func() string {
+	props := make(map[string]json.RawMessage)
+	for _, key := range galleryRoles {
+		props[key] = json.RawMessage(assessment)
+	}
+	raw, _ := json.Marshal(map[string]any{"type": "object", "properties": props, "required": galleryRoles, "additionalProperties": false})
+	return withProposalField(reviewProposalSchema(), "gallery", string(raw))
+})
+
+func GalleryProposalFormat() string { return IntakeResponseFormat(galleryProposalSchema()) }
+
+var compiledGallery = sync.OnceValues(func() (*js.Schema, error) { return compileIntake(galleryProposalSchema()) })
 
 func ReviewProposalFormat() string { return IntakeResponseFormat(reviewProposalSchema()) }
 
@@ -82,6 +98,8 @@ func ValidProposalResponse(raw []byte, output string) bool {
 		compile = compiledScene
 	} else if output == IntakeProposalOutputReview {
 		compile = compiledReview
+	} else if output == IntakeProposalOutputGallery {
+		compile = compiledGallery
 	}
 	schema, e := compile()
 	return e == nil && schema.Validate(data) == nil

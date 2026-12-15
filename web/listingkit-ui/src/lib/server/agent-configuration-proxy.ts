@@ -80,7 +80,7 @@ function endpoint(url: URL, method: string) {
     ) {
       output = method === "GET" ? typedTemplates : configReceiptSchema;
       input = method === "POST"
-        ? image ? z.union([typedInput,z.strictObject({preset:z.literal("home-scene-v1")})]) : typedInput
+        ? image ? z.union([typedInput,z.strictObject({preset:z.enum(["home-scene-v1","product-gallery-v1"])})]) : typedInput
         : undefined;
     } else if (p[1] === "templates" && knowledgeId.safeParse(p[2]).success) {
       if (p.length === 3 && ["GET", "PUT"].includes(method)) {

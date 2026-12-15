@@ -1,5 +1,6 @@
 "use client";
 
+import {ShotList} from "./chat-gallery";
 import Image from "next/image";
 import {useMemo,useState} from "react";
 import {Check,Pencil,Sparkles} from "lucide-react";
@@ -48,8 +49,13 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
   })].filter(Boolean).join(" · ");
  }
  const result=draft.proposal?.result;
- const scene=result?.scene;
- const assessment=!changed&&result?.sceneReview;
+ const gallery=result?.gallery&&!changed?Object.entries(result.gallery).map(([purpose,g])=>({...g,purpose,source:copy.input.photos.findIndex(p=>p.hash===g.id)+1})):undefined;
+ if(gallery){
+  const info=result?.scene?{...result.scene,decision:"recommend" as const}:result?.sceneReview;
+  if(info)gallery.push({...info,purpose:"usage_scene",source:copy.input.photos.findIndex(p=>p.hash===info.id)+1});
+ }
+ const scene=gallery?undefined:result?.scene;
+ const assessment=!gallery&&!changed&&result?.sceneReview;
  const scenePhoto=scene&&copy.input.photos.find(p=>p.hash===scene.id);
  const adopted=!!draft.adopted?.length;
  const waiting=!!draft.request&&!result&&!draft.outcome;
@@ -189,6 +195,11 @@ export function ChatProductSummary({reply,canList,skipPics,setSkipPics,scope,mes
    {editable&&!rows.length&&<button type="button" className="w-fit text-xs text-muted-foreground hover:underline" disabled={locked||!!edit} onClick={()=>setEdit({name:"price",row:0})}>添加售价与库存</button>}
 
   </>}
+  {gallery&&<aside className="space-y-1 rounded-xl border bg-muted/30 px-3 py-2">
+   <p className="font-medium">商品套图 · {gallery.some(s=>s.decision==="recommend")?"建议补 "+gallery.filter(s=>s.decision==="recommend").length+" 张":"无需生成新图"}</p>
+   {gallery.some(s=>s.decision==="recommend")&&<p className="text-xs text-muted-foreground">保存后可以先生成一张，确认效果再继续。</p>}
+   <ShotList shots={gallery}/>
+  </aside>}
   {assessment&&<p className="text-sm leading-relaxed"><strong className="font-medium">{reviewLabels[assessment.decision]}</strong> · {assessment.value} <span className="text-xs text-muted-foreground">（{evidence({sources:[assessment.id]})}）</span></p>}
   {suggestPictures&&
    <aside aria-label="补图建议" className="space-y-1.5 rounded-xl border bg-muted/30 px-3 py-2">

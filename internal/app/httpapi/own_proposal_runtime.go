@@ -150,6 +150,8 @@ func proposalQuote(s agentconfig.Snapshot, in ownIntakeTransient, text aicapabil
 			text.System += sceneAdvice
 		} else if s.ExecutionModelProfile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview {
 			text.System += sceneReviewAdvice
+		} else if s.ExecutionModelProfile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
+			text.System += sceneReviewAdvice + galleryAdvice
 		}
 	}
 	q, err := aicapability.QuoteText(text)

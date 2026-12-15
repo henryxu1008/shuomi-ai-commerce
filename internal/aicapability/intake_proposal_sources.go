@@ -69,6 +69,8 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 		base = sceneProposalSchema()
 	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputReview {
 		base = reviewProposalSchema()
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
+		base = galleryProposalSchema()
 	}
 	if json.Unmarshal([]byte(base), &schema) != nil {
 		return "", ErrTextEnvelope
@@ -82,8 +84,13 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 	defs["photo"].Properties.Value("id").Enum = photos
 	if in.Profile.OutputSchemaVersion == IntakeProposalOutputScene {
 		schema.Properties.Value("scene").AnyOf[0].Properties.Value("id").Enum = photos
-	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputReview {
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputReview || in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
 		schema.Properties.Value("sceneReview").Properties.Value("id").Enum = photos
+	}
+	if in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
+		for _, role := range galleryRoles {
+			schema.Properties.Value("gallery").Properties.Value(role).Properties.Value("id").Enum = photos
+		}
 	}
 	for _, name := range []string{"price", "stock"} {
 		if len(texts) == 1 {

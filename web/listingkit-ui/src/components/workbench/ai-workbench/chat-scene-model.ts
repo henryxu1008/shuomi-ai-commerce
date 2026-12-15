@@ -21,7 +21,7 @@ export async function sceneSource(scope:CollectionScope,itemId:string,scene:Save
  const {item,product}=await readCollectionItem(scope,itemId,signal);
  if(item.id!==itemId||item.archivedAt||batch.archivedAt||item.batchId!==batch.id||!batch.supplyTransferSupported||
     item.source.kind!=="own"||item.source.version!==scene.version||item.source.publicationId!==scene.publicationId||
-    !product.images?.some(i=>i.url===scene.image))throw new SceneIssue(changed);
+    !product.images?.some(i=>i.url===scene.image)||scene.gallery?.originals.some(url=>!product.images?.some(i=>i.url===url)))throw new SceneIssue(changed);
  const command={batchId:batch.id,expectedRevision:batch.revision,itemIds:[itemId]};
  const receipt=await readSupplyTransfer(scope,scene.transferKey,signal).catch(e=>{
   if(e instanceof SupplyAPIError&&e.status===404&&e.code==="NOT_FOUND")return null;
@@ -40,7 +40,7 @@ export async function sceneSource(scope:CollectionScope,itemId:string,scene:Save
  }
  const photo=fixed.images.filter(i=>i.url===scene.image);
  if(fixed.contentChanged||fixed.adopted||photo.length!==1)throw new SceneIssue(changed);
- return {command,fixed:{scope:{...scope,kind:"supply" as const,contextId:one.id},product:item.source.productKey,original:photo[0].id}};
+ return {command,fixed:{scope:{...scope,kind:"supply" as const,contextId:one.id},product:item.source.productKey,original:photo[0].id,images:fixed.images}};
 }
 
 export type Fixed=NonNullable<Awaited<ReturnType<typeof sceneSource>>["fixed"]>;
@@ -61,24 +61,24 @@ async function sceneTemplate(scope:ImageSetScope,query:string,signal:AbortSignal
 
 // Only an explicit prepare can supply beforeCreate. Reads and confirmation
 // must never change the enterprise catalog.
-async function ensureHome(scope:ImageSetScope,query:string,signal:AbortSignal,home:NonNullable<SavedScene["home"]>,beforeCreate:()=>void){
+async function ensurePreset(gallery:boolean,scope:ImageSetScope,query:string,signal:AbortSignal,home:NonNullable<SavedScene["home"]>,beforeCreate:()=>void){
  beforeCreate();
  let exact:Exact|undefined;
  try{
   const result=await configurationRequest(scope,"product.image.agent/templates",configReceiptSchema,{
-   method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":home.key},body:JSON.stringify({preset:"home-scene-v1"}),signal
+   method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":home.key},body:JSON.stringify({preset:gallery?"product-gallery-v1":"home-scene-v1"}),signal
   });
   if(result.operation!=="create-template"||result.agentId!=="product.image.agent"||!result.templateId||!result.version)throw new SceneIssue(changed);
   exact={templateId:result.templateId,revision:result.version};
  }catch(error){
   if(error instanceof SceneIssue)throw error;
-  if(error instanceof ConfigurationError&&error.status===403)throw new SceneIssue("你没有保存企业模板的权限，请联系管理员准备居家场景。");
-  if(error instanceof ConfigurationError&&error.status===409)throw new SceneIssue("原居家模板已变更，请先在图片智能体中核对。");
+  if(error instanceof ConfigurationError&&error.status===403)throw new SceneIssue("你没有保存企业模板的权限，请联系管理员准备图片模板。");
+  if(error instanceof ConfigurationError&&error.status===409)throw new SceneIssue("原图片模板已变更，请先在图片智能体中核对。");
   signal.throwIfAborted();
  }
  // The member read supplies the authoritative version even if the reply was lost.
  const template=await sceneTemplate(scope,query,signal,home,exact);
- if(!template)throw new SceneIssue("还没查到可用的居家模板，请稍后核对。不会自动重复创建。");
+ if(!template)throw new SceneIssue("还没查到可用的图片模板，请稍后核对。不会自动重复创建。");
  return template;
 }
 
@@ -86,8 +86,32 @@ export function isHome(run:ImageSetRun,scene:SavedScene){
  return !!(scene.home&&run.memberTemplate&&matchesGenericImagePreset({image:run.memberTemplate,lifecycle:"ACTIVE",targetPlatform:"product"},scene.home));
 }
 
-export async function scenePlan(fixed:Fixed,scene:SavedScene,signal:AbortSignal,home=false,beforeCreate?:()=>void,exact?:Exact){
- const desired=home?scene.home:preset;
+type Stage=NonNullable<ImageSetPrepare["gallery"]>;
+export function galleryShots(scene:SavedScene){
+ return scene.gallery?.shots.filter(shot=>shot.decision==="recommend")??[];
+}
+function galleryStage(scene:SavedScene,fixed:Fixed,first?:ImageSetRun):Stage|undefined{
+ const gallery=scene.gallery;
+ if(!gallery)return;
+ const shots=galleryShots(scene).map(({purpose,image})=>{
+  const match=fixed.images.filter(i=>i.url===image);
+  if(!image||!gallery.originals.includes(image)||match.length!==1)throw new SceneIssue(changed);
+  return {taskId:purpose,originalId:match[0].id};
+ });
+ if(!shots.length)throw new SceneIssue(changed);
+ const stage:Stage={firstKey:scene.planKey,firstAction:scene.confirmKey,shots};
+ if(first){
+  const slot=first.slots[0];
+  if(shots.length<2||first.status!=="awaiting_final_approval"||!first.approvalAvailable||!first.resultDigest||
+    first.pendingCommand||first.recoverableEffects?.length||slot.status!=="accepted"||slot.candidates.length!==1||
+    first.confirmationActionId!==scene.confirmKey)throw new SceneIssue(changed);
+  stage.preview={runId:first.runId,planRevision:first.planRevision,planDigest:first.planDigest,resultDigest:first.resultDigest,
+   slotId:slot.slotId,attempt:slot.attempt,assetId:slot.candidates[0].assetId};
+ }
+ return stage;
+}
+export async function scenePlan(fixed:Fixed,scene:SavedScene,signal:AbortSignal,home=false,beforeCreate?:()=>void,exact?:Exact,first?:ImageSetRun){
+ const desired=scene.gallery??(home?scene.home:preset);
  if(!desired)throw new SceneIssue(changed);
  const {scope,original,product}=fixed;
  const query=new URLSearchParams({effectiveCatalogVersion:scene.version}).toString();
@@ -105,49 +129,69 @@ export async function scenePlan(fixed:Fixed,scene:SavedScene,signal:AbortSignal,
  const owned=routes.options.filter(o=>o.provider==="openai"&&o.unitVersion===providerImageUsageUnit&&o.route);
  if(owned.length!==1)throw new SceneIssue("请在图片智能体中核对企业 OpenAI 连接，当前无法确定用哪一个生成。");
  const option=owned[0];
+ const gallery=galleryStage(scene,fixed,first);
+ if(gallery?.shots.some((shot,i)=>!sources.originals.some(o=>o.id===shot.originalId&&(o.managed||o.displayUrl===galleryShots(scene)[i].image))))throw new SceneIssue(changed);
+ if(first&&(first.plan.Route?.BindingID!==option.route?.BindingID||first.plan.Route?.RevisionID!==option.route?.RevisionID))throw new SceneIssue(changed);
  let template=found;
  if(!template){
   if(exact)throw new SceneIssue(changed);
-  if(!home||!scene.home)throw new SceneIssue("还没有可用的「通用使用场景」模板。请在图片智能体中添加后重试。");
-  if(!beforeCreate)throw new SceneIssue("企业还没有居家模板，请有图片智能体配置权限的成员先准备。");
-  template=await ensureHome(scope,query,signal,scene.home,beforeCreate);
+  const configured=scene.gallery??(home?scene.home:undefined);
+  if(!configured)throw new SceneIssue("还没有可用的「通用使用场景」模板。请在图片智能体中添加后重试。");
+  if(!beforeCreate)throw new SceneIssue(scene.gallery?"请有图片智能体配置权限的成员先准备商品套图模板。":"企业还没有居家模板，请有图片智能体配置权限的成员先准备。");
+  template=await ensurePreset(!!gallery,scope,query,signal,configured,beforeCreate);
  }
  const body:ImageSetPrepare={route:option.route,text:{mode:"none"},expectedModeRevision:settings.mode.revision,
   template:{templateId:template.templateId,revision:template.version},target:{Platform:"product"},
   selectedTaskIds:[task.id],effectiveCatalogVersion:scene.version,perSlot:{selections:[{taskId:task.id,originalId:original}]}};
- return {body,option,fixed,scene,desired};
+ if(gallery){
+  const selections=first?gallery.shots.slice(1):gallery.shots.slice(0,1);
+  body.gallery=gallery;
+  body.selectedTaskIds=selections.map(s=>s.taskId);
+  body.perSlot={selections};
+ }
+ return {body,option,fixed,scene,desired,first};
 }
 type Plan=Awaited<ReturnType<typeof scenePlan>>;
-type Binding=Pick<Plan,"fixed"|"scene">;
-export function verifyScene(run:ImageSetRun,{fixed,scene}:Binding,live?:Plan){
+type Binding=Pick<Plan,"fixed"|"scene">&{first?:ImageSetRun};
+export function verifyScene(run:ImageSetRun,{fixed,scene,first}:Binding,live?:Plan){
  const option=live?.option;
  if(live && (run.slots[0]?.recipe.Background!==live.desired.image.background||run.template?.templateId!==live.body.template?.templateId||run.template?.revision!==live.body.template?.revision||
    run.plan.Route?.BindingID!==option?.route?.BindingID||run.plan.Route?.RevisionID!==option?.route?.RevisionID||
    run.modeRevision!==live.body.expectedModeRevision||run.slots[0]?.recipe.Quote.Model!==option?.model||
    run.slots[0]?.recipe.Quote.Resolution!==option?.resolution||run.slots[0]?.recipe.Quote.Quality!==option?.quality))throw new SceneIssue(changed);
- const {Source:s,Target:t,Route:r}=run.plan,slot=run.slots[0],q=slot?.recipe.Quote;
- if(run.images!==1||run.slots.length!==1||run.unitVersion!==providerImageUsageUnit||run.points!=="0"||
+ const {Source:s,Target:t,Route:r}=run.plan;
+ const stage=galleryStage(scene,fixed,first);
+ if(JSON.stringify(run.plan.gallery)!==JSON.stringify(stage))throw new SceneIssue(changed);
+ const shots=stage?(first?stage.shots.slice(1):stage.shots.slice(0,1)):[{taskId:task.id,originalId:fixed.original}];
+ const action=first?scene.gallery?.remainingAction:scene.confirmKey;
+ if(first&&(first.template?.templateId!==run.template?.templateId||first.template?.revision!==run.template?.revision||
+  first.plan.Route?.BindingID!==r?.BindingID||first.plan.Route?.RevisionID!==r?.RevisionID))throw new SceneIssue(changed);
+ if(run.images!==shots.length||run.slots.length!==shots.length||run.unitVersion!==providerImageUsageUnit||run.points!=="0"||
    !run.template||
    s.OperationID!==fixed.scope.contextId||s.ContextKind!=="supply"||s.ProductID!==fixed.product||
    s.OriginalPublicationID!==scene.publicationId||s.OriginalVersion!==scene.version||s.EffectiveVersion!==scene.version||s.ApplyReceiptID||
    t.Platform!=="product"||t.StoreID||t.Site||t.RecordID||t.CategoryID||run.plan.Regeneration||run.plan.Method||run.plan.ColorImages||
    !run.plan.PerSlotReferences||run.plan.Text.Mode!=="none"||!r||
-   slot.slotId!==task.id||slot.recipe.Purpose!==task.purpose||slot.recipe.VisibleText?.length||slot.recipe.References.length!==1||
-   slot.recipe.References[0].AssetID!==fixed.original||q?.Provider!=="openai"||!q.Model||q.BillingMode!=="usage_only"||
-   run.policyAdoption||
-   (run.generationAdmitted||run.confirmationActionId)&&run.confirmationActionId!==scene.confirmKey)throw new SceneIssue(changed);
+   run.slots.some((slot,i)=>{
+    const q=slot.recipe.Quote;
+    return slot.slotId!==shots[i].taskId||slot.recipe.Purpose!==(stage?shots[i].taskId:task.purpose)||!!slot.recipe.VisibleText?.length||
+     slot.recipe.References.length!==1||slot.recipe.References[0].AssetID!==shots[i].originalId||q?.Provider!=="openai"||!q.Model||q.BillingMode!=="usage_only"||
+     stage&&slot.recipe.Background!==scene.gallery?.image.background||
+     live&&(q.Model!==option?.model||q.Resolution!==option?.resolution||q.Quality!==option?.quality);
+   })||run.policyAdoption||
+   (run.generationAdmitted||run.confirmationActionId)&&run.confirmationActionId!==action)throw new SceneIssue(changed);
  return run;
 }
 export async function readScene(plan:Binding,signal:AbortSignal){
  let run:ImageSetRun;
  try{
-  run=await imageSetRequest(plan.fixed.scope,"verify-prepare",imageSetRunSchema,{requestKey:plan.scene.planKey,signal});
+  run=await imageSetRequest(plan.fixed.scope,"verify-prepare",imageSetRunSchema,{requestKey:plan.first?plan.scene.gallery!.remainingKey:plan.scene.planKey,signal});
  }catch(e){
   if(e instanceof ImageSetError&&e.status===404&&e.code==="IMAGE_NOT_FOUND")return;
   throw e;
  }
  const current=await imageSetRequest(plan.fixed.scope,"read",imageSetRunSchema,{runId:run.runId,signal});
- const desired=isHome(current,plan.scene)?plan.scene.home:preset;
+ const desired=plan.scene.gallery??(isHome(current,plan.scene)?plan.scene.home:preset);
  if(!desired||!current.memberTemplate||!matchesGenericImagePreset({image:current.memberTemplate,lifecycle:"ACTIVE",targetPlatform:"product"},desired)||
     current.slots[0]?.recipe.Background!==desired.image.background||
     current.planDigest!==run.planDigest||current.quoteDigest!==run.quoteDigest||current.planRevision!==run.planRevision)throw new SceneIssue(changed);

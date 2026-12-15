@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
@@ -32,17 +33,31 @@ type homeScene struct {
 	Image *agentconfig.SetTemplate `json:"image"`
 }
 
+type savedShot struct {
+	Purpose  string `json:"purpose"`
+	Decision string `json:"decision"`
+	Value    string `json:"value"`
+	Image    string `json:"image,omitempty"`
+}
+type savedGallery struct {
+	homeScene
+	Originals       []string    `json:"originals"`
+	Shots           []savedShot `json:"shots"`
+	RemainingKey    string      `json:"remainingKey"`
+	RemainingAction string      `json:"remainingAction"`
+}
 type savedScene struct {
-	Home          homeScene `json:"home"`
-	Manual        bool      `json:"manual,omitempty"`
-	TransferKey   string    `json:"transferKey"`
-	PlanKey       string    `json:"planKey"`
-	ConfirmKey    string    `json:"confirmKey"`
-	ApprovalKey   string    `json:"approvalKey"`
-	Value         string    `json:"value"`
-	Image         string    `json:"image"`
-	PublicationID string    `json:"publicationId"`
-	Version       uint64    `json:"version,string"`
+	Gallery       *savedGallery `json:"gallery,omitempty"`
+	Home          homeScene     `json:"home"`
+	Manual        bool          `json:"manual,omitempty"`
+	TransferKey   string        `json:"transferKey"`
+	PlanKey       string        `json:"planKey"`
+	ConfirmKey    string        `json:"confirmKey"`
+	ApprovalKey   string        `json:"approvalKey"`
+	Value         string        `json:"value"`
+	Image         string        `json:"image"`
+	PublicationID string        `json:"publicationId"`
+	Version       uint64        `json:"version,string"`
 }
 type ownIntakeView struct {
 	Scene  *savedScene `json:"scene,omitempty"`
@@ -312,7 +327,11 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 			if scene != nil {
 				value = scene.Value
 			}
-			return &savedScene{Manual: scene == nil, Home: homeScene{Key: key(agentconfig.HomeScenePreset), Image: agentconfig.HomeSceneInput().Image}, Value: value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: key("prepare"), ConfirmKey: key("confirm"), ApprovalKey: key("approve")}
+			gallery := savedGalleryPlan(receipt.Result, images, w.Input.Photos, command.Product.Images, key)
+			if receipt.Result.Gallery != nil && gallery == nil {
+				return nil
+			}
+			return &savedScene{Gallery: gallery, Manual: scene == nil, Home: homeScene{Key: key(agentconfig.HomeScenePreset), Image: agentconfig.HomeSceneInput().Image}, Value: value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: key("prepare"), ConfirmKey: key("confirm"), ApprovalKey: key("approve")}
 		}
 	}
 	return nil
@@ -328,4 +347,45 @@ func sceneReference(p intake.Proposal, image collection.OwnIntakeImage, inputs [
 		return p.Scene.ID == image.Hash
 	}
 	return gallery[0] == image.URL && slices.ContainsFunc(p.Photos, func(c intake.PhotoChoice) bool { return c.ID == image.Hash && c.Use == "common" })
+}
+
+// Only the exact common photos of this saved message can drive the gallery.
+// A rejected or removed photo never becomes a substitute reference.
+func savedGalleryPlan(p intake.Proposal, images, inputs []collection.OwnIntakeImage, urls []string, key func(string) string) *savedGallery {
+	if len(p.Gallery) == 0 || len(urls) == 0 {
+		return nil
+	}
+	common := map[string]string{}
+	for _, img := range images {
+		if slices.Contains(inputs, img) && slices.Contains(urls, img.URL) && slices.ContainsFunc(p.Photos, func(c intake.PhotoChoice) bool { return c.ID == img.Hash && c.Use == "common" }) {
+			common[img.Hash] = img.URL
+		}
+	}
+	if len(common) == 0 {
+		return nil
+	}
+	plan := &savedGallery{homeScene: homeScene{Key: key(agentconfig.GalleryPreset), Image: agentconfig.GalleryInput().Image}, Originals: urls,
+		RemainingKey: imageagent.GalleryNext(key("prepare")), RemainingAction: imageagent.GalleryNext(key("confirm"))}
+	for _, task := range append(plan.Image.Carousel, plan.Image.Detail...) {
+		r, ok := p.Gallery[task.Purpose]
+		if task.Purpose == "usage_scene" {
+			if p.Scene != nil {
+				r, ok = intake.SceneAssessment{Decision: "recommend", SceneSuggestion: *p.Scene}, true
+			} else if p.SceneReview != nil {
+				r, ok = *p.SceneReview, true
+			}
+		}
+		if !ok {
+			return nil
+		}
+		shot := savedShot{Purpose: task.Purpose, Decision: r.Decision, Value: r.Value}
+		if r.Decision == "covered" || r.Decision == "recommend" {
+			shot.Image = common[r.ID]
+			if shot.Image == "" {
+				return nil
+			}
+		}
+		plan.Shots = append(plan.Shots, shot)
+	}
+	return plan
 }

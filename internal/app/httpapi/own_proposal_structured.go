@@ -15,6 +15,9 @@ photos按推荐顺序逐一列出所有P编号且各一次。共用图common的�
 const sceneAdvice = `
 根据实拍覆盖和已知用途判断是否缺使用场景。若只有白底展示、真实使用环境对买家有价值，且可复用一张清晰共用商品照只更换环境，用scene返回简短中文建议（value）与这张共用商品照的P编号（id）。不要建议重做已有主图。已有合适场景、用途不确定、没有可用共用商品照或需要猜测商品外观时scene必须为null。其他确需补拍的细节放入gaps，用中文说明原因，不重复场景建议。不能靠生成补出未知角度、结构、包装、尺寸或功能。`
 
+const galleryAdvice = `
+同时规划一套统一自然光、无新增文字的商品图。使用场景仅评估一次，沿用 sceneReview。gallery 中分别评估 product_identity 白底主图、structure 轮廓与结构、detail_closeup 材质微距、product_overview 留白画册首屏、key_benefits 一处可见卖点特写。逐张比较全部商品图与用户需求。每项用一句简洁中文说明可见依据与取舍，id 只填最合适的一张 P 原图。已能承担该用途选 covered 直接复用，适当时可一图多用。构图雷同、没有独立价值选 unnecessary。买家有实际需要且缺图，只需重构画面、裁切或换背景，且有清晰原图能忠实呈现时选 recommend。不可臆造细节、背面、文字或功效。看不清或原图没有展示而需要实拍时选 photograph，不确定选 unsure。所有 covered 和 recommend 包括 sceneReview 必须引用 photos 中标为 common 的照片，不能引用规格专图、跳过图或资料截图。
+`
 const sceneReviewAdvice = `
 请在sceneReview中单独评估「是否缺少使用场景图」，与白底主图是否合格、商品标题语言及gaps无关。逐张看商品图，判断买家是否已能看见商品在实际使用环境里的样子。白底或纯色陈列，即便很适合当主图，也不代表已经有场景图。结合资料里的真实用途给出一个结论：
 - covered：已有合适使用场景，说明图中已展示的环境。
@@ -96,6 +99,7 @@ type structuredResponse struct {
 	Gaps, Questions []structuredSuggestion
 	Scene           *intake.SceneSuggestion
 	SceneReview     *intake.SceneAssessment
+	Gallery         map[string]intake.SceneAssessment
 }
 
 func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot, output string) (intake.Proposal, error) {
@@ -178,6 +182,11 @@ func decodeStructuredProposal(raw []byte, m intake.Materials, snapshot, output s
 			p.SceneReview = review
 		}
 	}
+	p.Gallery = response.Gallery
+	for role, shot := range p.Gallery {
+		shot.ID = table.images[shot.ID]
+		p.Gallery[role] = shot
+	}
 	for _, c := range response.Photos {
 		c.ID = table.images[c.ID]
 		p.Photos = append(p.Photos, c)
@@ -205,7 +214,7 @@ func decodeProposalVersion(raw []byte, m intake.Materials, profile aicapability.
 	switch profile.OutputSchemaVersion {
 	case aicapability.IntakeProposalOutput:
 		return intake.DecodeProposal(raw, m)
-	case aicapability.IntakeProposalOutputV2, aicapability.IntakeProposalOutputBound, aicapability.IntakeProposalOutputScene, aicapability.IntakeProposalOutputReview:
+	case aicapability.IntakeProposalOutputV2, aicapability.IntakeProposalOutputBound, aicapability.IntakeProposalOutputScene, aicapability.IntakeProposalOutputReview, aicapability.IntakeProposalOutputGallery:
 		return decodeStructuredProposal(raw, m, snapshot, profile.OutputSchemaVersion)
 	}
 	return intake.Proposal{}, intake.ErrInvalid
