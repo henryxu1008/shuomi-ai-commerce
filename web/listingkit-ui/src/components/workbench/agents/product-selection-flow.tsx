@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { analysisStopMessage, canLeaveResumeVerification, canRetryResume, matchesDecisionRequest, ownedDecisionUsage } from "@/lib/contracts/product-selection";
+import { analysisStopMessage, ownedDecisionUsage } from "@/lib/contracts/product-selection";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -318,7 +318,7 @@ export function ProductSelectionFlow({
       if (active.current) setBusy(false);
     }
   }
-  async function verify(leave = false) {
+  async function verify() {
     const intent = pending.command;
     if (!intent || flight.current) return;
     if (intent.kind === "prepare") {
@@ -332,16 +332,17 @@ export function ProductSelectionFlow({
       const contextId = intent.contextId;
       const result = await readSelectionRun(scope, contextId, intent.key);
       if (!active.current) return;
-      if (!matchesDecisionRequest(intent, result)) throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
       setChosenRun({ contextId, key: intent.key });
       if (
         intent.kind === "start" ||
-        BigInt(result.revision) > BigInt(intent.body.revision) ||
-        (leave && canLeaveResumeVerification(intent, result))
+        (intent.kind === "resume" &&
+          BigInt(result.revision) > BigInt(intent.body.revision))
       )
         pending.clear(intent);
-      else if (!canLeaveResumeVerification(intent, result))
-        setFailure(new Error("原继续请求尚未确认，请稍后再次核实。"));
+      else
+        setFailure(
+          new Error("原继续请求尚未确认，可再次核实或明确重试原请求。"),
+        );
       queries.setQueryData([...keys, "run", contextId, intent.key], result);
     } catch (e) {
       if (active.current) setFailure(e);
@@ -500,19 +501,11 @@ export function ProductSelectionFlow({
           </Button>
           <Button
             variant="outline"
-            disabled={busy || !!waiting && (receipt.isFetching || !!receipt.data || !(receipt.error instanceof MarketAPIError && receipt.error.status===404)) ||
-              (pending.command.kind === "resume"
-                ? !run.data || run.isFetching || !!run.error || !canRetryResume(pending.command, run.data)
-                : !!run.data)}
+            disabled={busy || !!waiting && (receipt.isFetching || !!receipt.data || !(receipt.error instanceof MarketAPIError && receipt.error.status===404)) || !!run.data && (pending.command.kind!=="resume" || run.data.phase!=="interrupted" || run.data.canResume!==true || run.data.revision!==pending.command.body.revision)}
             onClick={() => void send(pending.command!)}
           >
             {pending.command.kind === "prepare" ? "重试原准备" : "重试原请求"}
           </Button>
-          {pending.command.kind === "resume" && run.data && !run.error && !run.isFetching &&
-            canLeaveResumeVerification(pending.command, run.data) ? <>
-              <p>上次继续请求是否生效仍需查看原记录。退出只关闭本页提示，不会再次提交。</p>
-              <Button variant="outline" disabled={busy} onClick={() => void verify(true)}>保留记录并退出核实</Button>
-            </> : null}
           {pending.command.kind === "prepare" ? <Button variant="outline" disabled={busy || !pending.ready} onClick={() => {
             const intent = pending.command;
             if (!intent || intent.kind !== "prepare" || flight.current) return;

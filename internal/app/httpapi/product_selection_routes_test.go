@@ -75,17 +75,10 @@ func TestDecisionUsageDistinguishesNoSendZeroAndUnknown(t *testing.T) {
 
 func TestDecisionResumeUsesFrozenRun(t *testing.T) {
 	r := agent.Record{State: agent.State{Phase: agent.Interrupted, Deadline: time.Now().Add(time.Minute),
-		Request: agent.Request{RuntimeVersion: agent.RuntimeADKV1, Limits: agent.Limits{ModelCalls: 2, Steps: 6, Tokens: 200, CostMicros: 100}},
+		Request: agent.Request{RuntimeVersion: agent.RuntimeADKV1, Limits: agent.Limits{ModelCalls: 2, Steps: 6, Tokens: 200}},
 		Usage:   agent.Usage{ModelCalls: 1, Steps: 1, Tokens: 90}}, Checkpoint: []byte("saved")}
 	var frozen agentconfig.Snapshot
 	require.True(t, canResumeDecision(r, frozen))
-	spent := r
-	spent.State.Usage.CostMicros = 100
-	require.False(t, canResumeDecision(spent, frozen))
-	frozen.ExecutionModelProfile.BillingMode = aicapability.ModelUsageOnly
-	require.True(t, canResumeDecision(spent, frozen))
-	frozen.ExecutionModelProfile.BillingMode = aicapability.ModelPlatformPoints
-	require.False(t, canResumeDecision(spent, frozen))
 	for _, change := range []func(*agent.Record){
 		func(x *agent.Record) { x.State.Usage.ModelCalls = 2 },
 		func(x *agent.Record) { x.State.Usage.Steps = 6 },

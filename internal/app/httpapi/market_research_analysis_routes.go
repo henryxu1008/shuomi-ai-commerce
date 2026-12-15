@@ -269,11 +269,6 @@ func canResumeDecision(run agent.Record, frozen agentconfig.Snapshot) bool {
 		s.Usage.ModelCalls >= limits.ModelCalls || s.Usage.Steps >= limits.Steps || s.Usage.Tokens >= limits.Tokens {
 		return false
 	}
-	// Valid points profiles quote a positive cost for any nonempty prompt.
-	// Enterprise usage-only calls have no platform cost reservation.
-	if decisionBillingMode(frozen.ExecutionModelProfile) == aicapability.ModelPlatformPoints && s.Usage.CostMicros >= limits.CostMicros {
-		return false
-	}
 	if frozen.ExecutionModelProfile.AdapterPolicyVersion != aicapability.OwnedDecisionPolicy {
 		return true
 	}

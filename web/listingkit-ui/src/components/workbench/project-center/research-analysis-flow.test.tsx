@@ -345,35 +345,3 @@ it.each([true,false])("respects resume eligibility for saved project analysis (%
  expect(!!screen.queryByRole("status",{name:"分析已暂停"})).toBe(!canResume);
  expect(mock.execute).not.toHaveBeenCalled();
 });
-
-it("rechecks a paused project resume before leaving local verification without another send", async () => {
- const paused = {...result,phase:"interrupted",validated:false,proposal:undefined,canResume:false};
- mock.recent.mockResolvedValue({items:[{runId:other,requestKey:key,phase:"interrupted",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
- mock.run.mockResolvedValue({...paused,canResume:true});
- mock.execute.mockRejectedValue(new MarketAPIError("OUTCOME_UNKNOWN",503,true));
- open();
- fireEvent.click(await screen.findByRole("button",{name:/查看分析进度/}));
- fireEvent.click(await screen.findByRole("button",{name:"继续本次分析"}));
- const check = await screen.findByRole("button",{name:"查询本次分析结果"});
- mock.run.mockResolvedValue({...paused,usageStatus:"unknown_reserved"});
- fireEvent.click(check);
- await screen.findByRole("status",{name:"分析已暂停"});
- const leave = () => screen.queryByRole("button",{name:"保留记录并退出核实"});
- expect(leave()).toBeNull();
- expect(screen.getByRole("button",{name:"按原内容重试分析"})).toBeDisabled();
- mock.run.mockResolvedValue(paused);
- fireEvent.click(check);
- await waitFor(()=>expect(leave()).toBeEnabled());
- mock.run.mockResolvedValue({...paused,configurationSnapshotRef:{...prepared.configurationSnapshotRef,Digest:"b".repeat(64)}});
- fireEvent.click(leave()!);
- await waitFor(()=>expect(check).toBeEnabled());
- expect(check).toBeInTheDocument();
- mock.run.mockResolvedValue(paused);
- fireEvent.click(check);
- await waitFor(()=>expect(leave()).toBeEnabled());
- fireEvent.click(leave()!);
- await waitFor(()=>expect(check).not.toBeInTheDocument());
- expect(screen.getByRole("status",{name:"分析已暂停"})).toBeVisible();
- expect(mock.execute).toHaveBeenCalledOnce();
- expect(mock.prepare).not.toHaveBeenCalled();
-});

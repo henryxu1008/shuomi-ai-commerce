@@ -325,34 +325,6 @@ export function selectionEndpoint(
   return null;
 }
 
-type DecisionRequest = {key:string; body:z.infer<typeof start>} & ({contextId:string} | {projectId:string});
-type DecisionRecord = Pick<z.infer<typeof selectionRunSchema>,
-  "contextId" | "requestKey" | "configurationSnapshotRef" | "phase" | "revision" | "usageStatus" | "canResume">;
-
-export function matchesDecisionRequest(intent: DecisionRequest, run: DecisionRecord) {
-  const ref = intent.body.configurationSnapshotRef;
-  const actual = run.configurationSnapshotRef;
-  return run.requestKey === intent.key &&
-    run.contextId === ("contextId" in intent ? intent.contextId : intent.projectId) &&
-    actual.Kind === ref.Kind && actual.ID === ref.ID && actual.Digest === ref.Digest;
-}
-
-type ResumeRequest = DecisionRequest & {kind:"resume"; body:z.infer<typeof resume>};
-
-export function canRetryResume(intent: ResumeRequest, run: DecisionRecord) {
-  return matchesDecisionRequest(intent, run) && run.revision === intent.body.revision &&
-    run.phase === "interrupted" && run.canResume === true;
-}
-
-// Only dismiss the local prompt. An unchanged revision does not acknowledge the POST.
-export function canLeaveResumeVerification(
-  intent: ResumeRequest,
-  run: DecisionRecord,
-) {
-  return matchesDecisionRequest(intent, run) && run.revision === intent.body.revision &&
-    run.phase === "interrupted" && run.canResume === false && run.usageStatus === "observed";
-}
-
 export function ownedDecisionUsage(run:{tokens?:number;usageStatus:"pending"|"not_sent"|"observed"}){
  if(run.usageStatus==="not_sent")return "未向厂商发送请求。";
  const known=run.tokens===undefined?"":"已确认 "+run.tokens+" tokens。";
