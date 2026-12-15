@@ -771,7 +771,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   {available:responsesText?textOrganizations:list.data.organizations,current:detailModel.organizations,canAdd:!!linkedPrice&&!missingFX&&!evidenceMissing&&!price.isError}:
   editor==="publish"?{available:list.data.organizations,current:row?.publication?.organizations??[],canAdd:canPriceAccess}:
   editor==="text-model"&&textView!=="add"?{available:textOrganizations,current:editingText?.organizations??[],
-   canAdd:canPriceAccess&&(!fixedText||!!row?.verifiedTextModels?.includes(textModelName))}:undefined;
+   canAdd:canPriceAccess&&!!row?.verifiedTextModels?.includes(textModelName)}:undefined;
  const invalidAddition=access&&[...selectedAccess].some(org=>!access.current.includes(org)&&(!access.canAdd||!access.available.includes(org)));
  const accessFields=access&&<>
   {missingEditorFX&&<p role="status">缺少有效汇率，请在「参考价格与汇率」中核对。</p>}
@@ -1086,6 +1086,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       {textModelPrices.map(item=><option value={item.id} key={item.id}>{item.id} · {item.currency} · 输入 {formatCurrencyMicros(item.rates.inputText)}／输出 {formatCurrencyMicros(item.rates.outputText)}</option>)}
      </select></label>
      {textModelPrices.length===0&&<p>可先保存型号，之后在参考价格与汇率区补齐价目。</p>}
+     {!row?.verifiedTextModels?.includes(textModelName)&&<p>缺少适用的调用和用途核验。可先保存价格或撤回开放，暂不能新增企业。</p>}
      {accessFields}
      <p>开放前会核对该型号的调用、用量和费率。取消勾选并保存会撤下该企业的使用权限。</p></>}
     </>}

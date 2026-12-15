@@ -504,7 +504,7 @@ it("admits a selectable enterprise-owned model without a reference price",async(
  client.clear();
 });
 
-it("edits the second registered GRSai draft without replacing the first",async()=>{
+it.each([false,true])("edits a GRSai draft without replacing the first and checks evidence before granting access (%s)",async verified=>{
  const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
  const registration={organizationId,connectionId,template:"grsai-responses-v1",name:"GRSai 文本渠道",revision:"1"};
@@ -529,7 +529,7 @@ it("edits the second registered GRSai draft without replacing the first",async()
    publication={...publication,textModels:[first,{...second,version:"second",publicationVersion:"second"}]};
    return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision,result:publication});
   }
-  return Response.json({organizationId:scope.organizationId,canWrite:true,grsaiResponsesRegistration:true,channels:[{connection,revision,publication}],organizations:["org-a"]});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,grsaiResponsesRegistration:true,channels:[{connection,revision,publication,verifiedTextModels:verified?[second.model]:[]}],organizations:["org-a"]});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
@@ -541,7 +541,15 @@ it("edits the second registered GRSai draft without replacing the first",async()
  const price=dialog.getByRole("combobox",{name:"适用参考价"});
  expect(within(price).queryByRole("option",{name:/price-sol-62/})).not.toBeInTheDocument();
  await user.selectOptions(price,second.priceId);
- await user.click(dialog.getByRole("checkbox",{name:"企业编号 org-a"}));
+ const grant=dialog.getByRole("checkbox",{name:"企业编号 org-a"});
+ if(!verified){
+  expect(grant).toBeDisabled();
+  expect(dialog.getByRole("button",{name:"保存"})).toBeEnabled();
+  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+  client.clear();
+  return;
+ }
+ await user.click(grant);
  await user.click(dialog.getByRole("button",{name:"保存"}));
  expect(await screen.findByRole("button",{name:"设置 "+second.model})).toBeVisible();
  expect(screen.getByRole("button",{name:"设置 "+first.model})).toBeVisible();
