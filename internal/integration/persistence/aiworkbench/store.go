@@ -1177,9 +1177,9 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 			if err != nil {
 				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 			}
-			m := aiworkbench.Message{ID: reply.ID, Author: aiworkbench.AuthorAssistant, Sequence: reply.Sequence, Content: reply.Content}
+			m := aiworkbench.Message{ID: reply.ID, Author: aiworkbench.AuthorAssistant, Sequence: reply.Sequence, Content: reply.Content, CreatedAt: reply.CreatedAt}
 			receipts, proposals, err := fieldHistoryReceipts(db, scope, command.ConversationID, []aiworkbench.Message{m})
-			if err != nil || receipts[m.ID].IdempotencyKey != command.IdempotencyKey || !validOwnFieldReply(command, m, proposals) {
+			if err != nil || receipts[m.ID].IdempotencyKey != command.IdempotencyKey || !validOwnFieldReply(db, command, m, proposals) {
 				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 			}
 		}

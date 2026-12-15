@@ -99,13 +99,15 @@ func fieldHistoryWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member strin
 			if p.ProductKey != direct.ProductKey || p.TargetPlatform != direct.TargetPlatform {
 				return nil, aiworkbench.ErrUnavailable
 			}
-		} else if c.FrozenScope != nil && c.ScopeRef().Absent() {
+		} else if (c.WorkScope.ProductTaskContext || c.FrozenScope != nil) && c.ScopeRef().Absent() {
 			return nil, aiworkbench.ErrUnavailable
 		} else if !c.FrozenScope.HasOwnFieldHistory() {
 			break
-		} else if !validOwnFieldReply(c, answer, byID) {
+		} else if !validOwnFieldReply(db, c, answer, byID) {
 			return nil, aiworkbench.ErrUnavailable
-		} else if c.MemberID != member || *c.WorkScope.TaskSelection != *selected {
+		} else if c.SourceSequence+1 != answer.Sequence || c.MemberID != member || *c.WorkScope.TaskSelection != *selected {
+			// A genuine interleaved reply can be reopened, but is not a
+			// consecutive pair for a later planning request.
 			break
 		}
 		if first == 0 {
@@ -182,10 +184,24 @@ func ownFieldTerminalDigest(c aiworkbench.PlanningCommand, terminal aiworkbench.
 	}{c.ScopeDigest, c.WorkScope, terminal})
 }
 
-func validOwnFieldReply(c aiworkbench.PlanningCommand, reply aiworkbench.Message, proposals map[string]proposalRow) bool {
+func validOwnFieldReply(db *gorm.DB, c aiworkbench.PlanningCommand, reply aiworkbench.Message, proposals map[string]proposalRow) bool {
 	if !c.PlannedOwnField() || c.State != aiworkbench.PlanningComplete || c.CommittedAt == nil ||
-		c.AssistantMessageID != reply.ID || c.SourceSequence+1 != reply.Sequence || !validDigest(c.TerminalDigest) {
+		c.AssistantMessageID != reply.ID || c.SourceSequence >= reply.Sequence || !validDigest(c.TerminalDigest) {
 		return false
+	}
+	if reply.Sequence != c.SourceSequence+1 {
+		// Concurrent plans commit in completion order. The reply and its
+		// receipt share one commit timestamp. Sequence is unique per chat,
+		// so count the original user row and all intervening positions
+		// without reading their contents into this command.
+		var count int64
+		if !reply.CreatedAt.Equal(*c.CommittedAt) || db.Model(&messageRow{}).
+			Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND sequence>=? AND sequence<?",
+				c.Scope.OrganizationID, c.Scope.ActorID, c.ConversationID, c.SourceSequence, reply.Sequence).
+			Where("sequence > ? OR (id=? AND author_kind=? AND message_kind=?)", c.SourceSequence, c.UserMessageID, aiworkbench.AuthorUser, "TEXT").
+			Count(&count).Error != nil || uint64(count) != reply.Sequence-c.SourceSequence {
+			return false
+		}
 	}
 	terminal := aiworkbench.PlanTerminal{Mode: c.Mode, AssistantText: reply.Content}
 	if c.Mode == aiworkbench.PlanClarify {

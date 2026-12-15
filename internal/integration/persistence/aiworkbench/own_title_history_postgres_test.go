@@ -96,6 +96,15 @@ func checkPlannedOwnHistoryBoundaries(t *testing.T, field reviewproposal.Content
 	turn(a, "old")
 	require.NoError(t, store.OpenOwnIntake(ctx, owner, chat.ID, uuid.NewString()))
 	first := turn(a, "no material claims")
+	// A scoped command with both frozen columns missing is damaged, not an
+	// earlier unscoped policy that permits starting a new segment.
+	var original commandRow
+	receipt := db.Model(&commandRow{}).Where("idempotency_key=?", first.IdempotencyKey)
+	require.NoError(t, db.Where("idempotency_key=?", first.IdempotencyKey).Take(&original).Error)
+	require.NoError(t, receipt.Updates(map[string]any{"frozen_scope": nil, "scope_digest": nil}).Error)
+	_, err = appendTurn(a, "must not restart after losing the original scope")
+	require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
+	require.NoError(t, receipt.Updates(map[string]any{"frozen_scope": string(original.FrozenScopeJSON), "scope_digest": *original.ScopeDigest}).Error)
 	// The previous input digest ends at its user message. Verify the
 	// separately committed reply before letting it reach the next planner.
 	answer := db.Model(&messageRow{}).Where("id=?", first.AssistantMessageID)
@@ -144,6 +153,24 @@ func checkPlannedOwnHistoryBoundaries(t *testing.T, field reviewproposal.Content
 	_, err = appendTurn(a, "cannot skip unresolved original")
 	require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
 	finish(pending)
+	// Two admitted plans for different items may finish out of order.
+	// Both must remain readable without extending either item's context.
+	left, err := appendTurn(a, "first concurrent request")
+	require.NoError(t, err)
+	right, err := appendTurn(b, "other concurrent request")
+	require.NoError(t, err)
+	right = finish(right)
+	left = finish(left)
+	check(left, "new version", "pending", "first concurrent request")
+	check(right, "other concurrent request")
+	moveIntervening := func(sequence uint64) {
+		require.NoError(t, db.Model(&messageRow{}).Where("id=?", right.AssistantMessageID).Update("sequence", sequence).Error)
+	}
+	moveIntervening(500)
+	_, _, err = store.HistoryForCommand(ctx, owner, left.IdempotencyKey)
+	require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
+	moveIntervening(right.SourceSequence + 1)
+	check(turn(a, "after overlapping replies"), "after overlapping replies")
 	for range 6 {
 		turn(b, strings.Repeat("x", 8000))
 	}
