@@ -86,7 +86,7 @@ const contentProposal = proposalBase.extend({
    if(selection.seoKeywords || !!target.title!==!!selection.title || !!target.description!==!!selection.description ||
       !!target.positions!==!!selection.sellingPoints)return false;
    const single=!target.title&&!target.description&&target.positions?.length===1?target.positions[0]:undefined;
-   if(single!==position || edits.some(row=>row.some((value,i)=>value.value===before[i].value)))return false;
+   if(single!==position || edits.some(row=>row.length!==before.length||row.some((value,i)=>value.value===before[i].value)))return false;
  }else if(position!==undefined&&(v.execution?.binding.ContextKind!=="own_product"||before.length!==1||before[0].field!=="selling_points"))return false;
  const positions=target?.positions??(position===undefined?[]:[position]);
  if(!positions.length)return true;

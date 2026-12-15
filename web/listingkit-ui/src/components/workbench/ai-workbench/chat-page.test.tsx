@@ -3880,7 +3880,7 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","draft after blur","draft revision changes","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture();
@@ -3913,7 +3913,7 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
   const last=version(start,{...head,id:start.id},5,scenario==="added"?["Saved A"]:["Saved A","Saved B"],scenario==="removed"?["New A"]:[scenario==="restricted"?"Saved A":"New A","New B"]);
   const versions=[first,last];
   const restore=scenario.startsWith("restore")||scenario==="wrong child";
-  const choose=scenario==="select multiple"||scenario==="wrong targets"||scenario==="clarify previous";
+  const choose=scenario.startsWith("draft ")||scenario==="select multiple"||scenario==="wrong targets"||scenario==="clarify previous";
   const hint=choose?(scenario==="clarify previous"?"clarify":"previous"):restore?"previous-point-1":["added","removed"].includes(scenario)?"previous-point-2":scenario.startsWith("previous")?scenario:"continue";
   const text=hint==="previous-point-2"?"把第二条换回来":hint==="previous-point-1"?"把第一条换回来":hint==="previous"?"还是上一版更好":"再短一点";
   const query={ID:key(9),Author:"USER",Content:text,Sequence:7,ConversationID:conversationId,CreatedAt:conversation.CreatedAt,revisionHint:hint};
@@ -3988,7 +3988,28 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
       await screen.findByRole("button",{name:"接受提案"});
       expect(fixture.request.mock.calls.find(([r])=>r.method==="POST")?.[0].body).toMatchObject({targets:{positions:[1,2]}});
       view.unmount();mount();
-      await screen.findByRole("button",{name:"编辑内容"});
+      const edit=await screen.findByRole("button",{name:"编辑内容"});
+      if(scenario.startsWith("draft ")){
+        fireEvent.click(edit);
+        const draft="My unsaved text";
+        fireEvent.change(screen.getByLabelText("编辑第 2 条卖点"),{target:{value:draft}});
+        const unfocus=async()=>{await act(async()=>{window.dispatchEvent(new Event("blur"))})};
+        const focus=async()=>{await act(async()=>{window.dispatchEvent(new Event("focus"))})};
+        await unfocus();
+        expect(screen.queryByDisplayValue(draft)).toBeNull();
+        expect(JSON.stringify([sessionStorage,localStorage])).not.toContain(draft);
+        if(scenario==="draft revision changes")child.revision="2";
+        await focus();
+        if(scenario==="draft after blur"){
+          expect(await screen.findByLabelText("编辑第 2 条卖点")).toHaveValue(draft);
+          fireEvent.click(screen.getByRole("button",{name:"取消编辑"}));
+          await unfocus();
+          await focus();
+        }
+        fireEvent.click(await screen.findByRole("button",{name:"编辑内容"}));
+        expect(screen.getByLabelText("编辑第 2 条卖点")).toHaveValue("Saved B");
+        expect(decisionKeys).toHaveLength(0);
+      }
       expect(attempts).toBe(1);
       return;
     }

@@ -32,6 +32,9 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   renderAppliedContentAction?: AppliedContentAction;
 }) {
   const [read, setRead] = useState(0);
+  // A focus check unmounts the editor. Keep only this session's unsaved
+  // restoration fields, never the confirmation dialog or a persisted draft.
+  const [draft,setDraft]=useState<{key:string;values:Record<string,string>}>();
   const queryClient = useQueryClient();
   const [accessError, setAccessError] = useState<unknown>();
   const [writeError, setWriteError] = useState<unknown>();
@@ -48,6 +51,12 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); operation.current = undefined; }; }, []);
   useEffect(() => { if (query.isError && denied(query.error)) onDenied(query.error); }, [query.isError, query.error, onDenied]);
   const data = query.data && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
+  const draftKey=data?.policy==="product-content-review-v1"&&data.restored_from?
+    JSON.stringify([userId,organizationId,roles,permissions,data.proposal_id,data.revision,data.state,data.restored_from]):undefined;
+  const copyDraft=draftKey?{
+    values:draft?.key===draftKey?draft.values:undefined,
+    update:(values?:Record<string,string>)=>setDraft(values?{key:draftKey,values}:undefined),
+  }:undefined;
   function reread() {
     if (writing.current) return;
     setAccessError(undefined);
@@ -61,7 +70,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
     try {
       const next = intent.kind === "decision" ? await decideProductTitleProposal({ ...intent.request, signal: controller.signal }) : await applyProductTitleProposal({ ...intent.request, signal: controller.signal });
       if (!mounted.current) return;
-      operation.current = undefined; setUncertain(false); onLocked(false);
+      operation.current = undefined; setDraft(undefined); setUncertain(false); onLocked(false);
       // A newer scope may have read the previous revision while this write was in flight.
       if (uncertain || latestScope.current !== scope) setRead((old) => old + 1);
       else queryClient.setQueryData(queryKey, next);
@@ -105,7 +114,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
       : conflict ? <ReviewError error={writeError} recover={reread} />
       : data ? <>
         {writeError && !uncertain ? <ReviewError error={writeError} content={data.policy==="product-content-review-v1"} /> : null}
-        {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
+        {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} copyDraft={copyDraft} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
         <TitleReviewDetail proposal={data} />
         {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId}
           canReadOwnProducts={permissions.includes("workbench.collection.read")}

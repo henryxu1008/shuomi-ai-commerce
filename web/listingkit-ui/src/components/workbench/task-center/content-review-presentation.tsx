@@ -80,12 +80,17 @@ export function ContentComparison({ proposal: p }: { proposal: ProductContentPro
   </section>;
 }
 
-export function ContentEditor({ values, position, targets, pending, onSave, onCancel, history }: {
+export type CopyDraft={values?:Record<string,string>;update:(values?:Record<string,string>)=>void};
+
+export function ContentEditor({ values, position, targets, copyDraft, pending, onSave, onCancel, history }: {
   history?:ProductContentProposal["content"];
+  copyDraft?:CopyDraft;
   values:ContentValue[]; position?:number; targets?:CopyTargets; pending:boolean; onSave:(values:ContentValue[])=>void; onCancel:()=>void;
 }) {
   const [scope,setScope]=useState(position?`point-${position}`:"all");
-  const [edits,setEdits]=useState<Record<string,string>>({});
+  const [localEdits,setLocalEdits]=useState<Record<string,string>>({});
+  const edits=copyDraft?.values??localEdits;
+  const setEdits=copyDraft?.update??setLocalEdits;
   const [failure,setFailure]=useState("");
   const item=values.find(v=>v.field==="selling_points");
   const points=item&&listItems(item);

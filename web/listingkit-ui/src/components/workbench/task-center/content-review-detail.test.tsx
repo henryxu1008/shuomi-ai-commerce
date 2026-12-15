@@ -157,6 +157,7 @@ it("edits only frozen copy targets and rejects out-of-scope review history",()=>
   const data={...f,execution:undefined,execution_mode:undefined,restored_from,content:{...f.content,selection,before,after}};
   const p=parseProductTitleProposal(data);
   expect(p).not.toBeNull();
+  expect(parseProductTitleProposal({...data,content:{...data.content,before:before.slice(0,1)}})).toBeNull();
   const outside=[after[0],points(["Old first","Overwritten","Old third"])];
   expect(parseProductTitleProposal({...data,content:{...data.content,after:outside}})).toBeNull();
   expect(parseProductTitleProposal({...data,content:{...data.content,decisions:[{action:"edit",revision:2,actor:"owner",at:"2026-01-01T00:00:00Z",before:outside,after}]}})).toBeNull();

@@ -1144,7 +1144,12 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
           await expect(restored.getByRole("region",{name:"描述修改"})).toHaveCount(0);
           await restored.getByRole("button",{name:"编辑内容"}).click();
           await expect(restored.getByLabel("编辑标题")).toBeVisible();
-          await expect(restored.getByLabel("编辑第 1 条卖点")).toBeVisible();
+          const editing=restored.getByLabel("编辑第 1 条卖点");
+          await editing.fill("Vorläufige Fassung");
+          await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+          await expect(editing).toHaveCount(0);
+          await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+          await expect(editing).toHaveValue("Vorläufige Fassung");
           await expect(restored.getByLabel("编辑第 2 条卖点")).toHaveCount(0);
           await expect(restored.getByLabel("编辑描述")).toHaveCount(0);
           await restored.getByRole("button",{name:"取消编辑"}).click();
@@ -1160,7 +1165,7 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
         expect(writes.slice(6)).toEqual(["restore-1","accept-restored"]);
         if(combined){
           await expect(page.getByRole("dialog").getByText(/标题、第 1 条卖点/)).toBeVisible();
-          await page.screenshot({path:testInfo.outputPath("confirm-copy.png")});
+          await page.screenshot({path:testInfo.outputPath("confirm-copy.png"),animations:"disabled"});
         }
         await page.getByRole("dialog").getByRole("button",{name:"确认应用"}).click();
         await expect(restored.getByText("已应用",{exact:true})).toBeVisible();
