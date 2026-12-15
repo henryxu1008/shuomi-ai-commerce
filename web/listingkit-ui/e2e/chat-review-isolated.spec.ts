@@ -862,6 +862,7 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
     original.content.after[1].value="Trinkflasche aus Edelstahl für unterwegs.";
     const selection={targetLanguage:"de-DE",title:true,description:true,sellingPoints:true};
     const points={field:"selling_points",value:JSON.stringify(["600 ml","Edelstahl"])};
+    let revisionRequest:unknown;
     const before=[...original.content.before,{...points,value:"[]"}],initial=[...original.content.after,points];
     const subject={kind:"own_product",id:product,catalogVersion:"1",publicationId:"publication"};
     const current={...subject,catalogVersion:"2",publicationId:"adopted"};
@@ -893,6 +894,11 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
           writes.push("confirm");confirmed=true;
           await confirmation.promise;
           return json({task:{...task(),state:"RUNNING",canReview:false},replay:false});
+        }
+        if(path==="/api/workbench/chat/conversations/"+conversation+"/messages"){
+          writes.push("revise");
+          revisionRequest=req.postDataJSON();
+          return json({state:"COMPLETE"});
         }
         if(path===taskPath+"/review"){
           writes.push("submit");submitted=true;
@@ -985,12 +991,29 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
       return;
     }
     await card.getByRole("button",{name:"编辑内容"}).click();
+    await card.getByLabel("修改范围").selectOption("point-2");
+    await expect(card.getByLabel("编辑描述")).toHaveCount(0);
+    const second=card.getByLabel("编辑第 2 条卖点");
+    await second.fill("Aus rostfreiem Edelstahl");
+    const changes=card.getByLabel("本次编辑差异");
+    await expect(changes.getByText("第 1 条 · 未变")).toBeVisible();
+    await expect(changes.getByText("第 2 条 · 已修改")).toBeVisible();
+    await expect(changes.getByText("Edelstahl",{exact:true})).toBeVisible();
+    await expect(changes.getByText("Aus rostfreiem Edelstahl")).toBeVisible();
+    await changes.evaluate(element=>element.scrollIntoView({block:"center"}));
+    await page.screenshot({path:testInfo.outputPath("point-diff.png")});
+    await card.getByRole("button",{name:"取消编辑"}).click();
+    await card.getByRole("button",{name:"编辑内容"}).click();
+    await card.getByLabel("修改范围").selectOption("description");
     await card.getByLabel("编辑描述").fill("Edelstahlflasche mit 600 ml.");
     await card.getByRole("button",{name:"保存为待审核提案"}).click();
-    await expect(card.getByText("Edelstahlflasche mit 600 ml.")).toBeVisible();
+    await expect(card.getByRole("region",{name:"描述修改"}).getByText("Edelstahlflasche mit 600 ml.")).toBeVisible();
+    await card.getByText("查看本次编辑差异").click();
+    await expect(card.getByLabel("本次编辑差异").getByText(original.content.after[1].value)).toBeVisible();
+    await card.getByText("查看本次编辑差异").click();
     expect(after).toEqual([initial[0],{field:"description",value:"Edelstahlflasche mit 600 ml."},points]);
     await card.getByText("查看原始内容建议").click();
-    await expect(card.getByText(original.content.after[1].value)).toBeVisible();
+    await expect(card.getByRole("region",{name:"描述修改"}).getByText(original.content.after[1].value)).toBeVisible();
     await expect(card.getByRole("button",{name:"应用到标准商品"})).toHaveCount(0);
     await page.screenshot({path:testInfo.outputPath("edited-comparison.png")});
     await card.getByRole("button",{name:"收起商品建议"}).click();
@@ -1020,6 +1043,18 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
     await expect(page.getByText(/已采用组合文案的商品 · 版本 2/)).toBeVisible();
     await expect(page.getByRole("textbox",{name:/卖点条数/})).toHaveValue("2");
     expect(writes).toEqual(["confirm","submit","edit-1","accept-2","apply-3"]);
+    await card.getByLabel("续改范围").selectOption("point-2");
+    await card.getByRole("button",{name:"按所选范围继续改"}).click();
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue("请再精简一点");
+    await expect(page.getByRole("textbox",{name:/卖点条数/})).toBeDisabled();
+    await expect(page.getByText("只改第 2 条卖点，其他内容保持原样。")).toBeVisible();
+    await text.fill("把第二条写得更自然一些");
+    await page.screenshot({path:testInfo.outputPath("target.png")});
+    await page.getByRole("button",{name:"发送消息",exact:true}).click();
+    await expect.poll(()=>revisionRequest).toMatchObject({content:"把第二条写得更自然一些",revisionTaskId:taskId,requestedSellingPointsCount:2,requestedSellingPointPosition:2,
+      taskSelection:{subject:current,parameters:{targetLanguage:"de-DE",sellingPoints:true}}});
+    expect(writes).toEqual(["confirm","submit","edit-1","accept-2","apply-3","revise"]);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   });
 }

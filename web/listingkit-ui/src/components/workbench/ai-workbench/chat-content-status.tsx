@@ -87,11 +87,12 @@ export function ChatContentStatus({summary,taskId,submission,watch,children}:{
       <span className={styles.badge} data-tone={tone} role="status">
         <Icon aria-hidden size={15} className={status==="running"?"motion-safe:animate-spin":undefined}/>{label}
       </span>
-      <span className={styles.fields}>{contentSelectionLabel(summary.parameters)}</span>
+      <span className={styles.fields}>{contentSelectionLabel(summary.parameters)}{summary.sellingPointPosition&&` · 只改第 ${summary.sellingPointPosition} 条`}</span>
     </div>
     {copy && <dl className={styles.excerpts}>
       {copy.title && <><dt>标题</dt><dd dir="auto">{copy.title}</dd></>}
       {copy.description && <><dt>描述</dt><dd dir="auto">{copy.description}</dd></>}
+      {copy.revisedSellingPoint&&<><dt>第 {copy.sellingPointPosition} 条 · 共 {copy.sellingPointsCount} 条</dt><dd dir="auto">{copy.revisedSellingPoint}</dd></>}
       {copy.firstSellingPoint && <><dt>卖点 · {copy.sellingPointsCount} 条</dt><dd dir="auto">{copy.firstSellingPoint}</dd></>}
     </dl>}
     {status==="unknown" && <span className={styles.note}>请到原任务核实结果，避免重复生成。</span>}

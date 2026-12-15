@@ -28,6 +28,8 @@ export type ContentRevision = {
   applied: boolean;
   route: "planned" | "native" | "direct";
   sellingPointsCount?: number;
+  revisionTaskId?: string;
+  sellingPointPosition?: number;
 };
 
 // Both the task link and the landing page validate the same selection. A
@@ -53,9 +55,9 @@ export function contentRevision(task: AIWorkbenchTask): ContentRevision | undefi
       BigInt(choice.subject.catalogVersion) <= BigInt(subject.catalogVersion)) return;
   const {route,sellingPointsCount:count} = choice;
   if (parameters.sellingPoints ? !Number.isSafeInteger(count) || !count || count <= 0 : count !== undefined) return;
-  if (route === "planned" && !planned || route !== "planned" && field === "title" ||
+  if (route === "planned" && !planned || route === "native" && field === "title" ||
     route === "native" && field === "combined") return;
-  return {...choice,parameters,field,label,applied:true};
+  return {...choice,parameters,field,label,applied:true,...(route==="direct"&&field==="title"?{revisionTaskId:task.id}:{})};
 }
 
 export function routeAvailable(revision: ContentRevision, available: {

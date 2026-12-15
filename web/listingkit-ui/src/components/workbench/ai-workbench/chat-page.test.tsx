@@ -3383,6 +3383,7 @@ it.each([
   ["描述恢复后停用","native",{description:true},undefined,"发送消息"],
   ["通用卖点","direct",{sellingPoints:true},2,"发送消息"],
   ["通用描述","direct",{description:true},undefined,"直接准备内容方案"],
+  ["局部标题","direct",{title:true},undefined,"发送消息"],
   ["组合无卖点","direct",{title:true,description:true},undefined,"直接准备内容方案"],
   ["组合含卖点","direct",{title:true,description:true,sellingPoints:true},3,"发送消息"],
   ["缺少数量","direct",{title:true,sellingPoints:true},undefined,""],
@@ -3429,7 +3430,7 @@ it.each([
     expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
     return;
   }
-  expect(await screen.findByText(/已采用.*的商品 · 版本 2/)).toBeVisible();
+  expect(await screen.findByText(name==="局部标题"?/只改标题 · 版本 2/:/已采用.*的商品 · 版本 2/)).toBeVisible();
   expect(input).toHaveValue(draft);
   expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
   if(losesRoute){
@@ -3447,7 +3448,8 @@ it.each([
   const body=fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body;
   if(count)expect(body).toHaveProperty("requestedSellingPointsCount",count);
   else expect(body).not.toHaveProperty("requestedSellingPointsCount");
-  if(button==="直接准备内容方案")expect(body).toHaveProperty("prepareProductContent",true);
+  if(name==="局部标题")expect(body).toMatchObject({revisionTaskId:taskId,prepareProductContent:true});
+  else if(button==="直接准备内容方案")expect(body).toHaveProperty("prepareProductContent",true);
   else expect(body).not.toHaveProperty("prepareProductContent");
 });
 
@@ -3525,26 +3527,31 @@ it.each(["submit","unknown","reopen unknown","read only","already reviewed","amb
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["ready","remove","stale","other run","other publication","read only","other receipt"])("rechecks a whole applied copy before selecting it inline (%s)",async scenario=>{
+it.each(["ready","remove","stale","other run","other publication","read only","other receipt","description only","second item"])("rechecks a whole applied copy before selecting it inline (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   if(scenario==="read only")fixture.context.permissions=["workbench.collection.read","workbench.task.read","workbench.chat.read"];
   const original=contentProposalFixture(),reviewId=original.proposal_id;
+  const point=scenario==="second item",description=scenario==="description only";
+  const selection={...original.content.selection,...(point?{sellingPoints:true}:{})};
   const taskId="22222222-2222-4222-8222-222222222222",assistantMessageId="33333333-3333-4333-8333-333333333333";
   const subject={kind:"own_product",id:reviewId,catalogVersion:"1",publicationId:"publication"};
   const current={...subject,catalogVersion:"9007199254740994",publicationId:"adopted"};
+  const value={field:"selling_points",value:'["First","Second"]'};
   const proposal={...original,owner:"user-a",state:"applied",revision:"3",
-    execution:{...original.execution,scope:{OrganizationID:"org-a",ActorID:"user-a"},binding:{...original.execution.binding,ContextKind:"own_product"}},
+    content:{...original.content,selection,...(point?{before:[...original.content.before,value],after:[...original.content.after,value]}:{})},
+    execution:{...original.execution,ContentSelection:selection,scope:{OrganizationID:"org-a",ActorID:"user-a"},binding:{...original.execution.binding,ContextKind:"own_product"}},
     apply_receipt:{proposal_id:reviewId,revision:"3",product_version:current.catalogVersion,
       publication_id:scenario==="other receipt"?"different":current.publicationId,actor:"user-a",at:conversation.CreatedAt}};
   let reads=0,delay=false;
   const delayed=Promise.withResolvers<{subject:typeof current}>();
   fixture.request.mockImplementation(async({route})=>{
     if(route==="scope-options")return scopeOptions;
+    if(route==="message"&&point)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
     if(route==="task-read")return {task:{id:taskId,conversationId,proposalId:operationId,kind:"product.content.localize",
       reviewId,reviewState:"applied",state:"COMPLETED",agentRunId:++reads>1&&scenario==="other run"?operationId:original.execution.runId,
-      projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,taskSelection:{subject,capability:"product.content.localize",parameters:original.content.selection},
-      chatOrigin:{messageId:operationId,before:2,appliedContent:{route:"direct",subject:current}}}};
+      projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,taskSelection:{subject,capability:"product.content.localize",parameters:selection},
+      chatOrigin:{messageId:operationId,before:2,appliedContent:{route:"direct",subject:current,...(point?{sellingPointsCount:2}:{})}}}};
     if(route==="subject-read"&&delay)return delayed.promise;
     if(route==="subject-read")return {subject:{...current,...(scenario==="stale"?{catalogVersion:"9007199254740995"}:scenario==="other publication"?{publicationId:"other"}:{})}};
     return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:true,
@@ -3563,6 +3570,32 @@ it.each(["ready","remove","stale","other run","other publication","read only","o
     }
     const prompt=await screen.findByLabelText("需求");
     fireEvent.change(prompt,{target:{value:"这是我的草稿"}});
+    if(description||point){
+      fireEvent.change(await screen.findByLabelText("续改范围"),{target:{value:point?"point-2":"description"}});
+      fireEvent.click(screen.getByRole("button",{name:"按所选范围继续改"}));
+      await waitFor(()=>expect(prompt).toHaveFocus());
+      expect(prompt).toHaveValue("这是我的草稿");
+      if(point)expect(screen.getByRole("textbox",{name:/卖点条数/})).toBeDisabled();
+      fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+      await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message"})));
+      const sent=fixture.request.mock.calls.filter(([r])=>r.route==="message");
+      expect(sent).toHaveLength(1);
+      const body=sent[0][0].body;
+      expect(body.taskSelection).toEqual({subject:current,capability:"product.content.localize",parameters:{targetLanguage:selection.targetLanguage,...(point?{sellingPoints:true}:{description:true})}});
+      if(point){
+        expect(body).toMatchObject({revisionTaskId:taskId,requestedSellingPointsCount:2,requestedSellingPointPosition:2});
+        await screen.findByRole("button",{name:"重试同一消息"});
+        cleanup();client.clear();render(tree());
+        expect(await screen.findByText(/原请求只改第 2 条卖点/)).toBeVisible();
+        const retry=await screen.findByRole("button",{name:"重试同一消息"});
+        await waitFor(()=>expect(retry).toBeEnabled());
+        fireEvent.click(retry);
+        await waitFor(()=>expect(fixture.request.mock.calls.filter(([r])=>r.route==="message")).toHaveLength(2));
+        expect(fixture.request.mock.calls.filter(([r])=>r.route==="message")[1][0]).toMatchObject({body,key:sent[0][0].key});
+      }
+      else expect(body.prepareProductContent).toBe(true);
+      return;
+    }
     fireEvent.click(await screen.findByRole("button",{name}));
     if(scenario==="ready"||scenario==="remove"){
       await screen.findByText(/已采用组合文案的商品 · 版本 9007199254740994/);

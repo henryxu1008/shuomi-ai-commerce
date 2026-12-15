@@ -39,3 +39,45 @@ it.each(["read_only", "unavailable"])("keeps content %s suggestions readable wit
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.getByText(mode === "read_only" ? /本次为只读权限/ : /无法读取本次冻结权限/)).toBeInTheDocument();
 });
+
+it("limits an edit to the selected selling point and compares the original positions",()=>{
+  const f=contentProposalFixture();
+  const selection={...f.content.selection,sellingPoints:true};
+  const values=(points:string[])=>({field:"selling_points",value:JSON.stringify(points)});
+  const after=[...f.content.after,values(["Keep me","Revise me"])];
+  const p=parseProductTitleProposal({...f,execution:{...f.execution,ContentSelection:selection},
+    content:{...f.content,selection,before:[...f.content.before,values(["Keep me","Old"])],after}})!;
+  const decide=vi.fn();
+  render(<><TitleReviewDetail proposal={p}/><TitleReviewControls proposal={p} permissions={["listingkit.admin.write"]} roles={[]} userId="owner" pending={false} decide={decide} apply={vi.fn()}/></>);
+  expect(screen.getByText("第 1 条 · 未变")).toBeVisible();
+  expect(screen.getByText("第 2 条 · 已修改")).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"编辑内容"}));
+  fireEvent.change(screen.getByLabelText("修改范围"),{target:{value:"point-2"}});
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("编辑第 2 条卖点"),{target:{value:"New second"}});
+  expect(screen.getByText("New second",{selector:"p"})).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"保存为待审核提案"}));
+  expect(decide).toHaveBeenCalledWith("edit",undefined,[...f.content.after,values(["Keep me","New second"])]);
+});
+
+it("keeps the frozen point locked across edits and refuses inconsistent review data",()=>{
+  const f=contentProposalFixture();
+  const selection={targetLanguage:"de-DE",sellingPoints:true};
+  const before=[{field:"selling_points",value:'["A & B","Vorher"]'}];
+  const after=[{field:"selling_points",value:'["A & B","Neu"]'}];
+  const review={...f,selling_point_position:2,
+    execution:{...f.execution,ContentSelection:selection,binding:{...f.execution.binding,ContextKind:"own_product"}},
+    content:{...f.content,selection,before,after}};
+  const proposal=parseProductTitleProposal(review)!;
+  expect(proposal).toBeTruthy();
+  expect(parseProductTitleProposal({...review,selling_point_position:1})).toBeFalsy();
+  expect(parseProductTitleProposal({...review,selling_point_position:3})).toBeFalsy();
+  const decide=vi.fn();
+  render(<TitleReviewControls proposal={proposal} permissions={["listingkit.admin.write"]} roles={[]} userId="owner" pending={false} decide={decide} apply={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"编辑内容"}));
+  expect(screen.queryByLabelText("修改范围")).toBeNull();
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("编辑第 2 条卖点"),{target:{value:"Geprüft"}});
+  fireEvent.click(screen.getByRole("button",{name:"保存为待审核提案"}));
+  expect(decide).toHaveBeenCalledWith("edit",undefined,[{field:"selling_points",value:'["A & B","Geprüft"]'}]);
+});

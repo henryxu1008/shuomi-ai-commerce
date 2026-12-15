@@ -19,30 +19,103 @@ function ValueDisplay({ field, value }: ContentValue) {
   if (list) return list.length ? <ul>{list.map((v, i) => <li key={i}>{v}</li>)}</ul> : <p>暂无内容</p>;
   return <p className="whitespace-pre-wrap break-words">{value || "暂无内容"}</p>;
 }
+function listItems(v:ContentValue):string[]|undefined {
+  if(!listField(v.field))return;
+  try{
+    const list:unknown=JSON.parse(v.value);
+    if(list===null)return [];
+    if(Array.isArray(list)&&list.every(item=>typeof item==="string"))return list;
+  }catch{}
+}
+
+function status(before?:string,after?:string){
+  return before===after?"未变":!before?"新增":!after?"已移除":"已修改";
+}
+
+function Difference({before,after,preview=false}:{before:ContentValue;after:ContentValue;preview?:boolean}){
+  const old=listItems(before),next=listItems(after);
+  const left=preview?"上版建议":"修改前",right=preview?"本次修改":"当前建议";
+  if(old&&next)return Array.from({length:Math.max(old.length,next.length)},(_,i)=>
+    <div className={styles.pointRow} key={i}>
+      <h4>第 {i+1} 条 · {status(old[i],next[i])}</h4>
+      {old[i]===next[i]?<p>{old[i]}</p>:<>
+        <div className={styles.before}><h5>{left}</h5><p>{old[i]??"原来没有此条"}</p></div>
+        <div className={styles.after}><h5>{right}</h5><p>{next[i]??"已移除"}</p></div>
+      </>}
+    </div>);
+  if(before.value===after.value)return <div className={styles.common}><span>未变</span><ValueDisplay {...after}/></div>;
+  return <>
+    <div className={styles.before}><h4>{left}</h4><ValueDisplay {...before}/></div>
+    <div className={styles.after}><h4>{right}</h4><ValueDisplay {...after}/></div>
+  </>;
+}
+
+export function ContentChanges({before,after}:{before:ContentValue[];after:ContentValue[]}){
+  return <div className={styles.changePreview} aria-label="本次编辑差异">
+    {after.map((v,i)=>v.value!==before[i].value&&<div key={v.field} className={`${styles.comparison} ${styles.comparisonGrid}`}>
+      <h3>{contentValueLabels[v.field]}</h3>
+      <Difference before={before[i]} after={v} preview/>
+    </div>)}
+  </div>;
+}
+
 export function ContentComparison({ proposal: p }: { proposal: ProductContentProposal }) {
   const original = p.content.decisions?.[0]?.before ?? p.content.after;
   return <section aria-label="内容修改前后对比"><p>{contentSelectionLabel(p.content.selection)}</p>
+    {p.selling_point_position && <p>只改第 {p.selling_point_position} 条卖点，其他条目保持原样。</p>}
     {p.content.after.map((after, i) => <section key={after.field} className={`${styles.comparison} ${styles.comparisonGrid}`} aria-label={`${contentValueLabels[after.field]}修改`}>
       <h3>{contentValueLabels[after.field]}</h3>
-      <div className={styles.before}><h4>修改前</h4><ValueDisplay {...p.content.before[i]} /></div>
-      <div className={styles.after}><h4>当前建议</h4><ValueDisplay {...after} /></div>
+      <Difference before={p.content.before[i]} after={after}/>
       {original[i]?.value !== after.value && <details><summary>查看原始内容建议</summary><ValueDisplay {...original[i]} /></details>}
     </section>)}
   </section>;
 }
-export function ContentEditor({ values, pending, onSave, onCancel }: { values: ContentValue[]; pending: boolean; onSave: (values: ContentValue[]) => void; onCancel: () => void }) {
-  const [texts, setTexts] = useState(values.map(v => listField(v.field) ? (JSON.parse(v.value) as string[]).join("\n") : v.value));
-  const [failure, setFailure] = useState("");
-  return <form className={styles.comparison} onSubmit={event => {
-    event.preventDefault(); if (pending) return;
-    const candidate = values.map((v, i) => ({ field: v.field, value: listField(v.field) ? JSON.stringify(texts[i].split("\n")) : texts[i] }));
-    const parsed = editedContentValuesSchema.safeParse(candidate);
-    if (!parsed.success) { setFailure("请保留全部选中字段；文本和每条卖点、关键词不能为空或含首尾空白，标题与列表每条最多4096 UTF-8字节。"); return; }
+
+export function ContentEditor({ values, position, pending, onSave, onCancel }: {
+  values:ContentValue[]; position?:number; pending:boolean; onSave:(values:ContentValue[])=>void; onCancel:()=>void;
+}) {
+  const [scope,setScope]=useState(position?`point-${position}`:"all");
+  const [edits,setEdits]=useState<Record<string,string>>({});
+  const [failure,setFailure]=useState("");
+  const item=values.find(v=>v.field==="selling_points");
+  const points=item&&listItems(item);
+  const options=points?.map((_,i)=>`point-${i+1}`)??[];
+  const index=options.indexOf(scope);
+  const inputs=values.flatMap(v=>{
+    if(index>=0)return v===item&&points?[{id:scope,label:`第 ${index+1} 条卖点`,text:points[index],list:false}]:[];
+    if(scope!=="all"&&v.field!==scope)return [];
+    return [{id:v.field,label:contentValueLabels[v.field],text:listItems(v)?.join("\n")??v.value,list:listField(v.field)}];
+  });
+  const candidate=values.map(v=>{
+    if(index>=0){
+      if(v!==item||!points||edits[scope]===undefined)return v;
+      return {...v,value:JSON.stringify(points.map((text,i)=>i===index?edits[scope]:text))};
+    }
+    const text=edits[v.field];
+    if(text===undefined||scope!=="all"&&scope!==v.field)return v;
+    return {...v,value:listField(v.field)?JSON.stringify(text.split("\n")):text};
+  });
+  const changed=candidate.some((v,i)=>v.value!==values[i].value);
+  return <form className={styles.comparison} onSubmit={e=>{
+    e.preventDefault(); if(pending||!changed)return;
+    const parsed=editedContentValuesSchema.safeParse(candidate);
+    if(!parsed.success){setFailure("请检查各项内容。文本不能为空或含首尾空白，标题与列表每条最多 4096 字节。");return;}
     onSave(parsed.data);
   }}>
-    {values.map((v, i) => <label key={v.field} className="block">编辑{contentValueLabels[v.field]}<Textarea value={texts[i]} disabled={pending} onChange={event => { setTexts(old => old.map((text, index) => index === i ? event.target.value : text)); setFailure(""); }} autoFocus={i === 0} />{listField(v.field) && <span className="text-sm">每行一条，保存完整列表。</span>}</label>)}
-    <p>保存完整选中内容后需重新接受，再单独采用。语言与字段范围沿用原运行。</p>
-    {failure && <p role="alert">{failure}</p>}
-    <div className={styles.actions}><Button type="submit" disabled={pending}>保存为待审核提案</Button><Button type="button" variant="outline" disabled={pending} onClick={onCancel}>取消编辑</Button></div>
+    {!position&&(values.length>1||options.length>0)&&<label>修改范围
+      <select className={styles.scopeSelect} value={scope} disabled={pending||changed} onChange={event=>{setScope(event.target.value);setEdits({});setFailure("")}}>
+        <option value="all">全部内容</option>
+        {values.length>1&&values.map(v=><option key={v.field} value={v.field}>只改{contentValueLabels[v.field]}</option>)}
+        {options.map((id,i)=><option key={id} value={id}>只改第 {i+1} 条卖点</option>)}
+      </select>
+    </label>}
+    {inputs.map(({id,label,text,list},i)=><label key={id} className="block">编辑{label}
+      <Textarea value={edits[id]??text} disabled={pending} onChange={event=>{setEdits({...edits,[id]:event.target.value});setFailure("")}} autoFocus={i===0}/>
+      {list&&<span className="text-sm">每行一条，保存完整列表。</span>}
+    </label>)}
+    {changed&&<ContentChanges before={values} after={candidate}/>}
+    <p>{scope!=="all"&&"其他内容保持原样。"}保存后需重新接受整份建议，再单独应用。</p>
+    {failure&&<p role="alert">{failure}</p>}
+    <div className={styles.actions}><Button type="submit" disabled={pending||!changed}>保存为待审核提案</Button><Button type="button" variant="outline" disabled={pending} onClick={onCancel}>取消编辑</Button></div>
   </form>;
 }

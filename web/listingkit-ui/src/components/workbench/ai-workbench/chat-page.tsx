@@ -611,7 +611,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [lastConfirmedTask,setLastConfirmedTask] = useState<{proposalId:string;taskId:string}>();
   const revealListing=useRef<RevealChatListing|null>(null);
   const [changedProduct,setChangedProduct]=useState<{itemId:string}>();
-  const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string;revision?:ContentRevision}>();
+  const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string;revision?:ContentRevision;recoveredScope?:string}>();
   const selectionSequence=useRef(0);
   const checkProduct=useCallback((checking:boolean)=>{
     if(checking)selectionSequence.current++;
@@ -1048,6 +1048,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         if (!("textSkill" in normal) && !("plainReply" in normal)) {
           if ("taskSelection" in normal) {
             setSubject(normal.taskSelection.subject);
+            // A recovered request may only replay the saved key and body.
+            // Never reinterpret its count as a new whole-list instruction.
+            if("revisionTaskId" in normal&&normal.revisionTaskId){
+              const recoveredScope=normal.requestedSellingPointPosition?`第 ${normal.requestedSellingPointPosition} 条卖点`:contentSelectionLabel(normal.taskSelection.parameters);
+              setIntakeSuggestion({subject:normal.taskSelection.subject,prompt:"",recoveredScope});
+            }
             setSelectedProductName("");
             setParameters(normal.taskSelection.parameters);
             setSellingPointsCount("requestedSellingPointsCount" in normal ? String(normal.requestedSellingPointsCount ?? "") : "");
@@ -1147,8 +1153,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   // Refocusing the tab can refresh the available routes after the product
   // was restored. Keep a pending retry's original payload untouched.
   const restored = intakeSuggestion?.subject===subject ? intakeSuggestion?.revision : undefined;
-  const returnUnavailable = !pendingMessage && restored?.parameters===parameters && !!restored &&
-    (!routeAvailable(restored,returnRoutes) || !!restored.sellingPointsCount && !canSpecifySellingPoints);
+  const scopedRevision=restored?.revisionTaskId?restored:undefined;
+  const recoveredScope=intakeSuggestion?.subject===subject?intakeSuggestion?.recoveredScope:undefined;
+  const returnUnavailable = !pendingMessage && ( !!recoveredScope || !!scopedRevision &&
+    (scopedRevision.parameters!==parameters||!!templateId||!!knowledgeBaseId||conversationStore.choice?.kind==="store"||
+    !!productHistoryOffer||offerRecentHistory||skillAuthoringSelected||!!textSkill||!!library.launch||
+    !!scopedRevision.sellingPointsCount&&Number(sellingPointsCount)!==scopedRevision.sellingPointsCount) || restored?.parameters===parameters && !!restored &&
+    (!routeAvailable(restored,returnRoutes) || !!restored.sellingPointsCount && !canSpecifySellingPoints));
   const directCount = canSpecifySellingPoints && Boolean(sellingPointsCount) && !invalidSellingPoints;
   const projectOrCreationBlocksSend = !pendingMessage &&
     (projectTask && !canGenerateProject || projectAvailable && (awaitingConfirm || visibleSkill === "create-project"));
@@ -1160,8 +1171,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
     Boolean(templateId) !== Boolean(templateRevision) || Boolean(productHistoryOffer && !canConfirmProductHistory) ||
     !pendingMessage && requiresSellingPointsCount && !directCount;
-  const requiresPlanning = !pendingMessage && !canPlan && Boolean(subject) && !canSendChatTurn && !directCount && !((nativeAcquisitionTitle || nativeDescription) && !offerRecentHistory && !productHistoryOffer);
-  const showDirectContentAction = Boolean((explicitContentWithoutSellingPoints || nativeDescription) && !pendingMessage && !offerRecentHistory &&
+  const requiresPlanning = !scopedRevision && !pendingMessage && !canPlan && Boolean(subject) && !canSendChatTurn && !directCount && !((nativeAcquisitionTitle || nativeDescription) && !offerRecentHistory && !productHistoryOffer);
+  const showDirectContentAction = !scopedRevision && Boolean((explicitContentWithoutSellingPoints || nativeDescription) && !pendingMessage && !offerRecentHistory &&
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false) {
@@ -1171,6 +1182,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       return;
     }
     const originalMessage = pendingMessage;
+    if(!originalMessage&&scopedRevision){
+      if(useDescriptionPilot||useRecentProjectHistory||confirmedProductHistory)return;
+      prepareContentDirectly=!scopedRevision.parameters.sellingPoints;
+    }
     if (prepareContentDirectly && !explicitContentWithoutSellingPoints && !nativeDescription) return;
     if (!useDescriptionPilot && requiresPlanning && !prepareContentDirectly) return;
     if(imageDraftLocked || useRecentProjectHistory && !offerRecentHistory || confirmedProductHistory && (confirmedProductHistory !== productHistoryOffer || !canConfirmProductHistory))return;
@@ -1222,7 +1237,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         : canSpecifySellingPoints && sellingPointsCount ? {requestedSellingPointsCount: Number(sellingPointsCount)} : {}
       : {};
     const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: plain ? {content,plainReply:"chat-plain-reply-v2" as const} : textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
-      content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1",...exactContent}:{operationId,targetPlatform:platform}),
+      content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1",...exactContent,
+        ...(scopedRevision?{revisionTaskId:scopedRevision.revisionTaskId,requestedSellingPointPosition:scopedRevision.sellingPointPosition}:{})}:{operationId,targetPlatform:platform}),
       ...(knowledgeBaseId ? { knowledgeBaseId } : {}), ...(templateId ? { templateId, templateRevision } : {}), ...(contentTasks&&conversationStore.choice?{storeChoice:intakeCopy?{kind:"none" as const}:conversationStore.choice}:{}),
       ...(useRecentProjectHistory ? {useRecentProjectHistory:true} : {}),
       ...(confirmedProductHistory ? {recentProductHistory:confirmedProductHistory} : {}),
@@ -1417,7 +1433,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canReadTemplates=execution.permissions.includes("workbench.agent.read")||execution.permissions.includes("workbench.agent.configure");
   const canReadKnowledge=execution.permissions.includes("workbench.knowledge.read");
   const taskSelection=contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer)?
-    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={selectSubject} onParameters={value=>{selectionSequence.current++;invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
+    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={selectSubject} onParameters={value=>{selectionSequence.current++;invalidateProposal();setParameters(value);}} disabled={!!scopedRevision||!!recoveredScope||pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
   const renderPicker=(resources?:React.ComponentProps<typeof ChatSkillDrawer>["resources"])=><ChatSkillDrawer resources={resources} scope={scope} authorizationKey={authorizationKey}
         disabled={photosBusy||pending||Boolean(pendingMessage)||conversationImages.recoveryBlocked||Boolean(conversationImages.pending)||awaitingConfirm}
         onSelect={canStartSkillAuthoring ? ()=>{if(!selectSkillRevision(undefined))return;library.choose();setTextSkill(undefined);setCreatorSelected(true);clearSkillPurposeHint();closeTitleAuthoring();setGeneralAuthoring(undefined);requestAnimationFrame(()=>composerInput.current?.focus());} : undefined}
@@ -1455,11 +1471,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
     !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory;
   function selectRevision(choice:ContentRevision) {
+    if(choice.revisionTaskId){
+      const native=choice.field==="description"&&nativeDescriptionAvailable||choice.field==="sellingPoints"&&nativeSellingPointsAvailable;
+      choice={...choice,route:native?"native":"direct"};
+    }
     if(!canRestoreRevision||!routeAvailable(choice,returnRoutes)||
       subject&&(subject.kind!==choice.subject.kind||subject.id!==choice.subject.id))return false;
     invalidateProposal();
     setSubject(choice.subject);
-    setSelectedProductName(choice.applied?"已采用"+choice.label+"的商品":"");
+    setSelectedProductName(choice.revisionTaskId?"只改"+choice.label:choice.applied?"已采用"+choice.label+"的商品":"");
     setParameters(choice.parameters);
     setSellingPointsCount(String(choice.sellingPointsCount??""));
     setIntakeSuggestion({subject:choice.subject,prompt:"",revision:choice});
@@ -1559,7 +1579,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           {(templateId||knowledgeBaseId)&&(incompatibleReferences||!contextReady)&&<p role="status">{incompatibleReferences?"模板和知识库仅用于商品任务，请选择商品或移除引用。":"请重新核对模板和知识库。"}</p>}
         </>}/>)}      {!docked&&shortcuts}
     </div> : null;
-  const plannedIntake=plannedContentAvailable&&intakeCopy&&
+  const plannedIntake=!scopedRevision&&plannedContentAvailable&&intakeCopy&&
     !showDirectContentAction&&!pendingMessage&&!productHistoryOffer&&!offerRecentHistory&&!skillAuthoringSelected&&!usingTextSkill;
   const simpleSend=!plannedIntake&&docked&&!pending&&!pendingMessage&&!conversationImages.pending&&!productHistoryOffer&&!offerRecentHistory;
   const scopeKind=current?.businessScope?.kind;
@@ -1760,15 +1780,23 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     </Card>:current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (plainAvailable || conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || nativeAcquisitionTitleAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card data-input={docked||undefined} className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
       {!plainAvailable&&!docked&&contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
       {!docked&&taskSelection}
-      {returnUnavailable&&<p role="alert">原来的生成方式已不可用。草稿已保留，请重新选择商品和要修改的内容。</p>}
+      {recoveredScope&&<div className="flex flex-wrap items-center gap-2 text-sm">
+        <span role="status">原请求只改{recoveredScope}。{pendingMessage?"重试将核实原请求。":"如需继续修改，请从原商品建议重新选择。"}</span>
+        {!pendingMessage&&<Button type="button" variant="ghost" disabled={resourcesLocked} onClick={()=>selectSubject(null)}>取消续改</Button>}
+      </div>}
+      {returnUnavailable&&!recoveredScope&&<p role="alert">原来的生成方式已不可用。草稿已保留，请重新选择商品和要修改的内容。</p>}
       {!docked&&subject&&subject===intakeSuggestion?.subject&&selectedProductName&&
         <p role="status">{selectedProductName} · 版本 {subject.catalogVersion} · {contentSelectionLabel(parameters)}</p>}
+      {scopedRevision&&<div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>只改{scopedRevision.label}，其他内容保持原样。</span>
+        <Button type="button" variant="ghost" disabled={resourcesLocked} onClick={()=>selectSubject(null)}>取消续改</Button>
+      </div>}
       {canSpecifySellingPoints ? (
         <label className={styles.promptLabel}>
-          {requiresSellingPointsCount ? "卖点条数（必填）" : "卖点条数（选填）"}
+          {scopedRevision ? "卖点条数（沿用已采用版本）" : requiresSellingPointsCount ? "卖点条数（必填）" : "卖点条数（选填）"}
           <Input type="text" inputMode="numeric" required={requiresSellingPointsCount}
             placeholder={requiresSellingPointsCount ? "填写大于 0 的整数" : undefined}
-            value={sellingPointsCount} disabled={pending || Boolean(pendingMessage) || projectAvailable && awaitingConfirm}
+            value={sellingPointsCount} disabled={!!scopedRevision || !!recoveredScope || pending || Boolean(pendingMessage) || projectAvailable && awaitingConfirm}
             onChange={event => { selectionSequence.current++; invalidateProposal(); setSellingPointsCount(event.target.value); }} />
         </label>
       ) : null}
@@ -1826,7 +1854,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           <Button type="button" variant="outline" disabled={messageSendDisabled}
             onClick={() => void send(false, false, undefined, true)}>{titleOnly ? "直接准备标题方案" : "直接准备内容方案"}</Button>
         ) : null}
-        {pilotOffer && !pendingMessage && !conversationImages.pictures.length && !conversationImages.pending ? <>
+        {!scopedRevision && pilotOffer && !pendingMessage && !conversationImages.pictures.length && !conversationImages.pending ? <>
           <Button variant="outline" disabled={photosBusy||reviewLocked || !canSendPilot || pending || !draftHydrated || !content.trim() || messageChecked !== messageStorageKey || Boolean(messageRecoveryError || draftSaveError)}
             onClick={() => void send(true)}>用千问试写短描述</Button>
           <span>选择一件自有商品并仅勾选商品描述。规划和生成合计最多预留 {pilotOffer.maximumMicropoints / 1_000_000} AI 点，按实际用量结算。</span>
@@ -1868,6 +1896,7 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
     <dl><dt>企业</dt><dd>当前企业</dd>{proposal.businessScope ? <><dt>工作范围</dt><dd>{scopeLabel(proposal.businessScope)}</dd></> : null}{proposal.selectedStoreName!==undefined?<><dt>本次店铺</dt><dd>{proposal.selectedStoreName||"未选择"}</dd></>:null}<dt>商品</dt><dd>{!proposal.detailsAvailable ? "当前无权查看" : proposal.taskSelection?.subject.kind==="own_product" ? <Link href={`/workbench/data/mine/own/${proposal.taskSelection.subject.id}`}>查看所选商品</Link> : proposal.operationId ? <Link href={`/workbench/supply/acquisition/operation/${proposal.operationId}`}>查看所选商品</Link> : "已选择商品"}</dd>
       {content?<>{!projectTask?<><dt>任务对象</dt><dd>{proposal.taskSelection?`${proposal.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 ${proposal.taskSelection.subject.catalogVersion}`:"不可用"}</dd></>:null}<dt>语言与字段</dt><dd>{proposal.taskSelection?contentSelectionLabel(proposal.taskSelection.parameters):"不可用"}</dd></>:<><dt>目标平台</dt><dd>{proposal.targetPlatform ?? "不可用"}</dd></>}<dt>模板</dt><dd>{proposal.templateId ? "已选择" : "未选择"}</dd>
       <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>{!projectTask?<><dt>执行模型</dt><dd>{proposal.providerId && proposal.modelId ? `${proposal.providerId} / ${proposal.modelId}` : "不可用"}</dd></>:null}
+      {proposal.sellingPointPosition!==undefined&&<><dt>修改范围</dt><dd>只改第 {proposal.sellingPointPosition} 条卖点，其他内容保持原样。</dd></>}
       {proposal.sellingPointsCount !== undefined && <><dt>卖点条数</dt><dd>{proposal.sellingPointsCount} 条卖点</dd></>}
       {proposal.usageOnly && <><dt>AI 点数</dt><dd>企业自有，不消耗硕米 AI 点数</dd></>}
       {proposal.estimatedMicropoints && proposal.maximumMicropoints ? <><dt>预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd>

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { ProductTitleProposal, ProductContentProposal, ContentValue } from "@/lib/api/product-title-review";
-import { ContentComparison, ContentEditor } from "./content-review-presentation";
+import { ContentComparison, ContentEditor, ContentChanges } from "./content-review-presentation";
 import { TitleApplyConfirmation, TitleComparison, TitleEditor } from "./title-review-presentation";
 import styles from "./title-review.module.css";
 import { KnowledgeCitations } from "./knowledge-citations";
@@ -25,7 +25,7 @@ export function TitleReviewDetail({ proposal: p }: { proposal: ProductTitlePropo
       {p.unresolved.length ? <ul>{p.unresolved.map((item, index) => <li key={index}>{item}</li>)}</ul> : <p>未列出未解决问题。</p>}
     </section>
     {p.policy_adoption?<section aria-label="采用方式"><h3>采用方式</h3><p>{executionModeLabels[p.policy_adoption.mode]}</p><p>按已有设置采用，未经逐项人工审阅。</p></section>:null}
-    <section><h3>审核记录</h3>{p.policy === "product-content-review-v1" ? p.content.decisions?.length ? <ol>{p.content.decisions.map(item=><li key={item.revision}><p>{{accept:"接受",edit:"编辑",reject:"拒绝"}[item.action]}</p><time dateTime={item.at}>{item.at}</time></li>)}</ol> : <p>暂无人工审核记录。</p> : p.decisions.length ? <ol>{p.decisions.map((item) => <li key={item.revision}>
+    <section><h3>审核记录</h3>{p.policy === "product-content-review-v1" ? p.content.decisions?.length ? <ol>{p.content.decisions.map(item=><li key={item.revision}><p>{{accept:"接受",edit:"编辑",reject:"拒绝"}[item.action]}</p><time dateTime={item.at}>{item.at}</time>{item.action==="edit" && <details><summary>查看本次编辑差异</summary><ContentChanges before={item.before} after={item.after}/></details>}</li>)}</ol> : <p>暂无人工审核记录。</p> : p.decisions.length ? <ol>{p.decisions.map((item) => <li key={item.revision}>
       <p>{{ accept: "接受", edit: "编辑", reject: "拒绝" }[item.action]}</p>
       <time dateTime={item.at}>{item.at}</time><details><summary>查看本次标题变化</summary><p>修改前：{item.before}</p><p>修改后：{item.after}</p></details>
     </li>)}</ol> : <p>暂无人工审核记录。</p>}</section>
@@ -71,7 +71,7 @@ function ContentReviewControls({ proposal: p, permissions, userId, pending, deci
   const admin = permissions.includes("listingkit.admin.write"), editor = admin || permissions.includes("local_agent.write") && p.owner === userId;
   if (!editor) return <p role="status">你可以查看文案和修改记录。请由有权限的成员处理审核。</p>;
   return <section className={styles.controls} aria-label="内容审核操作"><h3>{p.state==="accepted"?"已接受，等待应用":admin?"等待你确认":"等待管理员审核"}</h3><p>{allowApply?"接受完整内容后，再确认采用到标准商品；操作时会重新检查当前权限与版本。":"接受后可将译文用于图片计划，本入口不应用商品。"}</p>
-    {mode === "edit" ? <ContentEditor values={p.content.after} pending={pending} onCancel={()=>setMode("view")} onSave={values=>decide("edit",undefined,values)} /> : <div className={styles.actions}>
+    {mode === "edit" ? <ContentEditor key={JSON.stringify([p.proposal_id,p.revision])} position={p.selling_point_position} values={p.content.after} pending={pending} onCancel={()=>setMode("view")} onSave={values=>decide("edit",undefined,values)} /> : <div className={styles.actions}>
       {admin && p.state === "pending" && <Button disabled={pending} onClick={()=>decide("accept")}>接受提案</Button>}
       {editor && <Button variant="outline" disabled={pending} onClick={()=>setMode("edit")}>编辑内容</Button>}
       {admin && <Button variant="outline" disabled={pending} onClick={()=>decide("reject")}>拒绝提案</Button>}

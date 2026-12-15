@@ -64,11 +64,25 @@ const contentPayload = z.strictObject({
 }).refine(v=>matchesSelection(v.before,v.selection)&&matchesSelection(v.after,v.selection)&&(v.decisions??[]).every(d=>matchesSelection(d.before,v.selection)&&matchesSelection(d.after,v.selection)));
 const contentProposal = proposalBase.extend({
  schema_version:z.literal(2),coverage:z.literal("product-content-proposals-only"),policy:z.literal("product-content-review-v1"),
- content:contentPayload,execution:contentExecutionProvenanceSchema,policy_adoption:contentPolicyAdoptionSchema.optional(),decisions:z.array(z.never()),
+ selling_point_position:z.number().int().positive().optional(),content:contentPayload,execution:contentExecutionProvenanceSchema,policy_adoption:contentPolicyAdoptionSchema.optional(),decisions:z.array(z.never()),
  execution_mode:z.strictObject({mode:executionModeSchema,revision:modeRevisionSchema,snapshot:modeSnapshotRefSchema}).optional(),
 }).refine(v=>v.state==="applied"?!!v.apply_receipt&&v.apply_receipt.proposal_id===v.proposal_id:!v.apply_receipt)
 .refine(v=>v.execution.scope.ActorID===v.owner&&v.execution.binding.ProductKey===v.input.product_key&&v.execution.binding.CatalogVersion===v.input.base_version&&sameContentSelection(v.content.selection,v.execution.ContentSelection))
 .refine(v=>!v.execution_mode||v.execution_mode.snapshot.ID===v.execution.mode.ID&&v.execution_mode.snapshot.Digest===v.execution.mode.Digest)
+.refine(v=>{
+ const position=v.selling_point_position;
+ if(position===undefined)return true;
+ const {before,after,decisions}=v.content;
+ if(v.execution.binding.ContextKind!=="own_product" || before.length!==1 || before[0].field!=="selling_points")return false;
+ try{
+   const base:unknown=JSON.parse(before[0].value);
+   if(!Array.isArray(base)||position>base.length||!base.every(v=>typeof v==="string"))return false;
+   return [after,...(decisions??[]).flatMap(d=>[d.before,d.after])].every(values=>{
+     const points:unknown=JSON.parse(values[0].value);
+     return Array.isArray(points)&&points.length===base.length&&base.every((v,i)=>(i===position-1)===(v!==points[i]));
+   });
+ }catch{return false;}
+})
 .refine(v=>!v.policy_adoption||v.state==="applied"&&!(v.content.decisions??[]).length&&JSON.stringify(v.policy_adoption.execution)===JSON.stringify(v.execution));
 const textProposal = z.union([proposal,contentProposal]);
 

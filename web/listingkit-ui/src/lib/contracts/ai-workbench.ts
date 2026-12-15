@@ -90,7 +90,7 @@ const proposal = z.object({
  kind:z.enum(["product.title.optimize","product.content.localize"]).optional(),taskSelection:aiTaskSelection.optional(),executionProfileReady:z.boolean().optional(),maximumSteps:z.number().int().positive().optional(),maximumModelCalls:z.number().int().positive().optional(),maximumRuntimeSeconds:z.number().int().positive().optional(),
   executionMode:executionModeSchema.optional(),modeRevision:modeRevisionSchema.optional(),modeUnavailableReason:z.string().optional(),
   id, confirmedTaskId: id.optional(), digest: z.string().length(64), sourceSequence: z.number().int().positive(),
-  goalSummary: z.string(), sellingPointsCount:z.number().int().positive().optional(), userRequirements:z.array(z.string().min(1)).min(1).max(50).optional(), operationId: z.string().optional(), productKey: z.string().optional(),
+  goalSummary: z.string(), sellingPointPosition:z.number().int().positive().optional(), sellingPointsCount:z.number().int().positive().optional(), userRequirements:z.array(z.string().min(1)).min(1).max(50).optional(), operationId: z.string().optional(), productKey: z.string().optional(),
   targetPlatform: z.enum(["shein", "temu", "amazon","product"]).optional(),
   templateId: z.string().optional(), templateRevision: z.string().optional(), knowledgeBaseId: z.string().optional(),
   providerId: z.string().optional(), modelId: z.string().optional(), maximumTokens: z.number().int().optional(),
@@ -111,6 +111,7 @@ const protectedTaskFields = new Set([
   "canStart","canReconcile","canResume","canReview","productDetailsAvailable","historyUnavailable",
 ]);
 const contentStage = z.strictObject({
+  sellingPointPosition:z.number().int().positive().optional(),
   parameters:contentSelectionSchema,
   state:z.enum(["RUNNING","WAITING_CONFIRMATION","PAUSED","ERROR","COMPLETED"]),
   reason:z.string().max(128).optional(),
@@ -119,9 +120,12 @@ const excerpt = z.string().min(1).max(193);
 const reviewedContent = contentStage.extend({
   reviewState:z.enum(["pending","accepted","applied","rejected"]),
   title:excerpt.optional(), description:excerpt.optional(),
-  firstSellingPoint:excerpt.optional(), sellingPointsCount:z.number().int().positive().optional(),
+  revisedSellingPoint:excerpt.optional(),firstSellingPoint:excerpt.optional(), sellingPointsCount:z.number().int().positive().optional(),
 }).refine(s=>!!s.parameters.title===!!s.title && !!s.parameters.description===!!s.description &&
-  !!s.parameters.sellingPoints===!!s.firstSellingPoint && !!s.firstSellingPoint===!!s.sellingPointsCount &&
+  !!s.parameters.sellingPoints===!!s.sellingPointsCount &&
+  (s.sellingPointPosition!==undefined
+    ? !!s.revisedSellingPoint&&!s.firstSellingPoint&&!s.title&&!s.description&&s.sellingPointPosition<=(s.sellingPointsCount??0)
+    : !s.revisedSellingPoint&&!!s.firstSellingPoint===!!s.sellingPointsCount) &&
   !s.parameters.seoKeywords && (s.reviewState==="applied" || s.reviewState==="rejected" ? s.state==="COMPLETED" : s.state==="WAITING_CONFIRMATION"));
 const contentLink = z.strictObject({assistantMessageId:id,proposalId:id,taskId:id});
 export type ChatContentSummary = z.infer<typeof contentStage> | z.infer<typeof reviewedContent>;
@@ -206,6 +210,8 @@ const aiContentMessageBody = z.strictObject({
   taskSelection: aiTaskSelection,
   prepareProductContent: z.literal(true).optional(),
   requestedSellingPointsCount: z.number().int().positive().optional(),
+  requestedSellingPointPosition: z.number().int().positive().optional(),
+  revisionTaskId:id.optional(),
   useRecentProjectHistory: z.literal(true).optional(),
   recentProductHistory: aiProductHistoryRange.optional(),
   templateId: id.optional(),
@@ -213,8 +219,12 @@ const aiContentMessageBody = z.strictObject({
   knowledgeBaseId: id.optional(),
   storeChoice: aiStoreChoice.optional(),
   budgetVersion: z.literal("responses-authorized-budget-v1").optional(),
-}).refine(({prepareProductContent, requestedSellingPointsCount, taskSelection:{subject,parameters},
+}).refine(({prepareProductContent, requestedSellingPointsCount, requestedSellingPointPosition, revisionTaskId, storeChoice, taskSelection:{subject,parameters},
   useRecentProjectHistory, recentProductHistory, templateId, templateRevision, knowledgeBaseId}) => {
+  if(revisionTaskId && (!prepareProductContent&&!requestedSellingPointsCount || storeChoice?.kind==="store"||parameters.seoKeywords))return false;
+  if(requestedSellingPointPosition!==undefined && (!revisionTaskId||prepareProductContent||storeChoice?.kind==="store"||
+    !parameters.sellingPoints||parameters.title||parameters.description||parameters.seoKeywords||
+    !requestedSellingPointsCount||requestedSellingPointPosition>requestedSellingPointsCount))return false;
   if (!prepareProductContent && requestedSellingPointsCount === undefined) return true;
   if (subject.kind !== "own_product" || useRecentProjectHistory || recentProductHistory ||
     templateId || templateRevision || knowledgeBaseId) return false;

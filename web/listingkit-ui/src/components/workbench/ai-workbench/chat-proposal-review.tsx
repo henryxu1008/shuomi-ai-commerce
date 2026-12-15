@@ -11,7 +11,7 @@ import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import {useTaskAction} from "./use-task-action";
 import {ChatContentStatus} from "./chat-content-status";
 import type {AIWorkbenchTask, ChatContentSummary} from "@/lib/contracts/ai-workbench";
-import {contentSelectionLabel, sameContentSelection } from "@/lib/contracts/content-selection";
+import {contentFieldLabels, contentSelectionLabel, sameContentSelection } from "@/lib/contracts/content-selection";
 import { ProposalSession, type AppliedOwnTitle } from "../task-center/review-session";
 import styles from "./chat-page.module.css";
 
@@ -188,6 +188,29 @@ function appliedRevision(task:AIWorkbenchTask, proposal:ProductContentProposal, 
   return choice;
 }
 
+// A scope names an exact subset of this applied review. Never derive it
+// from a message, a truncated excerpt, or a different product's draft.
+function revisionOptions(choice:ContentRevision,proposal:ProductContentProposal) {
+  const {parameters:p,sellingPointsCount:count}=choice;
+  const values=proposal.content.after.find(value=>value.field==="selling_points");
+  if(p.sellingPoints && (!values || (JSON.parse(values.value) as string[]).length!==count))return;
+  const fields=(["title","description","sellingPoints"] as const).filter(key=>p[key]);
+  const options:Array<{id:string;choice:ContentRevision}>=[];
+  for(let mask=1;mask<(1<<fields.length)-1;mask++){
+    const selected=fields.filter((_,i)=>mask&(1<<i));
+    const parameters:ContentRevision["parameters"]={targetLanguage:p.targetLanguage};
+    for(const field of selected)parameters[field]=true;
+    options.push({id:selected.join("-"),choice:{...choice,parameters,
+      field:selected.length===1?selected[0]:"combined",label:selected.map(field=>contentFieldLabels[field]).join("、"),
+      sellingPointsCount:parameters.sellingPoints?count:undefined}});
+  }
+  if(count && count>1)for(let i=1;i<=count;i++){
+    options.push({id:"point-"+i,choice:{...choice,parameters:{targetLanguage:p.targetLanguage,sellingPoints:true},
+      sellingPointPosition:i,field:"sellingPoints",label:`第 ${i} 条卖点`}});
+  }
+  return options;
+}
+
 function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSelection & {
   scope:AIScope; task:AIWorkbenchTask; proposal:ProductContentProposal;
 }) {
@@ -197,8 +220,12 @@ function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSele
   useEffect(()=>()=>controller.current?.abort(),[]);
   const [checking,setChecking]=useState(false);
   const [failed,setFailed]=useState(false);
+  const [target,setTarget]=useState(proposal.selling_point_position && (contentRevision(task)?.sellingPointsCount??0)>1?"point-"+proposal.selling_point_position:"");
   const choice=appliedRevision(task,proposal,scope.userId);
   if(!choice||!onSelect)return null;
+  const options=revisionOptions(choice,proposal);
+  if(!options)return <p role="status">已采用的卖点数量与商品版本不一致，请重新读取。</p>;
+  const selected=options.find(option=>option.id===target)?.choice;
   async function select(){
     if(controller.current)return;
     const current=beginSelection();
@@ -221,7 +248,7 @@ function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSele
       const subject=await resolveTaskSubject(scope,expected,signal);
       if(signal.aborted||!current())return;
       if(subject.catalogVersion!==expected.catalogVersion||subject.publicationId!==expected.publicationId||
-        !latest.current?.({...revision,subject}))setFailed(true);
+        !!target&&!selected||!latest.current?.(selected?{...selected,subject,revisionTaskId:task.id}:{...revision,subject}))setFailed(true);
     }catch{
       if(!request.signal.aborted&&current())setFailed(true);
     }finally{
@@ -230,7 +257,14 @@ function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSele
     }
   }
   return <div>
-    <Button type="button" disabled={checking} onClick={()=>void select()}>继续改{choice.label}</Button>
+    {options.length>0&&<label className="mb-2 block text-sm">续改范围
+      <select className="mt-1 block w-full max-w-sm rounded-md border bg-background px-3 py-2 text-foreground"
+        value={target} disabled={checking} onChange={event=>{setFailed(false);setTarget(event.target.value)}}>
+        <option value="">原有全部字段</option>
+        {options.map(option=><option key={option.id} value={option.id}>只改{option.choice.label}</option>)}
+      </select>
+    </label>}
+    <Button type="button" disabled={checking||!!target&&!selected} onClick={()=>void select()}>{target?"按所选范围继续改":"继续改"+choice.label}</Button>
     {checking && <p role="status">正在核对已采用的商品版本…</p>}
     {failed && <p role="status">当前无法沿用这份文案，请重新选择商品。</p>}
   </div>;
