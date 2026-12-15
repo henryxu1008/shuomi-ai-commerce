@@ -228,6 +228,23 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	ordinary := a.plainReplyEnabled(scope.OrganizationID) && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" && !conversation.Archived && !verificationConfirmationOnly
 	ready := ordinary && a.plan.routes.Readiness(ctx, plainReplyRoute(scope.OrganizationID)) == governed.RouteAvailable
+	if ordinary || messageListingAvailable {
+		var ids []string
+		for _, m := range projected {
+			if m.Author == aiworkbench.AuthorUser && (m.Kind == "" || m.Kind == "TEXT") {
+				ids = append(ids, m.ID)
+			}
+		}
+		if hints, readErr := a.store.PlainSuggestions(ctx, scope, id, identity.EffectiveMemberID, ids); readErr == nil {
+			for i, m := range projected {
+				hint := hints[m.ID]
+				projected[i].ListingSuggested = messageListingAvailable && !m.ListingBound && hint.Listing
+				if ordinary && !m.ListingBound {
+					projected[i].RevisionHint = hint.Revision
+				}
+			}
+		}
+	}
 	for {
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		linkCount := 0

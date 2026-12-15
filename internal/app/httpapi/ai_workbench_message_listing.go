@@ -78,11 +78,6 @@ func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, sco
 	for i := range page {
 		_, page[i].ListingBound = bindings[page[i].ID]
 	}
-	if hints, readErr := a.store.ListingSuggestions(ctx, scope, conversation.ID, id.EffectiveMemberID, ids); readErr == nil {
-		for i := range page {
-			page[i].ListingSuggested = !page[i].ListingBound && hints[page[i].ID]
-		}
-	}
 	proposals, err := a.store.MessageListingProposals(ctx, scope, conversation.ID, ids)
 	if err != nil {
 		return true

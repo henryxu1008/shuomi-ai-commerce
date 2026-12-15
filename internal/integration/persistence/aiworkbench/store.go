@@ -1330,6 +1330,9 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 			return aiworkbench.ErrIdempotencyConflict
 		}
 		selection := command(receipt).WorkScope
+		if terminal.RevisionHint != "" && (selection.PlainReply != aiworkbench.PlainReplyVersion || terminal.ListingSuggested || !slices.Contains(aiworkbench.PlainRevisionHints(), terminal.RevisionHint)) {
+			return aiworkbench.ErrInvalid
+		}
 		if terminal.ListingSuggested && selection.PlainReply != aiworkbench.PlainReplyVersion || selection.PlainReply != "" && (!command(receipt).PlainReplyCommand() || terminal.Mode != aiworkbench.PlanClarify || terminal.Proposal != nil || terminal.GoalSummary != "") ||
 			len(selection.ChatImages) != 0 && (terminal.Mode != aiworkbench.PlanClarify || terminal.Proposal != nil) ||
 			selection.TextSkill != nil && terminal.Mode != aiworkbench.PlanClarify {

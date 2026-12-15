@@ -91,10 +91,26 @@ func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
 	next := send("now?", member, false)
 	require.Equal(t, []string{"hello", "greeting", "pending", "too late", "list it", "check the product", "now?"}, contents(next))
 	ids := []string{old.UserMessageID, current.UserMessageID, late.UserMessageID, next.UserMessageID}
-	hints, err := store.ListingSuggestions(ctx, owner, c.ID, member, ids)
+	hints, err := store.PlainSuggestions(ctx, owner, c.ID, member, ids)
 	require.NoError(t, err)
-	require.Equal(t, map[string]bool{current.UserMessageID: true}, hints)
-	hints, err = store.ListingSuggestions(ctx, owner, c.ID, "other-member", ids)
+	require.Equal(t, map[string]PlainHint{current.UserMessageID: {Listing: true}}, hints)
+	hints, err = store.PlainSuggestions(ctx, owner, c.ID, "other-member", ids)
+	require.NoError(t, err)
+	require.Empty(t, hints)
+	revision := aiworkbench.PlanTerminal{AssistantText: "check the scope", Mode: aiworkbench.PlanClarify, RevisionHint: "point-2"}
+	for _, bad := range []aiworkbench.PlanTerminal{{AssistantText: "bad", Mode: aiworkbench.PlanClarify, RevisionHint: "point-11"}, {AssistantText: "bad", Mode: aiworkbench.PlanClarify, ListingSuggested: true, RevisionHint: "title"}} {
+		_, _, err = store.CompletePlan(ctx, owner, next.IdempotencyKey, bad)
+		require.Error(t, err)
+	}
+	_, _, err = store.CompletePlan(ctx, owner, next.IdempotencyKey, revision)
+	require.NoError(t, err)
+	revision.RevisionHint = "point-1"
+	_, _, err = store.CompletePlan(ctx, owner, next.IdempotencyKey, revision)
+	require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)
+	hints, err = store.PlainSuggestions(ctx, owner, c.ID, member, []string{next.UserMessageID})
+	require.NoError(t, err)
+	require.Equal(t, map[string]PlainHint{next.UserMessageID: {Revision: "point-2"}}, hints)
+	hints, err = store.PlainSuggestions(ctx, owner, c.ID, "other-member", ids)
 	require.NoError(t, err)
 	require.Empty(t, hints)
 	for i := 1; i <= aiworkbench.PlainReplyPairs+1; i++ {
@@ -105,11 +121,15 @@ func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
 	require.Equal(t, "xx", last[0])
 	require.Equal(t, "last", last[len(last)-1])
 	require.NoError(t, db.Exec("UPDATE ai_workbench.commands SET terminal_digest=? WHERE idempotency_key=?", strings.Repeat("0", 64), current.IdempotencyKey).Error)
-	hints, err = store.ListingSuggestions(ctx, owner, c.ID, member, ids)
+	hints, err = store.PlainSuggestions(ctx, owner, c.ID, member, []string{current.UserMessageID})
 	require.NoError(t, err)
 	require.Empty(t, hints)
 	_, _, err = store.HistoryForCommand(ctx, owner, next.IdempotencyKey)
 	require.Error(t, err)
+	require.NoError(t, db.Exec("UPDATE ai_workbench.commands SET terminal_digest=? WHERE idempotency_key=?", strings.Repeat("1", 64), next.IdempotencyKey).Error)
+	hints, err = store.PlainSuggestions(ctx, owner, c.ID, member, ids)
+	require.NoError(t, err)
+	require.Empty(t, hints)
 }
 
 func TestTextSkillReplyKeepsExactVersionAndOriginalReceipt(t *testing.T) {

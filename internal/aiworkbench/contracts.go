@@ -253,8 +253,15 @@ type PlanningCommand struct {
 	CommittedAt         *time.Time
 }
 
+// PlainRevisionHints is the complete, bounded set of non-executing
+// suggestions that can be recovered from an ordinary terminal digest.
+func PlainRevisionHints() []string {
+	return []string{"title", "description", "sellingPoints", "clarify", "point-1", "point-2", "point-3", "point-4", "point-5", "point-6", "point-7", "point-8", "point-9", "point-10"}
+}
+
 type PlanTerminal struct {
-	ListingSuggested bool `json:",omitempty"`
+	RevisionHint     string `json:",omitempty"`
+	ListingSuggested bool   `json:",omitempty"`
 	AssistantText    string
 	Mode             PlanMode
 	GoalSummary      string

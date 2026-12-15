@@ -289,9 +289,9 @@ func (input TextInputIdentity) PlainMessages() []PlainReplyMessage {
 }
 
 const PlainReplyHistoryLimit = 6
-const PlainReplyPrompt = "chat-plain-roles-v4"
-const PlainReplyOutput = "chat-plain-answer-v2"
-const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_reply","schema":{"properties":{"answer":{"type":"string"},"listingRequest":{"type":"boolean"}},"additionalProperties":false,"required":["answer","listingRequest"],"type":"object"},"strict":true}}`
+const PlainReplyPrompt = "chat-plain-roles-v5"
+const PlainReplyOutput = "chat-plain-answer-v3"
+const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_reply","schema":{"properties":{"answer":{"type":"string"},"listingRequest":{"type":"boolean"},"revisionHint":{"enum":["none","title","description","sellingPoints","clarify","point-1","point-2","point-3","point-4","point-5","point-6","point-7","point-8","point-9","point-10"],"type":"string"}},"additionalProperties":false,"required":["answer","listingRequest","revisionHint"],"type":"object"},"strict":true}}`
 
 func (input TextInputIdentity) PlainReplyPurpose() bool {
 	return input.ChatPlainReply && input.Operation == OperationAIWorkbenchChatPlan && !input.ChatTextSkill &&
