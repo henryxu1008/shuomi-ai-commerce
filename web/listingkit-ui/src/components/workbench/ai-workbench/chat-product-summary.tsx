@@ -161,7 +161,7 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
 
   </>}
   {result?.gaps?.map((g,i)=><span key={i}>补图建议 · {g.value}</span>)}
-  {!preview&&!showNotes&&!copy.input.notes&&!referenceCount&&<button className="w-fit text-xs text-muted-foreground" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</button>}
+  {!result&&!preview&&!showNotes&&!copy.input.notes&&!referenceCount&&<button className="w-fit text-xs text-muted-foreground" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</button>}
   {(result||copy.input.notes||referenceCount>0)&&<details className="text-xs text-muted-foreground">
    <summary className="cursor-pointer">原始资料{result?"与整理依据":""}{result?.questions?.length?" · "+result.questions.length+" 条待核实建议":""}</summary>
    {referenceCount>0&&<span>{referenceCount} 张资料截图仅供整理，不会保存为商品图。</span>}

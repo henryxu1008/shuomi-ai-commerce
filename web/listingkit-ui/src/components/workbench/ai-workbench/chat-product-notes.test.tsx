@@ -94,7 +94,7 @@ it("only unlocks adjustment after reading the original unchanged revision, witho
  render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
  fireEvent.click(await screen.findByRole("button",{name:"确认采用"}));
  fireEvent.click(await screen.findByRole("button",{name:"查看最新进度"}));
- expect(await screen.findByRole("button",{name:"调整资料"})).toBeEnabled();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"选择部分内容"})).toBeEnabled());
  expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET","POST","GET"]);
 });
 it("shows the summary on reload without any writes and adopts only on confirmation",async()=>{
