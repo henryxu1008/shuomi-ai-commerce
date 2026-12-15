@@ -131,7 +131,7 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			require.NoError(t, json.Unmarshal([]byte(parts[0].Text), &table))
 			require.Len(t, table.Photos, 3)
 			require.Len(t, table.References, 1)
-			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputBound {
+			if aicapability.SourceBoundProposal(profile.OutputSchemaVersion) {
 				textKey := "N1" + table.Photos[0][2:]
 				if strings.Contains(t.Name(), "/to-draft/browser/") {
 					require.Empty(t, table.Text)
@@ -145,6 +145,9 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			output := fmt.Sprintf(`{"title":{"value":"New title","sources":[%q],"text":""},"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":%q,"use":"common","reason":"Use white background","variant":0},{"id":%q,"use":"common","reason":"Context","variant":0},{"id":%q,"use":"skip","reason":"Same angle","variant":0}],"questions":[],"gaps":[]}`, table.Photos[0], table.Photos[0], table.Photos[1], table.Photos[2])
 			if proposalToDraftFixture(t) {
 				output = fmt.Sprintf(`{"title":{"value":"Cotton tray","sources":[%[1]q],"text":""},"description":{"value":"Tray with raised rim","sources":[%[2]q],"text":""},"brand":null,"attributes":[],"variants":[{"attributes":[],"sources":[%[3]q],"text":"","sku":"","price":null,"stock":null}],"photos":[{"id":%[1]q,"use":"common","reason":"Front","variant":0},{"id":%[2]q,"use":"common","reason":"Detail","variant":0},{"id":%[3]q,"use":"variant","reason":"Single SKU","variant":1}],"questions":[],"gaps":[]}`, table.Photos[2], table.Photos[0], table.Photos[1])
+			}
+			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputScene {
+				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"scene":{"id":%q,"value":"Use in context"}}`, table.Photos[0])
 			}
 			if runner.reject {
 				// A nonconforming response must still be rejected even with strict output.
@@ -421,7 +424,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 
 	// Simulate the version switch after a terminal v1 failure on an existing card.
 	chat.proposals.structured = true
-	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputBound
+	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputScene
 	if strings.Contains(t.Name(), "/frozen-output/") {
 		profile.OutputSchemaVersion = aicapability.IntakeProposalOutputV2
 	}
@@ -530,6 +533,15 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.NotEmpty(t, saved.ItemID)
 	require.NotEqual(t, actual.ItemID, saved.ItemID)
 	require.Equal(t, form.Title, saved.Title)
+	if !historical {
+		require.NotNil(t, saved.Scene)
+		require.Equal(t, cmd.Input.Photos[0].URL, saved.Scene.Image)
+		require.NotEmpty(t, saved.Scene.PublicationID)
+		runner.hide = true
+		require.Nil(t, read().Scene)
+		runner.hide = false
+		require.Equal(t, saved.Scene, read().Scene)
+	}
 	call("POST", path, newSaveKey, save, 200)
 	require.Equal(t, saved.ItemID, read().ItemID)
 	post(uuid.NewString(), retry, 409)

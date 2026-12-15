@@ -132,3 +132,29 @@ func TestIntakeSourceFeedbackDistinguishesFieldsWithoutEchoingInput(t *testing.T
 	}
 	require.NotContains(t, feedback("private-attribute"), "private-attribute")
 }
+
+func TestSceneRequiresExistingCommonPhoto(t *testing.T) {
+	m := intake.Materials{Photos: []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}, References: []string{strings.Repeat("c", 64)}}
+	source := sourcePrefix("source")
+	legacy := `{"photos":[{"id":"` + m.Photos[0] + `","use":"common","reason":"main"},{"id":"` + m.Photos[1] + `","use":"skip","reason":"blur"}]}`
+	_, e := intake.DecodeProposal([]byte(legacy), m)
+	require.NoError(t, e)
+	_, e = intake.DecodeProposal([]byte(strings.TrimSuffix(legacy, "}")+`,"scene":null}`), m)
+	require.Error(t, e)
+	wire := `{"title":null,"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":"P1@","use":"common","reason":"front","variant":0},{"id":"P2@","use":"skip","reason":"blur","variant":0}],"questions":[],"gaps":[],"scene":{"value":"Show in use","id":"P1@"}}`
+	decode := func(w string) (intake.Proposal, error) {
+		return decodeStructuredProposal([]byte(strings.ReplaceAll(w, "@", source)), m, "source", "own-product-intake-proposal-v2-sources-2")
+	}
+	p, err := decode(wire)
+	require.NoError(t, err)
+	encoded, _ := json.Marshal(p)
+	require.Contains(t, string(encoded), `"scene":{"value":"Show in use","id":"`+m.Photos[0]+`"}`)
+	for _, id := range []string{"P2@", "P8@", "R1@", "P1-other"} {
+		_, err = decode(strings.Replace(wire, `"id":"P1@"}}`, `"id":"`+id+`"}}`, 1))
+		require.Error(t, err)
+	}
+	_, err = decode(strings.Replace(wire, `{"value":"Show in use","id":"P1@"}`, "null", 1))
+	require.NoError(t, err)
+	_, err = decodeStructuredProposal([]byte(strings.ReplaceAll(wire, "@", source)), m, "source", aicapability.IntakeProposalOutputBound)
+	require.Error(t, err)
+}

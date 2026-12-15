@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -23,7 +25,20 @@ type ownIntakeInput struct {
 	Images        []collection.OwnIntakeImage `json:"images"`
 }
 
+type savedScene struct {
+	TransferKey   string `json:"transferKey"`
+	PlanKey       string `json:"planKey"`
+	ConfirmKey    string `json:"confirmKey"`
+	ApprovalKey   string `json:"approvalKey"`
+	Value         string `json:"value"`
+	Image         string `json:"image"`
+	PublicationID string `json:"publicationId"`
+	Version       uint64 `json:"version,string"`
+}
 type ownIntakeView struct {
+	Scene  *savedScene `json:"scene,omitempty"`
+	source collection.Source
+
 	Draft     *proposalView `json:"draft,omitempty"`
 	State     string        `json:"state"`
 	MessageID string        `json:"messageId"`
@@ -79,6 +94,10 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 	if err != nil {
 		writeAIWorkbenchError(c, messageListingError(err))
 		return
+	}
+	if view.State == "saved" && !conversation.Archived {
+		card := workstore.OwnDraftCard{Scope: scope, Member: identity.EffectiveMemberID, Conversation: conversationID, Message: message}
+		view.Scene = a.savedSceneAdvice(ctx, card, view.source)
 	}
 	workbenchReply(c, http.StatusOK, view)
 }
@@ -232,6 +251,7 @@ func (a *aiWorkbenchApplication) projectOwnIntake(ctx context.Context, message s
 		view.State, view.Key = "recheck", ""
 		return view, nil
 	}
+	view.source = proof.Item.Source
 	view.State, view.Key, view.ItemID, view.Title = "saved", "", proof.Item.ID, proof.Item.Title
 	return view, nil
 }
@@ -242,4 +262,45 @@ func (a *aiWorkbenchApplication) readOwnIntakeProof(ctx context.Context, record 
 		return collection.OwnCreateProof{}, err
 	}
 	return a.ownIntake.ReadOwnCreateProof(ctx, record.Key, command)
+}
+
+// Advice is optional. Lost evidence never hides the actual save receipt and
+// cannot turn a later edit, a private reference or an unselected photo into input.
+func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card workstore.OwnDraftCard, source collection.Source) *savedScene {
+	if source.Kind != "own" || source.PublicationID == "" || source.Version == 0 || !a.canPropose(ctx, card) {
+		return nil
+	}
+	d, err := a.store.OwnDraft(ctx, card)
+	if err != nil || d.Request == "" || d.SaveHash == "" {
+		return nil
+	}
+	record, err := a.store.ReadOwnIntake(ctx, card.Scope, card.Conversation, card.Message, card.Member)
+	if err != nil || record == nil || d.SaveHash != record.InputHash {
+		return nil
+	}
+	w, err := draftCopy(d)
+	if err != nil {
+		return nil
+	}
+	receipt, err := a.proposals.runner.ReadProposal(ctx, w.context(card, d))
+	if err != nil || receipt == nil || receipt.Result.Scene == nil {
+		return nil
+	}
+	scene := receipt.Result.Scene
+	command, images, err := ownIntakeCommand(*record)
+	if err != nil || command.Product == nil {
+		return nil
+	}
+	for _, image := range images {
+		if image.Hash == scene.ID && slices.Contains(w.Input.Photos, image) && slices.Contains(command.Product.Images, image.URL) {
+			// All tabs resolve the same immutable save and one plan. IDs are
+			// lookup keys only. Each owner still checks scope and exact input.
+			key := func(action string) string {
+				data, _ := json.Marshal([]string{"shuomi/chat/scene/v1", card.Scope.OrganizationID, card.Scope.ActorID, card.Member, card.Conversation, card.Message, record.Key, source.PublicationID, action})
+				return uuid.NewSHA1(uuid.NameSpaceURL, data).String()
+			}
+			return &savedScene{Value: scene.Value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: key("prepare"), ConfirmKey: key("confirm"), ApprovalKey: key("approve")}
+		}
+	}
+	return nil
 }

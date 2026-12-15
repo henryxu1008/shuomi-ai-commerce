@@ -63,7 +63,12 @@ type PhotoChoice struct {
 	Variant int    `json:"variant,omitempty"`
 	Reason  string `json:"reason"`
 }
+type SceneSuggestion struct {
+	Value string `json:"value"`
+	ID    string `json:"id"`
+}
 type Proposal struct {
+	Scene       *SceneSuggestion      `json:"scene,omitempty"`
 	Title       *Suggestion           `json:"title,omitempty"`
 	Description *Suggestion           `json:"description,omitempty"`
 	Brand       *Suggestion           `json:"brand,omitempty"`
@@ -86,8 +91,14 @@ func DecodeProposal(raw []byte, m Materials) (Proposal, error) {
 	if !json.Valid(raw) {
 		return Proposal{}, ValidationIssue{"candidate", "invalid_json"}
 	}
-	issues, err := strict.UnmarshalStrict(raw, &p, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
-	if err != nil || len(issues) != 0 {
+	// The v1 wire never admitted a scene, including explicit null.
+	var legacy struct {
+		*Proposal
+		Scene json.RawMessage `json:"scene"`
+	}
+	legacy.Proposal = &p
+	issues, err := strict.UnmarshalStrict(raw, &legacy, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
+	if err != nil || len(issues) != 0 || legacy.Scene != nil {
 		return Proposal{}, ValidationIssue{"candidate", "invalid_schema"}
 	}
 	if err := p.Validate(m); err != nil {
@@ -171,8 +182,12 @@ func (p Proposal) Validate(m Materials) error {
 			}
 		}
 	}
+	var foundScene bool
 	seen := map[string]bool{}
 	for _, choice := range p.Photos {
+		if p.Scene != nil && p.Scene.ID == choice.ID && choice.Use == "common" {
+			foundScene = true
+		}
 		if !inputs[choice.ID] || seen[choice.ID] || !plain(choice.Reason, 512) {
 			return ValidationIssue{"candidate", "image_reference"}
 		}
@@ -189,6 +204,9 @@ func (p Proposal) Validate(m Materials) error {
 		default:
 			return ValidationIssue{"candidate", "image_reference"}
 		}
+	}
+	if p.Scene != nil && (!foundScene || !plain(p.Scene.Value, 512)) {
+		return ValidationIssue{"gaps", "image_reference"}
 	}
 	combinations, skus := map[string]bool{}, map[string]bool{}
 	for i, v := range p.Variants {

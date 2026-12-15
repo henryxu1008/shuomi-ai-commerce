@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {ImagePlus,PackagePlus} from "lucide-react";
 import {storageKey,notesError} from "./chat-product-notes";
+import {ChatSceneCard} from "./chat-scene";
 import {ChatProductSummary} from "./chat-product-summary";
 import {ImagePreview} from "./chat-image-draft";
 import {photoSelectionError,type StagedPhotos} from "../collections/source-image-uploader";
@@ -224,6 +225,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
 
   if(view?.state==="saved")return <div className="space-y-2">
     <p role="status">{view.title?`已保存「${view.title}」`:"已保存为自有商品"}</p>
+    {view.scene&&canSave&&publishedItemId!==view.itemId&&<ChatSceneCard scope={scope} member={member} itemId={view.itemId} scene={view.scene}/>}
     <div className="flex flex-wrap gap-2">
     {publishedItemId!==view.itemId&&savedActions?.({id:view.itemId,title:view.title})}
     <Button asChild variant="outline"><Link href={`/workbench/data/mine/own/${view.itemId}`}>查看自有商品</Link></Button>

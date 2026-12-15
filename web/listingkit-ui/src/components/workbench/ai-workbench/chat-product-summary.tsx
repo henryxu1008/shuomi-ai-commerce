@@ -42,6 +42,9 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
   })].filter(Boolean).join(" · ");
  }
  const result=draft.proposal?.result;
+ const scene=result?.scene;
+ const scenePhoto=scene&&copy.input.photos.find(p=>p.hash===scene.id);
+ const [skipPics,setSkipPics]=useState(false);
  const adopted=!!draft.adopted?.length;
  const waiting=!!draft.request&&!result&&!draft.outcome;
  // Only preview the whole proposal on an untouched input. An edit made after
@@ -160,7 +163,20 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
    {editable&&!rows.length&&<button type="button" className="w-fit text-xs text-muted-foreground hover:underline" disabled={locked||!!edit} onClick={()=>setEdit({name:"price",row:0})}>添加售价与库存</button>}
 
   </>}
-  {result?.gaps?.map((g,i)=><span key={i}>补图建议 · {g.value}</span>)}
+  {!changed&&((scene&&scenePhoto&&product.commonImages.includes(scenePhoto.url))||!!result?.gaps?.length)&&
+   <aside aria-label="补图建议" className="space-y-1.5 rounded-xl border bg-muted/30 px-3 py-2">
+    {skipPics?<button type="button" className="text-xs text-muted-foreground hover:underline" onClick={()=>setSkipPics(false)}>沿用现有图片 · 查看补图建议</button>:<>
+     <h4 className="font-medium">补图建议</h4>
+     {scene&&scenePhoto&&product.commonImages.includes(scenePhoto.url)&&<>
+      <p>{scene.value}</p>
+      <p className="text-xs text-muted-foreground">保存后可以用图 {photos.indexOf(scenePhoto.url)+1} 补一张使用场景图，保留原图。由你确认后生成。</p>
+     </>}
+     {result?.gaps?.map((g,i)=><p key={i}>建议实拍 · {g.value}</p>)}
+     <div className="flex flex-wrap gap-2">
+     <Button type="button" size="sm" variant="ghost" onClick={()=>setSkipPics(true)}>沿用现有图片</Button>
+     </div>
+    </>}
+   </aside>}
   {(result||copy.input.notes||referenceCount>0)&&<details className="text-xs text-muted-foreground">
    <summary className="cursor-pointer">原始资料{result?"与整理依据":""}{result?.questions?.length?" · "+result.questions.length+" 条待核实建议":""}</summary>
    {referenceCount>0&&<span>{referenceCount} 张资料截图仅供整理，不会保存为商品图。</span>}

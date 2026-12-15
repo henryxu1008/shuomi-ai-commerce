@@ -1,0 +1,114 @@
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {render,screen,cleanup,fireEvent,waitFor} from "@testing-library/react";
+import {ChatSceneCard} from "./chat-scene";
+import {genericImagePresets} from "@/lib/image-template-presets";
+import {SupplyAPIError} from "@/lib/api/supply-error";
+
+const f=vi.hoisted(()=>({item:vi.fn(),batch:vi.fn(),receipt:vi.fn(),list:vi.fn(),source:vi.fn(),execute:vi.fn()}));
+vi.mock("@/lib/api/product-collection",()=>({readCollectionBatch:f.batch,readCollectionItem:f.item}));
+vi.mock("@/lib/api/supply-chain",async()=>({...await import("@/lib/api/supply-error"),readSupplyTransfer:f.receipt,listSupplySources:f.list,readSupplySource:f.source}));
+vi.mock("../listing/use-listing-command",()=>({useListingCommand:()=>({ready:true,execute:f.execute})}));
+vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({
+ user:{id:"actor"},effectiveOrganization:{id:"org"},effectiveMemberId:"member",
+ permissions:["workbench.agent.use","workbench.collection.read","workbench.supply.read","workbench.supply.manage","listingkit.image_agent.read","listingkit.image_agent.write"],
+ registerOrganizationSwitchGuard:()=>()=>{}
+})}));
+const id=()=>crypto.randomUUID(),itemId=id(),contextId=id(),templateId=id(),runId=id(),batchId=id(),preparationId=id(),original=id();
+const scope={userId:"actor",organizationId:"org"},member="member";
+const scene={transferKey:id(),planKey:id(),confirmKey:id(),approvalKey:id(),value:"展示真实使用环境",image:"https://media.example.org/original.png",publicationId:id(),version:"1"};
+const props={scope,itemId,member,scene};
+const common={contextId,contextKind:"supply"};
+const source={ContextKind:"supply",OperationID:contextId,ProductID:"p",OriginalPublicationID:scene.publicationId,OriginalVersion:"1",EffectiveVersion:"1"};
+const item={id:itemId,batchId,revision:1,source:{productKey:"p",publicationId:scene.publicationId,version:"1",kind:"own"}};
+const fixed={id:contextId,preparationId,collectionItemId:itemId,collectionRevision:1,source:item.source};
+const route={BindingID:"a".repeat(64),RevisionID:"b".repeat(64)};
+const option={provider:"openai",channelName:"Company",model:"gpt-image-2.5-flare-2026-09-08",route,unitVersion:"provider-image-count-v1",resolution:"1024x1024",quality:"auto",points:"0"};
+const sha="b".repeat(64),digest="c".repeat(64),assetId=id(),slotId="generic-product-scene";
+const asset={id:assetId,run_id:runId,plan_revision:1,slot_id:slotId,role:"scene",url:"https://media.example.org/generated.png"};
+const template={templateId,agentId:"product.image.agent",lifecycle:"ACTIVE",revision:"1",version:"1",schemaVersion:"image-config-v1",name:"Scene",targetPlatform:"product",createdAt:"2026-10-12T00:00:00Z",image:genericImagePresets[1].image};
+let prepared=false,confirmed=false,approved=false,lose=false,other=false,hasAssets=false,wrongApproval=false;
+let items=[template],posts:string[]=[];
+function run(){
+ return {runId,status:confirmed?"awaiting_final_approval":"awaiting_plan_approval",generationAdmitted:confirmed,
+  confirmationActionId:confirmed?(other?id():scene.confirmKey):"",executionModeAvailable:true,generationAllowed:true,executionMode:"default",modeRevision:"0",
+  modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:runId,Digest:sha},unitVersion:option.unitVersion,template:{templateId,revision:"1"},
+  planRevision:1,planDigest:sha,quoteDigest:digest,images:1,points:"0",settledPoints:"0",resultDigest:confirmed?sha:"",
+  approvalAvailable:confirmed,candidateSelectionAvailable:confirmed,regenerationAvailable:false,
+  plan:{Source:source,Target:{Platform:"product",StoreID:"",Site:"",CategoryID:0},PerSlotReferences:true,Route:route,Text:{PolicyVersion:"image-reviewed-text-v1",Mode:"none",Language:"zh"}},
+  slots:[{slotId,status:confirmed?"accepted":"pending",attempt:confirmed?1:0,errorCode:"",recipe:{Purpose:"usage_scene",Background:"room",Language:"zh",
+   Placement:{Group:"carousel",Order:1},References:[{AssetID:original}],Quote:{BillingMode:"usage_only",Points:"0",Provider:"openai",Model:option.model,Quality:"auto",Resolution:"1024x1024"}},
+   candidates:confirmed?[{assetId,url:asset.url,width:1024,height:1024}]:[],closure:null}],
+  originals:[{ID:original,DisplayURL:scene.image,Width:640,Height:640}],recoverableEffects:null,pendingCommand:null,block:null};
+}
+function respond(data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json"}})}
+beforeEach(()=>{
+ vi.clearAllMocks();localStorage.clear();
+ prepared=confirmed=approved=lose=other=hasAssets=wrongApproval=false;posts=[];
+ items=[{...template,templateId:id(),image:genericImagePresets[0].image} as unknown as typeof template,template];
+ f.item.mockResolvedValue({item,product:{images:[{url:scene.image}]}});f.batch.mockResolvedValue({id:batchId,revision:1,supplyTransferSupported:true});
+ f.receipt.mockResolvedValue({preparation:{id:preparationId,sourceBatchId:batchId,count:1,sourceRevision:1}});
+ f.list.mockResolvedValue({items:[fixed],total:1});f.source.mockResolvedValue({source:fixed,images:[{url:scene.image,id:original}]});
+ f.execute.mockResolvedValue({preparation:{id:preparationId}});
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit)=>{
+  const path=url.split("?")[0],action=path.split("/").at(-1)!;
+  if(init.method==="POST")posts.push(action);
+  const body=JSON.parse(String(init.body??"{}"));
+  switch(action){
+   case "sources":return respond({...common,source,manualReplacementAvailable:false,perSlotReferencesAvailable:true,evidence:{},originals:[{id:original,width:640,height:640,displayUrl:scene.image,originalPosition:1}]});
+   case "member-settings":return respond({...common,activation:"ENABLED",mode:{mode:"default",revision:"0"}});
+   case "member-templates":return respond({...common,items,nextCursor:""});
+   case "model-options":return respond({...common,options:[option]});
+   case scene.planKey:return prepared?respond(run()):respond({code:"IMAGE_NOT_FOUND"},404);
+   case runId:return respond(run());
+   case "prepare":
+    if(body.template.templateId!==templateId||body.perSlot.selections[0].originalId!==original||body.route.BindingID!==route.BindingID||body.selectedTaskIds[0]!==slotId||new Headers(init.headers).get("Idempotency-Key")!==scene.planKey)return respond({},409);
+    prepared=true;return respond(run(),201);
+   case "confirm":
+    if(body.actionId!==scene.confirmKey||body.planDigest!==sha)return respond({},409);
+    confirmed=true;if(lose)throw Error("lost");
+    return respond({runId,status:"accepted"},202);
+   case "inventory":return respond({target:{head:{action_id:"",payload_hash:""},approval_action_id:hasAssets?id():"",assets:hasAssets?[asset]:[]},generic:null});
+   case "preview":return respond({digest,head:{action_id:"",payload_hash:""},assets:[asset]});
+   case "approve":approved=true;return respond({runId,status:"accepted"},202);
+   case scene.approvalKey:if(approved)return respond({actionId:scene.approvalKey,selectionDigest:wrongApproval?sha:digest,assets:[asset]});
+  }
+  throw Error("unexpected request "+path);
+ }));
+});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks()});
+const open=()=>render(<ChatSceneCard {...props}/>);
+async function click(name:string){const b=await screen.findByRole("button",{name});await waitFor(()=>expect(b).toBeEnabled());fireEvent.click(b)}
+it("pins a single source, uses the exact scene preset and one human confirmation, then reviews on the original card",async()=>{
+ f.receipt.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404)).mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));
+ const page=open();
+ await click("准备补图方案");await screen.findByRole("button",{name:"确认生成场景图"});
+ expect(f.execute).toHaveBeenCalledWith("transfer",{batchId,expectedRevision:1,itemIds:[itemId]},scene.transferKey,true);
+ expect(posts).toEqual(["prepare"]);
+ await click("确认生成场景图");await screen.findByAltText("生成的使用场景图");
+ expect(posts).toEqual(["prepare","confirm"]);
+ page.unmount();open();await screen.findByAltText("生成的使用场景图");
+ expect(posts).toEqual(["prepare","confirm"]);
+ await click("选用这张图");await click("确认保存场景图");await screen.findByText("已采用场景图");
+ expect(posts).toEqual(["prepare","confirm","preview","approve"]);
+});
+it("does not send again after a lost reply",async()=>{
+ prepared=true;lose=true;open();await click("确认生成场景图");await screen.findByRole("alert");await click("查看原进度");
+ await screen.findByAltText("生成的使用场景图");expect(posts).toEqual(["confirm"]);
+});
+it("rejects another confirmation and a changed source",async()=>{
+ prepared=confirmed=other=true;open();await screen.findByRole("alert");expect(screen.queryByAltText("生成的使用场景图")).toBeNull();
+ other=false;f.list.mockResolvedValue({items:[{...fixed,collectionItemId:id()}],total:1});await click("查看原进度");
+ await screen.findByRole("alert");expect(posts).toEqual([]);
+});
+it("never uses a white preset for a scene or starts with a changed member",async()=>{
+ items=items.slice(0,1);render(<ChatSceneCard {...props} member="other"/>);expect(f.item).not.toHaveBeenCalled();
+ open();await screen.findByRole("alert");expect(posts).toEqual([]);
+});
+it("refuses to replace existing assets or accept another selection receipt",async()=>{
+ prepared=confirmed=hasAssets=true;open();await click("选用这张图");await screen.findByRole("alert");expect(posts).toEqual([]);
+ hasAssets=false;wrongApproval=true;await click("查看原进度");await click("选用这张图");await click("确认保存场景图");await screen.findByRole("alert");expect(screen.queryByText("已采用场景图")).toBeNull();
+});
+it("fails closed before any write on unavailable browser storage",async()=>{
+ vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw Error()});open();await click("准备补图方案");await screen.findByRole("alert");
+ expect(posts).toEqual([]);expect(f.execute).not.toHaveBeenCalled();
+});

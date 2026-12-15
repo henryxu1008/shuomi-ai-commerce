@@ -21,11 +21,13 @@ export const ownIntakeBody = z.strictObject({
 });
 export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
 export const proposalBody=proposalAction.extend({save:ownIntakeBody.optional()});
+export const savedScene=z.strictObject({transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
+export type SavedScene=z.infer<typeof savedScene>;
 const ownIntakeView = z.discriminatedUnion("state",[
   z.strictObject({state:z.literal("draft_unavailable"),messageId:id}),
   z.strictObject({state:z.literal("editing"),messageId:id,draft:draftView.optional()}),
   z.strictObject({state:z.literal("pending"),messageId:id,key:id}),
-  z.strictObject({state:z.literal("saved"),messageId:id,itemId:id,title:z.string().optional()}),
+  z.strictObject({state:z.literal("saved"),messageId:id,itemId:id,title:z.string().optional(),scene:savedScene.optional()}),
   z.strictObject({state:z.literal("recheck"),messageId:id}),
 ]);
 const aiTaskSubject = z.strictObject({kind:z.enum(["own_product","acquisition"]),id,catalogVersion:collectionVersion,publicationId:z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)});

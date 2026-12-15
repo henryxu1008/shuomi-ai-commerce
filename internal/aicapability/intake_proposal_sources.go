@@ -64,7 +64,11 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 		texts = append(texts, id)
 	}
 	var schema jsonschema.Schema
-	if json.Unmarshal([]byte(intakeProposalSchema), &schema) != nil {
+	base := intakeProposalSchema
+	if in.Profile.OutputSchemaVersion == IntakeProposalOutputScene {
+		base = sceneProposalSchema()
+	}
+	if json.Unmarshal([]byte(base), &schema) != nil {
 		return "", ErrTextEnvelope
 	}
 	defs := schema.Definitions
@@ -74,6 +78,9 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 		props.Value("sources").Items.Enum = sources
 	}
 	defs["photo"].Properties.Value("id").Enum = photos
+	if in.Profile.OutputSchemaVersion == IntakeProposalOutputScene {
+		schema.Properties.Value("scene").AnyOf[0].Properties.Value("id").Enum = photos
+	}
 	for _, name := range []string{"price", "stock"} {
 		if len(texts) == 1 {
 			defs["variant"].Properties.Set(name, &jsonschema.Schema{Type: "null"})

@@ -117,7 +117,7 @@ func (a *ownIntakeApplication) allowsProposal(ctx context.Context, c proposalCon
 		c.Revision > 0 && c.binding().Valid() && c.Materials.Valid() && a.proposals.canPropose(ctx, c.Card)
 }
 func (a *ownIntakeApplication) matchesProposal(ctx context.Context, s agentconfig.Snapshot, c proposalContext, id agent.ExecutionIdentity) bool {
-	return (!c.manualRetry() || s.ExecutionModelProfile.OutputSchemaVersion == aicapability.IntakeProposalOutputBound) && (s.Request.PromptVersion == aicapability.IntakeProposalPromptV2) == (c.Analysis != nil) && a.allowsProposal(ctx, c, id) && s.Scope == intakeScope(id) && s.MemberID == id.MemberID && s.Request.Key == c.Request && s.Request.Binding == c.binding() &&
+	return (!c.manualRetry() || aicapability.SourceBoundProposal(s.ExecutionModelProfile.OutputSchemaVersion)) && (s.Request.PromptVersion == aicapability.IntakeProposalPromptV2) == (c.Analysis != nil) && a.allowsProposal(ctx, c, id) && s.Scope == intakeScope(id) && s.MemberID == id.MemberID && s.Request.Key == c.Request && s.Request.Binding == c.binding() &&
 		s.AgentID == agentconfig.OwnIntakeAgentID && s.AgentVersion == agentconfig.OwnIntakeAgentVersion && agentconfig.IntakeProposalRequest(s.Request) && s.Request.PromptVersion == s.ExecutionModelProfile.PromptVersion && s.ExecutionModelProfile.IntakeProposalProfile()
 }
 func (a *ownIntakeApplication) matchesExecution(ctx context.Context, e ownIntakeExecution, id agent.ExecutionIdentity, key string) bool {
@@ -146,6 +146,9 @@ func proposalQuote(s agentconfig.Snapshot, in ownIntakeTransient, text aicapabil
 	if s.Request.PromptVersion == aicapability.IntakeProposalPromptV2 {
 		data, _ := json.Marshal(proposalSources(in.proposal.Materials, s.Digest, s.ExecutionModelProfile.OutputSchemaVersion))
 		text.System, text.Prompt = structuredProposalSystem, string(data)
+		if s.ExecutionModelProfile.OutputSchemaVersion == aicapability.IntakeProposalOutputScene {
+			text.System += sceneAdvice
+		}
 	}
 	q, err := aicapability.QuoteText(text)
 	if err != nil || !text.IntakeProposal() || q.MaximumTokens > s.Request.Limits.Tokens {
@@ -168,7 +171,7 @@ func (a *ownIntakeApplication) StartProposal(ctx context.Context, c proposalCont
 		return err
 	}
 	route, err := a.resolve(ctx, aicapability.TextInputIdentity{OrganizationID: id.OrganizationID, ActorID: id.ActorID, MemberID: id.MemberID, Operation: aicapability.OperationOwnProductIntake})
-	if err != nil || c.manualRetry() && route.Profile.OutputSchemaVersion != aicapability.IntakeProposalOutputBound || (route.Profile.PromptVersion == aicapability.IntakeProposalPromptV2) != (c.Analysis != nil) || route.CredentialOwner != "" || !route.Profile.IntakeProposalProfile() || !governed.ValidRouteProfile(route.Profile, aicapability.OperationOwnProductIntake) {
+	if err != nil || c.manualRetry() && !aicapability.SourceBoundProposal(route.Profile.OutputSchemaVersion) || (route.Profile.PromptVersion == aicapability.IntakeProposalPromptV2) != (c.Analysis != nil) || route.CredentialOwner != "" || !route.Profile.IntakeProposalProfile() || !governed.ValidRouteProfile(route.Profile, aicapability.OperationOwnProductIntake) {
 		return agent.ErrUnavailable
 	}
 	limits := a.parent.config.Limits

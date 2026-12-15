@@ -278,3 +278,14 @@ it("fills only absent codes and prices, preserving supplied codes, amounts and z
  expect(screen.getByRole("button",{name:"保存到我的数据"})).toBeEnabled();
  expect(f.api).toHaveBeenCalledTimes(1);
 });
+
+it("explains a scene and separate real-photo gaps with no extra write",async()=>{
+ const scene={value:"展示居家环境",id:photo.hash};
+ const draft={revision:2,copy,request:crypto.randomUUID(),proposal:{...proposal,result:{...result,scene,gaps:[{value:"鞋底纹路需实拍",sources:[photo.hash]}]}},available:true};
+ f.api.mockResolvedValueOnce(view(draft));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ expect(await screen.findByText(/展示居家环境/)).toBeVisible();
+ expect(screen.getByText(/鞋底纹路需实拍/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:/确认生成/})).toBeNull();
+ expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
+});
