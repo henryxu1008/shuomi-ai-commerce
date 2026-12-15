@@ -66,7 +66,19 @@ func (f *httpImagePurposeCatalog) QualifiedImagePurposePair(_ context.Context, o
 	}, nil
 }
 
-func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
+func (f *httpImagePurposeCatalog) ModelOperations(string) []aicapability.Operation {
+	return []aicapability.Operation{aicapability.OperationProductContentDecision}
+}
+func (f *httpImagePurposeCatalog) QualifyModel(ctx context.Context, org string, cat d.ModelCategory, ref d.ModelBindingReference) (d.ModelQualification, error) {
+	q, err := f.httpSharedCatalogFixture.QualifyModel(ctx, org, cat, ref)
+	if q.Text != nil {
+		q.TextProfiles = map[string]aicapability.ModelProfile{string(aicapability.OperationProductContentDecision): *q.Text}
+		q.ChannelName = "Synthetic"
+	}
+	return q, err
+}
+func setupPurposeHTTP(t *testing.T) (func(string, string, string, string, string) *httptest.ResponseRecorder, *imagePurposeLiveResolver, *httpImagePurposeCatalog, *d.SharedModelService) {
+	t.Helper()
 	dsn := os.Getenv("ISSUE830_TEST_DSN")
 	if dsn == "" {
 		t.Skip("requires task-owned isolated PostgreSQL")
@@ -95,11 +107,12 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 	a, err := authz.NewListingKitAuthorizer([]string{"maintainer"}, nil)
 	require.NoError(t, err)
 	catalog := &httpImagePurposeCatalog{visionPublication: "vision-v1"}
+	catalog.selection.Text = d.ModelBindingReference{ID: "mini", Version: "binding-v1"}
 	shared := &d.SharedModelService{Repository: repo, Catalog: catalog}
 	live := &imagePurposeLiveResolver{}
 	module := modelRoutePricingModule{authorizer: a, organizationResolver: live, services: ModelRoutePricingDependencies{Shared: shared}}
 	router := gin.New()
-	for _, desc := range module.selectionRoutes() {
+	for _, desc := range module.routes() {
 		router.Handle(desc.Method, desc.Path, desc.Handler)
 	}
 	request := func(method, path, org, key, body string) *httptest.ResponseRecorder {
@@ -115,6 +128,96 @@ func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
 		return w
 	}
 
+	return request, live, catalog, shared
+}
+
+func TestModelPurposeHTTP(t *testing.T) {
+	request, live, _, shared := setupPurposeHTTP(t)
+	const base = "/enterprise/model-purposes"
+	get := func(path string) *httptest.ResponseRecorder { return request("GET", path, "org-a", "", "") }
+	require.Equal(t, 404, get(base+"/options/product.content.decision").Code)
+	require.Equal(t, 400, get(base+"?org=org-b").Code)
+	var opened struct{ View d.ModelPurposeView }
+	read := get(base)
+	require.Equal(t, 200, read.Code, read.Body.String())
+	require.NoError(t, json.Unmarshal(read.Body.Bytes(), &opened))
+	require.Len(t, opened.View.Rows, 5)
+	require.Empty(t, opened.View.Options)
+	options := get(base + "/options/" + aicapability.ContentCombined)
+	require.Equal(t, 200, options.Code, options.Body.String())
+	require.NoError(t, json.Unmarshal(options.Body.Bytes(), &opened))
+	require.Len(t, opened.View.Rows, 1)
+	require.Len(t, opened.View.Options, 1)
+	opt := opened.View.Options[0]
+	body := func(in d.ModelPurposeInput) string {
+		b, err := json.Marshal(struct {
+			d.ModelPurposeInput
+			ExpectedMemberID string `json:"expectedMemberId"`
+		}{in, "member-a"})
+		require.NoError(t, err)
+		return string(b)
+	}
+	pin := body(d.ModelPurposeInput{ExpectedRevision: opened.View.Revision, Purpose: aicapability.ContentCombined, Reference: &opt.Reference, Quote: opt.Quote})
+	post := func(key, b string) *httptest.ResponseRecorder {
+		return request("POST", base+"/select", "org-a", key, b)
+	}
+	require.Equal(t, 409, request("POST", base+"/select", "org-b", "copied", pin).Code)
+	require.Equal(t, 409, post("member", strings.Replace(pin, "member-a", "old-member", 1)).Code)
+	live.revoked = true
+	require.Equal(t, 403, post("revoked", pin).Code)
+	live.revoked = false
+	saved := post("pin", pin)
+	require.Equal(t, 200, saved.Code, saved.Body.String())
+	require.JSONEq(t, saved.Body.String(), post("pin", pin).Body.String())
+	require.Equal(t, 409, post("stale", pin).Code)
+	require.JSONEq(t, saved.Body.String(), get(base+"/receipts/pin").Body.String())
+	require.Equal(t, 404, request("GET", base+"/receipts/pin", "org-b", "", "").Code)
+	for _, family := range []string{"/enterprise", "/enterprise/image-purpose-choices", "/enterprise/text-choice"} {
+		require.Equal(t, 404, get(family+"/receipts/pin").Code, family)
+	}
+	q, _, err := shared.ReadModelPurpose(t.Context(), "org-a", aicapability.OperationProductContentDecision, aicapability.ContentCombined)
+	require.NoError(t, err)
+	require.Equal(t, opt.Reference, q.Reference)
+	_, _, err = shared.ReadModelPurpose(t.Context(), "org-a", aicapability.OperationProductContentDecision, aicapability.ContentTitle)
+	require.ErrorIs(t, err, d.ErrNotFound)
+	var receipt struct{ Revision string }
+	require.NoError(t, json.Unmarshal(saved.Body.Bytes(), &receipt))
+	clear := body(d.ModelPurposeInput{Purpose: aicapability.ContentCombined, Clear: true, ExpectedRevision: receipt.Revision})
+	require.Equal(t, 409, post("pin", clear).Code)
+	restored := post("clear", clear)
+	require.Equal(t, 200, restored.Code, restored.Body.String())
+	require.Contains(t, restored.Body.String(), `"reference":null`)
+	require.JSONEq(t, saved.Body.String(), get(base+"/receipts/pin").Body.String())
+	_, _, err = shared.ReadModelPurpose(t.Context(), "org-a", aicapability.OperationProductContentDecision, aicapability.ContentCombined)
+	require.ErrorIs(t, err, d.ErrNotFound)
+}
+
+func TestImagePurposeReceiptsPreserveFullSelection(t *testing.T) {
+	request, _, catalog, shared := setupPurposeHTTP(t)
+	catalog.selection = d.SharedModelSelection{SchemaVersion: 1, UnitVersion: aicapability.AIPointMicrounitV1, DefaultChannel: "synthetic-channel",
+		Text: d.ModelBindingReference{ID: "mini", Version: "binding-v1"}, Image: d.ModelBindingReference{ID: "image", Version: "binding-v1"}, Multimodal: d.ModelBindingReference{ID: "vision", Version: "binding-v1"}}
+	prior, err := shared.Publish(t.Context(), "org-a", "maintainer", "initial", d.SharedModelInput{ExpectedRevision: d.NoRevision, Selection: catalog.selection})
+	require.NoError(t, err)
+	const base = "/enterprise/image-purpose-choices"
+	var opened struct{ View d.ImagePurposeChoiceView }
+	require.NoError(t, json.Unmarshal(request("GET", base, "org-a", "", "").Body.Bytes(), &opened))
+	row := opened.View.Choices[0]
+	raw, err := json.Marshal(map[string]any{"purpose": row.Purpose, "expectedRevision": prior.ID, "reference": row.Option.Reference, "qualification": row.Qualification, "expectedMemberId": "member-a"})
+	require.NoError(t, err)
+	saved := request("POST", base+"/select", "org-a", "vision", string(raw))
+	require.Equal(t, 200, saved.Code, saved.Body.String())
+	require.JSONEq(t, saved.Body.String(), request("GET", base+"/receipts/vision", "org-a", "", "").Body.String())
+	require.Equal(t, 404, request("GET", "/enterprise/model-purposes/receipts/vision", "org-a", "", "").Code)
+	current, _, err := shared.Current(t.Context(), "org-a")
+	require.NoError(t, err)
+	require.Equal(t, 1, current.Payload.SharedModels.SchemaVersion)
+	require.Contains(t, current.Payload.SharedModels.ImagePurposes, row.Purpose)
+}
+
+func TestImagePurposeHTTPUsesOriginalCASAndScopedReceipts(t *testing.T) {
+	request, live, catalog, shared := setupPurposeHTTP(t)
+	repo := shared.Repository
+	var err error
 	const base = "/enterprise/image-purpose-choices"
 	read := request(http.MethodGet, base, "org-a", "", "")
 	require.Equal(t, 200, read.Code, read.Body.String())

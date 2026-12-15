@@ -2,7 +2,7 @@ import {afterEach,expect,it,vi} from "vitest";
 import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
-import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
 import {BailianVerification} from "./bailian-verification";
 
 function prepare() {
@@ -758,4 +758,71 @@ it("withdraws all Mini access through the original channel when the price servic
  expect(await screen.findByText("未开放")).toBeVisible();
  expect(submitted).toHaveBeenCalledExactlyOnceWith({expectedMemberId:"member",expectedRevision:"prior",channel:publication});
  client.clear();
+});
+
+it("pins a combined copy model even when equal to the default, then restores the changed default",async()=>{
+ const user=userEvent.setup(),client=prepare(),purpose="product.content.combined";
+ let pinned=false,revision="r1";
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   expect(JSON.parse(String(init.body))).toEqual({purpose,expectedMemberId:"member",expectedRevision:revision,
+    ...(pinned?{clear:true,reference:null}:{reference:ref,quote:a.quote})});
+   pinned=!pinned;revision=pinned?"r2":"r3";
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),
+    revision,purpose,reference:pinned?ref:null});
+  }
+  const options=url.endsWith("/options/"+purpose);
+  const currentDefault=revision==="r1"?a:b;
+  const row={purpose,category:"text",current:pinned?a:currentDefault,default:currentDefault,specified:pinned};
+  return Response.json({organizationId:scope.organizationId,view:{revision,rows:options?[row]:[row,{...row,purpose:"product.content.title",specified:false,current:currentDefault}],options:options?[a,b]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
+ const open=async()=>{const button=await screen.findByRole("button",{name:"设置组合生成商品文案"});await waitFor(()=>expect(button).toBeEnabled());await user.click(button);return within(screen.getByRole("dialog"))};
+ const dialog=await open();
+ await user.click(await dialog.findByRole("radio",{name:/^渠道甲/}));
+ await user.click(dialog.getByRole("button",{name:"保存选择"}));
+ expect(await screen.findByText("单独指定")).toBeVisible();
+ const reset=await open();
+ await user.click(await reset.findByRole("radio",{name:/跟随企业设置.*渠道乙/}));
+ await user.click(reset.getByRole("button",{name:"保存选择"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(screen.getAllByText("跟随企业设置")).toHaveLength(2);
+ expect(revision).toBe("r3");
+});
+
+it("retains the withdrawn binding and verifies a lost reset response against the original purpose",async()=>{
+ const user=userEvent.setup(),client=prepare(),purpose="product.content.title";
+ const stale={...a,channel:"UNKNOWN",ready:false,reason:"PLATFORM_ACCESS_WITHDRAWN",quote:undefined};
+ let key="",writes=0,checks=0;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   key=new Headers(init.headers).get("Idempotency-Key")!;
+   writes++;
+   throw new TypeError("disconnected");
+  }
+  if(url.endsWith("/receipts/"+key)){
+   checks++;
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:key,revision:"r2",
+    purpose:checks===1?"product.content.description":purpose,reference:null});
+  }
+  const row={purpose,category:"text",current:checks===2?undefined:stale,specified:checks!==2};
+  return Response.json({organizationId:scope.organizationId,view:{revision:checks===2?"r2":"r1",rows:[row],options:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const mount=()=>render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
+ const page=mount();
+ expect(await screen.findByText("渠道甲")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"设置生成商品标题"}));
+ const dialog=within(screen.getByRole("dialog"));
+ await user.click(await dialog.findByRole("radio",{name:/跟随企业设置/}));
+ await user.click(dialog.getByRole("button",{name:"保存选择"}));
+ await dialog.findByText(/结果暂未确认/);
+ page.unmount();mount();
+ await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
+ await screen.findByText(/结果暂未确认/);
+ await user.click(screen.getByRole("button",{name:"查询本次结果"}));
+ expect(await screen.findByText("跟随企业设置")).toBeVisible();
+ expect(checks).toBe(2);
+ expect(writes).toBe(1);
 });

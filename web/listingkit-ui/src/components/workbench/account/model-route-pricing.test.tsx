@@ -54,8 +54,9 @@ it("uses the published qualification per image model and the workbench projectio
  const generation=screen.getByRole("region",{name:"图片生成模型"});
  expect(await within(analysis).findByText("模型配置符合条件")).toBeVisible();
  expect(within(generation).getByText("缺少适用参考价")).toBeVisible();
- const chat=within(screen.getByRole("region",{name:/硕米 Chat/}));
- expect(chat.getByText("Chat 规划暂不可用")).toBeVisible();
+ const chat=within(screen.getByRole("region",{name:/企业默认文本模型/}));
+ expect(screen.getByText("Chat 规划暂不可用")).toBeVisible();
+ expect(chat.queryByText("Chat 规划暂不可用")).toBeNull();
  expect(chat.getByText("gpt-5.4-mini-2026-03-17 · OpenAI 官方")).toBeVisible();
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/connections"))).toBe(false);
 });
@@ -245,7 +246,7 @@ it("keeps the model choice across settings areas and clears the old business ret
  expect(screen.getByRole("link",{name:"返回原业务页面"})).toHaveAttribute("href",navigation.returnTo);
  await waitFor(()=>expect(screen.getByRole("combobox",{name:"文本模型"})).toHaveFocus());
  await user.click(screen.getByRole("button",{name:"返回使用概览"}));
- expect(screen.getByRole("heading",{name:/硕米 Chat/})).toHaveFocus();
+ expect(screen.getByRole("heading",{name:/企业默认文本模型/})).toHaveFocus();
  await user.selectOptions(await screen.findByLabelText("默认渠道"),"other");
  await user.click(screen.getByRole("button",{name:"提供方与 Key"}));
  await screen.findByText(/暂无已登记渠道/);

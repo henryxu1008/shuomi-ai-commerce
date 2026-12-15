@@ -47,7 +47,7 @@ func TestSharedChannelKeepsModelAndOrganizationExecutionIdentity(t *testing.T) {
 	second.Profile.ModelID = "another-admitted-model"
 	second.Profile.ClientName = "second-binding"
 	second.Profile.OfficialTariff.Model = second.Profile.ModelID
-	r, err := NewOrganizationRouteResolver(reader, map[RouteKey]RoutePolicy{{"org", aicapability.OperationProductAgentDecision}: policy, {"org", aicapability.OperationProductContentDecision}: second})
+	r, err := NewOrganizationRouteResolver(reader, map[RouteKey]RoutePolicy{{OrganizationID: "org", Operation: aicapability.OperationProductAgentDecision}: policy, {OrganizationID: "org", Operation: aicapability.OperationProductContentDecision}: second})
 	require.NoError(t, err)
 	first, err := r.Resolve(context.Background(), aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "member-a", Operation: aicapability.OperationProductAgentDecision})
 	require.NoError(t, err)
@@ -67,7 +67,7 @@ func TestSharedChannelKeepsModelAndOrganizationExecutionIdentity(t *testing.T) {
 
 func TestListingMaterialsRouteDoesNotBorrowContentOrTitlePolicy(t *testing.T) {
 	rd := testChannelReader("org", "channel", "https://example.org/v1")
-	r, err := NewOrganizationRouteResolver(rd, map[RouteKey]RoutePolicy{{"org", aicapability.OperationListingMaterialsDecision}: fixtureChannelPolicy(testTextProfile(rd.secret.Metadata.BaseURL), rd)})
+	r, err := NewOrganizationRouteResolver(rd, map[RouteKey]RoutePolicy{{OrganizationID: "org", Operation: aicapability.OperationListingMaterialsDecision}: fixtureChannelPolicy(testTextProfile(rd.secret.Metadata.BaseURL), rd)})
 	require.NoError(t, err)
 	for _, op := range []aicapability.Operation{aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision} {
 		require.Equal(t, RouteUnavailable, r.Readiness(context.Background(), aicapability.TextInputIdentity{OrganizationID: "org", Operation: op}))

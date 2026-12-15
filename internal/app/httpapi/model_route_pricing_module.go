@@ -282,6 +282,9 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 			out["textChoiceEnabled"] = true
 		}
 		if !platform {
+			if len(m.services.Shared.EnabledPurposes(org)) > 0 {
+				out["modelPurposesEnabled"] = true
+			}
 			if catalog, ok := m.services.Shared.Catalog.(interface{ ImagePurposeChoiceEnabled() bool }); ok && catalog.ImagePurposeChoiceEnabled() {
 				out["imagePurposeChoiceEnabled"] = true
 			}
@@ -344,6 +347,10 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 			modelRouteFailure(c, e)
 			return
 		}
+		if r.Payload.ModelPurposeCommand != "" {
+			modelRouteFailure(c, d.ErrNotFound)
+			return
+		}
 		c.JSON(200, gin.H{"receipt": r})
 	case "validate", "publish":
 		var input d.SharedModelInput
@@ -354,6 +361,10 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 		}
 		if err = modelRouteDecode(c, target); err != nil {
 			modelRouteFailure(c, err)
+			return
+		}
+		if input.Selection.ModelPurposes != nil {
+			modelRouteFailure(c, d.ErrInvalid)
 			return
 		}
 		expected := input.ExpectedRevision

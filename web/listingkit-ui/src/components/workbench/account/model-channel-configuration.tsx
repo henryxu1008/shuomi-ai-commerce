@@ -7,7 +7,7 @@ import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
+import {currentModelPurposes,modelPurposeConfirmation,modelPurposeReceipt,currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
  storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,purposeApprovalConfirmation,storeRouteChoiceApprovalReceipt,
  matchesStoreRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,currentAcquisitionTitleApproval,acquisitionTitleApprovalReceipt,
  matchesAcquisitionTitleApprovalReceipt} from "@/lib/contracts/platform-model-channels";
@@ -20,6 +20,7 @@ import styles from "./model-route-pricing.module.css";
 import {currentExchangeRate,pricePeriod} from "./model-price-period";
 
 const intentSchema=z.strictObject({
+ modelChoice:modelPurposeConfirmation.optional(),
  key:z.uuid(),receiptPath:z.string().max(260),approval:purposeApprovalConfirmation.optional(),
 });
 const operationLabels:Record<string,string>={
@@ -30,6 +31,14 @@ const operationLabels:Record<string,string>={
  aiworkbench_store_route:"Chat 店铺范围判断",
  product_agent_decision:"商品处理",
  "product.content.decision":"商品内容",
+ "product.content.combined":"组合生成商品文案",
+ "product.content.title":"生成商品标题",
+ "product.content.description":"生成商品描述",
+ "product.content.selling_points":"生成商品卖点",
+ "product.content.seo_keywords":"生成 SEO 关键词",
+ "product.image.analysis":"分析商品图片",
+ "product.own.intake.generate":"自有商品录入",
+ aiworkbench_chat_image_question:"Chat 图片提问",
  "product.research.decision":"市场调研",
  "product.selection.decision":"商品选品",
  "shop.operations-diagnosis.decision":"店铺诊断",
@@ -58,6 +67,7 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
  async function run(intent:z.infer<typeof intentSchema>,path:string,body?:unknown) {
   const endpoint=selectionEndpoint(path.slice(1).split("/"),body===undefined?"GET":"POST");
   if(!endpoint||active.current||body===undefined&&endpoint.receiptKey!==intent.key)return;
+  if(family==="enterprise-model-purposes"&&(!intent.modelChoice||intent.receiptPath!==purposePath+"/receipts/"+intent.key))return;
   if(titleApproval&&(!intent.approval||intent.receiptPath!==acquisitionTitleApprovalPath+"/receipts/"+intent.key))return;
   const controller=new AbortController();
   active.current=controller;
@@ -69,6 +79,12 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
     body:JSON.stringify(body),
    });
    if(controller.signal.aborted)return;
+   if(family==="enterprise-model-purposes"){
+    const receipt=modelPurposeReceipt.parse(result);
+    if(!intent.modelChoice||receipt.requestKey!==intent.key||receipt.organizationId!==scope.organizationId||receipt.actorId!==scope.userId||
+     receipt.purpose!==intent.modelChoice.purpose||JSON.stringify(receipt.reference)!==JSON.stringify(intent.modelChoice.reference))
+     throw new ModelRouteError("OUTCOME_UNKNOWN");
+   }
    if(intent.approval){
     const matches=titleApproval
      ? matchesAcquisitionTitleApprovalReceipt(acquisitionTitleApprovalReceipt.parse(result),intent.approval)
@@ -98,7 +114,8 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
   try {
    const key=crypto.randomUUID();
    const approval=path===storeRouteChoiceApprovalPath+"/publish"||titleApproval?purposeApprovalConfirmation.parse(body):undefined;
-   const intent={key,receiptPath:receiptPrefix+key,approval};
+   const modelChoice=family==="enterprise-model-purposes"?modelPurposeConfirmation.parse(body):undefined;
+   const intent={key,receiptPath:receiptPrefix+key,approval,modelChoice};
    pending.persist(intent);
    return run(intent,path,{...body,expectedMemberId:member});
   } catch {setMessage("暂无法记录本次操作，请重新打开页面。")}
@@ -352,6 +369,101 @@ export function EnterpriseTextChoice({scope,member,focusId,onSaved}:{scope:Model
     <Button variant="outline" onClick={()=>setChoosing(false)}>取消</Button>
     {selected?.quote&&<Button disabled={command.blocked||stale||quoteChanged||query.isError} onClick={()=>void command.send("/enterprise/text-choice/select","/enterprise/text-choice/receipts/",{reference:selected.reference,quote:selected.quote,expectedRevision:openedRevision})}>确认切换</Button>}
    </div>
+   </div>
+  </AccountDialog>}
+ </Card>;
+}
+
+type PurposeRow = z.infer<typeof currentModelPurposes>["view"]["rows"][number];
+const purposePath="/enterprise/model-purposes";
+
+export function EnterpriseModelPurposes({scope,member,disabled,onSaved}:{
+ scope:ModelRouteScope;member:string;disabled:boolean;onSaved:()=>Promise<unknown>;
+}) {
+ const [editing,setEditing]=useState<{purpose:PurposeRow["purpose"];revision:string}>();
+ const [choice,setChoice]=useState<ModelOption|null>();
+ const [search,setSearch]=useState("");
+ const trigger=useRef<HTMLButtonElement>(null);
+ const query=useQuery({queryKey:["model-services",scope,"model-purposes"],
+  queryFn:({signal})=>modelRouteRequest(scope,purposePath,currentModelPurposes,{signal}),retry:false,gcTime:0});
+ const options=useQuery({queryKey:["model-services",scope,"purpose-options",editing?.purpose],
+  queryFn:({signal})=>modelRouteRequest(scope,purposePath+"/options/"+editing!.purpose,currentModelPurposes,{signal}),
+  enabled:!!editing,retry:false,gcTime:0});
+ const command=useConfigurationCommand(scope,member,async()=>{
+  setEditing(undefined);
+  const result=await query.refetch();
+  await onSaved();
+  if(result.error)throw result.error;
+ },"enterprise-model-purposes","型号、价格或使用条件已变化，请重新读取后再选。");
+ const view=query.data?.view,offer=options.data?.view,row=offer?.rows[0];
+ const blocked=disabled||command.blocked||query.isFetching||query.isError||!member;
+ const stale=!!editing&&(editing.revision!==view?.revision||!!offer&&(offer.revision!==editing.revision||
+  offer.rows.length!==1||row?.purpose!==editing.purpose)||!!choice&&!offer?.options.some(o=>o.quote===choice.quote&&
+   o.reference.id===choice.reference.id&&o.reference.version===choice.reference.version));
+ const visible=offer?.options.filter(o=>matchesSearch(search,o.model,modelChannelLabel(o.channel,o.channelName)))??[];
+ const feedback=<>
+  {command.message&&<p role="status">{command.message}</p>}
+  {command.hasPending&&<Button disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
+ </>;
+ return <Card className={styles.panel}>
+  <div><h2>按业务用途选择模型</h2><p>各用途默认跟随企业的文本或多模态设置。单独指定后，切换企业默认模型不会改变这项选择。</p></div>
+  {query.isError?<div role="alert">暂时无法读取业务用途。<Button onClick={()=>void query.refetch()}>重新读取</Button></div>:
+   !view?<p role="status">正在读取业务用途…</p>:!view.rows.length?<p>当前企业尚未启用可设置的业务用途。</p>:
+   <div>{view.rows.map(item=>{
+    const label=operationLabels[item.purpose],current=item.current;
+    return <section key={item.purpose} className={styles.purposeRow} aria-label={label}>
+     <div><h3>{label}</h3><span className={item.specified?styles.pinned:styles.follow}>{item.specified?"单独指定":"跟随企业设置"}</span></div>
+     <div>{current?<><strong>{current.model==="UNKNOWN"?"原型号暂不可用":current.model}</strong>
+      {(current.channelName||current.channel!=="UNKNOWN")&&<p>{modelChannelLabel(current.channel,current.channelName)}</p>}
+      {current.ready&&<p>{current.billingMode==="usage_only"?"企业自有 · 由供应商结算":current.source==="platform"||current.billingMode==="platform_points"?"平台提供 · 按实际用量结算企业 AI 点数":current.price?"按实际用量结算企业 AI 点数":"费用归属暂未确认"}</p>}
+      {!current.ready&&<p>{explanation[current.reason??""]??"当前模型不可用，请重新选择。"}</p>}</>:<p>尚未设置企业{item.category==="text"?"文本":"多模态"}模型</p>}</div>
+     <Button variant="outline" aria-label={"设置"+label} disabled={blocked} onClick={event=>{
+      trigger.current=event.currentTarget;command.clearFeedback();setChoice(undefined);setSearch("");setEditing({purpose:item.purpose,revision:view.revision});
+     }}>设置</Button>
+    </section>;
+   })}</div>}
+  {!editing&&feedback}
+  {editing&&<AccountDialog title={"设置"+operationLabels[editing.purpose]} returnFocusRef={trigger} onClose={()=>setEditing(undefined)}>
+   <div className={styles.form}>
+    {editing.purpose==="product.content.combined"&&<p>一次生成标题、描述、卖点或 SEO 关键词中的两类及以上时，使用此处的模型。仅生成多条卖点仍使用卖点模型。</p>}
+    {options.isError||query.isError||stale?<p role="alert">配置或报价可能已变化，请重新读取并选择。</p>:!offer||!row?<p role="status">正在读取可选模型…</p>:<>
+     <fieldset className={styles.form}>
+      <legend>使用方式</legend>
+      <label className={styles.option}>
+       <input type="radio" name="purpose-choice" checked={choice===null||choice===undefined&&!row.specified}
+        onChange={()=>setChoice(null)}/>
+       <span>跟随企业设置{row.default?<ChoiceDetails option={row.default}/>:<span className="block">尚未设置默认模型</span>}
+        {!row.default?.ready&&<small>跟随后，此用途需先配置可用的企业默认模型。</small>}</span>
+      </label>
+      <h3>单独指定模型</h3>
+      {!row.current?.ready&&row.specified&&<p>原指定模型已失效。请重新选择，或恢复跟随企业设置。</p>}
+      {!offer.options.length?<p>此用途暂无可选模型，请检查渠道和使用权限。</p>:<>
+       <ModelSearch value={search} onChange={value=>{setSearch(value);setChoice(undefined)}}/>
+       <div className={styles.optionList}>
+        {!visible.length&&<p role="status">未找到匹配的型号或渠道。</p>}
+        {visible.map(option=>{
+         const selected=choice===undefined&&row.specified?row.current:choice;
+         return <label className={styles.option} key={option.reference.id+":"+option.reference.version}>
+          <input type="radio" name="purpose-choice" checked={selected?.reference.id===option.reference.id&&selected.reference.version===option.reference.version}
+           onChange={()=>setChoice(option)}/>
+          <span><ChoiceDetails option={option}/></span>
+         </label>;
+        })}
+       </div>
+      </>}
+     </fieldset>
+     {choice?.source==="platform"&&<p>使用平台模型时按实际用量结算本企业 AI 点数。</p>}
+     <p>仅影响此用途的新任务。需要规划与生成使用同一模型的任务，请同时核对两项设置。</p>
+    </>}
+    {feedback}
+    <div className={styles.actions}>
+     <Button variant="outline" onClick={()=>setEditing(undefined)}>取消</Button>
+     {(options.isError||query.isError||stale||command.message)&&!command.hasPending&&<Button variant="outline" onClick={()=>{setEditing(undefined);void query.refetch()}}>重新读取</Button>}
+     <Button disabled={blocked||options.isFetching||options.isError||stale||!row||choice===undefined||choice===null&&!row.specified}
+      onClick={()=>void command.send(purposePath+"/select",purposePath+"/receipts/",{
+       purpose:editing.purpose,expectedRevision:editing.revision,...(choice?{reference:choice.reference,quote:choice.quote}:{reference:null,clear:true}),
+      })}>保存选择</Button>
+    </div>
    </div>
   </AccountDialog>}
  </Card>;

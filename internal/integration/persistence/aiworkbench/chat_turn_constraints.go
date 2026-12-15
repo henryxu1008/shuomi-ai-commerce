@@ -35,16 +35,18 @@ func hasDirectContentCommandShape(db *gorm.DB) bool {
 }
 
 func verifyChatTurnConstraints(db *gorm.DB, inputConstraint string) bool {
+	// Both approved message layouts permit Chat. Each must match as a complete pair.
+	if !ownsIntakeMessageChecks(db, true) && !ownsIntakeMessageChecks(db, false) {
+		return false
+	}
 	for _, check := range []struct{ Table, Name, Definition string }{
 		{"ai_workbench.commands", "ai_workbench_command_shape", directContentCommandShape},
-		{"ai_workbench.messages", "ai_workbench_message_presentation", `CHECK (((((message_kind = 'TEXT'::text) AND (store_query_status IS NULL) AND (turn_key IS NULL)) OR ((message_kind = 'STORE_OVERVIEW_REF'::text) AND (author_kind = 'ASSISTANT'::text) AND (content = '店铺概况'::text) AND (store_query_status = ANY (ARRAY['ALL_NON_DELETED'::text, 'ACTIVE'::text])) AND (turn_key IS NULL)) OR ((message_kind = 'AGENT_SKILL_REF'::text) AND (author_kind = 'ASSISTANT'::text) AND (content = '技能草稿'::text) AND (store_query_status IS NULL) AND (turn_key IS NOT NULL))) IS TRUE))`},
 		{"ai_workbench.messages", "ai_workbench_message_turn", `FOREIGN KEY (organization_id, owner_user_id, conversation_id, turn_key) REFERENCES ai_workbench.commands(organization_id, actor_id, conversation_id, idempotency_key) DEFERRABLE INITIALLY DEFERRED`},
 		{"ai_workbench.commands", "ai_workbench_turn_authoring", `FOREIGN KEY (organization_id, actor_id, conversation_id, tool_key) REFERENCES ai_workbench.skill_authoring_drafts(organization_id, actor_id, conversation_id, key)`},
 		{"ai_workbench.commands", "ai_workbench_turn_tool", `CHECK (((((tool_key IS NULL) AND (tool_state IS DISTINCT FROM 'BOUND'::text)) OR ((tool_key IS NOT NULL) AND (tool_state = 'BOUND'::text))) AND ((tool_state IS NULL) OR ((turn_input IS NOT NULL) AND (state = 'COMPLETE'::text) AND (route_result = 'CREATE_TITLE_SKILL'::text))) AND ((route_result IS DISTINCT FROM 'CREATE_TITLE_SKILL'::text) OR (turn_input IS NOT NULL))))`},
 		{"ai_workbench.commands", "commands_route_result_check", `CHECK (((route_result IS NULL) OR (route_result = ANY (ARRAY['STORE_OVERVIEW'::text, 'PRODUCT_TASK'::text, 'CLARIFY'::text, 'CREATE_TITLE_SKILL'::text]))))`},
 		{"ai_workbench.commands", "commands_tool_state_check", `CHECK (((tool_state IS NULL) OR (tool_state = ANY (ARRAY['PENDING'::text, 'BOUND'::text, 'NOT_STARTED'::text]))))`},
 		{"ai_workbench.commands", "commands_turn_input_check", inputConstraint},
-		{"ai_workbench.messages", "messages_message_kind_check", `CHECK ((message_kind = ANY (ARRAY['TEXT'::text, 'STORE_OVERVIEW_REF'::text, 'AGENT_SKILL_REF'::text])))`},
 	} {
 		var actual struct {
 			Definition string

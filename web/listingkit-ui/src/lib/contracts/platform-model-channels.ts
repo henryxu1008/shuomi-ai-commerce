@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection } from "./channel-credentials";
-import { imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact } from "./model-route-pricing";
+import { modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact } from "./model-route-pricing";
 
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
 const platformOwner = "platform-model-channel-owner";
@@ -180,6 +180,19 @@ export const currentBailianSellingPointsGenerationVerification=z.strictObject({.
 export const bailianSellingPointsGenerationVerificationReceipt=z.strictObject({...receipt,result:sellingPointsGenerationVerification});
 const sellingPointsVerificationInput=bailianVerificationInput.extend({verificationReference:sellingPointsVerificationReference});
 
+const purposeRow=z.strictObject({
+ purpose:modelPurpose,category:z.enum(["text","multimodal"]),specified:z.boolean(),current:modelOption.optional(),default:modelOption.optional(),
+}).refine(row=>(!row.specified||!!row.current)&&(!row.current||row.current.category===row.category)&&(!row.default||row.default.category===row.category));
+export const currentModelPurposes=z.strictObject({...context,view:z.strictObject({
+ revision:routeFact,rows:z.array(purposeRow).max(modelPurpose.options.length),options:z.array(modelOption),
+})}).refine(({view})=>new Set(view.rows.map(row=>row.purpose)).size===view.rows.length&&
+ view.options.every(item=>view.rows.length===1&&item.ready&&!!item.quote&&view.rows[0].category===item.category));
+const selectModelPurpose=z.strictObject({purpose:modelPurpose,expectedRevision:routeFact,reference:modelReference.nullable(),
+ quote:routeFact.optional(),clear:z.literal(true).optional(),expectedMemberId:routeFact})
+ .refine(input=>input.reference===null?input.clear===true&&!input.quote:!input.clear&&!!input.quote);
+export const modelPurposeConfirmation=z.object({purpose:modelPurpose,reference:modelReference.nullable()});
+export const modelPurposeReceipt=z.strictObject({...receipt,revision:routeFact,...modelPurposeConfirmation.shape});
+
 export const currentImagePurposeChoices=z.strictObject({...context,view:z.strictObject({
  revision:routeFact,
  choices:z.array(z.strictObject({purpose:imageModelPurpose,selected:imagePurposeSelection.optional(),
@@ -194,6 +207,13 @@ export function selectionEndpoint(parts: string[], method: string) {
  const [family, first, second, third, fourth] = parts;
  const get = method === "GET", post = method === "POST";
  const length = parts.length;
+ if (family === "enterprise" && first === "model-purposes") {
+  if (get && length === 2) return {output:currentModelPurposes.refine(r=>!r.view.options.length)};
+  if (get && length === 4 && second === "options" && modelPurpose.safeParse(third).success)
+   return {output:currentModelPurposes.refine(r=>r.view.rows.length===1&&r.view.rows[0].purpose===third)};
+  if (post && length === 3 && second === "select") return {input:selectModelPurpose,output:modelPurposeReceipt};
+  if (get && length === 4 && second === "receipts" && routeFact.safeParse(third).success) return {output:modelPurposeReceipt,receiptKey:third};
+ }
  if (family === "enterprise" && first === "image-purpose-choices") {
   if (get && length === 2) return {output:currentImagePurposeChoices};
   if (post && length === 3 && second === "select") return {input:selectImagePurpose,output:imagePurposeReceipt};

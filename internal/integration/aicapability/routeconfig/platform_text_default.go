@@ -133,7 +133,11 @@ func (s *PlatformChannels) platformText(ctx context.Context, org string, purpose
 		return stopped(d.ErrUnavailable)
 	}
 	scope := use.scope
-	chosen, err := d.ReadEnterpriseTextChoice(ctx, s.Reader, org)
+	key := map[platformTextPurpose]string{platformTextTitle: aicapability.ContentTitle, platformTextDescription: aicapability.ContentDescription, platformTextSellingPoints: aicapability.ContentSellingPoints}[purpose]
+	if key == "" {
+		return stopped(d.ErrInvalid)
+	}
+	chosen, err := d.ReadEnterprisePurposeChoice(ctx, s.Reader, org, key)
 	if err != nil {
 		return stopped(err)
 	}

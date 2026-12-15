@@ -1,5 +1,6 @@
 import { deliverySourceSchema } from "./image-delivery";
 import { z } from "zod";
+import {productContentPurpose} from "./model-route-pricing";
 import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
@@ -411,7 +412,7 @@ export const aiResponseSchemas = {
     "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
       contentReviewLinks: z.array(z.strictObject({assistantMessageId:id,proposalId:id,taskId:id,reviewId:id})).max(50).optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
-      directProductContentAvailable: z.literal(true).optional(),
+      directProductContentPurposes: z.array(productContentPurpose).min(1).max(5).optional(),
       nativeSellingPointsAvailable: z.literal(true).optional(),
       nativeDescriptionAvailable: z.literal(true).optional(),
       nativeAcquisitionTitleAvailable: z.literal(true).optional(),
