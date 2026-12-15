@@ -851,8 +851,9 @@ for(const width of [390,1440])for(const [label,fields,choiceRoute,count] of [
   });
 }
 
-for (const width of [390,1440]) for(const reject of [false,true]) {
-  test(`reviews one whole copy in its original Chat reply at ${width}px ${reject?"reject":"edit and apply"}`,async ({page,context,baseURL},testInfo)=>{
+for (const width of [390,1440]) for(const mode of ["edit and apply","reject","natural revision"]) {
+  const reject=mode==="reject", natural=mode==="natural revision";
+  test(`reviews one whole copy in its original Chat reply at ${width}px ${mode}`,async ({page,context,baseURL},testInfo)=>{
     test.setTimeout(120_000);
     const origin=baseURL!, at="2026-12-15T00:00:00Z";
     const id=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
@@ -863,6 +864,9 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
     const selection={targetLanguage:"de-DE",title:true,description:true,sellingPoints:true};
     const points={field:"selling_points",value:JSON.stringify(["600 ml","Edelstahl"])};
     let revisionRequest:unknown;
+    const follow="第二条写得更自然一点";
+    const plain={state:"COMPLETE",sourceSequence:3,plainReply:"chat-plain-reply-v2",userMessageId:id(8),assistantMessageId:id(9)};
+    let answered=false;
     const before=[...original.content.before,{...points,value:"[]"}],initial=[...original.content.after,points];
     const subject={kind:"own_product",id:product,catalogVersion:"1",publicationId:"publication"};
     const current={...subject,catalogVersion:"2",publicationId:"adopted"};
@@ -896,6 +900,11 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
           return json({task:{...task(),state:"RUNNING",canReview:false},replay:false});
         }
         if(path==="/api/workbench/chat/conversations/"+conversation+"/messages"){
+          if(natural&&req.postDataJSON().plainReply){
+            expect(req.postDataJSON()).toEqual({content:follow,plainReply:plain.plainReply});
+            writes.push("ordinary");answered=true;
+            return json(plain);
+          }
           writes.push("revise");
           revisionRequest=req.postDataJSON();
           return json({state:"COMPLETE"});
@@ -934,8 +943,11 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
       if(path==="/api/workbench/chat/conversations/"+conversation)return json({
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品文案",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:3,CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        plainReplyAvailable:natural,
         messages:[{ID:messageId,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请写一份德文文案",CreatedAt:at},
-          {ID:assistantMessageId,ConversationID:conversation,Sequence:2,Author:"ASSISTANT",Content:"已准备商品文案",CreatedAt:at}],
+          {ID:assistantMessageId,ConversationID:conversation,Sequence:2,Author:"ASSISTANT",Content:"已准备商品文案",CreatedAt:at},
+          ...(answered?[{ID:plain.userMessageId,ConversationID:conversation,Sequence:3,Author:"USER",Content:follow,CreatedAt:at,revisionHint:"point-2"},
+            {ID:plain.assistantMessageId,ConversationID:conversation,Sequence:4,Author:"ASSISTANT",Content:"请核对原文和修改范围。",CreatedAt:at}]:[])],
         proposals:reject?[]:[{id:proposalId,digest:"a".repeat(64),kind:"product.content.localize",goalSummary:"准备商品文案",
           sourceSequence:1,humanReviewRequired:true,detailsAvailable:true,executionProfileReady:true,executionAuthorized:true,titleProfileReady:false,
           taskSelection:task().taskSelection,confirmedTaskId:confirmed?taskId:undefined}],before:"",directProductContentAvailable:true,
@@ -1036,6 +1048,31 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
     await expect(status.getByText("Edelstahlflasche mit 600 ml.")).toBeVisible();
     await status.scrollIntoViewIfNeeded();
     await page.screenshot({path:testInfo.outputPath("summary.png")});
+    if(natural){
+      await text.fill(follow);
+      await page.getByRole("button",{name:"发送消息",exact:true}).click();
+      const offer=page.getByRole("region",{name:"核对续改"});
+      await expect(offer.getByText("Edelstahl",{exact:true})).toBeVisible();
+      await expect(offer.getByText(/版本 2/)).toBeVisible();
+      await expect(text).toHaveValue("");
+      await page.reload();
+      await expect(offer.getByText("只改第 2 条卖点，其他内容保持原样。")).toBeVisible();
+      await offer.evaluate(node=>node.scrollIntoView({block:"center"}));
+      await page.screenshot({path:testInfo.outputPath("suggestion.png")});
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+      await offer.getByRole("button",{name:"带入本次修改"}).click();
+      await expect(text).toHaveValue(follow);
+      await expect(text).toBeFocused();
+      await expect(page.getByRole("textbox",{name:/卖点条数/})).toBeDisabled();
+      await expect(page.getByText("只改第 2 条卖点，其他内容保持原样。")).toBeVisible();
+      await page.screenshot({path:testInfo.outputPath("revised-draft.png")});
+      expect(writes).toEqual(["confirm","submit","edit-1","accept-2","apply-3","ordinary"]);
+      await page.getByRole("button",{name:"发送消息",exact:true}).click();
+      await expect.poll(()=>revisionRequest).toMatchObject({content:follow,revisionTaskId:taskId,requestedSellingPointsCount:2,requestedSellingPointPosition:2,
+        taskSelection:{subject:current,parameters:{targetLanguage:"de-DE",sellingPoints:true}}});
+      expect(writes).toEqual(["confirm","submit","edit-1","accept-2","apply-3","ordinary","revise"]);
+      return;
+    }
     await status.getByRole("button",{name:"查看商品建议"}).click();
     await card.getByRole("button",{name:"继续改组合文案"}).click();
     await expect(text).toBeFocused();

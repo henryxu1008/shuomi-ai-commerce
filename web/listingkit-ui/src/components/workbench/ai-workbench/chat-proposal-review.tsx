@@ -7,10 +7,11 @@ import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import {contentRevision, type ContentRevision} from "./content-return";
 import {resolveTaskSubject} from "./chat-task-selection";
+import {fetchProductTitleProposal} from "@/lib/api/product-title-review-client";
 import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import {useTaskAction} from "./use-task-action";
 import {ChatContentStatus} from "./chat-content-status";
-import type {AIWorkbenchTask, ChatContentSummary} from "@/lib/contracts/ai-workbench";
+import type {AIWorkbenchTask, ChatContentSummary, ChatRevisionHint} from "@/lib/contracts/ai-workbench";
 import {contentFieldLabels, contentSelectionLabel, sameContentSelection } from "@/lib/contracts/content-selection";
 import { ProposalSession, type AppliedOwnTitle } from "../task-center/review-session";
 import styles from "./chat-page.module.css";
@@ -29,7 +30,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   historyReadAt: number;
   refreshHistory: () => void;
   watchProgress: boolean;
-  onChanged?: (product:{itemId:string})=>void;
+  onChanged?: (product:{itemId:string},applied?:AIWorkbenchTask["taskSelection"])=>void;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
   renderListingAction?: (anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) => ReactNode;
 }) {
@@ -110,7 +111,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
         if(anchor.summary)refreshHistory();
         if(updated.state==="applied")void refetchTask();
         const subject=task?.taskSelection?.subject;
-        if(subject?.kind==="own_product")onChanged?.({itemId:subject.id});
+        if(subject?.kind==="own_product")onChanged?.({itemId:subject.id},updated.state==="applied"?task?.taskSelection:undefined);
       }}
       renderAppliedContentAction={proposal=>task && !field && <InlineRevision task={task} scope={scope}
         proposal={proposal} beginSelection={beginSelection} onSelect={onSelect}/>}
@@ -173,12 +174,14 @@ type InlineSelection = {
   onSelect?:(revision:ContentRevision)=>boolean;
 };
 
-function appliedRevision(task:AIWorkbenchTask, proposal:ProductContentProposal, user:string) {
+function appliedRevision(task:AIWorkbenchTask, proposal:ProductContentProposal, scope:AIScope) {
   const receipt=proposal.apply_receipt;
   const choice=contentRevision(task);
   const original=task.taskSelection;
   const {binding,runId}=proposal.execution;
-  if(!choice?.applied || !original || !receipt || receipt.actor!==user || receipt.revision!==proposal.revision ||
+  if(!choice?.applied || !original || !receipt || proposal.state!=="applied" ||
+    proposal.execution.scope.ActorID!==scope.userId || proposal.execution.scope.OrganizationID!==scope.organizationId ||
+    binding.ContextKind!=="own_product" || binding.TargetPlatform!=="product" || receipt.actor!==scope.userId || receipt.revision!==proposal.revision ||
     receipt.proposal_id!==task.reviewId || task.reviewId!==proposal.proposal_id || task.agentRunId!==runId ||
     task.scopeUnavailable || task.historyUnavailable || task.productKey!==binding.ProductKey ||
     original.subject.id!==binding.ContextID || original.subject.catalogVersion!==binding.CatalogVersion ||
@@ -211,7 +214,8 @@ function revisionOptions(choice:ContentRevision,proposal:ProductContentProposal)
   return options;
 }
 
-function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSelection & {
+function InlineRevision({scope,task,proposal,beginSelection,onSelect,hint}:InlineSelection & {
+  hint?:ChatRevisionHint;
   scope:AIScope; task:AIWorkbenchTask; proposal:ProductContentProposal;
 }) {
   const controller=useRef<AbortController|null>(null);
@@ -221,11 +225,12 @@ function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSele
   const [checking,setChecking]=useState(false);
   const [failed,setFailed]=useState(false);
   const [target,setTarget]=useState(proposal.selling_point_position && (contentRevision(task)?.sellingPointsCount??0)>1?"point-"+proposal.selling_point_position:"");
-  const choice=appliedRevision(task,proposal,scope.userId);
+  const choice=appliedRevision(task,proposal,scope);
   if(!choice||!onSelect)return null;
   const options=revisionOptions(choice,proposal);
   if(!options)return <p role="status">已采用的卖点数量与商品版本不一致，请重新读取。</p>;
-  const selected=options.find(option=>option.id===target)?.choice;
+  const selected=hint ? suggestedRevision(hint,choice,options) : options.find(option=>option.id===target)?.choice;
+  if(hint&&!selected)return <p role="status">这个范围不适用于当前文案，请在原商品建议中选择续改范围。</p>;
   async function select(){
     if(controller.current)return;
     const current=beginSelection();
@@ -237,7 +242,7 @@ function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSele
       const {signal}=request;
       const {task:fresh}=await requestAIWorkbench({route:"task-read",method:"GET",path:`tasks/${task.id}`,scope,signal});
       if(signal.aborted||!current())return;
-      const revision=appliedRevision(fresh,proposal,scope.userId);
+      const revision=appliedRevision(fresh,proposal,scope);
       if(!revision||fresh.id!==task.id||fresh.conversationId!==task.conversationId||fresh.proposalId!==task.proposalId||
         fresh.chatOrigin?.messageId!==task.chatOrigin?.messageId||fresh.chatOrigin?.before!==task.chatOrigin?.before||
         revision.route!==choice?.route||revision.sellingPointsCount!==choice.sellingPointsCount){
@@ -257,15 +262,83 @@ function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSele
     }
   }
   return <div>
-    {options.length>0&&<label className="mb-2 block text-sm">续改范围
+    {hint && selected ? <RevisionPreview revision={selected} proposal={proposal}/> : options.length>0&&<label className="mb-2 block text-sm">续改范围
       <select className="mt-1 block w-full max-w-sm rounded-md border bg-background px-3 py-2 text-foreground"
         value={target} disabled={checking} onChange={event=>{setFailed(false);setTarget(event.target.value)}}>
         <option value="">原有全部字段</option>
         {options.map(option=><option key={option.id} value={option.id}>只改{option.choice.label}</option>)}
       </select>
     </label>}
-    <Button type="button" disabled={checking||!!target&&!selected} onClick={()=>void select()}>{target?"按所选范围继续改":"继续改"+choice.label}</Button>
+    <Button type="button" disabled={checking||!!target&&!selected} onClick={()=>void select()}>{hint?"带入本次修改":target?"按所选范围继续改":"继续改"+choice.label}</Button>
     {checking && <p role="status">正在核对已采用的商品版本…</p>}
     {failed && <p role="status">当前无法沿用这份文案，请重新选择商品。</p>}
   </div>;
+}
+
+function suggestedRevision(hint:ChatRevisionHint, choice:ContentRevision, options:ReturnType<typeof revisionOptions>) {
+  if(hint==="clarify")return;
+  // Single-field reviews have no subset option for the field itself.
+  if(hint===choice.field)return choice;
+  if(hint==="point-1" && choice.sellingPointsCount===1){
+    const points=choice.field==="sellingPoints"?choice:options?.find(o=>o.id==="sellingPoints")?.choice;
+    if(points)return {...points,sellingPointPosition:1,label:"第 1 条卖点"};
+  }
+  return options?.find(option=>option.id===hint)?.choice;
+}
+
+function RevisionPreview({revision,proposal}:{revision:ContentRevision;proposal:ProductContentProposal}) {
+  const values=proposal.content.after;
+  const title=values.find(v=>v.field==="title")?.value;
+  const field=revision.field==="sellingPoints"?"selling_points":revision.field;
+  const original=values.find(v=>v.field===field)?.value;
+  const points=field==="selling_points"&&original?JSON.parse(original) as string[]:undefined;
+  const excerpt=points ? revision.sellingPointPosition?points[revision.sellingPointPosition-1]:points.join(" · ") : original;
+  return <div className="grid min-w-0 gap-1 pb-3 text-sm">
+    <div className="text-muted-foreground">{title && field!=="title"?title+" · ":""}版本 {revision.subject.catalogVersion}</div>
+    <strong>只改{revision.label}，其他内容保持原样。</strong>
+    <div className="line-clamp-3 whitespace-pre-wrap rounded-md bg-muted px-3 py-2 [overflow-wrap:anywhere]">{excerpt}</div>
+  </div>;
+}
+
+type RevisionSource = {anchor: ChatReviewAnchor; label:string};
+export function NaturalRevision({scope,access,conversation,hint,sources,complete,unread,beginSelection,onSelect}:InlineSelection & {
+  scope:AIScope; access:string; conversation:string; hint:ChatRevisionHint; sources:RevisionSource[]; complete:boolean; unread:boolean;
+}) {
+  const [selected,setSelected]=useState("");
+  const unique=complete && sources.length===1;
+  const source=unique?sources[0]:sources.find(s=>s.anchor.taskId===selected);
+  const anchor=source?.anchor;
+  const read=useQuery({
+    queryKey:["chat-revision-source",scope.organizationId,scope.userId,access,conversation,anchor],
+    enabled:!!anchor && hint!=="clarify",
+    gcTime:0, retry:false, refetchOnReconnect:false, refetchOnWindowFocus:false,
+    queryFn:async({signal})=>{
+      if(!anchor?.reviewId)return null;
+      const {task}=await requestAIWorkbench({route:"task-read",method:"GET",path:`tasks/${anchor.taskId}`,scope,signal});
+      if(task.id!==anchor.taskId || task.conversationId!==conversation || task.proposalId!==anchor.proposalId ||
+        task.reviewId!==anchor.reviewId || task.scopeUnavailable || task.historyUnavailable || !contentRevision(task)?.applied)return null;
+      const proposal=await fetchProductTitleProposal({organizationId:scope.organizationId,proposalId:anchor.reviewId,signal});
+      if(proposal.policy!=="product-content-review-v1"||!appliedRevision(task,proposal,scope))return null;
+      return {task,proposal};
+    },
+  });
+  const target=hint==="clarify"?"":hint==="title"||hint==="description"||hint==="sellingPoints"?contentFieldLabels[hint]:"第 "+hint.slice(6)+" 条卖点";
+  return <section aria-label="核对续改" className={styles.messageReview}>
+    <h3 className="mb-1 text-sm font-semibold">{target?"核对续改 · "+target:"想修改哪一部分？"}</h3>
+    {hint==="clarify"?<p>请在原商品建议中选择续改范围。</p>:<>
+      {unread&&<p>还有更早的消息，请加载后核对或选择已显示的成果。</p>}
+      {!complete&&!unread&&sources.length>0&&<p>无法确认只有一份成果，请选择要修改的文案。</p>}
+      {!sources.length?<p>未找到可续改的已采用文案，请核对原商品建议。</p>:!unique&&
+        <label className="mb-2 block text-sm">选择已采用的文案
+          <select className="mt-1 block w-full min-w-0 max-w-full rounded-md border bg-background px-2 py-2 text-foreground"
+            value={selected} onChange={event=>{beginSelection();setSelected(event.target.value)}}>
+            <option value="">请选择原成果</option>
+            {sources.map(({anchor,label})=><option key={anchor.taskId} value={anchor.taskId}>{label}</option>)}
+          </select>
+        </label>}
+      {anchor && (read.isFetching||read.isPending?<p role="status">正在核对原商品建议…</p>:
+        read.isError||!read.data?<p role="status">无法核对这份文案，请重新查看原商品建议。</p>:
+        <InlineRevision key={anchor.taskId} {...read.data} hint={hint} scope={scope} onSelect={onSelect} beginSelection={beginSelection}/>)}
+    </>}
+  </section>;
 }

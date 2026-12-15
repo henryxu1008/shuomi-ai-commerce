@@ -45,7 +45,7 @@ import type {ReplyTarget} from "./chat-product-reply";
 import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
 import {routeAvailable,type ContentRevision} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
-import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
+import {ChatProposalReview,NaturalRevision,type ChatReviewAnchor} from "./chat-proposal-review";
 import type {AppliedOwnTitle} from "../task-center/review-session";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
@@ -613,6 +613,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [changedProduct,setChangedProduct]=useState<{itemId:string}>();
   const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string;revision?:ContentRevision;recoveredScope?:string}>();
   const selectionSequence=useRef(0);
+  const sentProduct=useRef<{proposalId:string;subject:AITaskSubject;sequence:number} | null>(null);
   const checkProduct=useCallback((checking:boolean)=>{
     if(checking)selectionSequence.current++;
     setCheckingProduct(checking);
@@ -1283,6 +1284,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         if (result.state === "COMPLETE") {
           setCreatorSelected(!!clarify);setRevisionContext(undefined);setHasRecoveredRevision(false);setTextSkill(undefined);setClarifySkillPurpose(!!clarify);
           if (!clarify) setContent("");
+          sentProduct.current=subject?.kind==="own_product" && "taskSelection" in saved.body &&
+            "proposalId" in result && result.proposalId
+            ? {proposalId:result.proposalId,subject,sequence:selectionSequence.current} : null;
         }
       }
       if(result.state==="PROCESSING"||result.state==="UNKNOWN")setError("原请求的结果尚未确认，请重试同一消息核实。");
@@ -1470,6 +1474,31 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canRestoreRevision=canChooseSaved&&canReadProducts&&canChooseContentRoute&&
     conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
     !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory;
+  const suggestedMessage=plainInput && canOpenProductReview && canRestoreRevision && !content && !deferredDraft &&
+    !revisionContext && !editingTitle && !conversationImages.pending && !conversationImages.pictures.length &&
+    execution.permissions.includes("workbench.chat.use") ? messages.filter(m=>m.Author==="USER").at(-1) : undefined;
+  const revisionMessage=suggestedMessage?.revisionHint && suggestedMessage.ConversationID===id && !suggestedMessage.listingBound &&
+    !suggestedMessage.listingSuggested && (!suggestedMessage.kind||suggestedMessage.kind==="TEXT") &&
+    !suggestedMessage.imageCount && suggestedMessage.Content.trim() ? suggestedMessage : undefined;
+  const revisionSources=revisionMessage?messages.flatMap(message=>{
+    const links=reviewAnchors.get(message.ID);
+    if(message.Author!=="ASSISTANT" || message.ordinaryReply || message.ConversationID!==id || message.Sequence>=revisionMessage.Sequence ||
+      links?.length!==1 || !links[0].reviewId)return [];
+    const anchor=links[0], summary=anchor.summary;
+    if(!summary || !("reviewState" in summary) || summary.reviewState!=="applied" || summary.state!=="COMPLETED")return [];
+    const excerpt=summary.title??summary.description??summary.revisedSellingPoint??summary.firstSellingPoint;
+    return [{anchor,label:"第 "+message.Sequence+" 条消息 · "+(excerpt??"商品文案").slice(0,48)}];
+  }):[];
+  // A missing review link can mean that a product was hidden or a read failed.
+  // Only verified ordinary replies are known to contain no business result.
+  const historyComplete=revisionMessage && !detail.hasNextPage &&
+    detail.data?.pages.every(page=>!page.scopeUnavailable && page.conversation.ID===id) &&
+    messages.every(m=>{
+      if(m.Author!=="ASSISTANT" || m.Sequence>=revisionMessage.Sequence || m.ordinaryReply ||
+        m.kind==="STORE_OVERVIEW_REF" || m.kind==="AGENT_SKILL_REF")return true;
+      const links=reviewAnchors.get(m.ID);
+      return links?.length===1 && !!links[0].summary;
+    });
   function selectRevision(choice:ContentRevision) {
     if(choice.revisionTaskId){
       const native=choice.field==="description"&&nativeDescriptionAvailable||choice.field==="sellingPoints"&&nativeSellingPointsAvailable;
@@ -1658,11 +1687,30 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
       </div> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?
         "原消息已移出当前页，可在这里核实原审核。" : "会话可读后，可以继续核实原审核。"}</p>}
+      {item && item===revisionMessage && item.revisionHint && <NaturalRevision
+        key={JSON.stringify([item.ID,authorizationKey,revisionSources.map(s=>s.anchor.taskId),historyComplete])}
+        scope={scope} access={authorizationKey} conversation={id} hint={item.revisionHint}
+        sources={revisionSources} unread={!!detail.hasNextPage} complete={!!historyComplete} beginSelection={beginSelection}
+        onSelect={choice=>selectRevision(choice) && updateConversationDraft(item.Content)}/>}
       {proposalSourceMessageId === rowId ? activeProposalCard : null}
       {reviews?.map((review, index) => <ChatProposalReview key={review.taskId} scope={scope}
         authorizationKey={authorizationKey} conversationId={id} anchor={review}
         field={reviews.length === 2 ? (index === 0 ? "sellingPoints" : "description") : undefined}
-        locked={lockedReview?.taskId===review.taskId} onChanged={setChangedProduct} onLocked={setReviewLocked}
+        locked={lockedReview?.taskId===review.taskId} onChanged={(product,applied)=>{
+          setChangedProduct(product);
+          const sent=sentProduct.current;
+          if(applied && sent && sent.proposalId===review.proposalId && sent.subject===subject &&
+            sent.sequence===selectionSequence.current && applied.subject.kind==="own_product" &&
+            subject.id===applied.subject.id && subject.catalogVersion===applied.subject.catalogVersion &&
+            subject.publicationId===applied.subject.publicationId && plainAvailable && !content && !pending &&
+            !pendingMessage && !deferredDraft && !selectedTaskStore && !templateId && !knowledgeBaseId && !library.launch &&
+            !photoLocked && !imageDraftLocked && !textSkill && !skillAuthoringSelected){
+            sentProduct.current=null;
+            selectSubject(null);
+            setIntakeSuggestion(undefined);
+            setSellingPointsCount("");
+          }
+        }} onLocked={setReviewLocked}
         refreshHistory={refetchDetail} beginSelection={beginSelection}
         watchProgress={review.taskId===latestRunning && !reviewLocked && !pending && !current?.Archived}
         onSelect={canRestoreRevision&&execution.permissions.includes("workbench.chat.use")?selectRevision:undefined}

@@ -198,13 +198,17 @@ func TestPlainReplyHTTP(t *testing.T) {
 			require.JSONEq(t, string(result), string(call("POST", path+"/messages", third, revise, 200)))
 			require.EqualValues(t, 3, calls.Load())
 			var page struct {
-				Messages  []struct{ RevisionHint, Content, Author string }
+				Messages []struct {
+					RevisionHint, Content, Author string
+					OrdinaryReply                 bool
+				}
 				Proposals []json.RawMessage
 			}
 			require.NoError(t, json.Unmarshal(call("GET", path, "", "", 200), &page))
 			require.Empty(t, page.Proposals)
 			require.Len(t, page.Messages, 6)
 			for i, m := range page.Messages {
+				require.Equal(t, i%2 == 1, m.OrdinaryReply)
 				if i == 4 {
 					require.Equal(t, "USER", m.Author)
 					require.Equal(t, "第二条写得更自然一点", m.Content)

@@ -152,6 +152,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		return
 	}
 	identity, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
+	ordinaryReplies := make(map[string]bool)
 	for index := range messages {
 		message := &messages[index]
 		if a.chatImages.available() && message.Author == aiworkbench.AuthorUser {
@@ -169,6 +170,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 				continue
 			}
 			if plain {
+				ordinaryReplies[message.ID] = true
 				continue
 			}
 			message.TextSkillVersion = version
@@ -208,6 +210,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		cards = append(cards, card)
 	}
 	projected := a.projectStoreMessages(ctx, scope, messages)
+	for i, m := range projected {
+		projected[i].OrdinaryReply = ordinaryReplies[m.ID]
+	}
 	messageListingAvailable := a.projectMessageListings(ctx, scope, conversation, projected)
 	var reviewLinks map[string][]chatContentResult
 	if !verificationConfirmationOnly && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
