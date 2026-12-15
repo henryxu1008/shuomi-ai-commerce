@@ -67,6 +67,8 @@ func TestProductReviewHTTPBodyDeadline(t *testing.T) {
 	f := newTitleFixture(t)
 	server := f.server(t)
 	v := titleCreate(t, f, "body-deadline-seed")
+	// Compare the same public projection before and after the partial request.
+	before := titleCall(t, server, "GET", titleBasePath+"/"+v.ID, "operator", "B", "", "", 200)
 	conn, e := net.Dial("tcp", server.Listener.Addr().String())
 	require.NoError(t, e)
 	defer conn.Close()
@@ -78,7 +80,7 @@ func TestProductReviewHTTPBodyDeadline(t *testing.T) {
 	defer response.Body.Close()
 	require.Equal(t, 504, response.StatusCode)
 	stored := titleCall(t, server, "GET", titleBasePath+"/"+v.ID, "operator", "B", "", "", 200)
-	require.Equal(t, v, stored, "a body deadline must not mutate the candidate")
+	require.Equal(t, before, stored, "a body deadline must not mutate the candidate")
 	var operations int64
 	require.NoError(t, f.db.Table("product_title_operations").Where("operation_key = ?", "slow").Count(&operations).Error)
 	require.Zero(t, operations)
@@ -875,7 +877,7 @@ func TestProductReviewHTTPStrictInputsAndScope(t *testing.T) {
 	large := f.candidateInput(t, "B", "product")
 	large.Base.BaseVersion = 9007199254740993
 	_, attempted, err := f.submitCandidate(context.Background(), "large-valid-version", "operator", "B", large)
-	require.ErrorIs(t, err, review.ErrNotFound)
+	require.ErrorIs(t, err, catalog.ErrSnapshotNotReady)
 	require.False(t, attempted)
 	titleCall(t, s, "POST", decisions, "operator", "B", "large-valid-revision", `{"action":"edit","expected_revision":9007199254740993,"title":"exact revision"}`, 409)
 	titleCall(t, s, "POST", decisions, "operator", "B", "large", strings.Repeat("x", 32769), 413)
@@ -967,7 +969,7 @@ func TestProductReviewPostgresBoundedSnapshotRead(t *testing.T) {
 	input := f.candidateInput(t, "B", "product")
 	input.Base.BaseVersion, input.PublicationID = 2, "large"
 	_, attempted, err := f.submitCandidate(context.Background(), "bounded", "operator", "B", input)
-	require.ErrorIs(t, err, review.ErrUnavailable)
+	require.ErrorIs(t, err, catalog.ErrSnapshotTooLarge)
 	require.False(t, attempted)
 }
 

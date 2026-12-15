@@ -24,6 +24,10 @@ type restorePointBody struct {
 func (a *aiWorkbenchApplication) restorePoint(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
 	id := c.Param("task_id")
 	key, err := workbenchKey(c)
+	if e := reviewBodyDeadline(c); e != nil {
+		writeAIWorkbenchError(c, e)
+		return
+	}
 	var b restorePointBody
 	if err != nil || !acquisitionHTTPUUID(id) || c.Request.URL.RawQuery != "" || workbenchJSONLimit(c, &b, 2048) != nil ||
 		!acquisitionHTTPUUID(b.ConversationID) || !acquisitionHTTPUUID(b.AssistantMessageID) || !acquisitionHTTPUUID(b.ReviewID) ||

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -41,6 +42,10 @@ func productReviewRoutes(s *review.Service, bind func(context.Context, string) (
 				return
 			}
 			c.Request = c.Request.WithContext(ctx)
+			if err := reviewBodyDeadline(c); err != nil {
+				writeProductReviewError(c, err)
+				return
+			}
 			if spec.kind == "list" {
 				listProductReviews(c, s)
 				return
@@ -52,6 +57,24 @@ func productReviewRoutes(s *review.Service, bind func(context.Context, string) (
 		}})
 	}
 	return routes
+}
+
+// The service timeout starts after decoding. Context cancellation alone
+// cannot interrupt a socket blocked in Read. net/http resets the deadline
+// for the next request. In-process recorders have no socket.
+func reviewBodyDeadline(c *gin.Context) error {
+	if c.Request.Body == nil || c.Request.Body == http.NoBody {
+		return nil
+	}
+	deadline := time.Now().Add(review.Timeout)
+	if bound, ok := c.Request.Context().Deadline(); ok && bound.Before(deadline) {
+		deadline = bound
+	}
+	err := http.NewResponseController(c.Writer).SetReadDeadline(deadline)
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return review.ErrUnavailable
+	}
+	return nil
 }
 
 func readProductReviewGETBody(c *gin.Context) error {
