@@ -12,7 +12,7 @@ import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
 type TitleReturn = {
   access:string;
   ready:boolean;
-  beginSelection:()=>()=>boolean;
+  isInitialSelection:()=>boolean;
   onSelect?: (value:AITaskSubject)=>void;
 };
 
@@ -41,8 +41,8 @@ export function ChatTaskOrigin({scope,authorizationKey,conversation,search,canRe
     const key=authorizationKey+":"+conversation+":"+message.ID;
     if(focused.current===key){return;}
     focused.current=key;
-    heading.current?.focus();
-  },[authorizationKey,conversation,message]);
+    if(revision.isInitialSelection())heading.current?.focus();
+  },[authorizationKey,conversation,message,revision]);
   if(!ids.length && !cursors.length){return null;}
   const tasks=params.getAll("resumeTitle");
   return <Card role="region" aria-label="任务原消息">
@@ -74,17 +74,20 @@ function ResumeTitle({scope,conversation,messageId,before,taskId,verified,revisi
       const controller=new AbortController();
       request.current=controller;
       const key=titleReturnKey(scope,revision.access,conversation,messageId,before,taskId);
-      if(!consumeTitleReturn(key)||!isAcquisitionUUID(taskId)||!latest.current){
+      const requested=consumeTitleReturn(key);
+      const current=revision.isInitialSelection;
+      if(!current())return;
+      if(!requested||!isAcquisitionUUID(taskId)||!latest.current){
         setStatus(unavailable);
         return;
       }
-      const current=revision.beginSelection();
       const {signal}=controller;
       setStatus("正在核对原任务和商品…");
       try{
         const {task}=await requestAIWorkbench({scope,route:"task-read",method:"GET",path:"tasks/"+taskId,signal});
         const source=task.chatOrigin, selection=task.taskSelection, fields=selection?.parameters;
         if(signal.aborted)return;
+        if(!current()){setStatus("");return;}
         if(task.id!==taskId || task.conversationId!==conversation || !source?.resumeOwnTitle ||
           source.messageId!==messageId || source.before!==before || !task.projectionAvailable ||
           !task.productDetailsAvailable || task.kind!=="product.content.localize" || task.state!=="WAITING_CONFIRMATION" ||
@@ -95,7 +98,8 @@ function ResumeTitle({scope,conversation,messageId,before,taskId,verified,revisi
         }
         const subject=await resolveTaskSubject(scope,selection.subject,signal);
         if(signal.aborted)return;
-        if(!current()||!latest.current){setStatus(unavailable);return;}
+        if(!current()){setStatus("");return;}
+        if(!latest.current){setStatus(unavailable);return;}
         if(subject.catalogVersion!==selection.subject.catalogVersion || subject.publicationId!==selection.subject.publicationId){
           setStatus("商品资料已更新，请重新选择商品。");
           return;
@@ -103,7 +107,7 @@ function ResumeTitle({scope,conversation,messageId,before,taskId,verified,revisi
         setStatus("");
         latest.current(subject);
       }catch{
-        if(!signal.aborted)setStatus(unavailable);
+        if(!signal.aborted)setStatus(current()?unavailable:"");
       }
     });
     return ()=>{active=false;};

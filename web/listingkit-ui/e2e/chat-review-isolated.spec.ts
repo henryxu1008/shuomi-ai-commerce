@@ -800,7 +800,7 @@ for(const width of [390,1440]){
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"标题会话",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:3,CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
         messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请优化标题",CreatedAt:at}],
-        proposals:[],before:"",
+        proposals:[],before:"",directProductContentAvailable:width===1440?true:undefined,
       });
       if(url.pathname==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:{...subject,catalogVersion:changed?"8":"7"},productKey:"sample"});
       return route.fulfill({json:{code:"NOT_FOUND"},status:404});
@@ -816,7 +816,8 @@ for(const width of [390,1440]){
     const input=page.getByRole("textbox",{name:"需求",exact:true});
     await expect(input).toHaveValue(draft);
     await expect(input).toBeFocused();
-    await expect(page.getByRole("button",{name:"生成文案方案"})).toBeEnabled();
+    await expect(page.getByRole("button",{name:width===1440?"发送消息":"生成文案方案",exact:true})).toBeEnabled();
+    if(width===1440)await expect(page.getByRole("button",{name:"直接准备标题方案"})).toBeEnabled();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
     await page.reload();
     await expect(page.getByText(/请重新选择商品/)).toBeVisible();

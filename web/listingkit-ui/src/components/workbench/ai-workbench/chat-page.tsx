@@ -612,6 +612,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [changedProduct,setChangedProduct]=useState<{itemId:string}>();
   const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string}>();
   const selectionSequence=useRef(0);
+  const checkProduct=useCallback((checking:boolean)=>{
+    if(checking)selectionSequence.current++;
+    setCheckingProduct(checking);
+  },[]);
   const [listing,setListing] = useState<{title:string;publishedItemId?:string}>();
   const listingHeading=listing?.title;
   // ScopedChat and ConversationDetail already key this state by identity and conversation.
@@ -1378,7 +1382,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canReadTemplates=execution.permissions.includes("workbench.agent.read")||execution.permissions.includes("workbench.agent.configure");
   const canReadKnowledge=execution.permissions.includes("workbench.knowledge.read");
   const taskSelection=contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer)?
-    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?setCheckingProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={(value,name)=>{selectionSequence.current++;invalidateProposal();setSubject(value);setSelectedProductName(name||"");}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
+    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={(value,name)=>{selectionSequence.current++;invalidateProposal();setSubject(value);setSelectedProductName(name||"");}} onParameters={value=>{invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
   const renderPicker=(resources?:React.ComponentProps<typeof ChatSkillDrawer>["resources"])=><ChatSkillDrawer resources={resources} scope={scope} authorizationKey={authorizationKey}
         disabled={photosBusy||pending||Boolean(pendingMessage)||conversationImages.recoveryBlocked||Boolean(conversationImages.pending)||awaitingConfirm}
         onSelect={canStartSkillAuthoring ? ()=>{if(!selectSkillRevision(undefined))return;library.choose();setTextSkill(undefined);setCreatorSelected(true);clearSkillPurposeHint();closeTitleAuthoring();setGeneralAuthoring(undefined);requestAnimationFrame(()=>composerInput.current?.focus());} : undefined}
@@ -1556,8 +1560,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       revision={{
         access:JSON.stringify([execution.effectiveMemberId,execution.roles,execution.permissions]),
         ready:!docked||!plannedContentAvailable||!!draftSaveError||draftHydrated&&conversationStore.ready,
-        beginSelection,
-        onSelect:docked&&canChooseSaved&&canReadProducts&&plannedContentAvailable&&!directContentAvailable&&
+        // Navigation precedes any explicit product choice in this conversation.
+        isInitialSelection:()=>selectionSequence.current===0,
+        onSelect:docked&&canChooseSaved&&canReadProducts&&plannedContentAvailable&&
           !subject&&conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
           !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory
           ? value=>{

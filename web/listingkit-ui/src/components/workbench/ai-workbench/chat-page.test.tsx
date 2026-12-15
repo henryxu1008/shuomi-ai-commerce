@@ -3193,7 +3193,7 @@ it.each(["exact", "pair", "wrong version", "wrong publication", "wrong actor", "
   }
 );
 
-it.each(["resume","stale","publication","no access","other origin","other task","other member","read only","duplicate","archived","direct","late"])(
+it.each(["resume","stale","publication","no access","other origin","other task","other member","read only","duplicate","archived","direct","both","late"])(
   "handles a one-time title revision from a task (%s)",async scenario=>{
     const {requestTitleReturn,titleReturnKey}=await import("./title-return");
     fixture.context.aiWorkbenchExecutionKind="product.content.localize";
@@ -3201,6 +3201,7 @@ it.each(["resume","stale","publication","no access","other origin","other task",
     const taskId="33333333-3333-4333-8333-333333333333";
     const messageId="22222222-2222-4222-8222-222222222222";
     const user={userId:"user-a",organizationId:"org-a"};
+    if(scenario==="direct")fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
     const access=JSON.stringify([scenario==="other member"?"old":fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
     if(scenario!=="read only")requestTitleReturn(titleReturnKey(user,access,conversationId,messageId,2,taskId));
     fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
@@ -3214,10 +3215,10 @@ it.each(["resume","stale","publication","no access","other origin","other task",
     fixture.request.mockImplementation(async ({route})=>{
       if(route==="scope-options")return scopeOptions;
       if(route==="conversation-read")return {conversation:{...conversation,Archived:scenario==="archived",businessScope:{version:"workbench-scope-v1",kind:"general"}},
-        directProductContentAvailable:scenario==="direct",messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"标题第一轮",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
+        directProductContentAvailable:scenario==="direct"||scenario==="both"?true:undefined,messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"标题第一轮",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
       if(route==="task-read")return {task:{id:scenario==="other task"?messageId:taskId,conversationId,kind:"product.content.localize",taskSelection,
         projectionAvailable:true,productDetailsAvailable:true,state:"WAITING_CONFIRMATION",canReview:true,
-        chatOrigin:{messageId:scenario==="other origin"?operationId:messageId,before:2,resumeOwnTitle:scenario!=="no access"}}};
+        chatOrigin:{messageId:scenario==="other origin"?operationId:messageId,before:2,resumeOwnTitle:scenario==="no access"?undefined:true}}};
       if(route==="subject-read")return scenario==="late"?delayed.promise:{
         subject:{...subject,catalogVersion:scenario==="stale"?"5":"4",publicationId:scenario==="publication"?"changed":subject.publicationId}};
       if(route==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:operationId};
@@ -3238,12 +3239,13 @@ it.each(["resume","stale","publication","no access","other origin","other task",
       rendered.rerender(tree());
       await act(async()=>delayed.resolve({subject}));
       expect(screen.queryByText(/自有商品 · 版本 4/)).toBeNull();
-    }else if(scenario==="resume"){
+    }else if(scenario==="resume"||scenario==="both"){
       await screen.findByText(/自有商品 · 版本 4/);
       expect(prompt).toHaveValue(draft);
       expect(prompt).toHaveFocus();
       expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
-      fireEvent.click(await screen.findByRole("button",{name:"生成文案方案"}));
+      if(scenario==="both")expect(screen.getByRole("button",{name:"直接准备标题方案"})).toBeEnabled();
+      fireEvent.click(await screen.findByRole("button",{name:scenario==="both"?"发送消息":"生成文案方案"}));
       await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",body:expect.objectContaining({content:draft,taskSelection})})));
       expect(fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body).not.toHaveProperty("prepareProductContent");
       return;
@@ -3252,6 +3254,71 @@ it.each(["resume","stale","publication","no access","other origin","other task",
       expect(screen.queryByText(/自有商品 · 版本 4/)).toBeNull();
       expect(prompt).toHaveValue(draft);
     }
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+  }
+);
+
+it.each(["origin first","manual first","original product last"])(
+  "keeps a newer saved-product choice while returning from a task (%s)",async order=>{
+    const {requestTitleReturn,titleReturnKey}=await import("./title-return");
+    fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+    fixture.context.permissions.push("workbench.collection.read","workbench.collection.manage");
+    const taskId="33333333-3333-4333-8333-333333333333";
+    const messageId="22222222-2222-4222-8222-222222222222";
+    const newer="44444444-4444-4444-8444-444444444444";
+    const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    requestTitleReturn(titleReturnKey({userId:"user-a",organizationId:"org-a"},access,conversationId,messageId,2,taskId));
+    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
+    const scoped={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+    const message={ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"原标题要求",CreatedAt:conversation.CreatedAt};
+    const old={kind:"own_product",id:operationId,catalogVersion:"4",publicationId:"original"};
+    const origin=Promise.withResolvers<void>(), oldRead=Promise.withResolvers<void>(), manual=Promise.withResolvers<void>();
+    const received:string[]=[];
+    fixture.request.mockImplementation(async({route,path})=>{
+      if(route==="scope-options")return scopeOptions;
+      if(route==="conversation-read"){
+        if(path.endsWith("?limit=1&before=2")){
+          await origin.promise;
+          return {conversation:scoped,messages:[message],proposals:[],before:""};
+        }
+        return {conversation:scoped,ownProductIntakeAvailable:true,proposals:[],before:"",
+          messages:[{...message,ID:newer,Sequence:3,kind:"OWN_PRODUCT_INTAKE",Content:"录入乙"}]};
+      }
+      if(route==="own-intake-read")return {state:"saved",messageId:newer,itemId:newer,title:"商品乙"};
+      if(route==="task-read")return {task:{id:taskId,conversationId,kind:"product.content.localize",projectionAvailable:true,
+        productDetailsAvailable:true,state:"WAITING_CONFIRMATION",canReview:true,chatOrigin:{messageId,before:2,resumeOwnTitle:true},
+        taskSelection:{subject:old,capability:"product.content.localize",parameters:{targetLanguage:"en-US",title:true}}}};
+      if(route==="subject-read"){
+        const id=path.split("/").pop();
+        received.push(id);
+        if(id===newer){await manual.promise;return {subject:{...old,id,catalogVersion:"7",publicationId:"newer"}}}
+        await oldRead.promise;
+        return {subject:old};
+      }
+      throw new Error("unexpected");
+    });
+    render(tree());
+    const select=await screen.findByRole("button",{name:"优化英文标题"});
+    const prompt=screen.getByLabelText("需求");
+    fireEvent.change(prompt,{target:{value:"保留这份草稿"}});
+    if(order==="original product last"){
+      await act(async()=>origin.resolve());
+      await waitFor(()=>expect(received).toContain(operationId));
+    }
+    fireEvent.click(select);
+    expect(received).toContain(newer);
+    if(order==="manual first")await act(async()=>manual.resolve());
+    if(order!=="original product last"){
+      await act(async()=>origin.resolve());
+      await screen.findByText("原标题要求");
+      await act(async()=>oldRead.resolve());
+    }
+    if(order!=="manual first")await act(async()=>manual.resolve());
+    if(order==="original product last")await act(async()=>oldRead.resolve());
+    expect(await screen.findByText(/商品乙 · 版本 7/)).toBeVisible();
+    expect(screen.queryByText(/自有商品 · 版本 4/)).toBeNull();
+    expect(screen.queryByText(/请重新选择商品/)).toBeNull();
+    expect(prompt).toHaveValue("保留这份草稿");
     expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
   }
 );
