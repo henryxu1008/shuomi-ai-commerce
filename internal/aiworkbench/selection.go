@@ -103,6 +103,34 @@ func (m MessageInput) WantsDirectContent() bool {
 	return m.PrepareProductContent || m.RequestedSellingPointsCount != nil
 }
 
+// PlannedOwnTitle is the ordinary saved-product title action, without extra
+// resources. It cannot grant a model route or turn a plan into a direct request.
+func (m MessageInput) PlannedOwnTitle(scope *BusinessScope) bool {
+	return !m.WantsDirectContent() && !m.UseRecentProjectHistory && m.RecentProductHistory == nil &&
+		m.WorkScope().plannedOwnTitle(scope)
+}
+
+func (w WorkScope) plannedOwnTitle(scope *BusinessScope) bool {
+	s := w.TaskSelection
+	return scope != nil && scope.Kind == "general" && !scope.TrialQuoteOnly &&
+		w.DirectContentVersion == "" && w.PlainReply == "" && w.RequestedSellingPointsCount == 0 &&
+		s != nil && s.Valid() && s.Subject.Kind == "own_product" && s.Parameters.TitleOnly() && s.Parameters.TargetLanguage == "en-US" &&
+		!w.ShortDescriptionPilot && w.OperationID == "" && w.TargetPlatform == "" && len(w.ChatImages) == 0 &&
+		w.TextSkill == nil && w.TemplateID == "" && w.TemplateRevision == "" && w.KnowledgeBaseID == "" &&
+		(w.StoreChoice == nil || w.StoreChoice.Kind == "none")
+}
+
+// This proof also applies while the current planner is waiting for its first
+// reply. Completed predecessor replies are checked separately in the store.
+func (c PlanningCommand) PlannedOwnTitle() bool {
+	f, w := c.FrozenScope, c.WorkScope
+	return f != nil && len(f.OwnTitleHistoryV1) == 64 && f.TitleHistoryDigest == "" &&
+		w.ProductTaskContext && w.plannedOwnTitle(&f.Scope) && f.StoreChoice.Matches(w.StoreChoice) &&
+		c.Operation == "chat_message_plan" && c.PlannerInvocationID != "" && !c.ScopeRef().Absent() &&
+		w.HistoryStartSequence > 0 && w.HistoryStartSequence <= c.SourceSequence &&
+		(c.SourceSequence-w.HistoryStartSequence)%2 == 0 && c.SourceSequence-w.HistoryStartSequence < 50
+}
+
 // NativeTitleRequest identifies the plain page request for an explicitly
 // selected acquisition title. Route and permissions are chosen by the server.
 func (m MessageInput) NativeTitleRequest() bool {

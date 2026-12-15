@@ -669,7 +669,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts || sharedSellingPoints ||
 			profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work))
 	}
-	productTaskContext := sharedSellingPoints || profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work)
+	ownTitle := frozen != nil && input.PlannedOwnTitle(&frozen.Scope) && einoplanner.IsGeneralScopeWithoutStore(frozen)
+	productTaskContext := ownTitle || sharedSellingPoints || profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work)
 	if input.RecentProductHistory != nil && !productTaskContext {
 		return nil, aiworkbench.ErrProposalStale
 	}
@@ -755,12 +756,24 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
 			History: history, Profile: profile, Budget: dynamicBudget, TaskBudget: taskBudget, FrozenScope: frozen, ProductContext: productContext,
 			RequireFullHistory: productTaskContext}
+		var start uint64
+		if ownTitle {
+			if len(history) == 0 {
+				return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
+			}
+			start = history[0].Sequence
+			request.HistoryStartSequence = start
+			// The planner's request identity includes the frozen scope digest.
+			// Seal the selected turns before quoting, exactly as for dispatch.
+			sealed := *frozen
+			sealed.OwnTitleHistoryV1 = aiworkbench.TitleHistoryDigest(input.TaskSelection, history)
+			request.FrozenScope = &sealed
+		}
 		prepared, err := einoplanner.Prepare(request)
 		if err == nil && productTaskContext {
 			err = checkGeneration(history)
 		}
-		var start uint64
-		if productTaskContext && (input.RecentProductHistory != nil || errors.Is(err, aicapability.ErrTextInputLimit)) {
+		if productTaskContext && !ownTitle && (input.RecentProductHistory != nil || errors.Is(err, aicapability.ErrTextInputLimit)) {
 			recent, first, recentErr := einoplanner.PrepareRecentProductHistory(request, checkGeneration)
 			if recentErr != nil {
 				return aiworkbench.PreparedPlan{}, recentErr
@@ -801,7 +814,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
 		}
 		return aiworkbench.PreparedPlan{HistoryStartSequence: start, ProductTaskContext: productTaskContext, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
-			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: frozen}, nil
+			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: request.FrozenScope}, nil
 	}, nil
 }
 
@@ -1433,6 +1446,14 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 		command, err := x.workbench.store.GetCommand(ctx, p.Scope, p.WorkbenchContextRef.CommandKey)
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
+		}
+		if command.FrozenScope != nil && command.FrozenScope.OwnTitleHistoryV1 != "" {
+			if !command.PlannedOwnTitle() || command.ScopeRef() != p.WorkbenchContextRef || command.ProposalID != p.ID {
+				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
+			if _, err := x.workbench.contentWorkbenchModelInput(ctx, command); err != nil {
+				return aiworkbench.PreparedTask{}, err
+			}
 		}
 		if command.DirectContentAccepted() {
 			field, err := x.workbench.store.ClaimedListingCopyProposal(ctx, p.Scope, p.WorkbenchContextRef, p.ID, p.Digest, key)

@@ -10,11 +10,16 @@ import (
 // exact frozen interval on read. Each eligible predecessor already committed its
 // start, so an incomplete query cannot turn a suffix into a new first turn.
 func titleHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member string, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
+	return titleWindow(db, target.Scope, target.ConversationID, member, target.Selection(), &target, history, frozen)
+}
+
+// Direct acquisition titles already have a proposal at admission. For own
+// products only the authorized selection exists until planning completes.
+func titleWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, selected *aiworkbench.TaskSelection, direct *aiworkbench.ExecutionProposal, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
 	end := len(history) - 1
-	if end < 0 || history[end].Author != aiworkbench.AuthorUser {
+	if selected == nil || end < 0 || history[end].Author != aiworkbench.AuthorUser {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	scope, chat := target.Scope, target.ConversationID
 	if !frozen && history[end].Sequence > 1 && (end == 0 || history[end-1].Sequence+1 != history[end].Sequence) {
 		// An intake is intentionally absent from historyPrefix. A missing row is not a boundary.
 		var count int64
@@ -31,10 +36,13 @@ func titleHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member stri
 	if previous := history[end-1]; previous.Author == aiworkbench.AuthorUser {
 		// An in-flight ordinary turn can legitimately have no reply yet. Do
 		// not accept a mislabelled title reply as such a boundary.
-		var count int64
+		var pending []commandRow
 		if frozen || db.Model(&commandRow{}).Where(
 			"organization_id=? AND actor_id=? AND conversation_id=? AND user_message_id=? AND source_sequence=? AND assistant_message_id IS NULL",
-			scope.OrganizationID, scope.ActorID, chat, previous.ID, previous.Sequence).Count(&count).Error != nil || count != 1 {
+			scope.OrganizationID, scope.ActorID, chat, previous.ID, previous.Sequence).Limit(2).Find(&pending).Error != nil || len(pending) != 1 {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		if prior := command(pending[0]); direct == nil && prior.WorkScope.TaskSelection != nil && *prior.WorkScope.TaskSelection == *selected && prior.State != aiworkbench.PlanningFailedBeforeDispatch {
 			return nil, aiworkbench.ErrUnavailable
 		}
 		return history[end:], nil
@@ -45,7 +53,6 @@ func titleHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member stri
 		return nil, err
 	}
 
-	selected := target.Selection()
 	start := end
 	var first uint64
 	for start > 0 {
@@ -64,22 +71,32 @@ func titleHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member stri
 		if err != nil {
 			return nil, err
 		}
-		if c.WorkScope.DirectContentVersion != aiworkbench.DirectTitleVersion {
+		if direct != nil {
+			if c.WorkScope.DirectContentVersion != aiworkbench.DirectTitleVersion {
+				break
+			}
+			row, ok := byID[c.ProposalID]
+			if !ok || !validDigest(row.Digest) || proposalDigest(row) != row.Digest {
+				return nil, aiworkbench.ErrUnavailable
+			}
+			p := proposal(row)
+			if !c.MatchesDirectContentProposal(p) || !p.UsesNativeTitleExecution() || c.SourceSequence+1 != answer.Sequence {
+				return nil, aiworkbench.ErrUnavailable
+			}
+			if c.MemberID != member || *c.WorkScope.TaskSelection != *selected {
+				break
+			}
+			if p.ProductKey != direct.ProductKey || p.TargetPlatform != direct.TargetPlatform {
+				return nil, aiworkbench.ErrUnavailable
+			}
+		} else if c.FrozenScope != nil && c.ScopeRef().Absent() {
+			return nil, aiworkbench.ErrUnavailable
+		} else if c.FrozenScope == nil || c.FrozenScope.OwnTitleHistoryV1 == "" {
 			break
-		}
-		row, ok := byID[c.ProposalID]
-		if !ok || !validDigest(row.Digest) || proposalDigest(row) != row.Digest {
+		} else if !validOwnTitleReply(c, answer, byID) {
 			return nil, aiworkbench.ErrUnavailable
-		}
-		p := proposal(row)
-		if !c.MatchesDirectContentProposal(p) || !p.UsesNativeTitleExecution() || c.SourceSequence+1 != answer.Sequence {
-			return nil, aiworkbench.ErrUnavailable
-		}
-		if c.MemberID != member || selected == nil || *c.WorkScope.TaskSelection != *selected {
+		} else if c.MemberID != member || *c.WorkScope.TaskSelection != *selected {
 			break
-		}
-		if p.ProductKey != target.ProductKey || p.TargetPlatform != target.TargetPlatform {
-			return nil, aiworkbench.ErrUnavailable
 		}
 		if first == 0 {
 			first = c.WorkScope.HistoryStartSequence
@@ -122,6 +139,29 @@ func titleHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member stri
 		}
 	}
 	return history[start:], nil
+}
+
+func validOwnTitleReply(c aiworkbench.PlanningCommand, reply aiworkbench.Message, proposals map[string]proposalRow) bool {
+	if !c.PlannedOwnTitle() || c.State != aiworkbench.PlanningComplete || c.CommittedAt == nil ||
+		c.AssistantMessageID != reply.ID || c.SourceSequence+1 != reply.Sequence || !validDigest(c.TerminalDigest) {
+		return false
+	}
+	if c.Mode == aiworkbench.PlanClarify {
+		return c.ProposalID == ""
+	}
+	row, ok := proposals[c.ProposalID]
+	if c.Mode != aiworkbench.PlanReady || !ok || !validDigest(row.Digest) || proposalDigest(row) != row.Digest {
+		return false
+	}
+	return matchesOwnTitleProposal(c, proposal(row))
+}
+
+func matchesOwnTitleProposal(c aiworkbench.PlanningCommand, p aiworkbench.ExecutionProposal) bool {
+	s := p.Selection()
+	return c.ProposalID == p.ID && p.ValidCapability() && p.WorkbenchContextRef == c.ScopeRef() && p.Scope == c.Scope &&
+		p.ConversationID == c.ConversationID && p.SourceUserMessageID == c.UserMessageID &&
+		p.AssistantMessageID == c.AssistantMessageID && p.SourceSequence == c.SourceSequence &&
+		s != nil && *s == *c.WorkScope.TaskSelection
 }
 
 // Read candidate pairs in two bounded queries using the original command and

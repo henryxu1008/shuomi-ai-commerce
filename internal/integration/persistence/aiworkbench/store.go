@@ -887,6 +887,23 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			Key            string
 			Fingerprint    string
 		}{scope.OrganizationID, scope.ActorID, conversationID, key, fingerprint})
+		ownTitle := listing == nil && input.PlannedOwnTitle(row.BusinessScope)
+		var titleMember string
+		if ownTitle {
+			// Read the creation receipt inside the same transaction that owns
+			// this conversation. Do not let a client supply the history start.
+			var members []string
+			err := tx.Model(&commandRow{}).Where("organization_id=? AND actor_id=? AND conversation_id=? AND operation=?",
+				scope.OrganizationID, scope.ActorID, conversationID, createOperation).Limit(2).Pluck("member_id", &members).Error
+			if err != nil || len(members) != 1 || !validName(members[0]) {
+				return aiworkbench.ErrUnavailable
+			}
+			titleMember = members[0]
+			history, err = titleWindow(tx, scope, conversationID, titleMember, input.TaskSelection, nil, history, false)
+			if err != nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
+			}
+		}
 		prepared, err := prepare(history, invocationID)
 		if input.PlainReply != "" && err == nil {
 			// The first local quote establishes the admitted member. No I/O in prepare.
@@ -911,7 +928,15 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		start := prepared.HistoryStartSequence
 		offered := errors.Is(err, aiworkbench.ErrProjectRecentHistoryAvailable)
 		var productOffer *aiworkbench.RecentProductHistoryAvailable
-		if errors.As(err, &productOffer) || input.RecentProductHistory != nil {
+		if ownTitle && err == nil && !prepared.Unavailable {
+			if !prepared.ProductTaskContext || prepared.MemberID != titleMember || prepared.FrozenScope == nil ||
+				prepared.DirectContent != nil || start != history[0].Sequence {
+				return aiworkbench.ErrUnavailable
+			}
+			if prepared.FrozenScope.OwnTitleHistoryV1 != aiworkbench.TitleHistoryDigest(input.TaskSelection, history) {
+				return aiworkbench.ErrUnavailable
+			}
+		} else if errors.As(err, &productOffer) || input.RecentProductHistory != nil {
 			if err != nil && productOffer == nil {
 				return &aiworkbench.MessageNotAcceptedError{Cause: err}
 			}
@@ -1110,6 +1135,28 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 	}
 	if err != nil {
 		return nil, aiworkbench.PlanningCommand{}, unavailable(err)
+	}
+	if command.FrozenScope != nil && command.FrozenScope.OwnTitleHistoryV1 != "" {
+		if _, err := command.ProductTaskContext(history); err != nil {
+			return nil, aiworkbench.PlanningCommand{}, err
+		}
+		if command.State == aiworkbench.PlanningComplete {
+			seq, err := s.AssistantSequence(ctx, scope, command.ConversationID, command.AssistantMessageID)
+			if err != nil || seq != command.SourceSequence+1 {
+				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+			}
+			if command.Mode == aiworkbench.PlanReady {
+				p, err := s.GetProposal(ctx, scope, command.ProposalID)
+				if err != nil || !matchesOwnTitleProposal(command, p) {
+					return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+				}
+			} else if command.Mode != aiworkbench.PlanClarify || command.ProposalID != "" {
+				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+			}
+		}
+		if _, err := titleWindow(s.db.WithContext(ctx), scope, command.ConversationID, command.MemberID, command.WorkScope.TaskSelection, nil, history, true); err != nil {
+			return nil, aiworkbench.PlanningCommand{}, unavailable(err)
+		}
 	}
 	if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion {
 		seq, err := s.AssistantSequence(ctx, scope, command.ConversationID, command.AssistantMessageID)
