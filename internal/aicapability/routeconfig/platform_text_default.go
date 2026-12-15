@@ -57,9 +57,13 @@ type PlatformTextPurposeGrant struct {
 // PlatformTextTitleGrant retains the existing title publication type.
 type PlatformTextTitleGrant = PlatformTextPurposeGrant
 
-// ReadEnterpriseTextChoice distinguishes an absent choice at its authoritative
+// ReadEnterprisePurposeChoice distinguishes an absent choice at its authoritative
 // source from a read failure. Qualification happens only after this read.
-func ReadEnterpriseTextChoice(ctx context.Context, reader CurrentReader, org string) (ModelBindingReference, error) {
+
+func ReadEnterprisePurposeChoice(ctx context.Context, reader CurrentReader, org, purpose string) (ModelBindingReference, error) {
+	if purpose != "" && aicapability.PurposeOperation(purpose) != aicapability.OperationProductContentDecision {
+		return ModelBindingReference{}, ErrInvalid
+	}
 	if reader == nil || ctx == nil || ctx.Err() != nil || !ValidFact(org, 128) || org == credential.PlatformOwner {
 		return ModelBindingReference{}, ErrUnavailable
 	}
@@ -74,5 +78,5 @@ func ReadEnterpriseTextChoice(ctx context.Context, reader CurrentReader, org str
 	if rev.Scope != scope || !validSharedRevision(rev) {
 		return ModelBindingReference{}, ErrInvalid
 	}
-	return rev.Payload.SharedModels.reference(ModelCategoryText)
+	return rev.Payload.SharedModels.effective(purpose, ModelCategoryText).reference(ModelCategoryText)
 }

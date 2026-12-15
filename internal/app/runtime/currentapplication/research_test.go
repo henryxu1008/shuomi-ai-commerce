@@ -30,9 +30,12 @@ func TestResearchRequiresProjectsDataServicesAndItsRestrictedProductPool(t *test
 }
 
 func TestResearchPoolLifecycleConsumesItsOwnPoolAndClosesOnFailure(t *testing.T) {
-	for _, stage := range []string{"open", "construct", "alias"} {
+	for _, stage := range []string{"open", "construct", "alias", "collection-off"} {
 		t.Run(stage, func(t *testing.T) {
 			cfg := dataServicesRuntimeConfig(t)
+			if stage == "collection-off" {
+				cfg.DataServices = &DataServicesConfig{Database: cfg.DataServices.Database}
+			}
 			cfg.ProjectCenter = &ProjectCenterConfig{Database: DatabaseConfig{Host: "127.0.0.1", Port: 15432, User: "ai_projects_runtime", Password: "fixture-only", Database: "projects", MaxConnections: 4}}
 			d := *cfg.ProductAcquisitionDatabase
 			d.User = "product_research_runtime"
@@ -43,6 +46,7 @@ func TestResearchPoolLifecycleConsumesItsOwnPoolAndClosesOnFailure(t *testing.T)
 			stop := errors.New("bounded constructor stop")
 			constructed := false
 			deps := Dependencies{IdentityPreflight: func(context.Context, IdentityConfig) error { return nil }, OpenSourceAccount: func(context.Context, DatabaseConfig) (*gorm.DB, error) { return source, nil }, OpenCommercialOwner: func(context.Context, DatabaseConfig) (*gorm.DB, error) { return resource, nil }, OpenProductAcquisition: func(context.Context, DatabaseConfig) (*gorm.DB, error) { return product, nil }, OpenProjectCenter: func(context.Context, DatabaseConfig) (*gorm.DB, error) { return project, nil }, OpenDataServices: func(context.Context, DatabaseConfig) (*gorm.DB, error) { return data, nil }, DialDataServicesWorkflow: func(context.Context, string, string) (client.Client, func() error, error) {
+				require.NotEqual(t, "collection-off", stage)
 				return &dataClientFixture{}, func() error { return nil }, nil
 			}, OpenMarketResearch: func(context.Context, DatabaseConfig) (*gorm.DB, error) {
 				if stage == "alias" {
@@ -57,10 +61,15 @@ func TestResearchPoolLifecycleConsumesItsOwnPoolAndClosesOnFailure(t *testing.T)
 				require.Same(t, researchDB, f.MarketResearchDB)
 				require.Same(t, project, f.ProjectCenterDB)
 				require.Nil(t, f.ProductAgent)
+				if stage == "collection-off" {
+					require.Same(t, data, f.DataServicesDB)
+					require.Nil(t, f.DataServicesProvider)
+					require.Nil(t, f.DataServicesWorkflow)
+				}
 				return nil, stop
 			}}
 			require.Error(t, Run(context.Background(), cfg, logrus.New(), deps))
-			require.Equal(t, stage == "construct", constructed)
+			require.Equal(t, stage == "construct" || stage == "collection-off", constructed)
 			want := []*gorm.DB{data, project, product, resource, source}
 			if stage != "alias" {
 				want = append([]*gorm.DB{researchDB}, want...)

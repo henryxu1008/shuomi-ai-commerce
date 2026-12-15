@@ -2,7 +2,7 @@ import {afterEach,expect,it,vi} from "vitest";
 import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
-import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
 import {BailianVerification} from "./bailian-verification";
 
 function prepare() {
@@ -233,15 +233,20 @@ it("shows only prices effective when the platform publication opens",async()=>{
   status:"READY",preview:null,revision:{id:"prices",scope:{organizationId:"platform",capability:"ai.models.official-prices"},
    parent:"NONE",schemaVersion:1,digest:"digest",actorId:"actor",publishedAt:price.verifiedAt,key:"published-prices",
    payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[]}}},
- }:{organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE"}],organizations:["org-a"]})));
+ }:{organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE",publication:{connectionId,priceId:price.id,organizations:[]}}],organizations:["org-a"]})));
  try {
   render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+  await user.click(await screen.findByRole("button",{name:a.model+" · 主渠道"}));
+  expect(await screen.findByText(/USD.*缺少有效汇率/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"选择开放企业"})).toBeDisabled();
+  await user.click(screen.getByRole("button",{name:"返回文本型号"}));
   await user.click(await screen.findByRole("button",{name:"管理渠道"}));
   await user.click(await screen.findByRole("button",{name:"主渠道"}));
   await user.click(screen.getByRole("button",{name:"设置开放企业与价目"}));
   const select=within(screen.getByRole("combobox",{name:"适用参考价"}));
   expect(await select.findByRole("option",{name:/mini-standard.*输入 0.75／输出 4.5/})).toBeVisible();
   expect(select.getAllByRole("option")).toHaveLength(2);
+  expect(screen.getByRole("checkbox",{name:"企业编号 org-a"})).toBeDisabled();
  } finally {
   clock.mockRestore();
   client.clear();
@@ -499,7 +504,7 @@ it("admits a selectable enterprise-owned model without a reference price",async(
  client.clear();
 });
 
-it("adds another GRSai model from the same channel without replacing the first",async()=>{
+it.each([false,true])("edits a GRSai draft without replacing the first and checks evidence before granting access (%s)",async verified=>{
  const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
  const registration={organizationId,connectionId,template:"grsai-responses-v1",name:"GRSai 文本渠道",revision:"1"};
@@ -507,7 +512,7 @@ it("adds another GRSai model from the same channel without replacing the first",
   revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
  const first={model:"gpt-6.2-sol",priceId:"price-sol-62",organizations:["org-a"],version:"first",publicationVersion:"first"};
  const second={model:"gpt-6.1-sol",priceId:"price-sol-61",organizations:["org-a"]};
- let publication={connectionId,priceId:"",organizations:[],textModels:[first]},revision="first";
+ let publication={connectionId,priceId:"",organizations:[],textModels:[first,{...second,priceId:"",organizations:[],version:"first",publicationVersion:"first"}]},revision="first";
  const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
  const prices=[first,second].map(item=>({id:item.priceId,platformConnectionId:connectionId,version:item.priceId,channel:"grsai-responses",model:item.model,
   provider:"openai",region:"global",serviceType:"standard-sync",currency:"USD",usageVersion:"reference-text-totals-v1",sourceUrl:"https://developers.openai.com/api/docs/pricing",
@@ -515,27 +520,36 @@ it("adds another GRSai model from the same channel without replacing the first",
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"price-publication",
    scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
-   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[]}}}});
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[
+    {currency:"USD",version:"fx-1",rateDate:"2026-11-01",cnyMicrosPerCurrencyUnit:7000000,sourceUrl:"https://www.chinamoney.com.cn/",
+     verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil}]}}}});
   if(url.endsWith("/"+connectionId+"/publish")){
    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"first",channel:{connectionId,priceId:"",organizations:[]},textModel:second});
    revision="second";
    publication={...publication,textModels:[first,{...second,version:"second",publicationVersion:"second"}]};
    return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision,result:publication});
   }
-  return Response.json({organizationId:scope.organizationId,canWrite:true,grsaiResponsesRegistration:true,channels:[{connection,revision,publication}],organizations:["org-a"]});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,grsaiResponsesRegistration:true,channels:[{connection,revision,publication,verifiedTextModels:verified?[second.model]:[]}],organizations:["org-a"]});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"管理渠道"}));
  await user.click(await screen.findByRole("button",{name:"GRSai 文本渠道"}));
  expect(screen.getByText(first.model)).toBeVisible();
- await user.click(screen.getByRole("button",{name:"添加型号"}));
- const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
- await user.type(dialog.getByRole("textbox",{name:"准确型号"}),second.model);
+ await user.click(screen.getByRole("button",{name:"设置 "+second.model}));
+ const dialog=within(screen.getByRole("dialog",{name:"设置文本型号"}));
  const price=dialog.getByRole("combobox",{name:"适用参考价"});
  expect(within(price).queryByRole("option",{name:/price-sol-62/})).not.toBeInTheDocument();
  await user.selectOptions(price,second.priceId);
- await user.click(dialog.getByRole("checkbox",{name:"企业编号 org-a"}));
+ const grant=dialog.getByRole("checkbox",{name:"企业编号 org-a"});
+ if(!verified){
+  expect(grant).toBeDisabled();
+  expect(dialog.getByRole("button",{name:"保存"})).toBeEnabled();
+  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+  client.clear();
+  return;
+ }
+ await user.click(grant);
  await user.click(dialog.getByRole("button",{name:"保存"}));
  expect(await screen.findByRole("button",{name:"设置 "+second.model})).toBeVisible();
  expect(screen.getByRole("button",{name:"设置 "+first.model})).toBeVisible();
@@ -568,19 +582,19 @@ it.each([
    payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",
     prices:[exact,{...exact,id:"wrong-currency",currency:wrongCurrency},{...exact,id:"general-price",platformConnectionId:undefined}],fx:[]}}}});
   if(url.endsWith("/"+connectionId+"/publish")){
-   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"NONE",channel:{connectionId,priceId:"",organizations:[]},
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"first",channel:{connectionId,priceId:"",organizations:[]},
     textModel:{model,priceId:exact.id,organizations:[]}});
    return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"second",result:publication});
   }
   return Response.json({organizationId:scope.organizationId,canWrite:true,...stock,
-   channels:[{connection,revision:"NONE"}],organizations:[]});
+   channels:[{connection,revision:"first",publication:{...publication,textModels:[{model,priceId:"",organizations:[],version:"first",publicationVersion:"first"}]}}],organizations:[]});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"管理渠道"}));
  await user.click(await screen.findByRole("button",{name:"平台文本渠道"}));
- await user.click(screen.getByRole("button",{name:"添加型号"}));
- const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
+ await user.click(screen.getByRole("button",{name:"设置 "+model}));
+ const dialog=within(screen.getByRole("dialog",{name:"设置文本型号"}));
  expect(dialog.getByText("型号 "+model)).toBeVisible();
  expect(dialog.queryByRole("textbox",{name:"准确型号"})).not.toBeInTheDocument();
  expect(dialog.getByRole("checkbox",{name:"企业编号 org-a"})).toBeDisabled();
@@ -673,4 +687,198 @@ it("continues the original capped probe after the payer is busy and requires a f
  expect(await screen.findByText(/回复和用量已核对。开放前/)).toBeVisible();
  expect(submissions).toBe(2);
  client.clear();
+});
+
+it("filters enterprise options and refuses a quote that changed without a selection revision change",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const view={revision:"prior",current:a,options:[a,b],purposes:["aiworkbench_chat_intent","aiworkbench_skill_authoring","shop.operations-diagnosis.decision"]};
+ const original={organizationId:scope.organizationId,view};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json(original)));
+ render(<QueryClientProvider client={client}><EnterpriseTextChoice scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"切换"}));
+ const dialog=within(screen.getByRole("dialog"));
+ expect(dialog.getByText("本次切换影响Chat 意图判断、技能编写、店铺诊断。")).toBeVisible();
+ await user.type(dialog.getByRole("searchbox",{name:"搜索型号或渠道"}),"渠道乙");
+ expect(dialog.queryByRole("radio",{name:/渠道甲/})).toBeNull();
+ await user.click(dialog.getByRole("radio",{name:/渠道乙/}));
+ expect(dialog.getByRole("button",{name:"确认切换"})).toBeEnabled();
+ act(()=>{client.setQueryData(["model-services",scope,"text-choice"],{...original,view:{...view,options:[a,{...b,quote:"new-quote"}]}});});
+ await waitFor(()=>expect(dialog.getByRole("button",{name:"确认切换"})).toBeDisabled());
+ client.clear();
+});
+
+it("keeps like-named models separate, including when filtering and inspecting read-only access",async()=>{
+ const client=prepare(),user=userEvent.setup(),organizationId="platform-model-channel-owner";
+ const channels=["渠道甲","渠道乙"].map((name,i)=>{
+  const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d"+i;
+  const registration={organizationId,connectionId,template:"grsai-responses-v1",name,revision:"1"};
+  const connection={organizationId,connectionId,provider:"grsai",channel:"grsai-responses",region:"global",account:"default",
+   revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
+  const model={model:"gpt-6.2-sol",priceId:"",organizations:i?["org-a"]:[],version:"first",publicationVersion:"first"};
+  return {connection,revision:"first",publication:{connectionId,priceId:"",organizations:[],textModels:[model]},verifiedTextModels:i?[model.model]:[]};
+ });
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.endsWith("/platform-prices")?Response.json({status:"UNCONFIGURED",preview:null,revision:null}):
+  Response.json({organizationId:scope.organizationId,canWrite:false,channels,organizations:["org-a"]})));
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ const filter=await screen.findByRole("searchbox",{name:"搜索型号或渠道"});
+ await user.type(filter,"渠道乙");
+ expect(screen.queryByRole("button",{name:/渠道甲/})).toBeNull();
+ await user.click(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"}));
+ expect(screen.getByRole("region",{name:"型号开放企业"})).toHaveTextContent("企业编号 org-a");
+ expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("已有当前 API Key 的核对记录");
+ expect(screen.queryByRole("button",{name:"调整开放企业"})).toBeNull();
+ await user.clear(filter);
+ await user.click(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道甲"}));
+ expect(screen.getByRole("region",{name:"型号开放企业"})).not.toHaveTextContent("企业编号 org-a");
+ expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("缺少");
+ await user.type(filter,"渠道乙");
+ expect(screen.queryByRole("region",{name:"型号开放企业"})).toBeNull();
+ expect(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"})).toHaveAttribute("aria-pressed","false");
+ client.clear();
+});
+
+it("withdraws all Mini access through the original channel when the price service is unavailable",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"openai-mini-v1",name:"官方渠道",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:a.channel,region:"global",account:"default",
+  revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ let publication={connectionId,priceId:"mini-price",organizations:["org-a"]};
+ const submitted=vi.fn();
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({code:"UNAVAILABLE"},{status:503});
+  if(url.endsWith("/"+connectionId+"/publish")){
+   submitted(JSON.parse(String(init.body)));
+   publication={...publication,organizations:[]};
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"next",result:publication});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"prior",publication}],organizations:["org-b"]});
+ }));
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:a.model+" · 官方渠道"}));
+ expect(await screen.findByText("暂时无法读取参考价。")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"调整开放企业"}));
+ expect(screen.getByRole("checkbox",{name:"企业编号 org-b"})).toBeDisabled();
+ await user.click(screen.getByRole("checkbox",{name:"企业编号 org-a"}));
+ expect(screen.getByText("新增 0 家 · 收回 1 家")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ expect(await screen.findByText("未开放")).toBeVisible();
+ expect(submitted).toHaveBeenCalledExactlyOnceWith({expectedMemberId:"member",expectedRevision:"prior",channel:publication});
+ client.clear();
+});
+
+it("pins a combined copy model even when equal to the default, then restores the changed default",async()=>{
+ const user=userEvent.setup(),client=prepare(),purpose="product.content.combined";
+ let pinned=false,revision="r1";
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   expect(JSON.parse(String(init.body))).toEqual({purpose,expectedMemberId:"member",expectedRevision:revision,
+    ...(pinned?{clear:true,reference:null}:{reference:ref,quote:a.quote})});
+   pinned=!pinned;revision=pinned?"r2":"r3";
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),
+    revision,purpose,reference:pinned?ref:null});
+  }
+  const options=url.endsWith("/options/"+purpose);
+  const currentDefault=revision==="r1"?a:b;
+  const row={purpose,category:"text",current:pinned?a:currentDefault,default:currentDefault,specified:pinned};
+  return Response.json({organizationId:scope.organizationId,view:{revision,rows:options?[row]:[row,{...row,purpose:"product.content.title",specified:false,current:currentDefault}],options:options?[a,b]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
+ const open=async()=>{const button=await screen.findByRole("button",{name:"设置组合生成商品文案"});await waitFor(()=>expect(button).toBeEnabled());await user.click(button);return within(screen.getByRole("dialog"))};
+ const dialog=await open();
+ await user.click(await dialog.findByRole("radio",{name:/^渠道甲/}));
+ await user.click(dialog.getByRole("button",{name:"保存选择"}));
+ expect(await screen.findByText("单独指定")).toBeVisible();
+ const reset=await open();
+ await user.click(await reset.findByRole("radio",{name:/跟随企业设置.*渠道乙/}));
+ await user.click(reset.getByRole("button",{name:"保存选择"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(screen.getAllByText("跟随企业设置")).toHaveLength(2);
+ expect(revision).toBe("r3");
+});
+
+it("retains the withdrawn binding and verifies a lost reset response against the original purpose",async()=>{
+ const user=userEvent.setup(),client=prepare(),purpose="product.content.title";
+ const stale={...a,channel:"UNKNOWN",ready:false,reason:"PLATFORM_ACCESS_WITHDRAWN",quote:undefined};
+ let key="",writes=0,checks=0;
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   key=new Headers(init.headers).get("Idempotency-Key")!;
+   writes++;
+   throw new TypeError("disconnected");
+  }
+  if(url.endsWith("/receipts/"+key)){
+   checks++;
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:key,revision:"r2",
+    purpose:checks===1?"product.content.description":purpose,reference:null});
+  }
+  const row={purpose,category:"text",current:checks===2?undefined:stale,specified:checks!==2};
+  return Response.json({organizationId:scope.organizationId,view:{revision:checks===2?"r2":"r1",rows:[row],options:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const mount=()=>render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
+ const page=mount();
+ expect(await screen.findByText("渠道甲")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"设置生成商品标题"}));
+ const dialog=within(screen.getByRole("dialog"));
+ await user.click(await dialog.findByRole("radio",{name:/跟随企业设置/}));
+ await user.click(dialog.getByRole("button",{name:"保存选择"}));
+ await dialog.findByText(/结果暂未确认/);
+ page.unmount();mount();
+ await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
+ await screen.findByText(/结果暂未确认/);
+ await user.click(screen.getByRole("button",{name:"查询本次结果"}));
+ expect(await screen.findByText("跟随企业设置")).toBeVisible();
+ expect(checks).toBe(2);
+ expect(writes).toBe(1);
+});
+
+it.each([true,false])("stops after a lost receipt and recovers the original key (committed %s)",async committed=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"grsai-responses-v1",name:"测试渠道",revision:"1"};
+ const connection={organizationId,connectionId,provider:"grsai",channel:"grsai-responses",region:"global",account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
+ let revision="NONE";
+ const textModels:{model:string;priceId:string;organizations:string[];version:string;publicationVersion:string}[]=[];
+ const keys:string[]=[];
+ let lostBody="";
+ const publication={connectionId,priceId:"",organizations:[],textModels};
+ const receipt=()=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:keys.at(-1),revision,result:publication});
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({status:"EMPTY",preview:null});
+  if(url.endsWith("/publish")){
+   const key=new Headers(init.headers).get("Idempotency-Key")!;
+   if(keys.length===2){
+    expect(key).toBe(keys[1]);expect(init.body).toBe(lostBody);
+   }else{expect(keys).not.toContain(key);keys.push(key)}
+   const body=JSON.parse(String(init.body));
+   expect(body.expectedRevision).toBe(revision);expect(body.expectedConnectionRevision).toBe("1");
+   expect(body.modelAction).toBe("register");expect(body.capabilityProfile).toBe(registration.template);
+   expect(body.textModel).toEqual({model:keys.length===1?"Test.A":"Test.a",priceId:"",organizations:[]});
+   if(keys.length===2&&!committed&&!lostBody){lostBody=String(init.body);throw Error("offline")}
+   revision="rev-"+keys.length;
+   textModels.push({...body.textModel,version:revision,publicationVersion:revision});
+   if(keys.length===2&&committed)throw Error("lost");
+   return receipt();
+  }
+  if(url.endsWith("/receipts/"+keys.at(-1)))return committed?receipt():Response.json({code:"NOT_FOUND"},{status:404});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,grsaiResponsesRegistration:true,channels:[{connection,revision,publication}],organizations:[]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const mount=()=>render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ const first=mount();
+ await user.click(await screen.findByRole("button",{name:"管理渠道"}));await user.click(await screen.findByRole("button",{name:"测试渠道"}));
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
+ const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
+ await user.type(dialog.getByRole("textbox",{name:"准确型号"}),"Test.A{Enter}Test.A{Enter}Test.a{Enter}Later");
+ await user.click(dialog.getByRole("button",{name:"添加为草稿"}));
+ expect(await dialog.findByText(/Test.a · 结果待核实/)).toBeVisible();expect(dialog.getByText(/Later · 未处理/)).toBeVisible();
+ expect(keys).toHaveLength(2);first.unmount();mount();
+ await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
+ await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.endsWith("/receipts/"+keys[1]))).toBe(true));
+ if(!committed)await user.click(await screen.findByRole("button",{name:"用原请求号重新提交"}));
+ expect(await screen.findByText("已保存。")).toBeVisible();
+ expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(committed?2:3);
+ expect(keys).toHaveLength(2);client.clear();
 });

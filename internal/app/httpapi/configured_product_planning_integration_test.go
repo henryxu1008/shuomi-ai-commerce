@@ -75,6 +75,7 @@ func configureSharedGRSaiPlanning(t *testing.T, settings *ProductAgentDependenci
 	require.NoError(t, err)
 	revision := d.NoRevision
 	for _, price := range prices {
+		revision = fixture.prepareModel(t, connection, revision, price.Model, "register", "product-planning", "project-selling-points")
 		status, raw := fixture.request("publication", connection, uuid.NewString(), struct {
 			qualified.PlatformPublishInput
 			ExpectedMemberID string `json:"expectedMemberId"`

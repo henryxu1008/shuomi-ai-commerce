@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"time"
@@ -110,7 +111,7 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 		response := gin.H{
 			"organizationId": org, "channels": channels, "bindings": bindings, "bindingTemplates": bindingTemplates,
 			"canSave": canSave && manager.CanRegister(), "canRename": manager.CanRegister(), "canAttach": managed != nil, "bindingReadiness": readiness,
-			"modelQueryTargets": m.modelQueryTargets(ctx, id, channels),
+			"providerOperations": m.providerOperations(ctx, id, false), "modelQueryTargets": m.modelQueryTargets(ctx, id, channels),
 		}
 		if ownedImageRegistration {
 			response["grsaiImageRegistration"] = true
@@ -208,12 +209,22 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 				return
 			}
 			command := d.ManagedBindingCommand{OrganizationID: org, ConnectionID: connection, ActorID: actor, RequestKey: key, Input: body.Input}
+			authorize := m.liveMember(c, id, func(ctx context.Context, fresh authidentity.AuthenticatedIdentity) bool {
+				permissions, err := authz.PermissionsInOrganization(ctx, m.authorizer, fresh.UserID, org, fresh.Roles)
+				return err == nil && fresh.TenantID == org && time.Now().Before(fresh.TokenExpiresAt) && slices.Contains(permissions, authz.PermissionWorkbenchChannelsManage)
+			})
 			result, err = writer.WriteManagedBinding(ctx, command, func(template string) error {
+				if !authorize(ctx) {
+					return errModelRouteForbidden
+				}
 				if !managed.Supports(org, template) {
 					return d.ErrNeedsConfiguration
 				}
 				return nil
 			})
+			if body.Input.Action == "attach" && err == nil && !authorize(ctx) {
+				err = d.ErrOutcomeUnknown
+			}
 		} else {
 			result, err = writer.ManagedBindingReceipt(ctx, org, actor, key)
 		}

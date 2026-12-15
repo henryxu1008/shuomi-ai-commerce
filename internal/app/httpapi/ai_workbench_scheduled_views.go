@@ -98,7 +98,7 @@ func (a *aiWorkbenchApplication) validateScheduledProposal(ctx context.Context, 
 	if json.Unmarshal(p.ExecutionModelProfile, &frozen) != nil || agentconfig.IsShortDescriptionPilotPrompt(frozen.PromptVersion) {
 		return "", aiworkbench.ErrUnavailable
 	}
-	current, err := a.agent.selectTitleProfile(ctx, i.TenantID)
+	current, err := a.agent.selectedProfile(ctx, i.TenantID, agentconfig.ContentPurpose(p.ContentSelection))
 	if err != nil {
 		return "", err
 	}

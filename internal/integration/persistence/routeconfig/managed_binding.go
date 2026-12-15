@@ -156,6 +156,9 @@ func (s *Store) WriteManagedBinding(ctx context.Context, cmd d.ManagedBindingCom
 		if err != nil {
 			return zero, d.ErrUnavailable
 		}
+		if !r.Matches(current) {
+			return zero, d.ErrConflict
+		}
 		if err = validateTemplate(r.Template); err != nil {
 			return zero, err
 		}

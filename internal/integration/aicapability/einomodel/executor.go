@@ -176,9 +176,7 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 }
 
 func (r QualifiedRoute) WorkbenchSkillEstimateReady(operation aicapability.Operation, now time.Time) bool {
-	return r.CredentialOwner == credential.PlatformOwner && r.Profile.SupportsWorkbenchSkillEstimate(operation) &&
-		r.TextCapacity.UsesEstimate() && r.TextCapacity.CurrentAt(now) && r.TextCapacity.MatchesProfile(r.Profile) &&
-		r.TextPurposeSpendLimits.MaximumCostMicros > 0
+	return r.CredentialOwner == credential.PlatformOwner && r.TextCapacity.AllowsWorkbenchSkillEstimate(r.Profile, operation, r.TextPurposeSpendLimits, now)
 }
 
 func (r QualifiedRoute) WorkbenchProjectPlanEstimateReady(now time.Time) bool {

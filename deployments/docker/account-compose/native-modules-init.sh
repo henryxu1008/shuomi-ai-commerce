@@ -47,7 +47,7 @@ create_owner reports report_center_owner report_center_runtime
 psql -X -v ON_ERROR_STOP=1 -d postgres -c 'ALTER ROLE agent_customization_owner NOLOGIN; ALTER ROLE report_center_owner NOLOGIN;'
 NOTIFICATION_CENTER_SCHEMA_DSN="host=127.0.0.1 port=5433 user=notification_center_owner password=$(cat /state/notification_center-owner-password) dbname=notification_center sslmode=disable" notification-center-schema-init --runtime-role notification_center_runtime
 AGENT_CUSTOMIZATION_SCHEMA_DSN="host=127.0.0.1 port=5433 user=business_cluster_admin password=$PGPASSWORD dbname=agent_customization sslmode=disable" agent-customization-schema-init --runtime-role agent_customization_runtime
-PROJECT_CENTER_SCHEMA_DSN="host=127.0.0.1 port=5433 user=ai_projects_owner password=$(cat /state/ai_projects-owner-password) dbname=ai_projects sslmode=disable" project-center-schema-init --runtime-role ai_projects_runtime
+PROJECT_CENTER_SCHEMA_DSN="host=127.0.0.1 port=5433 user=ai_projects_owner password=$(cat /state/ai_projects-owner-password) dbname=ai_projects sslmode=disable" project-center-schema-init --runtime-role ai_projects_runtime --expected-database ai_projects --expected-owner ai_projects_owner --expected-server-address 127.0.0.1 --expected-server-port 5433
 printf 'host=127.0.0.1 port=5433 user=business_cluster_admin password=%s dbname=reports sslmode=disable\n' "$PGPASSWORD" > /state/reports-owner-dsn
 report-center-schema-init -dsn-file /state/reports-owner-dsn -confirm-database reports -install-empty-schema
 

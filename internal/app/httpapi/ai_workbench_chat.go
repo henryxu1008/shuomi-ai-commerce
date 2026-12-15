@@ -261,8 +261,8 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		if verificationConfirmationOnly {
 			page["contentVerificationConfirmationOnly"] = true
 		}
-		if contentAvailability.general {
-			page["directProductContentAvailable"] = true
+		if len(contentAvailability.purposes) > 0 {
+			page["directProductContentPurposes"] = contentAvailability.purposes
 		}
 		if contentAvailability.sellingPoints {
 			page["nativeSellingPointsAvailable"] = true

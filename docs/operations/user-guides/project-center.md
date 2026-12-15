@@ -11,8 +11,10 @@
 在获准的新安装数据库内由管理员预建 `ai_projects_runtime` 登录角色（NOSUPERUSER、NOCREATEDB、NOCREATEROLE、NOREPLICATION、NOBYPASSRLS，无角色继承或其他业务表权限）。管理员设置私密 `PROJECT_CENTER_SCHEMA_DSN` 环境变量，运行：
 
 ```powershell
-go run ./cmd/project-center-schema-init --runtime-role ai_projects_runtime
+go run ./cmd/project-center-schema-init --runtime-role ai_projects_runtime --expected-database ai_projects --expected-owner ai_projects_owner --expected-server-address 127.0.0.1 --expected-server-port 5433
 ```
+
+示例参数须对应已批准的实际服务端地址、端口、专用新库和登录 owner。运行角色仅获该库 CONNECT，禁止建库内对象或临时表，预先移除 PUBLIC 的数据库权限。
 
 初始化只安装项目 owner schema 与最小权限，不创建项目、模板、身份或其他业务数据。应用启动不执行 DDL。现存实例变更需要对应环境 owner 的单独授权。
 

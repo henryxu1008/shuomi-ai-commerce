@@ -40,6 +40,8 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 	}
 }
 
+const combinedOnlyFixture = "TestUnifiedSavedProductContentHTTP/fixed/japanese"
+
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
 func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
@@ -69,6 +71,7 @@ func TestUnifiedSavedProductContentHTTPLegacyQualification(t *testing.T) {
 func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
 	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, titleListing *titleToShopifyFixture) {
 	t.Helper()
+	onlyCombined := t.Name() == combinedOnlyFixture
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
 	if strings.HasPrefix(testCase, "normal-confirmed-v9") {
 		checkConfirmedChatV9(t, ctx, db, app, server, projectChat, selected, calls, planningCalls)
@@ -135,7 +138,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				require.Equal(t, status, code, string(raw))
 				return raw
 			}
-			var page struct{ DirectProductContentAvailable bool }
+			var page struct{ DirectProductContentPurposes []string }
 			require.NoError(t, json.Unmarshal(get("GET", path, "", "", http.StatusOK), &page))
 			before, planningBefore := calls.Load(), planningCalls.Load()
 			ledgerBefore := snapshotOwnedChannelPointLedger(t, db)
@@ -146,14 +149,19 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				legacy := agentconfig.ScopedContentProfileForPrompt(base, agentconfig.BailianProjectTwoShortSellingPointsPromptVersion)
 				require.NoError(t, legacy.Validate())
 				require.Equal(t, aicapability.BailianProjectTwoShortSellingPointsPolicy, legacy.AdapterPolicyVersion)
-				require.False(t, page.DirectProductContentAvailable)
+				require.Empty(t, page.DirectProductContentPurposes)
 				get("POST", path+"/messages", messageKey, string(body), http.StatusServiceUnavailable)
 				require.Equal(t, before, calls.Load())
 				require.Equal(t, planningBefore, planningCalls.Load())
 				require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
 				return
 			}
-			require.True(t, page.DirectProductContentAvailable)
+			require.Contains(t, page.DirectProductContentPurposes, agentconfig.ContentPurpose(exact))
+			if onlyCombined {
+				require.Equal(t, []string{aicapability.ContentCombined}, page.DirectProductContentPurposes)
+			} else if testCase == "japanese" {
+				require.ElementsMatch(t, []string{aicapability.ContentTitle, aicapability.ContentDescription, aicapability.ContentSellingPoints, aicapability.ContentSEO, aicapability.ContentCombined}, page.DirectProductContentPurposes)
+			}
 			var plan struct {
 				ProposalID string
 				Proposal   workbenchProposalCard
@@ -651,7 +659,7 @@ func checkNormalConfirmedEvidenceHTTP(t *testing.T, ctx context.Context, db *gor
 	member, ok, err := app.store.ProjectStepForConversation(ctx, scope, projectChat)
 	require.NoError(t, err)
 	require.True(t, ok)
-	base, capacity, err := app.agent.directContentRoute(ctx, scope.OrganizationID)
+	base, capacity, err := app.agent.directContentRoute(ctx, scope.OrganizationID, "")
 	require.NoError(t, err)
 	require.True(t, capacity.UsesEstimate())
 	exact := reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, SellingPoints: true, SellingPointsCount: 5}
@@ -879,7 +887,7 @@ func checkRetiredContentQuote(t *testing.T, ctx context.Context, db *gorm.DB, ap
 	require.NoError(t, quote.Validate())
 	platform := app.agent.config.PlatformChannels
 	platform.IndependentContentQuote = quote
-	base, capacity, err := app.agent.directContentRoute(ctx, scope.OrganizationID)
+	base, capacity, err := app.agent.directContentRoute(ctx, scope.OrganizationID, "")
 	require.NoError(t, err)
 	legacy, err := platform.PreviewIndependentBailianContent(ctx, base, capacity)
 	require.NoError(t, err)

@@ -19,15 +19,34 @@ import (
 // SharedCatalog resolves admission metadata and published official price facts.
 // It neither reads keys nor owns a second current selection or resource balance.
 type SharedCatalog struct {
-	Platform    *PlatformChannels
-	Managed     *ManagedDefinitions
-	Catalog     *Catalog
-	Credentials d.CredentialReader
-	Prices      *d.PlatformPricesService
-	Now         func() time.Time
+	ContentTitleOnly bool
+	PurposeEnabled   func(string, aicapability.Operation) bool
+	Platform         *PlatformChannels
+	Managed          *ManagedDefinitions
+	Catalog          *Catalog
+	Credentials      d.CredentialReader
+	Prices           *d.PlatformPricesService
+	Now              func() time.Time
 	// ImagePurposeAccess must prove both current publications are open to this tenant.
 	// The common platform defaults alone do not grant an explicit model choice.
 	ImagePurposeAccess func(context.Context, string, d.ModelBindingReference, d.ModelBindingReference) error
+}
+
+func (c *SharedCatalog) PurposeAllowed(_ string, p string) bool {
+	return !c.ContentTitleOnly || aicapability.PurposeOperation(p) != aicapability.OperationProductContentDecision || p == aicapability.ContentTitle
+}
+func (c *SharedCatalog) ModelOperations(org string) []aicapability.Operation {
+	var ops []aicapability.Operation
+	if c == nil || c.Catalog == nil || c.PurposeEnabled == nil {
+		return nil
+	}
+	for _, sc := range c.Catalog.Scopes(org) {
+		op := aicapability.Operation(sc.Capability)
+		if len(aicapability.OperationPurposes(op)) != 0 && c.PurposeEnabled(org, op) {
+			ops = append(ops, op)
+		}
+	}
+	return ops
 }
 
 func (c *SharedCatalog) now() time.Time {
@@ -700,6 +719,10 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 		}
 		q, digest, err = service.ReadProductImagePlanning(ctx, key.OrganizationID)
+	} else if service, ok := r.Service.(interface {
+		ReadModelPurpose(context.Context, string, aicapability.Operation, string) (d.ModelQualification, string, error)
+	}); ok {
+		q, digest, err = service.ReadModelPurpose(ctx, key.OrganizationID, key.Operation, key.ModelPurpose)
 	} else if service, ok := r.Service.(interface {
 		ReadProjectPlan(context.Context, string) (d.ModelQualification, string, error)
 	}); ok && key.Operation == aicapability.OperationAIWorkbenchProjectPlan {

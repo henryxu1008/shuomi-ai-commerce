@@ -76,7 +76,8 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	}
 	a.titleRoutes = routes
 	a.selectTitleProfile = func(ctx context.Context, org string) (aicapability.ModelProfile, error) {
-		route, err := routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision})
+		purpose, _ := ctx.Value(contentProfilePurpose{}).(string)
+		route, err := routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision, ModelPurpose: purpose})
 		return route.Profile, err
 	}
 	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: func(ctx context.Context, input aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
@@ -121,7 +122,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		return nil
 	}}
 	model, err := texteino.NewContentAgentTextModel(executor, a.configuration, a.selectTitleProfile, func(ctx context.Context, org string) texteino.TextRouteReadiness {
-		return texteino.TextRouteReadiness(routes.Readiness(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision}))
+		return texteino.TextRouteReadiness(a.contentReadiness(ctx, org))
 	}, contentagent.ModelTools(), a.freshIdentity, contexts...)
 	if err != nil {
 		return nil, err
@@ -138,6 +139,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 	}
 	model.WithWorkbenchContext(a.readContentWorkbenchContext)
 	model.WithProjectSellingPointsProfile(a.projectSellingPointsProfile)
+	model.WithContentPurposeProfile(a.selectedProfile)
 	model.WithDynamicTextPoints(a.availableAgentModelPoints)
 	a.model = model
 	a.reviews.WithWorkbenchAccess(a.authorizeWorkbenchReview)
@@ -278,17 +280,31 @@ func (a *productAgentApplication) projectSellingPointsProfile(ctx context.Contex
 		return aicapability.ModelProfile{}, agent.ErrUnavailable
 	}
 	route, err := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org,
-		Operation: aicapability.OperationProductContentDecision, Profile: aicapability.ModelProfile{
+		Operation: aicapability.OperationProductContentDecision, ModelPurpose: aicapability.ContentSellingPoints, Profile: aicapability.ModelProfile{
 			PromptVersion: prompt, OutputSchemaVersion: aicapability.ProjectSellingPointsContentSchemaVersion,
 		}})
 	return route.Profile, err
 }
 
-func (a *productAgentApplication) currentWorkbenchExecutionProfile(ctx context.Context, org, prompt string, ref agent.WorkbenchContextRef) (aicapability.ModelProfile, error) {
+// The shared agent profile callback also serves non-content agents. Only the
+// content resolver consumes this server-derived business selection.
+type contentProfilePurpose struct{}
+
+func (a *productAgentApplication) selectedProfile(ctx context.Context, org, purpose string) (aicapability.ModelProfile, error) {
+	if purpose != "" {
+		if aicapability.PurposeOperation(purpose) != aicapability.OperationProductContentDecision {
+			return aicapability.ModelProfile{}, agent.ErrUnavailable
+		}
+		ctx = context.WithValue(ctx, contentProfilePurpose{}, purpose)
+	}
+	return a.selectTitleProfile(ctx, org)
+}
+
+func (a *productAgentApplication) currentWorkbenchExecutionProfile(ctx context.Context, org, prompt string, ref agent.WorkbenchContextRef, purpose string) (aicapability.ModelProfile, error) {
 	if aicapability.IsProjectSellingPointsContentPrompt(prompt) {
 		return a.projectSellingPointsProfile(ctx, org, prompt)
 	}
-	profile, err := a.selectTitleProfile(ctx, org)
+	profile, err := a.selectedProfile(ctx, org, purpose)
 	if !ref.Absent() {
 		profile = agentconfig.ScopedContentProfileForPrompt(profile, prompt)
 	}
@@ -306,4 +322,22 @@ func (a *productAgentApplication) workbenchContentRuntime(request agent.Request)
 		return a.bailianContentPreRead
 	}
 	return a.runtime
+}
+
+// This is only the entry hint. Each proposal and send resolves the selected fields again.
+func (a *productAgentApplication) contentReadiness(ctx context.Context, org string) governed.RouteReadiness {
+	status := governed.RouteNeedsConfiguration
+	for _, purpose := range aicapability.OperationPurposes(aicapability.OperationProductContentDecision) {
+		if a.config.ContentTitleOnly && purpose != aicapability.ContentTitle {
+			continue
+		}
+		current := a.titleRoutes.Readiness(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision, ModelPurpose: purpose})
+		if current == governed.RouteAvailable {
+			return current
+		}
+		if current == governed.RouteUnavailable {
+			status = current
+		}
+	}
+	return status
 }

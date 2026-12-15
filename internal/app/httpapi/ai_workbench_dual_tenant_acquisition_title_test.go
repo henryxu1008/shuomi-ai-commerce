@@ -229,7 +229,7 @@ func testDualTenantTitleDefault(t *testing.T, ctx context.Context, f *acquisitio
 		path := workbenchChatBase + "/" + opened.Conversation.ID
 		page := dualTitleHTTP(t, server, owner, "GET", path, "", "", 200)
 		require.Contains(t, string(page), "\"nativeAcquisitionTitleAvailable\":true")
-		require.NotContains(t, string(page), "\"directProductContentAvailable\":true")
+		require.NotContains(t, string(page), "\"directProductContentPurposes\"")
 		return path
 	}
 	chatB, chatA := open(ownerB), open(ownerA)

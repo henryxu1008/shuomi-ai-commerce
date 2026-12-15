@@ -54,12 +54,12 @@ func (p *workbenchPlanner) checkStrictProductPlanningDispatch(ctx context.Contex
 	return nil
 }
 
-func (a *productAgentApplication) dynamicContentCapacity(ctx context.Context, org string, profile aicapability.ModelProfile) (aicapability.TextCapacityEvidence, error) {
+func (a *productAgentApplication) dynamicContentCapacity(ctx context.Context, org string, profile aicapability.ModelProfile, purpose string) (aicapability.TextCapacityEvidence, error) {
 	if a.titleRoutes == nil {
 		return aicapability.TextCapacityEvidence{}, aicapability.ErrTextCapacityUnknown
 	}
 	route, err := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{
-		OrganizationID: org, Operation: aicapability.OperationProductContentDecision, Profile: profile,
+		OrganizationID: org, Operation: aicapability.OperationProductContentDecision, ModelPurpose: purpose, Profile: profile,
 	})
 	if err != nil {
 		return aicapability.TextCapacityEvidence{}, err
@@ -87,11 +87,11 @@ func (a *productAgentApplication) previewDynamicContentBudget(ctx context.Contex
 	return texteino.ContentTextBudget(capacity, limits, agent.Usage{}, points, selection)
 }
 
-func (p *workbenchPlanner) dynamicPlanningBudget(ctx context.Context, identity agent.ExecutionIdentity, route governed.QualifiedRoute, executionProfile aicapability.ModelProfile) (aicapability.TextBudgetRequest, error) {
+func (p *workbenchPlanner) dynamicPlanningBudget(ctx context.Context, identity agent.ExecutionIdentity, route governed.QualifiedRoute, executionProfile aicapability.ModelProfile, purpose string) (aicapability.TextBudgetRequest, error) {
 	if !route.TextCapacity.CurrentAt(time.Now()) || !route.TextCapacity.MatchesProfile(route.Profile) {
 		return aicapability.TextBudgetRequest{}, aicapability.ErrTextCapacityUnknown
 	}
-	if _, err := p.agent.dynamicContentCapacity(ctx, identity.OrganizationID, executionProfile); err != nil {
+	if _, err := p.agent.dynamicContentCapacity(ctx, identity.OrganizationID, executionProfile, purpose); err != nil {
 		return aicapability.TextBudgetRequest{}, err
 	}
 	cost, err := route.Profile.MaximumCost()

@@ -497,10 +497,10 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 				card.ExecutionProfileReady = card.ExecutionAuthorized && a.contentVerificationProposalReady(ctx, p, model)
 			}
 		} else if pilotErr == nil && a.agent.selectTitleProfile != nil && i.TenantID == p.Scope.OrganizationID && i.UserID == p.Scope.ActorID {
-			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef)
+			current, currentErr := a.agent.currentWorkbenchExecutionProfile(ctx, p.Scope.OrganizationID, profile.PromptVersion, p.WorkbenchContextRef, agentconfig.ContentPurpose(p.ContentSelection))
 			card.ExecutionProfileReady = currentErr == nil && current.Validate() == nil && current == profile
 			if card.ExecutionProfileReady && model.Capacity != (aicapability.TextCapacityEvidence{}) {
-				capacity, err := a.agent.dynamicContentCapacity(ctx, p.Scope.OrganizationID, profile)
+				capacity, err := a.agent.dynamicContentCapacity(ctx, p.Scope.OrganizationID, profile, agentconfig.ContentPurpose(p.ContentSelection))
 				card.ExecutionProfileReady = err == nil && capacity == model.Capacity
 			}
 			if aicapability.IsProjectSellingPointsContentPrompt(profile.PromptVersion) && len(card.UserRequirements) == 0 {
@@ -728,7 +728,7 @@ func (m aiWorkbenchModule) ExecutionKind() string {
 }
 func (m aiWorkbenchModule) ExecutionReadiness(ctx context.Context, org string) string {
 	if m.ExecutionKind() == aiworkbench.ContentTaskKind && m.application.agent.titleRoutes != nil {
-		return string(m.application.agent.titleRoutes.Readiness(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision}))
+		return string(m.application.agent.contentReadiness(ctx, org))
 	}
 	return m.TitleReadiness(ctx, org)
 }

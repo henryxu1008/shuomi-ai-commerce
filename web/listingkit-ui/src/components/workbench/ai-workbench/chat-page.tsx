@@ -676,10 +676,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     newest?.scopeUnavailable ? <ConsoleState kind="unavailable" title="工作范围暂不可读"><Button variant="outline" onClick={() => void detail.refetch()}>重新读取</Button></ConsoleState> :
     messageRecoveryError ? <ConsoleState kind="error" title="消息恢复不可用">{messageRecoveryError}</ConsoleState> : null;
   const canDisplayConversation = !conversationProblem;
-  const directContentAvailable = canUse && contentTasks && newest?.directProductContentAvailable === true;
+  const directPurposes = newest?.directProductContentPurposes ?? [];
+  const directContentAvailable = canUse && contentTasks && directPurposes.length > 0;
+  const selectedFields = [parameters.title, parameters.description, parameters.sellingPoints, parameters.seoKeywords].filter(Boolean).length;
+  const directPurpose = selectedFields > 1 ? "product.content.combined" :
+    parameters.title ? "product.content.title" : parameters.description ? "product.content.description" :
+    parameters.sellingPoints ? "product.content.selling_points" : "product.content.seo_keywords";
   const canExecuteProject = projectAvailable && contentTasks && execution.permissions.includes("workbench.project.read") &&
     (directContentAvailable || canPlan && execution.aiWorkbenchExecutionReadiness === "AVAILABLE");
-  const explicitOwnContent = directContentAvailable && subject?.kind === "own_product" &&
+  const explicitOwnContent = directContentAvailable && selectedFields > 0 && directPurposes.includes(directPurpose) && subject?.kind === "own_product" &&
     (current?.businessScope?.kind === "general" || projectTask) &&
     !templateId && !knowledgeBaseId;
   const explicitContentWithoutSellingPoints = explicitOwnContent && !parameters.sellingPoints &&
