@@ -3646,6 +3646,7 @@ it("drops the read-only excerpt on blur and keeps it hidden after access is with
   let revoked=false;
   const again=Promise.withResolvers<typeof page>();
   fixture.request.mockImplementation(async({route})=>{
+    if(route==="image-question-readiness")return {available:false};
     if(route!=="conversation-read")throw new Error("unexpected task read");
     if(revoked)return again.promise;
     return {...page,contentReviewLinks:[{assistantMessageId,proposalId:operationId,taskId:"22222222-2222-4222-8222-222222222222",
@@ -3663,5 +3664,7 @@ it("drops the read-only excerpt on blur and keeps it hidden after access is with
   await act(async()=>again.resolve(page));
   await waitFor(()=>expect(screen.queryByRole("button",{name:"查看商品建议"})).toBeNull());
   expect(screen.queryByText(excerpt)).toBeNull();
-  expect(fixture.request.mock.calls.every(([r])=>r.route==="conversation-read")).toBe(true);
+  const reads=fixture.request.mock.calls.map(([r])=>r);
+  expect(reads.every(r=>r.method==="GET" && ["conversation-read","image-question-readiness"].includes(r.route))).toBe(true);
+  expect(reads.filter(r=>r.route==="conversation-read")).toHaveLength(2);
 });
