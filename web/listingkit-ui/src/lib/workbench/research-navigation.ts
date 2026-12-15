@@ -1,4 +1,5 @@
 import { researchAnalysisInput } from "@/lib/contracts/research-analysis";
+import { readResearchSample } from "./research-sample";
 
 export type ResearchCenter = "research" | "selection";
 export const researchWorkflows = [
@@ -59,7 +60,7 @@ export function researchNavigationHref(href: string, location?: ResearchLocation
     const samples = location.query.getAll("sample");
     if (samples.length === 1 && samples[0].length <= 16384) {
       try {
-        if (researchAnalysisInput.safeParse({ candidates: JSON.parse(samples[0]) }).success) query.set("sample", samples[0]);
+        if (readResearchSample(samples[0]) || researchAnalysisInput.safeParse({ candidates: JSON.parse(samples[0]) }).success) query.set("sample", samples[0]);
       } catch { /* Invalid selection never becomes navigation context. */ }
     }
     const after = location.query.getAll("candidateAfter");
