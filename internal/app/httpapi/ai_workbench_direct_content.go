@@ -20,7 +20,11 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		input.BudgetVersion != "" && input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
 		return nil, aiworkbench.ErrInvalid
 	}
-	if !p.workbench.store.CanPrepareDirectContent(ctx) {
+	canPrepare := p.workbench.store.CanPrepareDirectContent
+	if binding.ContextKind == "acquisition" {
+		canPrepare = p.workbench.store.CanPrepareTitleHistory
+	}
+	if !canPrepare(ctx) {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	a := p.agent
@@ -224,7 +228,7 @@ func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Co
 	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
 		a.agent.nativeWorkbenchTitle != nil && a.agent.formalTitleSelected(actor.OrganizationID) {
 		_, _, err := a.agent.currentFormalTitle(ctx, actor.OrganizationID)
-		ready.acquisitionTitle = err == nil
+		ready.acquisitionTitle = err == nil && a.store.CanPrepareTitleHistory(ctx)
 	}
 	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
 		a.agent.nativeWorkbenchTitle != nil && a.agent.platformTextDescriptionSelected(actor.OrganizationID) {

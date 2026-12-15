@@ -1429,6 +1429,11 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 			if !command.MatchesDirectContentProposal(p) {
 				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 			}
+			if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion {
+				if _, err := x.workbench.contentWorkbenchModelInput(ctx, command); err != nil {
+					return aiworkbench.PreparedTask{}, err
+				}
+			}
 			return x.prepareTask(ctx, p, key, true, false)
 		}
 	}

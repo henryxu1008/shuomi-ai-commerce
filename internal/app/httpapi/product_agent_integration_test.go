@@ -210,7 +210,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
 	nativeBailianDiagnostics := strings.HasPrefix(t.Name(), "TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger")
 	nativeBailianTitle := nativeBailianDiagnostics || t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger" || usesFormalAcquisitionTitleFixture(t)
-	nativeTitle := nativeBailianTitle || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
+	titleHistory := contentFixture != nil && contentFixture.titleHistory != nil
+	nativeTitle := nativeBailianTitle || titleHistory || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
 	nativeSellingPoints := strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/")
 	nativeDescription := strings.HasPrefix(t.Name(), "TestNativeDescriptionUsesWorkbenchAndDirectLedger/")
 	managedRuntime := mode == "full runtime content flow chat managed-mini" || managedCompatible || platformRuntime
@@ -254,6 +255,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	qwenDaily := nativeBailianTitle || mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
+	if titleHistory {
+		contentFixture.titleHistory.seed(t, f)
+	}
 	if usesDualTenantPlatformTextFixture(t) {
 		f.grants.orgByActor = map[string]string{"admin": "B", "admin2": "A"}
 	}
@@ -394,6 +398,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				require.Contains(t, string(raw), "Draft only the English title of the exact saved product", "this isolated Chat entry must never fall back to the legacy planner or executor")
 				calls.Add(1)
 				require.Contains(t, string(raw), "inspect_product_source")
+				if titleHistory {
+					contentFixture.titleHistory.requests <- raw
+				}
 				replyNativeTitleFixture(t, w, raw)
 				return
 			}
@@ -986,7 +993,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if isSharedSellingPointsAcceptance(t) {
 		settings.TextTransport = sharedSellingPointsFixtureTransport(t, &calls)
 	}
-	if contentFixture != nil {
+	if contentFixture != nil && !titleHistory {
 		settings.TextTransport = contentFixture.transport(t, &calls)
 	}
 	if nativeSellingPoints {

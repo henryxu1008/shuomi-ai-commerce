@@ -16,6 +16,25 @@ type ProductTaskContext struct {
 	ConfirmedSellingPointEvidence *contentagent.ConfirmedSellingPointEvidence `json:"-"`
 }
 
+// TitleHistoryDigest includes message identities and roles, not timestamps or
+// presentation fields. Only user text is later projected to the model.
+func TitleHistoryDigest(selection *TaskSelection, history []Message) string {
+	type turn struct {
+		ID       string
+		Sequence uint64
+		Author   MessageAuthor
+		Content  string
+	}
+	turns := make([]turn, len(history))
+	for i, m := range history {
+		turns[i] = turn{m.ID, m.Sequence, m.Author, m.Content}
+	}
+	return scopeDigest(struct {
+		Selection *TaskSelection
+		Turns     []turn
+	}{selection, turns})
+}
+
 // ProductTaskInput projects user text from the caller's authorized history window.
 func (f FrozenScope) ProductTaskInput(history []Message) ProductTaskContext {
 	input := ProductTaskContext{ScopeModelInput: f.EffectiveModelInput()}
@@ -55,6 +74,10 @@ func (c PlanningCommand) ProductTaskContext(history []Message) (ProductTaskConte
 		if message.Author != AuthorUser && message.Author != AuthorAssistant {
 			return ProductTaskContext{}, ErrUnavailable
 		}
+	}
+	if c.WorkScope.DirectContentVersion == DirectTitleVersion &&
+		(!c.DirectContentAccepted() || c.FrozenScope.TitleHistoryDigest != TitleHistoryDigest(c.WorkScope.TaskSelection, history)) {
+		return ProductTaskContext{}, ErrUnavailable
 	}
 	return c.FrozenScope.ProductTaskInput(history), nil
 }

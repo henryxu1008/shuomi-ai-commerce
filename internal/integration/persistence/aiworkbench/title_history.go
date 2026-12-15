@@ -1,0 +1,164 @@
+package aiworkbenchpersistence
+
+import (
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"gorm.io/gorm"
+)
+
+// titleHistory is called under the conversation lock before append, and on the
+// exact frozen interval on read. Each eligible predecessor already committed its
+// start, so an incomplete query cannot turn a suffix into a new first turn.
+func titleHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member string, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
+	end := len(history) - 1
+	if end < 0 || history[end].Author != aiworkbench.AuthorUser {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	scope, chat := target.Scope, target.ConversationID
+	if !frozen && history[end].Sequence > 1 && (end == 0 || history[end-1].Sequence+1 != history[end].Sequence) {
+		// An intake is intentionally absent from historyPrefix. A missing row is not a boundary.
+		var count int64
+		err := db.Model(&messageRow{}).Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND sequence=? AND message_kind=?",
+			scope.OrganizationID, scope.ActorID, chat, history[end].Sequence-1, aiworkbench.OwnIntakeMessageKind).Count(&count).Error
+		if err != nil || count != 1 {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		return history[end:], nil
+	}
+	if end == 0 {
+		return history[end:], nil
+	}
+	if previous := history[end-1]; previous.Author == aiworkbench.AuthorUser {
+		// An in-flight ordinary turn can legitimately have no reply yet. Do
+		// not accept a mislabelled title reply as such a boundary.
+		var count int64
+		if frozen || db.Model(&commandRow{}).Where(
+			"organization_id=? AND actor_id=? AND conversation_id=? AND user_message_id=? AND source_sequence=? AND assistant_message_id IS NULL",
+			scope.OrganizationID, scope.ActorID, chat, previous.ID, previous.Sequence).Count(&count).Error != nil || count != 1 {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		return history[end:], nil
+	}
+
+	byReply, byID, err := titleHistoryReceipts(db, scope, chat, history[:end])
+	if err != nil {
+		return nil, err
+	}
+
+	selected := target.Selection()
+	start := end
+	var first uint64
+	for start > 0 {
+		answer := history[start-1]
+		if answer.Author != aiworkbench.AuthorAssistant || answer.Sequence+1 != history[start].Sequence {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		r, ok := byReply[answer.ID]
+		if !ok || r.Operation != messageOperation && r.Operation != routeOperation && r.Operation != explicitOverviewOperation {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		if r.Operation != messageOperation {
+			break
+		}
+		c, err := checkedMessageCommand(r)
+		if err != nil {
+			return nil, err
+		}
+		if c.WorkScope.DirectContentVersion != aiworkbench.DirectTitleVersion {
+			break
+		}
+		row, ok := byID[c.ProposalID]
+		if !ok || !validDigest(row.Digest) || proposalDigest(row) != row.Digest {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		p := proposal(row)
+		if !c.MatchesDirectContentProposal(p) || !p.UsesNativeTitleExecution() || c.SourceSequence+1 != answer.Sequence {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		if c.MemberID != member || selected == nil || *c.WorkScope.TaskSelection != *selected {
+			break
+		}
+		if p.ProductKey != target.ProductKey || p.TargetPlatform != target.TargetPlatform {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		if first == 0 {
+			first = c.WorkScope.HistoryStartSequence
+		}
+		if c.WorkScope.HistoryStartSequence != first {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		if first < history[0].Sequence {
+			// Report a size limit only for a complete range that the prefix
+			// query could not fit. A missing record is a broken reference.
+			var count int64
+			err := db.Model(&messageRow{}).Where(
+				"organization_id=? AND owner_user_id=? AND conversation_id=? AND sequence>=? AND sequence<? AND message_kind=?",
+				scope.OrganizationID, scope.ActorID, chat, first, history[end].Sequence, "TEXT").Count(&count).Error
+			if err != nil || uint64(count) != history[end].Sequence-first {
+				return nil, aiworkbench.ErrUnavailable
+			}
+			return nil, agent.ErrContentInputLimit
+		}
+		if start < 2 {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		user := history[start-2]
+		if user.ID != c.UserMessageID || user.Author != aiworkbench.AuthorUser || user.Sequence != c.SourceSequence {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		start -= 2
+		if user.Sequence == first {
+			break
+		}
+	}
+	if first != 0 && history[start].Sequence != first || frozen && start != 0 {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	if first != 0 && !frozen {
+		// The last receipt seals all previous user turns and intervening replies.
+		prior := command(byReply[history[end-1].ID])
+		if _, err := prior.ProductTaskContext(history[start : end-1]); err != nil {
+			return nil, err
+		}
+	}
+	return history[start:], nil
+}
+
+// Read candidate pairs in two bounded queries using the original command and
+// proposal owner filters. Only the contiguous matching tail is eligible.
+func titleHistoryReceipts(db *gorm.DB, scope aiworkbench.Scope, chat string, history []aiworkbench.Message) (map[string]commandRow, map[string]proposalRow, error) {
+	var ids []string
+	for _, m := range history {
+		if m.Author == aiworkbench.AuthorAssistant {
+			ids = append(ids, m.ID)
+		}
+	}
+	var rows []commandRow
+	if err := db.Where("organization_id=? AND actor_id=? AND conversation_id=? AND assistant_message_id IN ?",
+		scope.OrganizationID, scope.ActorID, chat, ids).Find(&rows).Error; err != nil {
+		return nil, nil, err
+	}
+	byReply, err := commandsByAssistant(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	var proposals []string
+	for _, r := range rows {
+		if r.Operation == messageOperation && r.ProposalID != nil {
+			proposals = append(proposals, *r.ProposalID)
+		}
+	}
+	if len(proposals) == 0 {
+		return byReply, nil, nil
+	}
+	var records []proposalRow
+	if err := db.Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND id IN ?",
+		scope.OrganizationID, scope.ActorID, chat, proposals).Find(&records).Error; err != nil {
+		return nil, nil, err
+	}
+	byID := make(map[string]proposalRow, len(records))
+	for _, p := range records {
+		byID[p.ID] = p
+	}
+	return byReply, byID, nil
+}

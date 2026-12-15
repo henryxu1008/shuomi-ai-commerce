@@ -349,7 +349,7 @@ func (p *workbenchPlanner) acceptNativeContent(ctx context.Context, frozen *aiwo
 	if err != nil {
 		return nil, err
 	}
-	goal := "按已选商品资料生成待审核的英文标题。"
+	goal := "按已选商品资料生成待审核的美式英文标题（en-US）。依次阅读用户要求，保留仍有效的限制，以后续更正或撤销为准。若仍有冲突，请说明需要澄清之处。"
 	assistantText := "已准备好英文标题方案。确认后生成标题，结果会先交给你审核。"
 	switch {
 	case selection.SellingPointsOnly():
