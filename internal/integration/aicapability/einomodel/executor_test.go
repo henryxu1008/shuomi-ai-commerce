@@ -475,6 +475,7 @@ func TestOwnedTextNeverReservesAndKeepsObservedUsage(t *testing.T) {
 				InvocationID: "owned-test", System: "system", Prompt: "prompt", Profile: profile, ChatTextSkill: tc.chatTextSkill}
 			if tc.plainReply {
 				input.ChatPlainReply = true
+				input.PlainHistory = []aicapability.PlainReplyTurn{{User: "original", Assistant: "prior reply"}}
 				input.Profile.PromptVersion = aicapability.PlainReplyPrompt
 				input.Profile.OutputSchemaVersion = aicapability.PlainReplyOutput
 				profile = input.Profile
@@ -518,6 +519,17 @@ func TestOwnedTextNeverReservesAndKeepsObservedUsage(t *testing.T) {
 					_, _ = fmt.Fprintf(r, `{"id":"fake","model":"%s","choices":%s,%s}`, model, tc.choices, tc.usage)
 					return r.Result(), nil
 				}),
+			}
+			if tc.plainReply {
+				changed := input
+				changed.PlainHistory = []aicapability.PlainReplyTurn{{User: "other", Assistant: "prior reply"}}
+				other, err := aicapability.QuoteText(changed)
+				require.NoError(t, err)
+				require.NotEqual(t, quote.InputHash, other.InputHash)
+				require.NotEqual(t, textRecord(input, quote, time.Time{}).PromptHash, textRecord(changed, other, time.Time{}).PromptHash)
+				_, err = executor.Generate(context.Background(), changed, quote, nil)
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, sends)
 			}
 			_, err = executor.Generate(context.Background(), input, quote, nil)
 			if tc.wantError == nil {

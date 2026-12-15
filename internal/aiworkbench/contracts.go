@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
@@ -101,7 +102,7 @@ func (m Message) HistorySequence() uint64 {
 const (
 	OriginalPlainReplyVersion = "chat-plain-reply-v1"
 	PlainReplyVersion         = "chat-plain-reply-v2"
-	PlainReplyPairs           = 6
+	PlainReplyPairs           = aicapability.PlainReplyHistoryLimit
 )
 
 type MessageInput struct {

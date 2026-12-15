@@ -170,6 +170,7 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 type GuardConfig struct {
 	operation            aicapability.Operation
 	decisionFormat       string
+	plainMessages        []aicapability.PlainReplyMessage
 	estimatedSettlement  bool
 	directSettlement     bool
 	ProductPlanning      bool
@@ -638,8 +639,8 @@ func officialMiniPolicy(policy string) bool {
 }
 
 func (cfg GuardConfig) validDecisionFormat() bool {
-	if cfg.operation == aicapability.OperationAIWorkbenchChatPlan && cfg.decisionFormat == aicapability.PlainReplyFormat {
-		return cfg.UsageOnly && cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy
+	if cfg.plainMessages != nil || cfg.decisionFormat == aicapability.PlainReplyFormat {
+		return len(cfg.plainMessages) >= 2 && cfg.operation == aicapability.OperationAIWorkbenchChatPlan && cfg.decisionFormat == aicapability.PlainReplyFormat && cfg.UsageOnly && cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy
 	}
 	if cfg.AdapterPolicyVersion != OwnedDecisionPolicy {
 		return cfg.decisionFormat == ""
@@ -656,7 +657,7 @@ func validWire(raw []byte, cfg GuardConfig) bool {
 		return validResponsesTextWire(raw, cfg)
 	}
 	if officialMiniPolicy(cfg.AdapterPolicyVersion) || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
-		return cfg.validDecisionFormat() && validBoundedOpenAITextWire(raw, cfg.ModelID, cfg.MaximumOutputTokens, cfg.decisionFormat)
+		return cfg.validDecisionFormat() && validBoundedOpenAITextWire(raw, cfg.ModelID, cfg.MaximumOutputTokens, cfg.decisionFormat, cfg.plainMessages)
 	}
 	if cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy {
 		return validTitlePilotWire(raw, cfg.ModelID)
@@ -789,6 +790,14 @@ func GenerateText(ctx context.Context, component model.BaseChatModel, system, pr
 		return TextOutput{}, ErrInvalid
 	}
 	return generateMessages(ctx, component, []*schema.Message{schema.SystemMessage(system), schema.UserMessage(prompt)}, guard)
+}
+
+func generatePlainMessages(ctx context.Context, component model.BaseChatModel, guard *GuardedClient) (TextOutput, error) {
+	messages := make([]*schema.Message, 0, len(guard.cfg.plainMessages))
+	for _, m := range guard.cfg.plainMessages {
+		messages = append(messages, &schema.Message{Role: schema.RoleType(m.Role), Content: m.Content})
+	}
+	return generateMessages(ctx, component, messages, guard)
 }
 
 func generateMessages(ctx context.Context, component model.BaseChatModel, messages []*schema.Message, guard *GuardedClient) (TextOutput, error) {

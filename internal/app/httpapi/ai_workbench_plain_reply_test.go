@@ -40,15 +40,17 @@ func TestPlainReplyHTTP(t *testing.T) {
 					Tools    json.RawMessage
 				}
 				require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
-				require.Len(t, body.Messages, 2)
+				require.Len(t, body.Messages, int(2*n))
 				require.Equal(t, "system", body.Messages[0].Role)
 				require.Equal(t, plainReplySystem, body.Messages[0].Content)
 				require.Equal(t, "user", body.Messages[1].Role)
 				require.Contains(t, string(body.Format), "json_schema")
-				if n == 1 {
-					require.JSONEq(t, `{"history":[],"current":"hello"}`, body.Messages[1].Content)
-				} else {
-					require.JSONEq(t, `{"history":[{"user":"hello","assistant":"Hello there!"}],"current":"List my product now"}`, body.Messages[1].Content)
+				require.Equal(t, "hello", body.Messages[1].Content)
+				if n == 2 {
+					require.Equal(t, "assistant", body.Messages[2].Role)
+					require.Equal(t, "Hello there!", body.Messages[2].Content)
+					require.Equal(t, "user", body.Messages[3].Role)
+					require.Equal(t, "List my product now", body.Messages[3].Content)
 				}
 				require.Empty(t, body.Tools)
 				res := httptest.NewRecorder()
