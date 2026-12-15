@@ -37,7 +37,7 @@
 
 ## 原消息审核与按当前版本补描述（#2092）
 
-**Independent Architecture · 候审。** [#2092](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2092) 以 `6358c1b37` 为基线，前两阶段的准入不含本增量。仅扩展普通 Chat 的审核入口读回，复用[单字段直接执行](../ai/product-content-direct-execution.md)、[原任务投影](task-center-native-run-projection.md)和 [#36 整份审核与采用](https://github.com/henryxu1008/shuomi-ai-commerce/issues/36#issuecomment-6649971251)。
+**Independent Architecture · IMPLEMENTATION_READY（仅本地实施与隔离验证，已独立复核 `4ecd3cbe9077`）。** [#2092](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2092) 以 `6358c1b37` 为基线，前两阶段的准入不含本增量。仅扩展普通 Chat 的审核入口读回，复用[单字段直接执行](../ai/product-content-direct-execution.md)、[原任务投影](task-center-native-run-projection.md)和 [#36 整份审核与采用](https://github.com/henryxu1008/shuomi-ai-commerce/issues/36#issuecomment-6649971251)。
 
 - 原回复的 `contentReviewLinks` 保留原消息、提案、任务、审核四个标识。原单提案规则补入自有已保存商品的明确单描述。仅在[已隔离的组合路径](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795#issuecomment-7673239675)内，同一回复可分别显示卖点、描述的原审核入口。已保留的标题无生成任务，不造入口。一份含多字段的候选仍只对应一次整份审核。
 - 多提案须由同一原计划逐项证明关联。按原企业、用户、会话和命令核对原用户消息与助手回复、冻结商品及版本、刊登范围、语言、字段和卖点条数。用计划位置、执行键、提案标识与摘要核对原领取记录和唯一任务，再从任务读回实际审核。过滤前核对该回复的完整提案集合，出现多余、重复、错源或歧义时整组不显示，不按时间、文案或剩余唯一项猜测。未启用隔离路径时不依赖隔离表，继续拒绝无证明的多提案。
