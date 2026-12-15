@@ -90,15 +90,38 @@ func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
 func checkInlineReviewLinks(t *testing.T, raw []byte, proposal aiworkbench.ExecutionProposal, taskID, reviewID string) {
 	t.Helper()
 	var page struct {
-		ContentSubmissionLinks []map[string]string
+		ContentSubmissionLinks []chatContentReviewLink
 		ContentReviewLinks     []chatContentReviewLink
 	}
 	require.NoError(t, json.Unmarshal(raw, &page))
+	var result struct {
+		ContentSubmissionLinks, ContentReviewLinks []struct {
+			Summary struct {
+				Parameters                                         reviewproposal.ContentSelection
+				State                                              aiworkbench.TaskState
+				ReviewState, Title, Description, FirstSellingPoint string
+				SellingPointsCount                                 int
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(raw, &result))
+	items := append(result.ContentSubmissionLinks, result.ContentReviewLinks...)
+	require.Len(t, items, 1)
+	item := items[0].Summary
+	require.Equal(t, proposal.ContentSelection.WithoutExecutionConstraints(), item.Parameters)
 	if reviewID == "" {
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, item.State)
+		require.Empty(t, item.ReviewState+item.Description+item.FirstSellingPoint+item.Title)
+		require.Zero(t, item.SellingPointsCount)
 		require.Empty(t, page.ContentReviewLinks)
-		require.Equal(t, []map[string]string{{"assistantMessageId": proposal.AssistantMessageID, "proposalId": proposal.ID, "taskId": taskID}}, page.ContentSubmissionLinks)
+		require.Equal(t, []chatContentReviewLink{{AssistantMessageID: proposal.AssistantMessageID, ProposalID: proposal.ID, TaskID: taskID}}, page.ContentSubmissionLinks)
 		return
 	}
+	require.NotEmpty(t, item.ReviewState)
+	require.Equal(t, proposal.ContentSelection.Title, item.Title != "")
+	require.Equal(t, proposal.ContentSelection.Description, item.Description != "")
+	require.Equal(t, proposal.ContentSelection.SellingPoints, item.FirstSellingPoint != "")
+	require.Equal(t, proposal.ContentSelection.SellingPointsCount, item.SellingPointsCount)
 	require.Empty(t, page.ContentSubmissionLinks)
 	require.Equal(t, []chatContentReviewLink{{AssistantMessageID: proposal.AssistantMessageID, ProposalID: proposal.ID, TaskID: taskID, ReviewID: reviewID}}, page.ContentReviewLinks)
 }

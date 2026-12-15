@@ -228,9 +228,10 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	require.Equal(t, frozenSecond.ExecutionKey, secondKey)
 	links := func(query string) []chatContentReviewLink {
 		t.Helper()
-		var page struct{ ContentReviewLinks, ContentSubmissionLinks []chatContentReviewLink }
+		var page struct{ ContentReviewLinks, ContentSubmissionLinks, ContentProgressLinks []chatContentReviewLink }
 		require.NoError(t, json.Unmarshal(call("GET", chat+query, "", "", 200), &page))
 		require.Empty(t, page.ContentSubmissionLinks, "a split field never becomes an ordinary submission")
+		require.Empty(t, page.ContentProgressLinks, "a split field must not be shown as an ordinary task")
 		return page.ContentReviewLinks
 	}
 	change := func(path string, value string) {

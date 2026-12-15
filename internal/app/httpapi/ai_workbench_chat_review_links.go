@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
@@ -18,7 +21,7 @@ type chatContentReviewLink struct {
 	ReviewID           string `json:"reviewId,omitempty"`
 }
 
-func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, scope aiworkbench.Scope, conversation string, messages []projectedWorkbenchMessage) map[string][]chatContentReviewLink {
+func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, scope aiworkbench.Scope, conversation string, messages []projectedWorkbenchMessage) map[string][]chatContentResult {
 	var assistantIDs []string
 	for _, message := range messages {
 		if message.Author == aiworkbench.AuthorAssistant && (message.Kind == "" || message.Kind == "TEXT") {
@@ -40,8 +43,7 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 	if err != nil {
 		return nil
 	}
-	reader := a.taskProjectionReader()
-	links := make(map[string][]chatContentReviewLink)
+	links := make(map[string][]chatContentResult)
 	for _, source := range sources {
 		p, task := source.Proposal, source.Task
 		if p.Kind != task.Kind || !a.agent.workbenchKind(p.Kind) || taskChatOrigin(task, p) == nil ||
@@ -49,27 +51,36 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 			a.proposalHistoryUnavailable(taskCtx, scope, p, identity) {
 			continue
 		}
+		ordinary := false
 		if !task.WorkbenchContextRef.Absent() {
 			frozen, err := a.authorizedFrozenScope(taskCtx, scope, task.WorkbenchContextRef, false)
 			if err != nil {
 				continue
 			}
-			if p.ContentSelection.Description && (!einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly) {
+			ordinary = einoplanner.IsGeneralScopeWithoutStore(&frozen) && !frozen.Scope.TrialQuoteOnly
+			if p.ContentSelection.Description && !ordinary {
 				continue
 			}
 			if _, err := a.scopes.reader.View(taskCtx, scope, frozen.Scope); err != nil {
 				continue
 			}
 		}
+		var authorized *review.View
+		reader := a.taskReaderWithReview(func(r review.View) { authorized = &r })
 		projection, err := reader.Read(taskCtx, scope, task)
 		if err != nil {
 			continue
 		}
+		var req agent.Request
+		if projection.Run != nil {
+			req = projection.Run.State.Request
+		} else if json.Unmarshal(task.ExecutionRequest, &req) != nil {
+			continue
+		}
 		if p.ContentSelection.Description {
-			if projection.Run == nil || !p.ContentSelection.DescriptionOnly() && !source.DirectDescription || !p.MatchesRequest(projection.Run.State.Request) {
+			if !p.ContentSelection.DescriptionOnly() && !source.DirectDescription || !p.MatchesRequest(req) {
 				continue
 			}
-			req := projection.Run.State.Request
 			expectedBudget := aicapability.WorkbenchTaskBudgetVersion
 			if source.DirectDescription {
 				expectedBudget = aicapability.WorkbenchDirectContentBudgetVersion
@@ -78,23 +89,29 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 				continue
 			}
 		}
-		if !acquisitionHTTPUUID(projection.Review.ID) {
-			// An unreadable review may have metadata but no ID. Only an
-			// unreviewed, actionable task on an ordinary own route can submit.
-			if projection.Review.ID != "" || projection.Review.State != "" || !projection.CanReview || projection.Run == nil ||
-				p.Kind != aiworkbench.ContentTaskKind || p.ContextKind != "own_product" || p.ContentSelection.SEOKeywords {
+		link := chatContentResult{chatContentReviewLink: chatContentReviewLink{
+			AssistantMessageID: p.AssistantMessageID, ProposalID: p.ID, TaskID: task.ID, ReviewID: projection.Review.ID,
+		}}
+		own := ordinary && p.Kind == aiworkbench.ContentTaskKind && p.ContextKind == "own_product" && !p.ContentSelection.SEOKeywords
+		if acquisitionHTTPUUID(projection.Review.ID) {
+			if own && a.agent.workbenchAuthorizeBinding(taskCtx, identity, req.Binding) == nil {
+				link.Summary = chatReviewedSummary(p, projection, authorized)
+			}
+		} else {
+			// Metadata-only access is not proof of an unreviewed task.
+			if !own || projection.Review.ID != "" || projection.Review.State != "" {
 				continue
 			}
 			view, err := a.taskView(taskCtx, scope, task, true)
-			if err != nil || !view.CanReview || view.ReviewID != "" || view.ReviewState != "" ||
-				view.AgentRunID != projection.Run.State.RunID ||
-				a.contentReturnRoute(taskCtx, task, p, projection.Run.State.Request, view, identity.EffectiveMemberID) == "" {
+			if err != nil || !view.ProjectionAvailable || view.ReviewID != "" || view.ReviewState != "" ||
+				projection.Run != nil && view.AgentRunID != projection.Run.State.RunID ||
+				a.contentReturnRoute(taskCtx, task, p, req, view, identity.EffectiveMemberID) == "" {
 				continue
 			}
+			link.ProgressOnly = !projection.CanReview || !view.CanReview || projection.Run == nil
+			link.Summary = &chatContentSummary{Parameters: p.ContentSelection.WithoutExecutionConstraints(), State: view.State, Reason: view.Reason}
 		}
-		links[p.AssistantMessageID] = append(links[p.AssistantMessageID], chatContentReviewLink{
-			AssistantMessageID: p.AssistantMessageID, ProposalID: p.ID, TaskID: task.ID, ReviewID: projection.Review.ID,
-		})
+		links[p.AssistantMessageID] = append(links[p.AssistantMessageID], link)
 	}
 	return links
 }

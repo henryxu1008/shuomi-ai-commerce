@@ -209,7 +209,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	projected := a.projectStoreMessages(ctx, scope, messages)
 	messageListingAvailable := a.projectMessageListings(ctx, scope, conversation, projected)
-	var reviewLinks map[string][]chatContentReviewLink
+	var reviewLinks map[string][]chatContentResult
 	if !verificationConfirmationOnly && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
 		reviewLinks = a.chatContentReviewLinks(ctx, scope, id, projected)
 	}
@@ -232,17 +232,22 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		linkCount := 0
 		if len(reviewLinks) != 0 {
-			var visibleLinks, submissions []chatContentReviewLink
+			var visibleLinks, submissions, progress []chatContentResult
 			for _, message := range projected {
 				for _, link := range reviewLinks[message.ID] {
-					if link.ReviewID == "" {
+					if link.ProgressOnly {
+						progress = append(progress, link)
+					} else if link.ReviewID == "" {
 						submissions = append(submissions, link)
 					} else {
 						visibleLinks = append(visibleLinks, link)
 					}
 				}
 			}
-			linkCount = len(visibleLinks) + len(submissions)
+			linkCount = len(visibleLinks) + len(submissions) + len(progress)
+			if len(progress) != 0 {
+				page["contentProgressLinks"] = progress
+			}
 			if len(submissions) != 0 {
 				page["contentSubmissionLinks"] = submissions
 			}
