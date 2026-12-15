@@ -226,6 +226,7 @@
 - `domains/workbench/ordinary-product-facts-planning.md` — [普通商品会话保留描述与 SKU 规格](domains/workbench/ordinary-product-facts-planning.md)；#1783。
 - `domains/workbench/ordinary-content-confirmation-points.md` — [普通商品描述确认前核对 AI 点数](domains/workbench/ordinary-content-confirmation-points.md) · #1783。
 - `domains/ai/model-and-services.md` — [硕米「模型与服务」设计](domains/ai/model-and-services.md) · 首版范围已确认，设计已评审。
+- #2095 2026-12-15 独立评审 `IMPLEMENTATION_READY`（限下列合同范围） · [企业按业务用途选模](domains/ai/platform-model-channels.md#业务用途选模) · [提供方目录、能力和测试](domains/ai/model-connectivity-test.md#提供方操作)。
 - `domains/ai/model-connectivity-test.md` — [模型与服务连通性设计](domains/ai/model-connectivity-test.md) · #1420 只读模型资料查询。
 - `domains/ai/ai-provider-contracts.md` — [Provider-Neutral AI Contracts Design](domains/ai/ai-provider-contracts.md)
 - `commerce-tool-canonical-inspection.md` — [B0 Canonical Product Inspection Tool 设计](commerce-tool-canonical-inspection.md)
