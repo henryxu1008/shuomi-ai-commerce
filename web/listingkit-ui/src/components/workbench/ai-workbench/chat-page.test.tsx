@@ -3055,7 +3055,7 @@ it("lets the last saved item win across delayed reads and keeps edited drafts",a
   let reads=0;
   fixture.request.mockImplementation(async({route,path})=>{
     if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
-      ownProductIntakeAvailable:true,directProductContentAvailable:true,nativeDescriptionAvailable:true,proposals:[],before:"",
+      ownProductIntakeAvailable:true,directProductContentPurposes:["product.content.title","product.content.description"],nativeDescriptionAvailable:true,proposals:[],before:"",
       messages:ids.map((ID,i)=>({ID,ConversationID:conversationId,Sequence:i+1,Author:"USER",Content:"录入",CreatedAt:conversation.CreatedAt,kind:"OWN_PRODUCT_INTAKE"}))};
     const id=path.split("/").pop();
     if(route==="own-intake-read")return {state:"saved",messageId:id,itemId:id,title:id===operationId?"First":"Second"};
@@ -3216,7 +3216,7 @@ it.each(["resume","stale","publication","no access","other origin","other task",
     fixture.request.mockImplementation(async ({route})=>{
       if(route==="scope-options")return scopeOptions;
       if(route==="conversation-read")return {conversation:{...conversation,Archived:scenario==="archived",businessScope:{version:"workbench-scope-v1",kind:"general"}},
-        directProductContentAvailable:scenario==="direct"||scenario==="both"?true:undefined,messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"标题第一轮",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
+        directProductContentPurposes:scenario==="direct"||scenario==="both"?["product.content.title"]:undefined,messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"标题第一轮",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
       if(route==="task-read")return {task:{id:scenario==="other task"?messageId:taskId,conversationId,kind:"product.content.localize",taskSelection,
         projectionAvailable:true,productDetailsAvailable:true,state:"WAITING_CONFIRMATION",canReview:true,
         chatOrigin:{messageId:scenario==="other origin"?operationId:messageId,before:2,resumeOwnTitle:scenario==="no access"?undefined:true}}};
@@ -3412,7 +3412,7 @@ it.each([
     if(api==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
       nativeDescriptionAvailable:active&&(name==="原生描述"||name==="规划变原生"||name==="描述恢复后停用"),
       nativeSellingPointsAvailable:active&&(name==="用途变化"||route==="native"&&"sellingPoints" in fields),
-      directProductContentAvailable:route==="direct",
+      directProductContentPurposes:route==="direct" ? [Object.keys(fields).length>1?"product.content.combined":"title" in fields?"product.content.title":"description" in fields?"product.content.description":"product.content.selling_points"] : undefined,
       messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"最初的要求",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
     if(api==="task-read")return {task:{id:taskId,conversationId,kind:selection.capability,taskSelection:selection,
       projectionAvailable:true,productDetailsAvailable:true,reviewId:operationId,state:"COMPLETED",reviewState:"applied",
@@ -3554,7 +3554,7 @@ it.each(["ready","remove","stale","other run","other publication","read only","o
       chatOrigin:{messageId:operationId,before:2,appliedContent:{route:"direct",subject:current,...(point?{sellingPointsCount:2}:{})}}}};
     if(route==="subject-read"&&delay)return delayed.promise;
     if(route==="subject-read")return {subject:{...current,...(scenario==="stale"?{catalogVersion:"9007199254740995"}:scenario==="other publication"?{publicationId:"other"}:{})}};
-    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:true,
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentPurposes:["product.content.title","product.content.description","product.content.selling_points","product.content.combined"],
       messages:[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"已准备组合",Sequence:2,CreatedAt:conversation.CreatedAt}],
       proposals:[],before:"",contentReviewLinks:[{assistantMessageId,taskId,proposalId:operationId,reviewId}]};
   });
@@ -3739,7 +3739,7 @@ it.each(["point-2","title","description","sellingPoints","point-3","clarify","st
     if(route==="subject-read"&&scenario==="later choice")return delayed.promise;
     if(route==="subject-read")return {subject:scenario==="stale"?{...current,publicationId:"other"}:current};
     if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
-    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:!planned,plainReplyAvailable:true,
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentPurposes:planned?undefined:["product.content.title","product.content.description","product.content.selling_points","product.content.combined"],plainReplyAvailable:true,
       messages:[source,...(scenario==="multiple"||scenario==="unlinked reply"?[later]:scenario==="greeting"?[{...later,ordinaryReply:true,Content:"你好"}]:[]),{...source,ID:crypto.randomUUID(),Author:"USER",Content:requestText,Sequence:5,revisionHint:hint},
         ...(scenario==="other message"?[{...source,ID:crypto.randomUUID(),Author:"USER",Content:"另一件事",Sequence:6}]:[])],
       proposals:[],before:scenario==="unread"?"2":"",contentReviewLinks:[anchor,...(["multiple","split"].includes(scenario)?[competing]:[])]};
@@ -3836,7 +3836,7 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
       reviewId,reviewState:review().state,state:applied?"COMPLETED":"WAITING_CONFIRMATION",agentRunId:original.execution.runId,
       projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,taskSelection,
       chatOrigin:{messageId:operationId,before:2,...(applied&&{appliedContent:{route:"direct",subject:current}})}}};
-    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:true,plainReplyAvailable:true,
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentPurposes:["product.content.description"],plainReplyAvailable:true,
       messages:requests.length?[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"生成文案",Sequence:2,CreatedAt:conversation.CreatedAt}]:[],
       proposals:[],before:"",contentReviewLinks:requests.length?[{assistantMessageId,proposalId:operationId,taskId,reviewId}]:[]};
   });
@@ -3953,7 +3953,7 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     if(route==="task-read")return {task:versions.find(v=>path.endsWith(v.task.id))?.task};
     if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
     if(route==="subject-read")return {subject:head};
-    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:true,
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentPurposes:["product.content.selling_points"],
       plainReplyAvailable:true,before:"",proposals:[],messages:[...versions.map(v=>v.message),...(scenario==="history"?[]:[query])],contentReviewLinks:versions.map(v=>v.link).reverse()};
   });
   vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{

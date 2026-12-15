@@ -63,7 +63,7 @@ export function copySourcesShape(...schemas:Parameters<typeof copyReference>) {
 export type CopyReference=z.infer<ReturnType<typeof copyReference>>;
 export type CopySources={history?:CopyReference[];generated?:CopyReference};
 
-export function copyFields(t:CopyTargets):(number|"title"|"description")[] {
+function copyFields(t:CopyTargets):(number|"title"|"description")[] {
   const result:(number|"title"|"description")[]=[];
   if(t.title)result.push("title");
   if(t.description)result.push("description");
