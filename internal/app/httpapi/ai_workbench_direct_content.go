@@ -116,7 +116,37 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		confirmation = &trial.confirmation
 		model.FrozenExecutionBudget.PointsRemaining = min(model.FrozenExecutionBudget.PointsRemaining, confirmation.MaximumMicropoints)
 	}
-	if capacity.UsesEstimate() {
+	var quoteDirectCopy func([]aiworkbench.Message) ([]byte, error)
+	if !projectStep && !verifying && confirmation == nil && evidenceVersion == "" && !model.Profile.IsConfirmedChatVerification() &&
+		model.Profile.OutputSchemaVersion != agentconfig.ContentConfirmedSellingPointsActionVersion && input.WorkScope().DirectCopySelection(scope.Scope) {
+		// Fetch other owners before acquiring the conversation lock. Only the
+		// transaction selecting the exact turns can compute the final quote.
+		evidence, err := a.workbenchCanonicalText(ctx, actor, binding)
+		if err != nil {
+			return nil, err
+		}
+		budget, err := a.previewDynamicContentBudget(ctx, actor, capacity, limits, selection)
+		if err != nil {
+			return nil, err
+		}
+		quoteDirectCopy = func(history []aiworkbench.Message) ([]byte, error) {
+			work := scope.ProductTaskInput(history)
+			work.DirectContentSelection = &selection
+			snapshot := model
+			if capacity.UsesEstimate() {
+				quote, err := texteino.QuoteEstimatedInitialContent(actor, binding, profile, selection, directContentGoal, work, evidence, budget)
+				if err != nil {
+					return nil, err
+				}
+				snapshot.Version = aicapability.AuthorizedTextBudgetVersion
+				snapshot.FrozenExecutionBudget, snapshot.EstimateApproval = budget, quote.ApprovalDigest
+				snapshot.EstimatedMicropoints, snapshot.MaximumMicropoints = quote.Estimate.EstimatedMicropoints, quote.Estimate.CustomerMicropoints
+			} else if err := texteino.CheckProductTaskInputLowerBound(actor, profile, work, evidence, false); err != nil {
+				return nil, err
+			}
+			return snapshot.Encode()
+		}
+	} else if capacity.UsesEstimate() {
 		quote, budget, _, err := a.estimateContentDecision(ctx, actor, binding, selection, directContentGoal, workContext, model, limits)
 		if err != nil {
 			return nil, err
@@ -143,9 +173,12 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	if evidenceVersion != "" {
 		model.Version = evidenceVersion
 	}
-	raw, err := model.Encode()
-	if err != nil {
-		return nil, err
+	var raw []byte
+	if quoteDirectCopy == nil {
+		raw, err = model.Encode()
+		if err != nil {
+			return nil, err
+		}
 	}
 	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: directContentGoal, AssistantText: "已准备好商品内容方案。确认后开始生成，生成结果会先交给你审核。",
 		Proposal: &aiworkbench.ExecutionProposal{
@@ -161,7 +194,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		if verifying && (len(history) != 1 || history[0].Sequence != 1) {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
 		}
-		return aiworkbench.PreparedPlan{DirectContent: &terminal, ProductTaskContext: true, FrozenScope: scope, MemberID: actor.MemberID}, nil
+		return aiworkbench.PreparedPlan{DirectContent: &terminal, QuoteDirectCopy: quoteDirectCopy, ProductTaskContext: true, FrozenScope: scope, MemberID: actor.MemberID}, nil
 	}, nil
 }
 

@@ -54,6 +54,19 @@ func (w WorkScope) DirectSelection() (reviewproposal.ContentSelection, bool) {
 	return parameters, parameters.ReadyForDirectGeneration()
 }
 
+// DirectCopySelection limits revisions to one explicit field set, including
+// the requested quantity that is deliberately absent from TaskSelection.
+func (w WorkScope) DirectCopySelection(scope BusinessScope) bool {
+	selection, ok := w.DirectSelection()
+	return ok && w.TaskSelection.Subject.Kind == "own_product" && scope.Kind == "general" && !scope.TrialQuoteOnly &&
+		(w.StoreChoice == nil || w.StoreChoice.Kind == "none") && w.PlainReply == "" &&
+		(selection.SellingPointsOnly() || len(selection.Fields()) > 1)
+}
+
+func (c PlanningCommand) HasDirectCopyHistory() bool {
+	return c.FrozenScope != nil && c.FrozenScope.DirectCopyHistoryV1 != ""
+}
+
 // DirectContentAccepted proves that this is the completed, server-frozen
 // branch of a message command. The proposal must still be matched by its owner.
 func (c PlanningCommand) DirectContentAccepted() bool {
@@ -69,10 +82,16 @@ func (c PlanningCommand) DirectContentAccepted() bool {
 }
 
 func (c PlanningCommand) validDirectHistory() bool {
-	if c.FrozenScope == nil {
+	if c.FrozenScope == nil || c.FrozenScope.HasOwnFieldHistory() {
 		return false
 	}
 	start := c.WorkScope.HistoryStartSequence
+	if c.HasDirectCopyHistory() {
+		f := c.FrozenScope
+		return c.WorkScope.DirectContentVersion == DirectContentVersion && c.WorkScope.DirectCopySelection(f.Scope) &&
+			f.StoreChoice.Matches(c.WorkScope.StoreChoice) && f.TitleHistoryDigest == "" && len(f.DirectCopyHistoryV1) == 64 &&
+			start > 0 && start <= c.SourceSequence && (c.SourceSequence-start)%2 == 0 && c.SourceSequence-start < 50
+	}
 	switch c.WorkScope.DirectContentVersion {
 	case DirectContentVersion:
 		return start == c.SourceSequence && c.FrozenScope.TitleHistoryDigest == ""
@@ -133,7 +152,7 @@ func (f *FrozenScope) HasOwnFieldHistory() bool {
 
 // OwnFieldDigest only accepts a single seal matching the selected field.
 func (f *FrozenScope) OwnFieldDigest(s *TaskSelection) string {
-	if f == nil || s == nil || f.TitleHistoryDigest != "" {
+	if f == nil || s == nil || f.TitleHistoryDigest != "" || f.DirectCopyHistoryV1 != "" {
 		return ""
 	}
 	switch {

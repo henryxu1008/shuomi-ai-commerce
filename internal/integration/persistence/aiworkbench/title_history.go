@@ -10,16 +10,21 @@ import (
 	"gorm.io/gorm"
 )
 
-// titleHistory is called under the conversation lock before append, and on the
-// exact frozen interval on read. Each eligible predecessor already committed its
-// start, so an incomplete query cannot turn a suffix into a new first turn.
-func titleHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member string, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
-	return fieldHistoryWindow(db, target.Scope, target.ConversationID, member, target.Selection(), &target, history, frozen)
+type directHistoryTarget struct {
+	aiworkbench.ExecutionProposal
+	nativePoints bool
 }
 
-// Direct acquisition titles already have a proposal at admission. For own
-// products only the authorized selection exists until planning completes.
-func fieldHistoryWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, selected *aiworkbench.TaskSelection, direct *aiworkbench.ExecutionProposal, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
+// directHistory is called under the conversation lock before append, and on the
+// exact frozen interval on read. Each eligible predecessor already committed its
+// start, so an incomplete query cannot turn a suffix into a new first turn.
+func directHistory(db *gorm.DB, target aiworkbench.ExecutionProposal, member string, history []aiworkbench.Message, frozen, nativePoints bool) ([]aiworkbench.Message, error) {
+	return fieldHistoryWindow(db, target.Scope, target.ConversationID, member, target.Selection(), &directHistoryTarget{target, nativePoints}, history, frozen)
+}
+
+// Direct requests already have a proposed field set at admission. Planned
+// requests only have the authorized selection until planning completes.
+func fieldHistoryWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member string, selected *aiworkbench.TaskSelection, direct *directHistoryTarget, history []aiworkbench.Message, frozen bool) ([]aiworkbench.Message, error) {
 	end := len(history) - 1
 	if selected == nil || end < 0 || history[end].Author != aiworkbench.AuthorUser {
 		return nil, aiworkbench.ErrUnavailable
@@ -82,7 +87,8 @@ func fieldHistoryWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member strin
 			return nil, err
 		}
 		if direct != nil {
-			if c.WorkScope.DirectContentVersion != aiworkbench.DirectTitleVersion {
+			copyHistory := selected.Subject.Kind == "own_product"
+			if copyHistory && !c.HasDirectCopyHistory() || !copyHistory && c.WorkScope.DirectContentVersion != aiworkbench.DirectTitleVersion {
 				break
 			}
 			row, ok := byID[c.ProposalID]
@@ -90,10 +96,12 @@ func fieldHistoryWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member strin
 				return nil, aiworkbench.ErrUnavailable
 			}
 			p := proposal(row)
-			if !c.MatchesDirectContentProposal(p) || !p.UsesNativeTitleExecution() || c.SourceSequence+1 != answer.Sequence {
+			if !c.MatchesDirectContentProposal(p) || c.SourceSequence+1 != answer.Sequence ||
+				!copyHistory && !p.UsesNativeTitleExecution() || copyHistory && !validDirectCopyReply(c, p, answer) {
 				return nil, aiworkbench.ErrUnavailable
 			}
-			if c.MemberID != member || *c.WorkScope.TaskSelection != *selected {
+			if c.MemberID != member || *c.WorkScope.TaskSelection != *selected || p.ContentSelection != direct.ContentSelection ||
+				copyHistory && p.UsesNativeSellingPointsExecution() != direct.nativePoints {
 				break
 			}
 			if p.ProductKey != direct.ProductKey || p.TargetPlatform != direct.TargetPlatform {
@@ -158,6 +166,14 @@ func fieldHistoryWindow(db *gorm.DB, scope aiworkbench.Scope, chat, member strin
 		}
 	}
 	return history[start:], nil
+}
+
+// A direct proposal and its reply are committed in one transaction. Verify
+// both before treating a changed selection as the start of another segment.
+func validDirectCopyReply(c aiworkbench.PlanningCommand, p aiworkbench.ExecutionProposal, reply aiworkbench.Message) bool {
+	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: p.GoalSummary, AssistantText: reply.Content, Proposal: &p}
+	return c.AssistantMessageID == reply.ID && c.SourceSequence+1 == reply.Sequence && reply.Author == aiworkbench.AuthorAssistant &&
+		c.TerminalDigest == ownFieldTerminalDigest(c, terminal)
 }
 
 // The history digest ends at the user message. Seal the reply against its

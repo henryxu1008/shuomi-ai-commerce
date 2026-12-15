@@ -370,7 +370,7 @@ func (p *workbenchPlanner) acceptNativeContent(ctx context.Context, frozen *aiwo
 	terminal := &aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: goal,
 		AssistantText: assistantText, Proposal: proposal}
 	return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
-		return aiworkbench.PreparedPlan{DirectContent: terminal, ProductTaskContext: true, FrozenScope: frozen, MemberID: frozen.MemberID}, nil
+		return aiworkbench.PreparedPlan{DirectContent: terminal, NativeSellingPoints: selection.SellingPointsOnly(), ProductTaskContext: true, FrozenScope: frozen, MemberID: frozen.MemberID}, nil
 	}, nil
 }
 

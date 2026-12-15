@@ -68,13 +68,17 @@ func nativeSellingPointsFixtureTransport(t *testing.T, calls *atomic.Int32) http
 		require.NoError(t, json.Unmarshal(wire["input"], &rawInput))
 		var input struct {
 			WorkContext struct {
-				Language string `json:"language"`
-				Count    int    `json:"count"`
+				Requirements aiworkbench.ProductTaskContext `json:"requirements"`
+				Language     string                         `json:"language"`
+				Count        int                            `json:"count"`
 			}
 			Canonical canonicalinspect.Output
 		}
 		require.NoError(t, json.Unmarshal([]byte(rawInput), &input))
 		require.Equal(t, "en-US", input.WorkContext.Language)
+		if t.Name() == "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/2" {
+			require.Equal(t, []string{priorCopyRequest, "Write English selling points based on the saved tumbler facts. " + nextCopyRequest}, input.WorkContext.Requirements.UserRequirements)
+		}
 		require.Len(t, input.Canonical.Snapshot.Sources, 1)
 		count := input.WorkContext.Count
 		require.Equal(t, nativeSellingPointsFixtureCount(t.Name()), count)
@@ -148,6 +152,9 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 		BudgetVersion:               aicapability.AuthorizedTextBudgetVersion,
 	})
 	require.NoError(t, err)
+	if scenario == "2" {
+		message = prepareRevisionFixture(t, message, func(body string) { call("POST", chatPath+"/messages", uuid.NewString(), body) })
+	}
 	messageKey := uuid.NewString()
 	var plan struct {
 		ProposalID string
@@ -166,6 +173,10 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 	command, err := app.store.GetCommand(ctx, owner, messageKey)
 	require.NoError(t, err)
 	require.True(t, command.DirectContentAccepted())
+	if scenario == "2" {
+		require.EqualValues(t, 3, command.WorkScope.HistoryStartSequence)
+		require.EqualValues(t, 5, command.SourceSequence)
+	}
 	proposal, err := app.store.GetProposal(ctx, owner, plan.ProposalID)
 	require.NoError(t, err)
 	require.True(t, proposal.UsesNativeSellingPointsExecution())

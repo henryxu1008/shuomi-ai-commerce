@@ -1006,12 +1006,39 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			len(prepared.ModelProfile) != 0 || !prepared.Deadline.IsZero()) {
 			return aiworkbench.ErrInvalid
 		}
+		copyHistory := direct && listing == nil && (prepared.NativeSellingPoints || prepared.QuoteDirectCopy != nil)
+		if copyHistory {
+			p := prepared.DirectContent.Proposal
+			if p == nil || p.Scope != scope || p.ConversationID != "" && p.ConversationID != conversationID ||
+				row.BusinessScope == nil || !input.WorkScope().DirectCopySelection(*row.BusinessScope) {
+				return aiworkbench.ErrInvalid
+			}
+			target := *p
+			target.ConversationID = conversationID
+			window, err := directHistory(tx, target, prepared.MemberID, history, false, prepared.NativeSellingPoints)
+			if err != nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
+			}
+			if prepared.QuoteDirectCopy != nil {
+				target.ExecutionModelProfile, err = prepared.QuoteDirectCopy(window)
+				if err != nil {
+					return &aiworkbench.MessageNotAcceptedError{Cause: err}
+				}
+				terminal := *prepared.DirectContent
+				terminal.Proposal = &target
+				prepared.DirectContent = &terminal
+			}
+			start = window[0].Sequence
+			f := *prepared.FrozenScope
+			f.DirectCopyHistoryV1 = input.WorkScope().DirectCopyDigest(window)
+			prepared.FrozenScope = &f
+		}
 		if nativeTitle {
 			if prepared.DirectContent.Proposal == nil ||
 				prepared.DirectContent.Proposal.Scope != scope || prepared.DirectContent.Proposal.ConversationID != conversationID {
 				return aiworkbench.ErrInvalid
 			}
-			window, err := titleHistory(tx, *prepared.DirectContent.Proposal, prepared.MemberID, history, false)
+			window, err := directHistory(tx, *prepared.DirectContent.Proposal, prepared.MemberID, history, false, false)
 			if err != nil {
 				return &aiworkbench.MessageNotAcceptedError{Cause: err}
 			}
@@ -1059,7 +1086,9 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			selected.DirectContentVersion = aiworkbench.DirectTitleVersion
 		} else if direct {
 			selected.DirectContentVersion = aiworkbench.DirectContentVersion
-			selected.HistoryStartSequence = sourceSequence
+			if !copyHistory {
+				selected.HistoryStartSequence = sourceSequence
+			}
 		}
 		workScope, _ := json.Marshal(selected)
 		state := string(aiworkbench.PlanningReadyToDispatch)
@@ -1087,7 +1116,8 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			proposal := *terminal.Proposal
 			proposal.WorkbenchContextRef = command(receipt).ScopeRef()
 			if nativeTitle && !proposal.UsesNativeTitleExecution() ||
-				nativeDescription && !proposal.UsesNativeDescriptionExecution() {
+				nativeDescription && !proposal.UsesNativeDescriptionExecution() ||
+				copyHistory && prepared.NativeSellingPoints != proposal.UsesNativeSellingPointsExecution() {
 				return aiworkbench.ErrInvalid
 			}
 			if proposal.UsesNativeContentExecution() && (prepared.FrozenScope.Scope.Kind != "general" ||
@@ -1099,7 +1129,14 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			if !validPlanTerminal(terminal) {
 				return aiworkbench.ErrInvalid
 			}
-			if err := writePlanReply(tx, &receipt, row.NextSequence, terminal, digest(terminal), now); err != nil {
+			terminalDigest := digest(terminal)
+			if copyHistory {
+				terminalDigest = ownFieldTerminalDigest(command(receipt), terminal)
+				if !validDigest(terminalDigest) {
+					return aiworkbench.ErrInvalid
+				}
+			}
+			if err := writePlanReply(tx, &receipt, row.NextSequence, terminal, terminalDigest, now); err != nil {
 				return err
 			}
 			if !isDirectContentReceipt(receipt) {
@@ -1187,16 +1224,21 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 			return nil, aiworkbench.PlanningCommand{}, unavailable(err)
 		}
 	}
-	if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion {
-		seq, err := s.AssistantSequence(ctx, scope, command.ConversationID, command.AssistantMessageID)
-		if err != nil || seq != command.SourceSequence+1 {
-			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
-		}
+	if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion || command.HasDirectCopyHistory() {
 		p, err := s.GetProposal(ctx, scope, command.ProposalID)
-		if err != nil || !command.MatchesDirectContentProposal(p) || !p.UsesNativeTitleExecution() {
+		if err != nil || !command.MatchesDirectContentProposal(p) || !command.HasDirectCopyHistory() && !p.UsesNativeTitleExecution() {
 			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 		}
-		if _, err := titleHistory(s.db.WithContext(ctx), p, command.MemberID, history, true); err != nil {
+		var reply messageRow
+		db := s.db.WithContext(ctx)
+		if err := db.Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND id=? AND sequence=? AND author_kind=? AND message_kind=?",
+			scope.OrganizationID, scope.ActorID, command.ConversationID, command.AssistantMessageID, command.SourceSequence+1, aiworkbench.AuthorAssistant, "TEXT").Take(&reply).Error; err != nil {
+			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+		}
+		if command.HasDirectCopyHistory() && !validDirectCopyReply(command, p, aiworkbench.Message{ID: reply.ID, Author: aiworkbench.AuthorAssistant, Sequence: reply.Sequence, Content: reply.Content}) {
+			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+		}
+		if _, err := directHistory(db, p, command.MemberID, history, true, p.UsesNativeSellingPointsExecution()); err != nil {
 			return nil, aiworkbench.PlanningCommand{}, unavailable(err)
 		}
 		if _, err := command.ProductTaskContext(history); err != nil {

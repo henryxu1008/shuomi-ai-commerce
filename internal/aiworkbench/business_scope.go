@@ -112,6 +112,7 @@ type FrozenScope struct {
 	// The saved own-product planning path has a different receipt from direct acquisition titles.
 	OwnTitleHistoryV1       string `json:",omitempty"`
 	OwnDescriptionHistoryV1 string `json:",omitempty"`
+	DirectCopyHistoryV1     string `json:",omitempty"`
 }
 
 // EffectiveModelInput projects the current store without changing the frozen base.

@@ -35,6 +35,14 @@ func TitleHistoryDigest(selection *TaskSelection, history []Message) string {
 	}{selection, turns})
 }
 
+// DirectCopyDigest seals the resolved quantity alongside the public selection.
+func (w WorkScope) DirectCopyDigest(history []Message) string {
+	return scopeDigest(struct {
+		History string
+		Count   int
+	}{TitleHistoryDigest(w.TaskSelection, history), w.RequestedSellingPointsCount})
+}
+
 // ProductTaskInput projects user text from the caller's authorized history window.
 func (f FrozenScope) ProductTaskInput(history []Message) ProductTaskContext {
 	input := ProductTaskContext{ScopeModelInput: f.EffectiveModelInput()}
@@ -77,6 +85,9 @@ func (c PlanningCommand) ProductTaskContext(history []Message) (ProductTaskConte
 	}
 	if c.WorkScope.DirectContentVersion == DirectTitleVersion &&
 		(!c.DirectContentAccepted() || c.FrozenScope.TitleHistoryDigest != TitleHistoryDigest(c.WorkScope.TaskSelection, history)) {
+		return ProductTaskContext{}, ErrUnavailable
+	}
+	if c.HasDirectCopyHistory() && (!c.DirectContentAccepted() || c.FrozenScope.DirectCopyHistoryV1 != c.WorkScope.DirectCopyDigest(history)) {
 		return ProductTaskContext{}, ErrUnavailable
 	}
 	if f := c.FrozenScope; f.HasOwnFieldHistory() {

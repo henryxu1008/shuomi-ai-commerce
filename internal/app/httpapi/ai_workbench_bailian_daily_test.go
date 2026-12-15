@@ -43,6 +43,12 @@ const directContentFixtureMessage = "Prepare the selected saved product content 
 
 func directContentFixtureCandidate(t *testing.T, input string) string {
 	t.Helper()
+	if strings.Contains(input, nextCopyRequest) {
+		require.NotContains(t, input, otherCopyRequest)
+		require.Equal(t, 1, strings.Count(input, priorCopyRequest))
+		require.Equal(t, 1, strings.Count(input, nextCopyRequest))
+		require.Less(t, strings.Index(input, priorCopyRequest), strings.Index(input, nextCopyRequest))
+	}
 	var prompt struct {
 		Input struct {
 			ContentSelection reviewproposal.ContentSelection

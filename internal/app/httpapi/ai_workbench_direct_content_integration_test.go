@@ -32,6 +32,43 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	priorCopyRequest = "Use an understated tone. First draft for this selection."
+	otherCopyRequest = "Keep the other selection playful."
+	nextCopyRequest  = "Keep that tone and shorten each sentence."
+)
+
+// Prepare only. Distinct quantities or languages must not contribute any previous text.
+func prepareRevisionFixture(t *testing.T, body []byte, send func(string)) []byte {
+	t.Helper()
+	var input workbenchMessageBody
+	require.NoError(t, json.Unmarshal(body, &input))
+	input.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
+	input.StoreChoice = &aiworkbench.StoreChoiceInput{Kind: "none"}
+	encode := func(text string, count int) []byte {
+		msg := input
+		msg.Content = text
+		if count > 0 {
+			msg.RequestedSellingPointsCount = &count
+		}
+		raw, err := json.Marshal(msg)
+		require.NoError(t, err)
+		return raw
+	}
+	count := 0
+	if input.RequestedSellingPointsCount != nil {
+		count = *input.RequestedSellingPointsCount
+		send(string(encode(otherCopyRequest, count+1)))
+	} else {
+		language := input.TaskSelection.Parameters.TargetLanguage
+		input.TaskSelection.Parameters.TargetLanguage = "de-DE"
+		send(string(encode(otherCopyRequest, 0)))
+		input.TaskSelection.Parameters.TargetLanguage = language
+	}
+	send(string(encode(priorCopyRequest, count)))
+	return encode(input.Content+" "+nextCopyRequest, count)
+}
+
 func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 	for _, name := range []string{"one-shot", "one-shot-unknown", "one-shot-drift", "one-shot-copy-script", "one-shot-copy-evidence", "one-shot-copy-missing", "one-shot-copy-reviewed"} {
 		t.Run(name, func(t *testing.T) {
@@ -40,7 +77,7 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 	}
 }
 
-var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
+var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german", "pair"}
 
 func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
 	for _, name := range []string{"retired-quote-history", "normal-confirmed-evidence", "normal-confirmed-v9", "normal-confirmed-v9-duplicate", "normal-confirmed-v9-unknown", "normal-confirmed-v9-controlled", "normal-confirmed-v9-controlled-unknown", "normal-confirmed-v9-controlled-duplicate", "normal-confirmed-v9-controlled-revoked"} {
@@ -86,6 +123,8 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
 	case "japanese":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true, SellingPointsCount: 2}
+	case "pair":
+		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}
 	case "german":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "de-DE", Title: true, Description: true, SellingPoints: true, SellingPointsCount: 3}
 	default:
@@ -158,7 +197,12 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				ProposalID string
 				Proposal   workbenchProposalCard
 			}
-			received := get("POST", path+"/messages", messageKey, string(body), http.StatusOK)
+			requestBody := body
+			revising := route.name == "ordinary" && (testCase == "pair" || testCase == "german" || testCase == "japanese" || testCase == "2")
+			if revising {
+				requestBody = prepareRevisionFixture(t, body, func(raw string) { get("POST", path+"/messages", uuid.NewString(), raw, http.StatusOK) })
+			}
+			received := get("POST", path+"/messages", messageKey, string(requestBody), http.StatusOK)
 			require.NoError(t, json.Unmarshal(received, &plan))
 			require.NotEmpty(t, plan.ProposalID)
 			require.True(t, plan.Proposal.ExecutionAuthorized, plan.Proposal.ModeUnavailableReason)
@@ -166,10 +210,14 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.Equal(t, before, calls.Load())
 			require.Equal(t, planningBefore, planningCalls.Load())
 			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
-			require.JSONEq(t, string(received), string(get("POST", path+"/messages", messageKey, string(body), http.StatusOK)))
+			require.JSONEq(t, string(received), string(get("POST", path+"/messages", messageKey, string(requestBody), http.StatusOK)))
 			command, err := app.store.GetCommand(ctx, scope, messageKey)
 			require.NoError(t, err)
 			require.True(t, command.DirectContentAccepted())
+			if revising {
+				require.EqualValues(t, 3, command.WorkScope.HistoryStartSequence)
+				require.EqualValues(t, 5, command.SourceSequence)
+			}
 
 			confirmPath, confirmKey := path+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString()
 			type outcome struct {

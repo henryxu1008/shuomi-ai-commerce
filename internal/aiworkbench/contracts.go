@@ -184,6 +184,11 @@ type PreparedPlan struct {
 	// Direct descriptions never need the conversation's previous turns.
 	PrepareOwnDescription PlanPreparer
 
+	// Pure final quote using the selected direct copy history. Product
+	// evidence and remaining budget have already been read before the lock.
+	QuoteDirectCopy     func([]Message) ([]byte, error)
+	NativeSellingPoints bool
+
 	DirectContent        *PlanTerminal
 	ProductTaskContext   bool
 	HistoryStartSequence uint64
