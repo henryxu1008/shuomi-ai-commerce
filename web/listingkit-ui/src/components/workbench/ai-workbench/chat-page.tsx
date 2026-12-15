@@ -1565,9 +1565,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         onSelect:docked&&canChooseSaved&&canReadProducts&&plannedContentAvailable&&
           !subject&&conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
           !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory
-          ? value=>{
+          ? (value,applied)=>{
             invalidateProposal();
             setSubject(value);
+            setSelectedProductName(applied?"已采用标题的商品":"");
             setParameters({targetLanguage:"en-US",title:true});
             setIntakeSuggestion({subject:value,prompt:""});
             composerInput.current?.focus();

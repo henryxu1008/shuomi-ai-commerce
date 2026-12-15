@@ -119,6 +119,8 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
   }
   const disabled = pending || interactionLocked || !!uncertain;
   const source = item.chatOrigin;
+  const appliedTitle = !!source?.appliedTitleSubject && !source.resumeOwnTitle &&
+    item.state==="COMPLETED" && item.reviewState==="applied" && !!item.reviewId;
   const chatHref = "/workbench/ai/chat/"+item.conversationId+(source
     ? "?"+new URLSearchParams({sourceMessage:source.messageId,beforeSource:String(source.before)}) : "");
   const confirmedTokens = item.usageReceipts?.reduce((total, receipt) => total + (receipt.tokens ?? 0), 0) ?? 0;
@@ -187,10 +189,10 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
         </dl></details>
       <div className={styles.sourceActions}>{item.scheduleId?<Button asChild variant="outline"><Link href={`/workbench/ai/tasks?view=schedules&schedule_id=${item.scheduleId}`} prefetch={false}>查看来源定时计划</Link></Button>:null}
       {item.conversationId && !disabled && <>
-        {source?.resumeOwnTitle && !task.isFetching && item.id===taskId &&
-          <Button asChild variant="outline"><Link href={chatHref+"&resumeTitle="+taskId} prefetch={false}
-            onNavigate={()=>requestTitleReturn(titleReturnKey(scope,authorizationKey,item.conversationId,source.messageId,source.before,taskId))}>
-            回到会话继续改标题
+        {source && (appliedTitle || source.resumeOwnTitle&&!source.appliedTitleSubject) && !task.isFetching && item.id===taskId &&
+          <Button asChild variant="outline"><Link href={chatHref+(appliedTitle?"&resumeAppliedTitle=":"&resumeTitle=")+taskId} prefetch={false}
+            onNavigate={()=>requestTitleReturn(titleReturnKey(scope,authorizationKey,item.conversationId,source.messageId,source.before,taskId,appliedTitle))}>
+            {appliedTitle?"按已采用版本继续改标题":"回到会话继续改标题"}
           </Link></Button>}
         <Button asChild variant="outline"><Link href={chatHref} prefetch={false}>{source ? "查看原消息" : "查看原对话"}</Link></Button>
       </>}

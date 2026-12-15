@@ -13,7 +13,7 @@ type TitleReturn = {
   access:string;
   ready:boolean;
   isInitialSelection:()=>boolean;
-  onSelect?: (value:AITaskSubject)=>void;
+  onSelect?: (value:AITaskSubject,applied:boolean)=>void;
 };
 
 export function ChatTaskOrigin({scope,authorizationKey,conversation,search,canRead,revision}:{
@@ -44,20 +44,21 @@ export function ChatTaskOrigin({scope,authorizationKey,conversation,search,canRe
     if(revision.isInitialSelection())heading.current?.focus();
   },[authorizationKey,conversation,message,revision]);
   if(!ids.length && !cursors.length){return null;}
-  const tasks=params.getAll("resumeTitle");
+  const adopted=params.getAll("resumeAppliedTitle");
+  const tasks=[...params.getAll("resumeTitle"),...adopted];
   return <Card role="region" aria-label="任务原消息">
     <h2 ref={heading} tabIndex={-1}>任务原消息</h2>
     {message ? <><time dateTime={message.CreatedAt}>{new Date(message.CreatedAt).toLocaleString("zh-CN")}</time><p className="whitespace-pre-wrap break-words">{message.Content}</p></>
       : <p role="status">{valid && (!canRead || origin.isPending || origin.isFetching)
         ? "正在核对原消息…" : "无法定位原消息，可继续查看当前会话。"}</p>}
     {tasks.length>0 && <ResumeTitle key={search} scope={scope} conversation={conversation} messageId={messageId} before={before}
-      taskId={tasks.length===1?tasks[0]:""} verified={!!message} revision={revision}/>}
+      taskId={tasks.length===1?tasks[0]:""} applied={adopted.length===1} verified={!!message} revision={revision}/>}
   </Card>;
 }
 
 const unavailable="无法继续修改原标题，请重新选择商品并检查权限。";
-function ResumeTitle({scope,conversation,messageId,before,taskId,verified,revision}:{
-  scope:AIScope; conversation:string; messageId:string; before:number; taskId:string; verified:boolean; revision:TitleReturn;
+function ResumeTitle({scope,conversation,messageId,before,taskId,applied,verified,revision}:{
+  scope:AIScope; conversation:string; messageId:string; before:number; taskId:string; applied:boolean; verified:boolean; revision:TitleReturn;
 }){
   const [status,setStatus]=useState("");
   const latest=useRef(revision.onSelect);
@@ -73,7 +74,7 @@ function ResumeTitle({scope,conversation,messageId,before,taskId,verified,revisi
       if(!active||request.current)return;
       const controller=new AbortController();
       request.current=controller;
-      const key=titleReturnKey(scope,revision.access,conversation,messageId,before,taskId);
+      const key=titleReturnKey(scope,revision.access,conversation,messageId,before,taskId,applied);
       const requested=consumeTitleReturn(key);
       const current=revision.isInitialSelection;
       if(!current())return;
@@ -88,29 +89,36 @@ function ResumeTitle({scope,conversation,messageId,before,taskId,verified,revisi
         const source=task.chatOrigin, selection=task.taskSelection, fields=selection?.parameters;
         if(signal.aborted)return;
         if(!current()){setStatus("");return;}
-        if(task.id!==taskId || task.conversationId!==conversation || !source?.resumeOwnTitle ||
+        if(task.id!==taskId || task.conversationId!==conversation || !source ||
           source.messageId!==messageId || source.before!==before || !task.projectionAvailable ||
-          !task.productDetailsAvailable || task.kind!=="product.content.localize" || task.state!=="WAITING_CONFIRMATION" ||
+          !task.productDetailsAvailable || task.kind!=="product.content.localize" ||
           selection?.subject.kind!=="own_product" || fields?.targetLanguage!=="en-US" || !fields.title ||
           fields.description || fields.sellingPoints || fields.seoKeywords){
           setStatus(unavailable);
           return;
         }
-        const subject=await resolveTaskSubject(scope,selection.subject,signal);
+        const expected=applied?source.appliedTitleSubject:selection.subject;
+        const allowed=applied
+          ? !source.resumeOwnTitle && task.state==="COMPLETED" && task.reviewState==="applied" && task.reviewId &&
+            expected?.kind==="own_product" && expected.id===selection.subject.id &&
+            BigInt(expected.catalogVersion)>BigInt(selection.subject.catalogVersion)
+          : source.resumeOwnTitle && !source.appliedTitleSubject && task.state==="WAITING_CONFIRMATION";
+        if(!allowed||!expected){setStatus(unavailable);return;}
+        const subject=await resolveTaskSubject(scope,expected,signal);
         if(signal.aborted)return;
         if(!current()){setStatus("");return;}
         if(!latest.current){setStatus(unavailable);return;}
-        if(subject.catalogVersion!==selection.subject.catalogVersion || subject.publicationId!==selection.subject.publicationId){
+        if(subject.catalogVersion!==expected.catalogVersion || subject.publicationId!==expected.publicationId){
           setStatus("商品资料已更新，请重新选择商品。");
           return;
         }
         setStatus("");
-        latest.current(subject);
+        latest.current(subject,applied);
       }catch{
         if(!signal.aborted)setStatus(current()?unavailable:"");
       }
     });
     return ()=>{active=false;};
-  },[scope,revision,verified,conversation,messageId,before,taskId]);
+  },[scope,revision,verified,conversation,messageId,before,taskId,applied]);
   return status?<p role="status">{status}</p>:null;
 }

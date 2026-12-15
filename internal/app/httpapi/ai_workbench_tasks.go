@@ -22,9 +22,10 @@ import (
 )
 
 type workbenchTaskOrigin struct {
-	MessageID      string `json:"messageId"`
-	Before         uint64 `json:"before"`
-	ResumeOwnTitle bool   `json:"resumeOwnTitle,omitempty"`
+	MessageID           string               `json:"messageId"`
+	Before              uint64               `json:"before"`
+	ResumeOwnTitle      bool                 `json:"resumeOwnTitle,omitempty"`
+	AppliedTitleSubject *aiworkbench.Subject `json:"appliedTitleSubject,omitempty"`
 }
 
 // The proposal owns the original sequence. The task independently owns the
@@ -45,7 +46,6 @@ func taskChatOrigin(task aiworkbench.BusinessTask, proposal aiworkbench.Executio
 // only when the original plan, its completed reply and the current task agree.
 func (a *aiWorkbenchApplication) canReopenTitle(ctx context.Context, task aiworkbench.BusinessTask, p aiworkbench.ExecutionProposal, request agent.Request, view workbenchTaskView, member string) bool {
 	if view.ChatOrigin == nil || view.TaskSelection == nil || !view.ProductDetailsAvailable ||
-		view.State != aiworkbench.TaskWaitingConfirmation || !(view.CanReview || view.ReviewState == "pending" && view.ReviewID != "") ||
 		p.Kind != aiworkbench.ContentTaskKind || p.ContextKind != "own_product" || !p.ContentSelection.TitleOnly() ||
 		*p.Selection() != *view.TaskSelection || !p.MatchesRequest(request) || !request.ScheduledSource.Absent() ||
 		!task.WorkbenchContextRef.Valid() || task.WorkbenchContextRef != p.WorkbenchContextRef || request.WorkbenchContextRef != p.WorkbenchContextRef {
@@ -61,6 +61,33 @@ func (a *aiWorkbenchApplication) canReopenTitle(ctx context.Context, task aiwork
 		cmd.UserMessageID == task.SourceMessageID && cmd.SourceSequence == p.SourceSequence &&
 		cmd.ProposalID == task.ProposalID && cmd.AssistantMessageID == p.AssistantMessageID &&
 		*cmd.WorkScope.TaskSelection == *view.TaskSelection
+}
+
+// The task keeps its original selection. Only a separate, authorized receipt
+// matching the current product head can suggest a new selection in Chat.
+func (a *aiWorkbenchApplication) appliedTitleSubject(ctx context.Context, identity authidentity.AuthenticatedIdentity, view workbenchTaskView, request agent.Request, revision uint64) *aiworkbench.Subject {
+	r, err := a.agent.reviews.Get(ctx, view.ReviewID)
+	if err != nil || r.ID != view.ReviewID || r.Revision != revision || r.State != "applied" || r.Owner != identity.UserID ||
+		r.Execution == nil || r.Receipt == nil || r.Content == nil || !r.Content.Selection.TitleOnly() {
+		return nil
+	}
+	exec, receipt, base := r.Execution, r.Receipt, request.Binding
+	if exec.Scope.OrganizationID != identity.TenantID || exec.Scope.ActorID != identity.UserID ||
+		exec.RunID != view.AgentRunID || exec.RequestKey != request.Key || exec.Binding != base ||
+		exec.WorkbenchContextRef != request.WorkbenchContextRef || exec.ContentSelection != request.ContentSelection ||
+		r.Input.ProductKey != base.ProductKey || strconv.FormatUint(r.Input.BaseVersion, 10) != base.CatalogVersion ||
+		receipt.ProposalID != r.ID || receipt.Actor != identity.UserID || receipt.Revision != r.Revision ||
+		receipt.ProductVersion <= r.Input.BaseVersion {
+		return nil
+	}
+	// ResolveOwnSource validates the published lineage and collection access.
+	current, err := a.agent.workbenchCurrentBinding(ctx, identity, base)
+	if err != nil || current.ContextKind != base.ContextKind || current.ContextID != base.ContextID ||
+		current.ProductKey != base.ProductKey || current.CatalogVersion != strconv.FormatUint(receipt.ProductVersion, 10) ||
+		current.PublicationID != receipt.PublicationID {
+		return nil
+	}
+	return &aiworkbench.Subject{Kind: current.ContextKind, ID: current.ContextID, CatalogVersion: current.CatalogVersion, PublicationID: current.PublicationID}
 }
 
 type workbenchTaskView struct {
@@ -296,7 +323,15 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 	}
 	if found && view.ChatOrigin != nil && freezeErr == nil && identity.EffectiveMemberID == frozen.MemberID && executionErr == nil {
-		view.ChatOrigin.ResumeOwnTitle = a.canReopenTitle(ctx, task, originProposal, request, view, frozen.MemberID)
+		pending := view.State == aiworkbench.TaskWaitingConfirmation && (view.CanReview || view.ReviewState == "pending" && view.ReviewID != "")
+		applied := view.State == aiworkbench.TaskCompleted && view.ReviewState == "applied" && view.ReviewID != ""
+		if (pending || applied) && a.canReopenTitle(ctx, task, originProposal, request, view, frozen.MemberID) {
+			if applied {
+				view.ChatOrigin.AppliedTitleSubject = a.appliedTitleSubject(ctx, executionIdentity, view, request, projection.Review.Revision)
+			} else {
+				view.ChatOrigin.ResumeOwnTitle = true
+			}
+		}
 	}
 	if view.BusinessScope != nil && view.BusinessScope.Scope.Kind == "project" {
 		step, managed, bindingErr := a.store.ProjectStepForConversation(ctx, scope, task.ConversationID)

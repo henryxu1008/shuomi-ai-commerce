@@ -3322,3 +3322,54 @@ it.each(["origin first","manual first","original product last"])(
     expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
   }
 );
+
+it.each(["applied","newer","other publication","other item","no receipt","other status","pending link","pending task","duplicate"])(
+  "rechecks the applied task before resuming a title (%s)",async scenario=>{
+    const {requestTitleReturn,titleReturnKey}=await import("./title-return");
+    fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+    fixture.context.permissions.push("workbench.collection.read");
+    const taskId="33333333-3333-4333-8333-333333333333";
+    const messageId="22222222-2222-4222-8222-222222222222";
+    const scope={userId:"user-a",organizationId:"org-a"};
+    const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    const pending=scenario==="pending link";
+    requestTitleReturn(titleReturnKey(scope,access,conversationId,messageId,2,taskId,!pending));
+    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",[pending?"resumeTitle":"resumeAppliedTitle"]:taskId});
+    if(scenario==="duplicate")fixture.search.append("resumeTitle",taskId);
+    const old={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"original"};
+    const adopted={...old,catalogVersion:"2",publicationId:"review:approved"};
+    const selection={subject:old,capability:"product.content.localize",parameters:{targetLanguage:"en-US",title:true}};
+    const draft="再精简一下，保留商品事实";
+    sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]),JSON.stringify({id:operationId,text:draft}));
+    fixture.request.mockImplementation(async({route})=>{
+      if(route==="scope-options")return scopeOptions;
+      if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"原标题要求",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
+      if(route==="task-read")return {task:{id:taskId,conversationId,kind:selection.capability,taskSelection:selection,
+        projectionAvailable:true,productDetailsAvailable:true,reviewId:operationId,
+        ...(scenario==="pending task"?{state:"WAITING_CONFIRMATION",reviewState:"pending",chatOrigin:{messageId,before:2,resumeOwnTitle:true}}:
+          {state:"COMPLETED",reviewState:scenario==="other status"?"rejected":"applied",chatOrigin:{messageId,before:2,
+            appliedTitleSubject:scenario==="no receipt"?undefined:scenario==="other item"?{...adopted,id:messageId}:adopted}})}};
+      if(route==="subject-read")return {subject:{...adopted,catalogVersion:scenario==="newer"?"3":"2",publicationId:scenario==="other publication"?"other":adopted.publicationId}};
+      if(route==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:operationId};
+      throw new Error("unexpected");
+    });
+    render(tree());
+    const input=await screen.findByLabelText("需求");
+    await waitFor(()=>expect(input).toHaveValue(draft));
+    if(scenario==="applied"){
+      expect(await screen.findByText(/已采用标题的商品 · 版本 2/)).toBeVisible();
+      expect(input).toHaveValue(draft);
+      expect(input).toHaveFocus();
+      expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+      fireEvent.click(await screen.findByRole("button",{name:"生成文案方案"}));
+      await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",
+        body:expect.objectContaining({content:draft,taskSelection:{...selection,subject:adopted}})})));
+      expect(fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body).not.toHaveProperty("prepareProductContent");
+    }else{
+      expect(await screen.findByText(/请重新选择商品/)).toBeVisible();
+      expect(screen.queryByText(/已采用标题的商品/)).toBeNull();
+      expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+    }
+  }
+);

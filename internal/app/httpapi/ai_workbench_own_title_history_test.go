@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -75,7 +76,7 @@ func exerciseOwnTitleRevisions(t *testing.T, f *acquisitionHTTPFixture, server *
 				require.EqualValues(t, 2*confirmed, calls.Load())
 				setReply("Review the planned content")
 			}
-			link := confirmOwnTitleReview(t, server, owner, path, proposal, reply, turns[:j+1], wire)
+			link := confirmOwnTitleReview(t, server, owner, path, proposal, reply, turns[:j+1], wire, 2*(j+1), "")
 			if tc.tamper {
 				// Removing title continuity must not remove read-only access to the user's source.
 				require.NoError(t, f.owner.Table("ai_workbench.messages").Where("id=?", reply).Update("content", "different result").Error)
@@ -99,13 +100,18 @@ func exerciseOwnTitleRevisions(t *testing.T, f *acquisitionHTTPFixture, server *
 			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", path, "", "", 200), &page))
 			require.ElementsMatch(t, links, page.ContentReviewLinks)
 		}
+		if tc.reviewFirst {
+			exerciseAppliedTitleReturn(t, server, owner, path, title, links, wire)
+			planned++
+			confirmed++
+		}
 		t.Logf("voice=%q reviewed turns=%d; original review links and replay verified", tc.voice, len(links))
 	}
 	require.EqualValues(t, planned, plans.Load())
 	require.EqualValues(t, 2*confirmed, calls.Load())
 }
 
-func confirmOwnTitleReview(t *testing.T, server *httptest.Server, owner aiworkbench.Scope, path, proposal, reply string, want []string, wire <-chan []byte) chatContentReviewLink {
+func confirmOwnTitleReview(t *testing.T, server *httptest.Server, owner aiworkbench.Scope, path, proposal, reply string, want []string, wire <-chan []byte, before int, savedTitle string) chatContentReviewLink {
 	t.Helper()
 	key := uuid.NewString()
 	confirm := func() []byte {
@@ -131,7 +137,7 @@ func confirmOwnTitleReview(t *testing.T, server *httptest.Server, owner aiworkbe
 		require.Equal(t, path, workbenchChatBase+"/"+read.Task.ConversationID)
 		require.Equal(t, proposal, read.Task.ProposalID)
 		require.NotEmpty(t, read.Task.ChatOrigin.MessageID)
-		require.EqualValues(t, len(want)*2, read.Task.ChatOrigin.Before)
+		require.EqualValues(t, before, read.Task.ChatOrigin.Before)
 		require.True(t, read.Task.ChatOrigin.ResumeOwnTitle)
 	}
 	checkOrigin()
@@ -141,6 +147,9 @@ func confirmOwnTitleReview(t *testing.T, server *httptest.Server, owner aiworkbe
 	require.Len(t, wire, 2)
 	for len(wire) > 0 {
 		raw := <-wire
+		if savedTitle != "" && len(wire) == 0 {
+			require.Contains(t, string(raw), savedTitle, "model must receive the adopted title from the product tool")
+		}
 		var req struct {
 			Messages []struct{ Role, Content string }
 		}
@@ -165,4 +174,71 @@ func confirmOwnTitleReview(t *testing.T, server *httptest.Server, owner aiworkbe
 	require.NotEmpty(t, review.Task.ReviewID)
 	checkOrigin()
 	return chatContentReviewLink{AssistantMessageID: reply, ProposalID: proposal, TaskID: out.Task.ID, ReviewID: review.Task.ReviewID}
+}
+
+func exerciseAppliedTitleReturn(t *testing.T, server *httptest.Server, owner aiworkbench.Scope, path string, title aiworkbench.TaskSelection, links []chatContentReviewLink, wire <-chan []byte) {
+	t.Helper()
+	link := links[len(links)-1]
+	read := func() *aiworkbench.Subject {
+		t.Helper()
+		var result struct {
+			Task struct {
+				ReviewID      string
+				TaskSelection aiworkbench.TaskSelection
+				ChatOrigin    struct {
+					MessageID           string
+					ResumeOwnTitle      bool
+					AppliedTitleSubject *aiworkbench.Subject
+				}
+			}
+		}
+		require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", workbenchTaskBase+"/"+link.TaskID, "", "", 200), &result))
+		require.Equal(t, link.ReviewID, result.Task.ReviewID)
+		require.Equal(t, title, result.Task.TaskSelection)
+		require.NotEmpty(t, result.Task.ChatOrigin.MessageID)
+		require.False(t, result.Task.ChatOrigin.ResumeOwnTitle)
+		return result.Task.ChatOrigin.AppliedTitleSubject
+	}
+	review := titleCall(t, server, "GET", titleBasePath+"/"+link.ReviewID, "admin", "B", "", "", 200)
+	accepted := titleDecision(t, server, review, "accept", "admin", "", 200)
+	require.Nil(t, read(), "acceptance alone is not publication")
+	applied := titleApply(t, server, accepted, uuid.NewString(), 200)
+	require.NotNil(t, applied.Receipt)
+	newSubject := read()
+	require.NotNil(t, newSubject, "the applied title must be resumable against the current product")
+	want := title.Subject
+	want.CatalogVersion = strconv.FormatUint(applied.Receipt.ProductVersion, 10)
+	want.PublicationID = applied.Receipt.PublicationID
+	require.NotEqual(t, title.Subject.CatalogVersion, want.CatalogVersion)
+	require.Equal(t, want, *newSubject)
+	var fresh struct{ Subject aiworkbench.Subject }
+	require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", workbenchSubjectBase+"/own_product/"+title.Subject.ID, "", "", 200), &fresh))
+	require.Equal(t, fresh.Subject, *newSubject)
+	next := title
+	next.Subject = *newSubject
+	const text = miniAllocationFixtureGoal + ". CURRENT_ONLY. Shorten the saved title."
+	body, err := json.Marshal(workbenchMessageBody{Content: text, TaskSelection: &next, BudgetVersion: aicapability.AuthorizedTextBudgetVersion, StoreChoice: &aiworkbench.StoreChoiceInput{Kind: "none"}})
+	require.NoError(t, err)
+	var response struct{ ProposalID, AssistantMessageID string }
+	require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "POST", path+"/messages", uuid.NewString(), string(body), 200), &response))
+	require.Len(t, wire, 1)
+	plan := string(<-wire)
+	require.Contains(t, plan, "CURRENT_ONLY")
+	require.NotContains(t, plan, "hiking")
+	require.NotContains(t, plan, "Keep the earlier style")
+	require.NotNil(t, applied.Content)
+	require.Len(t, applied.Content.After, 1)
+	require.NotEmpty(t, applied.Content.After[0].Value)
+	last := confirmOwnTitleReview(t, server, owner, path, response.ProposalID, response.AssistantMessageID, []string{text}, wire, 6, applied.Content.After[0].Value)
+	candidate := titleCall(t, server, "GET", titleBasePath+"/"+last.ReviewID, "admin", "B", "", "", 200)
+	require.Equal(t, applied.Receipt.ProductVersion, candidate.Input.BaseVersion)
+	require.NotNil(t, candidate.Content)
+	require.Equal(t, applied.Content.After, candidate.Content.Before)
+	var page struct{ ContentReviewLinks []chatContentReviewLink }
+	require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", path, "", "", 200), &page))
+	require.ElementsMatch(t, append(links, last), page.ContentReviewLinks)
+	nextApplied := titleApply(t, server, titleDecision(t, server, candidate, "accept", "admin", "", 200), uuid.NewString(), 200)
+	require.NotNil(t, nextApplied.Receipt)
+	require.NotEqual(t, applied.Receipt.ProductVersion, nextApplied.Receipt.ProductVersion)
+	require.Nil(t, read(), "a subsequent application makes the older receipt stale")
 }

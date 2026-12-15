@@ -4,8 +4,8 @@ import type {AIScope} from "@/lib/api/ai-workbench";
 // It contains neither the product nor the user's text. All data is reread.
 let intent: {key:string; until:number} | undefined;
 
-export function titleReturnKey(scope:AIScope, access:string, conversation:string, message:string, before:number, task:string) {
-  return JSON.stringify([scope.userId,scope.organizationId,access,conversation,message,before,task]);
+export function titleReturnKey(scope:AIScope, access:string, conversation:string, message:string, before:number, task:string, applied=false) {
+  return JSON.stringify([scope.userId,scope.organizationId,access,conversation,message,before,task,applied]);
 }
 
 export function requestTitleReturn(key:string) {
