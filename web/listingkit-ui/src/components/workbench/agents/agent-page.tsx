@@ -5,7 +5,7 @@ import Link from "next/link";
 import { AgentMarket } from "./agent-market";
 import { AgentMine } from "./agent-mine";
 import { AgentCapabilityPanel } from "./agent-capability-panel";
-import {ProductSelectionFlow} from "./product-selection-flow";
+import {ProductSelectionFlow, SavedProductComparison} from "./product-selection-flow";
 import {SelectionOperationLinks} from "./selection-operation-links";
 import {PODArtworkFlow} from "./pod-artwork-flow";
 import { useEffect, useRef, useState } from "react";
@@ -68,11 +68,13 @@ type Intent = {
 export function AgentPage({
   mode,
   id,
+  collectionsAvailable = false,
   podAvailable = false,
   nativeRunDestinations,
 }: {
   mode: "market" | "mine";
   id?: string;
+  collectionsAvailable?: boolean;
   podAvailable?: boolean;
   nativeRunDestinations?:NativeRunDestinations;
 }) {
@@ -102,6 +104,7 @@ export function AgentPage({
       organization={ctx.effectiveOrganization.name}
       mode={mode}
       id={id}
+      collectionsAvailable={collectionsAvailable}
       podAvailable={podAvailable}
       nativeRunDestinations={nativeRunDestinations}
       researchEnabled={!!ctx.marketResearchAvailable && !!ctx.projectCenterAvailable}
@@ -114,6 +117,7 @@ function ScopedPage({
   organization,
   mode,
   id,
+  collectionsAvailable = false,
   podAvailable = false,
   nativeRunDestinations,
   researchEnabled,
@@ -123,6 +127,7 @@ function ScopedPage({
   organization: string;
   mode: "market" | "mine";
   id?: string;
+  collectionsAvailable?: boolean;
   podAvailable?: boolean;
   nativeRunDestinations?:NativeRunDestinations;
   researchEnabled:boolean;
@@ -318,6 +323,9 @@ function ScopedPage({
         </div>
       )}
       {message && <p role="status">{message}</p>}
+      {mode === "mine" && !id && collectionsAvailable &&
+        permissions.includes("workbench.collection.read") && permissions.includes("workbench.agent.use") &&
+        <SavedProductComparison scope={scope} />}
       {mode === "market" && !id ? <AgentMarket entries={list.error ? [] : entries} pageScoped={pageScoped} pagination={pagination} research={{enabled:researchEnabled,permissions}} catalogNotice={!data && !list.error ? <ConsoleState kind="loading" title="正在读取企业智能体" /> : list.error ? <ConsoleState kind="error" title="智能体配置不可用"><p>{configurationError(list.error)}</p><Button onClick={() => setNonce((n) => n + 1)}>重新读取</Button></ConsoleState> : undefined} /> : !data && !list.error ? (
         <ConsoleState kind="loading" title="正在读取企业智能体" />
       ) : list.error ? (

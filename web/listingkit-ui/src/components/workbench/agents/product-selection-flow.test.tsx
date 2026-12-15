@@ -8,7 +8,7 @@ import {
   act,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ProductSelectionFlow } from "./product-selection-flow";
+import { ProductSelectionFlow, SavedProductComparison } from "./product-selection-flow";
 import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 const id = "11111111-1111-4111-8111-111111111111",
   other = "22222222-2222-4222-8222-222222222222";
@@ -146,6 +146,10 @@ beforeEach(() => {
                     path: "title",
                     value: "商品A",
                   },
+                  { id: "fact:"+"c".repeat(64), path:"variants.0.price", value:{amount:12.5,currency:"USD"} },
+                  { id: "fact:"+"d".repeat(64), path:"variants.0.attributes", value:[["Color","Ink"]] },
+                  { id: "fact:"+"e".repeat(64), path:"specifications", value:{weight:{value:0.23,unit:"kg"},package:{quantity:2}} },
+                  { id: "fact:"+"f".repeat(64), path:"review", value:{needs_review:true,reasons:["需核实尺寸"]} },
                 ],
                 missing: ["sales", "landed_cost"],
               },
@@ -451,4 +455,53 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
   expect(writes[0].path).toMatch(/resume$/);
   expect(writes[0].key).toBe(other);
   expect(writes[0].body).toMatchObject({revision: "3", feedback: "优先比较棉质候选的规格"});
+});
+
+it("compares exact saved versions without an agent entry or AI requests", async () => {
+  render(<SavedProductComparison scope={scope}/>);
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"比较已保存商品"}));
+  const inspect = screen.getByRole("button",{name:"读取事实对比"});
+  expect(inspect).toBeDisabled();
+  choose();
+  fireEvent.click(inspect);
+  const table = await screen.findByRole("table");
+  expect(table).toHaveTextContent("12.5 USD");
+  expect(table).toHaveTextContent("Color：Ink");
+  expect(table).toHaveTextContent("0.23 kg");
+  expect(table).toHaveTextContent("包装数量 2");
+  expect(table).toHaveTextContent("需核实尺寸");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(writes[0].path).toBe("/api/workbench/product-selection/inspect");
+  expect(writes[0].body).toMatchObject({candidates:[
+    {itemId:id,expectedRevision:"1",originalPublicationId:"source-a",originalVersion:"1"},
+    {itemId:other,expectedRevision:"1",originalPublicationId:"source-b",originalVersion:"1"},
+  ]});
+  fireEvent.click(screen.getAllByRole("button",{name:"移除候选"})[0]);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(inspect).toBeDisabled();
+  fireEvent.click(screen.getByText("选择商品A"));
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({code:"FORBIDDEN"},{status:403}));
+  fireEvent.click(inspect);
+  expect(await screen.findByRole("alert")).toHaveTextContent("权限");
+  expect(screen.queryByRole("table")).toBeNull();
+});
+
+it("rejects an inspection for a different version and clears the selection on close", async () => {
+  const original = fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const result = await (await original(url,init)).json();
+    result.products[0].ref.CatalogVersion = "2";
+    return Response.json(result);
+  }));
+  render(<SavedProductComparison scope={scope}/>);
+  fireEvent.click(screen.getByRole("button",{name:"比较已保存商品"}));
+  choose();
+  fireEvent.click(screen.getByRole("button",{name:"读取事实对比"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("版本");
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"收起商品对比"}));
+  fireEvent.click(screen.getByRole("button",{name:"比较已保存商品"}));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button",{name:"读取事实对比"})).toBeDisabled();
 });
