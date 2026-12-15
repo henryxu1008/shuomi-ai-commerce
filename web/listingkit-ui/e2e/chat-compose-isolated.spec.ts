@@ -150,7 +150,7 @@ test("keeps the conversation readable while composing on desktop and mobile", as
   name:"product.png",mimeType:"image/png",
   buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC","base64"),
  });
- await expect(page.getByRole("button",{name:"添加自有商品"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"发送并整理商品"})).toBeEnabled();
  await expect(page.getByRole("button",{name:"查看全部可见店铺概况"})).toHaveCount(0);
  await expect(input).toHaveValue("整理这张商品照片");
 });

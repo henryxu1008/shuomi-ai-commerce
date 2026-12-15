@@ -15,6 +15,38 @@ export function photoSelectionError(batch:File[],multiple=true){
  return "";
 }
 
+export async function preparePhoto(scope:CollectionScope,file:File){
+ const bytes=await file.arrayBuffer();
+ const digest=await crypto.subtle.digest("SHA-256",bytes);
+ const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+ return {bytes,intent:{...scope,hash,bytes:bytes.byteLength}};
+}
+
+// One unresolved upload per editor. Both composer and manual editor recover
+// the same proof, and only the sender holding that proof can release it.
+export async function uploadPhoto(storageKey:string,photo:Awaited<ReturnType<typeof preparePhoto>>,
+ signal:AbortSignal,valid:()=>boolean,pending:MediaIntent|null,onStart:(intent:MediaIntent)=>void){
+ const {intent,bytes}=photo;
+ if(!valid())throw Error();
+ const serialized=JSON.stringify(intent);
+ if(localStorage.getItem(storageKey)!==null){
+  const prior=load(storageKey);
+  if(!pending||!prior||prior.userId!==intent.userId||prior.organizationId!==intent.organizationId||
+     prior.hash!==intent.hash||prior.bytes!==intent.bytes)throw Error("pending");
+ }
+ localStorage.setItem(storageKey,serialized);
+ onStart(intent);
+ const release=()=>{if(localStorage.getItem(storageKey)===serialized)localStorage.removeItem(storageKey)};
+ try{
+  const image=await uploadSourceImage(intent,bytes,signal);
+  if(!signal.aborted&&valid())release();
+  return image;
+ }catch(e){
+  if(!signal.aborted&&e instanceof CollectionAPIError&&e.status>=400&&e.status<500&&e.code!=="OUTCOME_UNKNOWN")release();
+  throw e;
+ }
+}
+
 export type StagedPhotos={files:File[];onTaken:()=>void};
 type UploadProps={onReference?:(file:File)=>boolean;staged?:StagedPhotos;maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
 
@@ -74,32 +106,17 @@ function UploadQueue({onReference,scope,disabled,onImage,onBlocked,onMedia,allow
    // Keep one outstanding upload. A later file must never replace a pending proof.
    for(const [index,file] of files.entries()){
     if(!valid())return;
-    const bytes=await file.arrayBuffer();
-    const digest=await crypto.subtle.digest("SHA-256",bytes);
+    const photo=await preparePhoto(scope,file);
     if(!valid())return;
-    const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
-    const intent={...scope,hash,bytes:bytes.byteLength};
+    const {intent}=photo,hash=intent.hash;
     if(index===0&&pending&&(hash!==pending.hash||intent.bytes!==pending.bytes)){
      setError("待核实的操作只允许重新选择原文件。");return;
     }
-    try{
-     const stored=localStorage.getItem(storageKey);
-     if(stored!==null){
-      const prior=load(storageKey);
-      if(!pending||index!==0||!prior||prior.userId!==intent.userId||prior.organizationId!==intent.organizationId||
-         prior.hash!==intent.hash||prior.bytes!==intent.bytes){
-       setError("另一个窗口有待核对的上传，请先在原窗口处理。");return;
-      }
-     }
-     localStorage.setItem(storageKey,JSON.stringify(intent));
-    }
-    catch{setError("浏览器无法保留上传记录，请检查存储空间后再试。");return;}
-    activeIntent=intent;
-    setPending(intent);setCanReplay(false);
-    const result=await uploadSourceImage(intent,bytes,controller.signal);
+    const result=await uploadPhoto(storageKey,photo,controller.signal,valid,index===0?pending:null,value=>{
+     activeIntent=value;setPending(value);setCanReplay(false);
+    });
     if(controller.signal.aborted)return;
     if(!valid()){setError("身份或权限已变化，请恢复原身份与权限后核实图片。");return;}
-    if(localStorage.getItem(storageKey)===JSON.stringify(intent))localStorage.removeItem(storageKey);
     setPending(null);setFiles(files.slice(index+1));
     current.current.onImage(result.url);current.current.onMedia?.(result);
    }

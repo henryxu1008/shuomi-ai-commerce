@@ -289,7 +289,7 @@ func (input TextInputIdentity) PlainMessages() []PlainReplyMessage {
 }
 
 const PlainReplyHistoryLimit = 6
-const PlainReplyPrompt = "chat-plain-roles-v3"
+const PlainReplyPrompt = "chat-plain-roles-v4"
 const PlainReplyOutput = "chat-plain-answer-v2"
 const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_reply","schema":{"properties":{"answer":{"type":"string"},"listingRequest":{"type":"boolean"}},"additionalProperties":false,"required":["answer","listingRequest"],"type":"object"},"strict":true}}`
 

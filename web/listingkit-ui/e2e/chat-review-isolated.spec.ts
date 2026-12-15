@@ -434,12 +434,17 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
           el.dispatchEvent(kind==="paste"?new ClipboardEvent(kind,{clipboardData:transfer,bubbles:true,cancelable:true}):new DragEvent(kind,{dataTransfer:transfer,bubbles:true,cancelable:true}));
         },{kind,bytes:Array.from(png)});
       }
+      await expect(page.getByText("仅作资料",{exact:true})).toHaveCount(2);
+      await expect(page.getByLabel("待添加的商品照片").getByRole("img")).toHaveCount(1);
+      for(const i of [3,2])await page.getByRole("button",{name:"移除图 "+i}).click();
+      await page.getByLabel("选择商品照片").setInputFiles([1,2].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
       await expect(page.getByLabel("待添加的商品照片").getByRole("img")).toHaveCount(3);
       await expect.poll(()=>page.getByLabel("待添加的商品照片").getByRole("img").evaluateAll(images=>images.filter(img=>(img as HTMLImageElement).naturalWidth>0).length)).toBe(3);
       await expect(page.getByLabel("已选图片")).toHaveCount(0);
       await expect(input).toHaveValue("留在本地的文字");
       expect(writes).toEqual([]);
       await page.screenshot({path:testInfo.outputPath("photos.png")});
+      await page.getByText("其他方式",{exact:true}).click();
       await page.getByRole("button",{name:"添加自有商品",exact:true}).click();
     }
     const images=page.getByRole("region",{name:"商品图片"});
@@ -556,10 +561,15 @@ for (const scenario of ["direct","retry","unavailable","mismatch","readOnly"] as
       transfer.items.add(new File([Uint8Array.from(data)],"a.png",{type:"image/png"}));
       el.dispatchEvent(new ClipboardEvent("paste",{clipboardData:transfer,bubbles:true,cancelable:true}));
     },Array.from(png));
+    await expect(images).toHaveCount(1);
+    await expect(page.getByText("仅作资料",{exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"移除图 2"}).click();
+    await page.getByLabel("选择商品照片").setInputFiles(file);
     await expect(images).toHaveCount(2);
     await expect(page.getByLabel("已选图片")).toHaveCount(0);
     await expect(page.getByRole("button",{name:"开始对话",exact:true})).toHaveCount(0);
     if(scenario==="direct")await expect(page.getByRole("button",{name:"看图提问"})).toBeDisabled();
+    await page.getByText("其他方式",{exact:true}).click();
     const start=page.getByRole("button",{name:"带图进入会话",exact:true});
     await expect(start).toBeInViewport();
     expect(writes).toEqual([]);
@@ -585,8 +595,8 @@ for (const scenario of ["direct","retry","unavailable","mismatch","readOnly"] as
       await expect(images).toHaveCount(0);
     }else{
       await expect(images).toHaveCount(2);
-      await expect(page.getByRole("button",{name:"添加自有商品"})).toBeEnabled();
-      await expect(page.getByRole("button",{name:"发送消息"})).toBeDisabled();
+      await expect(page.getByRole("button",{name:"发送并整理商品"})).toBeVisible();
+      await expect(page.getByRole("button",{name:"发送消息"})).toHaveCount(0);
       await page.reload();
       await expect(input).toBeEditable();
       await expect(images).toHaveCount(0);
@@ -595,3 +605,78 @@ for (const scenario of ["direct","retry","unavailable","mismatch","readOnly"] as
     expect(writes).toEqual(scenario==="retry"?[path,path]:[path]);
   });
 }
+
+for(const start of ["new","existing"])test("sends photos and notes from "+start+" Chat before confirmation",async({page,context,baseURL},info)=>{
+ const origin=baseURL!,date="2026-12-10T00:00:00Z",id="d2943868-4e71-4a73-87f5-02283efb2202";
+ const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
+  MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const path="/api/workbench/chat/conversations",own=path+"/"+id+"/own-product-intakes";
+ const notes="豹纹拖鞋 36-37，USD 9.90，库存 0。",writes:string[]=[];
+ let mid="",draft:DraftView={revision:0,available:true,canAnalyze:false};
+ const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+ await signIn(context,origin);
+ await page.setViewportSize({width:start==="new"?1440:390,height:844});
+ await page.route("**/*",async route=>{
+  const req=route.request(),url=new URL(req.url()),p=url.pathname;
+  if(url.origin!==origin)return route.abort();
+  if(!p.startsWith("/api/"))return route.continue();
+  const json=(data:unknown,status=200)=>route.fulfill({status,json:data});
+  const key=req.headers()["idempotency-key"];
+  if(req.method()!=="GET")writes.push(p);
+  if(p==="/api/workbench/context")return json({
+    user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+    aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",aiWorkbenchChatTurnsReady:true,aiWorkbenchChatIntentReadiness:"AVAILABLE",
+    aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchTitleReadiness:"AVAILABLE",
+    organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage"],
+    capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+  if(p===path+"/scopes")return json({options:[{scope:conversation.businessScope,confirmation:"b".repeat(64)}],next:"",incomplete:false});
+  if(p===path+"/image-questions")return json({available:true});
+  if(p===path&&req.method()==="POST")return json({conversation,replay:false});
+  if(p===path+"/"+id)return json({conversation:{...conversation,NextSequence:mid?2:1},messages:mid?[{ID:mid,ConversationID:id,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],proposals:[],before:"",ownProductIntakeAvailable:true});
+  if(p===own){mid=key;return json({state:"editing",messageId:mid})}
+  if(p===own+"/"+mid)return json({state:"editing",messageId:mid,draft});
+  if(p==="/api/workbench/collections/media"){
+   const bytes=req.postDataBuffer()!;
+   return json({hash:createHash("sha256").update(bytes).digest("hex"),bytes:bytes.length,url:"https://fixture.invalid/"+writes.length+".png",width:1,height:1,mediaType:"image/png"});
+  }
+  if(p==="/api/image-proxy")return route.fulfill({contentType:"image/png",body:png});
+  if(p===own+"/"+mid+"/proposal"){
+   const {expected,kind,input,form}=req.postDataJSON();
+   expect(expected).toBe(draft.revision);
+   if(kind==="edit"){
+    expect(input.notes).toBe(notes);expect(input.photos).toHaveLength(3);
+    draft={revision:1,available:true,canAnalyze:true,lastAction:key,copy:{input,form,references:{}}};
+   }else{
+    expect(kind).toBe("claim");
+    draft={...draft,lastAction:key,revision:2,canAnalyze:false,request:key,proposal:{run:"r",invocation:"i",digest:"a".repeat(64),
+     result:{title:{value:"Leopard Slippers",quote:"豹纹拖鞋"},photos:draft.copy!.input.photos.map(p=>({id:p.hash,use:"common",reason:"展示鞋面"})),
+      variants:[{attributes:{size:"36-37"},priceSuggestion:{amount:9.9,currency:"USD",evidence:notes},stockSuggestion:{quantity:0,evidence:notes}}]}}};
+   }
+   return json({state:"editing",messageId:mid,draft});
+  }
+  return json({code:"NOT_FOUND"},404);
+ });
+ await page.goto("/workbench/ai/chat/"+(start==="new"?"new":id));
+ const input=page.getByRole("textbox",{name:"需求",exact:true});
+ await expect(input).toBeEditable();
+ const pick=page.getByLabel("选择商品照片");
+ await expect(pick).toBeEnabled();
+ await pick.setInputFiles([0,1,2].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
+ const send=page.getByRole("button",{name:"发送并整理商品"});
+ await expect(send).toBeDisabled();
+ await input.fill(notes);
+ await expect(send).toBeEnabled();
+ await expect(page.getByRole("button",{name:"添加自有商品"})).toHaveCount(0);
+ expect(writes).toEqual([]);
+ if(start==="new")await send.click();else await input.press("Enter");
+ await expect(page.getByRole("button",{name:"确认采用"})).toBeVisible({timeout:15000});
+ await expect(page.getByRole("cell",{name:"USD 9.90",exact:true})).toBeVisible();
+ await expect(input).toHaveValue("");
+ await expect(page.getByRole("textbox")).toHaveCount(1);
+ await expect(page.getByRole("region",{name:"商品资料摘要"}).getByRole("img")).toHaveCount(3);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await page.screenshot({path:info.outputPath("summary.png")});
+ await page.reload();
+ await expect(page.getByText("Leopard Slippers")).toBeVisible();
+ expect(writes).toEqual([...(start==="new"?[path]:[]),own,...Array(3).fill("/api/workbench/collections/media"),...Array(2).fill(own+"/"+mid+"/proposal")]);
+});

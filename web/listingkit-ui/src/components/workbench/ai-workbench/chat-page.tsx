@@ -39,6 +39,7 @@ import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreSt
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel,type RevealChatListing} from "./chat-listing-panel";
 import {ChatMessageListing} from "./chat-message-listing";
+import {sendProductNotes,notesError} from "./chat-product-notes";
 import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import {ChatOwnProductIntake,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
 import {ChatTaskOrigin} from "./chat-task-origin";
@@ -289,7 +290,8 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const questionPaste=!planningProject&&!hasProductPhotos&&composeImages.available&&!creating&&!createIntent;
   const recoveringEmpty=!!createIntent&&createIntent.context==="general"&&typeof createIntent.draft==="string"&&!createIntent.draft.trim()&&!createIntent.turnKey&&
     !createIntent.imageDraft&&!createIntent.authoring&&!createIntent.projectTask&&!createIntent.planGeneration;
-  async function create(textAuthoring?:AISkillAuthoringChoice,productStart=false) {
+  async function create(textAuthoring?:AISkillAuthoringChoice,productStart=false,organize=false) {
+    if(organize&&(abort.current||!hasProductPhotos||!productStart||createIntent||!context.effectiveMemberId||notesError(productPhotos.files,compose,productPhotos.references)))return;
     if(productStart&&(!offerProductStart||textAuthoring))return;
     if(hasProductPhotos&&(!canStagePhotos||(!createIntent&&!productStart)||createIntent?.turnKey||createIntent?.imageDraft||
       createIntent?.authoring||createIntent?.planGeneration||createIntent?.projectTask||composeImages.pictures.length))return;
@@ -318,7 +320,8 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
     try{
       sessionStorage.setItem(activeCreateKey,JSON.stringify(intent));
       recorded=true;
-      const chat=intent.conversationId??(await requestAIWorkbench({route:"conversation-create",method:"POST",path:"chat/conversations",scope,key:intent.key,body:intent.body,signal:controller.signal})).conversation.ID;
+      const created=intent.conversationId?undefined:await requestAIWorkbench({route:"conversation-create",method:"POST",path:"chat/conversations",scope,key:intent.key,body:intent.body,signal:controller.signal});
+      const chat=intent.conversationId??created!.conversation.ID;
       if(controller.signal.aborted)return;
       const bound={...intent,conversationId:chat};sessionStorage.setItem(activeCreateKey,JSON.stringify(bound));setCreateIntent(bound);
       if(!prepareDescriptionPilot&&directCompose&&typeof intent.draft==="string"){
@@ -331,6 +334,36 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           setCreateIntent(undefined);
         } else if(!existing)sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:intent.draft}));
         if(intent.storeChoice){const storeKey=chatStoreChoiceKey(scope,"conversation:"+chat),previous=sessionStorage.getItem(storeKey),serialized=JSON.stringify(intent.storeChoice);if(previous&&previous!==serialized)throw new Error("store choice changed");sessionStorage.setItem(storeKey,serialized);}
+        if(organize&&hasProductPhotos&&context.effectiveMemberId&&!createIntent&&created?.replay===false){
+          const signal=controller.signal;
+          const current=await requestAIWorkbench({route:"conversation-read",method:"GET",path:"chat/conversations/"+chat+"?limit=50",scope,signal});
+          signal.throwIfAborted();
+          if(current.conversation.ID!==chat||current.scopeUnavailable||!current.ownProductIntakeAvailable||current.conversation.Archived||
+             current.conversation.businessScope?.kind!=="general"||current.conversation.businessScope.trialQuoteOnly||
+             current.messages.length||current.before)throw Error();
+          let progress="";
+          try{
+            await sendProductNotes({scope,member:context.effectiveMemberId,conversation:chat,signal,files:productPhotos.files,references:productPhotos.references,notes:intent.draft,
+              onProgress:stage=>{progress=stage}});
+          }catch(cause){
+            if(signal.aborted)return;
+            if(!progress){
+              setError(cause instanceof Error&&cause.message==="duplicate"?"有重复的照片，请进入会话后移除重复图片。":"还没确认商品卡是否已建立，请核对原会话。");
+              return;
+            }
+          }
+          if(signal.aborted)return;
+          if(progress==="synced"||progress==="syncing"){
+            const local=readLocalDraft(sessionStorage.getItem(target));
+            if(local?.id===intent.key&&local.text===intent.draft&&progress==="synced")
+              sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:"",submitted:true}));
+            productPhotos.clear();
+          }else{
+            photoHandoff?.stage({conversation:chat,request:intent.key,authorization:JSON.stringify([scope.userId,scope.organizationId,authorizationKey]),files:productPhotos.files});
+          }
+          router.push("/workbench/ai/chat/"+chat);
+          return;
+        }
         if(intent.imageDraft){
           composeImages.handoff(chat,intent.imageDraft);
           if(sessionStorage.getItem(draftKey)===intent.draft)sessionStorage.removeItem(draftKey);
@@ -395,6 +428,8 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       </div>
     </Card> : null;
   const viewNavigation = <ChatViewNavigation mode={mode} operationId={selectedOperationId} />;
+  const cannotOrganizeNew=photoDisabled||voiceActive||invalidContext||!resolvedScope||draftReady!==draftKey||!!draftError||
+    !storeState.ready||!!notesError(productPhotos.files,compose,productPhotos.references);
   const startProductButton = offerProductStart&&<Button type="button" className={hasProductPhotos?styles.enterWithPhotos:undefined} variant={hasProductPhotos?"default":"outline"}
     disabled={creating||voiceActive||invalidContext||projectSaveLocked||!resolvedScope||draftReady!==draftKey||!!draftError||pendingChecked!==createStorageKey||!!pendingError||
       !storeState.ready||composeImages.recoveryBlocked||composeImages.busy||composeImages.unsaved||new TextEncoder().encode(compose).length>8192}
@@ -428,14 +463,19 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         examples={planningProject ? projectPlanExamples.map(item=>({...item,prompt:item.requirement})) : undefined}
         onExample={canUse && directCompose && !hasProductPhotos && !creating && !createIntent && !projectSaveLocked && !projectLaunch && !visibleSkill && !creatorSelected && !library.launch && !voiceActive && (!compose.trim() || planningProject) && draftReady === draftKey ? prompt=>{updateCompose(prompt);composeInput.current?.focus();} : undefined}
         createAction={canUse ? directCompose ? <>
-        <label className={styles.composeLabel}><span className={styles.visuallyHidden}>{planningProject?"项目需求":"需求"}</span><Textarea ref={composeInput} rows={4} value={createIntent?.draft ?? compose}
+        <label className={styles.composeLabel}><span className={styles.visuallyHidden}>{planningProject?"项目需求":"需求"}</span><Textarea ref={composeInput} rows={4}
+          onKeyDown={event=>{
+            if(hasProductPhotos&&event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing&&event.keyCode!==229&&!cannotOrganizeNew){
+              event.preventDefault();void create(undefined,true,true);
+            }
+          }} value={createIntent?.draft ?? compose}
           onPaste={questionPaste?composeImages.paste:event=>{
-            if(event.clipboardData.files.length){event.preventDefault();if(productPaste&&!photoDisabled)productPhotos.add(event.clipboardData.files)}
+            if(event.clipboardData.files.length){event.preventDefault();if(productPaste&&!photoDisabled)productPhotos.addReferences(event.clipboardData.files)}
           }}
           onDrop={questionPaste?composeImages.drop:event=>{
-            if(event.dataTransfer.files.length){event.preventDefault();if(productPaste&&!photoDisabled)productPhotos.add(event.dataTransfer.files)}
+            if(event.dataTransfer.files.length){event.preventDefault();if(productPaste&&!photoDisabled)productPhotos.addReferences(event.dataTransfer.files)}
           }}
-          onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} disabled={creating || !!createIntent || draftReady !== draftKey} onChange={event=>updateCompose(event.target.value)} placeholder={planningProject?"描述项目目标和你想完成的阶段成果":creatorSelected?"描述你想创建的技能":"向硕米提问，或描述你想完成的任务"} /></label>
+          onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} disabled={creating || !!createIntent || draftReady !== draftKey} onChange={event=>updateCompose(event.target.value)} placeholder={hasProductPhotos?"写下已有的商品资料，发送后我来整理":planningProject?"描述项目目标和你想完成的阶段成果":creatorSelected?"描述你想创建的技能":"向硕米提问，或描述你想完成的任务"} /></label>
         {projectId || storeId ? <p>工作背景：{createIntent ? "原请求待核对" : resolvedScope ? scopeLabel(resolvedScope) : "正在核对或无法读取"}</p> : null}
         {invalidContext ? <p role="status">当前工作背景无效，无法创建会话。</p> : null}
         {scopePreview.isError || scopePreview.isSuccess && !resolvedScope ? <p role="status">工作背景暂不可用。<Button variant="outline" onClick={()=>void scopePreview.refetch()}>重新读取</Button></p> : null}
@@ -445,14 +485,15 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
         {new TextEncoder().encode(createIntent?.draft ?? compose).length > 8192 ? <p role="status">需求不能超过 8192 字节。</p> : null}
         <div className={styles.composeFooter} data-photos={hasProductPhotos||undefined}>
           {!planningProject && (!recheckStore || authoringControls) ? <div className={styles.contextControls}>
-            {canStagePhotos&&<ChatProductPhotos photos={productPhotos} disabled={photoDisabled}/>}
+            {canStagePhotos&&<ChatProductPhotos photos={productPhotos} disabled={photoDisabled} notes={compose} manual={startProductButton}/>}
             {!recheckStore ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"new:"+scopeContext} disabled={creating||!!createIntent||projectSaveLocked} baseStoreName={projectEntry?undefined:resolvedScope?.scope.storeId?resolvedScope.storeName:undefined} onChange={setStoreState}/> : null}
             {authoringControls}
             {!hasProductPhotos&&startProductButton}
           </div> : null}
           {!planningProject && <ChatImagePicker label={canStagePhotos?"看图提问":undefined} draft={composeImages} disabled={hasProductPhotos||creating||!!createIntent||composeImages.busy||scopeContext!=="general"}/>}
           {!planningProject && <div className={styles.voiceControl}><ChatVoiceInput identity={JSON.stringify([scope.userId,scope.organizationId,scopeContext])} disabled={creating || !!createIntent || draftReady !== draftKey || invalidContext} onText={insertVoiceText} onActiveChange={setVoiceActive} /></div>}
-          {hasProductPhotos&&startProductButton}
+          {hasProductPhotos&&!createIntent&&<Button type="button" disabled={cannotOrganizeNew} aria-label="发送并整理商品" title="发送并整理商品" className={styles.send} onClick={()=>void create(undefined,true,true)}><ArrowUp aria-hidden/></Button>}
+          {hasProductPhotos&&creating&&<p role="status">正在接收图片和资料，请稍候…</p>}
           {canUse && (!hasProductPhotos||createIntent) && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button onClick={()=>void create()}
             className={!creating&&!createIntent&&!planningProject&&!projectLaunch?styles.send:undefined}
             title={!creating&&!createIntent&&!planningProject&&!projectLaunch?"开始对话":undefined}
@@ -1333,6 +1374,37 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   }
   const listingShortcut=docked&&listingVisible&&listingManage;
   const photoShortcut=canSaveIntake&&photosBusy&&!photos.target;
+  const organizePhotos=docked&&photoShortcut;
+  const organizeLocked=photoLocked||pending||reviewLocked||photos.opening||!draftHydrated||!!draftSaveError||
+    messageChecked!==messageStorageKey||!!messageRecoveryError||!!notesError(photos.files,content,photos.references)||!historyProjectionFresh;
+  async function organizeProduct(){
+    if(!organizePhotos||organizeLocked||newest?.scopeUnavailable||abort.current||!execution.effectiveMemberId)return;
+    const controller=new AbortController();
+    abort.current=controller;
+    setPending(true);setPhotoNotice("正在核对商品图和资料…");
+    let progress="";
+    try{
+      await sendProductNotes({files:photos.files,references:photos.references,notes:content,scope,member:execution.effectiveMemberId,conversation:id,signal:controller.signal,
+        onProgress:stage=>{
+          progress=stage;
+          if(stage==="uploading")setPhotoNotice("正在上传商品图片…");
+          if(stage==="synced")setPhotoNotice("正在核对整理结果…");
+        }});
+      if(!controller.signal.aborted)setPhotoNotice(progress==="recovered"?"已找回上一次的商品卡，未上传本次照片。":"");
+    }catch(e){
+      if(!controller.signal.aborted)setPhotoNotice(progress==="synced"||progress==="syncing"?"资料提交结果待核实，请在商品卡查看进度。":
+        progress==="uploading"?"图片上传尚未核实，请先在原卡核对图片。":progress==="opened"?"这张商品卡暂时不能智能整理，未上传图片。":
+        e instanceof Error&&e.message==="duplicate"?"有重复的照片，请移除重复图片。":"暂时无法核对商品录入，请先查看原会话。");
+    }finally{
+      if(!controller.signal.aborted){
+        if(progress==="synced"||progress==="syncing"||progress==="uploading")photos.clear();
+        if(progress==="synced")updateConversationDraft("");
+        if(progress)await detail.refetch();
+        if(!controller.signal.aborted)setPending(false);
+      }
+      if(abort.current===controller)abort.current=null;
+    }
+  }
   const showIntakeShortcut=canSaveIntake&&(!docked||photoShortcut);
   const overview=canUse&&!current?.Archived&&current?.businessScope?.kind==="general"&&!current.businessScope.trialQuoteOnly?{
     label:overviewBusy?"正在读取店铺概况…":pendingOverview?"核对原店铺查询":"查看全部可见店铺概况",
@@ -1348,7 +1420,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {!docked&&overview ? <Button variant="outline" disabled={overview.disabled} aria-label={overview.label} onClick={overview.onSelect}><ChartNoAxesCombined aria-hidden/>{overview.label==="查看全部可见店铺概况"?"店铺概况":overview.label}</Button> : null}
   </> : null;
   const controls=current && canDisplayConversation && (canUse || projectAvailable && canCreateProject) && !current.Archived && !current.businessScope?.trialQuoteOnly ? <div className={styles.contextControls}>
-      {canSaveIntake&&<ChatProductPhotos photos={photos} disabled={photoLocked||pending||reviewLocked} onOpened={()=>{void detail.refetch()}}/>}
+      {canSaveIntake&&<ChatProductPhotos photos={photos} notes={docked?content:undefined} manual={docked?shortcuts:null} disabled={photoLocked||pending||reviewLocked} onOpened={()=>{void detail.refetch()}}/>}
       {(projectAvailable || contentTasks) && !pendingMessage ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"conversation:"+id}
         onListing={listingVisible&&listingManage&&!projectTask&&!inListing?openListing:undefined} overview={docked?overview:undefined}
         disabled={pending||projectSaveLocked||awaitingConfirm||usingTextSkill} baseStoreName={!projectTask&&current.businessScope?.storeId?"原会话店铺":undefined}
@@ -1557,18 +1629,21 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         <label>目标平台<Select disabled={Boolean(pendingMessage)} value={platform} onChange={e => setPlatform(e.target.value as typeof platform)}><option value="shein">SHEIN</option><option value="temu">Temu</option><option value="amazon">Amazon</option></Select></label></div>:null}
       <label className={styles.promptLabel}><span className={docked?styles.visuallyHidden:undefined}>需求</span><Textarea ref={composerInput}
         onKeyDown={event=>{
+          if(organizePhotos&&event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing&&event.keyCode!==229&&!organizeLocked){
+            event.preventDefault();void organizeProduct();return;
+          }
           if(plainInput && event.key==="Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229 && !messageSendDisabled){
             event.preventDefault();
             void send();
           }
-        }} disabled={Boolean(pendingMessage)||Boolean(conversationImages.pending)||conversationImages.recoveryBlocked||conversationImages.busy||!draftHydrated||projectAvailable&&awaitingConfirm} rows={docked&&!welcome?1:4} value={conversationImages.pending?.content??content}
+        }} disabled={organizePhotos&&pending||Boolean(pendingMessage)||Boolean(conversationImages.pending)||conversationImages.recoveryBlocked||conversationImages.busy||!draftHydrated||projectAvailable&&awaitingConfirm} rows={docked&&!welcome?1:4} value={conversationImages.pending?.content??content}
         onPaste={privateInput?conversationImages.paste:event=>{
-          if(event.clipboardData.files.length){event.preventDefault();if(canAddPhotos)photos.add(event.clipboardData.files)}
+          if(event.clipboardData.files.length){event.preventDefault();if(canAddPhotos&&docked&&!pending)photos.addReferences(event.clipboardData.files)}
         }}
         onDrop={privateInput?conversationImages.drop:event=>{
-          if(event.dataTransfer.files.length){event.preventDefault();if(canAddPhotos)photos.add(event.dataTransfer.files)}
+          if(event.dataTransfer.files.length){event.preventDefault();if(canAddPhotos&&docked&&!pending)photos.addReferences(event.dataTransfer.files)}
         }}
-        onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} onChange={event=>updateConversationDraft(event.target.value)} placeholder={docked&&!subject?subjectRequired&&canReadProducts?"从「资源与能力」选择商品后，描述你的需求":"向硕米提问，或描述你想完成的任务":contentTasks?"例如：请根据已保存资料，将描述和卖点整理成英文。":"例如：请优化这个商品的标题，突出已有证据支持的卖点。"} /></label>{draftSaveError ? <p role="status">{draftSaveError}</p> : null}
+        onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} onChange={event=>updateConversationDraft(event.target.value)} placeholder={organizePhotos?"写下已有的商品资料，发送后我来整理":docked&&!subject?subjectRequired&&canReadProducts?"从「资源与能力」选择商品后，描述你的需求":"向硕米提问，或描述你想完成的任务":contentTasks?"例如：请根据已保存资料，将描述和卖点整理成英文。":"例如：请优化这个商品的标题，突出已有证据支持的卖点。"} /></label>{draftSaveError ? <p role="status">{draftSaveError}</p> : null}
       {!docked&&<details className={styles.optionalContext} open={contextExpanded} onToggle={event => setContextExpanded(event.currentTarget.open)}><summary>模板与知识库（可选）</summary>
         <ChatContextPicker scope={scope} authorizationKey={authorizationKey} agentId={contentTasks?"product.content.agent":"product.title.agent"} target={contentTasks?"product":platform} enabled={contextExpanded||Boolean(templateId)||Boolean(knowledgeBaseId)} disabled={pending||Boolean(pendingMessage)} templateId={templateId} templateRevision={templateRevision} knowledgeBaseId={knowledgeBaseId} onTemplate={(id,revision)=>{invalidateProposal();setTemplateId(id);setTemplateRevision(revision)}} onKnowledge={value=>{invalidateProposal();setKnowledgeBaseId(value);}} onReady={setContextReady}/></details>}
       {offerRecentHistory ? <p role="status">你可以只用最近的对话继续规划。较早的消息仍可查看。</p> : null}
@@ -1592,7 +1667,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <div className={styles.toolbar}>
       {docked&&controls}
       <ChatImagePicker label={canSaveIntake?"看图提问":undefined} draft={conversationImages} disabled={photosBusy||pending||Boolean(pendingMessage)||Boolean(conversationImages.pending)}/>
-      {(conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
+      {organizePhotos?<Button disabled={organizeLocked} className={styles.send} title="发送并整理商品" aria-label="发送并整理商品" onClick={()=>void organizeProduct()}><ArrowUp aria-hidden/></Button>:
+       (conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={reviewLocked||pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>:
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingPlain || pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : plannedIntake ? "生成文案方案" : simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>}
         {intakeCopy&&!pendingMessage&&(selectedTaskStore||plannedIntake)&&<p className="text-sm text-muted-foreground">
@@ -1611,7 +1687,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         </div>
         {!docked&&<span className={styles.billing}>{modelUsageNotice}</span>}</Card> : current.Archived ? <ConsoleState kind="unavailable" title="会话已归档">已保存的任务仍可从任务中心查看。</ConsoleState> :
       <>{inListing && canUse && !current.Archived ? null : <ConsoleState kind="unavailable" title={canWorkOnProducts ? "智能对话暂不可用" : "只读会话"}><p>{canWorkOnProducts ? canSaveIntake ? "仍可在本会话添加自有商品，填写资料并保存。" : "仍可在本会话核对商品刊登资料。" : canUse ? planningStatus(planningReadiness) : "当前企业没有发送或确认权限，可查看已有对话和提案。"}</p>{canUse&&!canPlan&&<ModelServicesLink category="text"/>}</ConsoleState>}{content ? <label className={styles.promptLabel}>保留的需求<Textarea rows={4} value={content} readOnly /></label> : null}</>}
-    {docked&&shortcuts&&<div className={styles.quickTools} role="group" aria-label="常用操作" data-photos={photoShortcut||undefined}>{shortcuts}</div>}
     {showWelcomeExamples&&<ChatPromptExamples onExample={prompt=>{
       updateConversationDraft(prompt);
       composerInput.current?.focus();
