@@ -431,12 +431,19 @@ func testProductImageOrderedReferences(t *testing.T, owned bool) {
 	require.Equal(t, confirmed.Run.ImageAdmission, replayed.Run.ImageAdmission)
 	require.Equal(t, 1, config.admissions)
 
+	checkFlareEdit(t, ctx, execution, originalBytes, makePNG(200), billing.ReferenceEstimate)
+}
+
+func checkFlareEdit(t *testing.T, ctx context.Context, execution imageagent.SlotExecutionInput, originalBytes map[string][]byte, output []byte, estimateProfile aicapability.ReferenceImageEstimate) string {
+	t.Helper()
+	slot := execution.Slot
+	q := slot.Recipe.Quote
+	owned := q.UsesOwnedFlare()
 	calls, observations := 0, 0
-	output := makePNG(200)
-	estimateProfile := billing.ReferenceEstimate
+	var prompt string
 	client, err := openai.NewFlareImageClient(openai.FlareImageConfig{
 		APIKey: "synthetic-only", Model: aicapability.FlareImageModel, BaseURL: "https://api.openai.com", Timeout: time.Second,
-		CredentialReference: quotes.quote.CredentialReference, ConfigurationVersion: input.Route.RevisionID,
+		CredentialReference: q.CredentialReference, ConfigurationVersion: q.ConfigurationVersion,
 		Estimate: openai.FlareImageInputLimits{Size: "1024x1024", Quality: "auto", AllowAutoSize: true, MaximumPromptBytes: estimateProfile.MaximumPromptBytes,
 			MaximumReferenceImages: estimateProfile.MaximumReferenceImages, MaximumReferenceBytes: estimateProfile.MaximumReferenceBytes, MaximumReferencePixels: estimateProfile.MaximumReferencePixels},
 		HTTPClient: &http.Client{Transport: imageSetTestTransport(func(req *http.Request) (*http.Response, error) {
@@ -444,12 +451,14 @@ func testProductImageOrderedReferences(t *testing.T, owned bool) {
 			require.Equal(t, http.MethodPost, req.Method)
 			require.Equal(t, "/v1/images/edits", req.URL.Path)
 			var body struct {
+				Prompt string
 				Images []struct {
 					URL string `json:"image_url"`
 				} `json:"images"`
 				N int `json:"n"`
 			}
 			require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+			prompt = body.Prompt
 			require.Equal(t, 1, body.N)
 			require.Len(t, body.Images, len(slot.SourceAssetIDs))
 			for i, id := range slot.SourceAssetIDs {
@@ -464,10 +473,10 @@ func testProductImageOrderedReferences(t *testing.T, owned bool) {
 		return nil
 	})
 	require.NoError(t, err)
-	settings := openai.SourceImageAdapterConfig{ImageClient: client, Provider: "openai", ImageModel: quotes.quote.Model,
-		RouteReference: quotes.quote.RouteReference, CredentialReference: quotes.quote.CredentialReference, ConfigurationVersion: input.Route.RevisionID,
-		PricingVersion: quotes.quote.PriceVersion, ReferenceEstimate: openai.SourceImageReferenceQuote{PriceVersion: quotes.quote.PriceVersion,
-			ProfileDigest: strings.Repeat("d", 64), MaximumCostMicros: aicapability.ReferenceImageCNYMicros(estimate)}}
+	settings := openai.SourceImageAdapterConfig{ImageClient: client, Provider: "openai", ImageModel: q.Model,
+		RouteReference: q.RouteReference, CredentialReference: q.CredentialReference, ConfigurationVersion: q.ConfigurationVersion,
+		PricingVersion: q.PriceVersion, ReferenceEstimate: openai.SourceImageReferenceQuote{PriceVersion: q.PriceVersion,
+			ProfileDigest: strings.Repeat("d", 64), MaximumCostMicros: aicapability.ReferenceImageCNYMicros(q.Points)}}
 	if owned {
 		settings.ReferenceEstimate = openai.SourceImageReferenceQuote{}
 		settings.OwnedFlare = true
@@ -488,10 +497,11 @@ func testProductImageOrderedReferences(t *testing.T, owned bool) {
 	require.NoError(t, err)
 	require.Equal(t, 1, calls)
 	require.Equal(t, 1, observations)
-	require.Equal(t, "source-z", result.SourceAssetID)
+	require.Equal(t, slot.SourceAssetIDs[0], result.SourceAssetID)
 	require.Len(t, result.Assets, 1)
 	require.Equal(t, output, result.Assets[0].Bytes)
 	require.Empty(t, result.Assets[0].SourceURL)
+	return prompt
 }
 
 type imageSetTestTransport func(*http.Request) (*http.Response, error)
@@ -1352,6 +1362,164 @@ func TestRestrictedImageService(t *testing.T) {
 	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
 }
 
+func TestGalleryPreservesOnlyExistingProductMarks(t *testing.T) {
+	t.Run("fresh", func(t *testing.T) { testGalleryMarks(t, false) })
+	t.Run("frozen_preview", func(t *testing.T) { testGalleryMarks(t, true) })
+}
+
+func testGalleryMarks(t *testing.T, oldPreview bool) {
+	s, repo, workflows, cfg, sources, quotes, ctx, in := imageSetServiceFixture(t)
+	in.ContextKind, in.SharedOriginalIDs = imageagent.ImageSourceListing, nil
+	in.Route = &imageagent.ImageRouteSelection{BindingID: strings.Repeat("b", 64), RevisionID: strings.Repeat("c", 64)}
+	in.Template = &agentconfig.TemplateRef{TemplateID: "3f6944ef-7456-4ab6-b233-dc2501c0638a", Revision: "1"}
+	cfg.template = *agentconfig.GalleryInput().Image
+	quotes.quote = imageagent.GenerationProviderMetadata{
+		Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol, BillingMode: aicapability.ModelUsageOnly,
+		ConnectionID: aicapability.ScopedCommandID("uc-", "create-channel-v1", "org", "actor", "key"), ConfiguredMaximumReferences: 3,
+		CredentialReference: "credential", ConfigurationVersion: in.Route.RevisionID, RouteReference: in.Route.BindingID,
+	}.ImageQuote()
+	prep := &sources.preparation
+	prep.Source.ContextKind, prep.OwnProduct = in.ContextKind, true
+	var photo bytes.Buffer
+	require.NoError(t, png.Encode(&photo, image.NewNRGBA(image.Rect(0, 0, 1024, 1024))))
+	sum := sha256.Sum256(photo.Bytes())
+	prep.Observations[0].Bytes, prep.Observations[0].SHA256 = int64(photo.Len()), hex.EncodeToString(sum[:])
+	catalog, err := imageagent.NormalizeAssetCatalog(imageagent.AssetCatalog{ProductContext: prep.Catalog.ProductContext,
+		Assets: []imageagent.AuthorizedAsset{imageagent.ManagedProductOriginal("source-1", hex.EncodeToString(sum[:]), 1024, 1024)}})
+	require.NoError(t, err)
+	prep.Catalog, prep.Source.CatalogHash = catalog, catalog.Manifest.Hash
+	g := &imageagent.GalleryStage{ConversationID: "3f6944ef-7456-4ab6-b233-dc2501c06380", MessageID: "3f6944ef-7456-4ab6-b233-dc2501c06381",
+		FirstKey: in.RequestID, FirstAction: confirmSetInput(imageagent.PreparedImageSet{}).ActionID}
+	for _, task := range append(cfg.template.Carousel, cfg.template.Detail...) {
+		g.Shots = append(g.Shots, imageagent.ImageSetSlotOriginal{TaskID: task.ID, OriginalID: "source-1"})
+	}
+	require.Len(t, g.Shots, 6)
+	in.SelectedTaskIDs = []string{g.Shots[0].TaskID}
+	in.PerSlot = &imageagent.ImageSetSlotReferences{Selections: g.Shots[:1]}
+
+	// The identical template and role in manual mode still mean no visible text.
+	manual := in
+	manual.RequestID = "633433be-8468-4f37-ba48-0b86520c3976"
+	strict, err := s.PrepareImageSet(ctx, manual)
+	require.NoError(t, err)
+	v2 := strict.Projection.Plan.Slots[0].Recipe
+	require.Equal(t, "product-image-set-prompt-v2", v2.PromptVersion)
+	require.Contains(t, v2.Prompt, "No visible text:")
+	in.Gallery = g
+	cfg.enabled = false
+	_, err = s.PrepareImageSet(ctx, in)
+	require.ErrorIs(t, err, agentconfig.ErrNotEnabled)
+	cfg.enabled = true
+	cfg.template.Background = "copied preset"
+	_, err = s.PrepareImageSet(ctx, in)
+	require.ErrorIs(t, err, imageagent.ErrValidation)
+	require.Empty(t, workflows.starts)
+	require.Zero(t, cfg.admissions)
+	cfg.template = *agentconfig.GalleryInput().Image
+	first, err := s.PrepareImageSet(ctx, in)
+	require.NoError(t, err)
+	if oldPreview {
+		// Before the gallery exception, the same task used the ordinary v2
+		// prompt. Seed that frozen preparation into a separate repository.
+		p := first.Projection
+		p.Plan.Slots[0].Recipe = v2
+		s, repo, workflows, cfg, sources, quotes, ctx, _ = imageSetServiceFixture(t)
+		sources.preparation = *prep
+		cfg.template, quotes.quote = *agentconfig.GalleryInput().Image, v2.Quote
+		_, err = repo.InitializeRun(ctx, imageagent.ProjectionInitialization{Scope: imageagent.ScopeForRun(p.Run), Run: p.Run, Plan: p.Plan, Catalog: p.AssetCatalog,
+			Snapshot: imageagent.RunProjection{Run: p.Run, Plan: p.Plan}, CommitID: "prepare:" + in.RequestID, EventType: "run.prepared", EventPayload: []byte("{}")})
+		require.NoError(t, err)
+		first, err = s.PrepareImageSet(ctx, in)
+		require.NoError(t, err)
+		require.Equal(t, v2, first.Projection.Plan.Slots[0].Recipe)
+		require.Empty(t, workflows.starts)
+	}
+	confirmed, err := s.ConfirmImagePlan(ctx, confirmSetInput(first))
+	require.NoError(t, err)
+	closed, _ := closeImageFixture(t, ctx, repo, confirmed, imageagent.RunStatusAwaitingFinalApproval)
+	g.Preview = &imageagent.GalleryPreview{RunID: closed.Run.ID, PlanRevision: 1, PlanDigest: first.PlanDigest, ResultDigest: closed.ResultDigest,
+		SlotID: g.Shots[0].TaskID, Attempt: 1, AssetID: closed.Slots[0].Candidates[0].AssetID}
+	cfg.receipt = nil
+	in.RequestID, in.SelectedTaskIDs, in.PerSlot.Selections = imageagent.GalleryNext(g.FirstKey), nil, g.Shots[1:]
+	for _, shot := range g.Shots[1:] {
+		in.SelectedTaskIDs = append(in.SelectedTaskIDs, shot.TaskID)
+	}
+	rest, err := s.PrepareImageSet(ctx, in)
+	require.NoError(t, err)
+	require.Len(t, workflows.starts, 1)
+	cmd := confirmSetInput(rest)
+	cmd.ActionID = imageagent.GalleryNext(g.FirstAction)
+	remainder, err := s.ConfirmImagePlan(ctx, cmd)
+	require.NoError(t, err)
+	require.Len(t, remainder.Plan.Slots, 5)
+	require.Equal(t, g.Preview, remainder.Plan.Set.Gallery.Preview)
+	require.Equal(t, 2, cfg.admissions)
+	require.Len(t, workflows.starts, 2)
+	for _, run := range []imageagent.RunProjection{confirmed, remainder} {
+		for _, slot := range run.Plan.Slots {
+			t.Run(slot.ID, func(t *testing.T) {
+				exec := imageagent.SlotExecutionInput{RunID: run.Run.ID, TenantID: "org", UserID: "actor", PlanRevision: 1, Attempt: 1, IdempotencyKey: imageagent.SlotAttemptKey(1, slot, 1),
+					Slot: slot, ImageSet: run.Plan.Set, TargetPlatform: "product", AssetCatalog: run.AssetCatalog, ProductContext: run.AssetCatalog.ProductContext, SourceReferences: [][]byte{photo.Bytes()}}
+				require.NoError(t, imageagent.ValidateImageSetExecution(exec))
+				require.NoError(t, imageagent.ValidatePersistedImageSetSlot(exec, run))
+				if oldPreview && run.Run.ID == confirmed.Run.ID {
+					require.Equal(t, v2, slot.Recipe)
+					return
+				}
+				prompt := checkFlareEdit(t, ctx, exec, map[string][]byte{"source-1": photo.Bytes()}, photo.Bytes(),
+					aicapability.ReferenceImageEstimate{MaximumPromptBytes: 4096, MaximumReferenceImages: 3, MaximumReferenceBytes: 16 << 20, MaximumReferencePixels: 64000000})
+				require.Equal(t, slot.Recipe.Prompt, prompt)
+				require.Empty(t, slot.Recipe.VisibleText)
+				require.Contains(t, prompt, slot.Brief)
+				require.NotContains(t, prompt, "No visible text:")
+				require.Contains(t, prompt, "physically present")
+				require.Contains(t, prompt, "never guess")
+				require.Contains(t, prompt, "advertising copy")
+				if slot.ID == "detail_closeup" {
+					require.Contains(t, prompt, "Fill the frame with a specific detail")
+				}
+				exec.Slot.Recipe = imageagent.CloneImageSlotRecipe(slot.Recipe)
+				exec.Slot.Recipe.Prompt += " Add a promotional sticker."
+				require.ErrorIs(t, imageagent.ValidateImageSetExecution(exec), imageagent.ErrRevisionConflict)
+				exec.Slot = slot
+				exec.ImageSet = imageagent.CloneImageSetPlan(exec.ImageSet)
+				for i, shot := range exec.ImageSet.Gallery.Shots {
+					if shot.TaskID == slot.ID {
+						exec.ImageSet.Gallery.Shots[i].OriginalID = "another"
+					}
+				}
+				require.Error(t, imageagent.ValidateImageSetExecution(exec))
+				exec.ImageSet.Gallery = nil
+				require.Error(t, imageagent.ValidateImageSetExecution(exec))
+			})
+		}
+	}
+	checkInvalidGalleryBindings(t, remainder.Plan, v2.PromptVersion)
+}
+
+func checkInvalidGalleryBindings(t *testing.T, plan imageagent.Plan, olderVersion string) {
+	t.Helper()
+	for _, change := range []func(*imageagent.Plan){
+		func(p *imageagent.Plan) { p.Set.Gallery = nil },
+		func(p *imageagent.Plan) { p.Set.Gallery.MessageID = "" },
+		func(p *imageagent.Plan) { p.Set.Gallery.Preview.SlotID = p.Slots[0].ID },
+		func(p *imageagent.Plan) { p.IdempotencyKey = p.Set.Gallery.FirstKey },
+		func(p *imageagent.Plan) { p.Set.Gallery.Shots[1].OriginalID = "other" },
+		func(p *imageagent.Plan) { p.Slots[0].Recipe.PromptVersion = olderVersion },
+		func(p *imageagent.Plan) { p.Slots[1].Recipe.PromptVersion = olderVersion },
+		func(p *imageagent.Plan) { p.Slots[0], p.Slots[1] = p.Slots[1], p.Slots[0] },
+	} {
+		bad := plan
+		bad.Set = imageagent.CloneImageSetPlan(bad.Set)
+		bad.Slots = append([]imageagent.Slot(nil), bad.Slots...)
+		for i := range bad.Slots {
+			bad.Slots[i].Recipe = imageagent.CloneImageSlotRecipe(bad.Slots[i].Recipe)
+		}
+		change(&bad)
+		require.Error(t, imageagent.ValidateImageSetPlan(bad))
+	}
+}
+
 func TestGalleryRequiresExactSettledPreviewBeforeAdmittingRemainder(t *testing.T) {
 	s, repo, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
 	input.ContextKind = imageagent.ImageSourceListing
@@ -1368,7 +1536,7 @@ func TestGalleryRequiresExactSettledPreviewBeforeAdmittingRemainder(t *testing.T
 	input.Template = &agentconfig.TemplateRef{TemplateID: "3f6944ef-7456-4ab6-b233-dc2501c0638a", Revision: "1"}
 	shots := []imageagent.ImageSetSlotOriginal{{TaskID: "usage_scene", OriginalID: "source-1"}, {TaskID: "detail_closeup", OriginalID: "source-1"}}
 	firstAction := confirmSetInput(imageagent.PreparedImageSet{}).ActionID
-	g := &imageagent.GalleryStage{FirstKey: input.RequestID, FirstAction: firstAction, Shots: shots}
+	g := &imageagent.GalleryStage{ConversationID: "3f6944ef-7456-4ab6-b233-dc2501c06380", MessageID: "3f6944ef-7456-4ab6-b233-dc2501c06381", FirstKey: input.RequestID, FirstAction: firstAction, Shots: shots}
 	input.Gallery = g
 	input.SelectedTaskIDs = []string{shots[0].TaskID}
 	input.PerSlot = &imageagent.ImageSetSlotReferences{Selections: shots[:1]}

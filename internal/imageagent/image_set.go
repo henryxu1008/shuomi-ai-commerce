@@ -302,6 +302,9 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 	if s.Text == nil {
 		return ErrValidation
 	}
+	if !validGalleryMarks(plan, singleSlotExecution) {
+		return ErrRevisionConflict
+	}
 	if s.Autonomous != nil {
 		if err := s.Autonomous.CheckQuote(s.MaxPoints); err != nil {
 			return err

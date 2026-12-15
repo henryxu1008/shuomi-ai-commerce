@@ -2,10 +2,11 @@ package imageagent
 
 import (
 	"context"
-	"github.com/google/uuid"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"reflect"
 	"slices"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 )
 
 // The entire shot list is fixed before the first generation. The second
@@ -49,28 +50,74 @@ func (g *GalleryStage) clone() *GalleryStage {
 	}
 	return &copy
 }
+
 func (g *GalleryStage) valid(input PrepareImageSetInput) bool {
-	if !agentconfig.UUID(g.FirstKey) || !agentconfig.UUID(g.FirstAction) || g.FirstKey == g.FirstAction || input.ContextKind != ImageSourceListing || input.Target.Platform != "product" ||
+	if input.ContextKind != ImageSourceListing || input.Target.Platform != "product" ||
 		input.autonomous != nil || input.Method != nil || input.Template == nil || input.Text == nil || input.Text.Mode != "none" || input.Route == nil ||
-		input.RegenerateFromRunID != "" || input.ColorRework != nil || input.ApplyReceiptID != "" || input.ColorImages != nil || input.PerSlot == nil || input.PerSlot.ColorOption != "" ||
-		len(g.Shots) == 0 || !(&ImageSetSlotReferences{Selections: g.Shots}).valid() {
+		input.RegenerateFromRunID != "" || input.ColorRework != nil || input.ApplyReceiptID != "" || input.ColorImages != nil || input.PerSlot == nil || input.PerSlot.ColorOption != "" {
 		return false
+	}
+	selected, key := g.selection()
+	return key == input.RequestID && len(selected) > 0 && reflect.DeepEqual(input.PerSlot.Selections, selected) &&
+		slices.EqualFunc(selected, input.SelectedTaskIDs, func(shot ImageSetSlotOriginal, id string) bool { return shot.TaskID == id })
+}
+
+func (g *GalleryStage) selection() ([]ImageSetSlotOriginal, string) {
+	if !agentconfig.UUID(g.ConversationID) || !agentconfig.UUID(g.MessageID) ||
+		!agentconfig.UUID(g.FirstKey) || !agentconfig.UUID(g.FirstAction) || g.FirstKey == g.FirstAction ||
+		len(g.Shots) == 0 || !(&ImageSetSlotReferences{Selections: g.Shots}).valid() {
+		return nil, ""
 	}
 	gallery := agentconfig.GalleryInput().Image
 	roles := append(gallery.Carousel, gallery.Detail...)
 	for _, shot := range g.Shots {
 		i := slices.IndexFunc(roles, func(task agentconfig.ContentTask) bool { return task.ID == shot.TaskID })
 		if i < 0 || shot.OriginalID == "" || shot.OriginalIDs != nil || shot.Color != "" {
-			return false
+			return nil, ""
 		}
 		roles = roles[i+1:]
 	}
-	selected, key := g.Shots[:1], g.FirstKey
 	if g.Preview != nil {
-		selected, key = g.Shots[1:], GalleryNext(key)
+		return g.Shots[1:], GalleryNext(g.FirstKey)
 	}
-	return key == input.RequestID && len(selected) > 0 && reflect.DeepEqual(input.PerSlot.Selections, selected) &&
-		slices.EqualFunc(selected, input.SelectedTaskIDs, func(shot ImageSetSlotOriginal, id string) bool { return shot.TaskID == id })
+	return g.Shots[:1], g.FirstKey
+}
+
+// A worker checks its own slot. The complete plan must match the whole stage
+// in order, with one policy throughout. Frozen older recipes stay unchanged.
+func validGalleryMarks(plan Plan, single bool) bool {
+	if !slices.ContainsFunc(plan.Slots, func(slot Slot) bool {
+		return slot.Recipe != nil && slot.Recipe.PromptVersion == galleryMarksPromptV1
+	}) {
+		return true
+	}
+	set := plan.Set
+	if set.Gallery == nil || set.Text.Mode != "none" || set.Method != nil || set.Autonomous != nil ||
+		set.Regeneration != nil || set.ColorImages != nil || !set.PerSlotReferences ||
+		set.Source.ContextKind != ImageSourceListing || set.Source.ApplyReceiptID != "" || set.Target.Platform != "product" {
+		return false
+	}
+	shots, key := set.Gallery.selection()
+	if len(shots) == 0 || !single && key != plan.IdempotencyKey {
+		return false
+	}
+	if p := set.Gallery.Preview; p != nil && (p.SlotID != set.Gallery.Shots[0].TaskID ||
+		!agentconfig.UUID(p.RunID) || p.PlanRevision <= 0 || p.Attempt <= 0 || p.AssetID == "" ||
+		!agentconfig.ImageDigest(p.PlanDigest) || !agentconfig.ImageDigest(p.ResultDigest)) {
+		return false
+	}
+	if single {
+		i := slices.IndexFunc(shots, func(shot ImageSetSlotOriginal) bool { return shot.TaskID == plan.Slots[0].ID })
+		if i < 0 {
+			return false
+		}
+		shots = shots[i : i+1]
+	}
+	return slices.EqualFunc(shots, plan.Slots, func(shot ImageSetSlotOriginal, slot Slot) bool {
+		r := slot.Recipe
+		return r != nil && r.PromptVersion == galleryMarksPromptV1 && r.Quote.UsesProviderUsage() &&
+			r.Purpose == slot.ID && slot.ID == shot.TaskID && len(slot.SourceAssetIDs) == 1 && slot.SourceAssetIDs[0] == shot.OriginalID
+	})
 }
 
 func (s *Service) checkGalleryPreview(ctx context.Context, identity ExecutionIdentity, g *GalleryStage, source ImageSourceBinding, route *ImageRouteSelection) error {

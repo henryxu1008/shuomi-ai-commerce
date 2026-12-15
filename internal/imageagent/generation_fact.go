@@ -157,6 +157,10 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 		}
 		return GenerationFact{Version: version, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
 	}
+	if intent.PromptVersion == galleryMarksPromptV1 {
+		// Only the provider-usage route supports verified Chat galleries.
+		return GenerationFact{}, ErrValidation
+	}
 	if intent.UsesPlatformGRSaiProductImage() {
 		if !intent.imageQuote().Valid() || intent.LimitVersion <= 0 || !validGenerationMonth(intent.MonthStart) ||
 			intent.InputProtocol != ImageSetSchema || !generationDigest(intent.InputDigest) ||

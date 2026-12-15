@@ -594,7 +594,9 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 	plan.Set.Text = CloneImageTextBinding(text)
 	plan.Set.Route = CloneImageRoute(input.Route)
 	promptVersion := ImageSetSchema
-	if resolved.Target.Platform == "product" {
+	if input.Gallery != nil {
+		promptVersion = galleryMarksPromptV1
+	} else if resolved.Target.Platform == "product" {
 		promptVersion = imageSetCompositionPromptV2
 	}
 	for index, tasks := range [][]agentconfig.ContentTask{template.Carousel, template.Detail} {
