@@ -46,7 +46,7 @@ export function useProductPhotos(){
    if(opening||target||!list.length)return;
    if(!files.length){setProblem("请用「商品图片」选择要公开的商品图，再粘贴仅作资料的截图。");return}
    const next=[...references,...Array.from(list)];
-   const problem=notesError(files,"资料",next);
+   const problem=notesError(files,"",next);
    setProblem(problem);if(!problem)setReferences(next);
   },removeReference:(index:number)=>{setReferences(current=>current.filter((_,n)=>n!==index));setProblem("")},
   problem,opening,setOpening,restore,add,clear,target,setTarget,
@@ -78,7 +78,7 @@ export function ChatProductPhotos({photos,disabled,onOpened,notes,manual}:{
          {files.length+references.length<4&&<button type="button" className="underline underline-offset-2" disabled={disabled||busy} onClick={()=>referenceInput.current?.click()}>附资料截图</button>}
          <input hidden ref={referenceInput} aria-label="附加私有资料截图" type="file" accept="image/jpeg,image/png" multiple disabled={disabled||busy}
            onChange={e=>{if(e.target.files)photos.addReferences(e.target.files);e.target.value=""}}/>
-         <p>商品图可通过链接访问，粘贴的截图仅作资料。发送后如已获准，企业 OpenAI 将处理图文并计费。</p>
+         <p>可以直接发图，也可以补充文字。商品图可通过链接访问，资料截图不进商品图库。智能整理使用企业的 OpenAI 账号，费用由企业承担。</p>
         </div>
         {notesError(files,notes,references)&&<p role="status">{notesError(files,notes,references)}</p>}
         {manual&&!references.length&&<details><summary className="cursor-pointer">其他方式</summary>{manual}</details>}

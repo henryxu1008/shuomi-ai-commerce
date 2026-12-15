@@ -223,15 +223,25 @@ type firstShopifyDraftTransport struct {
 	inventory                           bool
 	domain, shop, installation, product string
 	mu                                  sync.Mutex
-	writes, lookups                     int
+	writes, lookups, statusReads        int
 	source                              string
 	input                               firstShopifyDraftInput
 }
 
 type firstShopifyDraftInput struct {
-	Title, Status string
-	Metafields    []struct{ Value string }
-	Variants      []struct{ SKU, Price string }
+	Title, DescriptionHTML, Status string
+	Metafields                     []struct{ Value string }
+	Files                          []struct{ OriginalSource string }
+	Variants                       []struct {
+		SKU, Price string
+		File       *struct{ OriginalSource string }
+	}
+}
+
+func (f *firstShopifyDraftTransport) readCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.statusReads
 }
 
 func (f *firstShopifyDraftTransport) outcome() (int, int, firstShopifyDraftInput) {
@@ -320,6 +330,9 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 					return nil, errors.New("wrong location or missing zero")
 				}
 			}
+			if f.confirmed && !f.inventory {
+				return reply(fmt.Sprintf(`{"data":{"productSet":{"userErrors":[],"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`, f.product, f.source))
+			}
 			if f.confirmed {
 				return reply(fmt.Sprintf(`{"data":{"productSet":{"userErrors":[],"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]},"variants":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/ProductVariant/23","sku":"SECOND-KETTLE","selectedOptions":[{"name":"Title","value":"Default Title"}],"inventoryItem":{"id":"gid://shopify/InventoryItem/21"}}]}}}}}`, f.product, f.source))
 			}
@@ -337,6 +350,7 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 			}
 			return reply(fmt.Sprintf(`{"data":{"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"variants":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/ProductVariant/23","sku":"SECOND-KETTLE","selectedOptions":[{"name":"Title","value":"Default Title"}],"inventoryPolicy":"DENY","inventoryItem":{"id":"gid://shopify/InventoryItem/21","tracked":true,"inventoryLevel":{"isActive":true,"location":{"id":"gid://shopify/Location/72"},"quantities":[{"name":"available","quantity":%d}]}}}]}}}}`, f.product, f.source, n))
 		case strings.Contains(body.Query, "ReadKnownShopifyProduct"):
+			f.statusReads++
 			if f.source == "" || body.Variables.ID != f.product {
 				return nil, errors.New("wrong product for retained draft status")
 			}

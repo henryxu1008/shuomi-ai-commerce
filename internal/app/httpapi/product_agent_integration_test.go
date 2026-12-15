@@ -282,6 +282,10 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			}
 			var records []struct{ Payload []byte }
 			require.NoError(t, f.owner.Table("product_agent_runs").Select("payload").Find(&records).Error)
+			if proposalToDraftFixture(t) {
+				require.Len(t, records, 1, "adoption, saving, draft creation and reopening must reuse the only model run")
+				return
+			}
 			if strings.Contains(t.Name(), "/own-proposal/") {
 				expected := 6 // Two v1, three v2 and one failed manual retry.
 				expected += 2 // One more invalid v2 and its claimed, but never dispatched, retry.

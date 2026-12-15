@@ -682,7 +682,7 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  await pick.setInputFiles([0,1,2].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
  await page.getByLabel("附加私有资料截图").setInputFiles({name:"reference.png",mimeType:"image/png",buffer:png});
  const send=page.getByRole("button",{name:"发送并整理商品"});
- await expect(send).toBeDisabled();
+ await expect(send).toBeEnabled();
  await input.fill(notes);
  await expect(send).toBeEnabled();
  await expect(page.getByRole("button",{name:"添加自有商品"})).toHaveCount(0);

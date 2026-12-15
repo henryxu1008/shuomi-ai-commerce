@@ -1441,18 +1441,18 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if chatConfig.OwnProductIntakeEnabled && supplied.collectionSourceMedia != nil && planCollections != nil &&
 			workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
 			projectChat.ownIntake = planCollections
-			if chatConfig.intakeProposal != nil || chatConfig.OwnIntakeTrial != nil {
+			if chatConfig.intakeProposal != nil || chatConfig.OwnProductAnalysis != nil {
 				authority, e := collection.NewContextAuthorizer(&productReviewLiveOrganizationAccess{resolver: workbench.authDependencies.organizationResolver, now: time.Now}, authorizer)
 				if e != nil {
 					return nil, e
 				}
 				source := productsourcing.SourceMedia{Storage: supplied.collectionSourceMedia.Storage, Authorization: authority, TrialURLs: supplied.collectionSourceMedia.TrialURLs}
-				if chatConfig.OwnIntakeTrial != nil {
+				if chatConfig.OwnProductAnalysis != nil {
 					if chatConfig.intakeProposal != nil {
 						return nil, errors.New("conflicting Chat new product runtime")
 					}
 					// A missing trial dependency leaves manual intake available.
-					if e = projectChat.installOwnedIntakeTrial(ctx, productRuntime, &chatConfig, source.ReadOwnIntake); e != nil {
+					if e = projectChat.installOwnProductAnalysis(ctx, productRuntime, &chatConfig, source.ReadOwnIntake); e != nil {
 						logger.WithError(e).Warn("Chat new product trial is unavailable")
 					}
 				} else if e = projectChat.installIntakeProposal(chatConfig.intakeProposal, source.ReadOwnIntake); e != nil {

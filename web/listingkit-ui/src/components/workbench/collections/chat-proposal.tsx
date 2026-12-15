@@ -264,7 +264,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
   {over&&<p role="alert">图片超过整理上限，请减少或压缩图片。</p>}
   {draft.photosPending&&<p role="alert">暂时无法核实商品照片，已保留草稿。请稍后查看最新进度。</p>}
   {draft.available===false&&!result&&<p role="status">智能整理暂不可用，已填写的内容仍可核对。</p>}
-  {draft.available!==false&&draft.canAnalyze===false&&(!draft.request||changed)&&<p role="status">这份资料尚未获准发送给模型。获准后可在这里继续整理。</p>}
+  {draft.available!==false&&draft.canAnalyze===false&&!draft.request&&!changed&&<p role="status">资料已保留，暂时无法智能整理。可以自行补充，或查看最新进度。</p>}
   {draft.reanalyzed&&<p className="text-xs text-muted-foreground">上一次整理未能生成可用建议，已保留原记录。以下是重新整理的进度。</p>}
   {draft.retried&&<p className="text-xs text-muted-foreground">已保留上次失败记录。这份资料的重新分析机会已用完。</p>}
   {draft.request&&!result&&!check&&<p role="status">{draft.outcome==="invalid"?
@@ -282,7 +282,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
  const actions=card&&<>
   {(!draft.request||changed)&&(draft.canAnalyze||changed)&&<>
    {draft.available!==false&&<p className="text-xs text-muted-foreground">整理时，图片和文字会发给 OpenAI，费用由企业承担。</p>}
-   <Button type="button" disabled={locked||!draft.available||!draft.canAnalyze||!media.length||over||draft.referencesPending&&!files.length&&!clear}
+   <Button type="button" disabled={locked||!draft.available||!typed.success||!media.length||over||draft.referencesPending&&!files.length&&!clear}
      onClick={()=>void act("claim")}>{draft.request?"按新资料整理":draft.copy&&!dirty&&draft.copy.input.notes?"继续智能整理":"整理商品资料"}</Button>
   </>}
   {(dirty||changed||draft.referencesPending||!draft.copy?.input.notes)&&<Button type="button" variant="ghost" disabled={locked} onClick={()=>void act("sync")}>同步草稿</Button>}

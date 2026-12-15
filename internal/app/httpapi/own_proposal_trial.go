@@ -14,7 +14,7 @@ import (
 )
 
 type ownedProposalRoute struct {
-	trial   aiworkbench.OwnIntakeTrial
+	trial   aiworkbench.OwnProductAnalysis
 	current governed.RoutePolicyReader
 }
 
@@ -50,8 +50,8 @@ func (r ownedProposalRoute) ReadPolicy(ctx context.Context, key governed.RouteKe
 	return policy, nil
 }
 
-func (chat *aiWorkbenchApplication) installOwnedIntakeTrial(ctx context.Context, root *productAgentApplication, cfg *AIWorkbenchDependencies, read ownIntakeMediaReader) error {
-	trial := cfg.OwnIntakeTrial
+func (chat *aiWorkbenchApplication) installOwnProductAnalysis(ctx context.Context, root *productAgentApplication, cfg *AIWorkbenchDependencies, read ownIntakeMediaReader) error {
+	trial := cfg.OwnProductAnalysis
 	if trial == nil {
 		return nil
 	}
@@ -68,10 +68,10 @@ func (chat *aiWorkbenchApplication) installOwnedIntakeTrial(ctx context.Context,
 	}
 	if err = chat.mountIntakeProposal(trial.Organization, cfg.ChatImages, read, resolver.Resolve,
 		governed.NewRegisteredChannelTransport(), func(_ context.Context, p proposalContext) bool {
-			return p.Analysis != nil && p.Hash == p.Analysis.Hash() && trial.AllowsAnalysis(time.Now(), p.Card.Scope, p.Card.Member, p.Card.Conversation, p.Card.Message, *p.Analysis)
+			return p.Analysis != nil && p.Hash == p.Analysis.Hash() && trial.AllowsAnalysis(p.Card.Scope, p.Card.Member, p.Card.Conversation, p.Card.Message, *p.Analysis)
 		}, policy); err != nil {
 		return err
 	}
-	root.ownIntakeTrial = &policy
+	root.ownProductAnalysis = &policy
 	return nil
 }

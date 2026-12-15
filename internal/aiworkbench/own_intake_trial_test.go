@@ -3,54 +3,46 @@ package aiworkbench
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/stretchr/testify/require"
 )
 
-func TestOwnIntakeTrialRequiresExactActiveSendApproval(t *testing.T) {
-	now := time.Now()
-	org, actor, member := "org", "actor", "member"
-	scope := Scope{OrganizationID: org, ActorID: actor}
-	conversation, message := uuid.NewString(), uuid.NewString()
-	hash := strings.Repeat("a", 64)
-	trial := OwnIntakeTrial{Organization: org}
-	require.False(t, trial.AllowsSend(now, scope, member, conversation, message, hash, ""))
-	trial.Send = &OwnIntakeTrialSend{Actor: actor, Member: member, Conversation: conversation, Message: message, MaterialHash: hash, ExpiresAt: now.Add(time.Minute)}
-	require.False(t, trial.AllowsSend(now, scope, member, conversation, message, hash, ""))
-	trial.Send.Protocol = OwnProposalV2
-	trial.Send.AnalysisHash = OwnAnalysisHash(hash)
-	require.True(t, trial.AllowsSend(now, scope, member, conversation, message, hash, ""))
-	previous := uuid.NewString()
-	require.False(t, trial.AllowsSend(now, scope, member, conversation, message, hash, previous))
-	trial.Send.Previous = previous
-	require.True(t, trial.AllowsSend(now, scope, member, conversation, message, hash, previous))
-	require.False(t, trial.AllowsSend(now, scope, member, conversation, message, hash, uuid.NewString()))
-	retry := OwnAnalysis{Protocol: OwnProposalV2, Material: hash, Previous: previous, ManualRetry: true, Confirmed: true}
-	oldHash := OwnAnalysisHash(hash)
-	require.False(t, trial.AllowsAnalysis(now, scope, member, conversation, message, retry))
-	trial.Send.RetryOf = oldHash
-	trial.Send.AnalysisHash = OwnManualRetryHash(oldHash)
-	require.True(t, trial.AllowsAnalysis(now, scope, member, conversation, message, retry))
-	require.False(t, trial.AllowsSend(now, scope, member, conversation, message, hash, previous))
-	require.False(t, trial.AllowsAnalysis(trial.Send.ExpiresAt, scope, member, conversation, message, retry))
-	require.False(t, trial.AllowsAnalysis(now, scope, member, conversation, uuid.NewString(), retry))
-	got, err := ParseOwnAnalysis(retry.Receipt(), trial.Send.AnalysisHash)
+func TestEnterpriseProductAnalysisAcceptsFreshCards(t *testing.T) {
+	const org = "merchant"
+	cfg := OwnProductAnalysis{Organization: org, Connection: aicapability.ScopedCommandID("uc-", "test", org, "admin", "openai"), Credential: "channel-credential-v1:fixture"}
+	require.True(t, cfg.Valid())
+	scope := Scope{OrganizationID: org, ActorID: "actor"}
+	for _, material := range []string{strings.Repeat("a", 64), strings.Repeat("b", 64)} {
+		c, m := uuid.NewString(), uuid.NewString()
+		a := OwnAnalysis{Protocol: OwnProposalV2, Material: material, Confirmed: true}
+		require.True(t, cfg.AllowsAnalysis(scope, "member", c, m, a))
+		require.False(t, cfg.AllowsAnalysis(Scope{OrganizationID: "other", ActorID: "actor"}, "member", c, m, a))
+	}
+
+	c, m := uuid.NewString(), uuid.NewString()
+	first := OwnAnalysis{Protocol: OwnProposalV2, Material: strings.Repeat("a", 64), Confirmed: true}
+	for _, invalid := range []OwnAnalysis{
+		{Protocol: first.Protocol, Material: first.Material},
+		{Confirmed: true, Material: first.Material},
+		{Protocol: first.Protocol, Confirmed: true, Material: "bad"},
+		{Protocol: first.Protocol, Confirmed: true, Material: first.Material, ManualRetry: true},
+		{Protocol: first.Protocol, Confirmed: true, Material: first.Material, Previous: uuid.NewString()},
+	} {
+		require.False(t, cfg.AllowsAnalysis(scope, "member", c, m, invalid))
+	}
+	require.False(t, cfg.AllowsAnalysis(scope, "", c, m, first))
+	require.False(t, cfg.AllowsAnalysis(scope, "member", c, "", first))
+	retry := first
+	retry.ManualRetry = true
+	retry.Previous = uuid.NewString()
+	require.True(t, cfg.AllowsAnalysis(scope, "member", c, m, retry))
+	got, err := ParseOwnAnalysis(retry.Receipt(), retry.Hash())
 	require.NoError(t, err)
 	require.Equal(t, &retry, got)
 	retry.Run, retry.Invocation = "original-run", "original-invocation"
-	_, err = ParseOwnAnalysis(retry.Receipt(), trial.Send.AnalysisHash)
+	require.False(t, cfg.AllowsAnalysis(scope, "member", c, m, retry))
+	_, err = ParseOwnAnalysis(retry.Receipt(), retry.Hash())
 	require.Error(t, err)
-	retry.Previous, retry.Run, retry.Invocation = "", "", ""
-	require.False(t, trial.AllowsAnalysis(now, scope, member, conversation, message, retry))
-	trial.Send.RetryOf, trial.Send.AnalysisHash = "", oldHash
-	trial.Send.Previous = ""
-	require.False(t, trial.AllowsSend(trial.Send.ExpiresAt, scope, member, conversation, message, hash, ""))
-	require.False(t, trial.AllowsSend(now, Scope{OrganizationID: "other", ActorID: actor}, member, conversation, message, hash, ""))
-	require.False(t, trial.AllowsSend(now, Scope{OrganizationID: org, ActorID: "other"}, member, conversation, message, hash, ""))
-	require.False(t, trial.AllowsSend(now, scope, "other", conversation, message, hash, ""))
-	require.False(t, trial.AllowsSend(now, scope, member, uuid.NewString(), message, hash, ""))
-	require.False(t, trial.AllowsSend(now, scope, member, conversation, uuid.NewString(), hash, ""))
-	require.False(t, trial.AllowsSend(now, scope, member, conversation, message, strings.Repeat("b", 64), ""))
 }

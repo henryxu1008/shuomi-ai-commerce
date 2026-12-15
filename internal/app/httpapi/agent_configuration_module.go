@@ -46,7 +46,7 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{ contentOnly, contentImageOnly, ownIntakeTrial, ownedResearchSelection bool }
+type productAgentCatalog struct{ contentOnly, contentImageOnly, ownProductAnalysis, ownedResearchSelection bool }
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
@@ -76,7 +76,7 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 			case agentconfig.ResearchAgentID, agentconfig.SelectionAgentID:
 				return !catalog.ownedResearchSelection
 			case agentconfig.OwnIntakeAgentID:
-				return !catalog.ownIntakeTrial
+				return !catalog.ownProductAnalysis
 			default:
 				return true
 			}
@@ -112,7 +112,7 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	}
 	contentImageOnly := runtime != nil && runtime.config.ContentImageConfigurationOnly
 	contentConfigurationOnly := runtime != nil && runtime.config.ContentConfigurationOnly
-	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownIntakeTrial: runtime != nil && runtime.ownIntakeTrial != nil, ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownProductAnalysis: runtime != nil && runtime.ownProductAnalysis != nil, ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	h.SelectionHistoryOnly = contentImageOnly && !runtime.config.OwnedResearchSelection && selection != nil && selection.store != nil
 	h.Authorize = func(ctx context.Context, permissions ...string) (agent.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
@@ -159,11 +159,11 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	h.Capabilities = func(ctx context.Context, entry agentconfig.CatalogEntry) []agentconfig.Capability {
 		if entry.Definition.ID == agentconfig.OwnIntakeAgentID {
 			capability := agentconfig.Capability{ID: "text.generate", Support: "REQUIRED", Readiness: "NEEDS_CONFIGURATION", Reason: "需要配置自有商品整理模型", ObservedAt: time.Now().UTC()}
-			if runtime != nil && runtime.ownIntakeTrial != nil {
+			if runtime != nil && runtime.ownProductAnalysis != nil {
 				if id, ok := authidentity.AuthenticatedIdentityFromContext(ctx); ok {
 					if !authz.AllowedOrganization(ctx, auth, id.UserID, id.EffectiveOrganizationID, id.Roles, authz.PermissionWorkbenchCollectionManage) {
 						capability.Readiness, capability.Reason = "REQUIRES_AUTHORIZATION", "当前成员需要自有商品写入权限"
-					} else if _, err := runtime.ownIntakeTrial.ReadPolicy(ctx, governed.RouteKey{OrganizationID: id.EffectiveOrganizationID, Operation: aicapability.OperationOwnProductIntake}); err == nil {
+					} else if _, err := runtime.ownProductAnalysis.ReadPolicy(ctx, governed.RouteKey{OrganizationID: id.EffectiveOrganizationID, Operation: aicapability.OperationOwnProductIntake}); err == nil {
 						capability.Readiness, capability.Reason = "AVAILABLE", ""
 					}
 				}

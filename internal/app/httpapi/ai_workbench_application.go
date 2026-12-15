@@ -38,7 +38,7 @@ type AIWorkbenchDependencies struct {
 	PlainReplyOrganizationID string
 
 	intakeProposal          *isolatedIntakeProposal
-	OwnIntakeTrial          *aiworkbench.OwnIntakeTrial
+	OwnProductAnalysis      *aiworkbench.OwnProductAnalysis
 	listingReferences       bool
 	ChatImages              *ChatImageStorage
 	Search                  *websearch.Service

@@ -62,6 +62,12 @@ function mock(change:Partial<DraftView>={},wrong=false){
  });
 }
 const send=()=>sendProductNotes({...args,files:[file],notes});
+it("organizes a product photo on explicit send without requiring an invented description",async()=>{
+ mock();
+ await sendProductNotes({...args,files:[file],notes:""});
+ expect(f.api.mock.calls.map(([v])=>v.body?.kind??v.route)).toEqual(["own-intake-open","own-intake-read","edit","claim"]);
+ expect(f.api.mock.calls[2][0].body.input.notes).toBe("");
+});
 it("sends the exact notes and media together, then claims once only on the new revision",async()=>{
  mock();await send();
  expect(f.api.mock.calls.map(([v])=>v.body?.kind??v.route)).toEqual(["own-intake-open","own-intake-read","edit","claim"]);

@@ -20,7 +20,7 @@ import (
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
 	PlainReplyOrganizationID   string                          `json:"plainReplyOrganizationId,omitempty"`
-	OwnIntakeTrial             *aiworkbench.OwnIntakeTrial     `json:"ownIntakeTrial,omitempty"`
+	OwnProductAnalysis         *aiworkbench.OwnProductAnalysis `json:"ownProductAnalysis,omitempty"`
 	ChatImageTextPolicies      map[string]governed.RoutePolicy `json:"chatImageTextPolicies,omitempty"`
 	ChatImageStorage           *KnowledgeStorageConfig         `json:"chatImageStorage,omitempty"`
 	PublicWebSearch            bool                            `json:"publicWebSearch,omitempty"`
@@ -48,13 +48,13 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
 	}
-	if trial := w.OwnIntakeTrial; trial != nil && (!trial.Valid() || !w.Enabled || !w.OwnProductIntakeEnabled || w.ConversationOnly ||
+	if trial := w.OwnProductAnalysis; trial != nil && (!trial.Valid() || !w.Enabled || !w.OwnProductIntakeEnabled || w.ConversationOnly ||
 		!w.ContentTasks || w.ChatImageStorage == nil || !cfg.StorageCapacity || cfg.SourceMedia == nil ||
 		cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || !cfg.ProductAgent.ContentOnly || !cfg.ProductAgent.ContentImageConfigurationOnly ||
 		cfg.ProductAgent.ContentTitleOnly || !cfg.channelManagementEnabled() ||
 		!slices.Equal(w.AllowedOrganizationIDs, []string{trial.Organization}) ||
 		!slices.Equal(cfg.ProductAgent.AllowedOrganizationIDs, []string{trial.Organization})) {
-		return errors.New("Chat new product trial requires private storage and the existing single-enterprise runtime")
+		return errors.New("Chat product analysis requires private storage and the existing single-enterprise runtime")
 	}
 	if choice := w.StoreRouteChoice; choice != nil {
 		if !w.Enabled || w.ConversationOnly || cfg.ProductAgent == nil || !choice.Valid() ||

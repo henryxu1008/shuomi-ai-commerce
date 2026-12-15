@@ -11,7 +11,7 @@ export function storageKey(scope:AIScope,member:string,conversation:string,opera
 }
 
 export function notesError(files:File[],notes:string,references:File[]=[]){
- if(!files.length||!notes.trim())return "请附上商品图，写一句商品资料。";
+ if(!files.length)return "请添加商品图片。";
  if(new TextEncoder().encode(notes.trim()).length>4096)return "商品资料较长，请精简到 4096 字节以内。";
  const all=[...files,...references];
  if(all.length>4||all.some(f=>f.size>maximumChatImageBytes)||all.reduce((n,f)=>n+f.size,0)>2*1024*1024)
@@ -131,7 +131,7 @@ export function emptyProduct(images:string[]=[]):DraftCopy["form"]{
 // Never replace it by selecting every suggestion.
 export function showSummary(draft:DraftView){
  const copy=draft.copy;
- if(!copy||draft.referencesPending||!copy.input.notes||!copy.input.photos.length||
+ if(!copy||draft.referencesPending||!copy.input.photos.length||
     copy.input.style||copy.input.goal||copy.input.answers)return false;
  if(draft.adopted?.length)return !!draft.proposal;
  const f=copy.form;

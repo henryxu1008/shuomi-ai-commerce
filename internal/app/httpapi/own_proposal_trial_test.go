@@ -11,26 +11,27 @@ import (
 )
 
 type proposalPolicyReader struct {
-	policy governed.RoutePolicy
+	organization string
+	policy       governed.RoutePolicy
 }
 
 func (r *proposalPolicyReader) ReadPolicy(_ context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
-	if key.OrganizationID != "test-org" || key.Operation != aicapability.OperationProductContentDecision {
+	if key.OrganizationID != r.organization || key.Operation != aicapability.OperationProductContentDecision {
 		return governed.RoutePolicy{}, aiworkbench.ErrInvalid
 	}
 	return r.policy, nil
 }
 
-func TestOwnIntakeTrialQualifiesOnlyThePinnedEnterpriseConnection(t *testing.T) {
+func TestOwnProductAnalysisQualifiesOnlyThePinnedEnterpriseConnection(t *testing.T) {
 	const org = "test-org"
 	connection := aicapability.ScopedCommandID("uc-", "test", org, "admin", "openai")
 	const reference = "channel-credential-v1:fixture"
 	endpoint := governed.EndpointIdentityDigest(governed.TitlePilotOpenAIEndpoint)
-	reader := &proposalPolicyReader{policy: governed.RoutePolicy{
+	reader := &proposalPolicyReader{organization: org, policy: governed.RoutePolicy{
 		Profile:                   aicapability.ModelProfile{ConnectionID: connection, ProviderID: "openai", AdapterKind: "openai-compatible", BillingMode: aicapability.ModelUsageOnly, AdapterPolicyVersion: governed.OpenAIMiniTextAdapterPolicy, UsageMappingVersion: "openai-text-v1"},
 		AdmittedCredentialVersion: reference, AdmittedEndpointIdentityDigest: endpoint,
 	}}
-	route := ownedProposalRoute{trial: aiworkbench.OwnIntakeTrial{Organization: org, Connection: connection, Credential: reference}, current: reader}
+	route := ownedProposalRoute{trial: aiworkbench.OwnProductAnalysis{Organization: org, Connection: connection, Credential: reference}, current: reader}
 	key := governed.RouteKey{OrganizationID: org, Operation: aicapability.OperationOwnProductIntake}
 	p, err := route.ReadPolicy(t.Context(), key)
 	require.NoError(t, err)
