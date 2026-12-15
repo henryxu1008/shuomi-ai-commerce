@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { applyProductTitleProposal, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError } from "@/lib/api/product-title-review-client";
 import { ConsoleState } from "../console/console-page";
 import { TitleReviewControls, TitleReviewDetail } from "./title-review-detail";
-import type { ContentValue, ProductTitleProposal } from "@/lib/api/product-title-review";
+import type { ContentValue, ProductContentProposal, ProductTitleProposal } from "@/lib/api/product-title-review";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 
 const queryPolicy = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, refetchInterval: false } as const;
@@ -18,15 +18,17 @@ const denied = (error: unknown) => error instanceof ProductTitleReviewError && (
 
 type Intent = { kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> };
 export type AppliedOwnTitle = { itemId: string; version: string; title: string };
+type AppliedContentAction = (proposal: ProductContentProposal) => ReactNode;
 type AppliedTitleAction = (adopted: AppliedOwnTitle) => ReactNode;
 
-export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, acceptsProposal, renderAppliedTitleAction }: {
+export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, acceptsProposal, renderAppliedTitleAction, renderAppliedContentAction }: {
   proposalId: string; organizationId: string; scope: string; userId: string; roles: string[]; permissions:string[];
-  onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: () => void;
+  onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: (proposal: ProductTitleProposal) => void;
   interactionLocked?: boolean;
   recoveryOnly?: boolean;
   acceptsProposal?: (proposal: ProductTitleProposal) => boolean;
   renderAppliedTitleAction?: AppliedTitleAction;
+  renderAppliedContentAction?: AppliedContentAction;
 }) {
   const [read, setRead] = useState(0);
   const queryClient = useQueryClient();
@@ -58,7 +60,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
       if (!mounted.current) return;
       operation.current = undefined; setUncertain(false); onLocked(false);
       if (uncertain) setRead((old) => old + 1); else queryClient.setQueryData(queryKey, next);
-      onChanged();
+      onChanged(next);
     } catch (error) {
       if (!mounted.current) return;
       if (denied(error)) {
@@ -96,19 +98,21 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
       : query.isError ? <ReviewError error={query.error} recover={reread} />
       : conflict ? <ReviewError error={writeError} recover={reread} />
       : data ? <>
-        {writeError && !uncertain ? <ReviewError error={writeError} /> : null}
+        {writeError && !uncertain ? <ReviewError error={writeError} content={data.policy==="product-content-review-v1"} /> : null}
         {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
         <TitleReviewDetail proposal={data} />
         {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId}
           canReadOwnProducts={permissions.includes("workbench.collection.read")}
-          renderAppliedTitleAction={interactionLocked ? undefined : renderAppliedTitleAction} /> : null}
+          renderAppliedTitleAction={interactionLocked ? undefined : renderAppliedTitleAction}
+          renderAppliedContentAction={interactionLocked ? undefined : renderAppliedContentAction} /> : null}
       </> : <p role="status">当前无法在会话中查看这项审核，请打开原任务。</p>}
     </>}
   </>;
 }
 
-function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnProducts, renderAppliedTitleAction }: {
+function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnProducts, renderAppliedTitleAction, renderAppliedContentAction }: {
   proposal: ProductTitleProposal; organizationId: string; userId: string; canReadOwnProducts: boolean; renderAppliedTitleAction?: AppliedTitleAction;
+  renderAppliedContentAction?: AppliedContentAction;
 }) {
   // The authorized Review response already carries the immutable own binding.
   // Never accept a caller-provided return URL or infer own identity from a key.
@@ -125,8 +129,10 @@ function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnPro
   const fields = proposal.content.after;
   const titleAction = fields.length === 1 && fields[0].field === "title" && proposal.apply_receipt.actor === userId
     ? renderAppliedTitleAction?.({itemId:own, version:proposal.apply_receipt.product_version, title:fields[0].value}) : null;
+  const contentAction = renderAppliedContentAction?.(proposal);
   return <section aria-label="自有商品应用结果" className="mt-4 space-y-3">
-    <p>{titleAction ? "标题已应用到自有商品。现在可以核对刊登资料。" : "自有商品内容已应用，返回优选申请后会重新核对当前资格。"}</p>
+    <p>{titleAction ? "标题已应用到自有商品。现在可以核对刊登资料。" : renderAppliedContentAction ? "文案已应用到自有商品。" : "自有商品内容已应用，返回优选申请后会重新核对当前资格。"}</p>
+    {contentAction}
     <div className="flex flex-wrap gap-3">
       {titleAction}
       <Button asChild variant={titleAction ? "outline" : "default"}><Link href="/workbench/supply/applications/new" prefetch={false} onClick={refreshEligibility}>返回优选申请并刷新资格</Link></Button>
@@ -138,19 +144,19 @@ function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnPro
   </section>;
 }
 
-export function ReviewError({ error, recover }: { error: unknown; recover?: () => void }) {
+export function ReviewError({ error, recover, content }: { error: unknown; recover?: () => void; content?:boolean }) {
   const context = useWorkbenchContext();
   const alive = useRef(false);
   const [recovering, setRecovering] = useState(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const messages: Record<string, string> = {
-    PERMISSION_DENIED: "当前身份没有标题审核权限", permission_denied: "当前身份没有标题审核权限",
+    PERMISSION_DENIED: content?"当前身份没有商品文案审核权限":"当前身份没有标题审核权限", permission_denied: content?"当前身份没有商品文案审核权限":"当前身份没有标题审核权限",
     AUTHENTICATION_REQUIRED: "登录状态已失效", ORGANIZATION_ACCESS_REVOKED: "当前企业访问已撤销", ORGANIZATION_ACCESS_DENIED: "当前企业访问被拒绝",
     ORGANIZATION_SUSPENDED: "当前企业已暂停访问", ORGANIZATION_CONTEXT_CHANGED: "企业上下文已变化", ORGANIZATION_SELECTION_REQUIRED: "请重新选择企业",
     stale_product_version: "资料已变化，请重新读取", operation_conflict: "资料已变化，请重新读取",
-    INVALID_REQUEST: "请求内容不合法，请检查标题与提案标识", invalid_request: "请求内容不合法，请检查标题与提案标识", input_too_large: "标题或请求内容过长", INPUT_TOO_LARGE: "标题或请求内容过长",
+    INVALID_REQUEST: content?"请检查提交的商品文案":"请求内容不合法，请检查标题与提案标识", invalid_request: content?"请检查提交的商品文案":"请求内容不合法，请检查标题与提案标识", input_too_large: content?"文案或请求内容过长":"标题或请求内容过长", INPUT_TOO_LARGE: content?"文案或请求内容过长":"标题或请求内容过长",
     not_found: "提案不存在或当前身份不可读取", INVALID_UPSTREAM_RESPONSE: "提案响应不合法", DEADLINE_EXCEEDED: "读取提案超时", deadline_exceeded: "读取提案超时",
-    DEPENDENCY_UNAVAILABLE: "标题提案服务暂不可用", unavailable: "标题提案服务暂不可用",
+    DEPENDENCY_UNAVAILABLE: content?"商品文案审核服务暂不可用":"标题提案服务暂不可用", unavailable: content?"商品文案审核服务暂不可用":"标题提案服务暂不可用",
   };
   async function restore() {
     setRecovering(true); const next = await context.retry();

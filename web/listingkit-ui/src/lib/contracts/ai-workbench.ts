@@ -442,6 +442,7 @@ export const aiResponseSchemas = {
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
     "conversation-read": z.object({ conversation, plainReplyAvailable:z.boolean().optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
+      contentSubmissionLinks: z.array(z.strictObject({assistantMessageId:id,proposalId:id,taskId:id})).max(50).optional(),
       contentReviewLinks: z.array(z.strictObject({assistantMessageId:id,proposalId:id,taskId:id,reviewId:id})).max(50).optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
       directProductContentAvailable: z.literal(true).optional(),

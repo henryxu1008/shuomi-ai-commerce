@@ -805,18 +805,21 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       }
       owners.set(key, message);
     }
+    const submitAllowed = canUse && execution.permissions.includes("workbench.agent.use") && execution.permissions.includes("local_agent.write");
     for (const page of detail.data?.pages ?? []) {
       if (page.scopeUnavailable || page.conversation.ID !== id) continue;
       const assistantIds = new Set(page.messages.filter(message => message.Author==="ASSISTANT" && message.ConversationID===id).map(message=>message.ID));
-      for (const {assistantMessageId:messageId, proposalId, taskId, reviewId} of page.contentReviewLinks ?? []) {
+      for (const link of [...page.contentReviewLinks ?? [], ...page.contentSubmissionLinks ?? []]) {
+        const {assistantMessageId:messageId, proposalId, taskId} = link;
+        const reviewId = "reviewId" in link && typeof link.reviewId === "string" ? link.reviewId : undefined;
         if (!assistantIds.has(messageId)) continue;
         claim(byProposal, proposalId, messageId);
         claim(byTask, taskId, messageId);
-        claim(byReview, reviewId, messageId);
+        if (reviewId) claim(byReview, reviewId, messageId);
         const group = reviewAnchors.get(messageId) ?? [];
-        group.push({messageId, proposalId, taskId, reviewId});
+        group.push({messageId, proposalId, taskId, reviewId, submission:!reviewId});
         reviewAnchors.set(messageId, group);
-        if (group.length > 2) ambiguous.add(messageId);
+        if (group.length > 2 || group.some(entry=>entry.submission) && (group.length > 1 || !submitAllowed)) ambiguous.add(messageId);
       }
     }
     for (const message of ambiguous) reviewAnchors.delete(message);
@@ -1425,6 +1428,21 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canChooseContentRoute=plannedContentAvailable||directContentAvailable||nativeDescriptionAvailable||nativeSellingPointsAvailable;
   const canPrepareTitle=directContentAvailable||plannedContentAvailable;
   const canPrepareDescription=nativeDescriptionAvailable||plannedContentAvailable;
+  const canRestoreRevision=canChooseSaved&&canReadProducts&&canChooseContentRoute&&
+    conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
+    !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory;
+  function selectRevision(choice:ContentRevision) {
+    if(!canRestoreRevision||!routeAvailable(choice,returnRoutes)||
+      subject&&(subject.kind!==choice.subject.kind||subject.id!==choice.subject.id))return false;
+    invalidateProposal();
+    setSubject(choice.subject);
+    setSelectedProductName(choice.applied?"已采用"+choice.label+"的商品":"");
+    setParameters(choice.parameters);
+    setSellingPointsCount(String(choice.sellingPointsCount??""));
+    setIntakeSuggestion({subject:choice.subject,prompt:"",revision:choice});
+    composerInput.current?.focus();
+    return true;
+  }
   function beginSelection(){
     const choice=++selectionSequence.current;
     return ()=>selectionSequence.current===choice;
@@ -1571,20 +1589,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         ready:!canChooseContentRoute||!!current?.Archived||!!draftSaveError||draftHydrated&&conversationStore.ready,
         // Navigation precedes any explicit product choice in this conversation.
         isInitialSelection:()=>selectionSequence.current===0,
-        onSelect:canChooseSaved&&canReadProducts&&canChooseContentRoute&&
-          !subject&&conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
-          !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory
-          ? choice=>{
-            if(!routeAvailable(choice,returnRoutes))return false;
-            invalidateProposal();
-            setSubject(choice.subject);
-            setSelectedProductName(choice.applied?"已采用"+choice.label+"的商品":"");
-            setParameters(choice.parameters);
-            setSellingPointsCount(String(choice.sellingPointsCount??""));
-            setIntakeSuggestion({subject:choice.subject,prompt:"",revision:choice});
-            composerInput.current?.focus();
-            return true;
-          }:undefined,
+        onSelect:canRestoreRevision&&!subject?selectRevision:undefined,
       }}
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     </> : conversationProblem}
@@ -1609,9 +1614,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         authorizationKey={authorizationKey} conversationId={id} anchor={review}
         field={reviews.length === 2 ? (index === 0 ? "sellingPoints" : "description") : undefined}
         locked={lockedReview?.taskId===review.taskId} onChanged={setChangedProduct} onLocked={setReviewLocked}
+        refreshHistory={()=>void detail.refetch()} beginSelection={beginSelection}
+        onSelect={canRestoreRevision&&execution.permissions.includes("workbench.chat.use")?selectRevision:undefined}
         renderListingAction={renderListingAction}
         recheckingHistory={!canDisplayConversation || !historyProjectionFresh || detail.isFetching || Boolean(lockedReview && lockedReview.taskId!==review.taskId)}
-        outsidePage={!item || Boolean(lockedReview?.reviewId && lockedReview.taskId===review.taskId && !lockedReviewProjected)}
+        outsidePage={!item || Boolean(lockedReview && lockedReview.taskId===review.taskId && !lockedReviewProjected)}
         historyReadAt={detail.dataUpdatedAt} />)}
       {latestFailure && latestFailure.messageId === item?.ID && <p role="status">{textFailureMessage(latestFailure.feedback, false)}</p>}
       {item && Boolean(item.imageCount)&&<div className="flex flex-wrap gap-2" aria-label="消息图片">

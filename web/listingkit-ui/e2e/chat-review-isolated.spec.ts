@@ -90,7 +90,8 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
         id:taskId,conversationId:conversation,proposalId:planId,kind:"product.content.localize",agentRunId:runId,
         chatOrigin:{messageId:userMessage,before:2},reviewId,reviewState:review().state,title:"Content task",goalSummary:"Confirmed plan",createdAt:date,
         projectionAvailable:true,state:applied ? "COMPLETED" : "WAITING_CONFIRMATION",canStart:false,canReconcile:false,
-        canResume:false,canReview:false,productDetailsAvailable:!applied,
+        canResume:false,canReview:false,productDetailsAvailable:true,productKey:fixture.input.product_key,
+        taskSelection:{capability:"product.content.localize",parameters:selection,subject:{kind:"own_product",id:itemId,catalogVersion:"1",publicationId:"publication"}},
       };
       if (url.pathname === `/api/workbench/tasks/${taskId}`) return json({task:originalTask});
       if (url.pathname === `/api/workbench/tasks/${otherTaskId}`) return json({task:{...originalTask,
@@ -150,7 +151,7 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button",{name:"确认应用"}).click();
     if (revoke) {
-      await expect(card.getByText("当前身份没有标题审核权限")).toBeVisible();
+      await expect(card.getByText("当前身份没有商品文案审核权限")).toBeVisible();
       await expect(card.getByRole("region",{name:"应用回执"})).toHaveCount(0);
       await expect(continueListing).toHaveCount(0);
       expect(applied).toBe(false);
@@ -847,5 +848,117 @@ for(const width of [390,1440])for(const [label,fields,choiceRoute,count] of [
     await expect(input).toHaveValue(draft);
     await expect(chosen).toHaveCount(0);
     expect(writes).toEqual([]);
+  });
+}
+
+for (const width of [390,1440]) for(const reject of [false,true]) {
+  test(`reviews one whole copy in its original Chat reply at ${width}px ${reject?"reject":"edit and apply"}`,async ({page,context,baseURL},testInfo)=>{
+    test.setTimeout(120_000);
+    const origin=baseURL!, at="2026-12-15T00:00:00Z";
+    const id=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
+    const conversation=id(1),taskId=id(2),messageId=id(3),product=id(4),proposalId=id(5),runId=id(6),assistantMessageId=id(7);
+    const original=contentProposalFixture(),reviewId=original.proposal_id;
+    const selection={targetLanguage:"de-DE",title:true,description:true,sellingPoints:true};
+    const points={field:"selling_points",value:JSON.stringify(["600 ml","Edelstahl"])};
+    const before=[...original.content.before,{...points,value:"[]"}],initial=[...original.content.after,points];
+    const subject={kind:"own_product",id:product,catalogVersion:"1",publicationId:"publication"};
+    const current={...subject,catalogVersion:"2",publicationId:"adopted"};
+    const link={taskId,proposalId,assistantMessageId};
+    const writes:string[]=[];
+    let submitted=false, state="pending", revision=1, after=initial;
+    const decisions:unknown[]=[];
+    const task=()=>({id:taskId,conversationId:conversation,proposalId,kind:"product.content.localize",agentRunId:runId,
+      chatOrigin:{messageId,before:2,...(state==="applied"&&{appliedContent:{subject:current,route:"direct",sellingPointsCount:2}})},
+      title:"组合文案",goalSummary:"合成商品",createdAt:at,projectionAvailable:true,canStart:false,canReconcile:false,canResume:false,
+      state:state==="applied"?"COMPLETED":"WAITING_CONFIRMATION",canReview:!submitted,...(submitted&&{reviewId,reviewState:state}),
+      productDetailsAvailable:true,productKey:original.input.product_key,taskSelection:{subject,capability:"product.content.localize",parameters:selection}});
+    const review=()=>({...original,owner:"user",state,revision:String(revision),content:{selection,before,after,decisions},
+      execution:{...original.execution,ContentSelection:selection,runId,scope:{OrganizationID:"org",ActorID:"user"},
+        binding:{...original.execution.binding,ContextKind:"own_product",ContextID:product}},
+      ...(state==="applied"&&{apply_receipt:{proposal_id:reviewId,revision:String(revision),product_version:"2",publication_id:"adopted",actor:"user",at}})});
+    await signIn(context,origin);
+    await page.setViewportSize({width,height:900});
+    await page.route("**/*",route=>{
+      const req=route.request(),url=new URL(req.url()),path=url.pathname;
+      if(url.origin!==origin)return route.abort();
+      if(!path.startsWith("/api/"))return route.continue();
+      const json=(json:unknown)=>route.fulfill({json});
+      const taskPath="/api/workbench/tasks/"+taskId,reviewPath="/api/product/text-proposals/"+reviewId;
+      if(req.method()!=="GET"){
+        if(path===taskPath+"/review"){
+          writes.push("submit");submitted=true;
+          return json({task:task(),replay:false});
+        }
+        if(path===reviewPath+"/decisions"){
+          const {action,content,expected_revision}=req.postDataJSON();
+          writes.push(action+"-"+expected_revision);
+          const previous=after;
+          if(action==="edit")after=content;
+          decisions.push({action,revision:++revision,actor:"user",before:previous,after,at});
+          state=action==="accept"?"accepted":action==="reject"?"rejected":"pending";
+          return json(review());
+        }
+        if(path===reviewPath+"/apply"){
+          writes.push("apply-"+req.postDataJSON().expected_revision);state="applied";revision++;
+          return json(review());
+        }
+        writes.push(path);
+        return route.abort();
+      }
+      if(path==="/api/workbench/context")return json({
+        user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",
+        organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.collection.read","workbench.agent.use","local_agent.write","listingkit.admin.write"],
+          capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+      if(path===taskPath)return json({task:task()});
+      if(path===reviewPath)return json(review());
+      if(path==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:current,productKey:original.input.product_key});
+      if(path==="/api/workbench/chat/conversations/"+conversation)return json({
+        conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品文案",Favorite:false,Archived:false,
+          MetadataRevision:1,NextSequence:3,CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        messages:[{ID:messageId,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请写一份德文文案",CreatedAt:at},
+          {ID:assistantMessageId,ConversationID:conversation,Sequence:2,Author:"ASSISTANT",Content:"已准备商品文案",CreatedAt:at}],
+        proposals:[],before:"",directProductContentAvailable:true,
+        ...(submitted?{contentReviewLinks:[{...link,reviewId}]}:{contentSubmissionLinks:[link]})});
+      return route.fulfill({json:{code:"NOT_FOUND"},status:404});
+    });
+    await page.goto("/workbench/ai/chat/"+conversation);
+    const text=page.getByRole("textbox",{name:"需求",exact:true});
+    await text.fill("请再精简一点");
+    await page.getByRole("button",{name:"查看待送审文案"}).click();
+    expect(writes).toEqual([]);
+    await page.getByRole("button",{name:"提交建议供人工审核"}).click();
+    const card=page.getByRole("region",{name:"商品建议审核"});
+    await expect(card.getByText("Original description")).toBeVisible();
+    await expect(card.getByText("Edelstahl")).toBeVisible();
+    await expect(card.getByText("Suggested title")).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+    if(reject){
+      await card.getByRole("button",{name:"拒绝提案"}).click();
+      await expect(card.getByText("已拒绝",{exact:true})).toBeVisible();
+      await expect(card.getByRole("button",{name:/应用到标准商品|继续改/})).toHaveCount(0);
+      expect(writes).toEqual(["submit","reject-1"]);
+      return;
+    }
+    await card.getByRole("button",{name:"编辑内容"}).click();
+    await card.getByLabel("编辑描述").fill("Edelstahlflasche mit 600 ml.");
+    await card.getByRole("button",{name:"保存为待审核提案"}).click();
+    await expect(card.getByText("Edelstahlflasche mit 600 ml.")).toBeVisible();
+    expect(after).toEqual([initial[0],{field:"description",value:"Edelstahlflasche mit 600 ml."},points]);
+    await card.getByText("查看原始内容建议").click();
+    await expect(card.getByText("Suggested description")).toBeVisible();
+    await expect(card.getByRole("button",{name:"应用到标准商品"})).toHaveCount(0);
+    await page.screenshot({path:testInfo.outputPath("edited-comparison.png")});
+    await card.getByRole("button",{name:"接受提案"}).click();
+    await card.getByRole("button",{name:"应用到标准商品"}).click();
+    expect(writes).toEqual(["submit","edit-1","accept-2"]);
+    await page.getByRole("dialog").getByRole("button",{name:"确认应用"}).click();
+    await card.getByRole("button",{name:"继续改组合文案"}).click();
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue("请再精简一点");
+    await expect(page.getByText(/已采用组合文案的商品 · 版本 2/)).toBeVisible();
+    await expect(page.getByRole("textbox",{name:/卖点条数/})).toHaveValue("2");
+    expect(writes).toEqual(["submit","edit-1","accept-2","apply-3"]);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   });
 }

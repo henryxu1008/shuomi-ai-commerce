@@ -69,7 +69,8 @@ function ContentReviewControls({ proposal: p, permissions, userId, pending, deci
   if (!p.execution_mode) return <p role="status">无法读取本次冻结权限，采用不可用；请重新读取。</p>;
   if (p.execution_mode.mode === "read_only") return <p role="status">本次为只读权限，已保存建议，不能编辑、接受或采用。</p>;
   const admin = permissions.includes("listingkit.admin.write"), editor = admin || permissions.includes("local_agent.write") && p.owner === userId;
-  return <section className={styles.controls} aria-label="内容审核操作"><h3>等待你确认</h3><p>{allowApply?"接受完整内容后，再确认采用到标准商品；操作时会重新检查当前权限与版本。":"接受后可将译文用于图片计划，本入口不应用商品。"}</p>
+  if (!editor) return <p role="status">你可以查看文案和修改记录。请由有权限的成员处理审核。</p>;
+  return <section className={styles.controls} aria-label="内容审核操作"><h3>{p.state==="accepted"?"已接受，等待应用":admin?"等待你确认":"等待管理员审核"}</h3><p>{allowApply?"接受完整内容后，再确认采用到标准商品；操作时会重新检查当前权限与版本。":"接受后可将译文用于图片计划，本入口不应用商品。"}</p>
     {mode === "edit" ? <ContentEditor values={p.content.after} pending={pending} onCancel={()=>setMode("view")} onSave={values=>decide("edit",undefined,values)} /> : <div className={styles.actions}>
       {admin && p.state === "pending" && <Button disabled={pending} onClick={()=>decide("accept")}>接受提案</Button>}
       {editor && <Button variant="outline" disabled={pending} onClick={()=>setMode("edit")}>编辑内容</Button>}

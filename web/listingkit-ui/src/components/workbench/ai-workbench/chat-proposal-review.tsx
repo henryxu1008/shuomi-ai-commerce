@@ -1,37 +1,44 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
-import { sameContentSelection } from "@/lib/contracts/content-selection";
+import {contentRevision, type ContentRevision} from "./content-return";
+import {resolveTaskSubject} from "./chat-task-selection";
+import type {ProductContentProposal} from "@/lib/api/product-title-review";
+import {useTaskAction} from "./use-task-action";
+import type {AIWorkbenchTask} from "@/lib/contracts/ai-workbench";
+import {contentSelectionLabel, sameContentSelection } from "@/lib/contracts/content-selection";
 import { ProposalSession, type AppliedOwnTitle } from "../task-center/review-session";
 import styles from "./chat-page.module.css";
 
 const noop = () => {};
 
-export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string };
+export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string; submission?: boolean };
 type ReviewIdentity = { id: string; kind?: string; agentRunId?: string };
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, field, locked, recheckingHistory, outsidePage, historyReadAt, onChanged, onLocked, renderListingAction }: {
+export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, field, locked, recheckingHistory, outsidePage, historyReadAt, refreshHistory, onSelect, beginSelection, onChanged, onLocked, renderListingAction }: InlineSelection & {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
   field?: "sellingPoints" | "description";
   locked: boolean;
   recheckingHistory: boolean;
   outsidePage: boolean;
   historyReadAt: number;
+  refreshHistory: () => void;
   onChanged?: (product:{itemId:string})=>void;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
   renderListingAction?: (anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) => ReactNode;
 }) {
-  const { proposalId, taskId, messageId, reviewId } = anchor;
+  const { proposalId, taskId, messageId, reviewId, submission } = anchor;
   const { roles, permissions } = useWorkbenchContext();
+  const [submittedReview, setSubmittedReview] = useState<string>();
   const [opened, setOpened] = useState(false);
   const [outsideTaskVerifiedAt, setOutsideTaskVerifiedAt] = useState<number>();
   const [heldReview, setHeldReview] = useState<ReviewIdentity>();
-  const setLocked = useCallback((locked: boolean) => onLocked({ proposalId, taskId, messageId, reviewId }, locked),
-    [onLocked, proposalId, taskId, messageId, reviewId]);
+  const setLocked = useCallback((locked: boolean) => onLocked({ proposalId, taskId, messageId, reviewId, submission }, locked),
+    [onLocked, proposalId, taskId, messageId, reviewId, submission]);
   const unlock = useCallback(() => setLocked(false), [setLocked]);
   useEffect(() => unlock, [unlock]);
   const taskQuery = useQuery({
@@ -51,7 +58,11 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   const task = taskQuery.data?.task;
   const taskReadable = !taskQuery.isError && task?.projectionAvailable && !task.scopeUnavailable && !task.historyUnavailable &&
     task.id === taskId && task.proposalId === proposalId && task.conversationId === conversationId &&
-    (reviewId ? task.reviewId === reviewId : task.chatOrigin?.messageId === messageId);
+    (reviewId ? task.reviewId === reviewId && (!submittedReview || submittedReview === reviewId) :
+      submission ? !task.reviewId && !task.reviewState && task.canReview && task.state==="WAITING_CONFIRMATION" &&
+        task.productDetailsAvailable && task.kind==="product.content.localize" && task.agentRunId && task.chatOrigin &&
+        task.taskSelection?.capability===task.kind && task.taskSelection.subject.kind==="own_product" :
+        task.chatOrigin?.messageId === messageId);
   const liveReview = taskReadable && task.reviewId ? {id:task.reviewId, kind:task.kind, agentRunId:task.agentRunId} : undefined;
   const sessionReview = heldReview ?? liveReview;
   // Keep only the identity needed to host an unresolved Review session. A
@@ -65,8 +76,13 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     else setHeldReview(undefined);
     setLocked(value);
   }
-  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>{field === "sellingPoints" ? "查看卖点建议" : field === "description" ? "查看描述建议" : "查看商品建议"}</Button>;
+  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>{submission ? "查看待送审文案" : field === "sellingPoints" ? "查看卖点建议" : field === "description" ? "查看描述建议" : "查看商品建议"}</Button>;
   if (!heldReview && (taskQuery.isPending || taskQuery.isFetching)) return <p role="status">正在读取商品建议…</p>;
+  if (submission && submittedReview) return <div role="status">已提交，正在核对原审核记录。
+    {!recheckingHistory && <Button onClick={refreshHistory} variant="outline">重新读取会话</Button>}</div>;
+  if (submission && taskReadable && task) return <InlineSubmission scope={scope} task={task}
+    locked={recheckingHistory || outsidePage} setLocked={setLocked} onSubmitted={id=>{setSubmittedReview(id);refreshHistory()}}
+    onClose={()=>setOpened(false)} />;
   if (!sessionReview) {
     if (!taskReadable) return <p role="status">当前无法在会话中查看商品建议，请打开原任务。</p>;
     return <p role="status">原任务暂无可查看的商品审核记录。</p>;
@@ -81,10 +97,13 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     <ProposalSession key={sessionReview.id} proposalId={sessionReview.id} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
       interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly}
-      onLocked={setSessionLocked} onDenied={noop} onChanged={()=>{
+      onLocked={setSessionLocked} onDenied={noop} onChanged={updated=>{
+        if(updated.state==="applied")void refetchTask();
         const subject=task?.taskSelection?.subject;
         if(subject?.kind==="own_product")onChanged?.({itemId:subject.id});
       }}
+      renderAppliedContentAction={proposal=>task && !field && <InlineRevision task={task} scope={scope}
+        proposal={proposal} beginSelection={beginSelection} onSelect={onSelect}/>}
       renderAppliedTitleAction={adopted => task?.chatOrigin && renderListingAction?.(anchor, task.chatOrigin.messageId, adopted)}
       acceptsProposal={proposal => {
         if (proposal.policy === "title-review-v1") return !field && sessionReview.kind === "product.title.optimize";
@@ -92,14 +111,117 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
         const {binding, scope: owner, runId} = proposal.execution;
         if (sessionReview.kind !== "product.content.localize" || runId !== sessionReview.agentRunId ||
           owner.ActorID !== scope.userId || owner.OrganizationID !== scope.organizationId || selection.seoKeywords) return false;
-        if (!field && !selection.description) return Boolean(selection.title || selection.sellingPoints);
+        if (!field && !selection.description && binding.ContextKind !== "own_product") return Boolean(selection.title || selection.sellingPoints);
         const selected = task?.taskSelection;
         const subject = selected?.subject;
-        return Boolean(reviewId && taskReadable && task?.productDetailsAvailable && selected?.capability === sessionReview.kind && subject && !selection.title &&
-          (field === "sellingPoints" ? selection.sellingPoints && !selection.description : selection.description && !selection.sellingPoints) &&
+        return Boolean(reviewId && taskReadable && task?.productDetailsAvailable && selected?.capability === sessionReview.kind && subject &&
+          (!field || !selection.title && (field === "sellingPoints" ? selection.sellingPoints && !selection.description : selection.description && !selection.sellingPoints)) &&
           sameContentSelection(selected.parameters, selection) && subject.kind === "own_product" && subject.kind === binding.ContextKind &&
           subject.id === binding.ContextID && task.productKey === binding.ProductKey &&
           subject.catalogVersion === binding.CatalogVersion && subject.publicationId === binding.PublicationID);
       }} />
   </section>;
+}
+
+function InlineSubmission({scope, task, locked, setLocked, onSubmitted, onClose}:{
+  scope:AIScope; task:AIWorkbenchTask; locked:boolean; setLocked:(value:boolean)=>void;
+  onSubmitted:(reviewId:string)=>void; onClose:()=>void;
+}) {
+  const {act, restored, pending, uncertain, error} = useTaskAction(scope,task.id,locked);
+  const [invalid, setInvalid] = useState(false);
+  const recovering = uncertain?.action === "review";
+  useEffect(()=>{
+    setLocked(pending || recovering);
+    return ()=>setLocked(false);
+  },[pending,recovering,setLocked]);
+  async function submit(){
+    const response=await act("review",uncertain?.attempt);
+    if(!response)return;
+    const updated=response.task;
+    if(!updated?.reviewId || updated.id!==task.id || updated.proposalId!==task.proposalId ||
+      updated.conversationId!==task.conversationId || updated.agentRunId!==task.agentRunId){
+      setInvalid(true);
+      return;
+    }
+    onSubmitted(updated.reviewId);
+  }
+  return <section aria-label="商品建议送审" className={styles.messageReview}>
+    <Button type="button" variant="ghost" disabled={pending||recovering} onClick={onClose}>收起商品建议</Button>
+    {task.taskSelection && <p>{contentSelectionLabel(task.taskSelection.parameters)}</p>}
+    {invalid || uncertain && !recovering ? <p role="status">请返回原任务核实操作结果。</p> : <>
+      <p role="status">{recovering?"送审结果待核实，请核实原操作。":pending?"正在提交审核…":"文案已生成，提交审核后可在这里核对原文与建议。"}</p>
+      {error && !recovering && <p role="alert">{error}</p>}
+      <Button type="button" disabled={!restored||pending||locked} onClick={()=>void submit()}>
+        {recovering?"核实原操作结果":"提交建议供人工审核"}
+      </Button>
+    </>}
+  </section>;
+}
+
+type InlineSelection = {
+  beginSelection:()=>()=>boolean;
+  onSelect?:(revision:ContentRevision)=>boolean;
+};
+
+function appliedRevision(task:AIWorkbenchTask, proposal:ProductContentProposal, user:string) {
+  const receipt=proposal.apply_receipt;
+  const choice=contentRevision(task);
+  const original=task.taskSelection;
+  const {binding,runId}=proposal.execution;
+  if(!choice?.applied || !original || !receipt || receipt.actor!==user || receipt.revision!==proposal.revision ||
+    receipt.proposal_id!==task.reviewId || task.reviewId!==proposal.proposal_id || task.agentRunId!==runId ||
+    task.scopeUnavailable || task.historyUnavailable || task.productKey!==binding.ProductKey ||
+    original.subject.id!==binding.ContextID || original.subject.catalogVersion!==binding.CatalogVersion ||
+    original.subject.publicationId!==binding.PublicationID || original.capability!==task.kind ||
+    !sameContentSelection(original.parameters,proposal.content.selection) ||
+    choice.subject.catalogVersion!==receipt.product_version || choice.subject.publicationId!==receipt.publication_id)return;
+  return choice;
+}
+
+function InlineRevision({scope,task,proposal,beginSelection,onSelect}:InlineSelection & {
+  scope:AIScope; task:AIWorkbenchTask; proposal:ProductContentProposal;
+}) {
+  const controller=useRef<AbortController|null>(null);
+  const latest=useRef(onSelect);
+  useLayoutEffect(()=>{latest.current=onSelect},[onSelect]);
+  useEffect(()=>()=>controller.current?.abort(),[]);
+  const [checking,setChecking]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const choice=appliedRevision(task,proposal,scope.userId);
+  if(!choice||!onSelect)return null;
+  async function select(){
+    if(controller.current)return;
+    const current=beginSelection();
+    const request=new AbortController();
+    controller.current=request;
+    setChecking(true);
+    setFailed(false);
+    try{
+      const {signal}=request;
+      const {task:fresh}=await requestAIWorkbench({route:"task-read",method:"GET",path:`tasks/${task.id}`,scope,signal});
+      if(signal.aborted||!current())return;
+      const revision=appliedRevision(fresh,proposal,scope.userId);
+      if(!revision||fresh.id!==task.id||fresh.conversationId!==task.conversationId||fresh.proposalId!==task.proposalId||
+        fresh.chatOrigin?.messageId!==task.chatOrigin?.messageId||fresh.chatOrigin?.before!==task.chatOrigin?.before||
+        revision.route!==choice?.route||revision.sellingPointsCount!==choice.sellingPointsCount){
+        setFailed(true);
+        return;
+      }
+      const expected=revision.subject;
+      const subject=await resolveTaskSubject(scope,expected,signal);
+      if(signal.aborted||!current())return;
+      if(subject.catalogVersion!==expected.catalogVersion||subject.publicationId!==expected.publicationId||
+        !latest.current?.({...revision,subject}))setFailed(true);
+    }catch{
+      if(!request.signal.aborted&&current())setFailed(true);
+    }finally{
+      controller.current=null;
+      if(!request.signal.aborted)setChecking(false);
+    }
+  }
+  return <div>
+    <Button type="button" disabled={checking} onClick={()=>void select()}>继续改{choice.label}</Button>
+    {checking && <p role="status">正在核对已采用的商品版本…</p>}
+    {failed && <p role="status">当前无法沿用这份文案，请重新选择商品。</p>}
+  </div>;
 }
