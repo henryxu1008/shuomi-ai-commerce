@@ -66,3 +66,17 @@ export type CredentialReceipt=z.infer<typeof credentialReceipt>["receipt"];
 export function matchesCredentialReceipt(receipt:CredentialReceipt,intent:Omit<CredentialPending,"key">&{key:string}){
  return receipt.organizationId===intent.organizationId&&receipt.actorId===intent.userId&&receipt.requestKey===intent.key&&receipt.connectionId===intent.connectionId&&receipt.expectedRevision===intent.expectedRevision&&receipt.action===intent.action;
 }
+
+export const providerOperations=z.strictObject({directoryTemplates:z.array(channelTemplate).max(2)}).nullish();
+export const providerInput=modelQueryInput.omit({reference:true});
+export const providerResult=z.strictObject({
+ organizationId:routeFact,actorId:routeFact,memberId:routeFact,connectionId:routeFact,expectedRevision,
+ result:z.strictObject({
+  status:z.enum(["configured","metadata-only","mismatch","disabled","missing-key","unsupported","denied","throttled","unavailable","timeout","unconfirmed","partial","listed","empty"]),
+  checkedAt:z.iso.datetime(),retryAfter:z.iso.datetime().optional(),
+  models:z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/)).max(1024).optional(),
+ }).refine(v=>(!v.retryAfter||v.status==="throttled"&&Date.parse(v.retryAfter)>Date.parse(v.checkedAt))&&
+  (v.status==="listed"?!!v.models?.length:v.status==="partial"||!v.models)&&(!v.models||new Set(v.models).size===v.models.length)),
+});
+export type ProviderOperations=z.infer<typeof providerOperations>;
+export type ProviderResult=z.infer<typeof providerResult>["result"];

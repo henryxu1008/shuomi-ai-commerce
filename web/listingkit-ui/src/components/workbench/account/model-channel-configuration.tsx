@@ -7,7 +7,7 @@ import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {currentModelPurposes,modelPurposeConfirmation,modelPurposeReceipt,currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
+import {platformPublishReceipt,currentModelPurposes,modelPurposeConfirmation,modelPurposeReceipt,currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
  storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,purposeApprovalConfirmation,storeRouteChoiceApprovalReceipt,
  matchesStoreRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,currentAcquisitionTitleApproval,acquisitionTitleApprovalReceipt,
  matchesAcquisitionTitleApprovalReceipt} from "@/lib/contracts/platform-model-channels";
@@ -15,12 +15,17 @@ import {openAIQueryModel} from "@/lib/contracts/channel-credentials";
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
+import {DraftRegistration,ProviderTools,type RegistrationOutcome} from "./provider-models";
 import {BailianVerification} from "./bailian-verification";
 import styles from "./model-route-pricing.module.css";
 import {currentExchangeRate,pricePeriod} from "./model-price-period";
 
 const intentSchema=z.strictObject({
  modelChoice:modelPurposeConfirmation.optional(),
+ providerModel:z.strictObject({
+  connectionId:z.string().regex(/^uc-[a-f0-9-]{36}$/),model:z.string().max(128),action:z.enum(["register","configure"]),
+  expectedConnectionRevision:z.string(),expectedRevision:z.string(),capabilityProfile:z.string(),
+ }).optional(),
  key:z.uuid(),receiptPath:z.string().max(260),approval:purposeApprovalConfirmation.optional(),
 });
 const operationLabels:Record<string,string>={
@@ -59,13 +64,15 @@ const explanation:Record<string,string>={
 function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(receiptPath:string,result:unknown)=>Promise<unknown>,family:string,
  needsConfiguration="渠道暂不可选，请重新读取状态并查看原因。") {
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["channel-configuration",family,member],intentSchema,{storage:"session"});
+ const [missingReceipt,setMissingReceipt]=useState("");
  const titleApproval=family==="acquisition-title-approval";
  const active=useRef<AbortController|null>(null);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState("");
  useEffect(()=>()=>active.current?.abort(),[]);
- async function run(intent:z.infer<typeof intentSchema>,path:string,body?:unknown) {
+ async function run(intent:z.infer<typeof intentSchema>,path:string,body?:unknown,deferRefresh=false):Promise<RegistrationOutcome|undefined> {
   const endpoint=selectionEndpoint(path.slice(1).split("/"),body===undefined?"GET":"POST");
+  if(intent.providerModel&&(family!=="platform"||intent.receiptPath!=="/platform-channels/"+intent.providerModel.connectionId+"/receipts/"+intent.key))return;
   if(!endpoint||active.current||body===undefined&&endpoint.receiptKey!==intent.key)return;
   if(family==="enterprise-model-purposes"&&(!intent.modelChoice||intent.receiptPath!==purposePath+"/receipts/"+intent.key))return;
   if(titleApproval&&(!intent.approval||intent.receiptPath!==acquisitionTitleApprovalPath+"/receipts/"+intent.key))return;
@@ -92,18 +99,33 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
     if((result as {requestKey:string}).requestKey!==intent.key||!matches)
      throw new ModelRouteError("OUTCOME_UNKNOWN");
    }
+   let saved:RegistrationOutcome|undefined;
+   if(intent.providerModel){
+    const receipt=platformPublishReceipt.parse(result);
+    const model=receipt.result.textModels?.find(item=>item.model===intent.providerModel?.model);
+    if(receipt.requestKey!==intent.key||receipt.actorId!==scope.userId||receipt.organizationId!==scope.organizationId||
+     receipt.result.connectionId!==intent.providerModel.connectionId||!model||model.version!==receipt.revision||
+     model.publicationVersion!==receipt.revision||intent.providerModel.action==="register"&&(model.priceId||model.organizations.length))throw new ModelRouteError("OUTCOME_UNKNOWN");
+    saved={revision:receipt.revision};
+   }
    pending.clear(intent);
+   if(deferRefresh)return saved;
    setMessage("已保存。");
    try {await onSaved(intent.receiptPath,result)} catch {setMessage("本次已保存，当前状态暂时无法确认。")}
   } catch(error) {
    if(controller.signal.aborted)return;
    const code=error instanceof ModelRouteError?error.code:"UNAVAILABLE";
-   if(body!==undefined&&error instanceof ModelRouteError&&error.status<500&&code!=="OUTCOME_UNKNOWN")pending.clear(intent);
-   if(code==="CONFLICT")setMessage("配置或参考价已更新，请重新读取并确认。");
+   const known=body!==undefined&&error instanceof ModelRouteError&&error.status<500&&code!=="OUTCOME_UNKNOWN";
+   if(known)pending.clear(intent);
+   if(!body&&intent.providerModel&&code==="NOT_FOUND"){
+    setMissingReceipt(intent.key);
+    setMessage("暂未查到原回执。可以按原请求号重新提交同一项，已保存的结果不会重复写入。");
+   }else if(code==="CONFLICT")setMessage("配置或参考价已更新，请重新读取并确认。");
    else if(code==="NEEDS_CONFIGURATION")setMessage(needsConfiguration);
    else if(code==="FORBIDDEN")setMessage("当前账号无权完成这项操作。");
    else if(code==="INVALID")setMessage("请检查填写内容。");
    else setMessage("结果暂未确认，请使用原请求查询结果。");
+   return {failure:known?"添加失败":"结果待核实"};
   } finally {
    if(!controller.signal.aborted)setBusy(false);
    if(active.current===controller)active.current=null;
@@ -120,9 +142,28 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
    return run(intent,path,{...body,expectedMemberId:member});
   } catch {setMessage("暂无法记录本次操作，请重新打开页面。")}
  }
+ function sendProvider(intent:z.infer<typeof intentSchema>,batch:boolean){
+  if(!intent.providerModel)return;
+  const {connectionId,model,action,expectedRevision,expectedConnectionRevision,capabilityProfile}=intent.providerModel;
+  return run(intent,"/platform-channels/"+connectionId+"/publish",{expectedMemberId:member,expectedRevision,expectedConnectionRevision,capabilityProfile,
+   modelAction:action,channel:{connectionId,priceId:"",organizations:[]},textModel:{model,priceId:"",organizations:[]}},batch);
+ }
+ async function providerModel(connectionId:string,expectedConnectionRevision:string,expectedRevision:string,model:string,capabilityProfile:string,action:"register"|"configure"):Promise<RegistrationOutcome>{
+  if(!pending.ready||pending.error||active.current||!member)return {failure:"未处理"};
+  try{
+   const key=crypto.randomUUID(),root="/platform-channels/"+connectionId;
+   const intent={key,receiptPath:root+"/receipts/"+key,providerModel:{connectionId,model,action,expectedConnectionRevision,expectedRevision,capabilityProfile}};
+   pending.persist(intent);
+   return await sendProvider(intent,action==="register")??{failure:"结果待核实"};
+  }catch{setMessage("无法记录本次操作，请先查询上次结果。");return {failure:"未处理"}}
+ }
  const verify=()=>{if(pending.command)void run(pending.command,pending.command.receiptPath)};
  return {blocked:!pending.ready||pending.error||!!pending.command||busy, message, hasPending:!!pending.command,
-  pendingApproval:pending.command?.approval, verify, send, busy,
+  pendingApproval:pending.command?.approval, verify, send, providerModel, busy,
+  replay:pending.command?.providerModel&&missingReceipt===pending.command.key?()=>{
+   const original=pending.read();
+   if(original?.key===missingReceipt)void sendProvider(original,false);
+  }:undefined,
   clearFeedback:()=>{if(!pending.command&&!active.current)setMessage("")}};
 }
 
@@ -584,6 +625,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const [detail,setDetail]=useState<{connectionId:string;model:string}>();
  const [addingPrice,setAddingPrice]=useState(false);
  const focusHeading=useRef(false);
+ const [drafts,setDrafts]=useState<string[]>([]);
  const [textModelName,setTextModelName]=useState("");
  const [template,setTemplate]=useState("openai-mini-v1");
  const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number;model?:string;priceRevision?:string}>();
@@ -598,13 +640,16 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   if(imagePurpose&&receiptPath.startsWith(imageRoot+"/receipts/")&&(await imageDefault.refetch()).error)throw new Error("Image default unavailable");
   await onSaved();
   if(channels.error)throw channels.error;
-  if(editor==="text-model"&&textView==="add"&&row){setModelSearch("");openDetail(row,textModelName.trim());}
  },"platform",imagePurpose?undefined:"尚未满足所选企业的使用条件。请核对参考价、渠道和企业用途。");
  const title=planningImages?"多模态理解":imagePurpose?"生图与图片编辑":textView==="models"?"文本型号":textView==="add"?"选择渠道":"管理平台渠道";
  const blocked=disabled||command.blocked;
  const commandFeedback=<>
   {command.message&&<p role="status">{command.message}</p>}
-  {command.hasPending&&<Button type="button" disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
+  {command.hasPending&&<Button type="button" disabled={command.busy||!list.data?.canWrite} onClick={command.verify}>查询本次结果</Button>}
+  {command.replay&&<Button type="button" disabled={command.busy||list.isFetching||!list.data?.canWrite} onClick={async()=>{
+    const current=await list.refetch();
+    if(!current.error&&current.data?.canWrite)command.replay?.();
+  }}>用原请求号重新提交</Button>}
  </>;
  const closePrice=()=>setAddingPrice(false);
  async function refreshPrice(){await onSaved();closePrice()}
@@ -679,7 +724,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   return (channelLabels.get(label)??0)>1?`${label} · 渠道编号 ${channel.connectionId}`:label;
  }
  const visibleModels=textRows.filter(({model,channel})=>matchesSearch(modelSearch,model.model,channelLabel(channel.connection)));
- const addChannels=list.data.channels.filter(channel=>channel.connection.enabled&&isResponsesChannel(channel)&&
+ const addChannels=list.data.channels.filter(channel=>channel.connection.enabled&&channel.connection.keyPresent&&isResponsesChannel(channel)&&
   (channel.publication?.textModels?.length??0)<(channel.connection.registration?.template==="grsai-responses-v1"?32:1));
  const textWrite=list.data.canWrite&&!!member&&!!connection?.enabled;
  const scopedPriceWrite=textWrite&&!price.isError&&!price.isPending&&price.data?.platformPriceWriteAllowed!==false;
@@ -714,8 +759,8 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const textModelPrices=editor==="text-model"&&opened&&row?pricesFor(textPriceTarget(row,textModelName.trim()),opened.at):[];
  const organizationCount=new Set([...(row?.publication?.organizations??[]), ...textModels.flatMap(item=>item.organizations)]).size;
  function openTextModel(target:NonNullable<typeof row>,now:()=>number,name="") {
-  const provider=target.connection.registration?.template;
-  setTextModelName(name||(provider==="openai-responses-v1"?"gpt-6.2-sol":provider==="bailian-responses-v1"?"qwen4-max":""));
+  setDrafts([]);
+  setTextModelName(name);
   openEdit("text-model",target,now,name||undefined);
  }
  const channelPrices=editor==="publish"&&opened&&row?pricesFor(textPriceTarget(row,openAIQueryModel),opened.at,true):[];
@@ -853,13 +898,30 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     </Button>}
     {!!detailModel.organizations.length&&!linkedPrice&&!price.isPending&&!price.isError&&<p>请到「参考价格与汇率」检查已关联价目。</p>}
    </section>
+   <section className={styles.modelCard} aria-label="型号能力">
+    <h3 className={styles.detailTitle}>能力配置</h3>
+    <p>{responsesText?"Responses":"Chat Completions"} · 文本输入与文本输出 · 渠道模板固定</p>
+    <p>目录只提供型号名称。专项能力需有当前渠道和型号的核验记录，启用后需要重新核对企业选用。</p>
+    {responsesText&&([
+     {profile:"product-planning",name:"商品规划",available:row.planningAvailable,configured:row.planningConfigured},
+     {profile:"project-selling-points",name:"项目卖点规划与生成",available:row.sellingPointsAvailable,configured:row.sellingPointsConfigured},
+    ]).map(({profile,name,available,configured})=>{
+     const enabled=configured?.includes(detailModel.model),verified=available?.includes(detailModel.model);
+     return <div key={profile} className={styles.actions}>
+      <span>{name} · {enabled?"已配置":"未配置"} · {verified?"已有适用证明":"缺少有效证明"}</span>
+      {!enabled&&verified&&textWrite&&<Button variant="outline" disabled={blocked||!connection.keyPresent}
+       onClick={()=>void command.providerModel(connection.connectionId,connection.revision,row.revision,detailModel.model,profile,"configure")}>启用{name}</Button>}
+     </div>
+    })}
+    {!(bailianText&&list.data.bailianVerificationAvailable)&&<p>当前型号没有可执行的主动测试。</p>}
+   </section>
    {responsesText&&<section className={styles.modelCard} aria-label="型号调用与用量">
     <h3 className={styles.detailTitle}><Activity size={18} aria-hidden="true"/>用量核对</h3>
     <p>{evidenceMissing?"当前渠道或 API Key 缺少适用的调用及业务用途核对。":"已有当前 API Key 的核对记录，开放时还会检查所选企业的用途。"}</p>
     {evidenceMissing&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>请先由平台维护人员核对该型号的调用和用量，再向企业开放。</p>}
     {bailianText&&list.data.bailianVerificationAvailable&&<BailianVerification key={id+":"+connection.revision}
      scope={scope} member={member} connectionId={connection.connectionId} revision={connection.revision}
-     shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&!price.isError&&!!linkedPrice&&!missingFX}/>}
+     shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&connection.keyPresent&&!price.isError&&!!linkedPrice&&!missingFX}/>}
    </section>}
    <section className={styles.modelCard} aria-label="型号开放企业">
     <h3 className={styles.detailTitle}><Building2 size={18} aria-hidden="true"/>企业开放</h3>
@@ -881,6 +943,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    <Button variant="outline" onClick={()=>changeTextView("channels")}>管理渠道</Button>
   </>:row&&connection&&id?<div className={styles.stack}>
    <p>{bailianText?"阿里云百炼文本":officialText?"OpenAI 官方文本":grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {!connection.enabled?"已停用":connection.keyPresent?"Key 已保存":"尚未保存 Key"}</p>
+   <ProviderTools platform scope={scope} member={member} connection={connection} operations={list.data.providerOperations}
+    registered={listedTextModels(row).map(model=>model.model)} disabled={blocked}
+    onPick={textWrite&&responsesText&&textModels.length<(fixedText?1:32)?models=>{openTextModel(row,Date.now);setDrafts(models)}:undefined}/>
    {responsesText?<section aria-label="文本型号">
     {textModels.length===0&&<p>尚未添加文本型号。</p>}
     {textModels.map(item=><div className={styles.history} key={item.model}>
@@ -890,13 +955,13 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,Date.now,item.model)}>设置 {item.model}</Button>}
      {bailianText&&list.data?.bailianVerificationAvailable&&<BailianVerification
       key={id+":"+connection.revision} scope={scope} member={member} connectionId={id} revision={connection.revision}
-      shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={list.data.canWrite&&!blocked&&connection.enabled&&connection.keyPresent&&!!item.priceId}/>}
+      shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&connection.keyPresent&&!price.isError&&pricesFor(textPriceTarget(row,item.model),readTime).some(price=>price.id===item.priceId&&hasExchangeRate(price.currency,readTime))}/>}
     </div>)}
    </section>:<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {organizationCount} 家企业开放</p>}
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setSelected(undefined)}>返回渠道列表</Button>
     {list.data.canWrite&&<>
-     {responsesText?<Button disabled={blocked||!connection.enabled||textModels.length>=(fixedText?1:32)} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>:
+     {responsesText?<Button disabled={blocked||!connection.enabled||!connection.keyPresent||textModels.length>=(fixedText?1:32)} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>:
       <Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
      <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"轮换 Key":"重新录入 Key"}</Button>
      {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}
@@ -936,7 +1001,24 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     <Button disabled={blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&!canPublishImage} type="submit">{imageEdit.operation==="publish"?(grsaiImages?"发布 GRSai 可选模型":"发布默认模型"):"确认撤下"}</Button>
    </form>
   </AccountDialog>}
-  {editor&&<AccountDialog title={{create:imagePurpose?planningImages?"录入多图判断渠道 Key":`录入 ${imageProviderName} Key`:"添加平台渠道",publish:"设置开放企业与价目",
+  {editor==="text-model"&&!opened?.model&&row&&connection&&id?<AccountDialog title="添加文本型号" onClose={()=>setEditor(undefined)}>
+   {commandFeedback}
+   {textView==="add"&&<ProviderTools platform scope={scope} member={member} connection={connection} operations={list.data.providerOperations}
+    registered={textModels.map(model=>model.model)} disabled={blocked||drifted} onPick={models=>setDrafts(models)}/>}
+   {drifted&&<p role="status">渠道已更新，请在型号列表中查看最新配置。</p>}
+   <DraftRegistration key={JSON.stringify([id,connection.revision,scope.userId,scope.organizationId,member,drafts])}
+    connection={connection} revision={row.revision} initial={drafts} existing={textModels.map(model=>model.model)}
+    disabled={blocked||drifted||!textWrite||!connection.keyPresent}
+    register={(model,revision)=>command.providerModel(id,connection.revision,revision,model,connection.registration!.template,"register")}
+    refresh={async added=>{
+     const channels=await list.refetch();if(channels.error)throw channels.error;await onSaved();
+     const latest=channels.data?.channels.find(item=>item.connection.connectionId===id);
+     if(textView==="add"&&added&&latest&&listedTextModels(latest).some(item=>item.model===added)){
+      setEditor(undefined);setModelSearch("");openDetail(latest,added);
+     }
+    }}
+    close={()=>{setEditor(undefined);if(textView==="add")changeTextView("channels",id)}}/>
+  </AccountDialog>:editor&&<AccountDialog title={{create:imagePurpose?planningImages?"录入多图判断渠道 Key":`录入 ${imageProviderName} Key`:"添加平台渠道",publish:"设置开放企业与价目",
     "text-model":editingText?"设置文本型号":"添加文本型号","link-price":"关联参考价",organizations:"确认开放范围",rotate:"保存新 Key",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();
