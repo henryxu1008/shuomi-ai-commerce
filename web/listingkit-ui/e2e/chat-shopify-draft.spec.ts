@@ -138,8 +138,12 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
    await confirm.click();
  }else{
  await btn("确认采用").scrollIntoViewIfNeeded();
- await expect(page.getByRole("complementary",{name:"补图建议"})).toContainText("建议在自然环境中展示");
- await btn("沿用现有图片").click();
+ await expect(page.getByText("商品套图 · 建议补 1 张",{exact:true})).toBeVisible();
+ await expect(page.getByRole("complementary",{name:"补图建议"})).toHaveCount(0);
+ const recommendations=page.getByText("查看逐图建议与依据",{exact:true});
+ await recommendations.click();
+ await expect(page.getByText("建议在自然环境中展示",{exact:true})).toBeVisible();
+ await recommendations.click();
  await snap("summary");
  await btn("补充原始资料或图片").click();
  const notes=page.getByRole("textbox",{name:"商品资料",exact:true});
