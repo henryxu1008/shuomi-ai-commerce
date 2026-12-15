@@ -107,7 +107,7 @@ func productRegion(root *html.Node, asin string) bool {
 			return false
 		}
 		if n.Data == "body" {
-			return true
+			return offerAttrs(n, "id", "class", "lang", "dir", "data-asin", "data-csa-c-asin")
 		}
 		if n != root {
 			id := attr(n, "id")
@@ -130,8 +130,7 @@ func productRegion(root *html.Node, asin string) bool {
 // Only the minimal product body can establish a direct price without a
 // dedicated price region. Never descend into other parts of the document.
 func directDetailPrice(body *html.Node, asin string) *html.Node {
-	if body == nil || !productRegion(body, asin) ||
-		!offerAttrs(body, "id", "class", "lang", "dir", "data-asin", "data-csa-c-asin") {
+	if body == nil || !productRegion(body, asin) {
 		return nil
 	}
 	var price *html.Node
@@ -157,6 +156,36 @@ func directDetailPrice(body *html.Node, asin string) *html.Node {
 	return price
 }
 
+// Inner wrappers have a single content child (productRegion). At the body
+// boundary a qualifier can still precede or follow the entire price block.
+// Stop at a distinct product section, never at an arbitrary inline element.
+func standaloneDetailRegion(root *html.Node) bool {
+	// productRegion verified the chain through body.
+	for root.Parent.Data != "body" {
+		root = root.Parent
+	}
+	nodes := slices.DeleteFunc(searchContent(root.Parent), func(n *html.Node) bool {
+		return n.Type == html.ElementNode && (n.Data == "script" || n.Data == "style" || crossedOutSearchPrice(n))
+	})
+	i := slices.Index(nodes, root)
+	return i >= 0 && (i == 0 || separateDetailSection(nodes[i-1])) &&
+		(i+1 == len(nodes) || separateDetailSection(nodes[i+1]))
+}
+
+func separateDetailSection(n *html.Node) bool {
+	if n.Type != html.ElementNode {
+		return false
+	}
+	switch attr(n, "id") {
+	case "ASIN", "productTitle", "landingImage", "imgBlkFront", "availability", "availability-feature",
+		"productDetails_techSpec_section_1", "productDetails_detailBullets_sections1",
+		"productDescription", "bylineInfo", "feature-bullets", "priceblock_dealprice":
+		return true
+	default:
+		return n.Data == "aside"
+	}
+}
+
 func detailOffer(doc *html.Node, site, asin string) (float64, string) {
 	var body, root *html.Node
 	var identity bool
@@ -164,7 +193,7 @@ func detailOffer(doc *html.Node, site, asin string) (float64, string) {
 		if node.Data == "body" {
 			body = node
 		}
-		switch attr(node, "id") {
+		switch id := attr(node, "id"); id {
 		case "ASIN":
 			if identity || node.Data != "input" || attr(node, "value") != asin || !matchesDetailASIN(node, asin) ||
 				!offerAttrs(node, "id", "value", "name", "type", "data-asin", "data-csa-c-asin") {
@@ -172,6 +201,10 @@ func detailOffer(doc *html.Node, site, asin string) (float64, string) {
 			}
 			identity = true
 		case "corePriceDisplay_desktop_feature_div", "corePrice_feature_div", "apex_desktop", "priceblock_ourprice":
+			if node.Type != html.ElementNode || node.Namespace != "" ||
+				(node.Data != "div" && !(node.Data == "span" && id == "priceblock_ourprice")) {
+				return 0, ""
+			}
 			// A single nested primary region is one offer, not two. Never
 			// discard a sibling condition to descend into its price.
 			if root != nil && (attr(root, "id") != "apex_desktop" || node.Parent != root || len(searchContent(root)) != 1) {
@@ -188,6 +221,9 @@ func detailOffer(doc *html.Node, site, asin string) (float64, string) {
 	}
 	if root == nil {
 		return detailPrice(directDetailPrice(body, asin), site)
+	}
+	if !standaloneDetailRegion(root) {
+		return 0, ""
 	}
 	unit, ok := detailUnit(doc, asin)
 	if !ok {

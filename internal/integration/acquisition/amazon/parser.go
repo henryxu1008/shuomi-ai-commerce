@@ -231,6 +231,9 @@ func ParseProduct(raw, site, asin string, at time.Time) (dataacquisition.Evidenc
 	}
 	e.Availability = stockState(textOf(availability))
 	e.Price, e.Currency = detailOffer(doc, site, asin)
+	if e.Price > 0 && !uniqueDetailAttributes(raw) {
+		e.Price, e.Currency = 0, ""
+	}
 	for _, id := range []string{"feature-bullets", "productDetails_techSpec_section_1", "productDetails_detailBullets_sections1"} {
 		if value := textOf(byID(doc, id)); value != "" && len(value) < 16000 {
 			e.Attributes[id] = value

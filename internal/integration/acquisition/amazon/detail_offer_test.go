@@ -232,6 +232,97 @@ func TestDetailOfferVisibleAndAccessibleAmount(t *testing.T) {
 	}
 }
 
+func TestDetailOfferBoundary(t *testing.T) {
+	const legacy = `<span id="priceblock_ourprice">$7.49</span>`
+	const price = `<span class="a-price"><span class="a-offscreen">$7.49</span></span>`
+	const core = `<div id="corePrice_feature_div">` + price + "</div>"
+	const condition = " per item in pack of 2"
+	for _, tc := range []struct {
+		name, body string
+		want       float64
+	}{
+		{"sole-text-price", legacy, 7.49},
+		{"adjacent-quantity", legacy + " when buying two", 0},
+		{"adjacent-rate", legacy + condition, 0},
+		{"adjacent-element", legacy + "<span>" + condition + "</span>", 0},
+		{"adjacent-after-strike", legacy + "<del>$9.99</del>" + condition, 0},
+		{"separate-strike", legacy + "<del>$9.99</del>", 7.49},
+		{"leading-qualification", "<span>From</span>" + legacy, 0},
+		{"core-text", core + condition, 0},
+		{"core-leading", condition + core, 0},
+		{"core-conditional-node", core + " <!--x--> <div><span>" + condition + "</span></div>", 0},
+		{"wrapped-conditional", "<main>" + core + "</main>" + condition, 0},
+		{"wrapped-positive", "<main>" + core + "</main>", 7.49},
+		{"nested-root-conditional", trayBlock("apex_desktop", core) + "<span>" + condition + "</span>", 0},
+		{"competing-direct-offer", core + price, 0},
+		{"other-deal", legacy + trayBlock("priceblock_dealprice", "$6.99"), 7.49},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkTray(t, trayHead+tc.body, tc.want) })
+	}
+	for _, tag := range []string{"del", "s", "strike", "template", "aside", "a", "noscript"} {
+		t.Run("untrusted-"+tag, func(t *testing.T) {
+			checkTray(t, trayHead+"<"+tag+` id="corePrice_feature_div">`+price+"</"+tag+">", 0)
+		})
+	}
+}
+
+func TestDetailOfferAttributeIdentity(t *testing.T) {
+	const anchor = `data-asin="B000000101" href="/dp/B000000101"`
+	offer := trayBlock(trayRoot, trayOffer(trayASIN, "1 tray", "$7.49"))
+	for _, tc := range []struct {
+		name, attrs string
+		want        float64
+	}{
+		{"control", anchor, 7.49},
+		{"asin-last", strings.Replace(anchor, " href", ` data-asin="B000000102" href`, 1), 0},
+		{"asin-first", `data-asin="B000000102" ` + anchor, 0},
+		{"asin-case", anchor + ` DaTa-AsIn = 'B000000102'`, 0},
+		{"asin-same", anchor + ` data-asin="B000000101"`, 0},
+		{"href-last", anchor + ` href="/dp/B000000102"`, 0},
+		{"href-first", `href="/dp/B000000102" ` + anchor, 0},
+		{"href-case", anchor + "\nHREF='/dp/B000000102'", 0},
+		{"href-unquoted", anchor + " href=/dp/B000000102", 0},
+		{"asin-empty", anchor + " data-asin", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkTray(t, trayHead+trayUnit+strings.Replace(offer, anchor, tc.attrs, 1), tc.want)
+		})
+	}
+	raw := trayHead + trayUnit + offer
+	for _, tc := range []struct{ name, needle, extra string }{
+		{"page-value", `value="B000000101"`, ` value="B000000102"`},
+		{"page-name", `value="B000000101"`, ` name="ASIN" name="unrelated"`},
+		{"root-id", `id="corePriceDisplay_desktop_feature_div"`, ` ID="priceblock_dealprice"`},
+		{"conflicting-root", `id="corePriceDisplay_desktop_feature_div"`, ` data-csa-c-asin="B000000101" data-csa-c-asin="B000000102"`},
+		{"amount-class", `class="a-price"`, ` class="a-text-price"`},
+		{"label-class", `class="a-offscreen"`, ` class="a-hidden"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkTray(t, strings.Replace(raw, tc.needle, tc.needle+tc.extra, 1), 0) })
+	}
+	t.Run("markup-in-script-and-comment", func(t *testing.T) {
+		checkTray(t, `<script>const x='<a href="a" href="b">';</script><!-- <input id="ASIN" value="a" value="b"> -->`+raw, 7.49)
+	})
+	t.Run("attribute-name-in-value", func(t *testing.T) {
+		checkTray(t, strings.Replace(raw, "<input ", `<input name="value" `, 1), 7.49)
+	})
+	t.Run("conditional-body", func(t *testing.T) {
+		checkTray(t, `<body data-unit="2">`+raw+"</body>", 0)
+	})
+	t.Run("unrelated-navigation", func(t *testing.T) {
+		checkTray(t, `<nav><a href="/help" href="/support">Help</a></nav>`+raw, 7.49)
+	})
+	t.Run("unknown-stock", func(t *testing.T) {
+		ambiguous := strings.Replace(raw, anchor, anchor+` href="/dp/B000000102"`, 1)
+		e, err := ParseProduct(strings.Replace(ambiguous, "In Stock", "", 1), "us", trayASIN, time.Unix(1, 0))
+		require.NoError(t, err)
+		require.Equal(t, "unknown", e.Availability)
+		require.Zero(t, e.Price)
+		require.Empty(t, e.Currency)
+		require.Contains(t, e.Missing, "price")
+		require.Contains(t, e.Missing, "currency")
+	})
+}
+
 func checkTray(t *testing.T, raw string, want float64) {
 	t.Helper()
 	e, err := ParseProduct(raw, "us", trayASIN, time.Unix(1, 0))
