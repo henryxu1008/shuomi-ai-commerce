@@ -22,7 +22,7 @@ export const ownIntakeBody = z.strictObject({
 });
 export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
 export const proposalBody=proposalAction.extend({save:ownIntakeBody.optional()});
-const savedGallery=z.strictObject({
+const savedGallery=z.strictObject({conversationId:z.uuid(),messageId:z.uuid(),
  key:z.uuid(),image:imageSetTemplateSchema,originals:z.array(ownIntakeImage.shape.url).min(1),
  remainingKey:z.uuid(),remainingAction:z.uuid(),
  shots:z.array(z.strictObject({purpose:z.string(),decision:z.enum(["covered","recommend","photograph","unnecessary","unsure"]),

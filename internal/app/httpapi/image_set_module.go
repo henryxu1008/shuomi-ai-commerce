@@ -517,6 +517,17 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		prior, readErr := a.runs().GetPreparedImageSet(ctx, kind, contextID, keys[0])
 		releaseCapacity := func() {}
 		if errors.Is(readErr, imageagent.ErrRunNotFound) {
+			if input.Gallery != nil {
+				if action != "prepare" || kind != imageagent.ImageSourceListing || a.verifyChatGallery == nil || input.Target.Platform != "product" {
+					writeFullImageError(c, imageagent.ErrCommandBlocked, false)
+					return
+				}
+				src, e := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: input.Target, EffectiveCatalogVersion: version, DescribeOriginalSource: true})
+				if e != nil || !src.OwnProduct || src.Source.EffectiveVersion != version || !a.verifyChatGallery(ctx, exec, input.Gallery, src.Source) {
+					writeFullImageError(c, imageagent.ErrRevisionConflict, false)
+					return
+				}
+			}
 			releaseCapacity, err = a.capacity.Acquire(ctx, 1)
 			if err != nil {
 				writeFullImageError(c, err, false)

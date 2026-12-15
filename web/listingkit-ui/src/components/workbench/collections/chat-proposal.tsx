@@ -7,7 +7,7 @@ import {Button} from "@/components/ui/button";
 import {Textarea} from "@/components/ui/textarea";
 import {Checkbox} from "@/components/ui/checkbox";
 import {base64,ImagePreview} from "../ai-workbench/chat-image-draft";
-import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
+import {AIWorkbenchError,requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {maximumChatImageBytes,type OwnIntakeBody} from "@/lib/contracts/ai-workbench";
 import {proposalProtocol,type DraftCopy,type DraftView,draftCopy} from "@/lib/contracts/own-proposal";
 import {variantCombinationKey} from "./own-product-model";
@@ -198,7 +198,10 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
      return {...save,draftRevision:current.revision};
     }
    }
-  }catch{
+  }catch(error){
+   if(!signal.aborted&&error instanceof AIWorkbenchError&&error.commandAccepted===false&&error.code==="INVALID_REQUEST"){
+    submitted.current=null;setCheck(false);setProblem("这次资料未提交整理。请精简商品说明或减少图片后再试。");return;
+   }
    if(!signal.aborted){setCheck(true);setProblem("还没有确认本次操作的结果。请先查看最新进度，已提交的整理不会自动重发。")}
   }finally{
    running.current=null;

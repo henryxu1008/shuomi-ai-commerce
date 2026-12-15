@@ -84,13 +84,10 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 	defs["photo"].Properties.Value("id").Enum = photos
 	if in.Profile.OutputSchemaVersion == IntakeProposalOutputScene {
 		schema.Properties.Value("scene").AnyOf[0].Properties.Value("id").Enum = photos
-	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputReview || in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputReview {
 		schema.Properties.Value("sceneReview").Properties.Value("id").Enum = photos
-	}
-	if in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
-		for _, role := range galleryRoles {
-			schema.Properties.Value("gallery").Properties.Value(role).Properties.Value("id").Enum = photos
-		}
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
+		defs["shot"].Properties.Value("id").Enum = photos
 	}
 	for _, name := range []string{"price", "stock"} {
 		if len(texts) == 1 {

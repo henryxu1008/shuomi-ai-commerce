@@ -54,7 +54,7 @@ const colorReworkRequest=z.strictObject({slotId:uuid,head:z.strictObject({action
 const perSlotReferencesSchema=z.strictObject({colorOption:id.optional(),selections:z.array(z.strictObject({taskId:id,color:id.optional(),...originalSelectionFields}).refine(value=>!!value.originalId!==!!value.originalIds)).min(1).max(maxImageSetImages)})
  .refine(value=>new Set(value.selections.flatMap(pick=>pick.originalIds??(pick.originalId?[pick.originalId]:[]))).size<=16 &&
   value.selections.every(pick=>!!value.colorOption===!!pick.color));
-const galleryStage=z.strictObject({
+const galleryStage=z.strictObject({conversationId:uuid,messageId:uuid,
  firstKey:uuid,firstAction:uuid,shots:z.array(z.strictObject({taskId:id,originalId:id})).min(1).max(6),
  preview:z.strictObject({runId:uuid,planRevision:positive,planDigest:hash,resultDigest:hash,slotId:id,attempt:positive,assetId:id}).optional(),
 });

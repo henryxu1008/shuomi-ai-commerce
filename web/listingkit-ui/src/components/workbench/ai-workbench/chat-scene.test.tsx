@@ -199,7 +199,7 @@ function galleryFixture(){
  const roles=["product_identity","usage_scene","structure","detail_closeup","product_overview","key_benefits"];
  const tasks=roles.map(purpose=>({id:purpose,purpose,brief:purpose}));
  const image={...template.image,carousel:tasks.slice(0,3),detail:tasks.slice(3)} as ImageSetTemplate;
- const gallery={image,originals:[scene.image],key:id(),remainingKey:id(),remainingAction:id(),
+ const gallery={conversationId:id(),messageId:id(),image,originals:[scene.image],key:id(),remainingKey:id(),remainingAction:id(),
   shots:roles.map((purpose,i)=>({purpose,decision:i===3||i===4?"recommend" as const:"covered" as const,image:scene.image,value:purpose}))};
  const previous=globalThis.fetch;
  const ids=[id(),id()],saved=new Map<string,ReturnType<typeof run>>();

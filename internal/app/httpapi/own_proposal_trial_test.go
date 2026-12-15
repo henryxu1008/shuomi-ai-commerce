@@ -1,7 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/png"
+	"strings"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -40,6 +44,25 @@ func TestOwnProductAnalysisQualifiesOnlyThePinnedEnterpriseConnection(t *testing
 	require.Equal(t, "chat-own-intake-evidence-v2", profile.PromptVersion)
 	require.Equal(t, aicapability.IntakeProposalOutputGallery, profile.OutputSchemaVersion)
 	require.Equal(t, connection, profile.ConnectionID)
+	t.Run("gallery envelope before claim", func(t *testing.T) {
+		var c proposalContext
+		c.Card.Scope.OrganizationID = strings.Repeat("a", 36)
+		c.Card.Scope.ActorID = strings.Repeat("b", 36)
+		c.Card.Member = strings.Repeat("c", 36)
+		c.Request = "0e8d6342-8723-4c72-9317-d97eaa0265b8"
+		var group [][]byte
+		for i := 0; i < 4; i++ {
+			var data bytes.Buffer
+			require.NoError(t, png.Encode(&data, image.NewNRGBA(image.Rect(0, 0, 256+i, 256))))
+			group = append(group, data.Bytes())
+			c.Materials.Photos = append(c.Materials.Photos, intakeDigest(data.Bytes()))
+		}
+		c.Materials.Notes = strings.Repeat("red ", 1023) + "blue"
+		c.Materials.Answers = strings.Repeat("abc ", 1023) + "test"
+		require.NoError(t, preflightGallery(profile, c, group, 40960))
+		c.Materials.Notes = strings.Repeat("&", 4096)
+		require.ErrorIs(t, preflightGallery(profile, c, group, 40960), errOwnIntakeInputRejected)
+	})
 	require.LessOrEqual(t, profile.MaximumPromptTokens+profile.MaximumCompletionTokens, int64(40960))
 	for _, other := range []governed.RouteKey{{OrganizationID: "other", Operation: key.Operation}, {OrganizationID: org, Operation: aicapability.OperationAIWorkbenchChatImages}} {
 		_, err := route.ReadPolicy(t.Context(), other)

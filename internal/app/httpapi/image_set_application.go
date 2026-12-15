@@ -46,6 +46,7 @@ type imageRunHistory interface {
 }
 
 type fullImageApplication struct {
+	verifyChatGallery        func(context.Context, imageagent.ExecutionIdentity, *imageagent.GalleryStage, imageagent.ImageSourceBinding) bool
 	previewContentImage      func(context.Context, collection.Scope, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ContentMainImagePreview, error)
 	confirmContentImage      func(context.Context, collection.Scope, string, string, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ApprovalReceipt, error)
 	restrictedOrganization   string

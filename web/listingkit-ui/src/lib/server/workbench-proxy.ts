@@ -1406,7 +1406,7 @@ export async function buildWorkbenchBrowserResponse(
       if(!contract.startsWith("ai-schedule-")||contract==="ai-schedule-quote"||payload.commandAccepted!==false)return unavailable();
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
     }
-    if ((contract === "ai-message-listing-target-save" || contract === "ai-own-intake-save") &&
+    if ((contract === "ai-message-listing-target-save" || contract === "ai-own-intake-save" || contract==="ai-own-intake-proposal") &&
         code === "INVALID_REQUEST" && payload.commandAccepted === false) {
       response = new NextResponse(JSON.stringify({...await response.json(), commandAccepted:false}), {status:response.status, headers:response.headers});
     }

@@ -40,6 +40,8 @@ type savedShot struct {
 	Image    string `json:"image,omitempty"`
 }
 type savedGallery struct {
+	ConversationID string `json:"conversationId"`
+	MessageID      string `json:"messageId"`
 	homeScene
 	Originals       []string    `json:"originals"`
 	Shots           []savedShot `json:"shots"`
@@ -328,6 +330,10 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 				value = scene.Value
 			}
 			gallery := savedGalleryPlan(receipt.Result, images, w.Input.Photos, command.Product.Images, key)
+			if gallery != nil {
+				gallery.ConversationID = card.Conversation
+				gallery.MessageID = card.Message
+			}
 			if receipt.Result.Gallery != nil && gallery == nil {
 				return nil
 			}
@@ -388,4 +394,54 @@ func savedGalleryPlan(p intake.Proposal, images, inputs []collection.OwnIntakeIm
 		plan.Shots = append(plan.Shots, shot)
 	}
 	return plan
+}
+
+// A supply source also exposes variant-specific photos. Rebuild the exact
+// Chat allowlist from the original proposal and save, never the browser.
+func (s *savedScene) matchesGallery(organization string, g *imageagent.GalleryStage) bool {
+	if s == nil || s.Gallery == nil || g == nil || s.PlanKey != g.FirstKey || s.ConfirmKey != g.FirstAction ||
+		s.Gallery.ConversationID != g.ConversationID || s.Gallery.MessageID != g.MessageID {
+		return false
+	}
+	i := 0
+	for _, shot := range s.Gallery.Shots {
+		if shot.Decision != "recommend" {
+			continue
+		}
+		if shot.Image == "" || i >= len(g.Shots) || g.Shots[i].TaskID != shot.Purpose || g.Shots[i].OriginalID != collection.StableID(organization, s.PublicationID, "source-image", shot.Image) {
+			return false
+		}
+		i++
+	}
+	return i > 0 && i == len(g.Shots)
+}
+
+func (a *aiWorkbenchApplication) verifyChatGallery(ctx context.Context, id imageagent.ExecutionIdentity, g *imageagent.GalleryStage, source imageagent.ImageSourceBinding) bool {
+	if !acquisitionHTTPUUID(g.ConversationID) || !acquisitionHTTPUUID(g.MessageID) || source.ContextKind != imageagent.ImageSourceListing ||
+		source.OperationID != id.BusinessTaskID || source.ApplyReceiptID != "" || source.EffectiveVersion != source.OriginalVersion {
+		return false
+	}
+	scope := aiworkbench.Scope{OrganizationID: id.TenantID, ActorID: id.UserID}
+	ctx, err := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchCollectionRead)
+	if err != nil {
+		return false
+	}
+	conversation, err := a.store.Get(ctx, scope, g.ConversationID)
+	if err != nil || conversation.Archived || !messageListingConversation(conversation) || conversation.BusinessScope.TrialQuoteOnly {
+		return false
+	}
+	if _, ok := a.authorizedConversation(ctx, scope, conversation); !ok {
+		return false
+	}
+	receipt, err := a.store.ReadOwnIntake(ctx, scope, g.ConversationID, g.MessageID, id.MemberID)
+	if err != nil || receipt == nil {
+		return false
+	}
+	view, err := a.projectOwnIntake(ctx, g.MessageID, receipt)
+	if err != nil || view.State != "saved" || view.source.PublicationID != source.OriginalPublicationID ||
+		view.source.ProductKey != source.ProductID || view.source.Version != source.OriginalVersion {
+		return false
+	}
+	card := workstore.OwnDraftCard{Scope: scope, Member: id.MemberID, Conversation: g.ConversationID, Message: g.MessageID}
+	return a.savedSceneAdvice(ctx, card, view.source).matchesGallery(id.TenantID, g)
 }

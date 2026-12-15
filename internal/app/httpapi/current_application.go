@@ -1463,6 +1463,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			modelPointRecovery = projectChat.storeRoute.Gateway.(*workbenchStoreRouter).points.RecoverDue
 		}
+		if imageRuntime != nil && projectChat.store != nil && projectChat.ownIntake != nil && projectChat.proposals != nil {
+			imageRuntime.verifyChatGallery = projectChat.verifyChatGallery
+		}
 		if imageRuntime != nil && imageRuntime.delivery != nil && projectChat.store != nil && !projectChat.conversationOnly && projectChat.store.CanReadImageTasks(ctx) {
 			projectChat.imageRuntime = imageRuntime
 			imageRuntime.imageTasks = projectChat

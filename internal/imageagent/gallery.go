@@ -11,10 +11,12 @@ import (
 // The entire shot list is fixed before the first generation. The second
 // confirmation additionally covers the exact preview, including its attempt.
 type GalleryStage struct {
-	FirstKey    string                 `json:"firstKey"`
-	FirstAction string                 `json:"firstAction"`
-	Shots       []ImageSetSlotOriginal `json:"shots"`
-	Preview     *GalleryPreview        `json:"preview,omitempty"`
+	ConversationID string                 `json:"conversationId"`
+	MessageID      string                 `json:"messageId"`
+	FirstKey       string                 `json:"firstKey"`
+	FirstAction    string                 `json:"firstAction"`
+	Shots          []ImageSetSlotOriginal `json:"shots"`
+	Preview        *GalleryPreview        `json:"preview,omitempty"`
 }
 type GalleryPreview struct {
 	RunID        string `json:"runId"`

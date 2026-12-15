@@ -53,10 +53,17 @@ var galleryRoles = [...]string{"product_identity", "structure", "detail_closeup"
 var galleryProposalSchema = sync.OnceValue(func() string {
 	props := make(map[string]json.RawMessage)
 	for _, key := range galleryRoles {
-		props[key] = json.RawMessage(assessment)
+		props[key] = json.RawMessage(`{"$ref":"#/$defs/shot"}`)
 	}
 	raw, _ := json.Marshal(map[string]any{"type": "object", "properties": props, "required": galleryRoles, "additionalProperties": false})
-	return withProposalField(reviewProposalSchema(), "gallery", string(raw))
+	var schema jsonschema.Schema
+	if json.Unmarshal([]byte(withProposalField(reviewProposalSchema(), "gallery", string(raw))), &schema) != nil {
+		return ""
+	}
+	schema.Definitions["shot"] = schema.Properties.Value("sceneReview")
+	schema.Properties.Set("sceneReview", &jsonschema.Schema{Ref: "#/$defs/shot"})
+	data, _ := json.Marshal(schema)
+	return string(data)
 })
 
 func GalleryProposalFormat() string { return IntakeResponseFormat(galleryProposalSchema()) }

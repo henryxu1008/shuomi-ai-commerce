@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -33,7 +35,7 @@ func (r ownedProposalRoute) ReadPolicy(ctx context.Context, key governed.RouteKe
 		p.ConnectionID != r.trial.Connection || p.CredentialVersion != r.trial.Credential || p.EndpointIdentityDigest != endpoint {
 		return governed.RoutePolicy{}, agent.ErrUnavailable
 	}
-	revision, _ := json.Marshal([]string{key.OrganizationID, p.ConnectionID, p.CredentialVersion, p.RoutingPolicyVersion, aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputGallery, intakeDigest([]byte(aicapability.GalleryProposalFormat())), intakeDigest([]byte(structuredProposalSystem + sceneReviewAdvice + galleryAdvice))})
+	revision, _ := json.Marshal([]string{key.OrganizationID, p.ConnectionID, p.CredentialVersion, p.RoutingPolicyVersion, aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputGallery, intakeDigest([]byte(aicapability.GalleryProposalFormat())), intakeDigest([]byte(structuredProposalSystem + galleryAdvice))})
 	profile := aicapability.ModelProfile{
 		BillingMode: aicapability.ModelUsageOnly, ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel,
 		ConnectionID: p.ConnectionID, ClientName: aicapability.ScopedCommandID("um-", "intake-trial", key.OrganizationID, p.ConnectionID, aicapability.IntakeProposalOutputV2),
@@ -72,6 +74,33 @@ func (chat *aiWorkbenchApplication) installOwnProductAnalysis(ctx context.Contex
 		}, policy); err != nil {
 		return err
 	}
+	chat.proposals.preflight = func(ctx context.Context, c proposalContext, group [][]byte) error {
+		current, err := policy.ReadPolicy(ctx, governed.RouteKey{OrganizationID: c.Card.Scope.OrganizationID, Operation: aicapability.OperationOwnProductIntake})
+		if err != nil {
+			return err
+		}
+		return preflightGallery(current.ShapeProfile(), c, group, parent.config.Limits.Tokens)
+	}
 	root.ownProductAnalysis = &policy
+	return nil
+}
+
+// Quote before reserving the message. Source aliases have fixed-width digest
+// suffixes. This size check is never used as the actual dispatch quote.
+func preflightGallery(profile aicapability.ModelProfile, c proposalContext, group [][]byte, limit int64) error {
+	in, err := proposalTransient(c, group)
+	if err != nil {
+		return err
+	}
+	var sizing agentconfig.Snapshot
+	sizing.Digest = strings.Repeat("0", 64)
+	sizing.ExecutionModelProfile = profile
+	sizing.Request.PromptVersion = profile.PromptVersion
+	sizing.Request.Limits.Tokens = limit
+	_, _, err = proposalQuote(sizing, in, aicapability.TextInputIdentity{OrganizationID: c.Card.Scope.OrganizationID, ActorID: c.Card.Scope.ActorID, MemberID: c.Card.Member,
+		Operation: aicapability.OperationOwnProductIntake, AgentRunID: c.Request, Profile: profile})
+	if err != nil {
+		return errOwnIntakeInputRejected
+	}
 	return nil
 }
