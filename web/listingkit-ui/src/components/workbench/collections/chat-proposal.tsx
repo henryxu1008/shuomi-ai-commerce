@@ -271,7 +271,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     </div>
     <div><Button type="button" disabled={!choose.length} onClick={()=>void act("adopt")}>采用所选建议</Button></div>
    </fieldset>
-   {([["建议补充",result.gaps],["请一起核对",result.questions]] as const).map(([label,list])=>!!list?.length&&<div key={label} className="space-y-1"><h4 className="font-medium">{label}</h4>{list.map((s,i)=><div key={i}><p>{s.value}</p><span className="text-xs text-muted-foreground">{evidence(s)}</span></div>)}</div>)}
+   {([["建议补充",result.gallery?undefined:result.gaps],["请一起核对",result.questions]] as const).map(([label,list])=>!!list?.length&&<div key={label} className="space-y-1"><h4 className="font-medium">{label}</h4>{list.map((s,i)=><div key={i}><p>{s.value}</p><span className="text-xs text-muted-foreground">{evidence(s)}</span></div>)}</div>)}
   </div>;
  const feedback=card&&<>
   {conflict?<p role="status">另一窗口已更新</p>:storageIssue||!typed.success?<p role="status">本页改动未暂存</p>:null}

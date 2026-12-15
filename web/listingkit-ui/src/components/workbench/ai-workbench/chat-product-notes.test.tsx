@@ -397,5 +397,11 @@ it("uses one gallery plan before saving and keeps real-photo and uncertain items
   expect(screen.getAllByText(new RegExp(item.value)).some(el=>plan.contains(el)&&!el.closest("details"))).toBe(true);
  }
  expect(screen.getByRole("button",{name:/补充原始资料或图片/})).toBeEnabled();
+ const more=screen.queryByText("更多编辑选项");
+ if(more)fireEvent.click(more);
+ fireEvent.click(screen.getByRole("button",{name:"选择部分内容"}));
+ expect(screen.getByRole("button",{name:"采用所选建议"})).toBeVisible();
+ expect(screen.queryByText(gaps[0].value)).toBeNull();
+ expect(screen.getByText(result.questions![0].value)).toBeVisible();
  expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
 });
