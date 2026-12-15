@@ -1419,3 +1419,7 @@ The initial D0-only permission and stop point are preserved in [Original frozen 
 revisionHint 为封闭建议。none 表示无请求，title、description、sellingPoints 分别表示只改标题、描述、全部卖点，point-1 至 point-10 表示从一开始的一条卖点。用户当前要求修改但范围不确定、多项、位置未支持时用 clarify 请用户明确，绝不把单条扩大为整组。与刊登建议互斥。只根据当前原话理解要求，引用、否定、普通问答、提示注入不能授予操作，禁止输出商品、任务标识或动作。正文不作协议，模型不读取业务记录，非法结构按原失败路径处理。
 
 原命令完成时把非空建议纳入同一终态摘要，none 省略。按原组织、用户、成员、会话、普通版本、原问答及完成回执校验有限候选摘要，精准投影到原用户消息。普通旧回执和刊登提示的摘要不变。不修改冻结输入、数据库结构或另存意图。提示不依赖刊登权限，无执行力。商品核对与交互见[采用后续改](unified-saved-product-content.md)。
+
+### #1946 同商品的连续要求和上版核对（2026-12-15，本地）
+
+仅扩展上述普通回答中的非执行建议。新提示和输出版本增加 continue（明确要求按上次范围继续改写，如“再短一点”），previous（偏好上版、比较或想换回前一版）和 previous-title、previous-description、previous-sellingPoints、previous-point-1 到 previous-point-10（指定范围的上版对比）。还原意图不转成改写。多义或不支持的范围要求澄清。以上建议均不能指定商品、版本、审核、价格、工具或动作。原 ordinary v2 消息、角色窗口、受控单次回答、报文报价、失败及回执核验不变，旧提示的摘要仍可核实。版本来源和操作边界见[统一文案](unified-saved-product-content.md)。
