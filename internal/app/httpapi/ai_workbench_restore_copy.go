@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	sigjson "sigs.k8s.io/json"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +14,8 @@ import (
 )
 
 type restoreCopyBody struct {
+	History            json.RawMessage            `json:"history"`
+	Generated          json.RawMessage            `json:"generated"`
 	ConversationID     string                     `json:"conversationId"`
 	AssistantMessageID string                     `json:"assistantMessageId"`
 	ReviewID           string                     `json:"reviewId"`
@@ -48,6 +51,58 @@ func (b restoreCopyBody) selection() (review.CopyTargets, bool) {
 	return t, t.Valid()
 }
 
+func strictCopyJSON(raw json.RawMessage, target any) bool {
+	violations, err := sigjson.UnmarshalStrict(raw, target, sigjson.DisallowDuplicateFields, sigjson.DisallowUnknownFields)
+	return err == nil && len(violations) == 0
+}
+
+func copyRef(raw json.RawMessage) (review.CopyReference, bool) {
+	var ref review.CopyReference
+	var fields map[string]json.RawMessage
+	if !strictCopyJSON(raw, &ref) || json.Unmarshal(raw, &fields) != nil {
+		return ref, false
+	}
+	for k, v := range map[string]uint64{"baseVersion": ref.BaseVersion, "revision": ref.Revision} {
+		if v == 0 || string(fields[k]) != "\""+strconv.FormatUint(v, 10)+"\"" {
+			return ref, false
+		}
+	}
+	if value, ok := fields["targets"]; ok {
+		var b restoreCopyBody
+		if !strictCopyJSON(value, &b.Targets) {
+			return ref, false
+		}
+		if _, valid := b.selection(); !valid {
+			return ref, false
+		}
+	}
+	return ref, acquisitionHTTPUUID(ref.ReviewID) && acquisitionHTTPUUID(ref.TaskID) && acquisitionHTTPUUID(ref.AssistantMessageID)
+}
+
+func (b restoreCopyBody) references(src *review.CopySource) bool {
+	if b.History != nil {
+		var list []json.RawMessage
+		if !strictCopyJSON(b.History, &list) || len(list) < 1 || len(list) > 3 {
+			return false
+		}
+		for _, raw := range list {
+			r, ok := copyRef(raw)
+			if !ok {
+				return false
+			}
+			src.History = append(src.History, r)
+		}
+	}
+	if b.Generated != nil {
+		r, ok := copyRef(b.Generated)
+		if !ok {
+			return false
+		}
+		src.Generated = &r
+	}
+	return src.Valid()
+}
+
 func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
 	id := c.Param("task_id")
 	key, err := workbenchKey(c)
@@ -56,7 +111,7 @@ func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context
 		return
 	}
 	var b restoreCopyBody
-	if err != nil || !acquisitionHTTPUUID(id) || c.Request.URL.RawQuery != "" || workbenchJSONLimit(c, &b, 2048) != nil ||
+	if err != nil || !acquisitionHTTPUUID(id) || c.Request.URL.RawQuery != "" || workbenchJSONLimit(c, &b, 16<<10) != nil ||
 		!acquisitionHTTPUUID(b.ConversationID) || !acquisitionHTTPUUID(b.AssistantMessageID) || !acquisitionHTTPUUID(b.ReviewID) ||
 		!review.ValidKey(b.PublicationID) {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
@@ -94,7 +149,20 @@ func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context
 		writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
 		return
 	}
-	links := a.chatReviewLinksForAssistantIDs(ctx, scope, b.ConversationID, []string{b.AssistantMessageID})[b.AssistantMessageID]
+	src := review.CopySource{ConversationID: b.ConversationID, AssistantMessageID: b.AssistantMessageID, TaskID: id, ProposalID: b.ReviewID, Revision: revision, ProductVersion: version, PublicationID: b.PublicationID, Targets: targets}
+	if !b.references(&src) {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	ids := []string{b.AssistantMessageID}
+	for _, r := range src.History {
+		ids = append(ids, r.AssistantMessageID)
+	}
+	if r := src.Generated; r != nil {
+		ids = append(ids, r.AssistantMessageID)
+	}
+	all := a.chatReviewLinksForAssistantIDs(ctx, scope, b.ConversationID, ids)
+	links := all[b.AssistantMessageID]
 	if len(links) != 1 || links[0].TaskID != id || links[0].ProposalID != task.ProposalID || links[0].ReviewID != b.ReviewID || links[0].Summary == nil || links[0].Summary.VersionChange == nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
 		return
@@ -103,6 +171,27 @@ func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context
 	if after.CatalogVersion != b.ProductVersion || after.PublicationID != b.PublicationID {
 		writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
 		return
+	}
+	expected := links[0].Summary.VersionChange.Before
+	for _, r := range src.History {
+		prior := all[r.AssistantMessageID]
+		if len(prior) != 1 || prior[0].TaskID != r.TaskID || prior[0].ReviewID != r.ReviewID || prior[0].Summary == nil || prior[0].Summary.VersionChange == nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+			return
+		}
+		change := prior[0].Summary.VersionChange
+		if change.After != expected || change.Before.ID != after.ID || change.Before.CatalogVersion != strconv.FormatUint(r.BaseVersion, 10) || change.Before.PublicationID != r.BasePublicationID {
+			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+			return
+		}
+		expected = change.Before
+	}
+	if r := src.Generated; r != nil {
+		list := all[r.AssistantMessageID]
+		if len(list) != 1 || !list[0].Ordinary || list[0].TaskID != r.TaskID || list[0].ReviewID != r.ReviewID || list[0].Summary == nil || list[0].Summary.SellingPointPosition != r.Targets.Positions[0] {
+			writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
+			return
+		}
 	}
 	view, err := a.taskView(ctx, scope, task, true)
 	if err != nil {
@@ -114,8 +203,7 @@ func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context
 		return
 	}
 	choice := view.ChatOrigin.AppliedContent
-	source := review.CopySource{ConversationID: b.ConversationID, AssistantMessageID: b.AssistantMessageID, TaskID: id, ProposalID: b.ReviewID, Revision: revision, ProductVersion: version, PublicationID: b.PublicationID, Targets: targets}
-	child, err := a.agent.reviews.RestoreCopy(ctx, key, source, !conversation.Archived && choice != nil && choice.Subject == after)
+	child, err := a.agent.reviews.RestoreCopy(ctx, key, src, !conversation.Archived && choice != nil && choice.Subject == after)
 	if err != nil {
 		if errors.Is(err, review.ErrConflict) || errors.Is(err, review.ErrInvalid) || errors.Is(err, review.ErrTooLarge) {
 			err = aiworkbench.ErrProposalStale

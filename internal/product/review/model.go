@@ -111,6 +111,15 @@ func (r Record) View() View {
 	v := View{ID: r.ID, Owner: r.Owner, Input: r.Input, Before: r.Before, Title: r.Title, Policy: r.Policy, State: r.State, Revision: r.Revision, Quality: r.Original.Quality, History: r.History, Receipt: r.Receipt}
 	if r.Restoration != nil {
 		value := *r.Restoration
+		value.OtherOrigins = append([]ExecutionProvenance(nil), value.OtherOrigins...)
+		value.Source.History = append([]CopyReference(nil), value.Source.History...)
+		for i := range value.Source.History {
+			value.Source.History[i] = value.Source.History[i].clone()
+		}
+		if value.Source.Generated != nil {
+			g := value.Source.Generated.clone()
+			value.Source.Generated = &g
+		}
 		value.Source.Targets.Positions = append([]int(nil), value.Source.Targets.Positions...)
 		v.Restoration = &value
 	}

@@ -101,6 +101,7 @@ func (a *aiWorkbenchApplication) chatReviewLinksForAssistantIDs(ctx context.Cont
 		if acquisitionHTTPUUID(projection.Review.ID) {
 			if own && a.agent.workbenchAuthorizeBinding(taskCtx, identity, req.Binding) == nil {
 				link.Summary = chatReviewedSummary(p, projection, authorized)
+				link.Ordinary = !source.SplitPlan
 				// Only an authorized, intact single-task receipt connects
 				// these publications. The pair is never a write grant.
 				if !source.SplitPlan && link.Summary != nil && link.Summary.ReviewState == "applied" {

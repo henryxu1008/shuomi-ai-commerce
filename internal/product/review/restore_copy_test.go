@@ -14,7 +14,7 @@ func TestRestoreOnlySelectedCopy(t *testing.T) {
 	parent := Record{Content: &ContentPayload{Selection: sel, Before: before, After: after}}
 	targets := CopyTargets{Title: true, Positions: []int{1, 3}}
 	base := []ContentValue{after[0], after[2]}
-	s, v, err := targets.restore(parent, base)
+	s, v, err := (CopySource{Targets: targets}).compose(parent, nil, base)
 	require.NoError(t, err)
 	require.True(t, s.Valid())
 	require.Zero(t, s.SellingPointPosition)
@@ -27,21 +27,21 @@ func TestRestoreOnlySelectedCopy(t *testing.T) {
 	require.False(t, CopyTargets{Title: true, Positions: []int{2, 1}}.Valid())
 	require.False(t, CopyTargets{Positions: []int{11}}.Valid())
 	one := CopyTargets{Positions: []int{2}}
-	s, v, err = one.restore(parent, after[2:])
+	s, v, err = (CopySource{Targets: one}).compose(parent, nil, after[2:])
 	require.NoError(t, err)
 	require.True(t, s.SellingPointsOnly())
 	require.Equal(t, 2, s.SellingPointPosition)
 	require.Equal(t, `["A & B","Previous","C"]`, v[0].Value)
 	for _, old := range []string{`["Old"]`, `["Old","Current"]`, `["Old","a  & b"]`, `["Old",""]`, `null`} {
 		before[2].Value = old
-		_, _, err = one.restore(parent, after[2:])
+		_, _, err = (CopySource{Targets: one}).compose(parent, nil, after[2:])
 		require.ErrorIs(t, err, ErrConflict, old)
 	}
 	before[2].Value = `["Old","Previous","Old third"]`
-	_, _, err = one.restore(parent, []ContentValue{{"selling_points", `["changed","Current","C"]`}})
+	_, _, err = (CopySource{Targets: one}).compose(parent, nil, []ContentValue{{"selling_points", `["changed","Current","C"]`}})
 	require.ErrorIs(t, err, ErrConflict)
 	before[0] = after[0]
-	_, _, err = targets.restore(parent, base)
+	_, _, err = (CopySource{Targets: targets}).compose(parent, nil, base)
 	require.ErrorIs(t, err, ErrConflict)
 	limited := reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 3, SellingPointPosition: 2}
 	require.False(t, targets.allowed(limited))

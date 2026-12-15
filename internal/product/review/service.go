@@ -265,7 +265,7 @@ func (s *Service) Get(ctx context.Context, id string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	if err := s.authorizeWorkbench(ctx, accessExecution(r.Execution, r.Restoration)); err != nil {
+	if err := s.authorizeCopy(ctx, r.Execution, r.Restoration); err != nil {
 		return View{}, err
 	}
 	return r.View(), nil
@@ -412,7 +412,7 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 	}
 	if v, found, e := s.store.Preflight(ctx, op); e != nil || found {
 		if e == nil {
-			e = s.authorizeWorkbench(ctx, accessExecution(v.Execution, v.Restoration))
+			e = s.authorizeCopy(ctx, v.Execution, v.Restoration)
 		}
 		if e != nil {
 			return View{}, e
@@ -438,7 +438,7 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 	return s.store.Run(ctx, op, func(tx Tx) (View, error) {
 		if v, found, e := tx.Replay(); e != nil || found {
 			if e == nil {
-				e = s.authorizeWorkbench(ctx, accessExecution(v.Execution, v.Restoration))
+				e = s.authorizeCopy(ctx, v.Execution, v.Restoration)
 			}
 			if e != nil {
 				return View{}, e
@@ -449,10 +449,10 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 		if e != nil {
 			return View{}, e
 		}
-		if err := s.authorizeWorkbench(ctx, accessExecution(r.Execution, r.Restoration)); err != nil {
+		if err := s.authorizeCopy(ctx, r.Execution, r.Restoration); err != nil {
 			return View{}, err
 		}
-		origin, e := restoredOrigin(tx, r)
+		origin, inputs, e := s.restoredOrigin(ctx, tx, r, sourceRead)
 		if e != nil {
 			return View{}, e
 		}
@@ -467,11 +467,18 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 			if e != nil {
 				return View{}, e
 			}
+			if e = s.checkCopyPolicies(ctx, proof, inputs); e != nil {
+				return View{}, e
+			}
 			if proof.Mode == agent.ModeReadOnly {
 				return View{}, ErrForbidden
 			}
 		}
-		if r.Restoration != nil && sourceRead {
+		// Applying a combined proposal also invalidates the pending point it used.
+		point := r.Execution != nil && r.Execution.Binding.ContextKind == "own_product" &&
+			r.Execution.WorkbenchContextRef.Valid() && r.Execution.SkillVersionRef.Absent() &&
+			r.Execution.ContentSelection.SellingPointPosition > 0
+		if sourceRead && (r.Restoration != nil || point) {
 			if err := checkPointHead(ctx, tx, r.Org, r.Input, r.BasePublicationID); err != nil {
 				return View{}, err
 			}

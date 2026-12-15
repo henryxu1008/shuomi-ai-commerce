@@ -2,9 +2,7 @@ package review
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
-	"slices"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -15,30 +13,34 @@ import (
 // CopySource identifies an immutable applied Review, never a replacement
 // execution. The client can name the source but cannot supply a value.
 type CopySource struct {
-	ConversationID     string      `json:"conversation_id"`
-	AssistantMessageID string      `json:"assistant_message_id"`
-	TaskID             string      `json:"task_id"`
-	ProposalID         string      `json:"proposal_id"`
-	Revision           uint64      `json:"revision,string"`
-	ProductVersion     uint64      `json:"product_version,string"`
-	PublicationID      string      `json:"publication_id"`
-	Targets            CopyTargets `json:"targets"`
+	History            []CopyReference `json:"history,omitempty"`
+	Generated          *CopyReference  `json:"generated,omitempty"`
+	ConversationID     string          `json:"conversation_id"`
+	AssistantMessageID string          `json:"assistant_message_id"`
+	TaskID             string          `json:"task_id"`
+	ProposalID         string          `json:"proposal_id"`
+	Revision           uint64          `json:"revision,string"`
+	ProductVersion     uint64          `json:"product_version,string"`
+	PublicationID      string          `json:"publication_id"`
+	Targets            CopyTargets     `json:"targets"`
 }
 
 type Restoration struct {
-	Source CopySource
-	Origin ExecutionProvenance
+	OtherOrigins []ExecutionProvenance `json:",omitempty"`
+	Source       CopySource
+	Origin       ExecutionProvenance
 }
 
-func (s CopySource) valid() bool {
-	return validID(s.ConversationID) && validID(s.AssistantMessageID) && validID(s.TaskID) && validID(s.ProposalID) && s.Revision > 0 && s.ProductVersion > 0 && ValidKey(s.PublicationID) && s.Targets.Valid()
+func (s CopySource) Valid() bool {
+	_, ok := s.assignments()
+	return ok && validID(s.ConversationID) && validID(s.AssistantMessageID) && validID(s.TaskID) && validID(s.ProposalID) && s.Revision > 0 && s.ProductVersion > 0 && ValidKey(s.PublicationID) && s.Targets.Valid()
 }
 
 func (r *Restoration) valid(id, owner string, in CreateInput, selection reviewproposal.ContentSelection) bool {
 	p, e := r.Source, &r.Origin
-	return p.valid() && p.ProposalID != id && p.ProductVersion == in.BaseVersion && e.Valid() && e.Scope.ActorID == owner && e.WorkbenchContextRef.Valid() && e.SkillVersionRef.Absent() &&
+	return p.Valid() && p.ProposalID != id && p.ProductVersion == in.BaseVersion && e.Valid() && e.Scope.ActorID == owner && e.WorkbenchContextRef.Valid() && e.SkillVersionRef.Absent() &&
 		e.Binding.ContextKind == "own_product" && e.Binding.TargetPlatform == "product" && e.Binding.ProductKey == in.ProductKey && e.Binding.PublicationID != p.PublicationID &&
-		p.Targets.allowed(e.ContentSelection) && selection == p.Targets.selection(e.ContentSelection.TargetLanguage, selection.SellingPointsCount) && selection.Valid() && (!selection.SellingPoints || selection.SellingPointsCount > 0)
+		p.validOrigins(*e, r.OtherOrigins) && selection == p.Targets.selection(e.ContentSelection.TargetLanguage, selection.SellingPointsCount) && selection.Valid() && (!selection.SellingPoints || selection.SellingPointsCount > 0)
 }
 
 func accessExecution(exec *ExecutionProvenance, restore *Restoration) *ExecutionProvenance {
@@ -52,7 +54,7 @@ func (p CopySource) matches(r Record, a Scope) bool {
 	return r.ID == p.ProposalID && r.Org == a.Org && r.Owner == a.Actor && r.State == "applied" && r.Content != nil && r.Revision == p.Revision &&
 		r.Receipt != nil && r.Receipt.Actor == a.Actor && r.Receipt.ProposalID == p.ProposalID && r.Receipt.Revision == p.Revision && r.Receipt.ProductVersion == p.ProductVersion && r.Receipt.PublicationID == p.PublicationID &&
 		r.Execution != nil && r.Restoration == nil && r.Execution.Binding.ContextKind == "own_product" && r.Execution.WorkbenchContextRef.Valid() && r.Execution.SkillVersionRef.Absent() &&
-		p.Targets.allowed(r.Content.Selection)
+		!r.Content.Selection.SEOKeywords
 }
 
 // CopyTargets restricts a human edit. It never grants a model permission to
@@ -132,49 +134,6 @@ func (t CopyTargets) preserves(base, values []ContentValue) bool {
 	return true
 }
 
-func (t CopyTargets) restore(parent Record, base []ContentValue) (reviewproposal.ContentSelection, []ContentValue, error) {
-	var empty reviewproposal.ContentSelection
-	p := parent.Content
-	if p == nil || !t.allowed(p.Selection) || len(p.Before) != len(p.After) {
-		return empty, nil, ErrConflict
-	}
-	next := cloneContentValues(base)
-	count := 0
-	for i, current := range base {
-		idx := slices.Index(p.After, current)
-		if idx < 0 || p.Before[idx].Field != current.Field {
-			return empty, nil, ErrConflict
-		}
-		old := p.Before[idx]
-		if current.Field != "selling_points" {
-			next[i] = old
-			continue
-		}
-		points, err := contentArray(current.Value)
-		var previous []string
-		if err != nil || json.Unmarshal([]byte(old.Value), &previous) != nil {
-			return empty, nil, ErrConflict
-		}
-		count = len(points)
-		for _, pos := range t.Positions {
-			if pos > count || pos > len(previous) {
-				return empty, nil, ErrConflict
-			}
-			points[pos-1] = previous[pos-1]
-		}
-		value, err := encodeContentList(points)
-		if err != nil {
-			return empty, nil, ErrConflict
-		}
-		next[i].Value = value
-	}
-	sel := t.selection(p.Selection.TargetLanguage, count)
-	if !validContentValues(sel, next, true) || !t.preserves(base, next) {
-		return empty, nil, ErrConflict
-	}
-	return sel, next, nil
-}
-
 type pointHeadLocker interface {
 	LockCurrentProduct(context.Context, catalog.SnapshotIdentity, string) (catalog.PublishedSnapshot, error)
 }
@@ -198,7 +157,7 @@ func checkPointHead(ctx context.Context, tx Tx, org string, in CreateInput, pub 
 // RestoreCopy creates a human-only proposal. An already committed operation
 // can still be identified when its publication is no longer current.
 func (s *Service) RestoreCopy(ctx context.Context, key string, src CopySource, current bool) (string, error) {
-	if !src.valid() || !validID(key) {
+	if !src.Valid() || !validID(key) {
 		return "", ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
@@ -230,11 +189,18 @@ func (s *Service) RestoreCopy(ctx context.Context, key string, src CopySource, c
 		if err != nil {
 			return View{}, err
 		}
+		inputs, origins, err := s.copyInputs(ctx, tx, src, parent)
+		if err != nil {
+			return View{}, err
+		}
+		if err = s.checkCopyPolicies(ctx, proof, inputs); err != nil {
+			return View{}, err
+		}
 		if v, found, e := tx.Replay(); e != nil || found {
 			if e != nil {
 				return View{}, e
 			}
-			if v.Restoration == nil || !reflect.DeepEqual(v.Restoration.Source, src) || v.Restoration.Origin != *parent.Execution || v.Owner != a.Actor {
+			if v.Restoration == nil || !reflect.DeepEqual(v.Restoration.Source, src) || !reflect.DeepEqual(origins, v.Restoration.OtherOrigins) || v.Restoration.Origin != *parent.Execution || v.Owner != a.Actor {
 				return View{}, ErrConflict
 			}
 			return v, nil
@@ -260,7 +226,7 @@ func (s *Service) RestoreCopy(ctx context.Context, key string, src CopySource, c
 		if err != nil {
 			return View{}, ErrConflict
 		}
-		sel, values, err := src.Targets.restore(parent, before)
+		sel, values, err := src.compose(parent, inputs, before)
 		if err != nil {
 			return View{}, err
 		}
@@ -280,7 +246,7 @@ func (s *Service) RestoreCopy(ctx context.Context, key string, src CopySource, c
 		if err != nil {
 			return View{}, err
 		}
-		child := Record{Org: a.Org, Owner: a.Actor, ID: uuid.NewString(), Input: input, BasePublicationID: src.PublicationID, Policy: reviewproposal.ContentPolicyVersion, State: "pending", Revision: 1, Original: proposal, Content: payload, Restoration: &Restoration{Source: src, Origin: *parent.Execution}}
+		child := Record{Org: a.Org, Owner: a.Actor, ID: uuid.NewString(), Input: input, BasePublicationID: src.PublicationID, Policy: reviewproposal.ContentPolicyVersion, State: "pending", Revision: 1, Original: proposal, Content: payload, Restoration: &Restoration{Source: src, Origin: *parent.Execution, OtherOrigins: origins}}
 		if err = tx.Save(child); err != nil {
 			return View{}, err
 		}
@@ -291,25 +257,4 @@ func (s *Service) RestoreCopy(ctx context.Context, key string, src CopySource, c
 		return "", err
 	}
 	return view.ID, nil
-}
-
-// Authorize against the exact original candidate, never against a human edit.
-func restoredOrigin(tx Tx, r Record) (Record, error) {
-	if r.Restoration == nil {
-		return r, nil
-	}
-	source := r.Restoration.Source
-	parent, err := tx.Load(source.ProposalID)
-	if err != nil {
-		return Record{}, err
-	}
-	if !source.matches(parent, Scope{Org: r.Org, Actor: r.Owner}) || r.Restoration.Origin != *parent.Execution {
-		return Record{}, ErrConflict
-	}
-	sel, values, err := source.Targets.restore(parent, r.Content.Before)
-	original, e := originalContentValues(r)
-	if err != nil || e != nil || sel != r.Content.Selection || !reflect.DeepEqual(original, values) {
-		return Record{}, ErrConflict
-	}
-	return parent, nil
 }

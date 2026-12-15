@@ -146,6 +146,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, titleListing *titleToShopifyFixture) {
 	t.Helper()
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
+	history := testCase == "history" || testCase == "history-apply"
+	if history {
+		testCase = "german"
+	}
 	if strings.HasPrefix(testCase, "normal-confirmed-v9") {
 		checkConfirmedChatV9(t, ctx, db, app, server, projectChat, selected, calls, planningCalls)
 		return
@@ -658,7 +662,9 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 		require.NoError(t, err)
 		exerciseAppliedCopy(t, server, scope, workbenchChatBase+"/"+ordinary.Conversation.ID, workbenchTaskBase+"/"+ordinaryTaskID, selected, "direct", count)
 		wantCalls := before + 1
-		if testCase == "german" {
+		if history {
+			wantCalls++
+		} else if testCase == "german" {
 			wantCalls += 2
 			changed, err := app.agent.ownSource(ctx, actor, selected.Subject.ID, nil)
 			require.NoError(t, err)

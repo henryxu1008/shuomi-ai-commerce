@@ -229,3 +229,112 @@ func exerciseRestoredCopy(t *testing.T, server *httptest.Server, owner aiworkben
 	require.Equal(t, id, send(key, targets, 200))
 	t.Log("combined restore and edit preserved all unselected values, then published one version", targets)
 }
+
+func exerciseCopyHistory(t *testing.T, server *httptest.Server, owner aiworkbench.Scope, chat string, first, candidate review.View, body workbenchMessageBody) {
+	t.Helper()
+	call := func(method, path, key string, in any, status int) []byte {
+		t.Helper()
+		var wire string
+		if in != nil {
+			raw, err := json.Marshal(in)
+			require.NoError(t, err)
+			wire = string(raw)
+		}
+		return dualTitleHTTP(t, server, owner, method, path, key, wire, status)
+	}
+	read := func(id string) review.View {
+		return titleCall(t, server, "GET", titleBasePath+"/"+id, owner.ActorID, owner.OrganizationID, "", "", 200)
+	}
+	head := titleApply(t, server, titleDecision(t, server, candidate, "accept", owner.ActorID, "", 200), uuid.NewString(), 200)
+	ref := func(v review.View) map[string]any {
+		var page struct {
+			ContentReviewLinks []struct{ ReviewID, AssistantMessageID, TaskID string }
+		}
+		require.NoError(t, json.Unmarshal(call("GET", chat+"?limit=50", "", nil, 200), &page))
+		for _, l := range page.ContentReviewLinks {
+			if l.ReviewID == v.ID {
+				return map[string]any{"assistantMessageId": l.AssistantMessageID, "taskId": l.TaskID, "reviewId": v.ID, "revision": strconv.FormatUint(v.Revision, 10), "baseVersion": strconv.FormatUint(v.Input.BaseVersion, 10), "basePublicationId": v.Execution.Binding.PublicationID}
+			}
+		}
+		t.Fatal("no Chat origin for review", v.ID)
+		return nil
+	}
+	current := ref(head)
+	earlier := ref(first)
+	earlier["targets"] = map[string]any{"title": true}
+	pos := 2
+	body.RequestedSellingPointPosition = &pos
+	body.RevisionTaskID = current["taskId"].(string)
+	body.TaskSelection.Subject.CatalogVersion = strconv.FormatUint(head.Receipt.ProductVersion, 10)
+	body.TaskSelection.Subject.PublicationID = head.Receipt.PublicationID
+	body.TaskSelection.Parameters.Title = false
+	body.TaskSelection.Parameters.Description = false
+	var plan struct{ ProposalID string }
+	require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), body, 200), &plan))
+	var result struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(call("POST", chat+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), nil, 200), &result))
+	require.True(t, result.Task.CanReview, result.Task.Reason)
+	var generated struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+result.Task.ID+"/review", uuid.NewString(), nil, 200), &generated))
+	pending := read(generated.Task.ReviewID)
+	suggested := ref(pending)
+	suggested["targets"] = map[string]any{"positions": []int{2}}
+	targets := map[string]any{"title": true, "description": true, "positions": []int{2}}
+	req := map[string]any{"conversationId": chat[strings.LastIndex(chat, "/")+1:], "assistantMessageId": current["assistantMessageId"], "reviewId": head.ID, "revision": current["revision"], "productVersion": body.TaskSelection.Subject.CatalogVersion, "publicationId": head.Receipt.PublicationID, "targets": targets, "history": []any{earlier}, "generated": suggested}
+	send := func(key string, status int) string {
+		t.Helper()
+		reply := call("POST", workbenchTaskBase+"/"+body.RevisionTaskID+"/restore-copy", key, req, status)
+		if status != 200 {
+			return ""
+		}
+		var child struct{ ReviewID string }
+		require.NoError(t, json.Unmarshal(reply, &child))
+		require.NotEmpty(t, child.ReviewID)
+		return child.ReviewID
+	}
+	key := uuid.NewString()
+	id := send(key, 200)
+	require.Equal(t, id, send(key, 200))
+	saved := read(id)
+	require.Equal(t, head.Content.After, saved.Content.Before)
+	expected := []review.ContentValue{first.Content.Before[0], head.Content.Before[1], pending.Content.After[0]}
+	require.Equal(t, expected, saved.Content.After)
+	require.Equal(t, "pending", saved.State)
+	require.Nil(t, saved.Execution)
+	earlier["basePublicationId"] = "other"
+	send(uuid.NewString(), 409)
+	earlier["basePublicationId"] = first.Execution.Binding.PublicationID
+	earlier["targets"] = map[string]any{"positions": []int{2}}
+	send(uuid.NewString(), 400)
+	earlier["targets"] = map[string]any{"title": true}
+	delete(req, "generated")
+	delete(targets, "positions")
+	send(key, 409)
+	historical := read(send(uuid.NewString(), 200))
+	require.Equal(t, expected[:2], historical.Content.After)
+	req["generated"] = suggested
+	targets["positions"] = []int{2}
+	accepted := titleDecision(t, server, saved, "accept", owner.ActorID, "", 200)
+	if strings.HasSuffix(t.Name(), "/history-apply") {
+		applied := titleApply(t, server, accepted, uuid.NewString(), 200)
+		require.Equal(t, expected, applied.Content.After)
+		require.Equal(t, head.Receipt.ProductVersion+1, applied.Receipt.ProductVersion)
+		require.Equal(t, id, send(key, 200))
+		edit, err := json.Marshal(review.DecisionInput{Action: "edit", ExpectedRevision: pending.Revision, Content: pending.Content.After})
+		require.NoError(t, err)
+		titleCall(t, server, "POST", titleBasePath+"/"+pending.ID+"/decisions", owner.ActorID, "B", uuid.NewString(), string(edit), 409)
+		titleDecision(t, server, pending, "accept", owner.ActorID, "", 409)
+		titleDecision(t, server, pending, "reject", owner.ActorID, "", 200)
+		return
+	}
+	titleDecision(t, server, pending, "reject", owner.ActorID, "", 200)
+	titleApply(t, server, accepted, uuid.NewString(), 409)
+	titleDecision(t, server, accepted, "reject", owner.ActorID, "", 200)
+	require.Equal(t, id, send(key, 200))
+	send(uuid.NewString(), 409)
+	applied := titleApply(t, server, titleDecision(t, server, historical, "accept", owner.ActorID, "", 200), uuid.NewString(), 200)
+	require.Equal(t, expected[:2], applied.Content.After)
+	require.Equal(t, head.Receipt.ProductVersion+1, applied.Receipt.ProductVersion)
+	require.Equal(t, id, send(key, 200))
+	t.Log("cross-version sources and generated point verified, changed pending blocked publication, independent history applied once")
+}

@@ -124,6 +124,10 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 	require.Equal(t, applied.Content.Selection, candidate.Content.Selection)
 	require.Equal(t, applied.Content.After, candidate.Content.Before)
 	require.Nil(t, candidate.Receipt)
+	if strings.HasSuffix(t.Name(), "/history") || strings.HasSuffix(t.Name(), "/history-apply") {
+		exerciseCopyHistory(t, server, owner, chat, applied, candidate, body)
+		return fresh.Subject
+	}
 	if targeted {
 		var before, after []string
 		require.NoError(t, json.Unmarshal([]byte(candidate.Content.Before[0].Value), &before))

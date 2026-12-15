@@ -26,7 +26,7 @@ import (
 )
 
 func TestUnifiedSavedProductContentHTTPEstimated(t *testing.T) {
-	for _, name := range directContentFixtureCases {
+	for _, name := range append(append([]string(nil), directContentFixtureCases...), "history", "history-apply") {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwnersWithPlanning(t, "unified adk own content chat", nil,
 				func(settings *ProductAgentDependencies, calls *atomic.Int32) func(testing.TB, string) {

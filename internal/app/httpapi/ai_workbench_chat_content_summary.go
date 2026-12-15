@@ -13,6 +13,7 @@ import (
 // A projection lives only for the current conversation read. Its category,
 // never the display summary, determines which operation may be offered.
 type chatContentResult struct {
+	Ordinary bool `json:"-"`
 	chatContentReviewLink
 	Summary      *chatContentSummary `json:"summary,omitempty"`
 	ProgressOnly bool                `json:"-"`

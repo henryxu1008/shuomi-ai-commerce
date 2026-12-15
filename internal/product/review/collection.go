@@ -27,6 +27,7 @@ func (r PageRequest) Validate() error {
 }
 
 type CollectionItem struct {
+	restoration      *Restoration
 	Restoration      bool
 	Execution        *ExecutionProvenance
 	ContentSelection reviewproposal.ContentSelection
@@ -65,13 +66,13 @@ func (s *Service) List(ctx context.Context, request PageRequest) (Page, error) {
 	}
 	if request.Cursor != nil {
 		anchor, e := s.store.Read(ctx, scope, request.Cursor.ID)
-		if e != nil || s.authorizeWorkbench(ctx, accessExecution(anchor.Execution, anchor.Restoration)) != nil {
+		if e != nil || s.authorizeCopy(ctx, anchor.Execution, anchor.Restoration) != nil {
 			return Page{}, ErrInvalid
 		}
 	}
 	kept := page.Items[:0]
 	for _, item := range page.Items {
-		if s.authorizeWorkbench(ctx, item.Execution) != nil {
+		if s.authorizeCopy(ctx, item.Execution, item.restoration) != nil {
 			continue
 		}
 		kept = append(kept, item)
@@ -97,7 +98,7 @@ func CollectionItemForPersistence(record Record) (CollectionItem, error) {
 	if record.State != "pending" && record.State != "accepted" {
 		return CollectionItem{}, ErrUnavailable
 	}
-	item := CollectionItem{Restoration: record.Restoration != nil, ID: record.ID, Execution: accessExecution(record.Execution, record.Restoration), ProductKey: record.Input.ProductKey, BaseVersion: record.Input.BaseVersion, Revision: record.Revision, State: record.State}
+	item := CollectionItem{restoration: record.Restoration, Restoration: record.Restoration != nil, ID: record.ID, Execution: accessExecution(record.Execution, record.Restoration), ProductKey: record.Input.ProductKey, BaseVersion: record.Input.BaseVersion, Revision: record.Revision, State: record.State}
 	if record.Content != nil {
 		item.ContentSelection = record.Content.Selection
 	}
@@ -108,7 +109,7 @@ func CollectionItemForPersistence(record Record) (CollectionItem, error) {
 }
 
 func ValidateCollectionItem(item CollectionItem) error {
-	if item.Restoration && (item.Execution == nil || !item.Execution.WorkbenchContextRef.Valid() || !item.ContentSelection.Valid() || item.ContentSelection.SEOKeywords || item.ContentSelection.Title && !item.Execution.ContentSelection.Title || item.ContentSelection.Description && !item.Execution.ContentSelection.Description || item.ContentSelection.SellingPoints && !item.Execution.ContentSelection.SellingPoints) {
+	if item.Restoration && (item.restoration == nil || item.Execution == nil || *item.Execution != item.restoration.Origin || !item.ContentSelection.Valid() || item.ContentSelection.SEOKeywords) {
 		return ErrUnavailable
 	}
 	if !item.ContentSelection.Absent() && !item.ContentSelection.Valid() {
