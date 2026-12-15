@@ -276,8 +276,10 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 	}
 	if scenario == "2" || scenario == "5" {
 		require.True(t, current.Task.CanReview, "task state=%s phase=%s reason=%s", current.Task.State, current.Task.AgentPhase, current.Task.Reason)
+		checkInlineReviewLinks(t, call("GET", chatPath, "", ""), proposal, current.Task.ID, "")
 		var submitted struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(call("POST", taskPath+"/review", uuid.NewString(), ""), &submitted))
+		checkInlineReviewLinks(t, call("GET", chatPath, "", ""), proposal, current.Task.ID, submitted.Task.ReviewID)
 		reviewPath := titleBasePath + "/" + submitted.Task.ReviewID
 		pending := titleCall(t, server, "GET", reviewPath, owner.ActorID, owner.OrganizationID, "", "", 200)
 		require.Equal(t, "pending", pending.State)

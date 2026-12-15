@@ -9,8 +9,9 @@ import (
 )
 
 type ChatReviewSource struct {
-	Proposal aiworkbench.ExecutionProposal
-	Task     aiworkbench.BusinessTask
+	Proposal          aiworkbench.ExecutionProposal
+	Task              aiworkbench.BusinessTask
+	DirectDescription bool
 }
 
 // Resolve the entire scoped proposal set before filtering by task or review
@@ -80,6 +81,7 @@ func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope,
 			return nil, false
 		}
 	}
+	directDescription := false
 	if plan.CommandKey == "" && len(rows) != 1 {
 		return nil, false
 	}
@@ -87,16 +89,17 @@ func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope,
 		if !s.orderListingCopyProposals(ctx, scope, member, plan, rows) {
 			return nil, false
 		}
-	} else if first.ContentSelection.DescriptionOnly() {
+	} else if first.ContentSelection.Description {
 		parent, err := s.GetCommand(ctx, scope, first.WorkbenchContextRef.CommandKey)
 		if err != nil || parent.MemberID != member {
 			return nil, false
 		}
 		if first.UsesNativeDescriptionExecution() || parent.DirectContentAccepted() {
-			if !parent.MatchesDirectContentProposal(first) {
+			if !parent.MatchesDirectContentProposal(first) || !first.ContentSelection.DescriptionOnly() && !parent.HasDirectCopyHistory() {
 				return nil, false
 			}
-		} else if parent.PlannerInvocationID == "" || parent.State != aiworkbench.PlanningComplete || parent.Mode != aiworkbench.PlanReady ||
+			directDescription = true
+		} else if !first.ContentSelection.DescriptionOnly() || parent.PlannerInvocationID == "" || parent.State != aiworkbench.PlanningComplete || parent.Mode != aiworkbench.PlanReady ||
 			parent.ScopeRef() != first.WorkbenchContextRef || parent.ProposalID != first.ID || parent.SourceSequence != first.SourceSequence ||
 			parent.UserMessageID != first.SourceUserMessageID || parent.AssistantMessageID != first.AssistantMessageID {
 			// The enterprise planner produces a single description with its own command and task budget.
@@ -117,7 +120,7 @@ func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope,
 			return nil, false
 		}
 		p := proposal(row)
-		if plan.CommandKey != "" || p.ContentSelection.DescriptionOnly() {
+		if plan.CommandKey != "" || p.ContentSelection.Description {
 			if t.ProposalDigest != p.Digest || t.SourceMessageID != p.SourceUserMessageID || t.WorkbenchContextRef != p.WorkbenchContextRef ||
 				t.ConfirmationFingerprint != confirmFingerprint(p.ConversationID, p.ID, t.ExecutionRequestKey) {
 				return nil, false
@@ -133,7 +136,7 @@ func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope,
 				}
 			}
 		}
-		sources = append(sources, ChatReviewSource{Proposal: p, Task: t})
+		sources = append(sources, ChatReviewSource{Proposal: p, Task: t, DirectDescription: directDescription})
 	}
 	return sources, true
 }

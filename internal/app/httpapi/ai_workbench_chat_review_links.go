@@ -15,7 +15,7 @@ type chatContentReviewLink struct {
 	AssistantMessageID string `json:"assistantMessageId"`
 	ProposalID         string `json:"proposalId"`
 	TaskID             string `json:"taskId"`
-	ReviewID           string `json:"reviewId"`
+	ReviewID           string `json:"reviewId,omitempty"`
 }
 
 func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, scope aiworkbench.Scope, conversation string, messages []projectedWorkbenchMessage) map[string][]chatContentReviewLink {
@@ -62,15 +62,33 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 			}
 		}
 		projection, err := reader.Read(taskCtx, scope, task)
-		if err != nil || !acquisitionHTTPUUID(projection.Review.ID) {
+		if err != nil {
 			continue
 		}
 		if p.ContentSelection.Description {
-			if projection.Run == nil || !p.MatchesRequest(projection.Run.State.Request) {
+			if projection.Run == nil || !p.ContentSelection.DescriptionOnly() && !source.DirectDescription || !p.MatchesRequest(projection.Run.State.Request) {
 				continue
 			}
 			req := projection.Run.State.Request
-			if !p.UsesNativeDescriptionExecution() && (req.BudgetVersion != aicapability.WorkbenchTaskBudgetVersion || !req.ScheduledSource.Absent()) {
+			expectedBudget := aicapability.WorkbenchTaskBudgetVersion
+			if source.DirectDescription {
+				expectedBudget = aicapability.WorkbenchDirectContentBudgetVersion
+			}
+			if !req.ScheduledSource.Absent() || !p.UsesNativeDescriptionExecution() && req.BudgetVersion != expectedBudget {
+				continue
+			}
+		}
+		if !acquisitionHTTPUUID(projection.Review.ID) {
+			// An unreadable review may have metadata but no ID. Only an
+			// unreviewed, actionable task on an ordinary own route can submit.
+			if projection.Review.ID != "" || projection.Review.State != "" || !projection.CanReview || projection.Run == nil ||
+				p.Kind != aiworkbench.ContentTaskKind || p.ContextKind != "own_product" || p.ContentSelection.SEOKeywords {
+				continue
+			}
+			view, err := a.taskView(taskCtx, scope, task, true)
+			if err != nil || !view.CanReview || view.ReviewID != "" || view.ReviewState != "" ||
+				view.AgentRunID != projection.Run.State.RunID ||
+				a.contentReturnRoute(taskCtx, task, p, projection.Run.State.Request, view, identity.EffectiveMemberID) == "" {
 				continue
 			}
 		}
@@ -88,7 +106,7 @@ func chatReviewableProposal(p aiworkbench.ExecutionProposal) bool {
 	if p.Kind == aiworkbench.ContentTaskKind {
 		selection := p.ContentSelection
 		if selection.Description {
-			if !selection.DescriptionOnly() || p.ContextKind != "own_product" || p.WorkbenchContextRef.Absent() {
+			if selection.SEOKeywords || p.ContextKind != "own_product" || p.WorkbenchContextRef.Absent() {
 				return false
 			}
 		} else if !(selection.Title || selection.SellingPoints) || selection.SEOKeywords {

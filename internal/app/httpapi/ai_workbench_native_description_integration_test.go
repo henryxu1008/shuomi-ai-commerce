@@ -248,6 +248,7 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 	checkLinks()
 	switch scenario {
 	case "send", "prepare":
+		checkInlineReviewLinks(t, call("GET", chatPath, "", "", 200), proposal, current.Task.ID, "")
 		checkNativeDescriptionReview(t, ctx, server, app, owner, binding, taskPath, current.Task, call)
 		var readBack struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(call("GET", taskPath, "", "", 200), &readBack))

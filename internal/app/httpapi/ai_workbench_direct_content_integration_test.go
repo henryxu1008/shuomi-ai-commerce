@@ -87,6 +87,22 @@ func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
 	}
 }
 
+func checkInlineReviewLinks(t *testing.T, raw []byte, proposal aiworkbench.ExecutionProposal, taskID, reviewID string) {
+	t.Helper()
+	var page struct {
+		ContentSubmissionLinks []map[string]string
+		ContentReviewLinks     []chatContentReviewLink
+	}
+	require.NoError(t, json.Unmarshal(raw, &page))
+	if reviewID == "" {
+		require.Empty(t, page.ContentReviewLinks)
+		require.Equal(t, []map[string]string{{"assistantMessageId": proposal.AssistantMessageID, "proposalId": proposal.ID, "taskId": taskID}}, page.ContentSubmissionLinks)
+		return
+	}
+	require.Empty(t, page.ContentSubmissionLinks)
+	require.Equal(t, []chatContentReviewLink{{AssistantMessageID: proposal.AssistantMessageID, ProposalID: proposal.ID, TaskID: taskID, ReviewID: reviewID}}, page.ContentReviewLinks)
+}
+
 func TestUnifiedSavedProductContentHTTP(t *testing.T) {
 	t.Run("fixed", func(t *testing.T) {
 		for _, name := range directContentFixtureCases {
@@ -541,10 +557,19 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.ElementsMatch(t, exact.Fields(), fields)
 			taskPath := workbenchTaskBase + "/" + taskID
+			checkInline := route.name == "ordinary" && titleListing == nil && (testCase == "german" || testCase == "pair" || testCase == "2" || testCase == "description")
+			proposal, err := app.store.GetProposal(ctx, scope, plan.ProposalID)
+			require.NoError(t, err)
+			if checkInline {
+				checkInlineReviewLinks(t, get("GET", path, "", "", http.StatusOK), proposal, taskID, "")
+			}
 			var reviewed struct{ Task workbenchTaskView }
 			require.NoError(t, json.Unmarshal(get("POST", taskPath+"/review", uuid.NewString(), "", http.StatusOK), &reviewed))
 			require.NotEmpty(t, reviewed.Task.ReviewID)
 			require.Equal(t, "pending", reviewed.Task.ReviewState)
+			if checkInline {
+				checkInlineReviewLinks(t, get("GET", path, "", "", http.StatusOK), proposal, taskID, reviewed.Task.ReviewID)
+			}
 			if route.name == "ordinary" {
 				ordinaryReviewID = reviewed.Task.ReviewID
 				ordinaryTaskID = taskID

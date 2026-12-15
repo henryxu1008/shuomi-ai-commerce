@@ -232,14 +232,21 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		linkCount := 0
 		if len(reviewLinks) != 0 {
-			var visibleLinks []chatContentReviewLink
+			var visibleLinks, submissions []chatContentReviewLink
 			for _, message := range projected {
-				if link, exists := reviewLinks[message.ID]; exists {
-					visibleLinks = append(visibleLinks, link...)
+				for _, link := range reviewLinks[message.ID] {
+					if link.ReviewID == "" {
+						submissions = append(submissions, link)
+					} else {
+						visibleLinks = append(visibleLinks, link)
+					}
 				}
 			}
+			linkCount = len(visibleLinks) + len(submissions)
+			if len(submissions) != 0 {
+				page["contentSubmissionLinks"] = submissions
+			}
 			if len(visibleLinks) != 0 {
-				linkCount = len(visibleLinks)
 				page["contentReviewLinks"] = visibleLinks
 			}
 		}
