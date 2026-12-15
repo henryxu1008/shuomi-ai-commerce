@@ -94,3 +94,10 @@ it.each(["error", "blockingError"] as const)("surfaces %s and allows context ret
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
   expect(fixture.context.retry).toHaveBeenCalledOnce();
 });
+
+it("offers SHEIN draft preparation with only own-product read access", () => {
+  fixture.context.effectiveOrganization.permissions = ["workbench.collection.read"];
+  render(<StoreCenterEntry listingAvailable={false} productCollectionsAvailable />);
+  expect(screen.getByRole("link", {name:"SHEIN 草稿准备"})).toHaveAttribute("href", "/workbench/listing/shein-drafts");
+  expect(screen.queryByRole("link", {name:"进入刊登管理"})).not.toBeInTheDocument();
+});

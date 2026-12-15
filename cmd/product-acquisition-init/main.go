@@ -47,10 +47,8 @@ func main() {
 			err = productsourcing.EnableResearchAssessments(ctx, *manifest, *featureDatabase)
 		} else if *sheinTrial {
 			err = productsourcing.EnableSHEINUSTrialLedger(ctx, *manifest, *featureDatabase)
-		} else if *delivery {
-			shopifyInstalled, err = productsourcing.PrepareShopifyDeliveryTrial(ctx, *manifest, *featureDatabase)
-		} else if *shopifyChannel {
-			shopifyInstalled, err = productsourcing.PrepareShopifyChannelTrial(ctx, *manifest, *featureDatabase)
+		} else if *delivery || *shopifyChannel {
+			shopifyInstalled, err = productsourcing.PrepareShopifyChannelTrial(ctx, *manifest, *featureDatabase, *delivery)
 		} else if *supply {
 			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase)
 		} else if *adoptedDrafts {

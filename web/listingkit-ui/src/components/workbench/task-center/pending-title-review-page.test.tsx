@@ -298,9 +298,11 @@ it("returns after a confirmed own Apply and rereads fresh eligibility instead of
 });
 
 it("derives the original own item from an authorized applied proposal without a return URL", async () => {
+  (calls.context.permissions as string[]).push("workbench.collection.read");
   calls.get.mockResolvedValue(ownProposal());
   render(tree(true, ownProposal().proposal_id));
   expect(await screen.findByRole("link", { name: "查看自有商品" })).toHaveAttribute("href", `/workbench/data/mine/own/${ownItemId}`);
+  expect(screen.getByRole("link", { name: "SHEIN 草稿准备" })).toHaveAttribute("href", `/workbench/listing/shein-drafts?item=${ownItemId}&version=2`);
   expect(calls.apply).not.toHaveBeenCalled(); expect(calls.decide).not.toHaveBeenCalled();
 });
 

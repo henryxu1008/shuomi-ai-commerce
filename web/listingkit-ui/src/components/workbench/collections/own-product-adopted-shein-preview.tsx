@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect, useRef, useState, type FormEvent} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {Input} from "@/components/ui/input";
@@ -8,20 +8,42 @@ import {accessAdoptedSheinDraft, CollectionAPIError, readAdoptedSheinPreview, ty
 import {collectionVersion, type AdoptedSheinDraft, type AdoptedSheinPreview} from "@/lib/contracts/product-collection";
 import {packagingFields} from "./own-product-packaging";
 
-export function OwnProductAdoptedSheinPreview({scope, itemId}: {scope: CollectionScope; itemId: string}) {
-  const [version, setVersion] = useState("");
+export function OwnProductAdoptedSheinPreview({scope, itemId, initialVersion}: {scope: CollectionScope; itemId: string; initialVersion?: string}) {
+  const [version, setVersion] = useState(initialVersion ?? "");
   const [preview, setPreview] = useState<AdoptedSheinPreview>();
   const [saved, setSaved] = useState<AdoptedSheinDraft>();
   const [unknown, setUnknown] = useState(false);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!!initialVersion);
   const request = useRef<AbortController | null>(null);
   const unresolved = useRef(new Set<string>());
 
-  useEffect(() => () => request.current?.abort(), []);
+  const fetchPreview = useCallback((selectedVersion: string, controller: AbortController) => {
+    void readAdoptedSheinPreview(scope, itemId, selectedVersion, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      setPreview(result);
+      setUnknown(unresolved.current.has(result.version));
+    }).catch(failure => {
+      if (controller.signal.aborted) return;
+      const code = failure instanceof CollectionAPIError ? failure.code : "";
+      if (code === "NOT_FOUND") setError("找不到该商品的已采用版本，请核对版本号。");
+      else if (code === "PERMISSION_DENIED" || code === "STALE_CONTEXT") setError("当前无法查看该商品，请确认企业和读取权限。");
+      else setError("暂时无法读取该版本，请稍后重试。");
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+  }, [scope, itemId]);
 
-  async function openPreview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  useEffect(() => {
+    if (initialVersion) {
+      const controller = new AbortController();
+      request.current = controller;
+      fetchPreview(initialVersion, controller);
+    }
+    return () => request.current?.abort();
+  }, [initialVersion, fetchPreview]);
+
+  function openPreview() {
     request.current?.abort();
     setError("");
     setPreview(undefined);
@@ -35,21 +57,7 @@ export function OwnProductAdoptedSheinPreview({scope, itemId}: {scope: Collectio
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
-    try {
-      const result = await readAdoptedSheinPreview(scope, itemId, requested.data, controller.signal);
-      if (!controller.signal.aborted) {
-        setPreview(result);
-        setUnknown(unresolved.current.has(result.version));
-      }
-    } catch (failure) {
-      if (controller.signal.aborted) return;
-      const code = failure instanceof CollectionAPIError ? failure.code : "";
-      if (code === "NOT_FOUND") setError("找不到该商品的已采用版本，请核对版本号。");
-      else if (code === "PERMISSION_DENIED" || code === "STALE_CONTEXT") setError("当前无法查看该商品，请确认企业和读取权限。");
-      else setError("暂时无法读取该版本，请稍后重试。");
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-    }
+    fetchPreview(requested.data, controller);
   }
 
   async function openDraft(save: boolean) {
@@ -91,7 +99,7 @@ export function OwnProductAdoptedSheinPreview({scope, itemId}: {scope: Collectio
   const display = saved?.preview ?? preview;
   return <Card className="min-w-0 space-y-4 p-4 sm:p-6">
     <h2 className="text-base font-semibold">SHEIN 草稿预览</h2>
-    <form onSubmit={openPreview} className="flex flex-wrap items-end gap-3">
+    <form onSubmit={event => { event.preventDefault(); openPreview(); }} className="flex flex-wrap items-end gap-3">
       <label className="grid w-full gap-2 text-sm font-medium sm:w-48">
         已采用的商品版本号
         <Input value={version} onChange={event => {

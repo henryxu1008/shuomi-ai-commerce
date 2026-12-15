@@ -1,5 +1,6 @@
 "use client";
 
+import { sheinDraftPreparationHref } from "@/lib/workbench/listing-navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -94,13 +95,13 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
         {writeError && !uncertain ? <ReviewError error={writeError} /> : null}
         {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
         <TitleReviewDetail proposal={data} />
-        {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId} /> : null}
+        {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId} canReadOwnProducts={permissions.includes("workbench.collection.read")} /> : null}
       </> : <p role="status">当前无法在会话中查看这项审核，请打开原任务。</p>}
     </>}
   </>;
 }
 
-function OwnProductApplyReturn({ proposal, organizationId, userId }: { proposal: ProductTitleProposal; organizationId: string; userId: string }) {
+function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnProducts }: { proposal: ProductTitleProposal; organizationId: string; userId: string; canReadOwnProducts: boolean }) {
   // The authorized Review response already carries the immutable own binding.
   // Never accept a caller-provided return URL or infer own identity from a key.
   const own = proposal.policy === "product-content-review-v1" && proposal.state === "applied" && proposal.apply_receipt &&
@@ -112,12 +113,15 @@ function OwnProductApplyReturn({ proposal, organizationId, userId }: { proposal:
     void client.invalidateQueries({ queryKey: ["supply-market", userId, organizationId] });
   }, [client, userId, organizationId]);
   useEffect(() => { if (own) refreshEligibility(); }, [own, proposal.apply_receipt?.publication_id, refreshEligibility]);
-  if (!own) return null;
+  if (!own || !proposal.apply_receipt) return null;
   return <section aria-label="自有商品应用结果" className="mt-4 space-y-3">
     <p>自有商品内容已应用；返回优选申请后会重新核对当前资格。</p>
     <div className="flex flex-wrap gap-3">
       <Button asChild><Link href="/workbench/supply/applications/new" prefetch={false} onClick={refreshEligibility}>返回优选申请并刷新资格</Link></Button>
       <Button asChild variant="outline"><Link href={`/workbench/data/mine/own/${own}`} prefetch={false}>查看自有商品</Link></Button>
+      {canReadOwnProducts && <Button asChild variant="outline">
+        <Link href={{ pathname: sheinDraftPreparationHref, query: { item: own, version: proposal.apply_receipt.product_version } }} prefetch={false}>SHEIN 草稿准备</Link>
+      </Button>}
     </div>
   </section>;
 }

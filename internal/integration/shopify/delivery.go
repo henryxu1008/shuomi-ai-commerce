@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"slices"
 	"time"
 )
@@ -81,8 +80,8 @@ type marketNode struct {
 	} `json:"delivery"`
 }
 
-func parseMarket(n marketNode) (domain.DeliveryMarket, error) {
-	m := domain.DeliveryMarket{ID: n.ID, Name: n.Name, Shipping: "inherit"}
+func parseMarket(n marketNode) (DeliveryMarket, error) {
+	m := DeliveryMarket{ID: n.ID, Name: n.Name, Shipping: "inherit"}
 	if !validGID(n.ID, "Market") || n.Name == "" || !completeDeliveryPage(n.Parents) || len(n.Conditions) == 0 || len(n.Delivery.Shipping) == 0 {
 		return m, ErrDeliveryIncomplete
 	}
@@ -136,8 +135,8 @@ func parseMarket(n marketNode) (domain.DeliveryMarket, error) {
 	slices.Sort(m.Countries)
 	return m, nil
 }
-func (r *deliveryReader) markets(ctx context.Context) ([]domain.DeliveryMarket, error) {
-	out := []domain.DeliveryMarket{}
+func (r *deliveryReader) markets(ctx context.Context) ([]DeliveryMarket, error) {
+	out := []DeliveryMarket{}
 	seen := map[string]bool{}
 	legacy := false
 	err := visitChannelPages(func(after *string) (channelConnection[marketNode], error) {
@@ -179,10 +178,10 @@ func (r *deliveryReader) markets(ctx context.Context) ([]domain.DeliveryMarket, 
 	if err != nil {
 		return nil, ErrDeliveryIncomplete
 	}
-	slices.SortFunc(out, func(a, b domain.DeliveryMarket) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b DeliveryMarket) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
 }
-func (c *AdminClient) DeliveryMarkets(ctx context.Context, expected Installation, token string) ([]domain.DeliveryMarket, error) {
+func (c *AdminClient) DeliveryMarkets(ctx context.Context, expected Installation, token string) ([]DeliveryMarket, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	r, err := c.deliveryReader(ctx, expected, token)
@@ -192,7 +191,7 @@ func (c *AdminClient) DeliveryMarkets(ctx context.Context, expected Installation
 	return r.markets(ctx)
 }
 
-func addDeliveryCollections(g *domain.DeliveryGroup, raw json.RawMessage) error {
+func addDeliveryCollections(g *DeliveryGroup, raw json.RawMessage) error {
 	if string(raw) == "null" {
 		return nil
 	}
@@ -219,12 +218,12 @@ type profileNode struct {
 	Version *int   `json:"version"`
 }
 
-func (r *deliveryReader) profiles(ctx context.Context, merchant bool) ([]domain.DeliveryProfile, error) {
+func (r *deliveryReader) profiles(ctx context.Context, merchant bool) ([]DeliveryProfile, error) {
 	doc := deliveryProfilesQuery
 	if merchant {
 		doc = `query MerchantProfiles($after:String){deliveryProfiles(first:50,after:$after,merchantOwnedOnly:true){pageInfo{hasNextPage endCursor}nodes{id version}}}`
 	}
-	out := []domain.DeliveryProfile{}
+	out := []DeliveryProfile{}
 	seen := map[string]bool{}
 	err := visitChannelPages(func(after *string) (channelConnection[profileNode], error) {
 		var data struct {
@@ -237,12 +236,12 @@ func (r *deliveryReader) profiles(ctx context.Context, merchant bool) ([]domain.
 			return false
 		}
 		seen[p.ID] = true
-		out = append(out, domain.DeliveryProfile{ID: p.ID, Version: *p.Version})
+		out = append(out, DeliveryProfile{ID: p.ID, Version: *p.Version})
 		return true
 	})
 	if err != nil {
 		return nil, ErrDeliveryProfiles
 	}
-	slices.SortFunc(out, func(a, b domain.DeliveryProfile) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b DeliveryProfile) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
 }

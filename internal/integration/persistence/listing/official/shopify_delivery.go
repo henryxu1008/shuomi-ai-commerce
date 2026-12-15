@@ -7,7 +7,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // Serialize only the initial claim. After commit, the immutable intent itself
@@ -92,15 +91,18 @@ func repairResponse(tx *gorm.DB, v submission.OfficialIntent, id string, epoch i
 	query := `SELECT d.delivery_response_v1 FROM public.listing_shopify_dispatches d
  JOIN public.listing_submission_execution_attempts a ON a.organization_id=d.organization_id AND a.attempt_id=d.attempt_id AND a.store_id=d.shop_key::text AND a.fence_epoch=d.epoch
  JOIN public.listing_submission_target_fences f ON f.organization_id=a.organization_id AND f.platform=a.platform AND f.store_id=a.store_id AND f.subject_id=a.subject_id AND f.current_attempt_id=a.attempt_id AND f.epoch=a.fence_epoch AND f.current_status=a.status
- WHERE d.organization_id=? AND d.shop_key=? AND d.generation=? AND d.attempt_id=? AND d.epoch=? AND NOT d.response_observed
- AND a.platform='shopify' AND a.action=? AND a.intent_key=? AND a.payload_fingerprint=? AND a.subject_id=? AND a.status IN ('claimed','outcome_unknown')`
+ WHERE d.organization_id=$1 AND d.shop_key=$2 AND d.generation=$3 AND d.attempt_id=$4 AND d.epoch=$5 AND NOT d.response_observed
+ AND a.platform='shopify' AND a.action=$6 AND a.intent_key=$7 AND a.payload_fingerprint=$8 AND a.subject_id=$9 AND a.status IN ('claimed','outcome_unknown')`
 	args := []any{v.Owner.OrganizationID, v.Binding.Shopify.ShopKey, v.Binding.ConnectionRevision, id, epoch, submission.ShopifyRepairAction, v.Key, v.PayloadFingerprint, v.Target.SubjectID}
 	if c != nil {
-		query += " AND a.claim_owner_id=? AND a.claim_token_hash=?"
+		query += " AND a.claim_owner_id=$10 AND a.claim_token_hash=$11"
 		args = append(args, c.OwnerID, submission.ExecutionClaimTokenHash(c.Token))
 	}
-	silent := tx.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
-	if err := silent.Raw(query+" FOR UPDATE OF d", args...).Row().Scan(&raw); err != nil {
+	// Use this transaction's connection directly so claim and provider
+	// evidence parameters do not reach the ORM query logger.
+	conn := tx.Statement.ConnPool
+	ctx := tx.Statement.Context
+	if err := conn.QueryRowContext(ctx, query+" FOR UPDATE OF d", args...).Scan(&raw); err != nil {
 		return out, submission.ErrExecutionEvidenceRequired
 	}
 	if len(raw) > 0 {
@@ -113,8 +115,11 @@ func repairResponse(tx *gorm.DB, v submission.OfficialIntent, id string, epoch i
 		return out, submission.ErrExecutionNotFound
 	}
 	encoded, _ := json.Marshal(fact)
-	result := silent.Exec(`UPDATE public.listing_shopify_dispatches SET delivery_response_v1=?::jsonb WHERE organization_id=? AND attempt_id=? AND epoch=? AND delivery_response_v1 IS NULL AND NOT response_observed`, string(encoded), v.Owner.OrganizationID, id, epoch)
-	if result.Error != nil || result.RowsAffected != 1 {
+	result, err := conn.ExecContext(ctx, `UPDATE public.listing_shopify_dispatches SET delivery_response_v1=$1::jsonb WHERE organization_id=$2 AND attempt_id=$3 AND epoch=$4 AND delivery_response_v1 IS NULL AND NOT response_observed`, string(encoded), v.Owner.OrganizationID, id, epoch)
+	if err != nil {
+		return out, submission.ErrExecutionUnavailable
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
 		return out, submission.ErrExecutionUnavailable
 	}
 	return *fact, nil

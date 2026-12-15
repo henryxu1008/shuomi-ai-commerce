@@ -6,6 +6,7 @@
 
 | 用户操作/关键问题 | 适用文档 | 当前 owner / 源码 |
 | --- | --- | --- |
+| 在保留37544现有Product数据时准备研究基础 | [保留Product库的研究基础增量安装](market-research-retained-product-install.md)（仅代码与合成隔离准入） | 原Product installer、Data Services／Research及独立Project Center；现场、来源与AI分别验证 |
 | 从目标市场、关键词/类目、商品链接或已有货源选择研究路径 | [市场调研与智能选品产品流程](../../../product/flows/market-research-selection-centers-v1.md)、[多来源规划](../../../product/market-research-multi-source-plan.md) | 研究项目/入口按当前 Project Center 和 Research 合同 |
 | 在研究项目中引用已保存的来源观察和候选 | [市场研究与选品最小领域合同](market-research-selection.md)、[研究证据分析增量](market-research-evidence-analysis-v1.md) | `internal/product/research/`（准确引用与决定），Collection/Data Services（来源读回） |
 | 在批准的一笔试用中取得 Amazon 美国站关键词第一页的样本 | [ZenRows 单页试用](../../amazon-us-zenrows-first-page.md) | Product Data Acquisition（取数与保存），Research（比较） |

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/stretchr/testify/require"
 	"net/http"
 	"strings"
@@ -84,7 +83,7 @@ func TestDeliveryConditionNullVsMissing(t *testing.T) {
 		value string
 		ok    bool
 	}{{`null`, true}, {`{}`, false}, {`{"pageInfo":{"hasNextPage":true},"nodes":[]}`, false}, {"", false}} {
-		var g domain.DeliveryGroup
+		var g DeliveryGroup
 		err := addDeliveryCollections(&g, json.RawMessage(tc.value))
 		require.Equal(t, tc.ok, err == nil)
 	}
@@ -150,7 +149,7 @@ func TestDeliveryRequiresVerifiedSourceAndCompleteSelections(t *testing.T) {
 			require.NoError(t, err)
 			if scenario == "registered" || scenario == "two pages" {
 				require.True(t, got.CanAdd)
-				require.True(t, got.SourceEvidence.Valid())
+				require.True(t, got.SourceEvidence.valid())
 				require.JSONEq(t, exclusions, string(got.ObservedExclusion))
 				require.Equal(t, r.sourceScope.BindingDigest, got.SourceEvidence.BindingDigest)
 				require.NotEqual(t, got.ExpectedMembersDigest, got.SourceEvidence.MembersDigest)
@@ -241,7 +240,7 @@ func TestBoundDeliveryAdditionRechecksBeforeSendAndVerifiesMemberSet(t *testing.
 			require.NoError(t, err)
 			require.True(t, observed.CanAdd)
 			require.Zero(t, sends)
-			target := domain.DeliveryRepair{
+			target := DeliveryRepairTarget{
 				CollectionID: collectionID, SourceID: sourceID, Title: observed.Title, Revision: observed.Revision,
 				SourceEvidence: observed.SourceEvidence, ExpectedMembersDigest: observed.ExpectedMembersDigest,
 			}
@@ -273,7 +272,7 @@ func TestBoundDeliveryAdditionRechecksBeforeSendAndVerifiesMemberSet(t *testing.
 			require.Equal(t, job, result.JobID)
 			require.Equal(t, 1, guards)
 			require.Equal(t, 1, sends)
-			evidence := domain.DeliverySourceEvidence{BindingDigest: scope.BindingDigest, MembersDigest: target.ExpectedMembersDigest}
+			evidence := DeliverySourceEvidence{BindingDigest: scope.BindingDigest, MembersDigest: target.ExpectedMembersDigest}
 			full := client.VerifyDeliveryMember(ctx, productInstallation(), "test", product, collectionID, sourceID, job, evidence, scope)
 			require.Equal(t, scenario == "confirmed", full)
 			drift := scope
@@ -394,7 +393,7 @@ func TestDeliverySnapshot(t *testing.T) {
 	const profiles = `{"data":{"deliveryProfiles":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/DeliveryProfile/12","version":2}]}}}`
 	qty := 34
 	d := Draft{InventoryLocation: "gid://shopify/Location/2", SourceKey: fixtureSourceKey, Options: []DraftOption{{Name: "Size", Values: []string{"S"}}}, InventoryIDs: []InventoryIdentity{{"gid://shopify/ProductVariant/11", "gid://shopify/InventoryItem/81"}}, Variants: []DraftVariant{{SKU: "S", Values: []string{"S"}, Available: &qty}}}
-	to := domain.DeliveryDestination{MarketID: "gid://shopify/Market/1", Country: "US"}
+	const marketID = "gid://shopify/Market/1"
 	for _, scenario := range []string{"ok", "profile drift", "unknown item", "app"} {
 		t.Run(scenario, func(t *testing.T) {
 			count := 0
@@ -421,7 +420,10 @@ func TestDeliverySnapshot(t *testing.T) {
 					return ""
 				}
 			})
-			f, err := client.DeliveryFacts(context.Background(), productInstallation(), "test", product, d, to, DeliverySourceScope{})
+			f, err := client.DeliveryFacts(context.Background(), productInstallation(), "test", product, d, marketID, DeliverySourceScope{}, func(markets []DeliveryMarket) string {
+				require.NotEmpty(t, markets)
+				return marketID
+			})
 			if scenario == "ok" {
 				require.NoError(t, err)
 				require.Len(t, f.Stock, 1)
@@ -437,7 +439,7 @@ func TestDeliverySnapshot(t *testing.T) {
 
 func TestDeliveryRepairOneDelta(t *testing.T) {
 	product := "gid://shopify/Product/9"
-	target := domain.DeliveryRepair{CollectionID: "gid://shopify/Collection/2", SourceID: "gid://shopify/CollectionConditionsSource/2", Title: "Existing", Revision: "2026-12-01T00:00:00Z"}
+	target := DeliveryRepairTarget{CollectionID: "gid://shopify/Collection/2", SourceID: "gid://shopify/CollectionConditionsSource/2", Title: "Existing", Revision: "2026-12-01T00:00:00Z"}
 	for _, scenario := range []string{"success", "job", "lost", "userErrors", "unknown", "member", "drift"} {
 		t.Run(scenario, func(t *testing.T) {
 			count := 0

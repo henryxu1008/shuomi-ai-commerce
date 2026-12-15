@@ -100,6 +100,7 @@ function sidebarPages(access: SidebarAccess, dataEntries: ReturnType<typeof avai
     listingAvailable: !!firstConnectedConsoleEntry(listingHome, access),
   });
   for (const entry of storeCenter) pages.add(entry.href);
+  include(dataEntries.mine, "store-center");
   include(has("workbench.commercial.read"), "plans/options", "plans/entitlements", "plans/usage", "plans/top-up", "plans/orders");
   include(access.hasOrganization, "account/organization");
   include(true, "account/profile", "account/referrals");

@@ -15,15 +15,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// PrepareShopifyChannelTrial prepares only the protection for an already
-// installed Product/Listing database. A verified existing group is read-only.
-func PrepareShopifyChannelTrial(ctx context.Context, manifest, confirmedDatabase string) (bool, error) {
-	return prepareShopifyTrial(ctx, manifest, confirmedDatabase, false)
-}
-func PrepareShopifyDeliveryTrial(ctx context.Context, manifest, confirmedDatabase string) (bool, error) {
-	return prepareShopifyTrial(ctx, manifest, confirmedDatabase, true)
-}
-func prepareShopifyTrial(ctx context.Context, manifest, confirmedDatabase string, delivery bool) (bool, error) {
+// PrepareShopifyChannelTrial prepares protection for an installed Product/Listing
+// database. Delivery mode requires existing channel protection and extends it.
+func PrepareShopifyChannelTrial(ctx context.Context, manifest, confirmedDatabase string, delivery bool) (bool, error) {
 	refused := errors.New("Shopify channel preparation refused")
 	if ctx == nil {
 		return false, refused

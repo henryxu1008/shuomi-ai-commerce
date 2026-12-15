@@ -219,7 +219,7 @@ for (const width of [1440,390]) {
           joined=true;return json(draftView());
         }
         if(path===base+"/shopify-channel/preview"){
-          expect(request.postDataJSON().delivery).toEqual(publicationProof);
+          expect(request.postDataJSON()).toEqual({...ids,delivery:publicationProof});
           return json({...ids,productId,publicationId,title:"Two-Tone Desk Tray",shopDomain:"demo.myshopify.com",delivery:publicationProof,previewHash:"e".repeat(64),expiresAt:input.expiresAt});
         }
       }

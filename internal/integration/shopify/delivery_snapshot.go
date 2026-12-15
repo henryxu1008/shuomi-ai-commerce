@@ -4,8 +4,6 @@ import (
 	"context"
 	"slices"
 	"time"
-
-	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 )
 
 const deliveryInventoryQuery = `query DeliveryStock($id:ID!,$location:ID!){
@@ -13,7 +11,7 @@ const deliveryInventoryQuery = `query DeliveryStock($id:ID!,$location:ID!){
  product(id:$id){requiresSellingPlan ` + inventoryProductFields + "requiresShipping " + inventoryQuantityFields + `}
 }`
 
-func (r *deliveryReader) stock(ctx context.Context, d Draft, f *domain.DeliveryFacts) error {
+func (r *deliveryReader) stock(ctx context.Context, d Draft, f *DeliveryFacts) error {
 	var data struct {
 		Location remoteLocation `json:"location"`
 		Product  struct {
@@ -37,11 +35,11 @@ func (r *deliveryReader) stock(ctx context.Context, d Draft, f *domain.DeliveryF
 	for i, obs := range rows {
 		id := d.InventoryIDs[i]
 		item := p.Variants.Nodes[slices.IndexFunc(p.Variants.Nodes, func(v inventoryVariant) bool { return v.ID == id.VariantID })].Item
-		f.Stock = append(f.Stock, domain.DeliveryStock{Identity: domain.InventoryIdentity(id), SKU: d.Variants[i].SKU, Available: obs.Available, Matches: obs.Matches, Physical: item.RequiresShipping != nil && *item.RequiresShipping})
+		f.Stock = append(f.Stock, DeliveryStock{Identity: id, SKU: d.Variants[i].SKU, Available: obs.Available, Matches: obs.Matches, Physical: item.RequiresShipping != nil && *item.RequiresShipping})
 	}
 	return nil
 }
-func (r *deliveryReader) profilePair(ctx context.Context) ([]domain.DeliveryProfile, []domain.DeliveryProfile, error) {
+func (r *deliveryReader) profilePair(ctx context.Context) ([]DeliveryProfile, []DeliveryProfile, error) {
 	all, err := r.profiles(ctx, false)
 	if err != nil {
 		return nil, nil, err
@@ -52,10 +50,10 @@ func (r *deliveryReader) profilePair(ctx context.Context) ([]domain.DeliveryProf
 	}
 	return all, merchant, nil
 }
-func (c *AdminClient) DeliveryFacts(ctx context.Context, expected Installation, token, productID string, d Draft, to domain.DeliveryDestination, scope DeliverySourceScope) (domain.DeliveryFacts, error) {
-	var empty domain.DeliveryFacts
+func (c *AdminClient) DeliveryFacts(ctx context.Context, expected Installation, token, productID string, d Draft, marketID string, scope DeliverySourceScope, resolveMarket func([]DeliveryMarket) string) (DeliveryFacts, error) {
+	var empty DeliveryFacts
 	if !validGID(productID, "Product") || !validGID(d.InventoryLocation, "Location") || len(d.InventoryIDs) == 0 ||
-		!sourceKeyPattern.MatchString(d.SourceKey) || !validGID(to.MarketID, "Market") {
+		!sourceKeyPattern.MatchString(d.SourceKey) || !validGID(marketID, "Market") || resolveMarket == nil {
 		return empty, ErrInvalidRequest
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -65,7 +63,7 @@ func (c *AdminClient) DeliveryFacts(ctx context.Context, expected Installation, 
 		return empty, err
 	}
 	r.sourceScope = scope
-	f := domain.DeliveryFacts{Version: DeliveryVersion, MarketDriven: true, ProductID: productID, LocationID: d.InventoryLocation, Collections: map[string]domain.DeliveryCollection{}}
+	f := DeliveryFacts{Version: DeliveryVersion, MarketDriven: true, ProductID: productID, LocationID: d.InventoryLocation, Collections: map[string]DeliveryCollection{}}
 	f.Markets, err = r.markets(ctx)
 	if err != nil {
 		return empty, err
@@ -73,9 +71,12 @@ func (c *AdminClient) DeliveryFacts(ctx context.Context, expected Installation, 
 	if err = r.stock(ctx, d, &f); err != nil {
 		return empty, err
 	}
-	market, reason := domain.ResolveDeliveryMarket(f.Markets, to)
-	if reason != "" {
+	market := resolveMarket(f.Markets)
+	if market == "" {
 		return f, nil
+	}
+	if !validGID(market, "Market") {
+		return empty, ErrInvalidRequest
 	}
 	f.RuleMarketID = market
 	f.Profiles, f.MerchantProfiles, err = r.profilePair(ctx)

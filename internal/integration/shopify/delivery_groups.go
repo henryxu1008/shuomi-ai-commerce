@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
-
-	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 )
 
 // Keep nested costs bounded. An incomplete inner connection is unknown,
@@ -69,8 +67,8 @@ func optionalDeliveryMoney(raw json.RawMessage, currency string) (string, bool) 
 	}
 	return money.Amount, true
 }
-func (o deliveryOption) parse(g deliveryGroup) (domain.DeliveryGroup, bool) {
-	out := domain.DeliveryGroup{ID: g.ID, Option: o.Name, OptionID: o.ID}
+func (o deliveryOption) parse(g deliveryGroup) (DeliveryGroup, bool) {
+	out := DeliveryGroup{ID: g.ID, Option: o.Name, OptionID: o.ID}
 	minimum, ok := optionalDeliveryMoney(o.Free, o.Currency)
 	if !ok || g.ID == "" || !completeDeliveryPage(g.Conditions.Origins) || len(g.Conditions.Origins.Nodes) == 0 || addDeliveryCollections(&out, g.Conditions.Collections) != nil {
 		return out, false
@@ -88,7 +86,7 @@ func (o deliveryOption) parse(g deliveryGroup) (domain.DeliveryGroup, bool) {
 		if g.Rate.Price.Currency != o.Currency || g.Rate.Price.Amount == "" {
 			return out, false
 		}
-		out.Rates = []domain.DeliveryRate{{Currency: o.Currency, Price: g.Rate.Price.Amount, Min: "0"}}
+		out.Rates = []DeliveryRate{{Currency: o.Currency, Price: g.Rate.Price.Amount, Min: "0"}}
 	case "DeliveryValueBasedOptionDefinition":
 		if !completeDeliveryPage(g.Rates) || len(g.Rates.Nodes) == 0 {
 			return out, false
@@ -98,9 +96,9 @@ func (o deliveryOption) parse(g deliveryGroup) (domain.DeliveryGroup, bool) {
 			if !ok || rate.Price.Currency != o.Currency || rate.Min.Currency != o.Currency || rate.Min.Amount == "" || rate.Price.Amount == "" {
 				return out, false
 			}
-			out.Rates = append(out.Rates, domain.DeliveryRate{Currency: o.Currency, Price: rate.Price.Amount, Min: rate.Min.Amount, Max: max})
+			out.Rates = append(out.Rates, DeliveryRate{Currency: o.Currency, Price: rate.Price.Amount, Min: rate.Min.Amount, Max: max})
 		}
-		slices.SortFunc(out.Rates, func(a, b domain.DeliveryRate) int {
+		slices.SortFunc(out.Rates, func(a, b DeliveryRate) int {
 			return cmp.Or(cmp.Compare(a.Min, b.Min), cmp.Compare(a.Max, b.Max), cmp.Compare(a.Price, b.Price))
 		})
 	default:
@@ -109,8 +107,8 @@ func (o deliveryOption) parse(g deliveryGroup) (domain.DeliveryGroup, bool) {
 	return out, true
 }
 
-func (r *deliveryReader) groups(ctx context.Context, id string) ([]domain.DeliveryGroup, error) {
-	out := []domain.DeliveryGroup{}
+func (r *deliveryReader) groups(ctx context.Context, id string) ([]DeliveryGroup, error) {
+	out := []DeliveryGroup{}
 	seen := map[string]bool{}
 	err := visitChannelPages(func(after *string) (channelConnection[deliveryOption], error) {
 		var data struct {
@@ -147,7 +145,7 @@ func (r *deliveryReader) groups(ctx context.Context, id string) ([]domain.Delive
 	if err != nil {
 		return nil, ErrDeliveryIncomplete
 	}
-	slices.SortFunc(out, func(a, b domain.DeliveryGroup) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(out, func(a, b DeliveryGroup) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
 }
 
@@ -251,8 +249,8 @@ func (n collectionNode) source(scope DeliverySourceScope) (id, restriction strin
 	}
 	return s.ID, ""
 }
-func (r *deliveryReader) collection(ctx context.Context, product, id string) (domain.DeliveryCollection, error) {
-	var out domain.DeliveryCollection
+func (r *deliveryReader) collection(ctx context.Context, product, id string) (DeliveryCollection, error) {
+	var out DeliveryCollection
 	var whole bool
 	err := visitChannelPages(func(after *string) (channelConnection[channelID], error) {
 		var data struct {
@@ -272,7 +270,7 @@ func (r *deliveryReader) collection(ctx context.Context, product, id string) (do
 		rev := n.UpdatedAt.UTC().Format(time.RFC3339Nano)
 		source, restriction := n.source(r.sourceScope)
 		if after == nil {
-			out = domain.DeliveryCollection{ID: id, Title: n.Title, SourceID: source, Revision: rev, Member: *p.Member, AddRestriction: restriction}
+			out = DeliveryCollection{ID: id, Title: n.Title, SourceID: source, Revision: rev, Member: *p.Member, AddRestriction: restriction}
 			out.CanAdd = !out.Member && out.SourceID != ""
 			if r.sourceScope.Registration.CollectionID == id && source != "" {
 				out.ObservedExclusion = n.Sources[0].Exclusion
@@ -297,7 +295,7 @@ func (r *deliveryReader) collection(ctx context.Context, product, id string) (do
 		return true
 	})
 	if err != nil || (!whole && out.Member != (len(out.Variants) > 0)) {
-		return domain.DeliveryCollection{}, ErrDeliveryIncomplete
+		return DeliveryCollection{}, ErrDeliveryIncomplete
 	}
 	slices.Sort(out.Variants)
 	if r.sourceScope.Registration.CollectionID == id {
@@ -309,8 +307,8 @@ func (r *deliveryReader) collection(ctx context.Context, product, id string) (do
 				out.CanAdd, out.SourceID, out.AddRestriction = false, "", "collection_rules_unverified"
 			}
 		}
-		if out.Member && !out.SourceEvidence.Valid() {
-			return domain.DeliveryCollection{}, ErrDeliveryIncomplete
+		if out.Member && !out.SourceEvidence.valid() {
+			return DeliveryCollection{}, ErrDeliveryIncomplete
 		}
 	}
 	return out, nil
