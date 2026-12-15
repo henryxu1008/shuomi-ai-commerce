@@ -39,6 +39,7 @@ it("recovers an added channel by the original receipt without sending its Key ag
  render(<QueryClientProvider client={client}><ManagedModelChannels scope={{organizationId,userId}} memberId={memberId}
   blocked={false} onSaved={()=>client.invalidateQueries({queryKey:["model-services"]})} onCredentials={vi.fn()}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"添加渠道"}));
+ expect(screen.getAllByRole("option").map(option=>option.textContent)).toEqual(["OpenAI 官方","OpenAI-compatible"]);
  await user.type(screen.getByLabelText("渠道名称"),"官方渠道");
  await user.type(screen.getByLabelText("API Key"),"synthetic-private-key");
  await user.click(screen.getByRole("button",{name:"保存"}));

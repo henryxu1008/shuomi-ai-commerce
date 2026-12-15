@@ -233,15 +233,20 @@ it("shows only prices effective when the platform publication opens",async()=>{
   status:"READY",preview:null,revision:{id:"prices",scope:{organizationId:"platform",capability:"ai.models.official-prices"},
    parent:"NONE",schemaVersion:1,digest:"digest",actorId:"actor",publishedAt:price.verifiedAt,key:"published-prices",
    payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[]}}},
- }:{organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE"}],organizations:["org-a"]})));
+ }:{organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"NONE",publication:{connectionId,priceId:price.id,organizations:[]}}],organizations:["org-a"]})));
  try {
   render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+  await user.click(await screen.findByRole("button",{name:a.model+" · 主渠道"}));
+  expect(await screen.findByText(/USD.*缺少有效汇率/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"选择开放企业"})).toBeDisabled();
+  await user.click(screen.getByRole("button",{name:"返回文本型号"}));
   await user.click(await screen.findByRole("button",{name:"管理渠道"}));
   await user.click(await screen.findByRole("button",{name:"主渠道"}));
   await user.click(screen.getByRole("button",{name:"设置开放企业与价目"}));
   const select=within(screen.getByRole("combobox",{name:"适用参考价"}));
   expect(await select.findByRole("option",{name:/mini-standard.*输入 0.75／输出 4.5/})).toBeVisible();
   expect(select.getAllByRole("option")).toHaveLength(2);
+  expect(screen.getByRole("checkbox",{name:"企业编号 org-a"})).toBeDisabled();
  } finally {
   clock.mockRestore();
   client.clear();
@@ -515,7 +520,9 @@ it("adds another GRSai model from the same channel without replacing the first",
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.endsWith("/platform-prices"))return Response.json({status:"READY",preview:null,revision:{id:"price-publication",
    scope:{organizationId,capability:"ai.models.official-prices"},parent:"NONE",schemaVersion:1,digest:"digest",actorId:scope.userId,publishedAt:effectiveFrom,key:"prices",
-   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[]}}}});
+   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[
+    {currency:"USD",version:"fx-1",rateDate:"2026-11-01",cnyMicrosPerCurrencyUnit:7000000,sourceUrl:"https://www.chinamoney.com.cn/",
+     verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil}]}}}});
   if(url.endsWith("/"+connectionId+"/publish")){
    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"first",channel:{connectionId,priceId:"",organizations:[]},textModel:second});
    revision="second";
@@ -672,5 +679,83 @@ it("continues the original capped probe after the payer is busy and requires a f
  await user.click(screen.getByRole("button",{name:"确认继续核验"}));
  expect(await screen.findByText(/回复和用量已核对。开放前/)).toBeVisible();
  expect(submissions).toBe(2);
+ client.clear();
+});
+
+it("filters enterprise options and refuses a quote that changed without a selection revision change",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const view={revision:"prior",current:a,options:[a,b],purposes:["aiworkbench_chat_intent","aiworkbench_skill_authoring","shop.operations-diagnosis.decision"]};
+ const original={organizationId:scope.organizationId,view};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json(original)));
+ render(<QueryClientProvider client={client}><EnterpriseTextChoice scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"切换"}));
+ const dialog=within(screen.getByRole("dialog"));
+ expect(dialog.getByText("本次切换影响Chat 意图判断、技能编写、店铺诊断。")).toBeVisible();
+ await user.type(dialog.getByRole("searchbox",{name:"搜索型号或渠道"}),"渠道乙");
+ expect(dialog.queryByRole("radio",{name:/渠道甲/})).toBeNull();
+ await user.click(dialog.getByRole("radio",{name:/渠道乙/}));
+ expect(dialog.getByRole("button",{name:"确认切换"})).toBeEnabled();
+ act(()=>{client.setQueryData(["model-services",scope,"text-choice"],{...original,view:{...view,options:[a,{...b,quote:"new-quote"}]}});});
+ await waitFor(()=>expect(dialog.getByRole("button",{name:"确认切换"})).toBeDisabled());
+ client.clear();
+});
+
+it("keeps like-named models separate, including when filtering and inspecting read-only access",async()=>{
+ const client=prepare(),user=userEvent.setup(),organizationId="platform-model-channel-owner";
+ const channels=["渠道甲","渠道乙"].map((name,i)=>{
+  const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d"+i;
+  const registration={organizationId,connectionId,template:"grsai-responses-v1",name,revision:"1"};
+  const connection={organizationId,connectionId,provider:"grsai",channel:"grsai-responses",region:"global",account:"default",
+   revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
+  const model={model:"gpt-6.2-sol",priceId:"",organizations:i?["org-a"]:[],version:"first",publicationVersion:"first"};
+  return {connection,revision:"first",publication:{connectionId,priceId:"",organizations:[],textModels:[model]},verifiedTextModels:i?[model.model]:[]};
+ });
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.endsWith("/platform-prices")?Response.json({status:"UNCONFIGURED",preview:null,revision:null}):
+  Response.json({organizationId:scope.organizationId,canWrite:false,channels,organizations:["org-a"]})));
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ const filter=await screen.findByRole("searchbox",{name:"搜索型号或渠道"});
+ await user.type(filter,"渠道乙");
+ expect(screen.queryByRole("button",{name:/渠道甲/})).toBeNull();
+ await user.click(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"}));
+ expect(screen.getByRole("region",{name:"型号开放企业"})).toHaveTextContent("企业编号 org-a");
+ expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("已有当前 API Key 的核对记录");
+ expect(screen.queryByRole("button",{name:"调整开放企业"})).toBeNull();
+ await user.clear(filter);
+ await user.click(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道甲"}));
+ expect(screen.getByRole("region",{name:"型号开放企业"})).not.toHaveTextContent("企业编号 org-a");
+ expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("缺少");
+ await user.type(filter,"渠道乙");
+ expect(screen.queryByRole("region",{name:"型号开放企业"})).toBeNull();
+ expect(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"})).toHaveAttribute("aria-pressed","false");
+ client.clear();
+});
+
+it("withdraws all Mini access through the original channel when the price service is unavailable",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"openai-mini-v1",name:"官方渠道",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:a.channel,region:"global",account:"default",
+  revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ let publication={connectionId,priceId:"mini-price",organizations:["org-a"]};
+ const submitted=vi.fn();
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.endsWith("/platform-prices"))return Response.json({code:"UNAVAILABLE"},{status:503});
+  if(url.endsWith("/"+connectionId+"/publish")){
+   submitted(JSON.parse(String(init.body)));
+   publication={...publication,organizations:[]};
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"next",result:publication});
+  }
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:[{connection,revision:"prior",publication}],organizations:["org-b"]});
+ }));
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:a.model+" · 官方渠道"}));
+ expect(await screen.findByText("暂时无法读取参考价。")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"调整开放企业"}));
+ expect(screen.getByRole("checkbox",{name:"企业编号 org-b"})).toBeDisabled();
+ await user.click(screen.getByRole("checkbox",{name:"企业编号 org-a"}));
+ expect(screen.getByText("新增 0 家 · 收回 1 家")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ expect(await screen.findByText("未开放")).toBeVisible();
+ expect(submitted).toHaveBeenCalledExactlyOnceWith({expectedMemberId:"member",expectedRevision:"prior",channel:publication});
  client.clear();
 });

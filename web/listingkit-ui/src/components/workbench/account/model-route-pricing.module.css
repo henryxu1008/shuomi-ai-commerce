@@ -177,3 +177,82 @@
   .priceRow { grid-template-columns: .5rem minmax(0, 1fr); }
   .priceAmounts, .priceState { grid-column: 2; }
 }
+
+.search,
+.choiceSummary,
+.detailTitle,
+.modelItem,
+.option {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+.search {
+  flex: 1 1 14rem;
+  max-width: 32rem;
+  padding: 0 12px;
+  color: var(--muted-foreground);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  color: var(--foreground);
+  outline: none;
+  font-size: var(--label-text-size);
+}
+.search:focus-within,
+.modelItem:focus-visible,
+.option:focus-within { outline: 2px solid var(--ring); outline-offset: 2px; }
+.choiceSummary { justify-content: space-between; flex-wrap: wrap; }
+.choiceSummary > div { display: grid; gap: 4px; min-width: 0; }
+.detailTitle svg { color: var(--primary); flex-shrink: 0; }
+.purposes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.purposes li,
+.changes { background: var(--muted); border-radius: var(--control-radius); padding: 6px 10px; font-size: var(--label-text-size); }
+
+.modelWorkspace {
+  display: grid;
+  grid-template-columns: minmax(14rem, 1fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: start;
+  min-width: 0;
+}
+.modelList,
+.optionList { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 4px; margin: -4px; }
+.modelWorkspace .modelList { max-height: 62vh; overflow: auto; }
+.modelItem,
+.option {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  text-align: start;
+  cursor: pointer;
+  font-size: var(--label-text-size);
+  overflow-wrap: anywhere;
+}
+.modelItem { justify-content: space-between; flex-wrap: wrap; }
+.modelItem small,
+.option small { display: block; color: var(--muted-foreground); margin-top: 3px; font-size: inherit; }
+.modelState { color: var(--muted-foreground); }
+.modelWorkspace .modelState { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.modelItem:hover,
+.option:hover { background: var(--muted); }
+.modelItem[aria-pressed="true"],
+.option:has(input:checked) {
+  background: color-mix(in srgb, var(--primary) 6%, var(--card));
+  border-color: var(--primary);
+}
+.optionList { max-height: min(38vh, 24rem); overflow: auto; }
+.option input { flex-shrink: 0; accent-color: var(--primary); width: 16px; height: 16px; }
+.option:has(input:disabled) { color: var(--muted-foreground); cursor: default; }
+.changes { padding: 12px; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .modelWorkspace { grid-template-columns: minmax(0, 1fr); }
+  .modelWorkspace .modelList { max-height: 13rem; }
+}

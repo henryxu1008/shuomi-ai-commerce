@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useRef,useState,type ReactNode} from "react";
+import {Activity,Building2,Coins,Search} from "lucide-react";
 import {useQuery} from "@tanstack/react-query";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
@@ -16,11 +17,14 @@ import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
 import {BailianVerification} from "./bailian-verification";
 import styles from "./model-route-pricing.module.css";
+import {currentExchangeRate,pricePeriod} from "./model-price-period";
 
 const intentSchema=z.strictObject({
  key:z.uuid(),receiptPath:z.string().max(260),approval:purposeApprovalConfirmation.optional(),
 });
 const operationLabels:Record<string,string>={
+ aiworkbench_chat_intent:"Chat 意图判断",
+ aiworkbench_skill_authoring:"技能编写",
  aiworkbench_chat_plan:"硕米 Chat",
  aiworkbench_project_plan:"生成项目计划",
  aiworkbench_store_route:"Chat 店铺范围判断",
@@ -28,7 +32,7 @@ const operationLabels:Record<string,string>={
  "product.content.decision":"商品内容",
  "product.research.decision":"市场调研",
  "product.selection.decision":"商品选品",
- "shop.diagnosis.decision":"店铺诊断",
+ "shop.operations-diagnosis.decision":"店铺诊断",
  "listing.materials.decision":"刊登资料",
 };
 const explanation:Record<string,string>={
@@ -101,7 +105,8 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
  }
  const verify=()=>{if(pending.command)void run(pending.command,pending.command.receiptPath)};
  return {blocked:!pending.ready||pending.error||!!pending.command||busy, message, hasPending:!!pending.command,
-  pendingApproval:pending.command?.approval, verify, send, busy};
+  pendingApproval:pending.command?.approval, verify, send, busy,
+  clearFeedback:()=>{if(!pending.command&&!active.current)setMessage("")}};
 }
 
 export function PlatformStoreRouteChoiceApproval({scope,member,organizationName,canPublish,disabled}:{
@@ -259,6 +264,19 @@ export function PlatformAcquisitionTitleApproval({scope,member,organizationName,
  </Card>;
 }
 
+function matchesSearch(search:string,...terms:string[]) {
+ const needle=search.trim().toLowerCase();
+ return terms.some(term=>term.toLowerCase().includes(needle));
+}
+
+function ModelSearch({value,onChange,label="搜索型号或渠道"}:{value:string;onChange:(value:string)=>void;label?:string}) {
+ return <label className={styles.search}>
+  <Search size={16} aria-hidden="true"/>
+  <input type="search" aria-label={label} placeholder={label} value={value}
+   onKeyDown={event=>{if(event.key==="Enter")event.preventDefault()}} onChange={event=>onChange(event.target.value)}/>
+ </label>;
+}
+
 function ChoiceDetails({option}:{option:ModelOption}) {
  const price=option.price;
  return <>
@@ -271,6 +289,7 @@ function ChoiceDetails({option}:{option:ModelOption}) {
 
 export function EnterpriseTextChoice({scope,member,focusId,onSaved}:{scope:ModelRouteScope;member:string;focusId?:string;onSaved:()=>Promise<unknown>}) {
  const [choosing,setChoosing]=useState(false);
+ const [search,setSearch]=useState("");
  const [selected,setSelected]=useState<ModelOption>();
  const [openedRevision,setOpenedRevision]=useState("");
  const button=useRef<HTMLButtonElement>(null);
@@ -287,33 +306,52 @@ export function EnterpriseTextChoice({scope,member,focusId,onSaved}:{scope:Model
  },[focusId,view?.revision]);
  if(!view)return <Card className={styles.panel}><h2>企业文本模型</h2><p>{query.isError?"暂时无法读取文本模型。":"正在读取文本模型…"}</p>{query.isError&&<Button onClick={()=>void query.refetch()}>重新读取</Button>}</Card>;
  const stale=choosing&&view.revision!==openedRevision;
+ const options=view.options.filter(option=>matchesSearch(search,option.model,modelChannelLabel(option.channel,option.channelName)));
+ const quoteChanged=!!selected&&!view.options.some(option=>option.ready&&option.reference.id===selected.reference.id&&
+  option.reference.version===selected.reference.version&&option.quote===selected.quote);
  const purposes=[...new Set((view.purposes??[]).map(p=>operationLabels[p]??"其他已启用的文本用途"))];
  return <Card className={styles.panel}>
   <h2>企业文本模型</h2>
-  {purposes.length>0&&<p>用于{purposes.join("、")}</p>}
+  <div className={styles.choiceSummary}>
   {view.current?<div><ChoiceDetails option={view.current}/><p>{view.current.ready?"当前已选":explanation[view.current.reason??""]??"当前选择暂不可用，请切换。"}</p></div>:<p>尚未选择</p>}
-  <Button ref={button} disabled={command.blocked} onClick={()=>{setSelected(view.options.find(item=>item.reference.id===focusId));setOpenedRevision(view.revision);setChoosing(true);}}>切换</Button>
+  <Button ref={button} disabled={command.blocked||query.isError} onClick={()=>{command.clearFeedback();setSearch("");setSelected(view.options.find(item=>item.reference.id===focusId&&item.ready));setOpenedRevision(view.revision);setChoosing(true);}}>切换</Button>
+  </div>
+  {purposes.length>0&&<div><h3>适用业务</h3>
+   <ul className={styles.purposes}>{purposes.map(purpose=><li key={purpose}>{purpose}</li>)}</ul>
+  </div>}
+  {query.isError&&<p role="alert">当前选择可能已变化。<Button variant="outline" onClick={()=>void query.refetch()}>重新读取</Button></p>}
   {command.message&&<p role="status">{command.message}</p>}
   {command.hasPending&&<Button disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
   {choosing&&<AccountDialog title="切换企业文本模型" onClose={()=>setChoosing(false)} returnFocusRef={button}>
+   <div className={styles.form}>
    {view.options.length===0?<p>暂无可选渠道，请联系平台管理员。</p>:<fieldset className={styles.form}>
     <legend>选择渠道</legend>
-    {view.options.map(option=><label className={styles.field} key={option.reference.id+option.reference.version}>
-     <input type="radio" name="text-channel" checked={selected?.reference.id===option.reference.id&&selected?.reference.version===option.reference.version} onChange={()=>setSelected(option)} />
-     <span><ChoiceDetails option={option}/></span>
-    </label>)}
+    <ModelSearch value={search} onChange={value=>{setSearch(value);setSelected(undefined)}}/>
+    <div className={styles.optionList}>
+     {!options.length&&<p role="status">未找到匹配的型号或渠道。</p>}
+     {options.map(option=><label className={styles.option} key={option.reference.id+":"+option.reference.version}>
+      <input type="radio" name="text-channel" disabled={!option.ready||!option.quote}
+       checked={!quoteChanged&&selected?.reference.id===option.reference.id&&selected?.reference.version===option.reference.version}
+       onChange={()=>setSelected(option)} />
+      <span><ChoiceDetails option={option}/>
+       {(!option.ready||!option.quote)&&<small>{explanation[option.reason??""]??"暂不可选，请重新读取。"}</small>}
+      </span>
+     </label>)}
+    </div>
    </fieldset>}
    {purposes.length>0&&<p>本次切换影响{purposes.join("、")}。</p>}
    {selected?.billingMode==="usage_only"&&<p>厂商向企业的厂商账号计费。硕米只记录用量。</p>}
    {selected?.source==="platform"&&<p>业务使用时，硕米按适用参考价和实际用量结算本企业 AI 点数。</p>}
 
    {stale&&<p role="alert">企业选择已更新，请重新打开后确认。</p>}
-   {command.message&&!command.hasPending&&<Button variant="outline" onClick={()=>{setSelected(undefined);setChoosing(false);void query.refetch();}}>重新读取可选渠道</Button>}
+   {!stale&&(query.isError||quoteChanged)&&<p role="alert">可选渠道或报价已变化，请重新读取并选择。</p>}
+   {(command.message||quoteChanged||query.isError)&&!command.hasPending&&<Button variant="outline" onClick={()=>{setSelected(undefined);setChoosing(false);void query.refetch();}}>重新读取可选渠道</Button>}
    {command.message&&<p role="status">{command.message}</p>}
    {command.hasPending&&<Button disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setChoosing(false)}>取消</Button>
-    {selected?.quote&&<Button disabled={command.blocked||stale} onClick={()=>void command.send("/enterprise/text-choice/select","/enterprise/text-choice/receipts/",{reference:selected.reference,quote:selected.quote,expectedRevision:openedRevision})}>确认切换</Button>}
+    {selected?.quote&&<Button disabled={command.blocked||stale||quoteChanged||query.isError} onClick={()=>void command.send("/enterprise/text-choice/select","/enterprise/text-choice/receipts/",{reference:selected.reference,quote:selected.quote,expectedRevision:openedRevision})}>确认切换</Button>}
+   </div>
    </div>
   </AccountDialog>}
  </Card>;
@@ -376,10 +414,45 @@ function listedTextModels(row:PlatformChannelRow) {
  return [{model:openAIQueryModel,priceId:row.publication?.priceId??"",organizations:row.publication?.organizations??[]}];
 }
 
+function EnterpriseAccessFields({current,available,organizations,canAdd,checked,setChecked}:{
+ checked:Set<string>;setChecked:(next:Set<string>)=>void;
+ current:string[];available:string[];organizations:{id:string;name:string}[];canAdd:boolean;
+}) {
+ const [search,setSearch]=useState("");
+ const names=new Map(organizations.map(org=>[org.id,org.name]));
+ const previous=new Set(current);
+ const entries=[...new Set([...available,...current,...checked])];
+ const visible=entries.filter(id=>matchesSearch(search,id,names.get(id)??""));
+ const added=entries.filter(id=>checked.has(id)&&!previous.has(id));
+ const removed=current.filter(id=>!checked.has(id));
+ const label=(id:string)=>names.get(id)??"企业编号 "+id;
+ return <fieldset className={styles.form}>
+  <legend>开放给指定企业</legend>
+  <ModelSearch label="搜索企业" value={search} onChange={setSearch}/>
+  <div className={styles.optionList}>
+   {!visible.length&&<p>{entries.length?"未找到匹配的企业。":"当前没有可选择的企业。"}</p>}
+   {visible.map(id=><label key={id} className={styles.option}>
+    <input type="checkbox" checked={checked.has(id)} disabled={!previous.has(id)&&!checked.has(id)&&!canAdd}
+     onChange={event=>{
+      const next=new Set(checked);
+      if(event.target.checked)next.add(id);else next.delete(id);
+      setChecked(next);
+     }}/>
+    <span>{label(id)}{names.has(id)&&<small className="block">{id}</small>}</span>
+   </label>)}
+  </div>
+  <div aria-live="polite" className={styles.changes}>
+   <strong>新增 {added.length} 家 · 收回 {removed.length} 家</strong>
+   {!!added.length&&<p>新增开放给{added.map(label).join("、")}</p>}
+   {!!removed.length&&<p>以下企业将无法继续使用此型号 · {removed.map(label).join("、")}</p>}
+  </div>
+ </fieldset>;
+}
+
 export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved,imagePurpose,onManageImagePrices,renderTextPrice,disabled=false}:{
  scope:ModelRouteScope;member:string;organizations?:{id:string;name:string}[];onSaved:()=>Promise<unknown>;
  imagePurpose?:"generation"|"planning";onManageImagePrices?:()=>void;disabled?:boolean;
- renderTextPrice?:(target:PlatformTextPriceTarget|null,onSaved:()=>Promise<void>,onClose:()=>void)=>ReactNode;
+ renderTextPrice?:(target:PlatformTextPriceTarget|null,onSaved:()=>Promise<void>,onClose:()=>void,channelName?:string)=>ReactNode;
 }) {
  const list=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),retry:false,gcTime:0});
  const price=useQuery({queryKey:["model-services",scope,"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!!list.data,retry:false,gcTime:0});
@@ -393,6 +466,8 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const [imageEdit,setImageEdit]=useState<{operation:"publish"|"disable";revision:string;at:number}>();
  const [selected,setSelected]=useState<string>();
  const [editor,setEditor]=useState<ChannelEditor>();
+ const [selectedAccess,setSelectedAccess]=useState<Set<string>>(new Set());
+ const [modelSearch,setModelSearch]=useState("");
  const [textView,setTextView]=useState<"models"|"channels"|"add">("models");
  const [detail,setDetail]=useState<{connectionId:string;model:string}>();
  const [addingPrice,setAddingPrice]=useState(false);
@@ -411,7 +486,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   if(imagePurpose&&receiptPath.startsWith(imageRoot+"/receipts/")&&(await imageDefault.refetch()).error)throw new Error("Image default unavailable");
   await onSaved();
   if(channels.error)throw channels.error;
-  if(editor==="text-model"&&textView==="add"&&row)openDetail(row,textModelName.trim());
+  if(editor==="text-model"&&textView==="add"&&row){setModelSearch("");openDetail(row,textModelName.trim());}
  },"platform",imagePurpose?undefined:"尚未满足所选企业的使用条件。请核对参考价、渠道和企业用途。");
  const title=planningImages?"多模态理解":imagePurpose?"生图与图片编辑":textView==="models"?"文本型号":textView==="add"?"选择渠道":"管理平台渠道";
  const blocked=disabled||command.blocked;
@@ -442,11 +517,15 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  function openEdit(action:Exclude<ChannelEditor,"create">,target:PlatformChannelRow,now:()=>number,model?:string) {
   const connection=target.connection;
   setSelected(connection.connectionId);
+  command.clearFeedback();
+  const previous=model?listedTextModels(target).find(item=>item.model===model)?.organizations:action==="publish"?target.publication?.organizations:undefined;
+  setSelectedAccess(new Set(previous));
   setOpened({id:connection.connectionId,revision:target.revision,credentialRevision:connection.revision,at:now(),model,priceRevision:price.data?.revision?.id});
   setPriceUnavailable(false);
   setEditor(action);
  }
  function openCreate() {
+  command.clearFeedback();
   setOpened(undefined);
   setTemplate(grsaiImages?"platform-grsai-product-image-v1":"openai-mini-v1");
   setEditor("create");
@@ -468,10 +547,15 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    item.region===target.region&&item.serviceType===target.serviceType&&item.usageVersion===target.usageVersion&&
    (allowShared||target.channel==="grsai-responses"||item.currency===target.currency)&&
    (!item.platformConnectionId?allowShared:item.platformConnectionId===target.platformConnectionId)&&
-   Date.parse(item.effectiveFrom)<=at&&at<Date.parse(item.effectiveUntil));
+   pricePeriod(item,at)==="current");
  }
  const matchingPrices=target?pricesFor(target,readTime,!responsesText):[];
  const linkedPrice=matchingPrices.find(item=>item.id===detailModel?.priceId);
+ const fx=price.data?.revision?.payload.platformPrices?.fx??[];
+ function hasExchangeRate(currency:string,at:number) {
+  return currency==="CNY"||!!currentExchangeRate(fx,currency,at);
+ }
+ const missingFX=!!linkedPrice&&!hasExchangeRate(linkedPrice.currency,readTime);
  const textRows=list.data.channels.flatMap(channel=>listedTextModels(channel).map(model=>({channel,model})));
  const channelLabels=new Map<string,number>();
  for(const {connection:channel} of list.data.channels) {
@@ -482,6 +566,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   const label=modelChannelLabel(channel.channel,channel.registration?.name);
   return (channelLabels.get(label)??0)>1?`${label} · 渠道编号 ${channel.connectionId}`:label;
  }
+ const visibleModels=textRows.filter(({model,channel})=>matchesSearch(modelSearch,model.model,channelLabel(channel.connection)));
  const addChannels=list.data.channels.filter(channel=>channel.connection.enabled&&isResponsesChannel(channel)&&
   (channel.publication?.textModels?.length??0)<(channel.connection.registration?.template==="grsai-responses-v1"?32:1));
  const textWrite=list.data.canWrite&&!!member&&!!connection?.enabled;
@@ -491,19 +576,21 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   if(!channel.connection.enabled)return "渠道已停用";
   const responses=isResponsesChannel(channel);
   const matches=pricesFor(textPriceTarget(channel,model.model),readTime,!responses);
-  const hasLinkedPrice=matches.some(item=>item.id===model.priceId);
+  const linked=matches.find(item=>item.id===model.priceId);
   if(price.isPending||price.isError)return "参考价待确认";
-  if(!hasLinkedPrice)return matches.length?"待关联参考价":"待补参考价";
+  if(!linked)return matches.length?"待关联参考价":"待补参考价";
+  if(!hasExchangeRate(linked.currency,readTime))return "待补汇率";
   if(responses&&!channel.verifiedTextModels?.includes(model.model))return "待核对调用与用途";
-  return model.organizations.length?"已向 "+model.organizations.length+" 家企业开放":"未开放";
+  return responses?"已有核对记录":"已关联参考价";
  }
  function changeTextView(view:"models"|"channels"|"add",channel?:string) {
+  command.clearFeedback();
   setDetail(undefined);setSelected(channel);setAddingPrice(false);setTextView(view);focusHeading.current=true;
  }
  function focusTitle(node:HTMLHeadingElement|null) {
   if(node&&focusHeading.current){focusHeading.current=false;node.focus()}
  }
- function saveDetails(targetRow:PlatformChannelRow, model:string, priceId:string, selectedOrganizations:FormDataEntryValue[], expectedRevision:string) {
+ function saveDetails(targetRow:PlatformChannelRow, model:string, priceId:string, selectedOrganizations:string[], expectedRevision:string) {
   const connectionId=targetRow.connection.connectionId;
   const channel={connectionId,priceId,organizations:selectedOrganizations};
   void command.send(root+"/"+connectionId+"/publish",root+"/"+connectionId+"/receipts/",{
@@ -512,19 +599,29 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   });
  }
  const duplicateText=editor==="text-model"&&!editingText&&textModels.some(item=>item.model===textModelName.trim());
- const textModelPrices=editor==="text-model"&&opened?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
-  item.channel===connection?.channel&&(!officialText||item.currency==="USD")&&(!bailianText||item.currency==="CNY")&&item.platformConnectionId===id&&item.model===textModelName.trim()&&
-  item.usageVersion==="reference-text-totals-v1"&&Date.parse(item.effectiveFrom)<=opened.at&&opened.at<Date.parse(item.effectiveUntil)): [];
+ const textModelPrices=editor==="text-model"&&opened&&row?pricesFor(textPriceTarget(row,textModelName.trim()),opened.at):[];
  const organizationCount=new Set([...(row?.publication?.organizations??[]), ...textModels.flatMap(item=>item.organizations)]).size;
  function openTextModel(target:NonNullable<typeof row>,now:()=>number,name="") {
   const provider=target.connection.registration?.template;
   setTextModelName(name||(provider==="openai-responses-v1"?"gpt-6.2-sol":provider==="bailian-responses-v1"?"qwen4-max":""));
   openEdit("text-model",target,now,name||undefined);
  }
- const channelPrices=editor==="publish"&&opened?(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
-  item.channel===connection?.channel&&(!item.platformConnectionId||item.platformConnectionId===id)&&item.model==="gpt-5.4-mini-2026-03-17"&&
-  Date.parse(item.effectiveFrom)<=opened.at&&opened.at<Date.parse(item.effectiveUntil)
- ):[];
+ const channelPrices=editor==="publish"&&opened&&row?pricesFor(textPriceTarget(row,openAIQueryModel),opened.at,true):[];
+ const editorPrices=editor==="text-model"?textModelPrices:channelPrices;
+ const missingEditorFX=editorPrices.length>0&&!editorPrices.some(item=>hasExchangeRate(item.currency,readTime));
+ const canPriceAccess=!price.isError&&editorPrices.length>0&&!missingEditorFX;
+ const access=editor==="organizations"&&detailModel?
+  {available:responsesText?textOrganizations:list.data.organizations,current:detailModel.organizations,canAdd:!!linkedPrice&&!missingFX&&!evidenceMissing&&!price.isError}:
+  editor==="publish"?{available:list.data.organizations,current:row?.publication?.organizations??[],canAdd:canPriceAccess}:
+  editor==="text-model"&&textView!=="add"?{available:textOrganizations,current:editingText?.organizations??[],
+   canAdd:canPriceAccess&&(!fixedText||!!row?.verifiedTextModels?.includes(textModelName))}:undefined;
+ const invalidAddition=access&&[...selectedAccess].some(org=>!access.current.includes(org)&&(!access.canAdd||!access.available.includes(org)));
+ const accessFields=access&&<>
+  {missingEditorFX&&<p role="status">缺少有效汇率，请在「参考价格与汇率」中核对。</p>}
+  <EnterpriseAccessFields {...access} organizations={organizations} checked={selectedAccess} setChecked={setSelectedAccess}/>
+ </>;
+ const cannotSubmit=blocked||drifted||duplicateText||!!invalidAddition||!list.data.canWrite||
+  (editor==="organizations"||editor==="link-price")&&(!detailModel||!textWrite);
  const imageConfig=imageDefault.data?.result;
  const imageRevision=imageDefault.data?.revision;
  const officialChannels=list.data.channels.filter(({connection})=>grsaiImages
@@ -557,7 +654,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const publishedImageModel=imageConfig?.enabled?imagePrices.find(item=>item.id===imageConfig.priceId)?.model:undefined;
  const canPublishImage=!price.isError&&!imageDefault.isError&&imageChannels.length>0&&imagePrices.length>0;
  return <><Card className={styles.panel}>
-  <h2 ref={focusTitle} tabIndex={-1}>{imagePurpose?title:detailModel?.model??(textView==="channels"?connection?.registration?.name:undefined)??title}</h2>
+  <h2 ref={detailModel?undefined:focusTitle} tabIndex={-1}>{textView==="channels"?connection?.registration?.name??title:title}</h2>
   {!imageEdit&&!editor&&commandFeedback}
   {imagePurpose?<div className={styles.stack}>
    {planningImages&&<p>用于判断商品原图可覆盖哪些场景，以及哪些场景需要补图。</p>}
@@ -599,51 +696,71 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      {imageConfig?.enabled&&<Button variant="outline" disabled={blocked||imageDefault.isError} onClick={()=>setImageEdit({operation:"disable",revision:imageRevision,at:Date.now()})}>{grsaiImages?"撤下 GRSai 模型":"撤下默认模型"}</Button>}
     </div>}
    </section>
-  </div>:detailModel&&row&&connection&&target?<div className={styles.form}>
+  </div>:addingPrice&&target?null:textView==="models"?<>
+   <div className={styles.workspaceHeader}>
+    <ModelSearch value={modelSearch} onChange={value=>{
+     setModelSearch(value);
+     if(detailModel&&connection&&!matchesSearch(value,detailModel.model,channelLabel(connection)))setDetail(undefined);
+    }}/>
+    <div className={styles.actions}>
+     <Button variant="outline" onClick={()=>changeTextView("channels")}>{list.data.canWrite?"管理渠道":"查看渠道"}</Button>
+     {list.data.canWrite&&<Button disabled={blocked} onClick={()=>changeTextView("add")}>添加型号</Button>}
+    </div>
+   </div>
+   <div className={detailModel?styles.modelWorkspace:styles.form}>
+    <div className={styles.modelList}>
+     {!visibleModels.length&&<p role="status">{textRows.length?"未找到匹配的型号或渠道。":"暂无文本型号。"}</p>}
+     {visibleModels.map(({channel,model})=>{
+      const name=channelLabel(channel.connection);
+      return <button type="button" className={styles.modelItem} key={channel.connection.connectionId+":"+model.model}
+       aria-label={model.model+" · "+name} aria-pressed={channel===row&&detailModel?.model===model.model}
+       onClick={()=>{command.clearFeedback();openDetail(channel,model.model)}}>
+       <span><strong>{model.model}</strong><small>{name}</small></span>
+       <span className={styles.modelState}>{modelStatus(channel,model)}<small>开放 {model.organizations.length} 家</small></span>
+      </button>;
+     })}
+    </div>
+    {detailModel&&row&&connection&&target?<div className={styles.form}>
+   <h2 ref={focusTitle} tabIndex={-1}>{detailModel.model}</h2>
    <div className={styles.actions}>
     <Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>
     <Button variant="ghost" onClick={()=>changeTextView("channels",connection.connectionId)}>管理此渠道</Button>
    </div>
-   <p>{channelLabel(connection)} · {connection.enabled?"API Key 已保存":"渠道已停用"}</p>
-   <section className={styles.history} aria-label="型号参考价">
-    <h3>参考价</h3>
+   <p>{channelLabel(connection)} · {!connection.enabled?"渠道已停用":connection.keyPresent?"API Key 已保存":"尚未保存 API Key"}</p>
+   <section className={styles.modelCard} aria-label="型号参考价">
+    <h3 className={styles.detailTitle}><Coins size={18} aria-hidden="true"/>模型价格</h3>
     {price.isError?<><p role="alert">暂时无法读取参考价。</p><Button variant="outline" onClick={()=>void price.refetch()}>重新读取参考价</Button></>
      :<p>{price.isPending?"正在读取参考价":linkedPrice?
        `${linkedPrice.currency} / 百万 Token · 输入 ${formatCurrencyMicros(linkedPrice.rates.inputText)} · 输出 ${formatCurrencyMicros(linkedPrice.rates.outputText)}`:
        matchingPrices.length?"已有适用参考价，尚未关联":"缺少适用参考价"}</p>}
+    {!!linkedPrice&&!price.isError&&<p>有效至 {new Date(linkedPrice.effectiveUntil).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})}（北京时间）</p>}
+    {missingFX&&!price.isError&&<p role="status">{linkedPrice.currency} 缺少有效汇率，请在「参考价格与汇率」中核对。</p>}
     {scopedPriceWrite&&!linkedPrice&&!detailModel.organizations.length&&!addingPrice&&<Button disabled={blocked}
      onClick={()=>matchingPrices.length?openEdit("link-price",row,Date.now,detailModel.model):setAddingPrice(true)}>
      {matchingPrices.length?"关联参考价":"补参考价"}
     </Button>}
     {!!detailModel.organizations.length&&!linkedPrice&&!price.isPending&&!price.isError&&<p>请到「参考价格与汇率」检查已关联价目。</p>}
    </section>
-   {responsesText&&<section className={styles.history} aria-label="型号调用与用量">
-    <h3>调用与用量</h3>
+   {responsesText&&<section className={styles.modelCard} aria-label="型号调用与用量">
+    <h3 className={styles.detailTitle}><Activity size={18} aria-hidden="true"/>用量核对</h3>
     <p>{evidenceMissing?"当前渠道或 API Key 缺少适用的调用及业务用途核对。":"已有当前 API Key 的核对记录，开放时还会检查所选企业的用途。"}</p>
+    {evidenceMissing&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>请先由平台维护人员核对该型号的调用和用量，再向企业开放。</p>}
     {bailianText&&list.data.bailianVerificationAvailable&&<BailianVerification key={id+":"+connection.revision}
      scope={scope} member={member} connectionId={connection.connectionId} revision={connection.revision}
-     shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&!!linkedPrice}/>}
+     shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&!price.isError&&!!linkedPrice&&!missingFX}/>}
    </section>}
-   <section className={styles.history} aria-label="型号开放企业">
-    <h3>开放企业</h3>
+   <section className={styles.modelCard} aria-label="型号开放企业">
+    <h3 className={styles.detailTitle}><Building2 size={18} aria-hidden="true"/>企业开放</h3>
     <p>{detailModel.organizations.length?"已向 "+detailModel.organizations.length+" 家企业开放":"未开放"}</p>
     {!!detailModel.organizations.length&&<p>{detailModel.organizations.map(org=>organizations.find(item=>item.id===org)?.name??"企业编号 "+org).join("、")}</p>}
-    {textWrite&&<Button disabled={blocked||(!detailModel.organizations.length&&(!linkedPrice||evidenceMissing||price.isError))}
+    {!detailModel.organizations.length&&!price.isPending&&!price.isError&&(!linkedPrice||evidenceMissing)&&<p>请先完成{[!linkedPrice&&"参考价关联",evidenceMissing&&"用量核对"].filter(Boolean).join("和")}。</p>}
+    {textWrite&&<Button disabled={blocked||(!detailModel.organizations.length&&(!linkedPrice||missingFX||evidenceMissing||price.isError))}
      onClick={()=>openEdit("organizations",row,Date.now,detailModel.model)}>
      {detailModel.organizations.length?"调整开放企业":"选择开放企业"}
     </Button>}
    </section>
-  </div>:textView==="models"?<>
-   {list.data.canWrite&&<div className={styles.actions}><Button disabled={blocked} onClick={()=>changeTextView("add")}>添加型号</Button>
-    <Button variant="outline" onClick={()=>changeTextView("channels")}>管理渠道</Button></div>}
-   {!list.data.canWrite&&<Button variant="outline" onClick={()=>changeTextView("channels")}>查看渠道</Button>}
-   {textRows.length===0&&<p>暂无文本型号。</p>}
-   {textRows.map(({channel,model})=><div key={channel.connection.connectionId+":"+model.model} className={styles.historyRow}>
-    <Button variant="outline" onClick={()=>openDetail(channel,model.model)}>
-     {model.model} · {channelLabel(channel.connection)}
-    </Button>
-    <p>{modelStatus(channel,model)}</p>
-   </div>)}
+    </div>:detail?<p role="alert">该型号已不在当前渠道中，请重新选择。</p>:null}
+   </div>
   </>:textView==="add"?<>
    <Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>
    {addChannels.length===0&&<p>暂无可继续添加型号的渠道。请先检查或添加渠道。</p>}
@@ -651,7 +768,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     onClick={()=>openTextModel(channel,Date.now)}>{channelLabel(channel.connection)}</Button>)}
    <Button variant="outline" onClick={()=>changeTextView("channels")}>管理渠道</Button>
   </>:row&&connection&&id?<div className={styles.stack}>
-   <p>{bailianText?"阿里云百炼文本":officialText?"OpenAI 官方文本":grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {connection.enabled?"Key 已保存":"已停用"}</p>
+   <p>{bailianText?"阿里云百炼文本":officialText?"OpenAI 官方文本":grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {!connection.enabled?"已停用":connection.keyPresent?"Key 已保存":"尚未保存 Key"}</p>
    {responsesText?<section aria-label="文本型号">
     {textModels.length===0&&<p>尚未添加文本型号。</p>}
     {textModels.map(item=><div className={styles.history} key={item.model}>
@@ -711,35 +828,31 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     "text-model":editingText?"设置文本型号":"添加文本型号","link-price":"关联参考价",organizations:"确认开放范围",rotate:"保存新 Key",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();
-    if(blocked||drifted||duplicateText)return;
+    if(cannotSubmit)return;
     const form=event.currentTarget,data=new FormData(form);
     const keyInput=form.elements.namedItem("apiKey") as HTMLInputElement|null;
     const apiKey=keyInput?.value;
     if(editor==="create")void command.send(root+"/create",root+"/create/receipts/",{name:String(data.get("name")).trim(),template,baseUrl:data.get("baseUrl")||undefined,apiKey});
     else if(id&&connection&&row&&opened) {
-     if((editor==="link-price"||editor==="organizations")&&detailModel&&target) {
-      const selectedPrice=editor==="link-price"?String(data.get("price")??""):detailModel.priceId;
-      const selectedOrganizations=editor==="organizations"?data.getAll("organizations"):detailModel.organizations;
+     if(editor==="link-price"||editor==="organizations"||editor==="text-model"||editor==="publish") {
+      const model=editor==="text-model"?textModelName.trim():editor==="publish"?openAIQueryModel:detailModel?.model;
+      if(!model||!textWrite)return;
+      const selectedOrganizations=editor==="link-price"?(detailModel?.organizations??[]):[...selectedAccess];
+      const retainedPrice=editor==="publish"&&!selectedOrganizations.length?row.publication?.priceId:"";
+      const selectedPrice=editor==="organizations"?detailModel?.priceId:String(data.get("price")||retainedPrice||"");
+      if(selectedPrice===undefined)return;
+      const at=Date.now();
       if((editor==="link-price"||selectedOrganizations.length>0)&&(price.isError||
-        !pricesFor(target,Date.now(),!responsesText).some(item=>item.id===selectedPrice))){
+        !pricesFor(textPriceTarget(row,model),at,!responsesText).some(item=>item.id===selectedPrice&&
+          (!selectedOrganizations.length||hasExchangeRate(item.currency,at))))){
        setPriceUnavailable(true);
        void price.refetch();
        return;
       }
       setPriceUnavailable(false);
-      saveDetails(row,detailModel.model,selectedPrice,selectedOrganizations,opened.revision);
+      saveDetails(row,model,selectedPrice,selectedOrganizations,opened.revision);
      }
-     else if(editor==="text-model"){
-      const organizations=data.getAll("organizations");
-      const textModel={model:textModelName.trim(),priceId:String(data.get("price")??""),organizations};
-      void command.send(root+"/"+id+"/publish",root+"/"+id+"/receipts/",{expectedRevision:opened.revision,channel:{connectionId:id,priceId:"",organizations:[]},textModel});
-     }
-     else if(editor==="publish"){
-      const organizations=data.getAll("organizations");
-      const priceId=data.get("price")||(organizations.length===0?row.publication?.priceId:"")||"";
-      void command.send(root+"/"+id+"/publish",root+"/"+id+"/receipts/",{expectedRevision:opened.revision,channel:{connectionId:id,priceId,organizations}});
-     }
-     else void command.send(root+"/"+id+"/credentials",root+"/"+id+"/credentials/receipts/",{expectedRevision:opened.credentialRevision,action:editor==="rotate"?"set-key":"disable",apiKey});
+     else if(editor==="rotate"||editor==="disable")void command.send(root+"/"+id+"/credentials",root+"/"+id+"/credentials/receipts/",{expectedRevision:opened.credentialRevision,action:editor==="rotate"?"set-key":"disable",apiKey});
     }
     if(keyInput)keyInput.value="";
    }}>
@@ -759,20 +872,19 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     </>}
     {(editor==="create"||editor==="rotate")&&<label className={styles.field}>API Key<input name="apiKey" required type="password" autoComplete="new-password" maxLength={4096}/></label>}
     {editor==="publish"&&<>
-     <p>型号 gpt-5.4-mini-2026-03-17</p>
+     <p>型号 {openAIQueryModel} · {connection&&channelLabel(connection)}</p>
      <label className={styles.field}>适用参考价<select name="price" defaultValue={row?.publication?.priceId??""}>
       <option value="">请选择参考价</option>
       {channelPrices.map(item=><option value={item.id} key={item.id}>{item.id} · {item.currency} · 输入 {formatCurrencyMicros(item.rates.inputText)}／输出 {formatCurrencyMicros(item.rates.outputText)}</option>)}
      </select></label>
      {channelPrices.length===0&&<p>请先在参考价格与汇率区发布适用价目。</p>}
-     <fieldset><legend>开放给指定企业</legend>
-      {list.data.organizations.map(org=><label key={org} className={styles.field}><input type="checkbox" name="organizations" value={org} defaultChecked={row?.publication?.organizations.includes(org)}/><span>{organizations.find(item=>item.id===org)?.name??"企业编号 "+org}</span></label>)}
-     </fieldset>
+     {accessFields}
      <p>取消勾选并保存会停止向对应企业开放。</p>
     </>}
     {editor==="text-model"&&<>
+     {connection&&<p>渠道 {channelLabel(connection)}</p>}
      {(editingText||fixedText)?<p>型号 {textModelName}</p>:
-      <label className={styles.field}>准确型号<input required maxLength={128} value={textModelName} onChange={event=>setTextModelName(event.target.value)}/></label>}
+      <label className={styles.field}>准确型号<input required maxLength={128} value={textModelName} onChange={event=>{setTextModelName(event.target.value);setSelectedAccess(new Set())}}/></label>}
      {textView!=="add"&&<><label className={styles.field}>适用参考价<select key={textModelName} name="price" defaultValue={editingText?.priceId??""}>
       <option value="">尚未关联</option>
       {editingText?.priceId&&!textModelPrices.some(item=>item.id===editingText.priceId)&&
@@ -780,17 +892,11 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       {textModelPrices.map(item=><option value={item.id} key={item.id}>{item.id} · {item.currency} · 输入 {formatCurrencyMicros(item.rates.inputText)}／输出 {formatCurrencyMicros(item.rates.outputText)}</option>)}
      </select></label>
      {textModelPrices.length===0&&<p>可先保存型号，之后在参考价格与汇率区补齐价目。</p>}
-     <fieldset><legend>开放给指定企业</legend>
-      {textOrganizations.map(org=><label key={org} className={styles.field}>
-       <input type="checkbox" name="organizations" value={org} defaultChecked={editingText?.organizations.includes(org)}
-        disabled={fixedText&&!editingText?.organizations.includes(org)&&(!row?.verifiedTextModels?.includes(textModelName)||textModelPrices.length===0)}/>
-       <span>{organizations.find(item=>item.id===org)?.name??"企业编号 "+org}</span>
-      </label>)}
-     </fieldset>
+     {accessFields}
      <p>开放前会核对该型号的调用、用量和费率。取消勾选并保存会撤下该企业的使用权限。</p></>}
     </>}
     {editor==="link-price"&&detailModel&&<>
-     <p>型号 {detailModel.model}</p>
+     <p>型号 {detailModel.model} · {connection&&channelLabel(connection)}</p>
      <label className={styles.field}>适用参考价<select name="price" required defaultValue={matchingPrices.length===1?matchingPrices[0].id:""}>
       <option value="">请选择参考价</option>{matchingPrices.map(item=><option value={item.id} key={item.id}>
        {item.currency} · 输入 {formatCurrencyMicros(item.rates.inputText)}／输出 {formatCurrencyMicros(item.rates.outputText)} · {item.effectiveFrom}
@@ -798,29 +904,24 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      </select></label>
     </>}
     {editor==="organizations"&&detailModel&&<>
-     <p>开放后，所选企业可以自行选用 {detailModel.model}。取消勾选并保存会收回相应企业的访问。</p>
-     {!linkedPrice&&<p role="status">参考价暂不可用。当前只能撤下开放范围，恢复参考价后可重新开放。</p>}
-     <fieldset><legend>开放给指定企业</legend>
-      {[...new Set([...(responsesText?textOrganizations:list.data.organizations),...detailModel.organizations])].map(org=><label key={org} className={styles.field}>
-       <input type="checkbox" name="organizations" value={org} defaultChecked={detailModel.organizations.includes(org)}
-        disabled={!detailModel.organizations.includes(org)&&(!linkedPrice||evidenceMissing||price.isError)}/>
-       <span>{organizations.find(item=>item.id===org)?.name??"企业编号 "+org}</span>
-      </label>)}
-     </fieldset>
+     <p>开放后，所选企业可以自行选用 {detailModel.model} · {connection&&channelLabel(connection)}。取消勾选并保存会收回相应企业的访问。</p>
+     {(!linkedPrice||missingFX||price.isError)&&<p role="status">参考价或汇率暂不可用。当前只能撤下全部开放范围。</p>}
+     {accessFields}
     </>}
     {editor==="disable"&&<p>该渠道当前向 {organizationCount} 家企业开放。停用后，已选用的企业需要切换。</p>}
     {commandFeedback}
     <div className={styles.actions}>
      <Button type="button" variant="outline" onClick={()=>setEditor(undefined)}>取消</Button>
      {duplicateText&&<p role="alert">该型号已添加，请从型号列表打开设置。</p>}
-     {priceUnavailable&&<p role="alert">该参考价暂不可用，请核对当前价格或调整开放范围。</p>}
+     {priceUnavailable&&<p role="alert">参考价或汇率暂不可用，请核对价格与汇率或调整开放范围。</p>}
      {drifted&&<p role="alert">此渠道已有更新，请关闭后重新打开。</p>}
-     <Button type="submit" disabled={blocked||drifted||duplicateText}>{editor==="disable"?"确认停用":editor==="publish"||editor==="organizations"?
+     {invalidAddition&&<p role="alert">开放条件已变化，请取消不符合条件的新增企业后再保存。</p>}
+     <Button type="submit" disabled={cannotSubmit}>{editor==="disable"?"确认停用":editor==="publish"||editor==="organizations"?
       "保存开放范围":editor==="link-price"?"确认关联参考价":"保存"}</Button>
     </div>
    </form>
   </AccountDialog>}
  </Card>
- {renderTextPrice?.(addingPrice?target:null,refreshPrice,closePrice)}
+ {renderTextPrice?.(addingPrice?target:null,refreshPrice,closePrice,connection&&channelLabel(connection))}
  </>;
 }
