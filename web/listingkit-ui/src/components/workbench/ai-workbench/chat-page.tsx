@@ -855,7 +855,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     const offer=item&&item===revisionMessage&&hint?<NaturalRevision
       key={JSON.stringify([item.ID,authorizationKey,revisionSources.map(s=>s.anchor.taskId),historyComplete])}
       scope={scope} access={authorizationKey} conversation={id} hint={hint}
-      sources={revisionSources} unread={!!detail.hasNextPage} complete={!!historyComplete} beginSelection={beginSelection}
+      sources={revisionSources} pending={pendingSources} unread={!!detail.hasNextPage} complete={!!historyComplete} beginSelection={beginSelection}
       onSelect={choice=>selectRevision(choice) && updateConversationDraft(item.Content)}/>:null;
     const restoreHint=held?lockedRestore.hint:hint;
     if(!restoreHint||(!restoreHint.startsWith("previous")&&restoreHint!=="clarify"))return offer;
@@ -1503,12 +1503,18 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const revisionMessage=suggestedMessage?.revisionHint && suggestedMessage.ConversationID===id && !suggestedMessage.listingBound &&
     !suggestedMessage.listingSuggested && (!suggestedMessage.kind||suggestedMessage.kind==="TEXT") &&
     !suggestedMessage.imageCount && suggestedMessage.Content.trim() ? suggestedMessage : undefined;
+  const pendingSources:RevisionSource[]=[];
   const versionSources:RevisionSource[]=canOpenProductReview&&canReadProducts&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!reviewLocked?messages.flatMap(message=>{
     const links=reviewAnchors.get(message.ID);
     if(message.Author!=="ASSISTANT" || message.ordinaryReply || message.ConversationID!==id ||
       links?.length!==1 || !links[0].reviewId)return [];
     const anchor=links[0], summary=anchor.summary;
-    if(!summary || !("reviewState" in summary) || summary.reviewState!=="applied" || summary.state!=="COMPLETED")return [];
+    if(!summary || !("reviewState" in summary))return [];
+    if(summary.reviewState==="pending"&&summary.state==="WAITING_CONFIRMATION"&&summary.sellingPointPosition&&
+      revisionMessage&&message.Sequence<revisionMessage.Sequence){
+      pendingSources.push({anchor,sequence:message.Sequence,label:"第 "+message.Sequence+" 条消息 · 第 "+summary.sellingPointPosition+" 条卖点"});
+    }
+    if(summary.reviewState!=="applied" || summary.state!=="COMPLETED")return [];
     const excerpt=summary.title??summary.description??summary.revisedSellingPoint??summary.firstSellingPoint;
     const change=summary.versionChange;
     const version=change?"版本 "+change.after.catalogVersion+" · ":"";

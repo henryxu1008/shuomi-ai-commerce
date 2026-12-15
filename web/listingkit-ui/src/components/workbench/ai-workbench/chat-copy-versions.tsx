@@ -1,7 +1,7 @@
 "use client";
 
 import {useState} from "react";
-import {useQuery} from "@tanstack/react-query";
+import {queryOptions,useQuery} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {fetchProductTitleProposal} from "@/lib/api/product-title-review-client";
@@ -13,17 +13,17 @@ import styles from "../task-center/title-review.module.css";
 import type {ChatReviewAnchor} from "./chat-proposal-review";
 import {contentRevision} from "./content-return";
 
-type ReadContext={scope:AIScope;access:string;conversation:string};
+export type ReadContext={scope:AIScope;access:string;conversation:string};
 export type RevisionSource={anchor:ChatReviewAnchor; label:string; sequence:number; change?:ChatVersionChange};
 
-function sameVersion(a:AITaskSubject,b:AITaskSubject) {
+export function sameVersion(a:AITaskSubject,b:AITaskSubject) {
   return a.kind==="own_product" && b.kind===a.kind && a.id===b.id &&
     a.catalogVersion===b.catalogVersion && a.publicationId===b.publicationId;
 }
 
 // Walk back through exact receipt edges, never through adjacent messages.
 // A fork, duplicate or missing edge ends the visible chain.
-function predecessors(sources:RevisionSource[],end:RevisionSource) {
+export function predecessors(sources:RevisionSource[],end:RevisionSource) {
   const chain=[end];
   const same=sources.filter(s=>s.change && s.change.after.id===end.change?.after.id);
   while(chain.length<same.length){
@@ -43,18 +43,23 @@ export function singleChainHead(sources:RevisionSource[]) {
   if(heads.length===1 && predecessors(sources,heads[0]).length===sources.length)return heads[0];
 }
 
-function matchesReview(task:AIWorkbenchTask,p:ProductContentProposal,scope:AIScope) {
-  const receipt=p.apply_receipt, original=task.taskSelection;
+function matchesOrigin(task:AIWorkbenchTask,p:ProductContentProposal,scope:AIScope) {
+  const original=task.taskSelection;
   if(!p.execution)return false;
   const {binding,runId}=p.execution;
-  return !!(original && receipt && p.state==="applied" && p.owner===scope.userId &&
+  return !!(original && p.owner===scope.userId &&
     p.execution.scope.ActorID===scope.userId && p.execution.scope.OrganizationID===scope.organizationId &&
-    binding.ContextKind==="own_product" && binding.TargetPlatform==="product" && receipt.actor===scope.userId &&
-    receipt.revision===p.revision && receipt.proposal_id===task.reviewId && task.reviewId===p.proposal_id &&
+    binding.ContextKind==="own_product" && binding.TargetPlatform==="product" && task.reviewId===p.proposal_id &&
     task.agentRunId===runId && !task.scopeUnavailable && !task.historyUnavailable && task.productKey===binding.ProductKey &&
     original.subject.kind==="own_product" && original.subject.id===binding.ContextID && original.subject.catalogVersion===binding.CatalogVersion &&
     original.subject.publicationId===binding.PublicationID && original.capability===task.kind &&
     sameContentSelection(original.parameters,p.content.selection));
+}
+
+function matchesReview(task:AIWorkbenchTask,p:ProductContentProposal,scope:AIScope) {
+  const receipt=p.apply_receipt;
+  return !!receipt&&p.state==="applied"&&receipt.actor===scope.userId&&receipt.revision===p.revision&&
+    receipt.proposal_id===task.reviewId&&matchesOrigin(task,p,scope);
 }
 
 export function appliedRevision(task:AIWorkbenchTask,p:ProductContentProposal,scope:AIScope) {
@@ -63,21 +68,33 @@ export function appliedRevision(task:AIWorkbenchTask,p:ProductContentProposal,sc
     choice.subject.publicationId===p.apply_receipt.publication_id)return choice;
 }
 
-export function useVerifiedCopy({scope,access,conversation}:ReadContext, source:RevisionSource|undefined, current:boolean) {
+export function useVerifiedCopy(context:ReadContext,source:RevisionSource|undefined,current:boolean){
+  return useQuery(verifiedCopyOptions(context,source,current));
+}
+
+export function verifiedCopyOptions({scope,access,conversation}:ReadContext,source:RevisionSource|undefined,current:boolean,pendingFor?:AITaskSubject) {
   const anchor=source?.anchor, change=source?.change;
-  return useQuery({
-    queryKey:["chat-revision-source",scope.organizationId,scope.userId,access,conversation,anchor,current],
-    enabled:!!anchor, gcTime:0,retry:false,refetchOnReconnect:false,refetchOnWindowFocus:false,
+  return queryOptions({
+    queryKey:["chat-revision-source",scope.organizationId,scope.userId,access,conversation,anchor,current,pendingFor],
+    enabled:!!anchor, staleTime:0,refetchOnMount:"always",gcTime:0,retry:false,refetchOnReconnect:false,refetchOnWindowFocus:false,
     queryFn:async({signal})=>{
       if(!anchor?.reviewId)return null;
       const {task}=await requestAIWorkbench({route:"task-read",method:"GET",path:`tasks/${anchor.taskId}`,scope,signal});
       if(task.id!==anchor.taskId || task.conversationId!==conversation || task.proposalId!==anchor.proposalId ||
         task.reviewId!==anchor.reviewId || task.scopeUnavailable || task.historyUnavailable || !task.projectionAvailable ||
         !task.productDetailsAvailable || task.kind!=="product.content.localize" || !task.taskSelection || !task.chatOrigin ||
-        task.state!=="COMPLETED" || task.reviewState!=="applied" || (current&&!contentRevision(task)?.applied))return null;
+        (pendingFor?task.state!=="WAITING_CONFIRMATION"||task.reviewState!=="pending"||!sameVersion(task.taskSelection.subject,pendingFor):
+          task.state!=="COMPLETED" || task.reviewState!=="applied" || current&&!contentRevision(task)?.applied))return null;
       const proposal=await fetchProductTitleProposal({organizationId:scope.organizationId,proposalId:anchor.reviewId,signal});
-      if(proposal.policy!=="product-content-review-v1" || !matchesReview(task,proposal,scope) ||
-        current&&!appliedRevision(task,proposal,scope))return null;
+      if(proposal.policy!=="product-content-review-v1")return null;
+      if(pendingFor){
+        const position=proposal.selling_point_position;
+        if(!matchesOrigin(task,proposal,scope)||!position||position>10||proposal.state!=="pending"||
+          proposal.revision!=="1"||proposal.content.decisions?.length||anchor.summary?.sellingPointPosition!==position||
+          !sameContentSelection(anchor.summary.parameters,proposal.content.selection))return null;
+        return {task,proposal};
+      }
+      if(!matchesReview(task,proposal,scope)||current&&!appliedRevision(task,proposal,scope))return null;
       const receipt=proposal.apply_receipt;
       if(change && (!sameVersion(change.before,task.taskSelection.subject) || !receipt ||
         change.after.id!==change.before.id || change.after.catalogVersion!==receipt.product_version ||
@@ -199,7 +216,7 @@ export function VersionHistory({sources,source,...context}:ReadContext & {source
         </select>
       </label>}
       {active&&read.isFetching?<p role="status">正在核对采用记录…</p>:
-        !active?.change||read.isError||!read.data?<p role="status">无法核对这份文案，请重新查看原商品建议。</p>:
+        !active?.change||!read.isSuccess||read.isPaused||!read.data?<p role="status">无法核对这份文案，请重新查看原商品建议。</p>:
         <VersionComparison key={active.anchor.taskId} proposal={read.data.proposal} change={active.change}/>}
     </>}
   </div>;

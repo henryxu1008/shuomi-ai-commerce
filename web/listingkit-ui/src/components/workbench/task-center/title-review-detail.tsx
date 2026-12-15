@@ -1,6 +1,6 @@
 "use client";
 
-import {copyTargetsLabel} from "@/lib/contracts/content-selection";
+import {copySourceLabels,copyTargetsLabel} from "@/lib/contracts/content-selection";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { ProductTitleProposal, ProductContentProposal, ContentValue } from "@/lib/api/product-title-review";
@@ -14,11 +14,21 @@ import {SkillMethodSummary} from "../skills/skill-method-summary";
 const titleReviewStateLabel = { pending: "待审核", accepted: "已接受，待应用", rejected: "已拒绝", applied: "已应用" };
 
 export function TitleReviewDetail({ proposal: p }: { proposal: ProductTitleProposal }) {
+  const restore=p.policy==="product-content-review-v1"?p.restored_from:undefined;
+  const mixed=restore?.history||restore?.generated;
+  const heading=mixed?"组合文案":restore?"恢复上版文案":
+    p.policy==="product-content-review-v1"?"完善与本地化标准商品内容":"调整标准商品标题";
   return <div className={styles.detailContent}>
-    <h3>{p.policy === "product-content-review-v1" ? p.restored_from?"恢复上版文案":"完善与本地化标准商品内容" : "调整标准商品标题"}</h3><p className={p.state === "pending" ? styles.pending : styles.accepted}>{titleReviewStateLabel[p.state]}</p>
+    <h3>{heading}</h3>
+    <p className={p.state === "pending" ? styles.pending : styles.accepted}>{titleReviewStateLabel[p.state]}</p>
     <details><summary>商品与版本</summary><dl><dt>目标商品标识</dt><dd>{p.input.product_key}</dd><dt>商品版本</dt><dd>{p.input.base_version}</dd></dl></details>
-    {p.policy === "product-content-review-v1" ? <><ContentComparison proposal={p} />{p.restored_from?<p>本次恢复{copyTargetsLabel(p.restored_from.targets)}。其他内容保持原样。{p.restored_from.targets.description&&"描述仅恢复纯文本。"}</p>:
-      <p>本次权限：{p.execution_mode ? executionModeLabels[p.execution_mode.mode] : "无法读取本次权限，新采用不可用"}</p>}</> : <TitleComparison before={p.before} after={p.after} originalTitle={p.original_title} />}
+    {p.policy === "product-content-review-v1" ? <>
+      <ContentComparison proposal={p} />
+      {restore?<section aria-label="本次文案来源">
+        {mixed&&<ul>{copySourceLabels(restore).map(label=><li key={label}>{label}</li>)}</ul>}
+        <p>{mixed?"未选内容保持原样。":"本次恢复"+copyTargetsLabel(restore.targets)+"。其他内容保持原样。"}
+          {restore.targets.description&&"描述仅恢复纯文本。"}</p>
+      </section>:<p>本次权限：{p.execution_mode ? executionModeLabels[p.execution_mode.mode] : "无法读取本次权限，新采用不可用"}</p>}</> : <TitleComparison before={p.before} after={p.after} originalTitle={p.original_title} />}
     {p.policy==="product-content-review-v1"&&<SkillMethodSummary method={p.execution?.skillVersionRef}/>}
     <KnowledgeCitations knowledge={p.knowledge} humanEdited={p.policy === "product-content-review-v1" ? (p.content.decisions??[]).some(d=>d.action==="edit") : p.after!==p.original_title || p.decisions.some(decision=>decision.action==="edit")}/>
     <section><h3>依据与来源</h3>{p.evidence.length ? <ul>{p.evidence.map((item, index) => <li key={`${item.id}-${index}`}>{item.reference_type === "user_input" ? "用户提供的资料" : item.reference_type === "captured" ? "采集的资料" : "其他已记录来源"}</li>)}</ul> : <p>未提供来源资料。</p>}</section>
@@ -81,6 +91,6 @@ function ContentReviewControls({ proposal: p, permissions, userId, pending, deci
       {admin && <Button variant="outline" disabled={pending} onClick={()=>decide("reject")}>拒绝提案</Button>}
       {allowApply && admin && p.state === "accepted" && <Button disabled={pending} onClick={()=>setMode("confirm")}>应用到标准商品</Button>}
     </div>}
-    {allowApply && mode === "confirm" && admin && p.state === "accepted" && <TitleApplyConfirmation productKey={p.input.product_key} baseVersion={p.input.base_version} revision={p.revision} contentSelection={p.content.selection} targets={p.restored_from?.targets} pending={pending} onCancel={()=>setMode("view")} onConfirm={()=>{setMode("view");apply()}} />}
+    {allowApply && mode === "confirm" && admin && p.state === "accepted" && <TitleApplyConfirmation productKey={p.input.product_key} baseVersion={p.input.base_version} revision={p.revision} contentSelection={p.content.selection} targets={p.restored_from?.targets} sources={p.restored_from} pending={pending} onCancel={()=>setMode("view")} onConfirm={()=>{setMode("view");apply()}} />}
   </section>;
 }

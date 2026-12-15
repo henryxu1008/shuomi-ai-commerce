@@ -12,6 +12,18 @@ describe("AI Workbench BFF boundary", () => {
       method:"POST",headers:{...scope,Origin:"http://localhost","Idempotency-Key":key,"Content-Type":"application/json"},body:JSON.stringify(body),
     }),parts,"server-token","user-a");
     const input={conversationId:id,assistantMessageId:id,reviewId:id,revision:"2",productVersion:"9007199254740994",publicationId:"review:applied",targets:{title:true,positions:[1,3]}};
+    const ref=(n:number)=>id.slice(0,-1)+n;
+    const prior={assistantMessageId:ref(1),taskId:ref(2),reviewId:ref(3),revision:"3",baseVersion:"1",basePublicationId:"a",targets:{title:true}};
+    const generated={assistantMessageId:ref(4),taskId:ref(5),reviewId:ref(6),revision:"1",baseVersion:input.productVersion,basePublicationId:input.publicationId,targets:{positions:[1]}};
+    const mixed={...input,history:[prior],generated};
+    const forwarded=await send(mixed);
+    expect(forwarded).not.toBeInstanceOf(Response);
+    if(!(forwarded instanceof Response))expect(JSON.parse(String(forwarded.init.body))).toEqual(mixed);
+    for(const invalid of [{history:[]},{history:[prior,prior]},{history:[{...prior,targets:undefined}]},
+      {generated:{...generated,revision:"2"}},{generated:{...generated,basePublicationId:"other"}},
+      {history:[{...prior,targets:{positions:[1]}}]},{history:[{...prior,targets:{description:true}}]},{generated:{...generated,text:"fake"}}]){
+      expect(await send({...mixed,...invalid})).toBeInstanceOf(Response);
+    }
     const accepted=await send(input);
     expect(accepted).not.toBeInstanceOf(Response);
     if(!(accepted instanceof Response)){

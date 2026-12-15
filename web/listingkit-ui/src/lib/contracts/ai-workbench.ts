@@ -4,7 +4,7 @@ import { z } from "zod";
 import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
-import {copyTargetsSchema,sameContentSelection,contentSelectionSchema} from "./content-selection";
+import {copySourcesShape,validCopySources,copyTargetsSchema,sameContentSelection,contentSelectionSchema} from "./content-selection";
 import {collectionCommandSchema,collectionVersion} from "./product-collection";
 import {messageDeliveryView,chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
 import {messageListingStage,messageListingView} from "./chat-message-listing";
@@ -268,8 +268,9 @@ const dailyReportSpec=z.strictObject({storeId:id,version:z.literal(1),periodPoli
 export const aiScheduleInput=z.strictObject({kind:z.enum(["product.content.localize","store.operating-daily-report"]).optional(),report:dailyReportSpec.optional(),proposalId:id.optional(),scheduleId:id.optional(),sourceScheduleId:id.optional(),expectedRevision:positiveDecimal.optional(),selection:aiTaskSelection.optional(),goalSummary:z.string().min(1).max(8192).optional(),rule:aiScheduleRule,maxOccurrences:positiveDecimal,confirmation:z.string().regex(/^[a-f0-9]{64}$/).optional()});
 export const restoreCopyBody=z.strictObject({
   conversationId:id,assistantMessageId:id,reviewId:id,revision:collectionVersion,
-  productVersion:collectionVersion,publicationId:aiTaskSubject.shape.publicationId,targets:copyTargetsSchema
-});
+  productVersion:collectionVersion,publicationId:aiTaskSubject.shape.publicationId,targets:copyTargetsSchema,
+  ...copySourcesShape(id,collectionVersion,aiTaskSubject.shape.publicationId)
+}).refine(s=>validCopySources(s,s.productVersion,s.publicationId,s.assistantMessageId,s.reviewId));
 export const aiScheduleControl=z.strictObject({expectedRevision:positiveDecimal});
 export const aiScheduleEdit=aiScheduleControl.extend({rule:aiScheduleRule,confirmation:z.string().regex(/^[a-f0-9]{64}$/),changes:z.strictObject({selection:aiTaskSelection.optional(),report:dailyReportSpec.optional(),goalSummary:z.string().min(1).max(8192).optional(),maxOccurrences:positiveDecimal}).optional()});
 const scheduleBudget={maxOccurrences:positiveDecimal,unit:z.enum(["ai-micropoint-v1","none"]),perRunUpperBoundMicros:decimal,totalUpperBoundMicros:decimal};

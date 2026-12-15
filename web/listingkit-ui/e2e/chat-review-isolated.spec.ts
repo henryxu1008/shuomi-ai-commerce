@@ -851,29 +851,32 @@ for(const width of [390,1440])for(const [label,fields,choiceRoute,count] of [
   });
 }
 
-for (const width of [390,1440]) for(const mode of ["edit and apply","reject","natural revision","previous version","combined restoration"]) {
-  const combined=mode==="combined restoration";
+for (const width of [390,1440]) for(const mode of ["edit and apply","reject","natural revision","previous version","combined restoration","cross version"]) {
+  const cross=mode==="cross version",combined=cross||mode==="combined restoration";
   const reject=mode==="reject", previous=combined||mode==="previous version", natural=mode==="natural revision"||previous;
   test(`reviews one whole copy in its original Chat reply at ${width}px ${mode}`,async ({page,context,baseURL},testInfo)=>{
     test.setTimeout(120_000);
     const origin=baseURL!, at="2026-12-15T00:00:00Z";
-    const id=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
+    const id=(n:number)=>"550e8400-e29b-41d4-a716-44665544"+String(n).padStart(4,"0");
     const conversation=id(1),taskId=id(2),messageId=id(3),product=id(4),proposalId=id(5),runId=id(6),assistantMessageId=id(7);
     const original=contentProposalFixture(),reviewId=original.proposal_id;
     const childId=id(0);
     let childState="pending";
-    const restoredPoints=[{field:"selling_points",value:JSON.stringify(["Füllmenge 600 ml","Edelstahl"])}];
+    const fresh="600 ml Fassungsvermögen";
+    const restoredPoints=[{field:"selling_points",value:JSON.stringify([cross?fresh:"Füllmenge 600 ml","Edelstahl"])}];
+    const single={targetLanguage:"de-DE",sellingPoints:true};
+    const generated={assistantMessageId:id(11),taskId:id(12),reviewId:id(13),revision:"1",baseVersion:"2",basePublicationId:"adopted",targets:{positions:[1]}};
     original.content.after[0].value="Edelstahlflasche · 600 ml";
     original.content.after[1].value="Trinkflasche aus Edelstahl für unterwegs.";
     const selection={targetLanguage:"de-DE",title:true,description:true,sellingPoints:true};
     const points={field:"selling_points",value:JSON.stringify(["600 ml","Edelstahl"])};
     let revisionRequest:unknown;
     const targets=combined?{title:true,positions:[1]}:{positions:[1]};
-    const follow=combined?"标题和第一条卖点换回上版，其他内容保留":previous?"把第一条换回来":"第二条写得更自然一点";
+    const follow=cross?"标题用第一版，第一条卖点用刚才的新建议，其他不变":combined?"标题和第一条卖点换回上版，其他内容保留":previous?"把第一条换回来":"第二条写得更自然一点";
     if(previous)await page.addInitScript(()=>{
       Object.defineProperty(navigator,"clipboard",{value:{writeText:async(value:string)=>{document.documentElement.dataset.copied=value}}});
     });
-    const plain={state:"COMPLETE",sourceSequence:3,plainReply:"chat-plain-reply-v2",userMessageId:id(8),assistantMessageId:id(9)};
+    const plain={state:"COMPLETE",sourceSequence:cross?5:3,plainReply:"chat-plain-reply-v2",userMessageId:id(8),assistantMessageId:id(9)};
     let answered=false;
     const before=[...original.content.before,{...points,value:previous?JSON.stringify(["Füllmenge 600 ml","Metall"]):"[]"}],initial=[...original.content.after,points];
     const subject={kind:"own_product",id:product,catalogVersion:"1",publicationId:"publication"};
@@ -904,7 +907,7 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
       const childPath="/api/product/text-proposals/"+childId;
       if(previous&&path===taskPath+"/restore-copy"&&req.method()==="POST"){
         expect(req.postDataJSON()).toEqual({conversationId:conversation,assistantMessageId,reviewId,revision:String(revision),
-          productVersion:"2",publicationId:"adopted",targets});
+          productVersion:"2",publicationId:"adopted",targets,...(cross&&{generated})});
         expect(req.headers()["idempotency-key"]).toBeTruthy();
         writes.push("restore-1");
         return json({reviewId:childId});
@@ -922,7 +925,7 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
         return json({...original,proposal_id:childId,owner:"user",state:childState,revision:childState==="pending"?"1":"2",
           input:{...original.input,base_version:"2"},execution:undefined,execution_mode:undefined,selling_point_position:combined?undefined:1,
           restored_from:{proposal_id:reviewId,revision:String(revision),product_version:"2",publication_id:"adopted",task_id:taskId,
-            assistant_message_id:assistantMessageId,conversation_id:conversation,targets},
+            assistant_message_id:assistantMessageId,conversation_id:conversation,targets,...(cross&&{generated})},
           content:{selection:{targetLanguage:"de-DE",sellingPoints:true,...(combined&&{title:true})},before:combined?[after[0],points]:[points],after:result,
             decisions:childState==="pending"?[]:[{action:"accept",revision:2,actor:"user",before:result,after:result,at}]},
           ...(restored&&{apply_receipt:{proposal_id:childId,revision:"2",product_version:"3",publication_id:"restored",actor:"user",at}})});
@@ -968,6 +971,15 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
         aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",
         organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.collection.read","workbench.agent.use","local_agent.write","listingkit.admin.write"],
           capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+      if(cross&&path==="/api/workbench/tasks/"+generated.taskId)return json({task:{...task(),
+        id:generated.taskId,proposalId:id(14),agentRunId:id(15),reviewId:generated.reviewId,chatOrigin:{messageId:id(10),before:4},
+        state:"WAITING_CONFIRMATION",reviewState:"pending",canReview:false,
+        taskSelection:{...task().taskSelection,subject:current,parameters:single}}});
+      if(cross&&path==="/api/product/text-proposals/"+generated.reviewId)return json({...original,owner:"user",
+        proposal_id:generated.reviewId,selling_point_position:1,input:{...original.input,base_version:"2"},
+        content:{selection:single,before:[points],after:restoredPoints,decisions:[]},
+        execution:{...review().execution,runId:id(15),requestKey:id(15),ContentSelection:single,
+          binding:{...review().execution.binding,CatalogVersion:"2",PublicationID:"adopted"}}});
       if(path===taskPath){
         if(running){progressReads++;running=false}
         return json({task:task()});
@@ -976,12 +988,14 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
       if(path==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:current,productKey:original.input.product_key});
       if(path==="/api/workbench/chat/conversations/"+conversation)return json({
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品文案",Favorite:false,Archived:false,
-          MetadataRevision:1,NextSequence:3,CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+          MetadataRevision:1,NextSequence:answered?plain.sourceSequence+2:3,CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
         plainReplyAvailable:natural,
         messages:[{ID:messageId,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请写一份德文文案",CreatedAt:at},
           {ID:assistantMessageId,ConversationID:conversation,Sequence:2,Author:"ASSISTANT",Content:"已准备商品文案",CreatedAt:at},
-          ...(answered?[{ID:plain.userMessageId,ConversationID:conversation,Sequence:3,Author:"USER",Content:follow,CreatedAt:at,revisionHint:combined?"clarify":previous?"previous-point-1":"point-2"},
-            {ID:plain.assistantMessageId,ConversationID:conversation,Sequence:4,Author:"ASSISTANT",Content:combined?"请确认需要换回上版的内容。":previous?"请核对两版的第一条卖点。":"请核对原文和修改范围。",ordinaryReply:true,CreatedAt:at}]:[])],
+          ...(cross&&answered?[{ID:id(10),ConversationID:conversation,Sequence:3,Author:"USER",Content:"重写第一条卖点",CreatedAt:at},
+            {ID:generated.assistantMessageId,ConversationID:conversation,Sequence:4,Author:"ASSISTANT",Content:"已送审",CreatedAt:at}]:[]),
+          ...(answered?[{ID:plain.userMessageId,ConversationID:conversation,Sequence:plain.sourceSequence,Author:"USER",Content:follow,CreatedAt:at,revisionHint:combined?"clarify":previous?"previous-point-1":"point-2"},
+            {ID:plain.assistantMessageId,ConversationID:conversation,Sequence:plain.sourceSequence+1,Author:"ASSISTANT",Content:combined?"请确认需要换回上版的内容。":previous?"请核对两版的第一条卖点。":"请核对原文和修改范围。",ordinaryReply:true,CreatedAt:at}]:[])],
         proposals:reject?[]:[{id:proposalId,digest:"a".repeat(64),kind:"product.content.localize",goalSummary:"准备商品文案",
           sourceSequence:1,humanReviewRequired:true,detailsAvailable:true,executionProfileReady:true,executionAuthorized:true,titleProfileReady:false,
           taskSelection:task().taskSelection,confirmedTaskId:confirmed?taskId:undefined}],before:"",directProductContentAvailable:true,
@@ -989,7 +1003,9 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
           submitted?{contentReviewLinks:[{...link,reviewId,summary:{parameters:selection,
             state:state==="applied"||state==="rejected"?"COMPLETED":"WAITING_CONFIRMATION",reviewState:state,
             ...(state==="applied"?{versionChange:{before:subject,after:current}}:{}),
-            title:after[0].value,description:after[1].value,firstSellingPoint:"600 ml",sellingPointsCount:2}}]}:
+            title:after[0].value,description:after[1].value,firstSellingPoint:"600 ml",sellingPointsCount:2}},
+            ...(cross&&answered?[{assistantMessageId:generated.assistantMessageId,taskId:generated.taskId,reviewId:generated.reviewId,proposalId:id(14),
+              summary:{parameters:single,state:"WAITING_CONFIRMATION",reviewState:"pending",sellingPointPosition:1,revisedSellingPoint:fresh,sellingPointsCount:2}}]:[])]}:
           {contentSubmissionLinks:[{...link,summary:{parameters:selection,state:"WAITING_CONFIRMATION"}}]})});
       return route.fulfill({json:{code:"NOT_FOUND"},status:404});
     });
@@ -1107,7 +1123,22 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
       await page.getByRole("button",{name:"发送消息",exact:true}).click();
       const offer=page.getByRole("region",{name:"核对续改"});
       if(previous){
-        if(combined){
+        if(cross){
+          await offer.getByRole("button",{name:"选择上版内容"}).click();
+          await offer.getByRole("button",{name:"跨版本选择"}).click();
+          const send=offer.getByRole("button",{name:"组合送审"});
+          await offer.getByLabel("第 1 条卖点取自").selectOption("generated");
+          await expect(send).toBeDisabled();
+          await offer.getByLabel("标题取自").selectOption("1");
+          await expect(offer.getByText(fresh,{exact:true})).toBeVisible();
+          await expect(offer.getByLabel("描述取自")).toHaveValue("");
+          await expect(offer.getByLabel("第 2 条卖点取自")).toHaveValue("");
+          await offer.evaluate(node=>node.scrollIntoView({block:"center"}));
+          expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+          await page.screenshot({path:testInfo.outputPath("select-copy.png"),animations:"disabled"});
+          expect(writes.slice(6)).toEqual([]);
+          await send.click();
+        }else if(combined){
           await offer.getByRole("button",{name:"选择上版内容"}).click();
           const send=offer.getByRole("button",{name:"恢复所选内容并送审"});
           await expect(send).toBeDisabled();
@@ -1136,7 +1167,7 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
         expect(writes).toEqual(["confirm","submit","edit-1","accept-2","apply-3","ordinary"]);
         await offer.getByRole("button",{name:"将第 1 条换回上版并送审"}).click();
         }
-        const restored=page.getByRole("region",{name:combined?"恢复文案建议":"恢复卖点建议"});
+        const restored=page.getByRole("region",{name:cross?"组合文案建议":combined?"恢复文案建议":"恢复卖点建议"});
         await expect(restored.getByRole("button",{name:"接受提案"})).toBeVisible();
         await page.reload();
         if(combined){
@@ -1156,7 +1187,11 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
         }
         await expect(restored.getByText("第 2 条 · 未变")).toBeVisible();
         await expect(restored.getByText("Edelstahl",{exact:true})).toBeVisible();
-        await expect(restored.getByText("Füllmenge 600 ml",{exact:true})).toBeVisible();
+        if(cross){
+          await expect(restored.getByText("待审建议 · 第 1 条卖点")).toBeVisible();
+          await expect(restored.getByText("上版 · 标题")).toBeVisible();
+        }
+        await expect(restored.getByText(cross?fresh:"Füllmenge 600 ml",{exact:true})).toBeVisible();
         await restored.getByText("第 1 条 · 已修改").evaluate(node=>node.scrollIntoView({block:"center"}));
         await page.screenshot({path:testInfo.outputPath("pending-restoration.png")});
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);

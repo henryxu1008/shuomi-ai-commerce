@@ -3880,11 +3880,11 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","draft after blur","draft revision changes","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","cross versions","cross wrong source","cross regrow","cross read only","cross revoked","draft after blur","draft revision changes","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture();
-  const key=(i:number)=>"20000000-1234-4321-8765-00000000000"+i;
+  const key=(i:number)=>"20000000-1234-4321-8765-00000000"+String(i).padStart(4,"0");
   const subject={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"publication"};
   const mid={...subject,catalogVersion:"8",publicationId:"adopted-v8"};
   const head={...subject,catalogVersion:"9007199254740994",publicationId:"adopted-v9"};
@@ -3908,23 +3908,30 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     return {review,task,link:{assistantMessageId,taskId,reviewId,proposalId,summary},
       message:{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"同一份摘要",Sequence:index+1,CreatedAt:conversation.CreatedAt}};
   };
-  const first=version(subject,mid,1,["Old A","Old B"],["Saved A","Saved B"]);
+  const regrow=scenario==="cross regrow";
+  const step={...subject,catalogVersion:"4",publicationId:"adopted-v4"};
+  const first=version(subject,regrow?step:mid,1,["Old A","Old B"],["Saved A","Saved B"]);
+  const bridge=version(step,mid,10,["Saved A","Saved B"],["Saved A"]);
+  bridge.message.Sequence=4;
   const start=scenario==="fork"?subject:scenario==="unlinked"?{...mid,publicationId:"different"}:scenario==="other product"?{...mid,id:key(9)}:mid;
-  const last=version(start,{...head,id:start.id},5,scenario==="added"?["Saved A"]:["Saved A","Saved B"],scenario==="removed"?["New A"]:[scenario==="restricted"?"Saved A":"New A","New B"]);
-  const versions=[first,last];
+  const last=version(start,{...head,id:start.id},5,scenario==="added"||regrow?["Saved A"]:["Saved A","Saved B"],scenario==="removed"?["New A"]:[scenario==="restricted"?"Saved A":"New A","New B"]);
+  const versions=regrow?[first,bridge,last]:[first,last];
+  if(scenario==="cross read only")Object.assign(last.review.execution_mode,{mode:"read_only"});
   const restore=scenario.startsWith("restore")||scenario==="wrong child";
-  const choose=scenario.startsWith("draft ")||scenario==="select multiple"||scenario==="wrong targets"||scenario==="clarify previous";
+  const cross=scenario.startsWith("cross ");
+  const choose=cross||scenario.startsWith("draft ")||scenario==="select multiple"||scenario==="wrong targets"||scenario==="clarify previous";
   const hint=choose?(scenario==="clarify previous"?"clarify":"previous"):restore?"previous-point-1":["added","removed"].includes(scenario)?"previous-point-2":scenario.startsWith("previous")?scenario:"continue";
   const text=hint==="previous-point-2"?"把第二条换回来":hint==="previous-point-1"?"把第一条换回来":hint==="previous"?"还是上一版更好":"再短一点";
   const query={ID:key(9),Author:"USER",Content:text,Sequence:7,ConversationID:conversationId,CreatedAt:conversation.CreatedAt,revisionHint:hint};
   const childId=key(0);
+  const prior={assistantMessageId:first.message.ID,taskId:first.task.id,reviewId:first.review.proposal_id,revision:"3",baseVersion:"1",basePublicationId:"publication",targets:{positions:[1]}};
   const child={...last.review,proposal_id:childId,execution:undefined,execution_mode:undefined,apply_receipt:undefined,revision:"1",state:"pending",
     input:{...last.review.input,base_version:head.catalogVersion},selling_point_position:choose?undefined:1,
     restored_from:{proposal_id:scenario==="wrong child"?key(3):last.review.proposal_id,revision:"3",product_version:head.catalogVersion,publication_id:head.publicationId,
-      conversation_id:conversationId,task_id:last.task.id,assistant_message_id:last.message.ID,targets:{positions:choose?[1,2]:[1]}},
-    content:{...last.review.content,before:last.review.content.after,after:[{field:"selling_points",value:choose?'["Saved A","Saved B"]':'["Saved A","New B"]'}]}};
+      conversation_id:conversationId,task_id:last.task.id,assistant_message_id:last.message.ID,...(cross?{history:[{...prior,basePublicationId:scenario==="cross wrong source"?"wrong":"publication"}]}:{}),targets:{positions:choose?[1,2]:[1]}},
+    content:{...last.review.content,before:last.review.content.after,after:[{field:"selling_points",value:cross?'["Old A","Saved B"]':choose?'["Saved A","Saved B"]':'["Saved A","New B"]'}]}};
   let attempts=0,reads=0,childReads=0;
-  let hideSource=false;
+  let hideSource=false,denyOlder=false;
   const decisionKeys:string[]=[];
   let finish=()=>{};
   const slow=new Promise<void>(resolve=>{finish=resolve});
@@ -3945,7 +3952,7 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
     if(route==="subject-read")return {subject:head};
     return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:true,
-      plainReplyAvailable:true,before:"",proposals:[],messages:[first.message,last.message,...(scenario==="history"?[]:[query])],contentReviewLinks:[last.link,first.link]};
+      plainReplyAvailable:true,before:"",proposals:[],messages:[...versions.map(v=>v.message),...(scenario==="history"?[]:[query])],contentReviewLinks:versions.map(v=>v.link).reverse()};
   });
   vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
     if(url.endsWith(childId+"/decisions")){
@@ -3961,12 +3968,65 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
       if(scenario==="restore denied")return Response.json({error:"permission_denied"},{status:403});
       return Response.json(child);
     }
+    if(denyOlder&&url.endsWith(first.review.proposal_id))return Response.json({error:"permission_denied"},{status:403});
     return Response.json(versions.find(v=>url.endsWith(v.review.proposal_id))?.review);
   }));
   try{
     const mount=()=>render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
     const view=mount();
     const prompt=await screen.findByLabelText("需求");
+    if(scenario==="cross revoked"){
+      fireEvent.click(await screen.findByRole("button",{name:"查看版本 1 → 8 的差异"}));
+      await screen.findByText("Old A");
+      denyOlder=true;
+      fireEvent.click(await screen.findByRole("button",{name:"跨版本选择"}));
+      await screen.findByText("部分历史版本无法核对，已停止向前查找。");
+      expect(screen.queryByText("Old A")).toBeNull();
+      expect(screen.queryByRole("option",{name:"版本 1"})).toBeNull();
+      expect(attempts).toBe(0);
+      return;
+    }
+    if(scenario==="cross read only"){
+      await screen.findByText("版本 8 → 9007199254740994 · en-US");
+      expect(screen.queryByRole("button",{name:"跨版本选择"})).toBeNull();
+      return;
+    }
+    if(cross){
+      fireEvent.click(await screen.findByRole("button",{name:"跨版本选择"}));
+      if(regrow){
+        fireEvent.change(await screen.findByLabelText("第 2 条卖点取自"),{target:{value:"1"}});
+        expect(screen.getByText("Old B")).toBeVisible();
+        expect(screen.getByText("New B")).toBeVisible();
+        expect(screen.queryByText("Saved B")).toBeNull();
+        fireEvent.click(screen.getByRole("button",{name:"组合送审"}));
+        await waitFor(()=>expect(attempts).toBe(1));
+        expect(fixture.request.mock.calls.find(([r])=>r.route==="task-restore-copy")?.[0].body).toMatchObject({
+          targets:{positions:[2]},history:[{taskId:bridge.task.id,baseVersion:"4"},{...prior,targets:{positions:[2]}}]
+        });
+        return;
+      }
+      const submit=await screen.findByRole("button",{name:"组合送审"});
+      expect(submit).toBeDisabled();
+      fireEvent.change(await screen.findByLabelText("第 1 条卖点取自"),{target:{value:"1"}});
+      fireEvent.change(screen.getByLabelText("第 2 条卖点取自"),{target:{value:"8"}});
+      expect(screen.getAllByText("Old A").length).toBeGreaterThan(0);
+      expect(attempts).toBe(0);
+      fireEvent.click(submit);
+      await waitFor(()=>expect(childReads).toBe(1));
+      const payload=fixture.request.mock.calls.find(([r])=>r.route==="task-restore-copy")?.[0].body;
+      expect(payload).toMatchObject({targets:{positions:[1,2]},history:[prior]});
+      expect(JSON.stringify(payload)).not.toContain("Old A");
+      if(scenario==="cross wrong source"){
+        await screen.findByRole("button",{name:"重新读取当前状态"});
+        expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+        return;
+      }
+      await screen.findByRole("button",{name:"接受提案"});
+      view.unmount();mount();
+      await screen.findByRole("button",{name:"编辑内容"});
+      expect(attempts).toBe(1);
+      return;
+    }
     if(choose){
       if(scenario==="clarify previous"){
         const open=await screen.findByRole("button",{name:"选择上版内容"});

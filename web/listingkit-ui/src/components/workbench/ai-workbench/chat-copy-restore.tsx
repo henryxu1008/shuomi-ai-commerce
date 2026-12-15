@@ -5,11 +5,11 @@ import {z} from "zod";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
 import {AIWorkbenchError,requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
-import {allowsCopyTargets,copyTargetsLabel,sameCopyTargets,type CopyTargets} from "@/lib/contracts/content-selection";
+import {allowsCopyTargets,copyTargetsLabel,sameCopyTargets,type CopySources,type CopyTargets} from "@/lib/contracts/content-selection";
 import {restoreCopyBody} from "@/lib/contracts/ai-workbench";
 import {productTitleIDSchema,type ProductContentProposal} from "@/lib/api/product-title-review";
 import {ProposalSession} from "../task-center/review-session";
-import type {RevisionSource} from "./chat-copy-versions";
+import {sameVersion,type RevisionSource} from "./chat-copy-versions";
 import type {ChatReviewAnchor} from "./chat-proposal-review";
 import styles from "./chat-page.module.css";
 
@@ -17,7 +17,25 @@ const intentSchema=z.strictObject({
   key:productTitleIDSchema,task:productTitleIDSchema,body:restoreCopyBody,child:productTitleIDSchema.optional()
 });
 type Intent=z.infer<typeof intentSchema>;
-type RestoreCopy=(source:RevisionSource,proposal:ProductContentProposal,targets:CopyTargets)=>void;
+type RestoreCopy=(source:RevisionSource,proposal:ProductContentProposal,targets:CopyTargets,sources?:CopySources)=>void;
+
+function linkedSources(body:Intent["body"],root:ChatReviewAnchor,anchors:Map<string,ChatReviewAnchor[]>){
+  if(!root.summary||!("versionChange" in root.summary)||!root.summary.versionChange)return false;
+  let before=root.summary.versionChange.before;
+  for(const ref of [...(body.history??[]),...(body.generated?[body.generated]:[])]){
+    const links=anchors.get(ref.assistantMessageId);
+    const anchor=links?.length===1?links[0]:undefined;
+    const summary=anchor?.summary;
+    if(!anchor||anchor.reviewId!==ref.reviewId||anchor.taskId!==ref.taskId||!summary||
+      summary.parameters.targetLanguage!==root.summary.parameters.targetLanguage)return false;
+    if(ref===body.generated)return !!summary.sellingPointPosition&&summary.sellingPointPosition===ref.targets?.positions?.[0];
+    const change="versionChange" in summary?summary.versionChange:undefined;
+    if(!change||!sameVersion(change.after,before)||change.before.catalogVersion!==ref.baseVersion||
+      change.before.publicationId!==ref.basePublicationId)return false;
+    before=change.before;
+  }
+  return true;
+}
 
 const RestoreContext=createContext<RestoreCopy|undefined>(undefined);
 export const useRestoreCopy=()=>useContext(RestoreContext);
@@ -76,12 +94,12 @@ export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locke
     }
   }
 
-  const start:RestoreCopy=(source,proposal,selected)=>{
+  const start:RestoreCopy=(source,proposal,selected,sources)=>{
     const {anchor,change}=source;
     if(!change||!allowsCopyTargets(hint,selected)||!anchor.reviewId||anchor.reviewId!==proposal.proposal_id)return;
     const request=intentSchema.safeParse({key:crypto.randomUUID(),task:anchor.taskId,
       body:{conversationId:conversation,assistantMessageId:anchor.messageId,reviewId:anchor.reviewId,
-        revision:proposal.revision,productVersion:change.after.catalogVersion,publicationId:change.after.publicationId,targets:selected}});
+        revision:proposal.revision,productVersion:change.after.catalogVersion,publicationId:change.after.publicationId,targets:selected,...sources}});
     if(request.success)void submit(request.data);
   };
   if(intent===undefined)return <RestoreContext.Provider value={allowed&&!locked&&fresh&&!archived?start:undefined}>{children}{error&&<p role="alert">{error}</p>}</RestoreContext.Provider>;
@@ -93,10 +111,12 @@ export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locke
   const anchor=links?.length===1?links[0]:undefined;
   const proof=anchor?.summary&&"versionChange" in anchor.summary?anchor.summary.versionChange:undefined;
   const verified=fresh&&anchor?.taskId===task&&anchor.reviewId===body.reviewId&&conversation===body.conversationId&&
-    allowsCopyTargets(hint,targets)&&proof?.after.catalogVersion===body.productVersion&&proof.after.publicationId===body.publicationId;
+    allowsCopyTargets(hint,targets)&&proof?.after.catalogVersion===body.productVersion&&proof.after.publicationId===body.publicationId&&linkedSources(body,anchor,anchors);
+  const combined=!!(body.history||body.generated);
 
-  return <section className={styles.messageReview} aria-label={onlyPoint?"恢复卖点建议":"恢复文案建议"}>
-    <h3 className="mb-2 font-semibold">恢复{copyTargetsLabel(targets)}</h3>
+  return <section className={styles.messageReview} aria-label={combined?"组合文案建议":onlyPoint?"恢复卖点建议":"恢复文案建议"}>
+    <h3 className="mb-2 font-semibold">{combined?"组合":"恢复"}{copyTargetsLabel(targets)}</h3>
+    {verified&&combined&&proof&&<p className="text-xs text-muted-foreground">当前版本 {proof.after.catalogVersion}，上版为版本 {proof.before.catalogVersion}。</p>}
     {!verified&&<p role="status">正在核对会话权限。请确认原消息已加载后再继续。</p>}
     {child?<ProposalSession proposalId={child} organizationId={scope.organizationId} userId={scope.userId}
       roles={member.roles} permissions={member.permissions} scope={JSON.stringify([storage,historyReadAt])} suspended={!verified} interactionLocked={locked||!verified}
@@ -106,7 +126,8 @@ export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locke
         const src=p.restored_from;
         return !!src&&src.task_id===task&&src.conversation_id===conversation&&src.assistant_message_id===body.assistantMessageId&&
           src.proposal_id===body.reviewId&&src.revision===body.revision&&src.product_version===body.productVersion&&
-          src.publication_id===body.publicationId&&sameCopyTargets(src.targets,targets);
+          src.publication_id===body.publicationId&&sameCopyTargets(src.targets,targets)&&
+          JSON.stringify([src.history,src.generated])===JSON.stringify([body.history,body.generated]);
       }}/>:
       !verified?null:busy?<p role="status">正在提交新的审核建议，商品尚未变更。</p>:
       <>

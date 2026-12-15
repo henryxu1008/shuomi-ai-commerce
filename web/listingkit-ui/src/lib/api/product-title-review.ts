@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {titleExecutionProvenanceSchema,titlePolicyAdoptionSchema,contentPolicyAdoptionSchema,contentExecutionProvenanceSchema,executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema} from "../contracts/execution-mode";
-import { copyTargetsSchema, contentSelectionSchema, sameContentSelection, type ContentSelection } from "../contracts/content-selection";
+import { copySourcesShape, validCopySources, copyTargetsSchema, contentSelectionSchema, sameContentSelection, type ContentSelection } from "../contracts/content-selection";
 import { productKnowledgeSchema } from "../contracts/product-knowledge";
 import { parseWorkbenchErrorEnvelopePayload, type WorkbenchErrorEnvelope } from "./workbench-context";
 
@@ -65,8 +65,8 @@ const contentPayload = z.strictObject({
 const restoredFrom = z.strictObject({
   conversation_id:productTitleIDSchema,assistant_message_id:productTitleIDSchema,task_id:productTitleIDSchema,
   proposal_id:productTitleIDSchema,revision:version,product_version:version,publication_id:productTitleKeySchema,
-  targets:copyTargetsSchema
-});
+  targets:copyTargetsSchema,...copySourcesShape(productTitleIDSchema,version,productTitleKeySchema)
+}).refine(s=>validCopySources(s,s.product_version,s.publication_id,s.assistant_message_id,s.proposal_id,s.task_id));
 const contentProposal = proposalBase.extend({
  schema_version:z.literal(2),coverage:z.literal("product-content-proposals-only"),policy:z.literal("product-content-review-v1"),
  selling_point_position:z.number().int().positive().optional(),content:contentPayload,restored_from:restoredFrom.optional(),execution:contentExecutionProvenanceSchema.optional(),policy_adoption:contentPolicyAdoptionSchema.optional(),decisions:z.array(z.never()),
