@@ -30,7 +30,7 @@ function mock(change:Partial<DraftView>={},wrong=false){
  f.api.mockImplementation(async ({key,route,body})=>{
   if(route==="own-intake-open"){id=key;return {state:"editing",messageId:id}}
   if(route==="own-intake-read")return {state:"editing",messageId:id,draft:{revision:0,available:true}};
-  if(body.kind==="edit")received={input:body.input,form:body.form,references:{}};
+  if(body.kind==="edit"||body.kind==="reference")received={input:body.input,form:body.form,references:{}};
   return {state:"editing",messageId:wrong?message:id,draft:{revision:body.expected+1,copy:received,lastAction:key,available:true,canAnalyze:true,...change}};
  });
 }
