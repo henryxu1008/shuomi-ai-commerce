@@ -968,7 +968,7 @@ for (const width of [390,1440]) for(const reject of [false,true]) {
     await page.getByRole("button",{name:"提交建议供人工审核"}).click();
     const card=page.getByRole("region",{name:"商品建议审核"});
     await expect(card.getByText("Original description")).toBeVisible();
-    await expect(card.getByText("Edelstahl")).toBeVisible();
+    await expect(card.getByText("Edelstahl",{exact:true})).toBeVisible();
     await expect(card.getByText(original.content.after[0].value)).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
     if(reject){

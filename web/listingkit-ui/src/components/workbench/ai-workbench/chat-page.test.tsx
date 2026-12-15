@@ -1007,7 +1007,7 @@ beforeEach(() => {
     throw new AIWorkbenchError("OUTCOME_UNKNOWN");
   });
 });
-afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search.delete("prepareShortDescriptionPilot"); });
+afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search = new URLSearchParams(); });
 it("opens the Chat composer directly and preserves the draft when expanding it", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.request.mockResolvedValue(scopeOptions);
