@@ -466,12 +466,9 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
       await page.getByRole("button",{name:"整理商品资料"}).click();
       if((mode==="reanalysis"||mode==="manual-retry")){
         const retry=page.getByRole("button",{name:mode==="manual-retry"?"重新分析一次":"重新整理这份资料"});
-        await retry.click();
-        await expect(page.getByText(/费用由企业承担/)).toBeVisible();
-        await page.getByRole("button",{name:"取消",exact:true}).click();
+        await expect(retry).toBeEnabled();
         expect(writes).toHaveLength(2);
         await retry.click();
-        await page.getByRole("button",{name:mode==="manual-retry"?"确认付费分析一次":"确认付费整理一次"}).click();
       }
       await expect(page.getByText("请核对包装标识",{exact:true})).toBeVisible();
       await page.getByLabel("采用商品名称",{exact:true}).check();

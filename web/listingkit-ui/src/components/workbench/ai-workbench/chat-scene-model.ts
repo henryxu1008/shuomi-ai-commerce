@@ -6,7 +6,7 @@ import type {SavedScene} from "@/lib/contracts/ai-workbench";
 import type {ImageAgentTemplate} from "@/lib/contracts/image-set-configuration";
 import {imageMemberSettingsSchema,imageMemberTemplatesSchema,imageGenerationOptionsSchema,imageSetSourcesSchema,
  imageSetRunSchema,imageSetInventorySchema,imageSetApprovalSchema,providerImageUsageUnit,
- type ImageSetPrepare,type ImageSetRun,type ImageSetSelection} from "@/lib/contracts/product-image-set";
+ type ImageSetPrepare,type ImageSetRun,type ImageSetSelection,type ImageSetInventory} from "@/lib/contracts/product-image-set";
 
 export class SceneIssue extends Error {}
 const changed="商品、原图或补图方案已变化。请重新核对，原图仍保留。";
@@ -22,7 +22,7 @@ export async function sceneSource(scope:CollectionScope,itemId:string,scene:Save
     !product.images?.some(i=>i.url===scene.image))throw new SceneIssue(changed);
  const command={batchId:batch.id,expectedRevision:batch.revision,itemIds:[itemId]};
  const receipt=await readSupplyTransfer(scope,scene.transferKey,signal).catch(e=>{
-  if(e instanceof SupplyAPIError&&e.status===404)return null;
+  if(e instanceof SupplyAPIError&&e.status===404&&e.code==="NOT_FOUND")return null;
   throw e;
  });
  if(!receipt)return {command};
@@ -78,35 +78,42 @@ export async function scenePlan(fixed:Fixed,scene:SavedScene,signal:AbortSignal)
   selectedTaskIds:[task.id],effectiveCatalogVersion:scene.version,perSlot:{selections:[{taskId:task.id,originalId:original}]}};
  return {body,option,fixed,scene};
 }
-export type Plan=Awaited<ReturnType<typeof scenePlan>>;
-export function verifyScene(run:ImageSetRun,{body,fixed,scene,option}:Plan){
+type Plan=Awaited<ReturnType<typeof scenePlan>>;
+type Binding=Pick<Plan,"fixed"|"scene">;
+export function verifyScene(run:ImageSetRun,{fixed,scene}:Binding,live?:Plan){
+ const option=live?.option;
+ if(live && (run.template?.templateId!==live.body.template?.templateId||run.template?.revision!==live.body.template?.revision||
+   run.plan.Route?.BindingID!==option?.route?.BindingID||run.plan.Route?.RevisionID!==option?.route?.RevisionID||
+   run.modeRevision!==live.body.expectedModeRevision||run.slots[0]?.recipe.Quote.Model!==option?.model||
+   run.slots[0]?.recipe.Quote.Resolution!==option?.resolution||run.slots[0]?.recipe.Quote.Quality!==option?.quality))throw new SceneIssue(changed);
  const {Source:s,Target:t,Route:r}=run.plan,slot=run.slots[0],q=slot?.recipe.Quote;
  if(run.images!==1||run.slots.length!==1||run.unitVersion!==providerImageUsageUnit||run.points!=="0"||
-   run.template?.templateId!==body.template?.templateId||run.template?.revision!==body.template?.revision||
+   !run.template||
    s.OperationID!==fixed.scope.contextId||s.ContextKind!=="supply"||s.ProductID!==fixed.product||
    s.OriginalPublicationID!==scene.publicationId||s.OriginalVersion!==scene.version||s.EffectiveVersion!==scene.version||s.ApplyReceiptID||
    t.Platform!=="product"||t.StoreID||t.Site||t.RecordID||t.CategoryID||run.plan.Regeneration||run.plan.Method||run.plan.ColorImages||
-   !run.plan.PerSlotReferences||run.plan.Text.Mode!=="none"||!r||r.BindingID!==option.route?.BindingID||r.RevisionID!==option.route.RevisionID||
+   !run.plan.PerSlotReferences||run.plan.Text.Mode!=="none"||!r||
    slot.slotId!==task.id||slot.recipe.Purpose!==task.purpose||slot.recipe.VisibleText?.length||slot.recipe.References.length!==1||
-   slot.recipe.References[0].AssetID!==fixed.original||q?.Provider!=="openai"||q.Model!==option.model||q.BillingMode!=="usage_only"||
-   q.Resolution!==option.resolution||q.Quality!==option.quality||run.policyAdoption||
+   slot.recipe.References[0].AssetID!==fixed.original||q?.Provider!=="openai"||!q.Model||q.BillingMode!=="usage_only"||
+   run.policyAdoption||
    (run.generationAdmitted||run.confirmationActionId)&&run.confirmationActionId!==scene.confirmKey)throw new SceneIssue(changed);
  return run;
 }
-export async function readScene(plan:Plan,signal:AbortSignal){
+export async function readScene(plan:Binding,signal:AbortSignal){
  let run:ImageSetRun;
  try{
   run=await imageSetRequest(plan.fixed.scope,"verify-prepare",imageSetRunSchema,{requestKey:plan.scene.planKey,signal});
  }catch(e){
-  if(e instanceof ImageSetError&&e.status===404)return;
+  if(e instanceof ImageSetError&&e.status===404&&e.code==="IMAGE_NOT_FOUND")return;
   throw e;
  }
  const current=await imageSetRequest(plan.fixed.scope,"read",imageSetRunSchema,{runId:run.runId,signal});
- if(current.planDigest!==run.planDigest||current.quoteDigest!==run.quoteDigest||current.planRevision!==run.planRevision)throw new SceneIssue(changed);
+ if(!current.memberTemplate||!matchesGenericImagePreset({image:current.memberTemplate,lifecycle:"ACTIVE",targetPlatform:"product"},preset)||
+    current.planDigest!==run.planDigest||current.quoteDigest!==run.quoteDigest||current.planRevision!==run.planRevision)throw new SceneIssue(changed);
  return verifyScene(current,plan);
 }
 
-export async function sceneSelection(plan:Plan,run:ImageSetRun,signal:AbortSignal):Promise<ImageSetSelection>{
+export async function sceneSelection(plan:Binding,run:ImageSetRun,signal:AbortSignal):Promise<ImageSetSelection>{
  const slot=run.slots[0],candidate=slot.candidates[0];
  if(!candidate||slot.status!=="accepted"||!run.approvalAvailable||!run.candidateSelectionAvailable||run.status!=="awaiting_final_approval")throw new SceneIssue(changed);
  const {target}=await imageSetRequest(plan.fixed.scope,"inventory",imageSetInventorySchema,{runId:run.runId,signal});
@@ -116,11 +123,17 @@ export async function sceneSelection(plan:Plan,run:ImageSetRun,signal:AbortSigna
    asset_id:candidate.assetId,result_digest:run.resultDigest,presentation:{group:"carousel",order:1}}]};
 }
 
-export async function approvedScene(plan:Plan,run:ImageSetRun,digest:string|null,signal:AbortSignal){
+export function exactSceneAsset(run:ImageSetRun,assets:ImageSetInventory["target"]["assets"]){
+ const asset=assets[0];
+ // The Asset owner issues a new ID when selecting a candidate.
+ if(assets.length!==1||asset.run_id!==run.runId||asset.plan_revision!==run.planRevision||
+   asset.slot_id!==task.id||asset.url!==run.slots[0].candidates[0]?.url||
+   asset.presentation?.group!=="carousel"||asset.presentation.order!==1||asset.presentation.color||asset.presentation.variant_id)throw new SceneIssue(changed);
+ return asset;
+}
+
+export async function approvedScene(plan:Binding,run:ImageSetRun,digest:string|null,signal:AbortSignal){
  const receipt=await imageSetRequest(plan.fixed.scope,"approval",imageSetApprovalSchema,{runId:run.runId,approvalId:plan.scene.approvalKey,signal});
- const asset=receipt.assets[0];
- if(receipt.actionId!==plan.scene.approvalKey||digest&&receipt.selectionDigest!==digest||receipt.assets.length!==1||
-   asset.run_id!==run.runId||asset.plan_revision!==run.planRevision||asset.slot_id!==task.id||
-   asset.id!==run.slots[0].candidates[0]?.assetId)throw new SceneIssue(changed);
- return asset.url;
+ if(receipt.actionId!==plan.scene.approvalKey||digest&&receipt.selectionDigest!==digest)throw new SceneIssue(changed);
+ return exactSceneAsset(run,receipt.assets).url;
 }

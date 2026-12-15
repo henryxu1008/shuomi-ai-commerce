@@ -146,6 +146,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   const path=`chat/conversations/${conversation}/own-product-intakes/${message}`;
   const keyStore=storageKey(scope,member,conversation,message);
   const [view,setView]=useState<Intake>();
+  const [skipPics,setSkipPics]=useState(false);
   const [recoverMedia,setRecoverMedia]=useState(false);
   const [pending,setPending]=useState<Pending>();
   const [busy,setBusy]=useState(false);
@@ -225,7 +226,8 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
 
   if(view?.state==="saved")return <div className="space-y-2">
     <p role="status">{view.title?`已保存「${view.title}」`:"已保存为自有商品"}</p>
-    {view.scene&&canSave&&publishedItemId!==view.itemId&&<ChatSceneCard scope={scope} member={member} itemId={view.itemId} scene={view.scene}/>}
+    {view.scene&&canSave&&publishedItemId!==view.itemId&&(skipPics?<button type="button" className="text-xs text-muted-foreground underline" onClick={()=>setSkipPics(false)}>已保留原图 · 查看补图建议</button>:
+      <ChatSceneCard scope={scope} member={member} itemId={view.itemId} scene={view.scene}/>)}
     <div className="flex flex-wrap gap-2">
     {publishedItemId!==view.itemId&&savedActions?.({id:view.itemId,title:view.title})}
     <Button asChild variant="outline"><Link href={`/workbench/data/mine/own/${view.itemId}`}>查看自有商品</Link></Button>
@@ -238,7 +240,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   return <section aria-label="录入自有商品" className="space-y-3">
     {error?<p role="alert">{error}</p>:null}
     {view?.state==="editing"&&canSave&&<div hidden={!!pending}><ChatProductSummary key={keyStore+":"+view.draft?.revision}
-      scope={scope} message={message} recoverMedia={recoverMedia} busy={busy||!!pending} staged={pending?undefined:staged} mediaKey={keyStore+":media"}
+      scope={scope} message={message} skipPics={skipPics} setSkipPics={setSkipPics} recoverMedia={recoverMedia} busy={busy||!!pending} staged={pending?undefined:staged} mediaKey={keyStore+":media"}
       proposal={view.draft?{member,path,message,draft:view.draft,onResolved:reply=>{
         if(reply.state==="saved"||reply.state==="recheck"){
           localStorage.removeItem(keyStore);

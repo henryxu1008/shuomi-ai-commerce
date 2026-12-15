@@ -6,14 +6,14 @@ import {Button} from "@/components/ui/button";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import type {CollectionScope} from "@/lib/api/product-collection";
 import type {SavedScene} from "@/lib/contracts/ai-workbench";
-import {imageSetRequest} from "@/lib/api/product-image-set";
+import {ImageSetError,imageSetRequest} from "@/lib/api/product-image-set";
 import {imageSetRunSchema,imageSetAcceptedSchema,imageSetPreviewSchema,type ImageSetRun,type ImageSetSelection} from "@/lib/contracts/product-image-set";
 import {useListingCommand} from "../listing/use-listing-command";
-import {sceneSource,scenePlan,readScene,sceneSelection,verifyScene,approvedScene,SceneIssue,type Plan} from "./chat-scene-model";
+import {sceneSource,scenePlan,readScene,sceneSelection,verifyScene,approvedScene,SceneIssue,exactSceneAsset} from "./chat-scene-model";
 
 type Props={scope:CollectionScope;member:string;itemId:string;scene:SavedScene};
 type Action="read"|"prepare"|"confirm"|"preview"|"approve";
-type State={plan:Plan;run:ImageSetRun;approved?:string;preview?:ImageSetSelection};
+type State={run:ImageSetRun;approved?:string;preview?:ImageSetSelection};
 const rights=["workbench.agent.use","workbench.collection.read","workbench.supply.read","workbench.supply.manage","listingkit.image_agent.read","listingkit.image_agent.write"];
 export function ChatSceneCard(props:Props){
  const context=useWorkbenchContext();
@@ -28,29 +28,38 @@ function SceneSession({scope,scene,itemId}:Props){
  const transfer=useListingCommand(scope,()=>{});
  const [data,setData]=useState<State>();
  const [busy,setBusy]=useState(true),[problem,setProblem]=useState("");
+ const [resume,setResume]=useState<"transfer"|"plan"|"confirm"|"approve">();
  const [collapsed,setCollapsed]=useState(false);
  const active=useRef<AbortController|null>(null);
  const marker="shuomi:chat-scene:"+scene.planKey+":";
- const run=data?.run,plan=data?.plan,slot=run?.slots[0],candidate=slot?.candidates[0];
+ const run=data?.run,slot=run?.slots[0],candidate=slot?.candidates[0];
  const waiting=run&&["planning","executing","evaluating","repairing"].includes(run.status);
  const ownPending=transfer.pending?.key===scene.transferKey&&transfer.pending.route==="transfer"&&!transfer.foreign;
  const uncertain="暂时未核实这次补图的结果，请查看原进度。不会自动重发。";
 
  // These markers can only prevent a second submission. Evidence and the four
  // operation IDs come from the original services, including after a reload.
- async function step(action:Action){
+ async function step(action:Action,continueOriginal=false){
   if(active.current)return;
   const controller=new AbortController(),signal=controller.signal;
   active.current=controller;
-  setBusy(true);setProblem("");
+  setBusy(true);setProblem("");setResume(undefined);
   try{
    const saveOnce=(name:string,value:string)=>{
-    if(localStorage.getItem(marker+name)!==null)throw new SceneIssue(uncertain);
+    const previous=localStorage.getItem(marker+name);
+    if(previous!==null){
+     if(continueOriginal&&resume===name&&previous===value)return;
+     throw new SceneIssue(uncertain);
+    }
     localStorage.setItem(marker+name,value);
    };
    let source=await sceneSource(scope,itemId,scene,signal);
    if(!source.fixed){
-    if(localStorage.getItem(marker+"transfer")||localStorage.getItem(marker+"plan")||ownPending)throw new SceneIssue(uncertain);
+    if(localStorage.getItem(marker+"plan")||ownPending)throw new SceneIssue(uncertain);
+    if(localStorage.getItem(marker+"transfer")&&!continueOriginal){
+     if(localStorage.getItem(marker+"transfer")===JSON.stringify(source.command))setResume("transfer");
+     throw new SceneIssue("尚未查到原商品转入结果，可继续核实或沿用同一次操作。");
+    }
     if(action!=="prepare"){setData(undefined);return}
     if(!transfer.ready||transfer.pending||transfer.busy)throw new SceneIssue("请先核实上一次商品操作。");
     saveOnce("transfer",JSON.stringify(source.command));
@@ -61,35 +70,48 @@ function SceneSession({scope,scene,itemId}:Props){
     if(!source.fixed)throw new SceneIssue(uncertain);
    }
    const fixed=source.fixed,images=fixed.scope;
-   const current=await scenePlan(fixed,scene,signal);
+   const current={fixed,scene};
    let latest=await readScene(current,signal);
    if(!latest){
-    if(localStorage.getItem(marker+"plan")||localStorage.getItem(marker+"confirm")||run)throw new SceneIssue(uncertain);
+    if(localStorage.getItem(marker+"confirm")||run)throw new SceneIssue(uncertain);
+    if(localStorage.getItem(marker+"plan")&&!continueOriginal){
+     setResume("plan");throw new SceneIssue("尚未查到原方案。可按原图和原方案继续准备。");
+    }
     if(action!=="prepare"){setData(undefined);return}
-    saveOnce("plan",scene.planKey);
-    const prepared=await imageSetRequest(images,"prepare",imageSetRunSchema,{requestKey:scene.planKey,body:current.body,signal});
-    verifyScene(prepared,current);
+    const live=await scenePlan(fixed,scene,signal);
+    saveOnce("plan",JSON.stringify(live.body));
+    const prepared=await imageSetRequest(images,"prepare",imageSetRunSchema,{requestKey:scene.planKey,body:live.body,signal});
+    verifyScene(prepared,current,live);
     latest=await readScene(current,signal);
     if(!latest||latest.runId!==prepared.runId||latest.planDigest!==prepared.planDigest)throw new SceneIssue(uncertain);
    }
    if(action!=="read"&&action!=="prepare"&&(!run||run.runId!==latest.runId||run.planDigest!==latest.planDigest||
      run.planRevision!==latest.planRevision||run.quoteDigest!==latest.quoteDigest||run.resultDigest!==latest.resultDigest))
     throw new SceneIssue("补图状态已变化，请查看原进度后再核对。");
-   if(action==="confirm"&&latest.status==="awaiting_plan_approval"&&!latest.generationAdmitted&&!latest.confirmationActionId&&latest.generationAllowed&&!latest.pendingCommand){
-    saveOnce("confirm",scene.confirmKey);
-    await imageSetRequest(images,"confirm",imageSetAcceptedSchema,{runId:latest.runId,body:{actionId:scene.confirmKey,
-     planRevision:latest.planRevision,planDigest:latest.planDigest,quoteDigest:latest.quoteDigest},signal});
+   const resumeStart=continueOriginal&&resume==="confirm"&&latest.status==="executing"&&latest.generationAdmitted;
+   if(action==="confirm"&&(resumeStart||latest.status==="awaiting_plan_approval"&&!latest.generationAdmitted&&!latest.confirmationActionId)&&latest.generationAllowed&&!latest.pendingCommand){
+    verifyScene(latest,current,await scenePlan(fixed,scene,signal));
+    const body={actionId:scene.confirmKey,planRevision:latest.planRevision,planDigest:latest.planDigest,quoteDigest:latest.quoteDigest};
+    saveOnce("confirm",JSON.stringify(body));
+    await imageSetRequest(images,"confirm",imageSetAcceptedSchema,{runId:latest.runId,body,signal});
+    localStorage.setItem(marker+"received",scene.confirmKey);
     latest=await readScene(current,signal);
     if(!latest)throw new SceneIssue(uncertain);
    }
-   if(localStorage.getItem(marker+"confirm")&&!latest.generationAdmitted)throw new SceneIssue(uncertain);
+   const unobserved=latest.status==="executing"&&localStorage.getItem(marker+"received")!==scene.confirmKey;
+   if(localStorage.getItem(marker+"confirm")&&(!latest.generationAdmitted||unobserved)){
+    if((unobserved||latest.status==="awaiting_plan_approval")&&latest.generationAllowed&&!latest.pendingCommand){
+     setData({run:latest});setResume("confirm");
+    }
+    throw new SceneIssue(uncertain);
+   }
    if(!latest.generationAdmitted&&latest.status==="awaiting_plan_approval"&&(!latest.generationAllowed||latest.pendingCommand))
     throw new SceneIssue("图片智能体当前无法启动这次生成，请核对原任务状态。");
-   const state:State={plan:current,run:latest};
+   const state:State={run:latest};
    if(action==="preview"){
     const selection=await sceneSelection(current,latest,signal);
     const preview=await imageSetRequest(images,"preview",imageSetPreviewSchema,{runId:latest.runId,body:selection,signal});
-    if(preview.assets.length!==1||preview.assets[0].id!==selection.choices[0].asset_id)throw new SceneIssue(uncertain);
+    exactSceneAsset(latest,preview.assets);
     state.preview={...selection,selectionDigest:preview.digest};
    }
    if(action==="approve"&&data?.preview?.selectionDigest){
@@ -100,7 +122,17 @@ function SceneSession({scope,scene,itemId}:Props){
    }
    const digest=localStorage.getItem(marker+"approve");
    if(digest||latest.status==="completed"){
-    state.approved=await approvedScene(current,latest,digest,signal);
+    try{state.approved=await approvedScene(current,latest,digest,signal)}
+    catch(error){
+     if(error instanceof ImageSetError&&error.status===409&&error.code==="IMAGE_ASSETS_NOT_READY"&&digest&&latest.approvalAvailable){
+      const selection=await sceneSelection(current,latest,signal);
+      const preview=await imageSetRequest(images,"preview",imageSetPreviewSchema,{runId:latest.runId,body:selection,signal});
+      if(preview.digest!==digest)throw new SceneIssue(uncertain);
+      exactSceneAsset(latest,preview.assets);
+      setData({...state,preview:{...selection,selectionDigest:digest}});setResume("approve");
+     }
+     throw error;
+    }
    }
    if(!signal.aborted)setData(state);
   }catch(e){
@@ -144,10 +176,11 @@ function SceneSession({scope,scene,itemId}:Props){
    data?.approved?<p role="status">场景图已保存为这件商品的正式素材。商品原图未改动。</p>:
    !run?<p className="text-xs text-muted-foreground">先固定这件商品的原图并准备方案，确认后才开始生成。</p>:
    waiting?<p role="status">正在生成 1 张场景图，完成后会显示在这里。</p>:
-   run.status==="awaiting_plan_approval"?<p>生成 1 张 {plan?.option.resolution} 场景图，不加文字。将原图发送至企业 OpenAI，按企业账户用量计费。</p>:
+   run.status==="awaiting_plan_approval"?<p>生成 1 张 {slot?.recipe.Quote.Resolution} 场景图，不加文字。将原图发送至企业 OpenAI，按企业账户用量计费。</p>:
    canChoose?<p>{data?.preview?"确认后仅将这张场景图存为正式素材，商品原图保留。":"请检查外观、颜色和细节。未采用的补图不会加入正式素材。"}</p>:
    <p role="status">这次补图尚未得到可采用的结果。原图已保留，请核对原任务。</p>}
   <div className="flex flex-wrap gap-2">
+   {resume&&<Button disabled={busy} size="sm" onClick={()=>void step(resume==="approve"?"approve":resume==="confirm"?"confirm":"prepare",true)}>{resume==="approve"?"继续原图片保存":resume==="confirm"?"继续原生成确认":"继续原补图准备"}</Button>}
    {ownPending&&<Button variant="outline" size="sm" disabled={busy||transfer.busy} onClick={transfer.verify}>核实原商品操作</Button>}
    {problem||waiting||run&&!canChoose&&!data?.approved&&run.status!=="awaiting_plan_approval"?
     <Button size="sm" variant="outline" disabled={busy} onClick={()=>void step("read")}>查看原进度</Button>:

@@ -14,12 +14,12 @@ import {specificationSignature} from "../collections/own-product-model";
 import {ProductAnswer,variantName,type Question} from "./chat-product-answer";
 import {activeRows,emptyProduct,missingFields,showSummary,summaryFields,summarySave} from "./chat-product-notes";
 
-type Props={recoverMedia?:boolean;scope:AIScope;message:string;proposal?:ProposalCard;busy:boolean;staged?:StagedPhotos;
+type Props={skipPics:boolean;setSkipPics:(v:boolean)=>void;recoverMedia?:boolean;scope:AIScope;message:string;proposal?:ProposalCard;busy:boolean;staged?:StagedPhotos;
  mediaKey:string;save:(body:OwnIntakeBody)=>void};
 type Product=DraftCopy["form"];
 const money=(v:string)=>Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:20,useGrouping:false});
 
-export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,staged,mediaKey,save}:Props){
+export function ChatProductSummary({skipPics,setSkipPics,scope,message,proposal,busy,recoverMedia,staged,mediaKey,save}:Props){
  const [opened]=useState(()=>openProposal(proposal,mediaKey));
  const [form,setForm]=useState(()=>opened?.copy?.form??emptyProduct());
  const [media,setMedia]=useState(()=>opened?.copy?.input.photos??[]);
@@ -44,7 +44,6 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
  const result=draft.proposal?.result;
  const scene=result?.scene;
  const scenePhoto=scene&&copy.input.photos.find(p=>p.hash===scene.id);
- const [skipPics,setSkipPics]=useState(false);
  const adopted=!!draft.adopted?.length;
  const waiting=!!draft.request&&!result&&!draft.outcome;
  // Only preview the whole proposal on an untouched input. An edit made after
@@ -54,6 +53,7 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
   try{return mergeProposal(draft.copy,result,summaryFields(result))}catch{return null}
  },[draft,result,adopted,dirty,changed]);
  const product=preview||form;
+ const suggestPictures=!changed&&!!(scenePhoto&&product.commonImages.includes(scenePhoto.url)||result?.gaps?.length);
  const rows=activeRows(product);
  const photos=product.images;
  const gaps=photos.filter(url=>!product.commonImages.includes(url)&&!rows.some(r=>r.images.includes(url)));
@@ -163,7 +163,7 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
    {editable&&!rows.length&&<button type="button" className="w-fit text-xs text-muted-foreground hover:underline" disabled={locked||!!edit} onClick={()=>setEdit({name:"price",row:0})}>添加售价与库存</button>}
 
   </>}
-  {!changed&&((scene&&scenePhoto&&product.commonImages.includes(scenePhoto.url))||!!result?.gaps?.length)&&
+  {suggestPictures&&
    <aside aria-label="补图建议" className="space-y-1.5 rounded-xl border bg-muted/30 px-3 py-2">
     {skipPics?<button type="button" className="text-xs text-muted-foreground hover:underline" onClick={()=>setSkipPics(false)}>沿用现有图片 · 查看补图建议</button>:<>
      <h4 className="font-medium">补图建议</h4>
@@ -173,6 +173,7 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
      </>}
      {result?.gaps?.map((g,i)=><p key={i}>建议实拍 · {g.value}</p>)}
      <div className="flex flex-wrap gap-2">
+     {proposal&&!showNotes&&<Button type="button" size="sm" variant="outline" disabled={locked} onClick={()=>setExpanded(true)}>我来补图</Button>}
      <Button type="button" size="sm" variant="ghost" onClick={()=>setSkipPics(true)}>沿用现有图片</Button>
      </div>
     </>}
@@ -213,7 +214,7 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
     <Button size="sm" variant="ghost" disabled={locked} onClick={()=>setChoosing(!choosing)}>{choosing?"返回整份预览":"选择部分内容"}</Button>
    </>}
    {editable&&<Button disabled={locked||!!question||!!gaps.length||!photos.length||stale||draft.referencesPending} onClick={()=>void confirm()}>保存到我的数据</Button>}
-   {proposal&&!showNotes&&<Button type="button" size="sm" variant="ghost" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</Button>}
+   {proposal&&(!suggestPictures||skipPics)&&!showNotes&&<Button type="button" size="sm" variant="ghost" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</Button>}
    {expanded&&preview&&<Button type="button" size="sm" variant="ghost" disabled={locked} onClick={()=>setExpanded(false)}>收起补充资料</Button>}
    {editable&&!question&&!!rows.length&&<span className="text-xs text-muted-foreground">点名称或数值可修改</span>}
    {!preview&&(!result||changed||draft.referencesPending)&&!waiting&&session.actions}

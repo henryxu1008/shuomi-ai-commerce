@@ -24,15 +24,15 @@ const fixed={id:contextId,preparationId,collectionItemId:itemId,collectionRevisi
 const route={BindingID:"a".repeat(64),RevisionID:"b".repeat(64)};
 const option={provider:"openai",channelName:"Company",model:"gpt-image-2.5-flare-2026-09-08",route,unitVersion:"provider-image-count-v1",resolution:"1024x1024",quality:"auto",points:"0"};
 const sha="b".repeat(64),digest="c".repeat(64),assetId=id(),slotId="generic-product-scene";
-const asset={id:assetId,run_id:runId,plan_revision:1,slot_id:slotId,role:"scene",url:"https://media.example.org/generated.png"};
+const asset={id:"selected-"+sha,presentation:{group:"carousel",order:1},run_id:runId,plan_revision:1,slot_id:slotId,role:"gallery",url:"https://media.example.org/generated.png"};
 const template={templateId,agentId:"product.image.agent",lifecycle:"ACTIVE",revision:"1",version:"1",schemaVersion:"image-config-v1",name:"Scene",targetPlatform:"product",createdAt:"2026-10-12T00:00:00Z",image:genericImagePresets[1].image};
-let prepared=false,confirmed=false,approved=false,lose=false,other=false,hasAssets=false,wrongApproval=false;
+let unobserved=false,lostApproval=false,beforeSend=false,prepared=false,confirmed=false,approved=false,lose=false,other=false,hasAssets=false,wrongApproval=false;
 let items=[template],posts:string[]=[];
 function run(){
- return {runId,status:confirmed?"awaiting_final_approval":"awaiting_plan_approval",generationAdmitted:confirmed,
+ return {runId,status:unobserved&&confirmed?"executing":confirmed?"awaiting_final_approval":"awaiting_plan_approval",generationAdmitted:confirmed,
   confirmationActionId:confirmed?(other?id():scene.confirmKey):"",executionModeAvailable:true,generationAllowed:true,executionMode:"default",modeRevision:"0",
   modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:runId,Digest:sha},unitVersion:option.unitVersion,template:{templateId,revision:"1"},
-  planRevision:1,planDigest:sha,quoteDigest:digest,images:1,points:"0",settledPoints:"0",resultDigest:confirmed?sha:"",
+  memberTemplate:template.image,planRevision:1,planDigest:sha,quoteDigest:digest,images:1,points:"0",settledPoints:"0",resultDigest:confirmed?sha:"",
   approvalAvailable:confirmed,candidateSelectionAvailable:confirmed,regenerationAvailable:false,
   plan:{Source:source,Target:{Platform:"product",StoreID:"",Site:"",CategoryID:0},PerSlotReferences:true,Route:route,Text:{PolicyVersion:"image-reviewed-text-v1",Mode:"none",Language:"zh"}},
   slots:[{slotId,status:confirmed?"accepted":"pending",attempt:confirmed?1:0,errorCode:"",recipe:{Purpose:"usage_scene",Background:"room",Language:"zh",
@@ -43,7 +43,7 @@ function run(){
 function respond(data:unknown,status=200){return new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json"}})}
 beforeEach(()=>{
  vi.clearAllMocks();localStorage.clear();
- prepared=confirmed=approved=lose=other=hasAssets=wrongApproval=false;posts=[];
+ lostApproval=unobserved=beforeSend=prepared=confirmed=approved=lose=other=hasAssets=wrongApproval=false;posts=[];
  items=[{...template,templateId:id(),image:genericImagePresets[0].image} as unknown as typeof template,template];
  f.item.mockResolvedValue({item,product:{images:[{url:scene.image}]}});f.batch.mockResolvedValue({id:batchId,revision:1,supplyTransferSupported:true});
  f.receipt.mockResolvedValue({preparation:{id:preparationId,sourceBatchId:batchId,count:1,sourceRevision:1}});
@@ -65,12 +65,12 @@ beforeEach(()=>{
     prepared=true;return respond(run(),201);
    case "confirm":
     if(body.actionId!==scene.confirmKey||body.planDigest!==sha)return respond({},409);
-    confirmed=true;if(lose)throw Error("lost");
+    if(beforeSend)throw Error("before send");confirmed=true;if(lose)throw Error("lost");
     return respond({runId,status:"accepted"},202);
    case "inventory":return respond({target:{head:{action_id:"",payload_hash:""},approval_action_id:hasAssets?id():"",assets:hasAssets?[asset]:[]},generic:null});
    case "preview":return respond({digest,head:{action_id:"",payload_hash:""},assets:[asset]});
-   case "approve":approved=true;return respond({runId,status:"accepted"},202);
-   case scene.approvalKey:if(approved)return respond({actionId:scene.approvalKey,selectionDigest:wrongApproval?sha:digest,assets:[asset]});
+   case "approve":if(lostApproval)throw Error();approved=true;return respond({runId,status:"accepted"},202);
+   case scene.approvalKey:if(!approved)return respond({code:"IMAGE_ASSETS_NOT_READY"},409);if(approved)return respond({actionId:scene.approvalKey,selectionDigest:wrongApproval?sha:digest,assets:[asset]});
   }
   throw Error("unexpected request "+path);
  }));
@@ -86,7 +86,7 @@ it("pins a single source, uses the exact scene preset and one human confirmation
  expect(posts).toEqual(["prepare"]);
  await click("确认生成场景图");await screen.findByAltText("生成的使用场景图");
  expect(posts).toEqual(["prepare","confirm"]);
- page.unmount();open();await screen.findByAltText("生成的使用场景图");
+ page.unmount();items=[];open();await screen.findByAltText("生成的使用场景图");
  expect(posts).toEqual(["prepare","confirm"]);
  await click("选用这张图");await click("确认保存场景图");await screen.findByText("已采用场景图");
  expect(posts).toEqual(["prepare","confirm","preview","approve"]);
@@ -102,7 +102,7 @@ it("rejects another confirmation and a changed source",async()=>{
 });
 it("never uses a white preset for a scene or starts with a changed member",async()=>{
  items=items.slice(0,1);render(<ChatSceneCard {...props} member="other"/>);expect(f.item).not.toHaveBeenCalled();
- open();await screen.findByRole("alert");expect(posts).toEqual([]);
+ open();await click("准备补图方案");await screen.findByRole("alert");expect(posts).toEqual([]);
 });
 it("refuses to replace existing assets or accept another selection receipt",async()=>{
  prepared=confirmed=hasAssets=true;open();await click("选用这张图");await screen.findByRole("alert");expect(posts).toEqual([]);
@@ -111,4 +111,22 @@ it("refuses to replace existing assets or accept another selection receipt",asyn
 it("fails closed before any write on unavailable browser storage",async()=>{
  vi.spyOn(Storage.prototype,"setItem").mockImplementation(()=>{throw Error()});open();await click("准备补图方案");await screen.findByRole("alert");
  expect(posts).toEqual([]);expect(f.execute).not.toHaveBeenCalled();
+});
+
+it("only explicitly continues the exact frozen confirmation after an interruption",async()=>{
+ prepared=beforeSend=true;open();await click("确认生成场景图");await screen.findByRole("alert");
+ await click("查看原进度");await screen.findByRole("button",{name:"继续原生成确认"});expect(posts).toEqual(["confirm"]);
+ beforeSend=false;await click("继续原生成确认");await screen.findByAltText("生成的使用场景图");
+ expect(posts).toEqual(["confirm","confirm"]);
+});
+
+it("does not mistake admission for a workflow receipt or retry approval silently",async()=>{
+ prepared=unobserved=lose=true;open();await click("确认生成场景图");await screen.findByRole("alert");
+ await click("查看原进度");await screen.findByRole("button",{name:"继续原生成确认"});
+ expect(posts).toEqual(["confirm"]);
+ lose=false;await click("继续原生成确认");await screen.findByText(/正在生成 1 张/);
+ unobserved=false;await click("查看原进度");await click("选用这张图");lostApproval=true;await click("确认保存场景图");await screen.findByRole("alert");
+ await click("查看原进度");await screen.findByRole("button",{name:"继续原图片保存"});
+ expect(posts.filter(p=>p==="approve")).toHaveLength(1);
+ lostApproval=false;await click("继续原图片保存");await screen.findByText("已采用场景图");
 });

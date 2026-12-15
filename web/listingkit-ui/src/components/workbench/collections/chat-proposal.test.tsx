@@ -18,7 +18,7 @@ const base:DraftView={available:true,canAnalyze:true,revision:1,copy:{
  form:{title:"已有标题",brand:"",description:"",attributes:[],mode:"single",specs:[],single:newVariantRow(),rows:[],images:[photo.url],commonImages:[photo.url],removed:[],generated:"",bulk:{prefix:"",currency:"",price:"",stock:""}}
 }};
 const opts={message:"m",member:"member",path:"chat/conversations/c/own-product-intakes/m",draft:base};
-const chat={proposal:opts,busy:false,mediaKey:"demo",save:vi.fn()};
+const chat={skipPics:false,setSkipPics:vi.fn(),proposal:opts,busy:false,mediaKey:"demo",save:vi.fn()};
 it("stops after synchronization when the new revision is not ready for analysis",async()=>{
  send.mockImplementation(async({body,key})=>({state:"editing",messageId:"m",draft:{...base,lastAction:key,revision:2,available:true,canAnalyze:false,copy:{...base.copy!,input:body.input,form:body.form}}}));
  render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft:{...base,canAnalyze:true}}}}/>);
