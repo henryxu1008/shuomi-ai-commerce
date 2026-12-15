@@ -17,7 +17,7 @@ const afterApplyText = "CURRENT_COPY_ONLY. Shorten the saved wording."
 
 // Read the public task, reselect the published product, and send a new
 // instruction through the ordinary Chat handlers, just as a user would.
-func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbench.Scope, chat, taskPath string, original aiworkbench.TaskSelection, route string, count int) aiworkbench.Subject {
+func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbench.Scope, chat, taskPath string, original aiworkbench.TaskSelection, route string, count int, grants ...*titleGrants) aiworkbench.Subject {
 	t.Helper()
 	call := func(method, path, key, body string) []byte {
 		t.Helper()
@@ -157,17 +157,21 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 		require.Equal(t, after[1], summary.RevisedSellingPoint)
 		var page struct {
 			ContentReviewLinks []struct {
-				ReviewID string
-				Summary  struct {
+				ReviewID, AssistantMessageID string
+				Summary                      struct {
 					VersionChange *struct{ Before, After aiworkbench.Subject }
 				}
 			}
 		}
 		require.NoError(t, json.Unmarshal(call("GET", chat+"?limit=50", "", ""), &page))
 		changes := map[string][2]aiworkbench.Subject{}
+		var assistant string
 		for _, link := range page.ContentReviewLinks {
 			if v := link.Summary.VersionChange; v != nil {
 				changes[link.ReviewID] = [2]aiworkbench.Subject{v.Before, v.After}
+				if link.ReviewID == submitted.Task.ReviewID {
+					assistant = link.AssistantMessageID
+				}
 			}
 		}
 		expected := projection.Subject
@@ -175,6 +179,9 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 		expected.PublicationID = result.Receipt.PublicationID
 		require.Equal(t, [2]aiworkbench.Subject{original.Subject, projection.Subject}, changes[task.ReviewID])
 		require.Equal(t, [2]aiworkbench.Subject{projection.Subject, expected}, changes[submitted.Task.ReviewID])
+		if len(grants) == 1 {
+			exerciseRestoredPoint(t, server, owner, chat, assistant, submitted.Task.ID, result, grants[0])
+		}
 	}
 	if route == "direct" && original.Parameters.TargetLanguage == "de-DE" && original.Parameters.Title && original.Parameters.Description {
 		narrow := next

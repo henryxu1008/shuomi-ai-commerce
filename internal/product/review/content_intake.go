@@ -104,7 +104,11 @@ func validateContentPatch(ctx context.Context, base catalog.PublishedSnapshot, s
 		return ErrConflict
 	}
 	in := CandidateInput{ContentSelection: r.Content.Selection, Execution: r.Execution, Base: r.Input, PublicationID: r.BasePublicationID, PolicyVersion: r.Policy, Candidate: reviewproposal.Candidate{Changes: r.Original.Changes}}
-	if _, err := validateIntakeProposal(ctx, base.Snapshot, source, in); err != nil {
+	if r.Restoration != nil {
+		if _, err := validateContentProposal(ctx, base.Snapshot, source, r.Content.Selection, in.Candidate); err != nil {
+			return err
+		}
+	} else if _, err := validateIntakeProposal(ctx, base.Snapshot, source, in); err != nil {
 		return err
 	}
 	_, err = applyContentPatch(base.Snapshot, r.Content.Selection, contentChanges(r.Content.After))

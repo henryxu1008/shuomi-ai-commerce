@@ -125,9 +125,16 @@ func (p *ContentPayload) valid(revision uint64, state string, native bool) bool 
 
 func (r Record) validContentRecord() bool {
 	if r.Policy != reviewproposal.ContentPolicyVersion {
-		return r.Content == nil && (r.Execution == nil || r.Execution.ContentSelection.Absent())
+		return r.Restoration == nil && r.Content == nil && (r.Execution == nil || r.Execution.ContentSelection.Absent())
 	}
-	if !r.Content.valid(r.Revision, r.State, r.PolicyAdoption != nil) || r.Execution == nil || r.Execution.ContentSelection != r.Content.Selection || len(r.History) != 0 || r.Before != "" || r.Title != "" || r.Execution.Scope.OrganizationID != r.Org || r.Execution.Scope.ActorID != r.Owner || r.Execution.Binding.ProductKey != r.Input.ProductKey || r.Execution.Binding.CatalogVersion != strconv.FormatUint(r.Input.BaseVersion, 10) || r.Execution.Binding.PublicationID != r.BasePublicationID {
+	if !r.Content.valid(r.Revision, r.State, r.PolicyAdoption != nil) || len(r.History) != 0 || r.Before != "" || r.Title != "" {
+		return false
+	}
+	if src := r.Restoration; src != nil {
+		if r.Execution != nil || r.PolicyAdoption != nil || r.ContextProvenance != nil || !src.valid(r.ID, r.Owner, r.Input, r.Content.Selection) || src.Origin.Scope.OrganizationID != r.Org || src.Source.PublicationID != r.BasePublicationID {
+			return false
+		}
+	} else if r.Execution == nil || r.Execution.ContentSelection != r.Content.Selection || r.Execution.Scope.OrganizationID != r.Org || r.Execution.Scope.ActorID != r.Owner || r.Execution.Binding.ProductKey != r.Input.ProductKey || r.Execution.Binding.CatalogVersion != strconv.FormatUint(r.Input.BaseVersion, 10) || r.Execution.Binding.PublicationID != r.BasePublicationID {
 		return false
 	}
 	original, err := originalContentValues(r)
@@ -146,9 +153,15 @@ func (r Record) validContentRecord() bool {
 
 func (v View) validContentView() bool {
 	if v.Policy != reviewproposal.ContentPolicyVersion {
-		return v.Content == nil && (v.Execution == nil || v.Execution.ContentSelection.Absent())
+		return v.Restoration == nil && v.Content == nil && (v.Execution == nil || v.Execution.ContentSelection.Absent())
 	}
-	if !v.Content.valid(v.Revision, v.State, v.PolicyAdoption != nil) || v.Execution == nil || v.Execution.ContentSelection != v.Content.Selection || len(v.History) != 0 || v.Before != "" || v.Title != "" || v.OriginalTitle != "" || v.Execution.Scope.ActorID != v.Owner || v.Execution.Binding.ProductKey != v.Input.ProductKey || v.Execution.Binding.CatalogVersion != strconv.FormatUint(v.Input.BaseVersion, 10) {
+	if !v.Content.valid(v.Revision, v.State, v.PolicyAdoption != nil) || len(v.History) != 0 || v.Before != "" || v.Title != "" || v.OriginalTitle != "" {
+		return false
+	}
+	if src := v.Restoration; src != nil {
+		return v.Execution == nil && v.PolicyAdoption == nil && v.ContextProvenance == nil && src.valid(v.ID, v.Owner, v.Input, v.Content.Selection)
+	}
+	if v.Execution == nil || v.Execution.ContentSelection != v.Content.Selection || v.Execution.Scope.ActorID != v.Owner || v.Execution.Binding.ProductKey != v.Input.ProductKey || v.Execution.Binding.CatalogVersion != strconv.FormatUint(v.Input.BaseVersion, 10) {
 		return false
 	}
 	return v.PolicyAdoption == nil || v.PolicyAdoption.ActionVersion == ContentPolicyAdoptionVersion && len(v.Content.Decisions) == 0

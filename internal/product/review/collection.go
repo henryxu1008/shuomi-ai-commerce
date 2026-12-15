@@ -64,7 +64,7 @@ func (s *Service) List(ctx context.Context, request PageRequest) (Page, error) {
 	}
 	if request.Cursor != nil {
 		anchor, e := s.store.Read(ctx, scope, request.Cursor.ID)
-		if e != nil || s.authorizeWorkbench(ctx, anchor.Execution) != nil {
+		if e != nil || s.authorizeWorkbench(ctx, accessExecution(anchor.Execution, anchor.Restoration)) != nil {
 			return Page{}, ErrInvalid
 		}
 	}
@@ -96,7 +96,7 @@ func CollectionItemForPersistence(record Record) (CollectionItem, error) {
 	if record.State != "pending" && record.State != "accepted" {
 		return CollectionItem{}, ErrUnavailable
 	}
-	item := CollectionItem{ID: record.ID, Execution: record.Execution, ProductKey: record.Input.ProductKey, BaseVersion: record.Input.BaseVersion, Revision: record.Revision, State: record.State}
+	item := CollectionItem{ID: record.ID, Execution: accessExecution(record.Execution, record.Restoration), ProductKey: record.Input.ProductKey, BaseVersion: record.Input.BaseVersion, Revision: record.Revision, State: record.State}
 	if record.Content != nil {
 		item.ContentSelection = record.Content.Selection
 	}

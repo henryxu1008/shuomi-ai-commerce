@@ -337,7 +337,7 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 	if scenario == "2" || scenario == "5" {
 		var original workbenchMessageBody
 		require.NoError(t, json.Unmarshal(message, &original))
-		exerciseAppliedCopy(t, server, owner, chatPath, taskPath, *original.TaskSelection, "native", count)
+		exerciseAppliedCopy(t, server, owner, chatPath, taskPath, *original.TaskSelection, "native", count, grants)
 		require.Equal(t, baselineCalls+2, calls.Load())
 		require.Equal(t, baselinePlans, planningCalls.Load())
 	}

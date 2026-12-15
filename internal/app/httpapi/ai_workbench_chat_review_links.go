@@ -29,6 +29,10 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 			assistantIDs = append(assistantIDs, message.ID)
 		}
 	}
+	return a.chatReviewLinksForAssistantIDs(ctx, scope, conversation, assistantIDs)
+}
+
+func (a *aiWorkbenchApplication) chatReviewLinksForAssistantIDs(ctx context.Context, scope aiworkbench.Scope, conversation string, assistantIDs []string) map[string][]chatContentResult {
 	if a.agent == nil || len(assistantIDs) == 0 {
 		return nil
 	}

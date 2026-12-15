@@ -54,6 +54,7 @@ type productReviewReceiptDTO struct {
 }
 
 type productReviewViewDTO struct {
+	RestoredFrom         *review.PointSource         `json:"restored_from,omitempty"`
 	ExecutionMode        *productReviewModeDTO       `json:"execution_mode,omitempty"`
 	SellingPointPosition int                         `json:"selling_point_position,omitempty"`
 	Content              *review.ContentPayload      `json:"content,omitempty"`
@@ -118,6 +119,9 @@ func marshalProductReviewProjection(view review.View, projection *productKnowled
 		Quality:        productReviewQualityDTO{Overall: view.Quality.Overall, EvidenceCoverage: view.Quality.EvidenceCoverage, RequiredFieldCoverage: view.Quality.RequiredFieldCoverage},
 		Unresolved:     unresolved,
 		Decisions:      decisions,
+	}
+	if view.Restoration != nil {
+		dto.RestoredFrom = &view.Restoration.Source
 	}
 	if mode != nil && view.Execution != nil && mode.Snapshot == view.Execution.Mode {
 		dto.ExecutionMode = mode

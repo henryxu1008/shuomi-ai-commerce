@@ -63,6 +63,7 @@ type Receipt struct {
 	At             time.Time `json:"at"`
 }
 type Record struct {
+	Restoration                                     *Restoration          `json:",omitempty"`
 	Content                                         *ContentPayload       `json:",omitempty"`
 	Execution                                       *ExecutionProvenance  `json:",omitempty"`
 	PolicyAdoption                                  *PolicyProvenance     `json:",omitempty"`
@@ -78,6 +79,7 @@ type Record struct {
 
 // View intentionally excludes provider metadata, complete Product and raw output.
 type View struct {
+	Restoration       *Restoration                `json:"restoration,omitempty"`
 	Content           *ContentPayload             `json:"content,omitempty"`
 	Execution         *ExecutionProvenance        `json:"execution,omitempty"`
 	PolicyAdoption    *PolicyProvenance           `json:"policy_adoption,omitempty"`
@@ -107,6 +109,10 @@ type Evidence struct {
 
 func (r Record) View() View {
 	v := View{ID: r.ID, Owner: r.Owner, Input: r.Input, Before: r.Before, Title: r.Title, Policy: r.Policy, State: r.State, Revision: r.Revision, Quality: r.Original.Quality, History: r.History, Receipt: r.Receipt}
+	if r.Restoration != nil {
+		value := *r.Restoration
+		v.Restoration = &value
+	}
 	v.Content = r.Content.clone()
 	v.ContextProvenance = r.ContextProvenance.clone()
 	if r.Execution != nil {

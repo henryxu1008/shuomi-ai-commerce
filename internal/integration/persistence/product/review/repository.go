@@ -306,3 +306,18 @@ func (t *transaction) Complete(v review.View) error {
 func (t *transaction) Publisher() *catalog.Publisher                { return t.publisher }
 func (t *transaction) Reader() catalog.VersionedSnapshotReader      { return t.reader }
 func (t *transaction) SourceReader() review.SourcePublicationReader { return t.source }
+
+func (t *transaction) LockCurrentProduct(ctx context.Context, id catalog.SnapshotIdentity, pub string) (catalog.PublishedSnapshot, error) {
+	reader, ok := t.reader.(catalog.SnapshotReader)
+	if !ok {
+		return catalog.PublishedSnapshot{}, review.ErrUnavailable
+	}
+	exists, err := catalogstore.LockPublicationSlot(ctx, t.db, id, pub)
+	if err != nil {
+		return catalog.PublishedSnapshot{}, err
+	}
+	if !exists {
+		return catalog.PublishedSnapshot{}, review.ErrConflict
+	}
+	return reader.GetCurrentSnapshot(ctx, id)
+}
