@@ -110,6 +110,22 @@ const protectedTaskFields = new Set([
   "id","kind","createdAt","title","goalSummary","conversationId","proposalId","projectionAvailable",
   "canStart","canReconcile","canResume","canReview","productDetailsAvailable","historyUnavailable",
 ]);
+const contentStage = z.strictObject({
+  parameters:contentSelectionSchema,
+  state:z.enum(["RUNNING","WAITING_CONFIRMATION","PAUSED","ERROR","COMPLETED"]),
+  reason:z.string().max(128).optional(),
+});
+const excerpt = z.string().min(1).max(193);
+const reviewedContent = contentStage.extend({
+  reviewState:z.enum(["pending","accepted","applied","rejected"]),
+  title:excerpt.optional(), description:excerpt.optional(),
+  firstSellingPoint:excerpt.optional(), sellingPointsCount:z.number().int().positive().optional(),
+}).refine(s=>!!s.parameters.title===!!s.title && !!s.parameters.description===!!s.description &&
+  !!s.parameters.sellingPoints===!!s.firstSellingPoint && !!s.firstSellingPoint===!!s.sellingPointsCount &&
+  !s.parameters.seoKeywords && (s.reviewState==="applied" || s.reviewState==="rejected" ? s.state==="COMPLETED" : s.state==="WAITING_CONFIRMATION"));
+const contentLink = z.strictObject({assistantMessageId:id,proposalId:id,taskId:id});
+export type ChatContentSummary = z.infer<typeof contentStage> | z.infer<typeof reviewedContent>;
+
 const task = z.object({
   historyUnavailable:z.literal(true).optional(),
   estimatedUsage: estimatedUsage.optional(),
@@ -442,8 +458,9 @@ export const aiResponseSchemas = {
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
     "conversation-read": z.object({ conversation, plainReplyAvailable:z.boolean().optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
-      contentSubmissionLinks: z.array(z.strictObject({assistantMessageId:id,proposalId:id,taskId:id})).max(50).optional(),
-      contentReviewLinks: z.array(z.strictObject({assistantMessageId:id,proposalId:id,taskId:id,reviewId:id})).max(50).optional(),
+      contentProgressLinks: z.array(contentLink.extend({summary:contentStage})).max(50).optional(),
+      contentSubmissionLinks: z.array(contentLink.extend({summary:contentStage.optional()})).max(50).optional(),
+      contentReviewLinks: z.array(contentLink.extend({reviewId:id,summary:reviewedContent.optional()})).max(50).optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
       directProductContentAvailable: z.literal(true).optional(),
       nativeSellingPointsAvailable: z.literal(true).optional(),

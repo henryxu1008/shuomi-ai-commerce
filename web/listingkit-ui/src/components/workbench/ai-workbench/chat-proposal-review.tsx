@@ -9,17 +9,18 @@ import {contentRevision, type ContentRevision} from "./content-return";
 import {resolveTaskSubject} from "./chat-task-selection";
 import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import {useTaskAction} from "./use-task-action";
-import type {AIWorkbenchTask} from "@/lib/contracts/ai-workbench";
+import {ChatContentStatus} from "./chat-content-status";
+import type {AIWorkbenchTask, ChatContentSummary} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel, sameContentSelection } from "@/lib/contracts/content-selection";
 import { ProposalSession, type AppliedOwnTitle } from "../task-center/review-session";
 import styles from "./chat-page.module.css";
 
 const noop = () => {};
 
-export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string; submission?: boolean };
+export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string; submission?: boolean; progress?:boolean; summary?:ChatContentSummary };
 type ReviewIdentity = { id: string; kind?: string; agentRunId?: string };
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, field, locked, recheckingHistory, outsidePage, historyReadAt, refreshHistory, onSelect, beginSelection, onChanged, onLocked, renderListingAction }: InlineSelection & {
+export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, field, locked, recheckingHistory, outsidePage, historyReadAt, refreshHistory, watchProgress, onSelect, beginSelection, onChanged, onLocked, renderListingAction }: InlineSelection & {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
   field?: "sellingPoints" | "description";
   locked: boolean;
@@ -27,6 +28,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   outsidePage: boolean;
   historyReadAt: number;
   refreshHistory: () => void;
+  watchProgress: boolean;
   onChanged?: (product:{itemId:string})=>void;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
   renderListingAction?: (anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) => ReactNode;
@@ -76,7 +78,14 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     else setHeldReview(undefined);
     setLocked(value);
   }
-  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>{submission ? "查看待送审文案" : field === "sellingPoints" ? "查看卖点建议" : field === "description" ? "查看描述建议" : "查看商品建议"}</Button>;
+  if (!opened || anchor.progress) {
+    const action = anchor.progress ? null : <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>{submission ? "查看待送审文案" : field === "sellingPoints" ? "查看卖点建议" : field === "description" ? "查看描述建议" : "查看商品建议"}</Button>;
+    if(!anchor.summary||recheckingHistory||locked||outsidePage)return action;
+    return <ChatContentStatus key={historyReadAt} summary={anchor.summary} submission={submission} taskId={taskId}
+      watch={watchProgress?{scope,conversationId,taskId,proposalId,refresh:refreshHistory}:undefined}>
+      {action}
+    </ChatContentStatus>;
+  }
   if (!heldReview && (taskQuery.isPending || taskQuery.isFetching)) return <p role="status">正在读取商品建议…</p>;
   if (submission && submittedReview) return <div role="status">已提交，正在核对原审核记录。
     {!recheckingHistory && <Button onClick={refreshHistory} variant="outline">重新读取会话</Button>}</div>;
@@ -91,13 +100,14 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   const checkingOriginalTask = !recheckingHistory && (outsidePage || heldReview) && taskUnverified;
   const retryOriginalTask = checkingOriginalTask && !taskQuery.isFetching && !liveSessionMatches;
   return <section aria-label="商品建议审核" className={styles.messageReview}>
-    {!outsidePage && <Button type="button" variant="ghost" disabled={locked} onClick={() => setOpened(false)}>收起商品建议</Button>}
+    {!outsidePage && <Button type="button" variant="ghost" disabled={locked} onClick={() => {setOpened(false);if(anchor.summary)refreshHistory()}}>收起商品建议</Button>}
     {checkingOriginalTask && <p role="status">{retryOriginalTask ? "暂时无法核对原任务。" : "正在重新核对原任务。"}</p>}
     {retryOriginalTask && <Button variant="outline" onClick={verifyOriginalTask}>重新读取原任务</Button>}
     <ProposalSession key={sessionReview.id} proposalId={sessionReview.id} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
       interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly}
       onLocked={setSessionLocked} onDenied={noop} onChanged={updated=>{
+        if(anchor.summary)refreshHistory();
         if(updated.state==="applied")void refetchTask();
         const subject=task?.taskSelection?.subject;
         if(subject?.kind==="own_product")onChanged?.({itemId:subject.id});

@@ -631,6 +631,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   }
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
   const [pending, setPending] = useState(false);
+  const [confirmingContent, setConfirmingContent] = useState<string>();
   const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
   const reviewLocked = Boolean(lockedReview);
   const setReviewLocked = useCallback((anchor: ChatReviewAnchor, locked: boolean) => {
@@ -809,17 +810,20 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     for (const page of detail.data?.pages ?? []) {
       if (page.scopeUnavailable || page.conversation.ID !== id) continue;
       const assistantIds = new Set(page.messages.filter(message => message.Author==="ASSISTANT" && message.ConversationID===id).map(message=>message.ID));
-      for (const link of [...page.contentReviewLinks ?? [], ...page.contentSubmissionLinks ?? []]) {
-        const {assistantMessageId:messageId, proposalId, taskId} = link;
-        const reviewId = "reviewId" in link && typeof link.reviewId === "string" ? link.reviewId : undefined;
+      const links = [
+        ...(page.contentReviewLinks??[]).map(link=>({...link,submission:false,progress:false})),
+        ...(page.contentSubmissionLinks??[]).map(link=>({...link,reviewId:undefined,submission:true,progress:false})),
+        ...(page.contentProgressLinks??[]).map(link=>({...link,reviewId:undefined,submission:false,progress:true})),
+      ];
+      for (const {assistantMessageId:messageId, proposalId, taskId, reviewId, submission, progress, summary} of links) {
         if (!assistantIds.has(messageId)) continue;
         claim(byProposal, proposalId, messageId);
         claim(byTask, taskId, messageId);
         if (reviewId) claim(byReview, reviewId, messageId);
         const group = reviewAnchors.get(messageId) ?? [];
-        group.push({messageId, proposalId, taskId, reviewId, submission:!reviewId});
+        group.push({messageId, proposalId, taskId, reviewId, submission, progress, summary});
         reviewAnchors.set(messageId, group);
-        if (group.length > 2 || group.some(entry=>entry.submission) && (group.length > 1 || !submitAllowed)) ambiguous.add(messageId);
+        if (group.length > 2 || group.length>1 && group.some(entry=>!entry.reviewId) || submission&&!submitAllowed) ambiguous.add(messageId);
       }
     }
     for (const message of ambiguous) reviewAnchors.delete(message);
@@ -830,6 +834,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       reviewAnchors.set(proposalSourceMessageId, [{messageId:proposalSourceMessageId, proposalId:activeProposal.id, taskId:activeProposal.confirmedTaskId}]);
     }
   }
+  const latestRunning = newest?.contentProgressLinks?.filter(link=>link.summary.state==="RUNNING" &&
+    reviewAnchors.get(link.assistantMessageId)?.some(item=>item.progress && item.taskId===link.taskId)).at(-1)?.taskId;
   const lockedReviewProjected = lockedReview && reviewAnchors.get(lockedReview.messageId)?.some(anchor =>
     anchor.taskId === lockedReview.taskId && anchor.proposalId === lockedReview.proposalId && anchor.reviewId === lockedReview.reviewId);
   if (lockedReview && !lockedReviewProjected) {
@@ -1336,7 +1342,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         return;
       }
     }
+    const inline = canOpenProductReview && !projectTask && !current?.businessScope?.trialQuoteOnly &&
+      activeProposal?.id===proposalId && !activeProposal.shortDescriptionPilot &&
+      activeProposal.kind==="product.content.localize" && activeProposal.taskSelection?.subject.kind==="own_product" &&
+      !activeProposal.taskSelection.parameters.seoKeywords && !current?.businessScope?.storeId && !activeProposal.selectedStoreName;
     setPending(true); setError(""); const controller = new AbortController(); abort.current = controller;
+    // Confirmation can execute synchronously. Look once for an actual task
+    // while awaiting its receipt, without sending another confirmation.
+    if(inline)setConfirmingContent(proposalId);
+    const check=inline?window.setTimeout(()=>{if(!controller.signal.aborted)void detail.refetch()},2500):undefined;
     try {
       const receipt = await requestAIWorkbench({ route: "confirm", method: "POST",
         path: `chat/conversations/${id}/proposals/${proposalId}/confirm`, scope, key, signal: controller.signal });
@@ -1345,6 +1359,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       setConfirmReceipts(completed);
       try { sessionStorage.setItem(confirmStorageKey(scope, id), JSON.stringify(completed)); } catch { /* receipt remains in the Workbench owner */ }
       if (projectTask) {setLastConfirmedTask({proposalId,taskId:receipt.task.id});await detail.refetch();}
+      else if(inline && receipt.task.proposalId===proposalId && receipt.task.conversationId===id)await detail.refetch();
       else router.push("/workbench/ai/tasks/"+receipt.task.id);
     } catch (cause) { if (!controller.signal.aborted) {
 
@@ -1371,7 +1386,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       }
       setError(errorText(cause));
     } }
-    finally { setPending(false); abort.current = null; }
+    finally { window.clearTimeout(check); setConfirmingContent(undefined); setPending(false); abort.current = null; }
   }
   async function change(property: { title?: string; favorite?: boolean; archived?: boolean }) {
     if (!current) return; setPending(true); setError("");
@@ -1382,11 +1397,19 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   }
 
   if (conversationProblem && !lockedReview) return conversationProblem;
-  const activeProposalCard = canDisplayConversation && current && activeProposal ? <ProposalCard proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
+  const planDetails = canDisplayConversation && current && activeProposal ? <ProposalCard confirming={confirmingContent===activeProposal.id} proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
       disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
       confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)}
       onConfirm={() => void confirm(activeProposal.id)} /> : null;
+  const hasInlineResult=activeProposal?.confirmedTaskId && proposalSourceMessageId &&
+    Array.from(reviewAnchors.values()).some(group=>group.some(entry=>entry.summary &&
+      entry.proposalId===activeProposal.id && entry.taskId===activeProposal.confirmedTaskId));
+  const activeProposalCard=hasInlineResult
+    ? <details key={activeProposal.id} className={styles.confirmedPlan}>
+        <summary>查看已确认的执行方案</summary>{planDetails}
+      </details>
+    : planDetails;
   const docked=canDisplayConversation&&current?.businessScope?.kind==="general"&&!current.Archived&&!current.businessScope.trialQuoteOnly&&
     canUse&&contentTasks&&(canPlan||plainAvailable||pendingPlain)&&!projectTask&&!showAuthoring&&!showGeneralAuthoring&&!usingTextSkill;
   const resourcesLocked=pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm;
@@ -1620,7 +1643,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         authorizationKey={authorizationKey} conversationId={id} anchor={review}
         field={reviews.length === 2 ? (index === 0 ? "sellingPoints" : "description") : undefined}
         locked={lockedReview?.taskId===review.taskId} onChanged={setChangedProduct} onLocked={setReviewLocked}
-        refreshHistory={()=>void detail.refetch()} beginSelection={beginSelection}
+        refreshHistory={refetchDetail} beginSelection={beginSelection}
+        watchProgress={review.taskId===latestRunning && !reviewLocked && !pending && !current?.Archived}
         onSelect={canRestoreRevision&&execution.permissions.includes("workbench.chat.use")?selectRevision:undefined}
         renderListingAction={renderListingAction}
         recheckingHistory={!canDisplayConversation || !historyProjectionFresh || detail.isFetching || Boolean(lockedReview && lockedReview.taskId!==review.taskId)}
@@ -1821,7 +1845,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   </div>;
 }
 
-function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, onConfirm }: { proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; onConfirm: () => void }) {
+function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, onConfirm }: { confirming:boolean; proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; onConfirm: () => void }) {
   const execution=useWorkbenchContext();
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
@@ -1850,7 +1874,7 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
         <dt>最高扣费</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></> : null}
       {projectTask && !proposal.usageOnly && !proposal.maximumMicropoints && proposal.maximumCostMicros !== undefined && proposal.currency && /^[A-Z]{3}$/.test(proposal.currency)
         ? <><dt>任务费用上限</dt><dd>{new Intl.NumberFormat("zh-CN",{style:"currency",currency:proposal.currency,maximumFractionDigits:6}).format(proposal.maximumCostMicros/1_000_000)}</dd></> : null}
-      <dt>执行权限</dt><dd>{proposal.executionMode?`${executionModeLabels[proposal.executionMode]} · 版本 ${proposal.modeRevision}`:"权限模式不可用，请重新提出方案"}</dd><dt>结果处理</dt><dd>{proposal.executionMode?executionModeAdoptionText[proposal.executionMode]:"原提案仍可查看，暂不能执行"}</dd></dl>
+      <dt>执行权限</dt><dd>{proposal.executionMode?`${executionModeLabels[proposal.executionMode]} · 版本 ${proposal.modeRevision}`:confirmedTaskId?"未提供权限记录":"权限模式不可用，请重新提出方案"}</dd><dt>结果处理</dt><dd>{proposal.executionMode?executionModeAdoptionText[proposal.executionMode]:confirmedTaskId?"查看原任务的处理记录":"原提案仍可查看，暂不能执行"}</dd></dl>
     {!confirmedTaskId && canUse && proposal.detailsAvailable && trialState ? <p>{({
       ready: "本次试用已核对，等待确认执行。",
       unavailable: "本次试用暂不能执行，已有方案仍可查看。",
@@ -1865,6 +1889,7 @@ function ProposalCard({ proposal, canUse, titleReadiness, disabled, confirmedTas
       proposal.modeUnavailableReason === "PLANNING_FORMAT_RETIRED" ? "此方案已停用。请在会话中重新提交标题需求。" :
       "需要当前企业的执行权限，已有方案仍可查看。"
     }</p> : null}
+    {confirming && !confirmedTaskId ? <p role="status">正在确认任务…</p> : null}
     {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;

@@ -3585,3 +3585,83 @@ it.each(["ready","remove","stale","other run","other publication","read only","o
     expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
   }finally{vi.unstubAllGlobals()}
 });
+
+it.each(["running","paused","not started","unknown","missing","error","no review","ambiguous","not ours"])("shows the bound generation stage with no write or automatic review read (%s)",async scenario=>{
+  const reply="33333333-3333-4333-8333-333333333333",taskId="22222222-2222-4222-8222-222222222222";
+  const link={assistantMessageId:scenario==="not ours"?operationId:reply,proposalId:operationId,taskId,summary:{
+    parameters:{targetLanguage:"de-DE",description:true},state:scenario==="running"?"RUNNING":scenario==="paused"?"PAUSED":scenario==="no review"?"WAITING_CONFIRMATION":"ERROR",
+    reason:scenario==="unknown"?"EXECUTION_OUTCOME_UNKNOWN":scenario==="missing"?"CONTENT_EVIDENCE_MISSING":scenario==="not started"?"START_NOT_CLAIMED":undefined}};
+  fixture.request.mockResolvedValue({conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",proposals:[],
+    messages:[{ID:reply,ConversationID:conversationId,Author:"ASSISTANT",Content:"这是原回复",Sequence:2,CreatedAt:conversation.CreatedAt}],
+    contentProgressLinks:[link],contentSubmissionLinks:scenario==="ambiguous"?[link]:[]});
+  render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+  await screen.findByText("这是原回复");
+  if(scenario==="ambiguous"||scenario==="not ours"){
+    expect(screen.queryByRole("region",{name:"商品文案进展"})).toBeNull();
+    return;
+  }
+  const card=within(await screen.findByRole("region",{name:"商品文案进展"}));
+  const phase:Record<string,string>={running:"生成中",paused:"已暂停","not started":"尚未启动",unknown:"结果待核实",missing:"需要补充资料",error:"生成失败","no review":"暂不可送审"};
+  expect(card.getByText(phase[scenario])).toBeVisible();
+  expect(card.getByText(/描述/)).toBeVisible();
+  expect(card.getByRole("link")).toHaveAttribute("href","/workbench/ai/tasks/"+taskId);
+  expect(screen.queryByRole("button",{name:"查看待送审文案"})).toBeNull();
+  expect(fixture.request.mock.calls.some(([input])=>input.method==="POST"||input.route==="task-read")).toBe(false);
+});
+
+it("stays on an ordinary saved product confirmation and reads the original reply without another write",async()=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  const taskId="22222222-2222-4222-8222-222222222222",assistantMessageId="33333333-3333-4333-8333-333333333333";
+  const parameters={targetLanguage:"en-US",description:true};
+  const taskSelection={subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"saved"},capability:"product.content.localize",parameters};
+  const task={id:taskId,conversationId,proposalId:operationId,kind:"product.content.localize",taskSelection};
+  const request=Promise.withResolvers<{task:typeof task}>();
+  let confirmed=false;
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="confirm"){const reply=await request.promise;confirmed=true;return reply}
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",
+      messages:[{ID:operationId,ConversationID:conversationId,Author:"USER",Content:"写一段英文描述",Sequence:1,CreatedAt:conversation.CreatedAt},
+        {ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"原方案",Sequence:2,CreatedAt:conversation.CreatedAt}],
+      proposals:[{id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"写描述",taskSelection,
+        detailsAvailable:true,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,confirmedTaskId:confirmed?taskId:undefined}],
+      contentSubmissionLinks:confirmed?[{assistantMessageId,taskId,proposalId:operationId,summary:{parameters,state:"WAITING_CONFIRMATION"}}]:[]};
+    throw new Error("unexpected request");
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button",{name:"确认并创建任务"}));
+  expect(await screen.findByText("正在确认任务…")).toBeVisible();
+  expect(screen.queryByText("生成中")).toBeNull();
+  await act(async()=>request.resolve({task}));
+  expect(await screen.findByText("已生成，待送审")).toBeVisible();
+  expect(screen.getByRole("button",{name:"查看待送审文案"})).toBeVisible();
+  expect(fixture.push).not.toHaveBeenCalled();
+  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(1);
+});
+
+it("drops the read-only excerpt on blur and keeps it hidden after access is withdrawn",async()=>{
+  const assistantMessageId="33333333-3333-4333-8333-333333333333";
+  const excerpt="<b>Private</b> [Click](https://invalid.test)";
+  const page={conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",proposals:[],
+    messages:[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"原回复",Sequence:2,CreatedAt:conversation.CreatedAt}]};
+  let revoked=false;
+  const again=Promise.withResolvers<typeof page>();
+  fixture.request.mockImplementation(async({route})=>{
+    if(route!=="conversation-read")throw new Error("unexpected task read");
+    if(revoked)return again.promise;
+    return {...page,contentReviewLinks:[{assistantMessageId,proposalId:operationId,taskId:"22222222-2222-4222-8222-222222222222",
+      reviewId:"44444444-4444-4444-8444-444444444444",summary:{state:"WAITING_CONFIRMATION",reviewState:"pending",
+      parameters:{targetLanguage:"en-US",description:true},description:excerpt}}]};
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+  expect(await screen.findByText(excerpt)).toBeVisible();
+  expect(screen.queryByRole("link",{name:"Click"})).toBeNull();
+  revoked=true;
+  fireEvent.blur(window);
+  expect(screen.queryByText(excerpt)).toBeNull();
+  fireEvent.focus(window);
+  expect(screen.queryByText(excerpt)).toBeNull();
+  await act(async()=>again.resolve(page));
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"查看商品建议"})).toBeNull());
+  expect(screen.queryByText(excerpt)).toBeNull();
+  expect(fixture.request.mock.calls.every(([r])=>r.route==="conversation-read")).toBe(true);
+});
