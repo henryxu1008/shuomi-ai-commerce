@@ -177,7 +177,7 @@ it("retains a missing-view question and the current selection while checking pro
  fireEvent.click(screen.getByText("核对原建议"));
  expect(screen.getByText("Can you add an interior photo?")).toBeVisible();
  expect(screen.getByText("The inner lining is not visible.")).toBeVisible();
- if(!screen.queryByLabelText("选择资料截图"))fireEvent.click(screen.getByText("补充原始资料或图片"));
+ if(!screen.queryByLabelText("选择资料截图"))fireEvent.click(screen.getByRole("button",{name:"我来补图"}));
  fireEvent.change(screen.getByLabelText("选择资料截图"),{target:{files:[new File(["local"],"notes.png",{type:"image/png"})]}});
  fireEvent.click(screen.getByRole("button",{name:"查看最新进度"}));
  await waitFor(()=>expect(screen.getByRole("button",{name:"查看最新进度"})).toBeEnabled());

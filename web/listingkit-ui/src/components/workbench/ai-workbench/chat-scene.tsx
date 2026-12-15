@@ -90,7 +90,8 @@ function SceneSession({scope,scene,itemId}:Props){
     throw new SceneIssue("补图状态已变化，请查看原进度后再核对。");
    const resumeStart=continueOriginal&&resume==="confirm"&&latest.status==="executing"&&latest.generationAdmitted;
    if(action==="confirm"&&(resumeStart||latest.status==="awaiting_plan_approval"&&!latest.generationAdmitted&&!latest.confirmationActionId)&&latest.generationAllowed&&!latest.pendingCommand){
-    verifyScene(latest,current,await scenePlan(fixed,scene,signal));
+    // An admitted task can only resume its frozen workflow. Current options govern new dispatch.
+    if(!resumeStart)verifyScene(latest,current,await scenePlan(fixed,scene,signal));
     const body={actionId:scene.confirmKey,planRevision:latest.planRevision,planDigest:latest.planDigest,quoteDigest:latest.quoteDigest};
     saveOnce("confirm",JSON.stringify(body));
     await imageSetRequest(images,"confirm",imageSetAcceptedSchema,{runId:latest.runId,body,signal});
@@ -175,7 +176,7 @@ function SceneSession({scope,scene,itemId}:Props){
   {problem?<div role="alert" className="space-y-2"><p>{problem}</p></div>:
    data?.approved?<p role="status">场景图已保存为这件商品的正式素材。商品原图未改动。</p>:
    !run?<p className="text-xs text-muted-foreground">先固定这件商品的原图并准备方案，确认后才开始生成。</p>:
-   waiting?<p role="status">正在生成 1 张场景图，完成后会显示在这里。</p>:
+   waiting?<p role="status">{busy?"正在核对原任务…":"正在生成 1 张场景图，完成后会显示在这里。"}</p>:
    run.status==="awaiting_plan_approval"?<p>生成 1 张 {slot?.recipe.Quote.Resolution} 场景图，不加文字。将原图发送至企业 OpenAI，按企业账户用量计费。</p>:
    canChoose?<p>{data?.preview?"确认后仅将这张场景图存为正式素材，商品原图保留。":"请检查外观、颜色和细节。未采用的补图不会加入正式素材。"}</p>:
    <p role="status">这次补图尚未得到可采用的结果。原图已保留，请核对原任务。</p>}

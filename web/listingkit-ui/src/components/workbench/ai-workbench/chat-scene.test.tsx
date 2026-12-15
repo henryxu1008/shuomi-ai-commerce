@@ -124,7 +124,7 @@ it("does not mistake admission for a workflow receipt or retry approval silently
  prepared=unobserved=lose=true;open();await click("确认生成场景图");await screen.findByRole("alert");
  await click("查看原进度");await screen.findByRole("button",{name:"继续原生成确认"});
  expect(posts).toEqual(["confirm"]);
- lose=false;await click("继续原生成确认");await screen.findByText(/正在生成 1 张/);
+ items=[];lose=false;await click("继续原生成确认");await waitFor(()=>expect(posts).toEqual(["confirm","confirm"]));await screen.findByText(/正在生成 1 张/);
  unobserved=false;await click("查看原进度");await click("选用这张图");lostApproval=true;await click("确认保存场景图");await screen.findByRole("alert");
  await click("查看原进度");await screen.findByRole("button",{name:"继续原图片保存"});
  expect(posts.filter(p=>p==="approve")).toHaveLength(1);
