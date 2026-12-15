@@ -3702,25 +3702,27 @@ it("drops the read-only excerpt on blur and keeps it hidden after access is with
   expect(reads.filter(r=>r.route==="conversation-read")).toHaveLength(2);
 });
 
-it.each(["point-2","title","description","sellingPoints","point-3","clarify","stale","draft","later choice","multiple","unread","unlinked reply","greeting","wrong member","other receipt","other message","split","no access"])("offers a verified natural revision without sending (%s)",async scenario=>{
+it.each(["point-2","title","description","sellingPoints","point-3","clarify","stale","draft","later choice","multiple","unread","unlinked reply","greeting","planned title","planned description","wrong member","other receipt","other message","split","no access"])("offers a verified natural revision without sending (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   if(scenario!=="no access")fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture(),reviewId=original.proposal_id;
-  const selection={...original.content.selection,sellingPoints:true};
+  const planned=scenario==="planned title"?"title":scenario==="planned description"?"description":undefined;
+  const selection=planned?{targetLanguage:"en-US",[planned]:true}:{...original.content.selection,sellingPoints:true};
   const taskId="22222222-2222-4222-8222-222222222222",assistantMessageId="33333333-3333-4333-8333-333333333333";
   const subject={kind:"own_product",id:reviewId,catalogVersion:"1",publicationId:"publication"};
   const current={...subject,catalogVersion:"9007199254740994",publicationId:"adopted"};
   const value={field:"selling_points",value:'["First","Second"]'};
   const proposal={...original,owner:"user-a",state:"applied",revision:"3",
-    content:{...original.content,selection,before:[...original.content.before,value],after:[...original.content.after,value]},
+    content:{...original.content,selection,before:[...original.content.before,value].filter(v=>!planned||v.field===planned),
+      after:[...original.content.after,value].filter(v=>!planned||v.field===planned)},
     execution:{...original.execution,ContentSelection:selection,scope:{OrganizationID:"org-a",ActorID:scenario==="wrong member"?"other":"user-a"},binding:{...original.execution.binding,ContextKind:"own_product"}},
     apply_receipt:{proposal_id:reviewId,revision:"3",product_version:current.catalogVersion,
       publication_id:scenario==="other receipt"?"different":current.publicationId,actor:"user-a",at:conversation.CreatedAt}};
   const source={ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"已准备组合",Sequence:2,CreatedAt:conversation.CreatedAt};
   const anchor={assistantMessageId,taskId,proposalId:operationId,reviewId,summary:{parameters:selection,reviewState:"applied",state:"COMPLETED",
-    title:"Suggested title",description:"Suggested description",firstSellingPoint:"First",sellingPointsCount:2}};
-  const hint=["title","description","sellingPoints","point-3","clarify"].includes(scenario)?scenario:"point-2";
-  const requestText="第二条写得更自然一点";
+    ...(planned?{[planned]:"Suggested "+planned}:{title:"Suggested title",description:"Suggested description",firstSellingPoint:"First",sellingPointsCount:2})}};
+  const hint=planned??(["title","description","sellingPoints","point-3","clarify"].includes(scenario)?scenario:"point-2");
+  const requestText=hint==="title"?"标题更精炼":hint==="description"?"描述更简短":hint==="sellingPoints"?"所有卖点都简短些":"第二条写得更自然一点";
   const later={...source,ID:"44444444-4444-4444-8444-444444444444",Sequence:4};
   const competing={...anchor,assistantMessageId:scenario==="split"?assistantMessageId:later.ID,taskId:crypto.randomUUID(),reviewId:crypto.randomUUID(),proposalId:crypto.randomUUID()};
   const delayed=Promise.withResolvers<{subject:typeof current}>();
@@ -3732,12 +3734,12 @@ it.each(["point-2","title","description","sellingPoints","point-3","clarify","st
       return {task:{id:taskId,conversationId,proposalId:operationId,kind:"product.content.localize",
         reviewId,reviewState:"applied",state:"COMPLETED",agentRunId:original.execution.runId,
         projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,taskSelection:{subject,capability:"product.content.localize",parameters:selection},
-        chatOrigin:{messageId:operationId,before:2,appliedContent:{route:"direct",subject:current,sellingPointsCount:2}}}};
+        chatOrigin:{messageId:operationId,before:2,appliedContent:planned?{route:"planned",subject:current}:{route:"direct",subject:current,sellingPointsCount:2}}}};
     }
     if(route==="subject-read"&&scenario==="later choice")return delayed.promise;
     if(route==="subject-read")return {subject:scenario==="stale"?{...current,publicationId:"other"}:current};
     if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
-    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:true,plainReplyAvailable:true,
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:!planned,plainReplyAvailable:true,
       messages:[source,...(scenario==="multiple"||scenario==="unlinked reply"?[later]:scenario==="greeting"?[{...later,ordinaryReply:true,Content:"你好"}]:[]),{...source,ID:crypto.randomUUID(),Author:"USER",Content:requestText,Sequence:5,revisionHint:hint},
         ...(scenario==="other message"?[{...source,ID:crypto.randomUUID(),Author:"USER",Content:"另一件事",Sequence:6}]:[])],
       proposals:[],before:scenario==="unread"?"2":"",contentReviewLinks:[anchor,...(["multiple","split"].includes(scenario)?[competing]:[])]};
@@ -3793,17 +3795,19 @@ it.each(["point-2","title","description","sellingPoints","point-3","clarify","st
     await waitFor(()=>expect(prompt).toHaveValue(requestText));
     expect(reads).toBe(2);
     expect(fixture.request.mock.calls.some(([r])=>r.route==="message")).toBe(false);
-    fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+    fireEvent.click(screen.getByRole("button",{name:planned?"生成文案方案":"发送消息"}));
     await waitFor(()=>expect(fixture.request.mock.calls.some(([r])=>r.route==="message")).toBe(true));
     const body=fixture.request.mock.calls.find(([r])=>r.route==="message")![0].body;
-    expect(body).toMatchObject({content:requestText,revisionTaskId:taskId});
+    expect(body.content).toBe(requestText);
+    expect(body.revisionTaskId).toBe(planned?undefined:taskId);
+    if(planned)expect(body).not.toHaveProperty("prepareProductContent");
     expect(body.taskSelection).toEqual({subject:current,capability:"product.content.localize",parameters:{targetLanguage:selection.targetLanguage,[hint==="point-2"?"sellingPoints":hint]:true}});
     expect(body.requestedSellingPointPosition).toBe(hint==="point-2"?2:undefined);
     expect(body.requestedSellingPointsCount).toBe(["point-2","sellingPoints"].includes(hint)?2:undefined);
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["consumed","new draft","other proposal"])("handles the selected product after inline application (%s)",async scenario=>{
+it.each(["consumed","new draft","during apply","other proposal"])("handles the selected product after inline application (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read","listingkit.admin.write");
   const original=contentProposalFixture(),reviewId=original.proposal_id;
@@ -3813,6 +3817,7 @@ it.each(["consumed","new draft","other proposal"])("handles the selected product
   const taskSelection={subject,capability:"product.content.localize",parameters:selection};
   const current={...subject,catalogVersion:"2",publicationId:"applied"};
   let applied=false;
+  const applying=Promise.withResolvers<void>();
   const requests:unknown[]=[];
   const review=()=>({...original,owner:"user-a",state:applied?"applied":"accepted",revision:applied?"3":"2",
     content:{...original.content,selection,before:original.content.before.slice(1),after:original.content.after.slice(1)},
@@ -3836,7 +3841,10 @@ it.each(["consumed","new draft","other proposal"])("handles the selected product
       proposals:[],before:"",contentReviewLinks:requests.length?[{assistantMessageId,proposalId:operationId,taskId,reviewId}]:[]};
   });
   vi.stubGlobal("fetch",vi.fn(async(url:string)=>{
-    if(url.endsWith("/apply"))applied=true;
+    if(url.endsWith("/apply")){
+      if(scenario==="during apply")await applying.promise;
+      applied=true;
+    }
     return Response.json(review());
   }));
   try{
@@ -3853,10 +3861,15 @@ it.each(["consumed","new draft","other proposal"])("handles the selected product
     if(scenario==="new draft")fireEvent.change(prompt,{target:{value:"保留草稿"}});
     fireEvent.click(await screen.findByRole("button",{name:"应用到标准商品"}));
     fireEvent.click(await screen.findByRole("button",{name:"确认应用"}));
+    if(scenario==="during apply"){
+      expect(prompt).toBeEnabled();
+      fireEvent.change(prompt,{target:{value:"保留草稿"}});
+      await act(async()=>applying.resolve());
+    }
     await screen.findByRole("button",{name:"继续改描述"});
     if(scenario!=="consumed"){
       expect(screen.getByTitle("移除商品")).toBeVisible();
-      expect(prompt).toHaveValue(scenario==="new draft"?"保留草稿":"");
+      expect(prompt).toHaveValue(scenario==="new draft"||scenario==="during apply"?"保留草稿":"");
       return;
     }
     expect(screen.queryByTitle("移除商品")).toBeNull();

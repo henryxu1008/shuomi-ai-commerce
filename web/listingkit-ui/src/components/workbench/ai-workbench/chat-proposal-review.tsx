@@ -36,6 +36,10 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
 }) {
   const { proposalId, taskId, messageId, reviewId, submission } = anchor;
   const { roles, permissions } = useWorkbenchContext();
+  // Applying may finish after the user has already begun a new draft.
+  // Consult the current composer and selection only once, on receipt.
+  const latestChange=useRef(onChanged);
+  useLayoutEffect(()=>{latestChange.current=onChanged},[onChanged]);
   const [submittedReview, setSubmittedReview] = useState<string>();
   const [opened, setOpened] = useState(false);
   const [outsideTaskVerifiedAt, setOutsideTaskVerifiedAt] = useState<number>();
@@ -111,7 +115,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
         if(anchor.summary)refreshHistory();
         if(updated.state==="applied")void refetchTask();
         const subject=task?.taskSelection?.subject;
-        if(subject?.kind==="own_product")onChanged?.({itemId:subject.id},updated.state==="applied"?task?.taskSelection:undefined);
+        if(subject?.kind==="own_product")latestChange.current?.({itemId:subject.id},updated.state==="applied"?task?.taskSelection:undefined);
       }}
       renderAppliedContentAction={proposal=>task && !field && <InlineRevision task={task} scope={scope}
         proposal={proposal} beginSelection={beginSelection} onSelect={onSelect}/>}
@@ -252,8 +256,12 @@ function InlineRevision({scope,task,proposal,beginSelection,onSelect,hint}:Inlin
       const expected=revision.subject;
       const subject=await resolveTaskSubject(scope,expected,signal);
       if(signal.aborted||!current())return;
+      // A hint for the original planned field keeps the same planning
+      // flow as a manual continuation. Subsets always require the source.
+      const plannedField=hint && selected===choice && revision.route==="planned";
+      const next=selected&&!plannedField?{...selected,subject,revisionTaskId:task.id}:{...revision,subject};
       if(subject.catalogVersion!==expected.catalogVersion||subject.publicationId!==expected.publicationId||
-        !!target&&!selected||!latest.current?.(selected?{...selected,subject,revisionTaskId:task.id}:{...revision,subject}))setFailed(true);
+        !!target&&!selected||!latest.current?.(next))setFailed(true);
     }catch{
       if(!request.signal.aborted&&current())setFailed(true);
     }finally{
