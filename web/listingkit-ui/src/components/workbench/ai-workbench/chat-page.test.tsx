@@ -3378,6 +3378,8 @@ it.each([
   ["规划描述","planned",{description:true},undefined,"生成文案方案"],
   ["原生描述","native",{description:true},undefined,"发送消息"],
   ["原生卖点","native",{sellingPoints:true},5,"发送消息"],
+  ["卖点恢复后停用","native",{sellingPoints:true},5,"发送消息"],
+  ["描述恢复后停用","native",{description:true},undefined,"发送消息"],
   ["通用卖点","direct",{sellingPoints:true},2,"发送消息"],
   ["通用描述","direct",{description:true},undefined,"直接准备内容方案"],
   ["组合无卖点","direct",{title:true,description:true},undefined,"直接准备内容方案"],
@@ -3389,7 +3391,9 @@ it.each([
 ] as const)("restores the applied content choice only on the original route %s",async (name,route,fields,count,button)=>{
   const {requestContentReturn,contentReturnKey}=await import("./content-return");
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
-  if(route!=="planned")fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
+  const losesRoute=name.endsWith("恢复后停用");
+  let active=true;
+  if(route!=="planned"&&!losesRoute)fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
   if(name!=="商品权限撤销")fixture.context.permissions.push("workbench.collection.read");
   const taskId="33333333-3333-4333-8333-333333333333",messageId="22222222-2222-4222-8222-222222222222";
   const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
@@ -3404,8 +3408,8 @@ it.each([
   fixture.request.mockImplementation(async({route:api})=>{
     if(api==="scope-options")return scopeOptions;
     if(api==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
-      nativeDescriptionAvailable:name==="原生描述"||name==="规划变原生",
-      nativeSellingPointsAvailable:name==="用途变化"||route==="native"&&"sellingPoints" in fields,
+      nativeDescriptionAvailable:active&&(name==="原生描述"||name==="规划变原生"||name==="描述恢复后停用"),
+      nativeSellingPointsAvailable:active&&(name==="用途变化"||route==="native"&&"sellingPoints" in fields),
       directProductContentAvailable:route==="direct",
       messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"最初的要求",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
     if(api==="task-read")return {task:{id:taskId,conversationId,kind:selection.capability,taskSelection:selection,
@@ -3427,6 +3431,15 @@ it.each([
   expect(await screen.findByText(/已采用.*的商品 · 版本 2/)).toBeVisible();
   expect(input).toHaveValue(draft);
   expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+  if(losesRoute){
+    active=false;
+    await act(async()=>{await client.refetchQueries({type:"active"});});
+    expect(await screen.findByText(/原来的生成方式已不可用/)).toBeVisible();
+    expect(screen.getByRole("button",{name:/发送消息|生成文案方案/})).toBeDisabled();
+    expect(input).toHaveValue(draft);
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+    return;
+  }
   fireEvent.click(await screen.findByRole("button",{name:button}));
   await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",
     body:expect.objectContaining({content:draft,taskSelection:{...selection,subject}})})));

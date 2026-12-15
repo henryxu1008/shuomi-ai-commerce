@@ -43,7 +43,7 @@ import {sendProductNotes,notesError} from "./chat-product-notes";
 import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import type {ReplyTarget} from "./chat-product-reply";
 import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
-import {routeAvailable} from "./content-return";
+import {routeAvailable,type ContentRevision} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
 import type {AppliedOwnTitle} from "../task-center/review-session";
@@ -611,7 +611,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [lastConfirmedTask,setLastConfirmedTask] = useState<{proposalId:string;taskId:string}>();
   const revealListing=useRef<RevealChatListing|null>(null);
   const [changedProduct,setChangedProduct]=useState<{itemId:string}>();
-  const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string}>();
+  const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string;revision?:ContentRevision}>();
   const selectionSequence=useRef(0);
   const checkProduct=useCallback((checking:boolean)=>{
     if(checking)selectionSequence.current++;
@@ -1132,12 +1132,20 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         : !isAcquisitionUUID(operationId));
   const messageContextUnavailable = !plainInput && !pendingMessage && !canSendChatTurn &&
     (!contextReady || contentTasks && (!conversationStore.ready || conversationStore.choice?.kind === "store" && !subject));
+  const plannedContentAvailable=canPlan&&execution.aiWorkbenchExecutionReadiness==="AVAILABLE";
+  const returnRoutes={planned:plannedContentAvailable,direct:directContentAvailable,
+    nativeDescription:nativeDescriptionAvailable,nativePoints:nativeSellingPointsAvailable};
+  // Refocusing the tab can refresh the available routes after the product
+  // was restored. Keep a pending retry's original payload untouched.
+  const restored = intakeSuggestion?.subject===subject ? intakeSuggestion?.revision : undefined;
+  const returnUnavailable = !pendingMessage && restored?.parameters===parameters && !!restored &&
+    (!routeAvailable(restored,returnRoutes) || !!restored.sellingPointsCount && !canSpecifySellingPoints);
   const directCount = canSpecifySellingPoints && Boolean(sellingPointsCount) && !invalidSellingPoints;
   const projectOrCreationBlocksSend = !pendingMessage &&
     (projectTask && !canGenerateProject || projectAvailable && (awaitingConfirm || visibleSkill === "create-project"));
   const incompatibleReferences=!pendingMessage&&contentTasks&&Boolean(templateId||knowledgeBaseId)&&
     (!subject||skillAuthoringSelected||!!textSkill||!!library.launch);
-  const messageSendDisabled = incompatibleReferences || photosBusy || reviewLocked || skillAuthoringSelected && !pendingMessage && !canChatTurn ||
+  const messageSendDisabled = returnUnavailable || incompatibleReferences || photosBusy || reviewLocked || skillAuthoringSelected && !pendingMessage && !canChatTurn ||
     Boolean(library.launch || library.error) && !pendingMessage || pending || imageDraftLocked || projectSaveLocked ||
     projectOrCreationBlocksSend || !draftHydrated || messageChecked !== messageStorageKey || Boolean(messageRecoveryError) ||
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
@@ -1148,7 +1156,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false) {
-    if (reviewLocked||photosBusy||incompatibleReferences) return;
+    if (reviewLocked||photosBusy||incompatibleReferences||returnUnavailable) return;
     if (!pendingMessage && requiresSellingPointsCount && !directCount) {
       setError("请填写大于 0 的整数作为卖点条数。");
       return;
@@ -1414,7 +1422,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !library.launch&&!templateId&&!knowledgeBaseId&&draftHydrated&&!draftSaveError&&!messageRecoveryError&&
     historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!verificationConfirmationOnly;
   const showWelcomeExamples = welcome && canReadProducts && canChooseSaved && !content.trim() && !deferredDraft;
-  const plannedContentAvailable=canPlan&&execution.aiWorkbenchExecutionReadiness==="AVAILABLE";
   const canChooseContentRoute=plannedContentAvailable||directContentAvailable||nativeDescriptionAvailable||nativeSellingPointsAvailable;
   const canPrepareTitle=directContentAvailable||plannedContentAvailable;
   const canPrepareDescription=nativeDescriptionAvailable||plannedContentAvailable;
@@ -1568,14 +1575,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           !subject&&conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
           !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory
           ? choice=>{
-            if(!routeAvailable(choice,{planned:plannedContentAvailable,direct:directContentAvailable,
-              nativeDescription:nativeDescriptionAvailable,nativePoints:nativeSellingPointsAvailable}))return false;
+            if(!routeAvailable(choice,returnRoutes))return false;
             invalidateProposal();
             setSubject(choice.subject);
             setSelectedProductName(choice.applied?"已采用"+choice.label+"的商品":"");
             setParameters(choice.parameters);
             setSellingPointsCount(String(choice.sellingPointsCount??""));
-            setIntakeSuggestion({subject:choice.subject,prompt:""});
+            setIntakeSuggestion({subject:choice.subject,prompt:"",revision:choice});
             composerInput.current?.focus();
             return true;
           }:undefined,
@@ -1717,6 +1723,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     </Card>:current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (plainAvailable || conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || nativeAcquisitionTitleAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card data-input={docked||undefined} className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
       {!plainAvailable&&!docked&&contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
       {!docked&&taskSelection}
+      {returnUnavailable&&<p role="alert">原来的生成方式已不可用。草稿已保留，请重新选择商品和要修改的内容。</p>}
       {!docked&&subject&&subject===intakeSuggestion?.subject&&selectedProductName&&
         <p role="status">{selectedProductName} · 版本 {subject.catalogVersion} · {contentSelectionLabel(parameters)}</p>}
       {canSpecifySellingPoints ? (
