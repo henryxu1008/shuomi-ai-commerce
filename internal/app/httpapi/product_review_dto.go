@@ -231,6 +231,7 @@ func publicReviewPolicy(policy *review.PolicyProvenance) *review.PolicyProvenanc
 }
 
 type productReviewCollectionItemDTO struct {
+	Restoration      bool                             `json:"restoration,omitempty"`
 	WorkbenchScoped  bool                             `json:"workbench_scoped,omitempty"`
 	Policy           string                           `json:"policy,omitempty"`
 	ContentSelection *reviewproposal.ContentSelection `json:"content_selection,omitempty"`
@@ -256,6 +257,7 @@ func marshalProductReviewPage(page review.Page) ([]byte, error) {
 			return nil, err
 		}
 		items[index] = productReviewCollectionItemDTO{ProposalID: item.ID, ProductKey: item.ProductKey, BaseVersion: strconv.FormatUint(item.BaseVersion, 10), ProposalRevision: strconv.FormatUint(item.Revision, 10), State: item.State}
+		items[index].Restoration = item.Restoration
 		items[index].WorkbenchScoped = item.Execution != nil && !item.Execution.WorkbenchContextRef.Absent()
 		if !item.ContentSelection.Absent() {
 			selection := item.ContentSelection.WithoutExecutionConstraints()

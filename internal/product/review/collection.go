@@ -27,6 +27,7 @@ func (r PageRequest) Validate() error {
 }
 
 type CollectionItem struct {
+	Restoration      bool
 	Execution        *ExecutionProvenance
 	ContentSelection reviewproposal.ContentSelection
 	ID               string
@@ -96,7 +97,7 @@ func CollectionItemForPersistence(record Record) (CollectionItem, error) {
 	if record.State != "pending" && record.State != "accepted" {
 		return CollectionItem{}, ErrUnavailable
 	}
-	item := CollectionItem{ID: record.ID, Execution: accessExecution(record.Execution, record.Restoration), ProductKey: record.Input.ProductKey, BaseVersion: record.Input.BaseVersion, Revision: record.Revision, State: record.State}
+	item := CollectionItem{Restoration: record.Restoration != nil, ID: record.ID, Execution: accessExecution(record.Execution, record.Restoration), ProductKey: record.Input.ProductKey, BaseVersion: record.Input.BaseVersion, Revision: record.Revision, State: record.State}
 	if record.Content != nil {
 		item.ContentSelection = record.Content.Selection
 	}
@@ -107,6 +108,9 @@ func CollectionItemForPersistence(record Record) (CollectionItem, error) {
 }
 
 func ValidateCollectionItem(item CollectionItem) error {
+	if item.Restoration && (item.Execution == nil || !item.Execution.WorkbenchContextRef.Valid() || !item.ContentSelection.SellingPointsOnly() || item.ContentSelection.SellingPointPosition == 0) {
+		return ErrUnavailable
+	}
 	if !item.ContentSelection.Absent() && !item.ContentSelection.Valid() {
 		return ErrUnavailable
 	}

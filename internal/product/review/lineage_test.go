@@ -74,6 +74,27 @@ func TestReviewSourceReadsTwoAppliedTitleVersionsWithoutFabricatingSource(t *tes
 	require.NoError(t, err)
 	require.Equal(t, three, base)
 	require.Equal(t, envelope, source, "effective Catalog changes must preserve the real original source provenance")
+	t.Run("the last readable generation cannot be extended", func(t *testing.T) {
+		head := three
+		for n := 2; n < MaxAppliedPublicationLineage; n++ {
+			out := head
+			out.Version += 3
+			out.PublicationID = "review:" + uuid.NewString()
+			out.Snapshot.Title = uuid.NewString()
+			rec := makeRecord(head, out)
+			store.records[rec.ID] = rec
+			snapshots[out.Version] = out
+			head = out
+		}
+		scope := Scope{Org: "org", Actor: "owner"}
+		proof, e := ResolveAppliedSource(ctx, scope, head, snapshots, sources, store)
+		require.NoError(t, e)
+		require.Len(t, proof.Applied, MaxAppliedPublicationLineage)
+		_, _, e = service.source(ctx, snapshots, sources, scope, CreateInput{ProductKey: "product", BaseVersion: head.Version - 3})
+		require.NoError(t, e)
+		_, _, e = service.source(ctx, snapshots, sources, scope, CreateInput{ProductKey: "product", BaseVersion: head.Version})
+		require.ErrorIs(t, e, ErrConflict)
+	})
 	for _, mode := range []string{"wrong owner", "missing receipt", "description changed", "base publication drift"} {
 		t.Run(mode, func(t *testing.T) {
 			bad := second

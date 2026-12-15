@@ -31,6 +31,11 @@ func (s *Service) source(ctx context.Context, reader catalog.VersionedSnapshotRe
 	if err != nil {
 		return p, sourcing.SourceEnvelope{}, err
 	}
+	// Review intake and patch validation need room for one more publication.
+	// Historical reads through ResolveAppliedSource still allow the final edge.
+	if len(lineage.Applied) >= MaxAppliedPublicationLineage {
+		return p, sourcing.SourceEnvelope{}, ErrConflict
+	}
 	return p, lineage.Source.Envelope, nil
 }
 

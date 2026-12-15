@@ -44,6 +44,11 @@ func (a *aiWorkbenchApplication) restorePoint(c *gin.Context, ctx context.Contex
 			return
 		}
 	}
+	ctx, conversation, _, err := a.checkGeneralConversation(ctx, scope, b.ConversationID, authz.PermissionWorkbenchChatRead, true)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
 	task, err := a.store.ReadTask(ctx, scope, id)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
@@ -75,7 +80,7 @@ func (a *aiWorkbenchApplication) restorePoint(c *gin.Context, ctx context.Contex
 	}
 	choice := view.ChatOrigin.AppliedContent
 	source := review.PointSource{ConversationID: b.ConversationID, AssistantMessageID: b.AssistantMessageID, TaskID: id, ProposalID: b.ReviewID, Revision: revision, ProductVersion: version, PublicationID: b.PublicationID, Position: b.Position}
-	child, err := a.agent.reviews.RestorePoint(ctx, key, source, choice != nil && choice.Subject == after)
+	child, err := a.agent.reviews.RestorePoint(ctx, key, source, !conversation.Archived && choice != nil && choice.Subject == after)
 	if err != nil {
 		if errors.Is(err, review.ErrConflict) || errors.Is(err, review.ErrInvalid) || errors.Is(err, review.ErrTooLarge) {
 			err = aiworkbench.ErrProposalStale
