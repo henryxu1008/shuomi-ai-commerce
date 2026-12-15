@@ -32,6 +32,7 @@ import type {OwnShopifyPreview} from "@/lib/contracts/ai-workbench";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ResourceDialog} from "../resources/resource-dialog";
 import styles from "./chat-message-listing.module.css";
+import type {AppliedOwnTitle} from "../task-center/review-session";
 
 // Both previews use the same strict schema. Ignore only insignificant decimal zeroes.
 export function sameShopifyDraft(reviewed:OwnShopifyPreview["draft"],actual:OwnShopifyPreview["draft"]){
@@ -44,6 +45,12 @@ export function sameShopifyDraft(reviewed:OwnShopifyPreview["draft"],actual:OwnS
 type View = Extract<z.infer<typeof messageListingView>,{bound:true}>;
 type BindInput = z.infer<typeof messageListingBind>;
 type TitleChoice = {itemId:string;taskId:string;proposalId:string};
+export type AppliedListingTitle = TitleChoice & AppliedOwnTitle;
+
+function matchesAppliedTitle(view:View, applied?:AppliedListingTitle) {
+  return !applied || (view.itemId === applied.itemId && view.selectedProduct.itemId === applied.itemId &&
+    view.selectedProduct.boundVersion === applied.version);
+}
 class TargetStorageError extends Error {}
 class TargetAlreadyPendingError extends Error {}
 
@@ -97,9 +104,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,intakeProduct,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedTitle,intakeProduct,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;intakeProduct?:IntakeProduct;onClose:()=>void;onChanged:()=>void;
+  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedTitle?:AppliedListingTitle;intakeProduct?:IntakeProduct;onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -152,7 +159,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           setError("这条消息的商品或草稿记录已变化，请返回原消息重新查看。");
           return "pending";
         }
-        if (result.bound && !matchesOrigin(result,intakeItemId)) {
+        if (result.bound && (!matchesOrigin(result,intakeItemId) || !matchesAppliedTitle(result,appliedTitle))) {
           setView(undefined);
           setDetails(undefined);
           setError(differentListing);
@@ -214,7 +221,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       }
       throw failure;
     }
-  },[path,scope,owner,intakeItemId]);
+  },[path,scope,owner,intakeItemId,appliedTitle]);
 
   useEffect(()=>{
     const controller = new AbortController();
@@ -378,7 +385,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       throw failure;
     });
     if (signal.aborted || !value.bound) return;
-    if(!matchesOrigin(value,intakeItemId)){
+    if(!matchesOrigin(value,intakeItemId) || !matchesAppliedTitle(value,appliedTitle)){
       setView(undefined);
       setError(differentListing);
       return;
@@ -537,7 +544,15 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             {stores.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
           </Select>
         </label>
-        {intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
+        {appliedTitle ? <>
+          <div className="grid gap-1">
+            <p className="text-sm text-muted-foreground">已采用的商品标题</p>
+            <p className="font-medium">{appliedTitle.title}</p>
+          </div>
+          <details className="text-sm text-muted-foreground"><summary>商品资料记录</summary>已采用的商品版本 {appliedTitle.version}</details>
+          <Button disabled={busy || !storeId} onClick={() => bind({storeId, itemId:appliedTitle.itemId,
+            taskId:appliedTitle.taskId, proposalId:appliedTitle.proposalId})}>使用此消息已采用的标题</Button>
+        </> : intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
           {storeId&&staleIntake&&onCurrentVersion?<Button disabled={busy} onClick={()=>onCurrentVersion(intakeProduct.id,storeId)}>核对当前版本</Button>:storeId?<Button disabled={busy} onClick={()=>bind({itemId:intakeProduct.id,storeId})}>核对刚保存的商品</Button>:null}
         </>:<><CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={busy}
           isEligible={item=>item.source.kind==="own"} onSelect={setProduct} emptyMessage="还没有已保存的自有商品。"/>

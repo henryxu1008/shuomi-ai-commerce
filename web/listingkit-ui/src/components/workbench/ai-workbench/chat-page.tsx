@@ -38,13 +38,14 @@ import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav"
 import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreState} from "./chat-store-picker";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel,type RevealChatListing} from "./chat-listing-panel";
-import {ChatMessageListing} from "./chat-message-listing";
+import {ChatMessageListing, type AppliedListingTitle} from "./chat-message-listing";
 import {sendProductNotes,notesError} from "./chat-product-notes";
 import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import type {ReplyTarget} from "./chat-product-reply";
 import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
+import type {AppliedOwnTitle} from "../task-center/review-session";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
@@ -615,10 +616,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingHeading=listing?.title;
   // ScopedChat and ConversationDetail already key this state by identity and conversation.
   // Opening another message must not unmount an editor or interrupt a pending submission.
-  type ListingOrigin={intakeProduct?:IntakeProduct};
+  type ListingOrigin={intakeProduct?:IntakeProduct;appliedTitle?:AppliedListingTitle};
   const [openedListings,setOpenedListings]=useState(()=>new Map<string,ListingOrigin>());
-  function openMessageListing(message:string,intakeProduct?:ListingOrigin["intakeProduct"]){
-    setOpenedListings(current=>current.has(message)?current:new Map(current).set(message,{intakeProduct}));
+  function openMessageListing(message:string,intakeProduct?:ListingOrigin["intakeProduct"],appliedTitle?:AppliedListingTitle){
+    setOpenedListings(current=>current.has(message)?current:new Map(current).set(message,{intakeProduct,appliedTitle}));
   }
   function closeMessageListing(message:string){
     setOpenedListings(current=>{const next=new Map(current);next.delete(message);return next;});
@@ -758,6 +759,18 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingManage = canUse && !current?.Archived && execution.permissions.includes("workbench.supply.manage");
   const canWorkOnProducts = canSaveIntake || (messageListingAvailable || listingVisible) && listingManage;
   const listingSubmit = canUse && !current?.Archived && execution.permissions.includes("workbench.listing.submit");
+  function renderListingAction(anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) {
+    if (!messageListingAvailable || reviewLocked || detail.isError) return null;
+    const sources = messages.filter(message => message.Author === "USER" && message.ConversationID === id &&
+      message.listingTitle?.taskId === anchor.taskId && message.listingTitle.proposalId === anchor.proposalId);
+    const source = sources[0];
+    if (sources.length !== 1 || source.ID !== sourceMessageId || openedListings.has(source.ID) || source.listingTitle?.itemId !== adopted.itemId ||
+      (!source.listingBound && (!listingManage || source.kind === "OWN_PRODUCT_INTAKE"))) return null;
+    const appliedTitle = {...source.listingTitle, ...adopted};
+    return <Button type="button" onClick={() => openMessageListing(source.ID,undefined,appliedTitle)}>
+      {source.listingBound ? "查看原消息的刊登" : "继续核对刊登"}
+    </Button>;
+  }
   const latestUser = newest?.messages.filter(m => m.Author === "USER" && m.kind!=="OWN_PRODUCT_INTAKE").at(-1)?.Sequence ?? 0;
   const activeProposal = newest?.proposals.find(p => p.sourceSequence === latestUser);
   const verificationConfirmationOnly = newest?.contentVerificationConfirmationOnly === true;
@@ -1550,6 +1563,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {review ? <ChatProposalReview key={review.taskId} scope={scope}
         authorizationKey={authorizationKey} conversationId={id} anchor={review}
         locked={lockedReview?.messageId===rowId} onChanged={setChangedProduct} onLocked={setReviewLocked}
+        renderListingAction={renderListingAction}
         recheckingHistory={!canDisplayConversation || !historyProjectionFresh || detail.isFetching || Boolean(lockedReview && lockedReview.messageId!==rowId)}
         outsidePage={!item || Boolean(lockedReview?.reviewId && lockedReview.messageId===rowId && !lockedReviewProjected)}
         historyReadAt={detail.dataUpdatedAt} /> : null}
@@ -1576,11 +1590,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           messageListingAvailable&&listingManage&&!item.listingBound&&!listingVisible?product=>openMessageListing(item.ID,product):undefined}
       />:null}
       {listingOrigin&&item?<ChatMessageListing
-        key={JSON.stringify(["message-listing",authorizationKey,id,rowId])}
+        key={JSON.stringify(["message-listing",authorizationKey,id,rowId,listingOrigin.appliedTitle?.version])}
         scope={scope} conversation={id} message={rowId} authorizationKey={authorizationKey}
         memberId={execution.effectiveMemberId!}
         canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
-        title={item.listingTitle} intakeProduct={listingOrigin.intakeProduct}
+        title={item.listingTitle} appliedTitle={listingOrigin.appliedTitle} intakeProduct={listingOrigin.intakeProduct}
         imagesAvailable={shopifyImagesAvailable&&execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("listingkit.image_agent.write")}
         onCurrentVersion={listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&listingManage?(itemId,storeId)=>{
           closeMessageListing(rowId);
