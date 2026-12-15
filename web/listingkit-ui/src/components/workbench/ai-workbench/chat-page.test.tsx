@@ -3880,7 +3880,7 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture();
@@ -3913,15 +3913,16 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
   const last=version(start,{...head,id:start.id},5,scenario==="added"?["Saved A"]:["Saved A","Saved B"],scenario==="removed"?["New A"]:[scenario==="restricted"?"Saved A":"New A","New B"]);
   const versions=[first,last];
   const restore=scenario.startsWith("restore")||scenario==="wrong child";
-  const hint=restore?"previous-point-1":["added","removed"].includes(scenario)?"previous-point-2":scenario.startsWith("previous")?scenario:"continue";
+  const choose=scenario==="select multiple"||scenario==="wrong targets"||scenario==="clarify previous";
+  const hint=choose?(scenario==="clarify previous"?"clarify":"previous"):restore?"previous-point-1":["added","removed"].includes(scenario)?"previous-point-2":scenario.startsWith("previous")?scenario:"continue";
   const text=hint==="previous-point-2"?"把第二条换回来":hint==="previous-point-1"?"把第一条换回来":hint==="previous"?"还是上一版更好":"再短一点";
   const query={ID:key(9),Author:"USER",Content:text,Sequence:7,ConversationID:conversationId,CreatedAt:conversation.CreatedAt,revisionHint:hint};
   const childId=key(0);
   const child={...last.review,proposal_id:childId,execution:undefined,execution_mode:undefined,apply_receipt:undefined,revision:"1",state:"pending",
-    input:{...last.review.input,base_version:head.catalogVersion},selling_point_position:1,
+    input:{...last.review.input,base_version:head.catalogVersion},selling_point_position:choose?undefined:1,
     restored_from:{proposal_id:scenario==="wrong child"?key(3):last.review.proposal_id,revision:"3",product_version:head.catalogVersion,publication_id:head.publicationId,
-      conversation_id:conversationId,task_id:last.task.id,assistant_message_id:last.message.ID,position:1},
-    content:{...last.review.content,before:last.review.content.after,after:[{field:"selling_points",value:'["Saved A","New B"]'}]}};
+      conversation_id:conversationId,task_id:last.task.id,assistant_message_id:last.message.ID,targets:{positions:choose?[1,2]:[1]}},
+    content:{...last.review.content,before:last.review.content.after,after:[{field:"selling_points",value:choose?'["Saved A","Saved B"]':'["Saved A","New B"]'}]}};
   let attempts=0,reads=0,childReads=0;
   let hideSource=false;
   const decisionKeys:string[]=[];
@@ -3932,7 +3933,7 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     if(route==="conversation-read"){
       if(hideSource||++reads>6)throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
     }
-    if(route==="task-restore-point"){
+    if(route==="task-restore-copy"){
       attempts++;
       if(scenario==="restore unknown denied"&&attempts===2)throw new AIWorkbenchError("FORBIDDEN");
       if(scenario.startsWith("restore unknown")&&attempts===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
@@ -3966,12 +3967,37 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     const mount=()=>render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
     const view=mount();
     const prompt=await screen.findByLabelText("需求");
+    if(choose){
+      if(scenario==="clarify previous"){
+        const open=await screen.findByRole("button",{name:"选择上版内容"});
+        expect(screen.queryByRole("checkbox",{name:"第 1 条卖点"})).toBeNull();
+        fireEvent.click(open);
+      }
+      const submit=await screen.findByRole("button",{name:"恢复所选内容并送审"});
+      expect(submit).toBeDisabled();
+      fireEvent.click(screen.getByRole("checkbox",{name:"第 2 条卖点"}));
+      if(scenario!=="wrong targets")fireEvent.click(screen.getByRole("checkbox",{name:"第 1 条卖点"}));
+      expect(attempts).toBe(0);
+      fireEvent.click(submit);
+      await waitFor(()=>expect(childReads).toBe(1));
+      if(scenario==="wrong targets"){
+        await screen.findByRole("button",{name:"重新读取当前状态"});
+        expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+        return;
+      }
+      await screen.findByRole("button",{name:"接受提案"});
+      expect(fixture.request.mock.calls.find(([r])=>r.method==="POST")?.[0].body).toMatchObject({targets:{positions:[1,2]}});
+      view.unmount();mount();
+      await screen.findByRole("button",{name:"编辑内容"});
+      expect(attempts).toBe(1);
+      return;
+    }
     if(restore){
       const submit=await screen.findByRole("button",{name:"将第 1 条换回上版并送审"});
       expect(attempts).toBe(0);
       fireEvent.click(submit);
       if(scenario==="restore stale"){
-        await screen.findByText(/无法恢复这条卖点/);
+        await screen.findByText(/无法恢复所选内容/);
         expect(attempts).toBe(1);
         view.unmount();mount();
         await screen.findByRole("button",{name:"将第 1 条换回上版并送审"});
@@ -3991,11 +4017,11 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
       const requests=fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r);
       expect(requests).toHaveLength(scenario==="restore unknown denied"?3:scenario==="restore unknown"?2:1);
       expect(new Set(requests.map(r=>r.key)).size).toBe(1);
-      expect(requests[0].path).toBe("tasks/"+last.task.id+"/restore-point");
+      expect(requests[0].path).toBe("tasks/"+last.task.id+"/restore-copy");
       expect(requests[0].key).toBeTruthy();
       expect(requests[0].key).toBe(requests.at(-1)?.key);
       expect(requests[0].body).toEqual({conversationId,assistantMessageId:last.message.ID,reviewId:last.review.proposal_id,
-        revision:"3",productVersion:head.catalogVersion,publicationId:head.publicationId,position:1});
+        revision:"3",productVersion:head.catalogVersion,publicationId:head.publicationId,targets:{positions:[1]}});
       if(scenario==="restore denied"){
         await waitFor(()=>expect(childReads).toBe(1));
         await act(async()=>{await new Promise(resolve=>setTimeout(resolve,60))});

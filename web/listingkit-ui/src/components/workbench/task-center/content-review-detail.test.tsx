@@ -143,3 +143,32 @@ it.each(["title","all","single change","last edit","same list"])("never offers a
   expect(screen.getByRole("button",{name:"保存为待审核提案"})).toBeDisabled();
   expect(decide).not.toHaveBeenCalled();
 });
+
+it("edits only frozen copy targets and rejects out-of-scope review history",()=>{
+  const f=contentProposalFixture();
+  const positions=[1,3];
+  const id="20000000-1234-4321-8765-000000000002";
+  const points=(items:string[])=>({field:"selling_points",value:JSON.stringify(items)});
+  const before=[f.content.before[0],points(["First","Keep","Third"])];
+  const after=[f.content.after[0],points(["Old first","Keep","Old third"])];
+  const selection={title:true,sellingPoints:true,targetLanguage:"ja"};
+  const restored_from={proposal_id:id,task_id:id,assistant_message_id:id,conversation_id:id,
+    revision:"2",product_version:f.input.base_version,publication_id:"adopted",targets:{title:true,positions}};
+  const data={...f,execution:undefined,execution_mode:undefined,restored_from,content:{...f.content,selection,before,after}};
+  const p=parseProductTitleProposal(data);
+  expect(p).not.toBeNull();
+  const outside=[after[0],points(["Old first","Overwritten","Old third"])];
+  expect(parseProductTitleProposal({...data,content:{...data.content,after:outside}})).toBeNull();
+  expect(parseProductTitleProposal({...data,content:{...data.content,decisions:[{action:"edit",revision:2,actor:"owner",at:"2026-01-01T00:00:00Z",before:outside,after}]}})).toBeNull();
+  expect(parseProductTitleProposal({...data,restored_from:{...restored_from,targets:{positions}}})).toBeNull();
+  const decide=vi.fn();
+  render(<TitleReviewControls proposal={p!} roles={[]} permissions={["listingkit.admin.write"]} userId="owner" pending={false} decide={decide} apply={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button",{name:"编辑内容"}));
+  expect(screen.queryByLabelText("修改范围")).toBeNull();
+  expect(screen.queryByLabelText("编辑第 2 条卖点")).toBeNull();
+  expect(screen.getByLabelText("编辑第 1 条卖点")).toHaveValue("Old first");
+  fireEvent.change(screen.getByLabelText("编辑标题"),{target:{value:"Edited title"}});
+  fireEvent.change(screen.getByLabelText("编辑第 3 条卖点"),{target:{value:"Edited third"}});
+  fireEvent.click(screen.getByRole("button",{name:"保存为待审核提案"}));
+  expect(decide).toHaveBeenCalledWith("edit",undefined,[{field:"title",value:"Edited title"},points(["Old first","Keep","Edited third"])]);
+});

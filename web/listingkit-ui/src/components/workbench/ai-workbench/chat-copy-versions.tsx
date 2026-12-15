@@ -7,7 +7,7 @@ import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {fetchProductTitleProposal} from "@/lib/api/product-title-review-client";
 import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import type {AIWorkbenchTask,ChatRevisionHint,ChatVersionChange,AITaskSubject} from "@/lib/contracts/ai-workbench";
-import {sameContentSelection} from "@/lib/contracts/content-selection";
+import {copyTargetsLabel,copyTargetsSchema,sameContentSelection,type CopyTargets} from "@/lib/contracts/content-selection";
 import {Difference,contentValueLabels,listItems,sameContentValue} from "../task-center/content-review-presentation";
 import styles from "../task-center/title-review.module.css";
 import type {ChatReviewAnchor} from "./chat-proposal-review";
@@ -93,7 +93,7 @@ function versionLabel(change:ChatVersionChange){
   return "版本 "+change.before.catalogVersion+" → "+change.after.catalogVersion;
 }
 
-export function VersionComparison({proposal,change,hint,onRestore}:{onRestore?:(position:number)=>void;proposal:ProductContentProposal;change:ChatVersionChange;hint?:ChatRevisionHint}) {
+export function VersionComparison({proposal,change,hint,onRestore}:{onRestore?:(targets:CopyTargets)=>void;proposal:ProductContentProposal;change:ChatVersionChange;hint?:ChatRevisionHint}) {
   const [feedback,setFeedback]=useState("");
   const requested=hint?.startsWith("previous-")?hint.slice(9):undefined;
   const position=requested?.startsWith("point-")?Number(requested.slice(6)):undefined;
@@ -128,13 +128,57 @@ export function VersionComparison({proposal,change,hint,onRestore}:{onRestore?:(
     {!!copy&&<div><Button size="sm" variant="outline" type="button" onClick={()=>void copyPrevious()}>复制上版文字</Button>
       <p className="mt-1 text-xs text-muted-foreground">{copyHint}</p></div>}
     {feedback&&<p role="status">{feedback}</p>}
-    {position&&onRestore&&copy&&listItems(rows[0].next)?.length===1&&
-      (!proposal.selling_point_position||proposal.selling_point_position===position)&&proposal.execution_mode&&proposal.execution_mode.mode!=="read_only"&&
-      <div className="grid gap-1">
-        <Button type="button" size="sm" className="h-auto whitespace-normal" onClick={()=>onRestore(position)}>将第 {position} 条换回上版并送审</Button>
-        <p className="text-xs text-muted-foreground">保留其他卖点，不重新生成。确认应用后才会修改商品。</p>
-      </div>}
+    {onRestore&&proposal.execution_mode&&proposal.execution_mode.mode!=="read_only"&&!selection.seoKeywords&&
+      <RestoreChoices key={JSON.stringify([proposal.proposal_id,proposal.revision,hint])} proposal={proposal}
+        field={field} position={position} send={onRestore}/>}
   </section>;
+}
+
+function RestoreChoices({proposal,field,position,send}:{
+  proposal:ProductContentProposal;field?:string;position?:number;send:(targets:CopyTargets)=>void;
+}){
+  const [chosen,setChosen]=useState<string[]>([]);
+  const {before,after}=proposal.content;
+  const available=after.flatMap((current,i):string[]=>{
+    if(field&&field!==current.field)return [];
+    const old=before[i];
+    if(!old.value||sameContentValue(old,current))return [];
+    if(current.field==="title"||current.field==="description")return [current.field];
+    if(current.field!=="selling_points")return [];
+    const prior=listItems(old);
+    return (listItems(current)??[]).flatMap((point,j)=>{
+      const n=j+1;
+      if(n>10||!prior?.[j]||prior[j]===point||position&&n!==position||
+        proposal.selling_point_position&&n!==proposal.selling_point_position)return [];
+      return [String(n)];
+    });
+  });
+  if(!available.length)return null;
+  if(position)return <div className="grid gap-1">
+    <Button type="button" className="h-auto min-h-9 whitespace-normal" onClick={()=>send({positions:[position]})}>将第 {position} 条换回上版并送审</Button>
+    <p className="text-xs text-muted-foreground">保留其他卖点，不重新生成。确认应用后才会修改商品。</p>
+  </div>;
+  const selected=available.filter(k=>chosen.includes(k));
+  const positions=selected.filter(k=>k!=="title"&&k!=="description").map(Number);
+  const targets=copyTargetsSchema.safeParse({
+    ...(selected.includes("title")&&{title:true}),
+    ...(selected.includes("description")&&{description:true}),
+    ...(positions.length>0&&{positions})
+  });
+  return <fieldset className="grid min-w-0 gap-2 border-t pt-3">
+    <legend className="font-semibold">要换回上版的内容</legend>
+    <div className="flex flex-wrap gap-x-4">
+      {available.map(key=><label key={key} className="inline-flex min-h-9 cursor-pointer items-center gap-2">
+        <input className="size-4 accent-primary" type="checkbox" checked={chosen.includes(key)}
+          onChange={event=>setChosen(event.target.checked?[...chosen,key]:chosen.filter(k=>k!==key))}/>
+        {key==="title"?"标题":key==="description"?"描述":`第 ${key} 条卖点`}
+      </label>)}
+    </div>
+    {targets.success&&<p>将恢复{copyTargetsLabel(targets.data)}。{targets.data.description&&"描述仅恢复纯文本。"}</p>}
+    <p className="text-xs text-muted-foreground">未选内容保持当前版本。确认应用后才会修改商品。</p>
+    <Button type="button" disabled={!targets.success} className="h-auto min-h-9 whitespace-normal"
+      onClick={()=>{if(targets.success)send(targets.data)}}>恢复所选内容并送审</Button>
+  </fieldset>;
 }
 
 export function VersionHistory({sources,source,...context}:ReadContext & {sources:RevisionSource[];source:RevisionSource}) {

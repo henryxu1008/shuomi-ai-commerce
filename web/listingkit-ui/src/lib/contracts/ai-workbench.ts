@@ -4,7 +4,7 @@ import { z } from "zod";
 import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
-import {sameContentSelection,contentSelectionSchema} from "./content-selection";
+import {copyTargetsSchema,sameContentSelection,contentSelectionSchema} from "./content-selection";
 import {collectionCommandSchema,collectionVersion} from "./product-collection";
 import {messageDeliveryView,chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
 import {messageListingStage,messageListingView} from "./chat-message-listing";
@@ -266,9 +266,9 @@ const decimal=z.string().regex(/^(0|[1-9][0-9]{0,18})$/);
 const aiScheduleRule=z.strictObject({frequency:z.enum(["once","daily","weekly"]),timeZone:z.string().min(1).max(128),atUtc:timestamp.optional(),hour:z.number().int().min(0).max(23),minute:z.number().int().min(0).max(59),weekday:z.number().int().min(0).max(6),untilUtc:timestamp.optional()});
 const dailyReportSpec=z.strictObject({storeId:id,version:z.literal(1),periodPolicy:z.literal("previous_natural_day"),businessZone:z.literal("Asia/Shanghai")});
 export const aiScheduleInput=z.strictObject({kind:z.enum(["product.content.localize","store.operating-daily-report"]).optional(),report:dailyReportSpec.optional(),proposalId:id.optional(),scheduleId:id.optional(),sourceScheduleId:id.optional(),expectedRevision:positiveDecimal.optional(),selection:aiTaskSelection.optional(),goalSummary:z.string().min(1).max(8192).optional(),rule:aiScheduleRule,maxOccurrences:positiveDecimal,confirmation:z.string().regex(/^[a-f0-9]{64}$/).optional()});
-export const restorePointBody=z.strictObject({
+export const restoreCopyBody=z.strictObject({
   conversationId:id,assistantMessageId:id,reviewId:id,revision:collectionVersion,
-  productVersion:collectionVersion,publicationId:aiTaskSubject.shape.publicationId,position:z.number().int().min(1).max(10)
+  productVersion:collectionVersion,publicationId:aiTaskSubject.shape.publicationId,targets:copyTargetsSchema
 });
 export const aiScheduleControl=z.strictObject({expectedRevision:positiveDecimal});
 export const aiScheduleEdit=aiScheduleControl.extend({rule:aiScheduleRule,confirmation:z.string().regex(/^[a-f0-9]{64}$/),changes:z.strictObject({selection:aiTaskSelection.optional(),report:dailyReportSpec.optional(),goalSummary:z.string().min(1).max(8192).optional(),maxOccurrences:positiveDecimal}).optional()});
@@ -350,7 +350,7 @@ export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | 
   "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" | "own-intake-shopify-preview" |
   "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
-  "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" | "task-restore-point" |
+  "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" | "task-restore-copy" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
   "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-start" |
   "skill-authoring-validate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
@@ -451,7 +451,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if (path[2] === "start") return "task-start";
       if (path[2] === "resume") return "task-resume";
       if (path[2] === "review") return "task-review";
-      if (path[2] === "restore-point") return "task-restore-point";
+      if (path[2] === "restore-copy") return "task-restore-copy";
     }
   }
   return null;
@@ -537,7 +537,7 @@ export const aiResponseSchemas = {
     "task-start": z.object({ task, replay: z.boolean() }),
     "task-resume": z.object({ task, replay: z.boolean() }),
     "task-review": z.object({ task, replay: z.boolean() }),
-    "task-restore-point": z.strictObject({reviewId:id}),
+    "task-restore-copy": z.strictObject({reviewId:id}),
 } as const;
 export function parseAIWorkbenchResponse(route: AIWorkbenchRoute, status: number, value: unknown) {
   if (!(status === 200 || route === "message" && status === 202)) return null;

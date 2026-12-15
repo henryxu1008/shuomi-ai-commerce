@@ -46,7 +46,7 @@ import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductP
 import {routeAvailable,type ContentRevision} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {VersionHistory,type RevisionSource} from "./chat-copy-versions";
-import {PointRestoreSlot} from "./chat-point-restore";
+import {CopyRestoreSlot} from "./chat-copy-restore";
 import {ChatProposalReview,NaturalRevision,type ChatReviewAnchor} from "./chat-proposal-review";
 import type {AppliedOwnTitle} from "../task-center/review-session";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
@@ -636,7 +636,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [pending, setPending] = useState(false);
   const [confirmingContent, setConfirmingContent] = useState<string>();
   const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
-  const [lockedRestore,setLockedRestore]=useState<{id:string;position:number}>();
+  const [lockedRestore,setLockedRestore]=useState<{id:string;hint:string}>();
   const reviewLocked = Boolean(lockedReview||lockedRestore);
   const setReviewLocked = useCallback((anchor: ChatReviewAnchor, locked: boolean) => {
     setLockedReview(current => locked ? anchor : current?.taskId === anchor.taskId ? undefined : current);
@@ -857,15 +857,15 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       scope={scope} access={authorizationKey} conversation={id} hint={hint}
       sources={revisionSources} unread={!!detail.hasNextPage} complete={!!historyComplete} beginSelection={beginSelection}
       onSelect={choice=>selectRevision(choice) && updateConversationDraft(item.Content)}/>:null;
-    if(!hint?.startsWith("previous-point-")&&!held)return offer;
-    const position=held?lockedRestore.position:Number(hint?.slice("previous-point-".length));
-    return <PointRestoreSlot key={JSON.stringify([id,authorizationKey,rowId])}
-      scope={scope} conversation={id} messageId={rowId} position={position}
+    const restoreHint=held?lockedRestore.hint:hint;
+    if(!restoreHint||(!restoreHint.startsWith("previous")&&restoreHint!=="clarify"))return offer;
+    return <CopyRestoreSlot key={JSON.stringify([id,authorizationKey,rowId,restoreHint])}
+      scope={scope} conversation={id} messageId={rowId} hint={restoreHint}
       anchors={reviewAnchors} locked={!!lockedReview||!!lockedRestore&&!held}
-      fresh={historyProjectionFresh&&!detail.isFetching&&!detail.isError&&hint==="previous-point-"+position}
+      fresh={historyProjectionFresh&&!detail.isFetching&&!detail.isError&&hint===restoreHint}
       historyReadAt={detail.dataUpdatedAt} archived={!!current?.Archived}
-      onLocked={locked=>setLockedRestore(current=>locked?{id:rowId,position}:current?.id===rowId?undefined:current)}
-      refresh={refetchDetail}>{offer}</PointRestoreSlot>;
+      onLocked={locked=>setLockedRestore(current=>locked?{id:rowId,hint:restoreHint}:current?.id===rowId?undefined:current)}
+      refresh={refetchDetail}>{offer}</CopyRestoreSlot>;
   }
   const messageRows: { id: string; item?: (typeof messages)[number]; reviews?: ChatReviewAnchor[]; listingOrigin?:ListingOrigin }[] =
     canDisplayConversation ? messages.map(item => ({id:item.ID,item,reviews:reviewAnchors.get(item.ID),listingOrigin:messageListingAvailable?openedListings.get(item.ID):undefined})) : [];

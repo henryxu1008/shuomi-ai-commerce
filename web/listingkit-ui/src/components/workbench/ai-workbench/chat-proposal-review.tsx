@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import {contentRevision, type ContentRevision} from "./content-return";
 import {resolveTaskSubject} from "./chat-task-selection";
-import {useRestorePoint} from "./chat-point-restore";
+import {useRestoreCopy} from "./chat-copy-restore";
 import {appliedRevision,singleChainHead,useVerifiedCopy,VersionComparison,type RevisionSource} from "./chat-copy-versions";
 import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import {useTaskAction} from "./use-task-action";
@@ -301,17 +301,20 @@ export function NaturalRevision({scope,access,conversation,hint,sources,complete
   scope:AIScope; access:string; conversation:string; hint:ChatRevisionHint; sources:RevisionSource[]; complete:boolean; unread:boolean;
 }) {
   const [selected,setSelected]=useState("");
-  const onRestore=useRestorePoint();
+  const onRestore=useRestoreCopy();
   const unique=complete?singleChainHead(sources):undefined;
   const source=unique??sources.find(s=>s.anchor.taskId===selected);
   const anchor=source?.anchor;
-  const previous=hint.startsWith("previous");
-  const read=useVerifiedCopy({scope,access,conversation},hint==="clarify"?undefined:source,true);
+  const [comparing,setComparing]=useState(false);
+  const previous=hint.startsWith("previous")||hint==="clarify"&&comparing;
+  const read=useVerifiedCopy({scope,access,conversation},hint==="clarify"&&!comparing?undefined:source,true);
   const target=hint==="clarify"?"":hint==="continue"?"沿用上次范围":previous?"对比上一版":
     hint==="title"||hint==="description"||hint==="sellingPoints"?contentFieldLabels[hint]:"第 "+hint.slice(6)+" 条卖点";
   return <section aria-label="核对续改" className={styles.messageReview}>
     <h3 className="mb-1 text-sm font-semibold">{previous?"对比上一版":target?"核对续改 · "+target:"想修改哪一部分？"}</h3>
-    {hint==="clarify"?<p>请在原商品建议中选择续改范围。</p>:<>
+    {hint==="clarify"&&!comparing?<div className="grid gap-2"><p>请在原商品建议中选择续改范围。</p>
+      {onRestore&&sources.some(s=>s.change)&&<Button type="button" variant="outline" onClick={()=>setComparing(true)}>选择上版内容</Button>}
+    </div>:<>
       {unread&&<p>还有更早的消息，请加载后核对或选择已显示的成果。</p>}
       {!complete&&!unread&&sources.length>0&&<p>无法确认只有一份成果，请选择要修改的文案。</p>}
       {!sources.length?<p>未找到可续改的已采用文案，请核对原商品建议。</p>:!unique&&
@@ -325,7 +328,7 @@ export function NaturalRevision({scope,access,conversation,hint,sources,complete
       {anchor && (read.isFetching||read.isPending?<p role="status">正在核对原商品建议…</p>:
         read.isError||!read.data?<p role="status">无法核对这份文案，请重新查看原商品建议。</p>:
         previous ? source?.change?<VersionComparison key={anchor.taskId} proposal={read.data.proposal} change={source.change} hint={hint}
-          onRestore={onRestore&&((position)=>{if(read.data)onRestore(source,read.data.proposal,position)})}/>:
+          onRestore={onRestore&&((targets)=>{if(read.data)onRestore(source,read.data.proposal,targets)})}/>:
           <p role="status">无法核对上版来源，请重新查看原商品建议。</p>:
         <InlineRevision key={anchor.taskId} {...read.data} hint={hint} scope={scope} onSelect={onSelect} beginSelection={beginSelection}/>)}
     </>}

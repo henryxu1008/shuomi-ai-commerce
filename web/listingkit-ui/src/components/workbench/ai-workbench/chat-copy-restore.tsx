@@ -5,7 +5,8 @@ import {z} from "zod";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
 import {AIWorkbenchError,requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
-import {restorePointBody} from "@/lib/contracts/ai-workbench";
+import {allowsCopyTargets,copyTargetsLabel,sameCopyTargets,type CopyTargets} from "@/lib/contracts/content-selection";
+import {restoreCopyBody} from "@/lib/contracts/ai-workbench";
 import {productTitleIDSchema,type ProductContentProposal} from "@/lib/api/product-title-review";
 import {ProposalSession} from "../task-center/review-session";
 import type {RevisionSource} from "./chat-copy-versions";
@@ -13,13 +14,13 @@ import type {ChatReviewAnchor} from "./chat-proposal-review";
 import styles from "./chat-page.module.css";
 
 const intentSchema=z.strictObject({
-  key:productTitleIDSchema,task:productTitleIDSchema,body:restorePointBody,child:productTitleIDSchema.optional()
+  key:productTitleIDSchema,task:productTitleIDSchema,body:restoreCopyBody,child:productTitleIDSchema.optional()
 });
 type Intent=z.infer<typeof intentSchema>;
-type RestorePoint=(source:RevisionSource,proposal:ProductContentProposal,position:number)=>void;
+type RestoreCopy=(source:RevisionSource,proposal:ProductContentProposal,targets:CopyTargets)=>void;
 
-const RestoreContext=createContext<RestorePoint|undefined>(undefined);
-export const useRestorePoint=()=>useContext(RestoreContext);
+const RestoreContext=createContext<RestoreCopy|undefined>(undefined);
+export const useRestoreCopy=()=>useContext(RestoreContext);
 const noop=()=>{};
 
 // Reloads only read a saved ID. A missing reply is never retried in an effect.
@@ -31,12 +32,12 @@ function savedIntent(key:string){
   }catch{return null}
 }
 
-export function PointRestoreSlot({scope,conversation,messageId,position,anchors,locked,onLocked,refresh,children,fresh,historyReadAt,archived}:{
-  scope:AIScope;conversation:string;messageId:string;position:number;anchors:Map<string,ChatReviewAnchor[]>;
+export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locked,onLocked,refresh,children,fresh,historyReadAt,archived}:{
+  scope:AIScope;conversation:string;messageId:string;hint:string;anchors:Map<string,ChatReviewAnchor[]>;
   locked:boolean;onLocked:(value:boolean)=>void;refresh:()=>void;children:ReactNode;fresh:boolean;historyReadAt:number;archived:boolean;
 }){
   const member=useWorkbenchContext();
-  const storage="chat:restore-point:"+JSON.stringify([scope.organizationId,scope.userId,member.effectiveMemberId,conversation,messageId]);
+  const storage="chat:restore-copy:"+JSON.stringify([scope.organizationId,scope.userId,member.effectiveMemberId,conversation,messageId,hint]);
   const [intent,setIntent]=useState(()=>savedIntent(storage));
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -53,7 +54,7 @@ export function PointRestoreSlot({scope,conversation,messageId,position,anchors,
     }
     setIntent(request);writing.current=true;setBusy(true);onLocked(true);setError("");
     try{
-      const {reviewId}=await requestAIWorkbench({route:"task-restore-point",path:"tasks/"+request.task+"/restore-point",
+      const {reviewId}=await requestAIWorkbench({route:"task-restore-copy",path:"tasks/"+request.task+"/restore-copy",
         method:"POST",scope,key:request.key,body:request.body});
       if(reviewId===request.body.reviewId||!productTitleIDSchema.safeParse(reviewId).success)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
       const saved={...request,child:reviewId};
@@ -67,7 +68,7 @@ export function PointRestoreSlot({scope,conversation,messageId,position,anchors,
         if(!intent){
           try{sessionStorage.removeItem(storage);setIntent(undefined)}catch{/* retain the key */}
         }
-        setError(e.code==="FORBIDDEN"||e.code==="PERMISSION_DENIED"?"当前没有送审权限，请重新核对权限。":"无法恢复这条卖点。请刷新后核对商品版本、原文和是否有重复卖点。");
+        setError(e.code==="FORBIDDEN"||e.code==="PERMISSION_DENIED"?"当前没有送审权限，请重新核对权限。":"无法恢复所选内容。请刷新后核对商品版本、原文和是否有重复卖点。");
       }
     }finally{
       writing.current=false;
@@ -75,25 +76,27 @@ export function PointRestoreSlot({scope,conversation,messageId,position,anchors,
     }
   }
 
-  const start:RestorePoint=(source,proposal,selected)=>{
+  const start:RestoreCopy=(source,proposal,selected)=>{
     const {anchor,change}=source;
-    if(!change||selected!==position||!anchor.reviewId||anchor.reviewId!==proposal.proposal_id)return;
+    if(!change||!allowsCopyTargets(hint,selected)||!anchor.reviewId||anchor.reviewId!==proposal.proposal_id)return;
     const request=intentSchema.safeParse({key:crypto.randomUUID(),task:anchor.taskId,
       body:{conversationId:conversation,assistantMessageId:anchor.messageId,reviewId:anchor.reviewId,
-        revision:proposal.revision,productVersion:change.after.catalogVersion,publicationId:change.after.publicationId,position}});
+        revision:proposal.revision,productVersion:change.after.catalogVersion,publicationId:change.after.publicationId,targets:selected}});
     if(request.success)void submit(request.data);
   };
   if(intent===undefined)return <RestoreContext.Provider value={allowed&&!locked&&fresh&&!archived?start:undefined}>{children}{error&&<p role="alert">{error}</p>}</RestoreContext.Provider>;
   if(!intent)return <p role="status">无法核对原送审记录，请从待审核列表核实。</p>;
   const {task,body,child}=intent;
+  const {targets}=body;
+  const onlyPoint=!targets.title&&!targets.description&&targets.positions?.length===1;
   const links=anchors.get(body.assistantMessageId);
   const anchor=links?.length===1?links[0]:undefined;
   const proof=anchor?.summary&&"versionChange" in anchor.summary?anchor.summary.versionChange:undefined;
   const verified=fresh&&anchor?.taskId===task&&anchor.reviewId===body.reviewId&&conversation===body.conversationId&&
-    body.position===position&&proof?.after.catalogVersion===body.productVersion&&proof.after.publicationId===body.publicationId;
+    allowsCopyTargets(hint,targets)&&proof?.after.catalogVersion===body.productVersion&&proof.after.publicationId===body.publicationId;
 
-  return <section className={styles.messageReview} aria-label="恢复卖点建议">
-    <h3 className="mb-2 font-semibold">恢复第 {position} 条卖点</h3>
+  return <section className={styles.messageReview} aria-label={onlyPoint?"恢复卖点建议":"恢复文案建议"}>
+    <h3 className="mb-2 font-semibold">恢复{copyTargetsLabel(targets)}</h3>
     {!verified&&<p role="status">正在核对会话权限。请确认原消息已加载后再继续。</p>}
     {child?<ProposalSession proposalId={child} organizationId={scope.organizationId} userId={scope.userId}
       roles={member.roles} permissions={member.permissions} scope={JSON.stringify([storage,historyReadAt])} suspended={!verified} interactionLocked={locked||!verified}
@@ -103,7 +106,7 @@ export function PointRestoreSlot({scope,conversation,messageId,position,anchors,
         const src=p.restored_from;
         return !!src&&src.task_id===task&&src.conversation_id===conversation&&src.assistant_message_id===body.assistantMessageId&&
           src.proposal_id===body.reviewId&&src.revision===body.revision&&src.product_version===body.productVersion&&
-          src.publication_id===body.publicationId&&src.position===position;
+          src.publication_id===body.publicationId&&sameCopyTargets(src.targets,targets);
       }}/>:
       !verified?null:busy?<p role="status">正在提交新的审核建议，商品尚未变更。</p>:
       <>

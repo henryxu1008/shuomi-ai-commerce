@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { editedContentValuesSchema, type ContentValue, type ProductContentProposal } from "@/lib/api/product-title-review";
-import { contentSelectionLabel } from "@/lib/contracts/content-selection";
+import { contentSelectionLabel,type CopyTargets } from "@/lib/contracts/content-selection";
 import styles from "./title-review.module.css";
 
 export const contentValueLabels = { title: "标题", description: "描述", selling_points: "卖点", seo_keywords: "SEO关键词" } as const;
@@ -80,9 +80,9 @@ export function ContentComparison({ proposal: p }: { proposal: ProductContentPro
   </section>;
 }
 
-export function ContentEditor({ values, position, pending, onSave, onCancel, history }: {
+export function ContentEditor({ values, position, targets, pending, onSave, onCancel, history }: {
   history?:ProductContentProposal["content"];
-  values:ContentValue[]; position?:number; pending:boolean; onSave:(values:ContentValue[])=>void; onCancel:()=>void;
+  values:ContentValue[]; position?:number; targets?:CopyTargets; pending:boolean; onSave:(values:ContentValue[])=>void; onCancel:()=>void;
 }) {
   const [scope,setScope]=useState(position?`point-${position}`:"all");
   const [edits,setEdits]=useState<Record<string,string>>({});
@@ -92,6 +92,9 @@ export function ContentEditor({ values, position, pending, onSave, onCancel, his
   const options=points?.map((_,i)=>`point-${i+1}`)??[];
   const index=options.indexOf(scope);
   const inputs=values.flatMap(v=>{
+    if(targets&&v===item&&points){
+      return (targets.positions??[]).map(pos=>({id:"point-"+pos,label:"第 "+pos+" 条卖点",text:points[pos-1],list:false}));
+    }
     if(index>=0)return v===item&&points?[{id:scope,label:`第 ${index+1} 条卖点`,text:points[index],list:false}]:[];
     if(scope!=="all"&&v.field!==scope)return [];
     return [{id:v.field,label:contentValueLabels[v.field],text:listItems(v)?.join("\n")??v.value,list:listField(v.field)}];
@@ -125,6 +128,9 @@ export function ContentEditor({ values, position, pending, onSave, onCancel, his
   const lastEdit=history?.decisions?.findLast(d=>d.action==="edit");
   const previousEdit=priorDraft(lastEdit?.before);
   const candidate=values.map(v=>{
+    if(targets&&v===item&&points){
+      return {...v,value:JSON.stringify(points.map((text,i)=>edits["point-"+(i+1)]??text))};
+    }
     if(index>=0){
       if(v!==item||!points||edits[scope]===undefined)return v;
       return {...v,value:JSON.stringify(points.map((text,i)=>i===index?edits[scope]:text))};
@@ -140,7 +146,7 @@ export function ContentEditor({ values, position, pending, onSave, onCancel, his
     if(!parsed.success){setFailure("请检查各项内容。文本不能为空或含首尾空白，标题与列表每条最多 4096 字节。");return;}
     onSave(parsed.data);
   }}>
-    {!position&&(values.length>1||options.length>0)&&<label>修改范围
+    {!targets&&!position&&(values.length>1||options.length>0)&&<label>修改范围
       <select className={styles.scopeSelect} value={scope} disabled={pending||changed} onChange={event=>{setScope(event.target.value);setEdits({});setFailure("")}}>
         <option value="all">全部内容</option>
         {values.length>1&&values.map(v=><option key={v.field} value={v.field}>只改{contentValueLabels[v.field]}</option>)}

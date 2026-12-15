@@ -133,7 +133,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const visibleTaskRows = taskRows.filter(matchesSearch);
   const linked = new Set(page.filter(item => visibleTaskRows.some(row => row.id === item.id)).map(item => item.reviewId).filter(Boolean));
   const reviewRows: Row[] = !showReviews || accessError || reviews.isError || reviews.isFetching || pausedOnly ? [] : (reviews.data?.items ?? []).filter(item => reviewInScope(item,filterKind) && !linked.has(item.proposal_id)).map(item => ({
-    kind:"review",id:item.proposal_id,title:"restoration" in item && item.restoration?"恢复上版卖点":"policy" in item && item.policy === "product-content-review-v1" ? "完善与本地化标准商品内容" : "调整标准商品标题",
+    kind:"review",id:item.proposal_id,title:"restoration" in item && item.restoration?"恢复上版文案":"policy" in item && item.policy === "product-content-review-v1" ? "完善与本地化标准商品内容" : "调整标准商品标题",
     caption:`${item.product_key} · ${item.workbench_scoped?"硕米 Chat":"未记录工作范围"}`,summary:`${item.state === "accepted" ? "已接受，待应用" : "提案待审核"} · 基线 ${item.base_version} · 提案修订 ${item.proposal_revision}${"content_selection" in item ? ` · ${contentSelectionLabel(item.content_selection)}` : ""}`,
     state:"WAITING_CONFIRMATION",available:true,action:reviewPrimaryAction(item.state,canWriteReview),
   }));
