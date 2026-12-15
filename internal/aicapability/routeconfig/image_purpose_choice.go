@@ -20,7 +20,7 @@ func (p ImageModelPurpose) Valid() bool {
 	return p == ProductImagePlanningPurpose || p == ProductImageSingleFillPurpose
 }
 
-type ImagePurposeSelection struct {
+type PurposeSelection struct {
 	Reference   ModelBindingReference `json:"reference"`
 	Model       string                `json:"model"`
 	ChannelName string                `json:"channelName,omitempty"`
@@ -42,7 +42,7 @@ func (p ImagePurposePair) model(purpose ImageModelPurpose) ModelQualification {
 	return p.SingleFill
 }
 
-func (p ImagePurposePair) matches(selected map[ImageModelPurpose]ImagePurposeSelection) bool {
+func (p ImagePurposePair) matches(selected map[ImageModelPurpose]PurposeSelection) bool {
 	for purpose, selection := range selected {
 		if p.model(purpose).Reference != selection.Reference {
 			return false
@@ -84,11 +84,11 @@ func (s *SharedModelService) qualifiedImagePurposePair(ctx context.Context, org 
 }
 
 type ImagePurposeChoice struct {
-	Purpose       ImageModelPurpose      `json:"purpose"`
-	Selected      *ImagePurposeSelection `json:"selected,omitempty"`
-	Option        *ImagePurposeSelection `json:"option,omitempty"`
-	Qualification string                 `json:"qualification,omitempty"`
-	Unavailable   bool                   `json:"unavailable"`
+	Purpose       ImageModelPurpose `json:"purpose"`
+	Selected      *PurposeSelection `json:"selected,omitempty"`
+	Option        *PurposeSelection `json:"option,omitempty"`
+	Qualification string            `json:"qualification,omitempty"`
+	Unavailable   bool              `json:"unavailable"`
 }
 
 type ImagePurposeChoiceView struct {
@@ -124,7 +124,7 @@ func (s *SharedModelService) ImagePurposeChoices(ctx context.Context, org string
 				other = ProductImageSingleFillPurpose
 			}
 			if selected, ok := old.ImagePurposes[other]; !ok || selected.Reference == pair.model(other).Reference {
-				row.Option = &ImagePurposeSelection{Reference: q.Reference, Model: q.Model, ChannelName: q.ChannelName}
+				row.Option = &PurposeSelection{Reference: q.Reference, Model: q.Model, ChannelName: q.ChannelName}
 				row.Qualification, err = pair.token(org, purpose)
 				if err != nil {
 					return ImagePurposeChoiceView{}, err
@@ -189,10 +189,10 @@ func (s *SharedModelService) ChooseImagePurpose(ctx context.Context, org, actor,
 				return Payload{}, err
 			}
 			if old.ImagePurposes == nil {
-				old.ImagePurposes = make(map[ImageModelPurpose]ImagePurposeSelection, 2)
+				old.ImagePurposes = make(map[ImageModelPurpose]PurposeSelection, 2)
 			}
 			q := pair.model(input.Purpose)
-			old.ImagePurposes[input.Purpose] = ImagePurposeSelection{Reference: q.Reference, Model: q.Model, ChannelName: q.ChannelName}
+			old.ImagePurposes[input.Purpose] = PurposeSelection{Reference: q.Reference, Model: q.Model, ChannelName: q.ChannelName}
 			if !pair.matches(old.ImagePurposes) {
 				return Payload{}, ErrNeedsConfiguration
 			}

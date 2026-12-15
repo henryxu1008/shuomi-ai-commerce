@@ -302,7 +302,7 @@ it("shows the saved fact shortfall on the normal saved-product request and retai
   const subject = {kind: "own_product", id: operationId, catalogVersion: "8", publicationId: "effective-publication"};
   const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
   fixture.request.mockImplementation(async ({route}) => {
-    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "", directProductContentAvailable: true};
+    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "", directProductContentPurposes: ["product.content.selling_points"]};
     if (route === "subject-read") return {subject, productKey: "product"};
     if (route === "message") throw new AIWorkbenchError("CONFIRMED_SELLING_POINT_EVIDENCE_MISSING",
       false, undefined, undefined, undefined, undefined,
@@ -1616,7 +1616,7 @@ it.each([
   const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
   fixture.request.mockImplementation(async ({route}) => {
     if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "",
-      directProductContentAvailable: ready ? true : undefined};
+      directProductContentPurposes: ready ? ["product.content.title"] : undefined};
     if (route === "subject-read") return {subject, productKey: "product"};
     if (route === "message") return {state: "COMPLETE", sourceSequence: 1, userMessageId: operationId};
     throw new AIWorkbenchError("INVALID_REQUEST");
@@ -1656,7 +1656,7 @@ it.each([
     humanReviewRequired: true, titleProfileReady: false, executionProfileReady: true, executionAuthorized: true};
   let submitted = false;
   fixture.request.mockImplementation(async ({route}) => {
-    if (route === "conversation-read") return {conversation: scoped, before: "", directProductContentAvailable: true,
+    if (route === "conversation-read") return {conversation: scoped, before: "", directProductContentPurposes: ["product.content.combined"],
       messages: submitted ? [{ID: operationId, ConversationID: conversationId, Sequence: 1, Author: "USER",
         Content: "按已选商品生成内容", CreatedAt: conversation.CreatedAt}] : [],
       proposals: submitted ? [proposal] : []};

@@ -1,6 +1,7 @@
 import { imageSetTemplateSchema } from "./image-set-configuration";
 import { deliverySourceSchema } from "./image-delivery";
 import { z } from "zod";
+import {productContentPurpose} from "./model-route-pricing";
 import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
@@ -491,7 +492,7 @@ export const aiResponseSchemas = {
       contentSubmissionLinks: z.array(contentLink.extend({summary:contentStage.optional()})).max(50).optional(),
       contentReviewLinks: z.array(contentLink.extend({reviewId:id,summary:reviewedContent.optional()})).max(50).optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
-      directProductContentAvailable: z.literal(true).optional(),
+      directProductContentPurposes: z.array(productContentPurpose).min(1).max(5).optional(),
       nativeSellingPointsAvailable: z.literal(true).optional(),
       nativeDescriptionAvailable: z.literal(true).optional(),
       nativeAcquisitionTitleAvailable: z.literal(true).optional(),

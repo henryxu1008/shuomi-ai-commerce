@@ -233,7 +233,7 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 		current, _, err := a.currentFormalNativeContent(ctx, scope.OrganizationID, request.ContentSelection)
 		return err == nil && current == snapshot.ExecutionModelProfile
 	}
-	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef)
+	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef, agentconfig.ContentPurpose(request.ContentSelection))
 	if request.RuntimeVersion.UsesNativeContentADK() {
 		if agentconfig.IsNativeTextWorkbenchPrompt(request.PromptVersion) {
 			current = nativeTextExecutionProfile(current, request.PromptVersion)
@@ -247,7 +247,7 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 	if snapshot.DynamicTextCapacity == (aicapability.TextCapacityEvidence{}) {
 		return true
 	}
-	capacity, err := a.dynamicContentCapacity(ctx, scope.OrganizationID, current)
+	capacity, err := a.dynamicContentCapacity(ctx, scope.OrganizationID, current, agentconfig.ContentPurpose(request.ContentSelection))
 	return err == nil && capacity == snapshot.DynamicTextCapacity &&
 		snapshot.TextAllocationVersion == aicapability.QualifiedTextAllocationV1
 }

@@ -118,61 +118,17 @@ func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (Re
 		return RegistrationCommand{}, ErrInvalid
 	}
 	id := aicapability.ScopedCommandID("uc-", "create-channel-v1", org, actor, key)
-	base, channel := OfficialOpenAIBaseURL, OfficialOpenAIChannel
-	provider, region := "openai", "global"
-	switch input.Template {
-	case OfficialMiniTemplate:
-		if input.BaseURL != "" {
-			return RegistrationCommand{}, ErrInvalid
-		}
-	case CompatibleMiniTemplate:
-		base, channel = CompatibleBaseURL(input.BaseURL), CompatibleOpenAIChannel
-		if base == "" {
-			return RegistrationCommand{}, ErrInvalid
-		}
-	case OpenAIResponsesTemplate:
-		if org != PlatformOwner || input.BaseURL != "" {
-			return RegistrationCommand{}, ErrInvalid
-		}
-	case BailianResponsesTemplate:
-		base = BailianResponsesBaseURL(input.BaseURL)
-		if org != PlatformOwner || base == "" {
-			return RegistrationCommand{}, ErrInvalid
-		}
-		channel, provider, region = BailianResponsesChannel, BailianResponsesProvider, BailianResponsesRegion
-	case GRSaiResponsesTemplate:
-		if org != PlatformOwner || input.BaseURL != "" {
-			return RegistrationCommand{}, ErrInvalid
-		}
-		base, channel, provider = GRSaiResponsesBaseURL, GRSaiResponsesChannel, "grsai"
-	case PlatformGRSaiImageTemplate:
-		if org != PlatformOwner || input.BaseURL != "" {
-			return RegistrationCommand{}, ErrInvalid
-		}
-		base, channel, provider, region = aicapability.GRSaiProductImageChinaBaseURL, aicapability.GRSaiPlatformImageChannel, "grsai", "cn"
-	case GRSaiImageTemplate:
-		if org == PlatformOwner || input.BaseURL != "" && input.BaseURL != aicapability.GRSaiProductImageChinaBaseURL {
-			return RegistrationCommand{}, ErrInvalid
-		}
-		base, channel, provider = aicapability.GRSaiProductImageBaseURL, GRSaiImageChannel, "grsai"
-		if input.BaseURL != "" {
-			base, region = input.BaseURL, aicapability.GRSaiProductImageRegion(input.BaseURL)
-		}
-	case ToAPIsImageTemplate:
-		if input.BaseURL != "" || org == PlatformOwner {
-			return RegistrationCommand{}, ErrInvalid
-		}
-		base, channel, provider = aicapability.ToAPIsProductImageBaseURL, ToAPIsImageChannel, aicapability.ToAPIsProductImageProvider
-	default:
-		return RegistrationCommand{}, ErrInvalid
+	target, err := registrationEndpoint(org, input)
+	if err != nil {
+		return RegistrationCommand{}, err
 	}
 	account := input.Account
 	if account == "" {
 		account = "default"
 	}
 	cmd := Command{OrganizationID: org, ActorID: actor, Key: key, ConnectionID: id,
-		Provider: provider, Channel: channel, Account: account, Region: region,
-		BaseURL: base, Secret: input.APIKey, Enabled: true}
+		Provider: target.provider, Channel: target.channel, Account: account, Region: target.region,
+		BaseURL: target.base, Secret: input.APIKey, Enabled: true}
 	if err := cmd.Validate(); err != nil {
 		return RegistrationCommand{}, err
 	}
@@ -242,4 +198,72 @@ func validPublicDNSName(host string) bool {
 		}
 	}
 	return true
+}
+
+type registrationTarget struct{ base, channel, provider, region string }
+
+// Matches verifies a persisted connection against the same endpoint rules used at creation.
+func (r Registration) Matches(m Metadata) bool {
+	if !IsRegisteredConnection(m.ConnectionID) || r.OrganizationID != m.OrganizationID || r.ConnectionID != m.ConnectionID || m != m.WithIdentity() {
+		return false
+	}
+	input := RegistrationInput{Template: r.Template}
+	if input.Template == CompatibleMiniTemplate || input.Template == BailianResponsesTemplate ||
+		input.Template == GRSaiImageTemplate && m.BaseURL == aicapability.GRSaiProductImageChinaBaseURL {
+		input.BaseURL = m.BaseURL
+	}
+	target, err := registrationEndpoint(m.OrganizationID, input)
+	return err == nil && target == (registrationTarget{m.BaseURL, m.Channel, m.Provider, m.Region})
+}
+
+func registrationEndpoint(org string, input RegistrationInput) (registrationTarget, error) {
+	base, channel := OfficialOpenAIBaseURL, OfficialOpenAIChannel
+	provider, region := "openai", "global"
+	switch input.Template {
+	case OfficialMiniTemplate:
+		if input.BaseURL != "" {
+			return registrationTarget{}, ErrInvalid
+		}
+	case CompatibleMiniTemplate:
+		base, channel = CompatibleBaseURL(input.BaseURL), CompatibleOpenAIChannel
+		if base == "" {
+			return registrationTarget{}, ErrInvalid
+		}
+	case OpenAIResponsesTemplate:
+		if org != PlatformOwner || input.BaseURL != "" {
+			return registrationTarget{}, ErrInvalid
+		}
+	case BailianResponsesTemplate:
+		base = BailianResponsesBaseURL(input.BaseURL)
+		if org != PlatformOwner || base == "" {
+			return registrationTarget{}, ErrInvalid
+		}
+		channel, provider, region = BailianResponsesChannel, BailianResponsesProvider, BailianResponsesRegion
+	case GRSaiResponsesTemplate:
+		if org != PlatformOwner || input.BaseURL != "" {
+			return registrationTarget{}, ErrInvalid
+		}
+		base, channel, provider = GRSaiResponsesBaseURL, GRSaiResponsesChannel, "grsai"
+	case PlatformGRSaiImageTemplate:
+		if org != PlatformOwner || input.BaseURL != "" {
+			return registrationTarget{}, ErrInvalid
+		}
+		base, channel, provider, region = aicapability.GRSaiProductImageChinaBaseURL, aicapability.GRSaiPlatformImageChannel, "grsai", "cn"
+	case GRSaiImageTemplate:
+		if org == PlatformOwner || input.BaseURL != "" && input.BaseURL != aicapability.GRSaiProductImageChinaBaseURL {
+			return registrationTarget{}, ErrInvalid
+		}
+		base, channel, provider = aicapability.GRSaiProductImageBaseURL, GRSaiImageChannel, "grsai"
+		if input.BaseURL != "" {
+			base, region = input.BaseURL, aicapability.GRSaiProductImageRegion(input.BaseURL)
+		}
+	case ToAPIsImageTemplate:
+		if input.BaseURL != "" || org == PlatformOwner {
+			return registrationTarget{}, ErrInvalid
+		}
+		base, channel, provider = aicapability.ToAPIsProductImageBaseURL, ToAPIsImageChannel, aicapability.ToAPIsProductImageProvider
+	default:
+		return registrationTarget{}, ErrInvalid
+	}
+	return registrationTarget{base, channel, provider, region}, nil
 }

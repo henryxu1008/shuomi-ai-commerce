@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -41,6 +42,10 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		method, path, action string
 		platform             bool
 	}{
+		{"GET", "/enterprise/model-purposes", "model-purpose-list", false},
+		{"GET", "/enterprise/model-purposes/options/:purpose", "model-purpose-options", false},
+		{"POST", "/enterprise/model-purposes/select", "model-purpose-select", false},
+		{"GET", "/enterprise/model-purposes/receipts/:key", "model-purpose-receipt", false},
 		{"GET", "/enterprise/image-purpose-choices", "image-purpose-list", false},
 		{"POST", "/enterprise/image-purpose-choices/select", "image-purpose-select", false},
 		{"GET", "/enterprise/image-purpose-choices/receipts/:key", "image-purpose-receipt", false},
@@ -102,7 +107,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, platform bool) {
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "no-store")
-	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost)
+	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt")
 	id, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if err != nil || org == credential.PlatformOwner || platform && !m.services.PlatformChannels.allows(id) {
 		modelRouteFailure(c, errModelRouteForbidden)
@@ -118,7 +123,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
+	isRead := action == "model-purpose-list" || action == "model-purpose-options" || action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -138,8 +143,8 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 		modelRouteFailure(c, d.ErrUnavailable)
 		return
 	}
-	if strings.HasPrefix(action, "image-purpose-") {
-		m.serveImagePurposeChoice(c, action, actor, org, id.EffectiveMemberID, key, out)
+	if strings.HasPrefix(action, "model-purpose-") || strings.HasPrefix(action, "image-purpose-") {
+		m.servePurposeChoice(c, action, actor, org, id.EffectiveMemberID, key, out)
 		return
 	}
 	if action == "list" {
@@ -174,7 +179,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 		modelRouteFailure(c, err)
 		return
 	}
-	if r.ActorID != actor || r.Key != key || r.Payload.SharedModels == nil || r.Payload.SharedModels.SchemaVersion != 2 || r.Payload.ImagePurposeCommand != "" {
+	if r.ActorID != actor || r.Key != key || r.Payload.SharedModels == nil || r.Payload.SharedModels.SchemaVersion != 2 || r.Payload.ImagePurposeCommand != "" || r.Payload.ModelPurposeCommand != "" {
 		modelRouteFailure(c, d.ErrNotFound)
 		return
 	}
@@ -182,9 +187,19 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	c.JSON(200, out)
 }
 
-func (m modelRoutePricingModule) serveImagePurposeChoice(c *gin.Context, action, actor, org, member, key string, out gin.H) {
+func (m modelRoutePricingModule) servePurposeChoice(c *gin.Context, action, actor, org, member, key string, out gin.H) {
 	ctx := c.Request.Context()
 	shared := m.services.Shared
+	if action == "model-purpose-list" || action == "model-purpose-options" {
+		view, err := shared.ModelPurposes(ctx, org, c.Param("purpose"))
+		if err != nil {
+			modelRouteFailure(c, err)
+			return
+		}
+		out["view"] = view
+		c.JSON(http.StatusOK, out)
+		return
+	}
 	if action == "image-purpose-list" {
 		view, err := shared.ImagePurposeChoices(ctx, org)
 		if err != nil {
@@ -198,7 +213,22 @@ func (m modelRoutePricingModule) serveImagePurposeChoice(c *gin.Context, action,
 
 	var revision d.Revision
 	var err error
-	if action == "image-purpose-select" {
+	authorize := func(ctx context.Context) error { return m.reauthorizePurposeChange(ctx, org, actor, member) }
+	if action == "model-purpose-select" {
+		var input struct {
+			d.ModelPurposeInput
+			ExpectedMemberID string `json:"expectedMemberId"`
+		}
+		if len(c.Request.Header.Values("Idempotency-Key")) != 1 || modelRouteDecode(c, &input) != nil {
+			modelRouteFailure(c, d.ErrInvalid)
+			return
+		}
+		if input.ExpectedMemberID != member {
+			modelRouteFailure(c, d.ErrConflict)
+			return
+		}
+		revision, err = shared.ChooseModelPurpose(ctx, org, actor, key, input.ModelPurposeInput, authorize)
+	} else if action == "image-purpose-select" {
 		var input struct {
 			d.ImagePurposeChoiceInput
 			ExpectedMemberID string `json:"expectedMemberId"`
@@ -211,9 +241,7 @@ func (m modelRoutePricingModule) serveImagePurposeChoice(c *gin.Context, action,
 			modelRouteFailure(c, d.ErrConflict)
 			return
 		}
-		revision, err = shared.ChooseImagePurpose(ctx, org, actor, key, input.ImagePurposeChoiceInput, func(ctx context.Context) error {
-			return m.reauthorizeImagePurposeChange(ctx, org, actor, member)
-		})
+		revision, err = shared.ChooseImagePurpose(ctx, org, actor, key, input.ImagePurposeChoiceInput, authorize)
 	} else {
 		revision, err = shared.Repository.Receipt(ctx, d.Scope{OrganizationID: org, Capability: d.SharedModelCapability}, key)
 	}
@@ -221,14 +249,30 @@ func (m modelRoutePricingModule) serveImagePurposeChoice(c *gin.Context, action,
 		modelRouteFailure(c, err)
 		return
 	}
-	purpose := revision.Payload.ImagePurposeCommand
-	if revision.ActorID != actor || revision.Key != key || !purpose.Valid() || revision.Payload.SharedModels == nil {
+	payload := revision.Payload
+	if revision.ActorID != actor || revision.Key != key || payload.SharedModels == nil {
 		modelRouteFailure(c, d.ErrNotFound)
 		return
 	}
+	purpose := payload.ModelPurposeCommand
 	var ref *d.ModelBindingReference
-	if selected, ok := revision.Payload.SharedModels.ImagePurposes[purpose]; ok {
-		ref = &selected.Reference
+	if strings.HasPrefix(action, "model-purpose-") {
+		if aicapability.PurposeOperation(purpose) == "" || payload.ImagePurposeCommand != "" {
+			modelRouteFailure(c, d.ErrNotFound)
+			return
+		}
+		if selected, ok := payload.SharedModels.ModelPurposes[purpose]; ok {
+			ref = &selected.Reference
+		}
+	} else {
+		if !payload.ImagePurposeCommand.Valid() || purpose != "" {
+			modelRouteFailure(c, d.ErrNotFound)
+			return
+		}
+		purpose = string(payload.ImagePurposeCommand)
+		if selected, ok := payload.SharedModels.ImagePurposes[payload.ImagePurposeCommand]; ok {
+			ref = &selected.Reference
+		}
 	}
 	out["revision"], out["purpose"], out["reference"] = revision.ID, purpose, ref
 	c.JSON(http.StatusOK, out)
@@ -334,6 +378,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			rows[index].Publication = platformChannelResponse(rows[index].Publication)
 		}
 		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
+		out["providerOperations"] = m.providerOperations(ctx, id, true)
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
 		if service.PlatformGRSaiImageRegistration {
 			out["platformGRSaiImageRegistration"] = true
@@ -389,7 +434,21 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 				modelRouteFailure(c, d.ErrInvalid)
 				return
 			}
-			r, err = service.Publish(ctx, actor, key, input.PlatformPublishInput)
+			if input.ModelAction != "" {
+				authorize := m.liveMember(c, id, func(ctx context.Context, fresh authidentity.AuthenticatedIdentity) bool {
+					return m.providerAllowed(ctx, fresh, true)
+				})
+				r, err = service.PublishModel(ctx, actor, key, input.PlatformPublishInput, authorize)
+				if err == nil && !authorize(ctx) {
+					err = d.ErrOutcomeUnknown
+				}
+				if errors.Is(err, qualified.ErrModelQueryForbidden) {
+					modelRouteFailure(c, errModelRouteForbidden)
+					return
+				}
+			} else {
+				r, err = service.Publish(ctx, actor, key, input.PlatformPublishInput)
+			}
 		} else {
 			r, err = service.Receipt(ctx, connection, actor, key)
 		}

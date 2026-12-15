@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection } from "./channel-credentials";
-import { imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact } from "./model-route-pricing";
+import { providerOperations, channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection } from "./channel-credentials";
+import { modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact } from "./model-route-pricing";
 
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
 const platformOwner = "platform-model-channel-owner";
@@ -21,16 +21,20 @@ export const currentTextChoice = z.strictObject({...context, view: z.strictObjec
 const selectTextChoice = z.strictObject({expectedRevision: routeFact, reference: modelReference, quote: routeFact, expectedMemberId: routeFact});
 const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, reference: modelReference});
 
-export const platformChannelList = z.strictObject({...context, canWrite: z.boolean(), platformGRSaiImageRegistration:z.boolean().optional(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
+export const platformChannelList = z.strictObject({...context, providerOperations, canWrite: z.boolean(), platformGRSaiImageRegistration:z.boolean().optional(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
  openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
  bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(),
- channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
+ channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
  organizations: z.array(routeFact).max(128),
 });
 const platformCreate = z.strictObject({expectedMemberId: routeFact, name: channelName, template: channelTemplate, baseUrl: channelBaseUrl.optional(), apiKey: channelAPIKey});
 const platformCreateReceipt = z.strictObject({...receipt,result:z.strictObject({registration:channelRegistration,connection:platformConnection})});
-const platformPublish = z.strictObject({expectedMemberId: routeFact, expectedRevision: routeFact, channel: publicationInput, textModel: textModelInput.optional()});
-const platformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
+const publishBase=z.strictObject({expectedMemberId:routeFact,expectedRevision:routeFact,channel:publicationInput});
+const providerCommand=publishBase.extend({textModel:textModelInput.extend({priceId:z.literal(""),organizations:z.array(routeFact).max(0)}),expectedConnectionRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
+const platformPublish=z.union([publishBase.extend({textModel:textModelInput.optional()}),
+ providerCommand.extend({modelAction:z.literal("register"),capabilityProfile:z.enum(["grsai-responses-v1","openai-responses-v1","bailian-responses-v1"])}),
+ providerCommand.extend({modelAction:z.literal("configure"),capabilityProfile:z.enum(["product-planning","project-selling-points"])})]);
+export const platformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
 const platformProductImageDefault = z.discriminatedUnion("enabled",[
  z.strictObject({enabled:z.literal(false)}),
  z.strictObject({enabled:z.literal(true),connectionId:uc,priceId:routeFact,deadlineSeconds:z.number().int().min(1).max(300)}),
@@ -180,6 +184,19 @@ export const currentBailianSellingPointsGenerationVerification=z.strictObject({.
 export const bailianSellingPointsGenerationVerificationReceipt=z.strictObject({...receipt,result:sellingPointsGenerationVerification});
 const sellingPointsVerificationInput=bailianVerificationInput.extend({verificationReference:sellingPointsVerificationReference});
 
+const purposeRow=z.strictObject({
+ purpose:modelPurpose,category:z.enum(["text","multimodal"]),specified:z.boolean(),current:modelOption.optional(),default:modelOption.optional(),
+}).refine(row=>(!row.specified||!!row.current)&&(!row.current||row.current.category===row.category)&&(!row.default||row.default.category===row.category));
+export const currentModelPurposes=z.strictObject({...context,view:z.strictObject({
+ revision:routeFact,rows:z.array(purposeRow).max(modelPurpose.options.length),options:z.array(modelOption),
+})}).refine(({view})=>new Set(view.rows.map(row=>row.purpose)).size===view.rows.length&&
+ view.options.every(item=>view.rows.length===1&&item.ready&&!!item.quote&&view.rows[0].category===item.category));
+const selectModelPurpose=z.strictObject({purpose:modelPurpose,expectedRevision:routeFact,reference:modelReference.nullable(),
+ quote:routeFact.optional(),clear:z.literal(true).optional(),expectedMemberId:routeFact})
+ .refine(input=>input.reference===null?input.clear===true&&!input.quote:!input.clear&&!!input.quote);
+export const modelPurposeConfirmation=z.object({purpose:modelPurpose,reference:modelReference.nullable()});
+export const modelPurposeReceipt=z.strictObject({...receipt,revision:routeFact,...modelPurposeConfirmation.shape});
+
 export const currentImagePurposeChoices=z.strictObject({...context,view:z.strictObject({
  revision:routeFact,
  choices:z.array(z.strictObject({purpose:imageModelPurpose,selected:imagePurposeSelection.optional(),
@@ -194,6 +211,13 @@ export function selectionEndpoint(parts: string[], method: string) {
  const [family, first, second, third, fourth] = parts;
  const get = method === "GET", post = method === "POST";
  const length = parts.length;
+ if (family === "enterprise" && first === "model-purposes") {
+  if (get && length === 2) return {output:currentModelPurposes.refine(r=>!r.view.options.length)};
+  if (get && length === 4 && second === "options" && modelPurpose.safeParse(third).success)
+   return {output:currentModelPurposes.refine(r=>r.view.rows.length===1&&r.view.rows[0].purpose===third)};
+  if (post && length === 3 && second === "select") return {input:selectModelPurpose,output:modelPurposeReceipt};
+  if (get && length === 4 && second === "receipts" && routeFact.safeParse(third).success) return {output:modelPurposeReceipt,receiptKey:third};
+ }
  if (family === "enterprise" && first === "image-purpose-choices") {
   if (get && length === 2) return {output:currentImagePurposeChoices};
   if (post && length === 3 && second === "select") return {input:selectImagePurpose,output:imagePurposeReceipt};

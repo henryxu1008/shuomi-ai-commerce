@@ -8,6 +8,7 @@
 | --- | --- |
 | AI 治理与事实归属 | [AI Capability](ai-capability-platform.md)；[领域边界](../../project-boundaries.md) |
 | 企业模型配置、用途资格、渠道发布、凭据归属 | [模型与服务](model-and-services.md)、[企业统一配置](../../enterprise-shared-model-configuration.md)、[平台渠道](platform-model-channels.md)；多型号注册见[多型号发布](configurable-text-models-design.md) |
+| #2095 2026-12-15 独立评审 `IMPLEMENTATION_READY`（限右列合同范围） | [业务用途选模与组合文案](platform-model-channels.md#业务用途选模) · [提供方目录、型号、能力及测试](model-connectivity-test.md#提供方操作) |
 | 协议、容量、用途准入及适配 | [Eino 准入](eino-model-admission.md)；具体协议按准确冻结增量。[Provider-neutral 迁移](ai-provider-contracts.md)为历史依据 |
 | 业务合同与模型解耦 | [模型无关商品规划](model-neutral-product-planning.md)、[#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781)；业务参数不派生供应商分支 |
 | 通用 Agent 运行 | [Product Agent Runtime](../../product-agent-runtime-contract.md)、[#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)；ADK 为统一目标，现行准入及退役见原合同 |

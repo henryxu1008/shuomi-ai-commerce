@@ -1,3 +1,4 @@
+import {providerOperations} from "./channel-credentials";
 import {z} from "zod";
 import {routeFact} from "./model-route-pricing";
 import {channelAPIKey,channelBaseUrl,channelName,channelRegistration,channelTemplate,managedConnection,modelQueryTargets} from "./channel-credentials";
@@ -16,7 +17,7 @@ export const managedChannels=z.strictObject({
  grsaiImageRegistration:z.boolean().optional(),
  toapisImageRegistration:z.boolean().optional(),
  bindingReadiness:z.array(z.strictObject({bindingId:bindingID,ready:z.boolean(),reason:z.string().max(64)})).max(128).optional(),
- modelQueryTargets:modelQueryTargets.nullable(),
+ providerOperations,modelQueryTargets:modelQueryTargets.nullable(),
 }).refine(v=>v.channels.every(c=>c.organizationId===v.organizationId)&&v.bindings.every(b=>b.organizationId===v.organizationId));
 export const grsaiChinaImageURL="https://grsai.dakka.com.cn";
 export const createChannel=z.strictObject({...member,input:z.strictObject({

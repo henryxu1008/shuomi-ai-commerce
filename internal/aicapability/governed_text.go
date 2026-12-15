@@ -207,6 +207,7 @@ func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (i
 type TextInputIdentity struct {
 	// Server-selected provider schema, frozen into the quote and byte bounds.
 	DecisionFormat      string `json:"-"`
+	ModelPurpose        string `json:",omitempty"`
 	DirectImagePlanning bool   `json:"-"`
 	EstimateApproval    string `json:"-"`
 	TaskBinding         string `json:"-"`
@@ -442,6 +443,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		ProfileDigest  string
 		System         string
 		Prompt         string
+		ModelPurpose   string              `json:",omitempty"`
 		TaskBinding    string              `json:",omitempty"`
 		Image          *SingleImageInput   `json:",omitempty"`
 		Images         []SingleImageInput  `json:",omitempty"`
@@ -449,7 +451,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		ResponseFormat json.RawMessage     `json:",omitempty"`
 		PlainMessages  []PlainReplyMessage `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, json.RawMessage(input.DecisionFormat), nil, nil}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.ModelPurpose, input.TaskBinding, input.Image, input.Images, json.RawMessage(input.DecisionFormat), nil, nil}
 	if input.ChatPlainReply {
 		envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
 		envelope.System, envelope.Prompt = "", ""

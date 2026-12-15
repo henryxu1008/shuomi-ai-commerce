@@ -21,6 +21,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/supplymarket"
 	"net"
 	"net/http"
+	"slices"
 	"time"
 
 	"go.temporal.io/sdk/client"
@@ -1221,8 +1222,22 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			}
 			managed.OwnedImageEvidence = cfg.ModelRoutePricing.OwnedImageEvidence
 		}
+		sharedCatalog := manage.Catalog.(*qualified.SharedCatalog)
+		if cfg.ProductAgent != nil && cfg.ProductAgent.Enabled {
+			sharedCatalog.ContentTitleOnly = cfg.ProductAgent.ContentTitleOnly
+			sharedCatalog.PurposeEnabled = func(org string, op aicapability.Operation) bool {
+				switch op {
+				case aicapability.OperationAIWorkbenchStoreRoute:
+					return cfg.AIWorkbench != nil && (cfg.AIWorkbench.StoreRouteChoice == nil || !slices.Contains(cfg.AIWorkbench.StoreRouteChoice.Organizations, org))
+				case aicapability.OperationAIWorkbenchChatIntent:
+					return cfg.AIWorkbench != nil && cfg.AIWorkbench.ChatTurnsEnabled
+				case aicapability.OperationProductAgentDecision:
+					return !cfg.ProductAgent.ContentOnly
+				}
+				return true
+			}
+		}
 		if org := cfg.ModelRoutePricing.PlatformMaintainerOrganization; org != "" {
-			sharedCatalog := manage.Catalog.(*qualified.SharedCatalog)
 			if !d.ValidFact(org, 128) || !d.ValidFact(cfg.Identity.ProjectID, 128) ||
 				sharedCatalog.Managed == nil || credentialManager == nil || !credentialManager.CanRegister() {
 				return errors.New("platform model channels require a trusted maintainer and the managed channel writer")

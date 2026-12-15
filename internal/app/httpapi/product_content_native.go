@@ -122,7 +122,7 @@ func (a *productAgentApplication) currentFormalTitle(ctx context.Context, org st
 	if a.titleRoutes == nil {
 		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
-	route, err := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision})
+	route, err := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductContentDecision, ModelPurpose: aicapability.ContentTitle})
 	if err != nil || route.CredentialOwner != credential.PlatformOwner ||
 		!governed.ValidAdapterEndpoint(governed.AdapterBailianResponses, route.Endpoint) ||
 		route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
@@ -195,7 +195,7 @@ func (a *productAgentApplication) nativeContentProfile(ctx context.Context, org 
 		profile, _, err := a.currentFormalNativeContent(ctx, org, selection)
 		return profile, err
 	}
-	base, err := a.selectTitleProfile(ctx, org)
+	base, err := a.selectedProfile(ctx, org, agentconfig.ContentPurpose(selection))
 	if err != nil {
 		return aicapability.ModelProfile{}, err
 	}
@@ -474,7 +474,7 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 	}
 	input := aicapability.TextInputIdentity{
 		OrganizationID: member.OrganizationID, ActorID: member.ActorID, MemberID: member.MemberID, AgentRunID: in.AgentRunID,
-		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, Profile: snap.ExecutionModelProfile,
+		BusinessTaskID: task.ID, InvocationID: in.InvocationID, Operation: aicapability.OperationProductContentDecision, ModelPurpose: agentconfig.ContentPurpose(snap.Request.ContentSelection), Profile: snap.ExecutionModelProfile,
 	}
 	if a.platformTextTitleSelected(member.OrganizationID) && agentconfig.BailianNativeTitleProfile(input.Profile) ||
 		a.platformTextDescriptionSelected(member.OrganizationID) && platformTextDescriptionProfile(input.Profile) ||

@@ -9,6 +9,7 @@ import {channelTemplate,openAIQueryModel,type ManagedConnection} from "@/lib/con
 import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,grsaiChinaImageURL,managedChannelPath,managedChannelPending,managedChannels,renameChannel,renameChannelReceipt,type ManagedChannelPending,type ManagedChannelReceipt} from "@/lib/contracts/managed-model-channels";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
+import {ProviderTools} from "./provider-models";
 import {ChannelModelQuery} from "./channel-model-query";
 import styles from "./model-route-pricing.module.css";
 
@@ -117,7 +118,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     {!query.data.canSave&&<p>当前无法保存渠道，请核对权限或联系维护人员。</p>}
     {channels.map(channel=><div className={styles.history} key={channel.connectionId}>
      <Button variant="outline" onClick={()=>setSelected(channel.connectionId)}>{channel.registration?.name}</Button>
-     <p>{channel.baseUrl} · {channel.enabled?"Key 已保存":"已停用"} · {channel.models.length?"已关联文本模型":"尚未关联模型"}</p>
+     <p>{channel.baseUrl} · {!channel.enabled?"已停用":channel.keyPresent?"Key 已保存":"尚未保存 Key"} · {isProductImageChannel(channel.registration?.template)?"商品图片":channel.models.length?"已关联文本模型":"尚未关联模型"}</p>
     </div>)}
    </>}</>:<>
     <h2 ref={detail} tabIndex={-1}>{selectedChannel.registration?.name}</h2>
@@ -132,6 +133,11 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
       <Button variant="outline" disabled={locked} onClick={()=>open("replace",selectedChannel)}>更换服务地址</Button>
      </>}
     </div>
+    <ProviderTools scope={scope} member={testMemberId??""} connection={selectedChannel} operations={query.data?.providerOperations}
+     disabled={locked} registered={selectedChannel.models.map(model=>model.model)}
+     onPick={!activeBinding&&query.data?.canAttach&&selectedChannel.enabled&&selectedChannel.keyPresent&&query.data.bindingTemplates.includes(selectedChannel.registration!.template)?
+      ()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId):undefined}/>
+    {!isProductImageChannel(selectedChannel.registration?.template)&&<p>固定能力 · Chat Completions · 文本输入与文本输出。当前没有已开放的推理测试。</p>}
     {activeBinding?<div className={styles.history}>
      <h3>已关联文本模型</h3><p>{openAIQueryModel}</p>
      {query.data?.bindingReadiness&&((query.data.bindingReadiness.find(r=>r.bindingId===activeBinding.bindingId)?.ready&&selectedChannel.enabled)
@@ -152,7 +158,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
      <h3>尚未关联模型</h3>
      {query.data?.canAttach&&selectedChannel.enabled&&(query.data.bindingTemplates.includes(selectedChannel.registration!.template)?<>
       <p>可关联文本型号 {openAIQueryModel}。符合选用条件后，可在企业模型中切换。</p>
-      <Button disabled={locked} onClick={()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId)}>关联文本模型</Button>
+      <Button disabled={locked||!selectedChannel.keyPresent} onClick={()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId)}>关联文本模型</Button>
      </>:<p>这个渠道暂时无法覆盖企业已开启的文本用途。你可以保留渠道与 Key。</p>)}
     </div>}
     {isProductImageChannel(selectedChannel.registration?.template)?null:selectedChannel.registration?.template==="openai-compatible-mini-v1"?<p>此渠道暂不支持资料查询。</p>:
@@ -183,7 +189,9 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     {dialog.action!=="name"&&<>
      {dialog.action==="replace"&&<p>这会新建渠道。保存后，关联模型并发布新选择即可切换地址。</p>}
      <label className={styles.field}>提供方<select value={template} onChange={e=>setTemplate(e.target.value as keyof typeof names)}>
-      {channelTemplate.options.filter(value=>value!=="grsai-responses-v1"&&value!=="openai-responses-v1"&&value!=="bailian-responses-v1"&&(query.data?.grsaiImageRegistration||value!=="grsai-product-image-v1")&&(query.data?.toapisImageRegistration||value!=="toapis-product-image-v1")&&(dialog.action!=="replace"||value==="openai-compatible-mini-v1")).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
+      {channelTemplate.options.filter(value=>value==="openai-compatible-mini-v1"||dialog.action!=="replace"&&(
+       value==="openai-mini-v1"||value==="grsai-product-image-v1"&&query.data?.grsaiImageRegistration||
+       value==="toapis-product-image-v1"&&query.data?.toapisImageRegistration)).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
      {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务基础地址<input name="baseUrl" type="url" required maxLength={2048} placeholder="https://models.example.com/v1"/></label>:template==="grsai-product-image-v1"?<label className={styles.field}>GRSai 服务节点<select name="baseUrl" defaultValue=""><option value="">全球 · grsaiapi.com</option><option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option></select></label>:<p>服务地址 {template==="toapis-product-image-v1"?"https://api.toapis.cn":"https://api.openai.com/v1"}</p>}
      <label className={styles.field}>账号备注（选填）<input name="account" maxLength={128}/></label>
      <label className={styles.field}>API Key<input ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -96,7 +97,7 @@ func (a *aiWorkbenchApplication) contentVerificationSuccessor(ctx context.Contex
 	// Compare the enterprise's ordinary route, including at the final gate
 	// when ctx already carries the private trial route.
 	ordinary := context.WithValue(ctx, contentVerificationRouteKey{}, false)
-	profile, capacity, err := a.agent.directContentRoute(ordinary, owner.OrganizationID)
+	profile, capacity, err := a.agent.directContentRoute(ordinary, owner.OrganizationID, agentconfig.ContentPurpose(original.request.ContentSelection))
 	if err != nil || profile != original.model.Profile || capacity != original.model.FrozenExecutionBudget.Capacity {
 		return contentVerificationRoute{}, contentVerificationOriginal{}, aiworkbench.ErrProposalStale
 	}

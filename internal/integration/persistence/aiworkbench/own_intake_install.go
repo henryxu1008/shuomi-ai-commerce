@@ -35,6 +35,7 @@ func ownsIntakeMessageChecks(db *gorm.DB, existing bool) bool {
 	}
 	if db.Raw(`SELECT conname AS name,pg_get_constraintdef(oid) AS definition FROM pg_constraint
 		WHERE conrelid=to_regclass('ai_workbench.messages') AND contype='c' AND convalidated
+        AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgconstraint=pg_constraint.oid AND t.tgenabled<>'O')
 		AND conname IN ('messages_message_kind_check','ai_workbench_message_presentation') ORDER BY conname`).
 		Scan(&checks).Error != nil || len(checks) != 2 {
 		return false

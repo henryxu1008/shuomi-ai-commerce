@@ -67,15 +67,27 @@ func GrantDataServicesRuntimePermissions(ctx context.Context, db *gorm.DB) error
 			"REVOKE ALL PRIVILEGES ON SCHEMA public FROM PUBLIC,data_services_runtime",
 			"GRANT USAGE ON SCHEMA public TO data_services_runtime",
 			"REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM data_services_runtime",
-			"GRANT SELECT,INSERT ON public.product_source_publications,public.product_source_publication_receipts,public.product_snapshot_versions,public.product_collection_operations,public.data_service_commands,public.data_service_custom_commands,public.data_service_custom_events TO data_services_runtime",
-			"GRANT SELECT,INSERT,UPDATE ON public.product_snapshot_heads,public.product_collection_batches,public.product_collection_items,public.data_service_credentials,public.data_service_quota,public.data_acquisition_jobs,public.data_acquisition_items,public.data_service_custom_requests TO data_services_runtime",
 		} {
 			if err := tx.Exec(statement).Error; err != nil {
 				return dataservice.ErrUnavailable
 			}
 		}
-		return nil
+		return GrantDataServicesTables(tx)
 	})
+}
+
+// GrantDataServicesTables reuses the fresh whitelist without its database,
+// schema or table revocations. The retained installer verifies both boundaries.
+func GrantDataServicesTables(tx *gorm.DB) error {
+	for _, statement := range []string{
+		"GRANT SELECT,INSERT ON public.product_source_publications,public.product_source_publication_receipts,public.product_snapshot_versions,public.product_collection_operations,public.data_service_commands,public.data_service_custom_commands,public.data_service_custom_events TO data_services_runtime",
+		"GRANT SELECT,INSERT,UPDATE ON public.product_snapshot_heads,public.product_collection_batches,public.product_collection_items,public.data_service_credentials,public.data_service_quota,public.data_acquisition_jobs,public.data_acquisition_items,public.data_service_custom_requests TO data_services_runtime",
+	} {
+		if err := tx.Exec(statement).Error; err != nil {
+			return dataservice.ErrUnavailable
+		}
+	}
+	return nil
 }
 
 // Reuse the Product catalog check, including forbidden column grants, owner

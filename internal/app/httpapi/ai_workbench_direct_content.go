@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -121,7 +122,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	if confirmedChat {
 		ctx = withConfirmedChatSellingPoints(ctx, actor, binding, evidenceVersion)
 	}
-	profile, capacity, err := a.directContentRoute(ctx, actor.OrganizationID)
+	profile, capacity, err := a.directContentRoute(ctx, actor.OrganizationID, agentconfig.ContentPurpose(selection))
 	if err != nil {
 		if confirmedChat {
 			return nil, &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
@@ -247,21 +248,22 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	}, nil
 }
 
-func (a *productAgentApplication) directContentRoute(ctx context.Context, organization string) (aicapability.ModelProfile, aicapability.TextCapacityEvidence, error) {
+func (a *productAgentApplication) directContentRoute(ctx context.Context, organization, purpose string) (aicapability.ModelProfile, aicapability.TextCapacityEvidence, error) {
 	if a == nil || a.selectTitleProfile == nil || a.bailianContentPreRead == nil {
 		return aicapability.ModelProfile{}, aicapability.TextCapacityEvidence{}, aiworkbench.ErrUnavailable
 	}
-	base, err := a.selectTitleProfile(ctx, organization)
+	base, err := a.selectedProfile(ctx, organization, purpose)
 	if err != nil {
 		return aicapability.ModelProfile{}, aicapability.TextCapacityEvidence{}, err
 	}
 	profile := agentconfig.ScopedContentProfile(base)
-	capacity, err := a.dynamicContentCapacity(ctx, organization, profile)
+	capacity, err := a.dynamicContentCapacity(ctx, organization, profile, purpose)
 	return profile, capacity, err
 }
 
 type directContentAvailability struct {
-	general, sellingPoints, description, acquisitionTitle bool
+	purposes                                     []string
+	sellingPoints, description, acquisitionTitle bool
 }
 
 func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Context, chat aiworkbench.Conversation) (ready directContentAvailability) {
@@ -299,12 +301,13 @@ func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Co
 	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
 		a.agent.nativeWorkbenchTitle != nil &&
 		(a.agent.isolatedNativeSellingPointsAvailable() || a.agent.isolatedNativeDescriptionAvailable()) {
-		base, err := a.agent.selectTitleProfile(ctx, actor.OrganizationID)
-		if err == nil {
-			ready.sellingPoints = a.agent.isolatedNativeSellingPointsAvailable() &&
-				agentconfig.NativeTextWorkbenchProfile(nativeTextExecutionProfile(base, agentconfig.NativeSellingPointsPromptVersion))
-			ready.description = a.agent.isolatedNativeDescriptionAvailable() &&
-				agentconfig.NativeTextWorkbenchProfile(nativeTextExecutionProfile(base, agentconfig.NativeDescriptionPromptVersion))
+		if a.agent.isolatedNativeSellingPointsAvailable() {
+			base, err := a.agent.selectedProfile(ctx, actor.OrganizationID, aicapability.ContentSellingPoints)
+			ready.sellingPoints = err == nil && agentconfig.NativeTextWorkbenchProfile(nativeTextExecutionProfile(base, agentconfig.NativeSellingPointsPromptVersion))
+		}
+		if a.agent.isolatedNativeDescriptionAvailable() {
+			base, err := a.agent.selectedProfile(ctx, actor.OrganizationID, aicapability.ContentDescription)
+			ready.description = err == nil && agentconfig.NativeTextWorkbenchProfile(nativeTextExecutionProfile(base, agentconfig.NativeDescriptionPromptVersion))
 		}
 	}
 	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
@@ -322,7 +325,21 @@ func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Co
 		_, _, err := a.agent.currentPlatformTextSellingPoints(ctx, actor.OrganizationID)
 		ready.sellingPoints = err == nil
 	}
-	profile, _, err := a.agent.directContentRoute(ctx, actor.OrganizationID)
-	ready.general = err == nil && a.agent.config.Limits.Valid() && a.agent.config.Limits.Currency == profile.Currency
+	if a.agent.titleRoutes == nil || a.agent.bailianContentPreRead == nil || !a.agent.config.Limits.Valid() {
+		return ready
+	}
+	for _, purpose := range aicapability.OperationPurposes(aicapability.OperationProductContentDecision) {
+		if a.agent.config.ContentTitleOnly && purpose != aicapability.ContentTitle {
+			continue
+		}
+		route, err := a.agent.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: actor.OrganizationID, Operation: aicapability.OperationProductContentDecision, ModelPurpose: purpose})
+		if err != nil {
+			continue
+		}
+		profile := agentconfig.ScopedContentProfile(route.Profile)
+		if a.agent.config.Limits.Currency == profile.Currency && route.TextCapacity.CurrentAt(time.Now()) && route.TextCapacity.MatchesProfile(profile) {
+			ready.purposes = append(ready.purposes, purpose)
+		}
+	}
 	return ready
 }

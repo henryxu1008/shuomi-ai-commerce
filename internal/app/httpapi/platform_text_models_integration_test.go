@@ -196,7 +196,7 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	snapshot, err := f.prices.Publish(ctx, "platform", uuid.NewString(), prices)
 	require.NoError(t, err)
 
-	expectedPublication := d.NoRevision
+	expectedPublication := f.prepareModel(t, connection, d.NoRevision, model, "register")
 	publish := func(model string, organizations []string) (int, []byte) {
 		return f.request("publication", connection, uuid.NewString(), struct {
 			qualified.PlatformPublishInput
@@ -260,6 +260,13 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	require.Empty(t, other.Options)
 	resolver, err := governed.NewManagedOrganizationRouteResolver(f.channels, qualified.SharedTextReader{Service: f.service})
 	require.NoError(t, err)
+	_, err = resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: intent})
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
+	intentLimit := &f.platform.BailianTextEvidence[0].PurposeLimits[1]
+	intentLimit.SkillCapacity = aicapability.TextCapacityEvidence{Version: "fixture-skill-intent", PriceVersion: selected.Price.PriceVersion,
+		EndpointDigest: metadata.EndpointDigest, ValidUntil: time.Now().Add(time.Hour).Unix(), ContextTokens: 12000, InputTokens: intentLimit.MaximumPromptTokens, OutputTokens: intentLimit.MaximumCompletionTokens,
+		WireBytes: 32 << 10, ContextFraming: 48, OutputIncludesReasoning: true,
+		EstimatePolicy: aicapability.TextEstimatePolicy{Version: "fixture-risk-v1", Scope: "fixture-qwen-route", HoldMicropoints: 2_000_000, InputMarginBPS: 1000}}
 	for _, limit := range evidence.PurposeLimits {
 		route, err := resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: limit.Operation})
 		require.NoError(t, err)
@@ -331,7 +338,7 @@ func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testi
 	refs.ContentRevision = seed(d.BailianSellingPointsContentVerificationMode, d.BailianSellingPointsContentFollowUpVersion, nil)
 	publication, err := f.platform.Reader.Current(ctx, d.PlatformChannelScope(connection))
 	require.NoError(t, err)
-	expectedPublication = publication.ID
+	expectedPublication = f.prepareModel(t, connection, publication.ID, model, "project-selling-points")
 	status, raw = publish(model, org)
 	require.Equal(t, http.StatusOK, status, string(raw))
 	options, err = f.service.TextChoices(ctx, "org-a")
@@ -395,7 +402,7 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 	}
 	_, err = prices.Publish(ctx, "platform", uuid.NewString(), d.PlatformPricesInput{ExpectedRevision: d.NoRevision, Prices: refs})
 	require.NoError(t, err)
-	revision := d.NoRevision
+	revision := f.prepareModel(t, connection, d.NoRevision, models[0], "register")
 	var publicationKey string
 	publish := func(model, price string, organizations []string) (int, []byte) {
 		publicationKey = uuid.NewString()
@@ -432,6 +439,7 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 		})
 	}
 	require.NoError(t, qualified.ValidatePlatformTextEvidence(platform.TextEvidence))
+	revision = f.prepareModel(t, connection, revision, models[0], "product-planning")
 	status, body = publish(models[0], refs[0].ID, []string{"org-a"})
 	accept(status, body)
 	require.NotContains(t, string(body), "productPlanningContract")
@@ -451,6 +459,7 @@ func TestPlatformGRSaiTextSameChannelPublishesTwoModels(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, choice.ID)
 
+	revision = f.prepareModel(t, connection, revision, models[1], "register", "product-planning")
 	status, body = publish(models[1], refs[0].ID, []string{"org-a"})
 	require.Equal(t, http.StatusConflict, status, string(body))
 	accept(publish(models[1], refs[1].ID, []string{"org-a"}))
@@ -549,6 +558,7 @@ func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 	}
 	status, raw = publish("gpt-6.1-sol", "", nil)
 	require.Equal(t, http.StatusBadRequest, status, string(raw))
+	publicationRevision = f.prepareModel(t, connection, publicationRevision, model, "register")
 	status, raw = publish(model, "", nil)
 	require.Equal(t, http.StatusOK, status, string(raw))
 	var receipt struct {
@@ -624,4 +634,97 @@ func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 	require.NoError(t, err)
 	_, err = resolver.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: "org-a", Operation: chat})
 	require.ErrorIs(t, err, governed.ErrNotDispatched)
+}
+
+func TestPlatformProviderRegistrationAddOnly(t *testing.T) {
+	ctx := context.Background()
+	f := newResponsesFixture(t)
+	status, body := f.request("create", "", uuid.NewString(), map[string]string{"expectedMemberId": f.actor.EffectiveMemberID, "name": "Synthetic batch", "template": credential.GRSaiResponsesTemplate, "apiKey": "synthetic-key"})
+	require.Equal(t, 200, status, string(body))
+	var created struct {
+		Result credential.RegistrationResult `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(body, &created))
+	c := created.Result.Connection
+	input := qualified.PlatformPublishInput{Channel: d.PlatformChannel{ConnectionID: c.ConnectionID}, ExpectedRevision: d.NoRevision, ExpectedConnectionRevision: c.Revision, ModelAction: "register", CapabilityProfile: credential.GRSaiResponsesTemplate, TextModel: &d.PlatformTextModelInput{Model: "m.A", Organizations: []string{}}}
+	allow := func(context.Context) bool { return true }
+	key := uuid.NewString()
+	write := func(k string) (d.Revision, error) {
+		return f.platform.PublishModel(ctx, f.actor.UserID, k, input, allow)
+	}
+	_, err := f.platform.PublishModel(ctx, f.actor.UserID, key, input, func(context.Context) bool { return false })
+	require.ErrorIs(t, err, qualified.ErrModelQueryForbidden)
+	var gates int
+	_, err = f.platform.PublishModel(ctx, f.actor.UserID, key, input, func(context.Context) bool { gates++; return gates < 3 })
+	require.ErrorIs(t, err, qualified.ErrModelQueryForbidden)
+	_, err = f.platform.Publish(ctx, f.actor.UserID, key, qualified.PlatformPublishInput{Channel: input.Channel, ExpectedRevision: d.NoRevision, TextModel: input.TextModel})
+	require.ErrorIs(t, err, d.ErrConflict)
+	first, err := write(key)
+	require.NoError(t, err)
+	require.Empty(t, first.Payload.PlatformChannel.TextModels[0].Organizations)
+	replay, err := write(key)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, replay.ID)
+	input.TextModel.Model = "m.a"
+	_, err = write(key)
+	require.ErrorIs(t, err, d.ErrConflict)
+	_, err = write(uuid.NewString())
+	require.ErrorIs(t, err, d.ErrConflict)
+	input.ExpectedRevision = first.ID
+	input.CapabilityProfile = "arbitrary"
+	_, err = write(uuid.NewString())
+	require.ErrorIs(t, err, d.ErrInvalid)
+	input.CapabilityProfile = credential.GRSaiResponsesTemplate
+	input.ExpectedConnectionRevision++
+	_, err = write(uuid.NewString())
+	require.ErrorIs(t, err, d.ErrConflict)
+	input.ExpectedConnectionRevision--
+	second, err := write(uuid.NewString())
+	require.NoError(t, err)
+	require.Len(t, second.Payload.PlatformChannel.TextModels, 2)
+	input.ExpectedRevision = second.ID
+	input.TextModel.Model = "m.A"
+	_, err = write(uuid.NewString())
+	require.ErrorIs(t, err, d.ErrConflict)
+	input.ModelAction = "configure"
+	input.CapabilityProfile = "product-planning"
+	_, err = write(uuid.NewString())
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	recovered, err := f.platform.Receipt(ctx, c.ConnectionID, f.actor.UserID, key)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, recovered.ID)
+	input.ModelAction = "register"
+	input.CapabilityProfile = credential.GRSaiResponsesTemplate
+	input.TextModel.Model = "third"
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { _, e := write(uuid.NewString()); results <- e }()
+	}
+	a, b := <-results, <-results
+	if a != nil {
+		a, b = b, a
+	}
+	require.NoError(t, a)
+	require.ErrorIs(t, b, d.ErrConflict)
+
+}
+
+// Use the same add-only and evidence-backed commands as the settings screen.
+func (f responsesFixture) prepareModel(t *testing.T, connection, revision, model string, actions ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	reg, err := f.channels.Registration(ctx, credential.PlatformOwner, connection)
+	require.NoError(t, err)
+	meta, err := f.channels.Metadata(ctx, credential.PlatformOwner, connection)
+	require.NoError(t, err)
+	for _, profile := range actions {
+		action := "configure"
+		if profile == "register" {
+			action, profile = "register", reg.Template
+		}
+		saved, err := f.platform.PublishModel(ctx, f.actor.UserID, uuid.NewString(), qualified.PlatformPublishInput{ModelAction: action, CapabilityProfile: profile, ExpectedRevision: revision, ExpectedConnectionRevision: meta.Revision, Channel: d.PlatformChannel{ConnectionID: connection}, TextModel: &d.PlatformTextModelInput{Model: model}}, func(context.Context) bool { return true })
+		require.NoError(t, err)
+		revision = saved.ID
+	}
+	return revision
 }

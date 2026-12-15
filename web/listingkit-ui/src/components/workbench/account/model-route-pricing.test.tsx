@@ -54,8 +54,9 @@ it("uses the published qualification per image model and the workbench projectio
  const generation=screen.getByRole("region",{name:"图片生成模型"});
  expect(await within(analysis).findByText("模型配置符合条件")).toBeVisible();
  expect(within(generation).getByText("缺少适用参考价")).toBeVisible();
- const chat=within(screen.getByRole("region",{name:/硕米 Chat/}));
- expect(chat.getByText("Chat 规划暂不可用")).toBeVisible();
+ const chat=within(screen.getByRole("region",{name:/企业默认文本模型/}));
+ expect(screen.getByText("Chat 规划暂不可用")).toBeVisible();
+ expect(chat.queryByText("Chat 规划暂不可用")).toBeNull();
  expect(chat.getByText("gpt-5.4-mini-2026-03-17 · OpenAI 官方")).toBeVisible();
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/connections"))).toBe(false);
 });
@@ -245,7 +246,7 @@ it("keeps the model choice across settings areas and clears the old business ret
  expect(screen.getByRole("link",{name:"返回原业务页面"})).toHaveAttribute("href",navigation.returnTo);
  await waitFor(()=>expect(screen.getByRole("combobox",{name:"文本模型"})).toHaveFocus());
  await user.click(screen.getByRole("button",{name:"返回使用概览"}));
- expect(screen.getByRole("heading",{name:/硕米 Chat/})).toHaveFocus();
+ expect(screen.getByRole("heading",{name:/企业默认文本模型/})).toHaveFocus();
  await user.selectOptions(await screen.findByLabelText("默认渠道"),"other");
  await user.click(screen.getByRole("button",{name:"提供方与 Key"}));
  await screen.findByText(/暂无已登记渠道/);
@@ -379,7 +380,7 @@ it("publishes and links a text price, then keeps the enterprise selection throug
  const user=userEvent.setup();
  await user.click(await screen.findByRole("button",{name:"添加型号"}));
  await user.click(screen.getByRole("button",{name:"百炼试用"}));
- await user.click(screen.getByRole("button",{name:"保存"}));
+ await user.click(screen.getByRole("button",{name:"添加为草稿"}));
  expect(submitted).toHaveBeenNthCalledWith(1,expect.objectContaining({expectedRevision:"NONE",
   textModel:{model:"qwen4-max",priceId:"",organizations:[]}}));
  await user.click(await screen.findByRole("button",{name:"补参考价"}));
@@ -397,6 +398,7 @@ it("publishes and links a text price, then keeps the enterprise selection throug
   fireEvent.change(screen.getByLabelText(label,{exact:true}),{target:{value}});
  }
  await user.click(screen.getByRole("button",{name:"核对参考价"}));
+ expect(await screen.findByRole("region",{name:"参考价发布确认"})).toHaveTextContent("qwen4-max · 百炼试用");
  await user.click(await screen.findByRole("button",{name:"确认发布参考价"}));
  expect(entered).toHaveBeenCalledWith({expectedRevision:"prices-1",
   prices:[withoutPublicationVersion(snapshot.prices[0]),expect.objectContaining({platformConnectionId:connectionId,model:"qwen4-max",provider:"qwen",
@@ -407,6 +409,7 @@ it("publishes and links a text price, then keeps the enterprise selection throug
  await user.click(screen.getByRole("button",{name:"返回文本型号"}));
  await user.click(screen.getByRole("button",{name:"qwen4-max · 百炼试用"}));
  await user.click(screen.getByRole("button",{name:"关联参考价"}));
+ expect(screen.getByRole("dialog")).toHaveTextContent("qwen4-max · 百炼试用");
  await user.click(screen.getByRole("button",{name:"确认关联参考价"}));
  const priceId=entered.mock.calls[0][0].prices[1].id;
  expect(submitted).toHaveBeenNthCalledWith(2,expect.objectContaining({expectedRevision:"model-1",expectedMemberId:"member-a",
@@ -414,16 +417,38 @@ it("publishes and links a text price, then keeps the enterprise selection throug
  const open=await screen.findByRole("button",{name:"选择开放企业"});
  await waitFor(()=>expect(open).toBeEnabled());
  await user.click(open);
+ expect(screen.getByRole("dialog")).toHaveTextContent("qwen4-max · 百炼试用");
  const good=screen.getByRole("checkbox",{name:"企业编号 eligible"}),bad=screen.getByRole("checkbox",{name:"企业编号 review-required"});
- await user.click(good);await user.click(bad);
+ await user.click(good);
+ const filter=screen.getByRole("searchbox",{name:"搜索企业"});
+ await user.type(filter,"review");
+ expect(screen.queryByRole("checkbox",{name:"企业编号 eligible"})).toBeNull();
+ await user.click(bad);
+ expect(screen.getByText("新增 2 家 · 收回 0 家")).toBeVisible();
  await user.click(screen.getByRole("button",{name:"保存开放范围"}));
  expect(await screen.findByText(/尚未满足所选企业的使用条件/)).toBeVisible();
- expect(good).toBeChecked();expect(bad).toBeChecked();
+ await user.clear(filter);
+ expect(screen.getByRole("checkbox",{name:"企业编号 eligible"})).toBeChecked();expect(bad).toBeChecked();
  await user.click(bad);
  await user.click(screen.getByRole("button",{name:"保存开放范围"}));
  await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
  expect(await screen.findByText("已向 1 家企业开放")).toBeVisible();
  expect(submitted).toHaveBeenCalledTimes(4);
+ await user.click(screen.getByRole("button",{name:"调整开放企业"}));
+ expect(within(screen.getByRole("dialog")).queryByText("已保存。")).toBeNull();
+ const addition=screen.getByRole("checkbox",{name:"企业编号 review-required"});
+ await user.click(addition);
+ const client=clients.at(-1)!,key=["model-services",scope,"platform-channels"];
+ const snapshotBefore=client.getQueryData<{channels:object[]}>(key)!;
+ act(()=>{client.setQueryData(key,{...snapshotBefore,channels:[{...snapshotBefore.channels[0],verifiedTextModels:[]}]});});
+ const save=screen.getByRole("button",{name:"保存开放范围"});
+ await waitFor(()=>expect(save).toBeDisabled());
+ expect(addition).toBeEnabled();
+ await user.click(addition);
+ await user.click(screen.getByRole("checkbox",{name:"企业编号 eligible"}));
+ expect(save).toBeEnabled();
+ await user.click(save);
+ await waitFor(()=>expect(submitted).toHaveBeenNthCalledWith(5,expect.objectContaining({textModel:{model:"qwen4-max",priceId,organizations:[]}})));
 },12000);
 it("navigates between independent platform model areas only with platform access", async () => {
  state.context.permissions=["workbench.agent.configure","listingkit.platform_admin","listingkit.admin.write"];

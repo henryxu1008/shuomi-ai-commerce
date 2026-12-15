@@ -15,7 +15,7 @@ import {messageListingActions,messageListingBind,messageListingStage,recheckedMa
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { NextResponse } from "next/server";
-import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionPath, collectionCommandSchema, collectionSourceKindSchema, collectionVersion, adoptedSheinSaveSchema, parseCollectionResponse, type CollectionRoute } from "@/lib/contracts/product-collection";
+import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionRoutes, collectionCommandSchema, collectionSourceKindSchema, collectionVersion, adoptedSheinSaveSchema, parseCollectionResponse, type CollectionRoute } from "@/lib/contracts/product-collection";
 import {
   findNodeAtLocation,
   parseTree,
@@ -346,10 +346,8 @@ const workbenchRouteAllowlist = [
   ...imageSetRoutes.map(action=>routeDefinition(imageSetMethods[action],`image-set-${action}`,`image-set-${action}`,path=>imageSetPath(path,action))),
   ...analysisRoutes.map(action=>routeDefinition(analysisMethods[action],`product-agent-image-analysis-${action}`,`product-agent-image-analysis-${action}`,path=>analysisPath(path,action))),
   ...supplyRouteMethods.map(([method,name])=>routeDefinition(method,`supply-${name}`,`supply-${name}`,path=>supplyPath(method,path)===name?path.join("/"):null)),
-  ...(["batches", "batch", "items", "own", "detail", "history", "history-detail", "adopted-shein-preview", "adopted-shein-draft", "save-adopted-shein-draft", "operation", "command", "import-preview", "import-template", "media-upload", "media-read"] as const).map(name => {
-    const method = name === "command" || name === "import-preview" || name === "media-upload" || name === "save-adopted-shein-draft" ? "POST" : "GET";
-    return routeDefinition(method, `collection-${name}`, `collection-${name}`, path => collectionPath(method, path) === name ? path.join("/") : null);
-  }),
+  ...collectionRoutes.map(({name, method, matches}) =>
+    routeDefinition(method, `collection-${name}`, `collection-${name}`, path => matches(path) ? path.join("/") : null)),
   ...([
     ["GET","image-question-readiness"], ["POST","image-question-submit"], ["GET","image-question-attachment"],
     ["GET","project-plan-readiness"], ["GET","project-plan-list"], ["GET","project-plan-read"], ["POST","project-plan-generate"],
