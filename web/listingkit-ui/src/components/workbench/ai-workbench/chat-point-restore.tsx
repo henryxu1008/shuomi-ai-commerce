@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from "react";
 import {z} from "zod";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
@@ -16,7 +16,11 @@ const intentSchema=z.strictObject({
   key:productTitleIDSchema,task:productTitleIDSchema,body:restorePointBody,child:productTitleIDSchema.optional()
 });
 type Intent=z.infer<typeof intentSchema>;
-export type RestorePoint=(source:RevisionSource,proposal:ProductContentProposal,position:number)=>void;
+type RestorePoint=(source:RevisionSource,proposal:ProductContentProposal,position:number)=>void;
+
+const RestoreContext=createContext<RestorePoint|undefined>(undefined);
+export const useRestorePoint=()=>useContext(RestoreContext);
+const noop=()=>{};
 
 // Reloads only read a saved ID. A missing reply is never retried in an effect.
 function savedIntent(key:string){
@@ -27,9 +31,9 @@ function savedIntent(key:string){
   }catch{return null}
 }
 
-export function PointRestoreSlot({scope,conversation,messageId,position,anchors,locked,onLocked,refresh,children}:{
+export function PointRestoreSlot({scope,conversation,messageId,position,anchors,locked,onLocked,refresh,children,fresh,historyReadAt,archived}:{
   scope:AIScope;conversation:string;messageId:string;position:number;anchors:Map<string,ChatReviewAnchor[]>;
-  locked:boolean;onLocked:(value:boolean)=>void;refresh:()=>void;children:(restore?:RestorePoint)=>ReactNode;
+  locked:boolean;onLocked:(value:boolean)=>void;refresh:()=>void;children:ReactNode;fresh:boolean;historyReadAt:number;archived:boolean;
 }){
   const member=useWorkbenchContext();
   const storage="chat:restore-point:"+JSON.stringify([scope.organizationId,scope.userId,member.effectiveMemberId,conversation,messageId]);
@@ -43,7 +47,7 @@ export function PointRestoreSlot({scope,conversation,messageId,position,anchors,
     (member.permissions.includes("local_agent.write")||member.permissions.includes("listingkit.admin.write"));
 
   async function submit(request:Intent){
-    if(locked||!allowed||writing.current||request.child)return;
+    if(!fresh||locked||!allowed||writing.current||request.child)return;
     try{sessionStorage.setItem(storage,JSON.stringify(request))}catch{
       setError("无法保存本次送审记录，请允许浏览器保存会话后再试。");return;
     }
@@ -57,8 +61,13 @@ export function PointRestoreSlot({scope,conversation,messageId,position,anchors,
       if(live.current)setIntent(saved);
     }catch(e){
       if(!live.current)return;
-      if(e instanceof AIWorkbenchError&&["PROPOSAL_STALE","INVALID_REQUEST","IDEMPOTENCY_CONFLICT","FORBIDDEN","NOT_FOUND"].includes(e.code)){
-        setError(e.code==="FORBIDDEN"?"当前没有送审权限，请重新核对权限。":"无法恢复这条卖点。请刷新后核对商品版本、原文和是否有重复卖点。");
+      if(e instanceof AIWorkbenchError&&["PROPOSAL_STALE","INVALID_REQUEST","IDEMPOTENCY_CONFLICT","FORBIDDEN","PERMISSION_DENIED","NOT_FOUND"].includes(e.code)){
+        // A rejected first request has no receipt. A previously unknown request
+        // must keep its key even if a later permission check fails.
+        if(!intent){
+          try{sessionStorage.removeItem(storage);setIntent(undefined)}catch{/* retain the key */}
+        }
+        setError(e.code==="FORBIDDEN"||e.code==="PERMISSION_DENIED"?"当前没有送审权限，请重新核对权限。":"无法恢复这条卖点。请刷新后核对商品版本、原文和是否有重复卖点。");
       }
     }finally{
       writing.current=false;
@@ -74,30 +83,31 @@ export function PointRestoreSlot({scope,conversation,messageId,position,anchors,
         revision:proposal.revision,productVersion:change.after.catalogVersion,publicationId:change.after.publicationId,position}});
     if(request.success)void submit(request.data);
   };
-  if(intent===undefined)return <>{children(allowed&&!locked?start:undefined)}{error&&<p role="alert">{error}</p>}</>;
+  if(intent===undefined)return <RestoreContext.Provider value={allowed&&!locked&&fresh&&!archived?start:undefined}>{children}{error&&<p role="alert">{error}</p>}</RestoreContext.Provider>;
   if(!intent)return <p role="status">无法核对原送审记录，请从待审核列表核实。</p>;
   const {task,body,child}=intent;
   const links=anchors.get(body.assistantMessageId);
   const anchor=links?.length===1?links[0]:undefined;
   const proof=anchor?.summary&&"versionChange" in anchor.summary?anchor.summary.versionChange:undefined;
-  if(!anchor||anchor.taskId!==task||anchor.reviewId!==body.reviewId||conversation!==body.conversationId||
-      body.position!==position||proof?.after.catalogVersion!==body.productVersion||proof.after.publicationId!==body.publicationId)
-    return <p role="status">请先加载并核对原商品建议，或从待审核列表查看。</p>;
+  const verified=fresh&&anchor?.taskId===task&&anchor.reviewId===body.reviewId&&conversation===body.conversationId&&
+    body.position===position&&proof?.after.catalogVersion===body.productVersion&&proof.after.publicationId===body.publicationId;
 
   return <section className={styles.messageReview} aria-label="恢复卖点建议">
     <h3 className="mb-2 font-semibold">恢复第 {position} 条卖点</h3>
+    {!verified&&<p role="status">正在核对会话权限。请确认原消息已加载后再继续。</p>}
     {child?<ProposalSession proposalId={child} organizationId={scope.organizationId} userId={scope.userId}
-      roles={member.roles} permissions={member.permissions} scope={storage} interactionLocked={locked}
-      onLocked={onLocked} onChanged={p=>{if(p.state==="applied")refresh()}} onDenied={refresh}
+      roles={member.roles} permissions={member.permissions} scope={JSON.stringify([storage,historyReadAt])} suspended={!verified} interactionLocked={locked||!verified}
+      onLocked={onLocked} onChanged={p=>{if(p.state==="applied")refresh()}} onDenied={noop}
       acceptsProposal={p=>{
         if(p.policy!=="product-content-review-v1"||p.proposal_id!==child||p.owner!==scope.userId)return false;
         const src=p.restored_from;
-        return !!src&&src.task_id===task&&src.conversation_id===conversation&&src.assistant_message_id===anchor.messageId&&
+        return !!src&&src.task_id===task&&src.conversation_id===conversation&&src.assistant_message_id===body.assistantMessageId&&
           src.proposal_id===body.reviewId&&src.revision===body.revision&&src.product_version===body.productVersion&&
           src.publication_id===body.publicationId&&src.position===position;
       }}/>:
-      busy?<p role="status">正在提交新的审核建议，商品尚未变更。</p>:
-      error?<p role="alert">{error}</p>:<>
+      !verified?null:busy?<p role="status">正在提交新的审核建议，商品尚未变更。</p>:
+      <>
+        {error&&<p role="alert">{error}</p>}
         <p role="status">送审结果待核实。请核对原请求，避免重复提交。</p>
         <Button variant="outline" type="button" disabled={locked||!allowed} onClick={()=>void submit(intent)}>核实本次送审</Button>
       </>}

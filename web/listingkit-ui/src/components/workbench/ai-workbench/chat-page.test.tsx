@@ -3880,7 +3880,7 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["continue","previous","restore","restore unknown","restore stale","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture();
@@ -3922,11 +3922,18 @@ it.each(["continue","previous","restore","restore unknown","restore stale","wron
     restored_from:{proposal_id:scenario==="wrong child"?key(3):last.review.proposal_id,revision:"3",product_version:head.catalogVersion,publication_id:head.publicationId,
       conversation_id:conversationId,task_id:last.task.id,assistant_message_id:last.message.ID,position:1},
     content:{...last.review.content,before:last.review.content.after,after:[{field:"selling_points",value:'["Saved A","New B"]'}]}};
-  let attempts=0;
+  let attempts=0,reads=0,childReads=0;
+  let hideSource=false;
+  const decisionKeys:string[]=[];
+  fixture.context.permissions.push("listingkit.admin.write");
   fixture.request.mockImplementation(async({route,path})=>{
+    if(route==="conversation-read"){
+      if(hideSource||++reads>6)throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
+    }
     if(route==="task-restore-point"){
       attempts++;
-      if(scenario==="restore unknown"&&attempts===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+      if(scenario==="restore unknown denied"&&attempts===2)throw new AIWorkbenchError("FORBIDDEN");
+      if(scenario.startsWith("restore unknown")&&attempts===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
       if(scenario==="restore stale")throw new AIWorkbenchError("PROPOSAL_STALE");
       return {reviewId:childId};
     }
@@ -3937,7 +3944,20 @@ it.each(["continue","previous","restore","restore unknown","restore stale","wron
     return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:true,
       plainReplyAvailable:true,before:"",proposals:[],messages:[first.message,last.message,...(scenario==="history"?[]:[query])],contentReviewLinks:[last.link,first.link]};
   });
-  vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(url.endsWith(childId)?child:versions.find(v=>url.endsWith(v.review.proposal_id))?.review)));
+  vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith(childId+"/decisions")){
+      decisionKeys.push(new Headers(init?.headers).get("Idempotency-Key")!);
+      if(decisionKeys.length===1)throw Error("lost reply");
+      child.state="accepted";child.revision="2";
+      return Response.json(child);
+    }
+    if(url.endsWith(childId)){
+      childReads++;
+      if(scenario==="restore denied")return Response.json({error:"permission_denied"},{status:403});
+      return Response.json(child);
+    }
+    return Response.json(versions.find(v=>url.endsWith(v.review.proposal_id))?.review);
+  }));
   try{
     const mount=()=>render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
     const view=mount();
@@ -3949,26 +3969,69 @@ it.each(["continue","previous","restore","restore unknown","restore stale","wron
       if(scenario==="restore stale"){
         await screen.findByText(/无法恢复这条卖点/);
         expect(attempts).toBe(1);
+        view.unmount();mount();
+        await screen.findByRole("button",{name:"将第 1 条换回上版并送审"});
+        expect(screen.queryByRole("button",{name:"核实本次送审"})).toBeNull();
         return;
       }
-      if(scenario==="restore unknown"){
+      if(scenario.startsWith("restore unknown")){
         await screen.findByRole("button",{name:"核实本次送审"});
         view.unmount();mount();
         fireEvent.click(await screen.findByRole("button",{name:"核实本次送审"}));
       }
+      if(scenario==="restore unknown denied"){
+        await screen.findByText(/当前没有送审权限/);
+        expect(screen.queryByRole("button",{name:"将第 1 条换回上版并送审"})).toBeNull();
+        fireEvent.click(screen.getByRole("button",{name:"核实本次送审"}));
+      }
       const requests=fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r);
-      expect(requests).toHaveLength(scenario==="restore unknown"?2:1);
+      expect(requests).toHaveLength(scenario==="restore unknown denied"?3:scenario==="restore unknown"?2:1);
+      expect(new Set(requests.map(r=>r.key)).size).toBe(1);
       expect(requests[0].path).toBe("tasks/"+last.task.id+"/restore-point");
       expect(requests[0].key).toBeTruthy();
       expect(requests[0].key).toBe(requests.at(-1)?.key);
       expect(requests[0].body).toEqual({conversationId,assistantMessageId:last.message.ID,reviewId:last.review.proposal_id,
         revision:"3",productVersion:head.catalogVersion,publicationId:head.publicationId,position:1});
+      if(scenario==="restore denied"){
+        await waitFor(()=>expect(childReads).toBe(1));
+        await act(async()=>{await new Promise(resolve=>setTimeout(resolve,60))});
+        expect(reads).toBeLessThanOrEqual(2);
+        expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+        return;
+      }
       if(scenario==="wrong child"){
         await screen.findByText(/当前无法在会话中查看这项审核/);
         expect(screen.queryByRole("button",{name:"编辑内容"})).toBeNull();
         return;
       }
       await screen.findByRole("button",{name:"编辑内容"});
+      if(scenario==="restore blur"||scenario==="restore retry"){
+        if(scenario==="restore retry"){
+          fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
+          await screen.findByRole("button",{name:"核实本次操作"});
+          hideSource=true;
+        }
+        await act(async()=>{window.dispatchEvent(new Event("blur"))});
+        if(!hideSource)expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+        await act(async()=>{window.dispatchEvent(new Event("focus"))});
+        if(hideSource){
+          await screen.findByText("会话不可用");
+          hideSource=false;
+          fireEvent.click(screen.getByRole("button",{name:"重试"}));
+          const retry=await screen.findByRole("button",{name:"核实本次操作"});
+          await waitFor(()=>expect(retry).toBeEnabled());
+          fireEvent.click(retry);
+          await waitFor(()=>expect(decisionKeys).toHaveLength(2));
+          await screen.findByRole("button",{name:"应用到标准商品"});
+          expect(decisionKeys).toHaveLength(2);
+          expect(decisionKeys[1]).toBe(decisionKeys[0]);
+          expect(screen.getByRole("button",{name:"刷新"})).toBeEnabled();
+        }else{
+          await screen.findByRole("button",{name:"接受提案"});
+          expect(childReads).toBeGreaterThan(1);
+        }
+        return;
+      }
       if(scenario==="restore"){
         view.unmount();mount();
         await screen.findByRole("button",{name:"编辑内容"});

@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {summarizeTaskRecords} from "./task-center-summary";
+import {summarizeTaskRecords,reviewInScope} from "./task-center-summary";
 
 it("counts five disjoint states and correlates exact task, review and agent run identities",()=>{
  const tasks=[{id:"t1",kind:"product.content.localize",agentRunId:"run1",reviewId:"review1",state:"WAITING_CONFIRMATION",projectionAvailable:true},{id:"t2",state:"PAUSED",projectionAvailable:true}];
@@ -16,4 +16,11 @@ it("does not publish precise counts from unreadable task projections",()=>{
 it("counts an independent restoration while keeping the original task-linked review excluded",()=>{
  const reviews=[{proposal_id:"source",workbench_scoped:true},{proposal_id:"child",workbench_scoped:true,restoration:true}];
  expect(summarizeTaskRecords([],reviews,[]).counts.WAITING_CONFIRMATION).toBe(1);
+});
+
+it("places a restoration only under general and all, apart from unrecorded proposals",()=>{
+ const scopes=["all","general","unrecorded","project","store"];
+ expect(scopes.filter(kind=>reviewInScope({proposal_id:"restored",workbench_scoped:true,restoration:true},kind))).toEqual(["all","general"]);
+ expect(scopes.filter(kind=>reviewInScope({proposal_id:"manual"},kind))).toEqual(["all","unrecorded"]);
+ expect(scopes.filter(kind=>reviewInScope({proposal_id:"linked",workbench_scoped:true},kind))).toEqual([]);
 });

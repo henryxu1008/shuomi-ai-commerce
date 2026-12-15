@@ -21,11 +21,12 @@ export type AppliedOwnTitle = { itemId: string; version: string; title: string }
 type AppliedContentAction = (proposal: ProductContentProposal) => ReactNode;
 type AppliedTitleAction = (adopted: AppliedOwnTitle) => ReactNode;
 
-export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, acceptsProposal, renderAppliedTitleAction, renderAppliedContentAction }: {
+export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedTitleAction, renderAppliedContentAction }: {
   proposalId: string; organizationId: string; scope: string; userId: string; roles: string[]; permissions:string[];
   onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: (proposal: ProductTitleProposal) => void;
   interactionLocked?: boolean;
   recoveryOnly?: boolean;
+  suspended?: boolean;
   acceptsProposal?: (proposal: ProductTitleProposal) => boolean;
   renderAppliedTitleAction?: AppliedTitleAction;
   renderAppliedContentAction?: AppliedContentAction;
@@ -41,7 +42,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   const mounted = useRef(false);
   const abort = useRef<AbortController | undefined>(undefined);
   const queryKey = ["workbench", scope, "title-proposal", proposalId, read];
-  const query = useQuery({ ...queryPolicy, queryKey, queryFn: ({ signal }) => fetchProductTitleProposal({ organizationId, proposalId, signal }) });
+  const query = useQuery({ ...queryPolicy, queryKey, enabled:!suspended, queryFn: ({ signal }) => fetchProductTitleProposal({ organizationId, proposalId, signal }) });
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); operation.current = undefined; }; }, []);
   useEffect(() => { if (query.isError && denied(query.error)) onDenied(query.error); }, [query.isError, query.error, onDenied]);
   const data = query.data && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
@@ -88,6 +89,7 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   }
   const conflict = writeError && ["stale_product_version", "operation_conflict"].includes(errorCode(writeError)) && !uncertain;
   const authorityError = accessError || (query.isError && denied(query.error) ? query.error : undefined);
+  if(suspended)return null;
   if (authorityError) return <ReviewError error={authorityError} recover={reread} />;
   return <>
     {uncertain ? <ConsoleState kind="error" title="结果待核实"><p>请求可能已经提交。重新读取未看到回执也不能证明没有提交。只能显式核实本次操作。</p><Button variant="outline" disabled={pending || query.isFetching || interactionLocked} onClick={() => { if (operation.current) void submit(operation.current); }}>核实本次操作</Button></ConsoleState> : null}

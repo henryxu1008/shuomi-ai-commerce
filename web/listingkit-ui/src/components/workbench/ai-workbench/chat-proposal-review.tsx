@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import {contentRevision, type ContentRevision} from "./content-return";
 import {resolveTaskSubject} from "./chat-task-selection";
-import type {RestorePoint} from "./chat-point-restore";
+import {useRestorePoint} from "./chat-point-restore";
 import {appliedRevision,singleChainHead,useVerifiedCopy,VersionComparison,type RevisionSource} from "./chat-copy-versions";
 import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import {useTaskAction} from "./use-task-action";
@@ -297,11 +297,11 @@ function RevisionPreview({revision,proposal}:{revision:ContentRevision;proposal:
   </div>;
 }
 
-export function NaturalRevision({scope,access,conversation,hint,sources,complete,unread,beginSelection,onSelect,onRestore}:InlineSelection & {
-  onRestore?:RestorePoint;
+export function NaturalRevision({scope,access,conversation,hint,sources,complete,unread,beginSelection,onSelect}:InlineSelection & {
   scope:AIScope; access:string; conversation:string; hint:ChatRevisionHint; sources:RevisionSource[]; complete:boolean; unread:boolean;
 }) {
   const [selected,setSelected]=useState("");
+  const onRestore=useRestorePoint();
   const unique=complete?singleChainHead(sources):undefined;
   const source=unique??sources.find(s=>s.anchor.taskId===selected);
   const anchor=source?.anchor;
