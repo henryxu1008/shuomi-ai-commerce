@@ -1553,6 +1553,21 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <p>当前仅供核对，尚未发送或预留点数。</p>
     </Card> : null}
     <ChatTaskOrigin scope={scope} authorizationKey={authorizationKey} conversation={id}
+      revision={{
+        access:JSON.stringify([execution.effectiveMemberId,execution.roles,execution.permissions]),
+        ready:!docked||!plannedContentAvailable||!!draftSaveError||draftHydrated&&conversationStore.ready,
+        beginSelection,
+        onSelect:docked&&canChooseSaved&&canReadProducts&&plannedContentAvailable&&!directContentAvailable&&
+          !subject&&conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
+          !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory
+          ? value=>{
+            invalidateProposal();
+            setSubject(value);
+            setParameters({targetLanguage:"en-US",title:true});
+            setIntakeSuggestion({subject:value,prompt:""});
+            composerInput.current?.focus();
+          }:undefined,
+      }}
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     </> : conversationProblem}
     {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,reviews,listingOrigin}) => <Card key={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>

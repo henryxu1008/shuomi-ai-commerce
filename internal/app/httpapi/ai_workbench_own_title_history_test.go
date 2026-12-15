@@ -76,6 +76,15 @@ func exerciseOwnTitleRevisions(t *testing.T, f *acquisitionHTTPFixture, server *
 				setReply("Review the planned content")
 			}
 			link := confirmOwnTitleReview(t, server, owner, path, proposal, reply, turns[:j+1], wire)
+			if tc.tamper {
+				// Removing title continuity must not remove read-only access to the user's source.
+				require.NoError(t, f.owner.Table("ai_workbench.messages").Where("id=?", reply).Update("content", "different result").Error)
+				var read struct{ Task workbenchTaskView }
+				require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", workbenchTaskBase+"/"+link.TaskID, "", "", 200), &read))
+				require.NotNil(t, read.Task.ChatOrigin)
+				require.False(t, read.Task.ChatOrigin.ResumeOwnTitle)
+				require.NoError(t, f.owner.Table("ai_workbench.messages").Where("id=?", reply).Update("content", "Review the planned content").Error)
+			}
 			confirmed++
 			require.EqualValues(t, 2*confirmed, calls.Load())
 			if len(links) > 0 {
@@ -106,6 +115,26 @@ func confirmOwnTitleReview(t *testing.T, server *httptest.Server, owner aiworkbe
 	require.NoError(t, json.Unmarshal(confirm(), &out))
 	require.True(t, out.Task.CanReview, out.Task.Reason)
 	require.NotEmpty(t, out.Task.ID)
+	checkOrigin := func() {
+		var read struct {
+			Task struct {
+				ID, ConversationID, ProposalID string
+				ChatOrigin                     struct {
+					MessageID      string
+					Before         uint64
+					ResumeOwnTitle bool
+				}
+			}
+		}
+		require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", workbenchTaskBase+"/"+out.Task.ID, "", "", 200), &read))
+		require.Equal(t, out.Task.ID, read.Task.ID)
+		require.Equal(t, path, workbenchChatBase+"/"+read.Task.ConversationID)
+		require.Equal(t, proposal, read.Task.ProposalID)
+		require.NotEmpty(t, read.Task.ChatOrigin.MessageID)
+		require.EqualValues(t, len(want)*2, read.Task.ChatOrigin.Before)
+		require.True(t, read.Task.ChatOrigin.ResumeOwnTitle)
+	}
+	checkOrigin()
 	var replay struct{ Task workbenchTaskView }
 	require.NoError(t, json.Unmarshal(confirm(), &replay))
 	require.Equal(t, out.Task.ID, replay.Task.ID)
@@ -134,5 +163,6 @@ func confirmOwnTitleReview(t *testing.T, server *httptest.Server, owner aiworkbe
 	require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "POST", workbenchTaskBase+"/"+out.Task.ID+"/review", uuid.NewString(), "", 200), &review))
 	require.Equal(t, out.Task.ID, review.Task.ID)
 	require.NotEmpty(t, review.Task.ReviewID)
+	checkOrigin()
 	return chatContentReviewLink{AssistantMessageID: reply, ProposalID: proposal, TaskID: out.Task.ID, ReviewID: review.Task.ReviewID}
 }

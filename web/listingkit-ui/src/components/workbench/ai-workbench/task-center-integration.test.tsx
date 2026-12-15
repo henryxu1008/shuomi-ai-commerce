@@ -363,3 +363,19 @@ it("closes the task dialog with Escape without resetting the filtered list or ma
   expect(list.scrollLeft).toBe(83);
   expect(calls.tasks.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
 });
+
+it("keeps the read-only link separate from the authorized title revision",async()=>{
+  calls.context.aiWorkbenchAvailable=true;
+  const messageId = "550e8400-e29b-41d4-a716-446655440004";
+  const taskSelection={subject:{kind:"own_product",id:messageId,publicationId:"published",catalogVersion:"3"},
+    parameters:{targetLanguage:"en-US",title:true},capability:"product.content.localize"};
+  calls.tasks.mockImplementation(({route})=>Promise.resolve(route==="task-read" ?
+    {task:{...task,kind:"product.content.localize",taskSelection,chatOrigin:{messageId,before:27,resumeOwnTitle:true}}}:
+    {tasks:[task],next:""}));
+  render(tree());
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化.*审核结果/}));
+  const href="/workbench/ai/chat/"+task.conversationId+"?sourceMessage="+messageId+"&beforeSource=27";
+  expect(await screen.findByRole("link",{name:"查看原消息"})).toHaveAttribute("href",href);
+  expect(screen.getByRole("link",{name:"回到会话继续改标题"})).toHaveAttribute("href",href+"&resumeTitle="+task.id);
+  expect(calls.tasks.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+});

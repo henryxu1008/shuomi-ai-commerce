@@ -22,8 +22,9 @@ import (
 )
 
 type workbenchTaskOrigin struct {
-	MessageID string `json:"messageId"`
-	Before    uint64 `json:"before"`
+	MessageID      string `json:"messageId"`
+	Before         uint64 `json:"before"`
+	ResumeOwnTitle bool   `json:"resumeOwnTitle,omitempty"`
 }
 
 // The proposal owns the original sequence. The task independently owns the
@@ -38,6 +39,28 @@ func taskChatOrigin(task aiworkbench.BusinessTask, proposal aiworkbench.Executio
 		return nil
 	}
 	return &workbenchTaskOrigin{MessageID: task.SourceMessageID, Before: proposal.SourceSequence + 1}
+}
+
+// A source cursor alone only allows reading the message. Reopen a selection
+// only when the original plan, its completed reply and the current task agree.
+func (a *aiWorkbenchApplication) canReopenTitle(ctx context.Context, task aiworkbench.BusinessTask, p aiworkbench.ExecutionProposal, request agent.Request, view workbenchTaskView, member string) bool {
+	if view.ChatOrigin == nil || view.TaskSelection == nil || !view.ProductDetailsAvailable ||
+		view.State != aiworkbench.TaskWaitingConfirmation || !(view.CanReview || view.ReviewState == "pending" && view.ReviewID != "") ||
+		p.Kind != aiworkbench.ContentTaskKind || p.ContextKind != "own_product" || !p.ContentSelection.TitleOnly() ||
+		*p.Selection() != *view.TaskSelection || !p.MatchesRequest(request) || !request.ScheduledSource.Absent() ||
+		!task.WorkbenchContextRef.Valid() || task.WorkbenchContextRef != p.WorkbenchContextRef || request.WorkbenchContextRef != p.WorkbenchContextRef {
+		return false
+	}
+	authorized, err := a.scopeIdentity(ctx, task.Scope, authz.PermissionWorkbenchChatUse)
+	if err != nil {
+		return false
+	}
+	_, cmd, err := a.store.HistoryForCommand(authorized, task.Scope, task.WorkbenchContextRef.CommandKey)
+	return err == nil && cmd.PlannedOwnTitle() && cmd.State == aiworkbench.PlanningComplete &&
+		cmd.ScopeRef() == task.WorkbenchContextRef && cmd.MemberID == member && cmd.ConversationID == task.ConversationID &&
+		cmd.UserMessageID == task.SourceMessageID && cmd.SourceSequence == p.SourceSequence &&
+		cmd.ProposalID == task.ProposalID && cmd.AssistantMessageID == p.AssistantMessageID &&
+		*cmd.WorkScope.TaskSelection == *view.TaskSelection
 }
 
 type workbenchTaskView struct {
@@ -169,10 +192,12 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 	if a.taskHistoryUnavailable(ctx, scope, task, identity) {
 		return workbenchTaskView{ID: task.ID, Kind: task.Kind, CreatedAt: task.CreatedAt, Title: "相关商品当前不可访问", HistoryUnavailable: true}, nil
 	}
+	var originProposal aiworkbench.ExecutionProposal
 	if includeDetails && task.ScheduledOccurrenceID == "" && acquisitionHTTPUUID(task.SourceMessageID) &&
 		acquisitionHTTPUUID(task.ConversationID) && acquisitionHTTPUUID(task.ProposalID) {
 		if proposal, err := a.store.GetProposal(ctx, scope, task.ProposalID); err == nil {
 			view.ChatOrigin = taskChatOrigin(task, proposal)
+			originProposal = proposal
 		}
 	}
 	if a.agent == nil || !a.agent.workbenchKind(task.Kind) {
@@ -269,6 +294,9 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 				view.Reason = "EXECUTION_MODE_CHANGED"
 			}
 		}
+	}
+	if found && view.ChatOrigin != nil && freezeErr == nil && identity.EffectiveMemberID == frozen.MemberID && executionErr == nil {
+		view.ChatOrigin.ResumeOwnTitle = a.canReopenTitle(ctx, task, originProposal, request, view, frozen.MemberID)
 	}
 	if view.BusinessScope != nil && view.BusinessScope.Scope.Kind == "project" {
 		step, managed, bindingErr := a.store.ProjectStepForConversation(ctx, scope, task.ConversationID)

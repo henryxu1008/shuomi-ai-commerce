@@ -3192,3 +3192,66 @@ it.each(["exact", "pair", "wrong version", "wrong publication", "wrong actor", "
     } finally {vi.unstubAllGlobals();}
   }
 );
+
+it.each(["resume","stale","publication","no access","other origin","other task","other member","read only","duplicate","archived","direct","late"])(
+  "handles a one-time title revision from a task (%s)",async scenario=>{
+    const {requestTitleReturn,titleReturnKey}=await import("./title-return");
+    fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+    fixture.context.permissions.push("workbench.collection.read");
+    const taskId="33333333-3333-4333-8333-333333333333";
+    const messageId="22222222-2222-4222-8222-222222222222";
+    const user={userId:"user-a",organizationId:"org-a"};
+    const access=JSON.stringify([scenario==="other member"?"old":fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    if(scenario!=="read only")requestTitleReturn(titleReturnKey(user,access,conversationId,messageId,2,taskId));
+    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
+    if(scenario==="duplicate")fixture.search.append("resumeTitle",taskId);
+    const subject={kind:"own_product",id:operationId,catalogVersion:"4",publicationId:"saved-publication"};
+    const taskSelection={subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",title:true}};
+    const draft="保留我的具体草稿";
+    sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]),
+      JSON.stringify({id:operationId,text:draft}));
+    const delayed=Promise.withResolvers<{subject:typeof subject}>();
+    fixture.request.mockImplementation(async ({route})=>{
+      if(route==="scope-options")return scopeOptions;
+      if(route==="conversation-read")return {conversation:{...conversation,Archived:scenario==="archived",businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        directProductContentAvailable:scenario==="direct",messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"标题第一轮",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
+      if(route==="task-read")return {task:{id:scenario==="other task"?messageId:taskId,conversationId,kind:"product.content.localize",taskSelection,
+        projectionAvailable:true,productDetailsAvailable:true,state:"WAITING_CONFIRMATION",canReview:true,
+        chatOrigin:{messageId:scenario==="other origin"?operationId:messageId,before:2,resumeOwnTitle:scenario!=="no access"}}};
+      if(route==="subject-read")return scenario==="late"?delayed.promise:{
+        subject:{...subject,catalogVersion:scenario==="stale"?"5":"4",publicationId:scenario==="publication"?"changed":subject.publicationId}};
+      if(route==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:operationId};
+      throw new Error("unexpected");
+    });
+    const rendered=render(tree());
+    if(scenario==="archived"){
+      expect(await screen.findByText(/请重新选择商品/)).toBeVisible();
+      expect(screen.queryByLabelText("需求")).toBeNull();
+      expect(fixture.request.mock.calls.some(([r])=>r.route==="subject-read")).toBe(false);
+      return;
+    }
+    const prompt=await screen.findByLabelText("需求");
+    await waitFor(()=>expect(prompt).toHaveValue(draft));
+    if(scenario==="late"){
+      await waitFor(()=>expect(fixture.request.mock.calls.some(([r])=>r.route==="subject-read")).toBe(true));
+      fixture.context.effectiveMemberId="member-b";
+      rendered.rerender(tree());
+      await act(async()=>delayed.resolve({subject}));
+      expect(screen.queryByText(/自有商品 · 版本 4/)).toBeNull();
+    }else if(scenario==="resume"){
+      await screen.findByText(/自有商品 · 版本 4/);
+      expect(prompt).toHaveValue(draft);
+      expect(prompt).toHaveFocus();
+      expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+      fireEvent.click(await screen.findByRole("button",{name:"生成文案方案"}));
+      await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",body:expect.objectContaining({content:draft,taskSelection})})));
+      expect(fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body).not.toHaveProperty("prepareProductContent");
+      return;
+    }else{
+      expect(await screen.findByText(/请重新选择商品/)).toBeVisible();
+      expect(screen.queryByText(/自有商品 · 版本 4/)).toBeNull();
+      expect(prompt).toHaveValue(draft);
+    }
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+  }
+);

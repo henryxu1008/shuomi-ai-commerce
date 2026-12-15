@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import {requestTitleReturn,titleReturnKey} from "./title-return";
 import {textFailureMessage} from "./text-failure-feedback";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -117,6 +118,9 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
       {...(item.imageSourceKind==="own_product"?{originalVersion:item.imageSource.originalVersion}:{})} effectiveVersion={item.imageSource.effectiveVersion} applyReceiptId={item.imageSource.applyReceiptId}/>;
   }
   const disabled = pending || interactionLocked || !!uncertain;
+  const source = item.chatOrigin;
+  const chatHref = "/workbench/ai/chat/"+item.conversationId+(source
+    ? "?"+new URLSearchParams({sourceMessage:source.messageId,beforeSource:String(source.before)}) : "");
   const confirmedTokens = item.usageReceipts?.reduce((total, receipt) => total + (receipt.tokens ?? 0), 0) ?? 0;
   const usage = item.failureFeedback && task.isFetching ? "正在核对本次用量与扣点"
     : item.failureFeedback?.pointsStatus === "charged" ? "已核对本次用量与扣点"
@@ -182,7 +186,14 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
         <dt>执行权限</dt><dd>{item.executionMode?`${executionModeLabels[item.executionMode]} · 版本 ${item.modeRevision}`:"权限模式不可用"}</dd><dt>审核</dt><dd>{item.policyAdoption?"按策略采用，未经逐项人工审阅":item.reviewState ? taskReason(item.reviewState,item.kind) ?? "状态暂不可用" : "尚未生成"}</dd>
         </dl></details>
       <div className={styles.sourceActions}>{item.scheduleId?<Button asChild variant="outline"><Link href={`/workbench/ai/tasks?view=schedules&schedule_id=${item.scheduleId}`} prefetch={false}>查看来源定时计划</Link></Button>:null}
-      {item.conversationId && !disabled ? <Button asChild variant="outline"><Link href={`/workbench/ai/chat/${item.conversationId}${item.chatOrigin ? "?" + new URLSearchParams({sourceMessage:item.chatOrigin.messageId,beforeSource:String(item.chatOrigin.before)}) : ""}`} prefetch={false}>{item.chatOrigin ? "查看原消息" : "查看原对话"}</Link></Button> : null}
+      {item.conversationId && !disabled && <>
+        {source?.resumeOwnTitle && !task.isFetching && item.id===taskId &&
+          <Button asChild variant="outline"><Link href={chatHref+"&resumeTitle="+taskId} prefetch={false}
+            onNavigate={()=>requestTitleReturn(titleReturnKey(scope,authorizationKey,item.conversationId,source.messageId,source.before,taskId))}>
+            回到会话继续改标题
+          </Link></Button>}
+        <Button asChild variant="outline"><Link href={chatHref} prefetch={false}>{source ? "查看原消息" : "查看原对话"}</Link></Button>
+      </>}
       {item.projectHref && <Button asChild variant="outline"><Link href={item.projectHref} prefetch={false}>返回项目</Link></Button>}
       {item.productDetailsAvailable && item.operationId ? <Button asChild variant="outline"><Link href={item.taskSelection?.subject.kind==="own_product"?`/workbench/data/mine/own/${item.taskSelection.subject.id}`:`/workbench/supply/acquisition/operation/${item.operationId}`} prefetch={false}>查看来源商品</Link></Button> : null}
       </div>

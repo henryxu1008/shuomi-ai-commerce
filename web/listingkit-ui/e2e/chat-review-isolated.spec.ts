@@ -766,3 +766,71 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  await expect(link).toHaveAttribute("href","/workbench/data/mine/own/"+saved.itemId);
  expect(writes).toEqual([]);
 });
+
+for(const width of [390,1440]){
+  test("returns to the original Chat to revise a title at "+width+"px without sending",async({page,context,baseURL})=>{
+    test.setTimeout(120_000);
+    const origin=baseURL!, at="2026-12-15T00:00:00Z";
+    const id=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
+    const conversation=id(1),taskId=id(2),message=id(3),product=id(4);
+    const draft="请再精简一点";
+    const subject={kind:"own_product",id:product,catalogVersion:"7",publicationId:"original"};
+    const task={id:taskId,conversationId:conversation,proposalId:id(5),kind:"product.content.localize",agentRunId:id(6),
+      chatOrigin:{messageId:message,before:2,resumeOwnTitle:true},title:"英文标题",goalSummary:"合成标题",createdAt:at,
+      projectionAvailable:true,state:"WAITING_CONFIRMATION",canStart:false,canReconcile:false,canResume:false,canReview:true,
+      productDetailsAvailable:true,taskSelection:{subject,capability:"product.content.localize",parameters:{title:true,targetLanguage:"en-US"}}};
+    const writes:string[]=[];
+    let changed=false;
+    await signIn(context,origin);
+    await page.setViewportSize({width,height:900});
+    await page.route("**/*",route=>{
+      const req=route.request(),url=new URL(req.url());
+      if(url.origin!==origin)return route.abort();
+      if(!url.pathname.startsWith("/api/"))return route.continue();
+      if(req.method()!=="GET")writes.push(url.pathname);
+      const json=(json:unknown)=>route.fulfill({json});
+      if(url.pathname==="/api/workbench/context")return json({
+        user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",
+        organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.collection.read"],
+          capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}],
+      });
+      if(url.pathname==="/api/workbench/tasks/"+taskId)return json({task});
+      if(url.pathname==="/api/workbench/chat/conversations/"+conversation)return json({
+        conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"标题会话",Favorite:false,Archived:false,
+          MetadataRevision:1,NextSequence:3,CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请优化标题",CreatedAt:at}],
+        proposals:[],before:"",
+      });
+      if(url.pathname==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:{...subject,catalogVersion:changed?"8":"7"},productKey:"sample"});
+      return route.fulfill({json:{code:"NOT_FOUND"},status:404});
+    });
+    const path="/workbench/ai/tasks/"+taskId;
+    await page.goto(path);
+    const revise=page.getByRole("link",{name:"回到会话继续改标题"});
+    await expect(revise).toBeVisible({timeout:30_000});
+    await page.evaluate(({conversation,draft,id})=>sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user","org",conversation]),JSON.stringify({id,text:draft})),{conversation,draft,id:id(7)});
+    await revise.click();
+    const chosen=page.getByText(/自有商品 · 版本 7/);
+    await expect(chosen).toBeVisible({timeout:30_000});
+    const input=page.getByRole("textbox",{name:"需求",exact:true});
+    await expect(input).toHaveValue(draft);
+    await expect(input).toBeFocused();
+    await expect(page.getByRole("button",{name:"生成文案方案"})).toBeEnabled();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+    await page.reload();
+    await expect(page.getByText(/请重新选择商品/)).toBeVisible();
+    await expect(chosen).toHaveCount(0);
+    await page.goto(path);
+    await page.getByRole("link",{name:"查看原消息"}).click();
+    await expect(page.getByRole("region",{name:"任务原消息"})).toContainText("请优化标题");
+    await expect(chosen).toHaveCount(0);
+    changed=true;
+    await page.goto(path);
+    await revise.click();
+    await expect(page.getByText("商品资料已更新，请重新选择商品。")).toBeVisible();
+    await expect(input).toHaveValue(draft);
+    await expect(chosen).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+}
