@@ -102,14 +102,14 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 			if !own || projection.Review.ID != "" || projection.Review.State != "" {
 				continue
 			}
-			view, err := a.taskView(taskCtx, scope, task, true)
+			view, err := a.taskViewWithProjection(taskCtx, scope, task, true, &projection)
 			if err != nil || !view.ProjectionAvailable || view.ReviewID != "" || view.ReviewState != "" ||
 				projection.Run != nil && view.AgentRunID != projection.Run.State.RunID ||
 				a.contentReturnRoute(taskCtx, task, p, req, view, identity.EffectiveMemberID) == "" {
 				continue
 			}
 			link.ProgressOnly = !projection.CanReview || !view.CanReview || projection.Run == nil
-			link.Summary = &chatContentSummary{Parameters: p.ContentSelection.WithoutExecutionConstraints(), State: view.State, Reason: view.Reason}
+			link.Summary = &chatContentSummary{Parameters: p.ContentSelection.WithoutExecutionConstraints(), State: view.State, Reason: chatProgressReason(projection.TaskProjection, view)}
 		}
 		links[p.AssistantMessageID] = append(links[p.AssistantMessageID], link)
 	}

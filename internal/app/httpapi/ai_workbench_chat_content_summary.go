@@ -90,3 +90,13 @@ func chatReviewedSummary(p aiworkbench.ExecutionProposal, projection aiworkbench
 	}
 	return summary
 }
+
+func chatProgressReason(projection aiworkbench.TaskProjection, view workbenchTaskView) string {
+	// Current mode or budget limitations can change the available actions
+	// but cannot establish that an unstarted or uncertain run failed.
+	switch projection.Reason {
+	case "START_NOT_CLAIMED", "EXECUTION_OUTCOME_UNKNOWN":
+		return projection.Reason
+	}
+	return view.Reason
+}

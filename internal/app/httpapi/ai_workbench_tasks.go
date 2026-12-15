@@ -238,6 +238,12 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 }
 
 func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeDetails bool) (workbenchTaskView, error) {
+	return a.taskViewWithProjection(ctx, scope, task, includeDetails, nil)
+}
+
+// Chat has already read this exact task through the authorized projection
+// reader. Keep the run, review identity and action checks on that same read.
+func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, scope aiworkbench.Scope, task aiworkbench.BusinessTask, includeDetails bool, snapshot *aiworkbench.AuthorizedTaskProjection) (workbenchTaskView, error) {
 	view := workbenchTaskView{Kind: task.Kind, ID: task.ID, ConversationID: task.ConversationID, ProposalID: task.ProposalID,
 		Title: task.Title, GoalSummary: task.GoalSummary, CreatedAt: task.CreatedAt}
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
@@ -295,10 +301,14 @@ func (a *aiWorkbenchApplication) taskView(ctx context.Context, scope aiworkbench
 		}
 		view.OperationID, view.ProductKey, view.TargetPlatform = task.OperationID, task.ProductKey, task.TargetPlatform
 	}
-	projection, err := a.taskProjectionReader().Read(ctx, scope, task)
-	if err != nil {
-		return view, nil
+	if snapshot == nil {
+		current, err := a.taskProjectionReader().Read(ctx, scope, task)
+		if err != nil {
+			return view, nil
+		}
+		snapshot = &current
 	}
+	projection := snapshot
 	found := projection.Run != nil
 	var run agent.Record
 	if found {
