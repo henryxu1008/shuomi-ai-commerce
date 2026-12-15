@@ -112,6 +112,47 @@ require another preparation and quote. Review must be re-read for a fresh prepar
 cached UI output is not authority. Later Review edits do not rewrite a frozen
 image request; its exact accepted snapshot remains an auditable consent input.
 
+## Preserving marks on the photographed product in Chat galleries
+
+[#2089](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2089) · 2026-12-15 · Independent Architecture · **Pending independent review**.
+The original #840 admission does not cover this change. The following exception
+to the exclusive no-text instruction applies only to newly prepared, verified
+Chat gallery shots on the local gallery baseline `de3c63b3f`.
+
+For these shots, `none` prohibits adding copy. Treat lettering, numbers,
+logos, labels and patterns already visible on the referenced physical product
+as part of its appearance. Preserve their placement and appearance within
+the chosen framing. Never erase, translate, replace, complete illegible marks,
+invent details or render product data as overlays. No captions, badges,
+marketing copy or new background text. Preserve the composition for each shot.
+Keep `VisibleText` empty. The final request must convey this distinction without
+also prohibiting every visible character. Human review still determines fidelity.
+
+- **Authority.** The existing Workbench gallery check binds the authenticated
+  tenant, member, original conversation and message to the saved own-product
+  receipt, exact publication, version and selected originals. Image Agent must
+  validate the gallery stage, product target, exact gallery template parameters,
+  ordered task and per-shot reference, route and `none` selection. Only this
+  server-verified path may select the new recipe. Template text, task names,
+  client flags and model advice alone grant no exception. Reject inconsistencies
+  before dispatch. The first shot and remaining shots retain separate
+  confirmations and the existing exact preview, attempt and source checks.
+- **Freeze and recovery.** Use a distinct server-selected recipe
+  `PromptVersion` in the existing plan and generation fingerprints. Validate
+  the binding and reconstruct the exact instruction by frozen version. Reject
+  the new version on unrelated plans, mixed shot policies within one plan,
+  changed prompt bytes or mismatched references. Existing plans, including
+  pending shots, keep their original bytes and identities. A repeated prepare
+  resolves its original plan first. Only a fresh preparation can use the new
+  recipe, including a separately confirmed remainder after a valid older
+  preview. No reissue, migration or new charge on lookup or UNKNOWN recovery.
+- **Checks.** Inspect the final simulated provider request for each of the six
+  gallery roles, including close-ups. Exercise a non-gallery lookalike, invalid
+  binding, stale preview, ordinary no-text and reviewed copy, and frozen replay.
+  Preserve the existing template, API, approval and payment contracts. No new
+  model call, automatic retry, database write path or automatic adoption.
+  Request checks cannot establish visual quality on a real product.
+
 ## Versions, persistence and failure boundaries
 
 Current Skill preparations use visual assembly policy v4. The original v2/v3 composer and validator obligations are [historical](https://github.com/henryxu1008/shuomi-ai-commerce/blob/06d77e15e920ef827881dddf6a93fcf7617cc352/docs/architecture/domains/ai/image-text-language-confirmation.md#L120-L122), superseded by the retirement decision above. Preserve original immutable historical evidence and current exact-request recovery; do not restore retired executors. An optional image text binding also covers new no-Skill image plans. The original omitted-binding JSON and fingerprints remain historical evidence. The current execution contract follows the approved retirement scope above, not a retired-service compatibility adapter or a data migration.
