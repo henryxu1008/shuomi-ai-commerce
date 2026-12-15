@@ -41,11 +41,11 @@ const value = z
       amount: z.number().finite().nonnegative(),
       currency: text(16).min(1),
     }),
+    product.specifications.unwrap(),
     z.strictObject({
       needs_review: z.boolean(),
       reasons: z.array(text(512)).optional(),
     }),
-    product.specifications.unwrap(),
     product.warnings.unwrap(),
   ])
   .refine((v) => new TextEncoder().encode(JSON.stringify(v)).length <= 512);
@@ -103,24 +103,18 @@ export const selectionPrepareSchema = selectionInputSchema.safeExtend({
   expectedModeRevision: modeRevisionSchema,
   goalSummary: text(512).min(1).refine((v) => v.trim() === v),
 });
-const preparedBase = z.strictObject({
+export const selectionPreparedSchema = z.strictObject({
   contextId: collectionID,
   requestKey: collectionID,
   configurationSnapshotRef: materialsConfigurationRefSchema,
   modeSnapshotRef: modeSnapshotRefSchema,
   modeRevision: modeRevisionSchema,
   maximumTokens: count,
-});
-export const decisionPreparedSchema=z.discriminatedUnion("billingMode",[
- preparedBase.extend({billingMode:z.literal("usage_only")}),
- preparedBase.extend({billingMode:z.literal("platform_points"),
- maximumCostMicros: count,
+  maximumCostMicros: count,
   maximumCallCostMicros: count,
   referencePriceVersion: text(128).optional(),
   currency: text(16).min(1),
- }),
-]);
-export const selectionPreparedSchema = decisionPreparedSchema.options[0].extend({input:selectionPrepareSchema}).or(decisionPreparedSchema.options[1].extend({input:selectionPrepareSchema})).refine(p => p.input.requestKey===p.requestKey && p.input.contextId===p.contextId && p.modeRevision===p.input.expectedModeRevision);
+});
 const start = z.strictObject({
   configurationSnapshotRef: materialsConfigurationRefSchema,
 });
@@ -168,17 +162,13 @@ export const selectionRunBaseSchema = z
     proposal: proposal.optional(),
     validated: z.boolean(),
     unresolved: z.array(text(8192)).max(4096),
+    tokens: count,
+    costMicros: count,
+    currency: text(16),
+    usageStatus: z.enum(["observed", "unknown_reserved"]),
+    referencePriceVersion: text(128).optional(),
   });
-export function withDecisionUsage<S extends z.ZodRawShape>(shape:S) {
- const owned={...shape,billingMode:z.literal("usage_only")};
- return z.union([
-  z.strictObject({...owned,tokens:count.optional(),usageStatus:z.literal("pending")}),
-  z.strictObject({...owned,tokens:z.never().optional(),usageStatus:z.literal("not_sent")}),
-  z.strictObject({...owned,tokens:count,usageStatus:z.literal("observed")}),
-  z.strictObject({...shape,billingMode:z.literal("platform_points"),tokens:count,costMicros:count,currency:text(16).min(1),usageStatus:z.enum(["observed","unknown_reserved"]),referencePriceVersion:text(128).optional()}),
- ]);
-}
-export const selectionRunSchema = withDecisionUsage(selectionRunBaseSchema.shape)
+export const selectionRunSchema = selectionRunBaseSchema
   .superRefine((r, ctx) => {
     if (!r.validated) {
       if (r.proposal)
@@ -254,10 +244,6 @@ export const selectionIntentSchema = z.discriminatedUnion("kind", [
     body: resume,
   }),
 ]);
-export function matchesSelectionInput(a:z.infer<typeof selectionPrepareSchema>,b:z.infer<typeof selectionPrepareSchema>){
- return a.requestKey===b.requestKey&&a.contextId===b.contextId&&a.expectedModeRevision===b.expectedModeRevision&&a.goalSummary===b.goalSummary&&a.candidates.length===b.candidates.length&&a.candidates.every(x=>b.candidates.some(y=>x.itemId===y.itemId&&x.expectedRevision===y.expectedRevision&&x.originalPublicationId===y.originalPublicationId&&x.originalVersion===y.originalVersion));
-}
-export const selectionPointerSchema = z.object({input:selectionPrepareSchema});
 export const selectionSavedPreparationSchema = z
   .strictObject({
     input: selectionPrepareSchema,
@@ -265,7 +251,8 @@ export const selectionSavedPreparationSchema = z
   })
   .refine(
     (v) =>
-      matchesSelectionInput(v.input,v.prepared.input),
+      v.input.contextId === v.prepared.contextId &&
+      v.input.requestKey === v.prepared.requestKey,
   );
 export type SelectionIntent = z.infer<typeof selectionIntentSchema>;
 export type SelectionInspection = z.infer<typeof selectionInspectionSchema>;
@@ -299,8 +286,6 @@ export function selectionEndpoint(
             output: selectionPreparedSchema,
           }
         : null;
-  if(p.length===4 && method==="GET" && p[0]==="contexts" && collectionID.safeParse(p[1]).success && p[2]==="preparations" && collectionID.safeParse(p[3]).success)
-    return {path:p.join("/"),output:selectionPreparedSchema};
   if (
     p[0] !== "contexts" ||
     !collectionID.safeParse(p[1]).success ||
@@ -323,28 +308,4 @@ export function selectionEndpoint(
   )
     return { path: p.join("/"), input: resume, output: selectionRunSchema };
   return null;
-}
-
-export function ownedDecisionUsage(run:{tokens?:number;usageStatus:"pending"|"not_sent"|"observed"}){
- if(run.usageStatus==="not_sent")return "未向厂商发送请求。";
- const known=run.tokens===undefined?"":"已确认 "+run.tokens+" tokens。";
- return known+(run.usageStatus==="pending"?"仍有用量待核实，请保留原请求。":"");
-}
-
-export function analysisStopMessage(reason:string){
- switch(reason){
-  case "usage_unknown":return "用量尚未确认，请保留原请求。";
-  case "model_outcome_unknown":
-  case "execution_outcome_unknown":return "分析结果尚未确认，请查询原记录。";
-  case "unauthorized":return "当前权限不足，请核对商品和项目的读取权限。";
-  case "invalid_model_output":
-  case "repair_limit":return "建议未通过校验，请先查看原始资料。";
-  case "cancelled":return "本次分析已取消。";
-  case "budget_runtime":return "本次分析超过了运行时限。";
-  case "budget_steps":
-  case "budget_model_calls":
-  case "budget_tokens":
-  case "budget_cost":return "本次分析已达到使用上限。";
-  default:return "分析未能完成，请核对资料与分析设置。";
- }
 }

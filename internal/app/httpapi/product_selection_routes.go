@@ -33,7 +33,6 @@ func isContextAgentRunHTTPPath(path, base string) bool {
 
 type selectionHTTPService interface {
 	inspectInput(context.Context, selectionInput) (agent.Binding, selection.Inspection, error)
-	readPreparation(context.Context, string, string) (agentconfig.Snapshot, error)
 	prepare(context.Context, selectionPrepareInput) (agentconfig.Snapshot, error)
 	start(context.Context, string, string, agent.ConfigurationSnapshotRef) (agent.Record, bool, error)
 	readRun(context.Context, string, string) (agent.Record, agentconfig.Snapshot, error)
@@ -63,7 +62,7 @@ func (a *productSelectionApplication) bindRequest(ctx context.Context, bearer, a
 	return ctx, nil
 }
 func productSelectionRoutes(app selectionHTTPService, bind func(context.Context, string, string) (context.Context, error)) []httproute.Descriptor {
-	specs := []struct{ method, path, action string }{{"POST", "/inspect", "inspect"}, {"POST", "/prepare", "prepare"}, {"GET", "/contexts/:context_id/preparations/:request_key", "preparation"}, {"POST", "/contexts/:context_id/runs", "start"}, {"GET", "/contexts/:context_id/runs/:request_key", "read"}, {"POST", "/contexts/:context_id/runs/:request_key/resume", "resume"}}
+	specs := []struct{ method, path, action string }{{"POST", "/inspect", "inspect"}, {"POST", "/prepare", "prepare"}, {"POST", "/contexts/:context_id/runs", "start"}, {"GET", "/contexts/:context_id/runs/:request_key", "read"}, {"POST", "/contexts/:context_id/runs/:request_key/resume", "resume"}}
 	var routes []httproute.Descriptor
 	for _, spec := range specs {
 		permission := authz.PermissionLocalAgentWrite
@@ -111,7 +110,7 @@ func productSelectionRoutes(app selectionHTTPService, bind func(context.Context,
 				if !materialsRefValid(start.ConfigurationSnapshotRef) {
 					e = agent.ErrInvalid
 				}
-			case "read", "preparation":
+			case "read":
 				e = readProductReviewGETBody(c)
 				if !agentconfig.UUID(key) {
 					e = agent.ErrInvalid
@@ -143,18 +142,14 @@ func productSelectionRoutes(app selectionHTTPService, bind func(context.Context,
 			switch spec.action {
 			case "inspect":
 				_, out, e = app.inspectInput(ctx, in)
-			case "prepare", "preparation":
-				if spec.action == "prepare" {
-					snapshot, e = app.prepare(ctx, prepare)
-				} else {
-					snapshot, e = app.readPreparation(ctx, contextID, key)
-				}
+			case "prepare":
+				snapshot, e = app.prepare(ctx, prepare)
 				if e == nil {
-					var dto gin.H
-					dto, e = researchPreparationDTO(snapshot)
-					if e == nil {
-						dto["input"] = selectionFrozenInput(snapshot)
-						out = dto
+					cost, err := snapshot.ExecutionModelProfile.MaximumCost()
+					if err != nil {
+						e = err
+					} else {
+						out = gin.H{"contextId": contextID, "requestKey": key, "configurationSnapshotRef": agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: snapshot.ID, Digest: snapshot.Digest}, "modeSnapshotRef": snapshot.Request.ModeSnapshotRef, "modeRevision": snapshot.ExpectedModeRevision, "maximumTokens": snapshot.Request.Limits.Tokens, "maximumCostMicros": snapshot.Request.Limits.CostMicros, "currency": snapshot.Request.Limits.Currency, "maximumCallCostMicros": cost, "referencePriceVersion": snapshot.ExecutionModelProfile.OfficialTariff.ReferencePriceVersion()}
 					}
 				}
 			case "start":
@@ -165,7 +160,7 @@ func productSelectionRoutes(app selectionHTTPService, bind func(context.Context,
 				revision, _ := strconv.ParseUint(resume.Revision, 10, 64)
 				run, _, e = app.resume(ctx, contextID, key, resume.ConfigurationSnapshotRef, revision, resume.Feedback)
 			}
-			if e == nil && spec.action != "inspect" && spec.action != "prepare" && spec.action != "preparation" {
+			if e == nil && spec.action != "inspect" && spec.action != "prepare" {
 				if snapshot.ID == "" {
 					run, snapshot, e = app.readRun(ctx, contextID, key)
 				}

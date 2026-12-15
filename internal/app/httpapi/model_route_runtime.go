@@ -17,7 +17,7 @@ func newProductTextRouteResolver(cfg ProductAgentDependencies, policies map[gove
 	if current == nil {
 		current = unavailableSharedTextReader{}
 	}
-	reader := workbenchPilotTextReader{product: &cfg, current: current, platform: cfg.PlatformChannels, imageTrial: cfg.ImagePlanningTrial, imageTrialPolicy: cfg.ImagePlanningTrialPolicy}
+	reader := workbenchPilotTextReader{current: current, platform: cfg.PlatformChannels, imageTrial: cfg.ImagePlanningTrial, imageTrialPolicy: cfg.ImagePlanningTrialPolicy}
 	return governed.NewManagedOrganizationRouteResolver(cfg.ChannelCredentials, protectedLegacyTextReader{reader: reader, platform: cfg.PlatformChannels})
 }
 
@@ -38,7 +38,6 @@ type imagePlanningTrialRequest struct {
 }
 
 type workbenchPilotTextReader struct {
-	product          *ProductAgentDependencies
 	imageTrial       *imageagent.ProductImageTrialScope
 	imageTrialPolicy governed.RoutePolicy
 	current          governed.RoutePolicyReader
@@ -46,22 +45,6 @@ type workbenchPilotTextReader struct {
 }
 
 func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
-	if cfg := r.product; cfg != nil && (key.Operation == aicapability.OperationProductSelectionDecision || key.Operation == aicapability.OperationProductResearchDecision) {
-		if cfg.ContentOnly || cfg.ContentTitleOnly {
-			if !cfg.OwnedResearchSelection || len(cfg.AllowedOrganizationIDs) != 1 || key.OrganizationID != cfg.AllowedOrganizationIDs[0] {
-				return governed.RoutePolicy{}, d.ErrNeedsConfiguration
-			}
-		}
-		policy, err := r.current.ReadPolicy(ctx, key)
-		if err != nil {
-			return governed.RoutePolicy{}, err
-		}
-		owned := policy.Profile.BillingMode == aicapability.ModelUsageOnly
-		if owned != cfg.OwnedResearchSelection || owned && (policy.CredentialOwner != "" || policy.Profile.AdapterPolicyVersion != governed.OpenAIMiniTextAdapterPolicy || !governed.ValidRouteShape(policy.ShapeProfile(), key.Operation)) {
-			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
-		}
-		return policy, nil
-	}
 	if trial, ok := ctx.Value(imagePlanningTrialContextKey{}).(imagePlanningTrialRequest); ok {
 		if r.imageTrial == nil || trial.scope != r.imageTrial || !r.imageTrial.Valid() || time.Now().Unix() >= r.imageTrial.ExpiresUnix ||
 			key.OrganizationID != r.imageTrial.OrganizationID || key.Operation != aicapability.OperationProductImagePlanning {

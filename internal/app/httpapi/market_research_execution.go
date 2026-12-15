@@ -70,22 +70,6 @@ func (a *marketResearchApplication) inspectInput(ctx context.Context, in researc
 	}
 	return a.inspector.Prepare(authidentity.WithAuthenticatedIdentity(ctx, id), in.ProjectID, choices)
 }
-func researchFrozenInput(s agentconfig.Snapshot) researchPrepareInput {
-	common := selectionFrozenInput(s)
-	in := researchPrepareInput{
-		researchInput: researchInput{ProjectID: common.ContextID}, RequestKey: common.RequestKey,
-		ExpectedModeRevision: common.ExpectedModeRevision, GoalSummary: common.GoalSummary,
-	}
-	for i, choice := range common.Candidates {
-		r := s.Request.Binding.ResearchSelection.Candidates[i]
-		in.Candidates = append(in.Candidates, researchChoice{
-			CandidateID: r.CandidateID, ExpectedRevision: r.CandidateRevision, LinkID: r.SelectedLinkID,
-			EvidenceDigest: r.EvidenceDigest, Selection: choice,
-		})
-	}
-	return in
-}
-
 func researchIntentMatches(s agentconfig.Snapshot, in researchPrepareInput) bool {
 	choices, e := in.researchInput.inputs()
 	if e != nil || s.Request.Key != in.RequestKey || s.Request.Binding.ContextID != in.ProjectID || s.Request.GoalSummary != in.GoalSummary || s.ExpectedModeRevision != in.ExpectedModeRevision {
@@ -279,20 +263,6 @@ func (a *marketResearchApplication) start(ctx context.Context, contextID, key st
 	if execution != id || a.runtime == nil {
 		return agent.Record{}, true, agent.ErrUnavailable
 	}
-	// Never claim a stale, unsent intent. The model also rechecks the
-	// route at each dispatch. Existing runs are recovered above.
-	if a.parent != nil && a.parent.config.OwnedResearchSelection {
-		if a.profile == nil {
-			return agent.Record{}, true, agent.ErrUnavailable
-		}
-		current, err := a.profile(ctx, id.OrganizationID)
-		if err != nil {
-			return agent.Record{}, true, agent.ErrUnavailable
-		}
-		if current != frozen.ExecutionModelProfile {
-			return agent.Record{}, true, agentconfig.ErrChanged
-		}
-	}
 	request := frozen.Request
 	request.ConfigurationSnapshotRef = ref
 	ctx = context.WithValue(ctx, researchExecutionContextKey{}, request)
@@ -342,7 +312,11 @@ type researchRunDTO struct {
 	Proposal                 *analysis.Proposal             `json:"proposal,omitempty"`
 	Validated                bool                           `json:"validated"`
 	Unresolved               []string                       `json:"unresolved"`
-	decisionUsageDTO
+	Tokens                   int64                          `json:"tokens"`
+	CostMicros               int64                          `json:"costMicros"`
+	Currency                 string                         `json:"currency"`
+	UsageStatus              string                         `json:"usageStatus"`
+	ReferencePriceVersion    string                         `json:"referencePriceVersion,omitempty"`
 }
 
 func (a *marketResearchApplication) projectRun(ctx context.Context, run agent.Record, frozen agentconfig.Snapshot) (researchRunDTO, error) {
@@ -358,9 +332,13 @@ func (a *marketResearchApplication) projectRun(ctx context.Context, run agent.Re
 	if frozen.MemberID != id.MemberID || s.Scope != (agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}) {
 		return researchRunDTO{}, agentconfig.ErrForbidden
 	}
-	out := researchRunDTO{RunID: s.RunID, ContextID: s.Request.Binding.ContextID, RequestKey: s.Request.Key, Phase: s.Phase, CanResume: s.Phase == agent.Interrupted && s.Request.RuntimeVersion != "", Revision: strconv.FormatUint(s.Revision, 10), StopReason: s.StopReason, ConfigurationSnapshotRef: s.Request.ConfigurationSnapshotRef, ModeSnapshotRef: mode.Ref(), ExecutionMode: mode.Mode, ModeRevision: mode.Revision, GoalSummary: s.Request.GoalSummary, Unresolved: append([]string{}, s.Unresolved...), decisionUsageDTO: decisionUsage(ctx, a.parent, s, frozen)}
+	out := researchRunDTO{RunID: s.RunID, ContextID: s.Request.Binding.ContextID, RequestKey: s.Request.Key, Phase: s.Phase, CanResume: s.Phase == agent.Interrupted && s.Request.RuntimeVersion != "", Revision: strconv.FormatUint(s.Revision, 10), StopReason: s.StopReason, ConfigurationSnapshotRef: s.Request.ConfigurationSnapshotRef, ModeSnapshotRef: mode.Ref(), ExecutionMode: mode.Mode, ModeRevision: mode.Revision, GoalSummary: s.Request.GoalSummary, Unresolved: append([]string{}, s.Unresolved...), Tokens: s.Usage.Tokens, CostMicros: s.Usage.CostMicros, Currency: s.Request.Limits.Currency, UsageStatus: "observed"}
+	out.ReferencePriceVersion = frozen.ExecutionModelProfile.OfficialTariff.ReferencePriceVersion()
 	if s.Validation != nil {
 		out.Unresolved = append(out.Unresolved, s.Validation.Unresolved...)
+	}
+	if s.PendingInvocationID != "" || s.Phase == agent.Running || s.StopReason == agent.StopUsageUnknown || s.StopReason == agent.StopModelUnknown || s.StopReason == agent.StopExecutionOutcomeUnknown {
+		out.UsageStatus = "unknown_reserved"
 	}
 	if inspection, proposal, valid := analysis.ValidatedResult(s); valid {
 		out.Inspection, out.Proposal, out.Validated = &inspection, &proposal, true

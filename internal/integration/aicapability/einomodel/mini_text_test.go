@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
@@ -333,44 +332,5 @@ func testMiniPurposeSpendAtHandoff(t *testing.T, operation aicapability.Operatio
 		require.True(t, miniPurposeAdmitted(route, input, whole))
 		route.TextPurposeSpendLimits.MaximumMicropoints--
 		require.False(t, miniPurposeAdmitted(route, input, whole), "a fixed authoring quote must count the original paid reservation")
-	}
-}
-
-func TestOwnedDecisionRoutes(t *testing.T) {
-	for _, tc := range []struct {
-		op             aicapability.Operation
-		prompt, schema string
-	}{
-		{aicapability.OperationProductSelectionDecision, agentconfig.SelectionPromptVersion, agentconfig.SelectionActionVersion},
-		{aicapability.OperationProductResearchDecision, agentconfig.ResearchPromptVersion, agentconfig.ResearchActionVersion},
-	} {
-		p := testTextProfile(TitlePilotOpenAIEndpoint)
-		p.ProviderID, p.ModelID = "openai", aicapability.SingleImageMiniModel
-		p.AdapterPolicyVersion, p.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
-		p.PromptVersion, p.OutputSchemaVersion = tc.prompt, tc.schema
-		p.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "mini")
-		require.False(t, ValidRouteShape(p, tc.op))
-		p.BillingMode = aicapability.ModelUsageOnly
-		p.Currency, p.CostPricingVersion = "", ""
-		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 0, 0
-		p.OfficialTariff = aicapability.OfficialModelTariff{}
-		require.NoError(t, p.Validate())
-		require.True(t, ValidRouteProfile(p, tc.op))
-		for _, change := range []func(*aicapability.ModelProfile){
-			func(x *aicapability.ModelProfile) {
-				x.AdapterPolicyVersion = RegisteredCompatibleMiniPolicy
-				x.UsageMappingVersion = aicapability.ReferenceTextTotalsV1
-			},
-			func(x *aicapability.ModelProfile) { x.PromptVersion = "other" },
-			func(x *aicapability.ModelProfile) { x.OutputSchemaVersion = "other" },
-			func(x *aicapability.ModelProfile) { x.ImagePromptTokenEstimate = 1 },
-			func(x *aicapability.ModelProfile) {
-				x.EndpointIdentityDigest = endpointDigest("https://invalid.example/v1")
-			},
-		} {
-			x := p
-			change(&x)
-			require.False(t, ValidRouteShape(x, tc.op))
-		}
 	}
 }

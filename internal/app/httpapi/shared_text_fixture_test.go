@@ -123,10 +123,6 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 	require.NoError(t, err)
 	var defs []qualified.Definition
 	policies := map[aicapability.Operation]governed.RoutePolicy{aicapability.OperationAIWorkbenchChatPlan: planner, aicapability.OperationProductContentDecision: settings.ContentTextPolicies["B"]}
-	if settings.OwnedResearchSelection {
-		policies[aicapability.OperationProductResearchDecision] = settings.ResearchTextPolicies["B"]
-		policies[aicapability.OperationProductSelectionDecision] = settings.SelectionTextPolicies["B"]
-	}
 	if chatImageBudgetFixture {
 		vision := planner
 		vision.Profile.AdapterPolicyVersion = aicapability.ChatImageAdapterPolicy
@@ -230,15 +226,6 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 	require.NoError(t, err)
 	content, err := reader.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationProductContentDecision})
 	require.NoError(t, err)
-	if settings.OwnedResearchSelection {
-		for op := range policies {
-			route, e := reader.ReadPolicy(ctx, governed.RouteKey{OrganizationID: "B", Operation: op})
-			require.NoError(t, e)
-			require.Equal(t, plan.Profile.ConnectionID, route.Profile.ConnectionID)
-			require.Equal(t, plan.Profile.RoutingPolicyVersion, route.Profile.RoutingPolicyVersion)
-			require.Equal(t, aicapability.ModelUsageOnly, route.Profile.BillingMode)
-		}
-	}
 	require.Equal(t, plan.Profile.ConnectionID, content.Profile.ConnectionID)
 	require.Equal(t, plan.Profile.RoutingPolicyVersion, content.Profile.RoutingPolicyVersion)
 	require.Equal(t, plan.Profile.OfficialTariff, content.Profile.OfficialTariff)

@@ -2,8 +2,6 @@ package currentapplication
 
 import (
 	"encoding/json"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/stretchr/testify/require"
 	"testing"
@@ -107,46 +105,6 @@ func TestContentImageScope(t *testing.T) {
 		c.AccountAuditUsage = &AccountAuditUsageConfig{Image: reader}
 		return c
 	}
-	t.Run("owned decision scope", func(t *testing.T) {
-		c := makeProfile()
-		p := c.ProductAgent
-		writer := p.Database
-		writer.User, writer.MaxConnections = "model_route_config_writer", 2
-		c.ModelRoutePricing = &ModelRoutePricingConfig{Writer: &writer}
-		c.ChannelCredentials = &ChannelCredentialsConfig{ManagementWriter: &writer, ProtectionKeyID: "fixture", ProtectionKey: "synthetic"}
-		c.MarketResearch = &ResearchConfig{}
-		p.Tokens, p.Steps, p.ModelCalls = 72000, 4, 2
-		policy := p.ContentTextPolicies["org"]
-		policy.AdmittedEndpointIdentityDigest = governed.EndpointIdentityDigest(governed.TitlePilotOpenAIEndpoint)
-		profile := &policy.Profile
-		profile.ProviderID, profile.ModelID, profile.AdapterKind = "openai", aicapability.SingleImageMiniModel, "openai-compatible"
-		profile.AdapterPolicyVersion, profile.UsageMappingVersion = governed.OpenAIMiniTextAdapterPolicy, "openai-text-v1"
-		profile.MaximumPromptTokens, profile.MaximumCompletionTokens, profile.MaximumInputBytes = 16000, 512, 65536
-		profile.OfficialTariff.Model = profile.ModelID
-		p.ContentTextPolicies["org"] = policy
-		profile.BillingMode = aicapability.ModelUsageOnly
-		profile.MaximumPromptTokens, profile.MaximumCompletionTokens = 32000, 4000
-		profile.Currency, profile.CostPricingVersion = "", ""
-		profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = 0, 0
-		profile.OfficialTariff = aicapability.OfficialModelTariff{}
-		profile.PromptVersion, profile.OutputSchemaVersion = agentconfig.ResearchPromptVersion, agentconfig.ResearchActionVersion
-		p.ResearchTextPolicies = map[string]governed.RoutePolicy{"org": policy}
-		profile.PromptVersion, profile.OutputSchemaVersion = agentconfig.SelectionPromptVersion, agentconfig.SelectionActionVersion
-		p.SelectionTextPolicies = map[string]governed.RoutePolicy{"org": policy}
-		require.Error(t, p.validate(c))
-		p.OwnedResearchSelection = true
-		require.NoError(t, p.validate(c))
-		defs, err := c.modelRouteDefinitions()
-		require.NoError(t, err)
-		require.Len(t, defs, 4)
-		p.Tokens--
-		require.Error(t, p.validate(c))
-		p.Tokens++
-		p.SelectionTextPolicies = map[string]governed.RoutePolicy{"other": policy}
-		require.Error(t, p.validate(c))
-		p.SelectionTextPolicies = nil
-		require.Error(t, p.validate(c))
-	})
 	c := makeProfile()
 	require.NoError(t, c.validate())
 	require.Equal(t, "org", c.CoreConfig().ImageAgent.RestrictedOrganization)

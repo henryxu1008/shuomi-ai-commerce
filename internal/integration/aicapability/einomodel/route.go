@@ -437,12 +437,6 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 	}
 	if p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
 		identity := p.EndpointIdentityDigest == EndpointIdentityDigest(TitlePilotOpenAIEndpoint) && p.UsageMappingVersion == "openai-text-v1"
-		if operation == aicapability.OperationProductResearchDecision || operation == aicapability.OperationProductSelectionDecision {
-			return p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && identity && p.BillingMode == aicapability.ModelUsageOnly &&
-				p.ImagePromptTokenEstimate == 0 && p.MaximumCompletionTokens <= 4096 &&
-				(operation == aicapability.OperationProductResearchDecision && p.PromptVersion == agentconfig.ResearchPromptVersion && p.OutputSchemaVersion == agentconfig.ResearchActionVersion ||
-					operation == aicapability.OperationProductSelectionDecision && p.PromptVersion == agentconfig.SelectionPromptVersion && p.OutputSchemaVersion == agentconfig.SelectionActionVersion)
-		}
 		if p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
 			identity = (p.ConnectionID == "" || credential.IsRegisteredConnection(p.ConnectionID)) && p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1
 		}
@@ -526,18 +520,4 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 		((p.AdapterKind != string(AdapterGoogleGenerateContent) && p.AdapterKind != string(AdapterQwenCompatible) &&
 			p.AdapterPolicyVersion != aicapability.EinoClaudeTextPolicy && p.AdapterPolicyVersion != aicapability.EinoOpenAIImagePolicy) ||
 			p.OfficialTariff.IsReferenceEstimate())
-}
-
-// OwnedDecisionTemplates checks the two bounded deployment anchors. Current
-// selection and connection ownership still come from the managed reader.
-func OwnedDecisionTemplates(orgs []string, research, selection map[string]RoutePolicy, tokens int64) bool {
-	if len(orgs) != 1 || len(research) != 1 || len(selection) != 1 {
-		return false
-	}
-	valid := func(p RoutePolicy, op aicapability.Operation) bool {
-		profile := p.ShapeProfile()
-		return p.CredentialOwner == "" && profile.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy &&
-			ValidRouteShape(profile, op) && profile.MaximumCompletionTokens <= tokens/2 && profile.MaximumPromptTokens <= tokens/2-profile.MaximumCompletionTokens
-	}
-	return valid(research[orgs[0]], aicapability.OperationProductResearchDecision) && valid(selection[orgs[0]], aicapability.OperationProductSelectionDecision)
 }
