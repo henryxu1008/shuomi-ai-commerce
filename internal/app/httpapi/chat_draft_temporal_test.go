@@ -90,8 +90,19 @@ func checkChatDraftBrowser(t *testing.T, backend string, f *titleToShopifyFixtur
 	require.NoError(t, f.ownerDB.Table("product_collection_items").Count(&after).Error)
 	require.Equal(t, before+1, after)
 	require.Equal(t, claims, model.runner.sends)
-	requireOneChatDraft(t, f)
-	require.Equal(t, 2, f.shop.firstDraft.provider.readCount())
+	sent := requireOneChatDraft(t, f)
+	if continuousDraftBrowser(t) {
+		require.True(t, sent.Variants[0].InventoryItem.Tracked)
+		require.Len(t, sent.Variants[0].InventoryQuantities, 1)
+		require.Equal(t, 100, *sent.Variants[0].InventoryQuantities[0].Quantity)
+		provider := f.shop.firstDraft.provider
+		provider.mu.Lock()
+		defer provider.mu.Unlock()
+		require.GreaterOrEqual(t, provider.inventoryReads, 2)
+	} else {
+		require.Empty(t, sent.Variants[0].InventoryQuantities)
+		require.Equal(t, 2, f.shop.firstDraft.provider.readCount())
+	}
 }
 
 func requireOneChatDraft(t *testing.T, f *titleToShopifyFixture) firstShopifyDraftInput {

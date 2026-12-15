@@ -38,7 +38,7 @@ export function sameShopifyDraft(reviewed:OwnShopifyPreview["draft"],actual:OwnS
   const canonical=(draft:OwnShopifyPreview["draft"])=>JSON.stringify({...draft,variants:draft.variants.map(row=>({
     ...row,price:row.price.includes(".")?row.price.replace(/0+$/,"").replace(/\.$/,""):row.price
   }))});
-  return !actual.initialInventory&&!actual.initialInventoryHash&&canonical(reviewed)===canonical(actual);
+  return !!actual.initialInventory===!!actual.initialInventoryHash&&canonical(reviewed)===canonical(actual);
 }
 
 type View = Extract<z.infer<typeof messageListingView>,{bound:true}>;
@@ -437,7 +437,9 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
          current.targetId&&result.hash&&result.plan.input.storeId===current.storeId&&
          sameShopifyDraft(approval.draft,line.facts.shopifyConfirmation)){
         creating.current=current;
-        await save("draft",{planId:plan.id,expectedRevision:plan.revision,previewHash:result.hash,sourceIds:[current.sourceId]},signal);
+        const {initialInventoryHash}=line.facts.shopifyConfirmation;
+        await save("draft",{planId:plan.id,expectedRevision:plan.revision,previewHash:result.hash,
+          ...(initialInventoryHash?{initialInventoryHash}:{}),sourceIds:[current.sourceId]},signal);
         return;
       }
       setError("店铺或商品资料与刚才确认的预览不一致，尚未创建 Shopify 草稿。请核对最新内容。");

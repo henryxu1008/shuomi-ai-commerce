@@ -14,15 +14,25 @@ import {executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema,titlePolicy
 
 const id = z.string().refine(isAcquisitionUUID);
 export const maximumOwnIntakeWire = 2359296;
-import {shopifyUploadConfirmation} from "./shopify-model";
+import {shopifyUploadConfirmation,stockLocation,stockHash} from "./shopify-model";
 import {draftView, ownIntakeImage, proposalAction} from "./own-proposal";
 export const ownIntakeBody = z.strictObject({
   command: collectionCommandSchema.refine(command=>command.action==="create_product"),
   images: z.array(ownIntakeImage).min(1).max(1024),
   draftRevision:z.int().positive().optional(),
 });
-export const ownShopifyPreviewBody = z.strictObject({storeId:id,expected:z.int().positive(),product:ownIntakeBody.omit({draftRevision:true})});
-const ownShopifyPreview = z.strictObject({messageId:id,revision:z.int().positive(),storeId:id,storeVersion:z.int().positive(),draft:shopifyUploadConfirmation});
+export const ownShopifyPreviewBody = z.strictObject({storeId:id,expected:z.int().positive(),locationHash:stockHash.optional(),product:ownIntakeBody.omit({draftRevision:true})});
+const ownShopifyPreview = z.strictObject({messageId:id,revision:z.int().positive(),storeId:id,storeVersion:z.int().positive(),draft:shopifyUploadConfirmation,
+  inventory:z.strictObject({
+    state:z.enum(["ready","choose","changed","empty","unavailable","incomplete","invalid"]),
+    locations:z.array(stockLocation.extend({hash:stockHash})).max(400).optional(),
+  }).optional(),
+}).refine(value=>{
+  const stock=value.draft.initialInventory;
+  if(value.inventory?.state!=="ready")return !stock&&!value.draft.initialInventoryHash;
+  return !!stock&&!!value.draft.initialInventoryHash&&value.inventory.locations?.some(l=>l.id===stock.location.id&&
+    l.name===stock.location.name&&l.city===stock.location.city&&l.country===stock.location.country);
+});
 export type OwnShopifyPreview=z.infer<typeof ownShopifyPreview>;
 export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
 export const proposalBody=proposalAction.extend({save:ownIntakeBody.optional()});

@@ -151,11 +151,12 @@ func (a *aiWorkbenchApplication) previewOwnShopify(c *gin.Context, ctx context.C
 	}
 	key, err := workbenchKey(c)
 	var in struct {
-		StoreID  string         `json:"storeId"`
-		Expected int64          `json:"expected"`
-		Product  ownIntakeInput `json:"product"`
+		StoreID      string         `json:"storeId"`
+		Expected     int64          `json:"expected"`
+		Product      ownIntakeInput `json:"product"`
+		LocationHash string         `json:"locationHash,omitempty"`
 	}
-	if err != nil || workbenchJSONLimit(c, &in, workstore.MaxOwnIntakeBytes) != nil || !acquisitionHTTPUUID(in.StoreID) || in.Expected <= 0 || in.Product.DraftRevision != 0 {
+	if err != nil || workbenchJSONLimit(c, &in, workstore.MaxOwnIntakeBytes) != nil || !acquisitionHTTPUUID(in.StoreID) || in.Expected <= 0 || in.Product.DraftRevision != 0 || (in.LocationHash != "" && len(in.LocationHash) != 64) {
 		return nil, aiworkbench.ErrInvalid
 	}
 	d, err := a.store.OwnDraft(ctx, card)
@@ -190,11 +191,15 @@ func (a *aiWorkbenchApplication) previewOwnShopify(c *gin.Context, ctx context.C
 		return nil, aiworkbench.ErrNotFound
 	}
 	owner := collection.Scope{OrganizationID: card.Scope.OrganizationID, ActorID: card.Scope.ActorID, MemberID: card.Member}
-	draft, err := a.messageListings.supply.PreviewOwnShopify(ctx, owner, in.StoreID, store.Version, card.Message, *command.Product)
+	preview, err := a.messageListings.supply.PreviewOwnShopify(ctx, owner, in.StoreID, store.Version, card.Message, *command.Product, in.LocationHash)
 	if err != nil {
 		return nil, err
 	}
-	return gin.H{"storeId": in.StoreID, "storeVersion": store.Version, "messageId": card.Message, "revision": d.Revision, "draft": draft}, nil
+	result := gin.H{"storeId": in.StoreID, "storeVersion": store.Version, "messageId": card.Message, "revision": d.Revision, "draft": preview.Draft}
+	if preview.Inventory != nil {
+		result["inventory"] = preview.Inventory
+	}
+	return result, nil
 }
 
 func (a *aiWorkbenchApplication) runOwnIntake(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, conversation, message, member, action string) (ownIntakeView, error) {

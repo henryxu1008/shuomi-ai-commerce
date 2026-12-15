@@ -81,7 +81,10 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const [imageError, setImageError] = useState(false);
  const sourceId = source.source.id;
  const revision = existing?.revision ?? 0;
- const [withStock,setWithStock]=useState(!previewOnly && !!existing?.input.shopify.initialInventory);
+ const confirmed=reviewed?.confirmation;
+ const reviewedStock=confirmed?.draft.initialInventory;
+ const reviewedLocation=confirmed?.inventory?.locations?.find(v=>v.id===reviewedStock?.location.id);
+ const [withStock,setWithStock]=useState(!previewOnly && !!(existing?.input.shopify.initialInventory||reviewedStock));
  const [choice,setChoice]=useState<{request:string; id:string; hash:string}>();
  const [edited,setEdited]=useState<{request:string; values:Record<string,string>}>();
  const [retry,setRetry]=useState(0);
@@ -150,7 +153,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const savedStock=existing?.input.sourceId===sourceId && existing.input.storeId===storeId &&
   existing.effectiveVersion===version && existing.applyReceiptId===applied ? existing.input.shopify.initialInventory : undefined;
  const savedLocation=locations.find(v=>v.id===savedStock?.locationId && v.hash===savedStock.locationHash);
- const selected=choice?.request===rulesRequest ? locations.find(v=>choice.id===v.id && choice.hash===v.hash) : savedLocation;
+ const currentLocation=locations.find(v=>v.id===reviewedLocation?.id&&v.hash===reviewedLocation.hash);
+ const selected=choice?.request===rulesRequest ? locations.find(v=>choice.id===v.id && choice.hash===v.hash) : savedLocation??currentLocation;
  const stock=currentRules?.value?.stock??[];
  const stockRows=stock.map(line=>{
   const savedValue=savedStock?.rows.find(row=>row.sourceId===line.sourceId)?.quantity;
@@ -175,8 +179,12 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const exactOriginals=reviewed&&!ambiguous&&prefill&&uploaded.length>0&&uploaded.length<=SHOPIFY_MAX_DRAFT_IMAGES&&
   uploaded.length===reviewed.images.length&&uploaded.every((image,i)=>image.url===reviewed.images[i])&&
   variants.length===reviewed.variants.length&&variants.every((v,i)=>!!v.sku&&v.sku===reviewed.variants[i].sku);
- const confirmed=reviewed?.confirmation;
- const automatic=exactOriginals&&reviewed?.auto&&!editedPrices&&!withStock&&!editedImages&&
+ // Re-read declared quantities and the selected location from the saved product.
+ // A manual change or a different source row cannot inherit the preview's confirmation.
+ const stockMatches=reviewedStock?withStock&&stockReady&&!!currentLocation&&!edited&&!choice&&
+  stockRows.length===reviewedStock.rows.length&&reviewedStock.rows.every(row=>
+   stockRows.some(v=>v.sourceId===row.sourceId&&v.sku===row.sku&&v.quantity===row.quantity)):!withStock;
+ const automatic=exactOriginals&&reviewed?.auto&&!editedPrices&&stockMatches&&!editedImages&&
    (!confirmed||confirmed.storeId===storeId&&confirmed.storeVersion===currentRules?.storeVersion&&currentRules.organization===scope.organizationId)&&
    reviewed.variants.every((row,i)=>row.currency===currency&&!!prices[i]&&Number(row.price)===Number(prices[i]));
  async function adoptAndPreview(approve:()=>Promise<unknown>|undefined,fromConfirmation=false){
@@ -276,7 +284,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
       {locations.map(v=><option key={v.id} value={v.id}>{[v.name,v.city,v.country].filter(Boolean).join(" · ")}</option>)}
      </select>
     </label>
-    {savedStock&&!savedLocation&&!selected&&<p role="alert">已保存的地点已变更或不可用，请重新选择库存地点。</p>}
+    {((savedStock&&!savedLocation)||(reviewedStock&&!currentLocation))&&!selected&&<p role="alert">已保存的地点已变更或不可用，请重新选择库存地点。</p>}
+    {reviewedStock&&currentLocation&&!stockMatches&&!choice&&!edited&&<p role="alert">库存与预览不一致，尚未创建草稿。请重新核对各规格数量。</p>}
     {selected&&<p className="text-muted-foreground">请确认该地点可配送到目标市场，否则有库存也可能显示售罄。</p>}
     {stockRows.map(row=><label key={row.sourceId} className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-2 border-t pt-2">
      <span className="break-words">{row.sku} {variants.find(v=>v.sku===row.sku)?.attributes?.map(o=>o.value).join(" · ")}

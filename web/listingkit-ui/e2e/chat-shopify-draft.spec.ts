@@ -103,6 +103,8 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
    const proposal=page.getByRole("region",{name:"Shopify 草稿预览"});
    await expect(proposal).toContainText("19.99");
    const confirm=btn("确认创建 Shopify 草稿");
+   await expect(proposal).toContainText("Second site");
+   await expect(proposal).toContainText("100 件");
    await expect(confirm).toBeEnabled();
    await expect(btn("采用商品和原图并预览 Shopify 草稿")).toHaveCount(0);
    await reply.fill("价格再改一下");
@@ -114,6 +116,8 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
    await btn("发送商品补充").click();
    await expect(proposal).toContainText("24.99");
    await expect(proposal).not.toContainText("19.99");
+   await expect(proposal).toContainText("100 件");
+   await expect(proposal).toContainText("Second site");
    await expect(confirm).toBeEnabled();
    await expect(page.getByRole("cell",{name:"100",exact:true})).toBeVisible();
    const gallery=proposal.getByRole("link",{name:/^查看图片 \d+$/});
@@ -209,6 +213,7 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await btn("确认创建草稿").click();
  }
  await expect(preview.getByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible({timeout:30000});
+ if(continuous)await expect(preview.getByText(/预期 100 件 · 店铺 100 件 · 已追踪/)).toBeVisible();
  await preview.getByText("刊登记录",{exact:true}).click({timeout:30000});
  await inline();
  const receipt=preview.getByText("Shopify 商品编号 55");
@@ -223,13 +228,19 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await page.reload();
  await btn("查看原刊登记录").click({timeout:15000});
  await inline();
- expect(checks).toHaveLength(1);
+ expect(checks).toHaveLength(continuous?0:1);
  await preview.getByRole("button",{name:"查看最新状态"}).click();
  await expect(preview.getByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible();
+ if(continuous){
+   expect(checks).toHaveLength(0);
+   await expect(preview.getByText(/Second site · 各规格库存核对一致/)).toBeVisible();
+   await expect(preview.getByText(/预期 100 件 · 店铺 100 件 · 已追踪/)).toBeVisible();
+ }else{
  expect(checks).toHaveLength(2);
  expect(checks[1]).toBe(checks[0]);
  expect(checks[0].startsWith("GET ")).toBe(true);
  expect(checks[0].endsWith("/publications/"+store+"/status/"+previous)).toBe(true);
+ }
  await preview.getByText("刊登记录",{exact:true}).click();
  await inline();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

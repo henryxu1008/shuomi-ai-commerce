@@ -3,14 +3,14 @@ import type {UploadPlanPreview} from "@/lib/contracts/upload-plan";
 
 type ShopifyDraftConfirmation = NonNullable<UploadPlanPreview["items"][number]["facts"]["shopifyConfirmation"]>;
 
-export function ShopifyDraftDetails({draft}:{draft:ShopifyDraftConfirmation}){
+export function ShopifyDraftDetails({draft,stockPending=false}:{draft:ShopifyDraftConfirmation;stockPending?:boolean}){
  return <div className="space-y-3">
   <h3 className="break-words font-semibold">{draft.title}</h3>
   {draft.initialInventory?<section className="space-y-1 break-words rounded border p-3" aria-label="首次库存">
    <h4 className="font-medium">首次库存 · {[draft.initialInventory.location.name,draft.initialInventory.location.city,draft.initialInventory.location.country].filter(Boolean).join(" · ")}</h4>
    <p>将开启各规格的库存追踪，只设置这个地点的可用数量。</p>
    <ul>{draft.initialInventory.rows.map(row=><li key={row.sourceId}>{row.sku} {row.options?.map(o=>o.value).join(" · ")}　{row.quantity} 件</li>)}</ul>
-  </section>:<p>本次创建草稿不设置库存。</p>}
+  </section>:!stockPending&&<p>本次创建草稿不设置库存。</p>}
   {draft.description?<details>
     <summary className="cursor-pointer">商品描述</summary>
     <p className="mt-1 whitespace-pre-wrap break-words">{draft.description}</p>

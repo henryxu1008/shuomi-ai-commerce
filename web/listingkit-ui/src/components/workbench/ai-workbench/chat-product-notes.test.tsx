@@ -16,6 +16,14 @@ const url="https://media.example.org/test.png",notes="豹纹拖鞋 USD 9.90，�
 vi.mock("@/lib/api/workbench-stores",async orig=>({...await orig<object>(),listWorkbenchStores:f.stores}));
 const shop={id:crypto.randomUUID(),version:1,platform:"shopify",connectionStatus:"connected",name:"Store"};
 const confirmation={storeId:shop.id,storeVersion:1,messageId:"",revision:2,draft:{shopDomain:"shop.myshopify.com",title:"Plush slippers",currency:"USD",variants:[{sku:"A1",price:"9.90"}],images:[{url}]}};
+const east={id:"gid://shopify/Location/1",name:"East",hash:"1".repeat(64)};
+const west={id:"gid://shopify/Location/2",name:"West",hash:"2".repeat(64)};
+function previewWithZero({body}:{body:{product:{command:{product:{variants:{sourceId:string;sku:string}[]}}}}}){
+ const {sourceId,sku}=body.product.command.product.variants[0];
+ return {...confirmation,messageId:message,inventory:{state:"ready",locations:[east,west]},
+  draft:{...confirmation.draft,variants:[{sku,price:"9.90"}],initialInventoryHash:"3".repeat(64),
+   initialInventory:{version:1,location:{id:west.id,name:west.name},rows:[{sku,sourceId,quantity:0}]}}};
+}
 const args={scope,member,conversation,signal:new AbortController().signal};
 const photo={hash:"a".repeat(64),url,bytes:1};
 const copy:DraftCopy={references:{},input:{photos:[photo],notes,answers:"",goal:"",style:""},form:{
@@ -73,9 +81,38 @@ it("asks for a shop when more than one is connected and rejects a stale store pr
  expect(screen.queryByRole("button",{name:"确认创建 Shopify 草稿"})).toBeNull();
  expect(onListing).not.toHaveBeenCalled();
 });
+it("does not silently drop inventory when the shop cannot provide locations",async()=>{
+ const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
+ f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,messageId:message,inventory:{state:"unavailable"}});
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ await screen.findByText(/暂时无法读取库存地点/);
+ const create=()=>screen.queryByRole("button",{name:"确认创建 Shopify 草稿"});
+ expect(create()).toBeNull();
+ const without=screen.getByRole("checkbox",{name:/本次只保存商品资料中的库存/});
+ fireEvent.click(without);
+ expect(create()).toBeEnabled();
+ fireEvent.click(without);
+ expect(create()).toBeNull();
+ expect(f.api).toHaveBeenCalledTimes(2);
+ expect(onListing).not.toHaveBeenCalled();
+});
+it("asks for a location inline, keeps zero and re-previews without adopting",async()=>{
+ const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
+ f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,messageId:message,inventory:{state:"choose",locations:[east,west]}})
+  .mockImplementationOnce(async input=>previewWithZero(input));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ const select=await screen.findByRole("combobox",{name:"库存地点"});
+ expect(screen.queryByRole("button",{name:"确认创建 Shopify 草稿"})).toBeNull();
+ fireEvent.change(select,{target:{value:west.hash}});
+ expect(await screen.findByRole("button",{name:"确认创建 Shopify 草稿"})).toBeEnabled();
+ expect(screen.getByRole("region",{name:"首次库存"})).toHaveTextContent("0 件");
+ expect(f.api.mock.calls[2][0].body.locationHash).toBe(west.hash);
+ expect(f.api.mock.calls.map(([v])=>v.route)).toEqual(["own-intake-read","own-intake-shopify-preview","own-intake-shopify-preview"]);
+ expect(onListing).not.toHaveBeenCalled();
+});
 it("does not continue from a changed product even when adoption returns its own action key",async()=>{
  const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
- f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,messageId:message}).mockImplementationOnce(async({key,body})=>
+ f.api.mockResolvedValueOnce(view(draft)).mockImplementationOnce(async input=>previewWithZero(input)).mockImplementationOnce(async({key,body})=>
   view({...draft,revision:3,copy:{...copy,form:{...body.form,title:"A different product"}},adopted:body.select.fields,lastAction:key}));
  render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
  fireEvent.click(await screen.findByRole("button",{name:"确认创建 Shopify 草稿"}));
@@ -87,7 +124,7 @@ it("adopts and saves only the reviewed data before continuing on its own saved i
  const itemId=crypto.randomUUID(),onListing=vi.fn();
  const suggestion={...result,questions:[],variants:result.variants!.map(v=>({...v,sku:undefined}))};
  const draft={revision:2,copy,request:crypto.randomUUID(),proposal:{...proposal,result:suggestion},available:true};
- f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,messageId:message})
+ f.api.mockResolvedValueOnce(view(draft)).mockImplementationOnce(async input=>previewWithZero(input))
   .mockImplementationOnce(async({key,body})=>view({...draft,revision:3,copy:{...copy,form:body.form},adopted:body.select.fields,lastAction:key}))
   .mockImplementationOnce(async({key,body})=>view({...draft,revision:4,copy:{...copy,form:body.form},lastAction:key}))
   .mockResolvedValueOnce({state:"saved",messageId:message,itemId,title:"Plush slippers"});
@@ -98,7 +135,7 @@ it("adopts and saves only the reviewed data before continuing on its own saved i
  expect(onListing).not.toHaveBeenCalled();
  fireEvent.click(create);
  await waitFor(()=>expect(onListing).toHaveBeenCalledOnce());
- expect(onListing.mock.calls[0][0]).toMatchObject({id:itemId,storeId:shop.id,reviewed:{confirmation:{...confirmation,messageId:message}}});
+ expect(onListing.mock.calls[0][0]).toMatchObject({id:itemId,storeId:shop.id,reviewed:{confirmation:previewWithZero(f.api.mock.calls[1][0])}});
  expect(f.api.mock.calls.map(([v])=>v.body?.kind??v.route)).toEqual(["own-intake-read","own-intake-shopify-preview","adopt","edit","own-intake-save"]);
  expect(f.api.mock.calls[4][0].body).toMatchObject({draftRevision:4,command:{product:{variants:[{sku:expect.stringMatching(/^SM-/),price:9.9,stock:0}]}}});
 });

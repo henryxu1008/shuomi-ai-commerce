@@ -94,6 +94,10 @@ func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB,
 	}
 	provider.confirmed = naturallyExpired && strings.HasSuffix(t.Name(), "/inventory-confirmed/0")
 	provider.inventory = provider.confirmed || naturallyExpired && strings.HasSuffix(t.Name(), "/inventory/0")
+	if continuousDraftBrowser(t) {
+		provider.inventory = true
+		provider.expectedQuantity = 100
+	}
 	if naturallyExpired {
 		provider.shop, provider.installation, provider.product = "gid://shopify/Shop/20", "gid://shopify/AppInstallation/28", "gid://shopify/Product/56"
 	}
@@ -224,6 +228,7 @@ type firstShopifyDraftTransport struct {
 	domain, shop, installation, product string
 	mu                                  sync.Mutex
 	writes, lookups, statusReads        int
+	expectedQuantity, inventoryReads    int
 	source                              string
 	input                               firstShopifyDraftInput
 }
@@ -233,8 +238,13 @@ type firstShopifyDraftInput struct {
 	Metafields                     []struct{ Value string }
 	Files                          []struct{ OriginalSource string }
 	Variants                       []struct {
-		SKU, Price string
-		File       *struct{ OriginalSource string }
+		SKU, Price          string
+		File                *struct{ OriginalSource string }
+		InventoryItem       struct{ Tracked bool }
+		InventoryQuantities []struct {
+			LocationID, Name string
+			Quantity         *int
+		}
 	}
 }
 
@@ -313,28 +323,19 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 			}
 			f.source = f.input.Metafields[0].Value
 			if f.inventory {
-				var sent struct {
-					Variants []struct {
-						InventoryItem       struct{ Tracked bool }
-						InventoryQuantities []struct {
-							LocationID, Name string
-							Quantity         *int
-						}
-					}
-				}
-				if json.Unmarshal(body.Variables.Input, &sent) != nil || len(sent.Variants) != 1 || !sent.Variants[0].InventoryItem.Tracked || len(sent.Variants[0].InventoryQuantities) != 1 {
+				if len(f.input.Variants) != 1 || !f.input.Variants[0].InventoryItem.Tracked || len(f.input.Variants[0].InventoryQuantities) != 1 {
 					return nil, errors.New("missing initial inventory")
 				}
-				q := sent.Variants[0].InventoryQuantities[0]
-				if q.LocationID != fixtureLocation.ID || q.Quantity == nil || *q.Quantity != 0 || q.Name != "available" {
-					return nil, errors.New("wrong location or missing zero")
+				q := f.input.Variants[0].InventoryQuantities[0]
+				if q.LocationID != fixtureLocation.ID || q.Quantity == nil || *q.Quantity != f.expectedQuantity || q.Name != "available" {
+					return nil, errors.New("wrong initial location or quantity")
 				}
 			}
 			if f.confirmed && !f.inventory {
 				return reply(fmt.Sprintf(`{"data":{"productSet":{"userErrors":[],"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`, f.product, f.source))
 			}
 			if f.confirmed {
-				return reply(fmt.Sprintf(`{"data":{"productSet":{"userErrors":[],"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]},"variants":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/ProductVariant/23","sku":"SECOND-KETTLE","selectedOptions":[{"name":"Title","value":"Default Title"}],"inventoryItem":{"id":"gid://shopify/InventoryItem/21"}}]}}}}}`, f.product, f.source))
+				return reply(fmt.Sprintf(`{"data":{"productSet":{"userErrors":[],"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]},"variants":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/ProductVariant/23","sku":%q,"selectedOptions":[{"name":"Title","value":"Default Title"}],"inventoryItem":{"id":"gid://shopify/InventoryItem/21"}}]}}}}}`, f.product, f.source, f.input.Variants[0].SKU))
 			}
 			return nil, io.ErrUnexpectedEOF // Shopify has accepted the draft, but its reply was lost.
 		case strings.Contains(body.Query, "productByIdentifier"):
@@ -344,11 +345,12 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 			}
 			return reply(fmt.Sprintf(`{"data":{"productByIdentifier":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`, f.product, f.source))
 		case f.inventory && strings.Contains(body.Query, "query InitialInventory"):
-			n := 0
+			f.inventoryReads++
+			n := f.expectedQuantity
 			if f.drift {
-				n = 1
+				n++
 			}
-			return reply(fmt.Sprintf(`{"data":{"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"variants":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/ProductVariant/23","sku":"SECOND-KETTLE","selectedOptions":[{"name":"Title","value":"Default Title"}],"inventoryPolicy":"DENY","inventoryItem":{"id":"gid://shopify/InventoryItem/21","tracked":true,"inventoryLevel":{"isActive":true,"location":{"id":"gid://shopify/Location/72"},"quantities":[{"name":"available","quantity":%d}]}}}]}}}}`, f.product, f.source, n))
+			return reply(fmt.Sprintf(`{"data":{"product":{"id":%q,"status":"DRAFT","metafield":{"value":%q},"variants":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/ProductVariant/23","sku":%q,"selectedOptions":[{"name":"Title","value":"Default Title"}],"inventoryPolicy":"DENY","inventoryItem":{"id":"gid://shopify/InventoryItem/21","tracked":true,"inventoryLevel":{"isActive":true,"location":{"id":"gid://shopify/Location/72"},"quantities":[{"name":"available","quantity":%d}]}}}]}}}}`, f.product, f.source, f.input.Variants[0].SKU, n))
 		case strings.Contains(body.Query, "ReadKnownShopifyProduct"):
 			f.statusReads++
 			if f.source == "" || body.Variables.ID != f.product {

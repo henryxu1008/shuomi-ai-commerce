@@ -10,6 +10,12 @@ it("limits one creation to the exact shop, product, prices and ordered photos sh
   const draft={title:"Tray",description:"Small",currency:"USD",shopDomain:"shop.myshopify.com",
     variants:[row],images:[{url:"https://media.example.org/1.png"},{url:"https://media.example.org/2.png"}]};
   expect(sameShopifyDraft(draft,{...draft,variants:[{...row,price:"19.90"}]})).toBe(true);
+  const stock={version:1 as const,location:{id:"gid://shopify/Location/1",name:"East"},rows:[{sourceId:"a",sku:row.sku,quantity:0}]};
+  const confirmed={...draft,initialInventory:stock,initialInventoryHash:"1".repeat(64)};
+  expect(sameShopifyDraft(confirmed,structuredClone(confirmed))).toBe(true);
+  expect(sameShopifyDraft(confirmed,draft)).toBe(false);
+  expect(sameShopifyDraft(confirmed,{...confirmed,initialInventoryHash:"2".repeat(64)})).toBe(false);
+  expect(sameShopifyDraft(confirmed,{...confirmed,initialInventory:{...stock,rows:[{...stock.rows[0],quantity:1}]}})).toBe(false);
   for(const change of [{title:"Other"},{description:"Other"},{currency:"CAD"},{shopDomain:"other.myshopify.com"},
     {variants:[{...row,price:"19.9001"}]},{variants:[{...row,sku:"OTHER"}]},{variants:[{...row,imageIndex:2}]},
     {images:[...draft.images].reverse()},{initialInventoryHash:"a".repeat(64)}]){

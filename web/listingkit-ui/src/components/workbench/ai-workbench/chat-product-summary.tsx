@@ -32,6 +32,7 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
  const [choosing,setChoosing]=useState(false);
  const [answer,setAnswer]=useState("");
  const unsent=!!answer.trim();
+ const [location,setLocation]=useState<{store:string;hash:string}>();
  const [chosen,setChosen]=useState<{id:string;suggestion?:string}>();
  const [expanded,setExpanded]=useState(false);
  const [manual,setManual]=useState(false);
@@ -254,10 +255,11 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
    {needs&&!ready&&<p>可直接回复{needs}。有自己的商品编码也可以一起发来。</p>}
    {result?.questions?.map((q,i)=><p key={i}>{q.value}</p>)}
    {ready&&<>
-    <p className="text-xs text-muted-foreground">{rows.some(r=>!r.sku)&&"已为缺少编码的规格预填商品编码。"}库存默认只保存在商品资料中。</p>
+    {rows.some(r=>!r.sku)&&<p className="text-xs text-muted-foreground">已为缺少编码的规格预填商品编码。</p>}
     {autoPreview&&proposal&&(productBody?<ChatOwnShopifyPreview {...{scope,message}} path={proposal.path} member={proposal.member}
       storeId={chosen?.suggestion===suggestedStoreId&&chosen?chosen.id:suggestedStoreId}
-      choose={id=>setChosen({id,suggestion:suggestedStoreId})}
+      choose={id=>{setLocation(undefined);setChosen({id,suggestion:suggestedStoreId})}}
+      {...{location,setLocation}}
       revision={draft.revision} product={productBody} disabled={locked||unsent} confirm={value=>void prepareDraft(value)}/>:
       <p role="alert">请先核对商品规格、价格和配图，补充后会自动更新预览。</p>)}
    </>}
