@@ -1,6 +1,7 @@
 "use client";
 
-import {Archive, ArrowUp, ChartNoAxesCombined, History, Package, Pencil, RefreshCw, SquarePen, Star} from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import {Archive, ArrowUp, MoreHorizontal, ChartNoAxesCombined, History, Package, Pencil, RefreshCw, SquarePen, Star} from "lucide-react";
 import Link from "next/link";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -1101,7 +1102,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       ? prepareContentDirectly ? {prepareProductContent: true as const}
         : canSpecifySellingPoints && sellingPointsCount ? {requestedSellingPointsCount: Number(sellingPointsCount)} : {}
       : {};
-    const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: plain ? {content,plainReply:"chat-plain-reply-v1" as const} : textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
+    const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: plain ? {content,plainReply:"chat-plain-reply-v2" as const} : textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
       content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1",...exactContent}:{operationId,targetPlatform:platform}),
       ...(knowledgeBaseId ? { knowledgeBaseId } : {}), ...(templateId ? { templateId, templateRevision } : {}), ...(contentTasks&&conversationStore.choice?{storeChoice:intakeCopy?{kind:"none" as const}:conversationStore.choice}:{}),
       ...(useRecentProjectHistory ? {useRecentProjectHistory:true} : {}),
@@ -1127,7 +1128,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         : useChatTurn ? await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${id}/turns`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : intentRoute ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${id}/intent`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : await requestAIWorkbench({ route: "message", method: "POST", path: `chat/conversations/${id}/messages`, scope, key: saved.key, signal: controller.signal, body: saved.body });
       if (controller.signal.aborted) return;
       if ("scopeUnavailable" in result && result.scopeUnavailable) { setError("工作范围暂不可读。请核对当前权限。"); await detail.refetch(); return; }
-      if(plain && (!("plainReply" in result) || result.plainReply!=="chat-plain-reply-v1" || !result.userMessageId ||
+      if(plain && (!("plainReply" in result) || !("plainReply" in saved.body) || result.plainReply!==saved.body.plainReply || !result.userMessageId ||
           result.state==="COMPLETE" && !result.assistantMessageId)) {
         setError("还无法确认这条消息的回复。请核对原消息。");
         return;
@@ -1421,7 +1422,17 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     </> : conversationProblem}
     {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,review}) => <Card key={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
-      {item ? <><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}</small>{item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <div className={styles.markdownReply}>
+      {item ? <><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}
+        {messageListingAvailable && listingManage && item.Author==="USER" && !item.listingBound && !item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE" &&
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger type="button" aria-label="消息操作" className={styles.messageOptions}><MoreHorizontal aria-hidden size={16}/></DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={4} className={styles.messageMenu}>
+                <DropdownMenu.Item onSelect={()=>setListingOrigin({conversation:id,message:item.ID})}>从这条消息开始刊登</DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>}
+      </small>{item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <div className={styles.markdownReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
       </div> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?
@@ -1449,7 +1460,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           product=>messageListingAvailable&&changedProduct?.itemId!==product.id?setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):revealListing.current?.({itemId:product.id,storeId:conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}):
           messageListingAvailable&&listingManage&&!item.listingBound&&!listingVisible?product=>setListingOrigin({conversation:id,message:item.ID,intakeProduct:product}):undefined}
       />:null}
-      {messageListingAvailable && item?.Author==="USER" && (item.listingBound || listingManage && item.kind!=="OWN_PRODUCT_INTAKE") ?
+      {messageListingAvailable && item?.Author==="USER" && (item.listingBound || listingManage && item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE") ?
         <Button size="sm" variant="outline" onClick={()=>setListingOrigin({conversation:id,message:item.ID})}>
           {item.listingBound?(item.kind==="OWN_PRODUCT_INTAKE"?"查看原刊登记录":"查看刊登"):"核对刊登"}
         </Button> : null}

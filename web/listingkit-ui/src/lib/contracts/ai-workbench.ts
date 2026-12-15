@@ -56,7 +56,7 @@ const message = z.object({
   textSkillVersion: z.number().int().positive().optional(),
   imageCount: z.number().int().min(1).max(4).optional(),
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
-  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),
+  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),
 }).superRefine((m,ctx)=>{if((m.kind==="AGENT_SKILL_REF")!==(!!m.turnKey)||m.kind==="AGENT_SKILL_REF"&&(m.Author!=="ASSISTANT"||m.Content!=="技能草稿"))ctx.addIssue({code:"custom",message:"Invalid skill reference"});if(m.kind==="STORE_OVERVIEW_REF"){if(m.Author!=="ASSISTANT"||m.Content!=="店铺概况"||!m.storeQueryStatus||Boolean(m.currentStoreOverview)===Boolean(m.storeOverviewUnavailable))ctx.addIssue({code:"custom",message:"Invalid store reference"});}else if(m.storeQueryStatus||m.currentStoreOverview||m.storeOverviewUnavailable)ctx.addIssue({code:"custom",message:"Unexpected store projection"});});
 const proposal = z.object({
   estimatedMicropoints: positiveMicropoints.optional(), maximumMicropoints: positiveMicropoints.optional(),
@@ -183,7 +183,8 @@ const aiBusinessMessageBody=z.union([aiTitleMessageBody,aiContentMessageBody]).r
 const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
   .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
-const plainReplyVersion = z.literal("chat-plain-reply-v1");
+// V1 is retained only for reading a pending receipt. New sends always use v2.
+const plainReplyVersion = z.enum(["chat-plain-reply-v1","chat-plain-reply-v2"]);
 export const aiPlainReplyBody = z.strictObject({content:aiTitleMessageBody.shape.content.refine(value=>Boolean(value.trim())),plainReply:plainReplyVersion});
 export const aiMessageBody=z.union([aiPlainReplyBody,aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef}),aiShortDescriptionPilotBody]);
 export const aiStoreRouteBody=z.strictObject({content:aiTitleMessageBody.shape.content});

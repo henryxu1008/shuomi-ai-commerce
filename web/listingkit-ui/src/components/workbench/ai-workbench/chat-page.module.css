@@ -173,6 +173,14 @@
 .userMessage, .assistantMessage { padding: .8rem 1rem; max-width: min(90%, 44rem); background: var(--secondary); color: var(--foreground); }
 .userMessage { justify-self: end; background: var(--accent); }
 .messages small { color: var(--muted-foreground); }
+.messageOptions { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; margin: -.25rem 0 -.25rem .375rem; vertical-align: middle; border-radius: .4rem; cursor: pointer; }
+.messageOptions:is(:hover,:focus-visible,[data-state="open"]) { background: var(--accent); color: var(--foreground); }
+@media (hover: hover) {
+  .userMessage:not(:hover) .messageOptions:not(:focus-visible,[data-state="open"]) { opacity: 0; }
+}
+.messageMenu { z-index: 60; padding: .25rem; border-radius: .625rem; border: 1px solid var(--border); background: var(--card); color: var(--foreground); box-shadow: 0 5px 18px #0002; }
+.messageMenu [role="menuitem"] { cursor: pointer; padding: .55rem .75rem; font-size: .875rem; border-radius: .4rem; }
+.messageMenu [data-highlighted] { background: var(--accent); outline: none; }
 .messages p { margin-top: .45rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .markdownReply { margin-top: .45rem; min-width: 0; overflow-wrap: anywhere; }
 .markdownReply > :where(h1, h2, h3, h4, h5, h6) { margin-block-start: .75rem; font-weight: 600; }

@@ -17,18 +17,19 @@ for(const lost of [false,true])test("ordinary reply with a temporary store "+(lo
  const slot="ai-workbench:store-choice:"+JSON.stringify(["user","org","conversation:"+id]);
  await page.addInitScript(({slot,choice})=>{if(!sessionStorage.getItem("seeded")){sessionStorage.setItem(slot,JSON.stringify(choice));sessionStorage.setItem("seeded","1")}}, {slot,choice});
  const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:1,CreatedAt:stamp,UpdatedAt:stamp,businessScope:{version:"workbench-scope-v1",kind:"general"}};
- const receipt={state:"COMPLETE",sourceSequence:1,plainReply:"chat-plain-reply-v1",userMessageId:"22222222-2222-4222-8222-222222222222",assistantMessageId:"44444444-4444-4444-8444-444444444444"};
+ const receipt={state:"COMPLETE",sourceSequence:1,plainReply:"chat-plain-reply-v2",userMessageId:"22222222-2222-4222-8222-222222222222",assistantMessageId:"44444444-4444-4444-8444-444444444444"};
  const messages=[{ID:receipt.userMessageId,ConversationID:id,Sequence:1,Author:"USER",Content:"hello",CreatedAt:stamp},{ID:receipt.assistantMessageId,ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:"Hello there!",CreatedAt:stamp}];
- let answered=false,posts=0,key="",reads=0;
+ let answered=false,posts=0,key="",reads=0,listingReads=0;
  await page.route("**/*",async route=>{
  const req=route.request(),url=new URL(req.url()),path=url.pathname;
  if(url.origin!==origin)return route.abort();
  if(!path.startsWith("/api/"))return route.continue();
  const json=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
- if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
- if(path===root&&req.method()==="GET")return json({conversation,messages:answered?messages:[],plainReplyAvailable:true,proposals:[],before:""});
+ if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read","workbench.supply.read","workbench.supply.manage"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+ if(path.startsWith(root+"/listing"))listingReads++;
+ if(path===root&&req.method()==="GET")return json({conversation,messages:answered?messages:[],plainReplyAvailable:true,messageListingAvailable:true,proposals:[],before:""});
  if(req.method()!=="GET"){
- posts++;expect(path).toBe(root+"/messages");expect(req.postDataJSON()).toEqual({content:"hello",plainReply:"chat-plain-reply-v1"});
+ posts++;expect(path).toBe(root+"/messages");expect(req.postDataJSON()).toEqual({content:"hello",plainReply:"chat-plain-reply-v2"});
  key=req.headers()["idempotency-key"];expect(key).toBeTruthy();
  if(lost)return json({code:"OUTCOME_UNKNOWN"},503);
  answered=true;return json(receipt);
@@ -50,10 +51,27 @@ for(const lost of [false,true])test("ordinary reply with a temporary store "+(lo
  await recover.click();
  }
  await expect(page.getByText("Hello there!",{exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"核对刊登"})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"消息操作"})).toHaveCount(1);
  await expect(input).toHaveValue("");
  await page.reload();
  await expect(page.getByText("Hello there!",{exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"核对刊登"})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"消息操作"})).toHaveCount(1);
  expect(await page.evaluate(key=>sessionStorage.getItem(key),slot)).toBe(JSON.stringify(choice));
+ if(!lost){
+   const menu=page.getByRole("button",{name:"消息操作"});
+   await menu.focus();
+   await page.keyboard.press("Enter");
+   await expect(page.getByRole("menuitem",{name:"从这条消息开始刊登"})).toBeVisible();
+   await page.keyboard.press("Escape");
+   Object.assign(messages[0],{Content:"请帮助我把这款商品上架",listingSuggested:true});
+   await page.setViewportSize({width:390,height:844});
+   await page.reload();
+   await expect(page.getByRole("button",{name:"核对刊登"})).toBeVisible();
+   await expect(menu).toHaveCount(0);
+ }
+ expect(listingReads).toBe(0);
  expect(posts).toBe(1);expect(reads).toBe(lost?1:0);
 });
 

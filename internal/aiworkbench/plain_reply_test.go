@@ -8,7 +8,7 @@ import (
 
 func TestPlainReplyAcceptsOnlyCurrentText(t *testing.T) {
 	var input MessageInput
-	if err := json.Unmarshal([]byte(`{"Content":"hello","PlainReply":"chat-plain-reply-v1"}`), &input); err != nil || !input.ValidSelection() {
+	if err := json.Unmarshal([]byte(`{"Content":"hello","PlainReply":"chat-plain-reply-v2"}`), &input); err != nil || !input.ValidSelection() {
 		t.Fatalf("ordinary text was rejected: %v", err)
 	}
 	for _, mutate := range []func(*MessageInput){
@@ -38,7 +38,7 @@ func (r concurrentReplay) ReplayCommand(context.Context, Scope, string, string, 
 }
 func TestPlainReplyReplayNeverDispatches(t *testing.T) {
 	var work WorkScope
-	if err := json.Unmarshal([]byte(`{"plain_reply":"chat-plain-reply-v1"}`), &work); err != nil {
+	if err := json.Unmarshal([]byte(`{"plain_reply":"chat-plain-reply-v2"}`), &work); err != nil {
 		t.Fatal(err)
 	}
 	repo := &messageRepository{command: PlanningCommand{State: PlanningReadyToDispatch, ConversationID: "chat", WorkScope: work}}

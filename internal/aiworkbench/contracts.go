@@ -98,7 +98,11 @@ func (m Message) HistorySequence() uint64 {
 	return m.Sequence - m.IntakeMessagesBefore
 }
 
-const PlainReplyVersion = "chat-plain-reply-v1"
+const (
+	OriginalPlainReplyVersion = "chat-plain-reply-v1"
+	PlainReplyVersion         = "chat-plain-reply-v2"
+	PlainReplyPairs           = 6
+)
 
 type MessageInput struct {
 	PlainReply                  string `json:",omitempty"`
@@ -233,10 +237,11 @@ type PlanningCommand struct {
 }
 
 type PlanTerminal struct {
-	AssistantText string
-	Mode          PlanMode
-	GoalSummary   string
-	Proposal      *ExecutionProposal
+	ListingSuggested bool `json:",omitempty"`
+	AssistantText    string
+	Mode             PlanMode
+	GoalSummary      string
+	Proposal         *ExecutionProposal
 }
 
 // ExecutionProposal is immutable business intent for one Product title

@@ -638,6 +638,9 @@ func officialMiniPolicy(policy string) bool {
 }
 
 func (cfg GuardConfig) validDecisionFormat() bool {
+	if cfg.operation == aicapability.OperationAIWorkbenchChatPlan && cfg.decisionFormat == aicapability.PlainReplyFormat {
+		return cfg.UsageOnly && cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy
+	}
 	if cfg.AdapterPolicyVersion != OwnedDecisionPolicy {
 		return cfg.decisionFormat == ""
 	}

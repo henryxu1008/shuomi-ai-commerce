@@ -3050,3 +3050,23 @@ it("keeps listing without a store picker when only intake and listing are availa
   expect(await screen.findByRole("button",{name:"继续刊登到 Shopify"})).toBeEnabled();
   expect(screen.queryByRole("button",{name:/优化英文/})).toBeNull();
 });
+
+it.each([true,false])("limits the listing suggestion to the explicit message with manage=%s",async manage=>{
+  fixture.context.permissions.push("workbench.supply.read");
+  if(manage)fixture.context.permissions.push("workbench.supply.manage");
+  const base={ConversationID:conversationId,Author:"USER",CreatedAt:conversation.CreatedAt,kind:"TEXT"};
+  fixture.request.mockResolvedValue({conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+    messageListingAvailable:true,proposals:[],before:"",messages:[
+      {...base,ID:"first",Sequence:1,Content:"hello"},
+      {...base,ID:"second",Sequence:2,Content:"如何上架？",listingTitle:{itemId:operationId,taskId:operationId,proposalId:operationId}},
+      {...base,ID:"third",Sequence:3,Content:"请帮我上架",listingSuggested:true},
+      {...base,ID:"fourth",Sequence:4,Content:"已关联",listingBound:true,listingSuggested:true},
+    ]});
+  render(tree());
+  const history=within(await screen.findByLabelText("会话消息"));
+  const actions=history.queryAllByRole("button",{name:"核对刊登"});
+  expect(actions).toHaveLength(manage?1:0);
+  if(manage)expect(actions[0].parentElement).toHaveTextContent("请帮我上架");
+  expect(history.getByRole("button",{name:"查看刊登"})).toBeEnabled();
+  expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+});

@@ -270,8 +270,9 @@ func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completio
 
 const OwnedDecisionPolicy = "openai-mini-owned-decision-v1"
 
-const PlainReplyPrompt = "chat-plain-reply-v1"
-const PlainReplyOutput = "chat-plain-text-v1"
+const PlainReplyPrompt = "chat-plain-reply-v2"
+const PlainReplyOutput = "chat-plain-answer-v2"
+const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_reply","schema":{"properties":{"answer":{"type":"string"},"listingRequest":{"type":"boolean"}},"additionalProperties":false,"required":["answer","listingRequest"],"type":"object"},"strict":true}}`
 
 func (input TextInputIdentity) PlainReplyPurpose() bool {
 	return input.ChatPlainReply && input.Operation == OperationAIWorkbenchChatPlan && !input.ChatTextSkill &&
@@ -421,6 +422,9 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		ResponseFormat json.RawMessage    `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
 		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, json.RawMessage(input.DecisionFormat), nil}
+	if input.ChatPlainReply {
+		envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
+	}
 	if proposal && input.Profile.PromptVersion == IntakeProposalPromptV2 {
 		schema, err := input.IntakeResponseSchema()
 		if err != nil {

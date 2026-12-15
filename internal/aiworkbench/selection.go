@@ -109,7 +109,22 @@ func (w WorkScope) OnlyPlainReply() bool {
 }
 
 func (c PlanningCommand) PlainReplyCommand() bool {
-	return c.WorkScope.OnlyPlainReply() && c.ScopeRef().Valid() && c.FrozenScope.Scope.Kind == "general" &&
+	w := c.WorkScope
+	switch w.PlainReply {
+	case OriginalPlainReplyVersion:
+		if w.HistoryStartSequence != 0 {
+			return false
+		}
+		w.PlainReply = PlainReplyVersion
+	case PlainReplyVersion:
+		if w.HistoryStartSequence == 0 || w.HistoryStartSequence > c.SourceSequence {
+			return false
+		}
+		w.HistoryStartSequence = 0
+	default:
+		return false
+	}
+	return w.OnlyPlainReply() && c.ScopeRef().Valid() && c.FrozenScope.Scope.Kind == "general" &&
 		!c.FrozenScope.Scope.TrialQuoteOnly && c.FrozenScope.StoreChoice == nil && c.ProposalID == "" && c.SourceSequence > 0 &&
 		c.PlannerInvocationID != "" && c.UserMessageID != "" && (c.State != PlanningComplete || c.Mode == PlanClarify && c.AssistantMessageID != "")
 }
