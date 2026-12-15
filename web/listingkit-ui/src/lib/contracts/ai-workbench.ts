@@ -43,7 +43,7 @@ const savedGallery=z.strictObject({conversationId:z.uuid(),messageId:z.uuid(),
  shots:z.array(z.strictObject({purpose:z.string(),decision:z.enum(["covered","recommend","photograph","unnecessary","unsure"]),
  value:z.string().min(1),image:ownIntakeImage.shape.url.optional()})).length(6),
 });
-export const savedScene=z.strictObject({gallery:savedGallery.optional(),manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
+const savedScene=z.strictObject({gallery:savedGallery.optional(),manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
 export type SavedScene=z.infer<typeof savedScene>;
 const ownIntakeView = z.discriminatedUnion("state",[
   z.strictObject({state:z.literal("draft_unavailable"),messageId:id}),
@@ -250,7 +250,7 @@ const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
 // V1 is retained only for reading a pending receipt. New sends always use v2.
 const plainReplyVersion = z.enum(["chat-plain-reply-v1","chat-plain-reply-v2"]);
-export const aiPlainReplyBody = z.strictObject({content:aiTitleMessageBody.shape.content.refine(value=>Boolean(value.trim())),plainReply:plainReplyVersion});
+const aiPlainReplyBody = z.strictObject({content:aiTitleMessageBody.shape.content.refine(value=>Boolean(value.trim())),plainReply:plainReplyVersion});
 export const aiMessageBody=z.union([aiPlainReplyBody,aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef}),aiShortDescriptionPilotBody]);
 export const aiStoreRouteBody=z.strictObject({content:aiTitleMessageBody.shape.content});
 export const aiStoreOverviewBody=z.strictObject({status:z.enum(["ALL_NON_DELETED","ACTIVE"])});

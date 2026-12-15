@@ -2974,7 +2974,7 @@ it.each(["title","description","plan title","plan description","wrong item","arc
   fixture.request.mockImplementation(async ({route})=>{
     if(route==="scope-options")return {options:[{scope:{version:"workbench-scope-v1",kind:"store",storeId:conversationId},storeName:"Shopify 1613",confirmation:scopeConfirmation}],next:"",incomplete:false};
     if(route==="conversation-read")return {conversation:scoped,ownProductIntakeAvailable:true,
-      directProductContentAvailable:!plan&&scenario!=="unavailable",nativeDescriptionAvailable:scenario==="description",
+      directProductContentPurposes:!plan&&scenario!=="unavailable" ? [scenario==="description"?"product.content.description":"product.content.title"] : undefined,nativeDescriptionAvailable:scenario==="description",
       messages:[{ID:operationId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"录入",CreatedAt:conversation.CreatedAt,kind:"OWN_PRODUCT_INTAKE",listingBound:scenario==="bound"}],proposals:[],before:""};
     if(route==="own-intake-read")return {state:"saved",messageId:operationId,itemId,title:"Desk tray"};
     if(route==="subject-read")return {subject,productKey:"current-product"};

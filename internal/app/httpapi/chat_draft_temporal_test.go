@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,64 +9,31 @@ import (
 
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/listingoperation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/listingoperation/testkit"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
-	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
-	"go.temporal.io/sdk/client"
 )
-
-// Pin the same dev server as deployments/docker/chain1-acceptance. A private
-// instance is essential because the listing worker consumes a fixed task queue.
-func isolatedDraftTemporal(t *testing.T) client.Client {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	const image = "temporalio/temporal@sha256:cf86707827fac99e4d1c4a47dc11b105382d796199c7bd41fb3213fb0471628e"
-	const port = "7233/tcp"
-	server, err := testcontainers.Run(ctx, image,
-		testcontainers.WithCmd("server", "start-dev", "--headless", "--ip", "0.0.0.0"),
-		testcontainers.WithExposedPorts(port),
-		testcontainers.WithHostConfigModifier(func(c *container.HostConfig) {
-			c.PortBindings = network.PortMap{network.MustParsePort(port): {{HostIP: netip.MustParseAddr("127.0.0.1")}}}
-		}),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"temporal", "operator", "cluster", "health"})))
-	testcontainers.CleanupContainer(t, server)
-	require.NoError(t, err)
-	address, err := server.PortEndpoint(ctx, port, "")
-	require.NoError(t, err)
-	c, err := client.DialContext(ctx, client.Options{HostPort: address})
-	require.NoError(t, err)
-	t.Cleanup(c.Close)
-	return c
-}
 
 // Lose only the first acknowledgement, after Temporal accepted the workflow.
 // Leave the worker offline until Chat has recovered the same run.
 type draftWorkflowRecovery struct {
-	starter listingoperation.TemporalOperationStarter
-	client  client.Client
-	runs    []string
+	client *testkit.Server
+	runs   []string
 }
 
 func startDraftWorkflowRecovery(t *testing.T, fixture *titleToShopifyFixture) *draftWorkflowRecovery {
 	t.Helper()
-	c := isolatedDraftTemporal(t)
-	r := &draftWorkflowRecovery{client: c, starter: listingoperation.TemporalOperationStarter{Client: c}}
+	c := testkit.Start(t)
+	r := &draftWorkflowRecovery{client: c}
 	fixture.listing.Execution.Starter = r
 	return r
 }
 
-func startChatDraftWorker(t *testing.T, c client.Client, f *titleToShopifyFixture) {
+func startChatDraftWorker(t *testing.T, c *testkit.Server, f *titleToShopifyFixture) {
 	t.Helper()
 	f.worker.Creator = f.listing.Targets
-	worker, err := listingoperation.NewListingWorker(c, &f.worker)
-	require.NoError(t, err)
-	require.NoError(t, worker.Start())
-	t.Cleanup(worker.Stop)
+	c.StartWorker(t, &f.worker)
+
 }
 
 func continuousDraftBrowser(t *testing.T) bool {
@@ -76,8 +42,8 @@ func continuousDraftBrowser(t *testing.T) bool {
 
 func checkChatDraftBrowser(t *testing.T, backend string, f *titleToShopifyFixture, chat *aiWorkbenchApplication, media productsourcing.SourceMedia, conversation string) {
 	t.Helper()
-	c := isolatedDraftTemporal(t)
-	f.listing.Execution.Starter = listingoperation.TemporalOperationStarter{Client: c}
+	c := testkit.Start(t)
+	f.listing.Execution.Starter = c
 	startChatDraftWorker(t, c, f)
 	model := mountProposalFixture(t, chat, f, media)
 	var before, after int64
@@ -130,14 +96,14 @@ func requireOneChatDraft(t *testing.T, f *titleToShopifyFixture) firstShopifyDra
 }
 
 func (r *draftWorkflowRecovery) Ensure(ctx context.Context, org, id string) error {
-	if err := r.starter.Ensure(ctx, org, id); err != nil {
+	if err := r.client.Ensure(ctx, org, id); err != nil {
 		return err
 	}
-	d, err := r.client.DescribeWorkflowExecution(ctx, preparation.WorkflowID(org, id), "")
+	runID, err := r.client.RunID(ctx, preparation.WorkflowID(org, id))
 	if err != nil {
 		return err
 	}
-	r.runs = append(r.runs, d.GetWorkflowExecutionInfo().GetExecution().GetRunId())
+	r.runs = append(r.runs, runID)
 	if len(r.runs) == 1 {
 		return preparation.ErrUnknown
 	}
@@ -155,7 +121,7 @@ func (r *draftWorkflowRecovery) finish(t *testing.T, f *titleToShopifyFixture, e
 	ctx, cancel := context.WithTimeout(f.ctx, 35*time.Second)
 	defer cancel()
 	id := preparation.WorkflowID(execution.OrganizationID, execution.OperationID)
-	require.NoError(t, r.client.GetWorkflow(ctx, id, r.runs[0]).Get(ctx, nil))
+	require.NoError(t, r.client.Wait(ctx, id, r.runs[0]))
 	op, err := f.worker.Repository.ReadExecutionOperation(ctx, execution.OrganizationID, execution.OperationID)
 	require.NoError(t, err)
 	require.Equal(t, preparation.OperationCompleted, op.Status)
