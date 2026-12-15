@@ -382,3 +382,17 @@ collectionUpdate(collection: {
 - [S7：新 collection 模型公告](https://shopify.dev/changelog/posts/new-collection-model-and-apis-now-available)、[官方迁移指南](https://shopify.dev/docs/apps/build/product-merchandising/products-and-collections/migrate-to-flexible-collections)。
 - [S8：Product 的 inCollection / variantsInCollection](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Product)、[2027-01 新成员读取公告](https://shopify.dev/changelog/posts/read-variant-scoped-collection-membership-with-memberships)。
 - [S9：App](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/App)、[CollectionConditionsSource](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/CollectionConditionsSource)、[currentAppInstallation](https://shopify.dev/docs/api/admin-graphql/2026-10/queries/currentAppInstallation)、[CollectionSourceExclusion](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/CollectionSourceExclusion)、[CollectionInclusionProductSelection](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/CollectionInclusionProductSelection)、[PageInfo](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/PageInfo)。本次沿已核官方定义登记，不构成特定店铺写入能力证明。
+
+## 16. 实现与开发店验收记录（2026-12-15）
+
+[执行 PR #2082](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2082) 已合入主分支。[#2081 开发店验收记录](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2081#issuecomment-7707018970) 显示：同一测试商品回查到 Online Store 发布结果，三个尺码分别在美国店面预览中加购，未进入结账。此记录不表示任意商品或商家都符合配送规则，不替代本设计对后续真实写入的独立确认，也不要求重做已验收刊登。
+
+[S1]: https://shopify.dev/changelog/release-notes/2026-10
+[S2]: https://shopify.dev/docs/apps/build/orders-fulfillment/market-driven-shipping/upgrade-your-app
+[S3]: https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Market
+[S4]: https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Location
+[S5]: https://shopify.dev/docs/api/admin-graphql/2026-10/objects/DeliveryProfile
+[S6]: https://shopify.dev/docs/api/admin-graphql/2026-10/mutations/collectionUpdate
+[S7]: https://shopify.dev/changelog/posts/new-collection-model-and-apis-now-available
+[S8]: https://shopify.dev/docs/api/admin-graphql/2026-10/objects/Product
+[S9]: https://shopify.dev/docs/api/admin-graphql/2026-10/objects/App
