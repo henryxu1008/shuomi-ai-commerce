@@ -294,7 +294,8 @@ func (f *titleFixture) application(t *testing.T, verifier titleVerifier) *http.S
 	t.Helper()
 	auth, err := authz.NewListingKitAuthorizer([]string{"operator"}, nil)
 	require.NoError(t, err)
-	resolver := workbenchcontext.NewResolver(f.grants, "project", "v1", nil)
+	auth.SetRolePolicyReader(acquisitionCurrentPolicies{})
+	resolver := workbenchcontext.NewResolver(acquisitionCurrentGrants{f.grants}, "project", "v1", nil)
 	app, service, err := candidateReviewFixtureApplication(f.db, verifier, resolver, auth)
 	require.NoError(t, err)
 	f.candidateService, f.resolver, f.verifier = service, resolver, verifier
