@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	"strconv"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
@@ -96,6 +97,18 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 		if acquisitionHTTPUUID(projection.Review.ID) {
 			if own && a.agent.workbenchAuthorizeBinding(taskCtx, identity, req.Binding) == nil {
 				link.Summary = chatReviewedSummary(p, projection, authorized)
+				// Only an authorized, intact single-task receipt connects
+				// these publications. The pair is never a write grant.
+				if !source.SplitPlan && link.Summary != nil && link.Summary.ReviewState == "applied" {
+					before := req.Binding
+					receipt := authorized.Receipt
+					if receipt.PublicationID != before.PublicationID {
+						link.Summary.VersionChange = &chatVersionChange{
+							Before: aiworkbench.Subject{Kind: "own_product", ID: before.ContextID, CatalogVersion: before.CatalogVersion, PublicationID: before.PublicationID},
+							After:  aiworkbench.Subject{Kind: "own_product", ID: before.ContextID, CatalogVersion: strconv.FormatUint(receipt.ProductVersion, 10), PublicationID: receipt.PublicationID},
+						}
+					}
+				}
 			}
 		} else {
 			// Metadata-only access is not proof of an unreviewed task.

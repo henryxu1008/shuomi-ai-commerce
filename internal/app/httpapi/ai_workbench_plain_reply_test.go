@@ -29,6 +29,9 @@ func TestPlainReplyClosedAnswer(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(aicapability.PlainReplyFormat), &format))
 	hints := format.JSONSchema.Schema.Properties["revisionHint"].Enum
 	require.ElementsMatch(t, append(aiworkbench.PlainRevisionHints(), "none"), hints)
+	for _, hint := range []string{"previous", "continue", "previous-point-1", "previous-point-10", "previous-title", "previous-description", "previous-sellingPoints"} {
+		require.Contains(t, hints, hint)
+	}
 	for _, hint := range hints {
 		terminal, err := parsePlainAnswer(`{"answer":"ok","listingRequest":false,"revisionHint":"` + hint + `"}`)
 		require.NoError(t, err, hint)
@@ -38,7 +41,7 @@ func TestPlainReplyClosedAnswer(t *testing.T) {
 			require.Equal(t, hint, terminal.RevisionHint)
 		}
 	}
-	for _, bad := range []string{`"point-0"`, `"point-11"`, `"taskId"`, `"none","revisionHint":"point-1"`, `"point-2","action":"publish"`, `""`, `null`, `2`} {
+	for _, bad := range []string{`"previous-point-0"`, `"previous-point-11"`, `"undo"`, `"point-0"`, `"point-11"`, `"taskId"`, `"none","revisionHint":"point-1"`, `"point-2","action":"publish"`, `""`, `null`, `2`} {
 		_, err := parsePlainAnswer(`{"answer":"ok","listingRequest":false,"revisionHint":` + bad + `}`)
 		require.Error(t, err, bad)
 	}
@@ -73,7 +76,7 @@ func TestPlainReplyHTTP(t *testing.T) {
 					require.Equal(t, "第二条写得更自然一点", body.Messages[5].Content)
 					if n == 4 {
 						require.Equal(t, "请先核对修改范围", body.Messages[6].Content)
-						require.Equal(t, "谢谢", body.Messages[7].Content)
+						require.Equal(t, "把第一条换回来", body.Messages[7].Content)
 					}
 				}
 				require.Equal(t, "hello", body.Messages[1].Content)
@@ -92,6 +95,9 @@ func TestPlainReplyHTTP(t *testing.T) {
 				}
 				if n == 3 {
 					out = strings.ReplaceAll(strings.ReplaceAll(out, "Hello there!", "请先核对修改范围"), "none", "point-2")
+				}
+				if n == 4 {
+					out = strings.ReplaceAll(out, "none", "previous-point-1")
 				}
 				res.WriteString(out)
 				return res.Result(), nil
@@ -217,7 +223,8 @@ func TestPlainReplyHTTP(t *testing.T) {
 					require.Empty(t, m.RevisionHint)
 				}
 			}
-			require.Contains(t, string(call("POST", path+"/messages", uuid.NewString(), `{"plainReply":"chat-plain-reply-v2","content":"谢谢"}`, 200)), `"state":"COMPLETE"`)
+			require.Contains(t, string(call("POST", path+"/messages", uuid.NewString(), `{"plainReply":"chat-plain-reply-v2","content":"把第一条换回来"}`, 200)), `"state":"COMPLETE"`)
+			require.Contains(t, string(call("GET", path, "", "", 200)), `"revisionHint":"previous-point-1"`)
 			require.EqualValues(t, 4, calls.Load())
 			require.Zero(t, plans.Load())
 

@@ -18,7 +18,13 @@ type chatContentResult struct {
 	ProgressOnly bool                `json:"-"`
 }
 
+type chatVersionChange struct {
+	Before aiworkbench.Subject `json:"before"`
+	After  aiworkbench.Subject `json:"after"`
+}
+
 type chatContentSummary struct {
+	VersionChange        *chatVersionChange              `json:"versionChange,omitempty"`
 	Parameters           reviewproposal.ContentSelection `json:"parameters"`
 	State                aiworkbench.TaskState           `json:"state"`
 	Reason               string                          `json:"reason,omitempty"`

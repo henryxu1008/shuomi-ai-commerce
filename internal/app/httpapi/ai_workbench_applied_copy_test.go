@@ -155,6 +155,26 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 		require.Equal(t, 2, summary.SellingPointPosition)
 		require.Empty(t, summary.FirstSellingPoint)
 		require.Equal(t, after[1], summary.RevisedSellingPoint)
+		var page struct {
+			ContentReviewLinks []struct {
+				ReviewID string
+				Summary  struct {
+					VersionChange *struct{ Before, After aiworkbench.Subject }
+				}
+			}
+		}
+		require.NoError(t, json.Unmarshal(call("GET", chat+"?limit=50", "", ""), &page))
+		changes := map[string][2]aiworkbench.Subject{}
+		for _, link := range page.ContentReviewLinks {
+			if v := link.Summary.VersionChange; v != nil {
+				changes[link.ReviewID] = [2]aiworkbench.Subject{v.Before, v.After}
+			}
+		}
+		expected := projection.Subject
+		expected.CatalogVersion = strconv.FormatUint(result.Receipt.ProductVersion, 10)
+		expected.PublicationID = result.Receipt.PublicationID
+		require.Equal(t, [2]aiworkbench.Subject{original.Subject, projection.Subject}, changes[task.ReviewID])
+		require.Equal(t, [2]aiworkbench.Subject{projection.Subject, expected}, changes[submitted.Task.ReviewID])
 	}
 	if route == "direct" && original.Parameters.TargetLanguage == "de-DE" && original.Parameters.Title && original.Parameters.Description {
 		narrow := next

@@ -12,6 +12,7 @@ type ChatReviewSource struct {
 	Proposal          aiworkbench.ExecutionProposal
 	Task              aiworkbench.BusinessTask
 	DirectDescription bool
+	SplitPlan         bool
 }
 
 // Resolve the entire scoped proposal set before filtering by task or review
@@ -136,7 +137,7 @@ func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope,
 				}
 			}
 		}
-		sources = append(sources, ChatReviewSource{Proposal: p, Task: t, DirectDescription: directDescription})
+		sources = append(sources, ChatReviewSource{Proposal: p, Task: t, DirectDescription: directDescription, SplitPlan: plan.CommandKey != ""})
 	}
 	return sources, true
 }

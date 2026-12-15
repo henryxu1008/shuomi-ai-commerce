@@ -256,7 +256,7 @@ type PlanningCommand struct {
 // PlainRevisionHints is the complete, bounded set of non-executing
 // suggestions that can be recovered from an ordinary terminal digest.
 func PlainRevisionHints() []string {
-	return []string{"title", "description", "sellingPoints", "clarify", "point-1", "point-2", "point-3", "point-4", "point-5", "point-6", "point-7", "point-8", "point-9", "point-10"}
+	return []string{"title", "description", "sellingPoints", "clarify", "point-1", "point-2", "point-3", "point-4", "point-5", "point-6", "point-7", "point-8", "point-9", "point-10", "continue", "previous", "previous-title", "previous-description", "previous-sellingPoints", "previous-point-1", "previous-point-2", "previous-point-3", "previous-point-4", "previous-point-5", "previous-point-6", "previous-point-7", "previous-point-8", "previous-point-9", "previous-point-10"}
 }
 
 type PlanTerminal struct {
