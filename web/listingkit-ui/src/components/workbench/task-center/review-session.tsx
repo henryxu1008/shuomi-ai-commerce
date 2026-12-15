@@ -2,7 +2,7 @@
 
 import { sheinDraftPreparationHref } from "@/lib/workbench/listing-navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,8 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   const writing = useRef(false);
   const mounted = useRef(false);
   const abort = useRef<AbortController | undefined>(undefined);
+  const latestScope = useRef(scope);
+  useLayoutEffect(() => { latestScope.current = scope; }, [scope]);
   const queryKey = ["workbench", scope, "title-proposal", proposalId, read];
   const query = useQuery({ ...queryPolicy, queryKey, enabled:!suspended, queryFn: ({ signal }) => fetchProductTitleProposal({ organizationId, proposalId, signal }) });
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); operation.current = undefined; }; }, []);
@@ -60,12 +62,14 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
       const next = intent.kind === "decision" ? await decideProductTitleProposal({ ...intent.request, signal: controller.signal }) : await applyProductTitleProposal({ ...intent.request, signal: controller.signal });
       if (!mounted.current) return;
       operation.current = undefined; setUncertain(false); onLocked(false);
-      if (uncertain) setRead((old) => old + 1); else queryClient.setQueryData(queryKey, next);
+      // A newer scope may have read the previous revision while this write was in flight.
+      if (uncertain || latestScope.current !== scope) setRead((old) => old + 1);
+      else queryClient.setQueryData(queryKey, next);
       onChanged(next);
     } catch (error) {
       if (!mounted.current) return;
       if (denied(error)) {
-        if(error instanceof ProductTitleReviewError&&error.status===403&&["permission_denied","PERMISSION_DENIED"].includes(error.code)){
+        if (!uncertain && error instanceof ProductTitleReviewError && error.status === 403 && ["permission_denied", "PERMISSION_DENIED"].includes(error.code)) {
           operation.current = undefined;
           setUncertain(false);onLocked(false);setWriteError(error);void query.refetch();return;
         }

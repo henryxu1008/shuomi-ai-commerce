@@ -3880,7 +3880,7 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture();
@@ -3925,6 +3925,8 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
   let attempts=0,reads=0,childReads=0;
   let hideSource=false;
   const decisionKeys:string[]=[];
+  let finish=()=>{};
+  const slow=new Promise<void>(resolve=>{finish=resolve});
   fixture.context.permissions.push("listingkit.admin.write");
   fixture.request.mockImplementation(async({route,path})=>{
     if(route==="conversation-read"){
@@ -3947,7 +3949,9 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
   vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
     if(url.endsWith(childId+"/decisions")){
       decisionKeys.push(new Headers(init?.headers).get("Idempotency-Key")!);
-      if(decisionKeys.length===1)throw Error("lost reply");
+      if(scenario==="restore slow")await slow;
+      else if(decisionKeys.length===1)throw Error("lost reply");
+      if(scenario==="restore permission retry"&&decisionKeys.length===2)return Response.json({error:"permission_denied"},{status:403});
       child.state="accepted";child.revision="2";
       return Response.json(child);
     }
@@ -4005,6 +4009,38 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
         return;
       }
       await screen.findByRole("button",{name:"编辑内容"});
+      if(scenario==="restore permission retry"){
+        const previous=Object.getOwnPropertyDescriptor(fixture.context,"retry");
+        Object.assign(fixture.context,{retry:async()=>({user:{id:"user-a"},effectiveOrganizationId:"org-a",selectionRequired:false,organizations:[{id:"org-a",roles:fixture.context.roles}]})});
+        try{
+          fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
+          fireEvent.click(await screen.findByRole("button",{name:"核实本次操作"}));
+          const reauthorize=await screen.findByRole("button",{name:"重新加载企业上下文"});
+          expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+          fireEvent.click(reauthorize);
+          const check=await screen.findByRole("button",{name:"核实本次操作"});
+          await waitFor(()=>expect(check).toBeEnabled());
+          fireEvent.click(check);
+          await screen.findByRole("button",{name:"应用到标准商品"});
+          expect(decisionKeys).toHaveLength(3);
+          expect(new Set(decisionKeys).size).toBe(1);
+        }finally{
+          if(previous)Object.defineProperty(fixture.context,"retry",previous);
+          else Reflect.deleteProperty(fixture.context,"retry");
+        }
+        return;
+      }
+      if(scenario==="restore slow"){
+        fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
+        await waitFor(()=>expect(decisionKeys).toHaveLength(1));
+        await act(async()=>{window.dispatchEvent(new Event("blur"));window.dispatchEvent(new Event("focus"))});
+        await waitFor(()=>expect(childReads).toBeGreaterThan(1));
+        await screen.findByRole("button",{name:"接受提案"});
+        finish();
+        await screen.findByRole("button",{name:"应用到标准商品"});
+        expect(decisionKeys).toHaveLength(1);
+        return;
+      }
       if(scenario==="restore blur"||scenario==="restore retry"){
         if(scenario==="restore retry"){
           fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
