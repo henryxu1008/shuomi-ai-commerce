@@ -43,7 +43,7 @@ function Difference({before,after,preview=false}:{before:ContentValue;after:Cont
         <div className={styles.after}><h5>{right}</h5><p>{next[i]??"已移除"}</p></div>
       </>}
     </div>);
-  if(before.value===after.value)return <div className={styles.common}><span>未变</span><ValueDisplay {...after}/></div>;
+  if(before.value===after.value)return <div className={styles.common}><ValueDisplay {...after}/></div>;
   return <>
     <div className={styles.before}><h4>{left}</h4><ValueDisplay {...before}/></div>
     <div className={styles.after}><h4>{right}</h4><ValueDisplay {...after}/></div>
@@ -64,7 +64,7 @@ export function ContentComparison({ proposal: p }: { proposal: ProductContentPro
   return <section aria-label="内容修改前后对比"><p>{contentSelectionLabel(p.content.selection)}</p>
     {p.selling_point_position && <p>只改第 {p.selling_point_position} 条卖点，其他条目保持原样。</p>}
     {p.content.after.map((after, i) => <section key={after.field} className={`${styles.comparison} ${styles.comparisonGrid}`} aria-label={`${contentValueLabels[after.field]}修改`}>
-      <h3>{contentValueLabels[after.field]}</h3>
+      <h3>{contentValueLabels[after.field]}{!listField(after.field)&&` · ${status(p.content.before[i].value,after.value)}`}</h3>
       <Difference before={p.content.before[i]} after={after}/>
       {original[i]?.value !== after.value && <details><summary>查看原始内容建议</summary><ValueDisplay {...original[i]} /></details>}
     </section>)}

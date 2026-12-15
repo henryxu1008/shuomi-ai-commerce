@@ -81,3 +81,12 @@ it("keeps the frozen point locked across edits and refuses inconsistent review d
   fireEvent.click(screen.getByRole("button",{name:"保存为待审核提案"}));
   expect(decide).toHaveBeenCalledWith("edit",undefined,[{field:"selling_points",value:'["A & B","Geprüft"]'}]);
 });
+
+it("distinguishes a new description from a revised title",()=>{
+  const f=contentProposalFixture();
+  f.content.before[1].value="";
+  const p=parseProductTitleProposal(f)!;
+  render(<TitleReviewDetail proposal={p}/>);
+  expect(screen.getByText("标题 · 已修改")).toBeVisible();
+  expect(screen.getByText("描述 · 新增")).toBeVisible();
+});
