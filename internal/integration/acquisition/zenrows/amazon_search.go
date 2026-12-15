@@ -131,16 +131,16 @@ func DecodeAmazonFirstPage(body []byte, captured time.Time) []dataacquisition.Ev
 	if err != nil || len(cards) == 0 {
 		return nil
 	}
-	titles := make(map[string][]string)
+	titles := make(map[string]string)
 	for _, card := range response.Parsed.Results {
-		if !card.Sponsored {
-			titles[card.ASIN] = append(titles[card.ASIN], card.Title)
+		if _, seen := titles[card.ASIN]; !seen && !card.Sponsored {
+			titles[card.ASIN] = card.Title
 		}
 	}
 	facts := make([]dataacquisition.Evidence, 0, min(len(cards), dataacquisition.AmazonFirstPageLimit))
 	for _, card := range cards {
 		fact := dataacquisition.Evidence{
-			Site: "us", ASIN: card.ASIN, MainImage: card.MainImage, Availability: "unknown",
+			Site: "us", ASIN: card.ASIN, Title: titles[card.ASIN], MainImage: card.MainImage, Availability: "unknown",
 			ParserVersion: dataacquisition.AmazonZenRowsSearchVersion, CapturedAt: captured.Format(time.RFC3339Nano),
 			QuoteCard: card.CaptureQuoteCard(),
 			Missing:   []string{"availability", "description", "brand", "attributes", "variants", "rating", "reviewCount"},
@@ -150,17 +150,11 @@ func DecodeAmazonFirstPage(body []byte, captured time.Time) []dataacquisition.Ev
 		} else {
 			fact.Missing = append(fact.Missing, "price", "currency")
 		}
-		// A duplicate without a usable title must not hide later evidence
-		// for the same ASIN. Keep the first title that passes validation.
-		for _, title := range titles[card.ASIN] {
-			fact.Title = title
-			if fact.Validate() == nil {
-				facts = append(facts, fact)
+		if fact.Validate() == nil {
+			facts = append(facts, fact)
+			if len(facts) == dataacquisition.AmazonFirstPageLimit {
 				break
 			}
-		}
-		if len(facts) == dataacquisition.AmazonFirstPageLimit {
-			break
 		}
 	}
 	return facts
