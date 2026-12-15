@@ -1394,7 +1394,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canReadTemplates=execution.permissions.includes("workbench.agent.read")||execution.permissions.includes("workbench.agent.configure");
   const canReadKnowledge=execution.permissions.includes("workbench.knowledge.read");
   const taskSelection=contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer)?
-    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={(value,name)=>{selectionSequence.current++;invalidateProposal();setSubject(value);setSelectedProductName(name||"");}} onParameters={value=>{selectionSequence.current++;invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
+    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={selectSubject} onParameters={value=>{selectionSequence.current++;invalidateProposal();setParameters(value);}} disabled={pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
   const renderPicker=(resources?:React.ComponentProps<typeof ChatSkillDrawer>["resources"])=><ChatSkillDrawer resources={resources} scope={scope} authorizationKey={authorizationKey}
         disabled={photosBusy||pending||Boolean(pendingMessage)||conversationImages.recoveryBlocked||Boolean(conversationImages.pending)||awaitingConfirm}
         onSelect={canStartSkillAuthoring ? ()=>{if(!selectSkillRevision(undefined))return;library.choose();setTextSkill(undefined);setCreatorSelected(true);clearSkillPurposeHint();closeTitleAuthoring();setGeneralAuthoring(undefined);requestAnimationFrame(()=>composerInput.current?.focus());} : undefined}
@@ -1442,6 +1442,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setIntakeSuggestion({subject:choice.subject,prompt:"",revision:choice});
     composerInput.current?.focus();
     return true;
+  }
+  function selectSubject(value:AITaskSubject|null,name?:string){
+    selectionSequence.current++;
+    invalidateProposal();
+    setSubject(value);
+    setSelectedProductName(name||"");
   }
   function beginSelection(){
     const choice=++selectionSequence.current;
@@ -1521,7 +1527,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {canUse&&(!docked?skillPicker:<ChatContextPicker canReadTemplates={canReadTemplates} canReadKnowledge={canReadKnowledge} scope={scope} authorizationKey={authorizationKey} agentId={contentTasks?"product.content.agent":"product.title.agent"} target={contentTasks?"product":platform} enabled={contextExpanded||Boolean(templateId)||Boolean(knowledgeBaseId)} disabled={pending||Boolean(pendingMessage)} templateId={templateId} templateRevision={templateRevision} knowledgeBaseId={knowledgeBaseId} onTemplate={(id,revision)=>{invalidateProposal();setTemplateId(id);setTemplateRevision(revision)}} onKnowledge={value=>{invalidateProposal();setKnowledgeBaseId(value);}} onReady={setContextReady}
         render={(fields,template,knowledge)=><>
           {renderResources(fields)}
-          {subject&&<Button type="button" size="sm" variant="secondary" className={styles.chip} disabled={resourcesLocked} onClick={()=>{invalidateProposal();setSubject(null);setSelectedProductName("")}} title="移除商品">
+          {subject&&<Button type="button" size="sm" variant="secondary" className={styles.chip} disabled={resourcesLocked} onClick={()=>selectSubject(null)} title="移除商品">
            <span className="truncate">{selectedProductName||(subject.kind==="own_product"?"自有商品":"采集商品")} · 版本 {subject.catalogVersion} · {contentSelectionLabel(parameters)}</span> ×
           </Button>}
           {templateId&&<Button type="button" size="sm" variant="secondary" className={styles.chip} disabled={resourcesLocked} onClick={()=>{invalidateProposal();setTemplateId("");setTemplateRevision("")}} title="移除模板">{template||"模板待核对"} ×</Button>}

@@ -29,10 +29,7 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
   useEffect(() => { if (task.isSuccess) onReviewReference?.(item?.reviewId); }, [task.isSuccess, item?.reviewId, onReviewReference]);
   async function act(...[action, original]: Parameters<typeof dispatch>) {
     if (!original && !item) return;
-    if (await dispatch(action, original, item?.agentRevision)) {
-      await task.refetch();
-      onChanged?.();
-    }
+    if (await dispatch(action, original, item?.agentRevision, task.refetch)) onChanged?.();
   }
   const result = error || uncertain ? <ConsoleState kind="error" title="操作未完成">{error || "原操作结果仍待核实"}。请核实原操作，不要新建任务。
     {uncertain ? <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void act(uncertain.action, uncertain.attempt)}>核实原操作结果</Button> : null}</ConsoleState> : null;

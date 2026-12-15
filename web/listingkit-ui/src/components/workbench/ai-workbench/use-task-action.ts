@@ -50,7 +50,7 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
     return () => { active = false; };
   }, [userId, organizationId, taskId]);
   const feedbackTooLarge = new TextEncoder().encode(feedback).byteLength > 8 * 1024;
-  async function act(action: TaskAction, original?: PendingTaskAction, agentRevision?: string) {
+  async function act(action: TaskAction, original?: PendingTaskAction, agentRevision?: string, refresh?: () => Promise<unknown>) {
     if (!restored || pending || abort.current || interactionLocked || !original && uncertain) return;
     setPending(true); setError("");
     if (!original && action === "resume" && feedbackTooLarge) {
@@ -72,11 +72,16 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
       sessionStorage.setItem(storageKey, JSON.stringify(attempt));
     } catch { setError("无法保存操作记录，暂时不能提交"); setPending(false); return; }
     const controller = new AbortController(); abort.current = controller;
+    let confirmed = false;
     try {
       const result = await requestAIWorkbench({ route: `task-${action}`, method: "POST", path: `tasks/${taskId}/${action}`, scope,
         key: attempt.key, signal: controller.signal, ...(action === "resume" ? { body: { revision, feedback: currentFeedback } } : {}) });
       try { sessionStorage.removeItem(storageKey); } catch { /* The server receipt is terminal. */ }
-      if (!controller.signal.aborted) { setUncertain(undefined); return result; }
+      if (!controller.signal.aborted) {
+        setUncertain(undefined);
+        confirmed = true;
+        return result;
+      }
     } catch (cause) {
       if (cause instanceof AIWorkbenchError && cause.code !== "TASK_OUTCOME_UNKNOWN" && cause.code !== "OUTCOME_UNKNOWN") {
         try { sessionStorage.removeItem(storageKey); } catch { /* The next request may replay the known result. */ }
@@ -86,7 +91,12 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
       }
       if (!controller.signal.aborted) setError(errorText(cause));
     }
-    finally { if (!controller.signal.aborted) setPending(false); abort.current = null; }
+    finally {
+      // A confirmed write is final. Keep the old task's actions locked
+      // through its refresh, without treating a failed read as a lost POST.
+      try { if (confirmed && refresh) await refresh(); }
+      finally { if (!controller.signal.aborted) setPending(false); abort.current = null; }
+    }
   }
 
   return { act, restored, pending, uncertain, error, feedback, feedbackTooLarge, setFeedback };

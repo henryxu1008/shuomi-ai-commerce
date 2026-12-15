@@ -372,3 +372,30 @@ it("opens an image-only task from the same list and detail as existing business 
    initialImageTaskId:id,effectiveVersion:"2",applyReceiptId:undefined});
  client.clear();
 });
+
+it("keeps the submission locked until the updated task is read",async()=>{
+  const taskId="550e8400-e29b-41d4-a716-446655440000";
+  const item={id:taskId,conversationId:taskId,proposalId:taskId,kind:"product.content.localize",title:"描述任务",
+    goalSummary:"整理英文描述",createdAt:"2026-10-03T00:00:00Z",projectionAvailable:true,state:"WAITING_CONFIRMATION",
+    reason:"HUMAN_REVIEW_REQUIRED",canStart:false,canReconcile:false,canResume:false,canReview:true,productDetailsAvailable:true};
+  const updated={task:{...item,canReview:false,reviewId:taskId,reviewState:"pending"}};
+  let posts=0,refreshing=false;
+  const delayed=Promise.withResolvers<typeof updated>();
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="task-review"){posts++;return updated}
+    if(route==="task-read"&&posts){refreshing=true;return delayed.promise}
+    return route==="task-read"?{task:item}:{tasks:[item],next:""};
+  });
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId}/></QueryClientProvider>);
+  const button=await screen.findByRole("button",{name:"提交建议供人工审核"});
+  await waitFor(()=>expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(()=>expect(refreshing).toBe(true));
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(posts).toBe(1);
+  delayed.resolve(updated);
+  await waitFor(()=>expect(button).not.toBeInTheDocument());
+  client.clear();
+});

@@ -3525,7 +3525,7 @@ it.each(["submit","unknown","reopen unknown","read only","already reviewed","amb
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["ready","stale","other run","other publication","read only","other receipt"])("rechecks a whole applied copy before selecting it inline (%s)",async scenario=>{
+it.each(["ready","remove","stale","other run","other publication","read only","other receipt"])("rechecks a whole applied copy before selecting it inline (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   if(scenario==="read only")fixture.context.permissions=["workbench.collection.read","workbench.task.read","workbench.chat.read"];
@@ -3537,13 +3537,15 @@ it.each(["ready","stale","other run","other publication","read only","other rece
     execution:{...original.execution,scope:{OrganizationID:"org-a",ActorID:"user-a"},binding:{...original.execution.binding,ContextKind:"own_product"}},
     apply_receipt:{proposal_id:reviewId,revision:"3",product_version:current.catalogVersion,
       publication_id:scenario==="other receipt"?"different":current.publicationId,actor:"user-a",at:conversation.CreatedAt}};
-  let reads=0;
+  let reads=0,delay=false;
+  const delayed=Promise.withResolvers<{subject:typeof current}>();
   fixture.request.mockImplementation(async({route})=>{
     if(route==="scope-options")return scopeOptions;
     if(route==="task-read")return {task:{id:taskId,conversationId,proposalId:operationId,kind:"product.content.localize",
       reviewId,reviewState:"applied",state:"COMPLETED",agentRunId:++reads>1&&scenario==="other run"?operationId:original.execution.runId,
       projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,taskSelection:{subject,capability:"product.content.localize",parameters:original.content.selection},
       chatOrigin:{messageId:operationId,before:2,appliedContent:{route:"direct",subject:current}}}};
+    if(route==="subject-read"&&delay)return delayed.promise;
     if(route==="subject-read")return {subject:{...current,...(scenario==="stale"?{catalogVersion:"9007199254740995"}:scenario==="other publication"?{publicationId:"other"}:{})}};
     return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentAvailable:true,
       messages:[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"已准备组合",Sequence:2,CreatedAt:conversation.CreatedAt}],
@@ -3562,9 +3564,18 @@ it.each(["ready","stale","other run","other publication","read only","other rece
     const prompt=await screen.findByLabelText("需求");
     fireEvent.change(prompt,{target:{value:"这是我的草稿"}});
     fireEvent.click(await screen.findByRole("button",{name}));
-    if(scenario==="ready"){
+    if(scenario==="ready"||scenario==="remove"){
       await screen.findByText(/已采用组合文案的商品 · 版本 9007199254740994/);
       expect(prompt).toHaveFocus();
+      if(scenario==="remove"){
+        delay=true;
+        fireEvent.click(screen.getByRole("button",{name}));
+        await waitFor(()=>expect(reads).toBe(3));
+        fireEvent.click(screen.getByTitle("移除商品"));
+        await act(async()=>delayed.resolve({subject:current}));
+        await waitFor(()=>expect(screen.queryByText(/正在核对已采用的商品版本/)).toBeNull());
+        expect(screen.queryByText(/已采用组合文案的商品/)).toBeNull();
+      }
     }else{
       await screen.findByText(/请重新选择商品/);
       expect(screen.queryByText(/已采用组合文案的商品/)).toBeNull();
