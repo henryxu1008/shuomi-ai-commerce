@@ -1,0 +1,320 @@
+package routeconfig
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"time"
+
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+)
+
+type ModelPurposeInput struct {
+	ExpectedRevision string                 `json:"expectedRevision"`
+	Purpose          string                 `json:"purpose"`
+	Reference        *ModelBindingReference `json:"reference"`
+	Quote            string                 `json:"quote,omitempty"`
+	Clear            bool                   `json:"clear,omitempty"`
+}
+type ModelPurposeRow struct {
+	Purpose   string        `json:"purpose"`
+	Category  ModelCategory `json:"category"`
+	Specified bool          `json:"specified"`
+	Current   *ModelOption  `json:"current,omitempty"`
+	Default   *ModelOption  `json:"default,omitempty"`
+}
+type ModelPurposeView struct {
+	Revision string            `json:"revision"`
+	Rows     []ModelPurposeRow `json:"rows"`
+	Options  []ModelOption     `json:"options"`
+}
+
+func (s *SharedModelService) EnabledPurposes(org string) []string {
+	c, ok := s.Catalog.(interface{ ModelOperations(string) []ai.Operation })
+	if !ok {
+		return nil
+	}
+	var result []string
+	gate, limited := s.Catalog.(interface{ PurposeAllowed(string, string) bool })
+	for _, op := range c.ModelOperations(org) {
+		for _, p := range ai.OperationPurposes(op) {
+			if !limited || gate.PurposeAllowed(org, p) {
+				result = append(result, p)
+			}
+		}
+	}
+	return result
+}
+
+func purposeCategory(op ai.Operation) ModelCategory {
+	if ai.VisionTextOperation(op) {
+		return ModelCategoryMultimodal
+	}
+	return ModelCategoryText
+}
+
+// Substitute only the effective reference in a private copy. Unrelated
+// overrides never participate in a route's frozen category digest.
+func (s SharedModelSelection) effective(p string, category ModelCategory) SharedModelSelection {
+	if choice, ok := s.ModelPurposes[p]; ok {
+		if category == ModelCategoryText {
+			s.Text = choice.Reference
+			s.TextModel = choice.Model
+			s.TextChannelName = choice.ChannelName
+		} else if category == ModelCategoryMultimodal {
+			s.Multimodal = choice.Reference
+		}
+	}
+	return s
+}
+
+func (s *SharedModelService) ReadModelPurpose(ctx context.Context, org string, op ai.Operation, p string) (ModelQualification, string, error) {
+	if p == "" && op != ai.OperationProductContentDecision {
+		p = string(op)
+	}
+	if p != "" && (ai.PurposeOperation(p) != op || op == "") {
+		return ModelQualification{}, "", ErrInvalid
+	}
+	if p == "" {
+		return s.ReadCategory(ctx, org, purposeCategory(op))
+	}
+	return s.readCategory(ctx, org, purposeCategory(op), p, func(ctx context.Context, org string, _ ModelCategory, ref ModelBindingReference) (ModelQualification, error) {
+		return s.qualifyPurpose(ctx, org, p, ref)
+	})
+}
+
+func (s *SharedModelService) qualifyPurpose(ctx context.Context, org, p string, ref ModelBindingReference) (ModelQualification, error) {
+	op := ai.PurposeOperation(p)
+	q, err := s.qualify(ctx, org, purposeCategory(op), ref)
+	if err != nil {
+		return q, err
+	}
+	return s.forPurpose(ctx, org, op, q)
+}
+
+func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.Operation, q ModelQualification) (ModelQualification, error) {
+	ref := q.Reference
+	if !q.Ready {
+		return q, nil
+	}
+	if c, ok := s.Catalog.(interface {
+		UsesOptionalProjectPlan(string) bool
+		QualifyOptionalProjectPlan(context.Context, string, ModelBindingReference) (ModelQualification, error)
+	}); op == ai.OperationAIWorkbenchProjectPlan && ok && c.UsesOptionalProjectPlan(org) {
+		special, e := c.QualifyOptionalProjectPlan(ctx, org, ref)
+		if errors.Is(e, ErrNeedsConfiguration) {
+			q.Ready = false
+			q.Reason = "OPEN_CONSUMER_MISSING"
+			return q, nil
+		}
+		var err error
+		q, err = validateModelQualification(org, ModelCategoryText, ref, special, e)
+		if err != nil || !q.Ready {
+			return q, err
+		}
+	}
+	capacity := q.TextCapacities[string(op)]
+	profile := q.TextProfiles[string(op)]
+	// General skill drafts use fixed limits. The optional title skill retains
+	// its own estimate gate after the adapter policy is selected.
+	if op == ai.OperationAIWorkbenchChatIntent && profile.RequiresWorkbenchSkillBudget() {
+		if q.CredentialOwner != credential.PlatformOwner || !capacity.AllowsWorkbenchSkillEstimate(profile, op, q.TextPurposeSpendLimits[string(op)], time.Now()) {
+			q.Ready = false
+			q.Reason = "MODEL_EVIDENCE_MISSING"
+		}
+	} else if op != ai.OperationAIWorkbenchSkillAuthoring && capacity != (ai.TextCapacityEvidence{}) && !capacity.CurrentAt(time.Now()) {
+		q.Ready = false
+		q.Reason = "MODEL_EVIDENCE_MISSING"
+	}
+	if _, ok := q.TextProfiles[string(op)]; !ok {
+		q.Ready = false
+		q.Reason = "OPEN_CONSUMER_MISSING"
+	}
+	return q, nil
+}
+
+func purposeQuote(q ModelQualification, p string) (string, error) {
+	if !q.Ready {
+		return "", ErrNeedsConfiguration
+	}
+	op := string(ai.PurposeOperation(p))
+	return sharedDigest(struct {
+		Org, Purpose   string
+		Ref            ModelBindingReference
+		Price          ai.OfficialModelTariff
+		Profile, Bound string
+		Capacity       ai.TextCapacityEvidence
+		Limits         ai.TextPurposeSpendLimits
+		Planning       ai.PlanningTokenBounds
+		SellingProof   string
+	}{q.OrganizationID, p, q.Reference, q.Price, q.ProfileVersion, q.BoundEvidenceVersion, q.TextCapacities[op], q.TextPurposeSpendLimits[op], q.StrictProductPlanningBounds, q.ProjectSellingPointsProofVersion})
+}
+
+func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (ModelPurposeView, error) {
+	result := ModelPurposeView{Rows: []ModelPurposeRow{}, Options: []ModelOption{}}
+	if s == nil || s.Repository == nil || !ValidFact(org, 128) {
+		return result, ErrUnavailable
+	}
+	purposes := s.EnabledPurposes(org)
+	if p != "" {
+		if !slices.Contains(purposes, p) {
+			return result, ErrNotFound
+		}
+		purposes = []string{p}
+	}
+	choice, version, err := readSharedSnapshot(ctx, s.Repository, Scope{OrganizationID: org, Capability: SharedModelCapability})
+	if err != nil {
+		return result, err
+	}
+	result.Revision = version
+	type cacheKey struct {
+		category ModelCategory
+		ref      ModelBindingReference
+	}
+	qualified := make(map[cacheKey]ModelQualification)
+	for _, key := range purposes {
+		cat := purposeCategory(ai.PurposeOperation(key))
+		item, specified := choice.ModelPurposes[key]
+		row := ModelPurposeRow{Purpose: key, Category: cat, Specified: specified}
+		project := func(ref ModelBindingReference, name, model string) (*ModelOption, error) {
+			if ref.ID == "" {
+				return nil, nil
+			}
+			k := cacheKey{cat, ref}
+			base, ok := qualified[k]
+			if !ok {
+				var err error
+				base, err = s.qualify(ctx, org, cat, ref)
+				if err != nil {
+					return nil, err
+				}
+				qualified[k] = base
+			}
+			q, e := s.forPurpose(ctx, org, ai.PurposeOperation(key), base)
+			if e != nil {
+				return nil, e
+			}
+			if !q.Ready && model != "" {
+				q.ChannelName = name
+				q.Model = model
+			}
+			opt := textOption(q)
+			opt.Quote = ""
+			return &opt, nil
+		}
+		ref, _ := choice.reference(cat)
+		var name, model string
+		if cat == ModelCategoryText {
+			name, model = choice.TextChannelName, choice.TextModel
+		}
+		row.Default, err = project(ref, name, model)
+		if err != nil {
+			return result, err
+		}
+		row.Current = row.Default
+		if specified {
+			row.Current, err = project(item.Reference, item.ChannelName, item.Model)
+			if err != nil {
+				return result, err
+			}
+		}
+		result.Rows = append(result.Rows, row)
+	}
+	if p == "" {
+		return result, nil
+	}
+	cat := result.Rows[0].Category
+	options, err := s.optionsForCategory(ctx, org, cat)
+	if err != nil {
+		return result, err
+	}
+	for _, candidate := range options {
+		if candidate.Category != cat {
+			continue
+		}
+		q, e := s.qualifyPurpose(ctx, org, p, candidate.Reference)
+		if e != nil {
+			return result, e
+		}
+		if !q.Ready {
+			continue
+		}
+		option := textOption(q)
+		option.Quote, err = purposeQuote(q, p)
+		if err != nil {
+			return result, err
+		}
+		result.Options = append(result.Options, option)
+	}
+	return result, nil
+}
+
+func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor, key string, input ModelPurposeInput, authorize func(context.Context) error) (Revision, error) {
+	if s == nil || s.Repository == nil || authorize == nil || !ValidFact(org, 128) || !ValidFact(actor, 128) || !ValidFact(key, 128) ||
+		!ValidFact(input.ExpectedRevision, 128) || ai.PurposeOperation(input.Purpose) == "" || input.Clear != (input.Reference == nil) ||
+		input.Clear && input.Quote != "" || input.Reference != nil && (!validReference(*input.Reference) || !ValidFact(input.Quote, 128)) {
+		return Revision{}, ErrInvalid
+	}
+	scope := Scope{OrganizationID: org, Capability: SharedModelCapability}
+	fp, err := sharedDigest(struct {
+		Operation string
+		Scope     Scope
+		Actor     string
+		Input     ModelPurposeInput
+	}{"choose-model-purpose", scope, actor, input})
+	if err != nil {
+		return Revision{}, err
+	}
+	cmd := Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: fp, Input: Input{ExpectedRevision: input.ExpectedRevision}, AuthorizeWrite: authorize}
+	return s.Repository.Publish(ctx, cmd, func(tx CredentialReader, _ string) (Payload, error) {
+		reader, ok := tx.(CurrentReader)
+		if !ok {
+			if tx != nil {
+				return Payload{}, ErrUnavailable
+			}
+			reader = s.Repository
+		}
+		old, version, err := readSharedSnapshot(ctx, reader, scope)
+		if err != nil {
+			return Payload{}, err
+		}
+		if input.ExpectedRevision != version {
+			return Payload{}, ErrConflict
+		}
+		if !slices.Contains(s.EnabledPurposes(org), input.Purpose) {
+			return Payload{}, ErrNotFound
+		}
+		old.ModelPurposes = maps.Clone(old.ModelPurposes)
+		if input.Clear {
+			if _, ok := old.ModelPurposes[input.Purpose]; !ok {
+				return Payload{}, ErrNotFound
+			}
+			delete(old.ModelPurposes, input.Purpose)
+		} else {
+			if err := lockModelChoice(ctx, tx, org, *input.Reference); err != nil {
+				return Payload{}, err
+			}
+			q, err := s.qualifyPurpose(ctx, org, input.Purpose, *input.Reference)
+			if err != nil {
+				return Payload{}, err
+			}
+			token, err := purposeQuote(q, input.Purpose)
+			if err != nil {
+				return Payload{}, err
+			}
+			if token != input.Quote {
+				return Payload{}, ErrConflict
+			}
+			if old.ModelPurposes == nil {
+				old.ModelPurposes = make(map[string]PurposeSelection)
+			}
+			old.ModelPurposes[input.Purpose] = PurposeSelection{Reference: q.Reference, Model: q.Model, ChannelName: q.ChannelName}
+		}
+		if err := old.Validate(); err != nil {
+			return Payload{}, err
+		}
+		return Payload{SharedModels: &old, ModelPurposeCommand: input.Purpose}, nil
+	})
+}

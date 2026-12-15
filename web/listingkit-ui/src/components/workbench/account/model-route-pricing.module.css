@@ -256,3 +256,25 @@
   .modelWorkspace { grid-template-columns: minmax(0, 1fr); }
   .modelWorkspace .modelList { max-height: 13rem; }
 }
+
+.purposeRow {
+  display: grid;
+  grid-template-columns: minmax(11rem, 1fr) minmax(0, 1.4fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 16px 0;
+  border-top: 1px solid var(--border);
+}
+.purposeRow strong { font-weight: 550; }
+.pinned, .follow {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--label-text-size);
+}
+.pinned { color: var(--primary); font-weight: 600; }
+@media (max-width: 680px) {
+  .purposeRow { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .purposeRow > button { grid-area: 1 / 2; }
+  .purposeRow > div:nth-child(2) { grid-column: 1 / -1; }
+}

@@ -19,7 +19,7 @@ import {currentExchangeRate,pricePeriod} from "./model-price-period";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformAcquisitionTitleApproval,PlatformChannelConfiguration,PlatformStoreRouteChoiceApproval,type PlatformTextPriceTarget} from "./model-channel-configuration";
+import {EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformAcquisitionTitleApproval,PlatformChannelConfiguration,PlatformStoreRouteChoiceApproval,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 const defaults:RouteInput["selection"]={schemaVersion:1,unitVersion:"ai-micropoint-v1",defaultChannel:"openai-direct",text:{id:"openai-mini",version:"approved-default-v1"},image:{id:"openai-flare",version:"approved-default-v1"},multimodal:{id:"openai-mini",version:"approved-default-v1"}};
@@ -234,6 +234,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
             scope={scope} target={target} canPublish={canMaintain}
             disabled={blocked} unconfirmed={!!context.error} onSaved={onSaved} onClose={onClose}/>}/>
        : <OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} />}
+   {area==="enterprise"&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope}
+     member={context.effectiveMemberId??""} disabled={blocked} onSaved={()=>refresh(true)}/>}
    {area==="enterprise"&&published.data?.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope}
      member={context.effectiveMemberId??""} disabled={blocked} onSaved={()=>refresh(true)}/>}
    {area !== "credentials" && area !== "search" && <details className={styles.help}>

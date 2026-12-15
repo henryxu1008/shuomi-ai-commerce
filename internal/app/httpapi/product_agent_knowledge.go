@@ -282,7 +282,7 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		}
 		profile, err = a.projectSellingPointsProfile(ctx, scope.OrganizationID, expectedProfile.PromptVersion)
 	} else {
-		profile, err = a.selectTitleProfile(ctx, scope.OrganizationID)
+		profile, err = a.selectedProfile(ctx, scope.OrganizationID, agentconfig.ContentPurpose(selection))
 		if !workbench.Absent() {
 			profile = agentconfig.ScopedContentProfileForPrompt(profile, expectedProfile.PromptVersion)
 		}

@@ -108,6 +108,13 @@ type workbenchPlanner struct {
 
 type workbenchPlannerScopeGate struct{}
 
+func workbenchModelPurpose(work aiworkbench.WorkScope) string {
+	if work.TaskSelection == nil {
+		return ""
+	}
+	return agentconfig.ContentPurpose(work.TaskSelection.Parameters)
+}
+
 type titleGatedPlanningText struct {
 	executor           *governed.Executor
 	selectTitleProfile func(context.Context, string) (aicapability.ModelProfile, error)
@@ -119,13 +126,12 @@ func (t *titleGatedPlanningText) Generate(ctx context.Context, input aicapabilit
 		return governed.TextOutput{}, governed.ErrNotDispatched
 	}
 	return t.executor.GenerateWithGate(ctx, input, quote, validate, func(gateCtx context.Context) (func(), error) {
-		if _, err := t.selectTitleProfile(gateCtx, input.OrganizationID); err != nil {
-			return nil, governed.ErrNotDispatched
-		}
 		if gate, ok := gateCtx.Value(workbenchPlannerScopeGate{}).(func(context.Context) error); ok {
 			if err := gate(gateCtx); err != nil {
 				return nil, err
 			}
+		} else if _, err := t.selectTitleProfile(gateCtx, input.OrganizationID); err != nil {
+			return nil, governed.ErrNotDispatched
 		}
 		return nil, nil
 	})
@@ -471,7 +477,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if p.agent.selectTitleProfile == nil {
 		return unavailable()
 	}
-	executionProfile, err := p.agent.selectTitleProfile(ctx, scope.OrganizationID)
+	executionProfile, err := p.agent.selectedProfile(ctx, scope.OrganizationID, workbenchModelPurpose(input.WorkScope()))
 	if err != nil {
 		return unavailable()
 	}
@@ -615,7 +621,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			}
 		}
 		dynamicBudget, err = p.dynamicPlanningBudget(ctx, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID,
-			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile)
+			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile, workbenchModelPurpose(input.WorkScope()))
 		dynamicBudget.StrictProductPlanning = strictProductPlanning
 		if pointsUnavailable(err) {
 			return nil, err
@@ -689,7 +695,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	var generationBudget aicapability.TextBudgetRequest
 	if productTaskContext && dynamicBudget.Capacity.UsesEstimate() {
-		contentCapacity, err := p.agent.dynamicContentCapacity(ctx, identity.TenantID, executionProfile)
+		contentCapacity, err := p.agent.dynamicContentCapacity(ctx, identity.TenantID, executionProfile, workbenchModelPurpose(work))
 		if err != nil {
 			return nil, err
 		}
@@ -909,7 +915,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		}
 		ctx = bound
 	}
-	if _, err := p.agent.selectTitleProfile(ctx, command.Scope.OrganizationID); err != nil {
+	if _, err := p.agent.selectedProfile(ctx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope)); err != nil {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	frozen := command.FrozenScope
@@ -999,7 +1005,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			if err := priorGate(gateCtx); err != nil {
 				return err
 			}
-			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+			execution, err := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope))
 			if err != nil || !sameMiniTextAllocationRoute(profile, execution) {
 				return governed.ErrNotDispatched
 			}
@@ -1043,7 +1049,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			if err := p.checkStrictProductPlanningDispatch(gateCtx, command, modelSnapshot); err != nil {
 				return err
 			}
-			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+			execution, err := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope))
 			if err != nil {
 				return err
 			}
@@ -1094,7 +1100,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 				return governed.ErrNotDispatched
 			}
 			if recentHistory || planning.SellingPointsCount {
-				execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+				execution, err := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope))
 				if err != nil || scopedWorkbenchContentProfile(execution, managed, selected,
 					agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion).PromptVersion != agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion {
 					return governed.ErrNotDispatched
@@ -1123,9 +1129,15 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	}
 	callCtx, cancel := context.WithDeadline(ctx, command.Deadline)
 	defer cancel()
-	if scopeGate != nil {
-		callCtx = context.WithValue(callCtx, workbenchPlannerScopeGate{}, scopeGate)
-	}
+	callCtx = context.WithValue(callCtx, workbenchPlannerScopeGate{}, func(gateCtx context.Context) error {
+		if _, e := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope)); e != nil {
+			return governed.ErrNotDispatched
+		}
+		if scopeGate != nil {
+			return scopeGate(gateCtx)
+		}
+		return nil
+	})
 	decision, err := p.model.Decide(callCtx, prepared)
 	if err != nil {
 		return aiworkbench.PlanTerminal{}, err
@@ -1179,7 +1191,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	if configuration.Activation != "ENABLED" {
 		return aiworkbench.ExecutionProposal{}, agentconfig.ErrNotEnabled
 	}
-	baseProfile, err := p.agent.selectTitleProfile(ctx, i.TenantID)
+	baseProfile, err := p.agent.selectedProfile(ctx, i.TenantID, workbenchModelPurpose(c.WorkScope))
 	if err != nil {
 		return aiworkbench.ExecutionProposal{}, err
 	}
@@ -1212,6 +1224,9 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		sellingPrompt := agentconfig.BailianProjectSellingPointsPromptForCount(sellingPointsCount)
 		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope, sellingPrompt)
 	}
+	if planningProfile.UsesProductPlanning() && !sameWorkbenchTextRoute(planningProfile, profile) {
+		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
+	}
 	if !sharedSellingPoints && sellingPointsCount != 0 && aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != sellingPointsCount {
 		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 	}
@@ -1224,7 +1239,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	}
 	var contentCapacity aicapability.TextCapacityEvidence
 	if planned.Budget.Capacity != (aicapability.TextCapacityEvidence{}) {
-		contentCapacity, err = p.agent.dynamicContentCapacity(ctx, i.TenantID, profile)
+		contentCapacity, err = p.agent.dynamicContentCapacity(ctx, i.TenantID, profile, agentconfig.ContentPurpose(selection))
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
@@ -1539,7 +1554,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 	}
 	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
-		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile)
+		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile, agentconfig.ContentPurpose(p.ContentSelection))
 		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity ||
 			modelSnapshot.AllocationVersion != aicapability.QualifiedTextAllocationV1 {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
@@ -1561,6 +1576,9 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 		if parent.Version == aicapability.WorkbenchTaskBudgetVersion || aicapability.IsWorkbenchDirectContentBudget(parent.Version) {
 			budgetVersion = parent.Version
+		}
+		if parent.Profile.UsesProductPlanning() && !sameWorkbenchTextRoute(parent.Profile, profile) {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 		if parent.AllocationVersion == aicapability.MiniTextAllocationV1 {
 			if !sameMiniTextAllocationRoute(parent.Profile, profile) {
@@ -1635,7 +1653,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 			}
 		} else {
-			current, err := a.selectTitleProfile(ctx, i.TenantID)
+			current, err := a.selectedProfile(ctx, i.TenantID, agentconfig.ContentPurpose(p.ContentSelection))
 			if err != nil || scopedWorkbenchContentProfile(current, projectStep, aiworkbench.WorkScope{
 				TaskSelection: p.Selection(), TemplateID: p.TemplateID, KnowledgeBaseID: p.KnowledgeBaseID,
 			}, profile.PromptVersion) != profile {

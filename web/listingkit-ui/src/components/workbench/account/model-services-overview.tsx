@@ -7,7 +7,7 @@ import type { ModelServiceCategory } from "@/lib/contracts/model-services-naviga
 import styles from "./model-route-pricing.module.css";
 
 const labels = {
-  text: "硕米 Chat · 规划业务任务",
+  text: "企业默认文本模型",
   multimodal: "图片分析模型",
   "image-generation": "图片生成模型",
 };
@@ -52,7 +52,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
   const rows = categoryOrder.map(category => {
     const model = current?.preview?.models.find(option => option.category === category);
     const qualification = modelStatus(model, current, checking);
-    const ready = category === "text" ? chat === "AVAILABLE" : qualification === "模型配置符合条件";
+    const ready = qualification === "模型配置符合条件";
     return { category, model, qualification, ready };
   }).sort((first, second) => Number(first.ready) - Number(second.ready));
 
@@ -60,20 +60,21 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
     <div className={styles.sectionHeader}>
       <div>
         <h2>使用概览</h2>
-        <p>查看当前企业的 Chat 规划和商品图片模型设置。实际操作时仍会检查权限、资料和点数。</p>
+        <p>这里显示企业默认模型。已单独指定的业务用途使用各自的型号。</p>
       </div>
       <Button variant="outline" disabled={checking} onClick={onRefresh}>重新读取状态</Button>
     </div>
+    <p role="status">{chatLabels[chat]}</p>
     <div className={styles.modelGrid}>
       {rows.map(({ category, model, qualification, ready }) => {
         const credentialProblem = model?.reason === "CREDENTIAL_NOT_ADMITTED";
         const priceProblem = model?.reason && priceReasons.has(model.reason);
-        const status = category === "text" ? chatLabels[chat] : qualification;
+
         const action = current?.status === "UNCONFIGURED" ? "去选模型" : "查看模型";
         return <section className={styles.modelCard} aria-label={labels[category]} key={category}>
           <h3 data-model-service={category} tabIndex={-1}>{labels[category]}</h3>
-          <span className={styles.overviewStatus} data-ready={ready} role="status">{status}</span>
-          {category === "text" && qualification !== status && <p>企业文本模型 · {qualification}</p>}
+          <span className={styles.overviewStatus} data-ready={ready} role="status">{qualification}</span>
+
           {model && model.model !== "UNKNOWN" && <p>{model.model} · {modelChannelLabel(model.channel, model.channelName)}</p>}
           {credentialProblem && !credentials && <p>请联系本企业渠道管理员。</p>}
           {priceProblem && !platformPricesHref && <p>请联系平台维护人员检查参考价与汇率。</p>}

@@ -89,6 +89,17 @@ func directContentFixtureCandidate(t *testing.T, input string) string {
 	return string(result)
 }
 
+// This fixture has only one publication and no platform channel index.
+// Keep the real qualification, selection, CAS and execution path.
+type singlePublishedPurposeFixture struct {
+	*qualified.SharedCatalog
+	ref d.ModelBindingReference
+}
+
+func (f singlePublishedPurposeFixture) TextOptions(context.Context, string) ([]d.ModelOption, error) {
+	return []d.ModelOption{{Category: d.ModelCategoryText, Reference: f.ref}}, nil
+}
+
 func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependencies, db *gorm.DB, calls *atomic.Int32, withScript, withIndependentSource, sharedPlanning, dynamicBudget, estimatedBudget bool) {
 	t.Helper()
 	ctx := context.Background()
@@ -188,10 +199,14 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	qualifiedModel, err := shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
 	require.NoError(t, err)
 	require.True(t, qualifiedModel.Ready, qualifiedModel.Reason)
-	quote, err := qualifiedModel.TextChoiceToken()
-	require.NoError(t, err)
-	_, err = service.ChooseText(ctx, "B", "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: d.NoRevision, Reference: ref, Quote: quote})
-	require.NoError(t, err)
+	onlyCombined := t.Name() == "TestUnifiedSavedProductContentHTTP/fixed/japanese"
+	if !onlyCombined {
+		quote, err := qualifiedModel.TextChoiceToken()
+		require.NoError(t, err)
+		_, err = service.ChooseText(ctx, "B", "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: d.NoRevision, Reference: ref, Quote: quote})
+		require.NoError(t, err)
+
+	}
 	settings.PlatformChannels = platform
 	settings.ChannelCredentials = f
 	current := qualified.SharedTextReader{Service: service}
@@ -226,6 +241,25 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 				WireBytes: 32 << 10, ContextFraming: 48, OutputIncludesReasoning: true, EstimatePolicy: riskPolicy,
 			}
 		}
+	}
+	if onlyCombined {
+		// Real shared configuration with no text default. A lost purpose at
+		// preflight, acceptance, dispatch or generation must break this test.
+		service.Catalog = singlePublishedPurposeFixture{shared, ref}
+		shared.PurposeEnabled = func(string, aicapability.Operation) bool { return true }
+		for _, op := range purposes {
+			purpose := string(op)
+			if op == aicapability.OperationProductContentDecision {
+				purpose = aicapability.ContentCombined
+			}
+			view, e := service.ModelPurposes(ctx, "B", purpose)
+			require.NoError(t, e)
+			require.Len(t, view.Options, 1, purpose)
+			_, e = service.ChooseModelPurpose(ctx, "B", "admin", uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: view.Revision, Purpose: purpose, Reference: &ref, Quote: view.Options[0].Quote}, func(context.Context) error { return nil })
+			require.NoError(t, e)
+		}
+		_, _, err = service.ReadCategory(ctx, "B", d.ModelCategoryText)
+		require.ErrorIs(t, err, d.ErrNotFound)
 	}
 	if estimatedBudget || shortBusiness {
 		require.NoError(t, db.Exec(`INSERT INTO saas_model_text_risk_controls

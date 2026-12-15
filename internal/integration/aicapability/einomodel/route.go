@@ -14,6 +14,7 @@ import (
 )
 
 type RouteKey struct {
+	ModelPurpose   string
 	OrganizationID string
 	Operation      aicapability.Operation
 }
@@ -120,10 +121,13 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if r == nil || r.credentials == nil || ctx == nil || ctx.Err() != nil {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
+	if input.ModelPurpose != "" && aicapability.PurposeOperation(input.ModelPurpose) != input.Operation {
+		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+	}
 	policy, ok := r.policies[RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation}]
 	if r.current != nil {
 		var err error
-		policy, err = r.current.ReadPolicy(ctx, RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation})
+		policy, err = r.current.ReadPolicy(ctx, RouteKey{ModelPurpose: input.ModelPurpose, OrganizationID: input.OrganizationID, Operation: input.Operation})
 		if err != nil {
 			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 		}

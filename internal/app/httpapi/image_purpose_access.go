@@ -93,7 +93,7 @@ func (r *autonomousImageRuntime) checkImagePurposeRoutes(ctx context.Context, or
 	return nil
 }
 
-func (m modelRoutePricingModule) reauthorizeImagePurposeChange(ctx context.Context, org, actor, member string) error {
+func (m modelRoutePricingModule) reauthorizePurposeChange(ctx context.Context, org, actor, member string) error {
 	id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 	token := zitadelruntime.BearerTokenFromContext(ctx)
 	if !ok || token == "" || id.UserID != actor || id.EffectiveOrganizationID != org ||

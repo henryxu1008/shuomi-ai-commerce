@@ -205,6 +205,7 @@ func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (i
 }
 
 type TextInputIdentity struct {
+	ModelPurpose        string `json:",omitempty"`
 	DirectImagePlanning bool   `json:"-"`
 	EstimateApproval    string `json:"-"`
 	TaskBinding         string `json:"-"`
@@ -389,9 +390,10 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		TaskBinding    string             `json:",omitempty"`
 		Image          *SingleImageInput  `json:",omitempty"`
 		Images         []SingleImageInput `json:",omitempty"`
+		ModelPurpose   string             `json:",omitempty"`
 		ResponseFormat json.RawMessage    `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, nil}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, nil}
 	if proposal && input.Profile.PromptVersion == IntakeProposalPromptV2 {
 		schema, err := input.IntakeResponseSchema()
 		if err != nil {

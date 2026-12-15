@@ -65,6 +65,7 @@ type AgentTextModel struct {
 	executor                   TextExecutor
 	snapshots                  SnapshotReader
 	selectProfile              func(context.Context, string) (aicapability.ModelProfile, error)
+	selectPurposeProfile       func(context.Context, string, string) (aicapability.ModelProfile, error)
 	selectSellingPointsProfile func(context.Context, string, string) (aicapability.ModelProfile, error)
 	routeReadiness             func(context.Context, string) TextRouteReadiness
 	tools                      []commercetool.ToolRef
@@ -305,7 +306,11 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		}
 		current, err = m.selectSellingPointsProfile(p.ctx, identity.OrganizationID, in.PromptVersion)
 	} else {
-		current, err = m.selectProfile(p.ctx, identity.OrganizationID)
+		if m.content && m.selectPurposeProfile != nil {
+			current, err = m.selectPurposeProfile(p.ctx, identity.OrganizationID, agentconfig.ContentPurpose(in.ContentSelection))
+		} else {
+			current, err = m.selectProfile(p.ctx, identity.OrganizationID)
+		}
 		if !in.WorkbenchContextRef.Absent() {
 			current = agentconfig.ScopedContentProfileForPrompt(current, in.PromptVersion)
 		}
@@ -551,6 +556,9 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		MemberID: identity.MemberID, Operation: operation,
 		AgentRunID: in.AgentRunID,
 		System:     system, Prompt: string(prompt), Profile: p.profile, EstimateApproval: snapshot.Request.EstimatedTextApproval}
+	if m.content {
+		p.text.ModelPurpose = agentconfig.ContentPurpose(in.ContentSelection)
+	}
 	if snapshot.DynamicTextCapacity != (aicapability.TextCapacityEvidence{}) {
 		if snapshot.TextAllocationVersion != aicapability.QualifiedTextAllocationV1 ||
 			!m.content || !snapshot.DynamicTextCapacity.CurrentAt(time.Now()) || m.readAvailableTextPoints == nil ||
@@ -694,6 +702,10 @@ func (m *AgentTextModel) CheckConfirmedEstimatedText(ctx context.Context, in age
 		return agent.ErrUnavailable
 	}
 	return nil
+}
+
+func (m *AgentTextModel) WithContentPurposeProfile(selectProfile func(context.Context, string, string) (aicapability.ModelProfile, error)) {
+	m.selectPurposeProfile = selectProfile
 }
 
 func (m *AgentTextModel) WithProjectSellingPointsProfile(selectProfile func(context.Context, string, string) (aicapability.ModelProfile, error)) {

@@ -81,13 +81,13 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 		current := textOption(q)
 		result.Current = &current
 	}
-	readOptions := s.Catalog.Options
-	if textCatalog, ok := s.Catalog.(interface {
-		TextOptions(context.Context, string) ([]ModelOption, error)
-	}); ok {
-		readOptions = textCatalog.TextOptions
+	for _, p := range s.EnabledPurposes(org) {
+		if _, specified := choice.ModelPurposes[p]; !specified && purposeCategory(aicapability.PurposeOperation(p)) == ModelCategoryText {
+			result.Purposes = append(result.Purposes, p)
+		}
 	}
-	options, err := readOptions(ctx, org)
+	sort.Strings(result.Purposes)
+	options, err := s.optionsForCategory(ctx, org, ModelCategoryText)
 	if err != nil {
 		return TextChoiceView{}, err
 	}
@@ -101,12 +101,6 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 		}
 		if q.Ready {
 			result.Options = append(result.Options, textOption(q))
-			if len(result.Purposes) == 0 {
-				for op := range q.TextProfiles {
-					result.Purposes = append(result.Purposes, op)
-				}
-				sort.Strings(result.Purposes)
-			}
 		}
 	}
 	return result, nil
@@ -144,27 +138,8 @@ func (s *SharedModelService) ChooseText(ctx context.Context, org, actor, key str
 			if version != input.ExpectedRevision {
 				return Payload{}, ErrConflict
 			}
-			if connection := PlatformConnection(input.Reference.ID); connection != "" {
-				locker, ok := tx.(interface {
-					LockPlatformSelection(context.Context, string) error
-				})
-				if !ok {
-					return Payload{}, ErrUnavailable
-				}
-				if err := locker.LockPlatformSelection(ctx, connection); err != nil {
-					return Payload{}, err
-				}
-			}
-			if IsManagedBindingID(input.Reference.ID) {
-				locker, ok := tx.(interface {
-					LockManagedSelection(context.Context, string, string) error
-				})
-				if !ok {
-					return Payload{}, ErrUnavailable
-				}
-				if err := locker.LockManagedSelection(ctx, org, input.Reference.ID); err != nil {
-					return Payload{}, err
-				}
+			if err := lockModelChoice(ctx, tx, org, input.Reference); err != nil {
+				return Payload{}, err
 			}
 			qualified, err := s.qualify(ctx, org, ModelCategoryText, input.Reference)
 			if err != nil {
@@ -181,4 +156,42 @@ func (s *SharedModelService) ChooseText(ctx context.Context, org, actor, key str
 			old.TextChannelName, old.TextModel = qualified.ChannelName, qualified.Model
 			return Payload{SharedModels: &old}, nil
 		})
+}
+
+func lockModelChoice(ctx context.Context, tx CredentialReader, org string, ref ModelBindingReference) error {
+	if connection := PlatformConnection(ref.ID); connection != "" {
+		locker, ok := tx.(interface {
+			LockPlatformSelection(context.Context, string) error
+		})
+		if !ok {
+			return ErrUnavailable
+		}
+		if err := locker.LockPlatformSelection(ctx, connection); err != nil {
+			return err
+		}
+	}
+	if IsManagedBindingID(ref.ID) {
+		locker, ok := tx.(interface {
+			LockManagedSelection(context.Context, string, string) error
+		})
+		if !ok {
+			return ErrUnavailable
+		}
+		if err := locker.LockManagedSelection(ctx, org, ref.ID); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (s *SharedModelService) optionsForCategory(ctx context.Context, org string, category ModelCategory) ([]ModelOption, error) {
+	readOptions := s.Catalog.Options
+	if textCatalog, ok := s.Catalog.(interface {
+		TextOptions(context.Context, string) ([]ModelOption, error)
+	}); ok && category == ModelCategoryText {
+		readOptions = textCatalog.TextOptions
+	}
+
+	return readOptions(ctx, org)
 }
