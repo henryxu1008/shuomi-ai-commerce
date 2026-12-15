@@ -1028,6 +1028,13 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		}
 		if contentFixture != nil && contentFixture.ownTitleWire != nil {
 			exerciseOwnTitleRevisions(t, f, server, title, contentFixture.ownTitleWire, calls, sharedPlannerCalls)
+			// Title review may have published a newer revision. Pick the same
+			// product through Chat again before starting the description task.
+			var current struct{ Subject aiworkbench.Subject }
+			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", workbenchSubjectBase+"/own_product/"+title.Subject.ID, "", "", 200), &current))
+			require.Equal(t, title.Subject.Kind, current.Subject.Kind)
+			require.Equal(t, title.Subject.ID, current.Subject.ID)
+			title.Subject = current.Subject
 			exerciseOwnDescriptionRevisions(t, server, title, contentFixture.ownTitleWire, calls, sharedPlannerCalls)
 			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
 			return
