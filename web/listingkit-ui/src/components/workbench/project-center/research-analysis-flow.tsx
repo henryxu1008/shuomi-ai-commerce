@@ -14,7 +14,7 @@ import {catalogEntrySchema} from "@/lib/contracts/agent-configuration";
 import {executionModeViewSchema} from "@/lib/contracts/execution-mode";
 import {researchAnalysisInput,researchAnalysisIntent,researchPrepareSchema,researchSavedPreparation,type ResearchAnalysisIntent,type ResearchInspection} from "@/lib/contracts/research-analysis";
 import type {ResearchCandidate} from "@/lib/contracts/market-research";
-import {factLabel} from "../agents/product-selection-flow";
+import {factLabel,savedFactValue} from "../agents/product-selection-flow";
 import {executionModeLabels} from "../agents/execution-mode-settings";
 import {configurationError} from "../agents/agent-configuration-hooks";
 import {useResourcePending} from "../resources/resource-pending";
@@ -149,4 +149,4 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  </Card>:null}
  </>;
 }
-function Citations({ids,inspection}:{ids:string[];inspection:ResearchInspection}){return <ul className={styles.citations}>{ids.map(id=>{const candidate=inspection.candidates.find(c=>c.facts.some(f=>f.id===id)),fact=candidate?.facts.find(f=>f.id===id);return <li key={id}>依据 · {candidate?.observation.site.toUpperCase()} {candidate?.observation.asin} · {fact?factLabel(fact.path):"未提供的信息"}：{JSON.stringify(fact?.value)}</li>;})}</ul>;}
+function Citations({ids,inspection}:{ids:string[];inspection:ResearchInspection}){return <ul className={styles.citations}>{ids.map(id=>{const candidate=inspection.candidates.find(c=>c.facts.some(f=>f.id===id)),fact=candidate?.facts.find(f=>f.id===id);return <li key={id}>依据 · {candidate?.observation.site.toUpperCase()} {candidate?.observation.asin} · {fact?factLabel(fact.path):"未提供的信息"}：{savedFactValue(fact)}</li>;})}</ul>;}
