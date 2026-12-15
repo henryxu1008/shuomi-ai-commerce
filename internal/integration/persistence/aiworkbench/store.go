@@ -943,6 +943,29 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		if err != nil {
 			return &aiworkbench.MessageNotAcceptedError{Cause: err}
 		}
+		direct := prepared.DirectContent != nil
+		nativeTitle := direct && input.NativeTitleRequest()
+		nativeDescription := direct && !input.WantsDirectContent() && input.NativeDescriptionRequest()
+		nativeDirect := nativeTitle || nativeDescription
+		if direct != (input.WantsDirectContent() || nativeDirect) || direct && (prepared.FrozenScope == nil || !prepared.ProductTaskContext ||
+			prepared.Unavailable || start != 0 || prepared.InputHash != "" ||
+			len(prepared.ModelProfile) != 0 || !prepared.Deadline.IsZero()) {
+			return aiworkbench.ErrInvalid
+		}
+		if nativeTitle {
+			if prepared.DirectContent.Proposal == nil ||
+				prepared.DirectContent.Proposal.Scope != scope || prepared.DirectContent.Proposal.ConversationID != conversationID {
+				return aiworkbench.ErrInvalid
+			}
+			window, err := titleHistory(tx, *prepared.DirectContent.Proposal, prepared.MemberID, history, false)
+			if err != nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
+			}
+			start = window[0].Sequence
+			f := *prepared.FrozenScope
+			f.TitleHistoryDigest = aiworkbench.TitleHistoryDigest(input.TaskSelection, window)
+			prepared.FrozenScope = &f
+		}
 		var scopeHash *string
 		var scopeJSON json.RawMessage
 		if row.BusinessScope != nil {
@@ -958,15 +981,6 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			value := f.Digest()
 			scopeHash = &value
 		} else if prepared.FrozenScope != nil {
-			return aiworkbench.ErrInvalid
-		}
-		direct := prepared.DirectContent != nil
-		nativeTitle := direct && input.NativeTitleRequest()
-		nativeDescription := direct && !input.WantsDirectContent() && input.NativeDescriptionRequest()
-		nativeDirect := nativeTitle || nativeDescription
-		if direct != (input.WantsDirectContent() || nativeDirect) || direct && (prepared.FrozenScope == nil || !prepared.ProductTaskContext ||
-			prepared.Unavailable || start != 0 || prepared.InputHash != "" ||
-			len(prepared.ModelProfile) != 0 || !prepared.Deadline.IsZero()) {
 			return aiworkbench.ErrInvalid
 		}
 		if !validName(prepared.MemberID) ||
@@ -987,7 +1001,9 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		selected := input.WorkScope()
 		selected.HistoryStartSequence = start
 		selected.ProductTaskContext = prepared.ProductTaskContext
-		if direct {
+		if nativeTitle {
+			selected.DirectContentVersion = aiworkbench.DirectTitleVersion
+		} else if direct {
 			selected.DirectContentVersion = aiworkbench.DirectContentVersion
 			selected.HistoryStartSequence = sourceSequence
 		}
@@ -1094,6 +1110,22 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 	}
 	if err != nil {
 		return nil, aiworkbench.PlanningCommand{}, unavailable(err)
+	}
+	if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion {
+		seq, err := s.AssistantSequence(ctx, scope, command.ConversationID, command.AssistantMessageID)
+		if err != nil || seq != command.SourceSequence+1 {
+			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+		}
+		p, err := s.GetProposal(ctx, scope, command.ProposalID)
+		if err != nil || !command.MatchesDirectContentProposal(p) || !p.UsesNativeTitleExecution() {
+			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+		}
+		if _, err := titleHistory(s.db.WithContext(ctx), p, command.MemberID, history, true); err != nil {
+			return nil, aiworkbench.PlanningCommand{}, unavailable(err)
+		}
+		if _, err := command.ProductTaskContext(history); err != nil {
+			return nil, aiworkbench.PlanningCommand{}, err
+		}
 	}
 	if len(history) == 0 || history[len(history)-1].ID != command.UserMessageID ||
 		history[len(history)-1].Sequence != command.SourceSequence ||
