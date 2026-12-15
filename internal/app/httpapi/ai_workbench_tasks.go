@@ -113,7 +113,7 @@ func (a *aiWorkbenchApplication) contentReturnRoute(ctx context.Context, task ai
 func (a *aiWorkbenchApplication) appliedContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, view workbenchTaskView, request agent.Request, revision uint64, route string) *appliedContentChoice {
 	r, err := a.agent.reviews.Get(ctx, view.ReviewID)
 	if err != nil || r.ID != view.ReviewID || r.Revision != revision || r.State != "applied" || r.Owner != identity.UserID ||
-		r.Execution == nil || r.Receipt == nil || r.Content == nil || r.Content.Selection != request.ContentSelection || r.PolicyAdoption != nil {
+		r.Execution == nil || r.Receipt == nil || r.Content == nil || r.Content.Selection != request.ContentSelection {
 		return nil
 	}
 	exec, receipt, base := r.Execution, r.Receipt, request.Binding
