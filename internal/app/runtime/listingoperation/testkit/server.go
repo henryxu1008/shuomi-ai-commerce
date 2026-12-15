@@ -8,6 +8,7 @@ import (
 
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/listingoperation"
+	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/temporal"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/require"
@@ -35,9 +36,9 @@ func Start(t *testing.T) *Server {
 	require.NoError(t, err)
 	address, err := server.PortEndpoint(ctx, port, "")
 	require.NoError(t, err)
-	c, err := client.DialContext(ctx, client.Options{HostPort: address})
+	c, closeClient, err := platformtemporal.Dial(ctx, platformtemporal.Config{Address: address})
 	require.NoError(t, err)
-	t.Cleanup(c.Close)
+	t.Cleanup(func() { require.NoError(t, closeClient()) })
 	return &Server{client: c}
 }
 
