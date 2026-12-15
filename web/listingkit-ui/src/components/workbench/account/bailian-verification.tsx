@@ -180,6 +180,7 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
   {canSubmit && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>{setConfirmedReference(reference);setConfirming(true)}}>{actionLabel}</Button>}
   {confirming && <AccountDialog title={config.dialog} onClose={()=>setConfirming(false)}>
    {followUp&&!continuation&&!recovering&&<p>前次结果待核实，这次会另发一条测试。</p>}
+   {!recovering&&<p>测试型号 qwen4-max。仅发送固定的合成内容，不包含企业商品或对话。核验通过后仍需单独开放。</p>}
    {continuation==="capped"&&<p>普通回复已核对，本次只发送一条输出上限测试。</p>}
    <p>{recovering?"将读取已保存的原核验结果，无需再次发送测试。":<>{selling&&quote ? "将用此渠道向百炼发送一条合成测试，参考费用最多 ¥"+formatCurrencyMicros(quote.maximumReferenceCostMicros)+"。" :
     (continuation==="capped"?"":productPlanning?"将用此渠道向百炼发送一条测试，核对商品规划的回复格式和用量。":"将用此渠道向百炼发送最多两条短测试。")+"参考费用最多 ¥0.05。"}

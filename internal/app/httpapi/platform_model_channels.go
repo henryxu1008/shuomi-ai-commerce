@@ -107,7 +107,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, platform bool) {
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "no-store")
-	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost)
+	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt")
 	id, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if err != nil || org == credential.PlatformOwner || platform && !m.services.PlatformChannels.allows(id) {
 		modelRouteFailure(c, errModelRouteForbidden)
@@ -378,6 +378,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			rows[index].Publication = platformChannelResponse(rows[index].Publication)
 		}
 		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
+		out["providerOperations"] = m.providerOperations(ctx, id, true)
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
 		if service.PlatformGRSaiImageRegistration {
 			out["platformGRSaiImageRegistration"] = true
@@ -433,7 +434,21 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 				modelRouteFailure(c, d.ErrInvalid)
 				return
 			}
-			r, err = service.Publish(ctx, actor, key, input.PlatformPublishInput)
+			if input.ModelAction != "" {
+				authorize := m.liveMember(c, id, func(ctx context.Context, fresh authidentity.AuthenticatedIdentity) bool {
+					return m.providerAllowed(ctx, fresh, true)
+				})
+				r, err = service.PublishModel(ctx, actor, key, input.PlatformPublishInput, authorize)
+				if err == nil && !authorize(ctx) {
+					err = d.ErrOutcomeUnknown
+				}
+				if errors.Is(err, qualified.ErrModelQueryForbidden) {
+					modelRouteFailure(c, errModelRouteForbidden)
+					return
+				}
+			} else {
+				r, err = service.Publish(ctx, actor, key, input.PlatformPublishInput)
+			}
 		} else {
 			r, err = service.Receipt(ctx, connection, actor, key)
 		}

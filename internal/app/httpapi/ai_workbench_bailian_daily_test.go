@@ -199,7 +199,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	qualifiedModel, err := shared.QualifyModel(ctx, "B", d.ModelCategoryText, ref)
 	require.NoError(t, err)
 	require.True(t, qualifiedModel.Ready, qualifiedModel.Reason)
-	onlyCombined := t.Name() == "TestUnifiedSavedProductContentHTTP/fixed/japanese"
+	onlyCombined := t.Name() == combinedOnlyFixture
 	if !onlyCombined {
 		quote, err := qualifiedModel.TextChoiceToken()
 		require.NoError(t, err)

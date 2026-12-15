@@ -39,6 +39,8 @@ type ModelQuery struct {
 	metadata  credential.MetadataReader
 	secrets   credential.SecretReader
 	transport http.RoundTripper
+	// Isolation fixtures only. No production directory adapter has been admitted.
+	directory http.RoundTripper
 }
 
 func (q *ModelQuery) WithManagedDefinitions(definitions *ManagedDefinitions) *ModelQuery {

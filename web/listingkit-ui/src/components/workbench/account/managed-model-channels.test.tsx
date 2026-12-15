@@ -58,3 +58,37 @@ it("recovers an added channel by the original receipt without sending its Key ag
  expect(screen.getByRole("button",{name:"官方渠道"})).toBeVisible();
  client.clear();
 });
+
+it("reads a directory only on request and attaches only the approved exact template",async()=>{
+ const organizationId="org-a",userId="operator",memberId="member-a",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const template="openai-mini-v1",model="gpt-5.4-mini-2026-03-17";
+ const registration={organizationId,connectionId,template,name:"测试直连",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",
+  revision:"1",keyPresent:true,enabled:true,models:[],baseUrl:"https://api.openai.com/v1",registration};
+ const calls:string[]=[];
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==="POST"){
+   calls.push(url);
+   if(url.endsWith("/models")){
+    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:memberId,input:{action:"attach",expectedRevision:"1"}});
+    return Response.json({organizationId,actorId:userId,memberId,requestKey:new Headers(init.headers).get("Idempotency-Key"),
+     result:{organizationId,connectionId,bindingId:"um-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",template,enabled:true}});
+   }
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:memberId,expectedRevision:"1"});
+   return Response.json({organizationId,actorId:userId,memberId,connectionId,expectedRevision:"1",
+    result:{status:"partial",models:[model,model.toUpperCase()],checkedAt:new Date().toISOString()}});
+  }
+  return Response.json({organizationId,channels:[connection],bindings:[],bindingTemplates:[template],canSave:true,canRename:true,canAttach:true,modelQueryTargets:[],providerOperations:{directoryTemplates:[template]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const client=new QueryClient(),user=userEvent.setup();
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={{organizationId,userId}} memberId={memberId} testMemberId={memberId}
+  blocked={false} onSaved={async()=>{}} onCredentials={()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"测试直连"}));expect(calls).toHaveLength(0);
+ await user.click(screen.getByRole("button",{name:"获取型号"}));
+ expect(await screen.findByRole("checkbox",{name:/缺少适用/})).toBeDisabled();
+ await user.type(screen.getByRole("searchbox"),"mini");
+ await user.click(screen.getByRole("checkbox",{name:/可登记/}));await user.click(screen.getByRole("button",{name:/添加勾选项/}));
+ expect(await screen.findByText("模型配置已保存。")).toBeVisible();
+ expect(calls.map(call=>call.split("/").at(-1))).toEqual(["model-directory","models"]);client.clear();
+});

@@ -132,13 +132,23 @@ func configureOfficialDynamicProductFixture(t *testing.T, settings *ProductAgent
 			(id,policy_version,scope,hold_micropoints,platform_limit,scope_limit,window_seconds,enabled)
 			VALUES ('responses-estimated-text',?,?,2000000,20000000,20000000,86400,true)`, evidence.EstimatePolicy.Version, evidence.EstimatePolicy.Scope).Error)
 	}
-	code, raw = f.request("publication", connection, uuid.NewString(), struct {
-		qualified.PlatformPublishInput
-		ExpectedMemberID string `json:"expectedMemberId"`
-	}{ExpectedMemberID: f.actor.EffectiveMemberID, PlatformPublishInput: qualified.PlatformPublishInput{
-		ExpectedRevision: d.NoRevision, Channel: d.PlatformChannel{ConnectionID: connection},
-		TextModel: &d.PlatformTextModelInput{Model: model, PriceID: priceID, Organizations: []string{organization}},
-	}})
+	draft := f.prepareModel(t, connection, d.NoRevision, model, "register", "product-planning", "project-selling-points")
+	publish := func() (int, []byte) {
+		return f.request("publication", connection, uuid.NewString(), struct {
+			qualified.PlatformPublishInput
+			ExpectedMemberID string `json:"expectedMemberId"`
+		}{ExpectedMemberID: f.actor.EffectiveMemberID, PlatformPublishInput: qualified.PlatformPublishInput{
+			ExpectedRevision: draft, Channel: d.PlatformChannel{ConnectionID: connection},
+			TextModel: &d.PlatformTextModelInput{Model: model, PriceID: priceID, Organizations: []string{organization}},
+		}})
+	}
+	capacity := &f.platform.OpenAITextEvidence[0].TextCapacity
+	until := capacity.ValidUntil
+	capacity.ValidUntil = now.Add(-time.Second).Unix()
+	code, raw = publish()
+	require.Equal(t, http.StatusConflict, code, "expired capacity cannot be published: %s", raw)
+	capacity.ValidUntil = until
+	code, raw = publish()
 	require.Equal(t, http.StatusOK, code, string(raw))
 	options, err := f.service.TextChoices(ctx, organization)
 	require.NoError(t, err)

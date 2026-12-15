@@ -278,3 +278,14 @@
   .purposeRow > button { grid-area: 1 / 2; }
   .purposeRow > div:nth-child(2) { grid-column: 1 / -1; }
 }
+
+.directory {
+  display: grid;
+  gap: .625rem;
+  max-block-size: 18rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: .25rem;
+}
+.directory input { margin-inline-end: .5rem; }
+.field textarea { width: 100%; padding: .625rem; border: 1px solid var(--border); border-radius: .5rem; }

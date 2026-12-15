@@ -86,6 +86,7 @@ func (m modelRoutePricingModule) routes() []httproute.Descriptor {
 		out = append(out, httproute.Descriptor{Method: spec.method, Path: modelRouteBase + spec.path, Module: m.Name(), AuthPolicy: httproute.AuthPolicyCurrentIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, Permission: permission, RequestTimeout: 30 * time.Second, RejectUnreadRequestBody: spec.method == "GET" || strings.HasPrefix(spec.op, "fx-"), Handler: func(c *gin.Context) { m.serve(c, spec.op, platform) }})
 	}
 	out = append(append(append(append(out, m.credentialRoutes()...), m.modelQueryRoute()), m.managedChannelRoutes()...), m.selectionRoutes()...)
+	out = append(out, m.providerOperationRoutes()...)
 	return append(out, m.searchSettingsRoutes()...)
 }
 func validateModelRouteDescriptor(descriptor httproute.Descriptor) error {

@@ -5,7 +5,7 @@ import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingP
  storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,acquisitionTitleApprovalReceipt,
  matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
-import {credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
+import {providerInput,providerResult,credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
 import {readBoundedStrictJSON} from "../api/strict-json-response";
 import {parseCommercialReadFailure} from "../api/commercial";
@@ -19,6 +19,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  if(!token||!userId)return routeFailure(401,"AUTHENTICATION_REQUIRED");
  if(request.headers.get("X-Expected-User-ID")!==userId)return routeFailure(409,"IDENTITY_CONTEXT_CHANGED");
  const url=new URL(request.url),path=url.pathname.slice("/api/model-route-pricing".length),parts=path.slice(1).split("/"),family=parts[0],op=parts[1]??"current",credentials=family==="connections",write=request.method==="POST",publish=write&&(credentials?parts[2]==="commands":op==="publish"),platform=family==="platform-prices";
+ const provider=write&&["managed-channels","platform-channels"].includes(family)&&parts.length===3&&/^uc-[a-f0-9-]{36}$/.test(op)&&["configuration-check","model-directory"].includes(parts[2]);
  const managed=family==="managed-channels"?managedChannelRoute(path,request.method):null;
  const flow=selectionEndpoint(parts,request.method);
  const purposeApproval="/"+family===storeRouteChoiceApprovalPath;
@@ -27,7 +28,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const fxControl=platform&&write&&parts.length===3&&op==="automatic-fx"&&["start","prepare"].includes(parts[2]),uncertain=publish||fxControl||!!flow?.input||!!managed?.input||!!publicSearch?.input;
  const modelQuery=credentials&&write&&parts.length===3&&parts[2]==="model-query"&&routeFact.safeParse(parts[1]).success;
  let output:z.ZodType;
- if(publicSearch)output=publicSearch.output;
+ if(provider)output=providerResult;
+ else if(publicSearch)output=publicSearch.output;
  else if(flow)output=flow.nativeOutput??flow.output;
  else if(!path&&request.method==="GET")output=routeCapabilities;
  else if(managed)output=managed.output;
@@ -55,14 +57,14 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   output=write?bailianSellingPointsGenerationVerificationReceipt:currentBailianSellingPointsGenerationVerification;
  }
  const sellerRead=!!sellerMode&&request.method==="GET", requestedVerification=url.searchParams.get("verificationReference");
- if(url.search.length>512||(credentials||managed||flow||publicSearch)&&!sellerRead&&url.search!==""||request.url.endsWith("?")||request.headers.has("content-encoding"))return routeFailure(400,"INVALID");
+ if(url.search.length>512||(credentials||managed||flow||publicSearch||provider)&&!sellerRead&&url.search!==""||request.url.endsWith("?")||request.headers.has("content-encoding"))return routeFailure(400,"INVALID");
  for(const [k,v] of url.searchParams){
   if(sellerRead){
    if(k!=="verificationReference"||url.searchParams.getAll(k).length!==1||!sellingPointsVerificationReference.safeParse(v).success)return routeFailure(400,"INVALID");
   }else if(op!=="history"||url.searchParams.getAll(k).length!==1||(k==="cursor"?!routeFact.safeParse(v).success:k==="limit"?!/^[1-9][0-9]?$/.test(v)||Number(v)>50:true))return routeFailure(400,"INVALID");
  }
  if(write&&!hasTrustedSameOriginWrite(request))return routeFailure(403,"FORBIDDEN");
- if((modelQuery||write&&(purposeApproval||titleApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
+ if((provider||modelQuery||write&&(purposeApproval||titleApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
  const cookies=(request.headers.get("cookie")??"").split(";").map(v=>v.trim()).filter(v=>v.startsWith(WORKBENCH_COOKIE_NAME+"="));let org="";
  try{if(cookies.length===1)org=decodeURIComponent(cookies[0].slice(WORKBENCH_COOKIE_NAME.length+1))}catch{}
  if(!routeFact.safeParse(org).success||org!==request.headers.get("X-Expected-Organization-ID"))return routeFailure(409,"ORGANIZATION_CONTEXT_CHANGED");
@@ -71,7 +73,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   const headers=new Headers({Accept:"application/json",Authorization:"Bearer "+token,"X-Requested-Organization-ID":org});let body:string|undefined;
   if(verificationVersion!==null)headers.set(sellingPointsVerificationVersionHeader,verificationVersion);
   if(write){
-   const payload=await readBoundedStrictJSON(request as unknown as Response,16*1024,controller.signal),parsed=(publicSearch?.input??flow?.input??managed?.input??(modelQuery?modelQueryInput:fxControl?z.strictObject({}):credentials?credentialInput:platform?priceInput:routeInput)).safeParse(payload);if(!parsed.success)return routeFailure(400,"INVALID");
+   const payload=await readBoundedStrictJSON(request as unknown as Response,provider?1024:16*1024,controller.signal),parsed=(provider?providerInput:publicSearch?.input??flow?.input??managed?.input??(modelQuery?modelQueryInput:fxControl?z.strictObject({}):credentials?credentialInput:platform?priceInput:routeInput)).safeParse(payload);if(!parsed.success)return routeFailure(400,"INVALID");
    if(publish||managed?.input||flow?.input||publicSearch?.input){const key=request.headers.get("Idempotency-Key");if(!routeFact.safeParse(key).success)return routeFailure(400,"INVALID");headers.set("Idempotency-Key",key!)}
    body=JSON.stringify(parsed.data);headers.set("Content-Type","application/json");
   }else if(!(await hasEmptyBody(request,controller.signal)))return routeFailure(400,"INVALID");
@@ -79,7 +81,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   const response=await fetch(origin+(publicSearch?.path??"/api/v1/model-route-pricing"+path)+url.search,{method:request.method,headers,body,signal:controller.signal,cache:"no-store",redirect:"manual"});
   if(sellerRead&&!requestedVerification&&response.status===404)return routeFailure(404,"NOT_FOUND");
 
-  const payload=await readBoundedStrictJSON(response,modelQuery?16*1024:512*1024,controller.signal);controller.signal.throwIfAborted();
+  const payload=await readBoundedStrictJSON(response,provider?256*1024:modelQuery?16*1024:512*1024,controller.signal);controller.signal.throwIfAborted();
   if(response.status!==200){
    // The shared Workbench middleware uses four fields, unlike this module's
    // {code} failures. Reuse its existing envelope and code/status validation;
@@ -91,6 +93,12 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    return routeFailure(response.status>=400&&response.status<600?response.status:502,uncertain&&(response.status>=500||!code)?"OUTCOME_UNKNOWN":code??"UNAVAILABLE")
   }
   const parsed=output.parse(payload) as Record<string,unknown>;
+  if(provider){
+   const sent=providerInput.parse(JSON.parse(body!)),reply=providerResult.parse(parsed);
+   if(reply.organizationId!==org||reply.actorId!==userId||reply.memberId!==sent.expectedMemberId||reply.expectedRevision!==sent.expectedRevision||reply.connectionId!==op||
+    parts[2]==="configuration-check"&&!["configured","metadata-only","mismatch","disabled","missing-key"].includes(reply.result.status))throw new Error();
+   return Response.json(reply,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
+  }
   if(publicSearch){
    if(parsed.organizationId!==org||parsed.actorId!==userId)throw new Error();
    if(body&&parsed.memberId!==JSON.parse(body).expectedMemberId)throw new Error();

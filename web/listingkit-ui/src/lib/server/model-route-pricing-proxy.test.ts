@@ -407,3 +407,22 @@ it("binds a model choice receipt to its purpose and reference",async()=>{
  fetch.mockResolvedValueOnce(Response.json(receipt));
  expect((await submit(input)).status).toBe(200);
 });
+
+it.each(["managed-channels","platform-channels"])("restricts %s provider reads to the same session, member and saved connection",async family=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/"+family+"/"+connectionId+"/model-directory";
+ const input={expectedMemberId:"member",expectedRevision:"3"};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=(extra={},headers={})=>proxyModelRoutePricing(request({...input,...extra},headers,path),"token","maintainer");
+ expect((await read({apiKey:"no"})).status).toBe(400);
+ expect((await read({},{Origin:"https://untrusted.test"})).status).toBe(403);
+ expect((await read({},{purpose:"prefetch"})).status).toBe(403);
+ expect(fetch).not.toHaveBeenCalled();
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:"member",connectionId,expectedRevision:"3",
+  result:{status:"listed",models:["Model.A","Model.a"],checkedAt:new Date().toISOString()}};
+ for(const bad of [{...reply,memberId:"other"},{...reply,expectedRevision:"4"},{...reply,result:{...reply.result,models:["<unsafe>"]}}]){
+  fetch.mockResolvedValueOnce(Response.json(bad));expect((await read()).ok).toBe(false);
+ }
+ fetch.mockResolvedValueOnce(Response.json(reply));expect(await (await read()).json()).toEqual(reply);
+ expect(fetch).toHaveBeenCalledTimes(4);
+ expect(new Headers(fetch.mock.calls[3][1].headers).has("Idempotency-Key")).toBe(false);
+});

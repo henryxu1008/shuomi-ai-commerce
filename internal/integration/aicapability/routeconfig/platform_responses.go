@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -254,30 +255,74 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 	if current != input.ExpectedRevision {
 		return d.Payload{}, d.ErrConflict
 	}
-	if err := release.SetTextModel(*input.TextModel, revision); err != nil {
-		return d.Payload{}, err
-	}
 	i := slices.IndexFunc(release.TextModels, func(row d.PlatformTextModel) bool { return row.Model == input.TextModel.Model })
+	if input.ModelAction == "register" && i >= 0 || input.ModelAction != "register" && i < 0 {
+		return d.Payload{}, d.ErrConflict
+	}
+	var before d.PlatformTextModel
+	if i >= 0 {
+		before = release.TextModels[i]
+	}
+	if input.ModelAction == "configure" {
+		meta, err := s.Catalog.Managed.Metadata.Metadata(ctx, credential.PlatformOwner, connection)
+		if err != nil {
+			return d.Payload{}, d.ErrUnavailable
+		}
+		evidence, ok := s.textModelEvidence(ctx, template, connection, meta.Reference, input.TextModel.Model, meta.BaseURL, release.TextModels[i].PriceID)
+		if !ok || !evidence.supportsProfile(input.CapabilityProfile) || template == credential.BailianResponsesTemplate && input.CapabilityProfile == "project-selling-points" && evidence.verifiedShortTaskPriceVersion == "" {
+			return d.Payload{}, d.ErrNeedsConfiguration
+		}
+		switch input.CapabilityProfile {
+		case "product-planning":
+			if release.TextModels[i].ProductPlanningContract != "" {
+				return d.Payload{}, d.ErrConflict
+			}
+			release.TextModels[i].ProductPlanningContract = evidence.ProductPlanningContract
+		case "project-selling-points":
+			if release.TextModels[i].ProjectSellingPointsContract != "" {
+				return d.Payload{}, d.ErrConflict
+			}
+			release.TextModels[i].ProjectSellingPointsContract = evidence.ProjectSellingPointsContract
+		}
+		release.TextModels[i].Version, release.TextModels[i].PublicationVersion = revision, revision
+	} else {
+		if err := release.SetTextModel(*input.TextModel, revision); err != nil {
+			return d.Payload{}, err
+		}
+		if i < 0 {
+			i = len(release.TextModels) - 1
+		}
+	}
 	model := release.TextModels[i]
 	for _, org := range model.Organizations {
-		resolved, err := s.resolveTextModel(ctx, org, connection, model)
+		// Revocation must remain possible even if a proof has expired. Only new grants
+		// or execution changes require the affected organization's current evidence.
+		if before.Version == model.Version && len(model.Organizations) < len(before.Organizations) && slices.Contains(before.Organizations, org) {
+			continue
+		}
+		resolved, err := s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{})
 		if err != nil {
 			return d.Payload{}, err
 		}
-		if model.ProductPlanningContract != resolved.productPlanningContract && resolved.productPlanningContract != "" ||
-			model.ProjectSellingPointsContract != resolved.projectSellingPointsContract && resolved.projectSellingPointsContract != "" {
-			model.ProductPlanningContract = resolved.productPlanningContract
-			model.ProjectSellingPointsContract = resolved.projectSellingPointsContract
-			model.Version, model.PublicationVersion = revision, revision
-			release.TextModels[i] = model
-			resolved, err = s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{}, false)
-			if err != nil {
-				return d.Payload{}, err
-			}
+		if model.ProjectSellingPointsContract != "" && !resolved.projectSellingPointsReady {
+			return d.Payload{}, d.ErrNeedsConfiguration
 		}
 		qualified, err := s.Catalog.qualifyDefinitions(ctx, org, d.ModelCategoryText, model.Reference(connection), resolved)
 		if err != nil {
 			return d.Payload{}, err
+		}
+		if model.ProjectSellingPointsContract != "" || model.ProductPlanningContract != "" {
+			for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision} {
+				if op == aicapability.OperationProductContentDecision && model.ProjectSellingPointsContract == "" {
+					continue
+				}
+				if _, ok := qualified.TextProfiles[string(op)]; !ok {
+					return d.Payload{}, d.ErrNeedsConfiguration
+				}
+				if capacity := qualified.TextCapacities[string(op)]; capacity != (aicapability.TextCapacityEvidence{}) && (!capacity.CurrentAt(time.Now()) || !capacity.MatchesProfile(qualified.TextProfiles[string(op)])) {
+					return d.Payload{}, d.ErrNeedsConfiguration
+				}
+			}
 		}
 		if !qualified.Ready {
 			return d.Payload{}, d.ErrNeedsConfiguration
@@ -352,10 +397,10 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 }
 
 func (s *PlatformChannels) resolveTextModel(ctx context.Context, org, connection string, model d.PlatformTextModel) (modelDefinitions, error) {
-	return s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{}, true)
+	return s.resolveTextModelForScope(ctx, org, connection, model, d.Scope{})
 }
 
-func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, connection string, model d.PlatformTextModel, optionalScope d.Scope, publishing bool) (modelDefinitions, error) {
+func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, connection string, model d.PlatformTextModel, optionalScope d.Scope) (modelDefinitions, error) {
 	result := modelDefinitions{owner: credential.PlatformOwner, billingMode: aicapability.ModelPlatformPoints,
 		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model, optionalScope: optionalScope}
 	managed := s.Catalog.Managed
@@ -395,9 +440,6 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 	}
 	if optionalScope == (d.Scope{}) {
 		result.productPlanningContract = model.ProductPlanningContract
-		if publishing && result.productPlanningContract == "" {
-			result.productPlanningContract = evidence.ProductPlanningContract
-		}
 		if result.productPlanningContract != "" && result.productPlanningContract != evidence.ProductPlanningContract {
 			return result, nil
 		}
@@ -411,9 +453,6 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		hasExecution := slices.Contains(scopes, d.Scope{OrganizationID: org, Capability: string(aicapability.OperationProductContentDecision)})
 		sellingPointsEvidence := hasPlanning && hasExecution && evidence.ProjectSellingPointsContract == aicapability.ProjectSellingPointsContractVersion &&
 			(adapter != governed.AdapterBailianResponses || result.verifiedShortTaskPriceVersion != "")
-		if publishing && result.projectSellingPointsContract == "" && sellingPointsEvidence {
-			result.projectSellingPointsContract = evidence.ProjectSellingPointsContract
-		}
 		result.projectSellingPointsReady = sellingPointsEvidence && result.projectSellingPointsContract == evidence.ProjectSellingPointsContract
 	}
 	required := aicapability.OperationAIWorkbenchChatPlan
@@ -540,4 +579,17 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		result.reason = ""
 	}
 	return result, nil
+}
+
+func (e PlatformTextEvidence) supportsProfile(profile string) bool {
+	if !slices.Contains(e.Purposes, aicapability.OperationAIWorkbenchChatPlan) || e.textCapacity != (aicapability.TextCapacityEvidence{}) && !e.textCapacity.CurrentAt(time.Now()) {
+		return false
+	}
+	switch profile {
+	case "product-planning":
+		return e.ProductPlanningContract == aicapability.ProductPlanningSchemaVersion
+	case "project-selling-points":
+		return e.ProjectSellingPointsContract == aicapability.ProjectSellingPointsContractVersion && slices.Contains(e.Purposes, aicapability.OperationProductContentDecision)
+	}
+	return false
 }

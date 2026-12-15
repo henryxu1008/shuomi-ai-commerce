@@ -380,7 +380,7 @@ it("publishes and links a text price, then keeps the enterprise selection throug
  const user=userEvent.setup();
  await user.click(await screen.findByRole("button",{name:"添加型号"}));
  await user.click(screen.getByRole("button",{name:"百炼试用"}));
- await user.click(screen.getByRole("button",{name:"保存"}));
+ await user.click(screen.getByRole("button",{name:"添加为草稿"}));
  expect(submitted).toHaveBeenNthCalledWith(1,expect.objectContaining({expectedRevision:"NONE",
   textModel:{model:"qwen4-max",priceId:"",organizations:[]}}));
  await user.click(await screen.findByRole("button",{name:"补参考价"}));

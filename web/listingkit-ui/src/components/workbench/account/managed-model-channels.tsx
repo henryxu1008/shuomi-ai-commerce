@@ -9,6 +9,7 @@ import {channelTemplate,openAIQueryModel,type ManagedConnection} from "@/lib/con
 import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,grsaiChinaImageURL,managedChannelPath,managedChannelPending,managedChannels,renameChannel,renameChannelReceipt,type ManagedChannelPending,type ManagedChannelReceipt} from "@/lib/contracts/managed-model-channels";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
+import {ProviderTools} from "./provider-models";
 import {ChannelModelQuery} from "./channel-model-query";
 import styles from "./model-route-pricing.module.css";
 
@@ -132,6 +133,11 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
       <Button variant="outline" disabled={locked} onClick={()=>open("replace",selectedChannel)}>更换服务地址</Button>
      </>}
     </div>
+    <ProviderTools scope={scope} member={testMemberId??""} connection={selectedChannel} operations={query.data?.providerOperations}
+     disabled={locked} registered={selectedChannel.models.map(model=>model.model)}
+     onPick={!activeBinding&&query.data?.canAttach&&selectedChannel.enabled&&selectedChannel.keyPresent&&query.data.bindingTemplates.includes(selectedChannel.registration!.template)?
+      ()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId):undefined}/>
+    {!isProductImageChannel(selectedChannel.registration?.template)&&<p>固定能力 · Chat Completions · 文本输入与文本输出。当前没有已开放的推理测试。</p>}
     {activeBinding?<div className={styles.history}>
      <h3>已关联文本模型</h3><p>{openAIQueryModel}</p>
      {query.data?.bindingReadiness&&((query.data.bindingReadiness.find(r=>r.bindingId===activeBinding.bindingId)?.ready&&selectedChannel.enabled)
@@ -152,7 +158,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
      <h3>尚未关联模型</h3>
      {query.data?.canAttach&&selectedChannel.enabled&&(query.data.bindingTemplates.includes(selectedChannel.registration!.template)?<>
       <p>可关联文本型号 {openAIQueryModel}。符合选用条件后，可在企业模型中切换。</p>
-      <Button disabled={locked} onClick={()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId)}>关联文本模型</Button>
+      <Button disabled={locked||!selectedChannel.keyPresent} onClick={()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId)}>关联文本模型</Button>
      </>:<p>这个渠道暂时无法覆盖企业已开启的文本用途。你可以保留渠道与 Key。</p>)}
     </div>}
     {isProductImageChannel(selectedChannel.registration?.template)?null:selectedChannel.registration?.template==="openai-compatible-mini-v1"?<p>此渠道暂不支持资料查询。</p>:
