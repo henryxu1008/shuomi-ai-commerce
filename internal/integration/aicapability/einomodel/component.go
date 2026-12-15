@@ -212,7 +212,6 @@ type ObservedUsage struct {
 
 type GuardedClient struct {
 	addressBlocked                 atomic.Bool
-	decisionRejected               atomic.Bool
 	Client                         *http.Client
 	cfg                            GuardConfig
 	endpoint                       *url.URL
@@ -545,11 +544,6 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	diagnostic.set("response_bytes", len(raw))
 	diagnostic.emit(req.Context(), "response", "response_received")
 	g.observeOpenAIParameterRejection(req, body, response, raw)
-	if g.cfg.AdapterPolicyVersion == OwnedDecisionPolicy && !validDecisionCompletion(raw) {
-		// The SDK may discard a refusal paired with nonempty content. Keep
-		// observing usage below, but never accept the accompanying action.
-		g.decisionRejected.Store(true)
-	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		usage := observeUsage(raw, g.cfg.Adapter)
 		if g.cfg.nativeProductContentDigest != nil {
@@ -635,18 +629,14 @@ func (g *GuardedClient) matchesWire(req *http.Request, body []byte) bool {
 }
 
 func officialMiniPolicy(policy string) bool {
-	return policy == OpenAIMiniTextAdapterPolicy || policy == OwnedDecisionPolicy
+	return policy == OpenAIMiniTextAdapterPolicy
 }
 
 func (cfg GuardConfig) validDecisionFormat() bool {
 	if cfg.plainMessages != nil || cfg.decisionFormat == aicapability.PlainReplyFormat {
 		return len(cfg.plainMessages) >= 2 && cfg.operation == aicapability.OperationAIWorkbenchChatPlan && cfg.decisionFormat == aicapability.PlainReplyFormat && cfg.UsageOnly && cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy
 	}
-	if cfg.AdapterPolicyVersion != OwnedDecisionPolicy {
-		return cfg.decisionFormat == ""
-	}
-	_, ok := matchDecision(cfg.operation, cfg.decisionFormat)
-	return cfg.UsageOnly && ok
+	return cfg.decisionFormat == ""
 }
 
 func validWire(raw []byte, cfg GuardConfig) bool {
@@ -824,7 +814,7 @@ func generateMessages(ctx context.Context, component model.BaseChatModel, messag
 		diagnostic.emit(ctx, "usage", "usage_missing_or_invalid")
 		return output, ErrUsageUnknown
 	}
-	if guard.decisionRejected.Load() || message == nil || message.Role != schema.Assistant || message.ResponseMeta == nil ||
+	if message == nil || message.Role != schema.Assistant || message.ResponseMeta == nil ||
 		message.ResponseMeta.Usage == nil || message.ResponseMeta.Usage.PromptTokens != usage.PromptTokens ||
 		message.ResponseMeta.Usage.CompletionTokens != usage.CompletionTokens ||
 		message.ResponseMeta.Usage.TotalTokens != usage.TotalTokens ||

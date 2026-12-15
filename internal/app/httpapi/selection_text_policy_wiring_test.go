@@ -217,33 +217,3 @@ func TestResearchAndSelectionShareCategoryAndFrozenOfficialPrice(t *testing.T) {
 		require.ErrorIs(t, err, governed.ErrNotDispatched, "a missing shared category must remain unavailable")
 	}
 }
-
-func TestRestrictedDecisionCatalogAndConsumers(t *testing.T) {
-	parent, _, _, _ := selectionTextWiringFixture(t)
-	parent.config.ContentOnly = true
-	parent.config.ContentImageConfigurationOnly = true
-	for _, enabled := range []bool{false, true} {
-		parent.config.OwnedResearchSelection = enabled
-		catalog := productAgentCatalog{contentImageOnly: true, ownedResearchSelection: enabled}
-		entries, err := catalog.ReadCatalog(context.Background())
-		require.NoError(t, err)
-		want := []string{agentconfig.ContentAgentID, agentconfig.ImageAgentID}
-		if enabled {
-			want = append(want, agentconfig.SelectionAgentID, agentconfig.ResearchAgentID)
-		}
-		var got []string
-		for _, entry := range entries {
-			got = append(got, entry.Definition.ID)
-		}
-		require.ElementsMatch(t, want, got)
-		for _, research := range []bool{false, true} {
-			model, profile := buildSelectionTextConsumer(t, parent, research)
-			require.Equal(t, enabled, model != nil)
-			require.Equal(t, enabled, profile != nil)
-			if enabled {
-				_, err = profile(context.Background(), "other")
-				require.Error(t, err)
-			}
-		}
-	}
-}

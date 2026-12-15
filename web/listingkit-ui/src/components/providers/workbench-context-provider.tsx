@@ -41,7 +41,6 @@ type WorkbenchContextValue = {
  projectCenterAvailable:boolean;
  projectExecutionAvailable?:boolean;
  marketResearchAvailable?:boolean;
- dataServicesAvailable?:boolean;
   storeObservationsAvailable: boolean;
   operationsCockpitAvailable: boolean;
   aiWorkbenchPlanningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE";
@@ -75,9 +74,7 @@ type WorkbenchContextValue = {
 
 const WorkbenchContextState = createContext<WorkbenchContextValue | null>(null);
 
-export function WorkbenchContextProvider({
-  children, dataServicesAvailable = false,
-}: PropsWithChildren<{ dataServicesAvailable?: boolean }>) {
+export function WorkbenchContextProvider({ children }: PropsWithChildren) {
   const queryClient = useQueryClient();
   const [blockingError, setBlockingError] =
     useState<WorkbenchContextError | null>(null);
@@ -246,7 +243,6 @@ export function WorkbenchContextProvider({
  projectCenterAvailable:currentContext?.projectCenterAvailable===true,
  projectExecutionAvailable:currentContext?.projectExecutionAvailable===true,
  marketResearchAvailable:currentContext?.marketResearchAvailable===true,
-      dataServicesAvailable,
       storeObservationsAvailable: currentContext?.storeObservationsAvailable === true,
       operationsCockpitAvailable: currentContext?.operationsCockpitAvailable === true,
       aiWorkbenchPlanningReadiness: currentContext?.aiWorkbenchPlanningReadiness ?? "UNAVAILABLE",
@@ -283,7 +279,6 @@ export function WorkbenchContextProvider({
       blockingError,
       contextQuery,
       currentContext,
-      dataServicesAvailable,
       effectiveOrganization,
       queryError,
       switchMutation,

@@ -4,7 +4,6 @@ import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {webcrypto} from "node:crypto";
 import {ResearchAnalysisFlow} from "./research-analysis-flow";
 import {ResearchPanel} from "./research-panel";
-import {ConfigurationError} from "@/lib/api/agent-configuration";
 import {MarketAPIError} from "@/lib/api/supply-market";
 import type {ResearchCandidate} from "@/lib/contracts/market-research";
 import {readResearchSample} from "@/lib/workbench/research-sample";
@@ -16,11 +15,11 @@ vi.mock("@/lib/api/agent-configuration",async original=>({...await original<obje
 const project="11111111-1111-4111-8111-111111111111",key="22222222-2222-4222-8222-222222222222",other="33333333-3333-4333-8333-333333333333",hash="a".repeat(64);
 const selected=[key,other].map<ResearchCandidate>(id=>({id,revision:1,state:"TO_RESEARCH",selectedLinkId:id,evidenceDigest:hash,evidence:[],history:[],observation:{title:"Saved sample",site:"us",asin:"B000123456",batchId:project,sourceUrl:"https://www.amazon.com/dp/B000123456",capturedAt:"2026-11-02T00:00:00Z",parserVersion:"amazon-v1",missing:[],query:{mode:"keyword",keyword:"sample",asinCount:0,limit:2,fields:["title"]},ref:{selection:{itemId:id,revision:1,publicationId:id,version:"1"},source:{kind:"amazon_data",productKey:id,publicationId:id,operationId:id,version:"1"},jobId:id,checksum:hash},item:{id,batchId:project,revision:1,createdAt:"2026-11-02T00:00:00Z",source:{kind:"amazon_data",productKey:id,publicationId:id,operationId:id,version:"1"}}}}));
 const facts={version:"market-research-inspection-v1",projectId:project,candidates:selected.map((c,n)=>({ref:{ItemID:c.id,ItemRevision:"1",ProductKey:c.id,PublicationID:c.id,CatalogVersion:"1"},research:{CandidateID:c.id,CandidateRevision:"1",SelectedLinkID:c.id,EvidenceDigest:hash},observation:{site:"us",asin:"B000123456",capturedAt:"2026-11-02T00:00:00Z",parserVersion:"amazon-v1",checksum:hash,query:{mode:"keyword",keyword:"sample",asinCount:0,limit:2,fields:["title"]}},facts:[{id:"fact:"+(n?"b":"a").repeat(64),path:"title",value:n?"Sample B":"Sample A"}],missing:["sales","landed_cost"],warnings:[]})),summary:{selected:2,unpriced:2,prices:[]}};
-const prepared={billingMode:"platform_points",contextId:project,requestKey:key,configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:key,Digest:hash},modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:key,Digest:hash},modeRevision:"0",maximumTokens:10000,maximumCostMicros:1000000,maximumCallCostMicros:500000,referencePriceVersion:"reference-v1",currency:"CNY"};
-const result={billingMode:"platform_points",runId:other,contextId:project,requestKey:key,phase:"human_review_required",revision:"4",configurationSnapshotRef:prepared.configurationSnapshotRef,modeSnapshotRef:prepared.modeSnapshotRef,modeRevision:"0",executionMode:"default",goalSummary:"Saved goal",validated:true,inspection:facts,proposal:{overview:"Saved advisory overview",overviewEvidenceIds:[facts.candidates[0].facts[0].id],assessments:[{candidateId:key,recommendation:"RESEARCH_MORE",advice:"Verify complete costs",evidenceIds:[facts.candidates[0].facts[0].id]}]},unresolved:[],tokens:60,costMicros:30,currency:"CNY",usageStatus:"observed"};
+const prepared={contextId:project,requestKey:key,configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:key,Digest:hash},modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:key,Digest:hash},modeRevision:"0",maximumTokens:10000,maximumCostMicros:1000000,maximumCallCostMicros:500000,referencePriceVersion:"reference-v1",currency:"CNY"};
+const result={runId:other,contextId:project,requestKey:key,phase:"human_review_required",revision:"4",configurationSnapshotRef:prepared.configurationSnapshotRef,modeSnapshotRef:prepared.modeSnapshotRef,modeRevision:"0",executionMode:"default",goalSummary:"Saved goal",validated:true,inspection:facts,proposal:{overview:"Saved advisory overview",overviewEvidenceIds:[facts.candidates[0].facts[0].id],assessments:[{candidateId:key,recommendation:"RESEARCH_MORE",advice:"Verify complete costs",evidenceIds:[facts.candidates[0].facts[0].id]}]},unresolved:[],tokens:60,costMicros:30,currency:"CNY",usageStatus:"observed"};
 let queries:QueryClient;
 function open(items=selected,view:"research"|"selection"="selection"){queries=new QueryClient({defaultOptions:{queries:{retry:false}}});return render(<QueryClientProvider client={queries}><ResearchAnalysisFlow scope={{userId:"user",organizationId:"org"}} projectId={project} selected={items} archived={false} view={view}/></QueryClientProvider>);}
-beforeEach(()=>{localStorage.clear();for(const f of [mock.inspect,mock.prepare,mock.execute,mock.preparation,mock.run,mock.recent,mock.config])f.mockReset();mock.config.mockImplementation(async(_s,path)=>path.startsWith("execution-modes")?{mode:"default",revision:"0"}:{agent:{activation:"ENABLED"},canUse:true,canReadRuns:true,capabilities:[{id:"text.generate",readiness:"AVAILABLE"}]});mock.inspect.mockResolvedValue(facts);mock.prepare.mockImplementation(async(_s,intent)=>({...prepared,requestKey:intent.key,input:intent.body}));mock.preparation.mockImplementation(async(_s,_p,k)=>({...prepared,requestKey:k,input:mock.prepare.mock.calls[0]?.[1].body}));mock.run.mockRejectedValue(new MarketAPIError("NOT_FOUND",404,true));mock.recent.mockResolvedValue({items:[],nextCursor:""});mock.execute.mockImplementation(async(_s,intent)=>({...result,requestKey:intent.key}));});
+beforeEach(()=>{localStorage.clear();for(const f of [mock.inspect,mock.prepare,mock.execute,mock.preparation,mock.run,mock.recent,mock.config])f.mockReset();mock.config.mockImplementation(async(_s,path)=>path.startsWith("execution-modes")?{mode:"default",revision:"0"}:{agent:{activation:"ENABLED"},canUse:true,canReadRuns:true,capabilities:[{id:"text.generate",readiness:"AVAILABLE"}]});mock.inspect.mockResolvedValue(facts);mock.prepare.mockImplementation(async(_s,intent)=>({...prepared,requestKey:intent.key}));mock.preparation.mockResolvedValue(prepared);mock.run.mockRejectedValue(new MarketAPIError("NOT_FOUND",404,true));mock.recent.mockResolvedValue({items:[],nextCursor:""});mock.execute.mockImplementation(async(_s,intent)=>({...result,requestKey:intent.key}));});
 afterEach(()=>{cleanup();queries?.clear();localStorage.clear();vi.unstubAllGlobals();});
 async function prepare(){fireEvent.click(screen.getByRole("button",{name:"查看所选商品比较"}));await waitFor(()=>expect(screen.getByRole("button",{name:"准备AI分析"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"准备AI分析"}));}
 
@@ -96,7 +95,7 @@ it("keeps unreadable preparation uncertainty and verifies the original receipt w
  mock.prepare.mockRejectedValue(new MarketAPIError("PERMISSION_DENIED",403,true));open();await prepare();await screen.findByRole("heading",{name:"查询本次分析结果"});const intent=mock.prepare.mock.calls[0][1];mock.preparation.mockRejectedValueOnce(new MarketAPIError("PERMISSION_DENIED",403,true));
  fireEvent.click(screen.getByRole("button",{name:"查询本次分析结果"}));await waitFor(()=>expect(mock.preparation).toHaveBeenCalledOnce());expect(mock.preparation.mock.calls[0][2]).toBe(intent.key);expect(mock.prepare).toHaveBeenCalledOnce();expect(screen.queryByRole("button",{name:"准备AI分析"})).toBeNull();
  expect(screen.queryByRole("button",{name:"取消本次准备并重新选择"})).toBeNull();
- mock.preparation.mockResolvedValue({...prepared,requestKey:intent.key,input:intent.body});fireEvent.click(screen.getByRole("button",{name:"查询本次分析结果"}));await screen.findByRole("heading",{name:"确认本次AI分析"});expect(mock.prepare).toHaveBeenCalledOnce();expect(mock.execute).not.toHaveBeenCalled();
+ mock.preparation.mockResolvedValue({...prepared,requestKey:intent.key});fireEvent.click(screen.getByRole("button",{name:"查询本次分析结果"}));await screen.findByRole("heading",{name:"确认本次AI分析"});expect(mock.prepare).toHaveBeenCalledOnce();expect(mock.execute).not.toHaveBeenCalled();
 });
 it("invalidates an old no-receipt proof when a new lookup cannot establish absence",async()=>{
  mock.prepare.mockRejectedValue(new MarketAPIError("CONFLICT",409,false));open();await prepare();await screen.findByRole("heading",{name:"查询本次分析结果"});
@@ -115,7 +114,7 @@ it("releases a rejected preparation only after original-key lookup proves no rec
  const intent=mock.prepare.mock.calls[0][1];expect(screen.queryByRole("button",{name:"取消本次准备并重新选择"})).toBeNull();
  mock.preparation.mockRejectedValue(new MarketAPIError("NOT_FOUND",404,false));fireEvent.click(screen.getByRole("button",{name:"查询本次分析结果"}));
  fireEvent.click(await screen.findByRole("button",{name:"取消本次准备并重新选择"}));expect(mock.preparation.mock.calls[0][2]).toBe(intent.key);expect(mock.execute).not.toHaveBeenCalled();
- expect(await screen.findByRole("button",{name:"准备AI分析"})).toBeDisabled();mock.prepare.mockImplementation(async(_s,next)=>({...prepared,requestKey:next.key,input:next.body}));
+ expect(await screen.findByRole("button",{name:"准备AI分析"})).toBeDisabled();mock.prepare.mockImplementation(async(_s,next)=>({...prepared,requestKey:next.key}));
  await prepare();await screen.findByRole("heading",{name:"确认本次AI分析"});expect(mock.prepare.mock.calls[1][1].key).not.toBe(intent.key);expect(mock.execute).not.toHaveBeenCalled();
 });
 it("releases only a fresh start whose original response proves it did not claim a run",async()=>{
@@ -227,7 +226,7 @@ async function openIncompletePage(view:"research"|"selection"="research") {
 }
 
 it("compares the two readable originals through the existing endpoint when the other 48 time out",async()=>{
-  const fetcher = vi.fn<(path:string,init:RequestInit)=>Promise<Response>>(async () => Response.json(sampleInspection));
+  const fetcher = vi.fn(async (_path:string,_init:RequestInit) => Response.json(sampleInspection));
   vi.stubGlobal("fetch",fetcher);
   const comparison = await openIncompletePage("selection");
   expect(screen.getByText("部分商品资料暂时无法确认，请刷新后再查看。")).toBeVisible();
@@ -279,101 +278,4 @@ it.each(["version","digest"] as const)("rejects a successful response with the w
   expect(screen.queryByText("本次比较 2 件")).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledOnce();
-});
-
-it("keeps confirmed owned usage separate from the unresolved second call",async()=>{
- const owned=JSON.parse(JSON.stringify({...prepared,billingMode:"usage_only",referencePriceVersion:undefined,maximumCostMicros:undefined,maximumCallCostMicros:undefined,currency:undefined}));
- mock.prepare.mockImplementation(async(_s,intent)=>({...owned,requestKey:intent.key,input:intent.body}));
- mock.execute.mockImplementation(async(_s,intent)=>({...result,requestKey:intent.key,billingMode:"usage_only",currency:undefined,costMicros:undefined,tokens:30,phase:"stopped",validated:false,proposal:undefined,usageStatus:"pending"}));
- open();
- await prepare();
- await screen.findByText(/不消耗硕米 AI 点数/);
- expect(screen.queryByText(/费用估算上限/)).toBeNull();
- expect(mock.execute).not.toHaveBeenCalled();
- await waitFor(()=>expect(screen.getByRole("button",{name:"确认生成AI建议"})).toBeEnabled());
- fireEvent.click(screen.getByRole("button",{name:"确认生成AI建议"}));
- await screen.findByText(/已确认 30 tokens。仍有用量待核实/);
- expect(screen.getByRole("button",{name:"分析另一组商品"})).toBeDisabled();
- expect(mock.execute).toHaveBeenCalledOnce();
-});
-
-it("keeps authorized project history readable with the agent absent from the catalog",async()=>{
- mock.config.mockRejectedValue(new ConfigurationError("NOT_FOUND",404));
- mock.recent.mockResolvedValue({items:[{runId:other,requestKey:key,phase:"human_review_required",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
- mock.run.mockResolvedValue(result);
- open();
- fireEvent.click(await screen.findByRole("button",{name:/查看建议/}));
- await screen.findByText("Saved advisory overview");
- expect(screen.getByRole("button",{name:"准备AI分析"})).toBeDisabled();
- expect(mock.prepare).not.toHaveBeenCalled();
- expect(mock.execute).not.toHaveBeenCalled();
-});
-
-it("uses the server's frozen goal and candidates on reopen and keeps unrelated history accessible",async()=>{
- open();await prepare();await screen.findByRole("heading",{name:"确认本次AI分析"});
- const original=mock.prepare.mock.calls[0][1];
- cleanup();
- const storageKey=Object.keys(localStorage).find(k=>k.includes("research-analysis")&&k.includes("prepared"))!;
- const cache=JSON.parse(localStorage.getItem(storageKey)!);
- cache.input={...original.body,goalSummary:"缓存中的其他目标",candidates:original.body.candidates.map((c:{linkId:string})=>({...c,linkId:project}))};
- localStorage.setItem(storageKey,JSON.stringify(cache));
- mock.preparation.mockResolvedValue({...prepared,requestKey:original.key,input:original.body});
- open();
- await screen.findByRole("heading",{name:"确认本次AI分析"});
- expect(screen.queryByText("缓存中的其他目标")).toBeNull();
- expect(screen.getByText(original.body.goalSummary)).toBeTruthy();
- expect(mock.prepare).toHaveBeenCalledOnce();
- expect(mock.execute).not.toHaveBeenCalled();
- cleanup();
- mock.preparation.mockRejectedValue(new MarketAPIError("PERMISSION_DENIED",403,true));
- mock.recent.mockResolvedValue({items:[{runId:other,requestKey:key,phase:"human_review_required",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
- mock.run.mockResolvedValue(result);
- open();
- await screen.findByText(/暂时无法核实原准备/);
- fireEvent.click(await screen.findByRole("button",{name:/查看建议/}));
- await screen.findByText("Saved advisory overview");
- expect(screen.queryByText(original.body.goalSummary)).toBeNull();
-});
-
-it.each([true,false])("respects resume eligibility for saved project analysis (%s)",async canResume=>{
- mock.recent.mockResolvedValue({items:[{runId:other,requestKey:key,phase:"interrupted",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
- mock.run.mockResolvedValue({...result,phase:"interrupted",validated:false,proposal:undefined,canResume,unresolved:["核对库存"]});
- open();
- fireEvent.click(await screen.findByRole("button",{name:/查看分析进度/}));
- await screen.findByText(/核对库存/);
- expect(!!screen.queryByRole("button",{name:"继续本次分析"})).toBe(canResume);
- expect(!!screen.queryByRole("status",{name:"分析已暂停"})).toBe(!canResume);
- expect(mock.execute).not.toHaveBeenCalled();
-});
-
-it("rechecks a paused project resume before leaving local verification without another send", async () => {
- const paused = {...result,phase:"interrupted",validated:false,proposal:undefined,canResume:false};
- mock.recent.mockResolvedValue({items:[{runId:other,requestKey:key,phase:"interrupted",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
- mock.run.mockResolvedValue({...paused,canResume:true});
- mock.execute.mockRejectedValue(new MarketAPIError("OUTCOME_UNKNOWN",503,true));
- open();
- fireEvent.click(await screen.findByRole("button",{name:/查看分析进度/}));
- fireEvent.click(await screen.findByRole("button",{name:"继续本次分析"}));
- const check = await screen.findByRole("button",{name:"查询本次分析结果"});
- mock.run.mockResolvedValue({...paused,usageStatus:"unknown_reserved"});
- fireEvent.click(check);
- await screen.findByRole("status",{name:"分析已暂停"});
- const leave = () => screen.queryByRole("button",{name:"保留记录并退出核实"});
- expect(leave()).toBeNull();
- expect(screen.getByRole("button",{name:"按原内容重试分析"})).toBeDisabled();
- mock.run.mockResolvedValue(paused);
- fireEvent.click(check);
- await waitFor(()=>expect(leave()).toBeEnabled());
- mock.run.mockResolvedValue({...paused,configurationSnapshotRef:{...prepared.configurationSnapshotRef,Digest:"b".repeat(64)}});
- fireEvent.click(leave()!);
- await waitFor(()=>expect(check).toBeEnabled());
- expect(check).toBeInTheDocument();
- mock.run.mockResolvedValue(paused);
- fireEvent.click(check);
- await waitFor(()=>expect(leave()).toBeEnabled());
- fireEvent.click(leave()!);
- await waitFor(()=>expect(check).not.toBeInTheDocument());
- expect(screen.getByRole("status",{name:"分析已暂停"})).toBeVisible();
- expect(mock.execute).toHaveBeenCalledOnce();
- expect(mock.prepare).not.toHaveBeenCalled();
 });

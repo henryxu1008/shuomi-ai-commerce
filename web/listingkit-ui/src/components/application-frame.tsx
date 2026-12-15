@@ -55,7 +55,7 @@ export function ApplicationFrame({ children, dataServicesAvailable = false, repo
         <div className={consoleTheme}>
           <QueryProvider>
             <ToastProvider>
-              <WorkbenchContextProvider dataServicesAvailable={dataServicesAvailable}>
+              <WorkbenchContextProvider>
                 {/* The shell remounts its frame on route changes. Keep the tab handoff above it. */}
                 <ResearchHandoffProvider>
                   <WorkspaceAppShell supportAvailable={supportAvailable} dataServicesAvailable={dataServicesAvailable} reportCenterAvailable={reportCenterAvailable} toolMarketAvailable={toolMarketAvailable} supplyMarketAvailable={supplyMarketAvailable} productCollectionsAvailable={productCollectionsAvailable} supplyChainAvailable={supplyChainAvailable} supplyPreparationAvailable={supplyPreparationAvailable} supplyCompletionDraftsAvailable={supplyCompletionDraftsAvailable} productAcquisitionAvailable={productAcquisitionAvailable} nativeRunsAvailable={nativeRunsAvailable} productReviewAvailable={productReviewAvailable} ecoservicesAvailable={ecoservicesAvailable} sheinRecordsAvailable={sheinRecordsAvailable} notificationCenterAvailable={notificationCenterAvailable}>{children}</WorkspaceAppShell>

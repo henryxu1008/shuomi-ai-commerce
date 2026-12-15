@@ -26,7 +26,6 @@ type ProductAgentConfig struct {
 	ScriptSandbox                 *skillsandbox.Config               `json:"scriptSandbox,omitempty"`
 	ScriptTrialIdentity           *agent.ExecutionIdentity           `json:"scriptTrialIdentity,omitempty"`
 	Enabled                       bool                               `json:"enabled"`
-	OwnedResearchSelection        bool                               `json:"ownedResearchSelection,omitempty"`
 	ContentImageConfigurationOnly bool                               `json:"contentImageConfigurationOnly,omitempty"`
 	ContentConfigurationOnly      bool                               `json:"contentConfigurationOnly,omitempty"`
 	ContentOnly                   bool                               `json:"contentOnly,omitempty"`
@@ -74,9 +73,6 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 			return errors.New("invalid product image trial configuration")
 		}
 	}
-	if p.OwnedResearchSelection && (!cfg.ProductCollections || cfg.MarketResearch == nil || cfg.ModelRoutePricing == nil || cfg.ModelRoutePricing.Writer == nil || !cfg.channelManagementEnabled()) {
-		return errors.New("invalid owned research and selection configuration")
-	}
 	if p.ContentConfigurationOnly || p.ContentImageConfigurationOnly {
 		chat := cfg.AIWorkbench
 		if !p.Enabled || !p.ContentOnly || chat == nil || !chat.Enabled || chat.ConversationOnly || !chat.ContentTasks ||
@@ -115,7 +111,7 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 			return errors.New("content-title-only requires the prepared Run and Review runtime identities")
 		}
 		if p.AssetDatabase != (DatabaseConfig{}) || len(p.ContentTextPolicies) == 0 || len(p.TextPolicies) != 0 ||
-			len(p.MaterialsTextPolicies) != 0 || !p.OwnedResearchSelection && (len(p.ResearchTextPolicies) != 0 || len(p.SelectionTextPolicies) != 0) || len(p.DiagnosisTextPolicies) != 0 || len(p.ImageAnalysisPolicies) != 0 || len(p.ImagePlanningPolicies) != 0 || len(p.OwnIntakePolicies) != 0 ||
+			len(p.MaterialsTextPolicies) != 0 || len(p.ResearchTextPolicies) != 0 || len(p.SelectionTextPolicies) != 0 || len(p.DiagnosisTextPolicies) != 0 || len(p.ImageAnalysisPolicies) != 0 || len(p.ImagePlanningPolicies) != 0 || len(p.OwnIntakePolicies) != 0 ||
 			p.ContentTitleOnly && cfg.AIWorkbench != nil && (len(cfg.AIWorkbench.PlanningTextPolicies) != 0 || cfg.AIWorkbench.Enabled && !cfg.AIWorkbench.ConversationOnly) {
 			return errors.New("content-title-only requires only content policies and no Asset or Chat execution")
 		}
@@ -165,13 +161,10 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 			return errors.New("script trial organization requires a content policy")
 		}
 	}
-	if p.OwnedResearchSelection && (!p.ContentOnly || !p.ContentImageConfigurationOnly || !governed.OwnedDecisionTemplates(p.AllowedOrganizationIDs, p.ResearchTextPolicies, p.SelectionTextPolicies, p.Tokens)) {
-		return errors.New("invalid owned research and selection configuration")
-	}
 	if p.ContentOnly && p.ContentTitleOnly {
 		return errors.New("contentOnly and contentTitleOnly are mutually exclusive")
 	}
-	if (p.ContentOnly || p.ContentTitleOnly) && (len(p.ContentTextPolicies) == 0 || len(p.TextPolicies)+len(p.MaterialsTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.ImagePlanningPolicies)+len(p.OwnIntakePolicies) != 0 || !p.OwnedResearchSelection && len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies) != 0) {
+	if (p.ContentOnly || p.ContentTitleOnly) && (len(p.ContentTextPolicies) == 0 || len(p.TextPolicies)+len(p.MaterialsTextPolicies)+len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.ImagePlanningPolicies)+len(p.OwnIntakePolicies) != 0) {
 		return errors.New("content-only metadata requires only content policies")
 	}
 	if !p.Limits().Valid() || p.RuntimeSeconds > 120 || p.RuntimeSeconds < 1 || p.Steps > 16 || p.ModelCalls > 8 {
@@ -226,9 +219,6 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 		if p.Steps < 4 || p.ModelCalls < 2 {
 			return errors.New("product research requires at least four steps and two model calls")
 		}
-		if p.OwnedResearchSelection {
-			continue
-		}
 		profile := policy.ShapeProfile()
 		cost, err := profile.MaximumCost()
 		if !seen[org] || profile.PromptVersion != agentconfig.ResearchPromptVersion || profile.OutputSchemaVersion != agentconfig.ResearchActionVersion || profile.Currency != p.Currency || !governed.ValidRouteShape(profile, aicapability.OperationProductResearchDecision) || err != nil || profile.MaximumCompletionTokens > p.Tokens/2 || profile.MaximumPromptTokens > p.Tokens/2-profile.MaximumCompletionTokens || cost > p.CostMicros/2 {
@@ -241,9 +231,6 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 	for org, policy := range p.SelectionTextPolicies {
 		if p.Steps < 4 || p.ModelCalls < 2 {
 			return errors.New("product selection requires at least four steps and two model calls")
-		}
-		if p.OwnedResearchSelection {
-			continue
 		}
 		profile := policy.ShapeProfile()
 		cost, err := profile.MaximumCost()

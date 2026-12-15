@@ -22,9 +22,6 @@ export const inspectSelection = (
     { key: crypto.randomUUID(), body: selectionInputSchema.parse(input) },
     "product-selection",
   );
-export const readSelectionPreparation = (
- scope:ConfigurationScope,context:string,key:string,signal?:AbortSignal
-)=>podRequest(scope,"contexts/"+collectionID.parse(context)+"/preparations/"+collectionID.parse(key),selectionPreparedSchema,signal,undefined,"product-selection");
 export const readSelectionRun = (
   scope: ConfigurationScope,
   context: string,

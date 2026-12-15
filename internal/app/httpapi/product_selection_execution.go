@@ -8,9 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -67,49 +65,6 @@ func (a *productSelectionApplication) inspectInput(ctx context.Context, in selec
 	}
 	return a.inspector.Prepare(authidentity.WithAuthenticatedIdentity(ctx, id), in.ContextID, choices)
 }
-func selectionFrozenInput(s agentconfig.Snapshot) selectionPrepareInput {
-	in := selectionPrepareInput{selectionInput: selectionInput{ContextID: s.Request.Binding.ContextID}, RequestKey: s.Request.Key, ExpectedModeRevision: s.ExpectedModeRevision, GoalSummary: s.Request.GoalSummary}
-	for _, ref := range s.Request.Binding.Selection {
-		if ref.ItemID == "" {
-			break
-		}
-		in.Candidates = append(in.Candidates, selectionChoice{ItemID: ref.ItemID, ExpectedRevision: ref.ItemRevision, OriginalPublicationID: ref.PublicationID, OriginalVersion: ref.CatalogVersion})
-	}
-	return in
-}
-
-func (a *productSelectionApplication) priorPreparation(ctx context.Context, id agent.ExecutionIdentity, contextID, key string) (agentconfig.Snapshot, bool, error) {
-	if a.configuration == nil {
-		return agentconfig.Snapshot{}, false, agent.ErrUnavailable
-	}
-	s, found, err := a.configuration.LoadSelectionPreparationByKey(ctx, agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}, id.MemberID, contextID, key)
-	if err != nil || !found {
-		return agentconfig.Snapshot{}, found, err
-	}
-	if s.AgentVersion != agentconfig.SelectionAgentVersion {
-		return agentconfig.Snapshot{}, true, agent.ErrConflict
-	}
-	current, err := a.inspector.AuthorizeHistory(ctx, s.Request.Binding)
-	if err != nil {
-		return agentconfig.Snapshot{}, true, researchHistoryError(err)
-	}
-	if current != (collection.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID, MemberID: id.MemberID}) {
-		return agentconfig.Snapshot{}, true, agentconfig.ErrForbidden
-	}
-	return s, true, nil
-}
-func (a *productSelectionApplication) readPreparation(ctx context.Context, contextID, key string) (agentconfig.Snapshot, error) {
-	id, err := a.currentIdentity(ctx)
-	if err != nil {
-		return agentconfig.Snapshot{}, err
-	}
-	s, found, err := a.priorPreparation(ctx, id, contextID, key)
-	if err == nil && !found {
-		err = agentconfig.ErrNotFound
-	}
-	return s, err
-}
-
 func (a *productSelectionApplication) prepare(ctx context.Context, in selectionPrepareInput) (agentconfig.Snapshot, error) {
 	if !agentconfig.UUID(in.RequestKey) || !agent.ValidGoalSummary(in.GoalSummary) {
 		return agentconfig.Snapshot{}, agent.ErrInvalid
@@ -117,34 +72,11 @@ func (a *productSelectionApplication) prepare(ctx context.Context, in selectionP
 	if _, e := agentconfig.ParseModeRevision(in.ExpectedModeRevision); e != nil {
 		return agentconfig.Snapshot{}, e
 	}
-	if _, err := in.inputs(); err != nil {
-		return agentconfig.Snapshot{}, err
-	}
-	id, e := a.currentIdentity(ctx)
-	if e != nil {
-		return agentconfig.Snapshot{}, e
-	}
-	prior, found, e := a.priorPreparation(ctx, id, in.ContextID, in.RequestKey)
-	if e != nil {
-		return agentconfig.Snapshot{}, e
-	}
-	if found {
-		original := selectionFrozenInput(prior)
-		choices := slices.Clone(in.Candidates)
-		slices.SortFunc(choices, func(a, b selectionChoice) int { return strings.Compare(a.ItemID, b.ItemID) })
-		if in.GoalSummary != original.GoalSummary || in.ExpectedModeRevision != original.ExpectedModeRevision || !slices.Equal(choices, original.Candidates) {
-			return agentconfig.Snapshot{}, agent.ErrConflict
-		}
-		return prior, nil
-	}
 	binding, _, e := a.inspectInput(ctx, in.selectionInput)
 	if e != nil {
 		return agentconfig.Snapshot{}, e
 	}
-	execution, e := a.currentExecutionIdentity(ctx)
-	if e == nil && execution != id {
-		return agentconfig.Snapshot{}, agentconfig.ErrForbidden
-	}
+	id, e := a.currentExecutionIdentity(ctx)
 	if e != nil {
 		return agentconfig.Snapshot{}, e
 	}
@@ -243,32 +175,17 @@ func (a *productSelectionApplication) start(ctx context.Context, contextID, key 
 	if execution != id || a.runtime == nil {
 		return agent.Record{}, false, agent.ErrUnavailable
 	}
-	// Never claim a stale, unsent intent. The model also rechecks the
-	// route at each dispatch. Existing runs are recovered above.
-	if a.parent != nil && a.parent.config.OwnedResearchSelection {
-		if a.profile == nil {
-			return agent.Record{}, true, agent.ErrUnavailable
-		}
-		current, err := a.profile(ctx, id.OrganizationID)
-		if err != nil {
-			return agent.Record{}, true, agent.ErrUnavailable
-		}
-		if current != frozen.ExecutionModelProfile {
-			return agent.Record{}, true, agentconfig.ErrChanged
-		}
-	}
 	request := frozen.Request
 	request.ConfigurationSnapshotRef = ref
 	ctx = context.WithValue(ctx, selectionExecutionContextKey{}, request)
 	return a.runtime.StartWithClaimAttempt(ctx, request)
 }
 func (a *productSelectionApplication) resume(ctx context.Context, contextID, key string, ref agent.ConfigurationSnapshotRef, revision uint64, feedback string) (agent.Record, bool, error) {
-	run, frozen, e := a.readRun(ctx, contextID, key)
+	run, _, e := a.readRun(ctx, contextID, key)
 	if e != nil {
 		return run, true, e
 	}
-	if run.State.Request.ConfigurationSnapshotRef != ref || a.runtime == nil ||
-		run.State.Phase == agent.Interrupted && !canResumeDecision(run, frozen) {
+	if run.State.Request.ConfigurationSnapshotRef != ref || a.runtime == nil {
 		return run, true, agent.ErrConflict
 	}
 	if _, e = a.currentExecutionIdentity(ctx); e != nil {
@@ -295,7 +212,11 @@ type selectionRunDTO struct {
 	Proposal                 *selection.Proposal            `json:"proposal,omitempty"`
 	Validated                bool                           `json:"validated"`
 	Unresolved               []string                       `json:"unresolved"`
-	decisionUsageDTO
+	Tokens                   int64                          `json:"tokens"`
+	CostMicros               int64                          `json:"costMicros"`
+	Currency                 string                         `json:"currency"`
+	UsageStatus              string                         `json:"usageStatus"`
+	ReferencePriceVersion    string                         `json:"referencePriceVersion,omitempty"`
 }
 
 func (a *productSelectionApplication) projectRun(ctx context.Context, run agent.Record, frozen agentconfig.Snapshot) (selectionRunDTO, error) {
@@ -311,9 +232,13 @@ func (a *productSelectionApplication) projectRun(ctx context.Context, run agent.
 	if frozen.MemberID != id.MemberID || s.Scope != (agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}) {
 		return selectionRunDTO{}, agentconfig.ErrForbidden
 	}
-	out := selectionRunDTO{RunID: s.RunID, ContextID: s.Request.Binding.ContextID, RequestKey: s.Request.Key, Phase: s.Phase, CanResume: canResumeDecision(run, frozen), Revision: strconv.FormatUint(s.Revision, 10), StopReason: s.StopReason, ConfigurationSnapshotRef: s.Request.ConfigurationSnapshotRef, ModeSnapshotRef: mode.Ref(), ExecutionMode: mode.Mode, ModeRevision: mode.Revision, GoalSummary: s.Request.GoalSummary, Unresolved: append([]string{}, s.Unresolved...), decisionUsageDTO: decisionUsage(ctx, a.parent, s, frozen)}
+	out := selectionRunDTO{RunID: s.RunID, ContextID: s.Request.Binding.ContextID, RequestKey: s.Request.Key, Phase: s.Phase, CanResume: s.Phase == agent.Interrupted && s.Request.RuntimeVersion != "", Revision: strconv.FormatUint(s.Revision, 10), StopReason: s.StopReason, ConfigurationSnapshotRef: s.Request.ConfigurationSnapshotRef, ModeSnapshotRef: mode.Ref(), ExecutionMode: mode.Mode, ModeRevision: mode.Revision, GoalSummary: s.Request.GoalSummary, Unresolved: append([]string{}, s.Unresolved...), Tokens: s.Usage.Tokens, CostMicros: s.Usage.CostMicros, Currency: s.Request.Limits.Currency, UsageStatus: "observed"}
+	out.ReferencePriceVersion = frozen.ExecutionModelProfile.OfficialTariff.ReferencePriceVersion()
 	if s.Validation != nil {
 		out.Unresolved = append(out.Unresolved, s.Validation.Unresolved...)
+	}
+	if s.PendingInvocationID != "" || s.Phase == agent.Running || s.StopReason == agent.StopUsageUnknown || s.StopReason == agent.StopModelUnknown || s.StopReason == agent.StopExecutionOutcomeUnknown {
+		out.UsageStatus = "unknown_reserved"
 	}
 	if inspection, proposal, valid := selection.ValidatedResult(s); valid {
 		out.Inspection, out.Proposal, out.Validated = &inspection, &proposal, true

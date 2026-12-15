@@ -32,17 +32,16 @@ type RecentItems struct {
 }
 
 type Handler struct {
-	ModeRepository       agentconfig.ModeRepository
-	ResolveModeSubject   func(context.Context, agentconfig.ModeSubject, bool) (agent.ExecutionIdentity, agentconfig.ResolvedModeSubject, error)
-	Bind                 func(context.Context, string) (context.Context, error)
-	Repository           agentconfig.Repository
-	Catalog              agentconfig.CatalogReader
-	SelectionHistoryOnly bool
-	Authorize            func(context.Context, ...string) (agent.Scope, error)
-	Knowledge            func(context.Context, agent.Scope, string) error
-	Capabilities         func(context.Context, agentconfig.CatalogEntry) []agentconfig.Capability
-	Recent               func(context.Context, agent.Scope, string, string, int) (any, string, error)
-	RunsAvailable        func(context.Context, agentconfig.CatalogEntry) bool
+	ModeRepository     agentconfig.ModeRepository
+	ResolveModeSubject func(context.Context, agentconfig.ModeSubject, bool) (agent.ExecutionIdentity, agentconfig.ResolvedModeSubject, error)
+	Bind               func(context.Context, string) (context.Context, error)
+	Repository         agentconfig.Repository
+	Catalog            agentconfig.CatalogReader
+	Authorize          func(context.Context, ...string) (agent.Scope, error)
+	Knowledge          func(context.Context, agent.Scope, string) error
+	Capabilities       func(context.Context, agentconfig.CatalogEntry) []agentconfig.Capability
+	Recent             func(context.Context, agent.Scope, string, string, int) (any, string, error)
+	RunsAvailable      func(context.Context, agentconfig.CatalogEntry) bool
 }
 type routeModule struct{ h *Handler }
 
@@ -367,10 +366,7 @@ func (h *Handler) serve(c *gin.Context, s spec) {
 			break
 		}
 	}
-	// Disabled selection is absent from catalog and all configuration paths.
-	// Recent still checks AgentUse, LocalAgentWrite and every source via h.Recent.
-	historyOnly := h.SelectionHistoryOnly && s.operation == "recent" && id == agentconfig.SelectionAgentID
-	if id != "" && entry.Definition.ID == "" && !historyOnly {
+	if id != "" && entry.Definition.ID == "" {
 		Failure(c, agentconfig.ErrNotFound)
 		return
 	}

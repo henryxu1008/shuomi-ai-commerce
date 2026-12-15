@@ -73,7 +73,7 @@ func (s *analysisSourcesFixture) Observe(_ context.Context, _ collection.Scope, 
 	}
 	return v, nil
 }
-func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, calls *atomic.Int32, failure string) {
+func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, calls *atomic.Int32) {
 	t.Helper()
 	ctx := context.Background()
 	live := &productReviewLiveOrganizationAccess{resolver: deps.organizationResolver, now: time.Now}
@@ -181,22 +181,11 @@ func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, pare
 	prepare := researchPrepareInput{researchInput: in, RequestKey: key, ExpectedModeRevision: "0", GoalSummary: "Compare selected saved observations"}
 	prepared := call("POST", base+"/prepare", key, prepare, http.StatusOK)
 	var dto struct {
-		Input                    researchPrepareInput           `json:"input"`
 		ConfigurationSnapshotRef agent.ConfigurationSnapshotRef `json:"configurationSnapshotRef"`
 		ReferencePriceVersion    string                         `json:"referencePriceVersion"`
 	}
 	require.NoError(t, json.Unmarshal(prepared, &dto))
-	require.Equal(t, prepare.RequestKey, dto.Input.RequestKey)
-	require.Equal(t, prepare.GoalSummary, dto.Input.GoalSummary)
-	require.Equal(t, prepare.ExpectedModeRevision, dto.Input.ExpectedModeRevision)
-	require.ElementsMatch(t, prepare.Candidates, dto.Input.Candidates)
-	if parent.config.OwnedResearchSelection {
-		require.Contains(t, string(prepared), `"billingMode":"usage_only"`)
-		require.NotContains(t, string(prepared), "maximumCostMicros")
-		require.NotContains(t, string(prepared), "currency")
-	} else {
-		require.NotEmpty(t, dto.ReferencePriceVersion)
-	}
+	require.NotEmpty(t, dto.ReferencePriceVersion)
 	start := materialsStartBody{ConfigurationSnapshotRef: dto.ConfigurationSnapshotRef}
 	oldProfile := a.profile
 	a.profile = func(context.Context, string) (aicapability.ModelProfile, error) {
@@ -212,25 +201,7 @@ func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, pare
 	raw := call("POST", base+"/runs", key, start, http.StatusOK)
 	var result researchRunDTO
 	require.NoError(t, json.Unmarshal(raw, &result))
-	if failure == "interrupt" {
-		require.Equal(t, agent.Interrupted, result.Phase)
-		require.False(t, result.CanResume)
-		require.Equal(t, []string{"missing demand"}, result.Unresolved)
-		require.EqualValues(t, 60, *result.Tokens)
-		resume := materialsResumeBody{ConfigurationSnapshotRef: result.ConfigurationSnapshotRef, Revision: result.Revision, Feedback: result.GoalSummary}
-		call("POST", base+"/runs/"+key+"/resume", key, resume, http.StatusConflict)
-		require.JSONEq(t, string(raw), string(call("GET", base+"/runs/"+key, "", nil, http.StatusOK)))
-		require.EqualValues(t, 2, calls.Load())
-		return
-	}
 	require.True(t, result.Validated, string(raw))
-	if parent.config.OwnedResearchSelection {
-		require.Contains(t, string(raw), `"tokens":60`)
-		require.NotContains(t, string(raw), "costMicros")
-		var fields map[string]json.RawMessage
-		require.NoError(t, json.Unmarshal(raw, &fields))
-		require.NotContains(t, fields, "currency")
-	}
 	require.Equal(t, dto.ReferencePriceVersion, result.ReferencePriceVersion)
 	require.Len(t, result.Inspection.Candidates, 2)
 	require.EqualValues(t, 2, calls.Load())

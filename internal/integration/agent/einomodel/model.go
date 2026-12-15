@@ -143,19 +143,6 @@ func (m *AgentTextModel) RouteReadinessForVerifiedOrganization(ctx context.Conte
 	}
 }
 
-// VerifiedDecisionHistory checks the original settled invocation and audited
-// inspection. The snapshot, principal and binding are rechecked in prepare.
-func VerifiedDecisionHistory(in agent.ModelInput, expected commercetool.ToolRef) bool {
-	if len(in.History) != 2 {
-		return false
-	}
-	first, obs := in.History[0], in.History[1]
-	return first.Step > 0 && first.CallID == agent.StepCallID(in.AgentRunID, first.Step) && first.InvocationID == first.CallID &&
-		first.Tool == (commercetool.ToolRef{}) && len(first.Output) == 0 && !first.NotDispatched && first.ObservedUsage != nil && first.ObservedUsage.Known &&
-		obs.Step == first.Step+1 && obs.CallID == agent.StepCallID(in.AgentRunID, obs.Step) && obs.Tool == expected &&
-		!obs.NotDispatched && obs.InvocationID == "" && obs.AuditStatus == commercetool.AuditStatusRecorded
-}
-
 type textPrepareOptions struct {
 	previewEvidence         json.RawMessage
 	initialDirectTitleQuote bool
@@ -342,10 +329,6 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		return p, agent.ErrInvalid
 	}
 	in.History = append([]agent.Observation(nil), in.History...)
-	strictDecision := p.profile.AdapterPolicyVersion == governed.OwnedDecisionPolicy
-	if strictDecision && (!(m.selection || m.research) || len(m.tools) != 1 || len(in.History) > 0 && !VerifiedDecisionHistory(in, m.tools[0])) {
-		return p, agent.ErrInvalid
-	}
 	if compactTitle && !options.initialDirectTitleQuote {
 		if err := projectDirectTitleSourceDiagnostics(in.Binding, in.History); err != nil {
 			return p, err
@@ -362,11 +345,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 			}
 		} else if m.research {
 			if in.History[i].Tool == agentconfig.ResearchInspectToolRef() {
-				if strictDecision {
-					in.History[i].Output, err = m.researchAdmission.ProjectBoundEvidence(in.Binding, in.History[i].Output)
-				} else {
-					in.History[i].Output, err = m.researchAdmission.ProjectEvidence(in.History[i].Output)
-				}
+				in.History[i].Output, err = m.researchAdmission.ProjectEvidence(in.History[i].Output)
 			} else if in.History[i].Tool != (commercetool.ToolRef{}) || len(in.History[i].Output) > agent.MaxModelOutputBytes || len(in.History[i].Output) > 0 && !json.Valid(in.History[i].Output) {
 				err = agent.ErrInvalid
 			} else {
@@ -374,11 +353,7 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 			}
 		} else if m.selection {
 			if in.History[i].Tool == agentconfig.SelectionInspectToolRef() {
-				if strictDecision {
-					in.History[i].Output, err = m.selectionAdmission.ProjectBoundEvidence(in.Binding, in.History[i].Output)
-				} else {
-					in.History[i].Output, err = m.selectionAdmission.ProjectEvidence(in.History[i].Output)
-				}
+				in.History[i].Output, err = m.selectionAdmission.ProjectEvidence(in.History[i].Output)
 			} else if in.History[i].Tool != (commercetool.ToolRef{}) || len(in.History[i].Output) > agent.MaxModelOutputBytes || len(in.History[i].Output) > 0 && !json.Valid(in.History[i].Output) {
 				err = agent.ErrInvalid
 			} else {
@@ -581,12 +556,6 @@ func (m *AgentTextModel) prepare(ctx context.Context, in agent.ModelInput, optio
 		MemberID: identity.MemberID, Operation: operation,
 		AgentRunID: in.AgentRunID,
 		System:     system, Prompt: string(prompt), Profile: p.profile, EstimateApproval: snapshot.Request.EstimatedTextApproval}
-	if strictDecision {
-		p.text.DecisionFormat, err = governed.OwnedDecisionFormat(operation, len(in.History) > 0)
-		if err != nil {
-			return p, agent.ErrUnavailable
-		}
-	}
 	if m.content {
 		p.text.ModelPurpose = agentconfig.ContentPurpose(in.ContentSelection)
 	}
@@ -816,20 +785,7 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 				}
 			}
 		} else {
-			inner := raw
-			if p.text.DecisionFormat != "" {
-				if len(raw) > agent.MaxModelOutputBytes {
-					return reject("output_too_large", "")
-				}
-				if !json.Valid([]byte(raw)) {
-					return reject("json_syntax", "")
-				}
-				inner, decodeErr = governed.UnwrapDecision(p.text.Operation, p.text.DecisionFormat, raw)
-				if decodeErr != nil {
-					return reject("decision_schema", "DomainProposal")
-				}
-			}
-			action, decodeErr = decodeModelAction(inner)
+			action, decodeErr = decodeModelAction(raw)
 		}
 		if decodeErr != nil {
 			reportActionOutputFailure(p.ctx, in.InvocationID, raw, decodeErr)

@@ -48,7 +48,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -229,15 +228,6 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if miniRuntime {
 		mode = "content flow chat"
 	}
-	failure := ""
-	if strings.HasPrefix(mode, "owned selection/") || strings.HasPrefix(mode, "owned research/") {
-		mode, failure, _ = strings.Cut(mode, "/")
-	}
-	ownedDecision := mode == "owned research" || mode == "owned selection"
-	if ownedDecision {
-		mode = strings.TrimPrefix(mode, "owned ")
-		managedTemplate = credential.OfficialMiniTemplate
-	}
 	zeroReferenceUsage := mode == "research zero"
 	if zeroReferenceUsage {
 		mode = "research"
@@ -390,7 +380,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		require.NoError(t, err)
 		require.NoError(t, f.owner.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,allocated,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1',?,?,?,?,?,?,?,?)", "A", "ai_point", pointBudget, 0, 0, 0, now, now).Error)
 	}
-	ownedRuntime := managedRuntime && !platformRuntime || ownedDecision
+	ownedRuntime := managedRuntime && !platformRuntime
 	if ownedRuntime {
 		require.NoError(t, f.owner.Exec("UPDATE saas_organization_resource_buckets SET available=0 WHERE organization_id='B' AND resource_type='ai_point'").Error)
 		require.NoError(t, f.owner.Exec("INSERT INTO saas_member_ai_point_months (quantity_unit,organization_id,member_id,month_start,reserved,consumed) VALUES ('ai-micropoint-v1',?,?,?,?,?) ON CONFLICT (organization_id,member_id,month_start) DO UPDATE SET consumed=EXCLUDED.consumed",
@@ -529,31 +519,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			require.NoError(t, err)
 			var request map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(raw, &request))
-			if ownedDecision {
-				var format struct {
-					Type       string
-					JSONSchema struct {
-						Name   string
-						Strict bool
-						Schema json.RawMessage
-					} `json:"json_schema"`
-				}
-				assert.NoError(t, json.Unmarshal(request["response_format"], &format))
-				assert.Equal(t, "json_schema", format.Type)
-				assert.True(t, format.JSONSchema.Strict)
-				assert.Contains(t, format.JSONSchema.Name, mode)
-				if calls.Load() == 0 {
-					assert.Contains(t, string(format.JSONSchema.Schema), "product."+mode+".inspect")
-					assert.NotContains(t, string(format.JSONSchema.Schema), "DomainProposal")
-				} else {
-					assert.Contains(t, string(format.JSONSchema.Schema), "DomainProposal")
-					assert.NotContains(t, string(format.JSONSchema.Schema), ".inspect")
-				}
-			} else {
-				require.NotContains(t, request, "response_format")
-				require.Equal(t, "false", string(request["enable_thinking"]))
-				require.JSONEq(t, `"deepseek-v4.1-flash"`, string(request["model"]))
-			}
+			require.Equal(t, "false", string(request["enable_thinking"]))
+			require.JSONEq(t, `"deepseek-v4.1-flash"`, string(request["model"]))
 			r.Body = io.NopCloser(strings.NewReader(string(raw)))
 		}
 		if withSkill {
@@ -680,12 +647,6 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			}
 			require.Len(t, disclosure.Products, 2, "proposal must cite the actual tool disclosure")
 			proposal := selection.Proposal{Overview: "根据已保存资料，先核实完整成本", RecommendedItemID: disclosure.Products[0].Ref.ItemID, Assessments: []selection.Assessment{{ItemID: disclosure.Products[0].Ref.ItemID, Advice: "先核实今日供货条件", EvidenceIDs: []string{disclosure.Products[0].Facts[0].ID}}}}
-			if failure == "foreign-id" {
-				proposal.RecommendedItemID = "outside"
-			}
-			if failure == "cross-evidence" {
-				proposal.Assessments[0].EvidenceIDs[0] = disclosure.Products[1].Facts[0].ID
-			}
 			action, err := json.Marshal(agent.Action{Kind: "propose", DomainProposal: &agent.DomainProposal{Kind: agentconfig.SelectionProposalKind, Payload: mustSelectionJSON(t, proposal)}})
 			require.NoError(t, err)
 			content = string(action)
@@ -847,47 +808,14 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			googleTitleFixtureReply(t, w, content)
 			return
 		}
-		if ownedDecision {
-			var fixture agent.Action
-			require.NoError(t, json.Unmarshal([]byte(content), &fixture))
-			action := map[string]any{"Kind": fixture.Kind, "Unresolved": []string{}}
-			if step == 2 && failure == "interrupt" || step == 1 && failure == "early-interrupt" {
-				action["Kind"] = "interrupt"
-				action["Unresolved"] = []string{"missing demand"}
-			} else if step == 1 || failure == "wrong-stage" {
-				action["Kind"] = "tool"
-				action["Tool"] = map[string]string{"ID": "product." + mode + ".inspect", "Version": "v1.0.0"}
-			} else {
-				domain := map[string]any{"Kind": fixture.DomainProposal.Kind, "Payload": fixture.DomainProposal.Payload}
-				if failure == "extra-field" {
-					domain["overview"] = "wrong nesting"
-				}
-				action["DomainProposal"] = domain
-			}
-			content = string(mustSelectionJSON(t, map[string]any{"action": action}))
-		}
-		if failure == "malformed" && step == 2 {
-			content = `{"Kind":"propose",`
-		}
-		if failure == "invalid" && step == 2 {
-			content = "{}"
-		}
 		encoded, _ := json.Marshal(content)
 		w.Header().Set("Content-Type", "application/json")
-		if !ownedDecision && (mode == "research" || mode == "selection") {
+		if mode == "research" || mode == "selection" {
 			usage := `{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}`
 			if zeroReferenceUsage {
 				usage = `{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}`
 			}
 			_, _ = w.Write([]byte(`{"id":"offline-deepseek","model":"deepseek-v4.1-flash","choices":[{"message":{"content":` + string(encoded) + `},"finish_reason":"stop"}],"usage":` + usage + `}`))
-			return
-		}
-		if ownedDecision && step == 2 && (failure == "refusal" || failure == "truncated") {
-			finish, refusal := "length", "null"
-			if failure == "refusal" {
-				finish, refusal = "stop", `"refused"`
-			}
-			_, _ = fmt.Fprintf(w, `{"id":"synthetic","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%s,"refusal":%s},"finish_reason":%q}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, encoded, refusal, finish)
 			return
 		}
 		_, _ = w.Write([]byte(`{"id":"isolated-grsai","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":` + string(encoded) + `},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
@@ -918,10 +846,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			}
 		}
 	}
-	if ownedDecision {
-		credential.Model = aicapability.SingleImageMiniModel
-	}
-	if miniRuntime || ownedDecision {
+	if miniRuntime {
 		credential.BaseURL = "https://api.openai.com/v1"
 		_, err = credentials.owner.Publish(context.Background(), credentialcmdForFixture(credential))
 		require.NoError(t, err)
@@ -1002,18 +927,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			},
 		}
 	}
-	if ownedDecision {
-		content := settings.TextPolicies["B"]
-		content.Profile.PromptVersion, content.Profile.OutputSchemaVersion = agentconfig.ContentPromptVersion, agentconfig.ContentActionVersion
-		settings.ContentTextPolicies = map[string]governed.RoutePolicy{"B": content}
-		settings.TextPolicies = nil
-		settings.ContentOnly, settings.ContentImageConfigurationOnly, settings.OwnedResearchSelection = true, true, true
-		settings.AssetDB = nil
-		spy := &decisionCommercialSpy{ProductAgentInvocationLedger: ledger, failure: failure}
-		settings.Ledger = spy
-		t.Cleanup(func() { require.Zero(t, spy.calls.Load()) })
-	}
-	if chatTasks && miniRuntime || ownedDecision {
+	if chatTasks && miniRuntime {
 		settings.Limits.ModelCalls = 2
 		settings.Limits.Tokens = 72000
 		settings.Limits.CostMicros = 300000
@@ -1026,11 +940,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			if req.URL.Scheme != "https" || req.URL.Host != fixtureHost || req.URL.Path != "/v1/chat/completions" {
 				return nil, errors.New("fixture refuses all non-synthetic destinations")
 			}
-			if ownedDecision && failure == "unknown" && calls.Load() == 1 {
-				calls.Add(1)
-				return nil, errors.New("lost response in fixture")
-			}
-			if managedRuntime || ownedDecision {
+			if managedRuntime {
 				require.Equal(t, "Bearer managed-fixture-key", req.Header.Get("Authorization"))
 			}
 			rec := httptest.NewRecorder()
@@ -1058,20 +968,6 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		title.Profile.OutputSchemaVersion = "product-title-action-v1"
 		if fullRuntime {
 			settings.TextPolicies["B"] = title
-		}
-		if ownedDecision {
-			anchor := content
-			p := &anchor.Profile
-			p.AdapterPolicyVersion = governed.OwnedDecisionPolicy
-			p.MaximumPromptTokens, p.MaximumCompletionTokens = 16384, 4096
-			p.BillingMode = aicapability.ModelUsageOnly
-			p.OfficialTariff = aicapability.OfficialModelTariff{}
-			p.Currency, p.CostPricingVersion = "", ""
-			p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 0, 0
-			p.PromptVersion, p.OutputSchemaVersion = agentconfig.SelectionPromptVersion, agentconfig.SelectionActionVersion
-			settings.SelectionTextPolicies = map[string]governed.RoutePolicy{"B": anchor}
-			p.PromptVersion, p.OutputSchemaVersion = agentconfig.ResearchPromptVersion, agentconfig.ResearchActionVersion
-			settings.ResearchTextPolicies = map[string]governed.RoutePolicy{"B": anchor}
 		}
 		planner := settings.ContentTextPolicies["B"]
 		planner.Profile.MaximumPromptTokens = 4096
@@ -1146,13 +1042,13 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		settings.TextPolicies = nil
 	}
 
-	if mode == "research" && !ownedDecision {
+	if mode == "research" {
 		policy := settings.TextPolicies["B"]
 		policy.Profile.PromptVersion, policy.Profile.OutputSchemaVersion = agentconfig.ResearchPromptVersion, agentconfig.ResearchActionVersion
 		settings.ResearchTextPolicies = map[string]governed.RoutePolicy{"B": policy}
 		settings.TextPolicies = nil
 	}
-	if mode == "selection" && !ownedDecision {
+	if mode == "selection" {
 		policy := settings.TextPolicies["B"]
 		policy.Profile.PromptVersion, policy.Profile.OutputSchemaVersion = agentconfig.SelectionPromptVersion, agentconfig.SelectionActionVersion
 		settings.SelectionTextPolicies = map[string]governed.RoutePolicy{"B": policy}
@@ -1185,7 +1081,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			return nil, errors.New("synthetic response lost after dispatch")
 		})
 	}
-	if !ownedDecision && (mode == "research" || mode == "selection") {
+	if mode == "research" || mode == "selection" {
 		policies := settings.SelectionTextPolicies
 		if mode == "research" {
 			policies = settings.ResearchTextPolicies
@@ -1210,7 +1106,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if strings.HasPrefix(mode, "content flow cross-admin ") || strings.Contains(mode, "scheduled") {
 		reviewIAM = newContentReviewIAM(t, &memberReplaced)
 	}
-	if !ownedDecision && (mode == "research" || mode == "selection" || mode == "diagnosis") {
+	if mode == "research" || mode == "selection" || mode == "diagnosis" {
 		for _, limits := range [][2]int{{3, 2}, {4, 1}} {
 			invalid := settings
 			invalid.Limits.Steps, invalid.Limits.ModelCalls = limits[0], limits[1]
@@ -1281,28 +1177,12 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		return
 	}
 	if mode == "research" {
-		testResearchHTTPThroughOwners(t, f, module.(productAgentModule).application, deps, auth, &calls, failure)
-		if ownedDecision {
-			var count int64
-			require.NoError(t, f.owner.Table("ai_invocations").Where("billing_mode = ? AND operation = ?", aicapability.ModelUsageOnly, aicapability.OperationProductResearchDecision).Count(&count).Error)
-			require.EqualValues(t, 2, count)
-			return
-		}
+		testResearchHTTPThroughOwners(t, f, module.(productAgentModule).application, deps, auth, &calls)
 		assertSelectionMicropointAccounting(t, f.owner, aicapability.OperationProductResearchDecision, zeroReferenceUsage)
 		return
 	}
 	if mode == "selection" {
-		testSelectionHTTPThroughNativeOwners(t, f, module.(productAgentModule).application, deps, auth, &calls, failure)
-		if ownedDecision {
-			var count int64
-			require.NoError(t, f.owner.Table("ai_invocations").Where("billing_mode = ? AND operation = ?", aicapability.ModelUsageOnly, aicapability.OperationProductSelectionDecision).Count(&count).Error)
-			if failure == "early-interrupt" {
-				require.EqualValues(t, 1, count)
-			} else {
-				require.EqualValues(t, 2, count)
-			}
-			return
-		}
+		testSelectionHTTPThroughNativeOwners(t, f, module.(productAgentModule).application, deps, auth, &calls)
 		assertSelectionMicropointAccounting(t, f.owner, aicapability.OperationProductSelectionDecision, zeroReferenceUsage)
 		return
 	}
@@ -2064,48 +1944,4 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 
 func credentialcmdForFixture(f httpModelFixture) credential.Command {
 	return credential.Command{OrganizationID: f.TenantID, ActorID: "fixture", Key: uuid.NewString(), ConnectionID: f.ClientName, Provider: "openai", Channel: "openai-direct", Account: "fixture", Region: "global", BaseURL: f.BaseURL, Secret: f.APIKey, Enabled: true}
-}
-
-func TestOwnedDecisionHTTP(t *testing.T) {
-	for _, mode := range []string{"owned selection", "owned research", "owned selection/early-interrupt", "owned selection/interrupt", "owned research/interrupt", "owned selection/unknown", "owned selection/invalid", "owned selection/extra-field", "owned selection/wrong-stage", "owned selection/refusal", "owned selection/truncated", "owned selection/foreign-id", "owned selection/malformed", "owned selection/cross-evidence", "owned selection/terminal", "owned selection/claim"} {
-		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
-	}
-}
-
-type decisionCommercialSpy struct {
-	ProductAgentInvocationLedger
-	failure         string
-	claims, records atomic.Int32
-	calls           atomic.Int32
-}
-
-func (s *decisionCommercialSpy) SetUsageSettler(aicapability.InvocationUsageSettler) {
-	s.ProductAgentInvocationLedger.SetUsageSettler(s)
-}
-func (s *decisionCommercialSpy) ReserveAIInvocationUsage(context.Context, string, string, string, int64, time.Time) error {
-	s.calls.Add(1)
-	return errors.New("commercial reserve")
-}
-func (s *decisionCommercialSpy) ReleaseAIInvocationUsage(context.Context, string, string) error {
-	s.calls.Add(1)
-	return errors.New("commercial release")
-}
-func (s *decisionCommercialSpy) SettleAIInvocationUsage(context.Context, string, string, string, int64, time.Time) error {
-	s.calls.Add(1)
-	return errors.New("commercial settlement")
-}
-
-func (s *decisionCommercialSpy) ClaimInvocation(ctx context.Context, record aicapability.InvocationRecord) (bool, error) {
-	acquired, err := s.ProductAgentInvocationLedger.ClaimInvocation(ctx, record)
-	if err == nil && acquired && s.claims.Add(1) == 2 && s.failure == "claim" {
-		return false, errors.New("lost claim acknowledgement")
-	}
-	return acquired, err
-}
-func (s *decisionCommercialSpy) RecordInvocation(ctx context.Context, record aicapability.InvocationRecord) error {
-	err := s.ProductAgentInvocationLedger.RecordInvocation(ctx, record)
-	if err == nil && s.records.Add(1) == 2 && s.failure == "terminal" {
-		return errors.New("lost terminal acknowledgement")
-	}
-	return err
 }
