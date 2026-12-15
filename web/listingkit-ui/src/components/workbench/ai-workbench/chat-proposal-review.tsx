@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import {contentRevision, type ContentRevision} from "./content-return";
 import {resolveTaskSubject} from "./chat-task-selection";
-import {fetchProductTitleProposal} from "@/lib/api/product-title-review-client";
+import {appliedRevision,singleChainHead,useVerifiedCopy,VersionComparison,type RevisionSource} from "./chat-copy-versions";
 import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import {useTaskAction} from "./use-task-action";
 import {ChatContentStatus} from "./chat-content-status";
@@ -178,23 +178,6 @@ type InlineSelection = {
   onSelect?:(revision:ContentRevision)=>boolean;
 };
 
-function appliedRevision(task:AIWorkbenchTask, proposal:ProductContentProposal, scope:AIScope) {
-  const receipt=proposal.apply_receipt;
-  const choice=contentRevision(task);
-  const original=task.taskSelection;
-  const {binding,runId}=proposal.execution;
-  if(!choice?.applied || !original || !receipt || proposal.state!=="applied" ||
-    proposal.execution.scope.ActorID!==scope.userId || proposal.execution.scope.OrganizationID!==scope.organizationId ||
-    binding.ContextKind!=="own_product" || binding.TargetPlatform!=="product" || receipt.actor!==scope.userId || receipt.revision!==proposal.revision ||
-    receipt.proposal_id!==task.reviewId || task.reviewId!==proposal.proposal_id || task.agentRunId!==runId ||
-    task.scopeUnavailable || task.historyUnavailable || task.productKey!==binding.ProductKey ||
-    original.subject.id!==binding.ContextID || original.subject.catalogVersion!==binding.CatalogVersion ||
-    original.subject.publicationId!==binding.PublicationID || original.capability!==task.kind ||
-    !sameContentSelection(original.parameters,proposal.content.selection) ||
-    choice.subject.catalogVersion!==receipt.product_version || choice.subject.publicationId!==receipt.publication_id)return;
-  return choice;
-}
-
 // A scope names an exact subset of this applied review. Never derive it
 // from a message, a truncated excerpt, or a different product's draft.
 function revisionOptions(choice:ContentRevision,proposal:ProductContentProposal) {
@@ -233,7 +216,11 @@ function InlineRevision({scope,task,proposal,beginSelection,onSelect,hint}:Inlin
   if(!choice||!onSelect)return null;
   const options=revisionOptions(choice,proposal);
   if(!options)return <p role="status">已采用的卖点数量与商品版本不一致，请重新读取。</p>;
-  const selected=hint ? suggestedRevision(hint,choice,options) : options.find(option=>option.id===target)?.choice;
+  const selected=hint==="continue"
+    ? proposal.selling_point_position ? options.find(o=>o.choice.sellingPointPosition===proposal.selling_point_position)?.choice ??
+      (choice.sellingPointsCount===1&&proposal.selling_point_position===1?suggestedRevision("point-1",choice,options):undefined)
+      : choice.field==="combined"?undefined:choice
+    : hint ? suggestedRevision(hint,choice,options) : options.find(option=>option.id===target)?.choice;
   if(hint&&!selected)return <p role="status">这个范围不适用于当前文案，请在原商品建议中选择续改范围。</p>;
   async function select(){
     if(controller.current)return;
@@ -308,31 +295,19 @@ function RevisionPreview({revision,proposal}:{revision:ContentRevision;proposal:
   </div>;
 }
 
-type RevisionSource = {anchor: ChatReviewAnchor; label:string};
 export function NaturalRevision({scope,access,conversation,hint,sources,complete,unread,beginSelection,onSelect}:InlineSelection & {
   scope:AIScope; access:string; conversation:string; hint:ChatRevisionHint; sources:RevisionSource[]; complete:boolean; unread:boolean;
 }) {
   const [selected,setSelected]=useState("");
-  const unique=complete && sources.length===1;
-  const source=unique?sources[0]:sources.find(s=>s.anchor.taskId===selected);
+  const unique=complete?singleChainHead(sources):undefined;
+  const source=unique??sources.find(s=>s.anchor.taskId===selected);
   const anchor=source?.anchor;
-  const read=useQuery({
-    queryKey:["chat-revision-source",scope.organizationId,scope.userId,access,conversation,anchor],
-    enabled:!!anchor && hint!=="clarify",
-    gcTime:0, retry:false, refetchOnReconnect:false, refetchOnWindowFocus:false,
-    queryFn:async({signal})=>{
-      if(!anchor?.reviewId)return null;
-      const {task}=await requestAIWorkbench({route:"task-read",method:"GET",path:`tasks/${anchor.taskId}`,scope,signal});
-      if(task.id!==anchor.taskId || task.conversationId!==conversation || task.proposalId!==anchor.proposalId ||
-        task.reviewId!==anchor.reviewId || task.scopeUnavailable || task.historyUnavailable || !contentRevision(task)?.applied)return null;
-      const proposal=await fetchProductTitleProposal({organizationId:scope.organizationId,proposalId:anchor.reviewId,signal});
-      if(proposal.policy!=="product-content-review-v1"||!appliedRevision(task,proposal,scope))return null;
-      return {task,proposal};
-    },
-  });
-  const target=hint==="clarify"?"":hint==="title"||hint==="description"||hint==="sellingPoints"?contentFieldLabels[hint]:"第 "+hint.slice(6)+" 条卖点";
+  const previous=hint.startsWith("previous");
+  const read=useVerifiedCopy({scope,access,conversation},hint==="clarify"?undefined:source,true);
+  const target=hint==="clarify"?"":hint==="continue"?"沿用上次范围":previous?"对比上一版":
+    hint==="title"||hint==="description"||hint==="sellingPoints"?contentFieldLabels[hint]:"第 "+hint.slice(6)+" 条卖点";
   return <section aria-label="核对续改" className={styles.messageReview}>
-    <h3 className="mb-1 text-sm font-semibold">{target?"核对续改 · "+target:"想修改哪一部分？"}</h3>
+    <h3 className="mb-1 text-sm font-semibold">{previous?"对比上一版":target?"核对续改 · "+target:"想修改哪一部分？"}</h3>
     {hint==="clarify"?<p>请在原商品建议中选择续改范围。</p>:<>
       {unread&&<p>还有更早的消息，请加载后核对或选择已显示的成果。</p>}
       {!complete&&!unread&&sources.length>0&&<p>无法确认只有一份成果，请选择要修改的文案。</p>}
@@ -346,6 +321,8 @@ export function NaturalRevision({scope,access,conversation,hint,sources,complete
         </label>}
       {anchor && (read.isFetching||read.isPending?<p role="status">正在核对原商品建议…</p>:
         read.isError||!read.data?<p role="status">无法核对这份文案，请重新查看原商品建议。</p>:
+        previous ? source?.change?<VersionComparison key={anchor.taskId} proposal={read.data.proposal} change={source.change} hint={hint}/>:
+          <p role="status">无法核对上版来源，请重新查看原商品建议。</p>:
         <InlineRevision key={anchor.taskId} {...read.data} hint={hint} scope={scope} onSelect={onSelect} beginSelection={beginSelection}/>)}
     </>}
   </section>;

@@ -45,6 +45,7 @@ import type {ReplyTarget} from "./chat-product-reply";
 import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
 import {routeAvailable,type ContentRevision} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
+import {VersionHistory,type RevisionSource} from "./chat-copy-versions";
 import {ChatProposalReview,NaturalRevision,type ChatReviewAnchor} from "./chat-proposal-review";
 import type {AppliedOwnTitle} from "../task-center/review-session";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
@@ -1480,15 +1481,19 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const revisionMessage=suggestedMessage?.revisionHint && suggestedMessage.ConversationID===id && !suggestedMessage.listingBound &&
     !suggestedMessage.listingSuggested && (!suggestedMessage.kind||suggestedMessage.kind==="TEXT") &&
     !suggestedMessage.imageCount && suggestedMessage.Content.trim() ? suggestedMessage : undefined;
-  const revisionSources=revisionMessage?messages.flatMap(message=>{
+  const versionSources:RevisionSource[]=canOpenProductReview&&canReadProducts&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!reviewLocked?messages.flatMap(message=>{
     const links=reviewAnchors.get(message.ID);
-    if(message.Author!=="ASSISTANT" || message.ordinaryReply || message.ConversationID!==id || message.Sequence>=revisionMessage.Sequence ||
+    if(message.Author!=="ASSISTANT" || message.ordinaryReply || message.ConversationID!==id ||
       links?.length!==1 || !links[0].reviewId)return [];
     const anchor=links[0], summary=anchor.summary;
     if(!summary || !("reviewState" in summary) || summary.reviewState!=="applied" || summary.state!=="COMPLETED")return [];
     const excerpt=summary.title??summary.description??summary.revisedSellingPoint??summary.firstSellingPoint;
-    return [{anchor,label:"第 "+message.Sequence+" 条消息 · "+(excerpt??"商品文案").slice(0,48)}];
+    const change=summary.versionChange;
+    const version=change?"版本 "+change.after.catalogVersion+" · ":"";
+    return [{anchor,sequence:message.Sequence,change,label:"第 "+message.Sequence+" 条消息 · "+version+(excerpt??"商品文案").slice(0,48)}];
   }):[];
+  const versionByMessage=new Map(versionSources.map(source=>[source.anchor.messageId,source]));
+  const revisionSources=revisionMessage?versionSources.filter(source=>source.sequence<revisionMessage.Sequence):[];
   // A missing review link can mean that a product was hidden or a read failed.
   // Only verified ordinary replies are known to contain no business result.
   const historyComplete=revisionMessage && !detail.hasNextPage &&
@@ -1692,6 +1697,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         scope={scope} access={authorizationKey} conversation={id} hint={item.revisionHint}
         sources={revisionSources} unread={!!detail.hasNextPage} complete={!!historyComplete} beginSelection={beginSelection}
         onSelect={choice=>selectRevision(choice) && updateConversationDraft(item.Content)}/>}
+      {versionByMessage.get(rowId)?.change && <VersionHistory scope={scope} access={authorizationKey} conversation={id}
+        key={JSON.stringify([rowId,authorizationKey,versionByMessage.get(rowId)?.anchor.taskId])}
+        source={versionByMessage.get(rowId)!} sources={versionSources}/>}
       {proposalSourceMessageId === rowId ? activeProposalCard : null}
       {reviews?.map((review, index) => <ChatProposalReview key={review.taskId} scope={scope}
         authorizationKey={authorizationKey} conversationId={id} anchor={review}

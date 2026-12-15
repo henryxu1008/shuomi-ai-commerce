@@ -90,3 +90,37 @@ it("distinguishes a new description from a revised title",()=>{
   expect(screen.getByText("标题 · 已修改")).toBeVisible();
   expect(screen.getByText("描述 · 新增")).toBeVisible();
 });
+
+it.each(["product","edit","unchanged","locked","duplicate","empty"])("previews a scoped previous value without saving it (%s)",scenario=>{
+  const f=contentProposalFixture();
+  const locked=scenario==="locked";
+  const selection=locked?{targetLanguage:"en-US",sellingPoints:true}:{...f.content.selection,sellingPoints:true};
+  const list=(points:string[])=>({field:"selling_points",value:JSON.stringify(points)});
+  const before=[...(locked?[]:f.content.before),list(scenario==="empty"?[]:["Old first",scenario==="duplicate"?"Keep":scenario==="unchanged"?"Now":"Original second"])];
+  const after=[...(locked?[]:f.content.after),list(["Keep","Now"])];
+  if(locked)before[0]=list(["Keep","Original second"]);
+  const prior=[...f.content.after,list(["Other first","Previous edit"])];
+  const p=parseProductTitleProposal({...f,...(locked?{selling_point_position:2}:{}),
+    execution:{...f.execution,ContentSelection:selection,binding:{...f.execution.binding,ContextKind:"own_product"}},
+    content:{...f.content,selection,before,after,decisions:scenario==="edit"?[
+      {action:"edit",revision:2,actor:"owner",before:prior,after,at:"2026-12-15T00:00:00Z"},
+      {action:"accept",revision:3,actor:"owner",before:after,after,at:"2026-12-15T00:00:00Z"}]:[]}})!;
+  const decide=vi.fn();
+  render(<TitleReviewControls proposal={p} permissions={["listingkit.admin.write"]} roles={[]} userId="owner" pending={false} decide={decide} apply={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"编辑内容"}));
+  if(!locked)fireEvent.change(screen.getByLabelText("修改范围"),{target:{value:"point-2"}});
+  const restore=screen.queryByRole("button",{name:"填入修改前的商品文字"});
+  if(!["edit","product"].includes(scenario)){
+    expect(restore).toBeNull();
+    expect(decide).not.toHaveBeenCalled();
+    return;
+  }
+  fireEvent.click(scenario==="edit"?screen.getByRole("button",{name:"填入上次编辑前的建议"}):restore!);
+  const expected=scenario==="edit"?"Previous edit":"Original second";
+  expect(screen.getByLabelText("编辑第 2 条卖点")).toHaveValue(expected);
+  expect(screen.getByText(expected,{selector:"p"})).toBeVisible();
+  expect(screen.getByRole("button",{name:"填入修改前的商品文字"})).toBeDisabled();
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"保存为待审核提案"}));
+  expect(decide).toHaveBeenCalledWith("edit",undefined,[...f.content.after,list(["Keep",expected])]);
+});

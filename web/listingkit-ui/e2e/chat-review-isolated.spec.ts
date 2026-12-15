@@ -851,8 +851,8 @@ for(const width of [390,1440])for(const [label,fields,choiceRoute,count] of [
   });
 }
 
-for (const width of [390,1440]) for(const mode of ["edit and apply","reject","natural revision"]) {
-  const reject=mode==="reject", natural=mode==="natural revision";
+for (const width of [390,1440]) for(const mode of ["edit and apply","reject","natural revision","previous version"]) {
+  const reject=mode==="reject", previous=mode==="previous version", natural=mode==="natural revision"||previous;
   test(`reviews one whole copy in its original Chat reply at ${width}px ${mode}`,async ({page,context,baseURL},testInfo)=>{
     test.setTimeout(120_000);
     const origin=baseURL!, at="2026-12-15T00:00:00Z";
@@ -864,10 +864,13 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
     const selection={targetLanguage:"de-DE",title:true,description:true,sellingPoints:true};
     const points={field:"selling_points",value:JSON.stringify(["600 ml","Edelstahl"])};
     let revisionRequest:unknown;
-    const follow="第二条写得更自然一点";
+    const follow=previous?"把第一条换回来":"第二条写得更自然一点";
+    if(previous)await page.addInitScript(()=>{
+      Object.defineProperty(navigator,"clipboard",{value:{writeText:async(value:string)=>{document.documentElement.dataset.copied=value}}});
+    });
     const plain={state:"COMPLETE",sourceSequence:3,plainReply:"chat-plain-reply-v2",userMessageId:id(8),assistantMessageId:id(9)};
     let answered=false;
-    const before=[...original.content.before,{...points,value:"[]"}],initial=[...original.content.after,points];
+    const before=[...original.content.before,{...points,value:previous?JSON.stringify(["Füllmenge 600 ml","Metall"]):"[]"}],initial=[...original.content.after,points];
     const subject={kind:"own_product",id:product,catalogVersion:"1",publicationId:"publication"};
     const current={...subject,catalogVersion:"2",publicationId:"adopted"};
     const link={taskId,proposalId,assistantMessageId};
@@ -946,14 +949,15 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
         plainReplyAvailable:natural,
         messages:[{ID:messageId,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请写一份德文文案",CreatedAt:at},
           {ID:assistantMessageId,ConversationID:conversation,Sequence:2,Author:"ASSISTANT",Content:"已准备商品文案",CreatedAt:at},
-          ...(answered?[{ID:plain.userMessageId,ConversationID:conversation,Sequence:3,Author:"USER",Content:follow,CreatedAt:at,revisionHint:"point-2"},
-            {ID:plain.assistantMessageId,ConversationID:conversation,Sequence:4,Author:"ASSISTANT",Content:"请核对原文和修改范围。",CreatedAt:at}]:[])],
+          ...(answered?[{ID:plain.userMessageId,ConversationID:conversation,Sequence:3,Author:"USER",Content:follow,CreatedAt:at,revisionHint:previous?"previous-point-1":"point-2"},
+            {ID:plain.assistantMessageId,ConversationID:conversation,Sequence:4,Author:"ASSISTANT",Content:previous?"请核对两版的第一条卖点。":"请核对原文和修改范围。",ordinaryReply:true,CreatedAt:at}]:[])],
         proposals:reject?[]:[{id:proposalId,digest:"a".repeat(64),kind:"product.content.localize",goalSummary:"准备商品文案",
           sourceSequence:1,humanReviewRequired:true,detailsAvailable:true,executionProfileReady:true,executionAuthorized:true,titleProfileReady:false,
           taskSelection:task().taskSelection,confirmedTaskId:confirmed?taskId:undefined}],before:"",directProductContentAvailable:true,
         ...(!confirmed?{}:running?{contentProgressLinks:[{...link,summary:{parameters:selection,state:"RUNNING"}}]}:
           submitted?{contentReviewLinks:[{...link,reviewId,summary:{parameters:selection,
             state:state==="applied"||state==="rejected"?"COMPLETED":"WAITING_CONFIRMATION",reviewState:state,
+            ...(state==="applied"?{versionChange:{before:subject,after:current}}:{}),
             title:after[0].value,description:after[1].value,firstSellingPoint:"600 ml",sellingPointsCount:2}}]}:
           {contentSubmissionLinks:[{...link,summary:{parameters:selection,state:"WAITING_CONFIRMATION"}}]})});
       return route.fulfill({json:{code:"NOT_FOUND"},status:404});
@@ -1006,6 +1010,15 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
     await card.getByLabel("修改范围").selectOption("point-2");
     await expect(card.getByLabel("编辑描述")).toHaveCount(0);
     const second=card.getByLabel("编辑第 2 条卖点");
+    if(previous){
+      const restore=card.getByRole("button",{name:"填入修改前的商品文字"});
+      await restore.click();
+      await expect(second).toHaveValue("Metall");
+      await expect(restore).toBeDisabled();
+      await card.getByLabel("本次编辑差异").evaluate(node=>node.scrollIntoView({block:"center"}));
+      await page.screenshot({path:testInfo.outputPath("restore-draft.png")});
+      expect(writes).toEqual(["confirm","submit"]);
+    }
     await second.fill("Aus rostfreiem Edelstahl");
     const changes=card.getByLabel("本次编辑差异");
     await expect(changes.getByText("第 1 条 · 未变")).toBeVisible();
@@ -1048,10 +1061,36 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
     await expect(status.getByText("Edelstahlflasche mit 600 ml.")).toBeVisible();
     await status.scrollIntoViewIfNeeded();
     await page.screenshot({path:testInfo.outputPath("summary.png")});
+    if(previous){
+      await page.getByRole("button",{name:"查看版本 1 → 2 的差异"}).click();
+      const panel=page.getByRole("region",{name:"上版文案核对"});
+      await expect(panel.getByText("Füllmenge 600 ml",{exact:true})).toBeVisible();
+      await expect(panel.getByText("Metall",{exact:true})).toBeVisible();
+      await panel.getByText("Metall",{exact:true}).evaluate(node=>node.scrollIntoView({block:"center"}));
+      await page.screenshot({path:testInfo.outputPath("history.png")});
+      await page.getByRole("button",{name:"收起版本 1 → 2 的差异"}).click();
+      await expect(text).toHaveValue("请再精简一点");
+    }
     if(natural){
       await text.fill(follow);
       await page.getByRole("button",{name:"发送消息",exact:true}).click();
       const offer=page.getByRole("region",{name:"核对续改"});
+      if(previous){
+        await expect(offer.getByText("Füllmenge 600 ml",{exact:true})).toBeVisible();
+        await page.reload();
+        await expect(offer.getByText("版本 1 → 2 · de-DE")).toBeVisible();
+        await expect(offer.getByText("600 ml",{exact:true})).toBeVisible();
+        await expect(offer.getByText("Metall")).toHaveCount(0);
+        await expect(offer.getByRole("button",{name:"带入本次修改"})).toHaveCount(0);
+        await offer.getByRole("button",{name:"复制上版文字"}).click();
+        await expect(page.locator("html")).toHaveAttribute("data-copied","Füllmenge 600 ml");
+        await expect(text).toHaveValue("");
+        await offer.evaluate(node=>node.scrollIntoView({block:"center"}));
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+        await page.screenshot({path:testInfo.outputPath("previous.png")});
+        expect(writes).toEqual(["confirm","submit","edit-1","accept-2","apply-3","ordinary"]);
+        return;
+      }
       await expect(offer.getByText("Edelstahl",{exact:true})).toBeVisible();
       await expect(offer.getByText(/版本 2/)).toBeVisible();
       await expect(text).toHaveValue("");

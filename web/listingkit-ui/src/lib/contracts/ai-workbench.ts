@@ -74,7 +74,7 @@ const conversation = z.object({
   CreatedAt: timestamp, UpdatedAt: timestamp,
 });
 const storeOverview = z.strictObject({total:z.number().int().nonnegative().safe(),platforms:z.record(z.string().min(1).max(64),z.number().int().nonnegative().safe()),statuses:z.record(z.string().min(1).max(64),z.number().int().nonnegative().safe()),operatingTypeUnknown:z.number().int().nonnegative().safe(),readStartedAt:timestamp});
-const revisionHint=z.enum(["title","description","sellingPoints","clarify","point-1","point-2","point-3","point-4","point-5","point-6","point-7","point-8","point-9","point-10"]);
+const revisionHint=z.enum(["title","description","sellingPoints","clarify","point-1","point-2","point-3","point-4","point-5","point-6","point-7","point-8","point-9","point-10","continue","previous","previous-title","previous-description","previous-sellingPoints","previous-point-1","previous-point-2","previous-point-3","previous-point-4","previous-point-5","previous-point-6","previous-point-7","previous-point-8","previous-point-9","previous-point-10"]);
 export type ChatRevisionHint=z.infer<typeof revisionHint>;
 const message = z.object({
   revisionHint:revisionHint.optional(),ordinaryReply:z.literal(true).optional(),
@@ -125,11 +125,16 @@ const contentStage = z.strictObject({
   reason:z.string().max(128).optional(),
 });
 const excerpt = z.string().min(1).max(193);
+const ownVersion=aiTaskSubject.extend({kind:z.literal("own_product")});
+const versionChange=z.strictObject({before:ownVersion,after:ownVersion}).refine(({before,after})=>
+  before.id===after.id && BigInt(before.catalogVersion)<BigInt(after.catalogVersion) && before.publicationId!==after.publicationId);
+export type ChatVersionChange=z.infer<typeof versionChange>;
 const reviewedContent = contentStage.extend({
+  versionChange:versionChange.optional(),
   reviewState:z.enum(["pending","accepted","applied","rejected"]),
   title:excerpt.optional(), description:excerpt.optional(),
   revisedSellingPoint:excerpt.optional(),firstSellingPoint:excerpt.optional(), sellingPointsCount:z.number().int().positive().optional(),
-}).refine(s=>!!s.parameters.title===!!s.title && !!s.parameters.description===!!s.description &&
+}).refine(s=>(!s.versionChange||s.reviewState==="applied") && !!s.parameters.title===!!s.title && !!s.parameters.description===!!s.description &&
   !!s.parameters.sellingPoints===!!s.sellingPointsCount &&
   (s.sellingPointPosition!==undefined
     ? !!s.revisedSellingPoint&&!s.firstSellingPoint&&!s.title&&!s.description&&s.sellingPointPosition<=(s.sellingPointsCount??0)

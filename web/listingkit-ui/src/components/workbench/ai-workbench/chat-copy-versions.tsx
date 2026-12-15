@@ -1,0 +1,152 @@
+"use client";
+
+import {useState} from "react";
+import {useQuery} from "@tanstack/react-query";
+import {Button} from "@/components/ui/button";
+import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
+import {fetchProductTitleProposal} from "@/lib/api/product-title-review-client";
+import type {ProductContentProposal} from "@/lib/api/product-title-review";
+import type {AIWorkbenchTask,ChatRevisionHint,ChatVersionChange,AITaskSubject} from "@/lib/contracts/ai-workbench";
+import {sameContentSelection} from "@/lib/contracts/content-selection";
+import {Difference,contentValueLabels,listItems} from "../task-center/content-review-presentation";
+import styles from "../task-center/title-review.module.css";
+import type {ChatReviewAnchor} from "./chat-proposal-review";
+import {contentRevision} from "./content-return";
+
+type ReadContext={scope:AIScope;access:string;conversation:string};
+export type RevisionSource={anchor:ChatReviewAnchor; label:string; sequence:number; change?:ChatVersionChange};
+
+function sameVersion(a:AITaskSubject,b:AITaskSubject) {
+  return a.kind==="own_product" && b.kind===a.kind && a.id===b.id &&
+    a.catalogVersion===b.catalogVersion && a.publicationId===b.publicationId;
+}
+
+// Walk back through exact receipt edges, never through adjacent messages.
+// A fork, duplicate or missing edge ends the visible chain.
+function predecessors(sources:RevisionSource[],end:RevisionSource) {
+  const chain=[end];
+  const same=sources.filter(s=>s.change && s.change.after.id===end.change?.after.id);
+  while(chain.length<same.length){
+    const from=chain[chain.length-1].change?.before;
+    if(!from || same.filter(s=>sameVersion(s.change!.before,from)).length!==1)break;
+    const prior=same.filter(s=>sameVersion(s.change!.after,from));
+    if(prior.length!==1 || chain.includes(prior[0]))break;
+    chain.push(prior[0]);
+  }
+  return chain;
+}
+
+export function singleChainHead(sources:RevisionSource[]) {
+  if(sources.length<=1)return sources[0];
+  if(sources.some(s=>!s.change))return;
+  const heads=sources.filter(s=>!sources.some(other=>sameVersion(s.change!.after,other.change!.before)));
+  if(heads.length===1 && predecessors(sources,heads[0]).length===sources.length)return heads[0];
+}
+
+function matchesReview(task:AIWorkbenchTask,p:ProductContentProposal,scope:AIScope) {
+  const receipt=p.apply_receipt, original=task.taskSelection;
+  const {binding,runId}=p.execution;
+  return !!(original && receipt && p.state==="applied" && p.owner===scope.userId &&
+    p.execution.scope.ActorID===scope.userId && p.execution.scope.OrganizationID===scope.organizationId &&
+    binding.ContextKind==="own_product" && binding.TargetPlatform==="product" && receipt.actor===scope.userId &&
+    receipt.revision===p.revision && receipt.proposal_id===task.reviewId && task.reviewId===p.proposal_id &&
+    task.agentRunId===runId && !task.scopeUnavailable && !task.historyUnavailable && task.productKey===binding.ProductKey &&
+    original.subject.kind==="own_product" && original.subject.id===binding.ContextID && original.subject.catalogVersion===binding.CatalogVersion &&
+    original.subject.publicationId===binding.PublicationID && original.capability===task.kind &&
+    sameContentSelection(original.parameters,p.content.selection));
+}
+
+export function appliedRevision(task:AIWorkbenchTask,p:ProductContentProposal,scope:AIScope) {
+  const choice=contentRevision(task);
+  if(choice?.applied && matchesReview(task,p,scope) && choice.subject.catalogVersion===p.apply_receipt?.product_version &&
+    choice.subject.publicationId===p.apply_receipt.publication_id)return choice;
+}
+
+export function useVerifiedCopy({scope,access,conversation}:ReadContext, source:RevisionSource|undefined, current:boolean) {
+  const anchor=source?.anchor, change=source?.change;
+  return useQuery({
+    queryKey:["chat-revision-source",scope.organizationId,scope.userId,access,conversation,anchor,current],
+    enabled:!!anchor, gcTime:0,retry:false,refetchOnReconnect:false,refetchOnWindowFocus:false,
+    queryFn:async({signal})=>{
+      if(!anchor?.reviewId)return null;
+      const {task}=await requestAIWorkbench({route:"task-read",method:"GET",path:`tasks/${anchor.taskId}`,scope,signal});
+      if(task.id!==anchor.taskId || task.conversationId!==conversation || task.proposalId!==anchor.proposalId ||
+        task.reviewId!==anchor.reviewId || task.scopeUnavailable || task.historyUnavailable || !task.projectionAvailable ||
+        !task.productDetailsAvailable || task.kind!=="product.content.localize" || !task.taskSelection || !task.chatOrigin ||
+        task.state!=="COMPLETED" || task.reviewState!=="applied" || (current&&!contentRevision(task)?.applied))return null;
+      const proposal=await fetchProductTitleProposal({organizationId:scope.organizationId,proposalId:anchor.reviewId,signal});
+      if(proposal.policy!=="product-content-review-v1" || !matchesReview(task,proposal,scope) ||
+        current&&!appliedRevision(task,proposal,scope))return null;
+      const receipt=proposal.apply_receipt;
+      if(change && (!sameVersion(change.before,task.taskSelection.subject) || !receipt ||
+        change.after.id!==change.before.id || change.after.catalogVersion!==receipt.product_version ||
+        change.after.publicationId!==receipt.publication_id || !anchor.summary ||
+        !sameContentSelection(anchor.summary.parameters,proposal.content.selection) ||
+        anchor.summary.sellingPointPosition!==proposal.selling_point_position))return null;
+      return {task,proposal};
+    }
+  });
+}
+
+function versionLabel(change:ChatVersionChange){
+  return "版本 "+change.before.catalogVersion+" → "+change.after.catalogVersion;
+}
+
+export function VersionComparison({proposal,change,hint}:{proposal:ProductContentProposal;change:ChatVersionChange;hint?:ChatRevisionHint}) {
+  const [feedback,setFeedback]=useState("");
+  const requested=hint?.startsWith("previous-")?hint.slice(9):undefined;
+  const position=requested?.startsWith("point-")?Number(requested.slice(6)):undefined;
+  const field=position || requested==="sellingPoints"?"selling_points":requested;
+  const {before,after,selection}=proposal.content;
+  const rows=after.flatMap((v,i)=>{
+    if(field && field!==v.field)return [];
+    const base=before[i];
+    if(position){
+      const old=listItems(base)?.[position-1], next=listItems(v)?.[position-1];
+      if(old===undefined||next===undefined)return [];
+      return [{label:"第 "+position+" 条卖点",base:{...base,value:JSON.stringify([old])},next:{...v,value:JSON.stringify([next])},text:old}];
+    }
+    const list=listItems(base);
+    return [{label:contentValueLabels[v.field],base,next:v,text:list?list.join("\n"):v.field==="selling_points"?"":base.value}];
+  });
+  const copy=rows.filter(r=>r.base.value!==r.next.value && r.text).map(r=>r.text).join("\n\n");
+  async function copyPrevious(){
+    try{await navigator.clipboard.writeText(copy);setFeedback("上版文字已复制，商品未变更。")}
+    catch{setFeedback("无法复制，请直接选取上版文字。")}
+  }
+  return <section aria-label="上版文案核对" className="grid min-w-0 gap-2 text-sm [overflow-wrap:anywhere]">
+    <strong>{versionLabel(change)} · {selection.targetLanguage}</strong>
+    {rows.length===0&&<p>这次采用没有对应的内容，请核对原商品建议。</p>}
+    {rows.map(row=><div key={row.label} className={`${styles.comparison} ${styles.comparisonGrid}`}>
+      <h4>{row.label}{row.base.value===row.next.value?" · 未变":""}</h4>
+      <Difference before={row.base} after={row.next} left="上版文字" right="本次采用" position={position}/>
+    </div>)}
+    {!!copy&&<div><Button size="sm" variant="outline" type="button" onClick={()=>void copyPrevious()}>复制上版文字</Button>
+      <p className="mt-1 text-xs text-muted-foreground">仅复制有变化的上版文字，商品不会回滚。</p></div>}
+    {feedback&&<p role="status">{feedback}</p>}
+  </section>;
+}
+
+export function VersionHistory({sources,source,...context}:ReadContext & {sources:RevisionSource[];source:RevisionSource}) {
+  const [open,setOpen]=useState(false);
+  const [selected,setSelected]=useState(source.anchor.taskId);
+  const chain=open?predecessors(sources,source):[];
+  const active=chain.find(s=>s.anchor.taskId===selected);
+  const read=useVerifiedCopy(context,active,false);
+  if(!source.change)return null;
+  return <div className="grid min-w-0 gap-2">
+    <Button type="button" variant="outline" className="h-auto max-w-full justify-self-start whitespace-normal" aria-expanded={open}
+      onClick={()=>setOpen(!open)}>{open?"收起":"查看"}版本 {source.change.before.catalogVersion} → {source.change.after.catalogVersion} 的差异</Button>
+    {open&&<>
+      {chain.length>1&&<label className="text-sm">选择版本对比
+        <select className="mt-1 block w-full rounded-md border bg-background p-2 text-foreground"
+          value={selected} onChange={event=>setSelected(event.target.value)}>
+          {chain.map(row=><option key={row.anchor.taskId} value={row.anchor.taskId}>{versionLabel(row.change!)}</option>)}
+        </select>
+      </label>}
+      {active&&read.isFetching?<p role="status">正在核对采用记录…</p>:
+        !active?.change||read.isError||!read.data?<p role="status">无法核对这份文案，请重新查看原商品建议。</p>:
+        <VersionComparison key={active.anchor.taskId} proposal={read.data.proposal} change={active.change}/>}
+    </>}
+  </div>;
+}
