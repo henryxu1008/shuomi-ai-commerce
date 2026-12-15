@@ -79,6 +79,8 @@ func TestPlainReplyHTTP(t *testing.T) {
 			call("POST", path+"/messages", uuid.NewString(), `{"plainReply":"chat-plain-reply-v2","content":"hello","storeChoice":null}`, 400)
 			require.Zero(t, calls.Load())
 			key := uuid.NewString()
+			require.JSONEq(t, `{"code":"NOT_FOUND"}`, string(call("GET", path+"/plain-replies/"+key, "", "", 404)))
+			require.Zero(t, calls.Load(), "lookup must not send the missing message")
 			receipt := call("POST", path+"/messages", key, text, 200)
 			require.Contains(t, string(receipt), `"state":"COMPLETE"`)
 			require.JSONEq(t, string(receipt), string(call("GET", path+"/plain-replies/"+key, "", "", 200)))

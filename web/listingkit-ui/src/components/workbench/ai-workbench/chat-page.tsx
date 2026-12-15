@@ -1113,8 +1113,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canConfirmProductHistory = productHistoryOnlyCurrent || Boolean(productHistoryFirstMessage);
   const pendingRecentHistory = pendingMessage && ("useRecentProjectHistory" in pendingMessage.body || "recentProductHistory" in pendingMessage.body);
   const pendingPlain = Boolean(pendingMessage && "plainReply" in pendingMessage.body);
+  const [plainReceiptMissing, setPlainReceiptMissing] = useState<string>();
   const plainAvailable = canUse && newest?.plainReplyAvailable === true && current?.businessScope?.kind === "general" &&
     !current.Archived && !current.businessScope.trialQuoteOnly && !verificationConfirmationOnly;
+  const canRetryOriginalPlain = plainAvailable && pendingMessage && "plainReply" in pendingMessage.body &&
+    pendingMessage.body.plainReply === "chat-plain-reply-v2" && pendingMessage.key === plainReceiptMissing;
   const plainInput = plainAvailable && !pendingMessage && !subject && !operationId && !visibleSkill &&
     !usingTextSkill && !skillAuthoringSelected && !showAuthoring && !showGeneralAuthoring && !library.launch && !library.error &&
     !templateId && !templateRevision && !knowledgeBaseId && !inListing && !awaitingConfirm && !checkingProduct &&
@@ -1147,7 +1150,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const showDirectContentAction = Boolean((explicitContentWithoutSellingPoints || nativeDescription) && !pendingMessage && !offerRecentHistory &&
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
-  async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false) {
+  async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false, retryOriginalPlain = false) {
+    if (retryOriginalPlain && !canRetryOriginalPlain) return;
     if (reviewLocked||photosBusy||incompatibleReferences) return;
     if (!pendingMessage && requiresSellingPointsCount && !directCount) {
       setError("请填写大于 0 的整数作为卖点条数。");
@@ -1223,9 +1227,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         setPendingMessage(saved);
       }
     } catch { setPending(false);setDraftSaveError("无法保存消息恢复记录，请检查浏览器存储后重试。");return; }
+    // A missing read is not proof that the first POST never arrived. Only an
+    // explicit retry may POST, using the original body and idempotency key.
+    const readOriginalPlain = pendingPlain && !retryOriginalPlain;
+    if (pendingPlain) setPlainReceiptMissing(undefined);
     const controller = new AbortController(); abort.current = controller;
     try {
-      const result = pendingPlain
+      const result = readOriginalPlain
         ? await requestAIWorkbench({route:"plain-reply-read",method:"GET",path:`chat/conversations/${id}/plain-replies/${saved.key}`,scope,signal:controller.signal})
         : useChatTurn ? await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${id}/turns`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : intentRoute ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${id}/intent`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : await requestAIWorkbench({ route: "message", method: "POST", path: `chat/conversations/${id}/messages`, scope, key: saved.key, signal: controller.signal, body: saved.body });
       if (controller.signal.aborted) return;
@@ -1277,6 +1285,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         setError(current => current === failureMessage ? "" : current);
       }
     } catch (cause) { if (!controller.signal.aborted) {
+      if (readOriginalPlain && cause instanceof AIWorkbenchError && cause.code === "NOT_FOUND") {
+        setPlainReceiptMissing(saved.key);
+        setError("暂未查到原消息的回执。原文已保留，可以重新提交原消息；若原消息已提交，系统只会返回原回执。");
+        return;
+      }
 
       if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&(plain || ["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_POINTS_INSUFFICIENT","CONTENT_QUOTE_LIMIT","CONFIRMED_SELLING_POINT_EVIDENCE_MISSING"].includes(cause.code))){
         const revision = "revision" in saved.body && saved.body.revision && saved.body.skill ? {skill:saved.body.skill,revision:saved.body.revision} : undefined;
@@ -1750,6 +1763,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
        (conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={reviewLocked||pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>:
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingPlain || pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : plannedIntake ? "生成文案方案" : simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>}
+        {canRetryOriginalPlain && <Button type="button" variant="outline" disabled={messageSendDisabled}
+          onClick={() => void send(false, false, undefined, false, true)}>重新提交原消息</Button>}
         {intakeCopy&&!pendingMessage&&(selectedTaskStore||plannedIntake)&&<p className="text-sm text-muted-foreground">
           {selectedTaskStore?"所选店铺仅用于刊登。":""}
           {plannedIntake?"使用当前模型规划文案，确认方案后再生成。企业自有渠道由模型供应商计费。":""}

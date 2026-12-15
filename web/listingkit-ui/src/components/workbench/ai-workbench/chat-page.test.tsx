@@ -1883,6 +1883,54 @@ it("creates content intent from a saved own product without an acquisition or ti
  await waitFor(()=>expect(fixture.request.mock.calls.filter(([v])=>v.route==="message")).toHaveLength(2));
  expect(fixture.request.mock.calls.filter(([v])=>v.route==="message")[1][0]).toMatchObject({key:original.key,body:original.body});
 });
+
+it.each(["NOT_FOUND","DEPENDENCY_UNAVAILABLE","PERMISSION_DENIED","PLANNER_UNKNOWN"])("recovers an uncertain ordinary message without automatic resend (%s)",async lookupCode=>{
+  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+  const submitted=()=>fixture.request.mock.calls.filter(([entry])=>entry.route==="message").map(([entry])=>entry);
+  const receipt={state:"COMPLETE",plainReply:"chat-plain-reply-v2",userMessageId:operationId,assistantMessageId:"22222222-2222-4222-8222-222222222222",sourceSequence:1};
+  fixture.request.mockImplementation(async ({route,path})=>{
+    if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true};
+    if(route==="message"){
+      if(submitted().length===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+      return receipt;
+    }
+    if(route==="plain-reply-read"){
+      expect(path).toBe("chat/conversations/"+conversationId+"/plain-replies/"+submitted()[0].key);
+      if(lookupCode==="PLANNER_UNKNOWN")return {...receipt,state:"PLANNER_UNKNOWN",assistantMessageId:""};
+      throw new AIWorkbenchError(lookupCode);
+    }
+    return {};
+  });
+  const view=render(tree());
+  const input=await screen.findByLabelText("需求");
+  await waitFor(()=>expect(input).toBeEnabled());
+  fireEvent.change(input,{target:{value:"保留原来的消息"}});
+  fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+  await screen.findByRole("button",{name:"核对原消息"});
+  view.unmount();render(tree());
+  const lookup=await screen.findByRole("button",{name:"核对原消息"});
+  await waitFor(()=>expect(lookup).toBeEnabled());
+  const retryName="重新提交原消息";
+  expect(screen.queryByRole("button",{name:retryName})).toBeNull();
+  await act(async()=>{fireEvent.click(lookup)});
+  if(lookupCode!=="NOT_FOUND"){
+    await screen.findByText(lookupCode==="PLANNER_UNKNOWN" ? /本次结果未能确认/ : /还无法确认回复/);
+    expect(screen.queryByRole("button",{name:retryName})).toBeNull();
+    expect(submitted()).toHaveLength(1);
+    return;
+  }
+  const retry=await screen.findByRole("button",{name:retryName});
+  expect(retry).toBeEnabled();
+  expect(submitted()).toHaveLength(1);
+  expect(screen.getByLabelText("需求")).toHaveValue("保留原来的消息");
+  fireEvent.click(retry);
+  await waitFor(()=>expect(submitted()).toHaveLength(2));
+  expect(submitted()[1]).toMatchObject({path:submitted()[0].path,key:submitted()[0].key,body:submitted()[0].body});
+  await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());
+  expect(screen.getByLabelText("需求")).toHaveValue("");
+  expect(screen.queryByRole("button",{name:retryName})).toBeNull();
+});
+
 it("keeps an oversized own-product request editable and offers a new conversation", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};

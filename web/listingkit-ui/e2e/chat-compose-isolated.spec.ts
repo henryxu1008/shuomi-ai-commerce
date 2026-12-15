@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 const secret = "codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE !== "1" || process.env.AUTH_SECRET !== secret, "requires the explicit isolated synthetic UI fixture");
 
-for(const lost of [false,true])test("ordinary reply with a temporary store "+(lost?"reads original receipt":"on the same composer"),async({page,context,baseURL})=>{
+for(const mode of ["normal","lost","offline"])test("ordinary reply with a temporary store: "+mode,async({page,context,baseURL})=>{
  test.setTimeout(80000);
  const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";
  const name=`shuomi.${createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32)}.session-token`;
@@ -30,11 +30,15 @@ for(const lost of [false,true])test("ordinary reply with a temporary store "+(lo
  if(path===root&&req.method()==="GET")return json({conversation,messages:answered?messages:[],plainReplyAvailable:true,messageListingAvailable:true,proposals:[],before:""});
  if(req.method()!=="GET"){
  posts++;expect(path).toBe(root+"/messages");expect(req.postDataJSON()).toEqual({content:"hello",plainReply:"chat-plain-reply-v2"});
- key=req.headers()["idempotency-key"];expect(key).toBeTruthy();
- if(lost)return json({code:"OUTCOME_UNKNOWN"},503);
+ const sentKey=req.headers()["idempotency-key"];expect(sentKey).toBeTruthy();
+ if(posts===1){
+ key=sentKey;
+ if(mode==="lost")return json({code:"OUTCOME_UNKNOWN"},503);
+ if(mode==="offline")return route.abort("internetdisconnected");
+ }else{expect(sentKey).toBe(key);}
  answered=true;return json(receipt);
  }
- if(key&&path===root+"/plain-replies/"+key){reads++;answered=true;return json(receipt)}
+ if(key&&path===root+"/plain-replies/"+key){reads++;if(mode==="offline"&&!answered)return json({code:"NOT_FOUND"},404);answered=true;return json(receipt)}
  return json({code:"NOT_FOUND"},404);
  });
  await page.goto("/workbench/ai/chat/"+id);
@@ -44,11 +48,18 @@ for(const lost of [false,true])test("ordinary reply with a temporary store "+(lo
  const send=page.getByRole("button",{name:"发送消息",exact:true});
  await expect(send).toBeEnabled();
  await send.click();
- if(lost){
+ if(mode!=="normal"){
  const recover=page.getByRole("button",{name:"核对原消息",exact:true});
  await expect(recover).toBeEnabled();
  await page.reload();
  await recover.click();
+ if(mode==="offline"){
+ const retry=page.getByRole("button",{name:"重新提交原消息",exact:true});
+ await expect(retry).toBeEnabled();
+ expect(posts).toBe(1);expect(reads).toBe(1);
+ await expect(input).toHaveValue("hello");
+ await retry.click();
+ }
  }
  await expect(page.getByText("Hello there!",{exact:true})).toBeVisible();
  await expect(page.getByRole("button",{name:"核对刊登"})).toHaveCount(0);
@@ -59,7 +70,7 @@ for(const lost of [false,true])test("ordinary reply with a temporary store "+(lo
  await expect(page.getByRole("button",{name:"核对刊登"})).toHaveCount(0);
  await expect(page.getByRole("button",{name:"消息操作"})).toHaveCount(1);
  expect(await page.evaluate(key=>sessionStorage.getItem(key),slot)).toBe(JSON.stringify(choice));
- if(!lost){
+ if(mode==="normal"){
    const menu=page.getByRole("button",{name:"消息操作"});
    await menu.focus();
    await page.keyboard.press("Enter");
@@ -72,7 +83,7 @@ for(const lost of [false,true])test("ordinary reply with a temporary store "+(lo
    await expect(menu).toHaveCount(0);
  }
  expect(listingReads).toBe(0);
- expect(posts).toBe(1);expect(reads).toBe(lost?1:0);
+ expect(posts).toBe(mode==="offline"?2:1);expect(reads).toBe(mode==="normal"?0:1);
 });
 
 test("keeps the conversation readable while composing on desktop and mobile", async ({page,context,baseURL},info)=>{
