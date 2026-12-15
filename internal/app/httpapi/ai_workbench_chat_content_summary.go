@@ -19,14 +19,16 @@ type chatContentResult struct {
 }
 
 type chatContentSummary struct {
-	Parameters         reviewproposal.ContentSelection `json:"parameters"`
-	State              aiworkbench.TaskState           `json:"state"`
-	Reason             string                          `json:"reason,omitempty"`
-	ReviewState        string                          `json:"reviewState,omitempty"`
-	Title              string                          `json:"title,omitempty"`
-	Description        string                          `json:"description,omitempty"`
-	FirstSellingPoint  string                          `json:"firstSellingPoint,omitempty"`
-	SellingPointsCount int                             `json:"sellingPointsCount,omitempty"`
+	Parameters           reviewproposal.ContentSelection `json:"parameters"`
+	State                aiworkbench.TaskState           `json:"state"`
+	Reason               string                          `json:"reason,omitempty"`
+	ReviewState          string                          `json:"reviewState,omitempty"`
+	Title                string                          `json:"title,omitempty"`
+	Description          string                          `json:"description,omitempty"`
+	SellingPointPosition int                             `json:"sellingPointPosition,omitempty"`
+	RevisedSellingPoint  string                          `json:"revisedSellingPoint,omitempty"`
+	FirstSellingPoint    string                          `json:"firstSellingPoint,omitempty"`
+	SellingPointsCount   int                             `json:"sellingPointsCount,omitempty"`
 }
 
 func chatContentExcerpt(text string) string {
@@ -83,7 +85,15 @@ func chatReviewedSummary(p aiworkbench.ExecutionProposal, projection aiworkbench
 				return nil
 			}
 			summary.SellingPointsCount = len(points)
-			summary.FirstSellingPoint = chatContentExcerpt(points[0])
+			if position := p.ContentSelection.SellingPointPosition; position != 0 {
+				if position < 1 || position > len(points) {
+					return nil
+				}
+				summary.SellingPointPosition = position
+				summary.RevisedSellingPoint = chatContentExcerpt(points[position-1])
+			} else {
+				summary.FirstSellingPoint = chatContentExcerpt(points[0])
+			}
 		default:
 			return nil
 		}

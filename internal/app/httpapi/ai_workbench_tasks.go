@@ -132,10 +132,25 @@ func (a *aiWorkbenchApplication) appliedContent(ctx context.Context, identity au
 		current.PublicationID != receipt.PublicationID {
 		return nil
 	}
+	count := 0
+	if request.ContentSelection.SellingPoints {
+		for _, v := range r.Content.After {
+			if v.Field == "selling_points" {
+				var points []string
+				if json.Unmarshal([]byte(v.Value), &points) != nil {
+					return nil
+				}
+				count = len(points)
+			}
+		}
+		if count == 0 {
+			return nil
+		}
+	}
 	return &appliedContentChoice{
 		Subject:            aiworkbench.Subject{Kind: current.ContextKind, ID: current.ContextID, CatalogVersion: current.CatalogVersion, PublicationID: current.PublicationID},
 		Route:              route,
-		SellingPointsCount: request.ContentSelection.SellingPointsCount,
+		SellingPointsCount: count,
 	}
 }
 

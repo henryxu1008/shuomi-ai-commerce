@@ -56,6 +56,9 @@ func validateContentProposal(ctx context.Context, base catalog.ProductSnapshot, 
 	if err != nil {
 		return proposal, err
 	}
+	if selection.SellingPointPosition != 0 && !validPointChange(selection, base.SellingPoints, preview.SellingPoints) {
+		return proposal, reviewproposal.ErrOutputValidation
+	}
 	if count := selection.SellingPointsCount; count != 0 && len(preview.SellingPoints) != count {
 		return proposal, reviewproposal.ErrOutputValidation
 	}

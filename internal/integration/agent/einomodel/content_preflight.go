@@ -127,6 +127,9 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 	if selection.SellingPointsCount != 0 {
 		system += " Use ContentSelection.sellingPointsCount as the exact number of selling points. Return the existing Candidate field with that exact number of items."
 	}
+	if selection.SellingPointPosition != 0 {
+		system += " Revise only the saved selling point at ContentSelection.sellingPointPosition (one-based). Preserve the original order and all other values."
+	}
 	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
 		system += "\n" + buyerCopyInstructions
 	}

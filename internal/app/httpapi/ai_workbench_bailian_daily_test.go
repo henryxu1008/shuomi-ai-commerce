@@ -93,6 +93,10 @@ func directContentFixtureCandidate(t *testing.T, input string) string {
 			if revising {
 				require.Contains(t, input, points[0])
 				points[0] = "Capacity of 600 mL"
+				if selection.SellingPointsOnly() && selection.SellingPointsCount == 2 {
+					require.Contains(t, input, `"sellingPointPosition":2`)
+					points[1] = "Made with stainless steel."
+				}
 				if selection.TargetLanguage == "de-DE" {
 					points[0] = "Volumen von 600 ml"
 				}

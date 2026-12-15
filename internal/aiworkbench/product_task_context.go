@@ -38,9 +38,10 @@ func TitleHistoryDigest(selection *TaskSelection, history []Message) string {
 // DirectCopyDigest seals the resolved quantity alongside the public selection.
 func (w WorkScope) DirectCopyDigest(history []Message) string {
 	return scopeDigest(struct {
-		History string
-		Count   int
-	}{TitleHistoryDigest(w.TaskSelection, history), w.RequestedSellingPointsCount})
+		History  string
+		Count    int
+		Position int `json:",omitempty"`
+	}{TitleHistoryDigest(w.TaskSelection, history), w.RequestedSellingPointsCount, w.RequestedSellingPointPosition})
 }
 
 // ProductTaskInput projects user text from the caller's authorized history window.

@@ -328,26 +328,27 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
-	PlainReply                  string                           `json:"plainReply,omitempty"`
-	PrepareProductContent       bool                             `json:"prepareProductContent,omitempty"`
-	RequestedSellingPointsCount *int                             `json:"requestedSellingPointsCount,omitempty"`
-	BudgetVersion               string                           `json:"budgetVersion,omitempty"`
-	RecentProductHistory        *aiworkbench.ProductHistoryRange `json:"recentProductHistory,omitempty"`
-	UseRecentProjectHistory     bool                             `json:"useRecentProjectHistory,omitempty"`
-	ShortDescriptionPilot       bool                             `json:"shortDescriptionPilot,omitempty"`
-	TextSkill                   *aiworkbench.TextSkillSelection  `json:"textSkill,omitempty"`
-	TaskSelection               *aiworkbench.TaskSelection       `json:"taskSelection,omitempty"`
-	StoreChoice                 *aiworkbench.StoreChoiceInput    `json:"storeChoice,omitempty"`
-	Content                     string                           `json:"content"`
-	OperationID                 string                           `json:"operationId"`
-	TargetPlatform              string                           `json:"targetPlatform"`
-	TemplateID                  string                           `json:"templateId,omitempty"`
-	TemplateRevision            string                           `json:"templateRevision,omitempty"`
-	KnowledgeBaseID             string                           `json:"knowledgeBaseId,omitempty"`
+	PlainReply                    string                           `json:"plainReply,omitempty"`
+	PrepareProductContent         bool                             `json:"prepareProductContent,omitempty"`
+	RequestedSellingPointPosition *int                             `json:"requestedSellingPointPosition,omitempty"`
+	RequestedSellingPointsCount   *int                             `json:"requestedSellingPointsCount,omitempty"`
+	BudgetVersion                 string                           `json:"budgetVersion,omitempty"`
+	RecentProductHistory          *aiworkbench.ProductHistoryRange `json:"recentProductHistory,omitempty"`
+	UseRecentProjectHistory       bool                             `json:"useRecentProjectHistory,omitempty"`
+	ShortDescriptionPilot         bool                             `json:"shortDescriptionPilot,omitempty"`
+	TextSkill                     *aiworkbench.TextSkillSelection  `json:"textSkill,omitempty"`
+	TaskSelection                 *aiworkbench.TaskSelection       `json:"taskSelection,omitempty"`
+	StoreChoice                   *aiworkbench.StoreChoiceInput    `json:"storeChoice,omitempty"`
+	Content                       string                           `json:"content"`
+	OperationID                   string                           `json:"operationId"`
+	TargetPlatform                string                           `json:"targetPlatform"`
+	TemplateID                    string                           `json:"templateId,omitempty"`
+	TemplateRevision              string                           `json:"templateRevision,omitempty"`
+	KnowledgeBaseID               string                           `json:"knowledgeBaseId,omitempty"`
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }
@@ -373,6 +374,7 @@ type workbenchProposalCard struct {
 	Digest                string                     `json:"digest"`
 	SourceSequence        uint64                     `json:"sourceSequence"`
 	GoalSummary           string                     `json:"goalSummary"`
+	SellingPointPosition  int                        `json:"sellingPointPosition,omitempty"`
 	SellingPointsCount    int                        `json:"sellingPointsCount,omitempty"`
 	UserRequirements      []string                   `json:"userRequirements,omitempty"`
 	OperationID           string                     `json:"operationId,omitempty"`
@@ -439,6 +441,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	expectedLimits := a.agent.config.Limits
 	if modelErr == nil {
 		card.SellingPointsCount = p.ContentSelection.SellingPointsCount
+		card.SellingPointPosition = p.ContentSelection.SellingPointPosition
 		if card.SellingPointsCount == 0 && agentconfig.BailianProjectSellingPointsPolicyForPrompt(profile.PromptVersion) == profile.AdapterPolicyVersion {
 			card.SellingPointsCount = aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion)
 		}

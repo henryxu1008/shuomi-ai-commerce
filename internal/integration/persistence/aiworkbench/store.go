@@ -453,6 +453,7 @@ func proposalMatchesSelection(p *aiworkbench.ExecutionProposal, raw json.RawMess
 		selectionMatches = p.Selection() != nil && *p.Selection() == *selected.TaskSelection && selected.OperationID == "" && selected.TargetPlatform == ""
 	}
 	return selectionMatches &&
+		selected.RequestedSellingPointPosition == p.ContentSelection.SellingPointPosition &&
 		(selected.RequestedSellingPointsCount == 0 || p.ContentSelection.SellingPointsCount == selected.RequestedSellingPointsCount) &&
 		p.TemplateID == selected.TemplateID && p.TemplateRevision == selected.TemplateRevision &&
 		p.KnowledgeBaseID == selected.KnowledgeBaseID

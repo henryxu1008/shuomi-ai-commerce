@@ -109,7 +109,7 @@ func (a *aiWorkbenchApplication) chatContentReviewLinks(ctx context.Context, sco
 				continue
 			}
 			link.ProgressOnly = !projection.CanReview || !view.CanReview || projection.Run == nil
-			link.Summary = &chatContentSummary{Parameters: p.ContentSelection.WithoutExecutionConstraints(), State: view.State, Reason: chatProgressReason(projection.TaskProjection, view)}
+			link.Summary = &chatContentSummary{Parameters: p.ContentSelection.WithoutExecutionConstraints(), SellingPointPosition: p.ContentSelection.SellingPointPosition, State: view.State, Reason: chatProgressReason(projection.TaskProjection, view)}
 		}
 		links[p.AssistantMessageID] = append(links[p.AssistantMessageID], link)
 	}

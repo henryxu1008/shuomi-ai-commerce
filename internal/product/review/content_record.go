@@ -98,13 +98,16 @@ func (p *ContentPayload) valid(revision uint64, state string, native bool) bool 
 	if p == nil || !validContentValues(p.Selection, p.Before, false) || !validContentValues(p.Selection, p.After, true) {
 		return false
 	}
+	if !p.respectsPosition(p.After) {
+		return false
+	}
 	previous := uint64(1)
 	values := p.After
 	if len(p.Decisions) > 0 {
 		values = p.Decisions[0].Before
 	}
 	for _, d := range p.Decisions {
-		if (d.Action != "accept" && d.Action != "edit" && d.Action != "reject") || !ValidKey(d.Actor) || d.Revision != previous+1 || d.Revision > revision || d.At.IsZero() || !validContentValues(p.Selection, d.Before, true) || !validContentValues(p.Selection, d.After, true) || !reflect.DeepEqual(values, d.Before) || d.Action != "edit" && !reflect.DeepEqual(d.Before, d.After) {
+		if !p.respectsPosition(d.Before) || (d.Action != "accept" && d.Action != "edit" && d.Action != "reject") || !ValidKey(d.Actor) || d.Revision != previous+1 || d.Revision > revision || d.At.IsZero() || !validContentValues(p.Selection, d.Before, true) || !validContentValues(p.Selection, d.After, true) || !reflect.DeepEqual(values, d.Before) || d.Action != "edit" && !reflect.DeepEqual(d.Before, d.After) {
 			return false
 		}
 		previous = d.Revision
@@ -178,6 +181,9 @@ func (r *Record) decideContent(actor string, d DecisionInput) error {
 		after, err := orderedContentValues(p.Selection, d.Content, true)
 		if err != nil {
 			return err
+		}
+		if !p.respectsPosition(after) {
+			return ErrInvalid
 		}
 		p.After = after
 	}

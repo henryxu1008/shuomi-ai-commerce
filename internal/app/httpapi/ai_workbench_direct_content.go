@@ -10,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 )
 
 const directContentGoal = "按已选字段和语言为商品生成待审核的内容。"
@@ -54,6 +55,21 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}
 	grant, verifying := confirmedChatVerificationFrom(ctx)
+	if selection.SellingPointPosition != 0 {
+		if verifying || projectStep || !input.WorkScope().DirectCopySelection(scope.Scope) || scope.StoreChoice != nil && scope.StoreChoice.Kind != "none" {
+			return nil, aiworkbench.ErrInvalid
+		}
+		if _, ok := ctx.Value(contentVerificationMessageKey{}).(string); ok {
+			return nil, aiworkbench.ErrInvalid
+		}
+		raw, e := a.workbenchCanonicalText(ctx, actor, binding)
+		if e != nil {
+			return nil, e
+		}
+		if _, e = contentagent.PointRevisionBase(raw, binding, selection); e != nil {
+			return nil, aiworkbench.ErrProposalStale
+		}
+	}
 	if !verifying && (a.nativeSellingPointsSelected(identity.TenantID) && selection.SellingPointsOnly() ||
 		a.nativeDescriptionSelected(identity.TenantID) && input.NativeDescriptionRequest()) && !projectStep &&
 		!scope.Scope.TrialQuoteOnly && (scope.StoreChoice == nil || scope.StoreChoice.Kind == "none") {
@@ -172,6 +188,9 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 	}
 	if evidenceVersion != "" {
 		model.Version = evidenceVersion
+	}
+	if selection.SellingPointPosition != 0 && (quoteDirectCopy == nil || profile.OutputSchemaVersion == agentconfig.ContentSellingPointFactsActionVersion) {
+		return nil, aiworkbench.ErrProposalStale
 	}
 	var raw []byte
 	if quoteDirectCopy == nil {

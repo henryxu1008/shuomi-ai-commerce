@@ -64,8 +64,24 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 	}
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
+	targeted := count == 2 && next.Parameters.SellingPointsOnly()
+	var request map[string]any
+	if targeted {
+		require.NoError(t, json.Unmarshal(raw, &request))
+		request["requestedSellingPointPosition"] = 2
+		raw, err = json.Marshal(request)
+		require.NoError(t, err)
+	}
+	messageKey := uuid.NewString()
 	var plan struct{ ProposalID string }
-	require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), string(raw)), &plan))
+	require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", messageKey, string(raw)), &plan))
+	if targeted {
+		require.Contains(t, string(call("POST", chat+"/messages", messageKey, string(raw))), plan.ProposalID)
+		request["requestedSellingPointPosition"] = 1
+		other, err := json.Marshal(request)
+		require.NoError(t, err)
+		dualTitleHTTP(t, server, owner, "POST", chat+"/messages", messageKey, string(other), 409)
+	}
 	require.NotEmpty(t, plan.ProposalID)
 	var sent struct{ Task workbenchTaskView }
 	key := uuid.NewString()
@@ -83,5 +99,37 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 	require.Equal(t, applied.Content.Selection, candidate.Content.Selection)
 	require.Equal(t, applied.Content.After, candidate.Content.Before)
 	require.Nil(t, candidate.Receipt)
+	if targeted {
+		var before, after []string
+		require.NoError(t, json.Unmarshal([]byte(candidate.Content.Before[0].Value), &before))
+		require.NoError(t, json.Unmarshal([]byte(candidate.Content.After[0].Value), &after))
+		require.Equal(t, []string{before[0], "Made with stainless steel."}, after)
+		edit, err := json.Marshal(map[string]any{"action": "edit", "expected_revision": candidate.Revision,
+			"content": []map[string]string{{"field": "selling_points", "value": `["Changed first","Made with stainless steel."]`}}})
+		require.NoError(t, err)
+		path := titleBasePath + "/" + submitted.Task.ReviewID
+		titleCall(t, server, "POST", path+"/decisions", owner.ActorID, owner.OrganizationID, uuid.NewString(), string(edit), 400)
+		accepted := titleDecision(t, server, candidate, "accept", owner.ActorID, "", 200)
+		result := titleApply(t, server, accepted, uuid.NewString(), 200)
+		require.NotNil(t, result.Receipt)
+		require.Equal(t, candidate.Content.After, result.Content.After)
+		var latest struct {
+			ContentReviewLinks []struct {
+				ReviewID string
+				Summary  *chatContentSummary
+			}
+		}
+		require.NoError(t, json.Unmarshal(call("GET", chat+"?limit=50", "", ""), &latest))
+		var summary *chatContentSummary
+		for _, link := range latest.ContentReviewLinks {
+			if link.ReviewID == submitted.Task.ReviewID {
+				summary = link.Summary
+			}
+		}
+		require.NotNil(t, summary)
+		require.Equal(t, 2, summary.SellingPointPosition)
+		require.Empty(t, summary.FirstSellingPoint)
+		require.Equal(t, after[1], summary.RevisedSellingPoint)
+	}
 	return fresh.Subject
 }

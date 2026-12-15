@@ -263,6 +263,7 @@ func (a *aiWorkbenchApplication) nativeContentProposalCard(ctx context.Context, 
 ) workbenchProposalCard {
 	card.MaximumSteps = p.ExecutionLimits.Steps
 	card.SellingPointsCount = p.ContentSelection.SellingPointsCount
+	card.SellingPointPosition = p.ContentSelection.SellingPointPosition
 	card.MaximumRuntimeSeconds = int64(p.ExecutionLimits.Runtime / time.Second)
 	card.ProviderID, card.ModelID = profile.ProviderID, profile.ModelID
 	if !card.ExecutionAuthorized || card.ExecutionMode != agent.ModeDefault {

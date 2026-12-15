@@ -92,6 +92,10 @@ func nativeSellingPointsFixtureTransport(t *testing.T, calls *atomic.Int32) http
 			require.EqualValues(t, 1, calls.Add(1))
 		}
 		answer, err := json.Marshal(nativeSellingPointsFixtureOutput[:count])
+		if resumed && count == 2 {
+			require.Contains(t, rawInput, `"sellingPointPosition":2`)
+			answer = []byte(`["Ignored first","Made with stainless steel."]`)
+		}
 		require.NoError(t, err)
 		usage := `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
 		switch t.Name()[strings.LastIndex(t.Name(), "/")+1:] {

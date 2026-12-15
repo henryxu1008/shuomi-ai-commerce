@@ -106,10 +106,11 @@ const (
 )
 
 type MessageInput struct {
-	PlainReply                  string `json:",omitempty"`
-	BudgetVersion               string `json:",omitempty"`
-	PrepareProductContent       bool   `json:",omitempty"`
-	RequestedSellingPointsCount *int   `json:",omitempty"`
+	PlainReply                    string `json:",omitempty"`
+	BudgetVersion                 string `json:",omitempty"`
+	PrepareProductContent         bool   `json:",omitempty"`
+	RequestedSellingPointPosition *int   `json:",omitempty"`
+	RequestedSellingPointsCount   *int   `json:",omitempty"`
 
 	RecentProductHistory    *ProductHistoryRange `json:",omitempty"`
 	UseRecentProjectHistory bool                 `json:",omitempty"`
@@ -129,21 +130,22 @@ type MessageInput struct {
 // WorkScope is the exact server-authorized selection frozen with a planning
 // command. It contains no mutable provider or model-selected execution facts.
 type WorkScope struct {
-	PlainReply                  string              `json:"plain_reply,omitempty"`
-	DirectContentVersion        string              `json:"direct_content_version,omitempty"`
-	RequestedSellingPointsCount int                 `json:"requested_selling_points_count,omitempty"`
-	ProductTaskContext          bool                `json:"product_task_context,omitempty"`
-	HistoryStartSequence        uint64              `json:"history_start_sequence,omitempty"`
-	ShortDescriptionPilot       bool                `json:"short_description_pilot,omitempty"`
-	ChatImages                  []ChatImage         `json:"chat_images,omitempty"`
-	TextSkill                   *TextSkillSelection `json:"text_skill,omitempty"`
-	OperationID                 string              `json:"operation_id,omitempty"`
-	TargetPlatform              string              `json:"target_platform,omitempty"`
-	TaskSelection               *TaskSelection      `json:"task_selection,omitempty"`
-	TemplateID                  string              `json:"template_id,omitempty"`
-	TemplateRevision            string              `json:"template_revision,omitempty"`
-	KnowledgeBaseID             string              `json:"knowledge_base_id,omitempty"`
-	StoreChoice                 *StoreChoiceInput   `json:"store_choice,omitempty"`
+	PlainReply                    string              `json:"plain_reply,omitempty"`
+	DirectContentVersion          string              `json:"direct_content_version,omitempty"`
+	RequestedSellingPointPosition int                 `json:"requested_selling_point_position,omitempty"`
+	RequestedSellingPointsCount   int                 `json:"requested_selling_points_count,omitempty"`
+	ProductTaskContext            bool                `json:"product_task_context,omitempty"`
+	HistoryStartSequence          uint64              `json:"history_start_sequence,omitempty"`
+	ShortDescriptionPilot         bool                `json:"short_description_pilot,omitempty"`
+	ChatImages                    []ChatImage         `json:"chat_images,omitempty"`
+	TextSkill                     *TextSkillSelection `json:"text_skill,omitempty"`
+	OperationID                   string              `json:"operation_id,omitempty"`
+	TargetPlatform                string              `json:"target_platform,omitempty"`
+	TaskSelection                 *TaskSelection      `json:"task_selection,omitempty"`
+	TemplateID                    string              `json:"template_id,omitempty"`
+	TemplateRevision              string              `json:"template_revision,omitempty"`
+	KnowledgeBaseID               string              `json:"knowledge_base_id,omitempty"`
+	StoreChoice                   *StoreChoiceInput   `json:"store_choice,omitempty"`
 }
 
 type TextSkillSelection struct {
@@ -170,11 +172,14 @@ func (c *StoreChoiceInput) Valid() bool {
 }
 
 func (m MessageInput) WorkScope() WorkScope {
-	var count int
+	var count, position int
+	if m.RequestedSellingPointPosition != nil {
+		position = *m.RequestedSellingPointPosition
+	}
 	if m.RequestedSellingPointsCount != nil {
 		count = *m.RequestedSellingPointsCount
 	}
-	return WorkScope{PlainReply: m.PlainReply, RequestedSellingPointsCount: count, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
+	return WorkScope{PlainReply: m.PlainReply, RequestedSellingPointsCount: count, RequestedSellingPointPosition: position, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
 		TaskSelection: m.TaskSelection,
 		TemplateID:    m.TemplateID, TemplateRevision: m.TemplateRevision, KnowledgeBaseID: m.KnowledgeBaseID, StoreChoice: m.StoreChoice}
 }
