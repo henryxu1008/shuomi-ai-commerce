@@ -53,12 +53,20 @@ func buildCurrentOwnIntake(parent *productAgentApplication, media *collectionSou
 	if media == nil {
 		return buildOwnIntakeApplication(parent, nil)
 	}
+	reader, err := media.ownIntakeReader(resolver, permissions)
+	if err != nil {
+		return nil, err
+	}
+	return buildOwnIntakeApplication(parent, reader)
+}
+
+func (m *collectionSourceMediaDependencies) ownIntakeReader(resolver organizationIdentityResolver, permissions *authz.ListingKitAuthorizer) (func(context.Context, string, int64) ([]byte, bool, error), error) {
 	authority, err := collection.NewContextAuthorizer(&productReviewLiveOrganizationAccess{resolver: resolver, now: time.Now}, permissions)
 	if err != nil {
 		return nil, err
 	}
-	source := productsourcing.SourceMedia{Storage: media.Storage, Authorization: authority, TrialURLs: media.TrialURLs}
-	return buildOwnIntakeApplication(parent, source.ReadOwnIntake)
+	source := productsourcing.SourceMedia{Storage: m.Storage, Authorization: authority, TrialURLs: m.TrialURLs}
+	return source.ReadOwnIntake, nil
 }
 
 func buildProductCollectionModuleWithSourceMedia(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, cfg *config.Config, supply bool, media *collectionSourceMediaDependencies, reviewDB *gorm.DB, marketPODImages ...bool) (kernelmodule.Module, error) {

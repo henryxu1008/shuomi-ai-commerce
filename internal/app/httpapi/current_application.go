@@ -10,7 +10,6 @@ import (
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	podhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/pod/httpapi"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/scheduledreport"
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	billinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing/httpapi"
@@ -1442,20 +1441,19 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
 			projectChat.ownIntake = planCollections
 			if chatConfig.intakeProposal != nil || chatConfig.OwnProductAnalysis != nil {
-				authority, e := collection.NewContextAuthorizer(&productReviewLiveOrganizationAccess{resolver: workbench.authDependencies.organizationResolver, now: time.Now}, authorizer)
+				readSource, e := supplied.collectionSourceMedia.ownIntakeReader(workbench.authDependencies.organizationResolver, authorizer)
 				if e != nil {
 					return nil, e
 				}
-				source := productsourcing.SourceMedia{Storage: supplied.collectionSourceMedia.Storage, Authorization: authority, TrialURLs: supplied.collectionSourceMedia.TrialURLs}
 				if chatConfig.OwnProductAnalysis != nil {
 					if chatConfig.intakeProposal != nil {
 						return nil, errors.New("conflicting Chat new product runtime")
 					}
 					// A missing trial dependency leaves manual intake available.
-					if e = projectChat.installOwnProductAnalysis(ctx, productRuntime, &chatConfig, source.ReadOwnIntake); e != nil {
+					if e = projectChat.installOwnProductAnalysis(ctx, productRuntime, &chatConfig, readSource); e != nil {
 						logger.WithError(e).Warn("Chat new product trial is unavailable")
 					}
-				} else if e = projectChat.installIntakeProposal(chatConfig.intakeProposal, source.ReadOwnIntake); e != nil {
+				} else if e = projectChat.installIntakeProposal(chatConfig.intakeProposal, readSource); e != nil {
 					return nil, e
 				}
 			}

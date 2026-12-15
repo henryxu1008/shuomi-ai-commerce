@@ -19,17 +19,17 @@ export function notesError(files:File[],notes:string,references:File[]=[]){
  return photoSelectionError(all);
 }
 
-export function readyToAnalyze(draft:DraftView){
+function readyToAnalyze(draft:DraftView){
  return draft.available===true&&draft.canAnalyze===true&&!!draft.copy&&!draft.request&&!draft.outcome&&
   !draft.proposal&&!draft.referencesPending&&!draft.photosPending;
 }
 
 type Sender={scope:AIScope;member:string;conversation:string;signal:AbortSignal};
 export type Card=Sender&{message:string};
-export function cardPath(conversation:string,message:string){
+function cardPath(conversation:string,message:string){
  return "chat/conversations/"+conversation+"/own-product-intakes/"+message;
 }
-export async function postNotes(card:Card,draft:DraftView,action:object){
+async function postNotes(card:Card,draft:DraftView,action:object){
  const {scope,member:expectedMember,signal,message,conversation}=card;
  signal.throwIfAborted();
  const key=crypto.randomUUID();
@@ -41,7 +41,7 @@ export async function postNotes(card:Card,draft:DraftView,action:object){
  return reply.draft;
 }
 
-export function claimNotes(card:Card,draft:DraftView){
+function claimNotes(card:Card,draft:DraftView){
  if(!readyToAnalyze(draft))throw Error();
  return postNotes(card,draft,{kind:"claim",protocol:proposalProtocol});
 }
