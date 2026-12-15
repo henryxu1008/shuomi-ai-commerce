@@ -137,7 +137,8 @@ export function ChatOwnProductStart({scope,member,conversation,onOpened,photos,d
 }
 
 export type IntakeProduct={id:string;title?:string;storeId?:string;reviewed?:ReviewedProduct;takeStart?:()=>boolean};
-export function ChatOwnProductIntake({scope,member,conversation,message,canSave,savedActions,onListing,publishedItemId,staged,replySlot,suggestedStoreId}:{
+export function ChatOwnProductIntake({scope,member,conversation,message,canSave,savedActions,onListing,publishedItemId,staged,replySlot,suggestedStoreId,canSubmit}:{
+  canSubmit?:boolean;
   suggestedStoreId?:string;
   replySlot?:ProductReplySlot;
   staged?:StagedPhotos;
@@ -211,7 +212,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
         // This capability lives only in the response to the user's combined
         // action. Reloads, recovery and another render cannot replay it.
         let unused=true;
-        onListing?.({id:reply.itemId,title:reply.title,storeId:suggestedStoreId,reviewed,takeStart:()=>{
+        onListing?.({id:reply.itemId,title:reply.title,storeId:reviewed.confirmation?.storeId??suggestedStoreId,reviewed,takeStart:()=>{
           if(!unused)return false;
           unused=false;return true;
         }});
@@ -253,7 +254,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   return <section aria-label="录入自有商品" className="space-y-3">
     {error?<p role="alert">{error}</p>:null}
     {view?.state==="editing"&&canSave&&<div hidden={!!pending}><ChatProductSummary key={keyStore+":"+view.draft?.revision}
-      reply={replySlot} canList={!!onListing} scope={scope} message={message} skipPics={skipPics} setSkipPics={setSkipPics} recoverMedia={recoverMedia} busy={busy||!!pending} staged={pending?undefined:staged} mediaKey={keyStore+":media"}
+      reply={replySlot} canList={!!onListing} canSubmit={canSubmit} suggestedStoreId={suggestedStoreId} scope={scope} message={message} skipPics={skipPics} setSkipPics={setSkipPics} recoverMedia={recoverMedia} busy={busy||!!pending} staged={pending?undefined:staged} mediaKey={keyStore+":media"}
       proposal={view.draft?{member,path,message,draft:view.draft,onResolved:reply=>{
         if(reply.state==="saved"||reply.state==="recheck"){
           localStorage.removeItem(keyStore);

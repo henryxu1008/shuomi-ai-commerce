@@ -14,12 +14,16 @@ import {executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema,titlePolicy
 
 const id = z.string().refine(isAcquisitionUUID);
 export const maximumOwnIntakeWire = 2359296;
+import {shopifyUploadConfirmation} from "./shopify-model";
 import {draftView, ownIntakeImage, proposalAction} from "./own-proposal";
 export const ownIntakeBody = z.strictObject({
   command: collectionCommandSchema.refine(command=>command.action==="create_product"),
   images: z.array(ownIntakeImage).min(1).max(1024),
   draftRevision:z.int().positive().optional(),
 });
+export const ownShopifyPreviewBody = z.strictObject({storeId:id,expected:z.int().positive(),product:ownIntakeBody.omit({draftRevision:true})});
+const ownShopifyPreview = z.strictObject({messageId:id,revision:z.int().positive(),storeId:id,storeVersion:z.int().positive(),draft:shopifyUploadConfirmation});
+export type OwnShopifyPreview=z.infer<typeof ownShopifyPreview>;
 export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
 export const proposalBody=proposalAction.extend({save:ownIntakeBody.optional()});
 export const savedScene=z.strictObject({manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
@@ -281,7 +285,7 @@ const projectPlanJob=z.strictObject({
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
 export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" | "listing-recheck" | "message-listing-confirm-content-main" |
   "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
-  "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" |
+  "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" | "own-intake-shopify-preview" |
   "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
@@ -353,6 +357,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if (!isAcquisitionUUID(path[4] ?? "")) return null;
       if (path.length === 5) return method === "GET" ? "own-intake-read" : method === "POST" ? "own-intake-save" : null;
       if (path.length === 6 && path[5] === "proposal" && method === "POST") return "own-intake-proposal";
+      if (path.length === 6 && path[5] === "shopify-preview" && method === "POST") return "own-intake-shopify-preview";
       if (path.length === 6 && path[5] === "continue" && method === "POST") return "own-intake-continue";
       return null;
     }
@@ -440,6 +445,7 @@ export const aiResponseSchemas = {
     "own-intake-open": ownIntakeView,
     "own-intake-read": ownIntakeView,
     "own-intake-proposal":ownIntakeView,
+    "own-intake-shopify-preview":ownShopifyPreview,
     "own-intake-save": ownIntakeView,
     "own-intake-continue": ownIntakeView,
     "message-listing-bind": messageListingView,

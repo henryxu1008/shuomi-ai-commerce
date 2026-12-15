@@ -1557,6 +1557,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           advance:({message,request},next)=>setProductReply(old=>old?.message===message&&old.request===request?
             next?{message,request:next}:undefined:old),
           close:()=>setProductReply(old=>old?.message===item.ID?undefined:old)}:undefined}
+        canSubmit={!!(listingSubmit&&messageListingAvailable)}
         suggestedStoreId={conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
         publishedItemId={listingVisible?listing?.publishedItemId:undefined}
         savedActions={canChooseSaved&&!item.listingBound&&(canPrepareTitle||canPrepareDescription)?product=>

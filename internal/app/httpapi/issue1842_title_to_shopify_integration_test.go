@@ -211,7 +211,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		if owner.OrganizationID != scope.OrganizationID || owner.ActorID != scope.ActorID || store != binding.StoreID || shop.readDenied.Load() {
 			return aiworkbench.StoreScopeFacts{}, aiworkbench.ErrNotFound
 		}
-		return aiworkbench.StoreScopeFacts{ID: binding.StoreID, Name: "Isolated Online Store", Platform: "shopify", Version: 1}, nil
+		return aiworkbench.StoreScopeFacts{ID: binding.StoreID, Name: "Isolated Online Store", Platform: "shopify", Version: uint64(binding.StoreVersion)}, nil
 	}
 	revocation := &revocableOwnProductReader{delegate: collections}
 	chat.agent.ownProducts = revocation

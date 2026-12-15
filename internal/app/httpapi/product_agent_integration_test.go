@@ -285,7 +285,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			if proposalToDraftFixture(t) {
 				expected := 1
 				if continuousDraftBrowser(t) {
-					expected++
+					expected += 2
 				}
 				require.Equal(t, expected, len(records), "only explicit material submissions may start a model run")
 				return

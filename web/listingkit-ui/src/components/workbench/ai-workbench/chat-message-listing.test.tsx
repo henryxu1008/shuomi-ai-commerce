@@ -3,7 +3,19 @@ import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {parseAIWorkbenchResponse} from "@/lib/contracts/ai-workbench";
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {listTargetIntents,saveTargetIntent} from "@/lib/api/chat-listing-intent";
-import {ChatMessageListing} from "./chat-message-listing";
+import {ChatMessageListing,sameShopifyDraft} from "./chat-message-listing";
+
+it("limits one creation to the exact shop, product, prices and ordered photos shown",()=>{
+  const row={sku:"TRAY-01",price:"19.9",imageIndex:1};
+  const draft={title:"Tray",description:"Small",currency:"USD",shopDomain:"shop.myshopify.com",
+    variants:[row],images:[{url:"https://media.example.org/1.png"},{url:"https://media.example.org/2.png"}]};
+  expect(sameShopifyDraft(draft,{...draft,variants:[{...row,price:"19.90"}]})).toBe(true);
+  for(const change of [{title:"Other"},{description:"Other"},{currency:"CAD"},{shopDomain:"other.myshopify.com"},
+    {variants:[{...row,price:"19.9001"}]},{variants:[{...row,sku:"OTHER"}]},{variants:[{...row,imageIndex:2}]},
+    {images:[...draft.images].reverse()},{initialInventoryHash:"a".repeat(64)}]){
+    expect(sameShopifyDraft(draft,{...draft,...change})).toBe(false);
+  }
+});
 
 const fixture = vi.hoisted(()=>{
   const id = (n:number)=>`983b4bfd-4541-4e71-bb2a-${String(n).padStart(12,"0")}`;
@@ -16,7 +28,7 @@ const fixture = vi.hoisted(()=>{
 
 vi.mock("@/lib/api/ai-workbench",()=>({requestAIWorkbench:fixture.request,AIWorkbenchError:Error}));
 vi.mock("@/lib/api/workbench-stores",()=>({
-  listWorkbenchStores:()=>Promise.resolve({items:[{id:fixture.storeId,platform:"shopify",name:"Shopify Test"}]}),
+  listWorkbenchStores:()=>Promise.resolve({pagination:{total:1,pageSize:100,page:1},items:[{id:fixture.storeId,platform:"shopify",name:"Shopify Test"}]}),
 }));
 vi.mock("@/lib/api/supply-chain",()=>({
   listSupplyPreparations:fixture.preparations,listSupplySources:fixture.sources,previewUploadPlan:vi.fn(),readSupplyPreparation:vi.fn(),readUploadPlan:vi.fn(),

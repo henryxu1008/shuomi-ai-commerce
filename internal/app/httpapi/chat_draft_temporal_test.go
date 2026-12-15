@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,9 +84,9 @@ func checkChatDraftBrowser(t *testing.T, backend string, f *titleToShopifyFixtur
 	require.NoError(t, f.ownerDB.Table("product_collection_items").Count(&before).Error)
 	mode, claims := "manual", 1
 	if continuousDraftBrowser(t) {
-		mode, claims = "continuous", 2
+		mode, claims = "continuous", 3
 	}
-	runOwnIntakeBrowser(t, backend, "OWN_INTAKE_CHAT_ID="+conversation, "OWN_INTAKE_CHAT_STORE="+f.shop.binding.StoreID, "OWN_INTAKE_CHAT_MODE="+mode)
+	runOwnIntakeBrowser(t, backend, "OWN_INTAKE_CHAT_ID="+conversation, "OWN_INTAKE_CHAT_STORE="+f.shop.binding.StoreID, "OWN_INTAKE_CHAT_MODE="+mode, "OWN_INTAKE_STORE_VERSION="+strconv.FormatInt(f.shop.binding.StoreVersion, 10))
 	require.NoError(t, f.ownerDB.Table("product_collection_items").Count(&after).Error)
 	require.Equal(t, before+1, after)
 	require.Equal(t, claims, model.runner.sends)
@@ -105,7 +106,7 @@ func requireOneChatDraft(t *testing.T, f *titleToShopifyFixture) firstShopifyDra
 	require.Len(t, sent.Variants, 1)
 	if continuousDraftBrowser(t) {
 		require.True(t, strings.HasPrefix(sent.Variants[0].SKU, "SM-"))
-		require.Equal(t, "19.99", sent.Variants[0].Price)
+		require.Equal(t, "24.99", sent.Variants[0].Price)
 	} else {
 		require.Equal(t, "TRAY-01", sent.Variants[0].SKU)
 		require.Equal(t, "9.90", sent.Variants[0].Price)
