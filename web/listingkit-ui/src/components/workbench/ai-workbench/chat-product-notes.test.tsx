@@ -25,6 +25,61 @@ const view=(draft:DraftView)=>({state:"editing",messageId:message,draft});
 const file=Object.assign(new File(["x"],"x.png",{type:"image/png"}),{arrayBuffer:async()=>new Uint8Array([120]).buffer});
 beforeEach(()=>{localStorage.clear();sessionStorage.clear();vi.clearAllMocks()});
 afterEach(cleanup);
+it("revises one untouched proposal from one chat reply, keeping the original and zero stock",async()=>{
+ const first={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
+ const answer="价格改成 19.99 美元，库存 0，第一张图作主图";
+ const updated={...result,variants:[{...result.variants![0],priceSuggestion:{amount:19.99,currency:"USD",evidence:answer}}]};
+ const next={...copy,input:{...copy.input,answers:answer}};
+ f.api.mockResolvedValueOnce(view(first))
+  .mockImplementationOnce(async({key})=>view({revision:3,copy:next,lastAction:key,available:true,canAnalyze:true}))
+  .mockImplementationOnce(async({key})=>view({...first,revision:4,request:crypto.randomUUID(),lastAction:key,proposal:{...proposal,result:updated},copy:next}));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"补充或修改商品"}));
+ fireEvent.change(screen.getByRole("textbox",{name:"补充商品资料"}),{target:{value:answer}});
+ fireEvent.click(screen.getByRole("button",{name:"发送商品补充"}));
+ expect(await screen.findByText("USD 19.99")).toBeVisible();
+ expect(screen.getByText("0")).toBeVisible();
+ expect(screen.getByText(answer)).toBeVisible();
+ expect(f.api.mock.calls.map(([v])=>v.body?.kind)).toEqual([undefined,"edit","claim"]);
+ expect(f.api.mock.calls[1][0].body).toMatchObject({expected:2,input:next.input,form:copy.form});
+ expect(f.api.mock.calls[2][0].body).toMatchObject({expected:3});
+});
+it("never claims changed material on a mismatched reply receipt",async()=>{
+ const first={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
+ f.api.mockResolvedValueOnce(view(first))
+  .mockImplementationOnce(async({key})=>view({revision:3,copy,lastAction:key,available:true,canAnalyze:true}));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"补充或修改商品"}));
+ fireEvent.change(screen.getByRole("textbox",{name:"补充商品资料"}),{target:{value:"改为 USD 20"}});
+ fireEvent.click(screen.getByRole("button",{name:"发送商品补充"}));
+ await screen.findByText(/还没有确认本次操作的结果/);
+ expect(f.api.mock.calls.map(([v])=>v.body?.kind)).toEqual([undefined,"edit"]);
+});
+it("does not continue from a changed product even when adoption returns its own action key",async()=>{
+ const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
+ f.api.mockResolvedValueOnce(view(draft)).mockImplementationOnce(async({key,body})=>
+  view({...draft,revision:3,copy:{...copy,form:{...body.form,title:"A different product"}},adopted:body.select.fields,lastAction:key}));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"采用商品和原图并预览 Shopify 草稿"}));
+ await screen.findByText(/还没有确认本次操作的结果/);
+ expect(onListing).not.toHaveBeenCalled();
+ expect(f.api.mock.calls.map(([v])=>v.body?.kind)).toEqual([undefined,"adopt"]);
+});
+it("adopts and saves only the reviewed data before continuing on its own saved item",async()=>{
+ const itemId=crypto.randomUUID(),onListing=vi.fn();
+ const suggestion={...result,questions:[],variants:result.variants!.map(v=>({...v,sku:undefined}))};
+ const draft={revision:2,copy,request:crypto.randomUUID(),proposal:{...proposal,result:suggestion},available:true};
+ f.api.mockResolvedValueOnce(view(draft))
+  .mockImplementationOnce(async({key,body})=>view({...draft,revision:3,copy:{...copy,form:body.form},adopted:body.select.fields,lastAction:key}))
+  .mockImplementationOnce(async({key,body})=>view({...draft,revision:4,copy:{...copy,form:body.form},lastAction:key}))
+  .mockResolvedValueOnce({state:"saved",messageId:message,itemId,title:"Plush slippers"});
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"采用商品和原图并预览 Shopify 草稿"}));
+ await waitFor(()=>expect(onListing).toHaveBeenCalledOnce());
+ expect(onListing.mock.calls[0][0]).toMatchObject({id:itemId});
+ expect(f.api.mock.calls.map(([v])=>v.body?.kind??v.route)).toEqual(["own-intake-read","adopt","edit","own-intake-save"]);
+ expect(f.api.mock.calls[3][0].body).toMatchObject({draftRevision:4,command:{product:{variants:[{sku:expect.stringMatching(/^SM-/),price:9.9,stock:0}]}}});
+});
 it("offers only the just-opened manual card when analysis is unavailable, without sending any media",async()=>{
  let id="";
  f.api.mockImplementation(async ({key,route})=>{

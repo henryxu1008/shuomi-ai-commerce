@@ -8,6 +8,7 @@ test.skip(!id || !store || process.env.CHAT_SHOPIFY_BROWSER_TEST!=="1","requires
 test("uploads photos, adopts a proposal and follows the same Shopify draft after reload",async({page,context,baseURL,request},info)=>{
  test.setTimeout(150000);
  page.setDefaultTimeout(15000);
+ const continuous=process.env.OWN_INTAKE_CHAT_MODE==="continuous";
  const origin=baseURL!, date="2026-12-10T00:00:00Z";
  const chatPath="/api/workbench/chat/conversations/"+id;
  expect((await request.get(chatPath,{timeout:60000})).status()).toBe(401);
@@ -17,6 +18,7 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await page.setViewportSize({width:1440,height:920});
  let attempts=0,claims=0,card="";
  const checks:string[]=[];
+ const listingReads:Promise<void>[]=[];
  const receipts=new Map<string,string>();
  const photos=new Map<string,Buffer>();
  // Only synthetic navigation data and the thumbnail host are supplied here.
@@ -28,8 +30,9 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
      photos.set((await response.json()).url,req.postDataBuffer()!);
    }
    if(path.startsWith(chatPath+"/listing/messages/")&&req.method()==="GET"){
-     const result=await response.json();
-     if(result.draft?.receiptId)receipts.set(path,result.draft.receiptId);
+     listingReads.push(response.json().then(result=>{
+       if(result.draft?.receiptId)receipts.set(path,result.draft.receiptId);
+     }));
    }
  });
  await page.route("**/*",async route=>{
@@ -72,12 +75,33 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await page.getByLabel("选择商品照片").setInputFiles(files.slice(0,3));
  await page.getByLabel("附加私有资料截图").setInputFiles(files.slice(3));
  await expect(input).toHaveValue("");
+ if(continuous)await input.fill("整理成英文商品，用原图准备 Shopify 草稿");
  await expect(btn("发送并整理商品")).toBeEnabled();
  await btn("发送并整理商品").click();
  await expect(btn("确认采用")).toBeVisible({timeout:9000});
  await expect.poll(()=>photos.size).toBe(3);
  expect([...photos.values()]).toEqual(expect.arrayContaining(files.slice(0,3).map(file=>file.buffer)));
+ if(continuous){
+   const reply=page.getByRole("textbox",{name:"补充商品资料"});
+   await expect(reply).toBeEditable();
+   await reply.fill("19.99 美元，库存 100，编码你生成");
+   await reply.press("Enter");
+   await expect(page.getByText("USD 19.99",{exact:true})).toBeVisible();
+   await expect(page.getByText("100",{exact:true})).toBeVisible();
+   await expect(page.getByRole("dialog")).toHaveCount(0);
+   expect(claims).toBe(2);
+   await reply.fill("价格再改一下");
+   await expect(btn("采用商品和原图并预览 Shopify 草稿")).toBeDisabled();
+   await btn("返回普通聊天").click();
+   await btn("补充或修改商品").click();
+   await expect(reply).toHaveValue("价格再改一下");
+   await reply.fill("");
+   await snap("reply");
+   await btn("采用商品和原图并预览 Shopify 草稿").click();
+ }else{
  await btn("确认采用").scrollIntoViewIfNeeded();
+ await expect(page.getByRole("complementary",{name:"补图建议"})).toContainText("建议在自然环境中展示");
+ await btn("沿用现有图片").click();
  await snap("summary");
  await btn("补充原始资料或图片").click();
  const notes=page.getByRole("textbox",{name:"商品资料",exact:true});
@@ -101,6 +125,7 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await btn("提交回答").click();
  await btn("保存到我的数据").click();
  await btn("继续刊登到 Shopify").click();
+ }
  const history=page.getByRole("region",{name:"会话消息"});
  const preview=history.getByRole("region",{name:"核对商品刊登"});
  const inline=async()=>{
@@ -110,6 +135,7 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
    await expect.poll(()=>preview.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  };
  await inline();
+ if(!continuous){
  await preview.getByLabel("目标店铺").selectOption(store);
  await btn("核对刚保存的商品").click();
  await btn("使用这件商品").click();
@@ -126,6 +152,8 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await inline();
  await preview.getByRole("button",{name:"核对 Shopify 草稿资料"}).click();
  await btn("预览草稿").click();
+ }
+ const sku=continuous?"SM-"+card.slice(0,8).toUpperCase()+"-1":"TRAY-01";
  await expect(btn("确认创建草稿")).toBeEnabled();
  expect(attempts).toBe(0);
  await inline();
@@ -142,11 +170,12 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  expect(urls.sort()).toEqual([...photos.keys()].sort());
  const selectedPhoto=await gallery.nth(2).getAttribute("href");
  expect(selectedPhoto).toBeTruthy();
- await expect(preview.getByAltText("TRAY-01 配图")).toHaveAttribute("src",selectedPhoto!);
+ await expect(preview.getByAltText(sku+" 配图")).toHaveAttribute("src",selectedPhoto!);
  await expect.poll(()=>preview.locator("img").evaluateAll(nodes=>nodes.filter(node=>(node as HTMLImageElement).naturalWidth>0).length)).toBe(4);
  await expect(preview.getByRole("button",{name:"确认创建草稿"})).toBeInViewport({ratio:1});
  await snap("preview");
  await btn("确认创建草稿").click();
+ await expect(preview.getByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible({timeout:30000});
  await preview.getByText("刊登记录",{exact:true}).click({timeout:30000});
  await inline();
  const receipt=preview.getByText("Shopify 商品编号 55");
@@ -155,24 +184,27 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  const [[message,previous]]=[...receipts];
  expect(card).toBeTruthy();
  expect(message).toBe(chatPath+"/listing/messages/"+card);
- receipts.clear();
  await page.setViewportSize({width:390,height:920});
+ await Promise.all(listingReads);
+ receipts.clear();
  await page.reload();
  await btn("查看原刊登记录").click({timeout:15000});
  await inline();
- expect(checks).toHaveLength(0);
+ expect(checks).toHaveLength(1);
  await preview.getByRole("button",{name:"查看最新状态"}).click();
  await expect(preview.getByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible();
- expect(checks).toHaveLength(1);
+ expect(checks).toHaveLength(2);
+ expect(checks[1]).toBe(checks[0]);
  expect(checks[0].startsWith("GET ")).toBe(true);
  expect(checks[0].endsWith("/publications/"+store+"/status/"+previous)).toBe(true);
  await preview.getByText("刊登记录",{exact:true}).click();
  await inline();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await Promise.all(listingReads);
  await expect.poll(()=>[...receipts]).toEqual([[message,previous]]);
  await expect(receipt).toBeVisible();
- await expect(page.getByAltText("TRAY-01 配图")).toHaveAttribute("src",selectedPhoto!);
+ await expect(page.getByAltText(sku+" 配图")).toHaveAttribute("src",selectedPhoto!);
  await expect(receipt).toBeInViewport();
  await snap("receipt");
- expect(previous).toBeTruthy();expect(attempts).toBe(1);expect(claims).toBe(1);
+ expect(previous).toBeTruthy();expect(attempts).toBe(1);expect(claims).toBe(continuous?2:1);
 });

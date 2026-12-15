@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +69,10 @@ func startChatDraftWorker(t *testing.T, c client.Client, f *titleToShopifyFixtur
 	t.Cleanup(worker.Stop)
 }
 
+func continuousDraftBrowser(t *testing.T) bool {
+	return strings.Contains(t.Name(), "/to-draft/browser/continuous/")
+}
+
 func checkChatDraftBrowser(t *testing.T, backend string, f *titleToShopifyFixture, chat *aiWorkbenchApplication, media productsourcing.SourceMedia, conversation string) {
 	t.Helper()
 	c := isolatedDraftTemporal(t)
@@ -76,12 +81,16 @@ func checkChatDraftBrowser(t *testing.T, backend string, f *titleToShopifyFixtur
 	model := mountProposalFixture(t, chat, f, media)
 	var before, after int64
 	require.NoError(t, f.ownerDB.Table("product_collection_items").Count(&before).Error)
-	runOwnIntakeBrowser(t, backend, "OWN_INTAKE_CHAT_ID="+conversation, "OWN_INTAKE_CHAT_STORE="+f.shop.binding.StoreID)
+	mode, claims := "manual", 1
+	if continuousDraftBrowser(t) {
+		mode, claims = "continuous", 2
+	}
+	runOwnIntakeBrowser(t, backend, "OWN_INTAKE_CHAT_ID="+conversation, "OWN_INTAKE_CHAT_STORE="+f.shop.binding.StoreID, "OWN_INTAKE_CHAT_MODE="+mode)
 	require.NoError(t, f.ownerDB.Table("product_collection_items").Count(&after).Error)
 	require.Equal(t, before+1, after)
-	require.Equal(t, 1, model.runner.sends)
+	require.Equal(t, claims, model.runner.sends)
 	requireOneChatDraft(t, f)
-	require.Equal(t, 1, f.shop.firstDraft.provider.readCount())
+	require.Equal(t, 2, f.shop.firstDraft.provider.readCount())
 }
 
 func requireOneChatDraft(t *testing.T, f *titleToShopifyFixture) firstShopifyDraftInput {
@@ -94,8 +103,13 @@ func requireOneChatDraft(t *testing.T, f *titleToShopifyFixture) firstShopifyDra
 	require.Equal(t, "<p>Tray with raised rim</p>", sent.DescriptionHTML)
 	require.Len(t, sent.Files, 3)
 	require.Len(t, sent.Variants, 1)
-	require.Equal(t, "TRAY-01", sent.Variants[0].SKU)
-	require.Equal(t, "9.90", sent.Variants[0].Price)
+	if continuousDraftBrowser(t) {
+		require.True(t, strings.HasPrefix(sent.Variants[0].SKU, "SM-"))
+		require.Equal(t, "19.99", sent.Variants[0].Price)
+	} else {
+		require.Equal(t, "TRAY-01", sent.Variants[0].SKU)
+		require.Equal(t, "9.90", sent.Variants[0].Price)
+	}
 	require.NotNil(t, sent.Variants[0].File)
 	require.Equal(t, sent.Files[2].OriginalSource, sent.Variants[0].File.OriginalSource)
 	require.Zero(t, f.shop.activates)

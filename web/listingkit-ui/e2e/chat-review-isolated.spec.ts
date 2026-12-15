@@ -696,7 +696,7 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  if(start==="new")await send.click();else await input.press("Enter");
  await expect(page.getByRole("button",{name:"确认采用"})).toBeVisible({timeout:15000});
  await expect(page.getByRole("cell",{name:"USD 9.90",exact:true})).toHaveCount(3);
- await expect(input).toHaveValue("");
+ await expect(page.getByRole("textbox",{name:"补充商品资料"})).toHaveValue("");
  await expect(page.getByRole("textbox")).toHaveCount(1);
  await expect(page.getByRole("region",{name:"商品资料摘要"}).getByRole("img")).toHaveCount(3);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
@@ -705,6 +705,8 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  await page.reload();
  await expect(page.getByText("Leopard Slippers")).toBeVisible();
  await expect(page.getByText(/已有居家环境展示/)).toBeVisible();
+ await expect(input).toHaveValue("");
+ await expect(page.getByRole("textbox",{name:"补充商品资料"})).toHaveCount(0);
  expect(writes).toEqual([...(start==="new"?[path]:[]),own,...Array(3).fill("/api/workbench/collections/media"),...Array(2).fill(own+"/"+mid+"/proposal")]);
  await page.getByRole("button",{name:"确认采用"}).click();
  await expect(page.getByRole("textbox")).toHaveCount(1);

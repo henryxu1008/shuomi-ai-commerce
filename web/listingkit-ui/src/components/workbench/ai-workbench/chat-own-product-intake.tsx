@@ -4,7 +4,8 @@ import Link from "next/link";
 import {ImagePlus,PackagePlus} from "lucide-react";
 import {storageKey,notesError} from "./chat-product-notes";
 import {ChatSceneCard} from "./chat-scene";
-import {ChatProductSummary} from "./chat-product-summary";
+import type {ProductReplySlot} from "./chat-product-reply";
+import {ChatProductSummary,type ReviewedProduct} from "./chat-product-summary";
 import {ImagePreview} from "./chat-image-draft";
 import {photoSelectionError,type StagedPhotos} from "../collections/source-image-uploader";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -135,12 +136,15 @@ export function ChatOwnProductStart({scope,member,conversation,onOpened,photos,d
   </>;
 }
 
-export function ChatOwnProductIntake({scope,member,conversation,message,canSave,savedActions,onListing,publishedItemId,staged}:{
+export type IntakeProduct={id:string;title?:string;storeId?:string;reviewed?:ReviewedProduct;takeStart?:()=>boolean};
+export function ChatOwnProductIntake({scope,member,conversation,message,canSave,savedActions,onListing,publishedItemId,staged,replySlot,suggestedStoreId}:{
+  suggestedStoreId?:string;
+  replySlot?:ProductReplySlot;
   staged?:StagedPhotos;
   scope:AIScope;member:string;conversation:string;message:string;canSave:boolean;
   publishedItemId?:string;
   savedActions?:(product:{id:string;title?:string})=>React.ReactNode;
-  onListing?:(product:{id:string;title?:string})=>void;
+  onListing?:(product:IntakeProduct)=>void;
 }){
   const {organizationId,userId}=scope;
   const path=`chat/conversations/${conversation}/own-product-intakes/${message}`;
@@ -178,7 +182,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
     return ()=>{controller.abort();active.current?.abort()};
   },[keyStore,member,message,organizationId,path,userId]);
 
-  async function request(action:"read"|"save"|"continue",original?:Pending){
+  async function request(action:"read"|"save"|"continue",original?:Pending,reviewed?:ReviewedProduct){
     if(active.current||action!=="read"&&!canSave)return;
     const controller=new AbortController();
     active.current=controller;
@@ -203,6 +207,15 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
         setPending(undefined);
       }
       setView(reply);
+      if(action==="save"&&reviewed&&reply.state==="saved"&&publishedItemId!==reply.itemId){
+        // This capability lives only in the response to the user's combined
+        // action. Reloads, recovery and another render cannot replay it.
+        let unused=true;
+        onListing?.({id:reply.itemId,title:reply.title,storeId:suggestedStoreId,reviewed,takeStart:()=>{
+          if(!unused)return false;
+          unused=false;return true;
+        }});
+      }
     }catch(error){
       if(controller.signal.aborted)return;
       if(action==="save"&&original&&error instanceof AIWorkbenchError&&error.commandAccepted===false){
@@ -240,7 +253,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   return <section aria-label="录入自有商品" className="space-y-3">
     {error?<p role="alert">{error}</p>:null}
     {view?.state==="editing"&&canSave&&<div hidden={!!pending}><ChatProductSummary key={keyStore+":"+view.draft?.revision}
-      scope={scope} message={message} skipPics={skipPics} setSkipPics={setSkipPics} recoverMedia={recoverMedia} busy={busy||!!pending} staged={pending?undefined:staged} mediaKey={keyStore+":media"}
+      reply={replySlot} canList={!!onListing} scope={scope} message={message} skipPics={skipPics} setSkipPics={setSkipPics} recoverMedia={recoverMedia} busy={busy||!!pending} staged={pending?undefined:staged} mediaKey={keyStore+":media"}
       proposal={view.draft?{member,path,message,draft:view.draft,onResolved:reply=>{
         if(reply.state==="saved"||reply.state==="recheck"){
           localStorage.removeItem(keyStore);
@@ -248,7 +261,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
         }
         setView(reply);
       }}:undefined}
-      save={body=>void request("save",{key:crypto.randomUUID(),body})}/></div>}
+      save={(body,reviewed)=>void request("save",{key:crypto.randomUUID(),body},reviewed)}/></div>}
     {view?.state==="editing"&&!pending&&!canSave?<p>当前没有保存这件商品的权限。</p>:null}
     {view?.state==="pending"||pending?<p role="status">商品保存结果待核实。</p>:null}
     {!view||view.state==="pending"||pending?<Button variant="outline" disabled={busy} onClick={()=>void request("read")}>查看最新状态</Button>:null}

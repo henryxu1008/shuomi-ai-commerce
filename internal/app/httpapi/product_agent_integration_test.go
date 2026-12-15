@@ -283,7 +283,11 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			var records []struct{ Payload []byte }
 			require.NoError(t, f.owner.Table("product_agent_runs").Select("payload").Find(&records).Error)
 			if proposalToDraftFixture(t) {
-				require.Len(t, records, 1, "adoption, saving, draft creation and reopening must reuse the only model run")
+				expected := 1
+				if continuousDraftBrowser(t) {
+					expected++
+				}
+				require.Equal(t, expected, len(records), "only explicit material submissions may start a model run")
 				return
 			}
 			if strings.Contains(t.Name(), "/own-proposal/") {

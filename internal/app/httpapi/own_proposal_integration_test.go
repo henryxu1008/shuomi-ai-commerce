@@ -133,7 +133,14 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			require.Len(t, table.References, 1)
 			if aicapability.SourceBoundProposal(profile.OutputSchemaVersion) {
 				textKey := "N1" + table.Photos[0][2:]
-				if strings.Contains(t.Name(), "/to-draft/browser/") {
+				if continuousDraftBrowser(t) {
+					require.Equal(t, "整理成英文商品，用原图准备 Shopify 草稿", table.Text[textKey])
+					if runner.sends == 2 {
+						require.Equal(t, "19.99 美元，库存 100，编码你生成", table.Text["A1"+table.Photos[0][2:]])
+					} else {
+						require.Len(t, table.Text, 1)
+					}
+				} else if strings.Contains(t.Name(), "/to-draft/browser/") {
 					require.Empty(t, table.Text)
 				} else {
 					require.Equal(t, "Cotton", table.Text[textKey])
@@ -145,6 +152,10 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			output := fmt.Sprintf(`{"title":{"value":"New title","sources":[%q],"text":""},"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":%q,"use":"common","reason":"Use white background","variant":0},{"id":%q,"use":"common","reason":"Context","variant":0},{"id":%q,"use":"skip","reason":"Same angle","variant":0}],"questions":[],"gaps":[]}`, table.Photos[0], table.Photos[0], table.Photos[1], table.Photos[2])
 			if proposalToDraftFixture(t) {
 				output = fmt.Sprintf(`{"title":{"value":"Cotton tray","sources":[%[1]q],"text":""},"description":{"value":"Tray with raised rim","sources":[%[2]q],"text":""},"brand":null,"attributes":[],"variants":[{"attributes":[],"sources":[%[3]q],"text":"","sku":"","price":null,"stock":null}],"photos":[{"id":%[1]q,"use":"common","reason":"Front","variant":0},{"id":%[2]q,"use":"common","reason":"Detail","variant":0},{"id":%[3]q,"use":"variant","reason":"Single SKU","variant":1}],"questions":[],"gaps":[]}`, table.Photos[2], table.Photos[0], table.Photos[1])
+			}
+			if continuousDraftBrowser(t) && runner.sends == 2 {
+				key := "A1" + table.Photos[0][2:]
+				output = strings.Replace(output, `"price":null,"stock":null`, fmt.Sprintf(`"price":{"amount":19.99,"currency":"USD","text":%q},"stock":{"quantity":100,"text":%q}`, key, key), 1)
 			}
 			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview {
 				require.Contains(t, string(body), `"sceneReview"`)
@@ -158,7 +169,7 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			}
 			encoded, _ = json.Marshal(output)
 		}
-		if runner.sends == 2 {
+		if runner.sends == 2 && !continuousDraftBrowser(t) {
 			encoded = []byte(`"{}"`)
 		}
 		_, _ = fmt.Fprintf(resp, `{"id":"simulated","model":"%s","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":53,"total_tokens":153,"prompt_tokens_details":{"cached_tokens":0}}}`, profile.ModelID, encoded)
@@ -191,7 +202,10 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 	require.Nil(t, parent.ownProductAnalysis)
 
 	if proposalToDraftFixture(t) {
-		profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputBound
+		// Simulate the registered route's actual wire format, including optional scene advice.
+		route, err := rootRuntime.ownProductAnalysis.ReadPolicy(fixture.ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationOwnProductIntake})
+		require.NoError(t, err)
+		profile = route.ShapeProfile()
 	}
 	return mountedProposalFixture{runner: runner, profile: &profile, isolated: only}
 }

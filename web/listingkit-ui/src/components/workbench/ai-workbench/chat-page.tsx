@@ -41,7 +41,8 @@ import {ChatListingPanel,type RevealChatListing} from "./chat-listing-panel";
 import {ChatMessageListing} from "./chat-message-listing";
 import {sendProductNotes,notesError} from "./chat-product-notes";
 import {useChatPhotoHandoff} from "./chat-photo-handoff";
-import {ChatOwnProductIntake,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
+import type {ReplyTarget} from "./chat-product-reply";
+import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
@@ -349,9 +350,11 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           let progress="",opened="";
 
           try{
-            await sendProductNotes({scope,member:context.effectiveMemberId,conversation:chat,signal,files:productPhotos.files,
+            const reply=await sendProductNotes({scope,member:context.effectiveMemberId,conversation:chat,signal,files:productPhotos.files,
               references:productPhotos.references,notes:intent.draft,onProgress:stage=>{progress=stage},
               onOpened:message=>{opened=message},onManual:message=>stage(message,manualPhotoNotice)});
+            if(reply)photoHandoff?.stage({conversation:chat,request:intent.key,reply,files:[],
+              authorization:JSON.stringify([scope.userId,scope.organizationId,authorizationKey])});
           }catch(cause){
             if(signal.aborted)return;
             if(progress!=="synced"){
@@ -605,7 +608,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingHeading=listing?.title;
   // ScopedChat and ConversationDetail already key this state by identity and conversation.
   // Opening another message must not unmount an editor or interrupt a pending submission.
-  type ListingOrigin={intakeProduct?:{id:string;title?:string}};
+  type ListingOrigin={intakeProduct?:IntakeProduct};
   const [openedListings,setOpenedListings]=useState(()=>new Map<string,ListingOrigin>());
   function openMessageListing(message:string,intakeProduct?:ListingOrigin["intakeProduct"]){
     setOpenedListings(current=>current.has(message)?current:new Map(current).set(message,{intakeProduct}));
@@ -710,6 +713,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const photoHandoff=useChatPhotoHandoff();
   const [photoNotice,setPhotoNotice]=useState("");
   const [processingCard,setProcessingCard]=useState("");
+  const [productReply,setProductReply]=useState<ReplyTarget>();
+  const [replySlot,setReplySlot]=useState<HTMLDivElement|null>(null);
   const restorePhotos=photos.restore,setPhotoTarget=photos.setTarget;
   useEffect(()=>{
     if(!photoHandoff||!canDisplayConversation||!historyProjectionFresh||detail.isFetching||!draftHydrated||
@@ -720,6 +725,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       const draft=activeDraft.current;
       const batch=photoHandoff.take(id,JSON.stringify([scope.userId,scope.organizationId,authorizationKey]),draft?.slot==="handoff"?draft.id:undefined);
       if(batch===undefined)return;
+      if(batch?.reply){
+        if(canSaveIntake&&!photoLocked&&!photosBusy&&!projectTask)setProductReply(batch.reply);
+        return;
+      }
       if(!canSaveIntake||current?.businessScope?.kind!=="general"||current.businessScope.trialQuoteOnly||projectTask){
         setPhotoNotice("当前会话未开放商品录入，所选图片没有上传。");
       }else if(!batch||photoLocked||photosBusy){
@@ -1387,6 +1396,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setIntakeSuggestion({subject:value,prompt});
     composerInput.current?.focus();
   }
+  const canReplyProduct=docked&&canSaveIntake&&!pending&&!pendingMessage&&!reviewLocked&&!subject&&!photosBusy&&
+    !imageDraftLocked&&!content.trim()&&!projectTask&&!usingTextSkill&&!showGeneralAuthoring;
+  const replying=canReplyProduct&&productReply&&messages.some(v=>v.ID===productReply.message&&v.kind==="OWN_PRODUCT_INTAKE");
   const listingShortcut=docked&&listingVisible&&listingManage;
   const photoShortcut=canSaveIntake&&photosBusy&&!photos.target;
   const organizePhotos=docked&&photoShortcut;
@@ -1399,7 +1411,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setPending(true);setPhotoNotice("正在核对商品图和资料…");
     let progress="",opened="",manual=false;
     try{
-      await sendProductNotes({files:photos.files,references:photos.references,notes:content,scope,member:execution.effectiveMemberId,conversation:id,signal:controller.signal,
+      const reply=await sendProductNotes({files:photos.files,references:photos.references,notes:content,scope,member:execution.effectiveMemberId,conversation:id,signal:controller.signal,
         onOpened:message=>{opened=message;setProcessingCard(message)},
         onManual:message=>{manual=true;photos.setTarget(message)},
         onProgress:stage=>{
@@ -1407,6 +1419,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           if(stage==="uploading")setPhotoNotice("正在上传商品图片…");
           if(stage==="synced")setPhotoNotice("正在核对整理结果…");
         }});
+      if(!controller.signal.aborted&&reply)setProductReply(reply);
       if(!controller.signal.aborted)setPhotoNotice(manual?manualPhotoNotice:progress==="recovered"?"已找回上一次的商品卡，未上传本次照片。":"");
     }catch(e){
       if(controller.signal.aborted)return;
@@ -1540,6 +1553,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {item?.kind==="AGENT_SKILL_REF"&&item.turnKey?<ChatSkillTurn scope={scope} authorizationKey={authorizationKey} conversation={id} turnKey={item.turnKey} readOnly={!canUse||Boolean(current?.Archived)} onRecover={pendingMessage?.route==="chat-turn"&&pendingMessage.key===item.turnKey?send:undefined} onRevise={revision=>{if(pending||pendingMessage||!selectSkillRevision(revision))return;library.choose();setTextSkill(undefined);clearSkillPurposeHint();setCreatorSelected(false);composerInput.current?.focus();}}/>:null}
       {intakeAvailable && item?.kind==="OWN_PRODUCT_INTAKE"?processingCard===item.ID?<p role="status">正在整理本次商品资料…</p>:<ChatOwnProductIntake
         key={JSON.stringify([authorizationKey,id,item.ID])} scope={scope} member={execution.effectiveMemberId!} conversation={id} message={item.ID} canSave={canSaveIntake} staged={photos.staged(item.ID)}
+        replySlot={canReplyProduct?{target:productReply,slot:replySlot,select:setProductReply,
+          advance:({message,request},next)=>setProductReply(old=>old?.message===message&&old.request===request?
+            next?{message,request:next}:undefined:old),
+          close:()=>setProductReply(old=>old?.message===item.ID?undefined:old)}:undefined}
+        suggestedStoreId={conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
         publishedItemId={listingVisible?listing?.publishedItemId:undefined}
         savedActions={canChooseSaved&&!item.listingBound&&(canPrepareTitle||canPrepareDescription)?product=>
           <SavedProductTasks beginSelection={beginSelection} key={JSON.stringify([product.id,subject,canPrepareTitle,canPrepareDescription])}
@@ -1560,7 +1578,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           closeMessageListing(rowId);
           revealListing.current?.({itemId,storeId});
         }:undefined}
-        suggestedStoreId={listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
+        suggestedStoreId={listingOrigin.intakeProduct?.reviewed?listingOrigin.intakeProduct.storeId:
+          listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
         onClose={()=>closeMessageListing(rowId)} onChanged={()=>{void detail.refetch();}}
       />:null}
       {messageListingAvailable && !listingOrigin && item?.Author==="USER" && (item.listingBound || listingManage && item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE") ?
@@ -1630,7 +1649,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {!pendingMessage && <Button type="button" variant="ghost" onClick={()=>setTextSkill(undefined)}>取消选用</Button>}
       </div>
     </Card> : null}
-    {current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (plainAvailable || conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || nativeAcquisitionTitleAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card data-input={docked||undefined} className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
+    {replying?<Card data-input className={styles.composer}>
+      <div ref={setReplySlot} className="min-w-0 empty:hidden"/>
+      <Button size="sm" variant="ghost" className="w-fit" onClick={()=>setProductReply(undefined)}>返回普通聊天</Button>
+    </Card>:current.businessScope?.trialQuoteOnly || !current.Archived && canUse && (usingTextSkill || showGeneralAuthoring) ? null : !current.Archived && canUse && (plainAvailable || conversationImages.available || conversationImages.recoveryBlocked || conversationImages.pictures.length>0 || canPlan || directContentAvailable || nativeSellingPointsAvailable || nativeDescriptionAvailable || nativeAcquisitionTitleAvailable || pilotOffer || pendingMessage || creatorSelected || canChatTurn || canRoute && current.businessScope?.kind === "general") ? <Card data-input={docked||undefined} className={styles.composer}><h2>{(conversationImages.available||canRoute) && current.businessScope?.kind === "general" && !subject?"向硕米提问":contentTasks?"讨论内容任务":"讨论标题建议"}</h2><p>{contentTasks?"选择商品和要生成的内容，确认方案后开始生成。":"选择原标题任务对象，确认方案后启动标题 Agent。"}</p>
       {!plainAvailable&&!docked&&contentTasks&&!pendingMessage&&conversationStore.choice?.kind==="store"&&!subject?<p>暂不支持直接查询所选店铺；选择商品后可继续商品任务。</p>:null}
       {!docked&&taskSelection}
       {canSpecifySellingPoints ? (

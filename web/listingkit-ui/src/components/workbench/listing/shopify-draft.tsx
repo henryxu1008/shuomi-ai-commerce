@@ -1,6 +1,7 @@
 "use client";
 
-import {useEffect, useRef, useState} from "react";
+import type {ReviewedProduct} from "../ai-workbench/chat-product-summary";
+import {useCallback, useEffect, useRef, useState} from "react";
 import Image from "next/image";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
@@ -36,7 +37,7 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: {
+export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled:blocked, reviewed, takeApproval, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
  storeId: string;
@@ -44,6 +45,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  appliedProposal?: ProductTitleProposal;
  disabled: boolean;
  chat?:boolean;
+ reviewed?:ReviewedProduct;
+ takeApproval?:()=>boolean;
  onEdit?:()=>void;
  saved?:boolean;
  imagesAvailable?: boolean;
@@ -55,6 +58,9 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  {previewOnly:true;existing:ShopifySupplyTarget;command?:never} |
  {previewOnly?:false;existing?:ShopifySupplyTarget;command:Pick<ListingCommandState,"execute"|"busy">}
 )) {
+ const preparing=useRef<AbortController|null>(null);
+ const [continuing,setContinuing]=useState(false);
+ const disabled=blocked||continuing;
  const original = source.source.source;
  const adopted = appliedProposal?.state === "applied" && appliedProposal.input.product_key === original.productKey ? appliedProposal : undefined;
  const applied = source.adopted?.applyReceiptId ?? adopted?.apply_receipt?.proposal_id ?? existing?.applyReceiptId;
@@ -107,28 +113,27 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   });
   return () => controller.abort();
  }, [scope, sourceId, storeId, revision, version, applied, rulesRequest, withStock]);
- useEffect(() => {
-  if (previewOnly) return;
-  const controller = new AbortController();
-  void supplyInventory(scope, {
-   itemId: sourceId, originalPublicationId: original.publicationId, originalSnapshotVersion: original.version,
-   effectiveCatalogVersion: version, ...(applied ? {applyReceiptId:applied} : {}), targetPlatform: "product",
-  }, controller.signal).then(value => {
-   if (!controller.signal.aborted) {
-    if (value.scope.tenant_id !== scope.organizationId || value.scope.product_key !== original.productKey ||
-      value.scope.target_platform !== "product" || value.scope.source_snapshot_version !== version) {
-     setImages(undefined);
-     setImageError(true);
-     return;
-    }
-    setImages(value.assets);
-    setImageError(false);
-   }
-  }).catch(() => {
-   if (!controller.signal.aborted) setImageError(true);
+ const loadImages=useCallback(async(signal:AbortSignal)=>{
+  const value=await supplyInventory(scope, {
+   itemId:sourceId,originalPublicationId:original.publicationId,originalSnapshotVersion:original.version,
+   effectiveCatalogVersion:version,...(applied?{applyReceiptId:applied}:{}),targetPlatform:"product",
+  },signal);
+  signal.throwIfAborted();
+  if(value.scope.tenant_id!==scope.organizationId||value.scope.product_key!==original.productKey||
+    value.scope.target_platform!=="product"||value.scope.source_snapshot_version!==version)throw new Error();
+  return value.assets;
+ },[scope,sourceId,original.publicationId,original.version,original.productKey,version,applied]);
+ useEffect(()=>{
+  if(previewOnly)return;
+  const controller=new AbortController();
+  void loadImages(controller.signal).then(assets=>{
+   if(!controller.signal.aborted){setImages(assets);setImageError(false)}
+  }).catch(()=>{
+   if(!controller.signal.aborted){setImages(undefined);setImageError(true)}
   });
-  return () => controller.abort();
- }, [scope, sourceId, original.version, original.publicationId, original.productKey, version, applied, imageRefresh, inventoryRevision, previewOnly]);
+  return ()=>controller.abort();
+ },[loadImages,imageRefresh,inventoryRevision,previewOnly]);
+ useEffect(()=>()=>{preparing.current?.abort()},[loadImages,storeId,rulesRequest,inventoryRevision]);
  const usableImages = images?.filter(image => image.role !== "design" && image.url.startsWith("https://"));
  const uploaded = source.images.filter(image=>image.uploaded);
  const originals = uploaded.flatMap(original=>{
@@ -162,6 +167,45 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const canSave = (!requiredMainImageId || imageIds.length===1 && imageIds[0]===requiredMainImageId) &&
   (!withStock||stockReady)&&variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
   (!imageError && images !== undefined || imageError && selectedImages.length === 0);
+ // Only the just-reviewed product can take this shortcut. The shop, prices
+ // and gallery are still editable before the first target is saved.
+ const allowSubmit=canSave&&(!reviewed||imageIds.length>0);
+ const ambiguous=reviewed?.variants.some(row=>row.images.length>1);
+ const exactOriginals=reviewed&&!ambiguous&&prefill&&uploaded.length>0&&uploaded.length<=SHOPIFY_MAX_DRAFT_IMAGES&&
+  uploaded.length===reviewed.images.length&&uploaded.every((image,i)=>image.url===reviewed.images[i])&&
+  variants.length===reviewed.variants.length&&variants.every((v,i)=>!!v.sku&&v.sku===reviewed.variants[i].sku);
+ const automatic=exactOriginals&&reviewed?.auto&&!editedPrices&&!withStock&&!editedImages&&
+   reviewed.variants.every((row,i)=>row.currency===currency&&!!prices[i]&&Number(row.price)===Number(prices[i]));
+ async function adoptAndPreview(approve:()=>Promise<unknown>|undefined){
+  if(!canSave||!input.success||!exactOriginals||!reviewed||preparing.current||!command||previewOnly)return;
+  const controller=new AbortController();
+  const {signal}=controller;
+  preparing.current=controller;
+  setContinuing(true);
+  try{
+   const receipt=await approve();
+   if(signal.aborted||!receipt)return;
+   const assets=await loadImages(signal);
+   signal.throwIfAborted();
+   setImages(assets);
+   const ordered=reviewed.images.map((url,i)=>{
+    const matches=assets.filter(a=>a.url===url&&a.url.startsWith("https://")&&a.role===(i===0?"main":"gallery"));
+    return matches.length===1?matches[0].id:"";
+   });
+   const mapped=reviewed.variants.map(row=>row.images.length?ordered[reviewed.images.indexOf(row.images[0])]:"");
+   if(assets.length!==ordered.length||ordered.some(id=>!id)||new Set(ordered).size!==ordered.length||
+      mapped.some((id,i)=>reviewed.variants[i].images.length&&!id))return;
+   const target=shopifyTargetInputSchema.safeParse({...input.data,shopify:{...input.data.shopify,imageIds:ordered,
+    ...(mapped.some(Boolean)?{variantImageIds:mapped}:{})}});
+   if(!target.success)return;
+   setVariantImages(mapped);
+   await command.execute("save-target",target.data);
+  }catch{
+   if(!signal.aborted)setImageError(true);
+  }finally{
+   if(preparing.current===controller){preparing.current=null;setContinuing(false)}
+  }
+ }
  const priceFields = <>
   {rulesFailed && !withStock ? <p role="alert">无法读取店铺币种。请检查店铺授权和服务状态后重试。</p> : null}
   {!currency && !currentRules && !withStock ? <p role="status">正在读取店铺币种…</p> : null}
@@ -197,7 +241,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   }} /> : null}
  <form className="min-w-0 space-y-4" onChange={onEdit} onSubmit={event => {
   event.preventDefault();
-  if (!saved && canSave && input.success) void command?.execute("save-target", input.data);
+  if (!saved && allowSubmit && input.success) void command?.execute("save-target", input.data);
  }}>
   <div>
    <h3 className="font-semibold">{selectedTitle || "未命名商品"}</h3>
@@ -244,7 +288,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    </>}
   </fieldset>}
   <fieldset className="space-y-2" disabled={disabled}>
-   <legend className="font-medium">随商品发送的图片（可选）</legend>
+   <legend className="font-medium">随商品发送的图片{!reviewed&&"（可选）"}</legend>
    {prefill && !editedImages && imageIds.length>0 && <p className="text-sm text-muted-foreground">已选中 {imageIds.length} 张采用的原图，可取消或调整顺序。</p>}
    {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">
     <p>部分已选图片或规格配图已失效，请核对后再保存。</p>
@@ -271,7 +315,10 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   </fieldset>
  {source.images.some(image => image.uploaded) ? <UploadedOriginalsControl key={JSON.stringify([scope.organizationId, scope.userId, sourceId, version, applied])}
   scope={scope} source={source} version={version} applyReceiptId={applied} preselect={prefill} available={images?.length === 0 && !imageError} disabled={disabled || !!command?.busy}
-  onAdopted={() => { setImages(undefined); setImageRefresh(value => value + 1); }} /> : null}
+  prepare={exactOriginals&&canSave?adoptAndPreview:undefined} takeApproval={automatic?takeApproval:undefined}
+  onAdopted={() => { setImages(undefined); if(!preparing.current)setImageRefresh(value => value + 1); }} /> : null}
+  {continuing&&<p role="status">正在核对图库、价格和草稿预览…</p>}
+  {ambiguous&&<p role="status">一个规格有多张原图，请在采用后为该规格选一张配图。</p>}
   {chat && imageIds.length > 0 && variants.length <= 30 ? <fieldset className="min-w-0 space-y-3" disabled={disabled}>
    <legend className="font-medium">为每个规格选择配图（可选）</legend>
    {variants.map((variant,index)=><fieldset className="min-w-0 space-y-2" key={index}>
@@ -302,7 +349,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
     </label>;
    })}
   </fieldset> : null}
-  {!saved && <Button type="submit" disabled={!canSave}>{withStock?"保存价格、图片和首次库存":chat?"保存价格和图片":"保存待上传资料"}</Button>}
+  {!saved && !(reviewed&&images?.length===0&&uploaded.length>0) && <Button type="submit" disabled={!allowSubmit}>{withStock?"保存价格、图片和首次库存":chat?"保存价格和图片":"保存待上传资料"}</Button>}
  </form>
  </div>;
 }

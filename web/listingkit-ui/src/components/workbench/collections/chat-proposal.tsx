@@ -80,7 +80,8 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
  const canRepeat=!!draft.request&&draft.outcome==="invalid"&&!draft.proposal&&!draft.retried&&
    (manual?!draft.canReanalyze:!!draft.canReanalyze)&&!changed&&!check&&!!typed.success&&
    !draft.photosPending&&!draft.referencesPending&&draft.available!==false;
- async function act(intent:"sync"|"claim"|"reanalyze"|"adopt"|"read"|"save",save?:OwnIntakeBody,selection=choose,preview?:Editor){
+ async function act(intent:"sync"|"claim"|"reanalyze"|"adopt"|"read"|"save",save?:OwnIntakeBody,selection=choose,preview?:Editor,
+  follow?:{reply:string;accepted:(request?:string)=>void}|{reviewed:Editor}){
   if(!card||running.current||blocked||conflict&&intent!=="read")return;
   if(intent==="reanalyze"&&!canRepeat)return;
   const controller=new AbortController();
@@ -134,12 +135,24 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
    if(!typed.success){setProblem("图片或描述未能与当前商品对应，请先核对。");return}
    if(intent==="adopt"&&(!selection.length||!draft.proposal||changed))return;
    const {form:editor,input}=typed.data;
+   let replyCopy:DraftCopy|undefined;
    let merged:Editor|undefined;
    if(intent==="adopt"&&draft.proposal){
     try{merged=preview??mergeProposal(typed.data,draft.proposal.result,selection)}
     catch(e){setProblem((e as Error).message);return}
    }
-   if(files.length||clear){
+   if(follow&&"reply" in follow){
+    // A reply can revise the untouched proposal only. Use the acknowledged
+    // input, never a render's stale values, to start a new analysis.
+    if(intent!=="claim"||dirty||changed||check||!draft.proposal||draft.adopted?.length||!follow.reply.trim())return;
+    const answers=[input.answers,follow.reply.trim()].filter(Boolean).join("\n");
+    if(new TextEncoder().encode(answers).length>4096){setProblem("补充资料较长，请精简后再发送。");return}
+    const next={...input,answers};
+    replyCopy={...typed.data,input:next};
+    await post({kind:"edit",expected:current.revision,input:next,form:editor});
+    if(!equal(restoreProposal(current.copy),replyCopy))throw new Error();
+    restore(current);
+   }else if(files.length||clear){
     const resume=files.length>0&&draft.referencesPending;
     const data=files.length?{files:await Promise.all(files.map(base64))}:{removeReferences:true};
     if(resume){
@@ -162,6 +175,11 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
    if(intent==="claim"&&!current.request&&current.available===true&&current.canAnalyze===true&&current.copy&&!current.photosPending&&!current.referencesPending&&!current.proposal&&!current.outcome){
     await post({kind:"claim",protocol:proposalProtocol,expected:current.revision});
    }
+   if(follow&&"reply" in follow){
+    if(!equal(restoreProposal(current.copy),replyCopy))throw new Error();
+    restore(current);
+    follow.accepted(current.proposal?current.request:undefined);
+   }
    if(intent==="reanalyze"&&current.request===draft.request&&current.outcome==="invalid"&&!current.retried&&
       !current.proposal&&!current.photosPending&&!current.referencesPending&&current.available!==false&&
       current.revision===draft.revision+(dirty?1:0)&&(manual?current.canRetryOnce&&!current.canReanalyze:current.canReanalyze&&!current.canRetryOnce)){
@@ -170,6 +188,15 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
    if(intent==="adopt"&&draft.proposal&&merged){
     await post({kind:"adopt",expected:current.revision,input,form:merged,select:{fields:selection,digest:draft.proposal.digest}});
     restore(current);
+    if(save&&follow&&"reviewed" in follow){
+     if(current.proposal?.digest!==draft.proposal.digest||!current.adopted||
+        !selection.every(field=>current.adopted?.includes(field))||
+        !equal(restoreProposal(current.copy),restoreProposal({...typed.data,form:merged})))throw new Error();
+     await post({kind:"edit",expected:current.revision,input,form:follow.reviewed,save});
+     if(!equal(restoreProposal(current.copy),restoreProposal({...typed.data,form:follow.reviewed})))throw new Error();
+     restore(current);
+     return {...save,draftRevision:current.revision};
+    }
    }
   }catch{
    if(!signal.aborted){setCheck(true);setProblem("还没有确认本次操作的结果。请先查看最新进度，已提交的整理不会自动重发。")}
@@ -194,7 +221,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
   {prior!==undefined&&prior!==v.value&&<p className="text-xs">选中后替换当前内容「{prior||"留空"}」</p>}
  </div>;
  const locked=blocked||busy||conflict||check||!!draft.photosPending;
- const materials=card&&<div className="grid min-w-0 gap-2 text-sm">
+ const materials=card&&<fieldset disabled={busy||blocked} className="grid min-w-0 gap-2 text-sm">
   <label className="grid gap-1">商品资料<Textarea rows={2} placeholder="把你知道的商品信息发给我" value={values.notes} onChange={e=>setValues({...values,notes:e.target.value})}/></label>
   {values.goal&&<p>销售目标 · {values.goal}</p>}
   {values.style&&<p>文案偏好 · {values.style}</p>}
@@ -207,7 +234,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     {!files.length&&<Button type="button" variant="ghost" size="sm" onClick={()=>setClear(!clear)}>{clear?"撤销移除":"移除资料图"}</Button>}</div>}
    {!!files.length&&<><p>{draft.referencesPending?"请保持原来的截图和顺序，同步时将继续完成上次上传。":"资料图仅在本页预览，刷新前请同步。"}</p><div className="flex flex-wrap gap-2">{files.map((blob,i)=><ImagePreview key={i} blob={blob} index={i} compact onRemove={()=>setFiles(files.filter((_,n)=>n!==i))}/>)}</div></>}
   </div>
- </div>;
+ </fieldset>;
  const choices=card&&result&&<div className="space-y-3">
    <h3 className="font-semibold">只采用勾选的内容</h3>
    {changed&&<p>资料已改变。原建议仅供核对，请按新资料重新整理。</p>}
@@ -277,5 +304,8 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
  </>;
  return {materials,feedback,choices,actions,draft,busy,dirty,changed,copy,stage,locked,check,conflict,
   adopt:(fields:string[],preview:Editor)=>act("adopt",undefined,fields,preview),
+  reply:(reply:string,accepted:(request?:string)=>void)=>act("claim",undefined,[],undefined,{reply,accepted}),
+  adoptAndPrepare:(fields:string[],preview:Editor,reviewed:Editor,body:OwnIntakeBody)=>
+   act("adopt",body,fields,preview,{reviewed}),
   prepare:(body:OwnIntakeBody)=>act("save",body)};
 }

@@ -488,6 +488,30 @@ it("shows the missing option from the authorized product instead of asking for g
  expect(command.execute).not.toHaveBeenCalled();
 });
 
+it.each(["different currency","ambiguous image","manual","wrong order","different SKU"])("keeps the reviewed gallery editable and blocks implicit no-image submits for %s",async reason=>{
+ const url="https://cdn.example.org/item.jpg";
+ const source:SupplySourceDetail={
+  source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+  product:{title:"Slippers",variants:[{sku:"A",price:{amount:9.9,currency:"USD"}}]},
+  images:[{id:sourceId,url,width:16,height:20,uploaded:true}],
+ };
+ const reviewed={images:[reason==="wrong order"?url+"2":url],auto:reason!=="manual",variants:[{
+  sku:reason==="different SKU"?"B":"A",price:"9.90",currency:reason==="different currency"?"EUR":"USD",
+  images:reason==="ambiguous image"?[url,url+"2"]:[url],
+ }]};
+ vi.mocked(supplyInventory).mockResolvedValue({scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"},assets:[]});
+ vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:1}}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ const execute=vi.fn(),takeApproval=vi.fn(()=>true);
+ render(<ShopifyDraftEditor chat scope={mediaScope} source={source} storeId={storeId} storeName="开发店" command={{execute,busy:false}}
+   reviewed={reviewed} takeApproval={takeApproval} disabled={false}/>);
+ await screen.findByRole("region",{name:"采用已上传原图"});
+ const input=await screen.findByDisplayValue("9.90");
+ fireEvent.submit(input.closest("form")!);
+ expect(takeApproval).not.toHaveBeenCalled();
+ expect(approveUploaded).not.toHaveBeenCalled();
+ expect(execute).not.toHaveBeenCalled();
+});
+
 it("prepares matching own prices and approved originals for Chat without sending or overwriting changes",async()=>{
  const url="https://cdn.example.org/item.jpg";
  const source:SupplySourceDetail={

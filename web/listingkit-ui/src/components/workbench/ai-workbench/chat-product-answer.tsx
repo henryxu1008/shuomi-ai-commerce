@@ -21,6 +21,20 @@ function read(form:Form,{name,row}:Question){
  return rowsForEdit(form)[row][name];
 }
 
+export function withProductCodes(form:Form,message:string){
+  const next=structuredClone(form);
+  const taken=new Set(activeRows(next).map(r=>r.sku.trim()));
+  activeRows(next).forEach((r,i)=>{
+   if(r.sku.trim())return;
+   const prefix="SM-"+message.slice(0,8).toUpperCase()+"-";
+   let index=i+1;
+   while(taken.has(prefix+index))index++;
+   r.sku=prefix+index;
+   taken.add(r.sku);
+  });
+  return next;
+ }
+
 export function ProductAnswer({question,form,message,disabled,optional,done,cancel}:{
  question:Question;form:Form;message:string;disabled:boolean;optional:boolean;done:(v:Form)=>void;cancel:()=>void;
 }){
@@ -32,19 +46,7 @@ export function ProductAnswer({question,form,message,disabled,optional,done,canc
  const many=missing.length>1;
  const rows=rowsForEdit(form);
  const label=name==="attribute"?form.attributes[row].name:(row>=0?variantName(rows[row])+" · ":"")+fields[name];
- function generate(){
-  const next=structuredClone(form);
-  const taken=new Set(activeRows(next).map(r=>r.sku.trim()));
-  activeRows(next).forEach((r,i)=>{
-   if(r.sku.trim())return;
-   const prefix="SM-"+message.slice(0,8).toUpperCase()+"-";
-   let index=i+1;
-   while(taken.has(prefix+index))index++;
-   r.sku=prefix+index;
-   taken.add(r.sku);
-  });
-  done(next);
- }
+ function generate(){done(withProductCodes(form,message))}
  function reply(all=false){
   const text=value.trim(),next=structuredClone(form);
   const invalid=(msg:string)=>setError(msg);

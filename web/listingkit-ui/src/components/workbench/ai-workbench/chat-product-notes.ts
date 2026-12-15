@@ -119,7 +119,10 @@ export async function sendProductNotes({files,notes,references=[],onProgress,onM
   actual.photos.length!==photos.length||photos.some(({hash,url,bytes},i)=>actual.photos[i].hash!==hash||actual.photos[i].url!==url||
    actual.photos[i].bytes!==bytes||receipt.form.images[i]!==url||receipt.form.commonImages[i]!==url))throw Error();
  onProgress?.("synced");
- if(readyToAnalyze(draft))await claimNotes(card,draft);
+ if(readyToAnalyze(draft)){
+  const claimed=await claimNotes(card,draft);
+  if(claimed.request&&claimed.proposal&&showSummary(claimed))return {message,request:claimed.request};
+ }
 }
 
 export function emptyProduct(images:string[]=[]):DraftCopy["form"]{
@@ -132,7 +135,7 @@ export function emptyProduct(images:string[]=[]):DraftCopy["form"]{
 export function showSummary(draft:DraftView){
  const copy=draft.copy;
  if(!copy||draft.referencesPending||!copy.input.photos.length||
-    copy.input.style||copy.input.goal||copy.input.answers)return false;
+    copy.input.style||copy.input.goal)return false;
  if(draft.adopted?.length)return !!draft.proposal;
  const f=copy.form;
  return f.mode==="single"&&!f.title&&!f.brand&&!f.description&&!f.descriptionFormat&&!hasVariant(f.single)&&

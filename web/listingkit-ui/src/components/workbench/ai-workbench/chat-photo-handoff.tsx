@@ -3,7 +3,8 @@
 import {createContext,useContext,useLayoutEffect,useState,type ReactNode} from "react";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 
-type Transfer = {conversation:string; request:string; authorization:string; files:File[];manualMessage?:string;notice?:string};
+type Transfer = {conversation:string; request:string; authorization:string; files:File[];manualMessage?:string;notice?:string;
+ reply?:import("./chat-product-reply").ReplyTarget};
 
 // A receipt-bound, one-shot tab handoff. Never serialize product photos or put them
 // in the private image-question draft. The workbench remounts on route changes.
