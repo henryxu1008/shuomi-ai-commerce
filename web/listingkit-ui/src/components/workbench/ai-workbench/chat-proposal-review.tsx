@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
-import { ProposalSession } from "../task-center/review-session";
+import { sameContentSelection } from "@/lib/contracts/content-selection";
+import { ProposalSession, type AppliedOwnTitle } from "../task-center/review-session";
 import styles from "./chat-page.module.css";
 
 const noop = () => {};
@@ -13,13 +14,16 @@ const noop = () => {};
 export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string };
 type ReviewIdentity = { id: string; kind?: string; agentRunId?: string };
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onLocked }: {
+export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, field, locked, recheckingHistory, outsidePage, historyReadAt, onChanged, onLocked, renderListingAction }: {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
+  field?: "sellingPoints" | "description";
   locked: boolean;
   recheckingHistory: boolean;
   outsidePage: boolean;
   historyReadAt: number;
+  onChanged?: (product:{itemId:string})=>void;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
+  renderListingAction?: (anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) => ReactNode;
 }) {
   const { proposalId, taskId, messageId, reviewId } = anchor;
   const { roles, permissions } = useWorkbenchContext();
@@ -61,7 +65,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     else setHeldReview(undefined);
     setLocked(value);
   }
-  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>查看商品建议</Button>;
+  if (!opened) return <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>{field === "sellingPoints" ? "查看卖点建议" : field === "description" ? "查看描述建议" : "查看商品建议"}</Button>;
   if (!heldReview && (taskQuery.isPending || taskQuery.isFetching)) return <p role="status">正在读取商品建议…</p>;
   if (!sessionReview) {
     if (!taskReadable) return <p role="status">当前无法在会话中查看商品建议，请打开原任务。</p>;
@@ -77,12 +81,25 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     <ProposalSession key={sessionReview.id} proposalId={sessionReview.id} userId={scope.userId} organizationId={scope.organizationId}
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
       interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly}
-      onLocked={setSessionLocked} onDenied={noop} onChanged={noop}
+      onLocked={setSessionLocked} onDenied={noop} onChanged={()=>{
+        const subject=task?.taskSelection?.subject;
+        if(subject?.kind==="own_product")onChanged?.({itemId:subject.id});
+      }}
+      renderAppliedTitleAction={adopted => task?.chatOrigin && renderListingAction?.(anchor, task.chatOrigin.messageId, adopted)}
       acceptsProposal={proposal => {
-        if (proposal.policy === "title-review-v1") return sessionReview.kind === "product.title.optimize";
+        if (proposal.policy === "title-review-v1") return !field && sessionReview.kind === "product.title.optimize";
         const selection = proposal.content.selection;
-        return sessionReview.kind === "product.content.localize" && proposal.execution.runId === sessionReview.agentRunId &&
-          Boolean(selection.title || selection.sellingPoints) && !selection.description && !selection.seoKeywords;
+        const {binding, scope: owner, runId} = proposal.execution;
+        if (sessionReview.kind !== "product.content.localize" || runId !== sessionReview.agentRunId ||
+          owner.ActorID !== scope.userId || owner.OrganizationID !== scope.organizationId || selection.seoKeywords) return false;
+        if (!field && !selection.description) return Boolean(selection.title || selection.sellingPoints);
+        const selected = task?.taskSelection;
+        const subject = selected?.subject;
+        return Boolean(reviewId && taskReadable && task?.productDetailsAvailable && selected?.capability === sessionReview.kind && subject && !selection.title &&
+          (field === "sellingPoints" ? selection.sellingPoints && !selection.description : selection.description && !selection.sellingPoints) &&
+          sameContentSelection(selected.parameters, selection) && subject.kind === "own_product" && subject.kind === binding.ContextKind &&
+          subject.id === binding.ContextID && task.productKey === binding.ProductKey &&
+          subject.catalogVersion === binding.CatalogVersion && subject.publicationId === binding.PublicationID);
       }} />
   </section>;
 }

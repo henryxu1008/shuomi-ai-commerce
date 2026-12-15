@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
@@ -98,7 +99,14 @@ func (m Message) HistorySequence() uint64 {
 	return m.Sequence - m.IntakeMessagesBefore
 }
 
+const (
+	OriginalPlainReplyVersion = "chat-plain-reply-v1"
+	PlainReplyVersion         = "chat-plain-reply-v2"
+	PlainReplyPairs           = aicapability.PlainReplyHistoryLimit
+)
+
 type MessageInput struct {
+	PlainReply                  string `json:",omitempty"`
 	BudgetVersion               string `json:",omitempty"`
 	PrepareProductContent       bool   `json:",omitempty"`
 	RequestedSellingPointsCount *int   `json:",omitempty"`
@@ -121,6 +129,7 @@ type MessageInput struct {
 // WorkScope is the exact server-authorized selection frozen with a planning
 // command. It contains no mutable provider or model-selected execution facts.
 type WorkScope struct {
+	PlainReply                  string              `json:"plain_reply,omitempty"`
 	DirectContentVersion        string              `json:"direct_content_version,omitempty"`
 	RequestedSellingPointsCount int                 `json:"requested_selling_points_count,omitempty"`
 	ProductTaskContext          bool                `json:"product_task_context,omitempty"`
@@ -165,7 +174,7 @@ func (m MessageInput) WorkScope() WorkScope {
 	if m.RequestedSellingPointsCount != nil {
 		count = *m.RequestedSellingPointsCount
 	}
-	return WorkScope{RequestedSellingPointsCount: count, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
+	return WorkScope{PlainReply: m.PlainReply, RequestedSellingPointsCount: count, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
 		TaskSelection: m.TaskSelection,
 		TemplateID:    m.TemplateID, TemplateRevision: m.TemplateRevision, KnowledgeBaseID: m.KnowledgeBaseID, StoreChoice: m.StoreChoice}
 }
@@ -229,10 +238,11 @@ type PlanningCommand struct {
 }
 
 type PlanTerminal struct {
-	AssistantText string
-	Mode          PlanMode
-	GoalSummary   string
-	Proposal      *ExecutionProposal
+	ListingSuggested bool `json:",omitempty"`
+	AssistantText    string
+	Mode             PlanMode
+	GoalSummary      string
+	Proposal         *ExecutionProposal
 }
 
 // ExecutionProposal is immutable business intent for one Product title

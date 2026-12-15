@@ -24,7 +24,8 @@ import (
 var ErrImageRouteChanged = errors.New("selected image route version is unavailable")
 
 type PrepareImageSetInput struct {
-	OriginalCatalogVersion                                    uint64 `json:",omitempty"`
+	Gallery                                                   *GalleryStage `json:"gallery,omitempty"`
+	OriginalCatalogVersion                                    uint64        `json:",omitempty"`
 	autonomous                                                *AutonomousImageGrant
 	autonomousComposition                                     map[string]string
 	autonomousParameters                                      *agentconfig.DerivedImageParameters
@@ -120,6 +121,9 @@ type ImageSetDependencies struct {
 }
 
 func (s *Service) imageSetStartAllowed(ctx context.Context, org string, route *ImageRouteSelection, kind ImageSourceContextKind, target string) bool {
+	if s.restrictedOrganization != "" && s.restrictedOrganization != org {
+		return false
+	}
 	if route != nil && d.IsPlatformProductImageBinding(route.BindingID) {
 		return s.imageSets.PlatformDefaultEnabled && org != "" && kind.SupportsProductDelivery() && target == "product"
 	}
@@ -166,6 +170,9 @@ func (s *Service) GetPreparedImageSet(ctx context.Context, kind ImageSourceConte
 }
 
 func validPrepareImageSetInput(input PrepareImageSetInput) bool {
+	if input.Gallery != nil && !input.Gallery.valid(input) {
+		return false
+	}
 	if input.Route != nil && !input.Route.Valid() {
 		return false
 	}
@@ -368,12 +375,23 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	if input.PerSlot == nil && input.ColorImages != nil && (!quote.UsesProviderUsage() || !input.ColorImages.Matches(resolved.ColorOptions)) {
 		return PreparedImageSet{}, ErrValidation
 	}
-	if quote.UsesAsyncProductImage() || quote.UsesPlatformProductImageDefault() {
+	if quote.UsesOwnedFlare() && (input.ContextKind != ImageSourceListing || input.autonomous != nil || input.Route == nil) {
+		return PreparedImageSet{}, ErrValidation
+	}
+	if quote.isProductRoute() {
 		if !resolved.OwnProduct || !input.ContextKind.AllowsOwnedGeneration(input.autonomous != nil) || input.Target.Platform != "product" ||
 			len(input.SharedOriginalIDs) > 1 || len(input.CarouselOriginalIDs) > 1 || len(input.DetailOriginalIDs) > 1 {
 			return PreparedImageSet{}, ErrValidation
 		}
 		resolved.Source.OwnProduct = true
+	}
+	if input.Gallery != nil {
+		if !resolved.Source.OwnProduct || !quote.UsesProviderUsage() {
+			return PreparedImageSet{}, ErrValidation
+		}
+		if err = s.checkGalleryPreview(ctx, identity, input.Gallery, resolved.Source, input.Route); err != nil {
+			return PreparedImageSet{}, err
+		}
 	}
 	var regeneration *ImageSetRegeneration
 	if input.RegenerateFromRunID != "" && input.ColorRework == nil {
@@ -517,6 +535,9 @@ func selectedImageOriginals(input PrepareImageSetInput) []string {
 
 func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation, snapshot agentconfig.ImageConfigurationSnapshot, quote ImageGenerationQuote, sources []string, observations map[string]ImageSourceObservation, actor string, method *ImageMethodBinding, text *ImageTextBinding) (Plan, error) {
 	template := snapshot.Parameters
+	if input.Gallery != nil && !reflect.DeepEqual(template, *agentconfig.GalleryInput().Image) {
+		return Plan{}, ErrValidation
+	}
 	if len(input.SelectedTaskIDs) > 0 {
 		selected := map[string]bool{}
 		for _, id := range input.SelectedTaskIDs {
@@ -544,7 +565,7 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 	if input.PerSlot == nil && template.ShareOriginals != (len(input.SharedOriginalIDs) > 0 || input.ColorImages != nil) {
 		return Plan{}, fmt.Errorf("%w: choose originals matching the template sharing mode", ErrValidation)
 	}
-	plan := Plan{Revision: 1, IdempotencyKey: input.RequestID, CreatedBy: actor, SourceAssetIDs: sources, Set: &ImageSetPlan{Autonomous: input.autonomous, Method: method, Schema: ImageSetSchema, Source: resolved.Source, Target: resolved.Target, Configuration: snapshot.Ref(), ConfigurationEpoch: snapshot.Epoch, ParametersDigest: snapshot.ParametersDigest, InputDigest: snapshot.InputDigest}}
+	plan := Plan{Revision: 1, IdempotencyKey: input.RequestID, CreatedBy: actor, SourceAssetIDs: sources, Set: &ImageSetPlan{Gallery: input.Gallery.clone(), Autonomous: input.autonomous, Method: method, Schema: ImageSetSchema, Source: resolved.Source, Target: resolved.Target, Configuration: snapshot.Ref(), ConfigurationEpoch: snapshot.Epoch, ParametersDigest: snapshot.ParametersDigest, InputDigest: snapshot.InputDigest}}
 	picks := make(map[imageSetSlotReferenceKey][]string)
 	if input.PerSlot != nil {
 		plan.Set.PerSlotReferences = true
@@ -573,7 +594,9 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 	plan.Set.Text = CloneImageTextBinding(text)
 	plan.Set.Route = CloneImageRoute(input.Route)
 	promptVersion := ImageSetSchema
-	if resolved.Target.Platform == "product" {
+	if input.Gallery != nil {
+		promptVersion = galleryMarksPromptV1
+	} else if resolved.Target.Platform == "product" {
 		promptVersion = imageSetCompositionPromptV2
 	}
 	for index, tasks := range [][]agentconfig.ContentTask{template.Carousel, template.Detail} {
@@ -741,6 +764,9 @@ func (s *Service) confirmImagePlan(ctx context.Context, input ConfirmImagePlanIn
 	if current.Plan.Set == nil || current.Plan.Revision != input.ExpectedRevision || current.Run.ActivePlanRevision != input.ExpectedRevision || current.Plan.Set.QuoteDigest != input.QuoteDigest {
 		return RunProjection{}, ErrRevisionConflict
 	}
+	if stage := current.Plan.Set.Gallery; stage != nil && input.ActionID != stage.action() {
+		return RunProjection{}, ErrCommandBlocked
+	}
 	grant := current.Plan.Set.Autonomous
 	if autonomous != (grant != nil) || (grant != nil && grant.ConfirmActionID() != input.ActionID) {
 		return RunProjection{}, ErrCommandBlocked
@@ -803,6 +829,9 @@ func (s *Service) confirmImagePlan(ctx context.Context, input ConfirmImagePlanIn
 		// Source access gates NEW admission. Restoring an original receipt must
 		// reach its workflow so dispatch checks can close revoked sources.
 		if err = s.imageSets.Contexts.RevalidateImageSet(ctx, identity, current); err != nil {
+			return RunProjection{}, err
+		}
+		if err = s.checkGalleryPreview(ctx, identity, current.Plan.Set.Gallery, current.Plan.Set.Source, current.Plan.Set.Route); err != nil {
 			return RunProjection{}, err
 		}
 		if !s.imageSetStartAllowed(ctx, identity.TenantID, current.Plan.Set.Route, current.Plan.Set.Source.ContextKind, current.Plan.Set.Target.Platform) {

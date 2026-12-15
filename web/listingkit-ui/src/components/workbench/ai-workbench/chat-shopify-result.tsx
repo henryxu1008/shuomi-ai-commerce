@@ -7,6 +7,7 @@ import type {ShopifySupplyTarget,SupplyPublication} from "@/lib/contracts/supply
 
 type Channel = z.infer<typeof shopifyChannelResult>;
 type Props = {
+  resultId?:string;
   draft?: SupplyPublication;
   target?: ShopifySupplyTarget;
   channel?: Channel;
@@ -50,11 +51,13 @@ export function ChatShopifyResult(props:Props) {
   const processing = gallery?.status==="processing" || (!gallery && media.some(state=>state==="PROCESSING"||state==="UPLOADED"));
   const complete = channel?.published && !loading;
   const Icon = complete ? CircleCheck : channel?.activation==="failed_definitive" || channel?.publication==="failed_definitive" ? TriangleAlert : Clock3;
-  return <section aria-label="刊登结果" className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">
+  return <section id={props.resultId} tabIndex={props.resultId?-1:undefined} aria-label="刊登结果" className="scroll-mt-24 min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">
     <div className="flex items-center gap-2 font-semibold" role="status">
       <Icon className={complete?"size-5 shrink-0 text-emerald-600":"size-5 shrink-0 text-muted-foreground"} aria-hidden/>
       {headline(props)}
     </div>
+    {!loading && !channel && !awaitingPublish && draft?.shopifyStatus?.status==="DRAFT" &&
+      <p role="status">已向 Shopify 核对，商品仍为草稿。</p>}
     {saved && <div className="space-y-2">
       <h3 className="font-medium">{saved.title}</h3>
       <p className="text-muted-foreground">刊登资料 · {saved.variants.length} 个规格 · {saved.images?.length??0} 张图片</p>
@@ -70,7 +73,9 @@ export function ChatShopifyResult(props:Props) {
         })}
       </ul>
     </div>}
-    {saved?.initialInventory&&!draft?.shopifyInventory&&!complete&&<p role="status">首次库存待核实，请查看最新状态。</p>}
+    {saved?.initialInventory&&!draft?.shopifyInventory&&!loading&&(!complete||busy)&&<p role="status">
+      {busy?"正在核对商品状态…":"首次库存待核实，请查看最新状态。"}
+    </p>}
     {draft?.shopifyInventory && <section aria-live="polite" className="space-y-2 break-words rounded border p-3">
       <h4 className="font-medium">{draft.shopifyInventory.location.name} · {draft.shopifyInventory.verified?"各规格库存核对一致":"首次库存未通过核对"}</h4>
       <p>核对时间 {new Date(draft.shopifyInventory.checkedAt).toLocaleString()}</p>
@@ -96,7 +101,12 @@ export function ChatShopifyResult(props:Props) {
       <Button variant="outline" size="sm" disabled={busy||loading} onClick={refresh}>{busy?"请稍候…":"查看最新状态"}</Button>
     </div>
     {complete && <p className="text-muted-foreground">请在 Shopify 后台预览商品，切换到目标市场，逐一检查各规格能否加入购物车。有库存却显示售罄时，请检查库存地点到该市场的配送设置。</p>}
-    {productId && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">刊登记录</summary>
+    {productId && <details className="scroll-my-3 text-xs text-muted-foreground"
+      onToggle={event=>{
+        const record=event.currentTarget;
+        if(record.open)requestAnimationFrame(()=>{if(record.isConnected&&record.open)record.scrollIntoView?.({block:"nearest"});});
+      }}>
+      <summary className="cursor-pointer">刊登记录</summary>
       <p className="mt-2">Shopify 商品编号 {productId.split("/").at(-1)}</p>
       {draft?.observedAt && <p>草稿记录时间 {new Date(draft.observedAt).toLocaleString("zh-CN")}</p>}
     </details>}

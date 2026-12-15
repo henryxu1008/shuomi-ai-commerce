@@ -5,6 +5,167 @@ import { expect, test } from "@playwright/test";
 const secret = "codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE !== "1" || process.env.AUTH_SECRET !== secret, "requires the explicit isolated synthetic UI fixture");
 
+for(const mode of ["normal","lost","offline"])test("ordinary reply with a temporary store: "+mode,async({page,context,baseURL})=>{
+ test.setTimeout(80000);
+ const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";
+ const name=`shuomi.${createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32)}.session-token`;
+ const token=await encode({secret,salt:name,maxAge:600,token:{accessToken:"synthetic-plain",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
+ await context.addCookies([{name,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
+ const id="11111111-1111-4111-8111-111111111111",stamp="2026-11-12T00:00:00Z";
+ const root="/api/workbench/chat/conversations/"+id;
+ const choice={kind:"store",storeId:"33333333-3333-4333-8333-333333333333",scopeConfirmation:"e".repeat(64),connectionVersion:1};
+ const slot="ai-workbench:store-choice:"+JSON.stringify(["user","org","conversation:"+id]);
+ await page.addInitScript(({slot,choice})=>{if(!sessionStorage.getItem("seeded")){sessionStorage.setItem(slot,JSON.stringify(choice));sessionStorage.setItem("seeded","1")}}, {slot,choice});
+ const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:1,CreatedAt:stamp,UpdatedAt:stamp,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const receipt={state:"COMPLETE",sourceSequence:1,plainReply:"chat-plain-reply-v2",userMessageId:"22222222-2222-4222-8222-222222222222",assistantMessageId:"44444444-4444-4444-8444-444444444444"};
+ const messages=[{ID:receipt.userMessageId,ConversationID:id,Sequence:1,Author:"USER",Content:"hello",CreatedAt:stamp},{ID:receipt.assistantMessageId,ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:"Hello there!",CreatedAt:stamp}];
+ let answered=false,posts=0,key="",reads=0,listingReads=0;
+ await page.route("**/*",async route=>{
+ const req=route.request(),url=new URL(req.url()),path=url.pathname;
+ if(url.origin!==origin)return route.abort();
+ if(!path.startsWith("/api/"))return route.continue();
+ const json=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
+ if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read","workbench.supply.read","workbench.supply.manage"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+ if(path.startsWith(root+"/listing"))listingReads++;
+ if(path===root&&req.method()==="GET")return json({conversation,messages:answered?messages:[],plainReplyAvailable:true,messageListingAvailable:true,proposals:[],before:""});
+ if(req.method()!=="GET"){
+ posts++;expect(path).toBe(root+"/messages");expect(req.postDataJSON()).toEqual({content:"hello",plainReply:"chat-plain-reply-v2"});
+ const sentKey=req.headers()["idempotency-key"];expect(sentKey).toBeTruthy();
+ if(posts===1){
+ key=sentKey;
+ if(mode==="lost")return json({code:"OUTCOME_UNKNOWN"},503);
+ if(mode==="offline")return route.abort("internetdisconnected");
+ }else{expect(sentKey).toBe(key);}
+ answered=true;return json(receipt);
+ }
+ if(key&&path===root+"/plain-replies/"+key){reads++;if(mode==="offline"&&!answered)return json({code:"NOT_FOUND"},404);answered=true;return json(receipt)}
+ return json({code:"NOT_FOUND"},404);
+ });
+ await page.goto("/workbench/ai/chat/"+id);
+ const input=page.getByRole("textbox",{name:"需求",exact:true});
+ await expect(input).toBeEnabled({timeout:30000});
+ await input.fill("hello");
+ const send=page.getByRole("button",{name:"发送消息",exact:true});
+ await expect(send).toBeEnabled();
+ await send.click();
+ if(mode!=="normal"){
+ const recover=page.getByRole("button",{name:"核对原消息",exact:true});
+ await expect(recover).toBeEnabled();
+ await page.reload();
+ await recover.click();
+ if(mode==="offline"){
+ const retry=page.getByRole("button",{name:"重新提交原消息",exact:true});
+ await expect(retry).toBeEnabled();
+ expect(posts).toBe(1);expect(reads).toBe(1);
+ await expect(input).toHaveValue("hello");
+ await retry.click();
+ }
+ }
+ await expect(page.getByText("Hello there!",{exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"核对刊登"})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"消息操作"})).toHaveCount(1);
+ await expect(input).toHaveValue("");
+ await page.reload();
+ await expect(page.getByText("Hello there!",{exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"核对刊登"})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"消息操作"})).toHaveCount(1);
+ expect(await page.evaluate(key=>sessionStorage.getItem(key),slot)).toBe(JSON.stringify(choice));
+ if(mode==="normal"){
+   const menu=page.getByRole("button",{name:"消息操作"});
+   await menu.focus();
+   await page.keyboard.press("Enter");
+   await expect(page.getByRole("menuitem",{name:"从这条消息开始刊登"})).toBeVisible();
+   await page.keyboard.press("Escape");
+   Object.assign(messages[0],{Content:"请帮助我把这款商品上架",listingSuggested:true});
+   await page.setViewportSize({width:390,height:844});
+   await page.reload();
+   await expect(page.getByRole("button",{name:"核对刊登"})).toBeVisible();
+   await expect(menu).toHaveCount(0);
+ }
+ expect(listingReads).toBe(0);
+ expect(posts).toBe(mode==="offline"?2:1);expect(reads).toBe(mode==="normal"?0:1);
+});
+
+test("keeps the conversation readable while composing on desktop and mobile", async ({page,context,baseURL},info)=>{
+ test.setTimeout(60_000);
+ const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";
+ const name=`shuomi.${createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32)}.session-token`;
+ const token=await encode({secret,salt:name,maxAge:600,token:{accessToken:"synthetic-chat-layout",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
+ await context.addCookies([{name,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
+ const id="11111111-1111-4111-8111-111111111111",date="2026-11-18T00:00:00Z";
+ const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品整理",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const messages=[{ID:"22222222-2222-4222-8222-222222222222",ConversationID:id,Sequence:1,Author:"USER",Content:"请核对原商品照片。",CreatedAt:date}];
+ let hasHistory=false;
+ await page.route("**/*",async route=>{
+  const req=route.request(),url=new URL(req.url()),path=url.pathname;
+  if(url.origin!==origin)return route.abort();
+  if(!path.startsWith("/api/"))return route.continue();
+  const json=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
+  expect(req.method()).toBe("GET");
+  if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read","workbench.collection.read","workbench.collection.manage"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+  if(path===`/api/workbench/chat/conversations/${id}`)return json({conversation,messages:hasHistory?messages:[],ownProductIntakeAvailable:true,proposals:[],before:""});
+  return json({code:"NOT_FOUND"},404);
+ });
+ await page.goto("/workbench/ai/chat/"+id);
+ const input=page.getByRole("textbox",{name:"需求",exact:true});
+ const examples=page.getByRole("group",{name:"选用示例填入输入框"});
+ for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+  await page.setViewportSize(viewport);
+  await expect(input).toBeEnabled();
+  await expect(examples.getByRole("button")).toHaveCount(3);
+  const emptyInput=(await input.boundingBox())!;
+  expect(emptyInput.height).toBeGreaterThan(52);
+  expect((await examples.boundingBox())!.y).toBeGreaterThan(emptyInput.y+emptyInput.height);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await examples.getByRole("button",{name:/^整理商品内容/}).click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(/把这个商品的描述和卖点整理成英文/);
+  await expect(examples).toHaveCount(0);
+  await input.clear();
+  await expect(examples).toBeVisible();
+ }
+ hasHistory=true;
+ await page.reload();
+ await expect(examples).toHaveCount(0);
+ const shortcuts=page.getByRole("group",{name:"常用操作",exact:true});
+ const navigation=page.getByRole("navigation",{name:"会话视图",exact:true});
+ await expect(navigation.getByRole("link",{name:"返回最近会话"})).toHaveAttribute("href","/workbench/ai/chat/recent");
+ await expect(navigation.getByRole("link",{name:/收藏会话|归档会话/})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"收藏",exact:true})).toHaveCount(1);
+ await expect(page.getByRole("button",{name:"归档",exact:true})).toHaveCount(1);
+ await expect(page.getByText(/当前企业：|^通用业务$/)).toHaveCount(0);
+ for(const viewport of [{width:1440,height:900},{width:390,height:844}]){
+  await page.setViewportSize(viewport);
+  await expect(input).toBeEnabled();
+  await expect(shortcuts).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"查看全部可见店铺概况"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"添加自有商品"})).toHaveCount(0);
+  const initialHeight=(await input.boundingBox())!.height;
+  expect(initialHeight).toBeLessThanOrEqual(36);
+  await input.fill("请整理商品资料");
+  await expect(shortcuts).toHaveCount(0);
+  await page.screenshot({path:info.outputPath(`composer-typing-${viewport.width}.png`)});
+  await input.fill(Array.from({length:16},(_,index)=>`资料 ${index+1}`).join("\n"));
+  const expandedHeight=(await input.boundingBox())!.height;
+  expect(expandedHeight).toBeGreaterThan(initialHeight);
+  expect(expandedHeight).toBeLessThanOrEqual(128);
+  await expect(page.getByText("请核对原商品照片。",{exact:true})).toBeInViewport();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await input.clear();
+  await page.getByRole("button",{name:"选择店铺",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"选择店铺"}).getByRole("button",{name:"查看全部可见店铺概况"})).toBeVisible();
+  await page.keyboard.press("Escape");
+ }
+ await input.fill("整理这张商品照片");
+ await page.locator('input[aria-label="选择商品照片"]').setInputFiles({
+  name:"product.png",mimeType:"image/png",
+  buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC","base64"),
+ });
+ await expect(page.getByRole("button",{name:"发送并整理商品"})).toBeEnabled();
+ await expect(page.getByRole("button",{name:"查看全部可见店铺概况"})).toHaveCount(0);
+ await expect(input).toHaveValue("整理这张商品照片");
+});
+
 for(const manual of [false,true])test(`creates a skill in Chat with ${manual?"manual selection":"automatic invocation"} and recovers original requests`,async({page,context,baseURL},info)=>{
  test.setTimeout(60_000);
  const origin=baseURL!,namespace=createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32),name=`shuomi.${namespace}.session-token`;
@@ -89,7 +250,7 @@ test("creates a private text skill and uses it with original-message recovery", 
   const conversation = {ID:conversationId,Scope:scope,Title:"交接笔记",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:1,CreatedAt:now,UpdatedAt:now,businessScope:{version:"workbench-scope-v1",kind:"general"}};
   const conversationPath = `/api/workbench/chat/conversations/${conversationId}`;
   const authoringPath = conversationPath + "/skill-authoring";
-  const key = "019aaf91-67a0-7000-8000-aaaaaaaaaaaa";
+  let key = "";
   const v3Digest = "a".repeat(64);
   const savedSkill = {id:"22222222-2222-4222-8222-222222222222",version:1,digest:"b".repeat(64)};
   const requirement = "把交接笔记整理成待办事项";
@@ -121,13 +282,12 @@ test("creates a private text skill and uses it with original-message recovery", 
       return json({state:"COMPLETE",kind:"CLARIFY"});
     }
     if (path === authoringPath) return json({drafts:generated?[job()]:[]});
-    if (path === authoringPath + "/preview") {
-      expect(req.postDataJSON()).toEqual({requirement,skillVersion:3,skillDigest:v3Digest});
-      return json({key,quote:"Q".repeat(43),expiresAt:new Date(Date.now()+60_000).toISOString()});
-    }
-    if (path === authoringPath + "/" + key + "/confirm") {
+    if (path.startsWith(authoringPath+"/")&&path.endsWith("/start")) {
       generationRequests++;
-      expect(req.postDataJSON()).toEqual({requirement,skillVersion:3,skillDigest:v3Digest,quote:"Q".repeat(43)});
+      key=req.headers()["idempotency-key"];
+      expect(key).toMatch(/^[0-9a-f-]{36}$/);
+      expect(path).toBe(authoringPath+"/"+key+"/start");
+      expect(req.postDataJSON()).toEqual({requirement,skillVersion:3,skillDigest:v3Digest});
       return json({code:"OUTCOME_UNKNOWN"},503);
     }
     if (path === authoringPath + "/" + key + "/recover-generation") {
@@ -285,7 +445,9 @@ test("retains the input through the original create retry without dispatching a 
       await page.screenshot({path:info.outputPath(`chat-compose-${viewport.width}-${theme}.png`)});
     }
   }
+  const top=(await page.getByLabel("需求").boundingBox())!.y;
   await page.getByLabel("需求").fill("【合成测试】请整理商品描述");
+  expect(Math.abs((await page.getByLabel("需求").boundingBox())!.y-top)).toBeLessThan(2);
   expect(await page.evaluate(() => (window as unknown as {voiceFixture:{starts:number}}).voiceFixture.starts)).toBe(0);
   await page.getByRole("button",{name:"开始语音输入"}).click();
   await page.evaluate(() => {
@@ -421,6 +583,7 @@ test("keeps project operations out of Chat and resumes its rebound conversation"
   await expect(page.getByText("本次任务店铺：未选择")).toBeVisible();
   await page.getByRole("button",{name:"选择店铺",exact:true}).click();
   await page.getByRole("button",{name:"乙店",exact:true}).click();
+  await page.getByRole("button",{name:"确认关联"}).click();
   await expect(page.getByText("本次任务店铺：乙店")).toBeVisible();
   expect(conversationsCreated).toBe(1);
   expect(modelCalls).toBe(0);

@@ -9,10 +9,9 @@ export const genericImagePresets = [
   {skillId:"ef366850-7ffa-5b1d-b360-9a8db94f8c40",name:"通用卖点详情",description:"详情图 1 张 · 简洁留白 · 中文。仅呈现已确认事实；没有依据的卖点与规格不添加。",image:{schema:"image-config-v1",mode:"standard",shareOriginals:true,background:"简洁浅色背景，商品与文字之间保留清晰留白",language:"zh",carousel:[],detail:[{id:"generic-product-details",purpose:"key_benefits",brief:"围绕原图中商品的真实外观和已确认事实编排一张清晰详情图。可使用至多两条有依据的简短中文标签；没有对应事实则不加标签。保留原外观、颜色和比例，不虚构尺寸、材质、性能、认证、包装或配件，不呈现资料文档或内部说明。"}]}},
 ] as const satisfies readonly {skillId:string;name:string;description:string;image:ImageSetTemplate}[];
 
-export type GenericImagePreset=typeof genericImagePresets[number];
 export function genericImagePresetForSkill(skill:SkillSelection|undefined){return genericImagePresets.find(preset=>preset.skillId===skill?.skillId)}
 
-export function matchesGenericImagePreset(template:ImageAgentTemplate,preset:GenericImagePreset){
+export function matchesGenericImagePreset<T extends Pick<ImageAgentTemplate,"image"|"lifecycle"|"targetPlatform">>(template:T,preset:Pick<ImageAgentTemplate,"image">){
   // The existing strict schema fixes field order and rejects extra parameters.
   return template.lifecycle==="ACTIVE"&&template.targetPlatform==="product"&&JSON.stringify(imageSetTemplateSchema.parse(template.image))===JSON.stringify(imageSetTemplateSchema.parse(preset.image));
 }

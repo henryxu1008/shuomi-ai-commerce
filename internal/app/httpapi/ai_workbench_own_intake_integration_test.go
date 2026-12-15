@@ -29,10 +29,15 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/stretchr/testify/require"
 )
 
 var fixtureLocation = shopify.InventoryLocation{ID: "gid://shopify/Location/72", Name: "Second site", City: "London"}
+
+func proposalToDraftFixture(t *testing.T) bool {
+	return strings.Contains(t.Name(), "/own-proposal/to-draft/")
+}
 
 func isChatOwnIntakeFixture(t *testing.T) bool {
 	return strings.Contains(t.Name(), "/own-proposal/") || strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake/") || strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake-inventory/")
@@ -52,11 +57,25 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		var buffer bytes.Buffer
 		require.NoError(t, png.Encode(&buffer, imageData))
 		hash := sha256.Sum256(buffer.Bytes())
-		result, err := media.Upload(fixture.ctx, collection.MediaIdentity{Hash: hex.EncodeToString(hash[:]), Bytes: int64(buffer.Len())}, buffer.Bytes())
+		req, err := http.NewRequest(http.MethodPost, server.URL+collectionhttp.BasePath+"/media", &buffer)
 		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer admin")
+		req.Header.Set("X-Requested-Organization-ID", "B")
+		req.Header.Set("X-Expected-Member-ID", "member-B-admin")
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("X-Content-SHA256", hex.EncodeToString(hash[:]))
+		resp, err := server.Client().Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		var result collection.MediaImage
+		require.NoError(t, json.Unmarshal(raw, &result))
+		require.Equal(t, hex.EncodeToString(hash[:]), result.Hash)
 		return result
 	}
-	picture, variantPic, detailPic := upload(20), upload(40), upload(60)
+
 	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	selection := aiworkbench.ScopeSelection{Kind: "general"}
 	_, confirmation, err := chat.scopes.reader.Preview(fixture.ctx, scope, selection)
@@ -91,12 +110,17 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, workbenchChatBase, uuid.NewString(),
 		map[string]any{"scopeSelection": selection, "scopeConfirmation": confirmation}, http.StatusOK), &created))
 	chatPath := workbenchChatBase + "/" + created.Conversation.ID
+	if strings.Contains(t.Name(), "/to-draft/browser/") {
+		checkChatDraftBrowser(t, server.URL, fixture, chat, media, created.Conversation.ID)
+		return
+	}
 	intakes := chatPath + "/own-product-intakes"
 	message, saveKey := uuid.NewString(), uuid.NewString()
 	path := intakes + "/" + message
 	opened := call(http.MethodPost, intakes, message, nil, http.StatusOK)
 	require.JSONEq(t, string(opened), string(call(http.MethodPost, intakes, message, nil, http.StatusOK)))
 
+	picture, variantPic, detailPic := upload(20), upload(40), upload(60)
 	stock := 100
 	command := collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{
 		Title: "Intake fixture tray", Images: []string{picture.URL, detailPic.URL},
@@ -119,14 +143,20 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		{Hash: detailPic.Hash, Bytes: detailPic.Bytes, URL: detailPic.URL},
 	}}
 	if strings.Contains(t.Name(), "/own-proposal/") {
-		checkProposalHTTP(t, chat, fixture, media, path, call, input)
-		return
+		input = checkProposalHTTP(t, chat, fixture, media, created.Conversation.ID, message, call, input, command.Product)
+		if !proposalToDraftFixture(t) {
+			return
+		}
+		// The proposal picked the third uploaded photo as the cover.
+		picture, detailPic = detailPic, picture
 	}
 	wrong := input
 	wrong.Images = wrong.Images[:1]
 	require.JSONEq(t, `{"code":"INVALID_REQUEST","commandAccepted":false}`,
 		string(call(http.MethodPost, path, saveKey, wrong, http.StatusBadRequest)))
-	require.JSONEq(t, string(opened), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
+	if !proposalToDraftFixture(t) {
+		require.JSONEq(t, string(opened), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
+	}
 	call(http.MethodPost, path, saveKey, input, http.StatusOK)
 	require.NotContains(t, string(call(http.MethodPost, path, saveKey, wrong, http.StatusBadRequest)), "commandAccepted")
 	var result ownIntakeView
@@ -215,6 +245,10 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/upload-plans/"+prepared.PlanID+"/preview",
 		"", advance, http.StatusOK), &preview))
 	require.Zero(t, fixture.shop.drafts)
+	if proposalToDraftFixture(t) {
+		sent, _, _ := fixture.shop.firstDraft.provider.outcome()
+		require.Zero(t, sent, "preview must not send a Shopify draft")
+	}
 	advance.PreviewHash = preview.Hash
 	if initial {
 		confirmed := preview.Items[0].Facts.ShopifyConfirmation
@@ -232,14 +266,86 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	}
 	draftKey := uuid.NewString()
 	draft := messageListingDraftInput{PlanID: prepared.PlanID, UploadPlanContinueInput: advance}
-	call(http.MethodPost, listingPath+"/draft", draftKey, draft, http.StatusOK)
+	var workflowRecovery *draftWorkflowRecovery
+	if strings.Contains(t.Name(), "/to-draft/temporal/") {
+		workflowRecovery = startDraftWorkflowRecovery(t, fixture)
+		call(http.MethodPost, listingPath+"/draft", draftKey, draft, http.StatusServiceUnavailable)
+	} else {
+		call(http.MethodPost, listingPath+"/draft", draftKey, draft, http.StatusOK)
+	}
 	op, err := fixture.listing.UploadPlans.ReadConfirmedContinuation(fixture.ctx, prepared.PlanID, draftKey, advance)
 	require.NoError(t, err)
 	require.Len(t, op.OperationIDs, 1)
 	execution := listingapp.OperationExecution{OrganizationID: "B", OperationID: op.OperationIDs[0]}
-	processed, err := fixture.worker.Process(fixture.ctx, execution, listing.SourceID)
-	require.NoError(t, err)
+	var processed preparation.OperationItem
+	if workflowRecovery != nil {
+		var pending messageListingView
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &pending))
+		require.True(t, pending.DraftCanContinue)
+		require.Nil(t, pending.Draft)
+		call(http.MethodPost, listingPath+"/continue-draft", "", nil, http.StatusOK)
+		processed = workflowRecovery.finish(t, fixture, execution, listing.SourceID)
+	} else {
+		processed, err = fixture.worker.Process(fixture.ctx, execution, listing.SourceID)
+		require.NoError(t, err)
+	}
 	require.Equal(t, preparation.ItemSucceeded, processed.Status, processed.Note)
+	if proposalToDraftFixture(t) {
+		var first, reopened messageListingView
+		require.NoError(t, json.Unmarshal(call("GET", listingPath, "", nil, 200), &first))
+		require.NotNil(t, first.Draft)
+		require.NotNil(t, first.Draft.Shopify)
+		require.Equal(t, "DRAFT", first.Draft.Shopify.Status)
+		require.Equal(t, processed.ResultReference, first.Draft.ReceiptID)
+		require.Equal(t, "gid://shopify/Product/55", first.Draft.Shopify.ID)
+		require.Equal(t, result.ItemID, first.ItemID)
+		require.Equal(t, result.ItemID, first.SelectedProduct.ItemID)
+		require.Equal(t, product.Item.Source.Version, first.SelectedProduct.BoundVersion)
+		require.Equal(t, first.TargetID, first.Draft.RecordID)
+		require.Equal(t, first.SourceID, first.Draft.SourceID)
+		require.Equal(t, first.StoreID, first.Draft.StoreID)
+		require.Equal(t, listing.SourceID, first.SourceID)
+		require.Equal(t, bind.StoreID, first.StoreID)
+		require.Nil(t, first.Channel)
+		call("POST", listingPath+"/draft", draftKey, draft, 200)
+		var detail struct{ Messages []projectedWorkbenchMessage }
+		require.NoError(t, json.Unmarshal(call("GET", chatPath, "", nil, 200), &detail))
+		require.Len(t, detail.Messages, 1)
+		require.Equal(t, message, detail.Messages[0].ID)
+		require.True(t, detail.Messages[0].ListingBound)
+		require.NoError(t, json.Unmarshal(call("GET", listingPath, "", nil, 200), &reopened))
+		require.Equal(t, first, reopened)
+		var stored record.TargetRecord
+		require.NoError(t, json.Unmarshal(call("GET", listinghttp.ListingBasePath+"/sources/"+reopened.SourceID+"/targets/"+reopened.StoreID, "", nil, 200), &stored))
+		require.Equal(t, reopened.TargetID, stored.ID)
+		require.Equal(t, product.Item.Source.Version, stored.EffectiveVersion)
+		require.NotNil(t, fixture.shop.firstDraft)
+		provider := fixture.shop.firstDraft.provider
+		require.Zero(t, provider.readCount())
+		statusPath := listinghttp.ListingBasePath + "/sources/" + reopened.SourceID + "/publications/" + reopened.StoreID + "/status/"
+		call(http.MethodGet, statusPath+uuid.NewString(), "", nil, http.StatusConflict)
+		require.Zero(t, provider.readCount(), "a different receipt must not reach Shopify")
+		for i := 1; i <= 2; i++ {
+			var checked listingapp.PublicationView
+			require.NoError(t, json.Unmarshal(call(http.MethodGet, statusPath+reopened.Draft.ReceiptID, "", nil, http.StatusOK), &checked))
+			require.NotNil(t, checked.ShopifyStatus)
+			require.Equal(t, reopened.SourceID, checked.SourceID)
+			require.Equal(t, reopened.StoreID, checked.StoreID)
+			require.Equal(t, reopened.Draft.ReceiptID, checked.ReceiptID)
+			require.Equal(t, reopened.Draft.RecordID, checked.RecordID)
+			require.Equal(t, reopened.Draft.Shopify.ID, checked.ShopifyStatus.ID)
+			require.Equal(t, "DRAFT", checked.ShopifyStatus.Status)
+			require.Equal(t, i, provider.readCount())
+		}
+		sent := requireOneChatDraft(t, fixture)
+		require.Equal(t, command.Product.Title, sent.Title)
+		require.Equal(t, picture.URL, sent.Files[0].OriginalSource)
+		require.Equal(t, detailPic.URL, sent.Files[1].OriginalSource)
+		require.Equal(t, variantPic.URL, sent.Files[2].OriginalSource)
+		t.Log("Reopened the saved product and the same Shopify DRAFT receipt on the original message")
+		return
+	}
+
 	require.Equal(t, 1, fixture.shop.drafts)
 	if initial {
 		actual := fixture.shop.observedDraft.InitialInventory

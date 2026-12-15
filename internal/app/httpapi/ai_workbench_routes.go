@@ -177,6 +177,15 @@ func workbenchJSONLimit(c *gin.Context, target any, limit int64) error {
 		return aiworkbench.ErrInvalid
 	}
 	violations, err := sigjson.UnmarshalStrict(raw, target, sigjson.DisallowDuplicateFields, sigjson.DisallowUnknownFields)
+	if message, ok := target.(*workbenchMessageBody); ok {
+		var keys map[string]json.RawMessage
+		if json.Unmarshal(raw, &keys) != nil {
+			return aiworkbench.ErrInvalid
+		}
+		if _, present := keys["plainReply"]; present && (len(keys) != 2 || message.PlainReply != aiworkbench.PlainReplyVersion || !message.input().ValidSelection()) {
+			return aiworkbench.ErrInvalid
+		}
+	}
 	if err != nil || len(violations) != 0 {
 		return aiworkbench.ErrInvalid
 	}
@@ -249,6 +258,8 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "IDEMPOTENCY_CONFLICT"
 	case errors.Is(err, aiworkbench.ErrProposalStale), errors.Is(err, agentconfig.ErrChanged), errors.Is(err, agentconfig.ErrRevision), errors.Is(err, knowledge.ErrSelectionChanged):
 		status, code = http.StatusConflict, "PROPOSAL_STALE"
+	case messageRejected && errors.Is(err, errPlainReplyUnavailable):
+		status, code = http.StatusConflict, "PLAIN_REPLY_UNAVAILABLE"
 	case errors.Is(err, aiworkbench.ErrTextSkillInputLimit):
 		status, code = http.StatusRequestEntityTooLarge, "TEXT_SKILL_INPUT_LIMIT"
 	case errors.Is(err, canonicalinspect.ErrProjectionTooLarge):
@@ -317,6 +328,7 @@ func workbenchReply(c *gin.Context, status int, value any) {
 }
 
 type workbenchMessageBody struct {
+	PlainReply                  string                           `json:"plainReply,omitempty"`
 	PrepareProductContent       bool                             `json:"prepareProductContent,omitempty"`
 	RequestedSellingPointsCount *int                             `json:"requestedSellingPointsCount,omitempty"`
 	BudgetVersion               string                           `json:"budgetVersion,omitempty"`
@@ -335,7 +347,7 @@ type workbenchMessageBody struct {
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }
@@ -572,11 +584,14 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"GET", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id", authz.PermissionWorkbenchChatRead, "own-intake-read", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id", authz.PermissionWorkbenchChatUse, "own-intake-save", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/proposal", authz.PermissionWorkbenchChatUse, "own-intake-proposal", 2 * time.Minute},
+		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/shopify-preview", authz.PermissionWorkbenchChatUse, "own-intake-shopify-preview", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/continue", authz.PermissionWorkbenchChatUse, "own-intake-continue", 2 * time.Minute},
 		{"PATCH", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatUse, "listing-reference", 15 * time.Second},
+		{"POST", workbenchChatBase + "/:conversation_id/listing/recheck", authz.PermissionWorkbenchChatUse, "listing-recheck", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatRead, "message-listing", time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatUse, "message-listing-bind", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id/:listing_action", authz.PermissionWorkbenchChatUse, "message-listing-action", 2 * time.Minute},
+		{"GET", workbenchChatBase + "/:conversation_id/plain-replies/:message_key", authz.PermissionWorkbenchChatRead, "plain-reply-read", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/messages", authz.PermissionWorkbenchChatUse, "message", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/intent", authz.PermissionWorkbenchChatUse, "store-route", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/store-overview", authz.PermissionWorkbenchChatUse, "store-overview", 15 * time.Second},
@@ -667,12 +682,16 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.getConversation(c, ctx, scope)
 				case "listing-reference":
 					a.listingReference(c, ctx, scope)
-				case "own-intake-open", "own-intake-read", "own-intake-proposal", "own-intake-save", "own-intake-continue":
+				case "listing-recheck":
+					a.openStoppedShopifyRecheck(c, ctx, scope)
+				case "own-intake-open", "own-intake-read", "own-intake-proposal", "own-intake-shopify-preview", "own-intake-save", "own-intake-continue":
 					a.ownProductIntake(c, ctx, scope, spec.action)
 				case "message-listing", "message-listing-bind", "message-listing-action":
 					a.messageListing(c, ctx, scope, spec.action)
 				case "metadata":
 					a.changeConversation(c, ctx, scope)
+				case "plain-reply-read":
+					a.readPlainReply(c, ctx, scope)
 				case "message":
 					a.postMessage(c, ctx, scope)
 				case "store-route":

@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import Image from "next/image";
+import {ShopifyDraftDetails} from "./shopify-draft-details";
 import Link from "next/link";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
@@ -15,8 +15,8 @@ const chatSteps:Record<string,string>={
  succeeded:"已提交，请查看草稿状态。",asset_retained:"已保存部分素材，草稿尚未创建。",unknown:"草稿创建结果待确认，请查看草稿状态。",
  failed:"未能创建草稿，请查看刊登记录。",unavailable:"暂时无法查询，请稍后重试。",channel_exists:"店铺已有刊登记录，请先核对商品。",
 };
-type Props={chat?:boolean;scope:SupplyScope;storePlatform?:string;storeName?:string;planId:string;autoPreview?:string;reload:number;command:ListingCommandState;blocked:boolean;canSubmit:boolean;onOpen:(id:string)=>void;onLoaded:(plan:UploadPlan)=>void;onItem:(source:string)=>void;onOperation:(id:string)=>void;onReview:(source:string,operation:string)=>void};
-export function UploadPlanPanel({chat=false,scope,storePlatform,storeName,planId,autoPreview,reload,command,blocked,canSubmit,onOpen,onLoaded,onItem,onOperation,onReview}:Props){
+type Props={chat?:boolean;scope:SupplyScope;storePlatform?:string;storeName?:string;planId:string;autoPreview?:string;reload:number;command:ListingCommandState;blocked:boolean;canSubmit:boolean;onOpen:(id:string)=>void;onLoaded:(plan:UploadPlan)=>void;onRecheck?:(plan:UploadPlan)=>void;onItem:(source:string)=>void;onOperation:(id:string)=>void;onReview:(source:string,operation:string)=>void};
+export function UploadPlanPanel({chat=false,scope,storePlatform,storeName,planId,autoPreview,reload,command,blocked,canSubmit,onOpen,onLoaded,onRecheck,onItem,onOperation,onReview}:Props){
  const [storedPlan,setPlan]=useState<UploadPlan>(),[loadedKey,setLoadedKey]=useState(""),[plans,setPlans]=useState<UploadPlan[]>([]),[after,setAfter]=useState<string>(),[next,setNext]=useState<string>(),[approved,setApproved]=useState<{key:string;value:UploadPlanPreview}>(),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const loaded=useRef(onLoaded);useEffect(()=>{loaded.current=onLoaded},[onLoaded]);
  const draftLabel=storePlatform==="shopify"?"Shopify 草稿":storePlatform==="tiktokshop"?"TikTok 平台草稿":"平台草稿";
@@ -53,7 +53,10 @@ export function UploadPlanPanel({chat=false,scope,storePlatform,storeName,planId
   const operation = item?.item.uploadOperationId || item?.item.optimizeOperationId || item?.item.adaptOperationId;
   return <section aria-label="核对 Shopify 草稿" className="min-w-0 space-y-3 text-sm">
    {error ? <p role="alert">暂时无法读取草稿资料，请稍后重试。</p> : null}
-   {plan?.cancelled ? <p>本次刊登已停止。</p> : !plan && !error ? <p role="status">正在读取草稿资料…</p> : null}
+   {plan?.cancelled ? <>
+    <p>本次刊登已停止。</p>
+    {onRecheck ? <Button variant="outline" disabled={blocked||busy} onClick={()=>onRecheck(plan)}>按新版资料重新核对</Button> : null}
+   </> : !plan && !error ? <p role="status">正在读取草稿资料…</p> : null}
    {plan && !plan.cancelled && (confirm && preview && item ? <>
     {shopify && item.step==="upload" ? <>
      <p className="text-muted-foreground">确认后将在 {shopify.shopDomain} 创建草稿，暂不发布到在线商店。</p>
@@ -92,45 +95,4 @@ export function UploadPlanPanel({chat=false,scope,storePlatform,storeName,planId
    <Button disabled={blocked||preview.actionable===0||!!preview.counts.upload&&!canSubmit||shopifyApprovalMissing} onClick={proceed}>{isShopify&&preview.counts.upload?"确认上传为草稿":`确认继续 ${preview.actionable} 件`}</Button>
   </CollectionDialog>:null}
  </Card>;
-}
-
-type ShopifyDraftConfirmation = NonNullable<UploadPlanPreview["items"][number]["facts"]["shopifyConfirmation"]>;
-
-export function ShopifyDraftDetails({draft}:{draft:ShopifyDraftConfirmation}){
- return <div className="space-y-3">
-  <h3 className="break-words font-semibold">{draft.title}</h3>
-  {draft.initialInventory?<section className="space-y-1 break-words rounded border p-3" aria-label="首次库存">
-   <h4 className="font-medium">首次库存 · {[draft.initialInventory.location.name,draft.initialInventory.location.city,draft.initialInventory.location.country].filter(Boolean).join(" · ")}</h4>
-   <p>将开启各规格的库存追踪，只设置这个地点的可用数量。</p>
-   <ul>{draft.initialInventory.rows.map(row=><li key={row.sourceId}>{row.sku} {row.options?.map(o=>o.value).join(" · ")}　{row.quantity} 件</li>)}</ul>
-  </section>:<p>本次创建草稿不设置库存。</p>}
-  {draft.description?<details>
-    <summary className="cursor-pointer">商品描述</summary>
-    <p className="mt-1 whitespace-pre-wrap break-words">{draft.description}</p>
-  </details>:null}
-  <div>
-   <h4 className="font-medium">规格与售价（{draft.currency}）</h4>
-   <ul className="mt-1 space-y-1">
-    {draft.variants.map((variant,index)=>{
-     const image=variant.imageIndex ? draft.images?.[variant.imageIndex-1] : undefined;
-     return <li key={index} className="flex items-center gap-3 py-1">
-     {image && <Image src={image.url} alt={(variant.sku||`规格 ${index+1}`)+" 配图"} width={44} height={44} unoptimized referrerPolicy="no-referrer" className="size-11 shrink-0 rounded-lg object-cover"/>}
-     <span className="min-w-0 [overflow-wrap:anywhere]">
-     {variant.values?.map((value,option)=>`${draft.options?.[option]?.name}：${value}`).join(" · ")||"默认规格"}
-     {variant.sku?` · SKU ${variant.sku}`:""} · {variant.price}
-     </span>
-    </li>})}
-   </ul>
-  </div>
-  <div>
-   <h4 className="font-medium">将上传的图片</h4>
-   {draft.images?.length?<ul className="mt-2 flex flex-wrap gap-2">
-    {draft.images.map((asset,index)=><li key={asset.url}>
-     <a href={asset.url} target="_blank" rel="noreferrer" aria-label={`查看图片 ${index+1}`}>
-      <Image src={asset.url} alt={asset.alt||`商品图片 ${index+1}`} width={56} height={56} unoptimized referrerPolicy="no-referrer" className="size-14 rounded object-cover"/>
-     </a>
-    </li>)}
-   </ul>:<p className="text-muted-foreground">本次没有图片。</p>}
-  </div>
- </div>;
 }

@@ -1,0 +1,163 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPlainReplyClosedAnswer(t *testing.T) {
+	for _, bad := range []string{
+		`{"answer":"missing"}`, `{"answer":"","listingRequest":true}`, `{"answer":"ok","listingRequest":"true"}`, `{"answer":"ok","listingRequest":null}`,
+		`{"answer":"ok","listingRequest":true,"listingRequest":false}`, `{"answer":"ok","listingRequest":true,"action":"publish"}`,
+	} {
+		_, err := parsePlainAnswer(bad)
+		require.Error(t, err)
+	}
+}
+func TestPlainReplyHTTP(t *testing.T) {
+	startIsolatedChatPostgres(t)
+	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
+		plainReply: true,
+		transport: func(t *testing.T, calls *atomic.Int32) http.RoundTripper {
+			return acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
+				n := calls.Add(1)
+				var body struct {
+					Messages []struct{ Role, Content string }
+					Format   json.RawMessage `json:"response_format"`
+					Tools    json.RawMessage
+				}
+				require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+				require.Len(t, body.Messages, int(2*n))
+				require.Equal(t, "system", body.Messages[0].Role)
+				require.Equal(t, plainReplySystem, body.Messages[0].Content)
+				require.Equal(t, "user", body.Messages[1].Role)
+				require.Contains(t, string(body.Format), "json_schema")
+				require.Equal(t, "hello", body.Messages[1].Content)
+				if n == 2 {
+					require.Equal(t, "assistant", body.Messages[2].Role)
+					require.Equal(t, "Hello there!", body.Messages[2].Content)
+					require.Equal(t, "user", body.Messages[3].Role)
+					require.Equal(t, "List my product now", body.Messages[3].Content)
+				}
+				require.Empty(t, body.Tools)
+				res := httptest.NewRecorder()
+				res.Header().Set("Content-Type", "application/json")
+				out := `{"id":"fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"index":0,"message":{"role":"assistant","content":"{\"answer\":\"Hello there!\",\"listingRequest\":false}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`
+				if n == 2 {
+					out = strings.ReplaceAll(out, "false", "true")
+				}
+				res.WriteString(out)
+				return res.Result(), nil
+			})
+		},
+		exercise: func(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, server *httptest.Server, _ *collection.Service, calls, plans *atomic.Int32) {
+			call := func(method, path, key, body string, status int) []byte {
+				code, raw, err := acquisitionHTTPRequest(server, method, path, "admin", "B", key, body)
+				require.NoError(t, err)
+				require.Equal(t, status, code, string(raw))
+				return raw
+			}
+			var created struct{ Conversation aiworkbench.Conversation }
+			create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), create, 200), &created))
+			path := workbenchChatBase + "/" + created.Conversation.ID
+			require.Contains(t, string(call("GET", path, "", "", 200)), `"plainReplyAvailable":true`)
+			const text = `{"plainReply":"chat-plain-reply-v2","content":"hello"}`
+			call("POST", path+"/messages", uuid.NewString(), `{"plainReply":"chat-plain-reply-v2","content":"hello","storeChoice":null}`, 400)
+			require.Zero(t, calls.Load())
+			key := uuid.NewString()
+			require.JSONEq(t, `{"code":"NOT_FOUND"}`, string(call("GET", path+"/plain-replies/"+key, "", "", 404)))
+			require.Zero(t, calls.Load(), "lookup must not send the missing message")
+			receipt := call("POST", path+"/messages", key, text, 200)
+			require.Contains(t, string(receipt), `"state":"COMPLETE"`)
+			require.JSONEq(t, string(receipt), string(call("GET", path+"/plain-replies/"+key, "", "", 200)))
+			require.JSONEq(t, string(receipt), string(call("POST", path+"/messages", key, text, 200)))
+			call("POST", path+"/messages", key, `{"plainReply":"chat-plain-reply-v2","content":"changed"}`, 409)
+			detail := call("GET", path, "", "", 200)
+			var view struct {
+				Messages  []aiworkbench.Message
+				Proposals []json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(detail, &view))
+			require.Len(t, view.Messages, 2)
+			require.Empty(t, view.Proposals)
+			require.Equal(t, "hello", view.Messages[0].Content)
+			require.Equal(t, "Hello there!", view.Messages[1].Content)
+			require.EqualValues(t, 1, calls.Load())
+			require.Zero(t, plans.Load())
+			cmd, err := app.store.GetCommand(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
+			require.NoError(t, err)
+			require.Equal(t, cmd.AssistantMessageID, view.Messages[1].ID)
+			usage, err := app.agent.config.Ledger.ReadModelInvocation(ctx, "B", cmd.PlannerInvocationID)
+			require.NoError(t, err)
+			require.Equal(t, aicapability.ModelUsageOnly, usage.BillingMode)
+			require.EqualValues(t, 30, usage.TotalTokens)
+			require.Equal(t, cmd.InputHash, usage.InputHash)
+			snapshot, err := aicapability.DecodeTextProfileSnapshot(cmd.ModelProfile)
+			require.NoError(t, err)
+			window := []aiworkbench.Message{
+				{ConversationID: cmd.ConversationID, Sequence: 1, Author: aiworkbench.AuthorUser, Content: strings.Repeat("x", snapshot.Profile.MaximumInputBytes)},
+				{ConversationID: cmd.ConversationID, Sequence: 2, Author: aiworkbench.AuthorAssistant, Content: "old"},
+				{ConversationID: cmd.ConversationID, Sequence: 3, Author: aiworkbench.AuthorUser, Content: "keep"},
+				{ConversationID: cmd.ConversationID, Sequence: 4, Author: aiworkbench.AuthorAssistant, Content: "me"},
+				{ConversationID: cmd.ConversationID, Sequence: 5, Author: aiworkbench.AuthorUser, Content: "question"},
+			}
+			first, q, err := quotePlainWindow(cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, window, snapshot)
+			require.NoError(t, err)
+			require.EqualValues(t, 3, first)
+			_, expected, err := preparePlainReply(cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, window[2:], snapshot)
+			require.NoError(t, err)
+			require.Equal(t, expected.InputHash, q.InputHash)
+			window[3].ConversationID = uuid.NewString()
+			_, _, err = quotePlainWindow(cmd.Scope, cmd.MemberID, cmd.PlannerInvocationID, window, snapshot)
+			require.ErrorIs(t, err, aiworkbench.ErrInvalid)
+
+			call("GET", workbenchChatBase+"/"+uuid.NewString()+"/plain-replies/"+key, "", "", 404)
+			originalOrg := app.plainReplyOrganizationID
+			app.plainReplyOrganizationID = "A"
+			require.Contains(t, string(call("GET", path, "", "", 200)), `"plainReplyAvailable":false`)
+			require.JSONEq(t, `{"code":"PLAIN_REPLY_UNAVAILABLE","messageAccepted":false}`, string(call("POST", path+"/messages", uuid.NewString(), text, 409)))
+			app.plainReplyOrganizationID = originalOrg
+			require.EqualValues(t, 1, calls.Load())
+			call("POST", path+"/messages", uuid.NewString(), `{"plainReply":"chat-plain-reply-v1","content":"old client"}`, 400)
+			second := uuid.NewString()
+			follow := `{"plainReply":"chat-plain-reply-v2","content":"List my product now"}`
+			response := call("POST", path+"/messages", second, follow, 200)
+			require.Contains(t, string(response), `"state":"COMPLETE"`)
+			require.JSONEq(t, string(response), string(call("GET", path+"/plain-replies/"+second, "", "", 200)))
+			require.JSONEq(t, string(response), string(call("POST", path+"/messages", second, follow, 200)))
+			require.EqualValues(t, 2, calls.Load())
+			require.Zero(t, plans.Load())
+			require.NotContains(t, string(call("GET", path, "", "", 200)), "listingSuggested")
+			// Enable only the local read projection. No platform is attached.
+			app.messageListings = &messageListingDependencies{}
+			var hints struct {
+				MessageListingAvailable bool
+				Messages                []struct {
+					ListingSuggested bool
+					Content          string
+				}
+			}
+			require.NoError(t, json.Unmarshal(call("GET", path, "", "", 200), &hints))
+			require.True(t, hints.MessageListingAvailable)
+			require.Len(t, hints.Messages, 4)
+			for i, m := range hints.Messages {
+				require.Equal(t, i == 2, m.ListingSuggested)
+			}
+
+		},
+	})
+}

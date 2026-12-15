@@ -2,7 +2,7 @@
 
 import { sheinDraftPreparationHref } from "@/lib/workbench/listing-navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
@@ -17,12 +17,16 @@ const errorCode = (error: unknown) => error instanceof ProductTitleReviewError ?
 const denied = (error: unknown) => error instanceof ProductTitleReviewError && (error.status === 401 || error.status === 403 || error.code.startsWith("ORGANIZATION_"));
 
 type Intent = { kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> };
-export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, acceptsProposal }: {
+export type AppliedOwnTitle = { itemId: string; version: string; title: string };
+type AppliedTitleAction = (adopted: AppliedOwnTitle) => ReactNode;
+
+export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, acceptsProposal, renderAppliedTitleAction }: {
   proposalId: string; organizationId: string; scope: string; userId: string; roles: string[]; permissions:string[];
   onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: () => void;
   interactionLocked?: boolean;
   recoveryOnly?: boolean;
   acceptsProposal?: (proposal: ProductTitleProposal) => boolean;
+  renderAppliedTitleAction?: AppliedTitleAction;
 }) {
   const [read, setRead] = useState(0);
   const queryClient = useQueryClient();
@@ -95,13 +99,17 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
         {writeError && !uncertain ? <ReviewError error={writeError} /> : null}
         {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
         <TitleReviewDetail proposal={data} />
-        {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId} canReadOwnProducts={permissions.includes("workbench.collection.read")} /> : null}
+        {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId}
+          canReadOwnProducts={permissions.includes("workbench.collection.read")}
+          renderAppliedTitleAction={interactionLocked ? undefined : renderAppliedTitleAction} /> : null}
       </> : <p role="status">当前无法在会话中查看这项审核，请打开原任务。</p>}
     </>}
   </>;
 }
 
-function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnProducts }: { proposal: ProductTitleProposal; organizationId: string; userId: string; canReadOwnProducts: boolean }) {
+function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnProducts, renderAppliedTitleAction }: {
+  proposal: ProductTitleProposal; organizationId: string; userId: string; canReadOwnProducts: boolean; renderAppliedTitleAction?: AppliedTitleAction;
+}) {
   // The authorized Review response already carries the immutable own binding.
   // Never accept a caller-provided return URL or infer own identity from a key.
   const own = proposal.policy === "product-content-review-v1" && proposal.state === "applied" && proposal.apply_receipt &&
@@ -113,11 +121,15 @@ function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnPro
     void client.invalidateQueries({ queryKey: ["supply-market", userId, organizationId] });
   }, [client, userId, organizationId]);
   useEffect(() => { if (own) refreshEligibility(); }, [own, proposal.apply_receipt?.publication_id, refreshEligibility]);
-  if (!own || !proposal.apply_receipt) return null;
+  if (!own || !proposal.apply_receipt || proposal.policy !== "product-content-review-v1") return null;
+  const fields = proposal.content.after;
+  const titleAction = fields.length === 1 && fields[0].field === "title" && proposal.apply_receipt.actor === userId
+    ? renderAppliedTitleAction?.({itemId:own, version:proposal.apply_receipt.product_version, title:fields[0].value}) : null;
   return <section aria-label="自有商品应用结果" className="mt-4 space-y-3">
-    <p>自有商品内容已应用；返回优选申请后会重新核对当前资格。</p>
+    <p>{titleAction ? "标题已应用到自有商品。现在可以核对刊登资料。" : "自有商品内容已应用，返回优选申请后会重新核对当前资格。"}</p>
     <div className="flex flex-wrap gap-3">
-      <Button asChild><Link href="/workbench/supply/applications/new" prefetch={false} onClick={refreshEligibility}>返回优选申请并刷新资格</Link></Button>
+      {titleAction}
+      <Button asChild variant={titleAction ? "outline" : "default"}><Link href="/workbench/supply/applications/new" prefetch={false} onClick={refreshEligibility}>返回优选申请并刷新资格</Link></Button>
       <Button asChild variant="outline"><Link href={`/workbench/data/mine/own/${own}`} prefetch={false}>查看自有商品</Link></Button>
       {canReadOwnProducts && <Button asChild variant="outline">
         <Link href={{ pathname: sheinDraftPreparationHref, query: { item: own, version: proposal.apply_receipt.product_version } }} prefetch={false}>SHEIN 草稿准备</Link>
@@ -146,7 +158,10 @@ export function ReviewError({ error, recover }: { error: unknown; recover?: () =
     const org = next?.organizations.find((item) => item.id === next.effectiveOrganizationId);
     if (next && !next.selectionRequired && next.user.id === context.user?.id && org?.id === context.effectiveOrganization?.id && JSON.stringify(org?.roles) === JSON.stringify(context.roles)) recover?.();
   }
-  return <ConsoleState kind="error" title={messages[errorCode(error)] ?? "标题提案请求失败"}><p>未取得可用的当前结果。请重新授权读取；不会自动重发写请求。</p>
+  return <ConsoleState kind="error" title={messages[errorCode(error)] ?? "标题提案请求失败"}>
+    {errorCode(error) === "stale_product_version"
+      ? <p>原建议基于旧版本，未写入当前商品。请核对最新商品资料，只为仍缺少的内容重新发起请求。</p>
+      : <p>未取得可用的当前结果。请重新授权读取；不会自动重发写请求。</p>}
     {recover && denied(error) ? <Button variant="outline" disabled={recovering} onClick={restore}>重新加载企业上下文</Button> : null}
   </ConsoleState>;
 }

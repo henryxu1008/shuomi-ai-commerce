@@ -224,7 +224,9 @@ type TextInputIdentity struct {
 	Image               *SingleImageInput  `json:",omitempty"`
 	Images              []SingleImageInput `json:",omitempty"`
 	// Set by Workbench for a verified personal text skill on the ChatPlan route.
-	ChatTextSkill bool `json:"-"`
+	ChatTextSkill  bool             `json:"-"`
+	ChatPlainReply bool             `json:"-"`
+	PlainHistory   []PlainReplyTurn `json:"-"`
 	// Set by Workbench for an authorized project step on the ChatPlan route.
 	ChatProjectStep bool `json:"-"`
 	// Set by Workbench for an authorized product selection in a general conversation.
@@ -266,9 +268,52 @@ func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completio
 	return p.textReferenceCost(promptTokens, completionTokens)
 }
 
+type PlainReplyTurn struct{ User, Assistant string }
+type PlainReplyMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// PlainMessages is the common ordered input for quoting, usage and dispatch.
+// Only this server-side constructor assigns roles.
+func (input TextInputIdentity) PlainMessages() []PlainReplyMessage {
+	messages := make([]PlainReplyMessage, 0, 2*len(input.PlainHistory)+2)
+	messages = append(messages, PlainReplyMessage{"system", input.System})
+	for _, turn := range input.PlainHistory {
+		messages = append(messages, PlainReplyMessage{"user", turn.User}, PlainReplyMessage{"assistant", turn.Assistant})
+	}
+	return append(messages, PlainReplyMessage{"user", input.Prompt})
+}
+
+const PlainReplyHistoryLimit = 6
+const PlainReplyPrompt = "chat-plain-roles-v4"
+const PlainReplyOutput = "chat-plain-answer-v2"
+const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_reply","schema":{"properties":{"answer":{"type":"string"},"listingRequest":{"type":"boolean"}},"additionalProperties":false,"required":["answer","listingRequest"],"type":"object"},"strict":true}}`
+
+func (input TextInputIdentity) PlainReplyPurpose() bool {
+	return input.ChatPlainReply && input.Operation == OperationAIWorkbenchChatPlan && !input.ChatTextSkill &&
+		!input.ChatGeneralProduct && !input.ChatGeneralProductFacts && !input.ChatProjectStep && !input.ProductPlanning &&
+		input.Image == nil && len(input.Images) == 0 && !input.DirectImagePlanning && input.TaskBinding == "" && input.EstimateApproval == ""
+}
+
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
 // allowance for SDK framing; the transport checks the final serialized wire.
 func QuoteText(input TextInputIdentity) (TextQuote, error) {
+	if input.PlainHistory != nil && !input.ChatPlainReply || len(input.PlainHistory) > PlainReplyHistoryLimit {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	for _, turn := range input.PlainHistory {
+		if turn.User == "" || turn.Assistant == "" || !utf8.ValidString(turn.User) || !utf8.ValidString(turn.Assistant) {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	}
+	if input.ChatPlainReply || input.Profile.PromptVersion == PlainReplyPrompt || input.Profile.OutputSchemaVersion == PlainReplyOutput {
+		if !input.PlainReplyPurpose() || input.Profile.PromptVersion != PlainReplyPrompt || input.Profile.OutputSchemaVersion != PlainReplyOutput ||
+			!input.Profile.SupportsMiniTextAllocation() || input.Profile.BillingMode != ModelUsageOnly || !IsScopedCommandID("um-", input.Profile.ClientName) ||
+			input.Budget.AllocationVersion != MiniTextAllocationV1 || input.Budget.ModelCallsRemaining != 1 || input.TaskBudget.ModelCalls != 1 || !input.TaskBudget.ValidFor(input.Profile) {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	}
 	if err := input.Profile.Validate(); err != nil {
 		return TextQuote{}, err
 	}
@@ -387,13 +432,19 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		ProfileDigest  string
 		System         string
 		Prompt         string
-		TaskBinding    string             `json:",omitempty"`
-		Image          *SingleImageInput  `json:",omitempty"`
-		Images         []SingleImageInput `json:",omitempty"`
-		ModelPurpose   string             `json:",omitempty"`
-		ResponseFormat json.RawMessage    `json:",omitempty"`
+		TaskBinding    string              `json:",omitempty"`
+		Image          *SingleImageInput   `json:",omitempty"`
+		Images         []SingleImageInput  `json:",omitempty"`
+		ModelPurpose   string              `json:",omitempty"`
+		ResponseFormat json.RawMessage     `json:",omitempty"`
+		PlainMessages  []PlainReplyMessage `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, nil}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, nil, nil}
+	if input.ChatPlainReply {
+		envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
+		envelope.System, envelope.Prompt = "", ""
+		envelope.PlainMessages = input.PlainMessages()
+	}
 	if proposal && input.Profile.PromptVersion == IntakeProposalPromptV2 {
 		schema, err := input.IntakeResponseSchema()
 		if err != nil {

@@ -446,12 +446,13 @@ func TestOwnedTextNeverReservesAndKeepsObservedUsage(t *testing.T) {
 	for _, tc := range []struct {
 		name, choices, usage          string
 		switchAfterAuth, dropResponse bool
-		chatTextSkill                 bool
+		chatTextSkill, plainReply     bool
 		wantError                     error
 		outcome                       aicapability.InvocationOutcome
 		tokens                        int
 	}{
 		{name: "observed", choices: validChoice, usage: usage, outcome: aicapability.InvocationSucceeded, tokens: 15},
+		{name: "plain reply", choices: validChoice, usage: usage, plainReply: true, outcome: aicapability.InvocationSucceeded, tokens: 15},
 		{name: "text skill reply", choices: `[{"index":0,"message":{"role":"assistant","content":"| Task | Owner |\n| --- | --- |\n| Check notes | TBD |"},"finish_reason":"stop"}]`,
 			usage: usage, chatTextSkill: true, outcome: aicapability.InvocationSucceeded, tokens: 15},
 		{name: "actual zero", choices: validChoice, usage: zero, outcome: aicapability.InvocationSucceeded},
@@ -472,6 +473,23 @@ func TestOwnedTextNeverReservesAndKeepsObservedUsage(t *testing.T) {
 			profile.OfficialTariff = aicapability.OfficialModelTariff{}
 			input := aicapability.TextInputIdentity{OrganizationID: "org-1", ActorID: "user-1", MemberID: "member-1", Operation: aicapability.OperationAIWorkbenchChatPlan,
 				InvocationID: "owned-test", System: "system", Prompt: "prompt", Profile: profile, ChatTextSkill: tc.chatTextSkill}
+			if tc.plainReply {
+				input.ChatPlainReply = true
+				input.PlainHistory = []aicapability.PlainReplyTurn{{User: "original", Assistant: "prior reply"}}
+				input.Profile.PromptVersion = aicapability.PlainReplyPrompt
+				input.Profile.OutputSchemaVersion = aicapability.PlainReplyOutput
+				profile = input.Profile
+				input.TaskBudget = aicapability.TextTaskBudget{Tokens: 8192, ModelCalls: 1}
+				input.Budget = aicapability.MiniTextBudget(profile, 8192, 0, 1, 0)
+				bad := input
+				bad.ChatTextSkill = true
+				_, e := aicapability.QuoteText(bad)
+				require.Error(t, e)
+				bad = input
+				bad.ChatPlainReply = false
+				_, e = aicapability.QuoteText(bad)
+				require.Error(t, e)
+			}
 			quote, err := aicapability.QuoteText(input)
 			require.NoError(t, err)
 			ledger := &recordingLedger{}
@@ -501,6 +519,17 @@ func TestOwnedTextNeverReservesAndKeepsObservedUsage(t *testing.T) {
 					_, _ = fmt.Fprintf(r, `{"id":"fake","model":"%s","choices":%s,%s}`, model, tc.choices, tc.usage)
 					return r.Result(), nil
 				}),
+			}
+			if tc.plainReply {
+				changed := input
+				changed.PlainHistory = []aicapability.PlainReplyTurn{{User: "other", Assistant: "prior reply"}}
+				other, err := aicapability.QuoteText(changed)
+				require.NoError(t, err)
+				require.NotEqual(t, quote.InputHash, other.InputHash)
+				require.NotEqual(t, textRecord(input, quote, time.Time{}).PromptHash, textRecord(changed, other, time.Time{}).PromptHash)
+				_, err = executor.Generate(context.Background(), changed, quote, nil)
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, sends)
 			}
 			_, err = executor.Generate(context.Background(), input, quote, nil)
 			if tc.wantError == nil {

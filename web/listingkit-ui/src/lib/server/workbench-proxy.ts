@@ -10,8 +10,8 @@ import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConne
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
 import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingReferenceVersion,shopifyChannelRecoveryConfirmation} from "@/lib/contracts/shopify-channel";
-import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
-import {messageListingActions,messageListingBind,messageListingStage} from "@/lib/contracts/chat-message-listing";
+import { aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import {messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { NextResponse } from "next/server";
@@ -353,13 +353,14 @@ const workbenchRouteAllowlist = [
     ["GET","project-plan-readiness"], ["GET","project-plan-list"], ["GET","project-plan-read"], ["POST","project-plan-generate"],
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
-    ["POST","own-intake-proposal"], ["POST","own-intake-open"], ["GET","own-intake-read"], ["POST","own-intake-save"], ["POST","own-intake-continue"],
+    ["POST","listing-recheck"], ["POST","message-listing-confirm-content-main"],
+    ["POST","own-intake-shopify-preview"], ["POST","own-intake-proposal"], ["POST","own-intake-open"], ["GET","own-intake-read"], ["POST","own-intake-save"], ["POST","own-intake-continue"],
     ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-target-save"], ["POST", "message-listing-target-check"], ["POST", "message-listing-continue"],
     ["POST","message-listing-delivery"],["POST", "message-listing-recovery-preview"], ["POST", "message-listing-recovery-confirm"],
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"],
     ["POST", "skill-authoring-start"], ["POST", "skill-authoring-recover-generation"], ["POST", "skill-authoring-save-package"],
     ["POST", "skill-authoring-validate"], ["POST", "skill-authoring-save"], ["POST", "skill-authoring-save-recover"],
-    ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["POST", "message"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
+    ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
     ["GET", "task-list"], ["GET", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
     ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"],
     ["GET","schedule-availability"],["GET","schedule-list"],["GET","schedule-read"],["GET","schedule-history"],
@@ -753,7 +754,7 @@ export async function buildWorkbenchUpstreamRequest(
           if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(member))return protocolError(400,"INVALID_REQUEST","Expected member is invalid");
           headers.set("X-Expected-Member-ID",member);
         }
-        if (action === "listing-reference-read" || action === "message-listing-read" || action === "own-intake-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
+        if (action === "listing-reference-read" || action === "message-listing-read" || action === "own-intake-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "plain-reply-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
           if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         } else {
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
@@ -780,7 +781,7 @@ export async function buildWorkbenchUpstreamRequest(
             const listingStage = action === "message-listing-action" ? messageListingStage.safeParse(path.at(-1)) : null;
             const bodyLimit = targetRequest ? 96 * 1024
               : action === "own-intake-proposal" ? 4*1024*1024
-              : action === "own-intake-save" ? maximumOwnIntakeWire
+              : action === "own-intake-save" || action === "own-intake-shopify-preview" ? maximumOwnIntakeWire
               : action === "project-plan-generate" ? 50 * 1024
               : action === "image-question-submit" ? maximumChatImageWire
               : action === "chat-turn-submit" || action.startsWith("skill-authoring-") ? 96 * 1024 : 16 * 1024;
@@ -788,7 +789,10 @@ export async function buildWorkbenchUpstreamRequest(
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
             const schema=action==="message-listing-delivery"?deliveryQuery:action === "message-listing-bind" ? messageListingBind : targetRequest ? messageListingActions.target : listingStage?.success ? messageListingActions[listingStage.data]
+              : action === "listing-recheck" ? stoppedListingRecheckInput
+              : action === "message-listing-confirm-content-main" ? recheckedMainConfirmationInput
               : action === "own-intake-proposal" ? proposalBody
+              : action === "own-intake-shopify-preview" ? ownShopifyPreviewBody
               : action === "own-intake-save" ? ownIntakeBody
               : action === "message-listing-recovery-confirm" ? shopifyChannelRecoveryConfirmation
               : action === "listing-reference-save" ? chatListingReferenceVersion : action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody
@@ -1372,7 +1376,7 @@ export async function buildWorkbenchBrowserResponse(
     const standard = parseWorkbenchErrorEnvelopePayload(payload);
     const code = typeof payload.code === "string" ? payload.code : standard.success ? standard.data.code : "";
     const statuses: Record<string, number> = { INVALID_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404,
-      IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, PROJECT_STEP_NOT_AVAILABLE: 409, STORAGE_LIMIT_EXCEEDED: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
+      IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, PROJECT_STEP_NOT_AVAILABLE: 409, STORAGE_LIMIT_EXCEEDED: 409, PLAIN_REPLY_UNAVAILABLE: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
       CONVERSATION_ARCHIVED: 409, MANUAL_REVIEW_REQUIRED:409,SCHEDULE_COMMAND_REJECTED:409, TASK_OUTCOME_UNKNOWN: 503, DEPENDENCY_UNAVAILABLE: 503,
       AUTHENTICATION_REQUIRED: 401, ORGANIZATION_SELECTION_REQUIRED: 409, ORGANIZATION_ACCESS_DENIED: 403,
       ORGANIZATION_ACCESS_REVOKED: 403, ORGANIZATION_SUSPENDED: 403, PERMISSION_DENIED: 403,
@@ -1401,7 +1405,7 @@ export async function buildWorkbenchBrowserResponse(
       if(!contract.startsWith("ai-schedule-")||contract==="ai-schedule-quote"||payload.commandAccepted!==false)return unavailable();
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
     }
-    if ((contract === "ai-message-listing-target-save" || contract === "ai-own-intake-save") &&
+    if ((contract === "ai-message-listing-target-save" || contract === "ai-own-intake-save" || contract==="ai-own-intake-proposal") &&
         code === "INVALID_REQUEST" && payload.commandAccepted === false) {
       response = new NextResponse(JSON.stringify({...await response.json(), commandAccepted:false}), {status:response.status, headers:response.headers});
     }
@@ -1412,7 +1416,7 @@ export async function buildWorkbenchBrowserResponse(
         {status: response.status, headers: response.headers});
     }
     const messageRejected = contract === "ai-message" &&
-      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE", "CONTENT_POINTS_INSUFFICIENT", "CONTENT_QUOTE_LIMIT"].includes(code);
+      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "PLAIN_REPLY_UNAVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE", "CONTENT_POINTS_INSUFFICIENT", "CONTENT_QUOTE_LIMIT"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
     const imageCapacityRejected = contract === "ai-image-question-submit" && ["STORAGE_LIMIT_EXCEEDED", "CONTENT_QUOTE_LIMIT"].includes(code);
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {

@@ -12,13 +12,14 @@ import (
 )
 
 type commandOptions struct {
-	configPath, currentManifest                                                                                           string
-	confirmAssetDatabase                                                                                                  string
-	grantImageAgentRuntime, grantImageAgentWorkerRuntime, initOrganizationImageAgent, prepareLedgerOnly, prepareAssetOnly bool
+	configPath, currentManifest                                                                                                                  string
+	confirmAssetDatabase                                                                                                                         string
+	grantImageAuditReader, grantImageAgentRuntime, grantImageAgentWorkerRuntime, initOrganizationImageAgent, prepareLedgerOnly, prepareAssetOnly bool
 }
 
 func runCommand(args []string, execute func(commandOptions) error) error {
 	fs := flag.NewFlagSet("image-agent-schema-init", flag.ContinueOnError)
+	grantImageAuditReader := fs.Bool("grant-image-audit-reader", false, "grant the existing dedicated audit reader access to the shared Image invocation ledger only")
 	configPath := fs.String("config", "", "config file path")
 	grantImageAgentRuntime := fs.Bool("grant-image-agent-runtime", false, "grant only the pre-provisioned image_agent_runtime role on the existing ImageAgent owner database; no schema migration")
 	grantImageAgentWorkerRuntime := fs.Bool("grant-image-agent-worker-runtime", false, "grant only the pre-provisioned image_agent_worker_runtime role on the existing ImageAgent owner database; no schema migration")
@@ -34,7 +35,7 @@ func runCommand(args []string, execute func(commandOptions) error) error {
 		return fmt.Errorf("-config is required; provide an explicit private configuration file")
 	}
 	selected := 0
-	for _, enabled := range []bool{*grantImageAgentRuntime, *grantImageAgentWorkerRuntime, *initOrganizationImageAgent, *prepareLedgerOnly, *prepareAssetOnly} {
+	for _, enabled := range []bool{*grantImageAgentRuntime, *grantImageAgentWorkerRuntime, *initOrganizationImageAgent, *prepareLedgerOnly, *prepareAssetOnly, *grantImageAuditReader} {
 		if enabled {
 			selected++
 		}
@@ -42,16 +43,22 @@ func runCommand(args []string, execute func(commandOptions) error) error {
 	if selected != 1 {
 		return fmt.Errorf("exactly one image agent maintenance operation is required")
 	}
+	if *grantImageAuditReader && strings.TrimSpace(*currentManifest) == "" {
+		return errors.New("-current-application-manifest is required for audit reader grant")
+	}
 	if *prepareAssetOnly && strings.TrimSpace(*confirmAssetDatabase) == "" {
 		return fmt.Errorf("-confirm-asset-database is required with -prepare-asset-only-organization-image-agent")
 	}
 	if !*prepareAssetOnly && strings.TrimSpace(*confirmAssetDatabase) != "" {
 		return fmt.Errorf("-confirm-asset-database is only valid with -prepare-asset-only-organization-image-agent")
 	}
-	return execute(commandOptions{configPath: *configPath, currentManifest: *currentManifest, confirmAssetDatabase: *confirmAssetDatabase, grantImageAgentRuntime: *grantImageAgentRuntime, grantImageAgentWorkerRuntime: *grantImageAgentWorkerRuntime, initOrganizationImageAgent: *initOrganizationImageAgent, prepareLedgerOnly: *prepareLedgerOnly, prepareAssetOnly: *prepareAssetOnly})
+	return execute(commandOptions{grantImageAuditReader: *grantImageAuditReader, configPath: *configPath, currentManifest: *currentManifest, confirmAssetDatabase: *confirmAssetDatabase, grantImageAgentRuntime: *grantImageAgentRuntime, grantImageAgentWorkerRuntime: *grantImageAgentWorkerRuntime, initOrganizationImageAgent: *initOrganizationImageAgent, prepareLedgerOnly: *prepareLedgerOnly, prepareAssetOnly: *prepareAssetOnly})
 }
 
 func executeCommand(opts commandOptions) error {
+	if opts.grantImageAuditReader {
+		return imageagentschemainit.GrantImageAuditReader(context.Background(), opts.configPath, opts.currentManifest)
+	}
 	if opts.prepareAssetOnly {
 		if err := imageagentschemainit.PrepareAssetOnlyOrganizationImageAgent(context.Background(), opts.configPath, opts.confirmAssetDatabase); err != nil {
 			return fmt.Errorf("prepare Image Agent in existing Asset owner database: %v", err)

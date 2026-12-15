@@ -107,6 +107,8 @@ type FrozenScope struct {
 	StoreVersion    uint64
 	ModelInput      ScopeModelInput
 	StoreChoice     *StoreChoiceScope `json:",omitempty"`
+	// Omitted from older scope digests. Title requests bind their exact source turns.
+	TitleHistoryDigest string `json:",omitempty"`
 }
 
 // EffectiveModelInput projects the current store without changing the frozen base.

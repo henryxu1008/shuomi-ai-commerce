@@ -62,7 +62,7 @@ func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Install
 	}
 	product := data.Product
 	if product.ID != productID || product.Status != "DRAFT" && product.Status != "ACTIVE" || product.Title != draft.Title ||
-		product.DescriptionHTML != draft.DescriptionHTML || product.Source == nil || product.Source.Value != draft.SourceKey ||
+		!matchesChannelDescription(draft.DescriptionHTML, product.DescriptionHTML) || product.Source == nil || product.Source.Value != draft.SourceKey ||
 		!completeChannelProductPage(product.Media, len(draft.Images)) || !completeChannelProductPage(product.Variants, len(draft.Variants)) {
 		return ErrChannelProductChanged
 	}
@@ -102,6 +102,18 @@ func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Install
 		}
 	}
 	return nil
+}
+
+func matchesChannelDescription(sent, received string) bool {
+	if sent == received {
+		return true
+	}
+	// Shopify returns literal apostrophes in the single escaped text paragraph
+	// produced by buildDraftProduct. Never decode markup or attribute values.
+	text, start := strings.CutPrefix(sent, "<p>")
+	text, end := strings.CutSuffix(text, "</p>")
+	return start && end && !strings.ContainsAny(text, "<>") &&
+		strings.ReplaceAll(sent, "&#39;", "'") == received
 }
 
 func completeChannelProductPage[T any](value channelConnection[T], count int) bool {

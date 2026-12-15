@@ -61,6 +61,10 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 		writeFullImageError(c, imageagent.ErrIdentityRequired, false)
 		return
 	}
+	if a != nil && a.restrictedOrganization != "" {
+		writeFullImageError(c, imageagent.ErrIdentityRequired, false)
+		return
+	}
 	if a == nil || a.runs() == nil || !a.executionDisabled && a.artwork == nil || m.bind == nil {
 		writeFullImageError(c, imageagent.ErrCommandBlocked, false)
 		return

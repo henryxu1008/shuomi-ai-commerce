@@ -24,13 +24,13 @@ import (
 // empty ImageAgent owner database. It does not run the broad product-listing
 // migrator, create roles, or execute during ordinary API/worker startup.
 func InitializeOrganizationImageAgent(ctx context.Context, ownerConfigPath, currentManifestPath string) error {
-	return initializeOrganizationImageAgent(ctx, ownerConfigPath, currentManifestPath, migrateEmptyOrganizationImageAgent)
+	return initializeOrganizationImageAgent(ctx, ownerConfigPath, currentManifestPath, false, migrateEmptyOrganizationImageAgent)
 }
 
 // PrepareLedgerOnlyOrganizationImageAgent preserves an already-current ledger
 // while installing only the missing Image/Asset owner tables.
 func PrepareLedgerOnlyOrganizationImageAgent(ctx context.Context, ownerConfigPath, currentManifestPath string) error {
-	return initializeOrganizationImageAgent(ctx, ownerConfigPath, currentManifestPath, prepareLedgerOnlyOrganizationImageAgent)
+	return initializeOrganizationImageAgent(ctx, ownerConfigPath, currentManifestPath, false, prepareLedgerOnlyOrganizationImageAgent)
 }
 
 // PrepareAssetOnlyOrganizationImageAgent reuses an existing Asset owner
@@ -57,7 +57,7 @@ func PrepareAssetOnlyOrganizationImageAgent(ctx context.Context, ownerConfigPath
 	return prepareAssetOnlyOrganizationImageAgent(bounded, db)
 }
 
-func initializeOrganizationImageAgent(ctx context.Context, ownerConfigPath, currentManifestPath string, install func(context.Context, *gorm.DB) error) error {
+func initializeOrganizationImageAgent(ctx context.Context, ownerConfigPath, currentManifestPath string, auditOnly bool, install func(context.Context, *gorm.DB) error) error {
 	if ctx == nil || !filepath.IsAbs(ownerConfigPath) || !filepath.IsAbs(currentManifestPath) || ownerConfigPath == currentManifestPath {
 		return errors.New("explicit image agent owner config and current application manifest are required")
 	}
@@ -68,6 +68,9 @@ func initializeOrganizationImageAgent(ctx context.Context, ownerConfigPath, curr
 	current, err := currentapplication.LoadConfig(currentManifestPath)
 	if err != nil {
 		return fmt.Errorf("load current application manifest: %w", err)
+	}
+	if auditOnly && (current.ProductAgent == nil || !current.ProductAgent.ContentImageConfigurationOnly || current.AccountAuditUsage == nil || current.AccountAuditUsage.Image.User != "account_audit_image_reader" || current.ImageAgent == nil || current.ImageAgent.Generation.Enabled) {
+		return errors.New("audit grant requires the shared content and image profile with generation disabled")
 	}
 	if err := validateImageAgentGrantTarget(owner, current); err != nil {
 		return err
@@ -116,13 +119,8 @@ func prepareAssetOnlyOrganizationImageAgent(ctx context.Context, db *gorm.DB) er
 		return errors.New("Asset-only Image Agent preparation requires PostgreSQL")
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':organization-image-agent-init',0))").Error; err != nil {
+		if err := lockImageOwner(tx); err != nil {
 			return err
-		}
-		var ownerConnection bool
-		if err := tx.Raw(`SELECT r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND d.datdba=r.oid
-		 FROM pg_roles r JOIN pg_database d ON d.datname=current_database() WHERE r.rolname=current_user`).Scan(&ownerConnection).Error; err != nil || !ownerConnection {
-			return errors.New("Image Agent preparation must connect as the non-privileged owner of the confirmed database")
 		}
 		var assetOnly bool
 		if err := tx.Raw(`SELECT current_schema()='public'
@@ -183,5 +181,65 @@ func migrateEmptyOrganizationImageAgent(ctx context.Context, db *gorm.DB) error 
 			return fmt.Errorf("migrate approved product asset owner: %w", err)
 		}
 		return nil
+	})
+}
+
+func lockImageOwner(tx *gorm.DB) error {
+	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':organization-image-agent-init',0))").Error; err != nil {
+		return err
+	}
+	var ownerConnection bool
+	if err := tx.Raw(`SELECT r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls AND d.datdba=r.oid
+		 FROM pg_roles r JOIN pg_database d ON d.datname=current_database() WHERE r.rolname=current_user`).Scan(&ownerConnection).Error; err != nil || !ownerConnection {
+		return errors.New("Image Agent preparation must connect as the non-privileged owner of the confirmed database")
+	}
+
+	return nil
+}
+
+// GrantImageAuditReader only admits the existing reader on the current shared owner.
+func GrantImageAuditReader(ctx context.Context, ownerConfigPath, currentManifestPath string) error {
+	return initializeOrganizationImageAgent(ctx, ownerConfigPath, currentManifestPath, true, grantImageAuditReader)
+}
+
+func grantImageAuditReader(ctx context.Context, db *gorm.DB) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockImageOwner(tx); err != nil {
+			return err
+		}
+		var database, owner string
+		if err := tx.Raw("SELECT current_database(), current_user WHERE current_user=session_user AND current_schema()='public'").Row().Scan(&database, &owner); err != nil {
+			return err
+		}
+		if err := nativeschema.VerifyImageInvocationRelation(ctx, tx, owner); err != nil {
+			return err
+		}
+		var safe bool
+		if err := tx.Raw(`SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+ AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid OR roleid=r.oid)
+ AND NOT has_database_privilege(r.oid,current_database(),'CREATE,TEMPORARY,CONNECT WITH GRANT OPTION')
+ AND NOT EXISTS (SELECT FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE a.grantee=r.oid)
+ FROM pg_roles r WHERE rolname='account_audit_image_reader'`).Row().Scan(&safe); err != nil || !safe {
+			return errors.New("pre-provisioned image audit reader is missing or unsafe")
+		}
+		if err := nativeschema.VerifyImageAuditReaderBounds(tx); err != nil {
+			return err
+		}
+		for _, statement := range []string{
+			"GRANT CONNECT ON DATABASE \"" + strings.ReplaceAll(database, "\"", "\"\"") + "\" TO account_audit_image_reader",
+			"GRANT USAGE ON SCHEMA public TO account_audit_image_reader",
+			"GRANT SELECT ON TABLE public.ai_invocations TO account_audit_image_reader",
+		} {
+			if err := tx.Exec(statement).Error; err != nil {
+				return err
+			}
+		}
+		var ready bool
+		if err := tx.Raw(`SELECT has_database_privilege('account_audit_image_reader',current_database(),'CONNECT')
+ AND has_schema_privilege('account_audit_image_reader','public','USAGE')
+ AND has_table_privilege('account_audit_image_reader','public.ai_invocations','SELECT')`).Row().Scan(&ready); err != nil || !ready {
+			return errors.New("image audit reader grant incomplete")
+		}
+		return nativeschema.VerifyImageAuditReaderBounds(tx)
 	})
 }

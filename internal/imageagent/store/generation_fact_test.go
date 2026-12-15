@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 
 	"github.com/stretchr/testify/require"
@@ -96,4 +97,54 @@ func generationTestDatabase(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	return db
+}
+
+func TestOwnedFlareDispatchFencedThroughUnknownAndRestart(t *testing.T) {
+	ctx := context.Background()
+	db := generationTestDatabase(t)
+	repo := NewOrganizationRepository(db).(*gormRepository)
+	res := v3Reservation("owned-flare")
+	id := res.Identity
+	initializeSlotEffectRun(t, repo, id.RunID)
+	require.NoError(t, db.Model(&runRecord{}).Where("id = ?", id.RunID).Updates(map[string]any{"scope_protocol": imageagent.OrganizationScopeProtocol, "member_id": "member"}).Error)
+	_, claimed, err := repo.ReserveSlotProviderV3(ctx, res)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	cat, err := repo.GetAssetCatalog(ctx, id.RunScope)
+	require.NoError(t, err)
+	digest := strings.Repeat("a", 64)
+	intent := imageagent.GenerationIntent{Identity: id, MemberID: "member", CatalogHash: cat.Manifest.Hash, SourceDigest: digest, PromptVersion: imageagent.ImageSetSchema, InputProtocol: imageagent.ImageSetSchema, InputDigest: imageagent.ImageGenerationInputDigestFromFingerprint(res.InputFingerprint), Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol, Resolution: "1024x1024", Quality: "auto", BillingMode: aicapability.ModelUsageOnly, RouteReference: digest, ConfigurationVersion: digest, ConnectionID: aicapability.ScopedCommandID("uc-", "create-channel-v1", id.TenantID, "editor", "key"), CredentialReference: "key-reference", ConfiguredMaximumReferences: 3}
+	fact, err := repo.PrepareGenerationIntent(ctx, intent)
+	require.NoError(t, err)
+	require.EqualValues(t, 6, fact.Version)
+	var workers sync.WaitGroup
+	var posts atomic.Int32
+	for range 2 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			if _, won, e := repo.BeginGenerationDispatch(ctx, intent); e == nil && won {
+				posts.Add(1)
+			}
+		}()
+	}
+	workers.Wait()
+	require.EqualValues(t, 1, posts.Load())
+	_, err = repo.MarkGenerationUnknown(ctx, intent)
+	require.NoError(t, err)
+	reopened := NewOrganizationRepository(db).(*gormRepository)
+	current, err := reopened.ReadGenerationFact(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, imageagent.GenerationUnknown, current.State)
+	_, won, _ := reopened.BeginGenerationDispatch(ctx, intent)
+	require.False(t, won)
+	proof := imageagent.GenerationSuccess{ProviderImageCount: 1, UsageKnown: true, ResponseID: "r", ResultDigest: digest, ResultLocatorKind: "artifact_bundle", BillableUsage: aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceImagesTotalsV1, Complete: true, ReferenceImageTotals: aicapability.ReferenceImageTotals{Known: true}}}
+	_, err = reopened.RecordGenerationSuccess(ctx, intent, proof)
+	require.NoError(t, err)
+	current, err = repo.ReadGenerationFact(ctx, id)
+	require.NoError(t, err)
+	require.True(t, current.HasSuccessProof())
+	require.Equal(t, proof, current.Success)
+	require.Zero(t, current.Reservation)
+	require.Zero(t, current.Settlement)
 }

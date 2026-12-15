@@ -5,78 +5,34 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
-// OwnIntakeTrial configures only the first-party, single-enterprise proposal
-// consumer. A nil Send approval permits drafts and history without dispatch.
-type OwnIntakeTrial struct {
-	Organization string              `json:"organization"`
-	Connection   string              `json:"connection"`
-	Credential   string              `json:"credentialVersion"`
-	Send         *OwnIntakeTrialSend `json:"send,omitempty"`
+// OwnProductAnalysis binds the enterprise's registered connection. The
+// existing agent activation and member permissions are checked at execution.
+type OwnProductAnalysis struct {
+	Organization string `json:"organization"`
+	Connection   string `json:"connection"`
+	Credential   string `json:"credentialVersion"`
 }
 
-// A permit covers one immutable claim only. A manual retry must also name
-// the failed v2 analysis hash and its request on this exact card.
-type OwnIntakeTrialSend struct {
-	Protocol     string    `json:"protocol,omitempty"`
-	AnalysisHash string    `json:"analysisHash,omitempty"`
-	Previous     string    `json:"previous,omitempty"`
-	RetryOf      string    `json:"retryOf,omitempty"`
-	Actor        string    `json:"actor"`
-	Member       string    `json:"member"`
-	Conversation string    `json:"conversation"`
-	Message      string    `json:"message"`
-	MaterialHash string    `json:"materialHash"`
-	ExpiresAt    time.Time `json:"expiresAt"`
+func (t OwnProductAnalysis) Valid() bool {
+	return credential.ValidID(t.Organization) && t.Organization != credential.PlatformOwner &&
+		credential.IsRegisteredConnection(t.Connection) && credential.ValidID(t.Credential) &&
+		strings.HasPrefix(t.Credential, "channel-credential-v1:")
 }
 
-func (t OwnIntakeTrial) Valid() bool {
-	if !credential.ValidID(t.Organization) || t.Organization == credential.PlatformOwner ||
-		!credential.IsRegisteredConnection(t.Connection) || !credential.ValidID(t.Credential) ||
-		!strings.HasPrefix(t.Credential, "channel-credential-v1:") {
+// A fresh, user-initiated claim is sufficient. It still has to identify
+// this enterprise, a real card and a well-formed, confirmed analysis.
+func (t OwnProductAnalysis) AllowsAnalysis(scope Scope, member, conversation, message string, a OwnAnalysis) bool {
+	if !t.Valid() || t.Organization != scope.OrganizationID || !credential.ValidID(scope.ActorID) || !credential.ValidID(member) ||
+		conversation == "" || message == "" || !validPrevious(conversation) || !validPrevious(message) {
 		return false
 	}
-	if t.Send == nil {
-		return true
-	}
-	s := t.Send
-	if s.Protocol != "" || s.AnalysisHash != "" || s.Previous != "" || s.RetryOf != "" {
-		if !s.matches(OwnAnalysis{Protocol: OwnProposalV2, Material: s.MaterialHash, Previous: s.Previous, Confirmed: true, ManualRetry: s.RetryOf != ""}) {
-			return false
-		}
-	}
-	c, ce := uuid.Parse(s.Conversation)
-	m, me := uuid.Parse(s.Message)
-	hash, he := hex.DecodeString(s.MaterialHash)
-	return credential.ValidID(s.Actor) && credential.ValidID(s.Member) &&
-		ce == nil && c != uuid.Nil && c.String() == s.Conversation &&
-		me == nil && m != uuid.Nil && m.String() == s.Message &&
-		he == nil && len(hash) == 32 && hex.EncodeToString(hash) == s.MaterialHash && !s.ExpiresAt.IsZero()
-}
-
-func (t OwnIntakeTrial) AllowsSend(now time.Time, scope Scope, member, conversation, message, materialHash, previous string) bool {
-	return t.AllowsAnalysis(now, scope, member, conversation, message, OwnAnalysis{Protocol: OwnProposalV2, Material: materialHash, Previous: previous, Confirmed: true})
-}
-
-func (s OwnIntakeTrialSend) matches(a OwnAnalysis) bool {
-	if s.Protocol != OwnProposalV2 || a.Protocol != s.Protocol || !a.Confirmed || !validPrevious(a.Previous) || s.MaterialHash != a.Material || s.Previous != a.Previous || s.AnalysisHash != a.Hash() {
-		return false
-	}
-	if a.ManualRetry {
-		return a.Previous != "" && s.RetryOf == OwnAnalysisHash(a.Material) && a.Run == "" && a.Invocation == ""
-	}
-	return s.RetryOf == ""
-}
-
-func (t OwnIntakeTrial) AllowsAnalysis(now time.Time, scope Scope, member, conversation, message string, a OwnAnalysis) bool {
-	s := t.Send
-	return s != nil && s.matches(a) && now.Before(s.ExpiresAt) && t.Organization == scope.OrganizationID && s.Actor == scope.ActorID &&
-		s.Member == member && s.Conversation == conversation && s.Message == message
+	digest, err := hex.DecodeString(a.Material)
+	return err == nil && len(digest) == sha256.Size && hex.EncodeToString(digest) == a.Material && a.valid()
 }
 
 const OwnProposalV2 = "own-product-intake-proposal-v2"
@@ -114,19 +70,26 @@ func validPrevious(key string) bool {
 	return key == "" || err == nil && id != uuid.Nil && id.String() == key
 }
 func (a OwnAnalysis) Receipt() string { data, _ := json.Marshal(a); return string(data) }
+func (a OwnAnalysis) valid() bool {
+	if a.Protocol != OwnProposalV2 || !a.Confirmed || !validPrevious(a.Previous) {
+		return false
+	}
+	if a.ManualRetry {
+		return a.Previous != "" && a.Run == "" && a.Invocation == ""
+	}
+	return (a.Previous == "") == (a.Run == "") && (a.Previous == "") == (a.Invocation == "")
+}
+
 func ParseOwnAnalysis(raw, hash string) (*OwnAnalysis, error) {
 	var a OwnAnalysis
-	if json.Unmarshal([]byte(raw), &a) != nil || a.Receipt() != raw || a.Protocol != OwnProposalV2 || !a.Confirmed ||
-		!validPrevious(a.Previous) || hash != a.Hash() {
+	if json.Unmarshal([]byte(raw), &a) != nil || a.Receipt() != raw || !a.valid() || hash != a.Hash() {
 		return nil, ErrInvalid
 	}
 	if a.ManualRetry {
 		b, err := hex.DecodeString(a.Material)
-		if err != nil || len(b) != sha256.Size || hex.EncodeToString(b) != a.Material || a.Previous == "" || a.Run != "" || a.Invocation != "" {
+		if err != nil || len(b) != sha256.Size || hex.EncodeToString(b) != a.Material {
 			return nil, ErrInvalid
 		}
-	} else if (a.Previous == "") != (a.Run == "") || (a.Previous == "") != (a.Invocation == "") {
-		return nil, ErrInvalid
 	}
 	return &a, nil
 }

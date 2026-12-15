@@ -58,7 +58,12 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	var cfg *openai.ClientConfig
 	var metadata imageagent.GenerationProviderMetadata
 	var err error
-	if autoFill {
+	if f.price.OwnedOpenAIOrganization != "" {
+		cfg, metadata, err = f.resolve(ctx, selection)
+		if err == nil && !manualFlareInput(input, metadata) {
+			return imageagent.PreparedGenerationProvider{}, imageagent.ErrImageRouteChanged
+		}
+	} else if autoFill {
 		cfg, metadata, err = f.resolve(ctx, selection)
 		if err == nil {
 			err = f.checkAutoFill(ctx, input, metadata)
@@ -116,7 +121,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 		return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: tasks}, nil
 	}
 	build := func(bound ai.RouteBoundImageEditor) (*openai.SourceImageAdapter, error) {
-		c := openai.SourceImageAdapterConfig{ImageClient: bound, Provider: metadata.Provider, ImageModel: cfg.Model, RouteReference: metadata.RouteReference, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion, PricingVersion: metadata.PriceVersion, GeneratedImageFetcher: f.generatedFetcher, DiagnoseOutputDimensions: imageDimensionsDiagnostic(f.logger, metadata.Provider, cfg.Model)}
+		c := openai.SourceImageAdapterConfig{OwnedFlare: metadata.ImageQuote().UsesOwnedFlare(), ImageClient: bound, Provider: metadata.Provider, ImageModel: cfg.Model, RouteReference: metadata.RouteReference, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion, PricingVersion: metadata.PriceVersion, GeneratedImageFetcher: f.generatedFetcher, DiagnoseOutputDimensions: imageDimensionsDiagnostic(f.logger, metadata.Provider, cfg.Model)}
 		if metadata.Billing.OfficialTariff.IsReferenceImageEstimate() {
 			c.ReferenceEstimate = openai.SourceImageReferenceQuote{PriceVersion: metadata.PriceVersion, ProfileDigest: generationConfigDigest(metadata.Billing), MaximumCostMicros: aicapability.ReferenceImageCNYMicros(metadata.Points)}
 		}
@@ -124,7 +129,12 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	}
 	var provider synchronousImageProvider
 	var generate func(context.Context, *ai.ImageGenerateRequest) (*ai.ImageResponse, error)
-	if metadata.Provider == "openai" {
+	if metadata.ImageQuote().UsesOwnedFlare() {
+		if f.facts == nil || f.artifacts == nil {
+			return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
+		}
+		provider, err = build(manualFlareEditor{factory: f, input: input, metadata: metadata, observe: observe})
+	} else if metadata.Provider == "openai" {
 		if f.facts == nil || f.artifacts == nil {
 			return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
 		}
@@ -231,7 +241,14 @@ func (f generationProviderFactory) revalidate(ctx context.Context, input imageag
 	if selection != nil && selection.BindingID == d.PlatformGRSaiAutoFillBinding {
 		return f.checkAutoFill(ctx, input, expected)
 	}
-	_, current, err := f.resolveForSend(ctx, selection)
+	resolve := f.resolveForSend
+	if expected.ImageQuote().UsesOwnedFlare() {
+		if !manualFlareInput(input, expected) {
+			return imageagent.ErrImageRouteChanged
+		}
+		resolve = f.resolve
+	}
+	_, current, err := resolve(ctx, selection)
 	if err != nil {
 		return err
 	}
@@ -254,6 +271,9 @@ func (f generationProviderFactory) resolveChannel(ctx context.Context, send bool
 		return nil, imageagent.GenerationProviderMetadata{}, imageagent.ErrBudgetQuoteUnavailable
 	}
 	if f.current == nil || !f.price.Configured() || len(choices) > 1 {
+		return invalid()
+	}
+	if f.price.OwnedOpenAIOrganization != "" && (len(choices) != 1 || choices[0] == nil || d.IsPlatformProductImageBinding(choices[0].BindingID)) {
 		return invalid()
 	}
 	if len(choices) == 1 && choices[0] != nil {
@@ -320,4 +340,44 @@ func generationConfigDigest(value any) string {
 	encoded, _ := json.Marshal(value)
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
+}
+
+func manualFlareInput(input imageagent.SlotExecutionInput, m imageagent.GenerationProviderMetadata) bool {
+	q := m.ImageQuote()
+	s := input.ImageSet
+	return q.UsesOwnedFlare() && q.Valid() && input.Artwork == nil && s != nil && s.Autonomous == nil && s.Source.OwnProduct && s.Source.ContextKind == imageagent.ImageSourceListing &&
+		s.Target.Platform == "product" && input.TargetPlatform == "product" && s.Route != nil && s.Route.BindingID == m.RouteReference && s.Route.RevisionID == m.ConfigurationVersion &&
+		input.Slot.Recipe != nil && input.Slot.Recipe.Quote == q
+}
+
+// The worker also builds this editor during quotation. Only the dispatch
+// winner executing the frozen source edit can resolve the enterprise secret.
+type manualFlareEditor struct {
+	factory  generationProviderFactory
+	input    imageagent.SlotExecutionInput
+	metadata imageagent.GenerationProviderMetadata
+	observe  func(context.Context, imageagent.GenerationSuccess) error
+}
+
+func (e manualFlareEditor) EditImageWithRoute(ctx context.Context, in *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+	m := e.metadata
+	reject := func() (*ai.ImageResponse, error) {
+		return nil, &openai.FlareImagePreflightError{Digest: generationConfigDigest(m)}
+	}
+	if ctx.Err() != nil || !manualFlareInput(e.input, m) || route.CredentialReference != m.CredentialReference || route.ConfigurationVersion != m.ConfigurationVersion {
+		return reject()
+	}
+	cfg, current, err := e.factory.resolveForSend(ctx, e.input.ImageSet.Route)
+	if err != nil || current != m {
+		return reject()
+	}
+	p := aicapability.ManualFlareProfile(m.ConfiguredMaximumReferences)
+	limits := openai.FlareImageInputLimits{Size: p.Size, Quality: p.Quality, AllowAutoSize: true, MaximumPromptBytes: p.MaximumPromptBytes, MaximumReferenceImages: p.MaximumReferences, MaximumReferenceBytes: int64(p.MaximumBytes), MaximumReferencePixels: int64(p.MaximumPixels)}
+	client, err := openai.NewFlareImageClient(openai.FlareImageConfig{APIKey: cfg.APIKey, Model: cfg.Model, BaseURL: cfg.BaseURL, CredentialReference: m.CredentialReference, ConfigurationVersion: m.ConfigurationVersion, Timeout: cfg.Timeout, Estimate: limits, HTTPClient: e.factory.providerHTTPClient}, func(ctx context.Context, o openai.FlareImageObservation) error {
+		return e.factory.observeFlare(ctx, e.input, o, e.observe)
+	})
+	if err != nil {
+		return reject()
+	}
+	return client.EditImageWithRoute(ctx, in, route)
 }

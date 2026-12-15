@@ -18,10 +18,12 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
 	"github.com/stretchr/testify/require"
 )
@@ -71,7 +73,14 @@ func (f *proposalFixture) ReadProposal(ctx context.Context, in proposalContext) 
 	}
 	return f.runtime.ReadProposal(ctx, in)
 }
-func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titleToShopifyFixture, media productsourcing.SourceMedia, path string, call func(string, string, string, any, int) []byte, save ownIntakeInput) {
+
+type mountedProposalFixture struct {
+	runner   *proposalFixture
+	profile  *aicapability.ModelProfile
+	isolated *isolatedIntakeProposal
+}
+
+func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *titleToShopifyFixture, media productsourcing.SourceMedia) mountedProposalFixture {
 	t.Helper()
 	objects := &interruptedChatImageObjects{objects: map[string]s3.ImmutableObjectPut{}, writes: map[string]int{}}
 	private := &ChatImageStorage{Objects: objects, Capacity: chatImageStorageCapacityFixture(t), Namespace: "private-test"}
@@ -86,9 +95,13 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		UsageMappingVersion: "openai-text-v1", BillingMode: aicapability.ModelUsageOnly, PromptVersion: aicapability.IntakeProposalPrompt, OutputSchemaVersion: aicapability.IntakeProposalOutput,
 		ConnectionID: aicapability.ScopedCommandID("uc-", "fixture", "B", "admin", "intake"), ClientName: aicapability.ScopedCommandID("um-", "fixture", "B", "admin", "intake"),
 		EndpointIdentityDigest: governed.EndpointIdentityDigest(governed.TitlePilotOpenAIEndpoint),
-		RoutingPolicyVersion:   "intake-simulation-v1", CredentialVersion: "channel-credential-v1:synthetic",
-		MaximumPromptTokens: 60000, MaximumCompletionTokens: 4000, MaximumInputBytes: aicapability.MaximumChatImageWire, MaximumOutputBytes: 28 << 10, DeadlineBound: 10 * time.Second,
+		RoutingPolicyVersion:   "intake-simulation-v1",
+		MaximumPromptTokens:    60000, MaximumCompletionTokens: 4000, MaximumInputBytes: aicapability.MaximumChatImageWire, MaximumOutputBytes: 28 << 10, DeadlineBound: 10 * time.Second,
 	}
+	metadata := (credential.Metadata{OrganizationID: "B", ConnectionID: profile.ConnectionID, Revision: 1, Enabled: true, KeyPresent: true,
+		Provider: "openai", Channel: credential.OfficialOpenAIChannel, Region: "global", BaseURL: credential.OfficialOpenAIBaseURL, Account: "fixture"}).WithIdentity()
+	profile.CredentialVersion = metadata.Reference
+	const syntheticKey = "isolated-intake-credential"
 	only := &isolatedIntakeProposal{organization: "B", private: private, allowSend: func(context.Context, proposalContext) bool { return true }, resolve: func(ctx context.Context, in aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
 		if in.OrganizationID != "B" || in.Operation != aicapability.OperationOwnProductIntake {
 			return governed.QualifiedRoute{}, intake.ErrInvalid
@@ -96,6 +109,9 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		return governed.QualifiedRoute{Profile: profile, Endpoint: governed.TitlePilotOpenAIEndpoint, APIKey: "synthetic"}, nil
 	}, transport: acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
 		runner.sends++
+		if proposalToDraftFixture(t) && r.Header.Get("Authorization") != "Bearer "+syntheticKey {
+			return nil, intake.ErrInvalid
+		}
 		body, _ := io.ReadAll(r.Body)
 		if bytes.Count(body, []byte("data:image/png;base64,")) != 4 {
 			return nil, intake.ErrInvalid
@@ -115,21 +131,64 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 			require.NoError(t, json.Unmarshal([]byte(parts[0].Text), &table))
 			require.Len(t, table.Photos, 3)
 			require.Len(t, table.References, 1)
-			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputBound {
+			if aicapability.SourceBoundProposal(profile.OutputSchemaVersion) {
 				textKey := "N1" + table.Photos[0][2:]
-				require.Equal(t, "Cotton", table.Text[textKey])
-				require.Contains(t, string(body), fmt.Sprintf(`"enum":["",%q]`, textKey))
+				if continuousDraftBrowser(t) {
+					require.Equal(t, "整理成英文商品，用原图准备 Shopify 草稿", table.Text[textKey])
+					if runner.sends >= 2 {
+						expected := "19.99 美元，库存 100，编码你生成"
+						if runner.sends == 3 {
+							expected += "\n改成 24.99 美元，原图 1 做主图"
+						}
+						require.Equal(t, expected, table.Text["A1"+table.Photos[0][2:]])
+					} else {
+						require.Len(t, table.Text, 1)
+					}
+				} else if strings.Contains(t.Name(), "/to-draft/browser/") {
+					require.Empty(t, table.Text)
+				} else {
+					require.Equal(t, "Cotton", table.Text[textKey])
+					require.Contains(t, string(body), fmt.Sprintf(`"enum":["",%q]`, textKey))
+				}
 				require.Contains(t, string(body), fmt.Sprintf(`"enum":[%q,%q,%q]`, table.Photos[0], table.Photos[1], table.Photos[2]))
 				require.Contains(t, string(body), fmt.Sprintf(`"enum":[%q,%q,%q,%q]`, table.Photos[0], table.Photos[1], table.Photos[2], table.References[0]))
 			}
 			output := fmt.Sprintf(`{"title":{"value":"New title","sources":[%q],"text":""},"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":%q,"use":"common","reason":"Use white background","variant":0},{"id":%q,"use":"common","reason":"Context","variant":0},{"id":%q,"use":"skip","reason":"Same angle","variant":0}],"questions":[],"gaps":[]}`, table.Photos[0], table.Photos[0], table.Photos[1], table.Photos[2])
+			if proposalToDraftFixture(t) {
+				front, detail := table.Photos[2], table.Photos[0]
+				if continuousDraftBrowser(t) && runner.sends == 3 {
+					front, detail = detail, front
+				}
+				output = fmt.Sprintf(`{"title":{"value":"Cotton tray","sources":[%[1]q],"text":""},"description":{"value":"Tray with raised rim","sources":[%[2]q],"text":""},"brand":null,"attributes":[],"variants":[{"attributes":[],"sources":[%[3]q],"text":"","sku":"","price":null,"stock":null}],"photos":[{"id":%[1]q,"use":"common","reason":"Front","variant":0},{"id":%[2]q,"use":"common","reason":"Detail","variant":0},{"id":%[3]q,"use":"variant","reason":"Single SKU","variant":1}],"questions":[],"gaps":[]}`, front, detail, table.Photos[1])
+			}
+			if continuousDraftBrowser(t) && runner.sends >= 2 {
+				key := "A1" + table.Photos[0][2:]
+				output = strings.Replace(output, `"price":null,"stock":null`, fmt.Sprintf(`"price":{"amount":19.99,"currency":"USD","text":%q},"stock":{"quantity":100,"text":%q}`, key, key), 1)
+			}
+			if continuousDraftBrowser(t) && runner.sends == 3 {
+				output = strings.Replace(output, `"amount":19.99`, `"amount":24.99`, 1)
+			}
+			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
+				require.Contains(t, string(body), `"sceneReview"`)
+				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"sceneReview":{"decision":"recommend","id":%q,"value":"建议在自然环境中展示"}}`, table.Photos[0])
+				if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
+					gallery := map[string]any{}
+					for _, purpose := range []string{"product_identity", "structure", "detail_closeup", "product_overview", "key_benefits"} {
+						gallery[purpose] = map[string]string{"decision": "covered", "id": table.Photos[0], "value": "足够"}
+					}
+					b, _ := json.Marshal(gallery)
+					output = strings.TrimSuffix(output, "}") + ",\"gallery\":" + string(b) + "}"
+				}
+			} else if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputScene {
+				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"scene":{"id":%q,"value":"Use in context"}}`, table.Photos[0])
+			}
 			if runner.reject {
 				// A nonconforming response must still be rejected even with strict output.
 				output = strings.Replace(output, `"text":""`, `"text":"not-in-the-source-table"`, 1)
 			}
 			encoded, _ = json.Marshal(output)
 		}
-		if runner.sends == 2 {
+		if runner.sends == 2 && !continuousDraftBrowser(t) {
 			encoded = []byte(`"{}"`)
 		}
 		_, _ = fmt.Fprintf(resp, `{"id":"simulated","model":"%s","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":53,"total_tokens":153,"prompt_tokens_details":{"cached_tokens":0}}}`, profile.ModelID, encoded)
@@ -137,33 +196,76 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	})}
 	require.Nil(t, chat.proposals)
 	rootRuntime := &productAgentApplication{content: parent}
-	originalConfig := parent.config
-	parent.config.isolatedOwnIntakeTrial = true
-	parent.config.CurrentTextPolicies = &proposalPolicyReader{}
-	parent.config.ChannelCredentials = selectionChannelSecrets{}
-	production := &AIWorkbenchDependencies{DB: fixture.ownerDB, ChatImages: private, AllowedOrganizationIDs: []string{"B"}, OwnIntakeTrial: &aiworkbench.OwnIntakeTrial{
+	parent.config.CurrentTextPolicies = &proposalPolicyReader{organization: "B", policy: governed.RoutePolicy{
+		Profile: aicapability.ModelProfile{ConnectionID: profile.ConnectionID, ProviderID: "openai", AdapterKind: "openai-compatible",
+			BillingMode: aicapability.ModelUsageOnly, AdapterPolicyVersion: governed.OpenAIMiniTextAdapterPolicy, UsageMappingVersion: "openai-text-v1"},
+		AdmittedCredentialVersion: profile.CredentialVersion, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest,
+	}}
+	parent.config.ChannelCredentials = selectionChannelSecrets{credential.Secret{Metadata: metadata, APIKey: syntheticKey}}
+	production := &AIWorkbenchDependencies{DB: fixture.ownerDB, ChatImages: private, AllowedOrganizationIDs: []string{"B"}, OwnProductAnalysis: &aiworkbench.OwnProductAnalysis{
 		Organization: "B", Connection: profile.ConnectionID, Credential: profile.CredentialVersion}}
-	require.NoError(t, chat.installOwnedIntakeTrial(fixture.ctx, rootRuntime, production, media.ReadOwnIntake))
-	require.NotNil(t, rootRuntime.ownIntakeTrial, "the main catalog uses the root while Chat uses the content runtime")
-	require.Nil(t, parent.ownIntakeTrial)
-	chat.proposals, parent.config = nil, originalConfig
-	wrong := *only
-	wrong.organization = "foreign"
-	require.Error(t, chat.installIntakeProposal(&wrong, media.ReadOwnIntake))
+	require.Error(t, chat.installOwnProductAnalysis(fixture.ctx, rootRuntime, production, media.ReadOwnIntake))
+	require.Nil(t, rootRuntime.ownProductAnalysis)
 	require.Nil(t, chat.proposals)
-	require.NoError(t, chat.installIntakeProposal(only, media.ReadOwnIntake))
-	require.NotNil(t, chat.proposals)
-	runner.runtime = chat.proposals.runner
-	chat.proposals.runner = runner
-	chat.proposals.organization = "other"
+	parent.config.ContentImageConfigurationOnly = true
+	production.ChatImages = nil
+	require.Error(t, chat.installOwnProductAnalysis(fixture.ctx, rootRuntime, production, media.ReadOwnIntake))
+	require.Nil(t, chat.proposals)
+	require.NotNil(t, chat.ownIntake)
+	production.ChatImages = private
+	require.NoError(t, chat.installOwnProductAnalysis(fixture.ctx, rootRuntime, production, media.ReadOwnIntake))
+	app := chat.proposals.runner.(*ownIntakeApplication)
+	require.IsType(t, (*http.Transport)(nil), app.executor.BaseTransport)
+	app.executor.BaseTransport = only.transport
+	require.NotNil(t, rootRuntime.ownProductAnalysis, "the main catalog uses the root while Chat uses the content runtime")
+	require.Nil(t, parent.ownProductAnalysis)
+
+	if proposalToDraftFixture(t) {
+		// Simulate the registered route's actual wire format, including optional scene advice.
+		route, err := rootRuntime.ownProductAnalysis.ReadPolicy(fixture.ctx, governed.RouteKey{OrganizationID: "B", Operation: aicapability.OperationOwnProductIntake})
+		require.NoError(t, err)
+		profile = route.ShapeProfile()
+	}
+	return mountedProposalFixture{runner: runner, profile: &profile, isolated: only}
+}
+
+func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titleToShopifyFixture, media productsourcing.SourceMedia, conversation, cardID string, call func(string, string, string, any, int) []byte, save ownIntakeInput, item *collection.OwnProduct) ownIntakeInput {
+	t.Helper()
+	path := workbenchChatBase + "/" + conversation + "/own-product-intakes/" + cardID
+
+	parent := chat.agent
+	originalConfig := parent.config
+	fixtureAI := mountProposalFixture(t, chat, fixture, media)
+	runner, profile, only := fixtureAI.runner, fixtureAI.profile, fixtureAI.isolated
+	private := only.private
+	objects := private.Objects.(*interruptedChatImageObjects)
+	var err error
+	var prepared ownIntakeView
+	require.NoError(t, json.Unmarshal(call("GET", path, "", nil, 200), &prepared))
+	require.NotNil(t, prepared.Draft)
+	require.True(t, prepared.Draft.Available)
+	require.False(t, prepared.Draft.CanAnalyze)
+	require.Zero(t, runner.sends)
 	read := func() ownIntakeView {
 		var v ownIntakeView
 		require.NoError(t, json.Unmarshal(call("GET", path, "", nil, 200), &v))
 		return v
 	}
-	require.Nil(t, read().Draft)
-	chat.proposals.organization = "B"
-	require.NotNil(t, read().Draft)
+	if !proposalToDraftFixture(t) {
+		chat.proposals, parent.config = nil, originalConfig
+		wrong := *only
+		wrong.organization = "foreign"
+		require.Error(t, chat.installIntakeProposal(&wrong, media.ReadOwnIntake))
+		require.Nil(t, chat.proposals)
+		require.NoError(t, chat.installIntakeProposal(only, media.ReadOwnIntake))
+		require.NotNil(t, chat.proposals)
+		runner.runtime = chat.proposals.runner
+		chat.proposals.runner = runner
+		chat.proposals.organization = "other"
+		require.Nil(t, read().Draft)
+		chat.proposals.organization = "B"
+		require.NotNil(t, read().Draft)
+	}
 	var screenshot bytes.Buffer
 	require.NoError(t, png.Encode(&screenshot, image.NewRGBA(image.Rect(0, 0, 7, 7))))
 	photos := save.Images
@@ -181,6 +283,65 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		require.NoError(t, json.Unmarshal(result, &v))
 		require.NotNil(t, v.Draft)
 		return v.Draft
+	}
+	if proposalToDraftFixture(t) {
+		require.True(t, chat.proposals.structured)
+		form.Title, form.Common = "", form.Images
+		form.Single = editorRow{ID: uuid.NewString(), Images: []string{}, Attributes: map[string]string{}}
+		cmd.Form, err = json.Marshal(form)
+		require.NoError(t, err)
+		start := post(uuid.NewString(), cmd, 200)
+		require.True(t, start.Available)
+		require.True(t, start.CanAnalyze)
+		key := uuid.NewString()
+		claim := proposalCommand{Kind: "claim", Expected: start.Revision, Protocol: aiworkbench.OwnProposalV2}
+		require.Zero(t, runner.sends)
+		v := post(key, claim, 200)
+		require.NotNil(t, v.Proposal)
+		require.Equal(t, v, post(key, claim, 200))
+		var usage int64
+		require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM ai_invocations WHERE invocation_id=? AND billing_mode='usage_only' AND total_tokens=153", v.Proposal.Invocation).Scan(&usage).Error)
+		require.EqualValues(t, 1, usage)
+		p := v.Proposal.Result
+		require.NotNil(t, p.Title)
+		require.NotNil(t, p.Description)
+		form.Title, form.Description = p.Title.Value, p.Description.Value
+		form.Images = []string{photos[2].URL, photos[0].URL, photos[1].URL}
+		form.Common, form.Single.Images = form.Images[:2], form.Images[2:]
+		raw, err = json.Marshal(form)
+		require.NoError(t, err)
+		item.Title, item.Description, item.Images = form.Title, form.Description, form.Common
+		r := &item.Variants[0]
+		r.Title, r.SourceID, r.Images, r.Attributes = form.Title, form.Single.ID, form.Single.Images, form.Single.Attributes
+		save.Command, err = json.Marshal(collection.Mutation{Action: "create_product", Product: item})
+		require.NoError(t, err)
+		save.Images = []collection.OwnIntakeImage{photos[2], photos[0], photos[1]}
+		preview := func(expected int64, store string, product ownIntakeInput, status int) []byte {
+			return call("POST", path+"/shopify-preview", uuid.NewString(), map[string]any{"expected": expected, "storeId": store, "product": product}, status)
+		}
+		store := fixture.shop.binding.StoreID
+		preview(v.Revision-1, store, save, 409)
+		preview(v.Revision, uuid.NewString(), save, 404)
+		foreign := save
+		foreign.Images = append([]collection.OwnIntakeImage(nil), save.Images...)
+		foreign.Images[0].Hash = strings.Repeat("0", 64)
+		preview(v.Revision, store, foreign, 400)
+		first := preview(v.Revision, store, save, 200)
+		require.JSONEq(t, string(first), string(preview(v.Revision, store, save, 200)))
+		require.Equal(t, v, read().Draft)
+		require.Zero(t, fixture.shop.drafts)
+		selected := []string{"title", "description", "photos", "variants"}
+		accepted := post(uuid.NewString(), proposalCommand{Kind: "adopt", Input: cmd.Input, Expected: v.Revision, Form: raw, Select: &proposalSelection{Digest: v.Proposal.Digest, Fields: selected}}, 200)
+		require.ElementsMatch(t, selected, accepted.Adopted)
+		require.Equal(t, accepted, read().Draft)
+		// Supply only the commercial data after reviewing the copy and the photo roles.
+		form.Single.SKU, form.Single.Price, form.Single.Currency, form.Single.Stock = "TRAY-01", "9.90", "USD", "100"
+		raw, err = json.Marshal(form)
+		require.NoError(t, err)
+		save.DraftRevision = post(uuid.NewString(), proposalCommand{Kind: "edit", Expected: accepted.Revision, Input: cmd.Input, Form: raw, Save: &save}, 200).Revision
+		require.Equal(t, 1, runner.sends)
+		require.Zero(t, fixture.shop.drafts)
+		return save
 	}
 	id := uuid.NewString()
 	capacity := private.Capacity
@@ -313,7 +474,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 
 	// Simulate the version switch after a terminal v1 failure on an existing card.
 	chat.proposals.structured = true
-	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputBound
+	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputGallery
 	if strings.Contains(t.Name(), "/frozen-output/") {
 		profile.OutputSchemaVersion = aicapability.IntakeProposalOutputV2
 	}
@@ -422,6 +583,19 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.NotEmpty(t, saved.ItemID)
 	require.NotEqual(t, actual.ItemID, saved.ItemID)
 	require.Equal(t, form.Title, saved.Title)
+	if !historical {
+		require.NotNil(t, saved.Scene)
+		require.NotNil(t, saved.Scene.Gallery)
+		require.Len(t, saved.Scene.Gallery.Shots, 6)
+		require.Equal(t, form.Common, saved.Scene.Gallery.Originals)
+		require.Equal(t, "recommend", saved.Scene.Gallery.Shots[1].Decision)
+		require.Equal(t, cmd.Input.Photos[0].URL, saved.Scene.Image)
+		require.NotEmpty(t, saved.Scene.PublicationID)
+		runner.hide = true
+		require.Nil(t, read().Scene)
+		runner.hide = false
+		require.Equal(t, saved.Scene, read().Scene)
+	}
 	call("POST", path, newSaveKey, save, 200)
 	require.Equal(t, saved.ItemID, read().ItemID)
 	post(uuid.NewString(), retry, 409)
@@ -548,4 +722,5 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Equal(t, before, runner.sends)
 	require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM saas_organization_resource_reservations").Scan(&count).Error)
 	require.Zero(t, count)
+	return save
 }

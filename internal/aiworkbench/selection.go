@@ -7,6 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"strconv"
+	"strings"
 )
 
 const TitleTaskKind = "product.title.optimize"
@@ -35,6 +36,7 @@ func (s TaskSelection) Valid() bool {
 }
 
 const DirectContentVersion = "saved-product-content-v1"
+const DirectTitleVersion = "saved-product-title-v2"
 
 // DirectSelection applies the explicit user count while preserving the original
 // public TaskSelection, which carries no execution-only constraints.
@@ -56,14 +58,35 @@ func (w WorkScope) DirectSelection() (reviewproposal.ContentSelection, bool) {
 // branch of a message command. The proposal must still be matched by its owner.
 func (c PlanningCommand) DirectContentAccepted() bool {
 	_, valid := c.WorkScope.DirectSelection()
-	return valid && c.WorkScope.DirectContentVersion == DirectContentVersion &&
+	return valid && c.validDirectHistory() &&
 		c.Operation == "chat_message_plan" && c.State == PlanningComplete && c.Mode == PlanReady &&
 		c.ScopeRef().Valid() && c.WorkScope.ProductTaskContext &&
-		c.SourceSequence != 0 && c.WorkScope.HistoryStartSequence == c.SourceSequence &&
+		c.SourceSequence != 0 &&
 		c.UserMessageID != "" && c.AssistantMessageID != "" && c.ProposalID != "" &&
 		len(c.RequestFingerprint) == 64 && len(c.TerminalDigest) == 64 && c.CommittedAt != nil &&
 		c.PlannerInvocationID == "" && c.InputHash == "" && len(c.ModelProfile) == 0 &&
 		c.StartedAt.IsZero() && c.Deadline.IsZero()
+}
+
+func (c PlanningCommand) validDirectHistory() bool {
+	if c.FrozenScope == nil {
+		return false
+	}
+	start := c.WorkScope.HistoryStartSequence
+	switch c.WorkScope.DirectContentVersion {
+	case DirectContentVersion:
+		return start == c.SourceSequence && c.FrozenScope.TitleHistoryDigest == ""
+	case DirectTitleVersion:
+		// DirectSelection already restricts acquisition to en-US title only.
+		f := c.FrozenScope
+		return c.WorkScope.TaskSelection.Subject.Kind == "acquisition" &&
+			f.Scope.Kind == "general" && !f.Scope.TrialQuoteOnly &&
+			(f.StoreChoice == nil || f.StoreChoice.Kind == "none") &&
+			len(f.TitleHistoryDigest) == 64 && start > 0 && start <= c.SourceSequence &&
+			(c.SourceSequence-start)%2 == 0 && c.SourceSequence-start < 50
+	default:
+		return false
+	}
 }
 
 func (c PlanningCommand) MatchesDirectContentProposal(p ExecutionProposal) bool {
@@ -100,7 +123,39 @@ func (m MessageInput) NativeDescriptionRequest() bool {
 		(m.BudgetVersion == "" || m.BudgetVersion == aicapability.AuthorizedTextBudgetVersion)
 }
 
+func (w WorkScope) OnlyPlainReply() bool {
+	return w.PlainReply == PlainReplyVersion && w.DirectContentVersion == "" && w.RequestedSellingPointsCount == 0 &&
+		!w.ProductTaskContext && w.HistoryStartSequence == 0 && !w.ShortDescriptionPilot && w.ChatImages == nil &&
+		w.TextSkill == nil && w.OperationID == "" && w.TargetPlatform == "" && w.TaskSelection == nil && w.TemplateID == "" &&
+		w.TemplateRevision == "" && w.KnowledgeBaseID == "" && w.StoreChoice == nil
+}
+
+func (c PlanningCommand) PlainReplyCommand() bool {
+	w := c.WorkScope
+	switch w.PlainReply {
+	case OriginalPlainReplyVersion:
+		if w.HistoryStartSequence != 0 {
+			return false
+		}
+		w.PlainReply = PlainReplyVersion
+	case PlainReplyVersion:
+		if w.HistoryStartSequence == 0 || w.HistoryStartSequence > c.SourceSequence {
+			return false
+		}
+		w.HistoryStartSequence = 0
+	default:
+		return false
+	}
+	return w.OnlyPlainReply() && c.ScopeRef().Valid() && c.FrozenScope.Scope.Kind == "general" &&
+		!c.FrozenScope.Scope.TrialQuoteOnly && c.FrozenScope.StoreChoice == nil && c.ProposalID == "" && c.SourceSequence > 0 &&
+		c.PlannerInvocationID != "" && c.UserMessageID != "" && (c.State != PlanningComplete || c.Mode == PlanClarify && c.AssistantMessageID != "")
+}
+
 func (m MessageInput) ValidSelection() bool {
+	if m.PlainReply != "" {
+		return m.WorkScope().OnlyPlainReply() && m.RequestedSellingPointsCount == nil && !m.PrepareProductContent && m.BudgetVersion == "" &&
+			m.RecentProductHistory == nil && !m.UseRecentProjectHistory && strings.TrimSpace(m.Content) != ""
+	}
 	if m.WantsDirectContent() {
 		_, valid := m.WorkScope().DirectSelection()
 		if !valid || m.TaskSelection.Subject.Kind != "own_product" || m.RecentProductHistory != nil || m.UseRecentProjectHistory ||

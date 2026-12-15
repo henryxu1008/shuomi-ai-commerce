@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS ai_workbench.commands (
     CONSTRAINT ai_workbench_command_shape CHECK ((operation = 'conversation_create' AND state = 'COMPLETE'
             AND user_message_id IS NULL AND planner_invocation_id IS NULL)
         OR ((operation = 'chat_message_plan' AND state = 'COMPLETE' AND mode = 'READY'
-            AND work_scope->>'direct_content_version' = 'saved-product-content-v1'
+            AND work_scope->>'direct_content_version' IN ('saved-product-content-v1','saved-product-title-v2')
             AND frozen_scope IS NOT NULL AND scope_digest IS NOT NULL AND member_id IS NOT NULL
             AND user_message_id IS NOT NULL AND source_sequence IS NOT NULL AND assistant_message_id IS NOT NULL
             AND proposal_id IS NOT NULL AND terminal_digest IS NOT NULL AND committed_at IS NOT NULL

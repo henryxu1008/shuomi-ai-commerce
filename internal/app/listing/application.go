@@ -188,6 +188,28 @@ func (a *Application) queryRules(ctx context.Context, in record.TargetInput, ini
 	if err != nil {
 		return TargetRules{}, err
 	}
+	result, err := a.readPlatformRules(ctx, scope, source, product, in, initial)
+	if err != nil {
+		return TargetRules{}, err
+	}
+	// A store binding does not authorize the retained product. Renew the source
+	// after the last platform read (including any local prefill).
+	fresh, err := a.Sources.Select(ctx, in.SourceID)
+	if err != nil {
+		return TargetRules{}, err
+	}
+	currentScope, currentSource, _, err := fresh.Read(ctx)
+	if err != nil || currentScope != scope || currentSource != source {
+		return TargetRules{}, preparation.ErrForbidden
+	}
+	current, err := a.Authorization.Authorize(ctx, preparation.PermissionRead)
+	if err != nil || current != scope || ctx.Err() != nil {
+		return TargetRules{}, preparation.ErrForbidden
+	}
+	return result, nil
+}
+
+func (a *Application) readPlatformRules(ctx context.Context, scope collection.Scope, source preparation.SourceItem, product catalog.PublishedSnapshot, in record.TargetInput, initial *shopify.InitialInventoryInput) (TargetRules, error) {
 	if in.Shopify != nil {
 		if !record.IsShopifyRulesQuery(in) || a.TargetMerchants == nil {
 			return TargetRules{}, record.ErrInvalid
@@ -283,14 +305,6 @@ func (a *Application) queryRules(ctx context.Context, in record.TargetInput, ini
 			}
 			result = TargetRules{Merchant: merchant, TikTok: &rules}
 		}
-		current, _, _, err := selected.Read(ctx)
-		if err != nil || current != scope {
-			return TargetRules{}, preparation.ErrForbidden
-		}
-		current, e := a.Authorization.Authorize(ctx, preparation.PermissionRead)
-		if e != nil || current != scope || ctx.Err() != nil {
-			return TargetRules{}, preparation.ErrForbidden
-		}
 		return result, nil
 	}
 	if in.TemuRules != nil {
@@ -300,20 +314,6 @@ func (a *Application) queryRules(ctx context.Context, in record.TargetInput, ini
 		merchant, rules, err := a.TemuRules.ReadTemuTargetRules(ctx, scope, in.StoreID, *in.TemuRules)
 		if err != nil {
 			return TargetRules{}, err
-		}
-		// Renew source authority after bounded official reads. Store metadata
-		// alone cannot authorize reading this private retained source.
-		fresh, err := a.Sources.Select(ctx, in.SourceID)
-		if err != nil {
-			return TargetRules{}, err
-		}
-		currentScope, currentSource, _, err := fresh.Read(ctx)
-		if err != nil || currentScope != scope || currentSource != source {
-			return TargetRules{}, preparation.ErrForbidden
-		}
-		current, err := a.Authorization.Authorize(ctx, preparation.PermissionRead)
-		if err != nil || current != scope || ctx.Err() != nil {
-			return TargetRules{}, preparation.ErrForbidden
 		}
 		return TargetRules{Merchant: merchant, Temu: &rules}, nil
 	}

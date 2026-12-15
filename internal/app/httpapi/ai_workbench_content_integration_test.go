@@ -120,7 +120,12 @@ func TestChatContentTasksUseOriginalOwnersForMultipleSources(t *testing.T) {
 
 const miniAllocationFixtureGoal = "Prepare a title from the saved Mini allocation facts"
 
+const miniDescriptionGoal = "Prepare a description from the saved Mini allocation facts"
+
 func TestOfficialMiniWorkbenchUsesRemainingTextBudget(t *testing.T) {
+	t.Run("enterprise description", func(t *testing.T) {
+		testProductAgentOwners(t, "full runtime content flow chat managed-mini mini budget allocation")
+	})
 	t.Run("platform", func(t *testing.T) {
 		testProductAgentOwners(t, "full runtime content flow chat platform-mini mini budget allocation")
 	})
@@ -164,8 +169,10 @@ func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
 type productContentHTTPFixture struct {
-	transport func(*testing.T, *atomic.Int32) http.RoundTripper
-	exercise  func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
+	plainReply   bool
+	titleHistory *titleHistoryFixture
+	transport    func(*testing.T, *atomic.Int32) http.RoundTripper
+	exercise     func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
 }
 
 func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture, testStoreBudget, standaloneSkillBudget, chatImageBudgetFixture bool, contentFixture *productContentHTTPFixture) {
@@ -470,7 +477,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		binding := acquireDualTenantTitleProduct(t, ctx, f, a, configuration)
 		secondTenantBinding = &binding
 	}
-	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
+	plainOrg := ""
+	if contentFixture != nil && contentFixture.plainReply {
+		plainOrg = "B"
+		chatTurns = false
+		intentPolicies = nil
+		routePolicies = nil
+		runStoreRoute = false
+	}
+	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, PlainReplyOrganizationID: plainOrg, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
 	if qwenDaily && !sharedPlanning && !usesDualTenantPlatformTextFixture(t) {
@@ -553,11 +568,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		checkPendingLegacyAcquisitionTitleAtNativeCutover(t, actor, f.owner, app, server, operationID, calls, planningCalls)
 		return
 	}
+	if contentFixture != nil && (secondTenantBinding != nil || contentFixture.plainReply) {
+		contentFixture.exercise(t, ctx, f, app, server, collections, calls, planningCalls)
+		return
+	}
 	if secondTenantBinding != nil {
-		if contentFixture != nil {
-			contentFixture.exercise(t, ctx, f, app, server, collections, calls, planningCalls)
-			return
-		}
 		if isSharedSellingPointsAcceptance(t) {
 			exerciseSharedSellingPointsFixture(t, ctx, f, app, server, collections, binding, calls, planningCalls)
 			return
@@ -574,6 +589,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return
 	}
 	if a.config.nativeTitle != nil {
+		if contentFixture != nil && contentFixture.titleHistory != nil {
+			contentFixture.titleHistory.exercise(t, actor, f, app, server, binding, calls, planningCalls)
+			return
+		}
 		testNativeTitleConfirmationThroughOwners(t, actor, f.owner, f.grants, app, a, server, call, binding, calls)
 		return
 	}
@@ -1006,13 +1025,18 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID},
 			Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
 		}
+		goal := miniAllocationFixtureGoal
+		if strings.HasSuffix(t.Name(), "/enterprise_description") {
+			goal = miniDescriptionGoal
+			title.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}
+		}
 		plan := func() (string, string, aicapability.InvocationRecord) {
 			t.Helper()
 			var created struct{ Conversation aiworkbench.Conversation }
 			createBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), json.RawMessage(createBody), 200), &created))
 			path, key := workbenchChatBase+"/"+created.Conversation.ID, uuid.NewString()
-			message := workbenchMessageBody{Content: miniAllocationFixtureGoal, TaskSelection: &title, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
+			message := workbenchMessageBody{Content: goal, TaskSelection: &title, BudgetVersion: aicapability.AuthorizedTextBudgetVersion}
 			var result struct{ ProposalID string }
 			raw := call("POST", path+"/messages", key, message, 200)
 			require.NoError(t, json.Unmarshal(raw, &result))
@@ -1047,6 +1071,31 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		call("POST", confirm, key, nil, 200)
 		require.EqualValues(t, 2, calls.Load())
 
+		if goal == miniDescriptionGoal {
+			require.True(t, ownedRuntime)
+			require.False(t, run.Run.State.Request.RuntimeVersion.UsesNativeContentADK())
+			var reviewed struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+stored.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
+			p, err := app.store.GetProposal(actor, owner, proposal)
+			require.NoError(t, err)
+			require.True(t, p.ContentSelection.DescriptionOnly())
+			check := func() {
+				t.Helper()
+				var page struct{ ContentReviewLinks []chatContentReviewLink }
+				require.NoError(t, json.Unmarshal(call("GET", path, "", nil, 200), &page))
+				require.Equal(t, []chatContentReviewLink{{AssistantMessageID: p.AssistantMessageID, ProposalID: proposal, TaskID: stored.ID, ReviewID: reviewed.Task.ReviewID}}, page.ContentReviewLinks)
+			}
+			check()
+			candidate := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
+			accepted := titleDecision(t, server, candidate, "accept", "admin", "", 200)
+			applied := titleApply(t, server, accepted, uuid.NewString(), 200)
+			require.NotNil(t, applied.Receipt)
+			check()
+			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
+			require.EqualValues(t, 1, sharedPlannerCalls.Load())
+			require.EqualValues(t, 2, calls.Load())
+			return
+		}
 		baseline := a.config.Limits
 		a.config.Limits.Tokens = full.MaximumPromptTokens + 80
 		_, _, smaller := plan()

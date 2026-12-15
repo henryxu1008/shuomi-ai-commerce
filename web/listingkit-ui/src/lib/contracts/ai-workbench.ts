@@ -1,3 +1,4 @@
+import { imageSetTemplateSchema } from "./image-set-configuration";
 import { deliverySourceSchema } from "./image-delivery";
 import { z } from "zod";
 import {productContentPurpose} from "./model-route-pricing";
@@ -5,7 +6,7 @@ import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
 import {sameContentSelection,contentSelectionSchema} from "./content-selection";
-import {collectionCommandSchema,collectionVersion,mediaImageSchema} from "./product-collection";
+import {collectionCommandSchema,collectionVersion} from "./product-collection";
 import {messageDeliveryView,chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
 import {messageListingStage,messageListingView} from "./chat-message-listing";
 import { isAcquisitionUUID } from "./product-acquisition";
@@ -14,19 +15,41 @@ import {executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema,titlePolicy
 
 const id = z.string().refine(isAcquisitionUUID);
 export const maximumOwnIntakeWire = 2359296;
+import {shopifyUploadConfirmation,stockLocation,stockHash} from "./shopify-model";
 import {draftView, ownIntakeImage, proposalAction} from "./own-proposal";
 export const ownIntakeBody = z.strictObject({
   command: collectionCommandSchema.refine(command=>command.action==="create_product"),
   images: z.array(ownIntakeImage).min(1).max(1024),
   draftRevision:z.int().positive().optional(),
 });
+export const ownShopifyPreviewBody = z.strictObject({storeId:id,expected:z.int().positive(),locationHash:stockHash.optional(),product:ownIntakeBody.omit({draftRevision:true})});
+const ownShopifyPreview = z.strictObject({messageId:id,revision:z.int().positive(),storeId:id,storeVersion:z.int().positive(),draft:shopifyUploadConfirmation,
+  inventory:z.strictObject({
+    state:z.enum(["ready","choose","changed","empty","unavailable","incomplete","invalid"]),
+    locations:z.array(stockLocation.extend({hash:stockHash})).max(400).optional(),
+  }).optional(),
+}).refine(value=>{
+  const stock=value.draft.initialInventory;
+  if(value.inventory?.state!=="ready")return !stock&&!value.draft.initialInventoryHash;
+  return !!stock&&!!value.draft.initialInventoryHash&&value.inventory.locations?.some(l=>l.id===stock.location.id&&
+    l.name===stock.location.name&&l.city===stock.location.city&&l.country===stock.location.country);
+});
+export type OwnShopifyPreview=z.infer<typeof ownShopifyPreview>;
 export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
 export const proposalBody=proposalAction.extend({save:ownIntakeBody.optional()});
+const savedGallery=z.strictObject({conversationId:z.uuid(),messageId:z.uuid(),
+ key:z.uuid(),image:imageSetTemplateSchema,originals:z.array(ownIntakeImage.shape.url).min(1),
+ remainingKey:z.uuid(),remainingAction:z.uuid(),
+ shots:z.array(z.strictObject({purpose:z.string(),decision:z.enum(["covered","recommend","photograph","unnecessary","unsure"]),
+ value:z.string().min(1),image:ownIntakeImage.shape.url.optional()})).length(6),
+});
+const savedScene=z.strictObject({gallery:savedGallery.optional(),manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
+export type SavedScene=z.infer<typeof savedScene>;
 const ownIntakeView = z.discriminatedUnion("state",[
   z.strictObject({state:z.literal("draft_unavailable"),messageId:id}),
   z.strictObject({state:z.literal("editing"),messageId:id,draft:draftView.optional()}),
   z.strictObject({state:z.literal("pending"),messageId:id,key:id}),
-  z.strictObject({state:z.literal("saved"),messageId:id,itemId:id,title:z.string().optional()}),
+  z.strictObject({state:z.literal("saved"),messageId:id,itemId:id,title:z.string().optional(),scene:savedScene.optional()}),
   z.strictObject({state:z.literal("recheck"),messageId:id}),
 ]);
 const aiTaskSubject = z.strictObject({kind:z.enum(["own_product","acquisition"]),id,catalogVersion:collectionVersion,publicationId:z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)});
@@ -57,7 +80,7 @@ const message = z.object({
   textSkillVersion: z.number().int().positive().optional(),
   imageCount: z.number().int().min(1).max(4).optional(),
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
-  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),
+  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),
 }).superRefine((m,ctx)=>{if((m.kind==="AGENT_SKILL_REF")!==(!!m.turnKey)||m.kind==="AGENT_SKILL_REF"&&(m.Author!=="ASSISTANT"||m.Content!=="技能草稿"))ctx.addIssue({code:"custom",message:"Invalid skill reference"});if(m.kind==="STORE_OVERVIEW_REF"){if(m.Author!=="ASSISTANT"||m.Content!=="店铺概况"||!m.storeQueryStatus||Boolean(m.currentStoreOverview)===Boolean(m.storeOverviewUnavailable))ctx.addIssue({code:"custom",message:"Invalid store reference"});}else if(m.storeQueryStatus||m.currentStoreOverview||m.storeOverviewUnavailable)ctx.addIssue({code:"custom",message:"Unexpected store projection"});});
 const proposal = z.object({
   estimatedMicropoints: positiveMicropoints.optional(), maximumMicropoints: positiveMicropoints.optional(),
@@ -184,7 +207,10 @@ const aiBusinessMessageBody=z.union([aiTitleMessageBody,aiContentMessageBody]).r
 const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.shape.content, taskSelection: aiTaskSelection, shortDescriptionPilot: z.literal(true)})
   .refine(({taskSelection: {subject, parameters}}) => subject.kind === "own_product" && parameters.description &&
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
-export const aiMessageBody=z.union([aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef}),aiShortDescriptionPilotBody]);
+// V1 is retained only for reading a pending receipt. New sends always use v2.
+const plainReplyVersion = z.enum(["chat-plain-reply-v1","chat-plain-reply-v2"]);
+const aiPlainReplyBody = z.strictObject({content:aiTitleMessageBody.shape.content.refine(value=>Boolean(value.trim())),plainReply:plainReplyVersion});
+export const aiMessageBody=z.union([aiPlainReplyBody,aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef}),aiShortDescriptionPilotBody]);
 export const aiStoreRouteBody=z.strictObject({content:aiTitleMessageBody.shape.content});
 export const aiStoreOverviewBody=z.strictObject({status:z.enum(["ALL_NON_DELETED","ACTIVE"])});
 export const aiMetadataBody = z.strictObject({ title: z.string().max(256).optional(), favorite: z.boolean().optional(), archived: z.boolean().optional() });
@@ -274,12 +300,12 @@ const projectPlanJob=z.strictObject({
  id,requirement:z.string().min(1).max(8192),state:z.enum(["PROCESSING","COMPLETE","NOT_SENT","INPUT_LIMIT","INVALID","UNKNOWN"]),draft:projectPlanDraft.optional(),
 }).refine(value=>(value.state==="COMPLETE")===Boolean(value.draft));
 export type ProjectPlanJob=z.infer<typeof projectPlanJob>;
-export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" |
+export type AIWorkbenchRoute = "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" | "listing-recheck" | "message-listing-confirm-content-main" |
   "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
-  "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" |
+  "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" | "own-intake-shopify-preview" |
   "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
-  "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
+  "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
   "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-start" |
   "skill-authoring-validate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
@@ -321,6 +347,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if(path.length===5&&method==="GET"&&isProjectPlanRequestKey(path[4]??""))return "project-plan-read";
       return null;
     }
+    if(path[3]==="plain-replies" && path.length===5 && isAcquisitionUUID(path[4]??"") && method==="GET")return "plain-reply-read";
     if(path[3]==="turns"){
       if(path.length===4&&method==="POST")return "chat-turn-submit";
       if(!isAcquisitionUUID(path[4]??""))return null;
@@ -341,16 +368,19 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       return null;
     }
     if (path.length === 4 && path[3] === "listing") return method === "GET" ? "listing-reference-read" : method === "PATCH" ? "listing-reference-save" : null;
+    if (path.length === 5 && path[3] === "listing" && path[4] === "recheck" && method === "POST") return "listing-recheck";
     if (path[3] === "own-product-intakes") {
       if (path.length === 4 && method === "POST") return "own-intake-open";
       if (!isAcquisitionUUID(path[4] ?? "")) return null;
       if (path.length === 5) return method === "GET" ? "own-intake-read" : method === "POST" ? "own-intake-save" : null;
       if (path.length === 6 && path[5] === "proposal" && method === "POST") return "own-intake-proposal";
+      if (path.length === 6 && path[5] === "shopify-preview" && method === "POST") return "own-intake-shopify-preview";
       if (path.length === 6 && path[5] === "continue" && method === "POST") return "own-intake-continue";
       return null;
     }
     if (path[3] === "listing" && path[4] === "messages" && isAcquisitionUUID(path[5] ?? "")) {
       if (path.length === 6) return method === "GET" ? "message-listing-read" : method === "POST" ? "message-listing-bind" : null;
+      if (path.length === 7 && method === "POST" && path[6] === "confirm-content-main") return "message-listing-confirm-content-main";
       if (path.length === 7 && method === "POST" && path[6] === "target-check") return "message-listing-target-check";
       if (path.length === 7 && method === "POST" && path[6] === "target") return "message-listing-target-save";
       if(path.length===7&&method==="POST"&&path[6]==="delivery-check")return "message-listing-delivery";
@@ -409,7 +439,7 @@ export const aiResponseSchemas = {
  "subject-read":z.strictObject({subject:aiTaskSubject,productKey:z.string().min(1).max(128)}),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
-    "conversation-read": z.object({ conversation, messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
+    "conversation-read": z.object({ conversation, plainReplyAvailable:z.boolean().optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
       contentReviewLinks: z.array(z.strictObject({assistantMessageId:id,proposalId:id,taskId:id,reviewId:id})).max(50).optional(),
       latestFailure: z.strictObject({messageId: id, feedback: textFailureFeedback}).optional(),
       directProductContentPurposes: z.array(productContentPurpose).min(1).max(5).optional(),
@@ -426,10 +456,13 @@ export const aiResponseSchemas = {
     "conversation-metadata": z.object({ conversation }),
     "listing-reference-read": chatListingReferenceVersion,
     "listing-reference-save": chatListingReferenceVersion,
+    "listing-recheck": z.strictObject({messageId:z.uuid()}),
+    "message-listing-confirm-content-main": messageListingView,
     "message-listing-read": messageListingView,
     "own-intake-open": ownIntakeView,
     "own-intake-read": ownIntakeView,
     "own-intake-proposal":ownIntakeView,
+    "own-intake-shopify-preview":ownShopifyPreview,
     "own-intake-save": ownIntakeView,
     "own-intake-continue": ownIntakeView,
     "message-listing-bind": messageListingView,
@@ -444,7 +477,8 @@ export const aiResponseSchemas = {
     "image-question-submit": z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),
       userMessageId:id, sourceSequence:z.number().int().positive(), assistantMessageId:z.string()}),
     "image-question-attachment": z.never(),
-    message: z.object({ state: z.enum(["READY_TO_DISPATCH", "COMPLETE", "FAILED_BEFORE_DISPATCH", "PLANNER_INVALID_OUTPUT", "PLANNER_UNKNOWN"]),
+    "plain-reply-read":z.strictObject({plainReply:plainReplyVersion,state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),userMessageId:id,sourceSequence:z.number().int().positive(),assistantMessageId:z.union([id,z.literal("")])}),
+    message: z.object({ plainReply:plainReplyVersion.optional(), state: z.enum(["READY_TO_DISPATCH", "COMPLETE", "FAILED_BEFORE_DISPATCH", "PLANNER_INVALID_OUTPUT", "PLANNER_UNKNOWN"]),
       userMessageId: id.optional(), sourceSequence: z.number().int().positive().optional(), assistantMessageId: z.string().optional(), proposalId: z.string().optional(), proposal: proposal.optional(),scopeUnavailable:z.boolean().optional(),
       failureFeedback: textFailureFeedback.optional(), estimatedUsage: estimatedUsage.optional() }),
     "store-route":z.object({state:z.enum(["COMPLETE","ROUTING_RESULT_LOST","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT"])}),

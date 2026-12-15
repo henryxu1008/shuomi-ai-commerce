@@ -101,8 +101,9 @@ func TestInventoryLocationAndDraftBoundOnce(t *testing.T) {
 				case strings.Contains(q.Query, "locations("):
 					calls++
 					require.Contains(t, q.Query, "includeLegacy:false")
+					require.Contains(t, q.Query, "primary: location")
 					if calls == 1 || scenario == "repeat cursor" {
-						return fixtureResponse(200, `{"data":{"locations":{"pageInfo":{"hasNextPage":true,"endCursor":"next"},"nodes":[]}}}`), nil
+						return fixtureResponse(200, `{"data":{"locations":{"pageInfo":{"hasNextPage":true,"endCursor":"next"},"nodes":[]},"primary":{"id":"gid://shopify/Location/17"}}}`), nil
 					}
 					require.Equal(t, "next", q.Variables["after"])
 					body := node
@@ -118,7 +119,7 @@ func TestInventoryLocationAndDraftBoundOnce(t *testing.T) {
 					case "duplicate":
 						body += "," + node
 					}
-					return fixtureResponse(200, `{"data":{"locations":{"pageInfo":{"hasNextPage":false},"nodes":[`+body+`]}}}`), nil
+					return fixtureResponse(200, `{"data":{"locations":{"pageInfo":{"hasNextPage":false},"nodes":[`+body+`]},"primary":{"id":"gid://shopify/Location/17"}}}`), nil
 				case strings.Contains(q.Query, "location(id:"):
 					body := node
 					if scenario == "moved" {
@@ -136,7 +137,7 @@ func TestInventoryLocationAndDraftBoundOnce(t *testing.T) {
 					return nil, nil
 				}
 			})})
-			locations, err := admin.InitialInventoryLocations(ctx, productInstallation(), "fixture-token")
+			locations, primary, err := admin.InitialInventoryLocations(ctx, productInstallation(), "fixture-token")
 			if scenario != "ok" && scenario != "moved" {
 				require.Empty(t, locations)
 				require.Zero(t, creates)
@@ -144,6 +145,7 @@ func TestInventoryLocationAndDraftBoundOnce(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Len(t, locations, 1)
+			require.Equal(t, locationA, primary)
 			w, err := admin.VerifyInitialDraftWrite(ctx, productInstallation(), "fixture-token", locations[0])
 			if scenario == "moved" {
 				require.Error(t, err)

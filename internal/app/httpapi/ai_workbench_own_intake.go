@@ -5,14 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
 )
 
 var errOwnIntakeInputRejected = errors.New("workbench own product input rejected before save")
@@ -23,7 +28,43 @@ type ownIntakeInput struct {
 	Images        []collection.OwnIntakeImage `json:"images"`
 }
 
+type homeScene struct {
+	Key   string                   `json:"key"`
+	Image *agentconfig.SetTemplate `json:"image"`
+}
+
+type savedShot struct {
+	Purpose  string `json:"purpose"`
+	Decision string `json:"decision"`
+	Value    string `json:"value"`
+	Image    string `json:"image,omitempty"`
+}
+type savedGallery struct {
+	ConversationID string `json:"conversationId"`
+	MessageID      string `json:"messageId"`
+	homeScene
+	Originals       []string    `json:"originals"`
+	Shots           []savedShot `json:"shots"`
+	RemainingKey    string      `json:"remainingKey"`
+	RemainingAction string      `json:"remainingAction"`
+}
+type savedScene struct {
+	Gallery       *savedGallery `json:"gallery,omitempty"`
+	Home          homeScene     `json:"home"`
+	Manual        bool          `json:"manual,omitempty"`
+	TransferKey   string        `json:"transferKey"`
+	PlanKey       string        `json:"planKey"`
+	ConfirmKey    string        `json:"confirmKey"`
+	ApprovalKey   string        `json:"approvalKey"`
+	Value         string        `json:"value"`
+	Image         string        `json:"image"`
+	PublicationID string        `json:"publicationId"`
+	Version       uint64        `json:"version,string"`
+}
 type ownIntakeView struct {
+	Scene  *savedScene `json:"scene,omitempty"`
+	source collection.Source
+
 	Draft     *proposalView `json:"draft,omitempty"`
 	State     string        `json:"state"`
 	MessageID string        `json:"messageId"`
@@ -71,6 +112,16 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 		writeAIWorkbenchError(c, aiworkbench.ErrConversationArchived)
 		return
 	}
+	if action == "own-intake-shopify-preview" {
+		card := workstore.OwnDraftCard{Scope: scope, Conversation: conversationID, Message: message, Member: identity.EffectiveMemberID}
+		preview, e := a.previewOwnShopify(c, ctx, card)
+		if e != nil {
+			writeAIWorkbenchError(c, messageListingError(e))
+			return
+		}
+		workbenchReply(c, http.StatusOK, preview)
+		return
+	}
 	view, err := a.runOwnIntake(c, ctx, scope, conversationID, message, identity.EffectiveMemberID, action)
 	if errors.Is(err, errOwnIntakeInputRejected) {
 		workbenchReply(c, http.StatusBadRequest, gin.H{"code": "INVALID_REQUEST", "commandAccepted": false})
@@ -80,7 +131,75 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 		writeAIWorkbenchError(c, messageListingError(err))
 		return
 	}
+	if view.State == "saved" && !conversation.Archived {
+		card := workstore.OwnDraftCard{Scope: scope, Member: identity.EffectiveMemberID, Conversation: conversationID, Message: message}
+		view.Scene = a.savedSceneAdvice(ctx, card, view.source)
+	}
 	workbenchReply(c, http.StatusOK, view)
+}
+
+func (a *aiWorkbenchApplication) previewOwnShopify(c *gin.Context, ctx context.Context, card workstore.OwnDraftCard) (gin.H, error) {
+	if a.messageListings == nil || a.scopes.reader.Store == nil {
+		return nil, aiworkbench.ErrNotFound
+	}
+	for _, permission := range []string{authz.PermissionWorkbenchListingRead, authz.PermissionWorkbenchListingManage, authz.PermissionWorkbenchListingSubmit} {
+		checked, err := a.scopeIdentity(ctx, card.Scope, permission)
+		if err != nil {
+			return nil, err
+		}
+		ctx = checked
+	}
+	key, err := workbenchKey(c)
+	var in struct {
+		StoreID      string         `json:"storeId"`
+		Expected     int64          `json:"expected"`
+		Product      ownIntakeInput `json:"product"`
+		LocationHash string         `json:"locationHash,omitempty"`
+	}
+	if err != nil || workbenchJSONLimit(c, &in, workstore.MaxOwnIntakeBytes) != nil || !acquisitionHTTPUUID(in.StoreID) || in.Expected <= 0 || in.Product.DraftRevision != 0 || (in.LocationHash != "" && len(in.LocationHash) != 64) {
+		return nil, aiworkbench.ErrInvalid
+	}
+	d, err := a.store.OwnDraft(ctx, card)
+	if err != nil {
+		return nil, err
+	}
+	record, err := a.store.ReadOwnIntake(ctx, card.Scope, card.Conversation, card.Message, card.Member)
+	if err != nil {
+		return nil, err
+	}
+	if d.Request == "" || d.Revision != in.Expected || d.SaveHash != "" || record != nil {
+		return nil, aiworkbench.ErrProposalStale
+	}
+	copy, err := draftCopy(d)
+	if err != nil {
+		return nil, err
+	}
+	for _, image := range in.Product.Images {
+		if !slices.Contains(copy.Input.Photos, image) {
+			return nil, aiworkbench.ErrInvalid
+		}
+	}
+	command, err := collectionhttp.ParseMutation(in.Product.Command)
+	if err != nil || command.Product == nil {
+		return nil, aiworkbench.ErrInvalid
+	}
+	if _, err = a.ownIntake.PrepareOwnIntake(ctx, key, command, in.Product.Images); err != nil {
+		return nil, err
+	}
+	store, err := a.scopes.reader.Store(ctx, card.Scope, in.StoreID)
+	if err != nil || store.ID != in.StoreID || store.Platform != "shopify" || store.Version == 0 {
+		return nil, aiworkbench.ErrNotFound
+	}
+	owner := collection.Scope{OrganizationID: card.Scope.OrganizationID, ActorID: card.Scope.ActorID, MemberID: card.Member}
+	preview, err := a.messageListings.supply.PreviewOwnShopify(ctx, owner, in.StoreID, store.Version, card.Message, *command.Product, in.LocationHash)
+	if err != nil {
+		return nil, err
+	}
+	result := gin.H{"storeId": in.StoreID, "storeVersion": store.Version, "messageId": card.Message, "revision": d.Revision, "draft": preview.Draft}
+	if preview.Inventory != nil {
+		result["inventory"] = preview.Inventory
+	}
+	return result, nil
 }
 
 func (a *aiWorkbenchApplication) runOwnIntake(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, conversation, message, member, action string) (ownIntakeView, error) {
@@ -232,6 +351,7 @@ func (a *aiWorkbenchApplication) projectOwnIntake(ctx context.Context, message s
 		view.State, view.Key = "recheck", ""
 		return view, nil
 	}
+	view.source = proof.Item.Source
 	view.State, view.Key, view.ItemID, view.Title = "saved", "", proof.Item.ID, proof.Item.Title
 	return view, nil
 }
@@ -242,4 +362,160 @@ func (a *aiWorkbenchApplication) readOwnIntakeProof(ctx context.Context, record 
 		return collection.OwnCreateProof{}, err
 	}
 	return a.ownIntake.ReadOwnCreateProof(ctx, record.Key, command)
+}
+
+// Advice is optional. Lost evidence never hides the actual save receipt and
+// cannot turn a later edit, a private reference or an unselected photo into input.
+func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card workstore.OwnDraftCard, source collection.Source) *savedScene {
+	if source.Kind != "own" || source.PublicationID == "" || source.Version == 0 || !a.canPropose(ctx, card) {
+		return nil
+	}
+	d, err := a.store.OwnDraft(ctx, card)
+	if err != nil || d.Request == "" || d.SaveHash == "" {
+		return nil
+	}
+	record, err := a.store.ReadOwnIntake(ctx, card.Scope, card.Conversation, card.Message, card.Member)
+	if err != nil || record == nil || d.SaveHash != record.InputHash {
+		return nil
+	}
+	w, err := draftCopy(d)
+	if err != nil {
+		return nil
+	}
+	receipt, err := a.proposals.runner.ReadProposal(ctx, w.context(card, d))
+	if err != nil || receipt == nil {
+		return nil
+	}
+	scene := receipt.Result.Scene
+	command, images, err := ownIntakeCommand(*record)
+	if err != nil || command.Product == nil {
+		return nil
+	}
+	for _, image := range images {
+		if sceneReference(receipt.Result, image, w.Input.Photos, command.Product.Images) {
+			// All tabs resolve the same immutable save and one plan. IDs are
+			// lookup keys only. Each owner still checks scope and exact input.
+			key := func(action string) string {
+				data, _ := json.Marshal([]string{"shuomi/chat/scene/v1", card.Scope.OrganizationID, card.Scope.ActorID, card.Member, card.Conversation, card.Message, record.Key, source.PublicationID, action})
+				return uuid.NewSHA1(uuid.NameSpaceURL, data).String()
+			}
+			value := "用已保存的商品主图作参考。"
+			if scene != nil {
+				value = scene.Value
+			}
+			gallery := savedGalleryPlan(receipt.Result, images, w.Input.Photos, command.Product.Images, key)
+			if gallery != nil {
+				gallery.ConversationID = card.Conversation
+				gallery.MessageID = card.Message
+			}
+			if receipt.Result.Gallery != nil && gallery == nil {
+				return nil
+			}
+			return &savedScene{Gallery: gallery, Manual: scene == nil, Home: homeScene{Key: key(agentconfig.HomeScenePreset), Image: agentconfig.HomeSceneInput().Image}, Value: value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: key("prepare"), ConfirmKey: key("confirm"), ApprovalKey: key("approve")}
+		}
+	}
+	return nil
+}
+
+// A manual request starts from the original shared cover. A recommendation
+// stays bound to its precise photo, even if another photo is the cover.
+func sceneReference(p intake.Proposal, image collection.OwnIntakeImage, inputs []collection.OwnIntakeImage, gallery []string) bool {
+	if !slices.Contains(inputs, image) || !slices.Contains(gallery, image.URL) {
+		return false
+	}
+	if p.Scene != nil {
+		return p.Scene.ID == image.Hash
+	}
+	return gallery[0] == image.URL && slices.ContainsFunc(p.Photos, func(c intake.PhotoChoice) bool { return c.ID == image.Hash && c.Use == "common" })
+}
+
+// Only the exact common photos of this saved message can drive the gallery.
+// A rejected or removed photo never becomes a substitute reference.
+func savedGalleryPlan(p intake.Proposal, images, inputs []collection.OwnIntakeImage, urls []string, key func(string) string) *savedGallery {
+	if len(p.Gallery) == 0 || len(urls) == 0 {
+		return nil
+	}
+	common := map[string]string{}
+	for _, img := range images {
+		if slices.Contains(inputs, img) && slices.Contains(urls, img.URL) && slices.ContainsFunc(p.Photos, func(c intake.PhotoChoice) bool { return c.ID == img.Hash && c.Use == "common" }) {
+			common[img.Hash] = img.URL
+		}
+	}
+	if len(common) == 0 {
+		return nil
+	}
+	plan := &savedGallery{homeScene: homeScene{Key: key(agentconfig.GalleryPreset), Image: agentconfig.GalleryInput().Image}, Originals: urls,
+		RemainingKey: imageagent.GalleryNext(key("prepare")), RemainingAction: imageagent.GalleryNext(key("confirm"))}
+	for _, task := range append(plan.Image.Carousel, plan.Image.Detail...) {
+		r, ok := p.Gallery[task.Purpose]
+		if task.Purpose == "usage_scene" {
+			if p.Scene != nil {
+				r, ok = intake.SceneAssessment{Decision: "recommend", SceneSuggestion: *p.Scene}, true
+			} else if p.SceneReview != nil {
+				r, ok = *p.SceneReview, true
+			}
+		}
+		if !ok {
+			return nil
+		}
+		shot := savedShot{Purpose: task.Purpose, Decision: r.Decision, Value: r.Value}
+		if r.Decision == "covered" || r.Decision == "recommend" {
+			shot.Image = common[r.ID]
+			if shot.Image == "" {
+				return nil
+			}
+		}
+		plan.Shots = append(plan.Shots, shot)
+	}
+	return plan
+}
+
+// A supply source also exposes variant-specific photos. Rebuild the exact
+// Chat allowlist from the original proposal and save, never the browser.
+func (s *savedScene) matchesGallery(organization string, g *imageagent.GalleryStage) bool {
+	if s == nil || s.Gallery == nil || g == nil || s.PlanKey != g.FirstKey || s.ConfirmKey != g.FirstAction ||
+		s.Gallery.ConversationID != g.ConversationID || s.Gallery.MessageID != g.MessageID {
+		return false
+	}
+	i := 0
+	for _, shot := range s.Gallery.Shots {
+		if shot.Decision != "recommend" {
+			continue
+		}
+		if shot.Image == "" || i >= len(g.Shots) || g.Shots[i].TaskID != shot.Purpose || g.Shots[i].OriginalID != collection.StableID(organization, s.PublicationID, "source-image", shot.Image) {
+			return false
+		}
+		i++
+	}
+	return i > 0 && i == len(g.Shots)
+}
+
+func (a *aiWorkbenchApplication) verifyChatGallery(ctx context.Context, id imageagent.ExecutionIdentity, g *imageagent.GalleryStage, source imageagent.ImageSourceBinding) bool {
+	if !acquisitionHTTPUUID(g.ConversationID) || !acquisitionHTTPUUID(g.MessageID) || source.ContextKind != imageagent.ImageSourceListing ||
+		source.OperationID != id.BusinessTaskID || source.ApplyReceiptID != "" || source.EffectiveVersion != source.OriginalVersion {
+		return false
+	}
+	scope := aiworkbench.Scope{OrganizationID: id.TenantID, ActorID: id.UserID}
+	ctx, err := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchCollectionRead)
+	if err != nil {
+		return false
+	}
+	conversation, err := a.store.Get(ctx, scope, g.ConversationID)
+	if err != nil || conversation.Archived || !messageListingConversation(conversation) || conversation.BusinessScope.TrialQuoteOnly {
+		return false
+	}
+	if _, ok := a.authorizedConversation(ctx, scope, conversation); !ok {
+		return false
+	}
+	receipt, err := a.store.ReadOwnIntake(ctx, scope, g.ConversationID, g.MessageID, id.MemberID)
+	if err != nil || receipt == nil {
+		return false
+	}
+	view, err := a.projectOwnIntake(ctx, g.MessageID, receipt)
+	if err != nil || view.State != "saved" || view.source.PublicationID != source.OriginalPublicationID ||
+		view.source.ProductKey != source.ProductID || view.source.Version != source.OriginalVersion {
+		return false
+	}
+	card := workstore.OwnDraftCard{Scope: scope, Member: id.MemberID, Conversation: g.ConversationID, Message: g.MessageID}
+	return a.savedSceneAdvice(ctx, card, view.source).matchesGallery(id.TenantID, g)
 }

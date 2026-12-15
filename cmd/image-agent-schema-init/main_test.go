@@ -37,7 +37,7 @@ func TestExplicitConfigurationAndHelp(t *testing.T) {
 }
 
 func TestExactlyOneImageMaintenanceActionBeforeExecution(t *testing.T) {
-	flags := []string{"-grant-image-agent-runtime", "-grant-image-agent-worker-runtime", "-initialize-organization-image-agent", "-prepare-ledger-only-organization-image-agent", "-prepare-asset-only-organization-image-agent"}
+	flags := []string{"-grant-image-agent-runtime", "-grant-image-agent-worker-runtime", "-initialize-organization-image-agent", "-prepare-ledger-only-organization-image-agent", "-prepare-asset-only-organization-image-agent", "-grant-image-audit-reader"}
 	for mask := 0; mask < 1<<len(flags); mask++ {
 		args := []string{"-config", "private-fixture.yaml", "-current-application-manifest", "current-fixture.json"}
 		if mask&(1<<4) != 0 {
@@ -57,7 +57,7 @@ func TestExactlyOneImageMaintenanceActionBeforeExecution(t *testing.T) {
 			if opts.configPath != "private-fixture.yaml" || opts.currentManifest != "current-fixture.json" {
 				t.Fatal("private input changed")
 			}
-			got := []bool{opts.grantImageAgentRuntime, opts.grantImageAgentWorkerRuntime, opts.initOrganizationImageAgent, opts.prepareLedgerOnly, opts.prepareAssetOnly}
+			got := []bool{opts.grantImageAgentRuntime, opts.grantImageAgentWorkerRuntime, opts.initOrganizationImageAgent, opts.prepareLedgerOnly, opts.prepareAssetOnly, opts.grantImageAuditReader}
 			for i, enabled := range got {
 				if enabled != (mask&(1<<i) != 0) {
 					t.Fatalf("action %d changed", i)

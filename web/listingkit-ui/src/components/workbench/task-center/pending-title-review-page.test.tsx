@@ -97,6 +97,7 @@ it.each(["stale_product_version", "operation_conflict"])("fails closed on %s wit
   calls.decide.mockRejectedValue(failure(code)); await open();
   await userEvent.click(screen.getByRole("button", { name: "接受提案" }));
   expect(await screen.findByText(/资料已变化，请重新读取/)).toBeVisible();
+  if (code === "stale_product_version") expect(screen.getByText(/原建议基于旧版本/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "接受提案" })).not.toBeInTheDocument();
   expect(calls.decide).toHaveBeenCalledOnce(); expect(screen.queryByText("private raw details")).not.toBeInTheDocument();
 });

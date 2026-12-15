@@ -71,6 +71,9 @@ func (f generationProviderFactory) observeFlare(ctx context.Context, input image
 			}
 		}
 	}
+	if input.Slot.Recipe != nil && input.Slot.Recipe.Quote.UsesOwnedFlare() && proof.ResultLocatorKind == "artifact_bundle" {
+		proof.ProviderImageCount = 1
+	}
 	if err := observe(ctx, proof); err != nil {
 		return err
 	}

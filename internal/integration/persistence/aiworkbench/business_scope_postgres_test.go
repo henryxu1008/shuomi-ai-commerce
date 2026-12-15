@@ -14,6 +14,104 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
+func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
+	db := workbenchDB(t)
+	store, err := New(db)
+	require.NoError(t, err)
+	ctx := context.Background()
+	owner := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
+	scope := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
+	c, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{Selection: &aiworkbench.ScopeSelection{Kind: "general"}, MemberID: "member-a"}, &scope, nil)
+	require.NoError(t, err)
+	send := func(text, member string, skill bool) aiworkbench.PlanningCommand {
+		t.Helper()
+		input := aiworkbench.MessageInput{PlainReply: aiworkbench.PlainReplyVersion, Content: text}
+		if skill {
+			input.PlainReply = ""
+			input.TextSkill = &aiworkbench.TextSkillSelection{ID: uuid.NewString(), Version: 1, Digest: strings.Repeat("a", 64)}
+		}
+		key := uuid.NewString()
+		cmd, replay, err := store.AppendUser(ctx, owner, c.ID, key, input, func(h []aiworkbench.Message, invocation string) (aiworkbench.PreparedPlan, error) {
+			p, err := testPlanPreparer(h, invocation)
+			p.MemberID = member
+			p.FrozenScope = &aiworkbench.FrozenScope{Owner: owner, ConversationID: c.ID, MemberID: member, Scope: scope}
+			if !skill {
+				p.HistoryStartSequence = h[0].Sequence
+			}
+			return p, err
+		})
+		require.NoError(t, err)
+		require.False(t, replay)
+		_, found, err := store.ReplayCommand(ctx, owner, c.ID, key, input)
+		require.NoError(t, err)
+		require.True(t, found)
+		input.Content += "!"
+		_, _, err = store.ReplayCommand(ctx, owner, c.ID, key, input)
+		require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)
+		return cmd
+	}
+	finish := func(cmd aiworkbench.PlanningCommand, text string, suggest bool) {
+		t.Helper()
+		r, _, err := store.CompletePlan(ctx, owner, cmd.IdempotencyKey, aiworkbench.PlanTerminal{AssistantText: text, Mode: aiworkbench.PlanClarify, ListingSuggested: suggest})
+		require.NoError(t, err)
+		require.Empty(t, r.ProposalID)
+	}
+	contents := func(cmd aiworkbench.PlanningCommand) []string {
+		t.Helper()
+		h, frozen, err := store.HistoryForCommand(ctx, owner, cmd.IdempotencyKey)
+		require.NoError(t, err)
+		require.True(t, frozen.PlainReplyCommand())
+		require.Equal(t, cmd.UserMessageID, h[len(h)-1].ID)
+		var result []string
+		for _, m := range h {
+			result = append(result, m.Content)
+		}
+		return result
+	}
+	const member = "member-a"
+	old := send("hello", member, false)
+	require.Equal(t, []string{"hello"}, contents(old))
+	_, _, err = store.CompletePlan(ctx, owner, old.IdempotencyKey, aiworkbench.PlanTerminal{AssistantText: "invalid", Mode: aiworkbench.PlanClarify, GoalSummary: "do work"})
+	require.Error(t, err)
+	finish(old, "greeting", false)
+	// Historical v1 fixture in an isolated DB, including its original request identity.
+	prior := aiworkbench.MessageInput{PlainReply: aiworkbench.OriginalPlainReplyVersion, Content: "hello"}
+	require.NoError(t, db.Exec("UPDATE ai_workbench.commands SET work_scope=?::jsonb, request_fingerprint=? WHERE idempotency_key=?", `{"plain_reply":"chat-plain-reply-v1"}`, messageFingerprint(c.ID, prior), old.IdempotencyKey).Error)
+	original, err := store.GetCommand(ctx, owner, old.IdempotencyKey)
+	require.NoError(t, err)
+	require.True(t, original.PlainReplyCommand())
+	require.False(t, prior.ValidSelection())
+	finish(send("skill", member, true), "not for chat", false)
+	finish(send("private", "other-member", false), "do not include", false)
+	late := send("pending", member, false)
+	current := send("list it", member, false)
+	finish(current, "check the product", true)
+	finish(late, "too late", false)
+	require.Equal(t, []string{"hello", "greeting", "list it"}, contents(current))
+	next := send("now?", member, false)
+	require.Equal(t, []string{"hello", "greeting", "pending", "too late", "list it", "check the product", "now?"}, contents(next))
+	ids := []string{old.UserMessageID, current.UserMessageID, late.UserMessageID, next.UserMessageID}
+	hints, err := store.ListingSuggestions(ctx, owner, c.ID, member, ids)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{current.UserMessageID: true}, hints)
+	hints, err = store.ListingSuggestions(ctx, owner, c.ID, "other-member", ids)
+	require.NoError(t, err)
+	require.Empty(t, hints)
+	for i := 1; i <= aiworkbench.PlainReplyPairs+1; i++ {
+		finish(send(strings.Repeat("x", i), member, false), "ok", false)
+	}
+	last := contents(send("last", member, false))
+	require.Len(t, last, aiworkbench.PlainReplyPairs*2+1)
+	require.Equal(t, "xx", last[0])
+	require.Equal(t, "last", last[len(last)-1])
+	require.NoError(t, db.Exec("UPDATE ai_workbench.commands SET terminal_digest=? WHERE idempotency_key=?", strings.Repeat("0", 64), current.IdempotencyKey).Error)
+	hints, err = store.ListingSuggestions(ctx, owner, c.ID, member, ids)
+	require.NoError(t, err)
+	require.Empty(t, hints)
+	_, _, err = store.HistoryForCommand(ctx, owner, next.IdempotencyKey)
+	require.Error(t, err)
+}
+
 func TestTextSkillReplyKeepsExactVersionAndOriginalReceipt(t *testing.T) {
 	store, err := New(workbenchDB(t))
 	require.NoError(t, err)
@@ -44,8 +142,12 @@ func TestTextSkillReplyKeepsExactVersionAndOriginalReceipt(t *testing.T) {
 	require.Equal(t, result.TerminalDigest, read.TerminalDigest)
 	require.Equal(t, result.PlannerInvocationID, read.PlannerInvocationID)
 	require.True(t, result.CommittedAt.Equal(*read.CommittedAt))
-	require.EqualValues(t, 2, store.ChatTextReplyVersion(ctx, owner, c.ID, read.AssistantMessageID, "member-a"))
-	require.Zero(t, store.ChatTextReplyVersion(ctx, owner, c.ID, read.AssistantMessageID, "member-b"))
+	v, plain, visible := store.ChatTextReply(ctx, owner, c.ID, read.AssistantMessageID, "member-a")
+	require.EqualValues(t, 2, v)
+	require.False(t, plain)
+	require.True(t, visible)
+	_, _, visible = store.ChatTextReply(ctx, owner, c.ID, read.AssistantMessageID, "member-b")
+	require.False(t, visible)
 	selected.Version = 3
 	_, _, err = store.ReplayCommand(ctx, owner, c.ID, key, input)
 	require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)

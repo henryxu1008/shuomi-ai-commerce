@@ -210,7 +210,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
 	nativeBailianDiagnostics := strings.HasPrefix(t.Name(), "TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger")
 	nativeBailianTitle := nativeBailianDiagnostics || t.Name() == "TestNativeBailianTitleConfirmationUsesWorkbenchAndDirectLedger" || usesFormalAcquisitionTitleFixture(t)
-	nativeTitle := nativeBailianTitle || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
+	titleHistory := contentFixture != nil && contentFixture.titleHistory != nil
+	nativeTitle := nativeBailianTitle || titleHistory || t.Name() == "TestNativeTitleConfirmationUsesWorkbenchAndDirectLedger"
 	nativeSellingPoints := strings.HasPrefix(t.Name(), "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/")
 	nativeDescription := strings.HasPrefix(t.Name(), "TestNativeDescriptionUsesWorkbenchAndDirectLedger/")
 	managedRuntime := mode == "full runtime content flow chat managed-mini" || managedCompatible || platformRuntime
@@ -254,6 +255,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	qwenDaily := nativeBailianTitle || mode == "own content chat qwen daily" || qwenShared
 	chatTasks := mode == "content flow chat" || mode == "content flow chat scheduled" || strings.HasPrefix(mode, "own content chat")
 	f := newAcquisitionHTTPFixture(t)
+	if titleHistory {
+		contentFixture.titleHistory.seed(t, f)
+	}
 	if usesDualTenantPlatformTextFixture(t) {
 		f.grants.orgByActor = map[string]string{"admin": "B", "admin2": "A"}
 	}
@@ -272,6 +276,14 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			}
 			var records []struct{ Payload []byte }
 			require.NoError(t, f.owner.Table("product_agent_runs").Select("payload").Find(&records).Error)
+			if proposalToDraftFixture(t) {
+				expected := 1
+				if continuousDraftBrowser(t) {
+					expected += 2
+				}
+				require.Equal(t, expected, len(records), "only explicit material submissions may start a model run")
+				return
+			}
 			if strings.Contains(t.Name(), "/own-proposal/") {
 				expected := 6 // Two v1, three v2 and one failed manual retry.
 				expected += 2 // One more invalid v2 and its claimed, but never dispatched, retry.
@@ -394,6 +406,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				require.Contains(t, string(raw), "Draft only the English title of the exact saved product", "this isolated Chat entry must never fall back to the legacy planner or executor")
 				calls.Add(1)
 				require.Contains(t, string(raw), "inspect_product_source")
+				if titleHistory {
+					contentFixture.titleHistory.requests <- raw
+				}
 				replyNativeTitleFixture(t, w, raw)
 				return
 			}
@@ -403,11 +418,12 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				_, _ = w.Write([]byte(`{"id":"chat-image-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"已按顺序查看两张图片。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1200,"completion_tokens":10,"total_tokens":1210,"prompt_tokens_details":{"cached_tokens":0}}}`))
 				return
 			}
+			allocationRequest := miniAllocation && (strings.Contains(string(raw), miniAllocationFixtureGoal) || strings.Contains(string(raw), miniDescriptionGoal))
 			if miniRuntime {
 				var wire map[string]json.RawMessage
 				require.NoError(t, json.Unmarshal(raw, &wire))
 				require.JSONEq(t, `"gpt-5.4-mini-2026-03-17"`, string(wire["model"]))
-				if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) || turnBudgetFixture || storeBudgetFixture || standaloneSkillBudget {
+				if allocationRequest || turnBudgetFixture || storeBudgetFixture || standaloneSkillBudget {
 					var output int
 					require.NoError(t, json.Unmarshal(wire["max_completion_tokens"], &output))
 					require.Positive(t, output)
@@ -467,16 +483,20 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				_, _ = w.Write([]byte(`{"id":"text-skill-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":"已核对商品备注"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
 				return
 			}
-			if miniAllocation && strings.Contains(string(raw), miniAllocationFixtureGoal) {
+			if allocationRequest {
+				goal, field := miniAllocationFixtureGoal, "title"
+				if strings.Contains(string(raw), miniDescriptionGoal) {
+					goal, field = miniDescriptionGoal, "description"
+				}
 				const reply = `{"id":"mini-allocation-fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`
 				w.Header().Set("Content-Type", "application/json")
 				if strings.Contains(string(raw), "Plan one content suggestion for the exact server-selected subject") {
 					plannerCalls.Add(1)
-					_, _ = fmt.Fprintf(w, reply, `{"mode":"READY","assistant_text":"Review the planned title","goal_summary":"`+miniAllocationFixtureGoal+`"}`)
+					_, _ = fmt.Fprintf(w, reply, `{"mode":"READY","assistant_text":"Review the planned content","goal_summary":"`+goal+`"}`)
 				} else if calls.Add(1)%2 == 1 {
 					_, _ = fmt.Fprintf(w, reply, `{"Kind":"tool","Tool":{"ID":"product.canonical.inspect","Version":"v2.0.0"}}`)
 				} else {
-					_, _ = fmt.Fprintf(w, reply, ownContentFixtureProposal(t, r, "title"))
+					_, _ = fmt.Fprintf(w, reply, ownContentFixtureProposal(t, r, field))
 				}
 				return
 			}
@@ -986,7 +1006,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if isSharedSellingPointsAcceptance(t) {
 		settings.TextTransport = sharedSellingPointsFixtureTransport(t, &calls)
 	}
-	if contentFixture != nil {
+	if contentFixture != nil && !titleHistory {
 		settings.TextTransport = contentFixture.transport(t, &calls)
 	}
 	if nativeSellingPoints {

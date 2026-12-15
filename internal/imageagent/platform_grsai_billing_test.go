@@ -53,6 +53,10 @@ func TestPlatformGRSaiRequiresOriginalBillableOutputAndSettlesOnce(t *testing.T)
 	prepared, err := NewGenerationFact(intent)
 	require.NoError(t, err)
 	require.False(t, prepared.Intent.UsesProviderUsage())
+	wrongRoute := intent
+	wrongRoute.PromptVersion = galleryMarksPromptV1
+	_, err = NewGenerationFact(wrongRoute)
+	require.ErrorIs(t, err, ErrValidation)
 	_, won, err := prepared.BeginDispatch()
 	require.Error(t, err)
 	require.False(t, won)

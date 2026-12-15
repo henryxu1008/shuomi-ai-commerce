@@ -17,13 +17,13 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();localStorage.clear();vi.unstubAllGlobals();});
 function originalFile(){const file=new File([new Uint8Array([1,2,3])],"original.png",{type:"image/png"});Object.defineProperty(file,"arrayBuffer",{value:async()=>new Uint8Array([1,2,3]).buffer});return file;}
-it("separates a reference selected in the product intake before the public upload",async()=>{
+it.each([false,true])("separates a reference before public upload (staged: %s)",async(staged)=>{
  const sheet=new File(["evidence"],"size.png",{type:"image/png"});
  const photo=originalFile(),receive=vi.fn().mockReturnValue(true);
  const files=[photo,sheet];
- render(<SourceImageUploader maxFiles={40} storageKey="card"
+ render(<SourceImageUploader staged={staged?{files,onTaken:vi.fn()}:undefined} maxFiles={40} storageKey="card"
   scope={intent} disabled={false} onImage={vi.fn()} onBlocked={vi.fn()} onReference={receive}/>);
- fireEvent.change(screen.getByLabelText(/图片文件/),{target:{files}});
+ if(!staged)fireEvent.change(screen.getByLabelText(/图片文件/),{target:{files}});
  expect(state.upload).not.toHaveBeenCalled();
  await userEvent.click(await screen.findByRole("button",{name:"仅作资料 size.png"}));
  expect(receive).toHaveBeenCalledWith(sheet);

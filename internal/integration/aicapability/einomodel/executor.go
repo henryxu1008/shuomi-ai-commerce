@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -222,6 +224,7 @@ func capabilityFor(operation aicapability.Operation) aicapability.Capability {
 // Credential/permission readers need finite identity, never the image buffer or
 // a mutable alias to the quote's content description.
 func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextInputIdentity {
+	input.PlainHistory = nil
 	input.ImageContent = nil
 	input.ImageContents = nil
 	input.Images = append([]aicapability.SingleImageInput(nil), input.Images...)
@@ -234,7 +237,11 @@ func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextIn
 
 func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuote, now time.Time) aicapability.InvocationRecord {
 	p := input.Profile
-	prompt := sha256.Sum256([]byte(input.System + "\x00" + input.Prompt))
+	promptBytes := []byte(input.System + "\x00" + input.Prompt)
+	if input.ChatPlainReply {
+		promptBytes, _ = json.Marshal(input.PlainMessages())
+	}
+	prompt := sha256.Sum256(promptBytes)
 	record := aicapability.InvocationRecord{
 		BillingMode:  p.BillingMode,
 		InvocationID: input.InvocationID, AgentRunID: input.AgentRunID, BusinessTaskID: input.BusinessTaskID,
@@ -343,6 +350,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 		input.ImageContents = contents
 	}
+	input.PlainHistory = slices.Clone(input.PlainHistory)
 	var proposalSchema string
 	if input.IntakeProposal() && input.Profile.PromptVersion == aicapability.IntakeProposalPromptV2 {
 		var err error
@@ -425,12 +433,16 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
+	guardCfg := GuardConfig{operation: input.Operation, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
+	if input.ChatPlainReply {
+		guardCfg.decisionFormat = aicapability.PlainReplyFormat
+		guardCfg.plainMessages = input.PlainMessages()
+	}
 	guardCfg.skillAuthoringDirectOpenAI = !usageOnly && (input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || input.Operation == aicapability.OperationAIWorkbenchChatIntent) &&
 		guardCfg.Adapter == AdapterOpenAICompatible && route.Endpoint == TitlePilotOpenAIEndpoint &&
 		p.ProviderID == "openai" && p.ModelID == aicapability.SingleImageMiniModel &&
@@ -628,6 +640,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				output, generationErr = generateSingleImage(ctx, component, input, guard)
 			} else if len(input.Images) != 0 {
 				output, generationErr = generateChatImages(ctx, component, input, guard)
+			} else if input.ChatPlainReply {
+				output, generationErr = generatePlainMessages(ctx, component, guard)
 			} else {
 				output, generationErr = GenerateText(ctx, component, input.System, input.Prompt, guard)
 			}

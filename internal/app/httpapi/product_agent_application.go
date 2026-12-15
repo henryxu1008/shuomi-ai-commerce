@@ -56,34 +56,33 @@ import (
 // and the manager are caller-owned. Construction never installs schema, creates
 // entitlements, calls the model or edits a Product.
 type ProductAgentDependencies struct {
-	// No production builder sets this without the separately reviewed trial runtime.
-	isolatedOwnIntakeTrial     bool
 	ConfirmedSellingPointScope *contentagent.ConfirmedSellingPointScope
 
-	ImagePlanningTrial       *imageagent.ProductImageTrialScope
-	ImagePlanningTrialPolicy governed.RoutePolicy
-	ScriptSandbox            *skillsandbox.Config
-	ScriptTrialIdentity      *agent.ExecutionIdentity
-	ChannelCredentials       channelcredential.SecretReader
-	CurrentTextPolicies      governed.RoutePolicyReader
-	PlatformChannels         *qualified.PlatformChannels
-	Knowledge                *knowledge.Service
-	RunDB, AssetDB, ReviewDB *gorm.DB
-	PointAccountingDB        *gorm.DB
-	Ledger                   ProductAgentInvocationLedger
-	TextPolicies             map[string]governed.RoutePolicy
-	ContentTextPolicies      map[string]governed.RoutePolicy
-	MaterialsTextPolicies    map[string]governed.RoutePolicy
-	DiagnosisTextPolicies    map[string]governed.RoutePolicy
-	ResearchTextPolicies     map[string]governed.RoutePolicy
-	SelectionTextPolicies    map[string]governed.RoutePolicy
-	ImageAnalysisPolicies    map[string]governed.RoutePolicy
-	Enabled                  bool
-	ContentOnly              bool
-	ContentConfigurationOnly bool
-	ContentTitleOnly         bool
-	AllowedOrganizationIDs   []string
-	Limits                   agent.Limits
+	ImagePlanningTrial            *imageagent.ProductImageTrialScope
+	ImagePlanningTrialPolicy      governed.RoutePolicy
+	ScriptSandbox                 *skillsandbox.Config
+	ScriptTrialIdentity           *agent.ExecutionIdentity
+	ChannelCredentials            channelcredential.SecretReader
+	CurrentTextPolicies           governed.RoutePolicyReader
+	PlatformChannels              *qualified.PlatformChannels
+	Knowledge                     *knowledge.Service
+	RunDB, AssetDB, ReviewDB      *gorm.DB
+	PointAccountingDB             *gorm.DB
+	Ledger                        ProductAgentInvocationLedger
+	TextPolicies                  map[string]governed.RoutePolicy
+	ContentTextPolicies           map[string]governed.RoutePolicy
+	MaterialsTextPolicies         map[string]governed.RoutePolicy
+	DiagnosisTextPolicies         map[string]governed.RoutePolicy
+	ResearchTextPolicies          map[string]governed.RoutePolicy
+	SelectionTextPolicies         map[string]governed.RoutePolicy
+	ImageAnalysisPolicies         map[string]governed.RoutePolicy
+	Enabled                       bool
+	ContentOnly                   bool
+	ContentConfigurationOnly      bool
+	ContentImageConfigurationOnly bool
+	ContentTitleOnly              bool
+	AllowedOrganizationIDs        []string
+	Limits                        agent.Limits
 	// Code-owned transport injection for isolated protocol fixtures; never
 	// populated by the deployment manifest or browser input.
 	TextTransport      http.RoundTripper   `json:"-"`
@@ -121,7 +120,7 @@ type productAgentApplication struct {
 	workbenchScopes         *aiWorkbenchApplication
 	ownProducts             ownProductReader
 	ownIntake               *ownIntakeApplication
-	ownIntakeTrial          *ownedProposalRoute
+	ownProductAnalysis      *ownedProposalRoute
 	skills                  *skillstore.Store
 	materials               *listingMaterialsApplication
 	content                 *productAgentApplication

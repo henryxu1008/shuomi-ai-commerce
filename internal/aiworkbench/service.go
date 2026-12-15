@@ -59,12 +59,12 @@ func (s *Service) Message(ctx context.Context, scope Scope, conversationID, key 
 			// checks the exact scoped key before it invokes this pure failure.
 			prepare = func([]Message, string) (PreparedPlan, error) { return PreparedPlan{}, admissionErr }
 		}
-		command, _, err = s.Store.AppendUser(ctx, scope, conversationID, key, input, prepare)
+		command, replay, err = s.Store.AppendUser(ctx, scope, conversationID, key, input, prepare)
 		if err != nil {
 			return PlanningCommand{}, err
 		}
 	}
-	if command.State != PlanningReadyToDispatch {
+	if command.State != PlanningReadyToDispatch || replay && command.WorkScope.PlainReply != "" {
 		return command, nil
 	}
 	history, frozen, err := s.Store.HistoryForCommand(ctx, scope, key)

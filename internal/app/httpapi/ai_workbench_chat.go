@@ -12,6 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
@@ -162,7 +163,15 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 			continue
 		}
 		if conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
-			message.TextSkillVersion = a.store.ChatTextReplyVersion(ctx, scope, id, message.ID, identity.EffectiveMemberID)
+			version, plain, visible := a.store.ChatTextReply(ctx, scope, id, message.ID, identity.EffectiveMemberID)
+			if !visible {
+				message.Content = "当前无法查看此回复。"
+				continue
+			}
+			if plain {
+				continue
+			}
+			message.TextSkillVersion = version
 		}
 		if message.TextSkillVersion == 0 && a.productHistoryUnavailable(ctx, scope, id, message.Sequence) {
 			message.Content = "相关商品当前不可访问，无法显示此回复。"
@@ -200,7 +209,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	projected := a.projectStoreMessages(ctx, scope, messages)
 	messageListingAvailable := a.projectMessageListings(ctx, scope, conversation, projected)
-	var reviewLinks map[string]chatContentReviewLink
+	var reviewLinks map[string][]chatContentReviewLink
 	if !verificationConfirmationOnly && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
 		reviewLinks = a.chatContentReviewLinks(ctx, scope, id, projected)
 	}
@@ -217,16 +226,20 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if !quoteOnly && !controlledChat && before == 0 {
 		contentAvailability = a.directProductContentAvailability(ctx, conversation)
 	}
+	ordinary := a.plainReplyEnabled(scope.OrganizationID) && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" && !conversation.Archived && !verificationConfirmationOnly
+	ready := ordinary && a.plan.routes.Readiness(ctx, plainReplyRoute(scope.OrganizationID)) == governed.RouteAvailable
 	for {
-		page := gin.H{"conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		linkCount := 0
 		if len(reviewLinks) != 0 {
 			var visibleLinks []chatContentReviewLink
 			for _, message := range projected {
 				if link, exists := reviewLinks[message.ID]; exists {
-					visibleLinks = append(visibleLinks, link)
+					visibleLinks = append(visibleLinks, link...)
 				}
 			}
 			if len(visibleLinks) != 0 {
+				linkCount = len(visibleLinks)
 				page["contentReviewLinks"] = visibleLinks
 			}
 		}
@@ -273,7 +286,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 			return
 		}
-		if len(wire) <= workbenchResponseMaxBytes {
+		if linkCount <= 50 && len(wire) <= workbenchResponseMaxBytes {
 			c.Header("Cache-Control", "private, no-store")
 			c.Data(http.StatusOK, "application/json; charset=utf-8", wire)
 			return
@@ -444,7 +457,7 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 		ctx = context.WithValue(ctx, descriptionPilotMessageKey{}, key)
 	}
 	input := body.input()
-	if a.postPlainChoiceMessage(c, ctx, scope, id, key, input) {
+	if input.PlainReply == "" && a.postPlainChoiceMessage(c, ctx, scope, id, key, input) {
 		return
 	}
 	ctx, err = a.contentVerificationMessage(ctx, scope, id, key, input)
@@ -460,6 +473,10 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 	command, err := a.service.Message(ctx, scope, id, key, input)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
+		return
+	}
+	if input.PlainReply != "" {
+		a.plainReplyReceipt(c, ctx, scope, id, command, authz.PermissionWorkbenchChatUse)
 		return
 	}
 	through := command.SourceSequence

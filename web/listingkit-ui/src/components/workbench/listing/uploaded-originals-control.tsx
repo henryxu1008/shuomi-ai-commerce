@@ -1,6 +1,6 @@
 "use client";
 
-import {useState} from "react";
+import {useEffect,useEffectEvent,useState} from "react";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
 import type {SupplyIntent, SupplyScope} from "@/lib/api/supply-chain";
@@ -10,7 +10,7 @@ import {useListingCommand} from "./use-listing-command";
 
 const uploadedImageRoles = ["main", "gallery"] as const;
 
-export function UploadedOriginalsControl({scope, source, version, applyReceiptId, available, disabled, preselect, onAdopted}: {
+export function UploadedOriginalsControl({scope, source, version, applyReceiptId, available, disabled, preselect, onAdopted, prepare,takeApproval}: {
   scope: SupplyScope;
   source: SupplySourceDetail;
   version: string;
@@ -19,6 +19,8 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
   preselect?: boolean;
   disabled: boolean;
   onAdopted: () => void;
+  takeApproval?:()=>boolean;
+  prepare?: (approve:()=>Promise<unknown>|undefined,confirmed?:boolean)=>void;
 }) {
   const context = useWorkbenchContext();
   const [edited, setSelected] = useState<Record<string, SourceImageRole>>();
@@ -56,6 +58,21 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
   const command = useListingCommand(scope, (_receipt, intent) => refreshSelection(intent), refreshSelection);
   const pending = command.pending ?? undefined;
   const ownPending = matches(pending);
+  const choices = images.flatMap(image => selected[image.id] ? [{id: image.id, role: selected[image.id]}] : []);
+  const approve=()=>selection.success
+    ? command.execute("approve", {selection: selection.data, images: choices, approved: [], uploadedOriginals: true})
+    : undefined;
+  const auto=!!(canManage&&selection.success&&available&&images.length&&preselect&&!edited&&prepare&&takeApproval&&
+    !disabled&&!command.busy&&command.ready&&!pending&&!command.error);
+  const continueApproved=useEffectEvent(()=>{
+    if(auto&&takeApproval?.())prepare?.(approve,true);
+  });
+  useEffect(()=>{
+    if(!auto)return;
+    let live=true;
+    queueMicrotask(()=>{if(live)continueApproved()});
+    return ()=>{live=false};
+  },[auto]);
   if (!canManage) return null;
   if (!ownPending && command.error === "UPLOADED_ORIGINALS_CHANGED") {
     return <p role="alert" className="text-sm text-destructive">
@@ -64,7 +81,6 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
   }
   if (!selection.success || (!ownPending && (!available || images.length === 0))) return null;
   const locked = disabled || command.busy || !!pending || !command.ready;
-  const choices = images.flatMap(image => selected[image.id] ? [{id: image.id, role: selected[image.id]}] : []);
   const pendingChoices = ownPending
     ? Object.fromEntries((pending!.command as {images: {id: string; role: SourceImageRole}[]}).images.map(image => [image.id, image.role]))
     : selected;
@@ -76,10 +92,13 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
     {ownPending ? <div className="space-y-2" role="status">
       <p>图片采用结果待核实。</p>
       <Button type="button" variant="outline" disabled={command.busy || command.foreign || !command.ready} onClick={command.verify}>核实原确认</Button>
-    </div> : <Button type="button" variant="outline" disabled={locked || choices.length === 0 || choices.length > 40}
-      onClick={() => command.execute("approve", {selection: selection.data, images: choices, approved: [], uploadedOriginals: true})}>
-      确认采用所选图片
-    </Button>}
+    </div> : <div className="flex flex-wrap gap-2">
+      {prepare&&!edited&&<Button type="button" disabled={locked} onClick={()=>prepare(approve)}>采用原图并预览草稿</Button>}
+      <Button type="button" variant="outline" disabled={locked || choices.length === 0 || choices.length > 40}
+        onClick={() => void approve()}>
+        {prepare&&!edited?"采用原图后调整配图":"确认采用所选图片"}
+      </Button>
+    </div>}
     {command.error ? <p role="alert" className="text-sm text-destructive">{
       ownPending ? "暂时无法核实。请保留原确认。" : "未能采用所选图片，请核对图片后再试。"
     }</p> : null}

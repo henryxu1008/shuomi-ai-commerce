@@ -19,6 +19,7 @@ const sourceWhiteBackgroundPromptVersion = "source-white-background-v1"
 const sourceWhiteBackgroundPrompt = "Edit only the background of the supplied source image to clean white; preserve shape, proportions, colors, materials, patterns, text and accessory count. Do not add decorations or crop the product."
 
 type SourceImageAdapterConfig struct {
+	OwnedFlare               bool
 	ReferenceEstimate        SourceImageReferenceQuote
 	ImageClient              ai.RouteBoundImageEditor
 	Provider                 string
@@ -40,7 +41,7 @@ func NewSourceImageAdapter(config SourceImageAdapterConfig) (*SourceImageAdapter
 	if nilInterface(config.ImageClient) {
 		return nil, fmt.Errorf("source image client is required")
 	}
-	for name, value := range map[string]string{"provider": config.Provider, "image model": config.ImageModel, "route reference": config.RouteReference, "credential reference": config.CredentialReference, "configuration version": config.ConfigurationVersion, "pricing version": config.PricingVersion} {
+	for name, value := range map[string]string{"provider": config.Provider, "image model": config.ImageModel, "route reference": config.RouteReference, "credential reference": config.CredentialReference, "configuration version": config.ConfigurationVersion} {
 		if !canonicalProductImageString(value) {
 			return nil, fmt.Errorf("source image %s is required and must be canonical", name)
 		}
@@ -48,7 +49,13 @@ func NewSourceImageAdapter(config SourceImageAdapterConfig) (*SourceImageAdapter
 	if config.ImageCostMicrosPerOutput < 0 {
 		return nil, fmt.Errorf("source image cost is invalid")
 	}
-	if config.Provider == "openai" && config.ImageModel == FlareImageModel {
+	if config.OwnedFlare {
+		if config.Provider != "openai" || config.ImageModel != FlareImageModel || config.PricingVersion != "" || config.ReferenceEstimate != (SourceImageReferenceQuote{}) || config.CostUpperBoundKnown || config.ImageCostMicrosPerOutput != 0 {
+			return nil, fmt.Errorf("invalid enterprise Flare authorization")
+		}
+	} else if !canonicalProductImageString(config.PricingVersion) {
+		return nil, fmt.Errorf("source image pricing version is required")
+	} else if config.Provider == "openai" && config.ImageModel == FlareImageModel {
 		digest, err := hex.DecodeString(config.ReferenceEstimate.ProfileDigest)
 		if err != nil || len(digest) != 32 || strings.ToLower(config.ReferenceEstimate.ProfileDigest) != config.ReferenceEstimate.ProfileDigest || config.ReferenceEstimate.PriceVersion != config.PricingVersion || config.ReferenceEstimate.MaximumCostMicros <= 0 || config.ImageCostMicrosPerOutput != 0 || config.CostUpperBoundKnown {
 			return nil, fmt.Errorf("Flare reference quote is required")
@@ -77,6 +84,9 @@ func (a *SourceImageAdapter) EditSourceWhiteBackground(ctx context.Context, requ
 	return candidate, err
 }
 func (a *SourceImageAdapter) authorize(authorization *productimage.UsageQuote, operation string, maximumOutputs int64) error {
+	if a.config.OwnedFlare && (operation != productimage.SourceEditOperation || authorization == nil) {
+		return productimage.ErrCapabilityUnsupported
+	}
 	if authorization == nil {
 		return nil
 	}
@@ -89,13 +99,16 @@ func (a *SourceImageAdapter) authorize(authorization *productimage.UsageQuote, o
 
 	if quote.Provider != provider || quote.RouteReference != routeReference || quote.Model != model ||
 		quote.CredentialReference != credentialReference || quote.ConfigurationVersion != configurationVersion ||
-		quote.PricingVersion != a.config.PricingVersion {
+		quote.OwnedFlare != a.config.OwnedFlare || quote.PricingVersion != a.config.PricingVersion {
 		return productimage.ErrCapabilityUnsupported
 	}
 
 	return nil
 }
 func (a *SourceImageAdapter) QuoteUsage(_ context.Context, request productimage.UsageQuoteRequest) (productimage.UsageQuote, error) {
+	if a.config.OwnedFlare && request.Operation != productimage.SourceEditOperation {
+		return productimage.UsageQuote{}, productimage.ErrCapabilityUnsupported
+	}
 	if !canonicalProductImageString(request.Operation) || !canonicalProductImageString(request.InputFingerprint) {
 		return productimage.UsageQuote{}, productimage.ErrInputInvalid
 	}
@@ -144,8 +157,8 @@ func (a *SourceImageAdapter) QuoteUsage(_ context.Context, request productimage.
 	}
 	digest := sha256.Sum256(encoded)
 	return productimage.UsageQuote{
-		ReferencePriceVersion: referenceVersion,
-		Operation:             request.Operation, Provider: provider, RouteReference: routeReference, Model: model,
+		OwnedFlare: a.config.OwnedFlare, ReferencePriceVersion: referenceVersion,
+		Operation: request.Operation, Provider: provider, RouteReference: routeReference, Model: model,
 		CredentialReference: credentialReference, ConfigurationVersion: configurationVersion,
 		PricingVersion: a.config.PricingVersion, Fingerprint: hex.EncodeToString(digest[:]),
 		MaximumOutputs: maximumOutputs, MaximumModelCalls: 1, MaximumTokens: maximumTokens, MaximumCostMicros: maximumCost,

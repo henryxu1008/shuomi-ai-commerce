@@ -217,9 +217,20 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 		t.Logf("trusted synthetic usage %d tokens, %d micropoints", fact.TotalTokens, charged)
 		require.NotEqual(t, baseline, settled)
 	}
+	checkLinks := func(expected ...chatContentReviewLink) {
+		t.Helper()
+		var page struct{ ContentReviewLinks []chatContentReviewLink }
+		require.NoError(t, json.Unmarshal(call("GET", chatPath, "", "", 200), &page))
+		require.Equal(t, expected, page.ContentReviewLinks)
+	}
+	checkLinks()
 	switch scenario {
 	case "send", "prepare":
 		checkNativeDescriptionReview(t, ctx, server, app, owner, binding, taskPath, current.Task, call)
+		var readBack struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("GET", taskPath, "", "", 200), &readBack))
+		require.NotEmpty(t, readBack.Task.ReviewID)
+		checkLinks(chatContentReviewLink{AssistantMessageID: proposal.AssistantMessageID, ProposalID: proposal.ID, TaskID: current.Task.ID, ReviewID: readBack.Task.ReviewID})
 	case "missing":
 		require.Equal(t, "CONTENT_EVIDENCE_MISSING", current.Task.Reason)
 		require.Equal(t, []string{"What information is available about the lid?"}, current.Task.MissingContentEvidence)

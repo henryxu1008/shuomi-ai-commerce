@@ -63,15 +63,26 @@ type PhotoChoice struct {
 	Variant int    `json:"variant,omitempty"`
 	Reason  string `json:"reason"`
 }
+type SceneSuggestion struct {
+	Value string `json:"value"`
+	ID    string `json:"id"`
+}
+type SceneAssessment struct {
+	SceneSuggestion
+	Decision string `json:"decision"`
+}
 type Proposal struct {
-	Title       *Suggestion           `json:"title,omitempty"`
-	Description *Suggestion           `json:"description,omitempty"`
-	Brand       *Suggestion           `json:"brand,omitempty"`
-	Attributes  map[string]Suggestion `json:"attributes,omitempty"`
-	Variants    []ProposedVariant     `json:"variants,omitempty"`
-	Photos      []PhotoChoice         `json:"photos"`
-	Gaps        []Suggestion          `json:"gaps,omitempty"`
-	Questions   []Suggestion          `json:"questions,omitempty"`
+	SceneReview *SceneAssessment           `json:"sceneReview,omitempty"`
+	Gallery     map[string]SceneAssessment `json:"gallery,omitempty"`
+	Scene       *SceneSuggestion           `json:"scene,omitempty"`
+	Title       *Suggestion                `json:"title,omitempty"`
+	Description *Suggestion                `json:"description,omitempty"`
+	Brand       *Suggestion                `json:"brand,omitempty"`
+	Attributes  map[string]Suggestion      `json:"attributes,omitempty"`
+	Variants    []ProposedVariant          `json:"variants,omitempty"`
+	Photos      []PhotoChoice              `json:"photos"`
+	Gaps        []Suggestion               `json:"gaps,omitempty"`
+	Questions   []Suggestion               `json:"questions,omitempty"`
 }
 
 func plain(s string, n int) bool {
@@ -86,8 +97,16 @@ func DecodeProposal(raw []byte, m Materials) (Proposal, error) {
 	if !json.Valid(raw) {
 		return Proposal{}, ValidationIssue{"candidate", "invalid_json"}
 	}
-	issues, err := strict.UnmarshalStrict(raw, &p, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
-	if err != nil || len(issues) != 0 {
+	// The v1 wire never admitted a scene, including explicit null.
+	var legacy struct {
+		*Proposal
+		SceneReview json.RawMessage `json:"sceneReview"`
+		Gallery     json.RawMessage `json:"gallery"`
+		Scene       json.RawMessage `json:"scene"`
+	}
+	legacy.Proposal = &p
+	issues, err := strict.UnmarshalStrict(raw, &legacy, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
+	if err != nil || len(issues) != 0 || legacy.Scene != nil || legacy.SceneReview != nil || legacy.Gallery != nil {
 		return Proposal{}, ValidationIssue{"candidate", "invalid_schema"}
 	}
 	if err := p.Validate(m); err != nil {
@@ -171,8 +190,12 @@ func (p Proposal) Validate(m Materials) error {
 			}
 		}
 	}
+	var foundScene bool
 	seen := map[string]bool{}
 	for _, choice := range p.Photos {
+		if p.Scene != nil && p.Scene.ID == choice.ID && choice.Use == "common" {
+			foundScene = true
+		}
 		if !inputs[choice.ID] || seen[choice.ID] || !plain(choice.Reason, 512) {
 			return ValidationIssue{"candidate", "image_reference"}
 		}
@@ -188,6 +211,48 @@ func (p Proposal) Validate(m Materials) error {
 			}
 		default:
 			return ValidationIssue{"candidate", "image_reference"}
+		}
+	}
+	if p.Scene != nil && (!foundScene || !plain(p.Scene.Value, 512)) {
+		return ValidationIssue{"gaps", "image_reference"}
+	}
+	if review := p.SceneReview; review != nil {
+		if p.Scene != nil || !seen[review.ID] || !plain(review.Value, 512) {
+			return ValidationIssue{"gaps", "image_reference"}
+		}
+		switch review.Decision {
+		case "covered", "unnecessary", "unsure", "photograph":
+		default:
+			return ValidationIssue{"gaps", "invalid_value"}
+		}
+	}
+	if p.Gallery != nil {
+		if len(p.Gallery) != 5 || p.SceneReview == nil && p.Scene == nil {
+			return ValidationIssue{"gallery", "invalid_value"}
+		}
+		common := map[string]bool{}
+		for _, c := range p.Photos {
+			common[c.ID] = c.Use == "common"
+		}
+		valid := func(r SceneAssessment) bool {
+			if !plain(r.Value, 512) || !seen[r.ID] {
+				return false
+			}
+			switch r.Decision {
+			case "recommend", "covered":
+				return common[r.ID]
+			case "photograph", "unnecessary", "unsure":
+				return true
+			}
+			return false
+		}
+		if p.SceneReview != nil && !valid(*p.SceneReview) || p.Scene != nil && !common[p.Scene.ID] {
+			return ValidationIssue{"gallery", "image_reference"}
+		}
+		for _, role := range []string{"product_identity", "structure", "detail_closeup", "product_overview", "key_benefits"} {
+			if !valid(p.Gallery[role]) {
+				return ValidationIssue{"gallery", "image_reference"}
+			}
 		}
 	}
 	combinations, skus := map[string]bool{}, map[string]bool{}

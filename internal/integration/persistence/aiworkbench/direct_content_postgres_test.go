@@ -115,6 +115,26 @@ func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{input.Content}, work.UserRequirements)
 
+	// The previously deployed direct-content check still admits other purposes,
+	// but cannot accept a title-history command until the explicit owner upgrade.
+	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape, ADD CONSTRAINT ai_workbench_command_shape "+directContentV1Shape).Error)
+	require.True(t, store.CanChatTurns(ctx))
+	require.True(t, store.CanPrepareDirectContent(ctx))
+	require.False(t, store.CanPrepareTitleHistory(ctx))
+	// The current intake-aware layout and its predecessor each have a matched
+	// pair of message constraints. Reject a partial install before changing commands.
+	const replaceKind = "ALTER TABLE ai_workbench.messages DROP CONSTRAINT messages_message_kind_check, ADD CONSTRAINT messages_message_kind_check "
+	require.NoError(t, db.Exec(replaceKind+oldIntakeKindCheck).Error)
+	require.False(t, store.CanChatTurns(ctx))
+	require.ErrorIs(t, InstallChatTurnSchema(ctx, db, role, target), aiworkbench.ErrUnavailable)
+	require.False(t, store.CanPrepareTitleHistory(ctx))
+	require.NoError(t, db.Exec(replaceKind+intakeKindCheck).Error)
+	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
+	require.True(t, store.CanPrepareTitleHistory(ctx))
+	updated = chatTurnConstraintOID(t, db, commandConstraint)
+	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
+	require.Equal(t, updated, chatTurnConstraintOID(t, db, commandConstraint))
+
 	afterLostResponse, replay, err := store.ReplayCommand(ctx, owner, chat.ID, key, input)
 	require.NoError(t, err)
 	require.True(t, replay)

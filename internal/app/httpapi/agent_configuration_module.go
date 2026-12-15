@@ -46,7 +46,7 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{ contentOnly, ownIntakeTrial bool }
+type productAgentCatalog struct{ contentOnly, contentImageOnly, ownProductAnalysis bool }
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
@@ -66,14 +66,15 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 		{Definition: productImageRegistration(), Name: "商品图片智能体", Description: "基于真实商品素材规划整套主图和详情图，确认点数后分别生成，人工选择并批准商品图片。", ParameterSchema: agentconfig.ImageParameterSchema},
 		{Definition: d, Name: "商品标题优化智能体", Description: "读取商品证据生成标题建议，经过人工审核后显式应用。", ParameterSchema: agentconfig.ParameterSchema},
 	}
-	if catalog.contentOnly {
+	if catalog.contentOnly || catalog.contentImageOnly {
 		entries = slices.DeleteFunc(entries, func(entry agentconfig.CatalogEntry) bool {
 			switch entry.Definition.ID {
 			case agentconfig.ContentAgentID:
 				return false
-
+			case agentconfig.ImageAgentID:
+				return !catalog.contentImageOnly
 			case agentconfig.OwnIntakeAgentID:
-				return !catalog.ownIntakeTrial
+				return !catalog.ownProductAnalysis
 			default:
 				return true
 			}
@@ -107,14 +108,15 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	if e != nil {
 		return nil, e
 	}
+	contentImageOnly := runtime != nil && runtime.config.ContentImageConfigurationOnly
 	contentConfigurationOnly := runtime != nil && runtime.config.ContentConfigurationOnly
-	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, ownIntakeTrial: runtime != nil && runtime.ownIntakeTrial != nil}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownProductAnalysis: runtime != nil && runtime.ownProductAnalysis != nil}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	h.Authorize = func(ctx context.Context, permissions ...string) (agent.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || !agent.ValidID(id.EffectiveOrganizationID) || !agent.ValidID(id.UserID) || !agent.ValidID(id.EffectiveMemberID) || id.TenantID != id.EffectiveOrganizationID {
 			return agent.Scope{}, agentconfig.ErrForbidden
 		}
-		if contentConfigurationOnly && !slices.Contains(runtime.config.AllowedOrganizationIDs, id.EffectiveOrganizationID) {
+		if (contentConfigurationOnly || contentImageOnly) && !slices.Contains(runtime.config.AllowedOrganizationIDs, id.EffectiveOrganizationID) {
 			return agent.Scope{}, agentconfig.ErrForbidden
 		}
 		for _, p := range permissions {
@@ -154,11 +156,11 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	h.Capabilities = func(ctx context.Context, entry agentconfig.CatalogEntry) []agentconfig.Capability {
 		if entry.Definition.ID == agentconfig.OwnIntakeAgentID {
 			capability := agentconfig.Capability{ID: "text.generate", Support: "REQUIRED", Readiness: "NEEDS_CONFIGURATION", Reason: "需要配置自有商品整理模型", ObservedAt: time.Now().UTC()}
-			if runtime != nil && runtime.ownIntakeTrial != nil {
+			if runtime != nil && runtime.ownProductAnalysis != nil {
 				if id, ok := authidentity.AuthenticatedIdentityFromContext(ctx); ok {
 					if !authz.AllowedOrganization(ctx, auth, id.UserID, id.EffectiveOrganizationID, id.Roles, authz.PermissionWorkbenchCollectionManage) {
 						capability.Readiness, capability.Reason = "REQUIRES_AUTHORIZATION", "当前成员需要自有商品写入权限"
-					} else if _, err := runtime.ownIntakeTrial.ReadPolicy(ctx, governed.RouteKey{OrganizationID: id.EffectiveOrganizationID, Operation: aicapability.OperationOwnProductIntake}); err == nil {
+					} else if _, err := runtime.ownProductAnalysis.ReadPolicy(ctx, governed.RouteKey{OrganizationID: id.EffectiveOrganizationID, Operation: aicapability.OperationOwnProductIntake}); err == nil {
 						capability.Readiness, capability.Reason = "AVAILABLE", ""
 					}
 				}

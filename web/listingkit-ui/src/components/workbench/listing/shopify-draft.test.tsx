@@ -15,6 +15,8 @@ vi.mock("@/lib/api/supply-chain", () => ({
  shopifySupplyRules: vi.fn(),
  supplyInventory: vi.fn(),
 }));
+const imagePanel=vi.hoisted(()=>vi.fn());
+vi.mock("../acquisition/product-image-set-panel",()=>({ProductImageSetPanel:(props:unknown)=>{imagePanel(props);return null}}));
 const approveUploaded = vi.hoisted(() => vi.fn());
 vi.mock("@/components/providers/workbench-context-provider", () => ({
  useWorkbenchContext: () => ({user:{id:"user"}, effectiveOrganization:{id:"org"}, permissions:["workbench.supply.manage"]}),
@@ -139,7 +141,7 @@ it("shows the current permission error and keeps the original request available"
  expect(submit.mock.calls[1]?.slice(0,3)).toEqual(submit.mock.calls[0]?.slice(0,3));
 });
 
-it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopify prices at target revision %s using existing adoption %s", async (priorRevision, useAdopted) => {
+it.each([[undefined,false,undefined],[4,false,undefined],[undefined,true,undefined],[undefined,true,3]] as const)("submits Shopify prices at target revision %s using adoption %s and prior target %s", async (priorRevision, useAdopted, priorTargetRevision) => {
  const adopted = useAdopted ? {version:"2",applyReceiptId:"33333333-3333-4333-8333-333333333333",title:"Reviewed English travel pouch"} : undefined;
  vi.mocked(shopifySupplyRules).mockImplementation(async () => ({
   merchant: {store_id: storeId}, shopify: {currency: "USD", priorRevision, productCheck:{priceCount:1}},
@@ -161,7 +163,11 @@ it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopif
  const command: ListingCommandState = {execute, busy: false, error: null, foreign: false, ready: true,
   pending: null, verify: vi.fn(), retry: vi.fn()};
  render(<ShopifyDraftEditor scope={{organizationId: "org", userId: "user"}} source={source}
-  storeId={storeId} storeName="Fixture shop" command={command} disabled={false}/>);
+  storeId={storeId} storeName="Fixture shop" imagesAvailable={useAdopted} priorTargetRevision={priorTargetRevision} command={command} disabled={false}/>);
+ if(adopted)expect(imagePanel).toHaveBeenCalledWith(expect.objectContaining({
+  kind:"supply",contextId:sourceId,effectiveVersion:adopted.version,applyReceiptId:adopted.applyReceiptId,
+ }));
+ else expect(imagePanel).not.toHaveBeenCalled();
  expect(screen.getByRole("heading",{name:adopted?.title ?? "Test travel pouch"})).toBeInTheDocument();
  expect(await screen.findByText("请补充售价（USD）：SAMPLE。")).toBeInTheDocument();
  expect(screen.getByRole("button", {name: "保存待上传资料"})).toBeDisabled();
@@ -169,7 +175,7 @@ it.each([[undefined,false],[4,false],[undefined,true]] as const)("submits Shopif
  expect(screen.queryByText("请补充售价（USD）：SAMPLE。")).toBeNull();
  fireEvent.click(screen.getByRole("button", {name: "保存待上传资料"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("save-target", {
-  sourceId, storeId, expectedRevision: priorRevision ?? 0, effectiveVersion: adopted?.version ?? "1",
+  sourceId, storeId, expectedRevision: priorTargetRevision ?? priorRevision ?? 0, effectiveVersion: adopted?.version ?? "1",
   ...(adopted ? {applyReceiptId:adopted.applyReceiptId} : {}),
   shopify: {currency: "USD", prices: ["12.50"], imageIds: []},
  });
@@ -480,6 +486,30 @@ it("shows the missing option from the authorized product instead of asking for g
  expect(await screen.findByText("white-m：请补充「Size」。")).toBeInTheDocument();
  expect(screen.getByRole("button",{name:"保存待上传资料"})).toBeDisabled();
  expect(command.execute).not.toHaveBeenCalled();
+});
+
+it.each(["different currency","ambiguous image","manual","wrong order","different SKU"])("keeps the reviewed gallery editable and blocks implicit no-image submits for %s",async reason=>{
+ const url="https://cdn.example.org/item.jpg";
+ const source:SupplySourceDetail={
+  source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+  product:{title:"Slippers",variants:[{sku:"A",price:{amount:9.9,currency:"USD"}}]},
+  images:[{id:sourceId,url,width:16,height:20,uploaded:true}],
+ };
+ const reviewed={images:[reason==="wrong order"?url+"2":url],auto:reason!=="manual",variants:[{
+  sku:reason==="different SKU"?"B":"A",price:"9.90",currency:reason==="different currency"?"EUR":"USD",
+  images:reason==="ambiguous image"?[url,url+"2"]:[url],
+ }]};
+ vi.mocked(supplyInventory).mockResolvedValue({scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"},assets:[]});
+ vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:1}}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ const execute=vi.fn(),takeApproval=vi.fn(()=>true);
+ render(<ShopifyDraftEditor chat scope={mediaScope} source={source} storeId={storeId} storeName="开发店" command={{execute,busy:false}}
+   reviewed={reviewed} takeApproval={takeApproval} disabled={false}/>);
+ await screen.findByRole("region",{name:"采用已上传原图"});
+ const input=await screen.findByDisplayValue("9.90");
+ fireEvent.submit(input.closest("form")!);
+ expect(takeApproval).not.toHaveBeenCalled();
+ expect(approveUploaded).not.toHaveBeenCalled();
+ expect(execute).not.toHaveBeenCalled();
 });
 
 it("prepares matching own prices and approved originals for Chat without sending or overwriting changes",async()=>{

@@ -60,56 +60,46 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 		}
 		texts = append(texts, id)
 	}
-	var schema map[string]any
-	if json.Unmarshal([]byte(intakeProposalSchema), &schema) != nil {
+	var schema intakeSchema
+	base := intakeProposalSchema
+	if in.Profile.OutputSchemaVersion == IntakeProposalOutputScene {
+		base = SceneProposalSchema()
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputReview {
+		base = ReviewProposalSchema()
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
+		base = GalleryProposalSchema()
+	}
+	if json.Unmarshal([]byte(base), &schema) != nil {
 		return "", ErrTextEnvelope
 	}
-	defs, ok := schema["$defs"].(map[string]any)
-	if !ok {
-		return "", ErrTextEnvelope
-	}
+	defs := schema.Definitions
 	for _, name := range []string{"suggestion", "variant"} {
-		if !setIntakeEnum(defs, name, "text", "", texts) || !setIntakeEnum(defs, name, "sources", "items", sources) {
-			return "", ErrTextEnvelope
-		}
+		props := defs[name].Properties
+		props.Text.Enum = texts
+		props.Sources.Items.Enum = sources
 	}
-	if !setIntakeEnum(defs, "photo", "id", "", photos) {
-		return "", ErrTextEnvelope
+	defs["photo"].Properties.ID.Enum = photos
+	if in.Profile.OutputSchemaVersion == IntakeProposalOutputScene {
+		schema.Properties.Scene.AnyOf[0].Properties.ID.Enum = photos
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputReview {
+		schema.Properties.SceneReview.Properties.ID.Enum = photos
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
+		defs["shot"].Properties.ID.Enum = photos
 	}
-	for _, name := range []string{"price", "stock"} {
-		if len(texts) == 1 {
-			props := intakeDefinitionProperties(defs, "variant")
-			if _, ok := props[name]; !ok {
-				return "", ErrTextEnvelope
-			}
-			props[name] = map[string]any{"type": "null"}
-			delete(defs, name)
-		} else if !setIntakeEnum(defs, name, "text", "", texts[1:]) {
-			return "", ErrTextEnvelope
-		}
+	if len(texts) == 1 {
+		defs["variant"].Properties.Price = &intakeSchema{Type: "null"}
+		defs["variant"].Properties.Stock = &intakeSchema{Type: "null"}
+		delete(defs, "price")
+		delete(defs, "stock")
+	} else {
+		defs["price"].Properties.Text.Enum = texts[1:]
+		defs["stock"].Properties.Text.Enum = texts[1:]
 	}
 	raw, err := json.Marshal(schema)
 	if err != nil || len(IntakeResponseFormat(string(raw))) > 16<<10 {
 		return "", ErrTextEnvelope
 	}
 	return string(raw), nil
-}
-
-func intakeDefinitionProperties(defs map[string]any, definition string) map[string]any {
-	def, _ := defs[definition].(map[string]any)
-	props, _ := def["properties"].(map[string]any)
-	return props
-}
-
-func setIntakeEnum(defs map[string]any, definition, property, child string, values []any) bool {
-	target, ok := intakeDefinitionProperties(defs, definition)[property].(map[string]any)
-	if ok && child != "" {
-		target, ok = target[child].(map[string]any)
-	}
-	if ok {
-		target["enum"] = values
-	}
-	return ok
 }
 
 // Decode only the known closed source table. The text properties are its only

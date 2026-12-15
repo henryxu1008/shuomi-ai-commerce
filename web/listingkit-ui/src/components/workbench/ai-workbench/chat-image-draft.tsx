@@ -2,7 +2,7 @@
 
 import {useEffect,useRef,useState,type ClipboardEvent,type DragEvent} from "react";
 import {useQuery} from "@tanstack/react-query";
-import {ImagePlus} from "lucide-react";
+import {ImagePlus,X} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {AIWorkbenchError,requestAIWorkbench,requestChatImage,type AIScope} from "@/lib/api/ai-workbench";
 import {aiChatImageBody,maximumChatImages,maximumChatImageBytes,maximumChatImagesTotal} from "@/lib/contracts/ai-workbench";
@@ -212,30 +212,32 @@ export function useChatImageDraft(scope:AIScope,member:string,entry:string,enabl
         "企业存储空间不足，原问题和图片已保留。":"无法确认这次图片提问，请检查当前模型和浏览器存储后核实原请求。");
     }finally{mutation.current=false;if(!signal.aborted)setBusy(false)}
   }
-  return {pictures,ready:!!current,recoveryBlocked,recoveryFailed,retryRead:()=>{setFailedRead(undefined);setReadAttempt(attempt=>attempt+1)},available:enabled&&status.data?.available===true,notice,busy,unsaved:!!buffered,pending:current?.draft?.pending,pointer:current?.pointer,
+  return {pictures,ready:!!current,recoveryBlocked,recoveryFailed,retryRead:()=>{setFailedRead(undefined);setReadAttempt(attempt=>attempt+1)},unavailable:enabled&&status.isSuccess&&status.data.available===false,available:enabled&&status.data?.available===true,notice,busy,unsaved:!!buffered,pending:current?.draft?.pending,pointer:current?.pointer,
     add,paste,drop,handoff,send,retrySave:()=>{if(buffered)void edit(buffered.pictures)},remove:(index:number)=>void edit(pictures.filter((_,n)=>index!==n))};
 }
 
-export function ImagePreview({blob,index,onRemove}:{blob:Blob;index:number;onRemove?:()=>void}){
+export function ImagePreview({blob,index,onRemove,compact}:{blob:Blob;index:number;onRemove?:()=>void;compact?:boolean}){
   const [source,setSource]=useState("");
   useEffect(()=>{let active=true;
     const url=URL.createObjectURL(blob);
     queueMicrotask(()=>{if(active)setSource(url)});
     return()=>{active=false;URL.revokeObjectURL(url)}},[blob]);
-  return <figure className="grid gap-1">
-    {/* The URL refers to a private Blob retrieved from an authenticated endpoint. */}
+  return <figure className={compact?"relative shrink-0":"grid gap-1"}>
+    {/* The URL refers to a local preview and is revoked on unmount. */}
     {/* eslint-disable-next-line @next/next/no-img-element */}
-    {source&&<img src={source} alt={`图 ${index+1}`} className="h-20 w-20 rounded-md object-contain"/>}
-    {onRemove&&<Button type="button" size="sm" variant="ghost" onClick={onRemove}>移除图 {index+1}</Button>}
+    {source&&<img src={source} alt={`图 ${index+1}`} className={compact?"h-16 w-16 rounded-xl bg-muted object-contain":"h-20 w-20 rounded-md object-contain"}/>}
+    {onRemove&&<Button type="button" size="sm" variant="ghost" onClick={onRemove}
+      aria-label={`移除图 ${index+1}`} className={compact?"absolute top-0 right-0 size-6 rounded-full bg-black/75 p-0 text-white hover:bg-black hover:text-white":undefined}>
+      {compact?<X aria-hidden size={14}/>:<>移除图 {index+1}</>}</Button>}
   </figure>;
 }
 
-export function ChatImagePicker({draft,disabled}:{draft:ReturnType<typeof useChatImageDraft>;disabled?:boolean}){
+export function ChatImagePicker({draft,disabled,label="选择图片"}:{label?:string;draft:ReturnType<typeof useChatImageDraft>;disabled?:boolean}){
   const input=useRef<HTMLInputElement>(null);
   return <>
     {draft.pictures.length>0&&<div className="flex flex-wrap gap-2" aria-label="已选图片">{draft.pictures.map((blob,n)=><ImagePreview key={n} blob={blob} index={n} onRemove={disabled||draft.busy||draft.pending?undefined:()=>draft.remove(n)}/>)}</div>}
     {(draft.available||draft.pictures.length>0)&&<>
-      <Button type="button" size="sm" variant="outline" disabled={disabled||draft.busy||!!draft.pending||!draft.ready} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/> 选择图片</Button>
+      <Button type="button" size="sm" variant="outline" disabled={disabled||draft.busy||!!draft.pending||!draft.ready} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/> {label}</Button>
       <input ref={input} type="file" hidden multiple accept="image/jpeg,image/png" onChange={event=>{draft.add(Array.from(event.target.files??[]));event.target.value=""}}/>
     </>}
     {draft.recoveryFailed&&<div>

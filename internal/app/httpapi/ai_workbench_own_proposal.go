@@ -39,6 +39,7 @@ type proposalReceipt struct {
 }
 
 type chatProposalService struct {
+	preflight    func(context.Context, proposalContext, [][]byte) error
 	structured   bool
 	organization string
 	ready        func(context.Context, workstore.OwnDraftCard) bool
@@ -303,6 +304,12 @@ func (a *aiWorkbenchApplication) writeProposal(c *gin.Context, ctx context.Conte
 		group, err = a.proposalBytes(ctx, card, w)
 		if err != nil {
 			return ownIntakeView{}, err
+		}
+		if a.proposals.preflight != nil {
+			approved.Request = key
+			if err = a.proposals.preflight(ctx, approved, group); err != nil {
+				return ownIntakeView{}, err
+			}
 		}
 	case "edit", "reference", "adopt":
 		if in.Input == nil || len(in.Form) == 0 || in.Form[0] != '{' || len(in.Form) > 96<<10 || !in.Input.materials(intakeReferences{}).Valid() {

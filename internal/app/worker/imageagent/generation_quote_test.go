@@ -1,8 +1,13 @@
 package imageagentworker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -237,4 +242,80 @@ func TestImageSetQuoteAdmitsExplicitBeijingQwenRouteWithoutDispatch(t *testing.T
 	reader.factory.current.(*sharedImageFixture).q.Ready = false // current metadata qualification rejects an unadmitted origin
 	_, err = reader.ReadImageGenerationQuote(ctx, id, nil)
 	require.Error(t, err)
+}
+
+type ownedFlareSecret struct {
+	meta  credential.Metadata
+	reads int
+}
+
+func (r *ownedFlareSecret) Resolve(_ context.Context, org, id, ref string) (credential.Secret, error) {
+	r.reads++
+	if org != r.meta.OrganizationID || id != r.meta.ConnectionID || ref != r.meta.Reference {
+		return credential.Secret{}, credential.ErrChanged
+	}
+	return credential.Secret{Metadata: r.meta, APIKey: "synthetic-only"}, nil
+}
+
+func TestManualOpenAIMetadataOnlyUntilDispatch(t *testing.T) {
+	ctx := syntheticGenerationContext()
+	id := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: "org-1", UserID: "actor", MemberID: "member"}
+	m := (credential.Metadata{OrganizationID: id.TenantID, ConnectionID: aicapability.ScopedCommandID("uc-", "create-channel-v1", id.TenantID, "editor", "key"), Provider: "openai", Channel: credential.OfficialOpenAIChannel, Region: "global", BaseURL: credential.OfficialOpenAIBaseURL, Revision: 1, Enabled: true, KeyPresent: true}).WithIdentity()
+	o := d.OwnedProductImageOption{BindingID: strings.Repeat("a", 64), RevisionID: strings.Repeat("b", 64), ConnectionID: m.ConnectionID, CredentialVersion: m.Reference, EndpointDigest: m.EndpointDigest, ChannelName: "existing text connection", Provider: m.Provider, Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol, BaseURL: m.BaseURL, Channel: m.Channel, Region: m.Region, ConfiguredMaximumReferences: 3}
+	source := &ownedRouteQuoteFixture{options: []d.OwnedProductImageOption{o}}
+	secrets := &ownedFlareSecret{meta: m}
+	calls := 0
+	f := generationProviderFactory{current: source, credentials: secrets, profile: synchronousEditProfile{}, price: config.ImageAgentGenerationConfig{Enabled: true, UnitVersion: agentconfig.ProviderImageUsageUnit, OwnedOpenAIOrganization: id.TenantID}, facts: flareReadFact{}, artifacts: flareArtifactFault{},
+		providerHTTPClient: &http.Client{Transport: qwenFactoryTransport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			require.Equal(t, "https://api.openai.com/v1/images/edits", r.URL.String())
+			require.Equal(t, "Bearer synthetic-only", r.Header.Get("Authorization"))
+			return nil, context.DeadlineExceeded
+		})}}
+	rows, err := (imageGenerationQuoteReader{factory: f}).ReadImageGenerationOptions(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, 3, rows[0].MaximumReferences)
+	require.Zero(t, rows[0].Points)
+	route := rows[0].Route
+	_, _, err = f.resolve(ctx, nil)
+	require.Error(t, err)
+	wrong := f
+	wrong.price.OwnedOpenAIOrganization = "other"
+	_, _, err = wrong.resolve(ctx, route)
+	require.Error(t, err)
+	wrong.price = f.price
+	wrong.price.Enabled = false
+	_, _, err = wrong.resolve(ctx, route)
+	require.Error(t, err)
+	meta := ownedProductImageMetadata(o)
+	input := imageagent.SlotExecutionInput{TenantID: id.TenantID, UserID: id.UserID, TargetPlatform: "product", ImageSet: &imageagent.ImageSetPlan{Source: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceListing, OwnProduct: true}, Target: imageagent.ImageTarget{Platform: "product"}, Route: route}, Slot: imageagent.Slot{Recipe: &imageagent.ImageSlotRecipe{Quote: meta.ImageQuote()}}}
+	observe := func(context.Context, imageagent.GenerationSuccess) error {
+		t.Fatal("timeout cannot prove success")
+		return nil
+	}
+	_, err = f.prepare(ctx, input, observe)
+	require.NoError(t, err)
+	require.NoError(t, f.revalidate(ctx, input, meta))
+	input.ImageSet.Autonomous = &imageagent.AutonomousImageGrant{}
+	_, err = f.prepare(ctx, input, observe)
+	require.Error(t, err)
+	input.ImageSet.Autonomous = nil
+	require.Zero(t, secrets.reads)
+	require.Zero(t, calls)
+	editor := manualFlareEditor{factory: f, input: input, metadata: meta, observe: observe}
+	var b bytes.Buffer
+	require.NoError(t, png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 64, 64))))
+	req := &ai.ImageEditRequest{Image: b.Bytes(), ImageContentType: "image/png", Model: o.Model, Prompt: "keep the product", N: 1}
+	selection := ai.ImageRouteSelection{CredentialReference: m.Reference, ConfigurationVersion: o.RevisionID}
+	source.options = nil
+	_, err = editor.EditImageWithRoute(ctx, req, selection)
+	require.Error(t, err)
+	require.Zero(t, secrets.reads)
+	require.Zero(t, calls)
+	source.options = []d.OwnedProductImageOption{o}
+	_, err = editor.EditImageWithRoute(ctx, req, selection)
+	require.Error(t, err)
+	require.Equal(t, 1, calls)
+	require.Equal(t, 1, secrets.reads)
 }

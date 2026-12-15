@@ -38,6 +38,27 @@ describe("AI Workbench BFF boundary", () => {
     const forged=await buildWorkbenchUpstreamRequest(make({expectedRevision:"2",actorId:"other"}),["schedules",id,action],"server-token","user-a");
     expect(forged).toBeInstanceOf(Response);if(forged instanceof Response)expect(forged.status).toBe(400);
   });
+  it.each([
+    {segment:["recheck"], body:{planId:id, revision:2}, forged:{planId:id, revision:2, sourceId:id}},
+    {segment:["messages",id,"confirm-content-main"], body:{digest:"a".repeat(64)}, forged:{digest:"a".repeat(64),url:"https://elsewhere.example/another.png"}},
+  ])("forwards only the server-bound Chat recheck action $segment", async ({segment,body,forged})=>{
+    const parts=["chat","conversations",id,"listing",...segment];
+    const submit=(value:object)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/"),{
+      method:"POST",headers:{...scope,Origin:"http://localhost","Content-Type":"application/json"},body:JSON.stringify(value),
+    }),parts,"server-token","user-a");
+    const accepted=await submit(body);
+    expect(accepted).not.toBeInstanceOf(Response);
+    if(!(accepted instanceof Response)){
+      expect(accepted.url).toContain(parts.join("/"));
+      expect(JSON.parse(String(accepted.init.body))).toEqual(body);
+      expect(new Headers(accepted.init.headers).has("Idempotency-Key")).toBe(false);
+      expect(accepted.sourceMutation).toBe(true);
+    }
+    const rejected=await submit(forged);
+    expect(rejected).toBeInstanceOf(Response);
+    if(rejected instanceof Response)expect(rejected.status).toBe(400);
+  });
+
   it("allows a scoped Chat create and strips browser identity claims", async () => {
     const request = new Request("http://localhost/api/workbench/chat/conversations", {
       method: "POST", headers: { ...scope, Origin: "http://localhost", "Content-Type": "application/json", "Idempotency-Key": id, "X-Tenant-ID": "victim" }, body: JSON.stringify({scopeSelection:{kind:"general"},scopeConfirmation:"a".repeat(64)}),

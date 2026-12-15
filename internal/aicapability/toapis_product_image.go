@@ -14,6 +14,9 @@ const (
 )
 
 func OwnedProductImageQuality(provider, model, protocol string, configuredMaximumReferences int) string {
+	if IsOwnedFlare(provider, model, protocol, configuredMaximumReferences) {
+		return "auto"
+	}
 	if configuredMaximumReferences != 0 {
 		if provider == "grsai" && protocol == GRSaiProductImageProtocol && model != "" &&
 			configuredMaximumReferences > 0 && configuredMaximumReferences <= GRSaiProductImageProtocolMaximumReferences {
