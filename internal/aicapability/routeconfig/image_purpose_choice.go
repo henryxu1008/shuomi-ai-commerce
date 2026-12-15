@@ -236,9 +236,9 @@ func (s *SharedModelService) qualifyImagePurposeChange(ctx context.Context, tx C
 	return pair, nil
 }
 
-// HasPurposeSelections reads saved choices even when the consumer is
+// HasImagePurposeSelections reads saved choices even when the consumer is
 // unavailable. A caller must not treat such a selection as a current grant.
-func (s *SharedModelService) HasPurposeSelections(ctx context.Context, org string) (bool, error) {
+func (s *SharedModelService) HasImagePurposeSelections(ctx context.Context, org string) (bool, error) {
 	if s == nil || s.Repository == nil || !ValidFact(org, 128) {
 		return false, ErrUnavailable
 	}
