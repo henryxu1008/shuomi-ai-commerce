@@ -146,7 +146,10 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			if proposalToDraftFixture(t) {
 				output = fmt.Sprintf(`{"title":{"value":"Cotton tray","sources":[%[1]q],"text":""},"description":{"value":"Tray with raised rim","sources":[%[2]q],"text":""},"brand":null,"attributes":[],"variants":[{"attributes":[],"sources":[%[3]q],"text":"","sku":"","price":null,"stock":null}],"photos":[{"id":%[1]q,"use":"common","reason":"Front","variant":0},{"id":%[2]q,"use":"common","reason":"Detail","variant":0},{"id":%[3]q,"use":"variant","reason":"Single SKU","variant":1}],"questions":[],"gaps":[]}`, table.Photos[2], table.Photos[0], table.Photos[1])
 			}
-			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputScene {
+			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview {
+				require.Contains(t, string(body), `"sceneReview"`)
+				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"sceneReview":{"decision":"recommend","id":%q,"value":"建议在自然环境中展示"}}`, table.Photos[0])
+			} else if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputScene {
 				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"scene":{"id":%q,"value":"Use in context"}}`, table.Photos[0])
 			}
 			if runner.reject {
@@ -424,7 +427,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 
 	// Simulate the version switch after a terminal v1 failure on an existing card.
 	chat.proposals.structured = true
-	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputScene
+	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputReview
 	if strings.Contains(t.Name(), "/frozen-output/") {
 		profile.OutputSchemaVersion = aicapability.IntakeProposalOutputV2
 	}

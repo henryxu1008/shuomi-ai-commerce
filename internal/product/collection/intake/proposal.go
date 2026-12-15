@@ -67,7 +67,12 @@ type SceneSuggestion struct {
 	Value string `json:"value"`
 	ID    string `json:"id"`
 }
+type SceneAssessment struct {
+	SceneSuggestion
+	Decision string `json:"decision"`
+}
 type Proposal struct {
+	SceneReview *SceneAssessment      `json:"sceneReview,omitempty"`
 	Scene       *SceneSuggestion      `json:"scene,omitempty"`
 	Title       *Suggestion           `json:"title,omitempty"`
 	Description *Suggestion           `json:"description,omitempty"`
@@ -94,11 +99,12 @@ func DecodeProposal(raw []byte, m Materials) (Proposal, error) {
 	// The v1 wire never admitted a scene, including explicit null.
 	var legacy struct {
 		*Proposal
-		Scene json.RawMessage `json:"scene"`
+		SceneReview json.RawMessage `json:"sceneReview"`
+		Scene       json.RawMessage `json:"scene"`
 	}
 	legacy.Proposal = &p
 	issues, err := strict.UnmarshalStrict(raw, &legacy, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
-	if err != nil || len(issues) != 0 || legacy.Scene != nil {
+	if err != nil || len(issues) != 0 || legacy.Scene != nil || legacy.SceneReview != nil {
 		return Proposal{}, ValidationIssue{"candidate", "invalid_schema"}
 	}
 	if err := p.Validate(m); err != nil {
@@ -207,6 +213,16 @@ func (p Proposal) Validate(m Materials) error {
 	}
 	if p.Scene != nil && (!foundScene || !plain(p.Scene.Value, 512)) {
 		return ValidationIssue{"gaps", "image_reference"}
+	}
+	if review := p.SceneReview; review != nil {
+		if p.Scene != nil || !seen[review.ID] || !plain(review.Value, 512) {
+			return ValidationIssue{"gaps", "image_reference"}
+		}
+		switch review.Decision {
+		case "covered", "unnecessary", "unsure", "photograph":
+		default:
+			return ValidationIssue{"gaps", "invalid_value"}
+		}
 	}
 	combinations, skus := map[string]bool{}, map[string]bool{}
 	for i, v := range p.Variants {

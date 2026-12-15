@@ -673,7 +673,7 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
    }else{
     expect(kind).toBe("claim");
     draft={...draft,lastAction:key,revision:2,canAnalyze:false,request:key,proposal:{run:"r",invocation:"i",digest:"a".repeat(64),
-     result:{title:{value:"Leopard Slippers",quote:"豹纹拖鞋"},photos:draft.copy!.input.photos.map(p=>({id:p.hash,use:"common",reason:"展示鞋面"})),
+     result:{sceneReview:{decision:"covered",id:draft.copy!.input.photos[2].hash,value:"已有居家环境展示"},title:{value:"Leopard Slippers",quote:"豹纹拖鞋"},photos:draft.copy!.input.photos.map(p=>({id:p.hash,use:"common",reason:"展示鞋面"})),
       variants:["36-37","38-39","40-41"].map((size,i)=>({attributes:{size},priceSuggestion:{amount:9.9,currency:"USD",evidence:notes},stockSuggestion:{quantity:i?33:34,evidence:notes}}))}}};
    }
    return json({state:"editing",messageId:mid,draft});
@@ -704,6 +704,7 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  await page.screenshot({path:info.outputPath("summary.png")});
  await page.reload();
  await expect(page.getByText("Leopard Slippers")).toBeVisible();
+ await expect(page.getByText(/已有居家环境展示/)).toBeVisible();
  expect(writes).toEqual([...(start==="new"?[path]:[]),own,...Array(3).fill("/api/workbench/collections/media"),...Array(2).fill(own+"/"+mid+"/proposal")]);
  await page.getByRole("button",{name:"确认采用"}).click();
  await expect(page.getByRole("textbox")).toHaveCount(1);

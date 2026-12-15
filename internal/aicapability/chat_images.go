@@ -42,14 +42,15 @@ const (
 	IntakeProposalPromptV2 = "chat-own-intake-evidence-v2"
 	IntakeProposalOutputV2 = "own-product-intake-proposal-v2"
 	// Source-bound output is a frozen wire revision, not a new analysis identity.
-	IntakeProposalOutputScene = "own-product-intake-proposal-v2-sources-2"
-	IntakeProposalOutputBound = "own-product-intake-proposal-v2-sources-1"
-	IntakeProposalPrompt      = "chat-own-intake-evidence-v1"
-	IntakeProposalOutput      = "own-product-intake-proposal-v1"
+	IntakeProposalOutputReview = "own-product-intake-proposal-v2-sources-3"
+	IntakeProposalOutputScene  = "own-product-intake-proposal-v2-sources-2"
+	IntakeProposalOutputBound  = "own-product-intake-proposal-v2-sources-1"
+	IntakeProposalPrompt       = "chat-own-intake-evidence-v1"
+	IntakeProposalOutput       = "own-product-intake-proposal-v1"
 )
 
 func SourceBoundProposal(output string) bool {
-	return output == IntakeProposalOutputBound || output == IntakeProposalOutputScene
+	return output == IntakeProposalOutputBound || output == IntakeProposalOutputScene || output == IntakeProposalOutputReview
 }
 
 func IsIntakeVersion(prompt, output string) bool {

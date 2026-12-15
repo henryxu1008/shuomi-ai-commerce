@@ -30,7 +30,9 @@ const variant=z.strictObject({attributes:fields,sku:str.optional(),...evidence,
  priceSuggestion:z.strictObject({amount:z.number().nonnegative(),currency:str.optional(),evidence:str}).optional(),
  stockSuggestion:z.strictObject({quantity:z.int().nonnegative(),evidence:str}).optional(),
 });
-const result=z.strictObject({scene:z.strictObject({value:str,id:sha}).optional(),title:suggestion.optional(),brand:suggestion.optional(),description:suggestion.optional(),
+const result=z.strictObject({
+ sceneReview:z.strictObject({decision:z.enum(["covered","unnecessary","unsure","photograph"]),id:sha,value:str}).optional(),
+ scene:z.strictObject({value:str,id:sha}).optional(),title:suggestion.optional(),brand:suggestion.optional(),description:suggestion.optional(),
  attributes:z.record(str,suggestion).optional(),variants:z.array(variant).max(256).optional(),
  photos:z.array(z.strictObject({id:sha,use:z.enum(["common","variant","skip"]),variant:z.int().positive().optional(),reason:str})),
  questions:z.array(suggestion).optional(),gaps:z.array(suggestion).optional(),

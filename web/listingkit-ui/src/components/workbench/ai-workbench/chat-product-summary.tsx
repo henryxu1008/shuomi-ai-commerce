@@ -17,6 +17,7 @@ import {activeRows,emptyProduct,missingFields,showSummary,summaryFields,summaryS
 type Props={skipPics:boolean;setSkipPics:(v:boolean)=>void;recoverMedia?:boolean;scope:AIScope;message:string;proposal?:ProposalCard;busy:boolean;staged?:StagedPhotos;
  mediaKey:string;save:(body:OwnIntakeBody)=>void};
 type Product=DraftCopy["form"];
+const reviewLabels={covered:"已有场景图",unnecessary:"无需补场景图",unsure:"场景图还需确认",photograph:"建议实拍场景图"};
 const money=(v:string)=>Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:20,useGrouping:false});
 
 export function ChatProductSummary({skipPics,setSkipPics,scope,message,proposal,busy,recoverMedia,staged,mediaKey,save}:Props){
@@ -43,6 +44,7 @@ export function ChatProductSummary({skipPics,setSkipPics,scope,message,proposal,
  }
  const result=draft.proposal?.result;
  const scene=result?.scene;
+ const assessment=!changed&&result?.sceneReview;
  const scenePhoto=scene&&copy.input.photos.find(p=>p.hash===scene.id);
  const adopted=!!draft.adopted?.length;
  const waiting=!!draft.request&&!result&&!draft.outcome;
@@ -163,10 +165,11 @@ export function ChatProductSummary({skipPics,setSkipPics,scope,message,proposal,
    {editable&&!rows.length&&<button type="button" className="w-fit text-xs text-muted-foreground hover:underline" disabled={locked||!!edit} onClick={()=>setEdit({name:"price",row:0})}>添加售价与库存</button>}
 
   </>}
+  {assessment&&<p className="text-sm leading-relaxed"><strong className="font-medium">{reviewLabels[assessment.decision]}</strong> · {assessment.value} <span className="text-xs text-muted-foreground">（{evidence({sources:[assessment.id]})}）</span></p>}
   {suggestPictures&&
    <aside aria-label="补图建议" className="space-y-1.5 rounded-xl border bg-muted/30 px-3 py-2">
     {skipPics?<button type="button" className="text-xs text-muted-foreground hover:underline" onClick={()=>setSkipPics(false)}>沿用现有图片 · 查看补图建议</button>:<>
-     <h4 className="font-medium">补图建议</h4>
+     <h4 className="font-medium">{scenePhoto&&product.commonImages.includes(scenePhoto.url)?"建议补一张使用场景图":"补图建议"}</h4>
      {scene&&scenePhoto&&product.commonImages.includes(scenePhoto.url)&&<>
       <p>{scene.value}</p>
       <p className="text-xs text-muted-foreground">保存后可以用图 {photos.indexOf(scenePhoto.url)+1} 补一张使用场景图，保留原图。由你确认后生成。</p>

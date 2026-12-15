@@ -289,3 +289,14 @@ it("explains a scene and separate real-photo gaps with no extra write",async()=>
  expect(screen.queryByRole("button",{name:/确认生成/})).toBeNull();
  expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
 });
+
+it.each(["covered","unnecessary","unsure","photograph"] as const)("shows a separate scene assessment (%s) without offering generation",async decision=>{
+ const sceneReview={value:"核实场景展示的依据",id:photo.hash,decision};
+ const draft={revision:2,copy,request:crypto.randomUUID(),proposal:{...proposal,result:{...result,sceneReview}},available:true};
+ f.api.mockResolvedValueOnce(view(draft));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ expect(await screen.findByText(/核实场景展示的依据/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:/生成场景|准备补图/})).toBeNull();
+ expect(screen.queryByRole("complementary",{name:/补图建议/})).toBeNull();
+ expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
+});

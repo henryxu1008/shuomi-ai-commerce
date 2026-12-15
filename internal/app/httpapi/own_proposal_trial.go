@@ -33,12 +33,12 @@ func (r ownedProposalRoute) ReadPolicy(ctx context.Context, key governed.RouteKe
 		p.ConnectionID != r.trial.Connection || p.CredentialVersion != r.trial.Credential || p.EndpointIdentityDigest != endpoint {
 		return governed.RoutePolicy{}, agent.ErrUnavailable
 	}
-	revision, _ := json.Marshal([]string{key.OrganizationID, p.ConnectionID, p.CredentialVersion, p.RoutingPolicyVersion, aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputScene, intakeDigest([]byte(aicapability.SceneProposalFormat()))})
+	revision, _ := json.Marshal([]string{key.OrganizationID, p.ConnectionID, p.CredentialVersion, p.RoutingPolicyVersion, aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputReview, intakeDigest([]byte(aicapability.ReviewProposalFormat())), intakeDigest([]byte(structuredProposalSystem + sceneReviewAdvice))})
 	profile := aicapability.ModelProfile{
 		BillingMode: aicapability.ModelUsageOnly, ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel,
 		ConnectionID: p.ConnectionID, ClientName: aicapability.ScopedCommandID("um-", "intake-trial", key.OrganizationID, p.ConnectionID, aicapability.IntakeProposalOutputV2),
 		AdapterKind: string(governed.AdapterOpenAICompatible), AdapterPolicyVersion: aicapability.ChatImageAdapterPolicy,
-		PromptVersion: aicapability.IntakeProposalPromptV2, OutputSchemaVersion: aicapability.IntakeProposalOutputScene,
+		PromptVersion: aicapability.IntakeProposalPromptV2, OutputSchemaVersion: aicapability.IntakeProposalOutputReview,
 		UsageMappingVersion: "openai-text-v1", RoutingPolicyVersion: intakeDigest(revision),
 		MaximumPromptTokens: 32000, MaximumCompletionTokens: 4000,
 		MaximumInputBytes: aicapability.MaximumChatImageWire, MaximumOutputBytes: 28 << 10, DeadlineBound: 45 * time.Second,

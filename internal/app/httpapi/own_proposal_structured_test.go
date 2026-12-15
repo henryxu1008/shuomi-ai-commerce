@@ -158,3 +158,39 @@ func TestSceneRequiresExistingCommonPhoto(t *testing.T) {
 	_, err = decodeStructuredProposal([]byte(strings.ReplaceAll(wire, "@", source)), m, "source", aicapability.IntakeProposalOutputBound)
 	require.Error(t, err)
 }
+
+func TestSceneReviewSeparateFromMainPhoto(t *testing.T) {
+	m := intake.Materials{Photos: []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}, References: []string{strings.Repeat("c", 64)}}
+	wire := `{"title":null,"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":"P1@","use":"common","reason":"front","variant":0},{"id":"P2@","use":"skip","reason":"blur","variant":0}],"questions":[],"gaps":[],"sceneReview":{"decision":"recommend","value":"仅有正面图，卧室能展示使用环境","id":"P1@"}}`
+	decode := func(raw string) (intake.Proposal, error) {
+		return decodeProposalVersion([]byte(strings.ReplaceAll(raw, "@", sourcePrefix("new"))), m, aicapability.ModelProfile{PromptVersion: aicapability.IntakeProposalPromptV2, OutputSchemaVersion: "own-product-intake-proposal-v2-sources-3"}, "new")
+	}
+	original, err := decode(wire)
+	require.NoError(t, err)
+	require.NotNil(t, original.Scene)
+	require.Equal(t, m.Photos[0], original.Scene.ID)
+	for _, decision := range []string{"covered", "unnecessary", "unsure", "photograph"} {
+		p, err := decode(strings.Replace(wire, "recommend", decision, 1))
+		require.NoError(t, err)
+		require.Nil(t, p.Scene)
+		data, _ := json.Marshal(p)
+		require.Contains(t, string(data), `"decision":"`+decision+`"`)
+		require.Contains(t, string(data), "仅有正面图")
+	}
+	for _, mod := range [][2]string{
+		{"recommend", "other"}, {`"id":"P1@"}}`, `"id":"P2@"}}`}, {`"id":"P1@"}}`, `"id":"R1@"}}`}, {`"id":"P1@"}}`, `"id":"P1-foreign"}}`},
+		{"仅有正面图，卧室能展示使用环境", " "}, {`"sceneReview"`, `"scene":null,"sceneReview"`},
+		{`"sceneReview"`, `"scene"`},
+	} {
+		_, err := decode(strings.Replace(wire, mod[0], mod[1], 1))
+		require.Error(t, err)
+	}
+	for _, ending := range []string{`}`, `,"sceneReview":null}`, `,"scene":null}`} {
+		_, err := decode(strings.Split(wire, `,"sceneReview"`)[0] + ending)
+		require.Error(t, err)
+	}
+	_, err = decodeStructuredProposal([]byte(strings.ReplaceAll(wire, "@", sourcePrefix("new"))), m, "new", aicapability.IntakeProposalOutputScene)
+	require.Error(t, err)
+	_, err = intake.DecodeProposal([]byte(`{"photos":[{"id":"`+m.Photos[0]+`","use":"common","reason":"main"},{"id":"`+m.Photos[1]+`","use":"skip","reason":"blur"}],"sceneReview":null}`), m)
+	require.Error(t, err)
+}
