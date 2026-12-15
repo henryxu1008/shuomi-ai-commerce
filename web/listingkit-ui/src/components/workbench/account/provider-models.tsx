@@ -15,7 +15,7 @@ const labels:Record<ProviderResult["status"],string>={
  partial:"仅显示提供方返回的这一页。",listed:"已读取提供方目录。",empty:"本次目录为空，已登记型号保持不变。",
 };
 
-export function fixedProviderModel(template?:string){
+function fixedProviderModel(template?:string){
  if(template==="openai-responses-v1")return "gpt-6.2-sol";
  if(template==="bailian-responses-v1")return "qwen4-max";
  if(template==="openai-mini-v1"||template==="openai-compatible-mini-v1")return openAIQueryModel;
