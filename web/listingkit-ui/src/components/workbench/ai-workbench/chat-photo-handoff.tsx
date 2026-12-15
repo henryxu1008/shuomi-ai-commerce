@@ -3,7 +3,7 @@
 import {createContext,useContext,useLayoutEffect,useState,type ReactNode} from "react";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 
-type Transfer = {conversation:string; request:string; authorization:string; files:File[]};
+type Transfer = {conversation:string; request:string; authorization:string; files:File[];manualMessage?:string;notice?:string};
 
 // A receipt-bound, one-shot tab handoff. Never serialize product photos or put them
 // in the private image-question draft. The workbench remounts on route changes.
@@ -19,7 +19,7 @@ function createTransfer(){
       const current=pending;
       pending=undefined;
       if(!current||current.conversation!==conversation||current.authorization!==authorization)return;
-      return current.request===request?current.files:null;
+      return current.request===request?current:null;
     },
   };
 }

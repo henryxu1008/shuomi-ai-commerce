@@ -340,14 +340,11 @@ func (a *ownIntakeApplication) checkExecution(ctx context.Context, in agent.Mode
 	if err != nil {
 		return err
 	}
-	if !a.matchesExecution(ctx, e, id, in.Binding.ContextID) || in.Binding != e.input.binding ||
+	if in.Binding != e.input.binding ||
 		in.AgentID != agentconfig.OwnIntakeAgentID || in.AgentVersion != agentconfig.OwnIntakeAgentVersion ||
 		in.PolicyVersion != agentconfig.OwnIntakePolicyVersion || in.PromptVersion != e.frozen.Request.PromptVersion ||
 		in.ConfigurationSnapshotRef != ownIntakeRef(e.frozen) || in.ModeSnapshotRef != e.frozen.Request.ModeSnapshotRef || len(in.History) != 0 {
 		return agent.ErrConflict
-	}
-	if e.input.proposal != nil && !a.proposals.proposals.allowSend(ctx, *e.input.proposal) {
-		return agent.ErrUnavailable
 	}
 	mode, err := a.parent.configuration.CheckRegisteredTextExecutionMode(ctx, id, in.ConfigurationSnapshotRef, in.ModeSnapshotRef)
 	if err != nil {
@@ -355,6 +352,13 @@ func (a *ownIntakeApplication) checkExecution(ctx context.Context, in agent.Mode
 	}
 	if mode.Mode != agent.ModeDefault && mode.Mode != agent.ModeReadOnly {
 		return agent.ErrManualReviewRequired
+	}
+	// No other route or policy lookup after the current card is checked.
+	if !a.matchesExecution(ctx, e, id, in.Binding.ContextID) {
+		return agent.ErrConflict
+	}
+	if e.input.proposal != nil && !a.proposals.proposals.allowSend(ctx, *e.input.proposal) {
+		return agent.ErrUnavailable
 	}
 	return nil
 }

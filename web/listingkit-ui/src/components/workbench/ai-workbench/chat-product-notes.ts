@@ -48,7 +48,9 @@ export function claimNotes(card:Card,draft:DraftView){
 
 // Runs only inside the user's send. A replayed open is not a fresh upload
 // destination, even if the service projects it as editing.
-export async function sendProductNotes({files,notes,references=[],onProgress,...sender}:Sender&{
+export async function sendProductNotes({files,notes,references=[],onProgress,onManual,onOpened,...sender}:Sender&{
+ onOpened?:(message:string)=>void;
+ onManual?:(message:string)=>void;
  files:File[];notes:string;references?:File[];onProgress?:(stage:"opened"|"uploading"|"syncing"|"synced"|"recovered")=>void;
 }){
  const {scope,member:expectedMember,conversation,signal}=sender;
@@ -81,11 +83,18 @@ export async function sendProductNotes({files,notes,references=[],onProgress,...
  if(opened.messageId!==message||localStorage.getItem(store)!==message)throw Error();
  localStorage.removeItem(store);
  if(opened.state!=="editing"){onProgress?.("recovered");return}
+ onOpened?.(message);
  onProgress?.("opened");
  const original=await requestAIWorkbench({...common,route:"own-intake-read",method:"GET",path});
  signal.throwIfAborted();
- if(original.messageId!==message||original.state!=="editing"||!original.draft||original.draft.revision!==0||
-  original.draft.copy||original.draft.request||original.draft.lastAction||original.draft.available!==true)throw Error();
+ if(original.messageId!==message||original.state!=="editing")throw Error();
+ if(original.draft&&(original.draft.revision!==0||original.draft.copy||original.draft.request||original.draft.lastAction||
+  original.draft.referencesPending||original.draft.photosPending||original.draft.proposal||original.draft.outcome))throw Error();
+ if(!original.draft||original.draft.available!==true){
+  if(!onManual)throw Error();
+  onManual(message);
+  return;
+ }
  const media=storageKey(scope,expectedMember,conversation,message)+":media";
  const photos:DraftCopy["input"]["photos"]=[];
  onProgress?.("uploading");

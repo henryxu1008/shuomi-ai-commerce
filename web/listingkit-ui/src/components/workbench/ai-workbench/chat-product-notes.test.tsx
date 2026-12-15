@@ -24,6 +24,32 @@ const view=(draft:DraftView)=>({state:"editing",messageId:message,draft});
 const file=Object.assign(new File(["x"],"x.png",{type:"image/png"}),{arrayBuffer:async()=>new Uint8Array([120]).buffer});
 beforeEach(()=>{localStorage.clear();sessionStorage.clear();vi.clearAllMocks()});
 afterEach(cleanup);
+it("offers only the just-opened manual card when analysis is unavailable, without sending any media",async()=>{
+ let id="";
+ f.api.mockImplementation(async ({key,route})=>{
+  if(route==="own-intake-open")id=key;
+  return {state:"editing",messageId:id};
+ });
+ const manual=vi.fn();
+ await sendProductNotes({...args,files:[file],notes,onManual:manual});
+ expect(manual).toHaveBeenCalledWith(id);
+ expect(f.upload).not.toHaveBeenCalled();
+ expect(f.api).toHaveBeenCalledTimes(2);
+});
+it("will not deliver files to a different, previously edited or unreadable card",async()=>{
+ for(const state of ["foreign","edited","unavailable"]){
+  let id="";
+  f.api.mockImplementation(async ({key,route})=>{
+   if(route==="own-intake-open")return {state:"editing",messageId:id=key};
+   if(state==="edited")return {state:"editing",messageId:id,draft:{revision:1,available:false}};
+   return state==="foreign"?{state:"editing",messageId:crypto.randomUUID()}:{state:"draft_unavailable",messageId:id};
+  });
+  const manual=vi.fn();
+  await expect(sendProductNotes({...args,files:[file],notes,onManual:manual})).rejects.toThrow();
+  expect(manual).not.toHaveBeenCalled();
+ }
+ expect(f.upload).not.toHaveBeenCalled();
+});
 function mock(change:Partial<DraftView>={},wrong=false){
  let id="",received=copy;
  f.upload.mockImplementation(async intent=>({...photo,hash:intent.hash}));
@@ -60,6 +86,15 @@ it("keeps zero, asks only for required fields, never for optional stock, brand o
  expect(v.rows[0].stock).toBe("0");expect(missingFields(v)).toEqual([]);
  v.rows[0].stock="";v.rows[0].sku="";expect(missingFields(v).map(x=>x.name)).toEqual(["sku"]);
  expect(missingFields({...copy.form,title:"basic"})).toEqual([]);
+});
+it("only unlocks adjustment after reading the original unchanged revision, without a second adoption",async()=>{
+ const draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
+ f.api.mockResolvedValueOnce(view(draft)).mockRejectedValueOnce(Error()).mockResolvedValueOnce(view(draft));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"确认采用"}));
+ fireEvent.click(await screen.findByRole("button",{name:"查看最新进度"}));
+ expect(await screen.findByRole("button",{name:"调整资料"})).toBeEnabled();
+ expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET","POST","GET"]);
 });
 it("shows the summary on reload without any writes and adopts only on confirmation",async()=>{
  const draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};

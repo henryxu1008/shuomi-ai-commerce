@@ -4,6 +4,7 @@ import Image from "next/image";
 import {useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
+import {AIWorkbenchError} from "@/lib/api/ai-workbench";
 import {Sparkles} from "lucide-react";
 import type {OwnIntakeBody} from "@/lib/contracts/ai-workbench";
 import type {DraftCopy,DraftView} from "@/lib/contracts/own-proposal";
@@ -12,7 +13,7 @@ import {storageKey,activeRows,claimNotes,missingFields,postNotes,readyToAnalyze,
 
 type SummaryProps=Omit<Card,"signal">&{
  draft:DraftView&{copy:DraftCopy};disabled:boolean;
- refresh:()=>void;edit:()=>void;update:(d:DraftView)=>void;save:(body:OwnIntakeBody)=>void;
+ refresh:()=>Promise<boolean>;edit:()=>void;update:(d:DraftView)=>void;save:(body:OwnIntakeBody)=>void;
 };
 
 export function ChatProductSummary({scope,member,conversation,message,draft,disabled,refresh,edit,update,save}:SummaryProps){
@@ -71,8 +72,11 @@ export function ChatProductSummary({scope,member,conversation,message,draft,disa
     const next=await postNotes(card,draft,{kind:"edit",form,input:copy.input,save:body});
     save({...body,draftRevision:next.revision});
    }
-  }catch{
-   if(!controller.signal.aborted)setUncertain(true);
+  }catch(e){
+   if(controller.signal.aborted)return;
+   if(e instanceof AIWorkbenchError&&e.commandAccepted===false){
+    setError("这次操作未提交，请核对商品资料后再试。");
+   }else setUncertain(true);
   }finally{
    if(!controller.signal.aborted)setWorking(false);
    active.current=null;
@@ -80,6 +84,14 @@ export function ChatProductSummary({scope,member,conversation,message,draft,disa
  }
  const pending=draft.referencesPending||draft.photosPending||!!draft.request&&!result&&!draft.outcome;
  const canContinue=readyToAnalyze(draft)&&!uncertain;
+ function evidence(value:{quote?:string;sources?:string[]}){
+  return [value.quote,...(value.sources??[]).map(hash=>{
+   const n=copy.input.photos.findIndex(p=>p.hash===hash);
+   if(n>=0)return "原图 "+(n+1);
+   const ref=copy.references.images?.findIndex(p=>p.sha256===hash)??-1;
+   return ref>=0?"资料图 "+(ref+1):"来源待核实";
+  })].filter(Boolean).join(" · ");
+ }
  const primary=copy.input.photos.findIndex(p=>p.url===form.commonImages[0]);
  const prefix=adopted?"已采用，尚未保存":result?"商品资料已整理，请核对":"已收到商品资料";
  return <section aria-label="商品资料摘要" className="grid min-w-0 gap-3 text-sm [overflow-wrap:anywhere]">
@@ -124,12 +136,13 @@ export function ChatProductSummary({scope,member,conversation,message,draft,disa
   {!!result?.questions?.length&&<p className="text-xs">有 {result.questions.length} 条待核实的建议，可展开原始资料查看。</p>}
   {result&&<details className="text-xs text-muted-foreground"><summary className="cursor-pointer">原始资料与图片选择依据</summary>
    <p className="my-2 whitespace-pre-wrap">{copy.input.notes}</p>
+   {result.title&&<p>商品名称 · {evidence(result.title)}</p>}
+   {result.description&&<p>商品描述 · {evidence(result.description)}</p>}
+   {result.brand&&<p>品牌 · {evidence(result.brand)}</p>}
+   {Object.entries(result.attributes??{}).map(([name,value])=><p key={name}>{name} · {evidence(value)}</p>)}
    {result.photos.map(p=><p key={p.id}>图 {1+copy.input.photos.findIndex(x=>x.hash===p.id)} · {p.reason}</p>)}
-   {result.variants?.map((v,i)=><p key={i}>{label(i)} · {Array.from(new Set([v.quote,v.priceSuggestion?.evidence,v.stockSuggestion?.evidence,
-     ...v.sources?.map(hash=>{
-      const n=copy.input.photos.findIndex(p=>p.hash===hash);
-      return n>=0?"商品图 "+(n+1):"资料图 "+(1+(copy.references.images?.findIndex(p=>p.sha256===hash)??-1));
-     })??[]].filter(Boolean))).join(" · ")}</p>)}
+   {result.variants?.map((v,i)=><p key={i}>{label(i)} · {Array.from(new Set([evidence(v),v.priceSuggestion?.evidence,
+    v.stockSuggestion?.evidence].filter(Boolean))).join(" · ")}</p>)}
    {result.questions?.map((q,i)=><p key={i}>待核实 · {q.value}</p>)}
   </details>}
   {error&&<p role="alert">{error}</p>}
@@ -144,7 +157,9 @@ export function ChatProductSummary({scope,member,conversation,message,draft,disa
     <Button disabled={locked||!!missing.length||!!unassigned.length} onClick={()=>void run("save")}>保存到我的数据</Button>:
     <Button disabled={locked} onClick={()=>void run("adopt")}>确认采用</Button>:
     canContinue?<Button disabled={locked} onClick={()=>void run("claim")}>继续智能整理</Button>:null)}
-   {(uncertain||pending||!result)&&<Button variant="outline" disabled={locked} onClick={refresh}>查看最新进度</Button>}
+   {(uncertain||pending||!result)&&<Button variant="outline" disabled={locked} onClick={async()=>{
+    if(await refresh())setUncertain(false);
+   }}>查看最新进度</Button>}
    {!uncertain&&!pending&&<Button variant="ghost" disabled={locked} onClick={adjust}>{result?"调整资料":"手动整理"}</Button>}
   </div>
  </section>;

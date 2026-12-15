@@ -56,6 +56,8 @@ export function ChatShopifyResult(props:Props) {
       <Icon className={complete?"size-5 shrink-0 text-emerald-600":"size-5 shrink-0 text-muted-foreground"} aria-hidden/>
       {headline(props)}
     </div>
+    {!loading && !channel && !awaitingPublish && draft?.shopifyStatus?.status==="DRAFT" &&
+      <p role="status">已向 Shopify 核对，商品仍为草稿。</p>}
     {saved && <div className="space-y-2">
       <h3 className="font-medium">{saved.title}</h3>
       <p className="text-muted-foreground">刊登资料 · {saved.variants.length} 个规格 · {saved.images?.length??0} 张图片</p>

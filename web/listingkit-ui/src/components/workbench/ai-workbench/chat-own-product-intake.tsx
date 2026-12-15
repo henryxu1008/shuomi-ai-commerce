@@ -203,6 +203,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
         setPending(undefined);
       }
       setView(reply);
+      return true;
     }catch(error){
       if(controller.signal.aborted)return;
       if(action==="save"&&original&&error instanceof AIWorkbenchError&&error.commandAccepted===false){
@@ -240,7 +241,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
     {view?.state==="editing"&&canSave?<div hidden={!!pending}>
     {!pending&&!manual&&!recovery&&!staged&&view.draft?.copy&&showSummary(view.draft)?
     <ChatProductSummary key={keyStore+":"+view.draft.revision+":"+(view.draft.proposal?.digest??"")} draft={{...view.draft,copy:view.draft.copy}}
-      {...{scope,member,conversation,message}} disabled={busy} refresh={()=>void request("read")} edit={()=>setManual(true)}
+      {...{scope,member,conversation,message}} disabled={busy} refresh={async()=>!!await request("read")} edit={()=>setManual(true)}
       update={draft=>setView({state:"editing",messageId:message,draft})} save={body=>void request("save",{key:crypto.randomUUID(),body})}/>:
     <OwnProductForm key={keyStore+":"+view.draft?.revision} scope={scope} inChat={{
       proposal:view.draft?{member,path,message,draft:view.draft}:undefined,

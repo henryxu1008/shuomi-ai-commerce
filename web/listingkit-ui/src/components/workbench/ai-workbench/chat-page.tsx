@@ -139,6 +139,9 @@ function errorText(error: unknown) {
   return "请求暂不可用，请稍后重试。";
 }
 
+const photoInterrupted="图片或资料的提交结果待核实。请在原商品卡查看进度，再处理未完成的上传。未自动重发。";
+const manualPhotoNotice="当前企业未开放智能整理。已将商品照片留在本条录入中，请核对后手动上传。文字保留在输入框，资料截图未上传。";
+
 export function ChatPage({ mode, conversationId, productReviewAvailable = false, shopifyImagesAvailable = false }: { mode: ChatMode | "detail"; conversationId?: string; productReviewAvailable?: boolean; shopifyImagesAvailable?:boolean }) {
   const context = useWorkbenchContext();
   const list = mode === "new" || mode === "detail" ? undefined : conversationLists[mode];
@@ -341,26 +344,25 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           if(current.conversation.ID!==chat||current.scopeUnavailable||!current.ownProductIntakeAvailable||current.conversation.Archived||
              current.conversation.businessScope?.kind!=="general"||current.conversation.businessScope.trialQuoteOnly||
              current.messages.length||current.before)throw Error();
-          let progress="";
+          const stage=(manualMessage?:string,notice?:string)=>photoHandoff?.stage({conversation:chat,request:intent.key,manualMessage,notice,
+            authorization:JSON.stringify([scope.userId,scope.organizationId,authorizationKey]),files:productPhotos.files});
+          let progress="",opened="";
+
           try{
-            await sendProductNotes({scope,member:context.effectiveMemberId,conversation:chat,signal,files:productPhotos.files,references:productPhotos.references,notes:intent.draft,
-              onProgress:stage=>{progress=stage}});
+            await sendProductNotes({scope,member:context.effectiveMemberId,conversation:chat,signal,files:productPhotos.files,
+              references:productPhotos.references,notes:intent.draft,onProgress:stage=>{progress=stage},
+              onOpened:message=>{opened=message},onManual:message=>stage(message,manualPhotoNotice)});
           }catch(cause){
             if(signal.aborted)return;
-            if(!progress){
-              setError(cause instanceof Error&&cause.message==="duplicate"?"有重复的照片，请进入会话后移除重复图片。":"还没确认商品卡是否已建立，请核对原会话。");
-              return;
+            if(progress!=="synced"){
+              const notice=cause instanceof Error&&cause.message==="duplicate"?"有重复的照片，请移除后再发送。":photoInterrupted;
+              stage(progress==="uploading"||progress==="syncing"?opened:undefined,notice);
             }
           }
           if(signal.aborted)return;
-          if(progress==="synced"||progress==="syncing"){
-            const local=readLocalDraft(sessionStorage.getItem(target));
-            if(local?.id===intent.key&&local.text===intent.draft&&progress==="synced")
-              sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:"",submitted:true}));
-            productPhotos.clear();
-          }else{
-            photoHandoff?.stage({conversation:chat,request:intent.key,authorization:JSON.stringify([scope.userId,scope.organizationId,authorizationKey]),files:productPhotos.files});
-          }
+          const local=readLocalDraft(sessionStorage.getItem(target));
+          if(local?.id===intent.key&&local.text===intent.draft&&progress==="synced")
+            sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:"",submitted:true}));
           router.push("/workbench/ai/chat/"+chat);
           return;
         }
@@ -698,7 +700,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const photoLocked=!!pendingMessage||!!conversationImages.pending||!!conversationImages.pictures.length||conversationImages.busy||conversationImages.recoveryBlocked;
   const photoHandoff=useChatPhotoHandoff();
   const [photoNotice,setPhotoNotice]=useState("");
-  const restorePhotos=photos.restore;
+  const [processingCard,setProcessingCard]=useState("");
+  const restorePhotos=photos.restore,setPhotoTarget=photos.setTarget;
   useEffect(()=>{
     if(!photoHandoff||!canDisplayConversation||!historyProjectionFresh||detail.isFetching||!draftHydrated||
       conversationImages.recoveryBlocked||conversationImages.busy)return;
@@ -706,17 +709,21 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     queueMicrotask(()=>{
       if(!active)return;
       const draft=activeDraft.current;
-      const files=photoHandoff.take(id,JSON.stringify([scope.userId,scope.organizationId,authorizationKey]),draft?.slot==="handoff"?draft.id:undefined);
-      if(files===undefined)return;
+      const batch=photoHandoff.take(id,JSON.stringify([scope.userId,scope.organizationId,authorizationKey]),draft?.slot==="handoff"?draft.id:undefined);
+      if(batch===undefined)return;
       if(!canSaveIntake||current?.businessScope?.kind!=="general"||current.businessScope.trialQuoteOnly||projectTask){
         setPhotoNotice("当前会话未开放商品录入，所选图片没有上传。");
-      }else if(!files||photoLocked||photosBusy){
+      }else if(!batch||photoLocked||photosBusy){
         setPhotoNotice("未能将图片与当前草稿匹配，图片没有上传。请核对草稿后重新选择。");
-      }else restorePhotos(files);
+      }else{
+        restorePhotos(batch.files);
+        if(batch.manualMessage)setPhotoTarget(batch.manualMessage);
+        if(batch.notice)setPhotoNotice(batch.notice);
+      }
     });
     return ()=>{active=false};
   },[photoHandoff,canDisplayConversation,historyProjectionFresh,detail.isFetching,draftHydrated,conversationImages.recoveryBlocked,
-    conversationImages.busy,id,scope.userId,scope.organizationId,authorizationKey,canSaveIntake,current,projectTask,photoLocked,photosBusy,restorePhotos]);
+    conversationImages.busy,id,scope.userId,scope.organizationId,authorizationKey,canSaveIntake,current,projectTask,photoLocked,photosBusy,restorePhotos,setPhotoTarget]);
   const productInput=canSaveIntake&&!projectTask&&(photosBusy||conversationImages.unavailable);
   const canAddPhotos=productInput&&!photoLocked&&!photos.opening&&!photos.target;
   const privateInput=conversationImages.available&&!pendingMessage&&!conversationImages.pending&&!photosBusy;
@@ -1382,25 +1389,27 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     const controller=new AbortController();
     abort.current=controller;
     setPending(true);setPhotoNotice("正在核对商品图和资料…");
-    let progress="";
+    let progress="",opened="",manual=false;
     try{
       await sendProductNotes({files:photos.files,references:photos.references,notes:content,scope,member:execution.effectiveMemberId,conversation:id,signal:controller.signal,
+        onOpened:message=>{opened=message;setProcessingCard(message)},
+        onManual:message=>{manual=true;photos.setTarget(message)},
         onProgress:stage=>{
           progress=stage;
           if(stage==="uploading")setPhotoNotice("正在上传商品图片…");
           if(stage==="synced")setPhotoNotice("正在核对整理结果…");
         }});
-      if(!controller.signal.aborted)setPhotoNotice(progress==="recovered"?"已找回上一次的商品卡，未上传本次照片。":"");
+      if(!controller.signal.aborted)setPhotoNotice(manual?manualPhotoNotice:progress==="recovered"?"已找回上一次的商品卡，未上传本次照片。":"");
     }catch(e){
-      if(!controller.signal.aborted)setPhotoNotice(progress==="synced"||progress==="syncing"?"资料提交结果待核实，请在商品卡查看进度。":
-        progress==="uploading"?"图片上传尚未核实，请先在原卡核对图片。":progress==="opened"?"这张商品卡暂时不能智能整理，未上传图片。":
-        e instanceof Error&&e.message==="duplicate"?"有重复的照片，请移除重复图片。":"暂时无法核对商品录入，请先查看原会话。");
+      if(controller.signal.aborted)return;
+      if(progress==="uploading"||progress==="syncing")photos.setTarget(opened);
+      setPhotoNotice(progress?photoInterrupted:e instanceof Error&&e.message==="duplicate"?
+        "有重复的照片，请移除重复图片。":"暂时无法核对商品录入，请先查看原会话。");
     }finally{
       if(!controller.signal.aborted){
-        if(progress==="synced"||progress==="syncing"||progress==="uploading")photos.clear();
-        if(progress==="synced")updateConversationDraft("");
+        if(progress==="synced"){photos.clear();updateConversationDraft("")}
         if(progress)await detail.refetch();
-        if(!controller.signal.aborted)setPending(false);
+        if(!controller.signal.aborted){setProcessingCard("");setPending(false)}
       }
       if(abort.current===controller)abort.current=null;
     }
@@ -1521,7 +1530,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {Array.from({length:item.imageCount??0},(_,index)=><ChatHistoryImage key={index} scope={scope} conversation={id} message={item.ID} index={index}/>)}
       </div>}
       {item?.kind==="AGENT_SKILL_REF"&&item.turnKey?<ChatSkillTurn scope={scope} authorizationKey={authorizationKey} conversation={id} turnKey={item.turnKey} readOnly={!canUse||Boolean(current?.Archived)} onRecover={pendingMessage?.route==="chat-turn"&&pendingMessage.key===item.turnKey?send:undefined} onRevise={revision=>{if(pending||pendingMessage||!selectSkillRevision(revision))return;library.choose();setTextSkill(undefined);clearSkillPurposeHint();setCreatorSelected(false);composerInput.current?.focus();}}/>:null}
-      {intakeAvailable && item?.kind==="OWN_PRODUCT_INTAKE"?<ChatOwnProductIntake
+      {intakeAvailable && item?.kind==="OWN_PRODUCT_INTAKE"?processingCard===item.ID?<p role="status">正在整理本次商品资料…</p>:<ChatOwnProductIntake
         key={JSON.stringify([authorizationKey,id,item.ID])} scope={scope} member={execution.effectiveMemberId!} conversation={id} message={item.ID} canSave={canSaveIntake} staged={photos.staged(item.ID)}
         publishedItemId={listingVisible?listing?.publishedItemId:undefined}
         savedActions={canChooseSaved&&!item.listingBound&&(canPrepareTitle||canPrepareDescription)?product=>

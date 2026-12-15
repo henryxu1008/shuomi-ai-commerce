@@ -124,6 +124,33 @@ func (s *Store) OwnDraftByKey(ctx context.Context, c OwnDraftCard, key string) (
 	return readDraft(s.db.WithContext(ctx), c, key)
 }
 
+// DispatchableOwnDraft orders the send decision with edits, archival and
+// FreezeOwnIntakeRevision. Do not hold the conversation lock over network I/O.
+func (s *Store) DispatchableOwnDraft(ctx context.Context, c OwnDraftCard) (OwnDraft, error) {
+	if !c.valid() {
+		return OwnDraft{}, aiworkbench.ErrInvalid
+	}
+	var latest OwnDraft
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := s.lockOwnIntakeConversation(tx, c.Scope, c.Conversation); err != nil {
+			return err
+		}
+		if err := verifyOwnIntakeMessage(tx, c.Scope, c.Conversation, c.Message); err != nil {
+			return err
+		}
+		frozen, err := readOwnIntakeRecord(tx, c.Scope, c.Conversation, c.Message, c.Member)
+		if err != nil {
+			return err
+		}
+		if frozen != nil {
+			return aiworkbench.ErrIdempotencyConflict
+		}
+		latest, err = readDraft(tx, c, "")
+		return err
+	})
+	return latest, err
+}
+
 func validDraftHash(h string) bool {
 	if len(h) != 64 {
 		return false

@@ -235,7 +235,9 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		return listingModule{app: app, routes: listinghttp.ListingRoutes(app, binder.Bind), executionAuthorization: executionAuth}, nil
 	}
 	var currentShopifyContent func(context.Context, collection.Scope, record.TargetRecord, preparation.AuthorizedSource) error
-	if d.ShopifyChannelWindow != nil {
+	// The merchant confirmed this version for the draft itself. Revalidate it
+	// before sending even when sales-channel publication is disabled.
+	if apps.ShopifyConfigured() {
 		reader, ok := effective.(listingapp.EffectiveProductReader)
 		if !ok {
 			return empty, preparation.ErrUnavailable

@@ -323,7 +323,8 @@ func (e *Executor) GenerateWithGate(ctx context.Context, input aicapability.Text
 // before resource reservation. Both gates must be bounded and side-effect free.
 func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.TextInputIdentity, expected aicapability.TextQuote,
 	validate func(string) error, beforeReserve func(context.Context) error, beforeSend func(context.Context) (func(), error)) (TextOutput, error) {
-	if input.IntakeProposal() && (validate == nil || beforeSend == nil || e.BaseTransport == nil) {
+	intakeProposal := input.IntakeProposal()
+	if intakeProposal && (validate == nil || beforeSend == nil || e.BaseTransport == nil) {
 		return TextOutput{}, ErrNotDispatched
 	}
 	if input.Operation == aicapability.OperationProductImagePlanning && (validate == nil || beforeReserve == nil || beforeSend == nil) {
@@ -517,7 +518,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				return ErrNotDispatched
 			}
 		}
-		if beforeSend != nil {
+		if beforeSend != nil && !intakeProposal {
 			var permitErr error
 			cleanup, permitErr = beforeSend(ctx)
 			if permitErr != nil {
@@ -540,6 +541,16 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			current, err := e.admitted(ctx, input, quote)
 			if err != nil || !sameRoute(route, current) {
 				return ErrNotDispatched
+			}
+		}
+		// New-product proposals are usage-only. An edit or a save can win
+		// while authorization or the route is being read. Take the original
+		// card owner's permit once, after both, at the actual handoff.
+		if intakeProposal {
+			var permitErr error
+			cleanup, permitErr = beforeSend(ctx)
+			if permitErr != nil {
+				return permitErr
 			}
 		}
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {

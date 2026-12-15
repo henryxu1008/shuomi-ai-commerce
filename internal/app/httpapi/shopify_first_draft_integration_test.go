@@ -42,6 +42,8 @@ import (
 const firstDraftApp = "gid://shopify/App/812"
 
 type firstShopifyDraftFixture struct {
+	apps               *storeapp.OfficialApplicationRegistry
+	iamURL             string
 	access             *storeapp.OfficialProductAccess
 	execution          listingapp.OfficialShopifyExecutionStore
 	binding            storecenter.ProductMerchantBinding
@@ -210,11 +212,12 @@ func newFirstShopifyDraftFixture(t *testing.T, ctx context.Context, db *gorm.DB,
 	service := readFirstDraftService(t, db, scope.OrganizationID, store.ID())
 	_, err = execution.ShopifyTargetBinding(ctx, scope, uuid.NewString())
 	require.ErrorIs(t, err, storeapp.ErrProductAccessChanged)
-	return &firstShopifyDraftFixture{access: access, execution: execution, binding: binding, provider: provider, scope: scope, service: service,
+	return &firstShopifyDraftFixture{apps: apps, iamURL: iam.URL, access: access, execution: execution, binding: binding, provider: provider, scope: scope, service: service,
 		operationAuthority: listingapp.OperationExecutionAuthorization{OrganizationExecutionAuthorizer: productAuthority, Stores: repo}}
 }
 
 type firstShopifyDraftTransport struct {
+	onDefinitionCheck                   func()
 	confirmed                           bool
 	drift                               bool
 	inventory                           bool
@@ -286,6 +289,9 @@ func (f *firstShopifyDraftTransport) RoundTrip(r *http.Request) (*http.Response,
 		case f.inventory && strings.Contains(body.Query, "location(id:"):
 			return reply(`{"data":{"location":` + inventorySiteJSON + `}}`)
 		case strings.Contains(body.Query, "metafieldDefinition"):
+			if f.onDefinitionCheck != nil {
+				f.onDefinitionCheck()
+			}
 			return reply(`{"data":{"metafieldDefinition":{"type":{"name":"single_line_text_field"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"storefront":"NONE"}}}}`)
 		case strings.Contains(body.Query, "productSet"):
 			f.writes++
@@ -495,7 +501,7 @@ func (f *titleToShopifyFixture) prepareOriginalShopifyProduct(t *testing.T, serv
 	return plan, rules
 }
 
-func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *httptest.Server, plan preparation.UploadPlanInput, rules record.TargetInput, title string, skus, prices []string, before firstDraftUsageSnapshot) firstDraftHTTPResult {
+func (f *titleToShopifyFixture) confirmShopifyPlan(t *testing.T, server *httptest.Server, plan preparation.UploadPlanInput) (string, string, listingapp.OperationExecution) {
 	t.Helper()
 	fixture := f.shop.firstDraft
 	call := fixture.request(t, server)
@@ -553,9 +559,17 @@ func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *htt
 		require.Equal(t, planID, confirmation.PlanID)
 		require.Equal(t, original.OperationIDs, confirmation.OperationIDs)
 	}
-	processed, err := f.worker.Process(f.ctx, listingapp.OperationExecution{
+	return planID, key, listingapp.OperationExecution{
 		OrganizationID: fixture.scope.OrganizationID, OperationID: original.OperationIDs[0],
-	}, plan.SourceIDs[0])
+	}
+}
+
+func (f *titleToShopifyFixture) checkFirstShopifyDraft(t *testing.T, server *httptest.Server, plan preparation.UploadPlanInput, rules record.TargetInput, title string, skus, prices []string, before firstDraftUsageSnapshot) firstDraftHTTPResult {
+	t.Helper()
+	fixture := f.shop.firstDraft
+	call := fixture.request(t, server)
+	planID, key, command := f.confirmShopifyPlan(t, server, plan)
+	processed, err := f.worker.Process(f.ctx, command, plan.SourceIDs[0])
 	require.NoError(t, err)
 	if fixture.provider.confirmed {
 		require.Equal(t, preparation.ItemSucceeded, processed.Status, processed.Note)

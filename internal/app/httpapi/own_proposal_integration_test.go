@@ -486,6 +486,66 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Empty(t, lost.Outcome)
 	require.Equal(t, lost, post(uuid.NewString(), manual, 200))
 	require.Equal(t, sends+1, runner.sends)
+
+	// A second window edits the material or saves the product after usage
+	// authorization, during the final route read. Do not send the paid retry.
+	runner.beforeStart = nil
+	message = uuid.NewString()
+	call("POST", root, message, nil, 200)
+	path = root + "/" + message
+	post(uuid.NewString(), cmd, 200)
+	v2Key = uuid.NewString()
+	final = post(v2Key, firstV2, 200)
+	require.True(t, final.CanRetryOnce)
+	manual.Previous, manual.Expected = v2Key, final.Revision
+	before := runner.sends
+	executor := runner.runtime.(*ownIntakeApplication).executor
+	authorize, resolve := executor.AuthorizeInvocation, executor.Resolve
+	defer func() { executor.AuthorizeInvocation, executor.Resolve = authorize, resolve }()
+	authorized, changedInput := false, false
+	executor.AuthorizeInvocation = func(ctx context.Context, r aicapability.InvocationRecord) error {
+		err := authorize(ctx, r)
+		authorized = err == nil
+		return err
+	}
+	executor.Resolve = func(ctx context.Context, in aicapability.TextInputIdentity) (governed.QualifiedRoute, error) {
+		route, err := resolve(ctx, in)
+		if authorized && !changedInput {
+			changedInput = true
+			if historical {
+				form.Single.SKU = "TRAY-03"
+				row["sku"] = form.Single.SKU
+				save.Command, _ = json.Marshal(command)
+				save.DraftRevision = 0
+				edit.Expected = final.Revision + 1
+				edit.Form, _ = json.Marshal(form)
+				save.DraftRevision = post(uuid.NewString(), edit, 200).Revision
+				call("POST", path, uuid.NewString(), save, 200)
+			} else {
+				revised := *cmd.Input
+				revised.Notes = "Linen"
+				post(uuid.NewString(), proposalCommand{Kind: "edit", Input: &revised, Form: cmd.Form, Expected: final.Revision + 1}, 200)
+			}
+		}
+		return route, err
+	}
+	stale := post(uuid.NewString(), manual, 200)
+	require.True(t, changedInput)
+	require.Equal(t, before, runner.sends)
+	require.True(t, stale.Retried)
+	require.Equal(t, "not_sent", stale.Outcome)
+	require.False(t, stale.CanRetryOnce)
+	if historical {
+		require.Equal(t, "saved", read().State)
+	} else {
+		modified := read().Draft
+		require.Equal(t, "Linen", modified.Copy.Input.Notes)
+		restored := post(uuid.NewString(), proposalCommand{Kind: "edit", Input: cmd.Input, Form: cmd.Form, Expected: modified.Revision}, 200)
+		require.Equal(t, stale.Request, restored.Request)
+		require.Equal(t, "not_sent", restored.Outcome)
+		require.False(t, restored.CanRetryOnce)
+	}
+	require.Equal(t, before, runner.sends)
 	require.NoError(t, fixture.ownerDB.Raw("SELECT count(*) FROM saas_organization_resource_reservations").Scan(&count).Error)
 	require.Zero(t, count)
 }

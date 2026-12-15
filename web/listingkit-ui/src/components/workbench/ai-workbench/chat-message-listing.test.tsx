@@ -1,6 +1,7 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {parseAIWorkbenchResponse} from "@/lib/contracts/ai-workbench";
+import {SupplyAPIError} from "@/lib/api/supply-error";
 import {listTargetIntents,saveTargetIntent} from "@/lib/api/chat-listing-intent";
 import {ChatMessageListing} from "./chat-message-listing";
 
@@ -9,7 +10,7 @@ const fixture = vi.hoisted(()=>{
   return {
     scope:{userId:"operator",organizationId:"merchant"},
     conversation:id(1),first:id(2),second:id(3),itemId:id(4),storeId:id(5),sourceId:id(6),draftId:id(7),targetId:id(8),
-    readSource:vi.fn(),record:vi.fn(),rules:vi.fn(),inventory:vi.fn(),request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),readCommand:vi.fn(),
+    readSource:vi.fn(),record:vi.fn(),rules:vi.fn(),inventory:vi.fn(),request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),readCommand:vi.fn(),status:vi.fn(),
   };
 });
 
@@ -21,6 +22,7 @@ vi.mock("@/lib/api/supply-chain",()=>({
   listSupplyPreparations:fixture.preparations,listSupplySources:fixture.sources,previewUploadPlan:vi.fn(),readSupplyPreparation:vi.fn(),readUploadPlan:vi.fn(),
   readSupplyPublication:fixture.existing,readShopifyDelivery:async()=>({enabled:false}),previewShopifyChannel:fixture.preview,
   readSupplyCommand:fixture.readCommand,
+  readSupplyPublicationStatus:fixture.status,
   readSupplyTargetRecord:fixture.record,shopifySupplyRules:fixture.rules,supplyInventory:fixture.inventory,
   readSupplySource:fixture.readSource,
   readSupplySavedTarget:()=>Promise.resolve({
@@ -60,6 +62,7 @@ beforeEach(()=>{
   vi.clearAllMocks();
   fixture.readCommand.mockResolvedValue({record:{id:fixture.targetId}});
   fixture.request.mockReset();
+  fixture.status.mockReset();
   fixture.preparations.mockResolvedValue({items:[]});
   fixture.sources.mockResolvedValue({items:[]});
   fixture.record.mockResolvedValue(undefined);
@@ -88,6 +91,135 @@ it("confirms the original main image before letting the recheck save a new targe
     method:"POST",path:path(first)+"/confirm-content-main",body:{digest},
   }));
   expect(screen.queryByRole("button",{name:"核对 Shopify 草稿资料"})).not.toBeInTheDocument();
+});
+
+const originalResult={...selection,targetId,draft,stages:["draft"]};
+const observed={...draft,shopifyStatus:{id:draft.shopify.id,status:"ACTIVE",media:["READY"]}};
+it("queries Shopify only on an explicit refresh of the same message and receipt",async()=>{
+  fixture.request.mockResolvedValue(originalResult);
+  fixture.status.mockResolvedValue(observed);
+  open(first);
+  await screen.findByText("已创建 Shopify 草稿");
+  expect(fixture.status).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByText("商品已启用，在线商店状态待确认")).toBeVisible();
+  expect(fixture.status).toHaveBeenCalledTimes(1);
+  expect(fixture.status).toHaveBeenCalledWith(expect.objectContaining(scope),sourceId,storeId,expect.any(AbortSignal),draftId);
+  expect(fixture.request.mock.calls.every(([v])=>v.method==="GET"&&v.path===path(first))).toBe(true);
+  expect(fixture.preview).not.toHaveBeenCalled();
+});
+it.each([["receipt",{receiptId:second}],["record",{recordId:second}],["product",{shopify:{id:"gid://shopify/Product/99"}}],
+  ["unobserved",{shopifyStatus:undefined}],["source",{sourceId:second}],["store",{storeId:second}],
+  ["observed product",{shopifyStatus:{...observed.shopifyStatus,id:"gid://shopify/Product/99"}}]] as const)
+("does not treat a mismatched or unavailable %s as a current observation",async(_field,patch)=>{
+  fixture.request.mockResolvedValue(originalResult);
+  fixture.status.mockResolvedValue({...observed,...patch});
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByText(/未能核实这份草稿在 Shopify 的当前状态/)).toBeVisible();
+  expect(screen.queryByText("商品已启用，在线商店状态待确认")).toBeNull();
+});
+it("drops the previous observation if a subsequent refresh times out",async()=>{
+  fixture.request.mockResolvedValue(originalResult);
+  fixture.status.mockResolvedValueOnce(observed).mockRejectedValueOnce(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502));
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"查看最新状态"}));
+  await screen.findByText("商品已启用，在线商店状态待确认");
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  await screen.findByText(/未能核实这份草稿在 Shopify 的当前状态/);
+  expect(screen.queryByText("商品已启用，在线商店状态待确认")).toBeNull();
+  expect(fixture.status).toHaveBeenCalledTimes(2);
+});
+it("keeps the Shopify warning when the price lookup also fails",async()=>{
+  fixture.request.mockResolvedValue(originalResult);
+  fixture.status.mockRejectedValue(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502));
+  fixture.record.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("unavailable"));
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"查看最新状态"}));
+  await waitFor(()=>expect(fixture.record).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("alert")).toHaveTextContent("未能核实这份草稿在 Shopify 的当前状态");
+});
+it.each([
+  {draft:{...draft,receiptId:second}},
+  {draft:{...draft,recordId:second}},
+  {draft:{...draft,shopify:{id:"gid://shopify/Product/99"}}},
+  {targetId:second},
+  {selectedProduct:{...firstProduct,boundVersion:"8"}},
+  {itemId:second,selectedProduct:secondProduct},
+  {bound:false},
+])("does not follow a changed message binding on refresh",async patch=>{
+  fixture.request.mockResolvedValueOnce(originalResult).mockResolvedValue({...originalResult,...patch});
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(fixture.status).not.toHaveBeenCalled();
+});
+it("refuses an internally inconsistent listing before asking Shopify",async()=>{
+  fixture.request.mockResolvedValue({...originalResult,targetId:second});
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"查看最新状态"}));
+  await screen.findByRole("alert");
+  expect(fixture.status).not.toHaveBeenCalled();
+});
+it("shows the current DRAFT state separately from the original receipt",async()=>{
+  fixture.request.mockResolvedValue(originalResult);
+  fixture.status.mockResolvedValue({...draft,shopifyStatus:{id:draft.shopify.id,status:"DRAFT",media:["PROCESSING"]}});
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible();
+  expect(screen.getByText("图片正在处理，请稍后查看。")).toBeVisible();
+  expect(screen.queryByText("已发布到在线商店")).toBeNull();
+});
+it("hides prior details after store access is revoked during refresh",async()=>{
+  fixture.request.mockResolvedValue(originalResult);
+  fixture.status.mockRejectedValue(new SupplyAPIError("PERMISSION_DENIED",403));
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"查看最新状态"}));
+  await screen.findByRole("alert");
+  expect(screen.queryByText("已创建 Shopify 草稿")).toBeNull();
+  expect(screen.queryByText(firstProduct.title)).toBeNull();
+});
+it("keeps the inventory result and warns when the current product status is unavailable",async()=>{
+  const inventory={location:{name:"测试仓"},checkedAt:"2026-12-15T00:00:00Z",rows:[],verified:true,anchored:true};
+  const verified={...originalResult,draft:{...draft,shopifyInventory:inventory,shopifyStatus:{id:draft.shopify.id,status:"DRAFT",media:[]}}};
+  fixture.request.mockResolvedValueOnce(verified)
+    .mockResolvedValueOnce({...originalResult,draft:{...draft,shopifyInventory:inventory}})
+    .mockResolvedValue(verified);
+  open(first);
+  expect(await screen.findByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible();
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByText(/未能核实这份草稿在 Shopify 的当前状态/)).toBeVisible();
+  expect(screen.getByText(/测试仓 · 各规格库存核对一致/)).toBeVisible();
+  expect(screen.queryByText("已向 Shopify 核对，商品仍为草稿。")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  expect(await screen.findByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible();
+  expect(screen.queryByText(/未能核实这份草稿在 Shopify 的当前状态/)).toBeNull();
+  expect(fixture.status).not.toHaveBeenCalled();
+});
+it("warns on opening when inventory is returned but the product status could not be read",async()=>{
+  const inventory={location:{name:"测试仓"},checkedAt:"2026-12-15T00:00:00Z",rows:[],verified:true,anchored:true};
+  fixture.request.mockResolvedValue({...originalResult,draft:{...draft,shopifyInventory:inventory}});
+  open(first);
+  expect(await screen.findByText(/未能核实这份草稿在 Shopify 的当前状态/)).toBeVisible();
+  expect(screen.getByText(/测试仓 · 各规格库存核对一致/)).toBeVisible();
+  expect(fixture.status).not.toHaveBeenCalled();
+});
+it("warns when product status is unavailable after delivery repair completes",async()=>{
+  const inventory={location:{name:"测试仓"},checkedAt:"2026-12-15T00:00:00Z",rows:[],verified:true,anchored:true};
+  fixture.request.mockResolvedValue({...originalResult,stages:["draft","delivery_repair"],
+    repair:{state:"complete",destination:{marketId:"gid://shopify/Market/12",country:"US"}},
+    draft:{...draft,shopifyInventory:inventory}});
+  open(first);
+  expect(await screen.findByText(/未能核实这份草稿在 Shopify 的当前状态/)).toBeVisible();
+  expect(screen.getByText(/测试仓 · 各规格库存核对一致/)).toBeVisible();
+});
+it.each([{channel,stages:["publish"]},{stale:true},{draft:{...draft,shopifyInventory:{location:{name:"测试仓"},rows:[],verified:true,anchored:true}}}])
+("leaves channel, stale and inventory refresh to their original owners",async patch=>{
+  fixture.request.mockResolvedValue({...originalResult,...patch});
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"查看最新状态"}));
+  await waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(2));
+  expect(fixture.status).not.toHaveBeenCalled();
 });
 
 it("does not accept another window's target receipt as this request",async()=>{
@@ -202,6 +334,29 @@ it.each([false,true])("resolves only the losing window while preserving the othe
   expect(fixture.request.mock.calls.filter(([input])=>input.path.endsWith("/target"))).toHaveLength(0);
 });
 
+it("keeps the original intake open for preview after its price and gallery are verified",async()=>{
+  const onClose=vi.fn();
+  let key="";
+  fixture.request.mockImplementation(async(input:{method:string;path:string;key?:string})=>{
+    if(input.path.endsWith("/target-check"))return {state:"complete",targetId};
+    if(input.method==="POST")key=input.key??"";
+    return {...selection,preparationId:second,...(key?{targetId,stages:["target"],targetStage:{key,digest:"a".repeat(64),version:"7"}}:{})};
+  });
+  render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+    canManage canSubmit intakeProduct={{id:itemId}} onClose={onClose} onChanged={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"编辑价格和图片"}));
+  fireEvent.click(await screen.findByRole("button",{name:"保存价格和图片"}));
+  await waitFor(()=>expect(fixture.readCommand).toHaveBeenCalled());
+  expect(await screen.findByRole("button",{name:"核对 Shopify 草稿资料"})).toBeEnabled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+it("will not offer another item's bound listing on the saved Chat card",async()=>{
+  fixture.request.mockResolvedValue({...selection,itemId:second,selectedProduct:secondProduct});
+  render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+    canManage canSubmit intakeProduct={{id:itemId}} onClose={vi.fn()} onChanged={vi.fn()}/>);
+  expect(await screen.findByText(/原消息的刊登记录与/)).toBeVisible();
+  expect(screen.queryByText(secondProduct.title)).toBeNull();
+});
 it("saves the price and images for the selected message and returns to that message",async()=>{
   const onClose=vi.fn();
   let key="";
