@@ -79,6 +79,15 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  expect([...photos.values()]).toEqual(expect.arrayContaining(files.slice(0,3).map(file=>file.buffer)));
  await btn("确认采用").scrollIntoViewIfNeeded();
  await snap("summary");
+ await btn("补充原始资料或图片").click();
+ const notes=page.getByRole("textbox",{name:"商品资料",exact:true});
+ await notes.fill("补充资料");
+ await expect(btn("按新资料整理")).toBeEnabled();
+ await expect(btn("确认采用")).toHaveCount(0);
+ await notes.fill("");
+ await btn("收起补充资料").click();
+ await expect(btn("确认采用")).toBeVisible();
+ expect(claims).toBe(1);
  await page.getByText("原始资料与整理依据",{exact:true}).click();
  await expect(page.getByText("商品名称 · 原图 3",{exact:true})).toBeVisible();
  await expect(page.getByText("商品描述 · 原图 1",{exact:true})).toBeVisible();

@@ -61,7 +61,7 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
  const missing=missingFields(product);
  const question=editable&&photos.length&&!gaps.length&&!stale?(edit??missing[0]):undefined;
  const referenceCount=copy.references.images?.length??0;
- const showSources=!draft.copy||!!draft.referencesPending||!!staged||recoverMedia||!photos.length||expanded||uploading;
+ const showSources=expanded||!preview&&(!draft.copy||!!draft.referencesPending||!!staged||recoverMedia||!photos.length||uploading);
  const showNotes=showSources||!draft.copy?.input.notes&&!result&&!entered;
  const status=preview?"我整理好了，请核对":waiting?"正在整理商品资料":!review?photos.length?"已收到商品资料":"请先添加商品照片":
   missing.length||gaps.length||!photos.length?"再补充一点信息":"请确认商品资料";
@@ -103,7 +103,7 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
  const correct=(name:Question["name"],row:number,title:string,content:React.ReactNode)=>editable?
   <button type="button" aria-label={"修改"+title} className="min-w-0 text-left hover:text-primary hover:underline disabled:opacity-60" disabled={locked||!!edit} onClick={()=>setEdit({name,row})}>{content}</button>:content;
  const sources=
-  <SourceImageUploader scope={scope} storageKey={mediaKey} staged={staged} disabled={session.busy||busy||!!preview||session.conflict||session.check}
+  <SourceImageUploader scope={scope} storageKey={mediaKey} staged={staged} disabled={session.busy||busy||session.conflict||session.check}
     maxFiles={40-form.images.length} allowNewUpload={form.images.length<40} onBlocked={setUploading}
     onReference={proposal?file=>session.stage([file]):undefined} uploadLabel="上传图片" onImage={()=>{}}
     onMedia={({hash,bytes,url})=>{
@@ -137,9 +137,9 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
     </div>)}
    </details>}
 
-   {!preview&&showSources&&sources}
+   {showSources&&sources}
   </div>
-  {!preview&&showNotes&&session.materials}
+  {showNotes&&session.materials}
   {review&&<>
    {product.title&&<div className="font-semibold leading-snug">{correct("title",-1,"商品名称",<span className="text-base">{product.title}{editable&&<Pencil aria-hidden className="ml-2 inline size-3 text-muted-foreground"/>}</span>)}</div>}
    {(product.brand||product.description||product.attributes.length>0)&&<details className="text-sm">
@@ -161,11 +161,9 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
 
   </>}
   {result?.gaps?.map((g,i)=><span key={i}>补图建议 · {g.value}</span>)}
-  {!result&&!preview&&!showNotes&&!copy.input.notes&&!referenceCount&&<button className="w-fit text-xs text-muted-foreground" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</button>}
   {(result||copy.input.notes||referenceCount>0)&&<details className="text-xs text-muted-foreground">
    <summary className="cursor-pointer">原始资料{result?"与整理依据":""}{result?.questions?.length?" · "+result.questions.length+" 条待核实建议":""}</summary>
    {referenceCount>0&&<span>{referenceCount} 张资料截图仅供整理，不会保存为商品图。</span>}
-   {!preview&&!showNotes&&<button type="button" className="ml-2 underline" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</button>}
    <p className="my-2 whitespace-pre-wrap">{copy.input.notes}</p>
    {result?.title&&<p>商品名称 · {evidence(result.title)}</p>}
    {result?.description&&<p>商品描述 · {evidence(result.description)}</p>}
@@ -199,6 +197,8 @@ export function ChatProductSummary({scope,message,proposal,busy,recoverMedia,sta
     <Button size="sm" variant="ghost" disabled={locked} onClick={()=>setChoosing(!choosing)}>{choosing?"返回整份预览":"选择部分内容"}</Button>
    </>}
    {editable&&<Button disabled={locked||!!question||!!gaps.length||!photos.length||stale||draft.referencesPending} onClick={()=>void confirm()}>保存到我的数据</Button>}
+   {proposal&&!showNotes&&<Button type="button" size="sm" variant="ghost" disabled={locked} onClick={()=>setExpanded(true)}>补充原始资料或图片</Button>}
+   {expanded&&preview&&<Button type="button" size="sm" variant="ghost" disabled={locked} onClick={()=>setExpanded(false)}>收起补充资料</Button>}
    {editable&&!question&&!!rows.length&&<span className="text-xs text-muted-foreground">点名称或数值可修改</span>}
    {!preview&&(!result||changed||draft.referencesPending)&&!waiting&&session.actions}
    {!review&&!waiting&&!result&&!session.conflict&&<Button variant="ghost" disabled={locked} onClick={()=>setManual(true)}>自行补充</Button>}

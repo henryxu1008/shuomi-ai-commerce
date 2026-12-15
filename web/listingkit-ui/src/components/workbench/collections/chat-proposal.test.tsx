@@ -1,6 +1,7 @@
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {ChatProductSummary} from "../ai-workbench/chat-product-summary";
+import {emptyProduct} from "../ai-workbench/chat-product-notes";
 import {newVariantRow} from "./own-product-model";
 import type {DraftView} from "@/lib/contracts/own-proposal";
 
@@ -27,19 +28,17 @@ it("stops after synchronization when the new revision is not ready for analysis"
  await screen.findByText(/资料已保留，暂时无法智能整理/);
  expect(send.mock.calls.map(([r])=>r.body.kind)).toEqual(["edit"]);
 });
-it("requires explicit confirmation for the same material and never resends an uncertain request",async()=>{
+it("restarts from the original materials on a single click and never resends an uncertain request",async()=>{
  const previous=crypto.randomUUID();
  const draft:DraftView={...base,available:true,canAnalyze:false,canReanalyze:true,request:previous,outcome:"invalid"};
  send.mockRejectedValueOnce(new Error("lost response"));
  render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
  expect(send).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole("button",{name:"重新整理这份资料"}));
- expect(send).not.toHaveBeenCalled();
- fireEvent.click(screen.getByRole("button",{name:"确认付费整理一次"}));
  await waitFor(()=>expect(send).toHaveBeenCalledTimes(1));
  expect(send.mock.calls[0][0].body).toEqual({kind:"claim",protocol:"own-product-intake-proposal-v2",previous,expected:1});
  await screen.findByText(/还没有确认本次操作/);
- expect(screen.queryByRole("button",{name:"确认付费整理一次"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"重新整理这份资料"})).not.toBeInTheDocument();
  expect(chat.save).not.toHaveBeenCalled();
 });
 it("binds a single paid manual retry to the prior request and reads the result after disconnect",async()=>{
@@ -48,17 +47,15 @@ it("binds a single paid manual retry to the prior request and reads the result a
  send.mockRejectedValueOnce(new Error("response lost"));
  render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
  const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
- click("重新分析一次");
- click("取消");
  expect(send).not.toHaveBeenCalled();
- click("重新分析一次");
+ expect(screen.getByText(/费用由企业承担/)).toBeVisible();
  if(!screen.queryByLabelText("商品资料"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"new"}});
- expect(screen.queryByRole("button",{name:"确认付费分析一次"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"重新分析一次"})).not.toBeInTheDocument();
  if(!screen.queryByLabelText("商品资料"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:""}});
- click("重新分析一次");
- const submit=screen.getByRole("button",{name:"确认付费分析一次"});
+ expect(send).not.toHaveBeenCalled();
+ const submit=screen.getByRole("button",{name:"重新分析一次"});
  fireEvent.click(submit);fireEvent.click(submit);
  await screen.findByText(/还没有确认本次操作/);
  expect(send).toHaveBeenCalledTimes(1);
@@ -67,7 +64,7 @@ it("binds a single paid manual retry to the prior request and reads the result a
  expect(key).not.toBe(previous);
  send.mockResolvedValueOnce({state:"editing",messageId:"m",draft:{...base,revision:2,lastAction:key,request:key,retried:true,outcome:"invalid"}});
  click("查看最新进度");
- await screen.findByText(/已用完/);
+ await screen.findByText(/补充或修改资料后/);
  expect(send.mock.calls.map(([req])=>req.method)).toEqual(["POST","GET"]);
  expect(screen.queryByRole("button",{name:"重新分析一次"})).not.toBeInTheDocument();
  expect(chat.save).not.toHaveBeenCalled();
@@ -78,16 +75,15 @@ it("checks a competing retry winner by GET instead of accepting it as this tab's
  send.mockResolvedValue({state:"editing",messageId:"m",draft:{...base,revision:2,lastAction:winner,request:winner,retried:true}});
  render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
  fireEvent.click(screen.getByRole("button",{name:"重新分析一次"}));
- fireEvent.click(screen.getByRole("button",{name:"确认付费分析一次"}));
  await screen.findByText(/还没有确认本次操作/);
  expect(send.mock.calls[0][0].key).not.toBe(winner);
  fireEvent.click(screen.getByRole("button",{name:"查看最新进度"}));
- await screen.findByText(/已用完/);
+ await screen.findByText(/结果待核实/);
  expect(screen.queryByRole("button",{name:"重新分析一次"})).not.toBeInTheDocument();
  expect(send.mock.calls.map(([req])=>req.method)).toEqual(["POST","GET"]);
 });
-it("submits a follow-up in one step using the newly saved revision",async()=>{
- const draft:DraftView={...base,canAnalyze:false,request:crypto.randomUUID(),proposal:{
+it.each([true,false])("accepts a follow-up before adoption using the newest revision (photo-only preview %s)",async preview=>{
+ const draft:DraftView={...base,copy:preview?{...base.copy!,form:emptyProduct([photo.url])}:base.copy,canAnalyze:false,request:crypto.randomUUID(),proposal:{
   digest:"a".repeat(64),invocation:"i",run:"r",result:{title:{value:"可采用标题",sources:[photo.hash]},photos:[{id:photo.hash,use:"common",reason:"原图可以复用"}]}
  }};
  let updated=base;
@@ -97,13 +93,32 @@ it("submits a follow-up in one step using the newly saved revision",async()=>{
   return {state:"editing",messageId:"m",draft:updated};
  });
  render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
- fireEvent.click(screen.getByText("补充原始资料或图片"));
+ if(preview)expect(screen.getByRole("button",{name:"确认采用"})).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"补充原始资料或图片"}));
  fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"新增资料"}});
+ expect(screen.queryByRole("button",{name:"确认采用"})).not.toBeInTheDocument();
  const submit=screen.getByRole("button",{name:"按新资料整理"});
  expect(submit).toBeEnabled();
  fireEvent.click(submit);
  await waitFor(()=>expect(send).toHaveBeenCalledTimes(2));
  expect(send.mock.calls.map(([v])=>[v.body.kind,v.body.expected])).toEqual([["edit",1],["claim",2]]);
+ if(preview)expect(send.mock.calls[0][0].body.form.title).toBe("");
+});
+it.each([true,false])("keeps local field edits on retry and rechecks the failed request after sync (still eligible %s)",async eligible=>{
+ const previous=crypto.randomUUID();
+ const draft:DraftView={...base,canAnalyze:false,canRetryOnce:true,request:previous,outcome:"invalid"};
+ send.mockImplementation(async({body,key})=>({state:"editing",messageId:"m",draft:body.kind==="edit"?
+  {...draft,revision:2,lastAction:key,canRetryOnce:eligible,copy:{...draft.copy!,form:body.form}}:
+  {...draft,revision:3,lastAction:key,request:key,retried:true,canRetryOnce:false}}));
+ render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"修改商品名称"}));
+ fireEvent.change(screen.getByLabelText("商品名称"),{target:{value:"新标题"}});
+ fireEvent.click(screen.getByRole("button",{name:"提交回答"}));
+ fireEvent.click(screen.getByRole("button",{name:"重新分析一次"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"查看最新进度"})).toBeEnabled());
+ expect(send.mock.calls.map(([v])=>v.body.kind)).toEqual(eligible?["edit","claim"]:["edit"]);
+ expect(send.mock.calls[0][0].body.form.title).toBe("新标题");
+ if(eligible)expect(send.mock.calls[1][0].body).toMatchObject({expected:2,previous,retryOnce:true});
 });
 it("keeps drafts and previously returned suggestions usable while new analysis is unavailable",()=>{
  const draft:DraftView={...base,canAnalyze:false,available:false,request:crypto.randomUUID(),proposal:{

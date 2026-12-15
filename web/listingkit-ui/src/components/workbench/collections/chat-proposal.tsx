@@ -35,21 +35,6 @@ export function openProposal(card?:ProposalCard,mediaKey?:string){
  }catch{return {key,copy:draft.copy,unavailable:true}}
 }
 
-// Remount on any change to the request, revision, materials or action.
-// Cancelling or editing never submits a claim or reuses a confirmation.
-function AnalysisConfirmation({retry,send}:{retry:boolean;send:()=>void}){
- const [confirm,setConfirm]=useState(false);
- if(!confirm)return <Button type="button" variant="outline" onClick={()=>setConfirm(true)}>{retry?"重新分析一次":"重新整理这份资料"}</Button>;
- return <div role="group" aria-label={retry?"确认重新分析":"重新整理确认"} className="space-y-2 rounded-md border bg-background p-3">
-  <p>将把原商品照片、资料图和文字再发给 OpenAI 一次。费用由企业承担，即使未能生成建议也可能收费。不会覆盖已填内容。</p>
-  {retry&&<p>提交成功后，这份资料的重新分析机会就会用完。</p>}
-  <div className="flex flex-wrap gap-2">
-   <Button type="button" onClick={send}>{retry?"确认付费分析一次":"确认付费整理一次"}</Button>
-   <Button type="button" variant="ghost" onClick={()=>setConfirm(false)}>取消</Button>
-  </div>
- </div>;
-}
-
 export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened:ReturnType<typeof openProposal>,
  form:Editor,media:OwnIntakeBody["images"],blocked:boolean,apply:(copy:DraftCopy)=>void){
  const [draft,setDraft]=useState<DraftView>(card?.draft??{revision:0});
@@ -93,7 +78,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
  }
  const manual=draft.canRetryOnce===true;
  const canRepeat=!!draft.request&&draft.outcome==="invalid"&&!draft.proposal&&!draft.retried&&
-   (manual?!draft.canReanalyze&&!dirty:!!draft.canReanalyze)&&!changed&&!check&&!!typed.success&&
+   (manual?!draft.canReanalyze:!!draft.canReanalyze)&&!changed&&!check&&!!typed.success&&
    !draft.photosPending&&!draft.referencesPending&&draft.available!==false;
  async function act(intent:"sync"|"claim"|"reanalyze"|"adopt"|"read"|"save",save?:OwnIntakeBody,selection=choose,preview?:Editor){
   if(!card||running.current||blocked||conflict&&intent!=="read")return;
@@ -178,7 +163,8 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     await post({kind:"claim",protocol:proposalProtocol,expected:current.revision});
    }
    if(intent==="reanalyze"&&current.request===draft.request&&current.outcome==="invalid"&&!current.retried&&
-      (manual?current.canRetryOnce&&current.revision===draft.revision:current.canReanalyze)){
+      !current.proposal&&!current.photosPending&&!current.referencesPending&&current.available!==false&&
+      current.revision===draft.revision+(dirty?1:0)&&(manual?current.canRetryOnce&&!current.canReanalyze:current.canReanalyze&&!current.canRetryOnce)){
     await post({kind:"claim",protocol:proposalProtocol,previous:current.request,expected:current.revision,...(manual?{retryOnce:true}:{})});
    }
    if(intent==="adopt"&&draft.proposal&&merged){
@@ -266,12 +252,14 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
   {draft.available===false&&!result&&<p role="status">智能整理暂不可用，已填写的内容仍可核对。</p>}
   {draft.available!==false&&draft.canAnalyze===false&&!draft.request&&!changed&&<p role="status">资料已保留，暂时无法智能整理。可以自行补充，或查看最新进度。</p>}
   {draft.reanalyzed&&<p className="text-xs text-muted-foreground">上一次整理未能生成可用建议，已保留原记录。以下是重新整理的进度。</p>}
-  {draft.retried&&<p className="text-xs text-muted-foreground">已保留上次失败记录。这份资料的重新分析机会已用完。</p>}
   {draft.request&&!result&&!check&&<p role="status">{draft.outcome==="invalid"?
    (draft.reason||"整理已结束，返回的内容无法采用。")+
-    (manual&&dirty&&!changed?" 请先同步已填内容，再重新分析。":canRepeat?" 原图和资料已保留。":" 请核对原资料。"):
+    (draft.retried?" 补充或修改资料后，可以按新资料整理。":canRepeat?" 原图和资料已保留。":" 请核对原资料。"):
    draft.outcome==="not_sent"?"本次未发送到模型，请核对智能体设置。":"结果待核实，请查看最新进度。"}</p>}
-  {canRepeat&&!locked&&!over&&<AnalysisConfirmation key={JSON.stringify([manual,draft.request,serialized])} retry={manual} send={()=>void act("reanalyze")}/>}
+  {canRepeat&&!locked&&!over&&<div className="space-y-2">
+   <p className="text-xs text-muted-foreground">原图和资料会再次发送给 OpenAI，费用由企业承担。已填内容会保留。</p>
+   <Button type="button" variant="outline" onClick={()=>void act("reanalyze")}>{manual?"重新分析一次":"重新整理这份资料"}</Button>
+  </div>}
   {conflict&&<p role="alert">保留了本页的改动。请先复制要保留的内容，再载入其他窗口的版本。</p>}
   {problem&&<p role="alert">{problem}</p>}
   {(!result||check||conflict||changed||!draft.copy?.input.notes)&&<div className="flex flex-wrap gap-2">
