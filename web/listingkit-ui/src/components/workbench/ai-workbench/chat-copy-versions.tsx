@@ -8,7 +8,7 @@ import {fetchProductTitleProposal} from "@/lib/api/product-title-review-client";
 import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import type {AIWorkbenchTask,ChatRevisionHint,ChatVersionChange,AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {sameContentSelection} from "@/lib/contracts/content-selection";
-import {Difference,contentValueLabels,listItems} from "../task-center/content-review-presentation";
+import {Difference,contentValueLabels,listItems,sameContentValue} from "../task-center/content-review-presentation";
 import styles from "../task-center/title-review.module.css";
 import type {ChatReviewAnchor} from "./chat-proposal-review";
 import {contentRevision} from "./content-return";
@@ -102,14 +102,17 @@ export function VersionComparison({proposal,change,hint}:{proposal:ProductConten
     if(field && field!==v.field)return [];
     const base=before[i];
     if(position){
-      const old=listItems(base)?.[position-1], next=listItems(v)?.[position-1];
-      if(old===undefined||next===undefined)return [];
-      return [{label:"第 "+position+" 条卖点",base:{...base,value:JSON.stringify([old])},next:{...v,value:JSON.stringify([next])},text:old}];
+      const old=listItems(base)?.slice(position-1,position),next=listItems(v)?.slice(position-1,position);
+      if(!old||!next||(!old.length&&!next.length))return [];
+      return [{label:contentValueLabels[v.field],base:{...base,value:JSON.stringify(old)},next:{...v,value:JSON.stringify(next)},text:old[0]??""}];
     }
     const list=listItems(base);
     return [{label:contentValueLabels[v.field],base,next:v,text:list?list.join("\n"):v.field==="selling_points"?"":base.value}];
   });
-  const copy=rows.filter(r=>r.base.value!==r.next.value && r.text).map(r=>r.text).join("\n\n");
+  const copied=rows.filter(r=>!sameContentValue(r.base,r.next)&&r.text);
+  const copy=copied.map(r=>r.text).join("\n\n");
+  const copyHint=position?`只复制第 ${position} 条卖点的上版文字。`:
+    copied.some(r=>r.base.field==="selling_points")?"复制有变化的字段，卖点按整组复制。":"只复制有变化的字段。";
   async function copyPrevious(){
     try{await navigator.clipboard.writeText(copy);setFeedback("上版文字已复制，商品未变更。")}
     catch{setFeedback("无法复制，请直接选取上版文字。")}
@@ -118,11 +121,11 @@ export function VersionComparison({proposal,change,hint}:{proposal:ProductConten
     <strong>{versionLabel(change)} · {selection.targetLanguage}</strong>
     {rows.length===0&&<p>这次采用没有对应的内容，请核对原商品建议。</p>}
     {rows.map(row=><div key={row.label} className={`${styles.comparison} ${styles.comparisonGrid}`}>
-      <h4>{row.label}{row.base.value===row.next.value?" · 未变":""}</h4>
+      {!position&&<h3>{row.label}{sameContentValue(row.base,row.next)?" · 未变":""}</h3>}
       <Difference before={row.base} after={row.next} left="上版文字" right="本次采用" position={position}/>
     </div>)}
     {!!copy&&<div><Button size="sm" variant="outline" type="button" onClick={()=>void copyPrevious()}>复制上版文字</Button>
-      <p className="mt-1 text-xs text-muted-foreground">仅复制有变化的上版文字，商品不会回滚。</p></div>}
+      <p className="mt-1 text-xs text-muted-foreground">{copyHint}</p></div>}
     {feedback&&<p role="status">{feedback}</p>}
   </section>;
 }

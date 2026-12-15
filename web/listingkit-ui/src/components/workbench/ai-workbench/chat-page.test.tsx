@@ -3880,7 +3880,7 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["continue","previous","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+it.each(["continue","previous","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture();
@@ -3901,8 +3901,8 @@ it.each(["continue","previous","previous-point-1","previous-description","unlink
     const task={id:taskId,conversationId,proposalId,kind:"product.content.localize",state:"COMPLETED",reviewId,reviewState:"applied",
       agentRunId:taskId,projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,
       taskSelection:{subject:before,capability:"product.content.localize",parameters:selection},
-      chatOrigin:{messageId:operationId,before:index+1,...(index===5&&scenario!=="stale"&&{appliedContent:{subject:after,route:"direct",sellingPointsCount:2}})}};
-    const summary={parameters:selection,reviewState:"applied",state:"COMPLETED",sellingPointsCount:2,
+      chatOrigin:{messageId:operationId,before:index+1,...(index===5&&scenario!=="stale"&&{appliedContent:{subject:after,route:"direct",sellingPointsCount:now.length}})}};
+    const summary={parameters:selection,reviewState:"applied",state:"COMPLETED",sellingPointsCount:now.length,
       ...(restricted?{revisedSellingPoint:now[1],sellingPointPosition:2}:{firstSellingPoint:now[0]}),
       versionChange:{before,after:scenario==="wrong proof"&&index===5?{...after,publicationId:"other"}:after}};
     return {review,task,link:{assistantMessageId,taskId,reviewId,proposalId,summary},
@@ -3910,10 +3910,10 @@ it.each(["continue","previous","previous-point-1","previous-description","unlink
   };
   const first=version(subject,mid,1,["Old A","Old B"],["Saved A","Saved B"]);
   const start=scenario==="fork"?subject:scenario==="unlinked"?{...mid,publicationId:"different"}:scenario==="other product"?{...mid,id:key(9)}:mid;
-  const last=version(start,{...head,id:start.id},5,["Saved A","Saved B"],[scenario==="restricted"?"Saved A":"New A","New B"]);
+  const last=version(start,{...head,id:start.id},5,scenario==="added"?["Saved A"]:["Saved A","Saved B"],scenario==="removed"?["New A"]:[scenario==="restricted"?"Saved A":"New A","New B"]);
   const versions=[first,last];
-  const hint=scenario.startsWith("previous")?scenario:"continue";
-  const text=hint==="previous-point-1"?"把第一条换回来":hint==="previous"?"还是上一版更好":"再短一点";
+  const hint=["added","removed"].includes(scenario)?"previous-point-2":scenario.startsWith("previous")?scenario:"continue";
+  const text=hint==="previous-point-2"?"把第二条换回来":hint==="previous-point-1"?"把第一条换回来":hint==="previous"?"还是上一版更好":"再短一点";
   const query={ID:key(9),Author:"USER",Content:text,Sequence:7,ConversationID:conversationId,CreatedAt:conversation.CreatedAt,revisionHint:hint};
   fixture.request.mockImplementation(async({route,path})=>{
     if(route==="scope-options")return scopeOptions;
@@ -3942,7 +3942,25 @@ it.each(["continue","previous","previous-point-1","previous-description","unlink
       await screen.findByText(/无法核对这份文案/);
     }else if(hint.startsWith("previous")){
       if(hint==="previous-description")await screen.findByText(/这次采用没有对应的内容/);
-      else {
+      else if(hint==="previous-point-2"){
+        const panel=within(await screen.findByRole("region",{name:"上版文案核对"}));
+        const removed=scenario==="removed";
+        expect(panel.getByText(removed?"Saved B":"New B")).toBeVisible();
+        expect(panel.getByRole("heading",{name:removed?/第 2 条.*已移除/:/第 2 条.*新增/})).toBeVisible();
+        expect(panel.queryByText("Saved A")).toBeNull();
+        expect(panel.queryByText("New A")).toBeNull();
+        const copy=panel.queryByRole("button",{name:"复制上版文字"});
+        if(removed){
+          const writeText=vi.fn().mockResolvedValue(undefined);
+          vi.stubGlobal("navigator",{clipboard:{writeText}});
+          fireEvent.click(copy!);
+          await panel.findByText("上版文字已复制，商品未变更。");
+          expect(writeText).toHaveBeenCalledWith("Saved B");
+        }else{
+          expect(panel.getByText("原来没有此条")).toBeVisible();
+          expect(copy).toBeNull();
+        }
+      }else {
         const panel=within(await screen.findByRole("region",{name:"上版文案核对"}));
         expect(await panel.findByText("Saved A")).toBeVisible();
         expect(panel.getByText("New A")).toBeVisible();

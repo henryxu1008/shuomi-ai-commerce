@@ -28,6 +28,14 @@ export function listItems(v:ContentValue):string[]|undefined {
   }catch{}
 }
 
+// A stored JSON list and a freshly edited list can escape the same text differently.
+export function sameContentValue(a:ContentValue,b:ContentValue){
+  if(a.field!==b.field)return false;
+  if(a.value===b.value)return true;
+  const left=listItems(a),right=listItems(b);
+  return !!left&&!!right&&left.length===right.length&&left.every((text,i)=>text===right[i]);
+}
+
 function status(before?:string,after?:string){
   return before===after?"未变":!before?"新增":!after?"已移除":"已修改";
 }
@@ -38,7 +46,7 @@ export function Difference({before,after,preview=false,position,left=preview?"�
   const old=listItems(before),next=listItems(after);
   if(old&&next)return Array.from({length:Math.max(old.length,next.length)},(_,i)=>
     <div className={styles.pointRow} key={i}>
-      <h4>第 {position??i+1} 条 · {status(old[i],next[i])}</h4>
+      <h4>第 {position??i+1} 条{position?"卖点":""} · {status(old[i],next[i])}</h4>
       {old[i]===next[i]?<p>{old[i]}</p>:<>
         <div className={styles.before}><h5>{left}</h5><p>{old[i]??"原来没有此条"}</p></div>
         <div className={styles.after}><h5>{right}</h5><p>{next[i]??"已移除"}</p></div>
@@ -89,7 +97,7 @@ export function ContentEditor({ values, position, pending, onSave, onCancel, his
     return [{id:v.field,label:contentValueLabels[v.field],text:listItems(v)?.join("\n")??v.value,list:listField(v.field)}];
   });
   function priorDraft(prior?:ContentValue[]){
-    if(!prior)return;
+    if(!prior||!history)return;
     const draft:Record<string,string>={};
     const next=values.map((v,i)=>{
       const old=prior[i];
@@ -104,12 +112,13 @@ export function ContentEditor({ values, position, pending, onSave, onCancel, his
       draft[v.field]=list?list.join("\n"):old.value;
       return old;
     });
-    if(!editedContentValuesSchema.safeParse(next).success || next.every((v,i)=>v.value===values[i].value))return;
+    if(!editedContentValuesSchema.safeParse(next).success ||
+      next.every((v,i)=>sameContentValue(v,values[i])) ||
+      next.every((v,i)=>sameContentValue(v,history.before[i])))return;
     for(const v of next){
       const list=listItems(v);
       if(list&&(new Set(list).size!==list.length||list.some(text=>text.includes("\n")||text.includes("\r"))))return;
     }
-    if(position&&history?.before[0].value===next[0].value)return;
     return draft;
   }
   const productDraft=priorDraft(history?.before);

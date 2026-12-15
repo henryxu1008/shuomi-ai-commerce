@@ -124,3 +124,22 @@ it.each(["product","edit","unchanged","locked","duplicate","empty"])("previews a
   fireEvent.click(screen.getByRole("button",{name:"保存为待审核提案"}));
   expect(decide).toHaveBeenCalledWith("edit",undefined,[...f.content.after,list(["Keep",expected])]);
 });
+
+it.each(["title","all","single change","last edit","same list"])("never offers an unchanged product as a previous draft (%s)",scenario=>{
+  const f=contentProposalFixture();
+  const simple=scenario==="title",list=scenario==="same list";
+  const selection=simple?{targetLanguage:"ja",title:true}:list?{targetLanguage:"ja",sellingPoints:true}:f.content.selection;
+  const before=list?[{field:"selling_points",value:'["A \\u0026 B","Original"]'}]:f.content.before.slice(0,simple?1:2);
+  const after=list?[{field:"selling_points",value:'["A & B","Updated"]'}]:scenario==="single change"?[f.content.after[0],before[1]]:f.content.after.slice(0,before.length);
+  const p=parseProductTitleProposal({...f,
+    execution:{...f.execution,ContentSelection:selection,binding:{...f.execution.binding,ContextKind:"own_product"}},
+    content:{...f.content,selection,before,after,decisions:scenario==="last edit"?[
+      {action:"edit",revision:2,actor:"owner",before,after,at:"2026-12-15T00:00:00Z"}]:[]}})!;
+  const decide=vi.fn();
+  render(<TitleReviewControls proposal={p} permissions={["listingkit.admin.write"]} roles={[]} userId="owner" pending={false} decide={decide} apply={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button",{name:"编辑内容"}));
+  if(list||scenario==="single change")fireEvent.change(screen.getByLabelText("修改范围"),{target:{value:list?"point-2":"title"}});
+  expect(screen.queryByRole("button",{name:scenario==="last edit"?"填入上次编辑前的建议":"填入修改前的商品文字"})).toBeNull();
+  expect(screen.getByRole("button",{name:"保存为待审核提案"})).toBeDisabled();
+  expect(decide).not.toHaveBeenCalled();
+});
