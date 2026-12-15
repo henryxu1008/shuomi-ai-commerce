@@ -184,6 +184,25 @@ func exerciseAppliedCopy(t *testing.T, server *httptest.Server, owner aiworkbenc
 		require.NotNil(t, last.Task.ChatOrigin)
 		require.NotNil(t, last.Task.ChatOrigin.AppliedContent)
 		require.Equal(t, got.Receipt.PublicationID, last.Task.ChatOrigin.AppliedContent.Subject.PublicationID)
+		// Start a real third turn with the newly applied title. Prior direct
+		// copy requests must not be replayed as the new user's instruction.
+		revision.RevisionTaskID = nextTask.Task.ID
+		narrow.Subject = last.Task.ChatOrigin.AppliedContent.Subject
+		revision.Content = afterApplyText + " THIRD_TITLE"
+		thirdRaw, err := json.Marshal(revision)
+		require.NoError(t, err)
+		var third struct{ ProposalID string }
+		require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), string(thirdRaw)), &third))
+		require.NotEmpty(t, third.ProposalID)
+		var thirdTask struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", chat+"/proposals/"+third.ProposalID+"/confirm", uuid.NewString(), ""), &thirdTask))
+		require.True(t, thirdTask.Task.CanReview, thirdTask.Task.Reason)
+		var proposed struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+thirdTask.Task.ID+"/review", uuid.NewString(), ""), &proposed))
+		thirdView := titleCall(t, server, "GET", titleBasePath+"/"+proposed.Task.ReviewID, owner.ActorID, owner.OrganizationID, "", "", 200)
+		require.Equal(t, got.Content.After, thirdView.Content.Before)
+		require.Equal(t, "600-ml-Edelstahlflasche", thirdView.Content.After[0].Value)
+		require.Nil(t, thirdView.Receipt)
 	}
 	return fresh.Subject
 }

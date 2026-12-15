@@ -659,7 +659,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 		exerciseAppliedCopy(t, server, scope, workbenchChatBase+"/"+ordinary.Conversation.ID, workbenchTaskBase+"/"+ordinaryTaskID, selected, "direct", count)
 		wantCalls := before + 1
 		if testCase == "german" {
-			wantCalls++
+			wantCalls += 2
 			changed, err := app.agent.ownSource(ctx, actor, selected.Subject.ID, nil)
 			require.NoError(t, err)
 			require.NotEqual(t, original.Effective.Snapshot.Title, changed.Effective.Snapshot.Title)

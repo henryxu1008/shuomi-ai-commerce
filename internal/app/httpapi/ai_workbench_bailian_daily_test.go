@@ -107,6 +107,13 @@ func directContentFixtureCandidate(t *testing.T, input string) string {
 			change.Value = string(value)
 		}
 		if revising && change.Field != "selling_points" {
+			if strings.Contains(input, "THIRD_TITLE") {
+				require.Equal(t, "title", change.Field)
+				require.Equal(t, 1, strings.Count(input, afterApplyText))
+				require.Contains(t, input, "Flasche mit 600 ml")
+				change.Value = "600-ml-Edelstahlflasche"
+				continue
+			}
 			require.Contains(t, input, change.Value)
 			if change.Field == "title" {
 				change.Value = "600 mL bottle"
