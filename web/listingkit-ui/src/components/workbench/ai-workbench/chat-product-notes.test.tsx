@@ -377,3 +377,25 @@ it.each(["covered","unnecessary","unsure","photograph"] as const)("shows a separ
  expect(screen.queryByRole("complementary",{name:/补图建议/})).toBeNull();
  expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
 });
+
+it("uses one gallery plan before saving and keeps real-photo and uncertain items visible",async()=>{
+ const covered={decision:"covered" as const,value:"展示全貌",id:photo.hash};
+ const gallery:Proposal["gallery"]={
+  product_identity:covered,product_overview:covered,
+  structure:{...covered,decision:"photograph",value:"需核对鞋底纹路"},
+  key_benefits:{...covered,decision:"unsure",value:"未能确认鞋口细节"},
+  detail_closeup:{...covered,decision:"recommend",value:"突出毛绒质感"},
+ };
+ const gaps=[{value:"另拍一张全貌",sources:[photo.hash]}];
+ const draft={revision:2,copy,request:crypto.randomUUID(),proposal:{...proposal,result:{...result,sceneReview:covered,gallery,gaps}},available:true};
+ f.api.mockResolvedValueOnce(view(draft));
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ const plan=(await screen.findByText("突出毛绒质感")).closest("aside")!;
+ expect(screen.queryByRole("complementary",{name:/补图建议/})).toBeNull();
+ expect(plan).not.toHaveTextContent(gaps[0].value);
+ for(const item of [gallery.structure,gallery.key_benefits]){
+  expect(screen.getAllByText(new RegExp(item.value)).some(el=>plan.contains(el)&&!el.closest("details"))).toBe(true);
+ }
+ expect(screen.getByRole("button",{name:/补充原始资料或图片/})).toBeEnabled();
+ expect(f.api.mock.calls.map(([v])=>v.method)).toEqual(["GET"]);
+});

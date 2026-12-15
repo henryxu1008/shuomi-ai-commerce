@@ -67,7 +67,7 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
   try{return mergeProposal(draft.copy,result,summaryFields(result))}catch{return null}
  },[draft,result,adopted,dirty,changed]);
  const product=preview||form;
- const suggestPictures=!changed&&!!(scenePhoto&&product.commonImages.includes(scenePhoto.url)||result?.gaps?.length);
+ const suggestPictures=!gallery&&!changed&&!!(scenePhoto&&product.commonImages.includes(scenePhoto.url)||result?.gaps?.length);
  const rows=activeRows(product);
  const photos=product.images;
  const gaps=photos.filter(url=>!product.commonImages.includes(url)&&!rows.some(r=>r.images.includes(url)));
