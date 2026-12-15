@@ -142,3 +142,53 @@ func TestMountedModelQueryRechecksGrantedRoleAndMemberBeforeSendAndReply(t *test
 		})
 	}
 }
+
+type providerHTTPFixture struct {
+	modelQueryHTTPFixture
+	owner string
+}
+
+func (f *providerHTTPFixture) DirectoryAvailable(string) bool { return true }
+func (f *providerHTTPFixture) InspectProvider(ctx context.Context, owner, id string, rev int64, list bool, authorize func(context.Context) bool) (qualified.ProviderResult, error) {
+	f.owner = owner
+	if !authorize(ctx) {
+		return qualified.ProviderResult{}, qualified.ErrModelQueryForbidden
+	}
+	if list {
+		f.sends++
+	}
+	return qualified.ProviderResult{Status: "empty", CheckedAt: time.Now().UTC()}, nil
+}
+func TestProviderRoutesRequireLiveRoleAndNarrowInput(t *testing.T) {
+	a, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	a.SetRolePolicyReader(modelQueryRoleFixture{"ai-credentials", "ai-connection-test"})
+	grants := []authidentity.OrganizationGrant{{OrganizationID: "org-a", ProjectID: "project", AuthorizationID: "original", Roles: []string{authz.EnterpriseRoleKey("org-a", 1)}}}
+	resolver := workbenchcontext.NewResolver(mountedGrantLoader{grants: grants}, "project", "v1", nil)
+	f := &providerHTTPFixture{}
+	m := modelRoutePricingModule{authorizer: a, organizationResolver: resolver, services: ModelRoutePricingDependencies{ModelQuery: f}}
+	r := gin.New()
+	id := authidentity.AuthenticatedIdentity{UserID: "user", HomeOrganizationID: "org-a", TokenExpiresAt: time.Now().Add(time.Minute)}
+	mountRoutesWithAuthDependencies(r, m.providerOperationRoutes(), routeAuthDependencies{authorizer: a, workbenchVerifier: mountedVerifierStub{identity: id}, organizationResolver: resolver})
+	const path = "/managed-channels/uc-11111111-1111-8111-8111-111111111111/"
+	const body = `{"expectedMemberId":"original","expectedRevision":"3"}`
+	request := func(p, b string) int {
+		req := httptest.NewRequest("POST", modelRouteBase+p, strings.NewReader(b))
+		req.Header.Set("Authorization", "Bearer current-request-token")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	require.Equal(t, 200, request(path+"configuration-check", body))
+	require.Zero(t, f.sends)
+	require.Equal(t, 200, request(path+"model-directory", body))
+	require.Equal(t, "org-a", f.owner)
+	for _, bad := range []string{body + strings.Repeat(" ", 1024), strings.TrimSuffix(body, "}") + `,"apiKey":"forged"}`, strings.TrimSuffix(body, "}") + `,"expectedRevision":"3"}`} {
+		require.Equal(t, 400, request(path+"model-directory", bad))
+	}
+	require.Equal(t, 403, request(strings.Replace(path, "managed", "platform", 1)+"model-directory", body))
+	a.SetRolePolicyReader(modelQueryRoleFixture{"ai-connection-test"})
+	require.Equal(t, 403, request(path+"model-directory", body))
+	require.Equal(t, 1, f.sends)
+}

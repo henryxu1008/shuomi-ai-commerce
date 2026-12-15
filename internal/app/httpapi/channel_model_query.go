@@ -15,7 +15,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 
 type channelModelQuery interface {
@@ -89,13 +88,7 @@ func (m modelRoutePricingModule) serveModelQuery(c *gin.Context) {
 		credentialHTTPFailure(c, credential.ErrUnavailable)
 		return
 	}
-	authorize := func(ctx context.Context) bool {
-		fresh, err := m.organizationResolver.Resolve(ctx, httproute.OrganizationAccessPolicyLiveWrite, workbenchcontext.ResolveInput{
-			Identity: id, BearerToken: token, RequestedOrganizationID: id.EffectiveOrganizationID,
-		})
-		return err == nil && fresh.UserID == id.UserID && fresh.EffectiveOrganizationID == id.EffectiveOrganizationID &&
-			fresh.EffectiveMemberID == id.EffectiveMemberID && m.modelQueryAllowed(ctx, fresh)
-	}
+	authorize := m.liveMember(c, id, m.modelQueryAllowed)
 	result, err := m.services.ModelQuery.Check(ctx, id.EffectiveOrganizationID, connection, input.ExpectedRevision, input.Reference, authorize)
 	if err != nil {
 		if errors.Is(err, qualified.ErrModelQueryForbidden) {

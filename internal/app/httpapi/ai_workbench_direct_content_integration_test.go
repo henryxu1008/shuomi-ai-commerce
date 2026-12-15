@@ -40,6 +40,8 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 	}
 }
 
+const combinedOnlyFixture = "TestUnifiedSavedProductContentHTTP/fixed/japanese"
+
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
 
 func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
@@ -69,6 +71,7 @@ func TestUnifiedSavedProductContentHTTPLegacyQualification(t *testing.T) {
 func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server,
 	projectChat string, selected aiworkbench.TaskSelection, calls, planningCalls *atomic.Int32, titleListing *titleToShopifyFixture) {
 	t.Helper()
+	onlyCombined := t.Name() == combinedOnlyFixture
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
 	if strings.HasPrefix(testCase, "normal-confirmed-v9") {
 		checkConfirmedChatV9(t, ctx, db, app, server, projectChat, selected, calls, planningCalls)
@@ -154,8 +157,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				return
 			}
 			require.Contains(t, page.DirectProductContentPurposes, agentconfig.ContentPurpose(exact))
-			if testCase == "japanese" {
+			if onlyCombined {
 				require.Equal(t, []string{aicapability.ContentCombined}, page.DirectProductContentPurposes)
+			} else if testCase == "japanese" {
+				require.ElementsMatch(t, []string{aicapability.ContentTitle, aicapability.ContentDescription, aicapability.ContentSellingPoints, aicapability.ContentSEO, aicapability.ContentCombined}, page.DirectProductContentPurposes)
 			}
 			var plan struct {
 				ProposalID string
