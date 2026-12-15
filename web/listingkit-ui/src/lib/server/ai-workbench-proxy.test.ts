@@ -6,6 +6,27 @@ const scope = { cookie: "shuomi_effective_organization=org-b", "X-Expected-Organ
 
 describe("AI Workbench BFF boundary", () => {
   beforeEach(() => vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost"));
+  it("forwards the exact point restoration intent and never forwards proposed copy",async()=>{
+    const parts=["tasks",id,"restore-point"];
+    const send=(body:object,key=id)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/"),{
+      method:"POST",headers:{...scope,Origin:"http://localhost","Idempotency-Key":key,"Content-Type":"application/json"},body:JSON.stringify(body),
+    }),parts,"server-token","user-a");
+    const input={conversationId:id,assistantMessageId:id,reviewId:id,revision:"2",productVersion:"9007199254740994",publicationId:"review:applied",position:1};
+    const accepted=await send(input);
+    expect(accepted).not.toBeInstanceOf(Response);
+    if(!(accepted instanceof Response)){
+      expect(accepted.url).toContain(parts.join("/"));
+      expect(JSON.parse(String(accepted.init.body))).toEqual(input);
+      expect(new Headers(accepted.init.headers).get("Idempotency-Key")).toBe(id);
+    }
+    for(const invalid of [{text:"forged"},{position:0},{position:11},{revision:1},{productVersion:"01"},{reviewId:"invalid"}]){
+      expect(await send({...input,...invalid})).toBeInstanceOf(Response);
+    }
+    expect(await send(input,"")).toBeInstanceOf(Response);
+    const reply=await buildWorkbenchBrowserResponse(Response.json({reviewId:id}),"ai-task-restore-point");
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toEqual({reviewId:id});
+  });
   it("keeps visible tasks when a content task has a protected history placeholder", async () => {
     const visible = {id,conversationId:id,proposalId:id,title:"Visible product task",goalSummary:"Visible",
       createdAt:"2026-10-18T00:00:00Z",kind:"product.content.localize",projectionAvailable:true,state:"COMPLETED",

@@ -117,7 +117,7 @@ function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnPro
   // The authorized Review response already carries the immutable own binding.
   // Never accept a caller-provided return URL or infer own identity from a key.
   const own = proposal.policy === "product-content-review-v1" && proposal.state === "applied" && proposal.apply_receipt &&
-    proposal.execution.scope.OrganizationID === organizationId && proposal.execution.scope.ActorID === userId &&
+    proposal.execution?.scope.OrganizationID === organizationId && proposal.execution.scope.ActorID === userId &&
     proposal.execution.binding.ContextKind === "own_product" && proposal.execution.binding.TargetPlatform === "product" &&
     isAcquisitionUUID(proposal.execution.binding.ContextID) ? proposal.execution.binding.ContextID : undefined;
   const client = useQueryClient();

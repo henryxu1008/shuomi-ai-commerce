@@ -14,10 +14,11 @@ const titleReviewStateLabel = { pending: "待审核", accepted: "已接受，待
 
 export function TitleReviewDetail({ proposal: p }: { proposal: ProductTitleProposal }) {
   return <div className={styles.detailContent}>
-    <h3>{p.policy === "product-content-review-v1" ? "完善与本地化标准商品内容" : "调整标准商品标题"}</h3><p className={p.state === "pending" ? styles.pending : styles.accepted}>{titleReviewStateLabel[p.state]}</p>
+    <h3>{p.policy === "product-content-review-v1" ? p.restored_from?"恢复上版卖点":"完善与本地化标准商品内容" : "调整标准商品标题"}</h3><p className={p.state === "pending" ? styles.pending : styles.accepted}>{titleReviewStateLabel[p.state]}</p>
     <details><summary>商品与版本</summary><dl><dt>目标商品标识</dt><dd>{p.input.product_key}</dd><dt>商品版本</dt><dd>{p.input.base_version}</dd></dl></details>
-    {p.policy === "product-content-review-v1" ? <><ContentComparison proposal={p} /><p>本次权限：{p.execution_mode ? executionModeLabels[p.execution_mode.mode] : "无法读取本次权限，新采用不可用"}</p></> : <TitleComparison before={p.before} after={p.after} originalTitle={p.original_title} />}
-    {p.policy==="product-content-review-v1"&&<SkillMethodSummary method={p.execution.skillVersionRef}/>}
+    {p.policy === "product-content-review-v1" ? <><ContentComparison proposal={p} />{p.restored_from?<p>来自上版的第 {p.restored_from.position} 条卖点，按人工建议审核。其他条目保持原样。</p>:
+      <p>本次权限：{p.execution_mode ? executionModeLabels[p.execution_mode.mode] : "无法读取本次权限，新采用不可用"}</p>}</> : <TitleComparison before={p.before} after={p.after} originalTitle={p.original_title} />}
+    {p.policy==="product-content-review-v1"&&<SkillMethodSummary method={p.execution?.skillVersionRef}/>}
     <KnowledgeCitations knowledge={p.knowledge} humanEdited={p.policy === "product-content-review-v1" ? (p.content.decisions??[]).some(d=>d.action==="edit") : p.after!==p.original_title || p.decisions.some(decision=>decision.action==="edit")}/>
     <section><h3>依据与来源</h3>{p.evidence.length ? <ul>{p.evidence.map((item, index) => <li key={`${item.id}-${index}`}>{item.reference_type === "user_input" ? "用户提供的资料" : item.reference_type === "captured" ? "采集的资料" : "其他已记录来源"}</li>)}</ul> : <p>未提供来源资料。</p>}</section>
     <section><h3>质量与未解决问题</h3><p>以下为提案质量指标，不代表批准或模型置信度。</p>
@@ -66,13 +67,13 @@ function TitleOnlyReviewControls({ proposal, permissions, userId, pending, decid
 function ContentReviewControls({ proposal: p, permissions, userId, pending, decide, apply,allowApply=true }: ReviewControlProps & { proposal: ProductContentProposal }) {
   const [mode, setMode] = useState<"view"|"edit"|"confirm">("view");
   if (p.state === "applied" || p.state === "rejected") return null;
-  if (!p.execution_mode) return <p role="status">无法读取本次冻结权限，采用不可用；请重新读取。</p>;
-  if (p.execution_mode.mode === "read_only") return <p role="status">本次为只读权限，已保存建议，不能编辑、接受或采用。</p>;
+  if (!p.restored_from&&!p.execution_mode) return <p role="status">无法读取本次冻结权限，采用不可用；请重新读取。</p>;
+  if (p.execution_mode?.mode === "read_only") return <p role="status">本次为只读权限，已保存建议，不能编辑、接受或采用。</p>;
   const admin = permissions.includes("listingkit.admin.write"), editor = admin || permissions.includes("local_agent.write") && p.owner === userId;
   if (!editor) return <p role="status">你可以查看文案和修改记录。请由有权限的成员处理审核。</p>;
   return <section className={styles.controls} aria-label="内容审核操作"><h3>{p.state==="accepted"?"已接受，等待应用":admin?"等待你确认":"等待管理员审核"}</h3><p>{allowApply?"接受完整内容后，再确认采用到标准商品；操作时会重新检查当前权限与版本。":"接受后可将译文用于图片计划，本入口不应用商品。"}</p>
     {mode === "edit" ? <ContentEditor key={JSON.stringify([p.proposal_id,p.revision])} position={p.selling_point_position} values={p.content.after}
-      history={allowApply&&p.execution.binding.ContextKind==="own_product"&&!p.content.selection.seoKeywords?p.content:undefined} pending={pending} onCancel={()=>setMode("view")} onSave={values=>decide("edit",undefined,values)} /> : <div className={styles.actions}>
+      history={allowApply&&p.execution?.binding.ContextKind==="own_product"&&!p.content.selection.seoKeywords?p.content:undefined} pending={pending} onCancel={()=>setMode("view")} onSave={values=>decide("edit",undefined,values)} /> : <div className={styles.actions}>
       {admin && p.state === "pending" && <Button disabled={pending} onClick={()=>decide("accept")}>接受提案</Button>}
       {editor && <Button variant="outline" disabled={pending} onClick={()=>setMode("edit")}>编辑内容</Button>}
       {admin && <Button variant="outline" disabled={pending} onClick={()=>decide("reject")}>拒绝提案</Button>}

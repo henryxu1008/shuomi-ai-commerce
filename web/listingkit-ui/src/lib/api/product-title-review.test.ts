@@ -43,3 +43,13 @@ it("preserves additive opaque Knowledge display while rejecting leaked unavailab
  expect(parseProductTitleProposal({...fixture,knowledge})?.knowledge).toEqual(knowledge);
  expect(parseProductTitleProposal({...fixture,knowledge:{...knowledge,text:"protected"}})).toBeNull();
 });
+
+it("admits a human restoration only as an isolated Chat selling point review",()=>{
+  const child={proposal_id:titleProposalFixture().proposal_id,product_key:"p",base_version:"2",proposal_revision:"1",state:"pending",
+    policy:"product-content-review-v1",content_selection:{sellingPoints:true,targetLanguage:"de-DE"},workbench_scoped:true,restoration:true};
+  const list={schema_version:2,coverage:"product-text-proposals",items:[child],next_cursor:null};
+  expect(parseProductTitleProposalList(list)).toEqual(list);
+  for(const patch of [{workbench_scoped:undefined},{content_selection:{title:true,targetLanguage:"de-DE"}}]){
+    expect(parseProductTitleProposalList({...list,items:[{...child,...patch}]})).toBeNull();
+  }
+});

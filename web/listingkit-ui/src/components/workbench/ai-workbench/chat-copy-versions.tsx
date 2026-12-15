@@ -45,6 +45,7 @@ export function singleChainHead(sources:RevisionSource[]) {
 
 function matchesReview(task:AIWorkbenchTask,p:ProductContentProposal,scope:AIScope) {
   const receipt=p.apply_receipt, original=task.taskSelection;
+  if(!p.execution)return false;
   const {binding,runId}=p.execution;
   return !!(original && receipt && p.state==="applied" && p.owner===scope.userId &&
     p.execution.scope.ActorID===scope.userId && p.execution.scope.OrganizationID===scope.organizationId &&
@@ -92,7 +93,7 @@ function versionLabel(change:ChatVersionChange){
   return "版本 "+change.before.catalogVersion+" → "+change.after.catalogVersion;
 }
 
-export function VersionComparison({proposal,change,hint}:{proposal:ProductContentProposal;change:ChatVersionChange;hint?:ChatRevisionHint}) {
+export function VersionComparison({proposal,change,hint,onRestore}:{onRestore?:(position:number)=>void;proposal:ProductContentProposal;change:ChatVersionChange;hint?:ChatRevisionHint}) {
   const [feedback,setFeedback]=useState("");
   const requested=hint?.startsWith("previous-")?hint.slice(9):undefined;
   const position=requested?.startsWith("point-")?Number(requested.slice(6)):undefined;
@@ -127,6 +128,12 @@ export function VersionComparison({proposal,change,hint}:{proposal:ProductConten
     {!!copy&&<div><Button size="sm" variant="outline" type="button" onClick={()=>void copyPrevious()}>复制上版文字</Button>
       <p className="mt-1 text-xs text-muted-foreground">{copyHint}</p></div>}
     {feedback&&<p role="status">{feedback}</p>}
+    {position&&onRestore&&copy&&listItems(rows[0].next)?.length===1&&
+      (!proposal.selling_point_position||proposal.selling_point_position===position)&&proposal.execution_mode&&proposal.execution_mode.mode!=="read_only"&&
+      <div className="grid gap-1">
+        <Button type="button" size="sm" className="h-auto whitespace-normal" onClick={()=>onRestore(position)}>将第 {position} 条换回上版并送审</Button>
+        <p className="text-xs text-muted-foreground">保留其他卖点，不重新生成。确认应用后才会修改商品。</p>
+      </div>}
   </section>;
 }
 

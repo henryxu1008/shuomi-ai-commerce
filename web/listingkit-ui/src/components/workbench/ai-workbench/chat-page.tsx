@@ -46,6 +46,7 @@ import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductP
 import {routeAvailable,type ContentRevision} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {VersionHistory,type RevisionSource} from "./chat-copy-versions";
+import {PointRestoreSlot,type RestorePoint} from "./chat-point-restore";
 import {ChatProposalReview,NaturalRevision,type ChatReviewAnchor} from "./chat-proposal-review";
 import type {AppliedOwnTitle} from "../task-center/review-session";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
@@ -635,7 +636,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [pending, setPending] = useState(false);
   const [confirmingContent, setConfirmingContent] = useState<string>();
   const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
-  const reviewLocked = Boolean(lockedReview);
+  const [lockedRestore,setLockedRestore]=useState<string>();
+  const reviewLocked = Boolean(lockedReview||lockedRestore);
   const setReviewLocked = useCallback((anchor: ChatReviewAnchor, locked: boolean) => {
     setLockedReview(current => locked ? anchor : current?.taskId === anchor.taskId ? undefined : current);
   }, []);
@@ -845,6 +847,21 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       reviewAnchors.set(messageId, anchors.filter(anchor => anchor.taskId !== lockedReview.taskId));
     }
     reviewAnchors.set(lockedReview.messageId, [lockedReview]);
+  }
+  function renderRevision(item:(typeof messages)[number]){
+    const hint=item.revisionHint;
+    if(!hint)return null;
+    const offer=(restore?:RestorePoint)=>item===revisionMessage?<NaturalRevision
+      key={JSON.stringify([item.ID,authorizationKey,revisionSources.map(s=>s.anchor.taskId),historyComplete])}
+      scope={scope} access={authorizationKey} conversation={id} hint={hint}
+      sources={revisionSources} unread={!!detail.hasNextPage} complete={!!historyComplete} beginSelection={beginSelection}
+      onRestore={restore} onSelect={choice=>selectRevision(choice) && updateConversationDraft(item.Content)}/>:null;
+    if(!hint.startsWith("previous-point-"))return offer();
+    return <PointRestoreSlot key={JSON.stringify([id,authorizationKey,item.ID])}
+      scope={scope} conversation={id} messageId={item.ID} position={Number(hint.slice("previous-point-".length))}
+      anchors={reviewAnchors} locked={!!lockedReview||!!lockedRestore&&lockedRestore!==item.ID}
+      onLocked={locked=>setLockedRestore(current=>locked?item.ID:current===item.ID?undefined:current)}
+      refresh={()=>{void refetchDetail()}}>{offer}</PointRestoreSlot>;
   }
   const messageRows: { id: string; item?: (typeof messages)[number]; reviews?: ChatReviewAnchor[]; listingOrigin?:ListingOrigin }[] =
     canDisplayConversation ? messages.map(item => ({id:item.ID,item,reviews:reviewAnchors.get(item.ID),listingOrigin:messageListingAvailable?openedListings.get(item.ID):undefined})) : [];
@@ -1692,11 +1709,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
       </div> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?
         "原消息已移出当前页，可在这里核实原审核。" : "会话可读后，可以继续核实原审核。"}</p>}
-      {item && item===revisionMessage && item.revisionHint && <NaturalRevision
-        key={JSON.stringify([item.ID,authorizationKey,revisionSources.map(s=>s.anchor.taskId),historyComplete])}
-        scope={scope} access={authorizationKey} conversation={id} hint={item.revisionHint}
-        sources={revisionSources} unread={!!detail.hasNextPage} complete={!!historyComplete} beginSelection={beginSelection}
-        onSelect={choice=>selectRevision(choice) && updateConversationDraft(item.Content)}/>}
+      {item?.revisionHint && item.Author==="USER" && canOpenProductReview && canReadProducts && renderRevision(item)}
       {versionByMessage.get(rowId)?.change && <VersionHistory scope={scope} access={authorizationKey} conversation={id}
         key={JSON.stringify([rowId,authorizationKey,versionByMessage.get(rowId)?.anchor.taskId])}
         source={versionByMessage.get(rowId)!} sources={versionSources}/>}

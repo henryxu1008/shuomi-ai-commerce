@@ -859,6 +859,9 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
     const id=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
     const conversation=id(1),taskId=id(2),messageId=id(3),product=id(4),proposalId=id(5),runId=id(6),assistantMessageId=id(7);
     const original=contentProposalFixture(),reviewId=original.proposal_id;
+    const childId=id(0);
+    let childState="pending";
+    const restoredPoints=[{field:"selling_points",value:JSON.stringify(["Füllmenge 600 ml","Edelstahl"])}];
     original.content.after[0].value="Edelstahlflasche · 600 ml";
     original.content.after[1].value="Trinkflasche aus Edelstahl für unterwegs.";
     const selection={targetLanguage:"de-DE",title:true,description:true,sellingPoints:true};
@@ -896,6 +899,31 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
       if(!path.startsWith("/api/"))return route.continue();
       const json=(json:unknown)=>route.fulfill({json});
       const taskPath="/api/workbench/tasks/"+taskId,reviewPath="/api/product/text-proposals/"+reviewId;
+      const childPath="/api/product/text-proposals/"+childId;
+      if(previous&&path===taskPath+"/restore-point"&&req.method()==="POST"){
+        expect(req.postDataJSON()).toEqual({conversationId:conversation,assistantMessageId,reviewId,revision:String(revision),
+          productVersion:"2",publicationId:"adopted",position:1});
+        expect(req.headers()["idempotency-key"]).toBeTruthy();
+        writes.push("restore-1");
+        return json({reviewId:childId});
+      }
+      if(previous&&path.startsWith(childPath)){
+        if(req.method()==="POST"&&path===childPath+"/decisions"){
+          expect(req.postDataJSON()).toEqual({action:"accept",expected_revision:"1"});
+          writes.push("accept-restored");childState="accepted";
+        }else if(req.method()==="POST"&&path===childPath+"/apply"){
+          expect(req.postDataJSON()).toEqual({expected_revision:"2"});
+          writes.push("apply-restored");childState="applied";
+        }else expect(req.method()).toBe("GET");
+        const restored=childState==="applied";
+        return json({...original,proposal_id:childId,owner:"user",state:childState,revision:childState==="pending"?"1":"2",
+          input:{...original.input,base_version:"2"},execution:undefined,execution_mode:undefined,selling_point_position:1,
+          restored_from:{proposal_id:reviewId,revision:String(revision),product_version:"2",publication_id:"adopted",task_id:taskId,
+            assistant_message_id:assistantMessageId,conversation_id:conversation,position:1},
+          content:{selection:{targetLanguage:"de-DE",sellingPoints:true},before:[points],after:restoredPoints,
+            decisions:childState==="pending"?[]:[{action:"accept",revision:2,actor:"user",before:restoredPoints,after:restoredPoints,at}]},
+          ...(restored&&{apply_receipt:{proposal_id:childId,revision:"2",product_version:"3",publication_id:"restored",actor:"user",at}})});
+      }
       if(req.method()!=="GET"){
         if(path==="/api/workbench/chat/conversations/"+conversation+"/proposals/"+proposalId+"/confirm"){
           writes.push("confirm");confirmed=true;
@@ -926,7 +954,7 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
           return json(review());
         }
         if(path===reviewPath+"/apply"){
-          writes.push("apply-"+req.postDataJSON().expected_revision);state="applied";revision++;
+          writes.push("apply-"+req.postDataJSON().expected_revision);state="applied";
           return json(review());
         }
         writes.push(path);
@@ -1089,6 +1117,24 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
         await page.screenshot({path:testInfo.outputPath("previous.png")});
         expect(writes).toEqual(["confirm","submit","edit-1","accept-2","apply-3","ordinary"]);
+        await offer.getByRole("button",{name:"将第 1 条换回上版并送审"}).click();
+        const restored=page.getByRole("region",{name:"恢复卖点建议"});
+        await expect(restored.getByRole("button",{name:"接受提案"})).toBeVisible();
+        await page.reload();
+        await expect(restored.getByText("第 2 条 · 未变")).toBeVisible();
+        await expect(restored.getByText("Edelstahl",{exact:true})).toBeVisible();
+        await expect(restored.getByText("Füllmenge 600 ml",{exact:true})).toBeVisible();
+        await restored.getByText("第 1 条 · 已修改").evaluate(node=>node.scrollIntoView({block:"center"}));
+        await page.screenshot({path:testInfo.outputPath("pending-restoration.png")});
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+        await restored.getByRole("button",{name:"接受提案"}).click();
+        await restored.getByRole("button",{name:"应用到标准商品"}).click();
+        expect(writes.slice(6)).toEqual(["restore-1","accept-restored"]);
+        await page.getByRole("dialog").getByRole("button",{name:"确认应用"}).click();
+        await expect(restored.getByText("已应用",{exact:true})).toBeVisible();
+        await restored.getByText("已应用",{exact:true}).evaluate(node=>node.scrollIntoView({block:"center"}));
+        await page.screenshot({path:testInfo.outputPath("applied-restoration.png")});
+        expect(writes.slice(6)).toEqual(["restore-1","accept-restored","apply-restored"]);
         return;
       }
       await expect(offer.getByText("Edelstahl",{exact:true})).toBeVisible();

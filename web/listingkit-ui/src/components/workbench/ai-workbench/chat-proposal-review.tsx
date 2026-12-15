@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import {contentRevision, type ContentRevision} from "./content-return";
 import {resolveTaskSubject} from "./chat-task-selection";
+import type {RestorePoint} from "./chat-point-restore";
 import {appliedRevision,singleChainHead,useVerifiedCopy,VersionComparison,type RevisionSource} from "./chat-copy-versions";
 import type {ProductContentProposal} from "@/lib/api/product-title-review";
 import {useTaskAction} from "./use-task-action";
@@ -123,6 +124,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
       acceptsProposal={proposal => {
         if (proposal.policy === "title-review-v1") return !field && sessionReview.kind === "product.title.optimize";
         const selection = proposal.content.selection;
+        if(!proposal.execution)return false;
         const {binding, scope: owner, runId} = proposal.execution;
         if (sessionReview.kind !== "product.content.localize" || runId !== sessionReview.agentRunId ||
           owner.ActorID !== scope.userId || owner.OrganizationID !== scope.organizationId || selection.seoKeywords) return false;
@@ -295,7 +297,8 @@ function RevisionPreview({revision,proposal}:{revision:ContentRevision;proposal:
   </div>;
 }
 
-export function NaturalRevision({scope,access,conversation,hint,sources,complete,unread,beginSelection,onSelect}:InlineSelection & {
+export function NaturalRevision({scope,access,conversation,hint,sources,complete,unread,beginSelection,onSelect,onRestore}:InlineSelection & {
+  onRestore?:RestorePoint;
   scope:AIScope; access:string; conversation:string; hint:ChatRevisionHint; sources:RevisionSource[]; complete:boolean; unread:boolean;
 }) {
   const [selected,setSelected]=useState("");
@@ -321,7 +324,8 @@ export function NaturalRevision({scope,access,conversation,hint,sources,complete
         </label>}
       {anchor && (read.isFetching||read.isPending?<p role="status">正在核对原商品建议…</p>:
         read.isError||!read.data?<p role="status">无法核对这份文案，请重新查看原商品建议。</p>:
-        previous ? source?.change?<VersionComparison key={anchor.taskId} proposal={read.data.proposal} change={source.change} hint={hint}/>:
+        previous ? source?.change?<VersionComparison key={anchor.taskId} proposal={read.data.proposal} change={source.change} hint={hint}
+          onRestore={onRestore&&((position)=>{if(read.data)onRestore(source,read.data.proposal,position)})}/>:
           <p role="status">无法核对上版来源，请重新查看原商品建议。</p>:
         <InlineRevision key={anchor.taskId} {...read.data} hint={hint} scope={scope} onSelect={onSelect} beginSelection={beginSelection}/>)}
     </>}

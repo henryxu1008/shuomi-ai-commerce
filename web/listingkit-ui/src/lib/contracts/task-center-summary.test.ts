@@ -12,3 +12,8 @@ it("does not infer pending or completed from unclassified original runs",()=>{
 it("does not publish precise counts from unreadable task projections",()=>{
  expect(()=>summarizeTaskRecords([{id:"t",projectionAvailable:false}],[],[])).toThrow();
 });
+
+it("counts an independent restoration while keeping the original task-linked review excluded",()=>{
+ const reviews=[{proposal_id:"source",workbench_scoped:true},{proposal_id:"child",workbench_scoped:true,restoration:true}];
+ expect(summarizeTaskRecords([],reviews,[]).counts.WAITING_CONFIRMATION).toBe(1);
+});
