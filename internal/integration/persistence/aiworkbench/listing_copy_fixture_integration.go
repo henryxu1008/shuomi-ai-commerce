@@ -36,11 +36,12 @@ const listingCopyFixtureSchema = `
 
 // StageOfflineListingCopy creates a plan for the isolated HTTP acceptance test.
 func (s *Store) StageOfflineListingCopy(ctx context.Context, scope aiworkbench.Scope, chat, key string,
-	input aiworkbench.MessageInput, prepare aiworkbench.PlanPreparer, first, second aiworkbench.ExecutionProposal, count int,
+	input aiworkbench.MessageInput, prepare aiworkbench.PlanPreparer, points *aiworkbench.ExecutionProposal, pendingReview string,
+	description aiworkbench.ExecutionProposal, count int,
 ) (aiworkbench.PlanningCommand, error) {
 	s.isolatedListingCopy = true
 	draft := listingCopyDraft{SellingPointsCount: count, Items: [3]listingCopyItem{
-		{Reference: "fixture-saved-title"}, {Proposal: &first}, {Proposal: &second},
+		{Reference: "fixture-saved-title"}, {Proposal: points, Reference: pendingReview}, {Proposal: &description},
 	}}
 	command, _, err := s.appendUser(ctx, scope, chat, key, input, prepare, &draft)
 	return command, err

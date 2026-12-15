@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -375,7 +376,13 @@ func listingCopyTaskComplete(ctx context.Context, task aiworkbench.BusinessTask,
 	if run.State.Scope != scope || run.State.Request != request || !agent.ValidID(run.State.RunID) {
 		return false, aiworkbench.ErrUnavailable
 	}
-	return run.State.Phase == agent.HumanReviewRequired && run.State.StopReason != agent.StopModelUnknown, nil
+	// Only continue once the original field has a reviewable result. A phase
+	// label alone does not establish a valid candidate for the selected field.
+	if run.State.Phase != agent.HumanReviewRequired || run.State.PendingInvocationID != "" {
+		return false, nil
+	}
+	projection, err := aiworkbench.ProjectTask(task, &run, "", time.Now())
+	return projection.CanReview, err
 }
 
 // ClaimedListingCopyProposal resolves the frozen field from the original

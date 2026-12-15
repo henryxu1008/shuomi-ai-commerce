@@ -120,7 +120,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	require.True(t, first.ContentSelection.SellingPointsOnly())
 	require.True(t, second.ContentSelection.DescriptionOnly())
 	msgKey := uuid.NewString()
-	command, err := app.store.StageOfflineListingCopy(actor, owner, chatID, msgKey, points, pointsPrepare, first, second, count)
+	command, err := app.store.StageOfflineListingCopy(actor, owner, chatID, msgKey, points, pointsPrepare, &first, "", second, count)
 	require.NoError(t, err)
 	require.True(t, command.DirectContentAccepted())
 	require.Empty(t, command.PlannerInvocationID)
@@ -144,15 +144,15 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		}
 		return nil
 	}
-	claim := func(continuation bool) (string, string) {
+	claim := func(commandKey string, continuation bool) (string, string) {
 		t.Helper()
-		proposalID, taskKey, mayCreate, err := app.store.ClaimOfflineListingCopy(actor, owner, chatID, msgKey, member, uuid.NewString(),
+		proposalID, taskKey, mayCreate, err := app.store.ClaimOfflineListingCopy(actor, owner, chatID, commandKey, member, uuid.NewString(),
 			continuation, authorize, app.agent.store.Lookup)
 		require.NoError(t, err)
 		require.True(t, mayCreate)
 		return proposalID, taskKey
 	}
-	firstID, firstKey := claim(false)
+	firstID, firstKey := claim(msgKey, false)
 	require.Equal(t, command.ProposalID, firstID)
 	confirmPath := func(id string) string { return chat + "/proposals/" + id + "/confirm" }
 	var firstResult struct{ Task workbenchTaskView }
@@ -177,7 +177,52 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	require.EqualValues(t, 1, calls.Load())
 	require.Equal(t, firstReads, credentials.reads.Load())
 	require.Equal(t, firstLedger, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
-	secondID, secondKey := claim(true)
+	if strings.HasSuffix(t.Name(), "/reuse-pending") {
+		// A later request can refer to an existing pending selling-points
+		// review. Only its missing description should get a new task.
+		var pending struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+firstResult.Task.ID+"/review", uuid.NewString(), "", 200), &pending))
+		require.NotEmpty(t, pending.Task.ReviewID)
+		path := titleBasePath + "/" + pending.Task.ReviewID
+		review := titleCall(t, server, "GET", path, owner.ActorID, owner.OrganizationID, "", "", 200)
+		require.Equal(t, "pending", review.State)
+		require.NotNil(t, review.Content)
+		require.Len(t, review.Content.After, 1)
+		require.Equal(t, "selling_points", review.Content.After[0].Field)
+		nextKey := uuid.NewString()
+		next, err := app.store.StageOfflineListingCopy(actor, owner, chatID, nextKey, description, descriptionPrepare, nil, pending.Task.ReviewID, second, count)
+		require.NoError(t, err)
+		id, execution := claim(nextKey, false)
+		require.Equal(t, next.ProposalID, id)
+		require.NotEqual(t, frozenSecond.ProposalID, id)
+		require.Equal(t, firstReads, credentials.reads.Load())
+		require.Equal(t, firstLedger, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		var generated struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", confirmPath(id), execution, "", 200), &generated))
+		require.NotEmpty(t, generated.Task.ID)
+		taskPath := workbenchTaskBase + "/" + generated.Task.ID
+		require.NoError(t, json.Unmarshal(call("GET", taskPath, "", "", 200), &generated))
+		require.Len(t, generated.Task.UsageReceipts, 1)
+		require.True(t, generated.Task.UsageReceipts[0].SettlementConfirmed)
+		settled := snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID)
+		afterReads := credentials.reads.Load()
+		p, key, create, err := app.store.ClaimOfflineListingCopy(actor, owner, chatID, nextKey, member, uuid.NewString(), true, authorize, app.agent.store.Lookup)
+		require.NoError(t, err)
+		require.False(t, create)
+		require.Equal(t, id, p)
+		require.Equal(t, execution, key)
+		require.Contains(t, string(call("POST", confirmPath(id), execution, "", 200)), generated.Task.ID)
+		reopened := titleCall(t, server, "GET", path, owner.ActorID, owner.OrganizationID, "", "", 200)
+		require.Equal(t, review, reopened)
+		reviewSharedDescriptionFixture(t, ctx, app, server, product, binding, taskPath)
+		require.EqualValues(t, 2, calls.Load())
+		require.Zero(t, plannerCalls.Load())
+		require.Equal(t, afterReads, credentials.reads.Load())
+		require.Equal(t, settled, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		t.Log("reused one pending selling-points review, generated only the missing description, and reopened the exact applied version without sending again")
+		return
+	}
+	secondID, secondKey := claim(msgKey, true)
 	require.Equal(t, frozenSecond.ProposalID, secondID)
 	require.Equal(t, frozenSecond.ExecutionKey, secondKey)
 	call("POST", confirmPath(secondID), uuid.NewString(), "", 409)
