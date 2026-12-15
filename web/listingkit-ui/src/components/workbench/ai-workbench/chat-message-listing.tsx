@@ -27,10 +27,18 @@ import {ShopifyDraftDetails} from "../listing/upload-plan-panel";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ResourceDialog} from "../resources/resource-dialog";
 import styles from "./chat-message-listing.module.css";
+import type {AppliedOwnTitle} from "../task-center/review-session";
 
 type View = Extract<z.infer<typeof messageListingView>,{bound:true}>;
 type BindInput = z.infer<typeof messageListingBind>;
 type TitleChoice = {itemId:string;taskId:string;proposalId:string};
+export type AppliedListingTitle = TitleChoice & AppliedOwnTitle;
+
+function matchesAppliedTitle(view:View, applied?:AppliedListingTitle) {
+  return !applied || (view.itemId === applied.itemId && view.selectedProduct.itemId === applied.itemId &&
+    view.selectedProduct.boundVersion === applied.version);
+}
+const differentListing = "原消息的刊登记录与这次采用的商品或版本不符。请返回原消息查看原记录。";
 class TargetStorageError extends Error {}
 class TargetAlreadyPendingError extends Error {}
 
@@ -46,9 +54,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,intakeProduct,suggestedStoreId,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedTitle,intakeProduct,suggestedStoreId,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  suggestedStoreId?:string;title?:TitleChoice;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
+  suggestedStoreId?:string;title?:TitleChoice;appliedTitle?:AppliedListingTitle;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -83,6 +91,11 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     try {
       const result = await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
       if (!signal?.aborted) {
+        if (result.bound && !matchesAppliedTitle(result, appliedTitle)) {
+          setView(undefined);
+          setError(differentListing);
+          return "pending";
+        }
         if(expected && (!result.bound || !(result.stages?.includes(expected) ||
           (expected==="delivery_repair"?result.repair:expected==="publish"?result.channel:result.draft?.receiptId)))){
           setView(undefined);
@@ -120,7 +133,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       }
       throw failure;
     }
-  },[path,scope,owner]);
+  },[path,scope,owner,appliedTitle]);
 
   useEffect(()=>{
     const controller = new AbortController();
@@ -261,6 +274,11 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       throw failure;
     });
     if (signal.aborted || !value.bound) return;
+    if (!matchesAppliedTitle(value, appliedTitle)) {
+      setView(undefined);
+      setError(differentListing);
+      return;
+    }
     setView(value);setRefresh(n=>n+1);onChanged();
     if(stage){
       setUncertain(stage);
@@ -318,7 +336,15 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             {stores.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
           </Select>
         </label>
-        {intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
+        {appliedTitle ? <>
+          <div className="grid gap-1">
+            <p className="text-sm text-muted-foreground">已采用的商品标题</p>
+            <p className="font-medium">{appliedTitle.title}</p>
+          </div>
+          <details className="text-sm text-muted-foreground"><summary>商品资料记录</summary>已采用的商品版本 {appliedTitle.version}</details>
+          <Button disabled={busy || !storeId} onClick={() => bind({storeId, itemId:appliedTitle.itemId,
+            taskId:appliedTitle.taskId, proposalId:appliedTitle.proposalId})}>使用此消息已采用的标题</Button>
+        </> : intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
           {storeId?<Button disabled={busy} onClick={()=>bind({itemId:intakeProduct.id,storeId})}>核对刚保存的商品</Button>:null}
         </>:<><CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={busy}
           isEligible={item=>item.source.kind==="own"} onSelect={setProduct} emptyMessage="还没有已保存的自有商品。"/>

@@ -89,6 +89,39 @@ it("does not accept another window's target receipt as this request",async()=>{
 });
 afterEach(cleanup);
 
+const adopted = {itemId, taskId:second, proposalId:first, version:"7", title:"保温托盘"};
+function fromReview() {
+  render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+    canManage canSubmit appliedTitle={adopted} onClose={vi.fn()} onChanged={vi.fn()}/>);
+}
+
+it.each([
+  {...selection,itemId:second,selectedProduct:secondProduct},
+  {...selection,selectedProduct:{...firstProduct,itemId:second}},
+  {...selection,selectedProduct:{...firstProduct,boundVersion:"6"}},
+])("does not continue a different listing from the applied title (%#)",async result=>{
+  fixture.request.mockResolvedValue(result);
+  fromReview();
+  expect(await screen.findByRole("alert")).toHaveTextContent("与这次采用的商品或版本不符");
+  expect(screen.queryByText("所选商品")).toBeNull();
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+});
+
+it("offers only the applied item and checks the returned binding before continuing",async()=>{
+  fixture.request.mockResolvedValueOnce({bound:false}).mockResolvedValueOnce({...selection,selectedProduct:secondProduct});
+  fromReview();
+  await screen.findByRole("option",{name:"Shopify Test"});
+  expect(screen.getByText("保温托盘")).toBeVisible();
+  expect(screen.queryByText("继续已有刊登或 Shopify 草稿")).toBeNull();
+  fireEvent.change(screen.getByLabelText("目标店铺"),{target:{value:storeId}});
+  expect(fixture.request).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button",{name:"使用此消息已采用的标题"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("与这次采用的商品或版本不符");
+  expect(fixture.request.mock.calls[1][0]).toMatchObject({path:path(first),method:"POST"});
+  expect(fixture.request.mock.calls[1][0].body).toEqual({itemId,storeId,taskId:second,proposalId:first});
+  expect(screen.queryByText("咖啡磨豆机")).toBeNull();
+});
+
 it("reopens the editor after an explicit pre-write rejection and allows a new manual save", async () => {
   const owner = {...scope, memberId:"member", conversation, message:first};
   const otherOwner = {...owner, message:second};

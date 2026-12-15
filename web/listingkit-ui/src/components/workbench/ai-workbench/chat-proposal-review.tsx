@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
-import { ProposalSession } from "../task-center/review-session";
+import { ProposalSession, type AppliedOwnTitle } from "../task-center/review-session";
 import styles from "./chat-page.module.css";
 
 const noop = () => {};
@@ -13,13 +13,14 @@ const noop = () => {};
 export type ChatReviewAnchor = { proposalId: string; taskId: string; messageId: string; reviewId?: string };
 type ReviewIdentity = { id: string; kind?: string; agentRunId?: string };
 
-export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onLocked }: {
+export function ChatProposalReview({ scope, authorizationKey, conversationId, anchor, locked, recheckingHistory, outsidePage, historyReadAt, onLocked, renderListingAction }: {
   scope: AIScope; authorizationKey: string; conversationId: string; anchor: ChatReviewAnchor;
   locked: boolean;
   recheckingHistory: boolean;
   outsidePage: boolean;
   historyReadAt: number;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
+  renderListingAction?: (anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) => ReactNode;
 }) {
   const { proposalId, taskId, messageId, reviewId } = anchor;
   const { roles, permissions } = useWorkbenchContext();
@@ -78,6 +79,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
       interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly}
       onLocked={setSessionLocked} onDenied={noop} onChanged={noop}
+      renderAppliedTitleAction={adopted => task?.chatOrigin && renderListingAction?.(anchor, task.chatOrigin.messageId, adopted)}
       acceptsProposal={proposal => {
         if (proposal.policy === "title-review-v1") return sessionReview.kind === "product.title.optimize";
         const selection = proposal.content.selection;

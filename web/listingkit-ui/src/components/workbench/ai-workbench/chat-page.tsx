@@ -36,10 +36,11 @@ import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav"
 import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreState} from "./chat-store-picker";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel} from "./chat-listing-panel";
-import {ChatMessageListing} from "./chat-message-listing";
+import {ChatMessageListing, type AppliedListingTitle} from "./chat-message-listing";
 import {ChatOwnProductIntake,ChatOwnProductStart} from "./chat-own-product-intake";
 import {ChatTaskOrigin} from "./chat-task-origin";
 import {ChatProposalReview,type ChatReviewAnchor} from "./chat-proposal-review";
+import type {AppliedOwnTitle} from "../task-center/review-session";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
@@ -507,7 +508,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [messageRecoveryError,setMessageRecoveryError] = useState("");
   const [lastConfirmedTask,setLastConfirmedTask] = useState<{proposalId:string;taskId:string}>();
   const [listingHeading,setListingHeading] = useState("");
-  const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string;intakeProduct?:{id:string;title?:string}}>();
+  const [listingOrigin,setListingOrigin] = useState<{conversation:string;message:string;intakeProduct?:{id:string;title?:string};appliedTitle?:AppliedListingTitle}>();
   const [confirmReceipts, setConfirmReceipts] = useState<Record<string, ConfirmationReceipt>>({});
   const [pending, setPending] = useState(false);
   const [lockedReview, setLockedReview] = useState<ChatReviewAnchor>();
@@ -601,6 +602,18 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canWorkOnProducts = canSaveIntake || (messageListingAvailable || listingVisible) && listingManage;
   const listingSubmit = canUse && !current?.Archived && execution.permissions.includes("workbench.listing.submit");
   const listingTitle = messages.find(message=>message.ID===listingOrigin?.message)?.listingTitle;
+  function renderListingAction(anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) {
+    if (!messageListingAvailable || reviewLocked || detail.isError) return null;
+    const sources = messages.filter(message => message.Author === "USER" && message.ConversationID === id &&
+      message.listingTitle?.taskId === anchor.taskId && message.listingTitle.proposalId === anchor.proposalId);
+    const source = sources[0];
+    if (sources.length !== 1 || source.ID !== sourceMessageId || source.listingTitle?.itemId !== adopted.itemId ||
+      (!source.listingBound && (!listingManage || source.kind === "OWN_PRODUCT_INTAKE"))) return null;
+    const appliedTitle = {...source.listingTitle, ...adopted};
+    return <Button type="button" onClick={() => setListingOrigin({conversation:id, message:source.ID, appliedTitle})}>
+      {source.listingBound ? "查看原消息的刊登" : "继续核对刊登"}
+    </Button>;
+  }
   const latestUser = newest?.messages.filter(m => m.Author === "USER" && m.kind!=="OWN_PRODUCT_INTAKE").at(-1)?.Sequence ?? 0;
   const activeProposal = newest?.proposals.find(p => p.sourceSequence === latestUser);
   const verificationConfirmationOnly = newest?.contentVerificationConfirmationOnly === true;
@@ -1212,6 +1225,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {review ? <ChatProposalReview key={review.taskId} scope={scope}
         authorizationKey={authorizationKey} conversationId={id} anchor={review}
         locked={lockedReview?.messageId===rowId} onLocked={setReviewLocked}
+        renderListingAction={renderListingAction}
         recheckingHistory={!canDisplayConversation || !historyProjectionFresh || detail.isFetching || Boolean(lockedReview && lockedReview.messageId!==rowId)}
         outsidePage={!item || Boolean(lockedReview?.reviewId && lockedReview.messageId===rowId && !lockedReviewProjected)}
         historyReadAt={detail.dataUpdatedAt} /> : null}
@@ -1232,11 +1246,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {canDisplayConversation && detail.hasNextPage ? <Button variant="outline" disabled={detail.isFetching} onClick={() => void loadEarlierMessages()}>{detail.isFetchingNextPage ? "正在加载…" : "加载更早消息"}</Button> : null}</div></Card>}
     {canDisplayConversation && current && <>
     {messageListingAvailable&&listingOrigin?.conversation===id?<ChatMessageListing
-      key={JSON.stringify([authorizationKey,id,listingOrigin.message])}
+      key={JSON.stringify([authorizationKey,id,listingOrigin.message,listingOrigin.appliedTitle?.version])}
       scope={scope} conversation={id} message={listingOrigin.message} authorizationKey={authorizationKey}
       memberId={execution.effectiveMemberId!}
       canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
-      title={listingTitle} intakeProduct={listingOrigin.intakeProduct}
+      title={listingTitle} intakeProduct={listingOrigin.intakeProduct} appliedTitle={listingOrigin.appliedTitle}
       suggestedStoreId={listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
       onClose={()=>setListingOrigin(undefined)} onChanged={()=>{void detail.refetch();}}
     />:null}
