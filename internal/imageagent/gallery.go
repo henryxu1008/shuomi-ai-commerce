@@ -12,12 +12,13 @@ import (
 // The entire shot list is fixed before the first generation. The second
 // confirmation additionally covers the exact preview, including its attempt.
 type GalleryStage struct {
-	ConversationID string                 `json:"conversationId"`
-	MessageID      string                 `json:"messageId"`
-	FirstKey       string                 `json:"firstKey"`
-	FirstAction    string                 `json:"firstAction"`
-	Shots          []ImageSetSlotOriginal `json:"shots"`
-	Preview        *GalleryPreview        `json:"preview,omitempty"`
+	ConversationID   string                 `json:"conversationId"`
+	MessageID        string                 `json:"messageId"`
+	FirstKey         string                 `json:"firstKey"`
+	FirstAction      string                 `json:"firstAction"`
+	Shots            []ImageSetSlotOriginal `json:"shots"`
+	StoryboardDigest string                 `json:"storyboardDigest,omitempty"`
+	Preview          *GalleryPreview        `json:"preview,omitempty"`
 }
 type GalleryPreview struct {
 	RunID        string `json:"runId"`
@@ -65,6 +66,7 @@ func (g *GalleryStage) valid(input PrepareImageSetInput) bool {
 func (g *GalleryStage) selection() ([]ImageSetSlotOriginal, string) {
 	if !agentconfig.UUID(g.ConversationID) || !agentconfig.UUID(g.MessageID) ||
 		!agentconfig.UUID(g.FirstKey) || !agentconfig.UUID(g.FirstAction) || g.FirstKey == g.FirstAction ||
+		g.StoryboardDigest != "" && !agentconfig.ImageDigest(g.StoryboardDigest) ||
 		len(g.Shots) == 0 || !(&ImageSetSlotReferences{Selections: g.Shots}).valid() {
 		return nil, ""
 	}

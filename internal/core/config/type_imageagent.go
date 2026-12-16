@@ -3,14 +3,15 @@ package config
 // ImageAgentConfig owns the durable runtime settings consumed by ImageAgent.
 type ImageAgentConfig struct {
 	// Derived only from the application profile. Worker admission still has to match independently.
-	RestrictedOrganization     string                           `json:"-" yaml:"-" mapstructure:"-"`
-	DeliveryStorage            *ImageAgentArtifactStoreS3Config `mapstructure:"deliveryStorage" yaml:"deliveryStorage"`
-	DeliveryTaskStartEnabled   bool                             `mapstructure:"deliveryTaskStartEnabled" yaml:"deliveryTaskStartEnabled"`
-	DeliveryBatchEnabled       bool                             `mapstructure:"deliveryBatchEnabled" yaml:"deliveryBatchEnabled"`
-	ChatGalleryDeliveryEnabled bool                             `mapstructure:"chatGalleryDeliveryEnabled" yaml:"chatGalleryDeliveryEnabled"`
-	Generation                 ImageAgentGenerationConfig       `mapstructure:"generation" yaml:"generation"`
-	Admission                  ImageAgentAdmissionConfig        `mapstructure:"admission" yaml:"admission"`
-	ArtifactStore              ImageAgentArtifactStoreConfig    `mapstructure:"artifactStore" yaml:"artifactStore"`
+	RestrictedOrganization       string                           `json:"-" yaml:"-" mapstructure:"-"`
+	DeliveryStorage              *ImageAgentArtifactStoreS3Config `mapstructure:"deliveryStorage" yaml:"deliveryStorage"`
+	DeliveryTaskStartEnabled     bool                             `mapstructure:"deliveryTaskStartEnabled" yaml:"deliveryTaskStartEnabled"`
+	DeliveryBatchEnabled         bool                             `mapstructure:"deliveryBatchEnabled" yaml:"deliveryBatchEnabled"`
+	ChatGalleryStoryboardEnabled bool                             `mapstructure:"chatGalleryStoryboardEnabled" yaml:"chatGalleryStoryboardEnabled"`
+	ChatGalleryDeliveryEnabled   bool                             `mapstructure:"chatGalleryDeliveryEnabled" yaml:"chatGalleryDeliveryEnabled"`
+	Generation                   ImageAgentGenerationConfig       `mapstructure:"generation" yaml:"generation"`
+	Admission                    ImageAgentAdmissionConfig        `mapstructure:"admission" yaml:"admission"`
+	ArtifactStore                ImageAgentArtifactStoreConfig    `mapstructure:"artifactStore" yaml:"artifactStore"`
 }
 
 // Generation contains only an explicit admission ceiling, never a customer price.

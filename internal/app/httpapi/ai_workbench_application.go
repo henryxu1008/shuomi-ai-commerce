@@ -74,6 +74,7 @@ type AIWorkbenchDependencies struct {
 type aiWorkbenchApplication struct {
 	chatGallery              *asset.GalleryDelivery
 	chatGalleryCapacity      imageagent.ImageConfigurationCapacity
+	galleryStoryboardEnabled bool
 	plainReplyOrganizationID string
 
 	imageRuntime           *fullImageApplication

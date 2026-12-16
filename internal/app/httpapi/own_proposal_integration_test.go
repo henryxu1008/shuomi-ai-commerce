@@ -568,6 +568,23 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	accepted := post(uuid.NewString(), adopt, 200)
 	require.Equal(t, []string{"title"}, accepted.Adopted)
 	require.Equal(t, accepted, read().Draft)
+	storyboardFixture := strings.Contains(t.Name(), "/gallery-storyboard/")
+	if storyboardFixture {
+		previous, e := chat.store.ReadOwnIntake(fixture.ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, conversation, cardID, "member-B-admin")
+		require.NoError(t, e)
+		policy, recognized := frozenStoryboardPolicy(previous)
+		require.True(t, recognized)
+		require.Empty(t, policy, "an already saved card does not migrate to the new skill")
+		history, e := newOwnProductHistoryReader(fixture.ownerDB)
+		require.NoError(t, e)
+		fixture.collections.WithOwnHistory(history)
+		chat.galleryStoryboardEnabled = true
+		form.Attributes = []editorAttribute{
+			{ID: uuid.NewString(), Name: "category", Value: "Home storage"},
+			{ID: uuid.NewString(), Name: "width", Value: "42 cm"},
+		}
+		product["attributes"] = map[string]string{"category": "Home storage", "width": "42 cm"}
+	}
 	form.Single.SKU = "TRAY-02"
 	row["sku"] = form.Single.SKU
 	row["title"], product["title"] = form.Title, form.Title
@@ -598,7 +615,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	}
 	call("POST", path, newSaveKey, save, 200)
 	require.Equal(t, saved.ItemID, read().ItemID)
-	if strings.Contains(t.Name(), "/gallery-proof/") {
+	if storyboardFixture || strings.Contains(t.Name(), "/gallery-proof/") {
 		proofMessage, proofInput := message, save
 		t.Cleanup(func() {
 			if !t.Failed() {

@@ -43,10 +43,11 @@ type savedGallery struct {
 	ConversationID string `json:"conversationId"`
 	MessageID      string `json:"messageId"`
 	homeScene
-	Originals       []string    `json:"originals"`
-	Shots           []savedShot `json:"shots"`
-	RemainingKey    string      `json:"remainingKey"`
-	RemainingAction string      `json:"remainingAction"`
+	Originals       []string         `json:"originals"`
+	Shots           []savedShot      `json:"shots"`
+	Storyboard      *savedStoryboard `json:"storyboard,omitempty"`
+	RemainingKey    string           `json:"remainingKey"`
+	RemainingAction string           `json:"remainingAction"`
 }
 type savedScene struct {
 	Gallery       *savedGallery `json:"gallery,omitempty"`
@@ -286,7 +287,23 @@ func (a *aiWorkbenchApplication) freezeAndSaveOwnIntake(c *gin.Context, ctx cont
 	if err != nil {
 		return ownIntakeView{}, aiworkbench.ErrInvalid
 	}
-	raw, err := json.Marshal(input)
+	frozen := frozenOwnStoryboard{ownIntakeInput: input}
+	if input.DraftRevision > 0 || a.galleryStoryboardEnabled {
+		prior, e := a.store.ReadOwnIntake(ctx, scope, conversation, message, member)
+		if e != nil {
+			return ownIntakeView{}, e
+		}
+		if prior != nil {
+			var recognized bool
+			frozen.Policy, recognized = frozenStoryboardPolicy(prior)
+			if !recognized {
+				return ownIntakeView{}, aiworkbench.ErrUnavailable
+			}
+		} else if a.galleryStoryboardEnabled && input.DraftRevision > 0 {
+			frozen.Policy = imageagent.GalleryStoryboardVersion
+		}
+	}
+	raw, err := json.Marshal(frozen)
 	if err != nil {
 		return ownIntakeView{}, aiworkbench.ErrInvalid
 	}
@@ -405,6 +422,10 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 	if err != nil || receipt == nil {
 		return nil
 	}
+	policy, knownPolicy := frozenStoryboardPolicy(record)
+	if !knownPolicy {
+		return nil
+	}
 	scene := receipt.Result.Scene
 	command, images, err := ownIntakeCommand(*record)
 	if err != nil || command.Product == nil {
@@ -420,14 +441,34 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 				value = scene.Value
 			}
 			gallery := savedGalleryPlan(receipt.Result, images, w.Input.Photos, command.Product.Images, key)
+			planKey, confirmKey := key("prepare"), key("confirm")
+			manual := scene == nil
 			if gallery != nil {
 				gallery.ConversationID = card.Conversation
 				gallery.MessageID = card.Message
+				if policy == imageagent.GalleryStoryboardVersion {
+					proof, err := a.readOwnIntakeProof(ctx, *record)
+					if err != nil || proof.Item == nil || proof.Item.Source != source {
+						return nil
+					}
+					version, err := a.ownIntake.ReadOwnVersion(ctx, proof.Item.ID, source.Version)
+					if err != nil || version.Version.Version != source.Version || version.Version.PublicationID != source.PublicationID {
+						return nil
+					}
+					gallery.Storyboard, err = buildSavedStoryboard(card, source, version.Product, image.URL, gallery, images, receipt.Result)
+					if err != nil {
+						return nil
+					}
+					planKey, confirmKey = key(policy+"/prepare"), key(policy+"/confirm")
+					gallery.RemainingKey, gallery.RemainingAction = imageagent.GalleryNext(planKey), imageagent.GalleryNext(confirmKey)
+					galleryStoryboardShots(gallery)
+					manual = false
+				}
 			}
 			if receipt.Result.Gallery != nil && gallery == nil {
 				return nil
 			}
-			return &savedScene{Gallery: gallery, Manual: scene == nil, Home: homeScene{Key: key(agentconfig.HomeScenePreset), Image: agentconfig.HomeSceneInput().Image}, Value: value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: key("prepare"), ConfirmKey: key("confirm"), ApprovalKey: key("approve")}
+			return &savedScene{Gallery: gallery, Manual: manual, Home: homeScene{Key: key(agentconfig.HomeScenePreset), Image: agentconfig.HomeSceneInput().Image}, Value: value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: planKey, ConfirmKey: confirmKey, ApprovalKey: key("approve")}
 		}
 	}
 	return nil
@@ -493,6 +534,15 @@ func (s *savedScene) matchesGallery(organization string, g *imageagent.GallerySt
 		s.Gallery.ConversationID != g.ConversationID || s.Gallery.MessageID != g.MessageID {
 		return false
 	}
+	if plan := s.Gallery.Storyboard; plan != nil {
+		if g.StoryboardDigest != plan.Digest || !slices.EqualFunc(g.Shots, plan.generation, func(a, b imageagent.ImageSetSlotOriginal) bool {
+			return a.TaskID == b.TaskID && a.OriginalID == b.OriginalID && a.OriginalIDs == nil && a.Color == ""
+		}) {
+			return false
+		}
+	} else if g.StoryboardDigest != "" {
+		return false
+	}
 	i := 0
 	for _, shot := range s.Gallery.Shots {
 		if shot.Decision != "recommend" {
@@ -507,7 +557,7 @@ func (s *savedScene) matchesGallery(organization string, g *imageagent.GallerySt
 }
 
 func (a *aiWorkbenchApplication) verifyChatGallery(ctx context.Context, id imageagent.ExecutionIdentity, g *imageagent.GalleryStage, source imageagent.ImageSourceBinding) bool {
-	if !acquisitionHTTPUUID(g.ConversationID) || !acquisitionHTTPUUID(g.MessageID) || source.ContextKind != imageagent.ImageSourceListing ||
+	if g == nil || g.StoryboardDigest != "" && !a.galleryStoryboardEnabled || !acquisitionHTTPUUID(g.ConversationID) || !acquisitionHTTPUUID(g.MessageID) || source.ContextKind != imageagent.ImageSourceListing ||
 		source.OperationID != id.BusinessTaskID || source.ApplyReceiptID != "" || source.EffectiveVersion != source.OriginalVersion {
 		return false
 	}

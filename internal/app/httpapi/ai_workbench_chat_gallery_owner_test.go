@@ -15,6 +15,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/stretchr/testify/require"
@@ -83,7 +85,33 @@ func checkGalleryOriginalOwnerProof(t *testing.T, chat *aiWorkbenchApplication, 
 	require.NotNil(t, main.Input)
 	require.Nil(t, main.Input.Candidate)
 	require.Nil(t, basis.Slots[1].Input, "a recommended scene without accepted run must remain missing")
-	require.Nil(t, basis.Slots[4].Input, "unconfirmed specifications must remain missing")
+	if story := saved.Scene.Gallery.Storyboard; story != nil {
+		require.Equal(t, imageagent.StoryboardStorage, story.Family)
+		require.Equal(t, imageagent.GalleryStoryboardVersion, story.Policy)
+		require.Equal(t, basis.StoryboardDigest, story.Digest)
+		require.Equal(t, "In context", basis.Slots[1].LayoutTitle)
+		require.Equal(t, []asset.GalleryFact{{Label: "Width", Value: "42 cm"}}, basis.Slots[4].Facts)
+		require.NotNil(t, basis.Slots[4].Input)
+		require.Equal(t, saved.Scene.PlanKey, ownIntakeSceneKey(workstore.OwnDraftCard{Scope: owner, Member: scope.MemberID, Conversation: conversation, Message: message}, proofRecord.Key, src.PublicationID, story.Policy+"/prepare"))
+		id := imageagent.ExecutionIdentity{TenantID: scope.TenantID, UserID: scope.ActorID, MemberID: scope.MemberID, BusinessTaskID: "original-supply-item"}
+		source := imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceListing, OperationID: id.BusinessTaskID,
+			ProductID: src.ProductKey, OriginalPublicationID: src.PublicationID, OriginalVersion: 1, EffectiveVersion: 1}
+		stage := &imageagent.GalleryStage{ConversationID: conversation, MessageID: message, FirstKey: saved.Scene.PlanKey, FirstAction: saved.Scene.ConfirmKey,
+			StoryboardDigest: story.Digest, Shots: []imageagent.ImageSetSlotOriginal{{TaskID: "usage_scene", OriginalID: main.Input.OriginalID}}}
+		require.True(t, chat.verifyChatGallery(ctx, id, stage, source), "attach only the one proposed missing scene to the original live generation authorization")
+		stage.StoryboardDigest = ""
+		require.False(t, chat.verifyChatGallery(ctx, id, stage, source), "old stage shape must not bypass the new frozen plan")
+		stage.StoryboardDigest = story.Digest
+		stage.Shots = append(stage.Shots, imageagent.ImageSetSlotOriginal{TaskID: "product_overview", OriginalID: main.Input.OriginalID})
+		require.False(t, chat.verifyChatGallery(ctx, id, stage, source), "do not add a redundant overview or generation charge")
+		stage.Shots = stage.Shots[:1]
+		chat.galleryStoryboardEnabled = false
+		require.False(t, chat.verifyChatGallery(ctx, id, stage, source))
+		chat.galleryStoryboardEnabled = true
+	} else {
+		require.Empty(t, basis.StoryboardDigest)
+		require.Nil(t, basis.Slots[4].Input, "unconfirmed specifications must remain missing")
+	}
 	b, err := engine.ReadGalleryMaterial(ctx, basis.Source, *main.Input)
 	require.NoError(t, err)
 	hash := sha256.Sum256(b)

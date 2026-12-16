@@ -38,16 +38,19 @@ type GalleryInput struct {
 	OriginalID string            `json:"originalId"`
 	SHA256     string            `json:"sha256"`
 	Candidate  *GalleryCandidate `json:"candidate,omitempty"`
+	Crop       *DeliveryEdit     `json:"crop,omitempty"`
 }
 
 type GalleryBasisSlot struct {
-	Role  GalleryRole   `json:"role"`
-	Input *GalleryInput `json:"input,omitempty"`
-	Facts []GalleryFact `json:"facts,omitempty"`
+	Role        GalleryRole   `json:"role"`
+	Input       *GalleryInput `json:"input,omitempty"`
+	Facts       []GalleryFact `json:"facts,omitempty"`
+	LayoutTitle string        `json:"layoutTitle,omitempty"`
 }
 type GalleryBasis struct {
-	Source GallerySource      `json:"source"`
-	Slots  []GalleryBasisSlot `json:"slots"`
+	Source           GallerySource      `json:"source"`
+	Slots            []GalleryBasisSlot `json:"slots"`
+	StoryboardDigest string             `json:"storyboardDigest,omitempty"`
 }
 
 type GalleryProofs interface {
@@ -155,17 +158,27 @@ func (m GalleryInput) valid() bool {
 	if !galleryKey(m.OriginalID) || !imageSetDigest(m.SHA256) {
 		return false
 	}
+	if m.Crop != nil && (m.Candidate != nil || m.Crop.Operation != DeliveryCrop || !m.Crop.valid()) {
+		return false
+	}
 	if c := m.Candidate; c != nil {
 		return validGalleryID(c.RunID) && c.PlanRevision > 0 && c.Attempt > 0 && galleryKey(c.AssetID) && galleryKey(c.SlotID) && imageSetDigest(c.ResultDigest)
 	}
 	return true
 }
 func (b GalleryBasis) valid() bool {
-	if !b.Source.valid() || len(b.Slots) != len(galleryRoles) {
+	if !b.Source.valid() || len(b.Slots) != len(galleryRoles) ||
+		b.StoryboardDigest != "" && !imageSetDigest(b.StoryboardDigest) {
 		return false
 	}
 	for i, slot := range b.Slots {
 		if slot.Role != galleryRoles[i] || slot.Input != nil && !slot.Input.valid() || slot.Role != GallerySpecs && len(slot.Facts) > 0 {
+			return false
+		}
+		if slot.LayoutTitle != "" && (b.StoryboardDigest == "" || !galleryText(slot.LayoutTitle, 53)) {
+			return false
+		}
+		if slot.Role == GalleryMain && slot.LayoutTitle != "" {
 			return false
 		}
 		if slot.Role == GallerySpecs && slot.Input != nil {
@@ -181,11 +194,12 @@ func (b GalleryBasis) Digest() string {
 }
 func (b GalleryBasis) digestFor(renderer, font string) string {
 	return deliveryDigest(struct {
-		Source     GallerySource
-		Slots      []GalleryBasisSlot
-		Renderer   string
-		FontDigest string
-	}{b.Source, b.Slots, renderer, font})
+		Source           GallerySource
+		Slots            []GalleryBasisSlot
+		Renderer         string
+		FontDigest       string
+		StoryboardDigest string `json:",omitempty"`
+	}{b.Source, b.Slots, renderer, font, b.StoryboardDigest})
 }
 func (b GalleryBasis) slot(role GalleryRole) (GalleryBasisSlot, error) {
 	i := slices.Index(galleryRoles[:], role)
@@ -326,7 +340,17 @@ func (d GalleryDelivery) render(ctx context.Context, b GalleryBasis, slot Galler
 		if deliveryHash(input) != slot.Input.SHA256 {
 			return GalleryPreviewResult{}, ErrGalleryChanged
 		}
-		png, err = RenderGalleryImage(slot.Role, input, copy, slot.Facts)
+		if slot.Input.Crop != nil {
+			input, err = RenderImageDelivery(input, *slot.Input.Crop)
+			if err != nil {
+				return GalleryPreviewResult{}, err
+			}
+		}
+		layout := copy
+		if layout.Title == "" && slot.LayoutTitle != "" {
+			layout.Title = slot.LayoutTitle
+		}
+		png, err = RenderGalleryImage(slot.Role, input, layout, slot.Facts)
 		if err != nil {
 			return GalleryPreviewResult{}, err
 		}

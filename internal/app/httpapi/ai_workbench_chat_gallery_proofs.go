@@ -255,6 +255,9 @@ func (g chatGalleryProofs) ResolveGallerySources(ctx context.Context, scope asse
 			return asset.GalleryBasis{}, err
 		}
 	}
+	if story := scene.Gallery.Storyboard; story != nil {
+		return galleryStoryboardBasis(src, story, own, candidates), nil
+	}
 	basis := asset.GalleryBasis{Source: src}
 	for _, role := range asset.GalleryRoles() {
 		slot := asset.GalleryBasisSlot{Role: role}
