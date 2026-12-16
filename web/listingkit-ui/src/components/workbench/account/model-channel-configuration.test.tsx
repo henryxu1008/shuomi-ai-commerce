@@ -448,12 +448,19 @@ it("clears the platform key and recovers a successful create after a lost reply"
   if(url.endsWith("/receipts/"+key)){
    return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:key,result:{registration,connection}});
   }
-  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:key?[{connection,revision:"NONE"}]:[],organizations:["org-a"]});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:key?[{connection,revision:"NONE"}]:[],organizations:["org-a"],bailianResponsesRegistration:true});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={saved}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"管理渠道"}));
  await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
+ await user.click(screen.getByText("查看常用模型提供商"));
+ await user.click(screen.getByRole("button",{name:/选用阿里云百炼/}));
+ expect(screen.getByLabelText("提供方")).toHaveValue("bailian-responses-v1");
+ expect(screen.getByLabelText(/^北京业务空间地址/)).toHaveValue("");
+ expect(screen.getByRole("link",{name:"OpenRouter官方说明"}).closest("li")).toHaveTextContent("此处暂不可配置");
+ expect(fetch.mock.calls.filter(([,call])=>call.method==="POST")).toHaveLength(0);
+ await user.click(screen.getByRole("button",{name:"选用OpenAI模板"}));
  await user.type(screen.getByLabelText("渠道名称"),"主渠道");
  await user.type(screen.getByLabelText("服务密钥"),"synthetic-platform-key");
  await user.click(screen.getByRole("button",{name:"保存"}));

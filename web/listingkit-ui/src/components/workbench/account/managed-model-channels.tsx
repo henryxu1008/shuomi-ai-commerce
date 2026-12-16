@@ -10,6 +10,7 @@ import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,grsaiC
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
 import {ProviderTools} from "./provider-models";
+import {CommonModelProviders} from "./common-model-providers";
 import {ChannelModelQuery} from "./channel-model-query";
 import styles from "./model-route-pricing.module.css";
 
@@ -196,9 +197,10 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
       {channelTemplate.options.filter(value=>value==="openai-compatible-mini-v1"||dialog.action!=="replace"&&(
        value==="openai-mini-v1"||value==="grsai-product-image-v1"&&query.data?.grsaiImageRegistration||
        value==="toapis-product-image-v1"&&query.data?.toapisImageRegistration)).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
+     {dialog.action==="create"&&<CommonModelProviders chooseOpenAI={()=>setTemplate("openai-mini-v1")}/>}
      {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务基础地址<input name="baseUrl" type="url" required maxLength={2048} placeholder="https://models.example.com/v1"/></label>:template==="grsai-product-image-v1"?<label className={styles.field}>GRSai 服务节点<select name="baseUrl" defaultValue=""><option value="">全球 · grsaiapi.com</option><option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option></select></label>:<p>服务地址 {template==="toapis-product-image-v1"?"https://api.toapis.cn":"https://api.openai.com/v1"}</p>}
      <label className={styles.field}>账号备注（选填）<input name="account" maxLength={128}/></label>
-     <label className={styles.field}>服务密钥<input ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>
+     <label className={styles.field}>服务密钥<input key={template} ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>
      <p>使用此渠道时，Key 和请求内容会发送到上面的服务地址。保存时不会调用模型。</p>
     </>}
     {formError&&<p role="alert">{formError}</p>}

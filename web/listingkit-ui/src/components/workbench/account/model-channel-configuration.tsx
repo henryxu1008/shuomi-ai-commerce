@@ -16,6 +16,7 @@ import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption,typ
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
 import {DraftRegistration,ProviderTools,type RegistrationOutcome} from "./provider-models";
+import {CommonModelProviders} from "./common-model-providers";
 import {BailianVerification} from "./bailian-verification";
 import styles from "./model-route-pricing.module.css";
 import {currentExchangeRate,pricePeriod} from "./model-price-period";
@@ -1139,12 +1140,13 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       {list.data.grsaiResponsesRegistration&&<option value="grsai-responses-v1">{planningImages?"GRSai":"GRSai 文本"}</option>}
       {list.data.bailianResponsesRegistration&&<option value="bailian-responses-v1">{planningImages?"阿里云百炼":"阿里云百炼文本（Qwen4-Max）"}</option>}
      </select></label>}
+     {!imagePurpose&&<CommonModelProviders chooseOpenAI={()=>setTemplate("openai-mini-v1")} chooseBailian={list.data.bailianResponsesRegistration?()=>setTemplate("bailian-responses-v1"):undefined}/>}
      {template==="bailian-responses-v1"?<label className={styles.field}>北京业务空间地址
       <input key={template} name="baseUrl" required type="url" placeholder="https://workspace.cn-beijing.maas.aliyuncs.com"/>
       <small>从百炼的「业务空间管理」复制 API Host，粘贴时加上 HTTPS 地址前缀。</small>
      </label>:template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input key={template} name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 {template==="platform-grsai-product-image-v1"?"https://grsai.dakka.com.cn":template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1"}</p>}
     </>}
-    {(editor==="create"||editor==="rotate")&&<label className={styles.field}>服务密钥<input name="apiKey" required type="password" autoComplete="new-password" maxLength={4096}/></label>}
+    {(editor==="create"||editor==="rotate")&&<label className={styles.field}>服务密钥<input key={editor==="create"?template:editor} name="apiKey" required type="password" autoComplete="new-password" maxLength={4096}/></label>}
     {editor==="publish"&&<>
      <p>型号 {openAIQueryModel} · {connection&&channelLabel(connection)}</p>
      <label className={styles.field}>适用参考价<select name="price" defaultValue={row?.publication?.priceId??""}>
