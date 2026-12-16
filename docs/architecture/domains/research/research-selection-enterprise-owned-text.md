@@ -2,11 +2,13 @@
 
 - Design ID：`RESEARCH-SELECTION-OWNED-TEXT-37544-v1.0`。
 - Design Basis：**Independent Architecture**。
-- Architecture Admission：**IMPLEMENTATION_READY，仅限应用代码本地开发与合成隔离验证**。
+- 当前稿状态：原 R1 及后续严格输出裁定均只覆盖本地实施与合成隔离验证；本次对齐稿仍是 Draft，尚未独立复核，不扩展原授权。
 - 授权设计者：Henry 指定的原产品／架构顾问。
 - 适用组合：37544 原单企业受限组合；新入口默认关闭。
 - 原源码核定基线：[`44398b3b655cfe480a168543ac40189295d566a5`](https://github.com/henryxu1008/shuomi-ai-commerce/tree/44398b3b655cfe480a168543ac40189295d566a5)。本地实施依据为未公开的 `59407dbd0f2e70217f21f751fe28d2814684b253`；本设计不发布该提交或其应用差异。
 - 评审来源：Henry 在本线程转述原独立评审者 `install_review` 的 R1 回执；评审对象是本 Design ID 的上一版会话原文及本地 `59407dbd` 实际源码，不是本次登记后生成的文档提交。回执无公开链接。准确登记 commit／blob、设计 PR 和执行 Issue 互引记录在该 PR／Issue。
+
+> **2026-12-16 对齐说明。** 按现行逐用途选模修订 §3.3，并在 §3.4 记录已裁定的研究／选品严格输出及版本边界。§8 保留原 R1 的历史证据；它不代表已评审本次改动。#2078 本地合成验收与现场可用分开，应用代码不随本稿发布。
 
 ## 1. 产品决定、范围与交付结果
 
@@ -42,12 +44,14 @@ Henry 对本稿最新授权为：“允许登记设计和 Issue，应用改动�
 - [选品对比](product-selection-comparison-agent.md)：原 Selection definition、准确引用、事实比较、显式开始和建议。
 - [Research 最小领域](market-research-selection.md)及[研究证据分析](market-research-evidence-analysis-v1.md)：项目、来源、观察、建议、人工决定与恢复。
 - [企业自有渠道只记录用量](../ai/enterprise-owned-model-usage.md)：厂商费用归企业、无点数账务、真实用量及 UNKNOWN。
-- [企业共享模型配置](../../enterprise-shared-model-configuration.md)：一份当前选择、准确资格、凭据与用途。
+- [业务用途选模](../ai/platform-model-channels.md#业务用途选模)与[企业共享模型配置](../../enterprise-shared-model-configuration.md)：企业类别默认、已有的逐用途指定、准确资格、凭据与用途。
 - [原 Agent Runtime](../../product-agent-runtime-contract.md)：复用现行 Eino ADK、Run／Guard／checkpoint，不引入新 Runner 或 Compose fallback。
 
 本稿只补以下接缝，原合同中的来源、业务权限、版本、人工决定、运行及冻结安全规则继续适用：
 
-1. **受限装配。** 当前 `ContentOnly` 校验拒绝 Research／Selection 静态策略；配置目录受 content-only 限制。本地企业图片依赖 `ContentImageConfigurationOnly`，不能通过删除这两个守卫整体开放功能。见[配置校验](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/app/runtime/currentapplication/product_agent.go#L155-L230)和[应用守卫](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/app/httpapi/product_agent_application.go#L167-L175)。
+以下四项记录原基线缺口，不代表当前主线仍缺少全部能力。
+
+1. **受限装配。** 原基线 `ContentOnly` 校验拒绝 Research／Selection 静态策略；配置目录受 content-only 限制。本地企业图片依赖 `ContentImageConfigurationOnly`，不能通过删除这两个守卫整体开放功能。见[配置校验](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/app/runtime/currentapplication/product_agent.go#L155-L230)和[应用守卫](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/app/httpapi/product_agent_application.go#L167-L175)。
 2. **官方企业文本用途。** 现有 Mini 用途列表没有 Research／Selection；managed binding 必须给每个开放 scope 找到准确 bounded Mini anchor。不能以企业连接能生成文案推定新用途合格。见[用途白名单](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/integration/aicapability/einomodel/route.go#L416-L463)和[模板构造](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/integration/aicapability/routeconfig/managed_definitions.go#L49-L85)。
 3. **prepare 金额投影。** 两消费者在原准备持久化后无条件调用 `MaximumCost()`。合法 usage_only 没有费率和币种，因此可能准备已存在但 HTTP 响应失败，不能清键重来。见[Selection](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/app/httpapi/product_selection_routes.go#L145-L153)、[Research](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/app/httpapi/market_research_analysis_routes.go#L235-L240)和[原准备事务](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/integration/persistence/agentconfig/snapshot.go#L341-L449)。
 4. **底层可复用。** Snapshot 已冻结执行 profile，Run 已有 UsageOnly 技术预算分支，Invocation 已承认 Research／Selection 的企业自付文本身份；不需重建执行器、用量账本或准备状态表。见[预算](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/agent/budget.go#L43-L94)和[Invocation](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/aicapability/store/gorm_invocation_recorder.go#L560-L626)。
@@ -75,17 +79,23 @@ Henry 对本稿最新授权为：“允许登记设计和 Issue，应用改动�
 
 静态元数据校验与应用构建校验同步按模式处理：只有本片两个准确 usage_only 用途按原 shape、技术上限和用途身份校验，不调用金额计算，不要求自付 profile 币种等于通用 Limits 币种。其他用途及原平台模式保留既有检查。不得伪造正费率、参考价或汇率。
 
-使用原固定 `QuoteText` 分支；本片不设置新动态 Mini allocation、不扩动态预算用途、不改走另一个模型协议绕过守卫、不新增 adapter。
+使用原固定 `QuoteText` 分支；本片不设置新动态 Mini allocation、不扩动态预算用途、不改走另一个模型协议绕过守卫；§3.4 只在原 adapter 内增加两用途的有版本映射。
 
-### 3.3 唯一共享当前选择与完整组合资格
+### 3.3 跟随企业默认与逐用途资格
 
-调用仍从 `CurrentTextPolicies`／原共享模型 owner 读取：企业当前模型选择 → managed binding／连接登记 → 各用途合格 profile → 原消费者。无资格时拒绝，不以静态策略作为 fallback，不新增按用途独立的“当前模型”、凭据或运行选择。
+按 [#2095](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2095) 的[现行选模规则](../ai/platform-model-channels.md#业务用途选模)：研究、选品首次试点都跟随企业文本类别默认，但不是全系统只能共用一个模型。若已有有效的逐用途设置，沿现有 owner 解析；不强制恢复其他用途的已指定模型，不新增模型设置页、存储或第二套选模优先级。
 
-企业归属由原 managed binding、registration、metadata 对企业及 ConnectionID 的核实证明；连接名、同型号或客户端 billingMode 均不能授权。见[原 resolver](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/app/httpapi/model_route_runtime.go#L15-L22)与[归属核验](https://github.com/henryxu1008/shuomi-ai-commerce/blob/44398b3b655cfe480a168543ac40189295d566a5/internal/integration/aicapability/routeconfig/managed_definitions.go#L119-L155)。
+- 复用 `CurrentTextPolicies` 与原用途 resolver：按企业和准确 operation 读取最终有效选择，核对该用途的官方协议、企业自付、绑定与连接归属、冻结 profile。仅模型名相同、客户端指定路由或 billingMode 均不构成授权。
+- 类别默认仍遵守原类别资格规则；不能把默认选项的资格放宽，也不能把一个用途的准入套给另一个。服务端只在原业务装配开启且对应资格有效时允许新派发。某用途失效不改写其他用途的配置；仍合格的 Chat／文案继续使用各自有效配置，不回落到静态策略、文案通道或另一个供应商。
+- 保留 §3.1 的单企业、默认关闭和分别启用约束。对于已提交的历史，按冻结事实与现有读取权限处理；未发请求的当前配置／冻结版本不匹配时拒绝，不放宽摘要检查。
 
-共享文本模型资格必须覆盖所有已开放 scope，包含原 Chat／文案和新增两项。缺一项时不开放本次组合；不能忽略失败 scope、回落文案路由或另建两份当前选择。未来现场切换前核对组合资格，当前仅用隔离配置和模拟证据验证。
+### 3.4 两个用途的严格输出与版本边界
 
-新增 scope 可能改变共享资格摘要。旧已发记录按冻结事实回查；未发 start 拒绝陈旧准备，依原规则明确重新核对。不得放宽整值／摘要比较以保住旧按钮，也不将配置资格等同于供应商在线或真实能力验收。
+此前只要求供应商返回 JSON 对象：复测能解析 JSON，但实际 Action 解码仍失败，未生成建议。严格输出是另一项已裁定的增量，只在官方企业自付 Research／Selection 的原 Eino adapter 内生效，不改变业务 Action 结构或普通 Chat／文案的映射。
+
+- 使用各用途独立的严格 JSON Schema。供应商外壳只有 `action`，校验后解包为原 Action。第一阶段只允许原工具动作或中止；同一 Run 的获准工具回执经校验后，才允许输出建议或中止。不能仅凭对话轮次或模型声明跨阶段；错误阶段、额外字段、其他用途 payload 或无权限的候选／引用必须拒绝。待核实项为必填数组，可为空；无推荐沿原领域语义，不伪造 ID 或把失败变成成功。
+- 冻结新的 `AdapterPolicyVersion`；不因为供应商外壳变化抬升未变的业务 `OutputSchemaVersion`。旧未发送准备若版本不匹配，拒绝旧准备并要求用户走原准备流程，不自动迁移或发送。已发送、终态及 UNKNOWN 回执按原冻结版本回读、不重发；保持原次数上限，不用宽松解码、额外格式修复调用或更换供应商兜底。
+- 输出合法只说明可交给业务校验和人工审阅；证据、权限、来源和使用量仍由原 owner 核验。
 
 ## 4. Owner、调用路径与持久化
 
@@ -193,7 +203,8 @@ Research 来源范围不变：own 商品用于原独立比较，不能改标为 
 | 验证组 | 必须证明 |
 | --- | --- |
 | 受限组合 | 关闭保持原行为；开启仅指定企业和两个准确用途；目录及直调一致；原 Chat、文案、企业图片、Shopify 不退化 |
-| 用途和共享资格 | 官方 usage_only 正例通过；compatible、平台、vision、错 prompt/schema、跨企业负例拒绝；全部原文本 scope 继续合格 |
+| 用途和选模 | 官方 usage_only 正例；compatible、平台、vision、错 prompt/schema、跨企业负例；默认与已有指定按原规则解析，选品失效不改写合格 Chat／文案的选择 |
+| 严格输出与版本 | 两用途两阶段的实际序列化报文、同 Run 已核实观察、严格解包和引用负例；旧未发拒绝版本失配、旧已发按原版本读取、UNKNOWN 不重发 |
 | prepare／执行 | 无价目、汇率、点数余额仍可完成合成流程；商业端口零调用，Invocation 正常记录 |
 | 准备恢复 | 提交后丢响应原键找回；同键并发唯一、异输入冲突；GET 缺失后迟到 POST 安全；重开不 POST |
 | 权限和版本 | 撤权／变更在下一派发前生效；未发陈旧准备拒绝；合法换版历史仍按原规则读 |
@@ -210,21 +221,21 @@ Research 来源范围不变：own 商品用于原独立比较，不能改标为 
 
 Henry 在本线程提供的回执：原独立评审者 `install_review` 已逐项核对上一稿会话原文（未改）和本地 `59407dbd` 实际源码的四个增量边界，未发现设计级 BLOCKER，支持固化及仅实施与合成隔离准入。来源是本线程回执，没有公开链接；不得描述为该 Reviewer 已复核本次随后生成的文档 SHA、登记 PR、CI 或现场。
 
-本文件将原会话方案固化为仓库文档，补记 Henry 的登记授权、R1 处置与正式准入；原业务范围和技术边界不变。四项明确归类为 **IMPLEMENTATION_TEST**，不增加产品决定、架构轮次或开工门禁：
+下表按原回执保留历史，不把当时的共享选择假设视为现行规则；该部分现以 §3.3 为准。四项原回执归类为 **IMPLEMENTATION_TEST**，不增加产品决定、架构轮次或开工门禁：
 
 | R1 项 | 原方案中的实施义务 | 对应章节 |
 | --- | --- | --- |
 | ① 单企业与关闭行为 | 关闭开关时目录／直调／prepare／start／resume 的新派发一致禁用；原键准备／Run 历史按身份及全部来源授权回读。单企业只准官方 usage_only 两用途；跨企业、平台、compatible、vision 拒绝 | §3、§6 |
-| ② 共享选择和陈旧冻结 | 同一共享当前选择的全部开放 scope（含原 Chat／文案）完整通过；资格变化时旧已发记录仍可回查，未发 start 拒绝陈旧冻结 | §3.3、§6 |
+| ② 共享选择和陈旧冻结 | 原 R1 假定全部用途共用选择，该假定已被现行规则替代；资格变化时旧已发记录仍可回查，未发 start 拒绝陈旧冻结 | §3.3、§6 |
 | ③ 两调用、用量和商业隔离 | 首项成功、第二项 unknown 保留已知／未知用量；无费率货币投影；商业 reserve／charge／release 零调用，区分技术 Usage.Reserve；DTO、BFF schema、页面三层按冻结 profile 取 billingMode | §5、§6.3、§7 |
 | ④ Selection 原键恢复 | 先查旧键再核当前 profile；核身份、上下文、全部候选历史权限；覆盖异输入、并发、GET 缺失与迟到 POST、终态／UNKNOWN 不重发；保持 Research 原 8192 字节上限及只读方法 | §4、§6、§7 |
 
 ### 授权设计者裁定
 
-**IMPLEMENTATION_READY（仅应用代码本地开发与合成隔离验证）。** R1 四项按原方案执行；没有新的设计级 BLOCKER，不将 IMPLEMENTATION_TEST 重新升级为开工前置。未满足当前 Must 仍不能通过最终实现验收，也不产生合并权限。
+**原裁定：仅应用代码本地开发与合成隔离验证。** 本次文档对齐不扩大原裁定。#2078 已取得本地合成 HTTP/PostgreSQL 流程、原请求恢复、模型配置隔离和模拟 UI 的测试证据；它不证明逐用途管理端的所有组合、真实供应商结果、现场版本、完整 CI 或准确增量的独立复核均已通过。
 
 当前准入不要求先安装现场 schema、启用供应商或作真实调用来证明能否动笔。目录可见、资格通过、合成测试通过和真实可用是不同证据。实施准确版本、适用 CI、最终独立复核及 NOT_RUN 在执行 Issue／后续获准的实现交付中记录；不得把本设计 R1 冒充实现评审。
 
 正式停止条件仅限实际增量需要扩大到其他企业／供应商／计费模式／视觉／来源，新增事实 owner／持久化或恢复机制，或无法在原边界保住现有能力。由原 owner 提供具体证据交授权设计者处理，只暂停受影响部分。不为本片重审安装 R1、不创建新通用框架。
 
-应用远端发布、真实采集、业务模型、预算预留或扣费、凭据／现场配置、部署、Shopify 操作、合并及用户验收仍未授权。本次设计 PR 保持 Draft，执行 Issue 保持 Ready 而非已实施／Done。
+应用远端发布、真实采集、业务模型、预算预留或扣费、凭据／现场配置、部署、Shopify 操作、合并及用户验收仍未授权。本次设计 PR 保持 Draft，执行 Issue 保持开放，不把隔离验收标记为现场交付完成。
