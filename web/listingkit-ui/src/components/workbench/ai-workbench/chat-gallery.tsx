@@ -24,16 +24,16 @@ export function ShotList({shots}:{shots:{decision:Decision;purpose:string;value:
  </>;
 }
 
-export function GalleryPlan({gallery}:{gallery:Gallery}){
+export function GalleryPlan({gallery,showOriginals=true}:{gallery:Gallery;showOriginals?:boolean}){
  const purposeFor=(url:string)=>gallery.shots.find(s=>s.decision==="covered"&&s.image===url)?.purpose;
  const missing=gallery.shots.filter(s=>s.decision==="recommend");
  return <div className="grid gap-2">
   <h4 className="font-medium">商品套图 <span className="text-xs font-normal text-muted-foreground">· 保留 {gallery.originals.length} 张原图</span></h4>
-  <div className="flex flex-wrap gap-2">{gallery.originals.map((url,i)=>
+  {showOriginals&&<div className="flex flex-wrap gap-2">{gallery.originals.map((url,i)=>
    <figure key={url} className="w-[4.75rem]">
     <Image alt={"商品原图 "+(i+1)} src={"/api/image-proxy?url="+encodeURIComponent(url)} unoptimized width={120} height={120} className="aspect-square w-full rounded-lg bg-white object-contain"/>
     <figcaption className="mt-1 text-center text-xs text-muted-foreground">{labels[purposeFor(url)??""]??"原图 "+(i+1)}</figcaption>
-   </figure>)}</div>
+   </figure>)}</div>}
   {missing.length?<div><p>建议补 {missing.length} 张 · {missing.map(s=>labels[s.purpose]).join("、")}</p>
    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">先看{labels[missing[0].purpose]}。{missing[0].value}</p></div>:<p>当前无需生成新图。</p>}
   <ShotList shots={gallery.shots.map(s=>({...s,source:gallery.originals.indexOf(s.image??"")+1}))}/>

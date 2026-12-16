@@ -63,6 +63,9 @@ for (const width of [1440, 390]) {
   const reads: string[] = [];
   let allow = true;
   let changeBinding = false;
+  let denyReads = false;
+  let delayDenial = false;
+  let releaseDenial: (()=>void) | undefined;
   await page.route("**/*", async route=>{
    const req=route.request(),u=new URL(req.url()),path=u.pathname;
    if(u.origin!==origin) return route.abort();
@@ -92,6 +95,10 @@ for (const width of [1440, 390]) {
    if(path===api+"/"+preparationId+"/sources")return json({items:[supply],total:1});
    if(path===api+"/sources/"+contextId)return json({source:supply,product,images:[{id:originalId,url:photo,width:1024,height:1024}]});
    if(path.startsWith(api+"/sources/"+contextId+"/images/")){
+    if(denyReads){
+     if(delayDenial)await new Promise<void>(resolve=>{releaseDenial=resolve});
+     return json({code:"FORBIDDEN"},403);
+    }
     if(path.endsWith("/"+planKey)||path.endsWith("/"+firstRun)){reads.push("first");return json(makeRun(true))}
     if(path.endsWith("/"+remainingKey)||path.endsWith("/"+lastRun)){
      reads.push("remaining");const run=makeRun(false);
@@ -122,9 +129,27 @@ for (const width of [1440, 390]) {
   await expect(card.getByAltText("生成的材质微距")).toBeVisible();
   expect(writes).toEqual([]);
   changeBinding=true;
-  await page.reload();
+  await card.getByRole("button",{name:"查看原进度",exact:true}).first().click({timeout:4500});
   await expect(card.getByRole("alert").filter({hasText:"补图方案已变化"})).toBeVisible();
   await expect(showBenefits).toHaveCount(0);
+  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
+  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  changeBinding=false;
+  const recheck=card.getByRole("button",{name:"查看原进度",exact:true}).first();
+  await recheck.click();
+  await expect(showBenefits).toBeVisible();
+  denyReads=true;
+  delayDenial=true;
+  await recheck.click();
+  await expect.poll(()=>!!releaseDenial).toBe(true);
+  await expect(showBenefits).toHaveCount(0);
+  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
+  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  releaseDenial!();
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expect(showBenefits).toHaveCount(0);
+  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
+  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
   allow=false;
   await page.reload();
   await expect(page.getByText("另外一条消息")).toBeVisible();
