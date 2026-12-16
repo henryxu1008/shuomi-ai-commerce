@@ -43,6 +43,7 @@ func (a *aiWorkbenchApplication) attachChatGallery(ctx context.Context, db *gorm
 	a.chatGallery = &asset.GalleryDelivery{Proofs: chatGalleryProofs{workbench: a, runs: images.runs(),
 		collection: owns, supply: supply, materials: support, restricted: images.restrictedOrganization}, Records: store, Objects: objects}
 	a.chatGalleryCapacity = images.capacity
+	a.storyboardSupply = supply
 	return nil
 }
 

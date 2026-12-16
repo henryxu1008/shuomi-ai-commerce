@@ -132,7 +132,7 @@ func BuildGalleryStoryboard(in GalleryStoryboardInput) (GalleryStoryboard, error
 	var plan GalleryStoryboard
 	switch in.Category {
 	case StoryboardApparel:
-		plan.Family, plan.DetailFocus = in.Category, "closed-toe"
+		plan.Family, plan.DetailFocus = in.Category, "fit-and-structure"
 	case StoryboardStorage:
 		plan.Family, plan.DetailFocus = in.Category, "open-closed"
 	case StoryboardAccessory:
@@ -235,20 +235,24 @@ func trustedStoryboardCrop(c *GalleryStoryboardCrop, p GalleryStoryboardOriginal
 		c.Edit.Side >= 1024 && c.Edit.Side <= p.Width-c.Edit.X && c.Edit.Side <= p.Height-c.Edit.Y
 }
 
-var storyboardMeasure = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[ ]?(?:mm|cm|m|in|inch|ft|ml|mL|L|l|kg|g|lb|lbs|oz)$`)
+var storyboardMeasurement = map[string]*regexp.Regexp{
+	"length": regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[ ]?(?:mm|cm|m|in|inch|ft)$`),
+	"volume": regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[ ]?(?:ml|mL|L|l)$`),
+	"weight": regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?[ ]?(?:kg|g|lb|lbs|oz)$`),
+}
 
 func storyboardFacts(facts []GalleryStoryboardFact, family GalleryStoryboardFamily) []asset.GalleryFact {
 	type field struct {
 		key, label string
-		measure    bool
+		dimension  string
 	}
 	byFamily := map[GalleryStoryboardFamily][]field{
-		StoryboardApparel:   {{"size", "Size", false}},
-		StoryboardStorage:   {{"width", "Width", true}, {"height", "Height", true}, {"depth", "Depth", true}, {"capacity", "Capacity", true}, {"load", "Rated load", true}},
-		StoryboardAccessory: {{"connector", "Connector", false}, {"cable-diameter", "Cable diameter", true}, {"compatibility", "Compatibility", false}, {"width", "Width", true}},
-		StoryboardGeneric:   {{"size", "Size", false}},
+		StoryboardApparel:   {{"size", "Size", ""}},
+		StoryboardStorage:   {{"width", "Width", "length"}, {"height", "Height", "length"}, {"depth", "Depth", "length"}, {"capacity", "Capacity", "volume"}, {"load", "Rated load", "weight"}},
+		StoryboardAccessory: {{"connector", "Connector", ""}, {"cable-diameter", "Cable diameter", "length"}, {"compatibility", "Compatibility", ""}, {"width", "Width", "length"}},
+		StoryboardGeneric:   {{"size", "Size", ""}},
 	}
-	fields := append(append([]field(nil), byFamily[family]...), field{"material", "Material", false}, field{"color", "Color", false})
+	fields := append(append([]field(nil), byFamily[family]...), field{"material", "Material", ""}, field{"color", "Color", ""})
 	var approved []asset.GalleryFact
 	for _, f := range fields {
 		var value string
@@ -263,7 +267,7 @@ func storyboardFacts(facts []GalleryStoryboardFact, family GalleryStoryboardFami
 			value = source.Value
 		}
 		line := asset.GalleryFact{Label: f.label, Value: value}
-		if certain && asset.ValidGalleryFact(line) && (!f.measure || storyboardMeasure.MatchString(value)) {
+		if certain && asset.ValidGalleryFact(line) && (f.dimension == "" || storyboardMeasurement[f.dimension].MatchString(value)) {
 			approved = append(approved, line)
 		}
 		if len(approved) == 3 {

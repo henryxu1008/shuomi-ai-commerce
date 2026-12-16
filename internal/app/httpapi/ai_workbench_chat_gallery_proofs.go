@@ -198,6 +198,27 @@ func (g chatGalleryProofs) ReadGalleryMaterial(ctx context.Context, src asset.Ga
 	return nil, asset.ErrGalleryChanged
 }
 
+// Both preparing generation and reading generated candidates use the same
+// exact saved transfer, not another preparation with equal product facts.
+func boundChatGalleryTransfer(ctx context.Context, supply *preparation.Service, key string, current collection.Item) (preparation.SourceItem, error) {
+	if supply == nil {
+		return preparation.SourceItem{}, preparation.ErrNotFound
+	}
+	transfer, err := supply.ReadByKey(ctx, key)
+	if err != nil {
+		return preparation.SourceItem{}, err
+	}
+	files, err := supply.ListSources(ctx, transfer.Preparation.ID, preparation.Query{Limit: 2})
+	if err != nil || transfer.Preparation.SourceBatchID != current.BatchID || files.Total != 1 || len(files.Items) != 1 || files.NextCursor != "" {
+		return preparation.SourceItem{}, asset.ErrGalleryChanged
+	}
+	one := files.Items[0]
+	if one.PreparationID != transfer.Preparation.ID || one.CollectionItemID != current.ID || one.CollectionRevision != current.Revision || one.Source != current.Source {
+		return preparation.SourceItem{}, asset.ErrGalleryChanged
+	}
+	return one, nil
+}
+
 func (g chatGalleryProofs) ResolveGallerySources(ctx context.Context, scope asset.GalleryScope) (asset.GalleryBasis, error) {
 	fact, err := g.readChatSource(ctx, scope, true)
 	if err != nil {
@@ -215,16 +236,8 @@ func (g chatGalleryProofs) ResolveGallerySources(ctx context.Context, scope asse
 		return asset.GalleryBasis{}, asset.ErrGalleryChanged
 	}
 	if g.supply != nil && slices.ContainsFunc(scene.Gallery.Shots, func(s savedShot) bool { return s.Decision == "recommend" }) {
-		transfer, err := g.supply.ReadByKey(fact.ctx, scene.TransferKey)
+		one, err := boundChatGalleryTransfer(fact.ctx, g.supply, scene.TransferKey, *current)
 		if err == nil {
-			files, e := g.supply.ListSources(fact.ctx, transfer.Preparation.ID, preparation.Query{Limit: 2})
-			if e != nil || transfer.Preparation.SourceBatchID != current.BatchID || files.Total != 1 || len(files.Items) != 1 || files.NextCursor != "" {
-				return asset.GalleryBasis{}, asset.ErrGalleryChanged
-			}
-			one := files.Items[0]
-			if one.PreparationID != transfer.Preparation.ID || one.CollectionItemID != current.ID || one.CollectionRevision != current.Revision || one.Source != current.Source {
-				return asset.GalleryBasis{}, asset.ErrGalleryChanged
-			}
 			src.ContextID, src.ContextKind = one.ID, asset.ImageDeliverySupplySource
 		} else if !errors.Is(err, preparation.ErrNotFound) {
 			return asset.GalleryBasis{}, err

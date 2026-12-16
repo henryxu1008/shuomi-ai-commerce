@@ -583,5 +583,17 @@ func (a *aiWorkbenchApplication) verifyChatGallery(ctx context.Context, id image
 		return false
 	}
 	card := workstore.OwnDraftCard{Scope: scope, Member: id.MemberID, Conversation: g.ConversationID, Message: g.MessageID}
-	return a.savedSceneAdvice(ctx, card, view.source).matchesGallery(id.TenantID, g)
+	scene := a.savedSceneAdvice(ctx, card, view.source)
+	if !scene.matchesGallery(id.TenantID, g) {
+		return false
+	}
+	if g.StoryboardDigest != "" {
+		current, err := a.readOwnIntakeProof(ctx, *receipt)
+		if err != nil || current.Item == nil || current.Item.Source != view.source {
+			return false
+		}
+		bound, err := boundChatGalleryTransfer(ctx, a.storyboardSupply, scene.TransferKey, *current.Item)
+		return err == nil && bound.ID == source.OperationID
+	}
+	return true
 }

@@ -37,7 +37,7 @@ func TestGalleryStoryboardPlansFourCategoriesWithoutInventingFacts(t *testing.T)
 		specs            []asset.GalleryFact
 	}{
 		{"footwear", "Slippers", StoryboardApparel, StoryboardGenerate, StoryboardCrop, true,
-			"closed-toe", []GalleryStoryboardFact{{Key: "size", Value: "US 8", Verified: true}, {Key: "waterproof", Value: "yes", Verified: false}},
+			"fit-and-structure", []GalleryStoryboardFact{{Key: "size", Value: "US 8", Verified: true}, {Key: "waterproof", Value: "yes", Verified: false}},
 			[]asset.GalleryFact{{Label: "Size", Value: "US 8"}}},
 		{"storage", "Home Storage", StoryboardStorage, StoryboardPad, StoryboardMissing, false,
 			"open-closed", []GalleryStoryboardFact{{Key: "capacity", Value: "30 L", Verified: false}, {Key: "load", Value: "10 kg", Verified: false}, {Key: "width", Value: "42 cm", Verified: true}},
@@ -125,6 +125,24 @@ func TestGalleryStoryboardKeepsFactsAndDecisionsBoundToExactProduct(t *testing.T
 	in.Assessments = append(in.Assessments, in.Assessments[0])
 	_, err = BuildGalleryStoryboard(in)
 	require.ErrorIs(t, err, ErrValidation)
+}
+
+func TestGalleryStoryboardNeverPublishesAConfirmedNumberWithAnotherFieldsUnits(t *testing.T) {
+	in := storyboardFixture()
+	in.Category, in.CoverID = StoryboardStorage, "cover"
+	in.Facts = []GalleryStoryboardFact{
+		{Key: "width", Value: "10 kg", Verified: true},
+		{Key: "capacity", Value: "12 lb", Verified: true},
+		{Key: "load", Value: "30 cm", Verified: true},
+		{Key: "height", Value: "24 cm", Verified: true},
+	}
+	plan, err := BuildGalleryStoryboard(in)
+	require.NoError(t, err)
+	require.Equal(t, []asset.GalleryFact{{Label: "Height", Value: "24 cm"}}, plan.Slots[4].Facts)
+	in.Facts = append(in.Facts, GalleryStoryboardFact{Key: "height", Value: "25 cm", Verified: true})
+	plan, err = BuildGalleryStoryboard(in)
+	require.NoError(t, err)
+	require.Equal(t, StoryboardMissing, plan.Slots[4].Action, "conflicting confirmed dimensions are not guessed")
 }
 
 func storyboardActions(p GalleryStoryboard) []GalleryStoryboardAction {
