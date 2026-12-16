@@ -356,7 +356,7 @@ const workbenchRouteAllowlist = [
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
     ["POST","listing-recheck"], ["POST","message-listing-confirm-content-main"],
-    ["GET","chat-gallery-overview"], ["GET","chat-gallery-status"], ["POST","chat-gallery-preview"], ["POST","chat-gallery-confirm"], ["GET","chat-gallery-image"], ["GET","chat-gallery-zip"],
+    ["GET","chat-gallery-overview"], ["GET","chat-gallery-status"], ["POST","chat-gallery-preview"], ["POST","chat-gallery-confirm"], ["POST","chat-gallery-recover"], ["GET","chat-gallery-image"], ["GET","chat-gallery-zip"],
     ["POST","own-intake-shopify-preview"], ["POST","own-intake-proposal"], ["POST","own-intake-open"], ["GET","own-intake-read"], ["POST","own-intake-save"], ["POST","own-intake-continue"],
     ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-target-save"], ["POST", "message-listing-target-check"], ["POST", "message-listing-continue"],
     ["POST","message-listing-delivery"],["POST", "message-listing-recovery-preview"], ["POST", "message-listing-recovery-confirm"],
@@ -736,6 +736,12 @@ export async function buildWorkbenchUpstreamRequest(
         } else if(!hasExactNoQuery(request))return protocolError(400,"INVALID_REQUEST","Query is not allowed");
         if(request.method==="GET") {
           if(!(await requestHasNoBody(request)))return protocolError(400,"INVALID_REQUEST","Body is not allowed");
+        } else if(action==="chat-gallery-recover"){
+          const assertion=validateSourceMutationBoundary(request,authenticatedActorSubject);
+          if(assertion)return assertion;
+          const key=readCanonicalUUIDHeader(request.headers,"Idempotency-Key");
+          if(!key || key!==path[7] || !(await requestHasNoBody(request)))return protocolError(400,"INVALID_REQUEST","Recovery is invalid");
+          headers.set("Idempotency-Key",key);
         } else {
           const assertion=validateSourceMutationBoundary(request,authenticatedActorSubject);
           if(assertion)return assertion;
@@ -1199,7 +1205,7 @@ export async function buildWorkbenchUpstreamRequest(
       cache: "no-store",
     },
     responseContract: route.responseContract,
-    expectedStoreId:route.requestContract==="ai-chat-gallery-status"?path[7]:route.requestContract==="ai-chat-gallery-confirm"?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
+    expectedStoreId:(route.requestContract==="ai-chat-gallery-status"||route.requestContract==="ai-chat-gallery-recover")?path[7]:route.requestContract==="ai-chat-gallery-confirm"?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
       route.requestContract.startsWith("supply-amazon-")&&typeof body==="string"?body:
       route.requestContract==="supply-shopify-draft-media-confirm"?headers.get("Idempotency-Key")??undefined:
       route.requestContract.startsWith("supply-shein-")&&route.requestContract!=="supply-shein-completion-preview"&&route.requestContract!=="supply-shein-sales-mapping-preview"&&typeof body==="string"?JSON.stringify({...JSON.parse(body),key:headers.get("Idempotency-Key")??JSON.parse(body).key}):
@@ -1426,7 +1432,7 @@ export async function buildWorkbenchBrowserResponse(
     if (!parsedBody || !payload) return unavailable();
     if (upstream.ok) {
       const checked = parseAIWorkbenchResponse(contract.slice(3) as AIWorkbenchRoute, upstream.status, payload);
-      if((contract==="ai-chat-gallery-status"||contract==="ai-chat-gallery-confirm")&&
+      if((contract==="ai-chat-gallery-status"||contract==="ai-chat-gallery-confirm"||contract==="ai-chat-gallery-recover")&&
         (!checked || !("actionId" in checked) || checked.actionId!==expectedStoreId))return unavailable();
       if(contract==="ai-message-listing-delivery"){
         try{

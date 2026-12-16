@@ -598,6 +598,14 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	}
 	call("POST", path, newSaveKey, save, 200)
 	require.Equal(t, saved.ItemID, read().ItemID)
+	if strings.Contains(t.Name(), "/gallery-proof/") {
+		proofMessage, proofInput := message, save
+		t.Cleanup(func() {
+			if !t.Failed() {
+				checkGalleryOriginalOwnerProof(t, chat, fixture, media, conversation, proofMessage, saved, proofInput)
+			}
+		})
+	}
 	post(uuid.NewString(), retry, 409)
 	require.Equal(t, sends, runner.sends)
 	chat.proposals.allowSend = only.allowSend

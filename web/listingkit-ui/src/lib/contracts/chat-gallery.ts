@@ -36,7 +36,7 @@ export const galleryArchiveName = "product-gallery.zip";
 export {galleryFilename};
 const manifestEntry = z.strictObject({slot:galleryRole,sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryFileLimit)});
 export const galleryReceipt = z.strictObject({
-  ...parent,actionId:z.uuid(),revision:z.number().int().positive(),state:z.enum(["pending","ready","quota_rejected","source_changed"]),
+  ...parent,actionId:z.uuid(),revision:z.number().int().positive(),state:z.enum(["pending","ready","quota_rejected","source_changed","closed"]),
   renderer:z.literal("shuomi-gallery-layout-en-v1"),fontDigest:galleryDigest,slots:reviewed,
   manifest:z.strictObject({sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryZipLimit),
     entries:z.array(manifestEntry).length(5).refine(entries=>entries.every((entry,i)=>entry.slot===galleryRoles[i]))}),
@@ -50,7 +50,7 @@ export const galleryOverview=z.strictObject({
 }).refine(value=>Boolean(value.basis||value.receipt));
 export type GalleryOverview=z.infer<typeof galleryOverview>;
 export const galleryResponses = {
-  "chat-gallery-overview":galleryOverview,"chat-gallery-status":galleryReceipt,"chat-gallery-confirm":galleryReceipt,
+  "chat-gallery-overview":galleryOverview,"chat-gallery-status":galleryReceipt,"chat-gallery-confirm":galleryReceipt,"chat-gallery-recover":galleryReceipt,
   "chat-gallery-preview":z.never(),"chat-gallery-image":z.never(),"chat-gallery-zip":z.never(),
 } as const;
 export type GalleryRoute=keyof typeof galleryResponses;

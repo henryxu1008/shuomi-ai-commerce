@@ -91,6 +91,7 @@ const (
 	GalleryReady         GalleryState = "ready"
 	GalleryQuotaRejected GalleryState = "quota_rejected"
 	GallerySourceChanged GalleryState = "source_changed"
+	GalleryClosed        GalleryState = "closed"
 )
 
 type GalleryReceipt struct {
@@ -200,7 +201,7 @@ func (g GalleryRecord) Valid() bool {
 	if !g.Source.valid() || !g.Basis.valid() || g.Basis.Source != g.Source || g.BasisDigest != g.Basis.digestFor(g.Renderer, g.FontDigest) || !validGalleryID(g.ActionID) || g.ParentActionID != "" && !validGalleryID(g.ParentActionID) || g.Revision < 1 ||
 		g.ParentActionID == g.ActionID || !imageSetDigest(g.BasisDigest) || !imageSetDigest(g.RequestHash) || !imageSetDigest(g.FontDigest) ||
 		!galleryKey(g.Renderer) || len(g.Slots) != len(galleryRoles) || len(g.Manifest.Entries) != len(galleryRoles) || !g.Manifest.valid() ||
-		g.State != GalleryPending && g.State != GalleryReady && g.State != GalleryQuotaRejected && g.State != GallerySourceChanged || g.State != GalleryPending && !g.Claimed ||
+		g.State != GalleryPending && g.State != GalleryReady && g.State != GalleryQuotaRejected && g.State != GallerySourceChanged && g.State != GalleryClosed || g.State != GalleryPending && !g.Claimed ||
 		g.Fingerprint != g.fingerprint() || g.RequestHash != deliveryDigest(GalleryConfirmRequest{ActionID: g.ActionID, ParentActionID: g.ParentActionID, BasisDigest: g.BasisDigest, Slots: g.Slots}) {
 		return false
 	}
@@ -385,7 +386,7 @@ func (d GalleryDelivery) Confirm(ctx context.Context, scope GalleryScope, in Gal
 	}
 	predecessor := head.ActionID
 	// A rejected quota reservation did not advance the current ready version.
-	if head.State == GalleryQuotaRejected || head.State == GallerySourceChanged {
+	if head.State == GalleryQuotaRejected || head.State == GallerySourceChanged || head.State == GalleryClosed {
 		predecessor = head.ParentActionID
 	}
 	revision := head.Revision + 1
@@ -488,6 +489,50 @@ func (d GalleryDelivery) Confirm(ctx context.Context, scope GalleryScope, in Gal
 	}
 	return d.finishClaim(ctx, g)
 }
+
+// Recover is explicitly scoped to an existing reviewed action. It never
+// renders, reserves capacity, or reports missing bytes as proof of non-dispatch.
+func (d GalleryDelivery) Recover(ctx context.Context, scope GalleryScope, action string) (GalleryRecord, error) {
+	if !validGalleryID(action) {
+		return GalleryRecord{}, ErrGalleryInput
+	}
+	g, err := d.Get(ctx, scope, action)
+	if err != nil || g.State != GalleryPending {
+		return g, err
+	}
+	if !g.Claimed {
+		// Close the gap before the original Confirm claims the message. If that
+		// other requester wins, the exact capacity row arbitrates dispatch/abort.
+		if _, err = d.Records.ClaimGallery(ctx, g); err != nil {
+			return GalleryRecord{}, ErrGalleryPending
+		}
+		g, err = d.Get(ctx, scope, action)
+		if err != nil || g.State != GalleryPending {
+			return g, err
+		}
+	}
+	if !g.Claimed {
+		return GalleryRecord{}, ErrGalleryPending
+	}
+	ready, err := d.finishClaim(ctx, g)
+	if err == nil {
+		return ready, nil
+	}
+	if !errors.Is(err, ErrGalleryPending) {
+		return GalleryRecord{}, err
+	}
+	// This operation uses the same durable capacity owner/intent and atomic
+	// dispatch-vs-abort transition. NOT_FOUND for the object is never enough.
+	if err = d.Objects.CloseUnstartedGalleryArchive(ctx, g); err != nil {
+		ready, err = d.Get(ctx, scope, action)
+		if err == nil && ready.State != GalleryPending {
+			return ready, nil
+		}
+		return GalleryRecord{}, ErrGalleryPending
+	}
+	return d.Records.ChangeGalleryState(ctx, g, GalleryClosed)
+}
+
 func (d GalleryDelivery) finishClaim(ctx context.Context, g GalleryRecord) (GalleryRecord, error) {
 	if g.State != GalleryPending || !g.Claimed {
 		return GalleryRecord{}, ErrGalleryPending

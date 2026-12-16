@@ -65,8 +65,9 @@ func (g galleryBridgeProofs) ReadGalleryMaterial(_ context.Context, s asset.Gall
 }
 
 type galleryBridgeObjects struct {
-	mu      sync.Mutex
-	publish map[string][]byte
+	mu       sync.Mutex
+	publish  map[string][]byte
+	loseNext bool
 }
 
 func (s *galleryBridgeObjects) ReadGalleryArchive(_ context.Context, g asset.GalleryRecord) ([]byte, error) {
@@ -88,6 +89,10 @@ func (s *galleryBridgeObjects) PublishGalleryArchive(_ context.Context, g asset.
 		return asset.ErrGalleryChanged
 	}
 	s.publish[g.ObjectKey()] = bytes.Clone(body)
+	if s.loseNext {
+		s.loseNext = false
+		return asset.ErrGalleryPending
+	}
 	return nil
 }
 func (s *galleryBridgeObjects) ConfirmGalleryArchive(context.Context, asset.GalleryRecord) error {
@@ -101,7 +106,7 @@ func galleryBridgeRaw(t *testing.T, role asset.GalleryRole) []byte {
 	t.Helper()
 	dir := os.Getenv("CHAT_GALLERY_FIXTURE_IMAGES")
 	if dir != "" {
-		names := map[asset.GalleryRole]string{asset.GalleryMain: "01-hero", asset.GalleryScene: "02-home", asset.GalleryBenefit: "03-features", asset.GalleryDetail: "04-texture", asset.GallerySpecs: "01-hero"}
+		names := map[asset.GalleryRole]string{asset.GalleryMain: "01-hero", asset.GalleryScene: "02-home", asset.GalleryBenefit: "01-hero", asset.GalleryDetail: "04-texture", asset.GallerySpecs: "01-hero"}
 		b, err := os.ReadFile(filepath.Join(dir, "final-"+names[role]+".jpg"))
 		require.NoError(t, err)
 		return b
@@ -177,12 +182,23 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 		}
 		proofs[scope] = p
 	}
-	service := asset.GalleryDelivery{Proofs: proofs, Records: repo, Objects: &galleryBridgeObjects{publish: map[string][]byte{}}}
+	objects := &galleryBridgeObjects{publish: map[string][]byte{}}
+	service := asset.GalleryDelivery{Proofs: proofs, Records: repo, Objects: objects}
 	app := &aiWorkbenchApplication{chatGallery: &service, chatGalleryCapacity: func(context.Context, int64) (func(), error) { return func() {}, nil }}
 	router := gin.New()
 	stop := make(chan struct{})
 	var stopOnce sync.Once
 	router.GET("/health", func(c *gin.Context) { c.String(200, "isolated-gallery") })
+	router.POST("/__storage-ack-loss", func(c *gin.Context) {
+		if c.GetHeader("Authorization") != "Bearer synthetic-offline-only" {
+			c.Status(403)
+			return
+		}
+		objects.mu.Lock()
+		objects.loseNext = true
+		objects.mu.Unlock()
+		c.Status(204)
+	})
 	router.POST("/__done", func(c *gin.Context) {
 		if c.GetHeader("Authorization") != "Bearer synthetic-offline-only" {
 			c.Status(403)
@@ -196,6 +212,7 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 		{"GET", "/actions/:action_id", "status"},
 		{"POST", "/preview", "preview"},
 		{"POST", "/confirm", "confirm"},
+		{"POST", "/actions/:action_id/recover", "recover"},
 		{"GET", "/actions/:action_id/image/:slot", "image"},
 		{"GET", "/actions/:action_id/zip", "zip"},
 	} {

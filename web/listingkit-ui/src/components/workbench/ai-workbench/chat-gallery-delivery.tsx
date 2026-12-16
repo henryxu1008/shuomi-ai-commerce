@@ -3,7 +3,7 @@
 import {useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {AIWorkbenchError} from "@/lib/api/ai-workbench";
-import {confirmGallery,galleryArchive,galleryImage,previewGallery,readGallery,readGalleryAction,type GalleryBinding} from "@/lib/api/chat-gallery";
+import {confirmGallery,galleryArchive,galleryImage,previewGallery,readGallery,readGalleryAction,recoverGalleryAction,type GalleryBinding} from "@/lib/api/chat-gallery";
 import {galleryArchiveName,galleryConfirm,galleryFilename,galleryRoles,type GalleryConfirm,type GalleryCopy,type GalleryOverview,type GalleryReceipt,type GalleryRole,type GalleryReviewSlot} from "@/lib/contracts/chat-gallery";
 
 const names:Record<GalleryRole,string>={main:"主图",scene:"使用场景",benefits:"卖点说明",detail:"材质特写",specifications:"规格"};
@@ -43,6 +43,7 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
   const {scope:{userId,organizationId},member,conversation,message}=binding;
   const [overview,setOverview]=useState<GalleryOverview>();
   const [pending,setPending]=useState<GalleryConfirm>();
+  const [mayResume,setMayResume]=useState(false);
   const [selected,setSelected]=useState<GalleryRole[]>([]);
   const [role,setRole]=useState<GalleryRole>("main");
   const [copies,setCopies]=useState<Copies>(defaults);
@@ -77,6 +78,11 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     };
   },[]);
   useEffect(()=>{
+    const references=new Set(Object.values(draftShots).flatMap(shot=>shot?[shot.url]:[]));
+    if(readyShot)references.add(readyShot.url);
+    for(const url of urls.current){if(!references.has(url)){URL.revokeObjectURL(url);urls.current.delete(url)}}
+  },[draftShots,readyShot]);
+  useEffect(()=>{
     const controller=new AbortController();
     initial.current=controller;
     const saved=restore(storageKey);
@@ -107,7 +113,7 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
   }
   function forget(url:string|undefined){if(url){URL.revokeObjectURL(url);urls.current.delete(url)}}
   function clearShots(){
-    Object.values(draftShots).forEach(shot=>forget(shot.url));
+    Object.values(draftShots).forEach(shot=>forget(shot?.url));
     forget(readyShot?.url);setReadyShot(undefined);setDraftShots({});
   }
   async function readReady(role:GalleryRole,record:GalleryReceipt,signal:AbortSignal) {
@@ -154,7 +160,12 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     if(busy)return;
     setExpanded(true);setChecking(true);
     await run(async signal=>{
-      const next=await readGallery(binding,signal);
+      let next:GalleryOverview;
+      try{next=await readGallery(binding,signal)}
+      catch(error){
+        if(!signal.aborted){clearShots();setSelected([]);setEditing(false);setOverview(undefined);setMayResume(false)}
+        throw error;
+      }
       if(signal.aborted)return;
       // Fail closed on changed binding: preserve no older previews.
       if(next.basis?.digest!==basis?.digest || next.receipt?.actionId!==receipt?.actionId){
@@ -171,7 +182,7 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     if(ready&&!editing)void run(signal=>readReady(next,ready,signal));
   }
   function setCopy(next:GalleryCopy){
-    setDraftShots(previous=>({...previous,[role]:undefined}));
+    setDraftShots(previous=>{const next={...previous};delete next[role];return next});
     setCopies(previous=>({...previous,[role]:next}));
   }
   function switchEditor(turnOn:boolean){
@@ -201,6 +212,7 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     if(value.actionId!==submitted.actionId || value.basisDigest!==submitted.basisDigest ||
       value.parentActionId!==submitted.parentActionId || !value.slots.every((slot,i)=>slot.digest===submitted.slots[i]?.digest))
         throw new AIWorkbenchError("GALLERY_CHANGED");
+    setMayResume(false);
     if(value.state!=="pending"){save(storageKey);setPending(undefined)}
     clearShots();setSelected([]);setEditing(false);setCopies(copyOf(value));
     setOverview(previous=>({...previous,receipt:value}));
@@ -219,21 +231,61 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
       if(value.state==="ready")await readReady(role,value,signal);
     });
   }
-  async function checkSubmission(){
-    if(!pending)return;
-    await run(async signal=>{
-      const value=await readGalleryAction(binding,pending.actionId,signal);
-      if(signal.aborted)return;
+  function applyKnownAction(value:GalleryReceipt, actionId:string) {
+    if(value.actionId!==actionId)throw new AIWorkbenchError("GALLERY_CHANGED");
+    if(pending?.actionId===actionId){
       applyReceipt(value,pending);
+    }else{
+      setMayResume(false);
+      clearShots();setSelected([]);setEditing(false);setCopies(copyOf(value));
+      setOverview(previous=>({...previous,receipt:value}));
+    }
+  }
+  async function checkSubmission(){
+    const action=pending?.actionId??(receipt?.state==="pending"?receipt.actionId:undefined);
+    if(!action)return;
+    setMayResume(false);
+    await run(async signal=>{
+      let value:GalleryReceipt;
+      try{value=await readGalleryAction(binding,action,signal)}
+      catch(error){
+        if(!(error instanceof AIWorkbenchError)||error.code!=="NOT_FOUND"||pending?.actionId!==action)throw error;
+        // A 404 alone can conceal lost access. The current original message and
+        // its exact reviewed basis and predecessor must still be authorized.
+        const current=await readGallery(binding,signal);
+        const last=current.receipt;
+        const parent=last?.state==="ready"?last.actionId:last?.parentActionId;
+        if(!signal.aborted && last?.state!=="pending" && last?.actionId!==action &&
+          current.basis?.digest===pending.basisDigest && parent===pending.parentActionId){
+          setMayResume(true);setProblem("未找到这一次的保存记录。可以用原内容继续，不会新建另一条操作。");
+          return;
+        }
+        throw error;
+      }
+      if(signal.aborted)return;
+      applyKnownAction(value,action);
       if(value.state==="ready")await readReady(role,value,signal);
     });
   }
   async function verifyWrittenCopy(){
-    if(!pending||receipt?.state!=="pending"||receipt.actionId!==pending.actionId||!canEdit)return;
+    if(receipt?.state!=="pending"||!canEdit)return;
+    const action=receipt.actionId;
+    if(pending&&pending.actionId!==action)return;
     await run(async signal=>{
-      const value=await confirmGallery(binding,pending,signal);
+      const value=await recoverGalleryAction(binding,action,signal);
       if(signal.aborted)return;
-      applyReceipt(value,pending);
+      applyKnownAction(value,action);
+      if(value.state==="ready")await readReady(role,value,signal);
+    });
+  }
+  async function retryMissing() {
+    if(!mayResume||!pending||!canEdit)return;
+    const body=pending;
+    setMayResume(false);
+    await run(async signal=>{
+      const value=await confirmGallery(binding,body,signal);
+      if(signal.aborted)return;
+      applyReceipt(value,body);
       if(value.state==="ready")await readReady(role,value,signal);
     });
   }
@@ -260,14 +312,16 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     </header>
     {expanded&&<>
       {problem&&<p role="alert" className="text-sm text-destructive">{problem}</p>}
+      {receipt?.state==="closed"&&<p role="status">这次保存没有写入文件，已结束。可以重新预览。</p>}
       {receipt?.state==="source_changed"&&<p role="alert">商品资料或图片已变化，本次没有保存新一版。</p>}
       {receipt?.state==="quota_rejected"&&<p role="alert">存储空间不足，本次没有保存新一版。</p>}
-      {receipt?.parentActionId&&!ready&&(receipt.state==="source_changed"||receipt.state==="quota_rejected")&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void readPrevious()}>查看上个已保存版本</Button>}
+      {receipt?.parentActionId&&!ready&&(receipt.state==="source_changed"||receipt.state==="quota_rejected"||receipt.state==="closed")&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void readPrevious()}>查看上个已保存版本</Button>}
       {(pending||receipt?.state==="pending")&&<div className="flex flex-wrap items-center gap-2" role="status">
         <span>这套图的保存结果待确认。</span>
-        {pending&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void checkSubmission()}>核对保存结果</Button>}
-        {pending&&receipt?.state==="pending"&&receipt.actionId===pending.actionId&&canEdit&&
-          <Button size="sm" variant="outline" disabled={busy} onClick={()=>void verifyWrittenCopy()}>继续这次保存</Button>}
+        <Button size="sm" variant="outline" disabled={busy} onClick={()=>void checkSubmission()}>核对保存结果</Button>
+        {receipt?.state==="pending"&&(!pending||receipt.actionId===pending.actionId)&&canEdit&&
+          <Button size="sm" variant="outline" disabled={busy} onClick={()=>void verifyWrittenCopy()}>处理待确认</Button>}
+        {mayResume&&pending&&canEdit&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void retryMissing()}>继续原保存</Button>}
       </div>}
       {basis&&!enough&&!ready&&<p role="status" className="text-muted-foreground">已准备 {basis.slots.filter(s=>s.available).length} / 5 张。{basis.slots[4]?.available?"确认余图后再检查。":"本版缺少已确认的商品规格。录入商品时请补上实际规格；不会根据图片猜测。"}</p>}
       {!basis&&!receipt&&!problem&&<p role="status">正在核对图片。</p>}

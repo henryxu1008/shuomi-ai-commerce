@@ -23,7 +23,7 @@ type chatGalleryRow struct {
 	MessageID      string             `gorm:"type:varchar(36);not null;uniqueIndex:ux_chat_gallery_revision,priority:5"`
 	Revision       int64              `gorm:"not null;uniqueIndex:ux_chat_gallery_revision,priority:6;check:chat_gallery_revision_positive,revision>0"`
 	Fingerprint    string             `gorm:"type:char(64);not null"`
-	State          asset.GalleryState `gorm:"type:varchar(24);not null;check:chat_gallery_state_valid,state IN ('pending','ready','quota_rejected','source_changed') AND (state = 'pending' OR claimed)"`
+	State          asset.GalleryState `gorm:"type:varchar(24);not null;check:chat_gallery_state_valid,state IN ('pending','ready','quota_rejected','source_changed','closed') AND (state = 'pending' OR claimed)"`
 	Claimed        bool               `gorm:"not null;default:false"`
 	PayloadJSON    string             `gorm:"type:text;not null;check:chat_gallery_payload_limit,octet_length(payload_json)<=24576"`
 }
@@ -63,7 +63,7 @@ func VerifyChatGallerySchema(ctx context.Context, db *gorm.DB) error {
  AND (SELECT count(*)=3 FROM (VALUES
  ('chat_gallery_revision_positive','CHECK(revision>0)'),
  ('chat_gallery_payload_limit','CHECK(octet_length(payload_json)<=24576)'),
- ('chat_gallery_state_valid','CHECK((state::text=ANY(ARRAY[''pending''::charactervarying,''ready''::charactervarying,''quota_rejected''::charactervarying,''source_changed''::charactervarying]::text[]))AND(state::text=''pending''::textORclaimed))')) e(name,definition)
+ ('chat_gallery_state_valid','CHECK((state::text=ANY(ARRAY[''pending''::charactervarying,''ready''::charactervarying,''quota_rejected''::charactervarying,''source_changed''::charactervarying,''closed''::charactervarying]::text[]))AND(state::text=''pending''::textORclaimed))')) e(name,definition)
  JOIN pg_constraint c ON c.conname=e.name
  WHERE c.conrelid=to_regclass('public.product_chat_gallery_deliveries') AND c.convalidated AND c.contype='c'
  AND regexp_replace(pg_get_constraintdef(c.oid,true),'[[:space:]]','','g')=e.definition)
@@ -143,7 +143,7 @@ func (r *ChatGalleryRepository) BeginGallery(ctx context.Context, g asset.Galler
 			return err
 		}
 		parent := head.ActionID
-		if head.State == asset.GalleryQuotaRejected || head.State == asset.GallerySourceChanged {
+		if head.State == asset.GalleryQuotaRejected || head.State == asset.GallerySourceChanged || head.State == asset.GalleryClosed {
 			parent = head.ParentActionID
 		}
 		if head.Revision != expected || head.State == asset.GalleryPending || g.ParentActionID != parent || g.Revision != expected+1 {
@@ -175,7 +175,7 @@ func (r *ChatGalleryRepository) ClaimGallery(ctx context.Context, g asset.Galler
 	return result.RowsAffected == 1, nil
 }
 func (r *ChatGalleryRepository) ChangeGalleryState(ctx context.Context, g asset.GalleryRecord, want asset.GalleryState) (asset.GalleryRecord, error) {
-	if !g.Valid() || !g.Claimed || g.State != asset.GalleryPending || want != asset.GalleryReady && want != asset.GalleryQuotaRejected && want != asset.GallerySourceChanged {
+	if !g.Valid() || !g.Claimed || g.State != asset.GalleryPending || want != asset.GalleryReady && want != asset.GalleryQuotaRejected && want != asset.GallerySourceChanged && want != asset.GalleryClosed {
 		return asset.GalleryRecord{}, asset.ErrGalleryInput
 	}
 	if result := chatGalleryQuery(r.db.WithContext(ctx), g.Source.Scope).Where("action_id=? AND fingerprint=? AND state=? AND claimed", g.ActionID, g.Fingerprint, asset.GalleryPending).UpdateColumn("state", want); result.Error != nil {

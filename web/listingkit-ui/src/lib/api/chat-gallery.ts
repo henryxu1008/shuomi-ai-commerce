@@ -13,6 +13,10 @@ export function readGallery(target:GalleryBinding,signal:AbortSignal) {
 export function readGalleryAction(target:GalleryBinding,actionId:string,signal:AbortSignal) {
   return requestAIWorkbench({route:"chat-gallery-status",method:"GET",path:path(target)+"/actions/"+actionId,...args(target,signal)});
 }
+export function recoverGalleryAction(target:GalleryBinding,actionId:string,signal:AbortSignal) {
+  return requestAIWorkbench({route:"chat-gallery-recover",method:"POST",path:path(target)+"/actions/"+actionId+"/recover",
+    key:actionId,...args(target,signal)});
+}
 export function confirmGallery(target:GalleryBinding,body:GalleryConfirm,signal:AbortSignal) {
   return requestAIWorkbench({route:"chat-gallery-confirm",method:"POST",path:path(target)+"/confirm",key:body.actionId,body,...args(target,signal)});
 }

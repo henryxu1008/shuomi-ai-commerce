@@ -19,6 +19,7 @@ type galleryMemory struct {
 	objects                           map[string][]byte
 	readers, reserved, puts, settled  int
 	revoke, loseOnce, revokeOnReserve bool
+	loseClaim, dispatchedOnly         bool
 	closed                            int
 }
 
@@ -71,7 +72,11 @@ func (f *galleryMemory) BeginGallery(ctx context.Context, g GalleryRecord, expec
 		return prior, nil
 	}
 	head := f.rows[f.head]
-	if head.Revision != expect || head.State == GalleryPending || head.ActionID != g.ParentActionID {
+	parent := head.ActionID
+	if head.State == GalleryClosed || head.State == GalleryQuotaRejected || head.State == GallerySourceChanged {
+		parent = head.ParentActionID
+	}
+	if head.Revision != expect || head.State == GalleryPending || parent != g.ParentActionID {
 		return GalleryRecord{}, ErrGalleryChanged
 	}
 	f.rows[g.ActionID] = g
@@ -85,6 +90,10 @@ func (f *galleryMemory) ClaimGallery(_ context.Context, g GalleryRecord) (bool, 
 	}
 	row.Claimed = true
 	f.rows[g.ActionID] = row
+	if f.loseClaim {
+		f.loseClaim = false
+		return false, errors.New("lost claim acknowledgement")
+	}
 	return true, nil
 }
 func (f *galleryMemory) ChangeGalleryState(_ context.Context, g GalleryRecord, state GalleryState) (GalleryRecord, error) {
@@ -115,6 +124,9 @@ func (f *galleryMemory) PublishGalleryArchive(_ context.Context, g GalleryRecord
 		return ErrGalleryPending
 	}
 	f.puts++
+	if f.dispatchedOnly {
+		return errors.New("dispatch unknown")
+	}
 	f.objects[g.ObjectKey()] = bytes.Clone(data)
 	if f.loseOnce {
 		f.loseOnce = false
@@ -123,6 +135,9 @@ func (f *galleryMemory) PublishGalleryArchive(_ context.Context, g GalleryRecord
 	return nil
 }
 func (f *galleryMemory) CloseUnstartedGalleryArchive(context.Context, GalleryRecord) error {
+	if f.dispatchedOnly {
+		return ErrDeliveryAlreadyClaimed
+	}
 	f.closed++
 	return nil
 }
@@ -246,4 +261,48 @@ func TestGalleryRevocationAfterReservationClosesBeforeAnyWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, f.closed)
 	require.Zero(t, f.puts)
+}
+
+func TestGalleryRecoveryUsesExactLedgerToCloseOnlyUndispatchedClaim(t *testing.T) {
+	ctx, f, d := galleryFixture(t)
+	first := galleryReview(t, ctx, f, d, "", "Saved claim only")
+	f.loseClaim = true
+	_, err := d.Confirm(ctx, f.b.Source.Scope, first)
+	require.ErrorIs(t, err, ErrGalleryPending)
+	pending, err := d.Get(ctx, f.b.Source.Scope, first.ActionID)
+	require.NoError(t, err)
+	require.True(t, pending.Claimed)
+	require.Equal(t, GalleryPending, pending.State)
+	require.Zero(t, f.reserved, "read cannot allocate or close")
+	closed, err := d.Recover(ctx, f.b.Source.Scope, first.ActionID)
+	require.NoError(t, err)
+	require.Equal(t, GalleryClosed, closed.State)
+	require.Zero(t, f.reserved)
+	require.Zero(t, f.puts)
+	require.Equal(t, 1, f.closed, "only the capacity proof closes the original action")
+	again, err := d.Recover(ctx, f.b.Source.Scope, first.ActionID)
+	require.NoError(t, err)
+	require.Equal(t, closed, again)
+	correct := galleryReview(t, ctx, f, d, "", "The next reviewed version")
+	now, err := d.Confirm(ctx, f.b.Source.Scope, correct)
+	require.NoError(t, err)
+	require.Equal(t, GalleryReady, now.State)
+	require.Equal(t, 1, f.puts)
+}
+func TestGalleryRecoveryCannotTreatMissingObjectAfterDispatchAsUnstarted(t *testing.T) {
+	ctx, f, d := galleryFixture(t)
+	first := galleryReview(t, ctx, f, d, "", "An attempted dispatch")
+	f.dispatchedOnly = true
+	_, err := d.Confirm(ctx, f.b.Source.Scope, first)
+	require.ErrorIs(t, err, ErrGalleryPending)
+	for i := 0; i < 2; i++ {
+		_, err = d.Recover(ctx, f.b.Source.Scope, first.ActionID)
+		require.ErrorIs(t, err, ErrGalleryPending)
+	}
+	require.Zero(t, f.closed)
+	require.Equal(t, 1, f.reserved)
+	require.Equal(t, 1, f.puts)
+	current, err := d.Get(ctx, f.b.Source.Scope, first.ActionID)
+	require.NoError(t, err)
+	require.Equal(t, GalleryPending, current.State)
 }

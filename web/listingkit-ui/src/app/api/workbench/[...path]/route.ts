@@ -208,7 +208,7 @@ function isSourceMutation(method: string, path: string[]) {
   if(supplyPath(method,path)==="shopify-channel-confirm")return true;
   if (collectionPath(method.toUpperCase(), path) === "command") return true;
   const workbench = aiWorkbenchPath(method, path);
-  if (workbench?.startsWith("chat-gallery-")) return workbench==="chat-gallery-confirm";
+  if (workbench?.startsWith("chat-gallery-")) return workbench==="chat-gallery-confirm"||workbench==="chat-gallery-recover";
   if (workbench === "own-intake-read") return false;
   if (workbench?.startsWith("project-plan-")) return workbench === "project-plan-generate";
   if (workbench === "message-listing-recovery-preview" || workbench === "message-listing-target-check") return false;

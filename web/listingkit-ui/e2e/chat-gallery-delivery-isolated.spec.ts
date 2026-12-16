@@ -97,8 +97,25 @@ for(const width of [1440,390]){
   const receipts=new Map<string,Saved>();
   const writes:string[]=[];
   let recent:Saved|undefined;
-  let deny=false;
+  let deny=0;
   let loseReply=false;
+  let dropBeforeConfirm=live&&width===1440;
+  let interceptedKey:string|undefined;
+  let loseStorageAck=live&&width===390;
+  const endpoint=(process.env.LISTINGKIT_SERVICE_API_BASE??"").replace(/\/api\/v1$/,"");
+  const keepActual=async(receipt:GalleryReceipt)=>{
+    const files=new Map<GalleryRole,Buffer>();
+    for(const role of galleryRoles){
+      const response=await context.request.get(origin+delivery+"/actions/"+receipt.actionId+"/image/"+role,{
+        headers:{"X-Expected-User-ID":"user","X-Expected-Organization-ID":"org","X-Expected-Member-ID":"member"},
+      });
+      expect(response.status()).toBe(200);
+      const bytes=await response.body();
+      expect(hash(bytes)).toBe(receipt.manifest.entries.find(entry=>entry.slot===role)?.sha256);
+      files.set(role,bytes);
+    }
+    recent={files,receipt};
+  };
   const pack=(p:Saved,roles:GalleryRole[])=>zipFor(roles.map(role=>[galleryFilename(role),p.files.get(role)!]));
   const preview=(slot:{role:GalleryRole;copy:{title:string}})=>{
    const body=pngFor(slot.role+":"+JSON.stringify(slot.copy));
@@ -121,25 +138,38 @@ for(const width of [1440,390]){
    if(path===intake)return json({state:"saved",messageId:message,itemId:product,title:"Camel closed-toe slippers",galleryDeliveryAvailable:true});
    if(!path.startsWith(delivery))return json({code:"NOT_FOUND"},404);
    expect(req.headers()["x-expected-member-id"]).toBe("member");
-   if(deny)return json({code:"FORBIDDEN"},403);
+   if(deny)return json({code:deny===403?"FORBIDDEN":"DEPENDENCY_UNAVAILABLE"},deny);
    if(live){
+    if(path.endsWith("/recover")&&req.method()==="POST"){
+      const actual=await route.fetch();
+      if(actual.ok()){
+        const receipt=await actual.json() as GalleryReceipt;
+        if(receipt.state==="ready")await keepActual(receipt);
+      }
+      return route.fulfill({response:actual});
+    }
     if(path!==delivery+"/confirm"||req.method()!=="POST")return route.continue();
     const body=req.postDataJSON() as GalleryConfirm;
-    writes.push(body.actionId);
-    const actual=await route.fetch();
-    if(!actual.ok())throw new Error("real confirmation rejected: "+actual.status()+" "+await actual.text());
-    const receipt=await actual.json() as GalleryReceipt;
-    const files=new Map<GalleryRole,Buffer>();
-    for(const role of galleryRoles){
-      const response=await context.request.get(origin+delivery+"/actions/"+receipt.actionId+"/image/"+role,{
-        headers:{"X-Expected-User-ID":"user","X-Expected-Organization-ID":"org","X-Expected-Member-ID":"member"},
-      });
-      expect(response.status()).toBe(200);
-      const bytes=await response.body();
-      expect(hash(bytes)).toBe(receipt.manifest.entries.find(entry=>entry.slot===role)?.sha256);
-      files.set(role,bytes);
+    if(dropBeforeConfirm){
+      dropBeforeConfirm=false;interceptedKey=body.actionId;return route.abort("failed");
     }
-    recent={files,receipt};
+    if(interceptedKey){expect(body.actionId).toBe(interceptedKey);interceptedKey=undefined}
+    writes.push(body.actionId);
+    const failStorage=loseStorageAck;
+    if(failStorage){
+      loseStorageAck=false;
+      expect(endpoint).toMatch(/^http:\/\/127\.0\.0\.1:3276[23]$/);
+      const simulated=await context.request.post(endpoint+"/__storage-ack-loss",{headers:{Authorization:"Bearer synthetic-offline-only"}});
+      expect(simulated.status()).toBe(204);
+    }
+    const actual=await route.fetch();
+    if(failStorage){
+      expect(actual.status()).toBe(503);
+      expect(await actual.json()).toMatchObject({code:"GALLERY_PENDING"});
+      return route.fulfill({response:actual});
+    }
+    if(!actual.ok())throw new Error("real confirmation rejected: "+actual.status()+" "+await actual.text());
+    await keepActual(await actual.json() as GalleryReceipt);
     if(loseReply){loseReply=false;return route.abort("failed")}
     return route.fulfill({response:actual});
    }
@@ -196,10 +226,23 @@ for(const width of [1440,390]){
   await expect(card.getByRole("status").getByText("已核对 5 / 5 张")).toBeVisible();
   await expect(card.getByRole("img",{name:"卖点说明预览"})).toBeVisible();
   expect(writes).toEqual([]);
-  loseReply=true;
+  loseReply=!live||width===1440;
   await card.getByRole("button",{name:"确认并保存套图"}).click();
   await expect(card.getByRole("alert")).toHaveText("保存结果还不能确认，请核对这一次保存。");
+  if(live&&width===1440){
+    expect(writes).toHaveLength(0);
+    await card.getByRole("button",{name:"核对保存结果"}).click();
+    await expect(card.getByRole("alert")).toContainText("未找到这一次的保存记录");
+    await card.getByRole("button",{name:"继续原保存"}).click();
+    await expect(card.getByRole("alert")).toHaveText("保存结果还不能确认，请核对这一次保存。");
+  }
+  if(live&&width===390)await page.evaluate(()=>sessionStorage.clear());
   await page.reload();
+  if(live&&width===390){
+    await card.getByRole("button",{name:"查看套图"}).click();
+    await expect(card.getByRole("status").getByText("这套图的保存结果待确认。")).toBeVisible();
+    await card.getByRole("button",{name:"处理待确认"}).click();
+  }
   await expect(card.getByText("已保存 · 第 1 版")).toBeVisible();
   const old=recent!;
   expect(writes).toEqual([old.receipt.actionId]);
@@ -224,6 +267,10 @@ for(const width of [1440,390]){
   expect(readZIP(readFileSync((await zip.path())!))).toEqual([["01-main.png",hash(current.files.get("main")!)],
     ["03-benefits.png",hash(current.files.get("benefits")!)]]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  // Keep the acceptance viewport at 1440/390 above; make the vertical
+  // evidence tall enough to include the complete card inside the chat scroller.
+  await page.setViewportSize({width,height:1280});
+  await card.evaluate(el=>el.scrollIntoView({block:"start"}));
   await page.screenshot({path:info.outputPath("confirmed-gallery-"+width+".png"),fullPage:true});
   await card.screenshot({path:info.outputPath("confirmed-gallery-card-"+width+".png")});
   if(live){
@@ -232,7 +279,15 @@ for(const width of [1440,390]){
     });
     expect(wrongMember.status()).toBe(404);
   }
-  deny=true;
+  deny=503;
+  await card.getByRole("button",{name:"检查图片"}).click();
+  await expect(card.getByRole("alert")).toContainText("暂时无法");
+  await expect(card.getByRole("img")).toHaveCount(0);
+  await expect(card.getByRole("button",{name:"下载这张"})).toHaveCount(0);
+  deny=0;
+  await card.getByRole("button",{name:"检查图片"}).click();
+  await expect(card.getByRole("img",{name:"卖点说明预览"})).toBeVisible();
+  deny=403;
   await card.getByRole("button",{name:"检查图片"}).click();
   await expect(card.getByRole("alert")).toContainText("无法查看");
   await expect(card.getByRole("button",{name:"下载这张"})).toHaveCount(0);

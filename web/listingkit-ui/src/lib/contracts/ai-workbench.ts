@@ -426,7 +426,9 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
           if(path[6]==="preview")return "chat-gallery-preview";
           if(path[6]==="confirm")return "chat-gallery-confirm";
         }
-        if(method!=="GET" || path[6]!=="actions" || !isAcquisitionUUID(path[7]??""))return null;
+        if(path[6]!=="actions" || !isAcquisitionUUID(path[7]??""))return null;
+        if(method==="POST"&&path.length===9&&path[8]==="recover")return "chat-gallery-recover";
+        if(method!=="GET")return null;
         if(path.length===8)return "chat-gallery-status";
         if(path.length===9&&path[8]==="zip")return "chat-gallery-zip";
         if(path.length===10&&path[8]==="image"&&galleryRole.safeParse(path[9]).success)return "chat-gallery-image";

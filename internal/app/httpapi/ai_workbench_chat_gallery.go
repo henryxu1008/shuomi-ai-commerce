@@ -69,7 +69,7 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 		writeChatGalleryError(c, asset.ErrGalleryInput)
 		return
 	}
-	if action == "chat-gallery-confirm" || action == "chat-gallery-preview" || action == "chat-gallery-image" || action == "chat-gallery-zip" || action == "chat-gallery-overview" {
+	if action == "chat-gallery-confirm" || action == "chat-gallery-recover" || action == "chat-gallery-preview" || action == "chat-gallery-image" || action == "chat-gallery-zip" || action == "chat-gallery-overview" {
 		done, err := a.chatGalleryCapacity.Acquire(ctx, 1)
 		if err != nil {
 			writeChatGalleryError(c, err)
@@ -132,6 +132,18 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 			return
 		}
 		g, err := svc.Confirm(ctx, s, in)
+		if err != nil {
+			writeChatGalleryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, g.GalleryReceipt)
+	case "chat-gallery-recover":
+		key, err := workbenchKey(c)
+		if err != nil || key != c.Param("action_id") || workbenchEmptyBody(c) != nil {
+			writeChatGalleryError(c, asset.ErrGalleryInput)
+			return
+		}
+		g, err := svc.Recover(ctx, s, key)
 		if err != nil {
 			writeChatGalleryError(c, err)
 			return

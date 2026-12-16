@@ -49,6 +49,18 @@ describe("Chat gallery proxy - scoped delivery only",()=>{
     expect(accepted.sourceMutation).toBe(true);
     expect(accepted.expectedStoreId).toBe(key);
   });
+  it("recovers only the existing action at the same key with no input replacement",async()=>{
+    const original=await req(["actions",key,"recover"],"POST","",undefined,{"Idempotency-Key":key});
+    expect(original).not.toBeInstanceOf(Response);
+    if(original instanceof Response)throw new Error(await original.text());
+    expect(original.sourceMutation).toBe(true);
+    expect(original.expectedStoreId).toBe(key);
+    expect(original.init.body).toBeUndefined();
+    const wrong=await req(["actions",key,"recover"],"POST","",undefined,{"Idempotency-Key":uuid("5")});
+    expect(wrong).toBeInstanceOf(Response);
+    const override=await req(["actions",key,"recover"],"POST","",{edit:"wrong"},{"Idempotency-Key":key});
+    expect(override).toBeInstanceOf(Response);
+  });
   it("validates selected order and hashes binary bytes before returning a private attachment",async()=>{
     const valid=await req(["actions",key,"zip"],"GET","?slots=main,benefits");
     expect(valid).not.toBeInstanceOf(Response);
