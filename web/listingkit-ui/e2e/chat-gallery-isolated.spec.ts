@@ -66,6 +66,8 @@ for (const width of [1440, 390]) {
   let denyReads = false;
   let delayDenial = false;
   let releaseDenial: (()=>void) | undefined;
+  let delayRemaining = false;
+  let releaseRemaining: (()=>void) | undefined;
   await page.route("**/*", async route=>{
    const req=route.request(),u=new URL(req.url()),path=u.pathname;
    if(u.origin!==origin) return route.abort();
@@ -101,6 +103,7 @@ for (const width of [1440, 390]) {
     }
     if(path.endsWith("/"+planKey)||path.endsWith("/"+firstRun)){reads.push("first");return json(makeRun(true))}
     if(path.endsWith("/"+remainingKey)||path.endsWith("/"+lastRun)){
+     if(delayRemaining)await new Promise<void>(resolve=>{releaseRemaining=resolve});
      reads.push("remaining");const run=makeRun(false);
      if(changeBinding && "preview" in run.plan.gallery)run.plan.gallery.preview!.assetId="unrelated-asset";
      return json(run);
@@ -134,8 +137,23 @@ for (const width of [1440, 390]) {
   await expect(showBenefits).toHaveCount(0);
   await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
   await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
-  changeBinding=false;
   const recheck=card.getByRole("button",{name:"查看原进度",exact:true}).first();
+  await page.evaluate(()=>{
+   sessionStorage.removeItem("fixture-stale-frame");
+   const visible=()=>{if(document.querySelector(`img[alt="生成的使用场景"],img[alt="商品原图 1"]`))sessionStorage.setItem("fixture-stale-frame","shown")};
+   const checks=new MutationObserver(visible);checks.observe(document.body,{childList:true,subtree:true});
+   window.addEventListener("fixture-stop-gallery-observer",()=>checks.disconnect(),{once:true});
+  });
+  delayRemaining=true;
+  await recheck.click();
+  await expect.poll(()=>!!releaseRemaining).toBe(true);
+  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
+  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem("fixture-stale-frame"))).toBeNull();
+  delayRemaining=false;releaseRemaining!();
+  await expect(card.getByRole("alert").filter({hasText:"补图方案已变化"})).toBeVisible();
+  await page.evaluate(()=>window.dispatchEvent(new Event("fixture-stop-gallery-observer")));
+  changeBinding=false;
   await recheck.click();
   await expect(showBenefits).toBeVisible();
   denyReads=true;
