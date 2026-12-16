@@ -1,5 +1,5 @@
 import { AIWorkbenchError, requestAIWorkbench, type AIScope } from "./ai-workbench";
-import { galleryDigest, galleryFileLimit, galleryZipLimit, type GalleryConfirm, type GalleryCopy, type GalleryRole } from "@/lib/contracts/chat-gallery";
+import { galleryDigest, galleryFileLimit, galleryZipLimit, type GallerySave, type GalleryCopy, type GalleryRole } from "@/lib/contracts/chat-gallery";
 import { readBoundedStrictJSON } from "./strict-json-response";
 
 export type GalleryBinding={scope:AIScope;member:string;conversation:string;message:string};
@@ -17,7 +17,8 @@ export function recoverGalleryAction(target:GalleryBinding,actionId:string,signa
   return requestAIWorkbench({route:"chat-gallery-recover",method:"POST",path:path(target)+"/actions/"+actionId+"/recover",
     key:actionId,...args(target,signal)});
 }
-export function confirmGallery(target:GalleryBinding,body:GalleryConfirm,signal:AbortSignal) {
+export function confirmGallery(target:GalleryBinding,body:GallerySave,signal:AbortSignal) {
+  if("storyboardApproval" in body)return requestAIWorkbench({route:"chat-gallery-storyboard-confirm",method:"POST",path:path(target)+"/storyboard-confirm",key:body.actionId,body,...args(target,signal)});
   return requestAIWorkbench({route:"chat-gallery-confirm",method:"POST",path:path(target)+"/confirm",key:body.actionId,body,...args(target,signal)});
 }
 async function file(target:GalleryBinding,end:string,signal:AbortSignal,archive:boolean,body?:object) {

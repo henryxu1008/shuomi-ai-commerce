@@ -20,7 +20,16 @@ export type GalleryReviewSlot = z.infer<typeof galleryReviewSlot>;
 const fixedRoles = (slots:{role:GalleryRole}[]) => slots.length===5&&slots.every((entry,i)=>entry.role===galleryRoles[i]);
 const reviewed = z.array(galleryReviewSlot).length(5).refine(fixedRoles);
 export const galleryConfirm = z.strictObject({...parent,actionId:z.uuid(),slots:reviewed});
-export type GalleryConfirm = z.infer<typeof galleryConfirm>;
+const orderedRoles=(roles:GalleryRole[])=>roles.every((role,i)=>i===0||galleryRoles.indexOf(roles[i-1])<galleryRoles.indexOf(role));
+const approvedSlots=z.array(galleryReviewSlot).min(1).max(5).refine(slots=>orderedRoles(slots.map(slot=>slot.role)));
+const storyboardApproval=z.strictObject({mode:z.literal("product-gallery-storyboard-archive-v1"),identity:galleryDigest,missing:z.array(galleryRole).max(4).refine(orderedRoles)});
+function exactStoryboardSelection(v:{slots:{role:GalleryRole}[];storyboardApproval:{missing:GalleryRole[]}}) {
+  const absent=galleryRoles.filter(role=>!v.slots.some(slot=>slot.role===role));
+  return absent.length===v.storyboardApproval.missing.length&&absent.every((role,i)=>role===v.storyboardApproval.missing[i]);
+}
+export const galleryStoryboardConfirm=z.strictObject({...parent,actionId:z.uuid(),slots:approvedSlots,storyboardApproval}).refine(exactStoryboardSelection);
+export const gallerySave=z.union([galleryConfirm,galleryStoryboardConfirm]);
+export type GallerySave=z.infer<typeof gallerySave>;
 const galleryFilename = (role:GalleryRole) => String(galleryRoles.indexOf(role)+1).padStart(2,"0")+"-"+role+".png";
 export function gallerySelection(value:string|null): GalleryRole[] | null {
   if(!value || value.length>80)return null;
@@ -41,16 +50,28 @@ const galleryReceipt = z.strictObject({
   manifest:z.strictObject({sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryZipLimit),
     entries:z.array(manifestEntry).length(5).refine(entries=>entries.every((entry,i)=>entry.slot===galleryRoles[i]))}),
 });
-export type GalleryReceipt = z.infer<typeof galleryReceipt>;
+const storyboardReceipt=galleryReceipt.extend({
+  slots:approvedSlots,storyboardApproval,
+  manifest:galleryReceipt.shape.manifest.extend({entries:z.array(manifestEntry).min(1).max(5)}),
+}).refine(exactStoryboardSelection).refine(value=>value.manifest.entries.length===value.slots.length&&
+  value.manifest.entries.every((entry,i)=>entry.slot===value.slots[i].role));
+const readableGalleryReceipt=z.union([galleryReceipt,storyboardReceipt]);
+export type GalleryReceipt = z.infer<typeof readableGalleryReceipt>;
+export function galleryReceiptStoryboard(value?:GalleryReceipt) {
+  if(!value||!("storyboardApproval" in value))return undefined;
+  const checked=storyboardApproval.safeParse(value.storyboardApproval);
+  return checked.success?checked.data:undefined;
+}
 const fact=z.strictObject({label:plain(24).min(1),value:plain(43).min(1)});
 const galleryOverview=z.strictObject({
-  basis:z.strictObject({digest:galleryDigest,slots:z.array(z.strictObject({
+  basis:z.strictObject({digest:galleryDigest,storyboardIdentity:galleryDigest.optional(),slots:z.array(z.strictObject({
     role:galleryRole,available:z.boolean(),facts:z.array(fact).max(3).nullable(),
-  })).length(5).refine(fixedRoles)}).optional(),receipt:galleryReceipt.optional(),
+  })).length(5).refine(fixedRoles)}).optional(),receipt:readableGalleryReceipt.optional(),
 }).refine(value=>Boolean(value.basis||value.receipt));
 export type GalleryOverview=z.infer<typeof galleryOverview>;
 export const galleryResponses = {
-  "chat-gallery-overview":galleryOverview,"chat-gallery-status":galleryReceipt,"chat-gallery-confirm":galleryReceipt,"chat-gallery-recover":galleryReceipt,
+  "chat-gallery-overview":galleryOverview,"chat-gallery-status":readableGalleryReceipt,"chat-gallery-confirm":galleryReceipt,
+  "chat-gallery-storyboard-confirm":storyboardReceipt,"chat-gallery-recover":readableGalleryReceipt,
   "chat-gallery-preview":z.never(),"chat-gallery-image":z.never(),"chat-gallery-zip":z.never(),
 } as const;
 export type GalleryRoute=keyof typeof galleryResponses;

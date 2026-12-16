@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {AIWorkbenchError} from "@/lib/api/ai-workbench";
 import {confirmGallery,galleryArchive,galleryImage,previewGallery,readGallery,readGalleryAction,recoverGalleryAction,type GalleryBinding} from "@/lib/api/chat-gallery";
-import {galleryArchiveName,galleryConfirm,galleryFilename,galleryRoles,type GalleryConfirm,type GalleryCopy,type GalleryOverview,type GalleryReceipt,type GalleryRole,type GalleryReviewSlot} from "@/lib/contracts/chat-gallery";
+import {galleryArchiveName,galleryFilename,galleryReceiptStoryboard,galleryRoles,gallerySave,type GalleryCopy,type GallerySave,type GalleryOverview,type GalleryReceipt,type GalleryRole,type GalleryReviewSlot} from "@/lib/contracts/chat-gallery";
 
 const names:Record<GalleryRole,string>={main:"主图",scene:"使用场景",benefits:"卖点说明",detail:"材质特写",specifications:"规格"};
 const notes:Record<GalleryRole,string>={main:"保留干净主图，不加字",scene:"展示商品如何使用",benefits:"用简短文字说明实际卖点",detail:"让买家看清关键材质或做工",specifications:"只展示商品资料中已确认的参数"};
@@ -25,11 +25,11 @@ function restore(key:string) {
   try {
     const raw=sessionStorage.getItem(key);
     if(!raw || raw.length>16*1024)return undefined;
-    const checked=galleryConfirm.safeParse(JSON.parse(raw));
+    const checked=gallerySave.safeParse(JSON.parse(raw));
     return checked.success?checked.data:undefined;
   }catch{return undefined}
 }
-function save(key:string,value?:GalleryConfirm) {
+function save(key:string,value?:GallerySave) {
   if(value)sessionStorage.setItem(key,JSON.stringify(value));
   else { try{sessionStorage.removeItem(key)}catch{/* The confirmed server receipt is authoritative. */} }
 }
@@ -42,7 +42,7 @@ function download(blob:Blob,name:string) {
 export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;canEdit:boolean}) {
   const {scope:{userId,organizationId},member,conversation,message}=binding;
   const [overview,setOverview]=useState<GalleryOverview>();
-  const [pending,setPending]=useState<GalleryConfirm>();
+  const [pending,setPending]=useState<GallerySave>();
   const [mayResume,setMayResume]=useState(false);
   const [selected,setSelected]=useState<GalleryRole[]>([]);
   const [role,setRole]=useState<GalleryRole>("main");
@@ -63,8 +63,16 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
   const ready=receipt?.state==="ready"?receipt:previousReady?.actionId===receipt?.parentActionId?previousReady:undefined;
   const basis=overview?.basis;
   const enough=Boolean(basis?.slots.every(slot=>slot.available));
-  const editable=canEdit&&enough&&(!ready||ready.basisDigest===basis?.digest);
-  const previewed=galleryRoles.filter(slot=>draftShots[slot]);
+  const readyRoles=ready?.manifest.entries.map(entry=>entry.slot)??[];
+  const available=basis?.slots.filter(slot=>slot.available).map(slot=>slot.role)??[];
+  const approval=galleryReceiptStoryboard(ready);
+  const planned=Boolean(basis?.storyboardIdentity&&(!ready||approval?.identity===basis.storyboardIdentity));
+  const editable=canEdit&&(planned?available.length>0&&readyRoles.every(slot=>available.includes(slot)):
+    !approval&&enough&&(!ready||ready.basisDigest===basis?.digest));
+  const toReview=planned?available:[...galleryRoles];
+  const previewed=toReview.filter(slot=>draftShots[slot]);
+  const missing=galleryRoles.filter(slot=>!available.includes(slot));
+  const moreReady=Boolean(planned&&ready&&available.some(slot=>!readyRoles.includes(slot)));
   const slot=basis?.slots.find(item=>item.role===role);
   const draftMode=!ready||editing;
   const photo=draftMode?draftShots[role]?.url:readyShot?.role===role&&readyShot.actionId===ready.actionId?readyShot.url:undefined;
@@ -117,10 +125,13 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     forget(readyShot?.url);setReadyShot(undefined);setDraftShots({});
   }
   async function readReady(role:GalleryRole,record:GalleryReceipt,signal:AbortSignal) {
-    const result=await galleryImage(binding,record.actionId,role,signal);
+    const file=record.manifest.entries.find(entry=>entry.slot===role)??record.manifest.entries[0];
+    if(!file)throw new AIWorkbenchError("GALLERY_CHANGED");
+    const result=await galleryImage(binding,record.actionId,file.slot,signal);
     if(signal.aborted)return;
-    if(record.manifest.entries.find(entry=>entry.slot===role)?.sha256!==result.sha256)throw new AIWorkbenchError("GALLERY_CHANGED");
-    forget(readyShot?.url);setReadyShot({role,actionId:record.actionId,url:urlFor(result.blob)});
+    if(file.sha256!==result.sha256)throw new AIWorkbenchError("GALLERY_CHANGED");
+    if(role!==file.slot)setRole(file.slot);
+    forget(readyShot?.url);setReadyShot({role:file.slot,actionId:record.actionId,url:urlFor(result.blob)});
   }
   async function run(work:(signal:AbortSignal)=>Promise<void>){
     if(active.current)return;
@@ -188,10 +199,11 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
   function switchEditor(turnOn:boolean){
     if(!ready)return;
     clearShots();setCopies(copyOf(ready));setEditing(turnOn);
+    if(turnOn&&moreReady){const newlyReady=available.find(item=>!readyRoles.includes(item));if(newlyReady)setRole(newlyReady)}
     if(!turnOn)void run(signal=>readReady(role,ready,signal));
   }
   async function previews(roles:GalleryRole[]){
-    if(!basis||!editable)return;
+    if(!basis||!editable||roles.some(name=>!toReview.includes(name)))return;
     await run(async signal=>{
       // When editing one image, every remaining slot keeps the same approved
       // bytes on the server. The preview endpoint returns their review tokens.
@@ -208,9 +220,13 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
       }catch(error){Object.values(staged).forEach(shot=>forget(shot.url));throw error}
     });
   }
-  function applyReceipt(value:GalleryReceipt,submitted:GalleryConfirm){
+  function applyReceipt(value:GalleryReceipt,submitted:GallerySave){
+    const approved=galleryReceiptStoryboard(value);
+    const intended="storyboardApproval" in submitted?submitted.storyboardApproval:undefined;
     if(value.actionId!==submitted.actionId || value.basisDigest!==submitted.basisDigest ||
-      value.parentActionId!==submitted.parentActionId || !value.slots.every((slot,i)=>slot.digest===submitted.slots[i]?.digest))
+      value.parentActionId!==submitted.parentActionId || value.slots.length!==submitted.slots.length ||
+      JSON.stringify(approved)!==JSON.stringify(intended) ||
+      !value.slots.every((slot,i)=>slot.role===submitted.slots[i]?.role&&slot.digest===submitted.slots[i]?.digest))
         throw new AIWorkbenchError("GALLERY_CHANGED");
     setMayResume(false);
     if(value.state!=="pending"){save(storageKey);setPending(undefined)}
@@ -218,10 +234,12 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     setOverview(previous=>({...previous,receipt:value}));
   }
   async function submit(){
-    if(!editable||!basis||!draftMode||previewed.length!==5||pending)return;
-    const slots:GalleryReviewSlot[]=galleryRoles.map(name=>({role:name,copy:copies[name],
+    if(!editable||!basis||!draftMode||previewed.length!==toReview.length||pending)return;
+    const slots:GalleryReviewSlot[]=toReview.map(name=>({role:name,copy:copies[name],
       digest:draftShots[name]!.digest}));
-    const body:GalleryConfirm={actionId:crypto.randomUUID(),basisDigest:basis.digest,parentActionId:ready?.actionId,slots};
+    const base={actionId:crypto.randomUUID(),basisDigest:basis.digest,parentActionId:ready?.actionId,slots};
+    const body:GallerySave=planned&&basis.storyboardIdentity?{...base,storyboardApproval:{
+      mode:"product-gallery-storyboard-archive-v1",identity:basis.storyboardIdentity,missing}}:base;
     await run(async signal=>{
       try{save(storageKey,body)}catch{setProblem("无法在此浏览器保留保存状态；请检查浏览器存储后再试。");return}
       setPending(body);
@@ -293,20 +311,20 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     setSelected(previous=>galleryRoles.filter(slot=>slot===name?!previous.includes(slot):previous.includes(slot)));
   }
   async function exportFiles(single:boolean){
-    if(!ready||editing||!single&&!selected.length)return;
+    if(!ready||editing||single&&!readyRoles.includes(role)||!single&&(!selected.length||selected.some(name=>!readyRoles.includes(name))))return;
     await run(async signal=>{
       const result=single?await galleryImage(binding,ready.actionId,role,signal):
         await galleryArchive(binding,ready.actionId,selected,signal);
       if(signal.aborted)return;
       if(single&&ready.manifest.entries.find(entry=>entry.slot===role)?.sha256!==result.sha256)
         throw new AIWorkbenchError("GALLERY_CHANGED");
-      if(!single&&selected.length===5&&ready.manifest.sha256!==result.sha256)throw new AIWorkbenchError("GALLERY_CHANGED");
+      if(!single&&selected.length===readyRoles.length&&ready.manifest.sha256!==result.sha256)throw new AIWorkbenchError("GALLERY_CHANGED");
       download(result.blob,single?galleryFilename(role):galleryArchiveName);
     });
   }
   return <section aria-label="商品套图交付" className="w-full min-w-0 space-y-3 rounded-lg border bg-card p-3 text-sm md:p-4">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <div><h3 className="text-sm font-semibold">商品套图</h3>{ready&&<p className="text-xs text-muted-foreground">已保存 · 第 {ready.revision} 版</p>}</div>
+      <div><h3 className="text-sm font-semibold">商品套图</h3>{ready&&<p className="text-xs text-muted-foreground">已保存 · 第 {ready.revision} 版{approval?.missing.length?" · 不完整 · 未上架":""}</p>}</div>
       {!expanded?<Button size="sm" variant="outline" onClick={()=>void check()}>查看套图</Button>:
         <Button size="sm" variant="ghost" disabled={busy||!!pending} onClick={()=>void check()}>检查图片</Button>}
     </header>
@@ -323,17 +341,18 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
           <Button size="sm" variant="outline" disabled={busy} onClick={()=>void verifyWrittenCopy()}>处理待确认</Button>}
         {mayResume&&pending&&canEdit&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void retryMissing()}>继续原保存</Button>}
       </div>}
-      {basis&&!enough&&!ready&&<p role="status" className="text-muted-foreground">已准备 {basis.slots.filter(s=>s.available).length} / 5 张。{basis.slots[4]?.available?"确认余图后再检查。":"本版缺少已确认的商品规格。录入商品时请补上实际规格；不会根据图片猜测。"}</p>}
+      {basis&&!enough&&(!ready||editing)&&<p role="status" className="text-muted-foreground">已准备 {available.length} / 5 张。{planned&&available.length?"可先保存已就绪的图片，缺项不会混进包里。":basis.slots[4]?.available?"确认余图后再检查。":"本版缺少已确认的商品规格。录入商品时请补上实际规格；不会根据图片猜测。"}</p>}
+      {ready&&!editing&&approval?.missing.length?<p role="status" className="text-muted-foreground">上一版未包含：{approval.missing.map(name=>names[name]).join("、")}。</p>:null}
       {!basis&&!receipt&&!problem&&<p role="status">正在核对图片。</p>}
       {checking&&<p role="status">正在核对图片。</p>}
       {!checking&&(basis||ready)&&!pending&&receipt?.state!=="pending"&&<>
         <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-          {galleryRoles.map((name,i)=>{const state=basis?.slots[i];
+          {galleryRoles.map((name,i)=>{const enabled=draftMode?available.includes(name):readyRoles.includes(name);
             return <li key={name} className="min-w-0">
-              <button type="button" aria-pressed={name===role} disabled={busy||!ready&&!state?.available}
+              <button type="button" aria-pressed={name===role} disabled={busy||!enabled}
                 className="w-full rounded-md border px-2 py-2 text-left text-xs hover:bg-muted aria-pressed:border-foreground aria-pressed:bg-muted disabled:opacity-60"
                 onClick={()=>pick(name)}>
-                {i+1}. {names[name]}{!ready&&!state?.available?" · 待补":draftShots[name]?" · 已预览":""}
+                {i+1}. {names[name]}{!enabled?" · 待补":draftShots[name]?" · 已预览":""}
               </button>
             </li>})}
         </ol>
@@ -347,7 +366,7 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
             <h4 className="font-medium">{names[role]}</h4>
             {slot?.facts?.length?<dl className="grid grid-cols-[auto_1fr] gap-x-2 text-xs">
               {slot.facts.map(fact=><div key={fact.label} className="contents"><dt className="text-muted-foreground">{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>:null}
-            {draftMode&&editable&&role!=="main"&&<>
+            {draftMode&&editable&&available.includes(role)&&role!=="main"&&<>
               <label className="block space-y-1 text-xs"><span>标题（英文，可留空）</span><input className={textInput}
                 maxLength={53} value={copies[role].title} disabled={busy} onChange={event=>setCopy({...copies[role],title:event.target.value})}/></label>
               {role!=="specifications"&&[0,1].map(index=>{
@@ -377,26 +396,26 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
               })}
             </>}
             {draftMode&&editable&&<div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={busy||!!draftShots[role]} onClick={()=>void previews([role])}>预览这张</Button>
+              <Button size="sm" variant="outline" disabled={busy||!available.includes(role)||!!draftShots[role]} onClick={()=>void previews([role])}>预览这张</Button>
               {editing&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>switchEditor(false)}>取消修改</Button>}
             </div>}
             {ready&&!editing&&<div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={busy} onClick={()=>void exportFiles(true)}>下载这张</Button>
-              {editable&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>switchEditor(true)}>修改文案</Button>}
+              <Button size="sm" variant="outline" disabled={busy||!readyRoles.includes(role)} onClick={()=>void exportFiles(true)}>下载这张</Button>
+              {editable&&<Button size="sm" variant="ghost" disabled={busy} onClick={()=>switchEditor(true)}>{moreReady?"核对新就绪图片":"修改文案"}</Button>}
             </div>}
           </div>
         </div>
         {ready&&!editing?<div className="space-y-2 border-t pt-3">
           <div className="flex flex-wrap gap-x-3 gap-y-2">
-            {galleryRoles.map(name=><label key={name} className="inline-flex min-h-7 items-center gap-1.5 text-xs">
+            {readyRoles.map(name=><label key={name} className="inline-flex min-h-7 items-center gap-1.5 text-xs">
               <input type="checkbox" checked={selected.includes(name)} disabled={busy} onChange={()=>toggle(name)}/>{names[name]}
             </label>)}
           </div>
           <Button size="sm" disabled={busy||!selected.length} onClick={()=>void exportFiles(false)}>下载所选{selected.length?("（"+selected.length+" 张）"):""} ZIP</Button>
         </div>:editable?<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-          <p role="status" className="text-xs text-muted-foreground">已核对 {previewed.length} / 5 张{editing?" · 保存后保留上一版":""}</p>
-          {previewed.length<5?<Button size="sm" variant="outline" disabled={busy} onClick={()=>void previews([...galleryRoles])}>预览整套</Button>:
-            <Button size="sm" disabled={busy||!!pending} onClick={()=>void submit()}>确认并保存套图</Button>}
+          <p role="status" className="text-xs text-muted-foreground">已核对 {previewed.length} / {toReview.length} 张{editing?" · 保存后保留上一版":""}</p>
+          {previewed.length<toReview.length?<Button size="sm" variant="outline" disabled={busy} onClick={()=>void previews(toReview)}>{planned&&missing.length?"预览已就绪图片":"预览整套"}</Button>:
+            <Button size="sm" disabled={busy||!!pending} onClick={()=>void submit()}>{planned&&missing.length?"只保存已就绪图片":"确认并保存套图"}</Button>}
         </div>:null}
       </>}
     </>}

@@ -3,7 +3,7 @@ import { crc32,deflateSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { encode } from "@auth/core/jwt";
 import { expect,test } from "@playwright/test";
-import { galleryArchiveName,galleryFilename,galleryRoles,type GalleryConfirm,type GalleryReceipt,type GalleryRole } from "../src/lib/contracts/chat-gallery";
+import { galleryArchiveName,galleryFilename,galleryRoles,type GallerySave,type GalleryReceipt,type GalleryRole } from "../src/lib/contracts/chat-gallery";
 
 const secret="codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"requires the isolated synthetic UI fixture");
@@ -149,7 +149,7 @@ for(const width of [1440,390]){
       return route.fulfill({response:actual});
     }
     if(path!==delivery+"/confirm"||req.method()!=="POST")return route.continue();
-    const body=req.postDataJSON() as GalleryConfirm;
+    const body=req.postDataJSON() as GallerySave;
     if(dropBeforeConfirm){
       dropBeforeConfirm=false;interceptedKey=body.actionId;return route.abort("failed");
     }
@@ -185,7 +185,7 @@ for(const width of [1440,390]){
     return file(p.body,"image/png",{"x-chat-gallery-preview":p.digest});
    }
    if(path===delivery+"/confirm"&&req.method()==="POST"){
-    const body=req.postDataJSON() as GalleryConfirm;
+    const body=req.postDataJSON() as GallerySave;
     expect(req.headers()["idempotency-key"]).toBe(body.actionId);
     expect(body.parentActionId).toBe(recent?.receipt.actionId);
     expect(body.slots.map(slot=>slot.role)).toEqual(galleryRoles);
@@ -304,5 +304,129 @@ for(const width of [1440,390]){
   await expect(card.getByRole("button",{name:"下载这张"})).toHaveCount(0);
   await expect(card.getByRole("img")).toHaveCount(0);
   expect(writes).toHaveLength(2);
+ });
+}
+
+
+
+// All gallery requests in these two tests traverse the real authenticated
+// Next BFF and Go/PG/PNG/ZIP fixture, including the partial-only action.
+for(const width of [1440,390]){
+ test("saves the available storyboard, verifies it and preserves old images when one becomes ready at "+width,async({page,context,baseURL},info)=>{
+  test.skip(!live,"requires the isolated Go gallery bridge");
+  test.setTimeout(90000);
+  const origin=baseURL!,conversation=id(width===390?"c":"a"),message=id(width===390?"d":"b");
+  const conv="/api/workbench/chat/conversations/"+conversation,intake=conv+"/own-product-intakes/"+message,delivery=intake+"/gallery";
+  expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  const endpoint=(process.env.LISTINGKIT_SERVICE_API_BASE??"").replace(/\/api\/v1$/,"");
+  expect(endpoint).toMatch(/^http:\/\/127\.0\.0\.1:3276[23]$/);
+  const auth={Authorization:"Bearer synthetic-offline-only"};
+  const session="shuomi."+hash(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).slice(0,32)+".session-token";
+  const value=await encode({secret,salt:session,maxAge:600,token:{accessToken:"synthetic-offline-only",expiresAt:Math.floor(Date.now()/1000)+600,
+    identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
+  await context.addCookies([{name:session,value,url:origin,httpOnly:true,sameSite:"Lax"},
+    {name:"shuomi_effective_organization",value:"org",url:origin,httpOnly:true,sameSite:"Lax"}]);
+  const headers={"X-Expected-User-ID":"user","X-Expected-Organization-ID":"org","X-Expected-Member-ID":"member"};
+  await page.setViewportSize({width,height:width===390?844:900});
+  const writes:string[]=[];
+  await page.route("**/*",async route=>{
+   const req=route.request(),u=new URL(req.url()),path=u.pathname;
+   if(u.origin!==origin)return route.abort();
+   if(!path.startsWith("/api/"))return route.continue();
+   const json=(data:unknown)=>route.fulfill({json:data});
+   if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",
+    selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],
+    permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage"],
+    capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+   if(path===conv)return json({conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"确认可交付图片",Favorite:false,Archived:false,
+    MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+    messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"ASSISTANT",Content:"自己的商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}],
+    proposals:[],before:"",ownProductIntakeAvailable:true});
+   if(path===intake)return json({state:"saved",messageId:message,itemId:product,title:"商品（隔离样本）",galleryDeliveryAvailable:true});
+   if(path===delivery+"/storyboard-confirm"&&req.method()==="POST")writes.push(req.postDataJSON().actionId);
+   if(path.startsWith(delivery))return route.continue();
+   return route.fulfill({status:404,json:{code:"NOT_FOUND"}});
+  });
+  await page.goto(origin+"/workbench/ai/chat/"+conversation);
+  const card=page.getByRole("region",{name:"商品套图交付"});
+  await card.getByRole("button",{name:"查看套图"}).click();
+  await expect(card.getByText("已准备 3 / 5 张。",{exact:false})).toBeVisible();
+  await card.getByRole("button",{name:"预览已就绪图片"}).click();
+  await expect(card.getByText("已核对 3 / 3 张")).toBeVisible();
+  const current=await context.request.get(origin+delivery,{headers});
+  expect(current.status()).toBe(200);
+  const currentBasis=(await current.json()).basis.digest;
+  const legacyAction=id("e");
+  const invalid=await context.request.post(origin+delivery+"/confirm",{headers:{...headers,Origin:origin,"Idempotency-Key":legacyAction,"Content-Type":"application/json"},
+    data:{actionId:legacyAction,basisDigest:currentBasis,slots:[{role:"main",copy:{title:""},digest:hash("fake") }]}});
+  expect(invalid.status()).toBe(400);
+  if(width===390)expect((await context.request.post(endpoint+"/__storage-ack-loss",{headers:auth})).status()).toBe(204);
+  await card.getByRole("button",{name:"只保存已就绪图片"}).click();
+  if(width===390){
+   await expect(card.getByRole("alert")).toContainText("保存结果还不能确认");
+   await page.evaluate(()=>sessionStorage.clear());
+   await page.reload();
+   await card.getByRole("button",{name:"查看套图"}).click();
+   await card.getByRole("button",{name:"处理待确认"}).click();
+  }
+  await expect(card.getByText("已保存 · 第 1 版 · 不完整 · 未上架")).toBeVisible();
+  expect(writes).toHaveLength(1);
+  const record=async (actionId:string)=>{
+    const r=await context.request.get(origin+delivery+"/actions/"+actionId,{headers});
+    expect(r.status()).toBe(200);
+    return await r.json() as GalleryReceipt;
+  };
+  const first=await record(writes[0]);
+  expect(first).toMatchObject({storyboardApproval:{missing:["detail","specifications"]}});
+  expect(first.manifest.entries.map(item=>item.slot)).toEqual(["main","scene","benefits"]);
+  expect(await card.getByRole("checkbox").count()).toBe(3);
+  await expect(card.getByRole("button",{name:/材质特写/})).toBeDisabled();
+  const missing=await context.request.get(origin+delivery+"/actions/"+first.actionId+"/image/detail",{headers});
+  expect(missing.status()).toBe(404);
+  await card.getByRole("checkbox",{name:"主图"}).check();
+  await card.getByRole("checkbox",{name:"卖点说明"}).check();
+  const firstDownload=page.waitForEvent("download");
+  await card.getByRole("button",{name:/下载所选/}).click();
+  const zip=await firstDownload;
+  expect(zip.suggestedFilename()).toBe(galleryArchiveName);
+  expect(readZIP(readFileSync((await zip.path())!))).toEqual(first.manifest.entries.filter(e=>e.slot!=="scene")
+    .map(e=>[galleryFilename(e.slot),e.sha256]));
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath("gallery-storyboard-partial-"+width+".png")});
+
+  expect((await context.request.post(endpoint+"/__storyboard-ready/"+conversation,{headers:auth})).status()).toBe(204);
+  await card.getByRole("button",{name:"检查图片"}).click();
+  await card.getByRole("button",{name:"核对新就绪图片"}).click();
+  await card.getByRole("button",{name:"预览已就绪图片"}).click();
+  await expect(card.getByText("已核对 4 / 4 张")).toBeVisible();
+  await card.getByRole("button",{name:"只保存已就绪图片"}).click();
+  await expect(card.getByText("已保存 · 第 2 版 · 不完整 · 未上架")).toBeVisible();
+  expect(writes).toHaveLength(2);
+  const second=await record(writes[1]);
+  expect(second).toMatchObject({parentActionId:first.actionId,storyboardApproval:{missing:["specifications"]}});
+  expect(second.manifest.entries).toHaveLength(4);
+  for(const entry of first.manifest.entries)expect(second.manifest.entries).toContainEqual(entry);
+    expect((await record(first.actionId)).manifest).toEqual(first.manifest);
+
+  expect((await context.request.post(endpoint+"/__storyboard-mode/off",{headers:auth})).status()).toBe(204);
+  try{
+   await card.getByRole("button",{name:"检查图片"}).click();
+   const take=await context.request.get(origin+delivery,{headers});
+   expect(take.status()).toBe(200);
+   expect(await take.json()).toEqual({receipt:second});
+   await expect(card.getByRole("button",{name:"下载这张"})).toBeEnabled();
+   await expect(card.getByRole("button",{name:"修改文案"})).toHaveCount(0);
+   await expect(card.getByRole("button",{name:"核对新就绪图片"})).toHaveCount(0);
+   const previous=await context.request.get(origin+delivery+"/actions/"+first.actionId+"/image/main",{headers});
+   expect(previous.status()).toBe(200);
+   expect(hash(await previous.body())).toEqual(first.manifest.entries[0].sha256);
+   const attempt=await context.request.post(origin+delivery+"/storyboard-confirm",{
+     headers:{...headers,Origin:origin,"Idempotency-Key":second.actionId,"Content-Type":"application/json"},
+     data:{actionId:second.actionId,basisDigest:second.basisDigest,parentActionId:first.actionId,slots:second.slots,
+       storyboardApproval:("storyboardApproval" in second)?second.storyboardApproval:undefined}});
+   expect(attempt.status()).toBe(404);
+  }finally{
+   await context.request.post(endpoint+"/__storyboard-mode/on",{headers:auth});
+  }
  });
 }

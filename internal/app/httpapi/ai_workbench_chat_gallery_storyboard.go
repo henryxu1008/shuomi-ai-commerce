@@ -36,6 +36,7 @@ type savedStoryboard struct {
 	Family     imageagent.GalleryStoryboardFamily `json:"family"`
 	Digest     string                             `json:"digest"`
 	Slots      []savedStoryboardSlot              `json:"slots"`
+	identity   string
 	generation []imageagent.ImageSetSlotOriginal
 }
 
@@ -99,7 +100,7 @@ func buildSavedStoryboard(card workstore.OwnDraftCard, source collection.Source,
 	if err != nil {
 		return nil, err
 	}
-	view := &savedStoryboard{Policy: imageagent.GalleryStoryboardVersion, Digest: plan.Digest, Family: plan.Family, generation: plan.GenerationShots()}
+	view := &savedStoryboard{Policy: imageagent.GalleryStoryboardVersion, Digest: plan.Digest, Family: plan.Family, identity: plan.Identity, generation: plan.GenerationShots()}
 	for _, slot := range plan.Slots {
 		projected := savedStoryboardSlot{Role: slot.Role, Action: slot.Action, Reason: slot.Reason,
 			Title: slot.SuggestedTitle, Facts: slot.Facts, original: slot.Original, crop: slot.Crop}
@@ -188,7 +189,7 @@ func galleryStoryboardFacts(attrs []catalog.Attribute) []imageagent.GalleryStory
 }
 
 func galleryStoryboardBasis(src asset.GallerySource, story *savedStoryboard, own, candidates map[string]*asset.GalleryInput) asset.GalleryBasis {
-	basis := asset.GalleryBasis{Source: src, StoryboardDigest: story.Digest}
+	basis := asset.GalleryBasis{Source: src, StoryboardDigest: story.Digest, StoryboardIdentity: story.identity}
 	for _, shot := range story.Slots {
 		slot := asset.GalleryBasisSlot{Role: shot.Role, LayoutTitle: shot.Title, Facts: shot.Facts}
 		if original := own[shot.Image]; original != nil && shot.original != nil &&

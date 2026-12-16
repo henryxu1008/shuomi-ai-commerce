@@ -70,7 +70,7 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 		writeChatGalleryError(c, asset.ErrGalleryInput)
 		return
 	}
-	if action == "chat-gallery-confirm" || action == "chat-gallery-recover" || action == "chat-gallery-preview" || action == "chat-gallery-image" || action == "chat-gallery-zip" || action == "chat-gallery-overview" {
+	if action == "chat-gallery-confirm" || action == "chat-gallery-storyboard-confirm" || action == "chat-gallery-recover" || action == "chat-gallery-preview" || action == "chat-gallery-image" || action == "chat-gallery-zip" || action == "chat-gallery-overview" {
 		done, err := a.chatGalleryCapacity.Acquire(ctx, 1)
 		if err != nil {
 			writeChatGalleryError(c, err)
@@ -92,13 +92,22 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 		if readErr == nil {
 			overview["receipt"] = g.GalleryReceipt
 		}
-		if basisErr == nil {
+		// Turning off new writes preserves the receipt for already-saved packs
+		// without presenting a storyboard basis as the legacy review mode.
+		if basisErr == nil && (b.StoryboardIdentity == "" || a.galleryStoryboardEnabled) {
 			slots := make([]gin.H, 0, len(b.Slots))
 			for _, slot := range b.Slots {
 				slots = append(slots, gin.H{"role": slot.Role, "available": slot.Input != nil, "facts": slot.Facts})
 			}
-			overview["basis"] = gin.H{"digest": b.Digest(), "slots": slots}
+			projection := gin.H{"digest": b.Digest(), "slots": slots}
+			if b.StoryboardIdentity != "" {
+				projection["storyboardIdentity"] = b.StoryboardIdentity
+			}
+			overview["basis"] = projection
 		} else if readErr != nil {
+			if basisErr == nil {
+				basisErr = asset.ErrGalleryNotFound
+			}
 			writeChatGalleryError(c, basisErr)
 			return
 		}
@@ -133,6 +142,23 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 			return
 		}
 		g, err := svc.Confirm(ctx, s, in)
+		if err != nil {
+			writeChatGalleryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, g.GalleryReceipt)
+	case "chat-gallery-storyboard-confirm":
+		if !a.galleryStoryboardEnabled {
+			writeChatGalleryError(c, asset.ErrGalleryNotFound)
+			return
+		}
+		var in asset.GalleryStoryboardConfirmRequest
+		key, err := workbenchKey(c)
+		if err != nil || workbenchJSONLimit(c, &in, 16<<10) != nil || key != in.ActionID {
+			writeChatGalleryError(c, asset.ErrGalleryInput)
+			return
+		}
+		g, err := svc.ConfirmStoryboard(ctx, s, in)
 		if err != nil {
 			writeChatGalleryError(c, err)
 			return

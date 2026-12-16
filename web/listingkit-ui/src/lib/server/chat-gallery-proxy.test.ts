@@ -49,6 +49,20 @@ describe("Chat gallery proxy - scoped delivery only",()=>{
     expect(accepted.sourceMutation).toBe(true);
     expect(accepted.expectedStoreId).toBe(key);
   });
+  it("requires explicit missing roles on its own storyboard save action",async()=>{
+    const body={basisDigest:h,actionId:key,slots:["main","benefits"].map(role=>({role,copy:{title:""},digest:h})),
+      storyboardApproval:{mode:"product-gallery-storyboard-archive-v1",identity:h,missing:["scene","detail","specifications"]}};
+    expect(await req(["confirm"],"POST","",body,{"Idempotency-Key":key})).toBeInstanceOf(Response);
+    expect(await req(["storyboard-confirm"],"POST","",body,{"Idempotency-Key":uuid("5")})).toBeInstanceOf(Response);
+    const wrong={...body,storyboardApproval:{...body.storyboardApproval,missing:["detail","scene","specifications"]}};
+    expect(await req(["storyboard-confirm"],"POST","",wrong,{"Idempotency-Key":key})).toBeInstanceOf(Response);
+    const valid=await req(["storyboard-confirm"],"POST","",body,{"Idempotency-Key":key});
+    expect(valid).not.toBeInstanceOf(Response);
+    if(valid instanceof Response)throw new Error(await valid.text());
+    expect(valid.sourceMutation).toBe(true);
+    expect(valid.expectedStoreId).toBe(key);
+    expect(valid.responseContract).toBe("ai-chat-gallery-storyboard-confirm");
+  });
   it("recovers only the existing action at the same key with no input replacement",async()=>{
     const original=await req(["actions",key,"recover"],"POST","",undefined,{"Idempotency-Key":key});
     expect(original).not.toBeInstanceOf(Response);

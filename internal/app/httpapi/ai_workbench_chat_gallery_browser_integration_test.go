@@ -37,6 +37,7 @@ import (
 )
 
 type galleryBridgeProofs struct {
+	mu               *sync.RWMutex
 	products         map[asset.GalleryScope]galleryBridgeProduct
 	removeImageWrite *atomic.Bool
 }
@@ -46,12 +47,16 @@ type galleryBridgeProduct struct {
 }
 
 func (g galleryBridgeProofs) ResolveGallerySources(_ context.Context, s asset.GalleryScope) (asset.GalleryBasis, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
 	if p, ok := g.products[s]; ok {
 		return p.basis, nil
 	}
 	return asset.GalleryBasis{}, asset.ErrGalleryNotFound
 }
 func (g galleryBridgeProofs) AuthorizeGalleryHistory(_ context.Context, s asset.GallerySource) error {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
 	if p, ok := g.products[s.Scope]; ok && p.basis.Source == s {
 		return nil
 	}
@@ -71,6 +76,8 @@ func (p galleryBridgeProofs) AuthorizeGalleryRecovery(ctx context.Context, s ass
 }
 
 func (g galleryBridgeProofs) ReadGalleryMaterial(_ context.Context, s asset.GallerySource, in asset.GalleryInput) ([]byte, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
 	p, ok := g.products[s.Scope]
 	if !ok || p.basis.Source != s {
 		return nil, asset.ErrGalleryNotFound
@@ -181,12 +188,17 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 	id := func(r string) string {
 		return fmt.Sprintf("%s-%s-4%s-8%s-%s", strings.Repeat(r, 8), strings.Repeat(r, 4), strings.Repeat(r, 3), strings.Repeat(r, 3), strings.Repeat(r, 12))
 	}
-	proofs := galleryBridgeProofs{products: map[asset.GalleryScope]galleryBridgeProduct{}, removeImageWrite: &atomic.Bool{}}
-	for _, pair := range [][2]string{{"2", "3"}, {"6", "7"}} {
+	proofs := galleryBridgeProofs{mu: &sync.RWMutex{}, products: map[asset.GalleryScope]galleryBridgeProduct{}, removeImageWrite: &atomic.Bool{}}
+	for _, pair := range [][2]string{{"2", "3"}, {"6", "7"}, {"a", "b"}, {"c", "d"}} {
 		scope := asset.GalleryScope{TenantID: "org", ActorID: "user", MemberID: "member", ConversationID: id(pair[0]), MessageID: id(pair[1])}
 		src := asset.GallerySource{Scope: scope, ProductKey: "synthetic-camel-slippers", ItemID: id("1"), ContextKind: asset.ImageDeliveryCollectionSource,
 			ContextID: id("1"), PublicationID: id("8"), Version: 1}
 		p := galleryBridgeProduct{basis: asset.GalleryBasis{Source: src}, raw: map[string][]byte{}}
+		story := pair[0] == "a" || pair[0] == "c"
+		if story {
+			p.basis.StoryboardIdentity = strings.Repeat("e", 64)
+			p.basis.StoryboardDigest = strings.Repeat("f", 64)
+		}
 		for _, role := range asset.GalleryRoles() {
 			raw := galleryBridgeRaw(t, role)
 			name := string(role)
@@ -196,14 +208,35 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 			if role == asset.GallerySpecs {
 				slot.Facts = []asset.GalleryFact{{Label: "Color", Value: "Camel"}, {Label: "Material", Value: "Textile"}}
 			}
+			if story && (role == asset.GalleryDetail || role == asset.GallerySpecs) {
+				slot.Input, slot.Facts = nil, nil
+			}
 			p.basis.Slots = append(p.basis.Slots, slot)
 		}
 		proofs.products[scope] = p
 	}
 	objects := &galleryBridgeObjects{publish: map[string][]byte{}}
 	service := asset.GalleryDelivery{Proofs: proofs, Records: repo, Objects: objects}
-	app := &aiWorkbenchApplication{chatGallery: &service, chatGalleryCapacity: func(context.Context, int64) (func(), error) { return func() {}, nil }}
+	app := &aiWorkbenchApplication{chatGallery: &service, galleryStoryboardEnabled: true, chatGalleryCapacity: func(context.Context, int64) (func(), error) { return func() {}, nil }}
+	appReadOnly := &aiWorkbenchApplication{chatGallery: &service, chatGalleryCapacity: app.chatGalleryCapacity}
+	var storyboardOff atomic.Bool
 	router := gin.New()
+	router.POST("/__storyboard-mode/:mode", func(c *gin.Context) {
+		if c.GetHeader("Authorization") != "Bearer synthetic-offline-only" {
+			c.Status(403)
+			return
+		}
+		switch c.Param("mode") {
+		case "off":
+			storyboardOff.Store(true)
+		case "on":
+			storyboardOff.Store(false)
+		default:
+			c.Status(400)
+			return
+		}
+		c.Status(204)
+	})
 	stop := make(chan struct{})
 	var stopOnce sync.Once
 	router.GET("/health", func(c *gin.Context) { c.String(200, "isolated-gallery") })
@@ -233,6 +266,27 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 		objects.mu.Unlock()
 		c.Status(204)
 	})
+	router.POST("/__storyboard-ready/:conversation", func(c *gin.Context) {
+		if c.GetHeader("Authorization") != "Bearer synthetic-offline-only" {
+			c.Status(403)
+			return
+		}
+		proofs.mu.Lock()
+		defer proofs.mu.Unlock()
+		for scope, p := range proofs.products {
+			if scope.ConversationID != c.Param("conversation") || p.basis.StoryboardIdentity == "" {
+				continue
+			}
+			p.basis.Slots = slices.Clone(p.basis.Slots)
+			raw := p.raw[string(asset.GalleryDetail)]
+			sum := sha256.Sum256(raw)
+			p.basis.Slots[3].Input = &asset.GalleryInput{OriginalID: string(asset.GalleryDetail), SHA256: hex.EncodeToString(sum[:])}
+			proofs.products[scope] = p
+			c.Status(204)
+			return
+		}
+		c.Status(404)
+	})
 	router.POST("/__done", func(c *gin.Context) {
 		if c.GetHeader("Authorization") != "Bearer synthetic-offline-only" {
 			c.Status(403)
@@ -246,6 +300,7 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 		{"GET", "/actions/:action_id", "status"},
 		{"POST", "/preview", "preview"},
 		{"POST", "/confirm", "confirm"},
+		{"POST", "/storyboard-confirm", "storyboard-confirm"},
 		{"POST", "/actions/:action_id/recover", "recover"},
 		{"GET", "/actions/:action_id/image/:slot", "image"},
 		{"GET", "/actions/:action_id/zip", "zip"},
@@ -255,7 +310,11 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 				c.JSON(http.StatusForbidden, gin.H{"code": "FORBIDDEN"})
 				return
 			}
-			app.productGallery(c, authidentity.WithAuthenticatedIdentity(c.Request.Context(), wireIdentity), wireScope, "chat-gallery-"+route.action)
+			handler := app
+			if storyboardOff.Load() {
+				handler = appReadOnly
+			}
+			handler.productGallery(c, authidentity.WithAuthenticatedIdentity(c.Request.Context(), wireIdentity), wireScope, "chat-gallery-"+route.action)
 		})
 	}
 	port := os.Getenv("SHUOMI_CHAT_GALLERY_HTTP_PORT")

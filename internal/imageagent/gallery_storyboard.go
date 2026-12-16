@@ -105,9 +105,9 @@ type GalleryStoryboardSlot struct {
 }
 
 type GalleryStoryboard struct {
-	Digest, DetailFocus string
-	Family              GalleryStoryboardFamily
-	Slots               []GalleryStoryboardSlot
+	Identity, Digest, DetailFocus string
+	Family                        GalleryStoryboardFamily
+	Slots                         []GalleryStoryboardSlot
 }
 
 func (p GalleryStoryboard) GenerationShots() []ImageSetSlotOriginal {
@@ -212,6 +212,22 @@ func BuildGalleryStoryboard(in GalleryStoryboardInput) (GalleryStoryboard, error
 		}
 		plan.Slots = append(plan.Slots, slot)
 	}
+	// Identity is stable for the same original SKU, message and contract.
+	// Accepted candidate bytes and source completeness belong to the Basis,
+	// which can change while this identity remains authorized.
+	identity, err := json.Marshal(struct {
+		Version, Layout, Product, Publication, SKU, Target string
+		Scope                                              asset.GalleryScope
+		VersionNumber                                      uint64
+		Family                                             GalleryStoryboardFamily
+		Roles                                              []asset.GalleryRole
+	}{GalleryStoryboardVersion, asset.GalleryRendererVersion, in.ProductKey, in.PublicationID, in.SKU, in.Target,
+		in.Scope, in.ProductVersion, plan.Family, asset.GalleryRoles()})
+	if err != nil {
+		return GalleryStoryboard{}, err
+	}
+	scopeDigest := sha256.Sum256(identity)
+	plan.Identity = hex.EncodeToString(scopeDigest[:])
 	raw, err := json.Marshal(struct {
 		Version string
 		Subject GalleryStoryboardInput

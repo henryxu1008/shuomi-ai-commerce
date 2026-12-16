@@ -435,6 +435,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
         if(path.length===7 && method==="POST") {
           if(path[6]==="preview")return "chat-gallery-preview";
           if(path[6]==="confirm")return "chat-gallery-confirm";
+          if(path[6]==="storyboard-confirm")return "chat-gallery-storyboard-confirm";
         }
         if(path[6]!=="actions" || !isAcquisitionUUID(path[7]??""))return null;
         if(method==="POST"&&path.length===9&&path[8]==="recover")return "chat-gallery-recover";
