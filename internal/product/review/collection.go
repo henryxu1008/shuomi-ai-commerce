@@ -27,6 +27,8 @@ func (r PageRequest) Validate() error {
 }
 
 type CollectionItem struct {
+	restoration      *Restoration
+	Restoration      bool
 	Execution        *ExecutionProvenance
 	ContentSelection reviewproposal.ContentSelection
 	ID               string
@@ -64,13 +66,13 @@ func (s *Service) List(ctx context.Context, request PageRequest) (Page, error) {
 	}
 	if request.Cursor != nil {
 		anchor, e := s.store.Read(ctx, scope, request.Cursor.ID)
-		if e != nil || s.authorizeWorkbench(ctx, anchor.Execution) != nil {
+		if e != nil || s.authorizeCopy(ctx, anchor.Execution, anchor.Restoration) != nil {
 			return Page{}, ErrInvalid
 		}
 	}
 	kept := page.Items[:0]
 	for _, item := range page.Items {
-		if s.authorizeWorkbench(ctx, item.Execution) != nil {
+		if s.authorizeCopy(ctx, item.Execution, item.restoration) != nil {
 			continue
 		}
 		kept = append(kept, item)
@@ -96,7 +98,7 @@ func CollectionItemForPersistence(record Record) (CollectionItem, error) {
 	if record.State != "pending" && record.State != "accepted" {
 		return CollectionItem{}, ErrUnavailable
 	}
-	item := CollectionItem{ID: record.ID, Execution: record.Execution, ProductKey: record.Input.ProductKey, BaseVersion: record.Input.BaseVersion, Revision: record.Revision, State: record.State}
+	item := CollectionItem{restoration: record.Restoration, Restoration: record.Restoration != nil, ID: record.ID, Execution: accessExecution(record.Execution, record.Restoration), ProductKey: record.Input.ProductKey, BaseVersion: record.Input.BaseVersion, Revision: record.Revision, State: record.State}
 	if record.Content != nil {
 		item.ContentSelection = record.Content.Selection
 	}
@@ -107,6 +109,9 @@ func CollectionItemForPersistence(record Record) (CollectionItem, error) {
 }
 
 func ValidateCollectionItem(item CollectionItem) error {
+	if item.Restoration && (item.restoration == nil || item.Execution == nil || *item.Execution != item.restoration.Origin || !item.ContentSelection.Valid() || item.ContentSelection.SEOKeywords) {
+		return ErrUnavailable
+	}
 	if !item.ContentSelection.Absent() && !item.ContentSelection.Valid() {
 		return ErrUnavailable
 	}

@@ -10,15 +10,19 @@ import (
 // MessageListingSelection is constructed from current, authorized owner facts.
 // It keeps only the selected business identities and the version of the item.
 type MessageListingSelection struct {
-	ItemID         string `json:"itemId"`
-	ItemVersion    uint64 `json:"itemVersion,string"`
-	StoreID        string `json:"storeId"`
-	StoreVersion   uint64 `json:"storeVersion,string"`
-	SourceID       string `json:"sourceId,omitempty"`
-	DraftReceiptID string `json:"draftReceiptId,omitempty"`
-	TaskID         string `json:"taskId,omitempty"`
-	ProposalID     string `json:"proposalId,omitempty"`
-	ProposalDigest string `json:"proposalDigest,omitempty"`
+	StoppedPlanID       string `json:"stoppedPlanId,omitempty"`
+	StoppedPlanRevision int64  `json:"stoppedPlanRevision,omitempty"`
+	StoppedPlanHash     string `json:"stoppedPlanHash,omitempty"`
+	RecheckedApplyID    string `json:"recheckedApplyId,omitempty"`
+	ItemID              string `json:"itemId"`
+	ItemVersion         uint64 `json:"itemVersion,string"`
+	StoreID             string `json:"storeId"`
+	StoreVersion        uint64 `json:"storeVersion,string"`
+	SourceID            string `json:"sourceId,omitempty"`
+	DraftReceiptID      string `json:"draftReceiptId,omitempty"`
+	TaskID              string `json:"taskId,omitempty"`
+	ProposalID          string `json:"proposalId,omitempty"`
+	ProposalDigest      string `json:"proposalDigest,omitempty"`
 }
 
 func (s MessageListingSelection) Valid() bool {
@@ -26,6 +30,13 @@ func (s MessageListingSelection) Valid() bool {
 		return false
 	}
 	if s.SourceID != "" && !listingUUID(s.SourceID) || s.DraftReceiptID != "" && (s.SourceID == "" || !listingUUID(s.DraftReceiptID)) {
+		return false
+	}
+	if s.StoppedPlanID != "" {
+		return listingUUID(s.StoppedPlanID) && s.StoppedPlanRevision > 0 && validListingFingerprint(s.StoppedPlanHash) &&
+			listingUUID(s.RecheckedApplyID) && s.SourceID != "" && s.DraftReceiptID == "" && s.TaskID == "" && s.ProposalID == "" && s.ProposalDigest == ""
+	}
+	if s.StoppedPlanRevision != 0 || s.StoppedPlanHash != "" || s.RecheckedApplyID != "" {
 		return false
 	}
 	if s.ProposalID == "" {

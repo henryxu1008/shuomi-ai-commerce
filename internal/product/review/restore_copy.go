@@ -1,0 +1,260 @@
+package review
+
+import (
+	"context"
+	"reflect"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+)
+
+// CopySource identifies an immutable applied Review, never a replacement
+// execution. The client can name the source but cannot supply a value.
+type CopySource struct {
+	History            []CopyReference `json:"history,omitempty"`
+	Generated          *CopyReference  `json:"generated,omitempty"`
+	ConversationID     string          `json:"conversation_id"`
+	AssistantMessageID string          `json:"assistant_message_id"`
+	TaskID             string          `json:"task_id"`
+	ProposalID         string          `json:"proposal_id"`
+	Revision           uint64          `json:"revision,string"`
+	ProductVersion     uint64          `json:"product_version,string"`
+	PublicationID      string          `json:"publication_id"`
+	Targets            CopyTargets     `json:"targets"`
+}
+
+type Restoration struct {
+	OtherOrigins []ExecutionProvenance `json:",omitempty"`
+	Source       CopySource
+	Origin       ExecutionProvenance
+}
+
+func (s CopySource) Valid() bool {
+	_, ok := s.assignments()
+	return ok && validID(s.ConversationID) && validID(s.AssistantMessageID) && validID(s.TaskID) && validID(s.ProposalID) && s.Revision > 0 && s.ProductVersion > 0 && ValidKey(s.PublicationID) && s.Targets.Valid()
+}
+
+func (r *Restoration) valid(id, owner string, in CreateInput, selection reviewproposal.ContentSelection) bool {
+	p, e := r.Source, &r.Origin
+	return p.Valid() && p.ProposalID != id && p.ProductVersion == in.BaseVersion && e.Valid() && e.Scope.ActorID == owner && e.WorkbenchContextRef.Valid() && e.SkillVersionRef.Absent() &&
+		e.Binding.ContextKind == "own_product" && e.Binding.TargetPlatform == "product" && e.Binding.ProductKey == in.ProductKey && e.Binding.PublicationID != p.PublicationID &&
+		p.validOrigins(*e, r.OtherOrigins) && selection == p.Targets.selection(e.ContentSelection.TargetLanguage, selection.SellingPointsCount) && selection.Valid() && (!selection.SellingPoints || selection.SellingPointsCount > 0)
+}
+
+func accessExecution(exec *ExecutionProvenance, restore *Restoration) *ExecutionProvenance {
+	if restore != nil {
+		return &restore.Origin
+	}
+	return exec
+}
+
+func (p CopySource) matches(r Record, a Scope) bool {
+	return r.ID == p.ProposalID && r.Org == a.Org && r.Owner == a.Actor && r.State == "applied" && r.Content != nil && r.Revision == p.Revision &&
+		r.Receipt != nil && r.Receipt.Actor == a.Actor && r.Receipt.ProposalID == p.ProposalID && r.Receipt.Revision == p.Revision && r.Receipt.ProductVersion == p.ProductVersion && r.Receipt.PublicationID == p.PublicationID &&
+		r.Execution != nil && r.Restoration == nil && r.Execution.Binding.ContextKind == "own_product" && r.Execution.WorkbenchContextRef.Valid() && r.Execution.SkillVersionRef.Absent() &&
+		!r.Content.Selection.SEOKeywords
+}
+
+// CopyTargets restricts a human edit. It never grants a model permission to
+// generate a combination of fields with individual point constraints.
+type CopyTargets struct {
+	Title       bool  `json:"title,omitempty"`
+	Description bool  `json:"description,omitempty"`
+	Positions   []int `json:"positions,omitempty"`
+}
+
+func (t CopyTargets) Valid() bool {
+	if len(t.Positions) == 0 && (t.Positions != nil || !t.Title && !t.Description) {
+		return false
+	}
+	last := 0
+	for _, pos := range t.Positions {
+		if pos <= last || pos > 10 {
+			return false
+		}
+		last = pos
+	}
+	return true
+}
+
+func (t CopyTargets) allowed(s reviewproposal.ContentSelection) bool {
+	if !s.Valid() || !t.Valid() || s.SEOKeywords || t.Title && !s.Title || t.Description && !s.Description || len(t.Positions) > 0 && !s.SellingPoints {
+		return false
+	}
+	return s.SellingPointPosition == 0 || len(t.Positions) == 1 && t.Positions[0] == s.SellingPointPosition
+}
+
+func (t CopyTargets) selection(language string, count int) reviewproposal.ContentSelection {
+	s := reviewproposal.ContentSelection{TargetLanguage: language, Title: t.Title, Description: t.Description}
+	if len(t.Positions) > 0 {
+		s.SellingPoints = true
+		s.SellingPointsCount = count
+		if !s.Title && !s.Description && len(t.Positions) == 1 {
+			s.SellingPointPosition = t.Positions[0]
+		}
+	}
+	return s
+}
+
+func (t CopyTargets) preserves(base, values []ContentValue) bool {
+	if !t.Valid() || len(base) != len(values) {
+		return false
+	}
+	for i, v := range values {
+		if base[i].Field != v.Field || base[i].Value == v.Value {
+			return false
+		}
+		if v.Field != "selling_points" {
+			continue
+		}
+		before, err := contentArray(base[i].Value)
+		if err != nil || !ValidRevisionPoints(before, len(before)) {
+			return false
+		}
+		after, err := contentArray(v.Value)
+		if err != nil || !ValidRevisionPoints(after, len(before)) {
+			return false
+		}
+		changed := 0
+		for j, old := range before {
+			if old == after[j] {
+				continue
+			}
+			if changed >= len(t.Positions) || t.Positions[changed] != j+1 {
+				return false
+			}
+			changed++
+		}
+		if changed != len(t.Positions) {
+			return false
+		}
+	}
+	return true
+}
+
+type pointHeadLocker interface {
+	LockCurrentProduct(context.Context, catalog.SnapshotIdentity, string) (catalog.PublishedSnapshot, error)
+}
+
+func checkPointHead(ctx context.Context, tx Tx, org string, in CreateInput, pub string) error {
+	lock, ok := tx.(pointHeadLocker)
+	if !ok {
+		return ErrUnavailable
+	}
+	id := catalog.SnapshotIdentity{TenantID: org, ProductKey: in.ProductKey}
+	head, err := lock.LockCurrentProduct(ctx, id, pub)
+	if err != nil {
+		return err
+	}
+	if head.Identity != id || head.Version != in.BaseVersion || head.PublicationID != pub {
+		return ErrConflict
+	}
+	return nil
+}
+
+// RestoreCopy creates a human-only proposal. An already committed operation
+// can still be identified when its publication is no longer current.
+func (s *Service) RestoreCopy(ctx context.Context, key string, src CopySource, current bool) (string, error) {
+	if !src.Valid() || !validID(key) {
+		return "", ErrInvalid
+	}
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	a, err := s.authorize(ctx, true, false)
+	if err != nil {
+		return "", err
+	}
+	ctx, err = s.sourceReader.AuthorizeRead(ctx)
+	if err != nil {
+		return "", mapSourceReadError(err)
+	}
+	op, err := operation(a, key, "restore_copy", src.ProposalID, src)
+	if err != nil {
+		return "", err
+	}
+	view, err := s.store.Run(ctx, op, func(tx Tx) (View, error) {
+		parent, err := tx.Load(src.ProposalID)
+		if err != nil {
+			return View{}, err
+		}
+		if !src.matches(parent, a) {
+			return View{}, ErrConflict
+		}
+		if err = s.authorizeWorkbench(ctx, parent.Execution); err != nil {
+			return View{}, err
+		}
+		proof, err := s.resolveRecordExecutionPolicy(ctx, parent)
+		if err != nil {
+			return View{}, err
+		}
+		inputs, origins, err := s.copyInputs(ctx, tx, src, parent)
+		if err != nil {
+			return View{}, err
+		}
+		if err = s.checkCopyPolicies(ctx, proof, inputs); err != nil {
+			return View{}, err
+		}
+		if v, found, e := tx.Replay(); e != nil || found {
+			if e != nil {
+				return View{}, e
+			}
+			if v.Restoration == nil || !reflect.DeepEqual(v.Restoration.Source, src) || !reflect.DeepEqual(origins, v.Restoration.OtherOrigins) || v.Restoration.Origin != *parent.Execution || v.Owner != a.Actor {
+				return View{}, ErrConflict
+			}
+			return v, nil
+		}
+		if proof.Mode == agent.ModeReadOnly {
+			return View{}, ErrForbidden
+		}
+		if !current {
+			return View{}, ErrConflict
+		}
+		input := CreateInput{ProductKey: parent.Input.ProductKey, BaseVersion: src.ProductVersion}
+		if err = checkPointHead(ctx, tx, a.Org, input, src.PublicationID); err != nil {
+			return View{}, err
+		}
+		base, source, err := s.source(ctx, tx.Reader(), tx.SourceReader(), a, input, appliedLookup(tx))
+		if err != nil {
+			return View{}, err
+		}
+		if base.PublicationID != src.PublicationID {
+			return View{}, ErrConflict
+		}
+		before, err := snapshotContentValues(base.Snapshot, src.Targets.selection(parent.Content.Selection.TargetLanguage, len(base.Snapshot.SellingPoints)))
+		if err != nil {
+			return View{}, ErrConflict
+		}
+		sel, values, err := src.compose(parent, inputs, before)
+		if err != nil {
+			return View{}, err
+		}
+		evidence, err := reviewproposal.CanonicalEvidenceID(source)
+		if err != nil {
+			return View{}, err
+		}
+		candidate := reviewproposal.Candidate{Changes: contentChanges(values)}
+		for i := range candidate.Changes {
+			candidate.Changes[i].EvidenceIDs = []string{evidence}
+		}
+		proposal, err := validateContentProposal(ctx, base.Snapshot, source, sel, candidate)
+		if err != nil || !proposal.Validation.Valid {
+			return View{}, ErrConflict
+		}
+		payload, err := contentPayload(base.Snapshot, sel, proposal)
+		if err != nil {
+			return View{}, err
+		}
+		child := Record{Org: a.Org, Owner: a.Actor, ID: uuid.NewString(), Input: input, BasePublicationID: src.PublicationID, Policy: reviewproposal.ContentPolicyVersion, State: "pending", Revision: 1, Original: proposal, Content: payload, Restoration: &Restoration{Source: src, Origin: *parent.Execution, OtherOrigins: origins}}
+		if err = tx.Save(child); err != nil {
+			return View{}, err
+		}
+		v := child.View()
+		return v, tx.Complete(v)
+	})
+	if err != nil {
+		return "", err
+	}
+	return view.ID, nil
+}

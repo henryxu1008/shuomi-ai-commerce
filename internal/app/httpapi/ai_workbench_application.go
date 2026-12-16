@@ -35,6 +35,10 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
+	PlainReplyOrganizationID string
+
+	intakeProposal          *isolatedIntakeProposal
+	OwnProductAnalysis      *aiworkbench.OwnProductAnalysis
 	listingReferences       bool
 	ChatImages              *ChatImageStorage
 	Search                  *websearch.Service
@@ -66,7 +70,10 @@ type AIWorkbenchDependencies struct {
 }
 
 type aiWorkbenchApplication struct {
+	plainReplyOrganizationID string
+
 	imageRuntime           *fullImageApplication
+	proposals              *chatProposalService
 	ownIntake              *collection.Service
 	listingReferences      bool
 	messageListings        *messageListingDependencies
@@ -105,6 +112,13 @@ type workbenchPlanner struct {
 
 type workbenchPlannerScopeGate struct{}
 
+func workbenchModelPurpose(work aiworkbench.WorkScope) string {
+	if work.TaskSelection == nil {
+		return ""
+	}
+	return agentconfig.ContentPurpose(work.TaskSelection.Parameters)
+}
+
 type titleGatedPlanningText struct {
 	executor           *governed.Executor
 	selectTitleProfile func(context.Context, string) (aicapability.ModelProfile, error)
@@ -116,13 +130,12 @@ func (t *titleGatedPlanningText) Generate(ctx context.Context, input aicapabilit
 		return governed.TextOutput{}, governed.ErrNotDispatched
 	}
 	return t.executor.GenerateWithGate(ctx, input, quote, validate, func(gateCtx context.Context) (func(), error) {
-		if _, err := t.selectTitleProfile(gateCtx, input.OrganizationID); err != nil {
-			return nil, governed.ErrNotDispatched
-		}
 		if gate, ok := gateCtx.Value(workbenchPlannerScopeGate{}).(func(context.Context) error); ok {
 			if err := gate(gateCtx); err != nil {
 				return nil, err
 			}
+		} else if _, err := t.selectTitleProfile(gateCtx, input.OrganizationID); err != nil {
+			return nil, governed.ErrNotDispatched
 		}
 		return nil, nil
 	})
@@ -296,7 +309,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	planner := &workbenchPlanner{agent: a, routes: resolver, text: executor, model: einoplanner.Planner{Text: &titleGatedPlanningText{
 		executor: executor, selectTitleProfile: a.selectTitleProfile,
 	}}}
-	app := &aiWorkbenchApplication{search: cfg.Search, chatTurnsEnabled: cfg.ChatTurnsEnabled, store: store, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
+	app := &aiWorkbenchApplication{search: cfg.Search, plainReplyOrganizationID: cfg.PlainReplyOrganizationID, chatTurnsEnabled: cfg.ChatTurnsEnabled, store: store, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
 	app.chatImages = cfg.ChatImages
 	app.dailyReportsEnabled = cfg.StoreDailyReports
 	app.resolver, app.authorizer = cfg.resolver, cfg.authorizer
@@ -343,6 +356,9 @@ func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	if c.BusinessScope != nil && c.BusinessScope.TrialQuoteOnly {
 		return nil, aiworkbench.ErrProposalStale
+	}
+	if input.PlainReply != "" {
+		return p.admitPlainReply(ctx, scope, c, input)
 	}
 	if input.TextSkill != nil {
 		return p.admitTextSkill(ctx, scope, c, input)
@@ -401,8 +417,13 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	nativeTitle := formalTitle || p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
-	nativeDescription := (p.agent.config.nativeDescription != nil || p.agent.platformTextDescriptionSelected(scope.OrganizationID)) && input.NativeDescriptionRequest() && !projectStep &&
+	nativeDescriptionRoute := p.agent.nativeDescriptionSelected(scope.OrganizationID) && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
+	nativeDescription := nativeDescriptionRoute && input.NativeDescriptionRequest()
+	ownDescription := !projectStep && einoplanner.IsGeneralScopeWithoutStore(frozen) && input.OwnDescriptionSelection(&frozen.Scope)
+	if ownDescription && nativeDescriptionRoute && input.RecentProductHistory != nil {
+		return nil, aiworkbench.ErrProposalStale
+	}
 	if !nativeTitle && !nativeDescription && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
 	}
@@ -468,7 +489,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	if p.agent.selectTitleProfile == nil {
 		return unavailable()
 	}
-	executionProfile, err := p.agent.selectTitleProfile(ctx, scope.OrganizationID)
+	executionProfile, err := p.agent.selectedProfile(ctx, scope.OrganizationID, workbenchModelPurpose(input.WorkScope()))
 	if err != nil {
 		return unavailable()
 	}
@@ -612,7 +633,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			}
 		}
 		dynamicBudget, err = p.dynamicPlanningBudget(ctx, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID,
-			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile)
+			ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}, route, executionProfile, workbenchModelPurpose(input.WorkScope()))
 		dynamicBudget.StrictProductPlanning = strictProductPlanning
 		if pointsUnavailable(err) {
 			return nil, err
@@ -659,7 +680,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts || sharedSellingPoints ||
 			profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work))
 	}
-	productTaskContext := sharedSellingPoints || profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work)
+	ownTitle := frozen != nil && input.PlannedOwnTitle(&frozen.Scope) && einoplanner.IsGeneralScopeWithoutStore(frozen)
+	productTaskContext := ownTitle || ownDescription || sharedSellingPoints || profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work)
 	if input.RecentProductHistory != nil && !productTaskContext {
 		return nil, aiworkbench.ErrProposalStale
 	}
@@ -686,7 +708,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	var generationBudget aicapability.TextBudgetRequest
 	if productTaskContext && dynamicBudget.Capacity.UsesEstimate() {
-		contentCapacity, err := p.agent.dynamicContentCapacity(ctx, identity.TenantID, executionProfile)
+		contentCapacity, err := p.agent.dynamicContentCapacity(ctx, identity.TenantID, executionProfile, workbenchModelPurpose(work))
 		if err != nil {
 			return nil, err
 		}
@@ -736,7 +758,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		}
 		return err
 	}
-	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
+	prepare := func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrInvalid
 		}
@@ -745,12 +767,22 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
 			History: history, Profile: profile, Budget: dynamicBudget, TaskBudget: taskBudget, FrozenScope: frozen, ProductContext: productContext,
 			RequireFullHistory: productTaskContext}
+		var start uint64
+		if ownTitle || ownDescription {
+			if len(history) == 0 {
+				return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
+			}
+			request = request.WithOwnFieldHistory(history)
+			start = request.HistoryStartSequence
+		}
 		prepared, err := einoplanner.Prepare(request)
 		if err == nil && productTaskContext {
 			err = checkGeneration(history)
 		}
-		var start uint64
-		if productTaskContext && (input.RecentProductHistory != nil || errors.Is(err, aicapability.ErrTextInputLimit)) {
+		if ownDescription && input.RecentProductHistory != nil && !errors.Is(err, aicapability.ErrTextInputLimit) {
+			return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
+		}
+		if productTaskContext && !ownTitle && (input.RecentProductHistory != nil || errors.Is(err, aicapability.ErrTextInputLimit)) {
 			recent, first, recentErr := einoplanner.PrepareRecentProductHistory(request, checkGeneration)
 			if recentErr != nil {
 				return aiworkbench.PreparedPlan{}, recentErr
@@ -762,6 +794,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			}
 			if *input.RecentProductHistory != window {
 				return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
+			}
+			if ownDescription {
+				request = request.WithOwnFieldHistory(history[first-history[0].Sequence:])
 			}
 			prepared, start, err = recent, first, nil
 		}
@@ -791,8 +826,14 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
 		}
 		return aiworkbench.PreparedPlan{HistoryStartSequence: start, ProductTaskContext: productTaskContext, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
-			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: frozen}, nil
-	}, nil
+			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: request.FrozenScope}, nil
+	}
+	if ownDescription {
+		return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
+			return aiworkbench.PreparedPlan{MemberID: identity.EffectiveMemberID, PrepareOwnDescription: prepare}, nil
+		}, nil
+	}
+	return prepare, nil
 }
 
 func sameWorkbenchTextRoute(planning, execution aicapability.ModelProfile) bool {
@@ -855,6 +896,9 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if trial, err := p.workbench.isContentVerificationSuccessor(ctx, command.Scope, command.ConversationID); err != nil || trial {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
+	if command.WorkScope.PlainReply != "" {
+		return p.replyPlain(ctx, command, history, modelSnapshot)
+	}
 	if p.agent.isFormalTitleSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
 		p.agent.isPlatformTextDescriptionSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
 		p.agent.isPlatformTextSellingPointsSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
@@ -906,7 +950,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		}
 		ctx = bound
 	}
-	if _, err := p.agent.selectTitleProfile(ctx, command.Scope.OrganizationID); err != nil {
+	if _, err := p.agent.selectedProfile(ctx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope)); err != nil {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	frozen := command.FrozenScope
@@ -996,7 +1040,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			if err := priorGate(gateCtx); err != nil {
 				return err
 			}
-			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+			execution, err := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope))
 			if err != nil || !sameMiniTextAllocationRoute(profile, execution) {
 				return governed.ErrNotDispatched
 			}
@@ -1040,7 +1084,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 			if err := p.checkStrictProductPlanningDispatch(gateCtx, command, modelSnapshot); err != nil {
 				return err
 			}
-			execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+			execution, err := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope))
 			if err != nil {
 				return err
 			}
@@ -1091,7 +1135,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 				return governed.ErrNotDispatched
 			}
 			if recentHistory || planning.SellingPointsCount {
-				execution, err := p.agent.selectTitleProfile(gateCtx, command.Scope.OrganizationID)
+				execution, err := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope))
 				if err != nil || scopedWorkbenchContentProfile(execution, managed, selected,
 					agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion).PromptVersion != agentconfig.BailianProjectSellingPointsNonThinkingPromptVersion {
 					return governed.ErrNotDispatched
@@ -1120,9 +1164,15 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	}
 	callCtx, cancel := context.WithDeadline(ctx, command.Deadline)
 	defer cancel()
-	if scopeGate != nil {
-		callCtx = context.WithValue(callCtx, workbenchPlannerScopeGate{}, scopeGate)
-	}
+	callCtx = context.WithValue(callCtx, workbenchPlannerScopeGate{}, func(gateCtx context.Context) error {
+		if _, e := p.agent.selectedProfile(gateCtx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope)); e != nil {
+			return governed.ErrNotDispatched
+		}
+		if scopeGate != nil {
+			return scopeGate(gateCtx)
+		}
+		return nil
+	})
 	decision, err := p.model.Decide(callCtx, prepared)
 	if err != nil {
 		return aiworkbench.PlanTerminal{}, err
@@ -1176,7 +1226,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	if configuration.Activation != "ENABLED" {
 		return aiworkbench.ExecutionProposal{}, agentconfig.ErrNotEnabled
 	}
-	baseProfile, err := p.agent.selectTitleProfile(ctx, i.TenantID)
+	baseProfile, err := p.agent.selectedProfile(ctx, i.TenantID, workbenchModelPurpose(c.WorkScope))
 	if err != nil {
 		return aiworkbench.ExecutionProposal{}, err
 	}
@@ -1209,6 +1259,9 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		sellingPrompt := agentconfig.BailianProjectSellingPointsPromptForCount(sellingPointsCount)
 		profile = scopedWorkbenchContentProfile(profile, projectStep, c.WorkScope, sellingPrompt)
 	}
+	if planningProfile.UsesProductPlanning() && !sameWorkbenchTextRoute(planningProfile, profile) {
+		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
+	}
 	if !sharedSellingPoints && sellingPointsCount != 0 && aicapability.BailianShortSellingPointsCount(profile.AdapterPolicyVersion) != sellingPointsCount {
 		return aiworkbench.ExecutionProposal{}, aiworkbench.ErrProposalStale
 	}
@@ -1221,7 +1274,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 	}
 	var contentCapacity aicapability.TextCapacityEvidence
 	if planned.Budget.Capacity != (aicapability.TextCapacityEvidence{}) {
-		contentCapacity, err = p.agent.dynamicContentCapacity(ctx, i.TenantID, profile)
+		contentCapacity, err = p.agent.dynamicContentCapacity(ctx, i.TenantID, profile, agentconfig.ContentPurpose(selection))
 		if err != nil {
 			return aiworkbench.ExecutionProposal{}, err
 		}
@@ -1353,6 +1406,9 @@ func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.Plann
 		if errors.Is(callErr, governed.ErrNotDispatched) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
 			return aiworkbench.PlanningFailedBeforeDispatch
 		}
+		if c.WorkScope.PlainReply != "" {
+			return aiworkbench.PlanningUnknown
+		}
 		// An authoritative absent fact permits re-claiming this same frozen
 		// invocation. The executor's atomic claim still elects one caller;
 		// the original deadline and final authorization gate still apply.
@@ -1391,6 +1447,9 @@ func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.Plann
 		fact.UsageKnown && fact.EstimatedCostKnown && fact.TotalTokens > 0 {
 		return aiworkbench.PlanningInvalidOutput
 	}
+	if c.WorkScope.PlainReply != "" {
+		return aiworkbench.PlanningUnknown
+	}
 	if err == nil && fact.Operation == operation &&
 		time.Now().Before(c.Deadline.Add(30*time.Second)) {
 		return aiworkbench.PlanningReadyToDispatch
@@ -1415,6 +1474,14 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
+		if command.FrozenScope.HasOwnFieldHistory() {
+			if !command.PlannedOwnField() || command.ScopeRef() != p.WorkbenchContextRef || command.ProposalID != p.ID {
+				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
+			if _, err := x.workbench.contentWorkbenchModelInput(ctx, command); err != nil {
+				return aiworkbench.PreparedTask{}, err
+			}
+		}
 		if command.DirectContentAccepted() {
 			field, err := x.workbench.store.ClaimedListingCopyProposal(ctx, p.Scope, p.WorkbenchContextRef, p.ID, p.Digest, key)
 			if err != nil {
@@ -1425,6 +1492,11 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 			}
 			if !command.MatchesDirectContentProposal(p) {
 				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
+			if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion || command.HasDirectCopyHistory() {
+				if _, err := x.workbench.contentWorkbenchModelInput(ctx, command); err != nil {
+					return aiworkbench.PreparedTask{}, err
+				}
 			}
 			return x.prepareTask(ctx, p, key, true, false)
 		}
@@ -1536,7 +1608,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 	}
 	if modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) {
-		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile)
+		current, capacityErr := a.dynamicContentCapacity(ctx, i.TenantID, profile, agentconfig.ContentPurpose(p.ContentSelection))
 		if scheduledExecutionContext(ctx) || capacityErr != nil || current != modelSnapshot.Capacity ||
 			modelSnapshot.AllocationVersion != aicapability.QualifiedTextAllocationV1 {
 			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
@@ -1558,6 +1630,9 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 		}
 		if parent.Version == aicapability.WorkbenchTaskBudgetVersion || aicapability.IsWorkbenchDirectContentBudget(parent.Version) {
 			budgetVersion = parent.Version
+		}
+		if parent.Profile.UsesProductPlanning() && !sameWorkbenchTextRoute(parent.Profile, profile) {
+			return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 		}
 		if parent.AllocationVersion == aicapability.MiniTextAllocationV1 {
 			if !sameMiniTextAllocationRoute(parent.Profile, profile) {
@@ -1632,7 +1707,7 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 			}
 		} else {
-			current, err := a.selectTitleProfile(ctx, i.TenantID)
+			current, err := a.selectedProfile(ctx, i.TenantID, agentconfig.ContentPurpose(p.ContentSelection))
 			if err != nil || scopedWorkbenchContentProfile(current, projectStep, aiworkbench.WorkScope{
 				TaskSelection: p.Selection(), TemplateID: p.TemplateID, KnowledgeBaseID: p.KnowledgeBaseID,
 			}, profile.PromptVersion) != profile {

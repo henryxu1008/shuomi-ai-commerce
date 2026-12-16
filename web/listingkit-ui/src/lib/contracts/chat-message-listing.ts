@@ -15,6 +15,9 @@ export const messageListingBind = z.strictObject({
   Boolean(value.taskId) === Boolean(value.proposalId) &&
     (!value.draftReceiptId || Boolean(value.sourceId) && !value.taskId));
 
+export const stoppedListingRecheckInput=z.strictObject({planId:collectionID, revision:z.number().int().min(1).max(Number.MAX_SAFE_INTEGER)});
+export const recheckedMainConfirmationInput=z.strictObject({digest:z.string().regex(/^[a-f0-9]{64}$/)});
+
 export const messageListingActions = {
   transfer: transferInputSchema.extend({itemIds: z.tuple([collectionID])}),
   target: shopifyTargetInputSchema,
@@ -37,6 +40,9 @@ export const messageListingView = z.discriminatedUnion("bound", [
   z.strictObject({
     bound: z.literal(true), stale: z.boolean().optional(), itemId: collectionID, storeId: collectionID, storeName: z.string().max(512).optional(),
     selectedProduct,
+    rechecked: z.boolean().optional(),
+    recheckedMainId: z.string().min(1).max(128).optional(),
+    recheckedMain: z.strictObject({url:z.string().url().max(2048),digest:z.string().regex(/^[a-f0-9]{64}$/)}).optional(),
     preparationId: collectionID.optional(), sourceId: collectionID.optional(), targetId: collectionID.optional(), planId: collectionID.optional(),
     targetStage: z.strictObject({key:collectionID,digest:z.string().regex(/^[a-f0-9]{64}$/),version:collectionVersion}).optional(),
     draftCanContinue: z.boolean().optional(),

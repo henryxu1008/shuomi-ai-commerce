@@ -583,7 +583,7 @@ func testOwnIntakeThroughOwners(t *testing.T, f *acquisitionHTTPFixture, parent 
 	})
 }
 
-func runOwnIntakeBrowser(t *testing.T, backend string) {
+func runOwnIntakeBrowser(t *testing.T, backend string, fixtureEnv ...string) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -597,10 +597,12 @@ func runOwnIntakeBrowser(t *testing.T, backend string) {
 	command := exec.CommandContext(ctx, "node", "node_modules/@playwright/test/cli.js", "test", "--config=playwright.own-intake.config.ts")
 	command.Dir = root
 	command.Env = append(os.Environ(),
+		"OWN_INTAKE_CHAT_ID=", "OWN_INTAKE_CHAT_STORE=",
 		"OWN_INTAKE_BROWSER_ORIGIN="+origin, "OWN_INTAKE_BROWSER_BACKEND="+backend, "LISTINGKIT_SERVICE_API_BASE="+backend+"/api/v1",
 		"AUTH_URL="+origin, "LISTINGKIT_PUBLIC_BASE_URL="+origin, "AUTH_SECRET=codex-own-intake-isolated-browser-only",
 		"ZITADEL_ISSUER_URL=https://own-intake-ui.invalid", "ZITADEL_CLIENT_ID=own-intake-fixture", "NEXT_TELEMETRY_DISABLED=1",
 		"LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED=true", "LISTINGKIT_AGENT_CONFIGURATION_ENABLED=true")
+	command.Env = append(command.Env, fixtureEnv...)
 	output, err := command.CombinedOutput()
 	t.Logf("%s", output)
 	require.NoError(t, err)

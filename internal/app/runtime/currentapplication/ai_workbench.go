@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	"net"
 	"slices"
@@ -18,6 +19,8 @@ import (
 // AIWorkbenchConfig uses the Product Agent's logical database with its own
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
+	PlainReplyOrganizationID   string                          `json:"plainReplyOrganizationId,omitempty"`
+	OwnProductAnalysis         *aiworkbench.OwnProductAnalysis `json:"ownProductAnalysis,omitempty"`
 	ChatImageTextPolicies      map[string]governed.RoutePolicy `json:"chatImageTextPolicies,omitempty"`
 	ChatImageStorage           *KnowledgeStorageConfig         `json:"chatImageStorage,omitempty"`
 	PublicWebSearch            bool                            `json:"publicWebSearch,omitempty"`
@@ -44,6 +47,14 @@ type AIWorkbenchConfig struct {
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
+	}
+	if trial := w.OwnProductAnalysis; trial != nil && (!trial.Valid() || !w.Enabled || !w.OwnProductIntakeEnabled || w.ConversationOnly ||
+		!w.ContentTasks || w.ChatImageStorage == nil || !cfg.StorageCapacity || cfg.SourceMedia == nil ||
+		cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || !cfg.ProductAgent.ContentOnly || !cfg.ProductAgent.ContentImageConfigurationOnly ||
+		cfg.ProductAgent.ContentTitleOnly || !cfg.channelManagementEnabled() ||
+		!slices.Equal(w.AllowedOrganizationIDs, []string{trial.Organization}) ||
+		!slices.Equal(cfg.ProductAgent.AllowedOrganizationIDs, []string{trial.Organization})) {
+		return errors.New("Chat product analysis requires private storage and the existing single-enterprise runtime")
 	}
 	if choice := w.StoreRouteChoice; choice != nil {
 		if !w.Enabled || w.ConversationOnly || cfg.ProductAgent == nil || !choice.Valid() ||
@@ -74,6 +85,9 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		if err := w.ChatImageStorage.validatePrivateEndpoint("Chat image storage"); err != nil {
 			return err
 		}
+	}
+	if org := w.PlainReplyOrganizationID; org != "" && (!w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.ModelRoutePricing == nil || !slices.Contains(w.AllowedOrganizationIDs, org) || w.PlanningTextPolicies[org].Profile.PromptVersion == "") {
+		return errors.New("ordinary Chat replies require an admitted organization with current model pricing")
 	}
 	if w.ChatTurnsEnabled && (!w.Enabled || w.ConversationOnly || cfg.ModelRoutePricing == nil) {
 		return errors.New("Chat turns require an enabled priced-model workbench")

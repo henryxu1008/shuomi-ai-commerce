@@ -105,7 +105,7 @@ func resolveImageSetInput(input imageagent.SlotExecutionInput, buildingResult bo
 	sources := make([]productimage.Asset, len(slot.SourceAssetIDs))
 	for i, id := range slot.SourceAssetIDs {
 		var managed imageagent.AuthorizedAsset
-		if buildingResult || slot.Recipe.Quote.UsesPlatformProductImageDefault() {
+		if buildingResult || slot.Recipe.Quote.UsesPlatformProductImageDefault() || slot.Recipe.Quote.UsesOwnedFlare() && slot.Recipe.Quote.Valid() {
 			var err error
 			managed, err = imageagent.ResolveManagedImageSetOriginal(input, id)
 			if err != nil {

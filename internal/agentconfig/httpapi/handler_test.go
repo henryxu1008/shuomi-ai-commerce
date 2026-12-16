@@ -18,7 +18,7 @@ import (
 type catalogFixture struct{}
 
 func (catalogFixture) ReadCatalog(context.Context) ([]agentconfig.CatalogEntry, error) {
-	return []agentconfig.CatalogEntry{{Definition: commercetool.AgentDefinition{ID: "product.title.agent", Version: "v1.0.0"}, ParameterSchema: agentconfig.ParameterSchema}}, nil
+	return []agentconfig.CatalogEntry{{Definition: commercetool.AgentDefinition{ID: "product.title.agent", Version: "v1.0.0"}, ParameterSchema: agentconfig.ParameterSchema}, {Definition: commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: "v1.0.0"}, ParameterSchema: agentconfig.ImageParameterSchema}}, nil
 }
 
 type repoFixture struct {
@@ -125,4 +125,26 @@ func TestRequiredEvidenceReadinessControlsUseWithoutHidingRuns(t *testing.T) {
 		require.Equal(t, readiness == "AVAILABLE", entry["canUse"])
 		require.Equal(t, true, entry["canReadRuns"])
 	}
+}
+
+func TestHomeScenePresetRequiresConfigureAndOnlyAcceptsThePreset(t *testing.T) {
+	r := &repoFixture{}
+	headers := map[string]string{"Idempotency-Key": uuid.NewString()}
+	path := "/product.image.agent/templates"
+	valid := `{"preset":"home-scene-v1"}`
+	denied := harness(r, map[string]bool{authz.PermissionWorkbenchAgentUse: true})
+	require.Equal(t, 403, call(denied, "POST", path, valid, headers).Code)
+	router := harness(r, map[string]bool{authz.PermissionWorkbenchAgentConfigure: true})
+	for _, bad := range []string{`{"preset":"other"}`, `{"preset":"home-scene-v1","name":"replace"}`, `{"preset":"home-scene-v1","image":null}`} {
+		require.Equal(t, 400, call(router, "POST", path, bad, headers).Code)
+	}
+	require.Equal(t, 400, call(router, "POST", "/product.title.agent/templates", valid, headers).Code)
+	require.Zero(t, r.calls)
+	require.Equal(t, 200, call(router, "POST", path, valid, headers).Code)
+	require.Equal(t, 1, r.calls)
+	require.Equal(t, "product", r.command.Input.TargetPlatform)
+	require.NotNil(t, r.command.Input.Image)
+	require.Len(t, r.command.Input.Image.Carousel, 1)
+	require.Equal(t, "usage_scene", r.command.Input.Image.Carousel[0].Purpose)
+	require.Empty(t, r.command.Input.Image.Detail)
 }

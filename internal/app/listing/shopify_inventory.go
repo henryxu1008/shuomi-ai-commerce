@@ -11,7 +11,8 @@ import (
 
 type InventoryLocationChoice struct {
 	shopify.InventoryLocation
-	Hash string `json:"hash"`
+	Hash    string `json:"hash"`
+	Primary bool   `json:"-"`
 }
 type InitialStock struct {
 	SourceID string `json:"sourceId"`
@@ -23,7 +24,7 @@ func (s OfficialShopifyExecutionStore) ShopifyLocation(ctx context.Context, scop
 	if id == "" {
 		return shopify.InventoryLocation{}, record.ErrInvalid
 	}
-	options, err := s.Access.ShopifyLocations(ctx, shopifyProductSubject(scope, purpose), merchant, id)
+	options, _, err := s.Access.ShopifyLocations(ctx, shopifyProductSubject(scope, purpose), merchant, id)
 	if err != nil || len(options) != 1 || options[0].ID != id {
 		return shopify.InventoryLocation{}, record.ErrNotReady
 	}
@@ -31,13 +32,13 @@ func (s OfficialShopifyExecutionStore) ShopifyLocation(ctx context.Context, scop
 }
 
 func (s OfficialTargetMerchantStore) ShopifyLocationOptions(ctx context.Context, scope collection.Scope, merchant storecenter.ProductMerchantBinding) ([]InventoryLocationChoice, error) {
-	options, err := s.Access.ShopifyLocations(ctx, shopifyProductSubject(scope, storecenter.ProductPurposeListingTarget), merchant, "")
+	options, primary, err := s.Access.ShopifyLocations(ctx, shopifyProductSubject(scope, storecenter.ProductPurposeListingTarget), merchant, "")
 	if err != nil {
 		return nil, record.ErrNotReady
 	}
 	result := make([]InventoryLocationChoice, 0, len(options))
 	for _, v := range options {
-		result = append(result, InventoryLocationChoice{v, v.Hash()})
+		result = append(result, InventoryLocationChoice{InventoryLocation: v, Hash: v.Hash(), Primary: v.ID == primary})
 	}
 	return result, nil
 }

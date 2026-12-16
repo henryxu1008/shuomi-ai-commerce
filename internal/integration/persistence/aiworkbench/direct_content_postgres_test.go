@@ -5,6 +5,7 @@ package aiworkbenchpersistence
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -115,6 +116,26 @@ func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{input.Content}, work.UserRequirements)
 
+	// The previously deployed direct-content check still admits other purposes,
+	// but cannot accept a title-history command until the explicit owner upgrade.
+	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.commands DROP CONSTRAINT ai_workbench_command_shape, ADD CONSTRAINT ai_workbench_command_shape "+directContentV1Shape).Error)
+	require.True(t, store.CanChatTurns(ctx))
+	require.True(t, store.CanPrepareDirectContent(ctx))
+	require.False(t, store.CanPrepareTitleHistory(ctx))
+	// The current intake-aware layout and its predecessor each have a matched
+	// pair of message constraints. Reject a partial install before changing commands.
+	const replaceKind = "ALTER TABLE ai_workbench.messages DROP CONSTRAINT messages_message_kind_check, ADD CONSTRAINT messages_message_kind_check "
+	require.NoError(t, db.Exec(replaceKind+oldIntakeKindCheck).Error)
+	require.False(t, store.CanChatTurns(ctx))
+	require.ErrorIs(t, InstallChatTurnSchema(ctx, db, role, target), aiworkbench.ErrUnavailable)
+	require.False(t, store.CanPrepareTitleHistory(ctx))
+	require.NoError(t, db.Exec(replaceKind+intakeKindCheck).Error)
+	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
+	require.True(t, store.CanPrepareTitleHistory(ctx))
+	updated = chatTurnConstraintOID(t, db, commandConstraint)
+	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
+	require.Equal(t, updated, chatTurnConstraintOID(t, db, commandConstraint))
+
 	afterLostResponse, replay, err := store.ReplayCommand(ctx, owner, chat.ID, key, input)
 	require.NoError(t, err)
 	require.True(t, replay)
@@ -183,4 +204,72 @@ func TestDirectContentReplyRollsBackAndReplaysOriginalProposal(t *testing.T) {
 
 	require.Error(t, db.Exec(`UPDATE ai_workbench.commands SET planner_invocation_id = ? WHERE idempotency_key = ?`,
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", key).Error)
+
+	t.Run("scoped copy revisions", func(t *testing.T) {
+		// The preceding V1 proposal is real, but was prepared without a
+		// history seal. It must still replay with only its original text.
+		check := func(c aiworkbench.PlanningCommand, want ...string) {
+			t.Helper()
+			h, stored, e := store.HistoryForCommand(ctx, owner, c.IdempotencyKey)
+			require.NoError(t, e)
+			work, e := stored.ProductTaskContext(h)
+			require.NoError(t, e)
+			require.Equal(t, want, work.UserRequirements)
+		}
+		appendCopy := func(text string) (aiworkbench.PlanningCommand, error) {
+			t.Helper()
+			in := aiworkbench.MessageInput{Content: text, TaskSelection: &selection, RequestedSellingPointsCount: &count}
+			plan := func(h []aiworkbench.Message, id string) (aiworkbench.PreparedPlan, error) {
+				p, e := prepare(count)(h, id)
+				p.QuoteDirectCopy = func(window []aiworkbench.Message) ([]byte, error) {
+					require.NotEmpty(t, window)
+					require.Equal(t, text, window[len(window)-1].Content)
+					return p.DirectContent.Proposal.ExecutionModelProfile, nil
+				}
+				return p, e
+			}
+			c, _, e := store.AppendUser(ctx, owner, chat.ID, uuid.NewString(), in, plan)
+			return c, e
+		}
+		turn := func(text string) aiworkbench.PlanningCommand {
+			t.Helper()
+			c, e := appendCopy(text)
+			require.NoError(t, e)
+			require.True(t, c.HasDirectCopyHistory())
+			return c
+		}
+		one := turn("be concise")
+		check(one, "be concise")
+		two := turn("make the second point clearer")
+		check(two, "be concise", "make the second point clearer")
+		for _, m := range []struct{ id, original string }{{one.UserMessageID, "be concise"}, {one.AssistantMessageID, "Review proposal"}, {two.AssistantMessageID, "Review proposal"}} {
+			set := func(content string) {
+				require.NoError(t, db.Model(&messageRow{}).Where("id=?", m.id).Update("content", content).Error)
+			}
+			set("changed")
+			_, _, e := store.HistoryForCommand(ctx, owner, two.IdempotencyKey)
+			require.ErrorIs(t, e, aiworkbench.ErrUnavailable)
+			_, e = appendCopy("reject altered turn")
+			require.ErrorIs(t, e, aiworkbench.ErrUnavailable)
+			set(m.original)
+		}
+		selection.Parameters.Title = true
+		check(turn("add title"), "add title")
+		selection.Parameters.TargetLanguage = "ja-JP"
+		check(turn("Japanese"), "Japanese")
+		count = 2
+		check(turn("two points"), "two points")
+		selection.Subject.CatalogVersion = "2"
+		selection.Subject.PublicationID = "updated"
+		check(turn("new version"), "new version")
+		selection.Subject.ID = uuid.NewString()
+		check(turn("another product"), "another product")
+		check(two, "be concise", "make the second point clearer")
+		check(accepted, input.Content)
+		for range 8 {
+			turn(strings.Repeat("z", 8000))
+		}
+		_, e := appendCopy(strings.Repeat("z", 8000))
+		require.ErrorIs(t, e, agent.ErrContentInputLimit)
+	})
 }

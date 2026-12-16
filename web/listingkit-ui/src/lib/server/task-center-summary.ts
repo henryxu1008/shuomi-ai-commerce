@@ -5,7 +5,7 @@ import {aiResponseSchemas} from "@/lib/contracts/ai-workbench";
 import {catalogPageSchema} from "@/lib/contracts/agent-configuration";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
 import {parseProductTitleProposalList} from "@/lib/api/product-title-review";
-import {taskCenterSummarySchema,summarizeTaskRecords,type TaskCenterSummary} from "@/lib/contracts/task-center-summary";
+import {reviewInScope,taskCenterSummarySchema,summarizeTaskRecords,type TaskCenterSummary} from "@/lib/contracts/task-center-summary";
 import {canDiscoverNativeRuns,readNativeRunPage,type NativeRunRecord} from "@/components/workbench/ai-workbench/native-run-records";
 import {buildWorkbenchBrowserResponse,buildWorkbenchUpstreamRequest} from "./workbench-proxy";
 import {proxyAgentConfiguration} from "./agent-configuration-proxy";
@@ -51,14 +51,14 @@ export async function collectTaskSummary(request:Request,token:string,userId:str
   const enabled={tasks:deployed.tasks&&permissions.includes("workbench.task.read"),native:deployed.native&&canDiscoverNativeRuns(permissions),reviews:deployed.reviews&&permissions.includes("local_agent.write")};
   const tasks=enabled.tasks?await walk(async cursor=>{const q=new URLSearchParams(query);q.set("scopeKind",kind);q.set("limit","50");if(cursor)q.set("after",cursor);const page=aiResponseSchemas["task-list"].parse(await work(`tasks?${q}`));if(page.incomplete)throw Error("task coverage incomplete");return {items:page.tasks,next:page.next}}):[];
   const unscoped=kind==="all"||kind==="unrecorded";
-  const reviews=enabled.reviews&&unscoped?await walk(async cursor=>{budget();const q=new URLSearchParams({view:"actionable",limit:"100"});if(cursor)q.set("cursor",cursor);const response=await proxyProductTitleReview(child(`/api/product/text-proposals?${q}`),token,{forwarded:false});const page=parseProductTitleProposalList(await readJSON(response));if(!page)throw Error("invalid review page");return {items:page.items,next:page.next_cursor??""}}):[];
+  const reviews=enabled.reviews&&(unscoped||kind==="general")?await walk(async cursor=>{budget();const q=new URLSearchParams({view:"actionable",limit:"100"});if(cursor)q.set("cursor",cursor);const response=await proxyProductTitleReview(child(`/api/product/text-proposals?${q}`),token,{forwarded:false});const page=parseProductTitleProposalList(await readJSON(response));if(!page)throw Error("invalid review page");return {items:page.items,next:page.next_cursor??""}}):[];
   const runs:NativeRunRecord[]=[];
   if(enabled.native&&unscoped){
    const entries=await walk(async cursor=>{const page=await config(null,`market?pageSize=100${cursor?`&cursor=${encodeURIComponent(cursor)}`:""}`,catalogPageSchema);return {items:page.items,next:page.nextCursor}});
    const readable=Array.from(new Map(entries.filter(e=>e.canReadRuns&&e.parameterSchema!=="market-research-config-v1").map(e=>[e.agent.agentId,e])).values());
    for(let i=0;i<readable.length;i+=4){const batch=await Promise.all(readable.slice(i,i+4).map(entry=>walk(async cursor=>{const page=await readNativeRunPage({userId,organizationId:org},entry,cursor,request.signal,config);return {items:page.items,next:page.nextCursor}})));runs.push(...batch.flat())}
   }
-  const summary=summarizeTaskRecords(tasks,reviews,runs);
+  const summary=summarizeTaskRecords(tasks,reviews.filter(review=>reviewInScope(review,kind)),runs);
   if(signature(before)!==signature(await context()))return failed("changed");
   const result:TaskCenterSummary={status:"complete",...summary,capturedAt:new Date().toISOString(),reasons:[]};
   return json(taskCenterSummarySchema.parse(result));

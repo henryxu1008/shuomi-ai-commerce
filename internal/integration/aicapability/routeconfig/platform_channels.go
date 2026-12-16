@@ -49,16 +49,23 @@ type PlatformChannels struct {
 }
 
 type PlatformChannelView struct {
-	Connection         credential.ManagedConnection `json:"connection"`
-	Publication        *d.PlatformChannel           `json:"publication,omitempty"`
-	Revision           string                       `json:"revision"`
-	VerifiedTextModels []string                     `json:"verifiedTextModels,omitempty"`
+	Connection              credential.ManagedConnection `json:"connection"`
+	Publication             *d.PlatformChannel           `json:"publication,omitempty"`
+	Revision                string                       `json:"revision"`
+	SellingPointsAvailable  []string                     `json:"sellingPointsAvailable,omitempty"`
+	SellingPointsConfigured []string                     `json:"sellingPointsConfigured,omitempty"`
+	PlanningAvailable       []string                     `json:"planningAvailable,omitempty"`
+	PlanningConfigured      []string                     `json:"planningConfigured,omitempty"`
+	VerifiedTextModels      []string                     `json:"verifiedTextModels,omitempty"`
 }
 
 type PlatformPublishInput struct {
-	ExpectedRevision string                    `json:"expectedRevision"`
-	Channel          d.PlatformChannel         `json:"channel"`
-	TextModel        *d.PlatformTextModelInput `json:"textModel,omitempty"`
+	ExpectedRevision           string                    `json:"expectedRevision"`
+	Channel                    d.PlatformChannel         `json:"channel"`
+	ModelAction                string                    `json:"modelAction,omitempty"`
+	ExpectedConnectionRevision int64                     `json:"expectedConnectionRevision,string,omitempty"`
+	CapabilityProfile          string                    `json:"capabilityProfile,omitempty"`
+	TextModel                  *d.PlatformTextModelInput `json:"textModel,omitempty"`
 }
 
 func (s *PlatformChannels) read(ctx context.Context, connection string) (d.PlatformChannel, string, error) {
@@ -115,6 +122,14 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 		publication, rev, err := s.read(ctx, row.ConnectionID)
 		if err == nil {
 			v.Publication, v.Revision = &publication, rev
+			for _, model := range publication.TextModels {
+				if model.ProjectSellingPointsContract != "" {
+					v.SellingPointsConfigured = append(v.SellingPointsConfigured, model.Model)
+				}
+				if model.ProductPlanningContract != "" {
+					v.PlanningConfigured = append(v.PlanningConfigured, model.Model)
+				}
+			}
 			if len(publication.TextModels) > 0 && row.Registration != nil && row.Enabled && row.KeyPresent {
 				meta, err := s.Catalog.Managed.Metadata.Metadata(ctx, credential.PlatformOwner, row.ConnectionID)
 				if err != nil {
@@ -123,7 +138,17 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 				for _, model := range publication.TextModels {
 					evidence, ok := s.textModelEvidence(ctx, row.Registration.Template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID)
 					if ok && (model.ProductPlanningContract == "" || model.ProductPlanningContract == evidence.ProductPlanningContract) {
-						v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
+						planning := evidence.supportsProfile("product-planning")
+						selling := evidence.supportsProfile("project-selling-points") && (row.Registration.Template != credential.BailianResponsesTemplate || evidence.verifiedShortTaskPriceVersion != "")
+						if (model.ProductPlanningContract == "" || planning) && (model.ProjectSellingPointsContract == "" || selling) {
+							v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
+						}
+						if selling {
+							v.SellingPointsAvailable = append(v.SellingPointsAvailable, model.Model)
+						}
+						if planning {
+							v.PlanningAvailable = append(v.PlanningAvailable, model.Model)
+						}
 					}
 				}
 			}
@@ -136,6 +161,25 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 }
 
 func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input PlatformPublishInput) (d.Revision, error) {
+	if input.ModelAction != "" || input.CapabilityProfile != "" || input.ExpectedConnectionRevision != 0 {
+		return d.Revision{}, d.ErrInvalid
+	}
+	return s.publish(ctx, actor, key, input, nil)
+}
+
+// PublishModel adds a draft or applies a verified capability without editing prices or organization grants.
+func (s *PlatformChannels) PublishModel(ctx context.Context, actor, key string, input PlatformPublishInput, authorize func(context.Context) bool) (d.Revision, error) {
+	if authorize == nil || !authorize(ctx) {
+		return d.Revision{}, ErrModelQueryForbidden
+	}
+	if input.ExpectedConnectionRevision <= 0 || input.TextModel == nil || input.TextModel.PriceID != "" || len(input.TextModel.Organizations) > 0 ||
+		input.ModelAction != "register" && input.ModelAction != "configure" || input.ModelAction == "configure" && input.CapabilityProfile != "product-planning" && input.CapabilityProfile != "project-selling-points" {
+		return d.Revision{}, d.ErrInvalid
+	}
+	return s.publish(ctx, actor, key, input, authorize)
+}
+
+func (s *PlatformChannels) publish(ctx context.Context, actor, key string, input PlatformPublishInput, authorize func(context.Context) bool) (d.Revision, error) {
 	release := input.Channel
 	if release.Validate(release.ConnectionID) != nil || len(release.TextModels) != 0 ||
 		input.TextModel != nil && (input.TextModel.Validate() != nil || release.PriceID != "" || len(release.Organizations) != 0) || !d.ValidFact(actor, 128) || !d.ValidFact(key, 128) || !d.ValidFact(input.ExpectedRevision, 128) {
@@ -150,7 +194,16 @@ func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input
 	}
 	digest := sha256.Sum256(ident)
 	scope := d.PlatformChannelScope(release.ConnectionID)
-	return s.Writer.Publish(ctx, d.Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: hex.EncodeToString(digest[:]), Input: d.Input{ExpectedRevision: input.ExpectedRevision}},
+	var check func(context.Context) error
+	if authorize != nil {
+		check = func(ctx context.Context) error {
+			if !authorize(ctx) {
+				return ErrModelQueryForbidden
+			}
+			return nil
+		}
+	}
+	return s.Writer.Publish(ctx, d.Command{Scope: scope, ActorID: actor, Key: key, AuthorizeWrite: check, Fingerprint: hex.EncodeToString(digest[:]), Input: d.Input{ExpectedRevision: input.ExpectedRevision}},
 		func(tx d.CredentialReader, revision string) (d.Payload, error) {
 			locker, ok := tx.(interface {
 				LockPlatformSelection(context.Context, string) error
@@ -164,6 +217,21 @@ func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input
 			registration, err := s.Catalog.Managed.Registrations.Registration(ctx, credential.PlatformOwner, release.ConnectionID)
 			if err != nil {
 				return d.Payload{}, d.ErrNotFound
+			}
+			if authorize != nil {
+				if !authorize(ctx) {
+					return d.Payload{}, ErrModelQueryForbidden
+				}
+				if !isPlatformResponsesTemplate(registration.Template) || input.ModelAction == "register" && input.CapabilityProfile != registration.Template {
+					return d.Payload{}, d.ErrInvalid
+				}
+				meta, err := s.Catalog.Managed.Metadata.Metadata(ctx, credential.PlatformOwner, release.ConnectionID)
+				if err != nil {
+					return d.Payload{}, d.ErrUnavailable
+				}
+				if meta.OrganizationID != credential.PlatformOwner || meta.ConnectionID != release.ConnectionID || !registration.Matches(meta) || !meta.Enabled || !meta.KeyPresent || meta.Revision != input.ExpectedConnectionRevision {
+					return d.Payload{}, d.ErrConflict
+				}
 			}
 			if registration.Template == credential.PlatformGRSaiImageTemplate {
 				return d.Payload{}, d.ErrInvalid
@@ -248,7 +316,7 @@ func (s *PlatformChannels) admitted(ctx context.Context, org string, ref d.Model
 				hidden.reason = "PLATFORM_BINDING_REPLACED"
 				return hidden, nil
 			}
-			return s.resolveTextModelForScope(ctx, org, p.ConnectionID, model, optionalScope, false)
+			return s.resolveTextModelForScope(ctx, org, p.ConnectionID, model, optionalScope)
 		}
 		return hidden, nil
 	}

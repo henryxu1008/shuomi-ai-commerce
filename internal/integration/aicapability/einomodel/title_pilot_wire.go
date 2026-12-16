@@ -1,6 +1,11 @@
 package einomodel
 
-import "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+import (
+	"encoding/json"
+	"slices"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+)
 
 const (
 	TitlePilotOpenAIAdapterPolicy  = "openai-title-pilot-v1"
@@ -12,7 +17,7 @@ const (
 )
 
 func validTitlePilotWire(raw []byte, modelID string) bool {
-	return validBoundedOpenAITextWire(raw, modelID, TitlePilotCompletionTokens)
+	return validBoundedOpenAITextWire(raw, modelID, TitlePilotCompletionTokens, "", nil)
 }
 
 type boundedOpenAITextControls struct {
@@ -31,15 +36,22 @@ func (body boundedOpenAITextControls) valid(modelID string, maximumOutputTokens 
 		body.Store != nil && !*body.Store && (body.Stream == nil || !*body.Stream)
 }
 
-func validBoundedOpenAITextWire(raw []byte, modelID string, maximumOutputTokens int) bool {
+func validBoundedOpenAITextWire(raw []byte, modelID string, maximumOutputTokens int, expectedFormat string, plain []aicapability.PlainReplyMessage) bool {
 	var body struct {
+		ResponseFormat json.RawMessage `json:"response_format"`
 		boundedOpenAITextControls
-		Messages []struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		} `json:"messages"`
+		Messages []aicapability.PlainReplyMessage `json:"messages"`
 	}
-	return decodeClosedSingleImageJSON(raw, &body) && body.valid(modelID, maximumOutputTokens) &&
-		len(body.Messages) == 2 && body.Messages[0].Role == "system" && body.Messages[0].Content != "" &&
+	if !decodeClosedSingleImageJSON(raw, &body) || !body.valid(modelID, maximumOutputTokens) {
+		return false
+	}
+	// The strict format is the exact SDK encoding frozen at quote time.
+	if string(body.ResponseFormat) != expectedFormat {
+		return false
+	}
+	if plain != nil || expectedFormat == aicapability.PlainReplyFormat {
+		return len(plain) >= 2 && expectedFormat == aicapability.PlainReplyFormat && slices.Equal(body.Messages, plain)
+	}
+	return len(body.Messages) == 2 && body.Messages[0].Role == "system" && body.Messages[0].Content != "" &&
 		body.Messages[1].Role == "user" && body.Messages[1].Content != ""
 }

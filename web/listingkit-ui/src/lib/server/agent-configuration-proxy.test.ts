@@ -185,3 +185,15 @@ it("keeps uncertain mode writes unknown and rejects a mismatched subject respons
  const response=await proxyAgentConfiguration(req,"token","actor");
  expect((await response.json()).code).toBe("OUTCOME_UNKNOWN");
 });
+
+it("admits only the exact home preset on image template creation",async()=>{
+ const fetch=vi.fn().mockResolvedValueOnce(Response.json({commandId:key,operation:"create-template",agentId:"product.image.agent",templateId:key,revision:"1",version:"1",noop:true,committedAt:"2026-10-09T00:00:00Z"}));
+ vi.stubGlobal("fetch",fetch);
+ const body={preset:"home-scene-v1"},path="product.image.agent/templates";
+ for(const [target,value] of [[path,{...body,name:"other"}],[path,{preset:"other"}],["product.title.agent/templates",body],[path,body]] as const){
+  const r=request(target,"POST",value);r.headers.delete("If-Match");
+  expect((await proxyAgentConfiguration(r,"token","actor")).status).toBe(target===path&&value===body?200:400);
+ }
+ expect(fetch).toHaveBeenCalledTimes(1);
+ expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(body);
+});

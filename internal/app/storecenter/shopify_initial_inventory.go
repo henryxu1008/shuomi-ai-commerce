@@ -28,25 +28,26 @@ func (a *OfficialProductAccess) withInventory(ctx context.Context, subject store
 	return nil
 }
 
-func (a *OfficialProductAccess) ShopifyLocations(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, id string) ([]shopify.InventoryLocation, error) {
+func (a *OfficialProductAccess) ShopifyLocations(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, id string) ([]shopify.InventoryLocation, string, error) {
 	switch subject.Purpose {
 	case storecenter.ProductPurposeListingTarget:
 	case storecenter.ProductPurposeShopifyDraftWrite:
 		if id == "" {
-			return nil, ErrProductAccessChanged
+			return nil, "", ErrProductAccessChanged
 		}
 	default:
-		return nil, ErrProductAccessChanged
+		return nil, "", ErrProductAccessChanged
 	}
 	var result []shopify.InventoryLocation
+	var primary string
 	err := a.withInventory(ctx, subject, expected, func(c *wire.AdminClient, installation wire.Installation, token string) error {
 		var rows []wire.InventoryLocation
 		if id == "" {
-			list, err := c.InitialInventoryLocations(ctx, installation, token)
+			list, defaultID, err := c.InitialInventoryLocations(ctx, installation, token)
 			if err != nil {
 				return err
 			}
-			rows = list
+			rows, primary = list, defaultID
 		} else {
 			row, err := c.InitialInventoryLocation(ctx, installation, token, id)
 			if err != nil {
@@ -64,9 +65,9 @@ func (a *OfficialProductAccess) ShopifyLocations(ctx context.Context, subject st
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return result, nil
+	return result, primary, nil
 }
 
 func (a *OfficialProductAccess) VerifyInitialDraftWrite(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding, location shopify.InventoryLocation) (*ShopifyDraftWrite, error) {

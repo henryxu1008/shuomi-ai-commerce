@@ -11,6 +11,11 @@ import (
 )
 
 func (a *aiWorkbenchApplication) taskProjectionReader() aiworkbench.AuthorizedTaskProjectionReader {
+	return a.taskReaderWithReview(nil)
+}
+
+// Retain the authorized View only for this read, never on a shared task DTO.
+func (a *aiWorkbenchApplication) taskReaderWithReview(onRead func(review.View)) aiworkbench.AuthorizedTaskProjectionReader {
 	return aiworkbench.AuthorizedTaskProjectionReader{Now: time.Now, Authorize: func(ctx context.Context, scope aiworkbench.Scope) error {
 		i, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 		if !ok || i.TenantID != scope.OrganizationID || i.UserID != scope.ActorID || !time.Now().Before(i.TokenExpiresAt) {
@@ -30,6 +35,9 @@ func (a *aiWorkbenchApplication) taskProjectionReader() aiworkbench.AuthorizedTa
 		if errors.Is(e, review.ErrForbidden) {
 			m, f, e := a.agent.reviews.FindAgentTaskReviewMetadata(ctx, runID)
 			return aiworkbench.TaskReviewState{State: m.State, Revision: m.Revision, OccurredAt: m.OccurredAt}, f, e
+		}
+		if e == nil && found && onRead != nil {
+			onRead(r)
 		}
 		m := review.Record{State: r.State, Revision: r.Revision, History: r.History, Receipt: r.Receipt}.TaskStateMetadata()
 		return aiworkbench.TaskReviewState{State: m.State, ID: r.ID, Revision: m.Revision, OccurredAt: m.OccurredAt, PolicyAdoption: r.PolicyAdoption}, found, e

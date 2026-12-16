@@ -82,6 +82,9 @@ func insertReplyProposal(tx *gorm.DB, receipt commandRow, assistantID, id string
 
 func checkedMessageCommand(row commandRow) (aiworkbench.PlanningCommand, error) {
 	c := command(row)
+	if c.WorkScope.PlainReply != "" && !c.PlainReplyCommand() {
+		return aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+	}
 	if (c.WorkScope.DirectContentVersion != "" || row.PlannerInvocationID == nil) && !isDirectContentReceipt(row) {
 		return aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 	}

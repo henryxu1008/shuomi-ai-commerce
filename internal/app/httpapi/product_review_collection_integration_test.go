@@ -69,10 +69,11 @@ func TestProductReviewPostgresActionableCollectionScopePaginationAndState(t *tes
 	first := titleList(t, server.Client(), server.URL, titleBasePath+"?view=actionable&limit=2", "admin", "B", http.StatusOK)
 	require.Len(t, first.Items, 2)
 	require.NotNil(t, first.NextCursor)
+	require.Equal(t, int32(1), proposalQueries.Swap(0), "first page uses one bounded proposal query, independent of row count")
 	second := titleList(t, server.Client(), server.URL, titleBasePath+"?view=actionable&limit=2&cursor="+*first.NextCursor, "admin", "B", http.StatusOK)
 	require.Len(t, second.Items, 1)
 	require.Nil(t, second.NextCursor)
-	require.Equal(t, int32(2), proposalQueries.Load(), "one bounded proposal query per page; no per-item GET")
+	require.Equal(t, int32(2), proposalQueries.Swap(0), "next page re-authorizes its cursor anchor once, then reads the bounded page")
 
 	gotIDs := []string{first.Items[0].ProposalID, first.Items[1].ProposalID, second.Items[0].ProposalID}
 	wantIDs := []string{pending.ID, accepted.ID, edited.ID}
@@ -90,6 +91,7 @@ func TestProductReviewPostgresActionableCollectionScopePaginationAndState(t *tes
 		}
 	}
 	operatorPage := titleList(t, server.Client(), server.URL, titleBasePath+"?view=actionable&limit=100", "operator", "B", http.StatusOK)
+	require.Equal(t, int32(1), proposalQueries.Load(), "a larger cursor-free page still reads proposals once")
 	operatorIDs := []string{operatorPage.Items[0].ProposalID, operatorPage.Items[1].ProposalID}
 	sort.Strings(operatorIDs)
 	wantOperator := []string{pending.ID, edited.ID}

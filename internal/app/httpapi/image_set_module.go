@@ -56,6 +56,7 @@ func (m fullImageModule) Register(reg *kernelmodule.Registry) error {
 }
 
 type fullImagePrepareBody struct {
+	Gallery     *imageagent.GalleryStage            `json:"gallery,omitempty"`
 	PerSlot     *imageagent.ImageSetSlotReferences  `json:"perSlot,omitempty"`
 	ColorImages *imageagent.ColorImageSelection     `json:"colorImages,omitempty"`
 	ColorRework *imageagent.ColorImageReworkRequest `json:"colorRework,omitempty"`
@@ -204,6 +205,10 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 	a := m.application
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(c.Request.Context())
 	if !ok || identity.TenantID == "" || identity.TenantID != identity.EffectiveOrganizationID || identity.EffectiveMemberID == "" || identity.UserID == "" {
+		writeFullImageError(c, imageagent.ErrIdentityRequired, false)
+		return
+	}
+	if a != nil && a.restrictedOrganization != "" && a.restrictedOrganization != identity.TenantID {
 		writeFullImageError(c, imageagent.ErrIdentityRequired, false)
 		return
 	}
@@ -507,10 +512,22 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		input.ExpectedModeRevision = body.ExpectedModeRevision
 		input.ColorImages = body.ColorImages
 		input.PerSlot = body.PerSlot
+		input.Gallery = body.Gallery
 		input.ColorRework = body.ColorRework
 		prior, readErr := a.runs().GetPreparedImageSet(ctx, kind, contextID, keys[0])
 		releaseCapacity := func() {}
 		if errors.Is(readErr, imageagent.ErrRunNotFound) {
+			if input.Gallery != nil {
+				if action != "prepare" || kind != imageagent.ImageSourceListing || a.verifyChatGallery == nil || input.Target.Platform != "product" {
+					writeFullImageError(c, imageagent.ErrCommandBlocked, false)
+					return
+				}
+				src, e := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: input.Target, EffectiveCatalogVersion: version, DescribeOriginalSource: true})
+				if e != nil || !src.OwnProduct || src.Source.EffectiveVersion != version || !a.verifyChatGallery(ctx, exec, input.Gallery, src.Source) {
+					writeFullImageError(c, imageagent.ErrRevisionConflict, false)
+					return
+				}
+			}
 			releaseCapacity, err = a.capacity.Acquire(ctx, 1)
 			if err != nil {
 				writeFullImageError(c, err, false)
@@ -889,7 +906,17 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 			settled += slot.Closure.Points
 		}
 		var providerAccepted bool
-		if definition.Recipe != nil && definition.Recipe.Quote.UsesProviderUsage() {
+		var usage gin.H
+		if definition.Recipe != nil && definition.Recipe.Quote.UsesOwnedFlare() {
+			var err error
+			usage, err = a.ownedFlareObservation(ctx, p, definition, slot)
+			if err != nil {
+				return nil, err
+			}
+			if usage["imageReturned"] == true {
+				providerImageCount++
+			}
+		} else if definition.Recipe != nil && definition.Recipe.Quote.UsesProviderUsage() {
 			count, accepted, err := a.providerUsageSlotObservation(ctx, p, definition, slot)
 			if err != nil {
 				return nil, err
@@ -911,6 +938,9 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 				"Resolution": declared.Quote.Resolution, "Points": "0", "BillingMode": "usage_only", "ConfigurationVersion": declared.Quote.ConfigurationVersion}}
 		}
 		slotResponse := gin.H{"referencePriceVersion": referencePriceVersion, "slotId": definition.ID, "status": slot.Slot.Status, "attempt": slot.Attempt, "errorCode": slot.ErrorCode, "recipe": recipe, "candidates": candidates, "closure": slot.Closure}
+		if usage != nil {
+			slotResponse["openAIUsage"] = usage
+		}
 		if providerAccepted {
 			slotResponse["providerAccepted"] = true
 		}
@@ -1023,18 +1053,9 @@ func (a *fullImageApplication) providerUsageSlotObservation(ctx context.Context,
 	if attempt < 1 || a.generationFacts == nil {
 		return 0, false, nil
 	}
-	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(p.Run), PlanRevision: p.Plan.Revision, SlotID: definition.ID, Attempt: attempt}
-	fact, err := a.generationFacts.ReadGenerationFact(ctx, id)
-	if errors.Is(err, imageagent.ErrRunNotFound) {
-		return 0, false, nil
-	}
+	fact, err := a.readSlotUsage(ctx, p, definition, attempt)
 	if err != nil {
 		return 0, false, err
-	}
-	if fact.Validate() != nil || fact.Intent.Identity != id || fact.Intent.MemberID != p.Run.MemberID ||
-		fact.Intent.CatalogHash != p.AssetCatalog.Manifest.Hash || !definition.Recipe.Quote.MatchesGenerationIntent(fact.Intent) ||
-		fact.Intent.SourceDigest != imageagent.ImageSourceBundleDigest(definition.Recipe.References) {
-		return 0, false, imageagent.ErrRevisionConflict
 	}
 	accepted := showAccepted && fact.ProviderTask.ID != "" &&
 		(fact.State == imageagent.GenerationDispatchStarted || fact.State == imageagent.GenerationUnknown)
@@ -1123,4 +1144,50 @@ func writeFullImageError(c *gin.Context, err error, mutation bool) {
 			writeAcquisitionImageError(c, err)
 		}
 	}
+}
+
+func (a *fullImageApplication) readSlotUsage(ctx context.Context, p imageagent.RunProjection, definition imageagent.Slot, attempt int) (imageagent.GenerationFact, error) {
+	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(p.Run), PlanRevision: p.Plan.Revision, SlotID: definition.ID, Attempt: attempt}
+	fact, err := a.generationFacts.ReadGenerationFact(ctx, id)
+	if errors.Is(err, imageagent.ErrRunNotFound) {
+		return imageagent.GenerationFact{}, nil
+	}
+	if err != nil {
+		return imageagent.GenerationFact{}, err
+	}
+	if fact.Validate() != nil || fact.Intent.Identity != id || fact.Intent.MemberID != p.Run.MemberID ||
+		fact.Intent.CatalogHash != p.AssetCatalog.Manifest.Hash || !definition.Recipe.Quote.MatchesGenerationIntent(fact.Intent) ||
+		fact.Intent.SourceDigest != imageagent.ImageSourceBundleDigest(definition.Recipe.References) {
+		return imageagent.GenerationFact{}, imageagent.ErrRevisionConflict
+	}
+	return fact, nil
+}
+
+func (a *fullImageApplication) ownedFlareObservation(ctx context.Context, p imageagent.RunProjection, definition imageagent.Slot, slot imageagent.SlotProjection) (gin.H, error) {
+	attempt := slot.Attempt
+	if attempt == 0 && p.Run.Status == imageagent.RunStatusExecuting {
+		attempt = 1
+	}
+	if attempt < 1 || a.generationFacts == nil {
+		return nil, nil
+	}
+	fact, err := a.readSlotUsage(ctx, p, definition, attempt)
+	if err != nil {
+		return nil, err
+	}
+	if slot.Closure != nil && slot.Closure.Kind == "provider_usage" && (slot.Closure.ProviderUsageProofDigest != fact.TerminalProofDigest() || !fact.HasSuccessProof()) {
+		return nil, imageagent.ErrRevisionConflict
+	}
+	switch fact.State {
+	case imageagent.GenerationDispatchStarted, imageagent.GenerationUnknown:
+		return gin.H{"known": false}, nil
+	case imageagent.GenerationSucceeded:
+		s := fact.Success
+		out := gin.H{"known": true, "imageReturned": s.ProviderImageCount == 1, "input": s.InputTokens, "output": s.OutputTokens, "total": s.TotalTokens}
+		if s.RequestID != "" {
+			out["requestId"] = s.RequestID
+		}
+		return out, nil
+	}
+	return nil, nil
 }

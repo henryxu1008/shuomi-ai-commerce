@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -169,9 +171,7 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 }
 
 func (r QualifiedRoute) WorkbenchSkillEstimateReady(operation aicapability.Operation, now time.Time) bool {
-	return r.CredentialOwner == credential.PlatformOwner && r.Profile.SupportsWorkbenchSkillEstimate(operation) &&
-		r.TextCapacity.UsesEstimate() && r.TextCapacity.CurrentAt(now) && r.TextCapacity.MatchesProfile(r.Profile) &&
-		r.TextPurposeSpendLimits.MaximumCostMicros > 0
+	return r.CredentialOwner == credential.PlatformOwner && r.TextCapacity.AllowsWorkbenchSkillEstimate(r.Profile, operation, r.TextPurposeSpendLimits, now)
 }
 
 func (r QualifiedRoute) WorkbenchProjectPlanEstimateReady(now time.Time) bool {
@@ -224,6 +224,7 @@ func capabilityFor(operation aicapability.Operation) aicapability.Capability {
 // Credential/permission readers need finite identity, never the image buffer or
 // a mutable alias to the quote's content description.
 func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextInputIdentity {
+	input.PlainHistory = nil
 	input.ImageContent = nil
 	input.ImageContents = nil
 	input.Images = append([]aicapability.SingleImageInput(nil), input.Images...)
@@ -236,7 +237,11 @@ func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextIn
 
 func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuote, now time.Time) aicapability.InvocationRecord {
 	p := input.Profile
-	prompt := sha256.Sum256([]byte(input.System + "\x00" + input.Prompt))
+	promptBytes := []byte(input.System + "\x00" + input.Prompt)
+	if input.ChatPlainReply {
+		promptBytes, _ = json.Marshal(input.PlainMessages())
+	}
+	prompt := sha256.Sum256(promptBytes)
 	record := aicapability.InvocationRecord{
 		BillingMode:  p.BillingMode,
 		InvocationID: input.InvocationID, AgentRunID: input.AgentRunID, BusinessTaskID: input.BusinessTaskID,
@@ -311,6 +316,10 @@ func (e *Executor) GenerateWithGate(ctx context.Context, input aicapability.Text
 // before resource reservation. Both gates must be bounded and side-effect free.
 func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.TextInputIdentity, expected aicapability.TextQuote,
 	validate func(string) error, beforeReserve func(context.Context) error, beforeSend func(context.Context) (func(), error)) (TextOutput, error) {
+	intakeProposal := input.IntakeProposal()
+	if intakeProposal && (validate == nil || beforeSend == nil || e.BaseTransport == nil) {
+		return TextOutput{}, ErrNotDispatched
+	}
 	if input.Operation == aicapability.OperationProductImagePlanning && (validate == nil || beforeReserve == nil || beforeSend == nil) {
 		return TextOutput{}, ErrNotDispatched
 	}
@@ -325,7 +334,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, ErrNotDispatched
 	}
 	if len(input.Images) != 0 {
-		if !aicapability.ValidMultiImageInput(input.Operation, input.Images) || len(input.Images) != len(input.ImageContents) {
+		if !(aicapability.ValidMultiImageInput(input.Operation, input.Images) || input.IntakeProposal() && aicapability.ValidChatImages(input.Images)) || len(input.Images) != len(input.ImageContents) {
 			return TextOutput{}, ErrNotDispatched
 		}
 		input.Images = append([]aicapability.SingleImageInput(nil), input.Images...)
@@ -340,6 +349,15 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			}
 		}
 		input.ImageContents = contents
+	}
+	input.PlainHistory = slices.Clone(input.PlainHistory)
+	var proposalSchema string
+	if input.IntakeProposal() && input.Profile.PromptVersion == aicapability.IntakeProposalPromptV2 {
+		var err error
+		proposalSchema, err = input.IntakeResponseSchema()
+		if err != nil {
+			return TextOutput{}, ErrNotDispatched
+		}
 	}
 	quote, err := aicapability.QuoteText(input)
 	if err != nil || quote != expected || input.InvocationID == "" || ctx == nil {
@@ -415,12 +433,16 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
+	guardCfg := GuardConfig{operation: input.Operation, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
+	if input.ChatPlainReply {
+		guardCfg.decisionFormat = aicapability.PlainReplyFormat
+		guardCfg.plainMessages = input.PlainMessages()
+	}
 	guardCfg.skillAuthoringDirectOpenAI = !usageOnly && (input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || input.Operation == aicapability.OperationAIWorkbenchChatIntent) &&
 		guardCfg.Adapter == AdapterOpenAICompatible && route.Endpoint == TitlePilotOpenAIEndpoint &&
 		p.ProviderID == "openai" && p.ModelID == aicapability.SingleImageMiniModel &&
@@ -437,8 +459,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	if input.Image != nil {
 		guardCfg.SingleImage = &SingleImageRequest{Image: *input.Image, System: input.System, Prompt: input.Prompt}
-	} else if aicapability.MultiImageTextOperation(input.Operation) {
-		guardCfg.chatImages = &chatImageRequest{Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
+	} else if aicapability.MultiImageTextOperation(input.Operation) || input.IntakeProposal() {
+		guardCfg.chatImages = &chatImageRequest{proposalSchema: proposalSchema, Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
 	} else if input.Operation == aicapability.OperationOwnProductIntake {
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}
@@ -489,7 +511,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				return ErrNotDispatched
 			}
 		}
-		if beforeSend != nil {
+		if beforeSend != nil && !intakeProposal {
 			var permitErr error
 			cleanup, permitErr = beforeSend(ctx)
 			if permitErr != nil {
@@ -512,6 +534,16 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			current, err := e.admitted(ctx, input, quote)
 			if err != nil || !sameRoute(route, current) {
 				return ErrNotDispatched
+			}
+		}
+		// New-product proposals are usage-only. An edit or a save can win
+		// while authorization or the route is being read. Take the original
+		// card owner's permit once, after both, at the actual handoff.
+		if intakeProposal {
+			var permitErr error
+			cleanup, permitErr = beforeSend(ctx)
+			if permitErr != nil {
+				return permitErr
 			}
 		}
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
@@ -551,6 +583,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	if sharedClaimer == nil {
 		acquired, err := e.Ledger.ClaimInvocation(ctx, record)
+
 		if err != nil || !acquired {
 			category := "existing"
 			if err != nil {
@@ -607,6 +640,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				output, generationErr = generateSingleImage(ctx, component, input, guard)
 			} else if len(input.Images) != 0 {
 				output, generationErr = generateChatImages(ctx, component, input, guard)
+			} else if input.ChatPlainReply {
+				output, generationErr = generatePlainMessages(ctx, component, guard)
 			} else {
 				output, generationErr = GenerateText(ctx, component, input.System, input.Prompt, guard)
 			}

@@ -95,7 +95,7 @@ func checkConfirmedChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *a
 	require.NoError(t, json.Unmarshal(get("GET", strings.Replace(ownContentAgentSource, ":item_id", selected.Subject.ID, 1),
 		"", "", http.StatusOK), &source))
 	require.Equal(t, "9", selected.Subject.CatalogVersion)
-	base, capacity, err := app.agent.directContentRoute(ctx, owner.OrganizationID)
+	base, capacity, err := app.agent.directContentRoute(ctx, owner.OrganizationID, "")
 	require.NoError(t, err)
 	proofCapacity := capacity
 	proofCapacity.Version = "fixture-confirmed-chat-v1"
@@ -193,11 +193,11 @@ func checkConfirmedChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *a
 		require.NoError(t, json.Unmarshal(task.ExecutionRequest, &request))
 		sendCtx, err := app.agent.confirmedChatTaskContext(ctx, request)
 		require.NoError(t, err)
-		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID)
+		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID, "")
 		require.NoError(t, err)
 		proof := evidence.ConfirmedChatSellingPoints
 		evidence.ConfirmedChatSellingPoints = nil
-		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID)
+		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID, "")
 		require.Error(t, err)
 		get("GET", workbenchTaskBase+"/"+task.ID, "", "", http.StatusOK)
 		get("POST", workbenchTaskBase+"/"+task.ID+"/start", uuid.NewString(), "", http.StatusServiceUnavailable)
@@ -391,11 +391,11 @@ func checkControlledChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *
 		require.NoError(t, err)
 		sendCtx, err = app.agent.confirmedChatTaskContext(sendCtx, request)
 		require.NoError(t, err)
-		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID)
+		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID, "")
 		require.NoError(t, err)
 		platform.ConfirmedChatVerification = nil
 		platform.BailianTextEvidence[0].ConfirmedChatSellingPoints = published
-		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID)
+		_, _, err = app.agent.directContentRoute(sendCtx, owner.OrganizationID, "")
 		require.Error(t, err)
 		_, err = app.agent.workbenchContentContext(sendCtx, evidence.Identity, request.WorkbenchContextRef, request.Key, request.Binding, workbenchSendContext)
 		require.Error(t, err)

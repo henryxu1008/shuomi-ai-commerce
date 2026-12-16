@@ -8,6 +8,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
@@ -17,7 +18,8 @@ import (
 )
 
 func (f generationProviderFactory) ownedProductImageOptions(ctx context.Context, org string) ([]d.OwnedProductImageOption, error) {
-	if (!f.price.OwnedGRSaiProductImage && !f.price.OwnedToAPIsProductImage) || !f.price.Configured() {
+	manual := org != "" && f.price.OwnedOpenAIOrganization == org
+	if (!manual && !f.price.OwnedGRSaiProductImage && !f.price.OwnedToAPIsProductImage) || !f.price.Configured() {
 		return nil, nil
 	}
 	reader, ok := f.current.(d.OwnedProductImageReader)
@@ -30,6 +32,9 @@ func (f generationProviderFactory) ownedProductImageOptions(ctx context.Context,
 	}
 	var enabled []d.OwnedProductImageOption
 	for _, option := range options {
+		if manual && option.BaseURL == credential.OfficialOpenAIBaseURL && option.Channel == credential.OfficialOpenAIChannel && option.Region == "global" && ownedProductImageMetadata(option).ImageQuote().UsesOwnedFlare() && ownedProductImageMetadata(option).ImageQuote().Valid() {
+			enabled = append(enabled, option)
+		}
 		if option.Provider == "grsai" && f.price.OwnedGRSaiProductImage || option.Provider == aicapability.ToAPIsProductImageProvider && f.price.OwnedToAPIsProductImage {
 			enabled = append(enabled, option)
 		}
@@ -55,6 +60,9 @@ func (f generationProviderFactory) resolveOwnedProductImage(ctx context.Context,
 		}
 		config := &openai.ClientConfig{Model: option.Model, APIStyle: option.Provider, BaseURL: option.BaseURL, Timeout: 25 * time.Second}
 		meta := ownedProductImageMetadata(option)
+		if meta.ImageQuote().UsesOwnedFlare() {
+			config.Timeout = time.Duration(aicapability.ManualFlareProfile(option.ConfiguredMaximumReferences).DeadlineSeconds) * time.Second
+		}
 		if !send {
 			return config, meta, nil
 		}

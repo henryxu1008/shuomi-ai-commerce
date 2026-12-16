@@ -9,19 +9,68 @@ import {mediaHashSchema,type mediaImageSchema} from "@/lib/contracts/product-col
 const key="shuomi_source_media_intent";
 const pendingSchema=z.object({userId:z.string().min(1).max(128),organizationId:z.string().min(1).max(128),hash:mediaHashSchema,bytes:z.number().int().positive().max(3*1024*1024)}).strict();
 function load(storageKey:string):MediaIntent|null{try{if(typeof window==="undefined")return null;const raw=localStorage.getItem(storageKey);return raw?pendingSchema.parse(JSON.parse(raw)):null;}catch{return null;}}
-type UploadProps={maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
+export function photoSelectionError(batch:File[],multiple=true){
+ if(multiple&&batch.some(file=>!["image/jpeg","image/png"].includes(file.type)))return "请选择 JPEG 或 PNG 图片。";
+ if(batch.some(file=>!file.size||file.size>3*1024*1024))return "请选择非空图片，每张最多 3 MB。";
+ return "";
+}
+
+export async function preparePhoto(scope:CollectionScope,file:File){
+ const bytes=await file.arrayBuffer();
+ const digest=await crypto.subtle.digest("SHA-256",bytes);
+ const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+ return {bytes,intent:{...scope,hash,bytes:bytes.byteLength}};
+}
+
+// One unresolved upload per editor. Both composer and manual editor recover
+// the same proof, and only the sender holding that proof can release it.
+export async function uploadPhoto(storageKey:string,photo:Awaited<ReturnType<typeof preparePhoto>>,
+ signal:AbortSignal,valid:()=>boolean,pending:MediaIntent|null,onStart:(intent:MediaIntent)=>void){
+ const {intent,bytes}=photo;
+ if(!valid())throw Error();
+ const serialized=JSON.stringify(intent);
+ if(localStorage.getItem(storageKey)!==null){
+  const prior=load(storageKey);
+  if(!pending||!prior||prior.userId!==intent.userId||prior.organizationId!==intent.organizationId||
+     prior.hash!==intent.hash||prior.bytes!==intent.bytes)throw Error("pending");
+ }
+ localStorage.setItem(storageKey,serialized);
+ onStart(intent);
+ const release=()=>{if(localStorage.getItem(storageKey)===serialized)localStorage.removeItem(storageKey)};
+ try{
+  const image=await uploadSourceImage(intent,bytes,signal);
+  if(!signal.aborted&&valid())release();
+  return image;
+ }catch(e){
+  if(!signal.aborted&&e instanceof CollectionAPIError&&e.status>=400&&e.status<500&&e.code!=="OUTCOME_UNKNOWN")release();
+  throw e;
+ }
+}
+
+export type StagedPhotos={files:File[];onTaken:()=>void};
+type UploadProps={onReference?:(file:File)=>boolean;staged?:StagedPhotos;maxFiles?:number;scope:CollectionScope;disabled:boolean;onImage:(url:string)=>void;onBlocked:(v:boolean)=>void;onMedia?:(image:z.infer<typeof mediaImageSchema>)=>void;allowNewUpload?:boolean;uploadLabel?:string;storageKey?:string};
 
 export function SourceImageUploader(props:UploadProps){
  const {userId,organizationId}=props.scope;
  return <UploadQueue key={JSON.stringify([organizationId,userId,props.storageKey])} {...props}/>;
 }
 
-function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles}:UploadProps){
+function UploadQueue({onReference,scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=true,uploadLabel="上传并添加图片链接",storageKey=key,maxFiles,staged}:UploadProps){
  const context=useWorkbenchContext(),flight=useRef(false),abort=useRef<AbortController|null>(null);
  const current=useRef({scope,disabled,onImage,onMedia});
  useEffect(()=>{current.current={scope,disabled,onImage,onMedia}},[scope,disabled,onImage,onMedia]);
  const [pending,setPending]=useState<MediaIntent|null>(()=>load(storageKey));
  const [files,setFiles]=useState<File[]>([]);
+ const received=useRef(false);
+ const queue=useRef<HTMLDivElement>(null);
+ useEffect(()=>{
+  if(!staged||received.current||pending||disabled||files.length||!maxFiles||staged.files.length>maxFiles)return;
+  received.current=true;
+  // Consume only the local queue for this new message. Upload still requires a click.
+  setFiles(staged.files);
+  staged.onTaken();
+  queue.current?.scrollIntoView?.({block:"center"});
+ },[disabled,files.length,maxFiles,pending,staged]);
  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[canReplay,setCanReplay]=useState(false);
  const foreign=!!pending&&(pending.userId!==scope.userId||pending.organizationId!==scope.organizationId);
  const multiple=maxFiles!==undefined;
@@ -35,10 +84,8 @@ function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=tr
   if(!list?.length||flight.current||locked)return;
   const batch=Array.from(list);
   if(batch.length>(pending?1:maxFiles??1)){setError(pending?"请重新选择原文件。":"本次最多还可选择 "+maxFiles+" 张图片。");return;}
-  if(multiple&&batch.some(file=>!["image/jpeg","image/png"].includes(file.type))){
-   setError("请选择 JPEG 或 PNG 图片。");return;
-  }
-  if(batch.some(file=>!file.size||file.size>3*1024*1024)){setError("请选择非空图片，每张最多 3 MB。");return;}
+  const problem=photoSelectionError(batch,multiple);
+  if(problem){setError(problem);return;}
   setFiles(pending?[batch[0],...files.slice(1)]:batch);
   setError("");
  }
@@ -59,32 +106,17 @@ function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=tr
    // Keep one outstanding upload. A later file must never replace a pending proof.
    for(const [index,file] of files.entries()){
     if(!valid())return;
-    const bytes=await file.arrayBuffer();
-    const digest=await crypto.subtle.digest("SHA-256",bytes);
+    const photo=await preparePhoto(scope,file);
     if(!valid())return;
-    const hash=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
-    const intent={...scope,hash,bytes:bytes.byteLength};
+    const {intent}=photo,hash=intent.hash;
     if(index===0&&pending&&(hash!==pending.hash||intent.bytes!==pending.bytes)){
      setError("待核实的操作只允许重新选择原文件。");return;
     }
-    try{
-     const stored=localStorage.getItem(storageKey);
-     if(stored!==null){
-      const prior=load(storageKey);
-      if(!pending||index!==0||!prior||prior.userId!==intent.userId||prior.organizationId!==intent.organizationId||
-         prior.hash!==intent.hash||prior.bytes!==intent.bytes){
-       setError("另一个窗口有待核对的上传，请先在原窗口处理。");return;
-      }
-     }
-     localStorage.setItem(storageKey,JSON.stringify(intent));
-    }
-    catch{setError("浏览器无法保留上传记录，请检查存储空间后再试。");return;}
-    activeIntent=intent;
-    setPending(intent);setCanReplay(false);
-    const result=await uploadSourceImage(intent,bytes,controller.signal);
+    const result=await uploadPhoto(storageKey,photo,controller.signal,valid,index===0?pending:null,value=>{
+     activeIntent=value;setPending(value);setCanReplay(false);
+    });
     if(controller.signal.aborted)return;
     if(!valid()){setError("身份或权限已变化，请恢复原身份与权限后核实图片。");return;}
-    if(localStorage.getItem(storageKey)===JSON.stringify(intent))localStorage.removeItem(storageKey);
     setPending(null);setFiles(files.slice(index+1));
     current.current.onImage(result.url);current.current.onMedia?.(result);
    }
@@ -102,7 +134,7 @@ function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=tr
    }else setError("图片处理未完成，请核对当前文件后再继续。");
   }finally{flight.current=false;if(!controller.signal.aborted)setBusy(false);}
  }
- return <div className="space-y-3 rounded-lg border border-dashed border-border bg-muted p-4"
+ return <div ref={queue} className="space-y-3 rounded-lg border border-dashed border-border bg-muted p-4"
   onDragOver={multiple?event=>event.preventDefault():undefined}
   onDrop={multiple?event=>{event.preventDefault();choose(event.dataTransfer.files)}:undefined}>
   <p className="text-sm text-muted-foreground">{multiple&&!pending?"可多选或拖入图片。":""}支持 JPEG / PNG，每张最多 3 MB。上传后会生成公开商品图片链接，本地试用链接仅本机可访问。</p>
@@ -111,6 +143,13 @@ function UploadQueue({scope,disabled,onImage,onBlocked,onMedia,allowNewUpload=tr
     onChange={e=>{choose(e.target.files);e.target.value="";}}/></label>
    {files.length>0&&<ul className="max-h-40 overflow-auto break-all text-xs">{files.map((file,i)=><li key={i}>
     {i===0&&busy?"正在处理 · ":null}{file.name}
+    {onReference&&!pending&&!busy&&<Button type="button" size="sm" variant="outline" disabled={disabled} aria-label={"仅作资料 "+file.name}
+      onClick={()=>{
+        if(flight.current)return;
+        // Even when private storage is unavailable a reference must never stay in the public queue.
+        setFiles(prior=>prior.filter((_,n)=>n!==i));
+        setError(onReference(file)?"":"资料未加入。请核实资料区的数量和文件大小，重新选择这份资料。");
+      }}>仅作资料</Button>}
     {multiple&&!pending&&!busy&&<Button size="sm" type="button" variant="ghost" disabled={disabled} aria-label={"移除待上传图片 "+(i+1)}
      onClick={()=>{setFiles(files.filter((_,n)=>n!==i));setError("")}}>移除</Button>}
    </li>)}</ul>}

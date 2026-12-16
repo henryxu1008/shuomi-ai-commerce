@@ -52,8 +52,30 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	t.Run("0", func(t *testing.T) {
 		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 	})
-	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed", "own-intake-inventory/delivery-shopify-web", "own-intake-inventory/delivery-shopify-web-recovery", "own-intake-inventory/delivery-shopify-web-lost", "own-intake-inventory/delivery-shopify-web-refused"} {
+	for _, fixture := range []string{"two-variant-draft", "grinder-draft", "channel-not-sent", "first-isolated-draft", "own-intake", "own-intake-inventory", "own-intake-inventory/delivery", "own-intake-inventory/delivery-lost", "own-intake-inventory/delivery-revoked", "own-intake-inventory/delivery-changed", "own-intake-inventory/delivery-shopify-web", "own-intake-inventory/delivery-shopify-web-recovery", "own-intake-inventory/delivery-shopify-web-lost", "own-intake-inventory/delivery-shopify-web-refused", "own-proposal"} {
 		t.Run(fixture, func(t *testing.T) {
+			if fixture == "own-proposal" {
+				t.Run("to-draft/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
+				t.Run("to-draft/temporal/0", func(t *testing.T) {
+					if os.Getenv("CHAT_SHOPIFY_TEMPORAL_TEST") != "1" {
+						t.Skip("set CHAT_SHOPIFY_TEMPORAL_TEST=1 to start an isolated Temporal container")
+					}
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
+				for _, browser := range []string{"0", "continuous/0"} {
+					t.Run("to-draft/browser/"+browser, func(t *testing.T) {
+						if os.Getenv("CHAT_SHOPIFY_BROWSER_TEST") != "1" {
+							t.Skip("set CHAT_SHOPIFY_BROWSER_TEST=1 for the isolated Next.js and Temporal test")
+						}
+						testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+					})
+				}
+				t.Run("frozen-output/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
+			}
 			if fixture == "first-isolated-draft" {
 				t.Run("inventory-confirmed/0", func(t *testing.T) {
 					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
@@ -159,9 +181,12 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}}
 	shop := &titleListingStore{binding: binding, window: storeapp.ShopifyChannelWindow{Channel: wire.OnlineStorePublication{
 		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
-	if strings.Contains(t.Name(), "/first-isolated-draft/") {
+	if strings.Contains(t.Name(), "/first-isolated-draft/") || proposalToDraftFixture(t) {
 		installFirstShopifyDraftSchema(t, ctx, ownerDB)
 		shop.firstDraft = newFirstShopifyDraftFixture(t, ctx, ownerDB, scope, false)
+		if proposalToDraftFixture(t) {
+			shop.firstDraft.provider.confirmed = true
+		}
 		shop.binding = shop.firstDraft.binding
 		binding = shop.binding
 	}
@@ -171,7 +196,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		require.NoError(t, err)
 	}
 	fixture := newTitleListingApplication(t, ctx, ownerDB, db, collections, snapshots, effective, authority, requestAuthority, shop)
-	if shop.firstDraft != nil {
+	if shop.firstDraft != nil && !proposalToDraftFixture(t) {
 		secondScope := collection.Scope{OrganizationID: "A", ActorID: "admin2", MemberID: "member-A-admin2"}
 		secondContext, cancel := context.WithTimeout(context.Background(), time.Minute)
 		t.Cleanup(cancel)
@@ -186,7 +211,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		if owner.OrganizationID != scope.OrganizationID || owner.ActorID != scope.ActorID || store != binding.StoreID || shop.readDenied.Load() {
 			return aiworkbench.StoreScopeFacts{}, aiworkbench.ErrNotFound
 		}
-		return aiworkbench.StoreScopeFacts{ID: binding.StoreID, Name: "Isolated Online Store", Platform: "shopify", Version: 1}, nil
+		return aiworkbench.StoreScopeFacts{ID: binding.StoreID, Name: "Isolated Online Store", Platform: "shopify", Version: uint64(binding.StoreVersion)}, nil
 	}
 	revocation := &revocableOwnProductReader{delegate: collections}
 	chat.agent.ownProducts = revocation
@@ -264,8 +289,8 @@ func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 	all := listinghttp.ListingRoutes(f.listing, (productReviewCapabilityBinder{}).Bind)
 	var selected []httproute.Descriptor
 	for _, route := range collectionhttp.Routes(f.collections, (productReviewCapabilityBinder{}).Bind) {
-		if route.Path == collectionhttp.BasePath+"/commands" ||
-			(f.shop.firstDraft != nil && route.Path == collectionhttp.BasePath+"/batches/:batch_id") {
+		if route.Path == collectionhttp.BasePath+"/commands" || route.Path == collectionhttp.BasePath+"/media" ||
+			(f.shop.firstDraft != nil && (route.Path == collectionhttp.BasePath+"/batches/:batch_id" || route.Path == collectionhttp.BasePath+"/items/:item_id")) {
 			selected = append(selected, route)
 		}
 	}
@@ -278,6 +303,12 @@ func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 		}
 		if f.shop.firstDraft != nil {
 			switch r.Path {
+			case listinghttp.ListingBasePath + "/images/inventory", listinghttp.ListingBasePath + "/:preparation_id",
+				listinghttp.ListingBasePath + "/sources/:source_id", listinghttp.ListingBasePath + "/records/:record_id",
+				listinghttp.ListingBasePath + "/target-commands/:key", listinghttp.ListingBasePath + "/upload-plans/:plan_id":
+				if r.Method == http.MethodGet || r.Path == listinghttp.ListingBasePath+"/images/inventory" {
+					selected = append(selected, r)
+				}
 			case listinghttp.ListingBasePath + "/transfer", listinghttp.ListingBasePath + "/:preparation_id/sources", listinghttp.ListingBasePath + "/targets":
 				selected = append(selected, r)
 			case listinghttp.ListingBasePath + "/upload-plans", listinghttp.ListingBasePath + "/upload-plans/:plan_id/continue",

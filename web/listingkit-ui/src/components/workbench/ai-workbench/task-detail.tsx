@@ -1,12 +1,13 @@
 "use client";
 import Link from "next/link";
+import {requestContentReturn,contentReturnKey,contentRevision} from "./content-return";
 import {textFailureMessage} from "./text-failure-feedback";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConsoleState } from "../console/console-page";
-import { requestAIWorkbench, AIWorkbenchError, type AIScope } from "@/lib/api/ai-workbench";
+import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import { KnowledgeCitations } from "../task-center/knowledge-citations";
 import { executionModeLabels } from "../agents/execution-mode-settings";
 import { taskState, taskReason, errorText } from "./task-presentation";
@@ -15,51 +16,10 @@ import {contentSelectionLabel} from "@/lib/contracts/content-selection";
 import {formatMicropoints} from "@/lib/contracts/ai-points";
 import styles from "./task-detail.module.css";
 
-type TaskAction = "start" | "resume" | "review";
-type PendingTaskAction = { key: string; revision: string; feedback: string };
-type UncertainCommand = { action: TaskAction; attempt: PendingTaskAction };
-const taskActionStorageKey = (scope: AIScope, taskId: string, action: TaskAction) =>
-  `ai-workbench-task-action:${scope.userId}:${scope.organizationId}:${taskId}:${action}`;
-function validAttempt(value: unknown): value is PendingTaskAction {
-  return !!value && typeof value === "object" && "key" in value && typeof value.key === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.key) &&
-    "revision" in value && typeof value.revision === "string" && "feedback" in value && typeof value.feedback === "string";
-}
-function savedCommand(scope: AIScope, taskId: string): UncertainCommand | undefined {
-  try {
-    for (const action of ["start", "resume", "review"] as const) {
-      const saved = sessionStorage.getItem(taskActionStorageKey(scope, taskId, action));
-      const attempt: unknown = saved ? JSON.parse(saved) : undefined;
-      if (validAttempt(attempt)) return {action,attempt};
-    }
-  } catch { /* The request guard still requires storage before any dispatch. */ }
-}
-function savedResumeFeedback(scope: AIScope, taskId: string): string {
-  try {
-    const saved = sessionStorage.getItem(taskActionStorageKey(scope, taskId, "resume"));
-    if (saved) {
-      const attempt = JSON.parse(saved) as PendingTaskAction;
-      if (typeof attempt.feedback === "string") return attempt.feedback;
-    }
-  } catch { /* The request guard reports unavailable storage before dispatch. */ }
-  return "";
-}
+import { useTaskAction } from "./use-task-action";
 
 export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference, onLocked, onChanged, embedded = false, interactionLocked = false }: { scope: AIScope; authorizationKey: string; taskId: string; onChanged?:()=>void; onReviewReference?: (id?: string) => void; onLocked?: (locked: boolean) => void; embedded?: boolean; interactionLocked?: boolean }) {
-  const [pending, setPending] = useState(false);
-  const [uncertain, setUncertain] = useState<UncertainCommand>();
-  const [restored, setRestored] = useState(false);
-  const [feedback, setFeedback] = useState(() => savedResumeFeedback(scope, taskId));
-  const [error, setError] = useState("");
-  const abort = useRef<AbortController | null>(null);
-  const {userId, organizationId} = scope;
-  useEffect(() => () => abort.current?.abort(), []);
-  useEffect(() => {
-    let active = true;
-    // Match Chat's browser-storage restoration: hydrate before opening controls.
-    queueMicrotask(() => { if (active) { setUncertain(savedCommand({userId,organizationId}, taskId)); setRestored(true); } });
-    return () => { active = false; };
-  }, [userId, organizationId, taskId]);
+  const { act: dispatch, restored, pending, uncertain, error, feedback, feedbackTooLarge, setFeedback } = useTaskAction(scope, taskId, interactionLocked);
   useEffect(() => { onLocked?.(!restored || pending || !!uncertain); }, [restored, pending, uncertain, onLocked]);
   const task = useQuery({ queryKey: ["ai-task", scope.userId, scope.organizationId, authorizationKey, taskId],
     queryFn: ({ signal }) => requestAIWorkbench({ route: "task-read", method: "GET", path: `tasks/${taskId}`, scope, signal }),
@@ -67,44 +27,9 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
     refetchInterval: query => restored && !pending && !uncertain && !interactionLocked && query.state.status === "success" && query.state.data?.task.projectionAvailable && query.state.data.task.state === "RUNNING" ? 10_000 : false });
   const item = task.data?.task;
   useEffect(() => { if (task.isSuccess) onReviewReference?.(item?.reviewId); }, [task.isSuccess, item?.reviewId, onReviewReference]);
-  const feedbackTooLarge = new TextEncoder().encode(feedback).byteLength > 8 * 1024;
-  async function act(action: TaskAction, original?: PendingTaskAction) {
-    if (!restored || pending || interactionLocked || !original && (!item || uncertain)) return;
-    setPending(true); setError("");
-    if (!original && action === "resume" && feedbackTooLarge) {
-      setError("反馈不能超过 8 KiB UTF-8 字节"); setPending(false); return;
-    }
-    const storageKey = taskActionStorageKey(scope, taskId, action);
-    const revision = original?.revision ?? (action === "resume" ? item?.agentRevision ?? "" : "");
-    const currentFeedback = original?.feedback ?? (action === "resume" ? feedback : "");
-    let attempt: PendingTaskAction;
-    try {
-      const saved = sessionStorage.getItem(storageKey);
-      attempt = original ?? (saved ? JSON.parse(saved) as PendingTaskAction : { key: crypto.randomUUID(), revision, feedback: currentFeedback });
-      if (!validAttempt(attempt)) {
-        setError("上次操作记录不可用，暂时不能提交"); setPending(false); return;
-      }
-      if (attempt.revision !== revision || attempt.feedback !== currentFeedback) {
-        setUncertain({action,attempt}); setError("上次操作的输入仍待核实，请先核实上次操作"); setPending(false); return;
-      }
-      sessionStorage.setItem(storageKey, JSON.stringify(attempt));
-    } catch { setError("无法保存操作记录，暂时不能提交"); setPending(false); return; }
-    const controller = new AbortController(); abort.current = controller;
-    try {
-      await requestAIWorkbench({ route: `task-${action}`, method: "POST", path: `tasks/${taskId}/${action}`, scope,
-        key: attempt.key, signal: controller.signal, ...(action === "resume" ? { body: { revision, feedback: currentFeedback } } : {}) });
-      try { sessionStorage.removeItem(storageKey); } catch { /* The server receipt is terminal. */ }
-      if (!controller.signal.aborted) { setUncertain(undefined); await task.refetch(); onChanged?.(); }
-    } catch (cause) {
-      if (cause instanceof AIWorkbenchError && cause.code !== "TASK_OUTCOME_UNKNOWN" && cause.code !== "OUTCOME_UNKNOWN") {
-        try { sessionStorage.removeItem(storageKey); } catch { /* The next request may replay the known result. */ }
-        if (!controller.signal.aborted) setUncertain(undefined);
-      } else if (!controller.signal.aborted) {
-        setUncertain({action,attempt});
-      }
-      if (!controller.signal.aborted) setError(errorText(cause));
-    }
-    finally { if (!controller.signal.aborted) setPending(false); abort.current = null; }
+  async function act(...[action, original]: Parameters<typeof dispatch>) {
+    if (!original && !item) return;
+    if (await dispatch(action, original, item?.agentRevision, task.refetch)) onChanged?.();
   }
   const result = error || uncertain ? <ConsoleState kind="error" title="操作未完成">{error || "原操作结果仍待核实"}。请核实原操作，不要新建任务。
     {uncertain ? <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void act(uncertain.action, uncertain.attempt)}>核实原操作结果</Button> : null}</ConsoleState> : null;
@@ -117,6 +42,10 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
       {...(item.imageSourceKind==="own_product"?{originalVersion:item.imageSource.originalVersion}:{})} effectiveVersion={item.imageSource.effectiveVersion} applyReceiptId={item.imageSource.applyReceiptId}/>;
   }
   const disabled = pending || interactionLocked || !!uncertain;
+  const source = item.chatOrigin;
+  const revision = contentRevision(item);
+  const chatHref = "/workbench/ai/chat/"+item.conversationId+(source
+    ? "?"+new URLSearchParams({sourceMessage:source.messageId,beforeSource:String(source.before)}) : "");
   const confirmedTokens = item.usageReceipts?.reduce((total, receipt) => total + (receipt.tokens ?? 0), 0) ?? 0;
   const usage = item.failureFeedback && task.isFetching ? "正在核对本次用量与扣点"
     : item.failureFeedback?.pointsStatus === "charged" ? "已核对本次用量与扣点"
@@ -182,7 +111,14 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
         <dt>执行权限</dt><dd>{item.executionMode?`${executionModeLabels[item.executionMode]} · 版本 ${item.modeRevision}`:"权限模式不可用"}</dd><dt>审核</dt><dd>{item.policyAdoption?"按策略采用，未经逐项人工审阅":item.reviewState ? taskReason(item.reviewState,item.kind) ?? "状态暂不可用" : "尚未生成"}</dd>
         </dl></details>
       <div className={styles.sourceActions}>{item.scheduleId?<Button asChild variant="outline"><Link href={`/workbench/ai/tasks?view=schedules&schedule_id=${item.scheduleId}`} prefetch={false}>查看来源定时计划</Link></Button>:null}
-      {item.conversationId && !disabled ? <Button asChild variant="outline"><Link href={`/workbench/ai/chat/${item.conversationId}${item.chatOrigin ? "?" + new URLSearchParams({sourceMessage:item.chatOrigin.messageId,beforeSource:String(item.chatOrigin.before)}) : ""}`} prefetch={false}>{item.chatOrigin ? "查看原消息" : "查看原对话"}</Link></Button> : null}
+      {item.conversationId && !disabled && <>
+        {source && revision && !task.isFetching && item.id===taskId &&
+          <Button asChild variant="outline"><Link href={chatHref+(revision.applied?"&resumeAppliedContent=":"&resumeTitle=")+taskId} prefetch={false}
+            onNavigate={()=>requestContentReturn(contentReturnKey(scope,authorizationKey,item.conversationId,source.messageId,source.before,taskId,revision.applied))}>
+            {revision.applied?"按已采用版本继续改"+revision.label:"回到会话继续改标题"}
+          </Link></Button>}
+        <Button asChild variant="outline"><Link href={chatHref} prefetch={false}>{source ? "查看原消息" : "查看原对话"}</Link></Button>
+      </>}
       {item.projectHref && <Button asChild variant="outline"><Link href={item.projectHref} prefetch={false}>返回项目</Link></Button>}
       {item.productDetailsAvailable && item.operationId ? <Button asChild variant="outline"><Link href={item.taskSelection?.subject.kind==="own_product"?`/workbench/data/mine/own/${item.taskSelection.subject.id}`:`/workbench/supply/acquisition/operation/${item.operationId}`} prefetch={false}>查看来源商品</Link></Button> : null}
       </div>

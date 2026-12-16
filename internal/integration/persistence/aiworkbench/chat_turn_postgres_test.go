@@ -440,3 +440,29 @@ func TestChatTurnRevisionReplaysTheOriginalSnapshotFromPostgreSQL(t *testing.T) 
 	_, _, err = store.ReplayChatTurn(ctx, scope, conversation.ID, key, "member", input)
 	require.ErrorIs(t, err, aiworkbench.ErrIdempotencyConflict)
 }
+
+func TestChatTurnRequiresCompleteMessageChecks(t *testing.T) {
+	db := workbenchDB(t)
+	store, err := New(db)
+	require.NoError(t, err)
+	ready := func() bool { return store.CanChatTurns(t.Context()) }
+	require.True(t, ready(), "the current intake-aware schema must admit ordinary Chat")
+	replace := func(name, definition string) {
+		t.Helper()
+		require.NoError(t, db.Exec("ALTER TABLE ai_workbench.messages DROP CONSTRAINT "+name+", ADD CONSTRAINT "+name+" "+definition).Error)
+	}
+	const kind = "messages_message_kind_check"
+	const presentation = "ai_workbench_message_presentation"
+	replace(kind, oldIntakeKindCheck)
+	require.False(t, ready(), "mixed message checks")
+	replace(presentation, oldIntakePresentation)
+	require.True(t, ready(), "the retained Chat contract must remain usable")
+	replace(kind, intakeKindCheck)
+	require.False(t, ready(), "partial intake change")
+	replace(presentation, "CHECK (true)")
+	require.False(t, ready(), "weak presentation")
+	replace(presentation, intakePresentation+" NOT VALID")
+	require.False(t, ready(), "unvalidated presentation")
+	require.NoError(t, db.Exec("ALTER TABLE ai_workbench.messages VALIDATE CONSTRAINT ai_workbench_message_presentation").Error)
+	require.True(t, ready())
+}

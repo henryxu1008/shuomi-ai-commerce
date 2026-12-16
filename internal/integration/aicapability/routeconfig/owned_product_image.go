@@ -18,6 +18,7 @@ const MaximumExtraOwnedImageModelsPerOrganization = 16
 
 // OwnedImageEvidence is supplied by the trusted model configuration.
 type OwnedImageEvidence struct {
+	Purpose             string `json:"purpose,omitempty"`
 	OrganizationID      string `json:"organizationId"`
 	ConnectionID        string `json:"connectionId"`
 	CredentialReference string `json:"credentialReference"`
@@ -35,12 +36,15 @@ func ValidateOwnedImageEvidence(rows []OwnedImageEvidence) error {
 	seen := make(map[[3]string]bool)
 	for _, row := range rows {
 		endpoint, err := hex.DecodeString(row.EndpointDigest)
+		if row.Purpose != "" && (row.Purpose != aicapability.OwnedFlarePurpose || !aicapability.IsOwnedFlare("openai", row.Model, aicapability.FlareImageProtocol, row.MaximumReferences) || row.EndpointDigest != (credential.Metadata{BaseURL: credential.OfficialOpenAIBaseURL}).WithIdentity().EndpointDigest) {
+			return d.ErrInvalid
+		}
 		key := [3]string{row.OrganizationID, row.ConnectionID, row.Model}
 		if !credential.ValidID(row.OrganizationID) || row.OrganizationID == credential.PlatformOwner ||
 			!credential.IsRegisteredConnection(row.ConnectionID) || !credential.ValidID(row.CredentialReference) ||
 			err != nil || len(endpoint) != sha256.Size || strings.ToLower(row.EndpointDigest) != row.EndpointDigest ||
 			!d.ValidFact(row.Model, 128) || aicapability.GRSaiProductImageReferenceLimit(row.Model) != 0 ||
-			!d.ValidFact(row.Version, 64) || row.MaximumReferences < 1 || row.MaximumReferences > aicapability.GRSaiProductImageProtocolMaximumReferences ||
+			!d.ValidFact(row.Version, 64) || row.MaximumReferences < 1 || row.Purpose == "" && row.MaximumReferences > aicapability.GRSaiProductImageProtocolMaximumReferences ||
 			seen[key] || counts[row.OrganizationID] >= MaximumExtraOwnedImageModelsPerOrganization {
 			return d.ErrInvalid
 		}
@@ -65,6 +69,11 @@ func (c *SharedCatalog) ReadOwnedProductImages(ctx context.Context, org string) 
 	for _, row := range registrations {
 		var option d.OwnedProductImageOption
 		switch row.Template {
+		case credential.OfficialMiniTemplate:
+			if option, ok := c.approvedManualFlare(ctx, org, row); ok {
+				options = append(options, option)
+			}
+			continue
 		case credential.GRSaiImageTemplate:
 			option = d.OwnedProductImageOption{Provider: "grsai", Model: aicapability.GRSaiProductImageModel,
 				Protocol: aicapability.GRSaiProductImageProtocol, Channel: credential.GRSaiImageChannel}
@@ -109,7 +118,7 @@ func (c *SharedCatalog) ReadOwnedProductImages(ctx context.Context, org string) 
 			flare.RevisionID = ownedProductImageDigest(flare.BindingID, metadata.Reference, metadata.EndpointDigest)
 			options = append(options, flare)
 			for _, evidence := range c.Managed.OwnedImageEvidence {
-				if evidence.OrganizationID != org || evidence.ConnectionID != row.ConnectionID ||
+				if evidence.Purpose != "" || evidence.OrganizationID != org || evidence.ConnectionID != row.ConnectionID ||
 					evidence.CredentialReference != metadata.Reference || evidence.EndpointDigest != metadata.EndpointDigest {
 					continue
 				}
@@ -129,4 +138,29 @@ func ownedProductImageDigest(values ...string) string {
 	encoded, _ := json.Marshal(values)
 	digest := sha256.Sum256(encoded)
 	return hex.EncodeToString(digest[:])
+}
+
+func (c *SharedCatalog) approvedManualFlare(ctx context.Context, org string, row credential.Registration) (d.OwnedProductImageOption, bool) {
+	var none d.OwnedProductImageOption
+	if row.OrganizationID != org || row.Template != credential.OfficialMiniTemplate {
+		return none, false
+	}
+	for _, approval := range c.Managed.OwnedImageEvidence {
+		if approval.Purpose != aicapability.OwnedFlarePurpose || approval.OrganizationID != org || approval.ConnectionID != row.ConnectionID || ValidateOwnedImageEvidence([]OwnedImageEvidence{approval}) != nil {
+			continue
+		}
+		m, err := c.Managed.Metadata.Metadata(ctx, org, row.ConnectionID)
+		if err != nil || !m.Enabled || !m.KeyPresent || m.OrganizationID != org || m.ConnectionID != row.ConnectionID ||
+			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel || m.Region != "global" || m.BaseURL != credential.OfficialOpenAIBaseURL ||
+			m.Reference != approval.CredentialReference || m.Reference != m.WithIdentity().Reference || m.EndpointDigest != approval.EndpointDigest {
+			return none, false
+		}
+		profile := aicapability.ManualFlareProfile(approval.MaximumReferences)
+		policy, _ := json.Marshal(profile)
+		binding := ownedProductImageDigest(profile.Purpose, org, row.ConnectionID, profile.Model)
+		return d.OwnedProductImageOption{Provider: m.Provider, Model: profile.Model, Protocol: profile.Protocol, Channel: m.Channel, Region: m.Region, BaseURL: m.BaseURL,
+			BindingID: binding, RevisionID: ownedProductImageDigest(binding, row.Template, m.Reference, m.EndpointDigest, approval.Version, string(policy)),
+			ConnectionID: row.ConnectionID, ChannelName: row.Name, CredentialVersion: m.Reference, EndpointDigest: m.EndpointDigest, ConfiguredMaximumReferences: profile.MaximumReferences}, true
+	}
+	return none, false
 }

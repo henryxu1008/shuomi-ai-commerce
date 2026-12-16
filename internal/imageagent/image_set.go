@@ -58,6 +58,7 @@ type ImageTarget struct {
 }
 
 type ImageSetPlan struct {
+	Gallery                                                        *GalleryStage         `json:"gallery,omitempty"`
 	Autonomous                                                     *AutonomousImageGrant `json:",omitempty"`
 	PerSlotReferences                                              bool                  `json:",omitempty"`
 	ColorImages                                                    *ColorImageSelection  `json:",omitempty"`
@@ -160,6 +161,9 @@ func (q ImageGenerationQuote) Valid() bool {
 		return false
 	}
 	if q.UsesProviderUsage() {
+		if q.UsesOwnedFlare() && (!credential.IsRegisteredConnection(q.ConnectionID) || !generationDigest(q.RouteReference) || !generationDigest(q.ConfigurationVersion)) {
+			return false
+		}
 		quality := aicapability.OwnedProductImageQuality(q.Provider, q.Model, q.Protocol, q.ConfiguredMaximumReferences)
 		return quality != "" && q.Quality == quality && q.Points == 0 && q.PriceVersion == "" && q.Billing == (ImageBilling{}) && canonicalImageValue(q.ConnectionID)
 	}
@@ -189,15 +193,26 @@ func (q ImageGenerationQuote) UsesPlatformGRSaiProductImage() bool {
 		q.ConfiguredMaximumReferences <= aicapability.GRSaiProductImageProtocolMaximumReferences
 }
 
+func (q ImageGenerationQuote) UsesOwnedFlare() bool {
+	return q.UsesProviderUsage() && aicapability.IsOwnedFlare(q.Provider, q.Model, q.Protocol, q.ConfiguredMaximumReferences)
+}
+
+func (q ImageGenerationQuote) isProductRoute() bool {
+	return q.UsesProviderUsage() || q.UsesPlatformGRSaiProductImage() || q.UsesPlatformProductImageDefault()
+}
+
 func (q ImageGenerationQuote) UsesAsyncProductImage() bool {
-	return q.UsesProviderUsage() || q.UsesPlatformGRSaiProductImage()
+	return q.UsesProviderUsage() && !q.UsesOwnedFlare() || q.UsesPlatformGRSaiProductImage()
 }
 
 func (q ImageGenerationQuote) AllowsProductImageSlotReferences() bool {
-	return q.UsesPlatformProductImageDefault() || q.UsesAsyncProductImage() && q.Provider == "grsai"
+	return q.UsesOwnedFlare() || q.UsesPlatformProductImageDefault() || q.UsesAsyncProductImage() && q.Provider == "grsai"
 }
 
 func (q ImageGenerationQuote) ProductImageReferenceLimit() int {
+	if q.UsesOwnedFlare() {
+		return min(q.ConfiguredMaximumReferences, agentconfig.MaxSetSourceReferences)
+	}
 	estimate := q.Billing.ReferenceEstimate
 	if q.UsesPlatformProductImageDefault() && q.Billing.OfficialTariff.IsReferenceImageEstimate() && estimate.Validate() == nil {
 		return min(estimate.MaximumReferenceImages, agentconfig.MaxSetSourceReferences)
@@ -271,7 +286,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 			if q.UsesProviderUsage() && q.RouteReference != r.BindingID {
 				return ErrValidation
 			}
-			if !q.UsesAsyncProductImage() && !q.UsesPlatformProductImageDefault() &&
+			if !q.isProductRoute() &&
 				(q.Provider != "grsai" || q.Model != "gpt-image-2-vip" || q.Quality != "medium" || q.PriceVersion != r.RevisionID) {
 				return ErrValidation
 			}
@@ -286,6 +301,9 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 	}
 	if s.Text == nil {
 		return ErrValidation
+	}
+	if !validGalleryMarks(plan, singleSlotExecution) {
+		return ErrRevisionConflict
 	}
 	if s.Autonomous != nil {
 		if err := s.Autonomous.CheckQuote(s.MaxPoints); err != nil {
@@ -328,7 +346,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 		if r == nil || !r.Quote.Valid() || strings.TrimSpace(r.Prompt) == "" || !agentconfig.ValidSetText(r.Prompt, 16<<10) || !agentconfig.ValidSetText(r.Background, agentconfig.MaxSetBackgroundBytes) || strings.TrimSpace(r.Background) == "" || !agentconfig.ValidSetText(slot.Brief, agentconfig.MaxSetBriefBytes) || len(slot.StyleReferenceIDs) > 0 || len(r.References) < 1 || len(r.References) > agentconfig.MaxSetSourceReferences || len(r.References) != len(slot.SourceAssetIDs) {
 			return fmt.Errorf("%w: invalid image slot recipe", ErrValidation)
 		}
-		ownedRoute := r.Quote.UsesAsyncProductImage() || r.Quote.UsesPlatformProductImageDefault()
+		ownedRoute := r.Quote.isProductRoute()
 		if ownedRoute != s.Source.OwnProduct || r.Quote.UsesProviderUsage() != ImageSetUsesProviderUsage(plan) {
 			return ErrValidation
 		}
@@ -399,6 +417,11 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 			sourceBytes += ref.Bytes
 			if sourceBytes > agentconfig.MaxSetSourceAggregateBytes {
 				return fmt.Errorf("%w: source image aggregate is too large", ErrValidation)
+			}
+		}
+		if r.Quote.UsesOwnedFlare() {
+			if s.Source.ContextKind != ImageSourceListing || s.Route == nil || s.Target.Platform != "product" || s.Autonomous != nil || validateOwnedFlareInput(r.Quote, r.Prompt, r.References) != nil {
+				return ErrValidation
 			}
 		}
 		if r.Quote.UsesPlatformProductImageDefault() && len(r.References) > 1 {
@@ -496,6 +519,7 @@ func CloneImageSetPlan(set *ImageSetPlan) *ImageSetPlan {
 		return nil
 	}
 	clone := *set
+	clone.Gallery = set.Gallery.clone()
 	if set.Autonomous != nil {
 		grant := *set.Autonomous
 		clone.Autonomous = &grant

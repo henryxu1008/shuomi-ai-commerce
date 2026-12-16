@@ -46,6 +46,10 @@ type imageRunHistory interface {
 }
 
 type fullImageApplication struct {
+	verifyChatGallery        func(context.Context, imageagent.ExecutionIdentity, *imageagent.GalleryStage, imageagent.ImageSourceBinding) bool
+	previewContentImage      func(context.Context, collection.Scope, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ContentMainImagePreview, error)
+	confirmContentImage      func(context.Context, collection.Scope, string, string, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ApprovalReceipt, error)
+	restrictedOrganization   string
 	autonomous               *autonomousImageRuntime
 	deliveryTaskStartEnabled bool
 	imageTasks               *aiWorkbenchApplication
@@ -196,7 +200,8 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		}
 	}
 	sourceLive := imageSourceScopeAuthority{current: live}
-	imageAuth := newFullImageWorkerAuthorizer(live)
+	restricted := current.ImageAgent.RestrictedOrganization
+	imageAuth := newFullImageWorkerAuthorizer(live, restricted)
 	skills, err := skillstore.New(configurationDB)
 	if err != nil {
 		return nil, empty, err
@@ -296,13 +301,13 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	}
 	if !executing {
 		var artwork imageagent.ArtworkPublisher
-		if artworkConfigurationReady(startup, configurationDB, productDB, collections != nil) {
+		if restricted == "" && artworkConfigurationReady(startup, configurationDB, productDB, collections != nil) {
 			artwork, err = buildPODArtworkPublisher(startup, productDB, apiRepository, publicURLs, configuration, imageMediaScopeAuthority{current: live}, trial)
 			if err != nil {
 				return nil, empty, err
 			}
 		}
-		return &fullImageApplication{delivery: delivery, history: history, executionDisabled: true, skills: skills, artwork: artwork, readSources: readSources, contexts: contexts, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, rules: rules, manualAvailable: manual != nil}, empty, nil
+		return &fullImageApplication{restrictedOrganization: restricted, delivery: delivery, history: history, executionDisabled: true, skills: skills, artwork: artwork, readSources: readSources, contexts: contexts, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, rules: rules, manualAvailable: manual != nil}, empty, nil
 	}
 	configPool, err := configurationDB.DB()
 	if err != nil {
@@ -379,7 +384,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	gate := imageagent.TenantAllowlistStartGate{Enabled: current.ImageAgent.Admission.Enabled && channelCredentials != nil, AllowedTenantIDs: append([]string(nil), current.ImageAgent.Admission.AllowedTenantIDs...)}
 	var artwork imageagent.ArtworkPublisher
 	var artworkConfiguration agentconfig.ArtworkConfigurationRepository
-	if artworkConfigurationReady(startup, configurationDB, productDB, collections != nil) {
+	if restricted == "" && artworkConfigurationReady(startup, configurationDB, productDB, collections != nil) {
 		artwork, err = buildPODArtworkPublisher(startup, productDB, workerRepository, publicURLs, configuration, imageMediaScopeAuthority{current: live}, trial)
 		if err != nil {
 			return nil, empty, err
@@ -388,7 +393,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	}
 	autonomous := &autonomousImageRuntime{authorizePlanningWorker: live.AuthorizeImageExecution}
 	modeContexts := modeBoundImageContexts{ImageSetContextReader: contexts, autonomous: autonomous, ImageSetInventoryReader: inventories, source: contexts, configuration: configuration, artworkConfiguration: artworkConfiguration}
-	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 32, Points: 32 * current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}})}
+	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithRestrictedOrganization(restricted), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: agentconfig.ImageRunLimits{UnitVersion: current.ImageAgent.Generation.UnitVersion, Images: 32, Points: 32 * current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}})}
 	options = append(options, imageagent.WithImageMethodContext(methods))
 	if artworkConfiguration != nil {
 		options = append(options, imageagent.WithArtworkDependencies(imageagent.ArtworkDependencies{Configuration: artworkConfiguration, Quotes: quotes, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 1, Points: current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}}))
@@ -407,7 +412,30 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if artwork != nil {
 		dependencies.ArtworkPublisher = artwork
 	}
-	app := &fullImageApplication{autonomous: autonomous, platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}
+	app := &fullImageApplication{restrictedOrganization: restricted, autonomous: autonomous, platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}
+	admitContentImage := imageLocalWriteAdmission(configuration, live, "product.image.selected_main.confirm")
+	contentImageAccess := func(scope collection.Scope, target asset.SourceSelectionRequest, current func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) asset.ContentImageReuseAccess {
+		return asset.ContentImageReuseAccess{
+			Authorize: func(ctx context.Context, source asset.SourceSelection) error {
+				if (restricted != "" && source.TenantID != restricted) || source.TenantID != scope.OrganizationID ||
+					source.ActorID != scope.ActorID || source.MemberID != scope.MemberID {
+					return asset.ErrSourceApprovalForbidden
+				}
+				return admitContentImage(ctx, source)
+			},
+			Current: func(ctx context.Context) (asset.ContentImageReuseSource, error) { return current(ctx, target) },
+			VerifyObject: func(ctx context.Context, source asset.SourceSelection, image asset.ApprovedAsset) error {
+				_, err := generatedMaterials.Read(ctx, source, image, productimage.MaxInlineArtifactBytes)
+				return err
+			},
+		}
+	}
+	app.previewContentImage = func(ctx context.Context, scope collection.Scope, target asset.SourceSelectionRequest, current func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ContentMainImagePreview, error) {
+		return selections.PreviewContentMainImage(ctx, target, contentImageAccess(scope, target, current))
+	}
+	app.confirmContentImage = func(ctx context.Context, scope collection.Scope, key, digest string, target asset.SourceSelectionRequest, current func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ApprovalReceipt, error) {
+		return selections.ConfirmContentMainImage(ctx, key, digest, target, contentImageAccess(scope, target, current))
+	}
 	autonomous.app = app
 	if manual != nil && delivery != nil {
 		autonomous.readExistingFill = sourceMedia.readImageTaskFill(imageMediaScopeAuthority{current: live})
@@ -456,10 +484,10 @@ func buildFullImageProducts(db *gorm.DB, deps routeAuthDependencies, permissions
 	return products, authorization, nil
 }
 
-func newFullImageWorkerAuthorizer(live listingapp.OrganizationExecutionAuthorizer) imageagent.ExecutionAuthorizer {
+func newFullImageWorkerAuthorizer(live listingapp.OrganizationExecutionAuthorizer, restricted string) imageagent.ExecutionAuthorizer {
 	// Activities validate the persisted Run subject before live authorization,
 	// then restore its context. They never inherit a browser request identity.
-	return imageworker.OrganizationExecutionAuthorizer{
+	return imageworker.OrganizationExecutionAuthorizer{RestrictedOrganization: restricted,
 		Client: live.Client, ServiceToken: live.ServiceToken, ProjectID: live.ProjectID,
 		Authorizer: live.Permissions, OrganizationStatus: live.OrganizationStatus,
 	}

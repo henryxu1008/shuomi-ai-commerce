@@ -320,6 +320,20 @@ it("retains an original pending model binding without offering a new model overr
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);await screen.findByText(/原计划绑定 image-vip/);expect(screen.getByRole("button",{name:"新计划使用企业模型"})).toBeDisabled();expect(localStorage.getItem(key)).toBe(raw);expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/prepare"))).toBe(false);
 });
 
+it("keeps known zero OpenAI usage separate from a missing picture without another request",async()=>{
+ const result=projection("blocked",templateId);
+ const main=result.slots[0];
+ const owned={...result,unitVersion:providerImageUsageUnit,points:"0",settledPoints:"0",images:1,
+ slots:[{...main,status:"blocked",errorCode:"invalid_generated_output",candidates:[],openAIUsage:{known:true,imageReturned:false,input:0,output:0,total:0},recipe:{...main.recipe,Quote:{Points:"0",Model:"gpt-image-2.5-flare-2026-09-08",Provider:"openai",BillingMode:"usage_only"}}}]};
+ const real=fetch.getMockImplementation()!;
+ fetch.mockImplementation((input,init)=>String(input).endsWith(`/runs/${runId}`)?Promise.resolve(Response.json(owned)):real(input,init));
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ expect(await screen.findByText(/收到 OpenAI 用量，图片不可用/)).toBeVisible();
+ expect(screen.getByText(/合计 0/)).toBeVisible();
+ expect(screen.queryByText(/已确认生成 1 张/)).not.toBeInTheDocument();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
 it("verifies a lost GRSai recovery response and unlocks human adoption",async()=>{
  const result=projection("awaiting_final_approval",templateId);
  const main=result.slots[0];

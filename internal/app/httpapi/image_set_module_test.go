@@ -136,6 +136,7 @@ func TestFullImageHTTPBindsActualRequestCredentialAndRejectsInvalidSessions(t *t
 		status, calls       int
 	}{
 		{"valid", "Bearer controlled-request-token", now.Add(time.Hour), 200, 1},
+		{"scoped disabled", "Bearer controlled-request-token", now.Add(time.Hour), 200, 1},
 		{"missing", "", now.Add(time.Hour), 403, 0},
 		{"expired", "Bearer controlled-request-token", now, 403, 0},
 	} {
@@ -144,6 +145,10 @@ func TestFullImageHTTPBindsActualRequestCredentialAndRejectsInvalidSessions(t *t
 			service, err := imageagent.NewService(imageSetHTTPRepository{}, imageSetHTTPWorkflow{}, closedImageSetCatalog{}, imageagent.WithOrganizationScope())
 			require.NoError(t, err)
 			module := fullImageModule{application: &fullImageApplication{service: service, readSources: source}, bind: (productReviewCapabilityBinder{now: func() time.Time { return now }}).Bind}
+			if test.name == "scoped disabled" {
+				module.application.restrictedOrganization = "org"
+				module.application.executionDisabled = true
+			}
 			router := gin.New()
 			for _, route := range module.routes() {
 				router.Handle(route.Method, route.Path, route.Handler)
@@ -154,6 +159,18 @@ func TestFullImageHTTPBindsActualRequestCredentialAndRejectsInvalidSessions(t *t
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, request)
 			require.Equal(t, test.status, response.Code, response.Body.String())
+			if test.name == "scoped disabled" {
+				for _, action := range []string{"model-options", "prepare", "confirm", "approve"} {
+					w := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(w)
+					c.Request = request.Clone(request.Context())
+					if action != "model-options" {
+						c.Request.Method = http.MethodPost
+					}
+					module.handle(c, "", sourceID, action)
+					require.GreaterOrEqual(t, w.Code, 400)
+				}
+			}
 			require.Equal(t, test.calls, source.calls)
 		})
 	}
@@ -654,4 +671,80 @@ func TestFullImageCurrentRouteRejectsRetiredControlsBeforeSourceRead(t *testing.
 			}
 		})
 	}
+}
+
+func TestRestrictedImageScope(t *testing.T) {
+	entries, err := (productAgentCatalog{contentImageOnly: true}).ReadCatalog(context.Background())
+	require.NoError(t, err)
+	var ids []string
+	for _, entry := range entries {
+		ids = append(ids, entry.Definition.ID)
+	}
+	require.ElementsMatch(t, []string{agentconfig.ContentAgentID, agentconfig.ImageAgentID}, ids)
+	for _, disabled := range []bool{true, false} {
+		m := fullImageModule{application: &fullImageApplication{restrictedOrganization: "org", executionDisabled: disabled}}
+		for _, route := range m.routes() {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(route.Method, "/", nil)
+			c.Request = c.Request.WithContext(authidentity.WithAuthenticatedIdentity(c.Request.Context(), authidentity.AuthenticatedIdentity{TenantID: "other", EffectiveOrganizationID: "other", UserID: "actor", EffectiveMemberID: "member"}))
+			route.Handler(c)
+			require.Equal(t, 403, w.Code, route.Path)
+		}
+	}
+}
+
+func TestOwnedFlareProjectsOnlyOriginalUsageIncludingExplicitZero(t *testing.T) {
+	ctx := context.Background()
+	digest := strings.Repeat("a", 64)
+	run := imageagent.Run{ID: "run", TenantID: "org", UserID: "actor", MemberID: "member", Status: imageagent.RunStatusExecuting}
+	p := imageagent.RunProjection{Run: run, Plan: imageagent.Plan{Revision: 1}}
+	p.AssetCatalog.Manifest.Hash = "catalog-v2:" + digest
+	metadata := imageagent.GenerationProviderMetadata{Provider: "openai", Model: aicapability.FlareImageModel,
+		Protocol: aicapability.FlareImageProtocol, RouteReference: digest, CredentialReference: "credential",
+		ConfigurationVersion: digest, PromptVersion: imageagent.ImageSetSchema, BillingMode: aicapability.ModelUsageOnly,
+		ConfiguredMaximumReferences: 3, ConnectionID: aicapability.ScopedCommandID("uc-", "create-channel-v1", "org", "editor", "key")}
+	quote := metadata.ImageQuote()
+	refs := []imageagent.ImageSourceObservation{{AssetID: "source", SHA256: digest}}
+	recipe := &imageagent.ImageSlotRecipe{Quote: quote, References: refs}
+	detail := imageagent.Slot{ID: "detail", Recipe: recipe, Status: imageagent.SlotStatusPending}
+	detailProjection := imageagent.SlotProjection{Slot: detail}
+	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.ScopeForRun(run), PlanRevision: 1, SlotID: detail.ID, Attempt: 1}
+	fact, err := imageagent.NewGenerationFact(imageagent.GenerationIntent{
+		Identity: id, MemberID: run.MemberID, CatalogHash: p.AssetCatalog.Manifest.Hash, SourceDigest: imageagent.ImageSourceBundleDigest(refs),
+		PromptVersion: metadata.PromptVersion, RouteReference: quote.RouteReference, CredentialReference: quote.CredentialReference,
+		ConfigurationVersion: quote.ConfigurationVersion, Provider: quote.Provider, Model: quote.Model, Protocol: quote.Protocol,
+		Resolution: quote.Resolution, Quality: quote.Quality, InputProtocol: imageagent.ImageSetSchema, InputDigest: digest,
+		BillingMode: quote.BillingMode, ConnectionID: quote.ConnectionID, ConfiguredMaximumReferences: 3,
+	})
+	require.NoError(t, err)
+	fact, won, err := fact.BeginDispatch()
+	require.NoError(t, err)
+	require.True(t, won)
+
+	a := &fullImageApplication{generationFacts: imageReleaseFactReader(func(_ context.Context, actual imageagent.SlotExternalEffectIdentity) (imageagent.GenerationFact, error) {
+		require.Equal(t, id, actual)
+		return fact, nil
+	})}
+	fact, err = fact.MarkUnknown()
+	require.NoError(t, err)
+	observed, err := a.ownedFlareObservation(ctx, p, detail, detailProjection)
+	require.NoError(t, err)
+	require.Equal(t, false, observed["known"])
+	require.NotContains(t, observed, "total")
+	fact, err = fact.RecordSuccess(imageagent.GenerationSuccess{UsageKnown: true, ResponseID: "response", RequestID: "request", ResultDigest: digest, ResultUnavailable: "invalid_result",
+		BillableUsage: aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceImagesTotalsV1, Complete: true, ReferenceImageTotals: aicapability.ReferenceImageTotals{Known: true}}})
+	require.NoError(t, err)
+	detailProjection.Attempt = 1
+	detailProjection.Closure, err = imageagent.ImageGenerationClosure(fact)
+	require.NoError(t, err)
+	observed, err = a.ownedFlareObservation(ctx, p, detail, detailProjection)
+	require.NoError(t, err)
+	require.Equal(t, true, observed["known"])
+	require.Equal(t, false, observed["imageReturned"])
+	require.EqualValues(t, 0, observed["total"])
+	require.Equal(t, "request", observed["requestId"])
+	p.Run.MemberID = "other"
+	_, err = a.ownedFlareObservation(ctx, p, detail, detailProjection)
+	require.Error(t, err)
 }

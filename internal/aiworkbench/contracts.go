@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
@@ -98,10 +99,19 @@ func (m Message) HistorySequence() uint64 {
 	return m.Sequence - m.IntakeMessagesBefore
 }
 
+const (
+	OriginalPlainReplyVersion = "chat-plain-reply-v1"
+	PlainReplyVersion         = "chat-plain-reply-v2"
+	PlainReplyPairs           = aicapability.PlainReplyHistoryLimit
+)
+
 type MessageInput struct {
-	BudgetVersion               string `json:",omitempty"`
-	PrepareProductContent       bool   `json:",omitempty"`
-	RequestedSellingPointsCount *int   `json:",omitempty"`
+	PlainReply                    string `json:",omitempty"`
+	BudgetVersion                 string `json:",omitempty"`
+	PrepareProductContent         bool   `json:",omitempty"`
+	RevisionTaskID                string `json:",omitempty"`
+	RequestedSellingPointPosition *int   `json:",omitempty"`
+	RequestedSellingPointsCount   *int   `json:",omitempty"`
 
 	RecentProductHistory    *ProductHistoryRange `json:",omitempty"`
 	UseRecentProjectHistory bool                 `json:",omitempty"`
@@ -121,20 +131,23 @@ type MessageInput struct {
 // WorkScope is the exact server-authorized selection frozen with a planning
 // command. It contains no mutable provider or model-selected execution facts.
 type WorkScope struct {
-	DirectContentVersion        string              `json:"direct_content_version,omitempty"`
-	RequestedSellingPointsCount int                 `json:"requested_selling_points_count,omitempty"`
-	ProductTaskContext          bool                `json:"product_task_context,omitempty"`
-	HistoryStartSequence        uint64              `json:"history_start_sequence,omitempty"`
-	ShortDescriptionPilot       bool                `json:"short_description_pilot,omitempty"`
-	ChatImages                  []ChatImage         `json:"chat_images,omitempty"`
-	TextSkill                   *TextSkillSelection `json:"text_skill,omitempty"`
-	OperationID                 string              `json:"operation_id,omitempty"`
-	TargetPlatform              string              `json:"target_platform,omitempty"`
-	TaskSelection               *TaskSelection      `json:"task_selection,omitempty"`
-	TemplateID                  string              `json:"template_id,omitempty"`
-	TemplateRevision            string              `json:"template_revision,omitempty"`
-	KnowledgeBaseID             string              `json:"knowledge_base_id,omitempty"`
-	StoreChoice                 *StoreChoiceInput   `json:"store_choice,omitempty"`
+	PlainReply                    string              `json:"plain_reply,omitempty"`
+	DirectContentVersion          string              `json:"direct_content_version,omitempty"`
+	RevisionTaskID                string              `json:"revision_task_id,omitempty"`
+	RequestedSellingPointPosition int                 `json:"requested_selling_point_position,omitempty"`
+	RequestedSellingPointsCount   int                 `json:"requested_selling_points_count,omitempty"`
+	ProductTaskContext            bool                `json:"product_task_context,omitempty"`
+	HistoryStartSequence          uint64              `json:"history_start_sequence,omitempty"`
+	ShortDescriptionPilot         bool                `json:"short_description_pilot,omitempty"`
+	ChatImages                    []ChatImage         `json:"chat_images,omitempty"`
+	TextSkill                     *TextSkillSelection `json:"text_skill,omitempty"`
+	OperationID                   string              `json:"operation_id,omitempty"`
+	TargetPlatform                string              `json:"target_platform,omitempty"`
+	TaskSelection                 *TaskSelection      `json:"task_selection,omitempty"`
+	TemplateID                    string              `json:"template_id,omitempty"`
+	TemplateRevision              string              `json:"template_revision,omitempty"`
+	KnowledgeBaseID               string              `json:"knowledge_base_id,omitempty"`
+	StoreChoice                   *StoreChoiceInput   `json:"store_choice,omitempty"`
 }
 
 type TextSkillSelection struct {
@@ -161,16 +174,28 @@ func (c *StoreChoiceInput) Valid() bool {
 }
 
 func (m MessageInput) WorkScope() WorkScope {
-	var count int
+	var count, position int
+	if m.RequestedSellingPointPosition != nil {
+		position = *m.RequestedSellingPointPosition
+	}
 	if m.RequestedSellingPointsCount != nil {
 		count = *m.RequestedSellingPointsCount
 	}
-	return WorkScope{RequestedSellingPointsCount: count, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
+	return WorkScope{PlainReply: m.PlainReply, RequestedSellingPointsCount: count, RevisionTaskID: m.RevisionTaskID, RequestedSellingPointPosition: position, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
 		TaskSelection: m.TaskSelection,
 		TemplateID:    m.TemplateID, TemplateRevision: m.TemplateRevision, KnowledgeBaseID: m.KnowledgeBaseID, StoreChoice: m.StoreChoice}
 }
 
 type PreparedPlan struct {
+	// Only the admitted planning route can request this second, pure step.
+	// Direct descriptions never need the conversation's previous turns.
+	PrepareOwnDescription PlanPreparer
+
+	// Pure final quote using the selected direct copy history. Product
+	// evidence and remaining budget have already been read before the lock.
+	QuoteDirectCopy     func([]Message) ([]byte, error)
+	NativeSellingPoints bool
+
 	DirectContent        *PlanTerminal
 	ProductTaskContext   bool
 	HistoryStartSequence uint64
@@ -228,11 +253,19 @@ type PlanningCommand struct {
 	CommittedAt         *time.Time
 }
 
+// PlainRevisionHints is the complete, bounded set of non-executing
+// suggestions that can be recovered from an ordinary terminal digest.
+func PlainRevisionHints() []string {
+	return []string{"title", "description", "sellingPoints", "clarify", "point-1", "point-2", "point-3", "point-4", "point-5", "point-6", "point-7", "point-8", "point-9", "point-10", "continue", "previous", "previous-title", "previous-description", "previous-sellingPoints", "previous-point-1", "previous-point-2", "previous-point-3", "previous-point-4", "previous-point-5", "previous-point-6", "previous-point-7", "previous-point-8", "previous-point-9", "previous-point-10"}
+}
+
 type PlanTerminal struct {
-	AssistantText string
-	Mode          PlanMode
-	GoalSummary   string
-	Proposal      *ExecutionProposal
+	RevisionHint     string `json:",omitempty"`
+	ListingSuggested bool   `json:",omitempty"`
+	AssistantText    string
+	Mode             PlanMode
+	GoalSummary      string
+	Proposal         *ExecutionProposal
 }
 
 // ExecutionProposal is immutable business intent for one Product title

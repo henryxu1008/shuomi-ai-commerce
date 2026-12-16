@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -25,17 +26,24 @@ import (
 	"gorm.io/gorm"
 )
 
+const editedNativeDescription = "A stainless-steel tumbler with a 600 mL capacity and manual flip lid."
 const nativeDescriptionFixtureCopy = "This 600 mL stainless-steel tumbler has a manual flip lid."
 
 func TestNativeDescriptionUsesWorkbenchAndDirectLedger(t *testing.T) {
 	for _, scenario := range []string{"send", "prepare", "missing", "unknown", "bad-shape", "revoked", "zero-balance"} {
 		t.Run(scenario, func(t *testing.T) {
+			if scenario == "prepare" {
+				testProductAgentOwnersWithFixtures(t, "own content chat qwen daily", nil, nil, &productContentHTTPFixture{
+					descriptionStarted: make(chan struct{}), descriptionRelease: make(chan struct{}),
+				})
+				return
+			}
 			testProductAgentOwners(t, "own content chat qwen daily")
 		})
 	}
 }
 
-func nativeDescriptionFixtureTransport(t *testing.T, calls *atomic.Int32) http.RoundTripper {
+func nativeDescriptionFixtureTransport(t *testing.T, calls *atomic.Int32, fixture *productContentHTTPFixture) http.RoundTripper {
 	t.Helper()
 	return acquisitionHTTPTransport(func(r *http.Request) (*http.Response, error) {
 		require.Contains(t, r.URL.Host, ".cn-beijing.maas.aliyuncs.com")
@@ -61,7 +69,21 @@ func nativeDescriptionFixtureTransport(t *testing.T, calls *atomic.Int32) http.R
 		require.Equal(t, "en-US", input.WorkContext.Language)
 		require.Len(t, input.Canonical.Snapshot.Sources, 1)
 		require.Contains(t, input.Canonical.Snapshot.Title, "600 mL")
-		require.EqualValues(t, 1, calls.Add(1))
+		if strings.Contains(rawInput, afterApplyText) {
+			require.EqualValues(t, 2, calls.Add(1))
+			require.Equal(t, editedNativeDescription, input.Canonical.Snapshot.Description)
+			require.NotContains(t, rawInput, "from the saved tumbler facts")
+		} else {
+			require.EqualValues(t, 1, calls.Add(1))
+		}
+		if fixture != nil && fixture.descriptionStarted != nil && calls.Load() == 1 {
+			close(fixture.descriptionStarted)
+			select {
+			case <-fixture.descriptionRelease:
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
 		answer := fmt.Sprintf(`{"description":%q}`, nativeDescriptionFixtureCopy)
 		usage := `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
 		switch t.Name()[strings.LastIndex(t.Name(), "/")+1:] {
@@ -79,7 +101,7 @@ func nativeDescriptionFixtureTransport(t *testing.T, calls *atomic.Int32) http.R
 }
 
 func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, grants *titleGrants, app *aiWorkbenchApplication,
-	server *httptest.Server, binding agent.Binding, calls, planningCalls *atomic.Int32,
+	server *httptest.Server, binding agent.Binding, calls, planningCalls *atomic.Int32, fixture *productContentHTTPFixture,
 ) {
 	t.Helper()
 	owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
@@ -116,6 +138,21 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 		BudgetVersion: aicapability.AuthorizedTextBudgetVersion, PrepareProductContent: scenario == "prepare",
 	})
 	require.NoError(t, err)
+	if scenario == "send" {
+		// A recent-history confirmation from a planning route may be stale.
+		// It must never force an ordinary native send onto the planner.
+		var recent workbenchMessageBody
+		require.NoError(t, json.Unmarshal(message, &recent))
+		recent.RecentProductHistory = &aiworkbench.ProductHistoryRange{Start: 3, End: 5}
+		body, err := json.Marshal(recent)
+		require.NoError(t, err)
+		key := uuid.NewString()
+		call("POST", chatPath+"/messages", key, string(body), 409)
+		_, err = app.store.GetCommand(ctx, owner, key)
+		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+		require.Zero(t, planningCalls.Load())
+		require.Zero(t, calls.Load())
+	}
 	if scenario == "send" || scenario == "prepare" {
 		policy := app.agent.config.nativeDescription.sendPolicy
 		app.agent.config.nativeDescription.sendPolicy = nil
@@ -168,7 +205,53 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 	}
 
 	var confirmed struct{ Task workbenchTaskView }
-	require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, "", 200), &confirmed))
+	if fixture != nil && fixture.descriptionStarted != nil {
+		type response struct {
+			code int
+			raw  []byte
+			err  error
+		}
+		done := make(chan response, 1)
+		go func() {
+			code, raw, err := acquisitionHTTPRequest(server, "POST", confirm, owner.ActorID, owner.OrganizationID, confirmKey, "")
+			done <- response{code, raw, err}
+		}()
+		var running string
+		func() {
+			defer close(fixture.descriptionRelease)
+			select {
+			case <-fixture.descriptionStarted:
+			case <-time.After(30 * time.Second):
+				t.Fatal("description did not reach the fixture")
+			}
+			var page struct {
+				ContentProgressLinks []struct {
+					chatContentReviewLink
+					Summary struct {
+						State       aiworkbench.TaskState
+						Description string
+					}
+				}
+				ContentReviewLinks, ContentSubmissionLinks []chatContentReviewLink
+			}
+			require.NoError(t, json.Unmarshal(call("GET", chatPath, "", "", 200), &page))
+			require.Empty(t, page.ContentReviewLinks)
+			require.Empty(t, page.ContentSubmissionLinks)
+			require.Len(t, page.ContentProgressLinks, 1)
+			progress := page.ContentProgressLinks[0]
+			require.Equal(t, aiworkbench.TaskRunning, progress.Summary.State)
+			require.Empty(t, progress.Summary.Description)
+			require.Equal(t, proposal.AssistantMessageID, progress.AssistantMessageID)
+			running = progress.TaskID
+		}()
+		result := <-done
+		require.NoError(t, result.err)
+		require.Equal(t, 200, result.code)
+		require.NoError(t, json.Unmarshal(result.raw, &confirmed))
+		require.Equal(t, running, confirmed.Task.ID)
+	} else {
+		require.NoError(t, json.Unmarshal(call("POST", confirm, confirmKey, "", 200), &confirmed))
+	}
 	taskPath := workbenchTaskBase + "/" + confirmed.Task.ID
 	var current struct{ Task workbenchTaskView }
 	require.NoError(t, json.Unmarshal(call("GET", taskPath, "", "", 200), &current))
@@ -217,9 +300,42 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 		t.Logf("trusted synthetic usage %d tokens, %d micropoints", fact.TotalTokens, charged)
 		require.NotEqual(t, baseline, settled)
 	}
+	checkLinks := func(expected ...chatContentReviewLink) {
+		t.Helper()
+		var page struct{ ContentReviewLinks []chatContentReviewLink }
+		require.NoError(t, json.Unmarshal(call("GET", chatPath, "", "", 200), &page))
+		require.Equal(t, expected, page.ContentReviewLinks)
+	}
+	checkLinks()
+	if scenario == "unknown" || scenario == "missing" || scenario == "bad-shape" {
+		var page struct {
+			ContentProgressLinks []struct {
+				chatContentReviewLink
+				Summary struct {
+					State                            aiworkbench.TaskState
+					Reason, Description, ReviewState string
+				}
+			}
+			ContentSubmissionLinks []chatContentReviewLink
+		}
+		require.NoError(t, json.Unmarshal(call("GET", chatPath, "", "", 200), &page))
+		require.Empty(t, page.ContentSubmissionLinks)
+		require.Len(t, page.ContentProgressLinks, 1)
+		progress := page.ContentProgressLinks[0]
+		require.Equal(t, current.Task.ID, progress.TaskID)
+		require.Equal(t, proposal.AssistantMessageID, progress.AssistantMessageID)
+		require.Equal(t, current.Task.State, progress.Summary.State)
+		require.Equal(t, current.Task.Reason, progress.Summary.Reason)
+		require.Empty(t, progress.Summary.Description+progress.Summary.ReviewState+progress.ReviewID)
+	}
 	switch scenario {
 	case "send", "prepare":
+		checkInlineReviewLinks(t, call("GET", chatPath, "", "", 200), proposal, current.Task.ID, "")
 		checkNativeDescriptionReview(t, ctx, server, app, owner, binding, taskPath, current.Task, call)
+		var readBack struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("GET", taskPath, "", "", 200), &readBack))
+		require.NotEmpty(t, readBack.Task.ReviewID)
+		checkLinks(chatContentReviewLink{AssistantMessageID: proposal.AssistantMessageID, ProposalID: proposal.ID, TaskID: current.Task.ID, ReviewID: readBack.Task.ReviewID})
 	case "missing":
 		require.Equal(t, "CONTENT_EVIDENCE_MISSING", current.Task.Reason)
 		require.Equal(t, []string{"What information is available about the lid?"}, current.Task.MissingContentEvidence)
@@ -236,6 +352,16 @@ func checkNativeDescriptionChat(t *testing.T, ctx context.Context, db *gorm.DB, 
 	require.EqualValues(t, 1, calls.Load())
 	require.Zero(t, planningCalls.Load())
 	require.Equal(t, settled, snapshotOwnedChannelPointLedger(t, db))
+	if scenario == "send" || scenario == "prepare" {
+		var original workbenchMessageBody
+		require.NoError(t, json.Unmarshal(message, &original))
+		grants.revoked.Store(true)
+		call("GET", taskPath, "", "", 403)
+		grants.revoked.Store(false)
+		exerciseAppliedCopy(t, server, owner, chatPath, taskPath, *original.TaskSelection, "native", 0)
+		require.EqualValues(t, 2, calls.Load())
+		require.Zero(t, planningCalls.Load())
+	}
 }
 
 func checkNativeDescriptionReview(t *testing.T, ctx context.Context, server *httptest.Server, app *aiWorkbenchApplication, owner aiworkbench.Scope, binding agent.Binding, taskPath string,
@@ -245,6 +371,19 @@ func checkNativeDescriptionReview(t *testing.T, ctx context.Context, server *htt
 	require.True(t, view.CanReview)
 	var submitted struct{ Task workbenchTaskView }
 	require.NoError(t, json.Unmarshal(call("POST", taskPath+"/review", uuid.NewString(), "", 200), &submitted))
+	checkSummary := func(state, description string) {
+		t.Helper()
+		var page struct {
+			ContentReviewLinks []struct {
+				Summary struct{ ReviewState, Description string }
+			}
+		}
+		require.NoError(t, json.Unmarshal(call("GET", workbenchChatBase+"/"+view.ConversationID, "", "", 200), &page))
+		require.Len(t, page.ContentReviewLinks, 1)
+		require.Equal(t, state, page.ContentReviewLinks[0].Summary.ReviewState)
+		require.Equal(t, description, page.ContentReviewLinks[0].Summary.Description)
+	}
+	checkSummary("pending", nativeDescriptionFixtureCopy)
 	path := titleBasePath + "/" + submitted.Task.ReviewID
 	candidate := titleCall(t, server, "GET", path, owner.ActorID, owner.OrganizationID, "", "", 200)
 	require.Equal(t, "pending", candidate.State)
@@ -255,14 +394,17 @@ func checkNativeDescriptionReview(t *testing.T, ctx context.Context, server *htt
 	require.Equal(t, nativeDescriptionFixtureCopy, candidate.Content.After[0].Value)
 	require.Len(t, candidate.Evidence, 1)
 	titleApply(t, server, candidate, uuid.NewString(), 409)
-	const editedCopy = "A stainless-steel tumbler with a 600 mL capacity and manual flip lid."
+	const editedCopy = editedNativeDescription
 	edit, err := json.Marshal(review.DecisionInput{Action: "edit", ExpectedRevision: candidate.Revision,
 		Content: []review.ContentValue{{Field: "description", Value: editedCopy}}})
 	require.NoError(t, err)
 	edited := titleCall(t, server, "POST", path+"/decisions", owner.ActorID, owner.OrganizationID, uuid.NewString(), string(edit), 200)
+	checkSummary("pending", editedCopy)
 	accepted := titleDecision(t, server, edited, "accept", owner.ActorID, "", 200)
+	checkSummary("accepted", editedCopy)
 	applied := titleApply(t, server, accepted, uuid.NewString(), 200)
 	require.NotNil(t, applied.Receipt)
+	checkSummary("applied", editedCopy)
 	oldVersion, err := strconv.ParseUint(binding.CatalogVersion, 10, 64)
 	require.NoError(t, err)
 	require.Greater(t, applied.Receipt.ProductVersion, oldVersion)

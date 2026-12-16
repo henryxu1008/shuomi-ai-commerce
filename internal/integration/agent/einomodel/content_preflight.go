@@ -127,6 +127,9 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 	if selection.SellingPointsCount != 0 {
 		system += " Use ContentSelection.sellingPointsCount as the exact number of selling points. Return the existing Candidate field with that exact number of items."
 	}
+	if selection.SellingPointPosition != 0 {
+		system += " Revise only the saved selling point at ContentSelection.sellingPointPosition (one-based). Preserve the original order and all other values."
+	}
 	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
 		system += "\n" + buyerCopyInstructions
 	}
@@ -181,7 +184,7 @@ func quoteInitialContent(identity agent.ExecutionIdentity, binding agent.Binding
 	if err != nil {
 		return aicapability.TextQuote{}, err
 	}
-	input := aicapability.TextInputIdentity{
+	input := aicapability.TextInputIdentity{ModelPurpose: agentconfig.ContentPurpose(selection),
 		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
 		Operation: aicapability.OperationProductContentDecision, AgentRunID: strings.Repeat("0", 36),
 		System: system, Prompt: string(prompt), Profile: profile, Budget: budget,
@@ -281,7 +284,7 @@ func CheckProjectSellingPointsQuote(identity agent.ExecutionIdentity, binding ag
 	if shared {
 		system = sharedProjectSellingPointsInstructions(selection.SellingPointsCount, profile.PromptVersion)
 	}
-	input := aicapability.TextInputIdentity{
+	input := aicapability.TextInputIdentity{ModelPurpose: agentconfig.ContentPurpose(selection),
 		OrganizationID: identity.OrganizationID, ActorID: identity.ActorID, MemberID: identity.MemberID,
 		Operation: aicapability.OperationProductContentDecision, AgentRunID: strings.Repeat("0", 36),
 		System: system, Prompt: string(prompt), Profile: profile, Budget: budget,

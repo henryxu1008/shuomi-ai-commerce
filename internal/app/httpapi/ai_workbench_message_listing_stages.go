@@ -12,6 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
@@ -25,6 +26,9 @@ type messageListingProductView struct {
 
 type messageListingView struct {
 	Repair           *listingapp.DeliveryResult            `json:"repair,omitempty"`
+	Rechecked        bool                                  `json:"rechecked,omitempty"`
+	RecheckedMainID  string                                `json:"recheckedMainId,omitempty"`
+	RecheckedMain    *asset.ContentMainImagePreview        `json:"recheckedMain,omitempty"`
 	Bound            bool                                  `json:"bound"`
 	Stale            bool                                  `json:"stale,omitempty"`
 	SelectedProduct  messageListingProductView             `json:"selectedProduct"`
@@ -203,6 +207,9 @@ func (a *aiWorkbenchApplication) readMessageListing(ctx context.Context, scope a
 	}
 	if channel := view.Channel; channel != nil && view.Stale {
 		channel.RecoveryAvailable, channel.RecoveryContinuation = false, nil
+	}
+	if sel.StoppedPlanID != "" {
+		a.readRecheckedMain(ctx, owner, sel, &view)
 	}
 	return view, nil
 }
@@ -515,7 +522,7 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 		if err := a.messageListings.supply.ShopifyChannel.CheckDeliveryAddition(ctx, owner, binding.MessageID, *addition); err != nil {
 			return err
 		}
-	} else if err := a.preflightMessageListingStage(ctx, binding.Selection, view, input); err != nil {
+	} else if err := a.preflightMessageListingStage(ctx, owner, binding.Selection, view, input); err != nil {
 		return err
 	}
 	if confirmation, ok := input.(*listingapp.ShopifyChannelInput); ok {
@@ -556,7 +563,7 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 // This rejection is emitted only before the message stage can be frozen.
 var errMessageListingTargetRejected = errors.New("message listing target rejected before save")
 
-func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Context, selection aiworkbench.MessageListingSelection, view messageListingView, input any) error {
+func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Context, owner collection.Scope, selection aiworkbench.MessageListingSelection, view messageListingView, input any) error {
 	supply := a.messageListings.supply
 	switch in := input.(type) {
 	case *preparation.TransferInput:
@@ -572,6 +579,9 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 			in.SourceID != view.SourceID || in.StoreID != view.StoreID || in.EffectiveVersion != selection.ItemVersion {
 			return aiworkbench.ErrProposalStale
 		}
+		if err := a.verifyRecheckedTarget(ctx, owner, selection, view, *in, nil); err != nil {
+			return err
+		}
 		// Reject incomplete product and pricing data before reserving the
 		// message's save key, so corrections can be made in the same message.
 		rules, err := supply.CheckShopifyTarget(ctx, *in)
@@ -584,6 +594,20 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 		if rules.Shopify == nil || in.Shopify.Currency != rules.Shopify.Currency || !rules.Shopify.ProductCheck.AcceptsPrices(in.Shopify.Prices) {
 			return errMessageListingTargetRejected
 		}
+		if selection.StoppedPlanID != "" {
+			// The old target may be readable but stale for content and images.
+			// Its revision still belongs to the same target owner and CAS.
+			expected := rules.Shopify.PriorRevision
+			current, err := supply.ReadTarget(ctx, view.SourceID, view.StoreID)
+			if err == nil {
+				expected = current.Revision
+			} else if !errors.Is(err, record.ErrNotFound) {
+				return err
+			}
+			if in.ExpectedRevision != expected {
+				return errMessageListingTargetRejected
+			}
+		}
 	case *preparation.UploadPlanInput:
 		if in.Validate() != nil || view.SourceID == "" || view.Draft != nil || in.PreparationID != view.PreparationID || in.StoreID != view.StoreID ||
 			in.PublicationMode != "platform_draft" || in.TitleTemplateID != "" || len(in.SourceIDs) != 1 || in.SourceIDs[0] != view.SourceID {
@@ -594,10 +618,22 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 			view.TargetID != "" && view.TargetID != target.ID {
 			return aiworkbench.ErrProposalStale
 		}
+		if err := a.verifyRecheckedTarget(ctx, owner, selection, view, target.Input, &target); err != nil {
+			return err
+		}
 	case *messageListingDraftInput:
 		if in.Validate() != nil || view.PlanID == "" || in.PlanID != view.PlanID || view.Draft != nil ||
 			len(in.SourceIDs) != 1 || in.SourceIDs[0] != view.SourceID {
 			return aiworkbench.ErrInvalid
+		}
+		if selection.StoppedPlanID != "" {
+			target, err := supply.ReadTarget(ctx, view.SourceID, view.StoreID)
+			if err != nil {
+				return err
+			}
+			if err := a.verifyRecheckedTarget(ctx, owner, selection, view, target.Input, &target); err != nil {
+				return err
+			}
 		}
 		preview, err := supply.UploadPlans.Preview(ctx, in.PlanID, in.UploadPlanContinueInput)
 		if err != nil {

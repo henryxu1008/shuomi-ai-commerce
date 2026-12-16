@@ -260,7 +260,28 @@ func TestIsolatedListingCopyOriginalTaskRecovery(t *testing.T) {
 	require.Equal(t, 1, exec.started)
 	// A terminal first Run does not create the next Task, even after reopening.
 	observed.State.Phase, observed.State.StopReason = agent.HumanReviewRequired, ""
-	for _, originalAction := range []string{recoveryKey, unknownActionKey} {
+	observed.State.Candidate.Changes = []reviewproposal.FieldChange{{Field: "selling_points", Value: `["A","B","C","D","E"]`}}
+	noValidationKey := uuid.NewString()
+	incomplete, err := advance(noValidationKey, true)
+	require.NoError(t, err)
+	require.False(t, incomplete.MayCreate, "a phase label alone must not let a second field start")
+	require.Equal(t, task.ID, incomplete.Task.ID)
+	observed.State.Validation = &agent.Validation{Valid: true, PolicyVersion: request.PolicyVersion}
+	observed.State.PendingInvocationID = uuid.NewString()
+	unsettled, err := advance(uuid.NewString(), true)
+	require.NoError(t, err)
+	require.False(t, unsettled.MayCreate)
+	require.Equal(t, task.ID, unsettled.Task.ID)
+	observed.State.PendingInvocationID = ""
+	observed.State.Candidate.Changes[0].Field = "description"
+	mismatched, err := advance(uuid.NewString(), true)
+	require.NoError(t, err)
+	require.False(t, mismatched.MayCreate)
+	require.Equal(t, task.ID, mismatched.Task.ID)
+	observed.State.Candidate.Changes[0].Field = "selling_points"
+	require.NoError(t, db.Model(&listingCopyClaimRow{}).Where("command_key=? AND is_claim", key).Count(&claims).Error)
+	require.EqualValues(t, 1, claims)
+	for _, originalAction := range []string{recoveryKey, unknownActionKey, noValidationKey} {
 		replayed, err := advance(originalAction, true)
 		require.NoError(t, err)
 		require.False(t, replayed.MayCreate, "a continue replay must not advance after the original task completes")

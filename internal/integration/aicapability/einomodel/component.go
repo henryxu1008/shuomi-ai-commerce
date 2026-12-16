@@ -26,6 +26,7 @@ import (
 	qwen "github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	jsonschema "github.com/eino-contrib/jsonschema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/googleinteractions"
@@ -127,10 +128,23 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID,
 				MaxTokens: &maxTokens, HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false}})
 		}
-		if cfg.AdapterPolicyVersion == aicapability.SingleImageMiniAdapterPolicy || cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy || cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
+		if cfg.AdapterPolicyVersion == aicapability.SingleImageMiniAdapterPolicy || cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy || cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || officialMiniPolicy(cfg.AdapterPolicyVersion) || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
+			var format *openaimodel.ChatCompletionResponseFormat
+			if guard.cfg.decisionFormat != "" {
+				if !guard.cfg.validDecisionFormat() || json.Unmarshal([]byte(guard.cfg.decisionFormat), &format) != nil {
+					return nil, ErrInvalid
+				}
+			}
+			if guard.cfg.chatImages != nil && guard.cfg.chatImages.proposalSchema != "" {
+				var spec jsonschema.Schema
+				if guard.cfg.decisionFormat != "" || cfg.AdapterPolicyVersion != aicapability.ChatImageAdapterPolicy || !guard.cfg.UsageOnly || guard.cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || json.Unmarshal([]byte(guard.cfg.chatImages.proposalSchema), &spec) != nil {
+					return nil, ErrInvalid
+				}
+				format = &openaimodel.ChatCompletionResponseFormat{Type: openaimodel.ChatCompletionResponseFormatTypeJSONSchema, JSONSchema: &openaimodel.ChatCompletionResponseFormatJSONSchema{Name: "own_intake_proposal", Strict: true, JSONSchema: &spec}}
+			}
 			return openaimodel.NewChatModel(ctx, &openaimodel.ChatModelConfig{
 				APIKey: cfg.APIKey, BaseURL: cfg.Endpoint, Model: cfg.ModelID,
-				MaxCompletionTokens: &maxTokens, ReasoningEffort: openaimodel.ReasoningEffortLevel("none"),
+				MaxCompletionTokens: &maxTokens, ResponseFormat: format, ReasoningEffort: openaimodel.ReasoningEffortLevel("none"),
 				HTTPClient: guard.Client, ExtraFields: map[string]any{"n": 1, "store": false, "service_tier": "default"},
 			})
 		}
@@ -154,6 +168,9 @@ func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient
 }
 
 type GuardConfig struct {
+	operation            aicapability.Operation
+	decisionFormat       string
+	plainMessages        []aicapability.PlainReplyMessage
 	estimatedSettlement  bool
 	directSettlement     bool
 	ProductPlanning      bool
@@ -297,7 +314,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		(cfg.Endpoint != TitlePilotOpenAIEndpoint || cfg.MaximumOutputTokens != TitlePilotCompletionTokens) {
 		return nil, ErrInvalid
 	}
-	if cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && (cfg.Endpoint != TitlePilotOpenAIEndpoint || cfg.MaximumOutputTokens > 4096) {
+	if !cfg.validDecisionFormat() || officialMiniPolicy(cfg.AdapterPolicyVersion) && (cfg.Endpoint != TitlePilotOpenAIEndpoint || cfg.MaximumOutputTokens > 4096) {
 		return nil, ErrInvalid
 	}
 	if cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy && (credential.CompatibleBaseURL(cfg.Endpoint) != cfg.Endpoint ||
@@ -347,8 +364,9 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		cfg.chatImages = &frozen
 	} else if cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy {
 		if cfg.chatImages == nil || cfg.SingleImage != nil || cfg.visionText != nil || cfg.Endpoint != TitlePilotOpenAIEndpoint ||
-			cfg.UsageOnly || cfg.BillingUsageVersion != "openai-text-v1" || cfg.chatImages.System == "" || cfg.chatImages.Prompt == "" ||
-			!aicapability.ValidMultiImageInput(cfg.chatImages.Operation, cfg.chatImages.Images) {
+			cfg.BillingUsageVersion != "openai-text-v1" || cfg.chatImages.System == "" || cfg.chatImages.Prompt == "" ||
+			cfg.UsageOnly && (cfg.chatImages.Operation != aicapability.OperationOwnProductIntake || !aicapability.ValidChatImages(cfg.chatImages.Images)) ||
+			!cfg.UsageOnly && !aicapability.ValidMultiImageInput(cfg.chatImages.Operation, cfg.chatImages.Images) {
 			return nil, ErrInvalid
 		}
 		frozen := *cfg.chatImages
@@ -435,7 +453,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.URL.RawQuery != "" || req.URL.Fragment != "" || req.Body == nil ||
 		isResponsesTextAdapter(g.cfg.Adapter) && (req.URL.EscapedPath() != g.endpoint.EscapedPath()+"/responses" || req.URL.ForceQuery || req.URL.User != nil) ||
 		standardResponsesAdapter(g.cfg.Adapter) && req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) ||
-		(g.cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || g.cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy) && req.URL.EscapedPath() != "/v1/chat/completions" ||
+		(g.cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || officialMiniPolicy(g.cfg.AdapterPolicyVersion)) && req.URL.EscapedPath() != "/v1/chat/completions" ||
 		(g.cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || g.cfg.AdapterPolicyVersion == aicapability.ChatImageAdapterPolicy) && req.URL.EscapedPath() != "/v1/chat/completions" ||
 		g.cfg.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy &&
 			(req.URL.EscapedPath() != g.endpoint.EscapedPath()+"/chat/completions" || req.URL.ForceQuery || req.URL.User != nil ||
@@ -559,7 +577,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		if g.cfg.AdapterPolicyVersion == DashScopeDeepSeekV41FlashNonThinkingPolicy {
 			usage = observeDeepSeekUsage(raw)
 		}
-		if (g.cfg.SingleImage != nil || g.cfg.chatImages != nil || g.cfg.visionText != nil || g.cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || g.cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy) &&
+		if (g.cfg.SingleImage != nil || g.cfg.chatImages != nil || g.cfg.visionText != nil || g.cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || officialMiniPolicy(g.cfg.AdapterPolicyVersion)) &&
 			(usage.BillableUsage == nil || g.cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 && !validStrictOpenAIResponseUsage(raw, g.cfg.ModelID)) {
 			usage = ObservedUsage{}
 		}
@@ -610,6 +628,17 @@ func (g *GuardedClient) matchesWire(req *http.Request, body []byte) bool {
 		responseWireDigest(body) == *digest && validNativeProductContentWire(body, g.cfg.ModelID, g.cfg.MaximumOutputTokens)
 }
 
+func officialMiniPolicy(policy string) bool {
+	return policy == OpenAIMiniTextAdapterPolicy
+}
+
+func (cfg GuardConfig) validDecisionFormat() bool {
+	if cfg.plainMessages != nil || cfg.decisionFormat == aicapability.PlainReplyFormat {
+		return len(cfg.plainMessages) >= 2 && cfg.operation == aicapability.OperationAIWorkbenchChatPlan && cfg.decisionFormat == aicapability.PlainReplyFormat && cfg.UsageOnly && cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy
+	}
+	return cfg.decisionFormat == ""
+}
+
 func validWire(raw []byte, cfg GuardConfig) bool {
 	if cfg.Adapter == AdapterGRSaiGenerateContent {
 		return validGRSaiProductVisionWire(raw, cfg)
@@ -617,8 +646,8 @@ func validWire(raw []byte, cfg GuardConfig) bool {
 	if isResponsesTextAdapter(cfg.Adapter) {
 		return validResponsesTextWire(raw, cfg)
 	}
-	if cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
-		return validBoundedOpenAITextWire(raw, cfg.ModelID, cfg.MaximumOutputTokens)
+	if officialMiniPolicy(cfg.AdapterPolicyVersion) || cfg.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
+		return cfg.validDecisionFormat() && validBoundedOpenAITextWire(raw, cfg.ModelID, cfg.MaximumOutputTokens, cfg.decisionFormat, cfg.plainMessages)
 	}
 	if cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy {
 		return validTitlePilotWire(raw, cfg.ModelID)
@@ -751,6 +780,14 @@ func GenerateText(ctx context.Context, component model.BaseChatModel, system, pr
 		return TextOutput{}, ErrInvalid
 	}
 	return generateMessages(ctx, component, []*schema.Message{schema.SystemMessage(system), schema.UserMessage(prompt)}, guard)
+}
+
+func generatePlainMessages(ctx context.Context, component model.BaseChatModel, guard *GuardedClient) (TextOutput, error) {
+	messages := make([]*schema.Message, 0, len(guard.cfg.plainMessages))
+	for _, m := range guard.cfg.plainMessages {
+		messages = append(messages, &schema.Message{Role: schema.RoleType(m.Role), Content: m.Content})
+	}
+	return generateMessages(ctx, component, messages, guard)
 }
 
 func generateMessages(ctx context.Context, component model.BaseChatModel, messages []*schema.Message, guard *GuardedClient) (TextOutput, error) {

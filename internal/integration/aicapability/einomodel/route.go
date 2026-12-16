@@ -14,6 +14,7 @@ import (
 )
 
 type RouteKey struct {
+	ModelPurpose   string
 	OrganizationID string
 	Operation      aicapability.Operation
 }
@@ -120,10 +121,13 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if r == nil || r.credentials == nil || ctx == nil || ctx.Err() != nil {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
+	if input.ModelPurpose != "" && aicapability.PurposeOperation(input.ModelPurpose) != input.Operation {
+		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+	}
 	policy, ok := r.policies[RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation}]
 	if r.current != nil {
 		var err error
-		policy, err = r.current.ReadPolicy(ctx, RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation})
+		policy, err = r.current.ReadPolicy(ctx, RouteKey{ModelPurpose: input.ModelPurpose, OrganizationID: input.OrganizationID, Operation: input.Operation})
 		if err != nil {
 			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 		}
@@ -136,6 +140,15 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
+	if input.ChatPlainReply {
+		if !input.PlainReplyPurpose() || r.current == nil || policy.CredentialOwner != "" || policy.Profile.BillingMode != aicapability.ModelUsageOnly ||
+			!aicapability.IsScopedCommandID("um-", policy.Profile.ClientName) || !policy.Profile.SupportsMiniTextAllocation() ||
+			!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion != "ai-workbench-plan-decision-v1" {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+		policy.Profile.PromptVersion = aicapability.PlainReplyPrompt
+		policy.Profile.OutputSchemaVersion = aicapability.PlainReplyOutput
+	}
 	if input.Profile.HasProjectSellingPointsVersion() {
 		if r.current == nil || policy.CredentialOwner != credential.PlatformOwner || !policy.ProjectSellingPointsPublished || !policy.ProjectSellingPointsReady ||
 			input.Profile.ProjectSellingPointsOperation() != input.Operation || input.ProductPlanning ||
@@ -259,6 +272,12 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
 	case AdapterOpenAICompatible:
+		if (input.ChatPlainReply || policy.Profile.IntakeProposalProfile()) && (r.current == nil || policy.CredentialOwner != "" ||
+			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel ||
+			m.BaseURL != credential.OfficialOpenAIBaseURL || m.Region != "global" ||
+			!ValidRouteProfile(policy.Profile, input.Operation)) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
 		if policy.Profile.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy &&
 			(r.current == nil || owner != credential.PlatformOwner || credential.BailianResponsesBaseURL(m.BaseURL) != m.BaseURL ||
 				m.Provider != credential.BailianResponsesProvider || m.Channel != credential.BailianResponsesChannel ||
@@ -329,6 +348,9 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if aicapability.HasIntakeVersion(p.PromptVersion, p.OutputSchemaVersion) {
+		return operation == aicapability.OperationOwnProductIntake && p.IntakeProposalProfile() && p.EndpointIdentityDigest == EndpointIdentityDigest(TitlePilotOpenAIEndpoint) && credential.IsRegisteredConnection(p.ConnectionID)
+	}
 	if agentconfig.SellingPointFactsAction(p.OutputSchemaVersion) &&
 		(operation != aicapability.OperationProductContentDecision || !agentconfig.ContentSellingPointFactsProfile(p)) {
 		return false
@@ -458,7 +480,7 @@ var _ interface {
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		return credential.IsRegisteredConnection(p.ConnectionID) &&
-			(p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
+			(p.IntakeProposalProfile() || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy ||
 				p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy && p.UsageMappingVersion == "openai-text-v1") &&
 			p.Validate() == nil && ValidRouteShape(p, operation)
 	}

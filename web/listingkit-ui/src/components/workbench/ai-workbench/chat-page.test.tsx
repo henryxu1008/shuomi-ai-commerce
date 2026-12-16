@@ -9,6 +9,7 @@ import { ProjectError } from "@/lib/api/project-center";
 import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { ChatPage } from "./chat-page";
 import { titleProposalFixture } from "@/test/product-title-review-fixture";
+import { contentProposalFixture } from "@/test/product-content-review-fixture";
 import ChatLanding from "@/app/workbench/ai/chat/page";
 import { stageProjectPlanGeneration } from "./chat-project-planning";
 
@@ -41,6 +42,51 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
   Archived: false, MetadataRevision: 1, NextSequence: 1, CreatedAt: "2026-10-03T00:00:00Z", UpdatedAt: "2026-10-03T00:00:00Z" };
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
+
+it.each(["ready", "already bound", "accepted only", "other actor", "no manage", "no read", "other item", "other origin", "other task", "other plan", "duplicated origin"])(
+  "continues listing from the applied title only for its authorized source (%s)", async scenario => {
+    const scope = {userId:"user-a",organizationId:"org-a"};
+    const taskId = "22222222-2222-4222-8222-222222222222";
+    const messageId = "33333333-3333-4333-8333-333333333333";
+    const replyId = "44444444-4444-4444-8444-444444444444";
+    const itemId = "55555555-5555-4555-8555-555555555555";
+    const original = contentProposalFixture(), reviewId = original.proposal_id;
+    const selection = {targetLanguage:"en-US",title:true};
+    const accepted = scenario === "accepted only", bound = scenario === "already bound";
+    const review = {...original, owner:scope.userId, state:accepted ? "accepted" : "applied", revision:accepted ? "2" : "3",
+      content:{selection,before:original.content.before.slice(0,1),after:original.content.after.slice(0,1),decisions:[]},
+      execution:{...original.execution, ContentSelection:selection, scope:{OrganizationID:scope.organizationId,ActorID:scope.userId},
+        binding:{...original.execution.binding,ContextKind:"own_product",ContextID:itemId}},
+      ...(!accepted && {apply_receipt:{proposal_id:reviewId,revision:"3",product_version:"3",publication_id:"saved",actor:scenario==="other actor"?"user-b":scope.userId,at:conversation.CreatedAt}})};
+    const source = {ID:messageId,ConversationID:conversationId,Author:"USER",Sequence:1,Content:"我的标题",CreatedAt:conversation.CreatedAt,
+      listingBound:bound,listingTitle:{itemId:scenario==="other item"?taskId:itemId, taskId:scenario==="other task"?itemId:taskId,
+        proposalId:scenario==="other plan"?taskId:operationId}};
+    if (scenario !== "no read") fixture.context.permissions.push("workbench.supply.read");
+    if (!bound && scenario !== "no manage") fixture.context.permissions.push("workbench.supply.manage");
+    fixture.request.mockImplementation(async ({route}) => {
+      if (route === "task-read") return {task:{id:taskId,proposalId:operationId,conversationId,reviewId,projectionAvailable:true,
+        kind:"product.content.localize",agentRunId:review.execution.runId,productDetailsAvailable:true,productKey:review.input.product_key,
+        taskSelection:{capability:"product.content.localize",parameters:selection,subject:{kind:"own_product",id:itemId,catalogVersion:"1",publicationId:"publication"}},chatOrigin:{messageId:scenario==="other origin"?replyId:messageId,before:2}}};
+      return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",proposals:[],
+        messageListingAvailable:true, messages:[source,{ID:replyId,ConversationID:conversationId,Sequence:2,Author:"ASSISTANT",Content:"建议",CreatedAt:conversation.CreatedAt},
+          ...(scenario==="duplicated origin"?[{...source,ID:itemId,Sequence:3}]:[])],
+        contentReviewLinks:[{assistantMessageId:replyId,proposalId:operationId,taskId,reviewId}]};
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url:string) => Response.json(url.startsWith("/api/product/text-proposals/")?review:{})));
+    try {
+      render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
+      fireEvent.click(await screen.findByRole("button",{name:"查看商品建议"}));
+      const card = within(await screen.findByRole("region",{name:"商品建议审核"}));
+      await card.findByText("Suggested title");
+      if (scenario === "ready" || bound) {
+        expect(card.getByRole("button",{name:bound?"查看原消息的刊登":"继续核对刊登"})).toBeVisible();
+      } else {
+        expect(card.queryByRole("button",{name:/刊登/})).not.toBeInTheDocument();
+      }
+      expect(fixture.request.mock.calls.some(([call])=>call.method==="POST")).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
+  }
+);
 
 it.each([
   {result:"linked"},
@@ -256,18 +302,21 @@ it("shows the saved fact shortfall on the normal saved-product request and retai
   const subject = {kind: "own_product", id: operationId, catalogVersion: "8", publicationId: "effective-publication"};
   const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
   fixture.request.mockImplementation(async ({route}) => {
-    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "", directProductContentAvailable: true};
+    if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "", directProductContentPurposes: ["product.content.selling_points"]};
     if (route === "subject-read") return {subject, productKey: "product"};
     if (route === "message") throw new AIWorkbenchError("CONFIRMED_SELLING_POINT_EVIDENCE_MISSING",
       false, undefined, undefined, undefined, undefined,
       {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"});
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 8/);
   fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
   fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  closeProductResources();
   fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: "5"}});
   const message = "给保温杯第 8 版生成五条英文卖点";
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: message}});
@@ -405,7 +454,53 @@ it("unlocks the original question only after a definite unavailable-route receip
  expect(await screen.findByText(/请求尚未发送到模型/)).toBeInTheDocument();expect(screen.getByLabelText("需求")).toHaveValue("我有几个店铺");expect(screen.getByLabelText("需求")).toBeEnabled();
 });
 
+it("keeps store actions inside the store picker when the docked input is empty or edited", async () => {
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockImplementation(async ({route})=>{
+  if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:""};
+  throw new Error("unexpected operation");
+ });
+ render(tree());
+ const input=await screen.findByRole("textbox",{name:"需求"});
+ await waitFor(()=>expect(input).toBeEnabled());
+ expect(screen.queryByRole("button",{name:"查看全部可见店铺概况"})).toBeNull();
+ fireEvent.change(input,{target:{value:"请整理这件商品的资料"}});
+ expect(screen.queryByRole("button",{name:"查看全部可见店铺概况"})).toBeNull();
+ await openOverviewPicker();
+ expect(screen.getByRole("dialog",{name:"选择店铺"})).toContainElement(screen.getByRole("button",{name:"查看全部可见店铺概况"}));
+ fireEvent.keyDown(document,{key:"Escape"});
+ expect(input).toHaveValue("请整理这件商品的资料");
+ expect(fixture.request.mock.calls.some(([input])=>input.method==="POST")).toBe(false);
+});
+
+it("offers the new-chat examples in an empty conversation and only fills the existing draft", async () => {
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ fixture.context.permissions.push("workbench.collection.read");
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockImplementation(async ({route})=>{
+  if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:""};
+  throw new Error("unexpected operation");
+ });
+ render(tree());
+ const input=await screen.findByRole("textbox",{name:"需求"});
+ const examples=await screen.findByRole("group",{name:"选用示例填入输入框"});
+ expect(within(examples).getAllByRole("button")).toHaveLength(3);
+ fireEvent.click(within(examples).getByRole("button",{name:/^整理商品内容/}));
+ expect(input).toHaveFocus();
+ expect((input as HTMLTextAreaElement).value).toContain("把这个商品的描述和卖点整理成英文");
+ expect(screen.queryByRole("group",{name:"选用示例填入输入框"})).toBeNull();
+ fireEvent.change(input,{target:{value:""}});
+ expect(screen.getByRole("group",{name:"选用示例填入输入框"})).toBeVisible();
+ expect(fixture.request.mock.calls.some(([request])=>request.method==="POST")).toBe(false);
+});
+
+async function openOverviewPicker() {
+ fireEvent.click(await screen.findByRole("button",{name:/^选择店铺$/}));
+}
+
 it("uses a separate idempotent no-model store overview action", async () => {
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  let calls=0;
  fixture.request.mockImplementation(async ({route})=>{
@@ -414,7 +509,10 @@ it("uses a separate idempotent no-model store overview action", async () => {
    throw new Error("unexpected model call");
  });
  render(tree());
+ await openOverviewPicker();
  fireEvent.click(await screen.findByRole("button",{name:"查看全部可见店铺概况"}));
+ await openOverviewPicker();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"核对原店铺查询"})).toBeEnabled());
  fireEvent.click(await screen.findByRole("button",{name:"核对原店铺查询"}));
  await waitFor(()=>expect(fixture.request.mock.calls.filter(([input])=>input.route==="store-overview")).toHaveLength(2));
  const sent=fixture.request.mock.calls.map(([input])=>input).filter(input=>input.route==="store-overview");
@@ -423,11 +521,14 @@ it("uses a separate idempotent no-model store overview action", async () => {
 });
 
 it("does not carry a pending store query key into a different conversation",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const secondId="33333333-3333-4333-8333-333333333333",pendingKey="44444444-4444-4444-8444-444444444444";
  sessionStorage.setItem(`ai-workbench:store-overview:${JSON.stringify(["user-a","org-a",conversationId])}`,pendingKey);
  fixture.request.mockImplementation(async({route,path})=>{if(route!=="conversation-read")throw new Error("unexpected");return {conversation:{...conversation,ID:path.includes(secondId)?secondId:conversationId,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""}});
- const view=render(tree());expect(await screen.findByRole("button",{name:"核对原店铺查询"})).toBeEnabled();
+ const view=render(tree());await openOverviewPicker();expect(await screen.findByRole("button",{name:"核对原店铺查询"})).toBeEnabled();
  view.rerender(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={secondId}/></QueryClientProvider>);
+ await waitFor(()=>expect(screen.queryByRole("dialog",{name:"选择店铺"})).toBeNull());
+ await openOverviewPicker();
  await waitFor(()=>expect(screen.getByRole("button",{name:"查看全部可见店铺概况"})).toBeEnabled());expect(screen.queryByRole("button",{name:"核对原店铺查询"})).toBeNull();
 });
 
@@ -576,6 +677,7 @@ it("carries a selected store into the same new conversation without sending or q
   await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());
   fireEvent.change(screen.getByLabelText("需求"),{target:{value:"请处理这家店"}});
   fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));fireEvent.click(await screen.findByRole("button",{name:"测试店铺"}));
+  fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
   expect(screen.getByLabelText("需求")).toHaveValue("请处理这家店");
   expect(fixture.request.mock.calls.every(([v])=>["scope-options","image-question-readiness"].includes(v.route))).toBe(true);
   fireEvent.click(screen.getByRole("button",{name:"开始对话"}));await waitFor(()=>expect(fixture.push).toHaveBeenCalled());
@@ -708,18 +810,23 @@ it("does not expose an ambiguous legacy pending record across colliding identiti
   await screen.findByText(/身份无法确认/);
   expect(screen.queryByDisplayValue("别人的私密需求")).toBeNull();
   expect(screen.getByRole("button",{name:"开始对话"})).toBeDisabled();
-  fixture.context.user.id="user-a";
+});
+
+it.each([{ActorID:"user-b",OrganizationID:"org-a"},{ActorID:"user-a",OrganizationID:"org-b"}])("rejects a conversation returned for a different identity %j",async Scope=>{
+  fixture.request.mockImplementation(async ({route})=>route==="conversation-read"?{conversation:{...conversation,Scope,Title:"Other conversation"},messages:[],proposals:[],before:""}:Promise.reject(new Error("unexpected request")));
+  render(tree());
+  expect(await screen.findByText(/会话不可用/)).toBeVisible();
+  expect(screen.queryByText("Other conversation")).toBeNull();
 });
 
 it("does not reveal an ambiguous old pending message to a colliding identity", async () => {
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.user.id="u";fixture.context.effectiveOrganization.id="o:x";
   sessionStorage.setItem(`ai-workbench:pending-message:u:o:x:${conversationId}`,JSON.stringify({key:operationId,body:{content:"私密旧消息",operationId,targetPlatform:"shein"}}));
-  fixture.request.mockImplementation(async ({route})=>route==="conversation-read"?{conversation,messages:[],proposals:[],before:""}:Promise.reject(new Error("unexpected request")));
+  fixture.request.mockImplementation(async ({route})=>route==="conversation-read"?{conversation:{...conversation,Scope:{OrganizationID:"o:x",ActorID:"u"}},messages:[],proposals:[],before:""}:Promise.reject(new Error("unexpected request")));
   render(tree());await screen.findByText(/原消息恢复记录不可读取或身份无法确认/);
   expect(screen.queryByDisplayValue("私密旧消息")).toBeNull();
   expect(fixture.request.mock.calls.every(([input])=>input.route!=="message")).toBe(true);
-  fixture.context.user.id="user-a";
 });
 
 it("preserves a newer unsent draft when an older pending message completes", async () => {
@@ -876,6 +983,7 @@ it("warns if editing a handed-off draft cannot be stored", async () => {
 });
 
 beforeEach(() => {
+  fixture.context.user.id="user-a";
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   fixture.context.effectiveOrganization = { id: "org-a", capabilities: { "workbench.chat.use": true } };
   fixture.context.roles = ["listingkit_operator"]; fixture.context.permissions = ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"];
@@ -899,7 +1007,7 @@ beforeEach(() => {
     throw new AIWorkbenchError("OUTCOME_UNKNOWN");
   });
 });
-afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search.delete("prepareShortDescriptionPilot"); });
+afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); fixture.search = new URLSearchParams(); });
 it("opens the Chat composer directly and preserves the draft when expanding it", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.request.mockResolvedValue(scopeOptions);
@@ -1508,16 +1616,19 @@ it.each([
   const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
   fixture.request.mockImplementation(async ({route}) => {
     if (route === "conversation-read") return {conversation: scoped, messages: [], proposals: [], before: "",
-      directProductContentAvailable: ready ? true : undefined};
+      directProductContentPurposes: ready ? ["product.content.title"] : undefined};
     if (route === "subject-read") return {subject, productKey: "product"};
     if (route === "message") return {state: "COMPLETE", sourceSequence: 1, userMessageId: operationId};
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 3/);
   fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
   fireEvent.click(screen.getByRole("checkbox", {name: "标题"}));
+  closeProductResources();
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "按已选商品拟写英文标题"}});
   if (!ready) expect(screen.queryByRole("button", {name: "直接准备标题方案"})).toBeNull();
   if (!planning) expect(screen.getByRole("button", {name: "发送消息"})).toBeDisabled();
@@ -1545,7 +1656,7 @@ it.each([
     humanReviewRequired: true, titleProfileReady: false, executionProfileReady: true, executionAuthorized: true};
   let submitted = false;
   fixture.request.mockImplementation(async ({route}) => {
-    if (route === "conversation-read") return {conversation: scoped, before: "", directProductContentAvailable: true,
+    if (route === "conversation-read") return {conversation: scoped, before: "", directProductContentPurposes: ["product.content.combined"],
       messages: submitted ? [{ID: operationId, ConversationID: conversationId, Sequence: 1, Author: "USER",
         Content: "按已选商品生成内容", CreatedAt: conversation.CreatedAt}] : [],
       proposals: submitted ? [proposal] : []};
@@ -1556,13 +1667,16 @@ it.each([
     }
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 3/);
   fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: language}});
   fireEvent.click(screen.getByRole("checkbox", {name: "标题"}));
   if (!description) fireEvent.click(screen.getByRole("checkbox", {name: "描述"}));
   fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  closeProductResources();
   fireEvent.change(screen.getByLabelText("卖点条数（选填）"), {target: {value: String(count)}});
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "按已选商品生成内容"}});
   const send = screen.getByRole("button", {name: "发送消息"});
@@ -1584,7 +1698,9 @@ it.each(["AVAILABLE", "UNAVAILABLE"] as const)("requires an exact native selling
     if (route === "message") return {state: "COMPLETE", userMessageId: operationId, sourceSequence: 1};
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 3/);
   for (const name of ["标题", "描述", "SEO关键词"]) {
@@ -1594,6 +1710,7 @@ it.each(["AVAILABLE", "UNAVAILABLE"] as const)("requires an exact native selling
   const sellingPoints = screen.getByRole<HTMLInputElement>("checkbox", {name: "卖点"});
   if (!sellingPoints.checked) fireEvent.click(sellingPoints);
   fireEvent.change(screen.getByLabelText("目标语言"), {target: {value: "en-US"}});
+  closeProductResources();
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "根据已保存资料生成卖点"}});
   const send = screen.getByRole("button", {name: "发送消息"});
   const count = screen.getByLabelText("卖点条数（必填）");
@@ -1631,7 +1748,9 @@ it.each(["create", "revise"] as const)("sends a skill %s after selecting native 
     if (route === "chat-turn-submit") return {state: "COMPLETE", kind: "CLARIFY"};
     throw new AIWorkbenchError("INVALID_REQUEST");
   });
+  fixture.context.permissions.push("workbench.collection.read");
   render(tree());
+  await openProductResources();
   fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
   await screen.findByText(/版本 3/);
   for (const name of ["标题", "描述", "SEO关键词"]) {
@@ -1640,6 +1759,7 @@ it.each(["create", "revise"] as const)("sends a skill %s after selecting native 
   }
   const sellingPoints = screen.getByRole<HTMLInputElement>("checkbox", {name: "卖点"});
   if (!sellingPoints.checked) fireEvent.click(sellingPoints);
+  closeProductResources();
   const count = screen.getByLabelText("卖点条数（必填）");
   if (action === "revise") fireEvent.change(count, {target: {value: "0"}});
   fireEvent.change(screen.getByLabelText("需求"), {target: {value: "先整理卖点"}});
@@ -1647,7 +1767,8 @@ it.each(["create", "revise"] as const)("sends a skill %s after selecting native 
   expect(send).toBeDisabled();
 
   if (action === "create") {
-    fireEvent.click(screen.getByRole("button", {name: "选择技能"}));
+    fireEvent.click(screen.getByRole("button", {name: "资源与能力"}));
+    fireEvent.click(screen.getByRole("button", {name: "技能"}));
     fireEvent.click(await screen.findByRole("button", {name: /创建技能.*官方 v2/}));
   } else {
     fireEvent.click(await screen.findByRole("button", {name: "让 Chat 修改"}));
@@ -1763,6 +1884,54 @@ it("creates content intent from a saved own product without an acquisition or ti
  await waitFor(()=>expect(fixture.request.mock.calls.filter(([v])=>v.route==="message")).toHaveLength(2));
  expect(fixture.request.mock.calls.filter(([v])=>v.route==="message")[1][0]).toMatchObject({key:original.key,body:original.body});
 });
+
+it.each(["NOT_FOUND","DEPENDENCY_UNAVAILABLE","PERMISSION_DENIED","PLANNER_UNKNOWN"])("recovers an uncertain ordinary message without automatic resend (%s)",async lookupCode=>{
+  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+  const submitted=()=>fixture.request.mock.calls.filter(([entry])=>entry.route==="message").map(([entry])=>entry);
+  const receipt={state:"COMPLETE",plainReply:"chat-plain-reply-v2",userMessageId:operationId,assistantMessageId:"22222222-2222-4222-8222-222222222222",sourceSequence:1};
+  fixture.request.mockImplementation(async ({route,path})=>{
+    if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true};
+    if(route==="message"){
+      if(submitted().length===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+      return receipt;
+    }
+    if(route==="plain-reply-read"){
+      expect(path).toBe("chat/conversations/"+conversationId+"/plain-replies/"+submitted()[0].key);
+      if(lookupCode==="PLANNER_UNKNOWN")return {...receipt,state:"PLANNER_UNKNOWN",assistantMessageId:""};
+      throw new AIWorkbenchError(lookupCode);
+    }
+    return {};
+  });
+  const view=render(tree());
+  const input=await screen.findByLabelText("需求");
+  await waitFor(()=>expect(input).toBeEnabled());
+  fireEvent.change(input,{target:{value:"保留原来的消息"}});
+  fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+  await screen.findByRole("button",{name:"核对原消息"});
+  view.unmount();render(tree());
+  const lookup=await screen.findByRole("button",{name:"核对原消息"});
+  await waitFor(()=>expect(lookup).toBeEnabled());
+  const retryName="重新提交原消息";
+  expect(screen.queryByRole("button",{name:retryName})).toBeNull();
+  await act(async()=>{fireEvent.click(lookup)});
+  if(lookupCode!=="NOT_FOUND"){
+    await screen.findByText(lookupCode==="PLANNER_UNKNOWN" ? /本次结果未能确认/ : /还无法确认回复/);
+    expect(screen.queryByRole("button",{name:retryName})).toBeNull();
+    expect(submitted()).toHaveLength(1);
+    return;
+  }
+  const retry=await screen.findByRole("button",{name:retryName});
+  expect(retry).toBeEnabled();
+  expect(submitted()).toHaveLength(1);
+  expect(screen.getByLabelText("需求")).toHaveValue("保留原来的消息");
+  fireEvent.click(retry);
+  await waitFor(()=>expect(submitted()).toHaveLength(2));
+  expect(submitted()[1]).toMatchObject({path:submitted()[0].path,key:submitted()[0].key,body:submitted()[0].body});
+  await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());
+  expect(screen.getByLabelText("需求")).toHaveValue("");
+  expect(screen.queryByRole("button",{name:retryName})).toBeNull();
+});
+
 it("keeps an oversized own-product request editable and offers a new conversation", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
@@ -2088,6 +2257,7 @@ it("continues a rebound project in a fresh conversation with the unsent draft an
   expect(generate).toBeDisabled();
   fireEvent.click(screen.getByRole("button",{name:"选择店铺"}));
   fireEvent.click(await screen.findByRole("button",{name:"乙店"}));
+  fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
   fireEvent.click(screen.getByRole("button",{name:"选择我的商品"}));
   await waitFor(()=>expect(generate).toBeEnabled());
   fireEvent.click(generate);
@@ -2737,4 +2907,1395 @@ it("retires stored fee approvals without replaying or blocking the conversation"
  render(tree());
  await waitFor(()=>expect(screen.getByLabelText("需求")).toHaveValue("原商品需求"));
  expect(fixture.request.mock.calls.some(([input])=>input.route==="message")).toBe(false);
+});
+
+async function openProductResources(){
+ await waitFor(()=>expect(screen.queryByRole("button",{name:"资源与能力"})??screen.queryByRole("button",{name:"选择我的商品"})).toBeEnabled());
+ const button=screen.queryByRole("button",{name:"资源与能力"});
+ if(button)fireEvent.click(button);
+}
+function closeProductResources(){
+ const button=screen.queryByRole("button",{name:"返回对话"});
+ if(button)fireEvent.click(button);
+}
+
+it.each(["","  \n","待选商品"])("enters a product conversation with %j without starting a turn",async(text)=>{
+  const keys:string[]=[];
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.aiWorkbenchChatTurnsReady=true;
+  fixture.context.aiWorkbenchChatIntentReadiness="AVAILABLE";
+  fixture.context.aiWorkbenchStoreChoiceSelected=true;
+  fixture.context.permissions.push("workbench.collection.read","workbench.collection.manage");
+  fixture.request.mockImplementation(async ({route,key})=>{
+    if(route==="scope-options")return scopeOptions;
+    if(route==="conversation-create"){
+      keys.push(key);
+      if(text&&!text.trim()&&keys.length===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+      return {conversation};
+    }
+    if(route==="image-question-readiness")return {available:false};
+    throw new Error("unexpected request");
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="new"/></QueryClientProvider>);
+  const start=await screen.findByRole("button",{name:"进入会话选择商品"});
+  await waitFor(()=>expect(start).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("需求"),{target:{value:text}});
+  fireEvent.click(start);
+  if(text&&!text.trim()){
+    const retry=await screen.findByRole("button",{name:"核对原创建请求"});
+    expect(retry).toBeEnabled();fireEvent.click(retry);
+  }
+  await waitFor(()=>expect(fixture.push).toHaveBeenCalledWith("/workbench/ai/chat/"+conversationId));
+  expect(keys).toHaveLength(text&&!text.trim()?2:1);
+  expect(new Set(keys).size).toBe(1);
+  expect(fixture.request.mock.calls.filter(([v])=>v.method==="POST").map(([v])=>v.route)).toEqual(keys.map(()=>"conversation-create"));
+});
+
+it("keeps an in-flight product check open and keeps knowledge out of skill creation",async()=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions.push("workbench.collection.read");
+  const selected={kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"published"};
+  const gate=Promise.withResolvers<{subject:typeof selected}>();
+  fixture.knowledge.mockResolvedValue({items:[{id:operationId,name:"品牌知识",state:"ACTIVE"}],pagination:{page:1,pageSize:100,total:1}});
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="subject-read")return gate.promise;
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""};
+    throw new Error("unexpected");
+  });
+  render(tree());
+  await openProductResources();
+  fireEvent.click(await screen.findByRole("button",{name:"选择我的商品"}));
+  expect(screen.getByRole("button",{name:"返回对话"})).toBeDisabled();
+  fireEvent(screen.getByRole("dialog"),new Event("cancel",{cancelable:true}));
+  const knowledge=screen.getByRole("button",{name:"模板与知识库"});
+  expect(knowledge).toBeDisabled();
+  gate.resolve({subject:selected});
+  await waitFor(()=>expect(knowledge).toBeEnabled());
+  fireEvent.click(knowledge);
+  await screen.findByRole("option",{name:"品牌知识"});
+  fireEvent.change(screen.getByLabelText("知识库"),{target:{value:operationId}});
+  fireEvent.click(screen.getByRole("button",{name:"技能"}));
+  expect(screen.queryByRole("button",{name:"官方模板"})).toBeNull();
+  closeProductResources();
+  fireEvent.change(screen.getByLabelText("需求"),{target:{value:"帮我看看"}});
+  fireEvent.click(screen.getByTitle("移除商品"));
+  expect(screen.getByRole("button",{name:"发送消息"})).toBeDisabled();
+  fireEvent.click(screen.getByTitle("移除知识库"));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"发送消息"})).toBeEnabled());
+  expect(fixture.request.mock.calls.some(([v])=>v.method==="POST")).toBe(false);
+});
+
+it("allows authorized product templates without requesting knowledge bases",async()=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions=fixture.context.permissions.filter(p=>p!=="workbench.knowledge.read").concat("workbench.collection.read");
+  fixture.templates.mockResolvedValue({items:[{templateId:operationId,agentId:"product.content.agent",name:"英文模板",version:"3",lifecycle:"ACTIVE",targetPlatform:"product"}],nextCursor:""});
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="subject-read")return {subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"published"}};
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""};
+    throw new Error("unexpected");
+  });
+  render(tree());
+  await openProductResources();
+  fireEvent.click(await screen.findByRole("button",{name:"选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  fireEvent.click(screen.getByRole("button",{name:"模板与知识库"}));
+  const option=await screen.findByRole("option",{name:"英文模板"});
+  expect(option).toBeVisible();
+  expect(fixture.knowledge).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("知识库")).toBeNull();
+});
+
+
+it.each(["title","description","plan title","plan description","wrong item","archived","bound","unavailable"])("selects the saved intake by its current subject without sending (%s)",async scenario=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions.push("workbench.collection.read","workbench.collection.manage");
+  const plan=scenario.startsWith("plan ");
+  const withStore=scenario==="plan description";
+  if(withStore){
+    sessionStorage.setItem("ai-workbench:store-choice:"+JSON.stringify(["user-a","org-a","conversation:"+conversationId]),JSON.stringify({kind:"store",storeId:conversationId,scopeConfirmation,connectionVersion:1}));
+    fixture.connection.mockResolvedValue({connectionStatus:"connected",version:1,observedAt:"2026-12-10T00:00:00Z"});
+  }
+  if(scenario==="unavailable")fixture.context.aiWorkbenchExecutionReadiness="UNAVAILABLE";
+  const itemId="22222222-2222-4222-8222-222222222222";
+  const subject={kind:"own_product",id:scenario==="wrong item"?operationId:itemId,catalogVersion:"4",publicationId:"saved-publication"};
+  const scoped={...conversation,Archived:scenario==="archived",businessScope:{version:"workbench-scope-v1",kind:"general"}};
+  fixture.request.mockImplementation(async ({route})=>{
+    if(route==="scope-options")return {options:[{scope:{version:"workbench-scope-v1",kind:"store",storeId:conversationId},storeName:"Shopify 1613",confirmation:scopeConfirmation}],next:"",incomplete:false};
+    if(route==="conversation-read")return {conversation:scoped,ownProductIntakeAvailable:true,
+      directProductContentPurposes:!plan&&scenario!=="unavailable" ? [scenario==="description"?"product.content.description":"product.content.title"] : undefined,nativeDescriptionAvailable:scenario==="description",
+      messages:[{ID:operationId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"录入",CreatedAt:conversation.CreatedAt,kind:"OWN_PRODUCT_INTAKE",listingBound:scenario==="bound"}],proposals:[],before:""};
+    if(route==="own-intake-read")return {state:"saved",messageId:operationId,itemId,title:"Desk tray"};
+    if(route==="subject-read")return {subject,productKey:"current-product"};
+    if(route==="message")return {state:"COMPLETE",sourceSequence:2,userMessageId:operationId};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  await screen.findByText(/已保存「Desk tray」/);
+  if(["archived","bound","unavailable"].includes(scenario)){
+    expect(screen.queryByRole("button",{name:/优化英文/})).toBeNull();
+    return;
+  }
+  const description=scenario.endsWith("description");
+  const prompt=screen.getByLabelText("需求");
+  if(description)fireEvent.change(prompt,{target:{value:"保留用户的草稿"}});
+  fireEvent.click(await screen.findByRole("button",{name:description?"优化英文描述":"优化英文标题"}));
+  await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"subject-read",method:"GET",path:"chat/subjects/own_product/"+itemId})));
+  if(scenario==="wrong item"){
+    expect(await screen.findByText(/无法核对这件商品/)).toBeVisible();
+    expect(prompt).toHaveValue("");
+    return;
+  }
+  await screen.findByText(/Desk tray · 版本 4/);
+  expect(prompt).toHaveFocus();
+  if(description)expect(prompt).toHaveValue("保留用户的草稿");
+  expect(fixture.request.mock.calls.filter(([v])=>v.method!=="GET")).toHaveLength(0);
+  const send=screen.getByRole("button",{name:plan?"生成文案方案":description?"直接准备内容方案":"直接准备标题方案"});
+  await waitFor(()=>expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",body:expect.objectContaining({
+    ...(plan?{}:{prepareProductContent:true}),taskSelection:{subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",[description?"description":"title"]:true}}
+  })})));
+  if(withStore)expect(fixture.request.mock.calls.find(([input])=>input.route==="message")?.[0].body.storeChoice?.kind).not.toBe("store");
+  if(plan)expect(fixture.request.mock.calls.find(([input])=>input.route==="message")?.[0].body).not.toHaveProperty("prepareProductContent");
+});
+
+
+it.each(["exact","different item","different run","mixed fields","wrong link"])("opens native description review only for its exact assistant task (%s)",async scenario=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  const template=contentProposalFixture();
+  const reviewId=template.proposal_id,taskId="22222222-2222-4222-8222-222222222222";
+  const parameters={targetLanguage:"en-US",description:true};
+  const assistantMessageId="33333333-3333-4333-8333-333333333333";
+  const selection=scenario==="mixed fields"?{...parameters,title:true}:parameters;
+  const fields=scenario==="mixed fields"?0:-1;
+  const proposal={...template,owner:"user-a",content:{...template.content,selection,
+    before:template.content.before.slice(fields),after:template.content.after.slice(fields)},
+    execution:{...template.execution,scope:{OrganizationID:"org-a",ActorID:"user-a"},ContentSelection:selection,binding:{...template.execution.binding,ContextKind:"own_product"}}};
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="task-read")return {task:{id:taskId,proposalId:operationId,conversationId,kind:"product.content.localize",
+      reviewId:scenario==="wrong link"?operationId:reviewId,agentRunId:scenario==="different run"?operationId:proposal.execution.runId,
+      projectionAvailable:true,productDetailsAvailable:true,productKey:proposal.execution.binding.ProductKey,taskSelection:{subject:{kind:"own_product",id:scenario==="different item"?operationId:reviewId,
+        catalogVersion:"1",publicationId:"publication"},capability:"product.content.localize",parameters}}};
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      messages:[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"已准备描述",Sequence:1,CreatedAt:conversation.CreatedAt}],
+      proposals:[],before:"",contentReviewLinks:[{assistantMessageId,taskId,proposalId:operationId,reviewId}]};
+  });
+  const read=vi.fn(async()=>Response.json(proposal));
+  vi.stubGlobal("fetch",read);
+  try{
+    render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button",{name:"查看商品建议"}));
+    if(scenario==="exact")expect(await screen.findByText("Suggested description")).toBeVisible();
+    else {
+      await screen.findByText(/当前无法在会话中查看/);
+      expect(screen.queryByText("Suggested description")).toBeNull();
+    }
+    expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
+  }finally{vi.unstubAllGlobals()}
+});
+
+it("lets the last saved item win across delayed reads and keeps edited drafts",async()=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions.push("workbench.collection.read","workbench.collection.manage");
+  const ids=[operationId,"22222222-2222-4222-8222-222222222222"];
+  const lookup=(id:string)=>({subject:{kind:"own_product",id,catalogVersion:"2",publicationId:"publication"},productKey:id});
+  let first!:(result:unknown)=>void, second!:(result:unknown)=>void;
+  let reads=0;
+  fixture.request.mockImplementation(async({route,path})=>{
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      ownProductIntakeAvailable:true,directProductContentPurposes:["product.content.title","product.content.description"],nativeDescriptionAvailable:true,proposals:[],before:"",
+      messages:ids.map((ID,i)=>({ID,ConversationID:conversationId,Sequence:i+1,Author:"USER",Content:"录入",CreatedAt:conversation.CreatedAt,kind:"OWN_PRODUCT_INTAKE"}))};
+    const id=path.split("/").pop();
+    if(route==="own-intake-read")return {state:"saved",messageId:id,itemId:id,title:id===operationId?"First":"Second"};
+    if(route==="subject-read"){reads++;return reads===1?new Promise(ok=>{first=ok}):reads===2?new Promise(ok=>{second=ok}):lookup(id)}
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  await screen.findByText(/已保存「Second」/);
+  const buttons=await screen.findAllByRole("button",{name:"优化英文标题"});
+  fireEvent.click(buttons[0]);
+  fireEvent.click(buttons[1]);
+  await act(async()=>first(lookup(operationId)));
+  expect(screen.queryByText(/First · 版本 2/)).toBeNull();
+  await act(async()=>second(lookup(ids[1])));
+  expect(screen.getByText(/Second · 版本 2/)).toBeVisible();
+  const prompt=screen.getByLabelText("需求") as HTMLTextAreaElement;
+  const before=prompt.value;
+  fireEvent.click(screen.getAllByRole("button",{name:"优化英文描述"})[1]);
+  await waitFor(()=>expect(prompt.value).not.toBe(before));
+  fireEvent.change(prompt,{target:{value:"Keep my notes"}});
+  fireEvent.click(screen.getAllByRole("button",{name:"优化英文标题"})[1]);
+  await waitFor(()=>expect(screen.getByText(/Second · 版本 2.*标题/)).toBeVisible());
+  expect(prompt.value).toBe("Keep my notes");
+});
+
+it("keeps listing without a store picker when only intake and listing are available",async()=>{
+  fixture.context.permissions.push("workbench.collection.read","workbench.supply.manage","workbench.supply.read");
+  fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      ownProductIntakeAvailable:true,listingAvailable:true,messageListingAvailable:true,proposals:[],before:"",
+      messages:[{ID:operationId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"录入",CreatedAt:conversation.CreatedAt,kind:"OWN_PRODUCT_INTAKE"}]};
+    if(route==="own-intake-read")return {state:"saved",messageId:operationId,itemId:operationId,title:"Sample"};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  expect(await screen.findByRole("button",{name:"继续刊登到 Shopify"})).toBeEnabled();
+  expect(screen.queryByRole("button",{name:/优化英文/})).toBeNull();
+});
+
+it("keeps each opened listing under its own message, leaving unopened history and the composer alone",async()=>{
+  fixture.context.permissions.push("workbench.collection.read","workbench.supply.read","workbench.supply.manage");
+  const first=operationId,second="985ca3b1-5f62-490e-8422-22a4ede4d756";
+  const listings:string[]=[];
+  fixture.request.mockImplementation(async({route,path})=>{
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      ownProductIntakeAvailable:true,messageListingAvailable:true,proposals:[],before:"",
+      messages:[first,second].map((ID,index)=>({ID,ConversationID:conversationId,Sequence:index+1,Author:"USER",Content:"录入",CreatedAt:conversation.CreatedAt,kind:"OWN_PRODUCT_INTAKE",listingBound:true}))};
+    if(route==="own-intake-read")return {state:"saved",messageId:path.split("/").at(-1),itemId:operationId,title:path.endsWith(first)?"商品一":"商品二"};
+    if(route==="message-listing-read"){
+      listings.push(path);
+      return {bound:true,itemId:operationId,storeId:second,selectedProduct:{itemId:operationId,productKey:"tray",boundVersion:"1",currentVersion:"1",title:path.endsWith(first)?"原记录一":"原记录二"}};
+    }
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  const history=within(await screen.findByLabelText("会话消息"));
+  const [a,b]=await history.findAllByRole("button",{name:"查看原刊登记录"});
+  const firstRow=a.parentElement!,secondRow=b.parentElement!;
+  expect(listings).toEqual([]);
+  fireEvent.click(b);
+  expect(await within(secondRow).findByText("原记录二")).toBeVisible();
+  expect(within(firstRow).queryByRole("region",{name:"核对商品刊登"})).toBeNull();
+  fireEvent.click(a);
+  expect(await within(firstRow).findByText("原记录一")).toBeVisible();
+  expect(within(secondRow).getByText("原记录二")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(within(firstRow).getByRole("button",{name:"收起刊登"}));
+  expect(within(firstRow).queryByText("原记录一")).toBeNull();
+  expect(within(secondRow).getByText("原记录二")).toBeVisible();
+  expect(listings).toEqual([second,first].map(id=>"chat/conversations/"+conversationId+"/listing/messages/"+id));
+});
+
+it.each([true,false])("limits the listing suggestion to the explicit message with manage=%s",async manage=>{
+  fixture.context.permissions.push("workbench.supply.read");
+  if(manage)fixture.context.permissions.push("workbench.supply.manage");
+  const base={ConversationID:conversationId,Author:"USER",CreatedAt:conversation.CreatedAt,kind:"TEXT"};
+  fixture.request.mockResolvedValue({conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+    messageListingAvailable:true,proposals:[],before:"",messages:[
+      {...base,ID:"first",Sequence:1,Content:"hello"},
+      {...base,ID:"second",Sequence:2,Content:"如何上架？",listingTitle:{itemId:operationId,taskId:operationId,proposalId:operationId}},
+      {...base,ID:"third",Sequence:3,Content:"请帮我上架",listingSuggested:true},
+      {...base,ID:"fourth",Sequence:4,Content:"已关联",listingBound:true,listingSuggested:true},
+    ]});
+  render(tree());
+  const history=within(await screen.findByLabelText("会话消息"));
+  const actions=history.queryAllByRole("button",{name:"核对刊登"});
+  expect(actions).toHaveLength(manage?1:0);
+  if(manage)expect(actions[0].parentElement).toHaveTextContent("请帮我上架");
+  expect(history.getByRole("button",{name:"查看刊登"})).toBeEnabled();
+  expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+});
+
+it.each(["exact", "pair", "wrong version", "wrong publication", "wrong actor", "wrong task", "wrong field", "ambiguous"])(
+  "opens a new description only on its own verified Chat reply (%s)", async scenario => {
+    const f = contentProposalFixture();
+    const taskId = "22222222-2222-4222-8222-222222222222";
+    const reply = "33333333-3333-4333-8333-333333333333";
+    const selection = {targetLanguage:"en-US", description:true};
+    const binding = {...f.execution.binding,ContextID:operationId,ContextKind:"own_product",CatalogVersion:"2",PublicationID:"receipt-points"};
+    const subject = {kind:"own_product",id:operationId,catalogVersion:scenario==="wrong version"?"1":"2",
+      publicationId:scenario==="wrong publication"?"unrelated":binding.PublicationID};
+    const proposal = {...f, owner:"user-a", input:{product_key:"product",base_version:"2"},
+      content:{selection,before:[{field:"description",value:"Saved facts"}],after:[{field:"description",value:"New description"}],decisions:[]},
+      execution:{...f.execution,binding,ContentSelection:selection,scope:{OrganizationID:"org-a",ActorID:"user-a"}}};
+    if(scenario==="wrong actor") proposal.owner=proposal.execution.scope.ActorID="other";
+    const link={assistantMessageId:reply,proposalId:operationId,taskId,reviewId:f.proposal_id};
+    const sibling={assistantMessageId:reply,proposalId:"44444444-4444-4444-8444-444444444444",
+      taskId:"55555555-5555-4555-8555-555555555555",reviewId:"66666666-6666-4666-8666-666666666666"};
+    const message={ConversationID:conversationId, Author:"ASSISTANT",Content:"同一商品",CreatedAt:conversation.CreatedAt};
+    fixture.request.mockImplementation(async ({route})=>route==="task-read" ? {task:{
+      id:scenario==="wrong task"?reply:taskId,proposalId:operationId,conversationId,kind:"product.content.localize",
+      projectionAvailable:true,productDetailsAvailable:true,productKey:"product",reviewId:f.proposal_id,agentRunId:f.execution.runId,
+      taskSelection:{capability:"product.content.localize",subject,parameters:scenario==="wrong field"?{targetLanguage:"en-US",sellingPoints:true}:selection}
+    }} : {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      messages:[{...message,ID:operationId,Sequence:1,Author:"USER",Content:"补描述"},{...message,ID:taskId,Sequence:2},{...message,ID:reply,Sequence:3}],
+      contentReviewLinks:scenario==="pair"?[sibling,link]:scenario==="ambiguous"?[link,{...link,taskId:reply}]:[link],proposals:scenario==="ambiguous"?[{
+        id:operationId,digest:"a".repeat(64),kind:"product.content.localize",sourceSequence:1,confirmedTaskId:taskId,
+        goalSummary:"原描述任务",humanReviewRequired:true,detailsAvailable:true,titleProfileReady:true,executionAuthorized:true}]:[],before:""});
+    const getReview=vi.fn(async()=>Response.json(proposal));
+    vi.stubGlobal("fetch",getReview);
+    try {
+      render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
+      const [first,last]=(await screen.findAllByText("同一商品")).map(el=>within(el.parentElement!.parentElement!));
+      expect(first.queryByRole("button",{name:"查看商品建议"})).toBeNull();
+      if(scenario==="ambiguous") {
+        expect(screen.queryByRole("button",{name:/查看(商品|描述|卖点)建议/})).toBeNull();
+        return;
+      }
+      if(scenario==="pair") expect(last.getByRole("button",{name:"查看卖点建议"})).toBeVisible();
+      fireEvent.click(last.getByRole("button",{name:scenario==="pair"?"查看描述建议":"查看商品建议"}));
+      if(scenario==="exact"||scenario==="pair") expect(await last.findByText("New description")).toBeVisible();
+      else expect(await last.findByText(/当前无法在会话中查看/)).toBeVisible();
+      expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+    } finally {vi.unstubAllGlobals();}
+  }
+);
+
+it.each(["resume","stale","publication","no access","other origin","other task","other member","read only","duplicate","archived","direct","both","late"])(
+  "handles a one-time title revision from a task (%s)",async scenario=>{
+    const {requestContentReturn,contentReturnKey}=await import("./content-return");
+    fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+    fixture.context.permissions.push("workbench.collection.read");
+    const taskId="33333333-3333-4333-8333-333333333333";
+    const messageId="22222222-2222-4222-8222-222222222222";
+    const user={userId:"user-a",organizationId:"org-a"};
+    if(scenario==="direct")fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
+    const access=JSON.stringify([scenario==="other member"?"old":fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    if(scenario!=="read only")requestContentReturn(contentReturnKey(user,access,conversationId,messageId,2,taskId));
+    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
+    if(scenario==="duplicate")fixture.search.append("resumeTitle",taskId);
+    const subject={kind:"own_product",id:operationId,catalogVersion:"4",publicationId:"saved-publication"};
+    const taskSelection={subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",title:true}};
+    const draft="保留我的具体草稿";
+    sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]),
+      JSON.stringify({id:operationId,text:draft}));
+    const delayed=Promise.withResolvers<{subject:typeof subject}>();
+    fixture.request.mockImplementation(async ({route})=>{
+      if(route==="scope-options")return scopeOptions;
+      if(route==="conversation-read")return {conversation:{...conversation,Archived:scenario==="archived",businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        directProductContentPurposes:scenario==="direct"||scenario==="both"?["product.content.title"]:undefined,messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"标题第一轮",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
+      if(route==="task-read")return {task:{id:scenario==="other task"?messageId:taskId,conversationId,kind:"product.content.localize",taskSelection,
+        projectionAvailable:true,productDetailsAvailable:true,state:"WAITING_CONFIRMATION",canReview:true,
+        chatOrigin:{messageId:scenario==="other origin"?operationId:messageId,before:2,resumeOwnTitle:scenario==="no access"?undefined:true}}};
+      if(route==="subject-read")return scenario==="late"?delayed.promise:{
+        subject:{...subject,catalogVersion:scenario==="stale"?"5":"4",publicationId:scenario==="publication"?"changed":subject.publicationId}};
+      if(route==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:operationId};
+      throw new Error("unexpected");
+    });
+    const rendered=render(tree());
+    if(scenario==="archived"){
+      expect(await screen.findByText(/请重新选择商品/)).toBeVisible();
+      expect(screen.queryByLabelText("需求")).toBeNull();
+      expect(fixture.request.mock.calls.some(([r])=>r.route==="subject-read")).toBe(false);
+      return;
+    }
+    const prompt=await screen.findByLabelText("需求");
+    await waitFor(()=>expect(prompt).toHaveValue(draft));
+    if(scenario==="late"){
+      await waitFor(()=>expect(fixture.request.mock.calls.some(([r])=>r.route==="subject-read")).toBe(true));
+      fixture.context.effectiveMemberId="member-b";
+      rendered.rerender(tree());
+      await act(async()=>delayed.resolve({subject}));
+      expect(screen.queryByText(/自有商品 · 版本 4/)).toBeNull();
+    }else if(scenario==="resume"||scenario==="both"){
+      await screen.findByText(/自有商品 · 版本 4/);
+      expect(prompt).toHaveValue(draft);
+      expect(prompt).toHaveFocus();
+      expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+      if(scenario==="both")expect(screen.getByRole("button",{name:"直接准备标题方案"})).toBeEnabled();
+      fireEvent.click(await screen.findByRole("button",{name:scenario==="both"?"发送消息":"生成文案方案"}));
+      await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",body:expect.objectContaining({content:draft,taskSelection})})));
+      expect(fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body).not.toHaveProperty("prepareProductContent");
+      return;
+    }else{
+      expect(await screen.findByText(/请重新选择商品/)).toBeVisible();
+      expect(screen.queryByText(/自有商品 · 版本 4/)).toBeNull();
+      expect(prompt).toHaveValue(draft);
+    }
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+  }
+);
+
+it.each(["origin first","manual first","original product last"])(
+  "keeps a newer saved-product choice while returning from a task (%s)",async order=>{
+    const {requestContentReturn,contentReturnKey}=await import("./content-return");
+    fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+    fixture.context.permissions.push("workbench.collection.read","workbench.collection.manage");
+    const taskId="33333333-3333-4333-8333-333333333333";
+    const messageId="22222222-2222-4222-8222-222222222222";
+    const newer="44444444-4444-4444-8444-444444444444";
+    const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    requestContentReturn(contentReturnKey({userId:"user-a",organizationId:"org-a"},access,conversationId,messageId,2,taskId));
+    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeTitle:taskId});
+    const scoped={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+    const message={ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"原标题要求",CreatedAt:conversation.CreatedAt};
+    const old={kind:"own_product",id:operationId,catalogVersion:"4",publicationId:"original"};
+    const origin=Promise.withResolvers<void>(), oldRead=Promise.withResolvers<void>(), manual=Promise.withResolvers<void>();
+    const received:string[]=[];
+    fixture.request.mockImplementation(async({route,path})=>{
+      if(route==="scope-options")return scopeOptions;
+      if(route==="conversation-read"){
+        if(path.endsWith("?limit=1&before=2")){
+          await origin.promise;
+          return {conversation:scoped,messages:[message],proposals:[],before:""};
+        }
+        return {conversation:scoped,ownProductIntakeAvailable:true,proposals:[],before:"",
+          messages:[{...message,ID:newer,Sequence:3,kind:"OWN_PRODUCT_INTAKE",Content:"录入乙"}]};
+      }
+      if(route==="own-intake-read")return {state:"saved",messageId:newer,itemId:newer,title:"商品乙"};
+      if(route==="task-read")return {task:{id:taskId,conversationId,kind:"product.content.localize",projectionAvailable:true,
+        productDetailsAvailable:true,state:"WAITING_CONFIRMATION",canReview:true,chatOrigin:{messageId,before:2,resumeOwnTitle:true},
+        taskSelection:{subject:old,capability:"product.content.localize",parameters:{targetLanguage:"en-US",title:true}}}};
+      if(route==="subject-read"){
+        const id=path.split("/").pop();
+        received.push(id);
+        if(id===newer){await manual.promise;return {subject:{...old,id,catalogVersion:"7",publicationId:"newer"}}}
+        await oldRead.promise;
+        return {subject:old};
+      }
+      throw new Error("unexpected");
+    });
+    render(tree());
+    const select=await screen.findByRole("button",{name:"优化英文标题"});
+    const prompt=screen.getByLabelText("需求");
+    fireEvent.change(prompt,{target:{value:"保留这份草稿"}});
+    if(order==="original product last"){
+      await act(async()=>origin.resolve());
+      await waitFor(()=>expect(received).toContain(operationId));
+    }
+    fireEvent.click(select);
+    expect(received).toContain(newer);
+    if(order==="manual first")await act(async()=>manual.resolve());
+    if(order!=="original product last"){
+      await act(async()=>origin.resolve());
+      await screen.findByText("原标题要求");
+      await act(async()=>oldRead.resolve());
+    }
+    if(order!=="manual first")await act(async()=>manual.resolve());
+    if(order==="original product last")await act(async()=>oldRead.resolve());
+    expect(await screen.findByText(/商品乙 · 版本 7/)).toBeVisible();
+    expect(screen.queryByText(/自有商品 · 版本 4/)).toBeNull();
+    expect(screen.queryByText(/请重新选择商品/)).toBeNull();
+    expect(prompt).toHaveValue("保留这份草稿");
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+  }
+);
+
+it.each(["applied","newer","other publication","other item","no receipt","other status","pending link","pending task","duplicate"])(
+  "rechecks the applied task before resuming a title (%s)",async scenario=>{
+    const {requestContentReturn,contentReturnKey}=await import("./content-return");
+    fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+    fixture.context.permissions.push("workbench.collection.read");
+    const taskId="33333333-3333-4333-8333-333333333333";
+    const messageId="22222222-2222-4222-8222-222222222222";
+    const scope={userId:"user-a",organizationId:"org-a"};
+    const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+    const pending=scenario==="pending link";
+    requestContentReturn(contentReturnKey(scope,access,conversationId,messageId,2,taskId,!pending));
+    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",[pending?"resumeTitle":"resumeAppliedContent"]:taskId});
+    if(scenario==="duplicate")fixture.search.append("resumeTitle",taskId);
+    const old={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"original"};
+    const adopted={...old,catalogVersion:"2",publicationId:"review:approved"};
+    const selection={subject:old,capability:"product.content.localize",parameters:{targetLanguage:"en-US",title:true}};
+    const draft="再精简一下，保留商品事实";
+    sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]),JSON.stringify({id:operationId,text:draft}));
+    fixture.request.mockImplementation(async({route})=>{
+      if(route==="scope-options")return scopeOptions;
+      if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+        messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"原标题要求",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
+      if(route==="task-read")return {task:{id:taskId,conversationId,kind:selection.capability,taskSelection:selection,
+        projectionAvailable:true,productDetailsAvailable:true,reviewId:operationId,
+        ...(scenario==="pending task"?{state:"WAITING_CONFIRMATION",reviewState:"pending",chatOrigin:{messageId,before:2,resumeOwnTitle:true}}:
+          {state:"COMPLETED",reviewState:scenario==="other status"?"rejected":"applied",chatOrigin:{messageId,before:2,
+            appliedContent:scenario==="no receipt"?undefined:{route:"planned",subject:scenario==="other item"?{...adopted,id:messageId}:adopted}}})}};
+      if(route==="subject-read")return {subject:{...adopted,catalogVersion:scenario==="newer"?"3":"2",publicationId:scenario==="other publication"?"other":adopted.publicationId}};
+      if(route==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:operationId};
+      throw new Error("unexpected");
+    });
+    render(tree());
+    const input=await screen.findByLabelText("需求");
+    await waitFor(()=>expect(input).toHaveValue(draft));
+    if(scenario==="applied"){
+      expect(await screen.findByText(/已采用标题的商品 · 版本 2/)).toBeVisible();
+      expect(input).toHaveValue(draft);
+      expect(input).toHaveFocus();
+      expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+      fireEvent.click(await screen.findByRole("button",{name:"生成文案方案"}));
+      await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",
+        body:expect.objectContaining({content:draft,taskSelection:{...selection,subject:adopted}})})));
+      expect(fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body).not.toHaveProperty("prepareProductContent");
+    }else{
+      expect(await screen.findByText(/请重新选择商品/)).toBeVisible();
+      expect(screen.queryByText(/已采用标题的商品/)).toBeNull();
+      expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+    }
+  }
+);
+
+it.each([
+  ["规划描述","planned",{description:true},undefined,"生成文案方案"],
+  ["原生描述","native",{description:true},undefined,"发送消息"],
+  ["原生卖点","native",{sellingPoints:true},5,"发送消息"],
+  ["卖点恢复后停用","native",{sellingPoints:true},5,"发送消息"],
+  ["描述恢复后停用","native",{description:true},undefined,"发送消息"],
+  ["通用卖点","direct",{sellingPoints:true},2,"发送消息"],
+  ["通用描述","direct",{description:true},undefined,"直接准备内容方案"],
+  ["局部标题","direct",{title:true},undefined,"发送消息"],
+  ["组合无卖点","direct",{title:true,description:true},undefined,"直接准备内容方案"],
+  ["组合含卖点","direct",{title:true,description:true,sellingPoints:true},3,"发送消息"],
+  ["缺少数量","direct",{title:true,sellingPoints:true},undefined,""],
+  ["用途变化","direct",{sellingPoints:true},3,""],
+  ["规划变原生","planned",{description:true},undefined,""],
+  ["商品权限撤销","native",{sellingPoints:true},3,""],
+] as const)("restores the applied content choice only on the original route %s",async (name,route,fields,count,button)=>{
+  const {requestContentReturn,contentReturnKey}=await import("./content-return");
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  const losesRoute=name.endsWith("恢复后停用");
+  let active=true;
+  if(route!=="planned"&&!losesRoute)fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
+  if(name!=="商品权限撤销")fixture.context.permissions.push("workbench.collection.read");
+  const taskId="33333333-3333-4333-8333-333333333333",messageId="22222222-2222-4222-8222-222222222222";
+  const access=JSON.stringify([fixture.context.effectiveMemberId,fixture.context.roles,fixture.context.permissions]);
+  requestContentReturn(contentReturnKey({userId:"user-a",organizationId:"org-a"},access,conversationId,messageId,2,taskId,true));
+  fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"2",resumeAppliedContent:taskId});
+  const original={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"original"};
+  const subject={...original,catalogVersion:"2",publicationId:"review:approved"};
+  const parameters={targetLanguage:route==="direct"?"de-DE":"en-US",...fields};
+  const selection={subject:original,capability:"product.content.localize",parameters};
+  const draft="精简一点，保留当前商品的事实";
+  sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]),JSON.stringify({id:operationId,text:draft}));
+  fixture.request.mockImplementation(async({route:api})=>{
+    if(api==="scope-options")return scopeOptions;
+    if(api==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      nativeDescriptionAvailable:active&&(name==="原生描述"||name==="规划变原生"||name==="描述恢复后停用"),
+      nativeSellingPointsAvailable:active&&(name==="用途变化"||route==="native"&&"sellingPoints" in fields),
+      directProductContentPurposes:route==="direct" ? [Object.keys(fields).length>1?"product.content.combined":"title" in fields?"product.content.title":"description" in fields?"product.content.description":"product.content.selling_points"] : undefined,
+      messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"最初的要求",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
+    if(api==="task-read")return {task:{id:taskId,conversationId,kind:selection.capability,taskSelection:selection,
+      projectionAvailable:true,productDetailsAvailable:true,reviewId:operationId,state:"COMPLETED",reviewState:"applied",
+      chatOrigin:{messageId,before:2,appliedContent:{subject,route,sellingPointsCount:count}}}};
+    if(api==="subject-read")return {subject};
+    if(api==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:operationId};
+    throw new Error("unexpected");
+  });
+  render(tree());
+  const input=await screen.findByLabelText("需求");
+  await waitFor(()=>expect(input).toHaveValue(draft));
+  if(!button){
+    expect(await screen.findByText(/请重新选择商品/)).toBeVisible();
+    expect(screen.queryByText(/已采用.*的商品/)).toBeNull();
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+    return;
+  }
+  expect(await screen.findByText(name==="局部标题"?/只改标题 · 版本 2/:/已采用.*的商品 · 版本 2/)).toBeVisible();
+  expect(input).toHaveValue(draft);
+  expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+  if(losesRoute){
+    active=false;
+    await act(async()=>{await client.refetchQueries({type:"active"});});
+    expect(await screen.findByText(/原来的生成方式已不可用/)).toBeVisible();
+    expect(screen.getByRole("button",{name:/发送消息|生成文案方案/})).toBeDisabled();
+    expect(input).toHaveValue(draft);
+    expect(fixture.request.mock.calls.every(([r])=>r.method==="GET")).toBe(true);
+    return;
+  }
+  fireEvent.click(await screen.findByRole("button",{name:button}));
+  await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",
+    body:expect.objectContaining({content:draft,taskSelection:{...selection,subject}})})));
+  const body=fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body;
+  if(count)expect(body).toHaveProperty("requestedSellingPointsCount",count);
+  else expect(body).not.toHaveProperty("requestedSellingPointsCount");
+  if(name==="局部标题")expect(body).toMatchObject({revisionTaskId:taskId,prepareProductContent:true});
+  else if(button==="直接准备内容方案")expect(body).toHaveProperty("prepareProductContent",true);
+  else expect(body).not.toHaveProperty("prepareProductContent");
+});
+
+it.each(["submit","unknown","reopen unknown","read only","already reviewed","ambiguous","mismatch","unrelated review"])("keeps one whole copy on its original reply (%s)",async scenario=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  if(scenario==="read only")fixture.context.permissions=fixture.context.permissions.filter(p=>p!=="workbench.agent.use");
+  const template=contentProposalFixture();
+  const proposal={...template,owner:"user-a",execution:{...template.execution,scope:{OrganizationID:"org-a",ActorID:"user-a"},
+    binding:{...template.execution.binding,ContextKind:"own_product"}}};
+  const link={assistantMessageId:"33333333-3333-4333-8333-333333333333",taskId:"22222222-2222-4222-8222-222222222222",proposalId:operationId};
+  const task={id:link.taskId,proposalId:operationId,conversationId,kind:"product.content.localize",state:"WAITING_CONFIRMATION",
+    agentRunId:proposal.execution.runId,projectionAvailable:true,productDetailsAvailable:true,productKey:proposal.execution.binding.ProductKey,
+    chatOrigin:{messageId:operationId,before:2},taskSelection:{capability:"product.content.localize",parameters:proposal.content.selection,
+      subject:{kind:"own_product",id:proposal.execution.binding.ContextID,catalogVersion:"1",publicationId:scenario==="mismatch"?"other":"publication"}}};
+  let sent=false;
+  const keys:string[]=[];
+  const submitted={...task,canReview:false,reviewId:proposal.proposal_id,reviewState:"pending"};
+  fixture.request.mockImplementation(async({route,key})=>{
+    if(route==="task-review"){
+      keys.push(key);
+      if(scenario.endsWith("unknown")&&keys.length===1)throw new Error("lost");
+      sent=true;
+      return {task:submitted,replay:keys.length>1};
+    }
+    if(route==="task-read")return {task:sent||scenario==="mismatch"?submitted:{...task,canReview:true,reviewState:scenario==="already reviewed"?"pending":undefined}};
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      messages:[{ID:link.assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"为这件商品生成了组合文案",Sequence:2,CreatedAt:conversation.CreatedAt}],
+      proposals:[],before:"",contentSubmissionLinks:sent||scenario==="mismatch"?[]:[link],
+      contentReviewLinks:sent||scenario==="ambiguous"||scenario==="mismatch"?[{...link,reviewId:scenario==="unrelated review"?operationId:proposal.proposal_id}]:[]};
+  });
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json(proposal)));
+  try{
+    const view=()=> <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>;
+    const page=render(view());
+    await screen.findByText("为这件商品生成了组合文案");
+    if(scenario==="ambiguous"||scenario==="read only"){
+      expect(screen.queryByRole("button",{name:/查看商品建议|查看待送审文案/})).toBeNull();
+      return;
+    }
+    fireEvent.click(await screen.findByRole("button",{name:scenario==="mismatch"?"查看商品建议":"查看待送审文案"}));
+    if(scenario==="already reviewed"||scenario==="mismatch"){
+      await screen.findByText(/当前无法在会话中查看/);
+      expect(screen.queryByText("Suggested description")).toBeNull();
+      expect(keys).toHaveLength(0);
+      return;
+    }
+    const submit=await screen.findByRole("button",{name:"提交建议供人工审核"});
+    expect(keys).toHaveLength(0);
+    fireEvent.click(submit);
+    if(scenario.endsWith("unknown")){
+      await screen.findByRole("button",{name:"核实原操作结果"});
+      if(scenario==="reopen unknown"){
+        page.unmount();
+        client.clear();
+        render(view());
+        fireEvent.click(await screen.findByRole("button",{name:"查看待送审文案"}));
+      }
+      const retry=await screen.findByRole("button",{name:"核实原操作结果"});
+      expect(keys).toHaveLength(1);
+      expect(screen.queryByRole("button",{name:"提交建议供人工审核"})).toBeNull();
+      fireEvent.click(retry);
+      await waitFor(()=>expect(keys).toHaveLength(2));
+      expect(keys[1]).toBe(keys[0]);
+    }
+    if(scenario==="unrelated review"){
+      await screen.findByText(/当前无法在会话中查看/);
+      expect(screen.queryByText("Suggested title")).toBeNull();
+      return;
+    }
+    expect(await screen.findByText("Suggested description")).toBeVisible();
+    expect(screen.getByText("Original title")).toBeVisible();
+    expect(screen.getByText("Suggested title")).toBeVisible();
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
+  }finally{vi.unstubAllGlobals()}
+});
+
+it.each(["ready","remove","stale","other run","other publication","read only","other receipt","description only","second item"])("rechecks a whole applied copy before selecting it inline (%s)",async scenario=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions.push("workbench.collection.read");
+  if(scenario==="read only")fixture.context.permissions=["workbench.collection.read","workbench.task.read","workbench.chat.read"];
+  const original=contentProposalFixture(),reviewId=original.proposal_id;
+  const point=scenario==="second item",description=scenario==="description only";
+  const selection={...original.content.selection,...(point?{sellingPoints:true}:{})};
+  const taskId="22222222-2222-4222-8222-222222222222",assistantMessageId="33333333-3333-4333-8333-333333333333";
+  const subject={kind:"own_product",id:reviewId,catalogVersion:"1",publicationId:"publication"};
+  const current={...subject,catalogVersion:"9007199254740994",publicationId:"adopted"};
+  const value={field:"selling_points",value:'["First","Second"]'};
+  const proposal={...original,owner:"user-a",state:"applied",revision:"3",
+    content:{...original.content,selection,...(point?{before:[...original.content.before,value],after:[...original.content.after,value]}:{})},
+    execution:{...original.execution,ContentSelection:selection,scope:{OrganizationID:"org-a",ActorID:"user-a"},binding:{...original.execution.binding,ContextKind:"own_product"}},
+    apply_receipt:{proposal_id:reviewId,revision:"3",product_version:current.catalogVersion,
+      publication_id:scenario==="other receipt"?"different":current.publicationId,actor:"user-a",at:conversation.CreatedAt}};
+  let reads=0,delay=false;
+  const delayed=Promise.withResolvers<{subject:typeof current}>();
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="scope-options")return scopeOptions;
+    if(route==="message"&&point)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+    if(route==="task-read")return {task:{id:taskId,conversationId,proposalId:operationId,kind:"product.content.localize",
+      reviewId,reviewState:"applied",state:"COMPLETED",agentRunId:++reads>1&&scenario==="other run"?operationId:original.execution.runId,
+      projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,taskSelection:{subject,capability:"product.content.localize",parameters:selection},
+      chatOrigin:{messageId:operationId,before:2,appliedContent:{route:"direct",subject:current,...(point?{sellingPointsCount:2}:{})}}}};
+    if(route==="subject-read"&&delay)return delayed.promise;
+    if(route==="subject-read")return {subject:{...current,...(scenario==="stale"?{catalogVersion:"9007199254740995"}:scenario==="other publication"?{publicationId:"other"}:{})}};
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentPurposes:["product.content.title","product.content.description","product.content.selling_points","product.content.combined"],
+      messages:[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"已准备组合",Sequence:2,CreatedAt:conversation.CreatedAt}],
+      proposals:[],before:"",contentReviewLinks:[{assistantMessageId,taskId,proposalId:operationId,reviewId}]};
+  });
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json(proposal)));
+  try{
+    render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button",{name:"查看商品建议"}));
+    await screen.findByText("Suggested description");
+    const name="继续改组合文案";
+    if(scenario==="read only"||scenario==="other receipt"){
+      expect(screen.queryByRole("button",{name})).toBeNull();
+      return;
+    }
+    const prompt=await screen.findByLabelText("需求");
+    fireEvent.change(prompt,{target:{value:"这是我的草稿"}});
+    if(description||point){
+      fireEvent.change(await screen.findByLabelText("续改范围"),{target:{value:point?"point-2":"description"}});
+      fireEvent.click(screen.getByRole("button",{name:"按所选范围继续改"}));
+      await waitFor(()=>expect(prompt).toHaveFocus());
+      expect(prompt).toHaveValue("这是我的草稿");
+      if(point)expect(screen.getByRole("textbox",{name:/卖点条数/})).toBeDisabled();
+      fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+      await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message"})));
+      const sent=fixture.request.mock.calls.filter(([r])=>r.route==="message");
+      expect(sent).toHaveLength(1);
+      const body=sent[0][0].body;
+      expect(body.taskSelection).toEqual({subject:current,capability:"product.content.localize",parameters:{targetLanguage:selection.targetLanguage,...(point?{sellingPoints:true}:{description:true})}});
+      if(point){
+        expect(body).toMatchObject({revisionTaskId:taskId,requestedSellingPointsCount:2,requestedSellingPointPosition:2});
+        await screen.findByRole("button",{name:"重试同一消息"});
+        cleanup();client.clear();render(tree());
+        expect(await screen.findByText(/原请求只改第 2 条卖点/)).toBeVisible();
+        const retry=await screen.findByRole("button",{name:"重试同一消息"});
+        await waitFor(()=>expect(retry).toBeEnabled());
+        fireEvent.click(retry);
+        await waitFor(()=>expect(fixture.request.mock.calls.filter(([r])=>r.route==="message")).toHaveLength(2));
+        expect(fixture.request.mock.calls.filter(([r])=>r.route==="message")[1][0]).toMatchObject({body,key:sent[0][0].key});
+      }
+      else expect(body.prepareProductContent).toBe(true);
+      return;
+    }
+    fireEvent.click(await screen.findByRole("button",{name}));
+    if(scenario==="ready"||scenario==="remove"){
+      await screen.findByText(/已采用组合文案的商品 · 版本 9007199254740994/);
+      expect(prompt).toHaveFocus();
+      if(scenario==="remove"){
+        delay=true;
+        fireEvent.click(screen.getByRole("button",{name}));
+        await waitFor(()=>expect(reads).toBe(3));
+        fireEvent.click(screen.getByTitle("移除商品"));
+        await act(async()=>delayed.resolve({subject:current}));
+        await waitFor(()=>expect(screen.queryByText(/正在核对已采用的商品版本/)).toBeNull());
+        expect(screen.queryByText(/已采用组合文案的商品/)).toBeNull();
+      }
+    }else{
+      await screen.findByText(/请重新选择商品/);
+      expect(screen.queryByText(/已采用组合文案的商品/)).toBeNull();
+    }
+    expect(prompt).toHaveValue("这是我的草稿");
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
+  }finally{vi.unstubAllGlobals()}
+});
+
+it.each(["running","paused","not started","unknown","missing","error","no review","ambiguous","not ours"])("shows the bound generation stage with no write or automatic review read (%s)",async scenario=>{
+  const reply="33333333-3333-4333-8333-333333333333",taskId="22222222-2222-4222-8222-222222222222";
+  const link={assistantMessageId:scenario==="not ours"?operationId:reply,proposalId:operationId,taskId,summary:{
+    parameters:{targetLanguage:"de-DE",description:true},state:scenario==="running"?"RUNNING":scenario==="paused"?"PAUSED":scenario==="no review"?"WAITING_CONFIRMATION":"ERROR",
+    reason:scenario==="unknown"?"EXECUTION_OUTCOME_UNKNOWN":scenario==="missing"?"CONTENT_EVIDENCE_MISSING":scenario==="not started"?"START_NOT_CLAIMED":undefined}};
+  fixture.request.mockResolvedValue({conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",proposals:[],
+    messages:[{ID:reply,ConversationID:conversationId,Author:"ASSISTANT",Content:"这是原回复",Sequence:2,CreatedAt:conversation.CreatedAt}],
+    contentProgressLinks:[link],contentSubmissionLinks:scenario==="ambiguous"?[link]:[]});
+  render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+  await screen.findByText("这是原回复");
+  if(scenario==="ambiguous"||scenario==="not ours"){
+    expect(screen.queryByRole("region",{name:"商品文案进展"})).toBeNull();
+    return;
+  }
+  const card=within(await screen.findByRole("region",{name:"商品文案进展"}));
+  const phase:Record<string,string>={running:"生成中",paused:"已暂停","not started":"尚未启动",unknown:"结果待核实",missing:"需要补充资料",error:"生成失败","no review":"暂不可送审"};
+  expect(card.getByText(phase[scenario])).toBeVisible();
+  expect(card.getByText(/描述/)).toBeVisible();
+  expect(card.getByRole("link")).toHaveAttribute("href","/workbench/ai/tasks/"+taskId);
+  expect(screen.queryByRole("button",{name:"查看待送审文案"})).toBeNull();
+  expect(fixture.request.mock.calls.some(([input])=>input.method==="POST"||input.route==="task-read")).toBe(false);
+});
+
+it("stays on an ordinary saved product confirmation and reads the original reply without another write",async()=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  const taskId="22222222-2222-4222-8222-222222222222",assistantMessageId="33333333-3333-4333-8333-333333333333";
+  const parameters={targetLanguage:"en-US",description:true};
+  const taskSelection={subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"saved"},capability:"product.content.localize",parameters};
+  const task={id:taskId,conversationId,proposalId:operationId,kind:"product.content.localize",taskSelection};
+  const request=Promise.withResolvers<{task:typeof task}>();
+  let confirmed=false;
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="confirm"){const reply=await request.promise;confirmed=true;return reply}
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",
+      messages:[{ID:operationId,ConversationID:conversationId,Author:"USER",Content:"写一段英文描述",Sequence:1,CreatedAt:conversation.CreatedAt},
+        {ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"原方案",Sequence:2,CreatedAt:conversation.CreatedAt}],
+      proposals:[{id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"写描述",taskSelection,
+        detailsAvailable:true,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,confirmedTaskId:confirmed?taskId:undefined}],
+      contentSubmissionLinks:confirmed?[{assistantMessageId,taskId,proposalId:operationId,summary:{parameters,state:"WAITING_CONFIRMATION"}}]:[]};
+    throw new Error("unexpected request");
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button",{name:"确认并创建任务"}));
+  expect(await screen.findByText("正在确认任务…")).toBeVisible();
+  expect(screen.queryByText("生成中")).toBeNull();
+  await act(async()=>request.resolve({task}));
+  expect(await screen.findByText("已生成，待送审")).toBeVisible();
+  expect(screen.getByRole("button",{name:"查看待送审文案"})).toBeVisible();
+  expect(fixture.push).not.toHaveBeenCalled();
+  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(1);
+});
+
+it("drops the read-only excerpt on blur and keeps it hidden after access is withdrawn",async()=>{
+  const assistantMessageId="33333333-3333-4333-8333-333333333333";
+  const excerpt="<b>Private</b> [Click](https://invalid.test)";
+  const page={conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",proposals:[],
+    messages:[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"原回复",Sequence:2,CreatedAt:conversation.CreatedAt}]};
+  let revoked=false;
+  const again=Promise.withResolvers<typeof page>();
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="image-question-readiness")return {available:false};
+    if(route!=="conversation-read")throw new Error("unexpected task read");
+    if(revoked)return again.promise;
+    return {...page,contentReviewLinks:[{assistantMessageId,proposalId:operationId,taskId:"22222222-2222-4222-8222-222222222222",
+      reviewId:"44444444-4444-4444-8444-444444444444",summary:{state:"WAITING_CONFIRMATION",reviewState:"pending",
+      parameters:{targetLanguage:"en-US",description:true},description:excerpt}}]};
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+  expect(await screen.findByText(excerpt)).toBeVisible();
+  expect(screen.queryByRole("link",{name:"Click"})).toBeNull();
+  revoked=true;
+  fireEvent.blur(window);
+  expect(screen.queryByText(excerpt)).toBeNull();
+  fireEvent.focus(window);
+  expect(screen.queryByText(excerpt)).toBeNull();
+  await act(async()=>again.resolve(page));
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"查看商品建议"})).toBeNull());
+  expect(screen.queryByText(excerpt)).toBeNull();
+  const reads=fixture.request.mock.calls.map(([r])=>r);
+  expect(reads.every(r=>r.method==="GET" && ["conversation-read","image-question-readiness"].includes(r.route))).toBe(true);
+  expect(reads.filter(r=>r.route==="conversation-read")).toHaveLength(2);
+});
+
+it.each(["point-2","title","description","sellingPoints","point-3","clarify","stale","draft","later choice","multiple","unread","unlinked reply","greeting","planned title","planned description","wrong member","other receipt","other message","split","no access"])("offers a verified natural revision without sending (%s)",async scenario=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  if(scenario!=="no access")fixture.context.permissions.push("workbench.collection.read");
+  const original=contentProposalFixture(),reviewId=original.proposal_id;
+  const planned=scenario==="planned title"?"title":scenario==="planned description"?"description":undefined;
+  const selection=planned?{targetLanguage:"en-US",[planned]:true}:{...original.content.selection,sellingPoints:true};
+  const taskId="22222222-2222-4222-8222-222222222222",assistantMessageId="33333333-3333-4333-8333-333333333333";
+  const subject={kind:"own_product",id:reviewId,catalogVersion:"1",publicationId:"publication"};
+  const current={...subject,catalogVersion:"9007199254740994",publicationId:"adopted"};
+  const value={field:"selling_points",value:'["First","Second"]'};
+  const proposal={...original,owner:"user-a",state:"applied",revision:"3",
+    content:{...original.content,selection,before:[...original.content.before,value].filter(v=>!planned||v.field===planned),
+      after:[...original.content.after,value].filter(v=>!planned||v.field===planned)},
+    execution:{...original.execution,ContentSelection:selection,scope:{OrganizationID:"org-a",ActorID:scenario==="wrong member"?"other":"user-a"},binding:{...original.execution.binding,ContextKind:"own_product"}},
+    apply_receipt:{proposal_id:reviewId,revision:"3",product_version:current.catalogVersion,
+      publication_id:scenario==="other receipt"?"different":current.publicationId,actor:"user-a",at:conversation.CreatedAt}};
+  const source={ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"已准备组合",Sequence:2,CreatedAt:conversation.CreatedAt};
+  const anchor={assistantMessageId,taskId,proposalId:operationId,reviewId,summary:{parameters:selection,reviewState:"applied",state:"COMPLETED",
+    ...(planned?{[planned]:"Suggested "+planned}:{title:"Suggested title",description:"Suggested description",firstSellingPoint:"First",sellingPointsCount:2})}};
+  const hint=planned??(["title","description","sellingPoints","point-3","clarify"].includes(scenario)?scenario:"point-2");
+  const requestText=hint==="title"?"标题更精炼":hint==="description"?"描述更简短":hint==="sellingPoints"?"所有卖点都简短些":"第二条写得更自然一点";
+  const later={...source,ID:"44444444-4444-4444-8444-444444444444",Sequence:4};
+  const competing={...anchor,assistantMessageId:scenario==="split"?assistantMessageId:later.ID,taskId:crypto.randomUUID(),reviewId:crypto.randomUUID(),proposalId:crypto.randomUUID()};
+  const delayed=Promise.withResolvers<{subject:typeof current}>();
+  let reads=0;
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="scope-options")return scopeOptions;
+    if(route==="task-read"){
+      reads++;
+      return {task:{id:taskId,conversationId,proposalId:operationId,kind:"product.content.localize",
+        reviewId,reviewState:"applied",state:"COMPLETED",agentRunId:original.execution.runId,
+        projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,taskSelection:{subject,capability:"product.content.localize",parameters:selection},
+        chatOrigin:{messageId:operationId,before:2,appliedContent:planned?{route:"planned",subject:current}:{route:"direct",subject:current,sellingPointsCount:2}}}};
+    }
+    if(route==="subject-read"&&scenario==="later choice")return delayed.promise;
+    if(route==="subject-read")return {subject:scenario==="stale"?{...current,publicationId:"other"}:current};
+    if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentPurposes:planned?undefined:["product.content.title","product.content.description","product.content.selling_points","product.content.combined"],plainReplyAvailable:true,
+      messages:[source,...(scenario==="multiple"||scenario==="unlinked reply"?[later]:scenario==="greeting"?[{...later,ordinaryReply:true,Content:"你好"}]:[]),{...source,ID:crypto.randomUUID(),Author:"USER",Content:requestText,Sequence:5,revisionHint:hint},
+        ...(scenario==="other message"?[{...source,ID:crypto.randomUUID(),Author:"USER",Content:"另一件事",Sequence:6}]:[])],
+      proposals:[],before:scenario==="unread"?"2":"",contentReviewLinks:[anchor,...(["multiple","split"].includes(scenario)?[competing]:[])]};
+  });
+  vi.stubGlobal("fetch",vi.fn(async()=>Response.json(proposal)));
+  try{
+    render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+    const prompt=await screen.findByLabelText("需求");
+    await screen.findByText(requestText);
+    const button=()=>screen.queryByRole("button",{name:"带入本次修改"});
+    if(["no access","other message","split"].includes(scenario)){
+      await screen.findByRole("button",{name:"发送消息"});
+      expect(button()).toBeNull();
+      expect(reads).toBe(0);
+      return;
+    }
+    if(scenario==="multiple"||scenario==="unread"||scenario==="unlinked reply"){
+      const chooser=await screen.findByLabelText("选择已采用的文案");
+      expect(chooser).toHaveValue("");
+      expect(reads).toBe(0);
+      expect(button()).toBeNull();
+      fireEvent.change(chooser,{target:{value:taskId}});
+    }
+    if(scenario==="point-3"||scenario==="clarify"||scenario==="wrong member"||scenario==="other receipt"){
+      await screen.findByText(/请在原商品建议中选择续改范围|无法核对这份文案/);
+      expect(button()).toBeNull();
+      return;
+    }
+    const action=await screen.findByRole("button",{name:"带入本次修改"});
+    expect(prompt).toHaveValue("");
+    expect(fixture.request.mock.calls.some(([r])=>r.route==="message")).toBe(false);
+    if(scenario==="draft"){
+      fireEvent.change(prompt,{target:{value:"我的草稿"}});
+      expect(button()).toBeNull();
+      expect(prompt).toHaveValue("我的草稿");
+      return;
+    }
+    if(hint==="point-2")expect(screen.getByText("Second")).toBeVisible();
+    fireEvent.click(action);
+    if(scenario==="later choice"){
+      await waitFor(()=>expect(reads).toBe(2));
+      fireEvent.change(prompt,{target:{value:"保留新输入"}});
+      await act(async()=>delayed.resolve({subject:current}));
+      expect(prompt).toHaveValue("保留新输入");
+      expect(screen.queryByTitle("移除商品")).toBeNull();
+      return;
+    }
+    if(scenario==="stale"){
+      await screen.findByText(/请重新选择商品/);
+      expect(prompt).toHaveValue("");
+      return;
+    }
+    await waitFor(()=>expect(prompt).toHaveValue(requestText));
+    expect(reads).toBe(2);
+    expect(fixture.request.mock.calls.some(([r])=>r.route==="message")).toBe(false);
+    fireEvent.click(screen.getByRole("button",{name:planned?"生成文案方案":"发送消息"}));
+    await waitFor(()=>expect(fixture.request.mock.calls.some(([r])=>r.route==="message")).toBe(true));
+    const body=fixture.request.mock.calls.find(([r])=>r.route==="message")![0].body;
+    expect(body.content).toBe(requestText);
+    expect(body.revisionTaskId).toBe(planned?undefined:taskId);
+    if(planned)expect(body).not.toHaveProperty("prepareProductContent");
+    expect(body.taskSelection).toEqual({subject:current,capability:"product.content.localize",parameters:{targetLanguage:selection.targetLanguage,[hint==="point-2"?"sellingPoints":hint]:true}});
+    expect(body.requestedSellingPointPosition).toBe(hint==="point-2"?2:undefined);
+    expect(body.requestedSellingPointsCount).toBe(["point-2","sellingPoints"].includes(hint)?2:undefined);
+  }finally{vi.unstubAllGlobals()}
+});
+
+it.each(["consumed","new draft","during apply","other proposal"])("handles the selected product after inline application (%s)",async scenario=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions.push("workbench.collection.read","listingkit.admin.write");
+  const original=contentProposalFixture(),reviewId=original.proposal_id;
+  const taskId="22222222-2222-4222-8222-222222222222",assistantMessageId="33333333-3333-4333-8333-333333333333";
+  const subject={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"publication"};
+  const selection={targetLanguage:"en-US",description:true};
+  const taskSelection={subject,capability:"product.content.localize",parameters:selection};
+  const current={...subject,catalogVersion:"2",publicationId:"applied"};
+  let applied=false;
+  const applying=Promise.withResolvers<void>();
+  const requests:unknown[]=[];
+  const review=()=>({...original,owner:"user-a",state:applied?"applied":"accepted",revision:applied?"3":"2",
+    content:{...original.content,selection,before:original.content.before.slice(1),after:original.content.after.slice(1)},
+    execution:{...original.execution,ContentSelection:selection,scope:{OrganizationID:"org-a",ActorID:"user-a"},
+      binding:{...original.execution.binding,ContextKind:"own_product",ContextID:operationId}},
+    ...(applied?{apply_receipt:{proposal_id:reviewId,revision:"3",product_version:"2",publication_id:"applied",actor:"user-a",at:conversation.CreatedAt}}:{})});
+  fixture.request.mockImplementation(async({route,body})=>{
+    if(route==="scope-options")return scopeOptions;
+    if(route==="subject-read")return {subject:applied?current:subject,productKey:original.input.product_key};
+    if(route==="message"){
+      requests.push(body);
+      if(requests.length===2)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+      return {state:"COMPLETE",proposalId:scenario==="other proposal"?crypto.randomUUID():operationId};
+    }
+    if(route==="task-read")return {task:{id:taskId,proposalId:operationId,conversationId,kind:taskSelection.capability,
+      reviewId,reviewState:review().state,state:applied?"COMPLETED":"WAITING_CONFIRMATION",agentRunId:original.execution.runId,
+      projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,taskSelection,
+      chatOrigin:{messageId:operationId,before:2,...(applied&&{appliedContent:{route:"direct",subject:current}})}}};
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentPurposes:["product.content.description"],plainReplyAvailable:true,
+      messages:requests.length?[{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"生成文案",Sequence:2,CreatedAt:conversation.CreatedAt}]:[],
+      proposals:[],before:"",contentReviewLinks:requests.length?[{assistantMessageId,proposalId:operationId,taskId,reviewId}]:[]};
+  });
+  vi.stubGlobal("fetch",vi.fn(async(url:string)=>{
+    if(url.endsWith("/apply")){
+      if(scenario==="during apply")await applying.promise;
+      applied=true;
+    }
+    return Response.json(review());
+  }));
+  try{
+    render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+    await openProductResources();
+    fireEvent.click(await screen.findByRole("button",{name:"选择我的商品"}));
+    await screen.findByText(/版本 1/);
+    closeProductResources();
+    const prompt=screen.getByLabelText("需求");
+    fireEvent.change(prompt,{target:{value:"帮我写一段描述"}});
+    fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+    fireEvent.click(await screen.findByRole("button",{name:"查看商品建议"}));
+    expect(requests[0]).toMatchObject({taskSelection});
+    if(scenario==="new draft")fireEvent.change(prompt,{target:{value:"保留草稿"}});
+    fireEvent.click(await screen.findByRole("button",{name:"应用到标准商品"}));
+    fireEvent.click(await screen.findByRole("button",{name:"确认应用"}));
+    if(scenario==="during apply"){
+      expect(prompt).toBeEnabled();
+      fireEvent.change(prompt,{target:{value:"保留草稿"}});
+      await act(async()=>applying.resolve());
+    }
+    await screen.findByRole("button",{name:"继续改描述"});
+    if(scenario!=="consumed"){
+      expect(screen.getByTitle("移除商品")).toBeVisible();
+      expect(prompt).toHaveValue(scenario==="new draft"||scenario==="during apply"?"保留草稿":"");
+      return;
+    }
+    expect(screen.queryByTitle("移除商品")).toBeNull();
+    fireEvent.change(prompt,{target:{value:"描述再改简短些"}});
+    fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+    await waitFor(()=>expect(requests).toHaveLength(2));
+    expect(requests[1]).toEqual({content:"描述再改简短些",plainReply:"chat-plain-reply-v2"});
+  }finally{vi.unstubAllGlobals()}
+});
+
+it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","cross versions","cross applied","cross wrong source","cross regrow","cross read only","cross revoked","draft after blur","draft revision changes","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions.push("workbench.collection.read");
+  const original=contentProposalFixture();
+  const key=(i:number)=>"20000000-1234-4321-8765-00000000"+String(i).padStart(4,"0");
+  const subject={kind:"own_product",id:operationId,catalogVersion:"1",publicationId:"publication"};
+  const mid={...subject,catalogVersion:"8",publicationId:"adopted-v8"};
+  const head={...subject,catalogVersion:"9007199254740994",publicationId:"adopted-v9"};
+  const selection={sellingPoints:true,targetLanguage:"en-US"};
+  const version=(before:typeof subject,after:typeof subject,index:number,old:string[],now:string[])=>{
+    const taskId=key(index),reviewId=key(index+1),proposalId=key(index+2),assistantMessageId=key(index+3);
+    const restricted=scenario==="restricted"&&index===5;
+    const v=(points:string[])=>[{field:"selling_points",value:JSON.stringify(points)}];
+    const review={...original,owner:"user-a",state:"applied",revision:"3",proposal_id:reviewId,input:{...original.input,base_version:before.catalogVersion},
+      content:{...original.content,selection,before:v(old),after:v(now)},...(restricted?{selling_point_position:2}:{}),
+      execution:{...original.execution,runId:taskId,ContentSelection:selection,scope:{OrganizationID:"org-a",ActorID:"user-a"},
+        binding:{...original.execution.binding,ContextKind:"own_product",ContextID:before.id,CatalogVersion:before.catalogVersion,PublicationID:before.publicationId}},
+      apply_receipt:{proposal_id:reviewId,revision:"3",product_version:after.catalogVersion,publication_id:after.publicationId,actor:"user-a",at:conversation.CreatedAt}};
+    const task={id:taskId,conversationId,proposalId,kind:"product.content.localize",state:"COMPLETED",reviewId,reviewState:"applied",
+      agentRunId:taskId,projectionAvailable:true,productDetailsAvailable:true,productKey:original.input.product_key,
+      taskSelection:{subject:before,capability:"product.content.localize",parameters:selection},
+      chatOrigin:{messageId:operationId,before:index+1,...(index===5&&scenario!=="stale"&&{appliedContent:{subject:after,route:"direct",sellingPointsCount:now.length}})}};
+    const summary={parameters:selection,reviewState:"applied",state:"COMPLETED",sellingPointsCount:now.length,
+      ...(restricted?{revisedSellingPoint:now[1],sellingPointPosition:2}:{firstSellingPoint:now[0]}),
+      versionChange:{before,after:scenario==="wrong proof"&&index===5?{...after,publicationId:"other"}:after}};
+    return {review,task,link:{assistantMessageId,taskId,reviewId,proposalId,summary},
+      message:{ID:assistantMessageId,ConversationID:conversationId,Author:"ASSISTANT",Content:"同一份摘要",Sequence:index+1,CreatedAt:conversation.CreatedAt}};
+  };
+  const regrow=scenario==="cross regrow";
+  const step={...subject,catalogVersion:"4",publicationId:"adopted-v4"};
+  const first=version(subject,regrow?step:mid,1,["Old A","Old B"],["Saved A","Saved B"]);
+  const bridge=version(step,mid,10,["Saved A","Saved B"],["Saved A"]);
+  bridge.message.Sequence=4;
+  const start=scenario==="fork"?subject:scenario==="unlinked"?{...mid,publicationId:"different"}:scenario==="other product"?{...mid,id:key(9)}:mid;
+  const last=version(start,{...head,id:start.id},5,scenario==="added"||regrow?["Saved A"]:["Saved A","Saved B"],scenario==="removed"?["New A"]:[scenario==="restricted"?"Saved A":"New A","New B"]);
+  const versions=regrow?[first,bridge,last]:[first,last];
+  if(scenario==="cross read only")Object.assign(last.review.execution_mode,{mode:"read_only"});
+  const restore=scenario.startsWith("restore")||scenario==="wrong child";
+  const cross=scenario.startsWith("cross ");
+  const choose=cross||scenario.startsWith("draft ")||scenario==="select multiple"||scenario==="wrong targets"||scenario==="clarify previous";
+  const hint=choose?(scenario==="clarify previous"?"clarify":"previous"):restore?"previous-point-1":["added","removed"].includes(scenario)?"previous-point-2":scenario.startsWith("previous")?scenario:"continue";
+  const text=hint==="previous-point-2"?"把第二条换回来":hint==="previous-point-1"?"把第一条换回来":hint==="previous"?"还是上一版更好":"再短一点";
+  const query={ID:key(9),Author:"USER",Content:text,Sequence:7,ConversationID:conversationId,CreatedAt:conversation.CreatedAt,revisionHint:hint};
+  const childId=key(0);
+  const prior={assistantMessageId:first.message.ID,taskId:first.task.id,reviewId:first.review.proposal_id,revision:"3",baseVersion:"1",basePublicationId:"publication",targets:{positions:[1]}};
+  const child={...last.review,proposal_id:childId,execution:undefined,execution_mode:undefined,apply_receipt:undefined,revision:"1",state:"pending",
+    input:{...last.review.input,base_version:head.catalogVersion},selling_point_position:choose?undefined:1,
+    restored_from:{proposal_id:scenario==="wrong child"?key(3):last.review.proposal_id,revision:"3",product_version:head.catalogVersion,publication_id:head.publicationId,
+      conversation_id:conversationId,task_id:last.task.id,assistant_message_id:last.message.ID,...(cross?{history:[{...prior,basePublicationId:scenario==="cross wrong source"?"wrong":"publication"}]}:{}),targets:{positions:choose?[1,2]:[1]}},
+    content:{...last.review.content,before:last.review.content.after,after:[{field:"selling_points",value:cross?'["Old A","Saved B"]':choose?'["Saved A","Saved B"]':'["Saved A","New B"]'}]}};
+  if(scenario==="cross applied")Object.assign(child,{state:"applied",revision:"2",apply_receipt:{
+    ...last.review.apply_receipt,revision:"2",proposal_id:childId,product_version:"9007199254740995",publication_id:"applied-next"}});
+  let attempts=0,reads=0,childReads=0;
+  let hideSource=false,denyOlder=false;
+  const decisionKeys:string[]=[];
+  let finish=()=>{};
+  const slow=new Promise<void>(resolve=>{finish=resolve});
+  fixture.context.permissions.push("listingkit.admin.write");
+  fixture.request.mockImplementation(async({route,path})=>{
+    if(route==="conversation-read"){
+      if(hideSource||++reads>6)throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
+    }
+    if(route==="task-restore-copy"){
+      attempts++;
+      if(scenario==="restore unknown denied"&&attempts===2)throw new AIWorkbenchError("FORBIDDEN");
+      if(scenario.startsWith("restore unknown")&&attempts===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+      if(scenario==="restore stale")throw new AIWorkbenchError("PROPOSAL_STALE");
+      return {reviewId:childId};
+    }
+    if(route==="scope-options")return scopeOptions;
+    if(route==="task-read")return {task:versions.find(v=>path.endsWith(v.task.id))?.task};
+    if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+    if(route==="subject-read")return {subject:head};
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},directProductContentPurposes:["product.content.selling_points"],
+      plainReplyAvailable:true,before:"",proposals:[],messages:[...versions.map(v=>v.message),...(scenario==="history"?[]:[query])],contentReviewLinks:versions.map(v=>v.link).reverse()};
+  });
+  vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+    if(url.endsWith(childId+"/decisions")){
+      decisionKeys.push(new Headers(init?.headers).get("Idempotency-Key")!);
+      if(scenario==="restore slow")await slow;
+      else if(decisionKeys.length===1)throw Error("lost reply");
+      if(scenario==="restore permission retry"&&decisionKeys.length===2)return Response.json({error:"permission_denied"},{status:403});
+      child.state="accepted";child.revision="2";
+      return Response.json(child);
+    }
+    if(url.endsWith(childId)){
+      childReads++;
+      if(scenario==="restore denied")return Response.json({error:"permission_denied"},{status:403});
+      return Response.json(child);
+    }
+    if(denyOlder&&url.endsWith(first.review.proposal_id))return Response.json({error:"permission_denied"},{status:403});
+    return Response.json(versions.find(v=>url.endsWith(v.review.proposal_id))?.review);
+  }));
+  try{
+    const mount=()=>render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+    const view=mount();
+    const prompt=await screen.findByLabelText("需求");
+    if(scenario==="cross revoked"){
+      fireEvent.click(await screen.findByRole("button",{name:"查看版本 1 → 8 的差异"}));
+      await screen.findByText("Old A");
+      denyOlder=true;
+      fireEvent.click(await screen.findByRole("button",{name:"跨版本选择"}));
+      await screen.findByText("部分历史版本无法核对，已停止向前查找。");
+      expect(screen.queryByText("Old A")).toBeNull();
+      expect(screen.queryByRole("option",{name:"版本 1"})).toBeNull();
+      expect(attempts).toBe(0);
+      return;
+    }
+    if(scenario==="cross read only"){
+      await screen.findByText("版本 8 → 9007199254740994 · en-US");
+      expect(screen.queryByRole("button",{name:"跨版本选择"})).toBeNull();
+      return;
+    }
+    if(cross){
+      fireEvent.click(await screen.findByRole("button",{name:"跨版本选择"}));
+      if(regrow){
+        fireEvent.change(await screen.findByLabelText("第 2 条卖点取自"),{target:{value:"1"}});
+        expect(screen.getByText("Old B")).toBeVisible();
+        expect(screen.getByText("New B")).toBeVisible();
+        expect(screen.queryByText("Saved B")).toBeNull();
+        fireEvent.click(screen.getByRole("button",{name:"组合送审"}));
+        await waitFor(()=>expect(attempts).toBe(1));
+        expect(fixture.request.mock.calls.find(([r])=>r.route==="task-restore-copy")?.[0].body).toMatchObject({
+          targets:{positions:[2]},history:[{taskId:bridge.task.id,baseVersion:"4"},{...prior,targets:{positions:[2]}}]
+        });
+        return;
+      }
+      const submit=await screen.findByRole("button",{name:"组合送审"});
+      expect(submit).toBeDisabled();
+      fireEvent.change(await screen.findByLabelText("第 1 条卖点取自"),{target:{value:"1"}});
+      fireEvent.change(screen.getByLabelText("第 2 条卖点取自"),{target:{value:"8"}});
+      expect(screen.getAllByText("Old A").length).toBeGreaterThan(0);
+      expect(attempts).toBe(0);
+      fireEvent.click(submit);
+      await waitFor(()=>expect(childReads).toBe(1));
+      const payload=fixture.request.mock.calls.find(([r])=>r.route==="task-restore-copy")?.[0].body;
+      expect(payload).toMatchObject({targets:{positions:[1,2]},history:[prior]});
+      expect(JSON.stringify(payload)).not.toContain("Old A");
+      if(scenario==="cross applied"){
+        await screen.findByRole("region",{name:"应用回执"});
+        expect(screen.getByText("9007199254740995")).toBeVisible();
+        expect(screen.getByText("本次组合基于版本 9007199254740994，上版为版本 8。")).toBeVisible();
+        return;
+      }
+      if(scenario==="cross wrong source"){
+        await screen.findByRole("button",{name:"重新读取当前状态"});
+        expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+        return;
+      }
+      await screen.findByRole("button",{name:"接受提案"});
+      view.unmount();mount();
+      await screen.findByRole("button",{name:"编辑内容"});
+      expect(attempts).toBe(1);
+      return;
+    }
+    if(choose){
+      if(scenario==="clarify previous"){
+        const open=await screen.findByRole("button",{name:"选择上版内容"});
+        expect(screen.queryByRole("checkbox",{name:"第 1 条卖点"})).toBeNull();
+        fireEvent.click(open);
+      }
+      const submit=await screen.findByRole("button",{name:"恢复所选内容并送审"});
+      expect(submit).toBeDisabled();
+      fireEvent.click(screen.getByRole("checkbox",{name:"第 2 条卖点"}));
+      if(scenario!=="wrong targets")fireEvent.click(screen.getByRole("checkbox",{name:"第 1 条卖点"}));
+      expect(attempts).toBe(0);
+      fireEvent.click(submit);
+      await waitFor(()=>expect(childReads).toBe(1));
+      if(scenario==="wrong targets"){
+        await screen.findByRole("button",{name:"重新读取当前状态"});
+        expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+        return;
+      }
+      await screen.findByRole("button",{name:"接受提案"});
+      expect(fixture.request.mock.calls.find(([r])=>r.method==="POST")?.[0].body).toMatchObject({targets:{positions:[1,2]}});
+      view.unmount();mount();
+      const edit=await screen.findByRole("button",{name:"编辑内容"});
+      if(scenario.startsWith("draft ")){
+        fireEvent.click(edit);
+        const draft="My unsaved text";
+        fireEvent.change(screen.getByLabelText("编辑第 2 条卖点"),{target:{value:draft}});
+        const unfocus=async()=>{await act(async()=>{window.dispatchEvent(new Event("blur"))})};
+        const focus=async()=>{await act(async()=>{window.dispatchEvent(new Event("focus"))})};
+        await unfocus();
+        expect(screen.queryByDisplayValue(draft)).toBeNull();
+        expect(JSON.stringify([sessionStorage,localStorage])).not.toContain(draft);
+        if(scenario==="draft revision changes")child.revision="2";
+        await focus();
+        if(scenario==="draft after blur"){
+          expect(await screen.findByLabelText("编辑第 2 条卖点")).toHaveValue(draft);
+          fireEvent.click(screen.getByRole("button",{name:"取消编辑"}));
+          await unfocus();
+          await focus();
+        }
+        fireEvent.click(await screen.findByRole("button",{name:"编辑内容"}));
+        expect(screen.getByLabelText("编辑第 2 条卖点")).toHaveValue("Saved B");
+        expect(decisionKeys).toHaveLength(0);
+      }
+      expect(attempts).toBe(1);
+      return;
+    }
+    if(restore){
+      const submit=await screen.findByRole("button",{name:"将第 1 条换回上版并送审"});
+      expect(attempts).toBe(0);
+      fireEvent.click(submit);
+      if(scenario==="restore stale"){
+        await screen.findByText(/无法恢复所选内容/);
+        expect(attempts).toBe(1);
+        view.unmount();mount();
+        await screen.findByRole("button",{name:"将第 1 条换回上版并送审"});
+        expect(screen.queryByRole("button",{name:"核实本次送审"})).toBeNull();
+        return;
+      }
+      if(scenario.startsWith("restore unknown")){
+        await screen.findByRole("button",{name:"核实本次送审"});
+        view.unmount();mount();
+        fireEvent.click(await screen.findByRole("button",{name:"核实本次送审"}));
+      }
+      if(scenario==="restore unknown denied"){
+        await screen.findByText(/当前没有送审权限/);
+        expect(screen.queryByRole("button",{name:"将第 1 条换回上版并送审"})).toBeNull();
+        fireEvent.click(screen.getByRole("button",{name:"核实本次送审"}));
+      }
+      const requests=fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r);
+      expect(requests).toHaveLength(scenario==="restore unknown denied"?3:scenario==="restore unknown"?2:1);
+      expect(new Set(requests.map(r=>r.key)).size).toBe(1);
+      expect(requests[0].path).toBe("tasks/"+last.task.id+"/restore-copy");
+      expect(requests[0].key).toBeTruthy();
+      expect(requests[0].key).toBe(requests.at(-1)?.key);
+      expect(requests[0].body).toEqual({conversationId,assistantMessageId:last.message.ID,reviewId:last.review.proposal_id,
+        revision:"3",productVersion:head.catalogVersion,publicationId:head.publicationId,targets:{positions:[1]}});
+      if(scenario==="restore denied"){
+        await waitFor(()=>expect(childReads).toBe(1));
+        await act(async()=>{await new Promise(resolve=>setTimeout(resolve,60))});
+        expect(reads).toBeLessThanOrEqual(2);
+        expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+        return;
+      }
+      if(scenario==="wrong child"){
+        await screen.findByText(/当前无法在会话中查看这项审核/);
+        expect(screen.queryByRole("button",{name:"编辑内容"})).toBeNull();
+        return;
+      }
+      await screen.findByRole("button",{name:"编辑内容"});
+      if(scenario==="restore permission retry"){
+        const previous=Object.getOwnPropertyDescriptor(fixture.context,"retry");
+        Object.assign(fixture.context,{retry:async()=>({user:{id:"user-a"},effectiveOrganizationId:"org-a",selectionRequired:false,organizations:[{id:"org-a",roles:fixture.context.roles}]})});
+        try{
+          fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
+          fireEvent.click(await screen.findByRole("button",{name:"核实本次操作"}));
+          const reauthorize=await screen.findByRole("button",{name:"重新加载企业上下文"});
+          expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+          fireEvent.click(reauthorize);
+          const check=await screen.findByRole("button",{name:"核实本次操作"});
+          await waitFor(()=>expect(check).toBeEnabled());
+          fireEvent.click(check);
+          await screen.findByRole("button",{name:"应用到标准商品"});
+          expect(decisionKeys).toHaveLength(3);
+          expect(new Set(decisionKeys).size).toBe(1);
+        }finally{
+          if(previous)Object.defineProperty(fixture.context,"retry",previous);
+          else Reflect.deleteProperty(fixture.context,"retry");
+        }
+        return;
+      }
+      if(scenario==="restore slow"){
+        fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
+        await waitFor(()=>expect(decisionKeys).toHaveLength(1));
+        await act(async()=>{window.dispatchEvent(new Event("blur"));window.dispatchEvent(new Event("focus"))});
+        await waitFor(()=>expect(childReads).toBeGreaterThan(1));
+        await screen.findByRole("button",{name:"接受提案"});
+        finish();
+        await screen.findByRole("button",{name:"应用到标准商品"});
+        expect(decisionKeys).toHaveLength(1);
+        return;
+      }
+      if(scenario==="restore blur"||scenario==="restore retry"){
+        if(scenario==="restore retry"){
+          fireEvent.click(screen.getByRole("button",{name:"接受提案"}));
+          await screen.findByRole("button",{name:"核实本次操作"});
+          hideSource=true;
+        }
+        await act(async()=>{window.dispatchEvent(new Event("blur"))});
+        if(!hideSource)expect(screen.queryByRole("button",{name:"接受提案"})).toBeNull();
+        await act(async()=>{window.dispatchEvent(new Event("focus"))});
+        if(hideSource){
+          await screen.findByText("会话不可用");
+          hideSource=false;
+          fireEvent.click(screen.getByRole("button",{name:"重试"}));
+          const retry=await screen.findByRole("button",{name:"核实本次操作"});
+          await waitFor(()=>expect(retry).toBeEnabled());
+          fireEvent.click(retry);
+          await waitFor(()=>expect(decisionKeys).toHaveLength(2));
+          await screen.findByRole("button",{name:"应用到标准商品"});
+          expect(decisionKeys).toHaveLength(2);
+          expect(decisionKeys[1]).toBe(decisionKeys[0]);
+          expect(screen.getByRole("button",{name:"刷新"})).toBeEnabled();
+        }else{
+          await screen.findByRole("button",{name:"接受提案"});
+          expect(childReads).toBeGreaterThan(1);
+        }
+        return;
+      }
+      if(scenario==="restore"){
+        view.unmount();mount();
+        await screen.findByRole("button",{name:"编辑内容"});
+        expect(attempts).toBe(1);
+      }
+      const card=within(screen.getByRole("region",{name:"恢复卖点建议"}));
+      expect(card.getByText("第 2 条 · 未变")).toBeVisible();
+      expect(card.getByText("New B")).toBeVisible();
+      expect(card.getByText("Saved A")).toBeVisible();
+      expect(screen.getByLabelText("需求")).toHaveValue("");
+      return;
+    }
+    if(scenario==="history"){
+      expect(fixture.request.mock.calls.some(([r])=>r.route==="task-read")).toBe(false);
+      fireEvent.click(await screen.findByRole("button",{name:/版本 8 → 9007199254740994/}));
+      await screen.findByText("New B");
+      fireEvent.change(screen.getByLabelText("选择版本对比"),{target:{value:first.task.id}});
+      await screen.findByText("Old B");
+      expect(screen.getByText("Saved B")).toBeVisible();
+      expect(screen.queryByText("New B")).toBeNull();
+    }else if(["unlinked","other product","fork"].includes(scenario)){
+      expect(await screen.findByLabelText("选择已采用的文案")).toHaveValue("");
+      expect(fixture.request.mock.calls.some(([r])=>r.route==="task-read")).toBe(false);
+    }else if(scenario==="wrong proof"||scenario==="stale"){
+      await screen.findByText(/无法核对这份文案/);
+    }else if(hint.startsWith("previous")){
+      if(hint==="previous-description")await screen.findByText(/这次采用没有对应的内容/);
+      else if(hint==="previous-point-2"){
+        const panel=within(await screen.findByRole("region",{name:"上版文案核对"}));
+        const removed=scenario==="removed";
+        expect(panel.getByText(removed?"Saved B":"New B")).toBeVisible();
+        expect(panel.getByRole("heading",{name:removed?/第 2 条.*已移除/:/第 2 条.*新增/})).toBeVisible();
+        expect(panel.queryByText("Saved A")).toBeNull();
+        expect(panel.queryByText("New A")).toBeNull();
+        const copy=panel.queryByRole("button",{name:"复制上版文字"});
+        expect(panel.queryByRole("button",{name:/换回上版并送审/})).toBeNull();
+        if(removed){
+          const writeText=vi.fn().mockResolvedValue(undefined);
+          vi.stubGlobal("navigator",{clipboard:{writeText}});
+          fireEvent.click(copy!);
+          await panel.findByText("上版文字已复制，商品未变更。");
+          expect(writeText).toHaveBeenCalledWith("Saved B");
+        }else{
+          expect(panel.getByText("原来没有此条")).toBeVisible();
+          expect(copy).toBeNull();
+        }
+      }else {
+        const panel=within(await screen.findByRole("region",{name:"上版文案核对"}));
+        expect(await panel.findByText("Saved A")).toBeVisible();
+        expect(panel.getByText("New A")).toBeVisible();
+        expect(!!panel.queryByText("New B")).toBe(hint==="previous");
+        expect(panel.getByRole("button",{name:"复制上版文字"})).toBeVisible();
+      }
+    }else{
+      fireEvent.click(await screen.findByRole("button",{name:"带入本次修改"}));
+      await waitFor(()=>expect(prompt).toHaveValue(text));
+      fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+      await waitFor(()=>expect(fixture.request.mock.calls.some(([r])=>r.route==="message")).toBe(true));
+      const body=fixture.request.mock.calls.find(([r])=>r.route==="message")![0].body;
+      expect(body).toMatchObject({revisionTaskId:last.task.id,taskSelection:{subject:head},requestedSellingPointsCount:2});
+      expect(body.requestedSellingPointPosition).toBe(scenario==="restricted"?2:undefined);
+      return;
+    }
+    expect(prompt).toHaveValue("");
+    expect(screen.queryByRole("button",{name:"带入本次修改"})).toBeNull();
+    expect(fixture.request.mock.calls.some(([r])=>r.method==="POST")).toBe(false);
+  }finally{vi.unstubAllGlobals()}
 });

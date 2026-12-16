@@ -67,6 +67,9 @@ func (r *repository) commitApproval(ctx context.Context, commit productasset.App
 	if err := ctx.Err(); err != nil {
 		return productasset.ApprovalReceipt{}, err
 	}
+	if commit.ImageSet != nil && commit.ImageSet.ContentImageReuse != nil && guard == nil {
+		return productasset.ApprovalReceipt{}, productasset.ErrSourceApprovalForbidden
+	}
 	if err := productasset.ValidateApprovalCommit(commit); err != nil {
 		return productasset.ApprovalReceipt{}, err
 	}
@@ -125,6 +128,11 @@ func (r *repository) commitApproval(ctx context.Context, commit productasset.App
 		if commit.ImageSet != nil {
 			if err := compareImageInventoryHead(tx, commit); err != nil {
 				return err
+			}
+			if commit.ImageSet.ContentImageReuse != nil {
+				if err := r.checkContentImageReuse(tx, commit); err != nil {
+					return err
+				}
 			}
 		}
 

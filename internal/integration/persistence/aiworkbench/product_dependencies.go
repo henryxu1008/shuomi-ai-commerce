@@ -53,8 +53,8 @@ func (s *Store) ProductDependencies(ctx context.Context, scope aiworkbench.Scope
 	return planningProductDependencies(messages, rows)
 }
 
-func planningProductDependencies(messages []messageRow, rows []commandRow) ([]*aiworkbench.TaskSelection, error) {
-	byID := map[string]commandRow{}
+func commandsByAssistant(rows []commandRow) (map[string]commandRow, error) {
+	byID := make(map[string]commandRow, len(rows))
 	for _, row := range rows {
 		if row.AssistantMessageID == nil || *row.AssistantMessageID == "" {
 			return nil, aiworkbench.ErrUnavailable
@@ -64,6 +64,14 @@ func planningProductDependencies(messages []messageRow, rows []commandRow) ([]*a
 			return nil, aiworkbench.ErrUnavailable
 		}
 		byID[id] = row
+	}
+	return byID, nil
+}
+
+func planningProductDependencies(messages []messageRow, rows []commandRow) ([]*aiworkbench.TaskSelection, error) {
+	byID, err := commandsByAssistant(rows)
+	if err != nil {
+		return nil, err
 	}
 	var result []*aiworkbench.TaskSelection
 	for _, m := range messages {

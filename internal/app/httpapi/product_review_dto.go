@@ -54,27 +54,29 @@ type productReviewReceiptDTO struct {
 }
 
 type productReviewViewDTO struct {
-	ExecutionMode  *productReviewModeDTO       `json:"execution_mode,omitempty"`
-	Content        *review.ContentPayload      `json:"content,omitempty"`
-	Execution      *review.ExecutionProvenance `json:"execution,omitempty"`
-	PolicyAdoption *review.PolicyProvenance    `json:"policy_adoption,omitempty"`
-	SchemaVersion  int                         `json:"schema_version"`
-	Coverage       string                      `json:"coverage"`
-	ProposalID     string                      `json:"proposal_id"`
-	Owner          string                      `json:"owner"`
-	Input          productReviewInputDTO       `json:"input"`
-	Before         string                      `json:"before"`
-	After          string                      `json:"after"`
-	OriginalTitle  string                      `json:"original_title"`
-	Policy         string                      `json:"policy"`
-	State          string                      `json:"state"`
-	Revision       string                      `json:"revision"`
-	Evidence       []review.Evidence           `json:"evidence"`
-	Quality        productReviewQualityDTO     `json:"quality"`
-	Unresolved     []string                    `json:"unresolved"`
-	Decisions      []productReviewDecisionDTO  `json:"decisions"`
-	ApplyReceipt   *productReviewReceiptDTO    `json:"apply_receipt,omitempty"`
-	Knowledge      *productKnowledgeDTO        `json:"knowledge,omitempty"`
+	RestoredFrom         *review.CopySource          `json:"restored_from,omitempty"`
+	ExecutionMode        *productReviewModeDTO       `json:"execution_mode,omitempty"`
+	SellingPointPosition int                         `json:"selling_point_position,omitempty"`
+	Content              *review.ContentPayload      `json:"content,omitempty"`
+	Execution            *review.ExecutionProvenance `json:"execution,omitempty"`
+	PolicyAdoption       *review.PolicyProvenance    `json:"policy_adoption,omitempty"`
+	SchemaVersion        int                         `json:"schema_version"`
+	Coverage             string                      `json:"coverage"`
+	ProposalID           string                      `json:"proposal_id"`
+	Owner                string                      `json:"owner"`
+	Input                productReviewInputDTO       `json:"input"`
+	Before               string                      `json:"before"`
+	After                string                      `json:"after"`
+	OriginalTitle        string                      `json:"original_title"`
+	Policy               string                      `json:"policy"`
+	State                string                      `json:"state"`
+	Revision             string                      `json:"revision"`
+	Evidence             []review.Evidence           `json:"evidence"`
+	Quality              productReviewQualityDTO     `json:"quality"`
+	Unresolved           []string                    `json:"unresolved"`
+	Decisions            []productReviewDecisionDTO  `json:"decisions"`
+	ApplyReceipt         *productReviewReceiptDTO    `json:"apply_receipt,omitempty"`
+	Knowledge            *productKnowledgeDTO        `json:"knowledge,omitempty"`
 }
 
 func marshalProductReviewView(view review.View, projections ...*productKnowledgeDTO) ([]byte, error) {
@@ -118,12 +120,16 @@ func marshalProductReviewProjection(view review.View, projection *productKnowled
 		Unresolved:     unresolved,
 		Decisions:      decisions,
 	}
+	if view.Restoration != nil {
+		dto.RestoredFrom = &view.Restoration.Source
+	}
 	if mode != nil && view.Execution != nil && mode.Snapshot == view.Execution.Mode {
 		dto.ExecutionMode = mode
 	}
 	if view.Content != nil {
 		dto.SchemaVersion, dto.Coverage = productContentReviewSchemaVersion, productContentReviewCoverage
 		content := *view.Content
+		dto.SellingPointPosition = content.Selection.SellingPointPosition
 		content.Selection = content.Selection.WithoutExecutionConstraints()
 		dto.Content = &content
 		if view.Execution != nil {
@@ -225,6 +231,7 @@ func publicReviewPolicy(policy *review.PolicyProvenance) *review.PolicyProvenanc
 }
 
 type productReviewCollectionItemDTO struct {
+	Restoration      bool                             `json:"restoration,omitempty"`
 	WorkbenchScoped  bool                             `json:"workbench_scoped,omitempty"`
 	Policy           string                           `json:"policy,omitempty"`
 	ContentSelection *reviewproposal.ContentSelection `json:"content_selection,omitempty"`
@@ -250,6 +257,7 @@ func marshalProductReviewPage(page review.Page) ([]byte, error) {
 			return nil, err
 		}
 		items[index] = productReviewCollectionItemDTO{ProposalID: item.ID, ProductKey: item.ProductKey, BaseVersion: strconv.FormatUint(item.BaseVersion, 10), ProposalRevision: strconv.FormatUint(item.Revision, 10), State: item.State}
+		items[index].Restoration = item.Restoration
 		items[index].WorkbenchScoped = item.Execution != nil && !item.Execution.WorkbenchContextRef.Absent()
 		if !item.ContentSelection.Absent() {
 			selection := item.ContentSelection.WithoutExecutionConstraints()

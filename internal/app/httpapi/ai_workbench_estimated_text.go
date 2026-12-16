@@ -121,7 +121,7 @@ func (a *aiWorkbenchApplication) checkFixedMiniTextBudget(ctx context.Context, c
 	if err != nil {
 		return aiworkbench.ErrProposalStale
 	}
-	content, err := a.agent.selectTitleProfile(ctx, command.Scope.OrganizationID)
+	content, err := a.agent.selectedProfile(ctx, command.Scope.OrganizationID, workbenchModelPurpose(command.WorkScope))
 	if err != nil {
 		return aiworkbench.ErrProposalStale
 	}
@@ -422,7 +422,7 @@ func (a *productAgentApplication) estimateContentDecision(ctx context.Context, i
 			return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aiworkbench.ErrProposalStale
 		}
 		route, routeErr := a.titleRoutes.Resolve(ctx, aicapability.TextInputIdentity{
-			OrganizationID: identity.OrganizationID, Operation: aicapability.OperationProductContentDecision, Profile: model.Profile,
+			OrganizationID: identity.OrganizationID, Operation: aicapability.OperationProductContentDecision, ModelPurpose: agentconfig.ContentPurpose(selection), Profile: model.Profile,
 		})
 		if routeErr != nil || route.TextCapacity != model.Capacity || route.ApprovedResponseWireDigest != grant.WireDigest {
 			return aicapability.TextQuote{}, aicapability.TextBudgetRequest{}, nil, aiworkbench.ErrProposalStale

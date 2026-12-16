@@ -20,10 +20,11 @@ const ImageTextPolicyVersion = "image-reviewed-text-v1"
 const (
 	imageSetCompositionPromptV2 = "product-image-set-prompt-v2"
 	imageSetCompositionPromptV3 = "product-image-set-prompt-v3"
+	galleryMarksPromptV1        = "product-image-gallery-marks-v1"
 )
 
 func validImageSetPromptVersion(version string) bool {
-	return version == ImageSetSchema || version == imageSetCompositionPromptV2 || version == imageSetCompositionPromptV3
+	return version == ImageSetSchema || version == imageSetCompositionPromptV2 || version == imageSetCompositionPromptV3 || version == galleryMarksPromptV1
 }
 
 type ImageTextReviewReference struct {
@@ -160,7 +161,7 @@ func imageTextPrompt(product ProductContextRef, brief string, recipe *ImageSlotR
 	// Rebuilding an earlier version must reproduce its frozen prompt.
 	multipleProductReferences := len(recipe.References) > 1 &&
 		(recipe.PromptVersion == imageSetCompositionPromptV3 || recipe.Quote.UsesPlatformProductImageDefault())
-	hasTaskComposition := recipe.PromptVersion == imageSetCompositionPromptV2 || recipe.PromptVersion == imageSetCompositionPromptV3
+	hasTaskComposition := recipe.PromptVersion == imageSetCompositionPromptV2 || recipe.PromptVersion == imageSetCompositionPromptV3 || recipe.PromptVersion == galleryMarksPromptV1
 	if recipe.Placement.Color != "" {
 		if multipleProductReferences {
 			fmt.Fprintf(&b, "Selected color: %s. All references must depict this color. ", recipe.Placement.Color)
@@ -194,7 +195,11 @@ func imageTextPrompt(product ProductContextRef, brief string, recipe *ImageSlotR
 	if recipe.TaskEvidence != "" {
 		fmt.Fprintf(&b, "Additional confirmed information for this task (grounding only): %s. ", recipe.TaskEvidence)
 	}
-	if len(recipe.VisibleText) == 0 {
+	if recipe.PromptVersion == galleryMarksPromptV1 {
+		b.WriteString("Within this framing, preserve the original lettering, numbers, trademarks, logos, labels and patterns physically present on the reference product, exactly as seen and in place. " +
+			"Do not erase, replace or translate them, and never guess or complete unclear marks or invent details. " +
+			"Do not add text, symbols, patterns, captions, badges, advertising copy or background lettering. Never turn product data into overlays. ")
+	} else if len(recipe.VisibleText) == 0 {
 		b.WriteString("No visible text: no letters, numbers, headings, labels or symbols. ")
 	} else {
 		lines, _ := json.Marshal(recipe.VisibleText)

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {titleExecutionProvenanceSchema,titlePolicyAdoptionSchema,contentPolicyAdoptionSchema,contentExecutionProvenanceSchema,executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema} from "../contracts/execution-mode";
-import { contentSelectionSchema, sameContentSelection, type ContentSelection } from "../contracts/content-selection";
+import { copySourcesShape, validCopySources, copyTargetsSchema, contentSelectionSchema, sameContentSelection, type ContentSelection } from "../contracts/content-selection";
 import { productKnowledgeSchema } from "../contracts/product-knowledge";
 import { parseWorkbenchErrorEnvelopePayload, type WorkbenchErrorEnvelope } from "./workbench-context";
 
@@ -23,7 +23,7 @@ const basis = { schema_version: z.literal(1), coverage: z.literal("product-title
 const item = z.strictObject({ workbench_scoped:z.literal(true).optional(), proposal_id: productTitleIDSchema, product_key: productTitleKeySchema, base_version: version, proposal_revision: version, state: z.enum(["pending", "accepted"]) });
 const collection = z.strictObject({ ...basis, items: z.array(item).max(100), next_cursor: productTitleCursorSchema.nullable() })
   .refine((v) => new Set(v.items.map((i) => i.proposal_id)).size === v.items.length);
-const typedCollectionItem = z.discriminatedUnion("policy", [item.extend({policy:z.literal("title-review-v1")}),item.extend({policy:z.literal("product-content-review-v1"),content_selection:contentSelectionSchema})]);
+const typedCollectionItem = z.discriminatedUnion("policy", [item.extend({policy:z.literal("title-review-v1")}),item.extend({policy:z.literal("product-content-review-v1"),content_selection:contentSelectionSchema,restoration:z.literal(true).optional()}).refine(v=>!v.restoration||v.workbench_scoped&&!v.content_selection.seoKeywords)]);
 const textCollection = z.strictObject({schema_version:z.literal(2),coverage:z.literal("product-text-proposals"),items:z.array(typedCollectionItem).max(100),next_cursor:productTitleCursorSchema.nullable()}).refine(v=>new Set(v.items.map(i=>i.proposal_id)).size===v.items.length);
 const proposalCollection = z.union([collection,textCollection]);
 const decision = z.strictObject({ action: z.enum(["accept", "edit", "reject"]), actor: text.min(1), revision: version, before: text, after: text, at: time });
@@ -62,13 +62,44 @@ const contentPayload = z.strictObject({
  selection:contentSelectionSchema,before:contentValues,after:editedContentValuesSchema,
  decisions:z.array(z.strictObject({action:z.enum(["accept","edit","reject"]),actor:text.min(1),revision:z.number().int().min(2).max(100),before:editedContentValuesSchema,after:editedContentValuesSchema,at:time})).nullable(),
 }).refine(v=>matchesSelection(v.before,v.selection)&&matchesSelection(v.after,v.selection)&&(v.decisions??[]).every(d=>matchesSelection(d.before,v.selection)&&matchesSelection(d.after,v.selection)));
+const restoredFrom = z.strictObject({
+  conversation_id:productTitleIDSchema,assistant_message_id:productTitleIDSchema,task_id:productTitleIDSchema,
+  proposal_id:productTitleIDSchema,revision:version,product_version:version,publication_id:productTitleKeySchema,
+  targets:copyTargetsSchema,...copySourcesShape(productTitleIDSchema,version,productTitleKeySchema)
+}).refine(s=>validCopySources(s,s.product_version,s.publication_id,s.assistant_message_id,s.proposal_id,s.task_id));
 const contentProposal = proposalBase.extend({
  schema_version:z.literal(2),coverage:z.literal("product-content-proposals-only"),policy:z.literal("product-content-review-v1"),
- content:contentPayload,execution:contentExecutionProvenanceSchema,policy_adoption:contentPolicyAdoptionSchema.optional(),decisions:z.array(z.never()),
+ selling_point_position:z.number().int().positive().optional(),content:contentPayload,restored_from:restoredFrom.optional(),execution:contentExecutionProvenanceSchema.optional(),policy_adoption:contentPolicyAdoptionSchema.optional(),decisions:z.array(z.never()),
  execution_mode:z.strictObject({mode:executionModeSchema,revision:modeRevisionSchema,snapshot:modeSnapshotRefSchema}).optional(),
 }).refine(v=>v.state==="applied"?!!v.apply_receipt&&v.apply_receipt.proposal_id===v.proposal_id:!v.apply_receipt)
-.refine(v=>v.execution.scope.ActorID===v.owner&&v.execution.binding.ProductKey===v.input.product_key&&v.execution.binding.CatalogVersion===v.input.base_version&&sameContentSelection(v.content.selection,v.execution.ContentSelection))
-.refine(v=>!v.execution_mode||v.execution_mode.snapshot.ID===v.execution.mode.ID&&v.execution_mode.snapshot.Digest===v.execution.mode.Digest)
+.refine(v=>v.restored_from
+  ? !v.execution&&!v.execution_mode&&!v.policy_adoption&&!v.knowledge&&v.restored_from.proposal_id!==v.proposal_id&&
+    v.restored_from.product_version===v.input.base_version
+  : !!v.execution&&v.execution.scope.ActorID===v.owner&&v.execution.binding.ProductKey===v.input.product_key&&v.execution.binding.CatalogVersion===v.input.base_version&&sameContentSelection(v.content.selection,v.execution.ContentSelection))
+.refine(v=>!v.execution_mode||!!v.execution&&v.execution_mode.snapshot.ID===v.execution.mode.ID&&v.execution_mode.snapshot.Digest===v.execution.mode.Digest)
+.refine(v=>{
+ const {before,after,decisions,selection}=v.content;
+ const target=v.restored_from?.targets;
+ const position=v.selling_point_position;
+ const edits=[after,...(decisions??[]).flatMap(d=>[d.before,d.after])];
+ if(target){
+   if(selection.seoKeywords || !!target.title!==!!selection.title || !!target.description!==!!selection.description ||
+      !!target.positions!==!!selection.sellingPoints)return false;
+   const single=!target.title&&!target.description&&target.positions?.length===1?target.positions[0]:undefined;
+   if(single!==position || edits.some(row=>row.length!==before.length||row.some((value,i)=>value.value===before[i].value)))return false;
+ }else if(position!==undefined&&(v.execution?.binding.ContextKind!=="own_product"||before.length!==1||before[0].field!=="selling_points"))return false;
+ const positions=target?.positions??(position===undefined?[]:[position]);
+ if(!positions.length)return true;
+ const index=before.findIndex(value=>value.field==="selling_points");
+ try{
+   const base:unknown=JSON.parse(before[index].value);
+   if(!Array.isArray(base)||positions.some(p=>p>base.length)||!base.every(v=>typeof v==="string"))return false;
+   return edits.every(values=>{
+     const points:unknown=JSON.parse(values[index].value);
+     return Array.isArray(points)&&points.length===base.length&&base.every((v,i)=>positions.includes(i+1)===(v!==points[i]));
+   });
+ }catch{return false;}
+})
 .refine(v=>!v.policy_adoption||v.state==="applied"&&!(v.content.decisions??[]).length&&JSON.stringify(v.policy_adoption.execution)===JSON.stringify(v.execution));
 const textProposal = z.union([proposal,contentProposal]);
 

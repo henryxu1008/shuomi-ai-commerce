@@ -17,7 +17,6 @@ export function parseSourcePriceFact(raw:string|undefined){
     const parsed=sourcePriceSchema.safeParse(JSON.parse(raw));return parsed.success?parsed.data:null;
   }catch{return null;}
 }
-export type CollectionRoute = "batches" | "batch" | "items" | "own" | "detail" | "history" | "history-detail" | "adopted-shein-preview" | "adopted-shein-draft" | "save-adopted-shein-draft" | "operation" | "command" | "import-preview" | "import-template" | "media-upload" | "media-read";
 export const collectionID = z.string().refine(isAcquisitionUUID);
 export const isResearchFixtureProduct = (key: string) => key.startsWith("research-fixture-v1-");
 const bytes = (max: number) => z.string().refine(value => new TextEncoder().encode(value).length <= max && !value.includes("\0"));
@@ -127,31 +126,41 @@ export const adoptedSheinDraftSchema = z.strictObject({draftId: collectionID, pr
 export type AdoptedSheinDraft = z.infer<typeof adoptedSheinDraftSchema>;
 export type AdoptedSheinPreview = z.infer<typeof adoptedSheinPreviewSchema>;
 
+function matchesAdoptedShein(path: string[], draft: boolean): boolean {
+  return path.length === (draft ? 7 : 6) && path[1] === "items" && isAcquisitionUUID(path[2]!) &&
+    path[3] === "adopted" && collectionVersion.safeParse(path[4]).success &&
+    path[5] === "shein-preview" && (!draft || path[6] === "draft");
+}
+
+const collectionRouteDefinitions = [
+  ["batches", "GET", path => path.length === 2 && path[1] === "batches"],
+  ["batch", "GET", path => path.length === 3 && path[1] === "batches" && isAcquisitionUUID(path[2]!)],
+  ["items", "GET", path => path.length === 4 && path[1] === "batches" && isAcquisitionUUID(path[2]!) && path[3] === "items"],
+  ["own", "GET", path => path.length === 2 && path[1] === "own-products"],
+  ["detail", "GET", path => path.length === 3 && path[1] === "items" && isAcquisitionUUID(path[2]!)],
+  ["history", "GET", path => path.length === 4 && path[1] === "items" && isAcquisitionUUID(path[2]!) && path[3] === "history"],
+  ["history-detail", "GET", path => path.length === 5 && path[1] === "items" && isAcquisitionUUID(path[2]!) && path[3] === "history" && collectionVersion.safeParse(path[4]).success],
+  ["adopted-shein-preview", "GET", path => matchesAdoptedShein(path, false)],
+  ["adopted-shein-draft", "GET", path => matchesAdoptedShein(path, true)],
+  ["save-adopted-shein-draft", "POST", path => matchesAdoptedShein(path, true)],
+  ["operation", "GET", path => path.length === 3 && path[1] === "by-key" && isAcquisitionUUID(path[2]!)],
+  ["command", "POST", path => path.length === 2 && path[1] === "commands"],
+  ["import-preview", "POST", path => path.length === 3 && path[1] === "imports" && path[2] === "preview"],
+  ["import-template", "GET", path => path.length === 3 && path[1] === "imports" && path[2] === "template"],
+  ["media-upload", "POST", path => path.length === 2 && path[1] === "media"],
+  ["media-read", "GET", path => path.length === 3 && path[1] === "media" && mediaHashSchema.safeParse(path[2]).success],
+] as const satisfies readonly (readonly [string, "GET" | "POST", (path: string[]) => boolean])[];
+
+export type CollectionRoute = (typeof collectionRouteDefinitions)[number][0];
+
+export const collectionRoutes = collectionRouteDefinitions.map(([name, method, matches]) => ({
+  name,
+  method,
+  matches: (path: string[]) => path[0] === "collections" && matches(path),
+}));
+
 export function collectionPath(method: string, path: string[]): CollectionRoute | null {
-  if (path[0] !== "collections") return null;
-  if (method === "POST" && path.length === 2 && path[1] === "commands") return "command";
-  if(path.length===3 && path[1]==="imports"){if(method==="POST"&&path[2]==="preview")return "import-preview";if(method==="GET"&&path[2]==="template")return "import-template";}
-  if(path.length===2&&path[1]==="media"&&method==="POST")return "media-upload";
-  if(path.length===3&&path[1]==="media"&&method==="GET"&&mediaHashSchema.safeParse(path[2]).success)return "media-read";
-  if (path.length === 7 && path[1] === "items" && isAcquisitionUUID(path[2]!) && path[3] === "adopted" &&
-      collectionVersion.safeParse(path[4]).success && path[5] === "shein-preview" && path[6] === "draft") {
-    if (method === "GET") return "adopted-shein-draft";
-    if (method === "POST") return "save-adopted-shein-draft";
-    return null;
-  }
-  if (method !== "GET") return null;
-  if(path[1]==="items"&&isAcquisitionUUID(path[2]??"")&&path[3]==="history"){
-    if(path.length===4)return "history";
-    if(path.length===5&&collectionVersion.safeParse(path[4]).success)return "history-detail";
-  }
-  if (path.length === 6 && path[1] === "items" && isAcquisitionUUID(path[2]!) && path[3] === "adopted" &&
-      collectionVersion.safeParse(path[4]).success && path[5] === "shein-preview") return "adopted-shein-preview";
-  if (path.length === 2 && path[1] === "batches") return "batches";
-  if (path.length === 3 && path[1] === "batches" && isAcquisitionUUID(path[2]!)) return "batch";
-  if (path.length === 2 && path[1] === "own-products") return "own";
-  if (path.length === 4 && path[1] === "batches" && isAcquisitionUUID(path[2]!) && path[3] === "items") return "items";
-  if (path.length === 3 && isAcquisitionUUID(path[2]!)) return path[1] === "items" ? "detail" : path[1] === "by-key" ? "operation" : null;
-  return null;
+  return collectionRoutes.find(route => route.method === method && route.matches(path))?.name ?? null;
 }
 export function parseCollectionResponse(route: CollectionRoute, payload: unknown, expectedID?: string): unknown | null {
   if (route === "adopted-shein-draft" || route === "save-adopted-shein-draft") {

@@ -67,3 +67,25 @@ func (u BillableModelUsage) validateReferenceImages() error {
 	}
 	return nil
 }
+
+const OwnedFlarePurpose = "manual-owned-product-edit-v1"
+
+// OwnedFlareProfile is part of the approved revision, independent of any price.
+type OwnedFlareProfile struct {
+	Purpose, Model, Protocol, Path, Usage, Mapping, Size, Quality      string
+	MaximumReferences, MaximumBytes, MaximumPixels, MaximumPromptBytes int
+	MaximumOutputs, MaximumCalls, DeadlineSeconds                      int
+}
+
+func ManualFlareProfile(references int) OwnedFlareProfile {
+	return OwnedFlareProfile{
+		Purpose: OwnedFlarePurpose, Model: FlareImageModel, Protocol: FlareImageProtocol, Path: "/images/edits",
+		Usage: string(ModelUsageOnly), Mapping: ReferenceImagesTotalsV1, Size: "1024x1024", Quality: "auto",
+		MaximumReferences: references, MaximumBytes: 16 << 20, MaximumPixels: 64000000, MaximumPromptBytes: 64 << 10,
+		MaximumOutputs: 1, MaximumCalls: 1, DeadlineSeconds: 180,
+	}
+}
+
+func IsOwnedFlare(provider, model, protocol string, references int) bool {
+	return provider == "openai" && model == FlareImageModel && protocol == FlareImageProtocol && references >= 1 && references <= 8
+}

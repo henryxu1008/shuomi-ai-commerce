@@ -9,6 +9,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUnsavedPreviewUsesRealDraftRulesWithoutApprovingImages(t *testing.T) {
+	product := catalog.ProductSnapshot{Title: "Tray", Variants: []catalog.Variant{{SKU: "TRAY"}}}
+	urls := []string{"https://media.example/top", "https://media.example/front"}
+	preview, err := PreviewOwnDraft(product, "USD", []string{"24.99"}, urls, []string{urls[1]})
+	require.NoError(t, err)
+	require.Equal(t, urls[0], preview.Images[0].URL)
+	require.Equal(t, 2, preview.Variants[0].ImageIndex)
+	input := Input{Currency: "USD", Prices: []string{"24.99"}, ImageIDs: urls, VariantImageIDs: []string{urls[1]}}
+	_, err = BuildDraft(input, product, asset.ApprovedAssetInventory{}, "USD")
+	require.ErrorIs(t, err, ErrDraft)
+	_, err = PreviewOwnDraft(product, "USD", input.Prices, urls, []string{"https://media.example/unknown"})
+	require.ErrorIs(t, err, ErrDraft)
+	_, err = PreviewOwnDraft(product, "USD", input.Prices, []string{urls[1], urls[1]}, nil)
+	require.ErrorIs(t, err, ErrDraft)
+}
+
 func TestBuildDraftRejectsOptionsShopifyCannotDistinguish(t *testing.T) {
 	product := catalog.ProductSnapshot{Title: "Sample", Variants: []catalog.Variant{
 		{SKU: "red-a", Attributes: []catalog.Attribute{{Name: "Color", Value: "Red"}}},

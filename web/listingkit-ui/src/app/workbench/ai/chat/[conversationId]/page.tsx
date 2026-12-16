@@ -5,5 +5,5 @@ import { configuredProductReviewOrigin } from "@/lib/server/product-title-review
 export default async function Page({ params }: { params: Promise<{ conversationId: string }> }) {
   const { conversationId } = await params;
   if (!isAcquisitionUUID(conversationId)) notFound();
-  return <ChatPage mode="detail" conversationId={conversationId} productReviewAvailable={configuredProductReviewOrigin() !== null} />;
+  return <ChatPage mode="detail" shopifyImagesAvailable={process.env.LISTINGKIT_SHOPIFY_ISOLATED_GENERATED_IMAGES_ENABLED==="true"} conversationId={conversationId} productReviewAvailable={configuredProductReviewOrigin() !== null} />;
 }

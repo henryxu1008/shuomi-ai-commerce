@@ -160,7 +160,7 @@ async function handleWorkbenchRequest(
   const amazonListingRequest=supplyAction.startsWith("amazon-");
   const shopifyMediaPreviewRequest=supplyAction==="shopify-draft-media-preview";
   const skillGeneration = ["skill-authoring-start", "skill-authoring-recover-generation"].includes(workbenchAction);
-  const ownIntakeSave = workbenchAction === "own-intake-save" || workbenchAction === "own-intake-continue";
+  const ownIntakeSave = workbenchAction === "own-intake-proposal" || workbenchAction === "own-intake-save" || workbenchAction === "own-intake-continue";
   const googleListing = path[0] === "supply-preparations" && path[1] === "google";
   const timeout = setTimeout(abort, shopifyChannelRequest ? SHOPIFY_CHANNEL_TIMEOUT_MS : googleListing ? GOOGLE_LISTING_TIMEOUT_MS : shopifyMediaPreviewRequest?SHOPIFY_MEDIA_PREVIEW_TIMEOUT_MS:amazonListingRequest?105000:sheinPublicationRequest?SHEIN_PUBLICATION_TIMEOUT_MS:planPath(request.method,path)?52000:imageSetRequest ? IMAGE_SET_TIMEOUT_MS : agentRequest || skillGeneration || ownIntakeSave ?125000:dispatchState.acquisitionRequest ? ACQUISITION_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
   try {
@@ -211,7 +211,7 @@ function isSourceMutation(method: string, path: string[]) {
   if (workbench === "own-intake-read") return false;
   if (workbench?.startsWith("project-plan-")) return workbench === "project-plan-generate";
   if (workbench === "message-listing-recovery-preview" || workbench === "message-listing-target-check") return false;
-  if (workbench && !["chat-turn-read", "conversation-list", "conversation-read", "task-list", "task-cockpit-metrics", "task-read", "scope-options", "task-scope-options"].includes(workbench)) return true;
+  if (workbench && !["chat-turn-read", "plain-reply-read", "conversation-list", "conversation-read", "task-list", "task-cockpit-metrics", "task-read", "scope-options", "task-scope-options"].includes(workbench)) return true;
   if(method.toUpperCase()==="POST" && agentPath(path)!==null)return true;
   if (method === "POST" && isBrowserCapturePath(method, path)) return true;
   if (method.toUpperCase() === "GET" && path[3] === "by-key" && isBrowserCapturePath(method, path)) return true;

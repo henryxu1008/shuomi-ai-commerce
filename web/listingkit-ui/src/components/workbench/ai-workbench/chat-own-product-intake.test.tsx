@@ -1,13 +1,13 @@
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {ChatOwnProductIntake} from "./chat-own-product-intake";
+import {ChatProductPhotos,ChatOwnProductStart,useProductPhotos,ChatOwnProductIntake} from "./chat-own-product-intake";
 import {AIWorkbenchError} from "@/lib/api/ai-workbench";
 import type {OwnIntakeBody} from "@/lib/contracts/ai-workbench";
 
 const fixture=vi.hoisted(()=>({request:vi.fn()}));
 vi.mock("@/lib/api/ai-workbench",async original=>({...await original<object>(),requestAIWorkbench:fixture.request}));
-vi.mock("../collections/own-product-entry-page",()=>({OwnProductForm:({inChat}:{inChat:{save:(body:OwnIntakeBody)=>void}})=>
-  <button onClick={()=>inChat.save({
+vi.mock("./chat-product-summary",()=>({ChatProductSummary:({save}:{save:(body:OwnIntakeBody)=>void})=>
+  <button onClick={()=>save({
     command:{action:"create_product",product:{title:"Desk tray",description:"",images:["https://product.example.test/one.png"]}},
     images:[{hash:"a".repeat(64),bytes:42,url:"https://product.example.test/one.png"}],
   })}>保存为自有商品</button>,
@@ -22,6 +22,34 @@ const saved={state:"saved",messageId:message,itemId,title:"Desk tray"};
 
 beforeEach(()=>{localStorage.clear();fixture.request.mockReset()});
 afterEach(cleanup);
+
+it("recovers only an unfrozen save overtaken by a newer server revision",async()=>{
+ const store="shuomi_chat_own_intake:"+JSON.stringify([scope.userId,scope.organizationId,member,conversation,message]);
+ const url="https://product.example.test/one.png";
+ localStorage.setItem(store,JSON.stringify({key:itemId,body:{draftRevision:2,command:{action:"create_product",product:{title:"old",description:"",images:[url]}},images:[{url,hash:"a".repeat(64),bytes:42}]}}));
+ fixture.request.mockResolvedValueOnce({state:"editing",messageId:message,draft:{revision:2}})
+  .mockResolvedValueOnce({state:"editing",messageId:message,draft:{revision:3}});
+ const a=render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ await waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(1));
+ expect(localStorage.getItem(store)).not.toBeNull();a.unmount();
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message}} canSave/>);
+ await waitFor(()=>expect(localStorage.getItem(store)).toBeNull());
+ expect(fixture.request.mock.calls.map(([r])=>r.method)).toEqual(["GET","GET"]);
+});
+
+it("links only an exact published item to the conversation result without reopening the old binding",async()=>{
+  fixture.request.mockResolvedValue(saved);
+  const onListing=vi.fn();
+  const props={scope,member,conversation,message,onListing,canSave:true};
+  const view=render(<ChatOwnProductIntake {...props} publishedItemId={itemId}/>);
+  expect(await screen.findByRole("link",{name:"查看发布结果"})).toHaveAttribute("href","#chat-published-result");
+  expect(screen.queryByRole("button",{name:"继续刊登到 Shopify"})).toBeNull();
+  view.rerender(<ChatOwnProductIntake {...props} publishedItemId={message}/>);
+  expect(screen.queryByRole("link",{name:"查看发布结果"})).toBeNull();
+  expect(screen.getByRole("button",{name:"继续刊登到 Shopify"})).toBeVisible();
+  expect(onListing).not.toHaveBeenCalled();
+  expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+});
 
 it("recovers a saved product after a lost response and passes only that item to Listing",async()=>{
   let posted=false;
@@ -92,4 +120,41 @@ it("keeps an unproven rejection on the original command after reopening",async()
   expect(await screen.findByRole("button",{name:"继续原保存"})).toBeVisible();
   expect(screen.queryByRole("button",{name:"保存为自有商品"})).not.toBeInTheDocument();
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET","POST","GET"]);
+});
+
+function PhotoHarness({visible=true}:{visible?:boolean}){
+  const photos=useProductPhotos();
+  return <>
+    {visible&&<ChatProductPhotos photos={photos} disabled={false} onOpened={()=>{}}/>}
+    {visible&&<ChatOwnProductStart photos={photos} disabled={false} scope={scope} member={member} conversation={conversation} onOpened={()=>{}}/>}
+    <output aria-label="待转交">{photos.target}</output>
+  </>;
+}
+
+it("keeps staged images local across interrupted opens and never transfers them to a recovered message from another window",async()=>{
+  const preview=vi.spyOn(URL,"createObjectURL").mockReturnValue("blob:local-image");
+  try{
+    const key="shuomi_chat_own_intake:"+JSON.stringify([scope.userId,scope.organizationId,member,conversation,"open"]);
+    const view=render(<PhotoHarness/>);
+    const input=screen.getByLabelText("选择商品照片");
+    fireEvent.change(input,{target:{files:[new File(["x"],"1.txt",{type:"text/plain"})]}});
+    expect(screen.getByRole("alert")).toBeVisible();
+    fireEvent.change(input,{target:{files:[new File(["x"],"1.png",{type:"image/png"})]}});
+    expect(await screen.findByRole("img")).toBeVisible();
+    expect(fixture.request).not.toHaveBeenCalled();
+    fixture.request.mockImplementationOnce(()=>new Promise(()=>{}));
+    fireEvent.click(screen.getByRole("button",{name:"添加自有商品"}));
+    expect(localStorage.getItem(key)).not.toBeNull();
+    view.rerender(<PhotoHarness visible={false}/>);
+    view.rerender(<PhotoHarness/>);
+    const open=screen.getByRole("button",{name:"添加自有商品"});
+    expect(open).toBeEnabled();
+    localStorage.setItem(key,message);
+    fixture.request.mockResolvedValueOnce({messageId:message,state:"editing"});
+    fireEvent.click(open);
+    await waitFor(()=>expect(localStorage.getItem(key)).toBeNull());
+    expect(screen.getByLabelText("待转交")).toBeEmptyDOMElement();
+    expect(screen.getByRole("img")).toBeVisible();
+    expect(fixture.request.mock.calls.map(([r])=>r.route)).toEqual(["own-intake-open","own-intake-open"]);
+  }finally{preview.mockRestore()}
 });

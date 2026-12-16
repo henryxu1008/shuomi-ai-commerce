@@ -48,7 +48,7 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
     const notAccepted=(input.route==="message"||invalidTurn||imageCapacityRejected)&&payload&&typeof payload==="object"&&"messageAccepted" in payload&&payload.messageAccepted===false;
     const createRejected=input.route==="conversation-create"&&payload&&typeof payload==="object"&&"conversationAccepted" in payload&&payload.conversationAccepted===false;
     const scheduleRejected = input.route.startsWith("schedule-") && input.route !== "schedule-quote" && code === "SCHEDULE_COMMAND_REJECTED";
-    const invalidCommandRejected = (input.route === "message-listing-target-save" || input.route === "own-intake-save") &&
+    const invalidCommandRejected = (input.route === "message-listing-target-save" || input.route === "own-intake-save" || input.route==="own-intake-proposal") &&
       response.status === 400 && code === "INVALID_REQUEST";
     const commandRejected = (scheduleRejected || invalidCommandRejected) && payload && typeof payload === "object" &&
       "commandAccepted" in payload && payload.commandAccepted === false;

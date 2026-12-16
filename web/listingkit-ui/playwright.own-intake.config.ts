@@ -5,7 +5,7 @@ if(!origin||!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin))throw new Error("A dedic
 
 export default defineConfig({
  testDir:"./e2e",
- testMatch:"own-product-intake.spec.ts",
+ testMatch:process.env.OWN_INTAKE_CHAT_ID ? "chat-shopify-draft.spec.ts" : "own-product-intake.spec.ts",
  outputDir:"../../.local/playwright/own-intake-results",
  reporter:"line",
  use:{baseURL:origin,screenshot:"only-on-failure",trace:"retain-on-failure"},

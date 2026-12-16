@@ -46,6 +46,7 @@ func TestOpenAIMiniTextUsesBoundedOfficialWireForChatAndContent(t *testing.T) {
 			require.Equal(t, 1, sends)
 			require.NotNil(t, out.Usage.BillableUsage)
 			require.NotContains(t, wire, "max_tokens")
+			require.NotContains(t, wire, "response_format")
 			require.JSONEq(t, fmt.Sprint(p.MaximumCompletionTokens), string(wire["max_completion_tokens"]))
 			require.JSONEq(t, `"none"`, string(wire["reasoning_effort"]))
 			require.JSONEq(t, `"default"`, string(wire["service_tier"]))
@@ -145,9 +146,34 @@ func TestOpenAIMiniTextCannotBorrowAnotherPurposeOrProvider(t *testing.T) {
 	require.False(t, ValidRouteProfile(p, aicapability.OperationAIWorkbenchChatPlan))
 }
 
+func TestPlainReplyExactWire(t *testing.T) {
+	input := aicapability.TextInputIdentity{System: "rules", Prompt: "current", PlainHistory: []aicapability.PlainReplyTurn{{User: "earlier", Assistant: "answer"}}}
+	expected := input.PlainMessages()
+	messages, err := json.Marshal(expected)
+	require.NoError(t, err)
+	wire := `{"model":"gpt-5.4-mini-2026-03-17","messages":` + string(messages) + `,"response_format":` + aicapability.PlainReplyFormat + `,"max_completion_tokens":512,"reasoning_effort":"none","service_tier":"default","n":1,"store":false}`
+	cfg := GuardConfig{operation: aicapability.OperationAIWorkbenchChatPlan, decisionFormat: aicapability.PlainReplyFormat, plainMessages: expected, UsageOnly: true, AdapterPolicyVersion: OpenAIMiniTextAdapterPolicy, ModelID: aicapability.SingleImageMiniModel, MaximumOutputTokens: 512}
+	require.True(t, validWire([]byte(wire), cfg))
+	for _, bad := range []string{
+		strings.Replace(wire, `"assistant"`, `"system"`, 1),
+		strings.Replace(wire, "earlier", "other", 1),
+		strings.Replace(wire, "current", "different", 1),
+		strings.Replace(wire, `"answer"`, `"swapped"`, 1),
+		strings.Replace(wire, `"store":false`, `"store":false,"tools":[]`, 1),
+		strings.Replace(wire, `{"role":"user","content":"earlier"},{"role":"assistant","content":"answer"}`, `{"role":"assistant","content":"answer"},{"role":"user","content":"earlier"}`, 1),
+	} {
+		require.False(t, validWire([]byte(bad), cfg))
+	}
+	cfg.operation = aicapability.OperationAIWorkbenchChatIntent
+	require.False(t, validWire([]byte(wire), cfg))
+	cfg.plainMessages = nil
+	cfg.decisionFormat = ""
+	require.False(t, validWire([]byte(strings.Replace(wire, `,"response_format":`+aicapability.PlainReplyFormat, "", 1)), cfg))
+}
+
 func TestOpenAIMiniTextRejectsUnboundedOrExtraWire(t *testing.T) {
 	base := `{"model":"gpt-5.4-mini-2026-03-17","messages":[{"role":"system","content":"system"},{"role":"user","content":"prompt"}],"max_completion_tokens":512,"reasoning_effort":"none","service_tier":"default","n":1,"store":false}`
-	require.True(t, validBoundedOpenAITextWire([]byte(base), aicapability.SingleImageMiniModel, 512))
+	require.True(t, validBoundedOpenAITextWire([]byte(base), aicapability.SingleImageMiniModel, 512, "", nil))
 	for name, changed := range map[string]string{
 		"other model":  strings.Replace(base, "gpt-5.4-mini-2026-03-17", "gpt-5.4-mini", 1),
 		"old limit":    strings.Replace(base, "max_completion_tokens", "max_tokens", 1),
@@ -158,7 +184,7 @@ func TestOpenAIMiniTextRejectsUnboundedOrExtraWire(t *testing.T) {
 		"duplicate":    strings.Replace(base, `"store":false`, `"store":false,"n":1`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.False(t, validBoundedOpenAITextWire([]byte(changed), aicapability.SingleImageMiniModel, 512))
+			require.False(t, validBoundedOpenAITextWire([]byte(changed), aicapability.SingleImageMiniModel, 512, "", nil))
 		})
 	}
 }

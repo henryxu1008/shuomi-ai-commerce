@@ -40,12 +40,15 @@ export function prepareProductAttributes(rows:ProductAttributeRow[]){
  if(!editableOwnProductSchema.shape.attributes.safeParse(attributes).success)throw new Error("商品属性超过保存限制，请减少属性数量或文字长度。");
  return attributes;
 }
+export function hasVariant(single:VariantRow){
+ return !(!single.existing&&!Object.keys(single.attributes).length&&!single.images.length&&
+  ![single.sku,single.currency,single.price,single.stock,single.title??"",...Object.values(single.packaging??{})].some(value=>value?.trim()));
+}
 export function prepareOwnProduct(input:{title:string;brand:string;description:string;descriptionFormat?:"html-v1";images:string[];imagePool?:string[];mode:"single"|"multiple";rows:VariantRow[];attributes?:ProductAttributeRow[]}){
  const {title,brand,description,images,mode,rows}=input;
  if(mode==="multiple"&&!rows.length)throw new Error("请生成至少一个变体。");
  const single=rows[0];
- const emptySingle=!single||!single.existing&&!Object.keys(single.attributes).length&&!single.images.length&&
-  ![single.sku,single.currency,single.price,single.stock,single.title??"",...Object.values(single.packaging??{})].some(value=>value?.trim());
+ const emptySingle=!single||!hasVariant(single);
  const active=mode==="single"&&emptySingle?undefined:rows;
  const variants=active?.map((row,index)=>{
   if(!row.sku.trim()&&!row.existing||!row.price.trim()||!row.currency.trim())throw new Error(`第 ${index+1} 个变体：请填写SKU、币种和价格。`);
@@ -64,5 +67,5 @@ export function prepareOwnProduct(input:{title:string;brand:string;description:s
 }
 
 export function removeVariantImage(row:VariantRow,url:string):VariantRow{
- return {...row,images:row.images.filter(image=>image!==url),originalImages:row.originalImages?.filter(image=>image!==url)};
+ return {...row,images:row.images.filter(image=>image!==url),...(row.originalImages?{originalImages:row.originalImages.filter(image=>image!==url)}:{})};
 }

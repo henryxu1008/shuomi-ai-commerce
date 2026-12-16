@@ -7,6 +7,7 @@ import (
 
 const inventoryLocationFields = `id name address { city country } isActive isFulfillmentService fulfillsOnlineOrders`
 const locationPageQuery = `query InitialLocations($after:String){
+ primary: location { id }
  locations(first:50,after:$after,includeInactive:false,includeLegacy:false){
  pageInfo{hasNextPage endCursor} nodes{` + inventoryLocationFields + `}
  }
@@ -40,18 +41,27 @@ func (l remoteLocation) option() (InventoryLocation, bool, error) {
 }
 
 // Follow each cursor within the existing pagination budget. Never offer a partial list.
-func (c *AdminClient) InitialInventoryLocations(ctx context.Context, expected Installation, token string) ([]InventoryLocation, error) {
+func (c *AdminClient) InitialInventoryLocations(ctx context.Context, expected Installation, token string) ([]InventoryLocation, string, error) {
 	if !c.inventoryAccess(ctx, expected, token) {
-		return nil, ErrInstallationUnavailable
+		return nil, "", ErrInstallationUnavailable
 	}
 	var result []InventoryLocation
+	var primary string
 	ids := map[string]bool{}
 	labels := map[[3]string]bool{}
 	err := visitChannelPages(func(after *string) (channelConnection[remoteLocation], error) {
 		var data struct {
+			Primary struct {
+				ID string `json:"id"`
+			} `json:"primary"`
 			Locations channelConnection[remoteLocation] `json:"locations"`
 		}
 		err := c.query(ctx, expected.Domain, token, locationPageQuery, map[string]*string{"after": after}, &data)
+		if after == nil {
+			primary = data.Primary.ID
+		} else if data.Primary.ID != primary {
+			primary = ""
+		}
 		return data.Locations, err
 	}, func(l remoteLocation) bool {
 		if ids[l.ID] {
@@ -73,9 +83,9 @@ func (c *AdminClient) InitialInventoryLocations(ctx context.Context, expected In
 		return true
 	})
 	if err != nil {
-		return nil, ErrDraftUnverified
+		return nil, "", ErrDraftUnverified
 	}
-	return result, nil
+	return result, primary, nil
 }
 
 func (c *AdminClient) InitialInventoryLocation(ctx context.Context, expected Installation, token, id string) (InventoryLocation, error) {

@@ -73,6 +73,10 @@ func TestShopifyLifecycleFencesFirstConfirmationAndOriginalGeneration(t *testing
 	authorized, err := repo.ConfirmShopifyPairing(ctx, key, strings.Repeat("b", 64), installation, now.Add(3*time.Second), latest)
 	require.NoError(t, err)
 
+	reader := shopifyReader(t, repo, installation.AppID)
+	initial, err := reader.Read(ctx, authorized.OrganizationID, authorized.StoreID)
+	require.NoError(t, err)
+	require.Equal(t, now.Add(3*time.Second), *initial.ObservedAt)
 	event.EventID = "event-on-binding"
 	require.NoError(t, repo.ReceiveShopifyLifecycle(ctx, event, now.Add(4*time.Second)))
 	_, err = repo.ReadShopifyBinding(ctx, authorized.OrganizationID, authorized.StoreID)
@@ -87,6 +91,10 @@ func TestShopifyLifecycleFencesFirstConfirmationAndOriginalGeneration(t *testing
 	_, err = repo.ReadShopifyBinding(ctx, authorized.OrganizationID, authorized.StoreID)
 	require.ErrorIs(t, err, storecenter.ErrShopifyLifecyclePending)
 
+	pendingView, err := reader.Read(ctx, authorized.OrganizationID, authorized.StoreID)
+	require.NoError(t, err)
+	require.Equal(t, storecenter.ConnectionStatusUnavailable, pendingView.Status)
+	require.Nil(t, pendingView.ObservedAt)
 	outstanding, err := repo.ClaimShopifyLifecycle(ctx, installation.AppID, now.Add(8*time.Second))
 	require.NoError(t, err)
 	require.NotNil(t, outstanding)
@@ -112,4 +120,13 @@ func TestShopifyLifecycleFencesFirstConfirmationAndOriginalGeneration(t *testing
 	active, err := repo.ReadShopifyBinding(ctx, authorized.OrganizationID, authorized.StoreID)
 	require.NoError(t, err)
 	require.Equal(t, renewed, active)
+	fresh, err := reader.Read(ctx, authorized.OrganizationID, authorized.StoreID)
+	require.NoError(t, err)
+	require.Greater(t, fresh.Version, initial.Version)
+	require.Equal(t, now.Add(73*time.Second), *fresh.ObservedAt)
+	require.NoError(t, db.Exec("UPDATE workbench_store_shopify_authorizations SET revoked_at=? WHERE organization_id=? AND shop_key=? AND generation=?", now.Add(75*time.Second), active.OrganizationID, active.ShopKey, active.Generation).Error)
+	revoked, err := reader.Read(ctx, authorized.OrganizationID, authorized.StoreID)
+	require.NoError(t, err)
+	require.Equal(t, storecenter.ConnectionStatusDisconnected, revoked.Status)
+	require.Nil(t, revoked.ObservedAt)
 }

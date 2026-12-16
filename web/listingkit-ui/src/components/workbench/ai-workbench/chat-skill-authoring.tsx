@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, SquarePen } from "lucide-react";
+import { ChevronRight, Layers3, SquarePen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -38,7 +38,16 @@ export function ContinueTextSkill({scope,authorizationKey,onContinue}:{scope:AIS
   return <Button type="button" variant="outline" onClick={()=>onContinue(choice)}>用这段需求创建通用文字技能</Button>;
 }
 
-export function ChatSkillDrawer({ scope, authorizationKey, disabled, onSelect, onResume, onResumeText, onUseTextSkill, onSelectLibrary }: {
+type ResourceTab="data"|"knowledge"|"skills";
+type Resources={
+ skillConflict:boolean;
+ checking:boolean;
+ data:React.ReactNode;
+ knowledge:React.ReactNode;
+ onKnowledgeOpen:()=>void;
+};
+export function ChatSkillDrawer({ resources,scope, authorizationKey, disabled, onSelect, onResume, onResumeText, onUseTextSkill, onSelectLibrary }: {
+  resources?:Resources;
   scope: AIScope;
   authorizationKey: string;
   disabled?: boolean;
@@ -49,23 +58,37 @@ export function ChatSkillDrawer({ scope, authorizationKey, disabled, onSelect, o
   onSelectLibrary?: (v:SkillVersion) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [tab,setTab]=useState<ResourceTab>("data");
+  const selectingSkills=open&&!resources?.skillConflict&&(!resources||tab==="skills");
+  const title=resources?"资源与能力":"选择技能";
   const [category,setCategory]=useState<"all"|SkillCategory>("all");
   const official=category==="all"||category==="official";
-  const catalog = useCatalog(scope, authorizationKey, open && Boolean(onSelect));
+  const catalog = useCatalog(scope, authorizationKey, selectingSkills && Boolean(onSelect));
   const trigger = useRef<HTMLButtonElement>(null);
   const skill = catalog.isSuccess ? catalog.data.skill : null;
   const personal = useInfiniteQuery({
     queryKey: ["chat-personal-text-skills", scope.userId, scope.organizationId, authorizationKey],
-    enabled: open && Boolean(onUseTextSkill && catalog.data?.textReady),
+    enabled: selectingSkills && Boolean(onUseTextSkill && catalog.data?.textReady),
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) => skillRequest(scope, "personal?limit=50" + (pageParam ? "&cursor=" + encodeURIComponent(pageParam) : ""), skillPageSchema, {signal}),
     getNextPageParam: page => page.nextCursor || undefined,
     retry: false,
   });
   return <>
-    <Button ref={trigger} variant="outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>选择技能</Button>
-    {open ? <AccountDialog title="选择技能" drawer className={styles.skillDrawer} onClose={() => setOpen(false)} returnFocusRef={trigger}>
+    <Button ref={trigger} variant="outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => {setTab("data");setOpen(true)}}><Layers3 aria-hidden/>{title}</Button>
+    {open ? <AccountDialog title={title} drawer className={styles.skillDrawer} onClose={() => {if(!resources?.checking)setOpen(false)}} returnFocusRef={trigger}>
       <div className={styles.drawerContent}>
+        {resources&&<div role="group" aria-label="资源分类" className="flex flex-wrap gap-2">
+          {([["data","我的数据"],["knowledge","模板与知识库"],["skills","技能"]] as const).map(([key,name])=>
+            <Button type="button" key={key} disabled={resources.checking} size="sm" variant={tab===key?"default":"outline"} aria-pressed={key===tab}
+              onClick={()=>{setTab(key);if(key==="knowledge")resources.onKnowledgeOpen()}}>{name}</Button>)}
+        </div>}
+        {resources&&tab!=="skills"?<>
+          {tab==="data"?resources.data:resources.knowledge}
+          <div className={styles.drawerFooter}>
+            <Button type="button" disabled={resources.checking} onClick={()=>setOpen(false)}>返回对话</Button>
+          </div>
+        </>:resources?.skillConflict?<p>技能不会使用商品任务的模板或知识库，请先移除这些引用再选择技能。</p>:<>
         <p className={styles.drawerIntro}>{onSelect?"选择已有技能处理商品，或在 Chat 中创建新技能。":"选择已有技能处理商品。"}</p>
         <div role="group" aria-label="技能分类" className="flex flex-wrap gap-2">{([["all","全部"],["official","官方模板"],["mine","我的技能"],["team","团队技能"]] as const).map(([value,label])=><Button key={value} size="sm" variant={category===value?"default":"outline"} aria-pressed={category===value} onClick={()=>setCategory(value)}>{label}</Button>)}</div>
         {official && onSelect && <>{catalog.isFetching ? <p role="status">正在读取可用技能…</p>
@@ -94,6 +117,7 @@ export function ChatSkillDrawer({ scope, authorizationKey, disabled, onSelect, o
           {onResumeText && skill?.version === generalAuthoringVersion && <Button variant="outline" onClick={() => {onResumeText(skill); setOpen(false);}}>查看本会话的文字技能草稿</Button>}
           <Button asChild variant="link"><Link href="/workbench/agents/skills/mine">管理我的技能</Link></Button>
         </div>
+        </>}
       </div>
     </AccountDialog> : null}
   </>;

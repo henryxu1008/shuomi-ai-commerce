@@ -389,3 +389,40 @@ it("projects and binds acquisition title approval receipts without exposing cred
  fetch.mockResolvedValueOnce(Response.json(withdrawn));
  expect(await (await proxy(request(withdrawal,{},path+"/publish"))).json()).toEqual(withdrawn);
 });
+
+it("binds a model choice receipt to its purpose and reference",async()=>{
+ const path="/enterprise/model-purposes/select",purpose="product.content.combined";
+ const reference={id:"model",version:"v1"};
+ const input={expectedMemberId:"member",expectedRevision:"r1",purpose,reference,quote:"quote"};
+ const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"r2",purpose,reference};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const submit=(body:unknown)=>proxyModelRoutePricing(request(body,{},path),"token","maintainer");
+ for(const bad of [{...input,purpose:"product.content.decision"},{...input,quote:undefined},{...input,reference:null}])
+  expect((await submit(bad)).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ for(const mismatch of [{purpose:"product.content.title"},{reference:null},{organizationId:"org-b"},{actorId:"another"}]){
+  fetch.mockResolvedValueOnce(Response.json({...receipt,...mismatch}));
+  expect(await (await submit(input)).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect((await submit(input)).status).toBe(200);
+});
+
+it.each(["managed-channels","platform-channels"])("restricts %s provider reads to the same session, member and saved connection",async family=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/"+family+"/"+connectionId+"/model-directory";
+ const input={expectedMemberId:"member",expectedRevision:"3"};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=(extra={},headers={})=>proxyModelRoutePricing(request({...input,...extra},headers,path),"token","maintainer");
+ expect((await read({apiKey:"no"})).status).toBe(400);
+ expect((await read({},{Origin:"https://untrusted.test"})).status).toBe(403);
+ expect((await read({},{purpose:"prefetch"})).status).toBe(403);
+ expect(fetch).not.toHaveBeenCalled();
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:"member",connectionId,expectedRevision:"3",
+  result:{status:"listed",models:["Model.A","Model.a"],checkedAt:new Date().toISOString()}};
+ for(const bad of [{...reply,memberId:"other"},{...reply,expectedRevision:"4"},{...reply,result:{...reply.result,models:["<unsafe>"]}}]){
+  fetch.mockResolvedValueOnce(Response.json(bad));expect((await read()).ok).toBe(false);
+ }
+ fetch.mockResolvedValueOnce(Response.json(reply));expect(await (await read()).json()).toEqual(reply);
+ expect(fetch).toHaveBeenCalledTimes(4);
+ expect(new Headers(fetch.mock.calls[3][1].headers).has("Idempotency-Key")).toBe(false);
+});

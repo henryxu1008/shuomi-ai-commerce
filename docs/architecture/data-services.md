@@ -230,6 +230,8 @@ Cutover/deletion condition: 新用户路径不导入LegacyCrawlSource/旧Service
 
 正常安装沿当前current-application；显式schema-owner初始化新空ProductDB，受限serving pool只获声明表DML/SELECT与所需函数权限，拒绝owner/superuser/DDL及不相干Store/其他数据库权限。新增tables不能由servingAutoMigrate，不能偷偷修试用库。
 
+37544保留Product数据、仅增加完整缺失研究基础模块的独立增量准入见[专项安装合同](domains/research/market-research-retained-product-install.md)。该合同仅新增原owner的窄安装模式，不放松本节原fresh initializer空库守卫，不授权保留库修复、数据迁移或现场操作。
+
 配置注入同一ProductDB/ResourceDB、ZITADEL准确Project/服务目录凭据、RolePolicyReader、匿名Amazon浏览器/出口、Temporal地址/namespace和worker。RUN-1 start/stop保留named volumes；保留实例/URL由获授权公共运行owner准备，凭据私密交接，不在Issue/PR输出secret。
 
 本批最终交出正常入口与步骤、数据保存位置、已配置站点/字段/限制与未开放项。开发测试/CI、fixture browser、真实Amazon、用户试用及production各自PASS/FAIL/SKIP/NOT_RUN，精确绑定候选，不能互相代替。合并、关单、共享/生产部署、真实数据/付费provider均NOT_AUTHORIZED。

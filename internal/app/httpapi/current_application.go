@@ -594,13 +594,21 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if supplied.productAgent != nil && supplied.productAcquisitionDB == nil {
 		return nil, errors.New("product agent requires current acquisition owner")
 	}
-	if p := supplied.productAgent; p != nil && p.ContentConfigurationOnly {
+	if p := supplied.productAgent; p != nil && (p.ContentConfigurationOnly || p.ContentImageConfigurationOnly) {
 		chat := supplied.aiWorkbench
 		if !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
 			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
 			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
-			supplied.imageAgents != 0 || supplied.agentCustomizations != 0 {
-			return nil, errors.New("content configuration scope requires one shared content organization without image or private agent consumers")
+			p.ContentConfigurationOnly && (supplied.imageAgents != 0 || p.ContentImageConfigurationOnly) || supplied.agentCustomizations != 0 {
+			return nil, errors.New("content configuration scope requires one shared content organization without additional consumers")
+		}
+		if p.ContentImageConfigurationOnly {
+			i := cfg.ImageAgent
+			if supplied.imageAgents != 1 || supplied.fullImages == nil || !i.Admission.Enabled || len(i.Admission.AllowedTenantIDs) != 1 ||
+				i.Admission.AllowedTenantIDs[0] != p.AllowedOrganizationIDs[0] || i.RestrictedOrganization != p.AllowedOrganizationIDs[0] ||
+				i.DeliveryStorage != nil || i.DeliveryTaskStartEnabled || i.DeliveryBatchEnabled {
+				return nil, errors.New("content and image configuration requires a shared manual image consumer")
+			}
 		}
 	}
 	if chat := supplied.aiWorkbench; chat != nil {
@@ -1432,9 +1440,29 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if chatConfig.OwnProductIntakeEnabled && supplied.collectionSourceMedia != nil && planCollections != nil &&
 			workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
 			projectChat.ownIntake = planCollections
+			if chatConfig.intakeProposal != nil || chatConfig.OwnProductAnalysis != nil {
+				readSource, e := supplied.collectionSourceMedia.ownIntakeReader(workbench.authDependencies.organizationResolver, authorizer)
+				if e != nil {
+					return nil, e
+				}
+				if chatConfig.OwnProductAnalysis != nil {
+					if chatConfig.intakeProposal != nil {
+						return nil, errors.New("conflicting Chat new product runtime")
+					}
+					// A missing trial dependency leaves manual intake available.
+					if e = projectChat.installOwnProductAnalysis(ctx, productRuntime, &chatConfig, readSource); e != nil {
+						logger.WithError(e).Warn("Chat new product trial is unavailable")
+					}
+				} else if e = projectChat.installIntakeProposal(chatConfig.intakeProposal, readSource); e != nil {
+					return nil, e
+				}
+			}
 		}
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			modelPointRecovery = projectChat.storeRoute.Gateway.(*workbenchStoreRouter).points.RecoverDue
+		}
+		if imageRuntime != nil && projectChat.store != nil && projectChat.ownIntake != nil && projectChat.proposals != nil {
+			imageRuntime.verifyChatGallery = projectChat.verifyChatGallery
 		}
 		if imageRuntime != nil && imageRuntime.delivery != nil && projectChat.store != nil && !projectChat.conversationOnly && projectChat.store.CanReadImageTasks(ctx) {
 			projectChat.imageRuntime = imageRuntime
@@ -1456,6 +1484,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)
+			projectChat.attachMessageListingContentImages(imageRuntime)
 		}
 		if e := projectChat.attachSkillAuthoring(ctx, workbenchSkillService, workbenchSkillRepo, workbenchSkillAccess); e != nil {
 			return nil, fmt.Errorf("build Chat skill authoring: %w", e)

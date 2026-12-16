@@ -18,9 +18,11 @@ const sellingPointsSystemPrompt = "Write buyer-facing selling points in WorkCont
 const sellingPointsOutputSchema = "{\"oneOf\":[{\"type\":\"array\",\"items\":{\"type\":\"string\",\"minLength\":1}},{\"type\":\"object\",\"properties\":{\"missing\":{\"type\":\"string\",\"minLength\":1}},\"required\":[\"missing\"],\"additionalProperties\":false}]}"
 
 type sellingPointsWorkContext struct {
-	Language     string `json:"language"`
-	Count        int    `json:"count"`
-	Requirements any    `json:"requirements,omitempty"`
+	SellingPointPosition int    `json:"sellingPointPosition,omitempty"`
+	RevisionInstruction  string `json:"revisionInstruction,omitempty"`
+	Language             string `json:"language"`
+	Count                int    `json:"count"`
+	Requirements         any    `json:"requirements,omitempty"`
 }
 
 // WorkbenchSellingPointsSkill uses the original authorized product observation
@@ -39,6 +41,10 @@ func WorkbenchSellingPointsSkill(readContext func(context.Context, agent.ModelIn
 				return nil, err
 			}
 			result := sellingPointsWorkContext{Language: selection.TargetLanguage, Count: selection.SellingPointsCount}
+			if selection.SellingPointPosition != 0 {
+				result.SellingPointPosition = selection.SellingPointPosition
+				result.RevisionInstruction = "Revise only the saved selling point at sellingPointPosition (one-based). Return the complete array in the original order, preserving every other item."
+			}
 			if readContext != nil {
 				requirements, err := readContext(ctx, input)
 				if err != nil {
@@ -108,9 +114,13 @@ func decodeSellingPointsResult(input agent.ModelInput, content string) (agent.Ac
 	if err != nil {
 		return agent.Action{}, err
 	}
-	return agent.Action{Kind: "propose", Candidate: reviewproposal.Candidate{
+	action := agent.Action{Kind: "propose", Candidate: reviewproposal.Candidate{
 		Changes: []reviewproposal.FieldChange{{
 			Field: "selling_points", Value: string(value), EvidenceIDs: []string{source},
 		}},
-	}}, nil
+	}}
+	if err := contentagent.LimitPointRevision(input, &action); err != nil {
+		return agent.Action{}, err
+	}
+	return action, nil
 }

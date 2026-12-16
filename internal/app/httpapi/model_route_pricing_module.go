@@ -86,6 +86,7 @@ func (m modelRoutePricingModule) routes() []httproute.Descriptor {
 		out = append(out, httproute.Descriptor{Method: spec.method, Path: modelRouteBase + spec.path, Module: m.Name(), AuthPolicy: httproute.AuthPolicyCurrentIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, Permission: permission, RequestTimeout: 30 * time.Second, RejectUnreadRequestBody: spec.method == "GET" || strings.HasPrefix(spec.op, "fx-"), Handler: func(c *gin.Context) { m.serve(c, spec.op, platform) }})
 	}
 	out = append(append(append(append(out, m.credentialRoutes()...), m.modelQueryRoute()), m.managedChannelRoutes()...), m.selectionRoutes()...)
+	out = append(out, m.providerOperationRoutes()...)
 	return append(out, m.searchSettingsRoutes()...)
 }
 func validateModelRouteDescriptor(descriptor httproute.Descriptor) error {
@@ -282,6 +283,9 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 			out["textChoiceEnabled"] = true
 		}
 		if !platform {
+			if len(m.services.Shared.EnabledPurposes(org)) > 0 {
+				out["modelPurposesEnabled"] = true
+			}
 			if catalog, ok := m.services.Shared.Catalog.(interface{ ImagePurposeChoiceEnabled() bool }); ok && catalog.ImagePurposeChoiceEnabled() {
 				out["imagePurposeChoiceEnabled"] = true
 			}
@@ -344,6 +348,10 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 			modelRouteFailure(c, e)
 			return
 		}
+		if r.Payload.ModelPurposeCommand != "" {
+			modelRouteFailure(c, d.ErrNotFound)
+			return
+		}
 		c.JSON(200, gin.H{"receipt": r})
 	case "validate", "publish":
 		var input d.SharedModelInput
@@ -354,6 +362,10 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 		}
 		if err = modelRouteDecode(c, target); err != nil {
 			modelRouteFailure(c, err)
+			return
+		}
+		if input.Selection.ModelPurposes != nil {
+			modelRouteFailure(c, d.ErrInvalid)
 			return
 		}
 		expected := input.ExpectedRevision

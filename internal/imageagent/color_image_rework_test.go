@@ -170,8 +170,16 @@ func TestColorImageReworkPreparesConfirmsAndRetainsTheOriginalTwelve(t *testing.
 
 func completeColorReworkParent(t *testing.T, ctx context.Context, repo imageagent.Repository, parent imageagent.RunProjection) (imageagent.RunProjection, *colorReworkAssets) {
 	t.Helper()
+	parent, assets := closeImageFixture(t, ctx, repo, parent, imageagent.RunStatusCompleted)
+	scope := imageagent.ScopeForRun(parent.Run)
+	proofHash := strings.Repeat("a", 64)
+	return colorFixtureInventory(parent, assets, scope, proofHash)
+}
+
+func closeImageFixture(t *testing.T, ctx context.Context, repo imageagent.Repository, parent imageagent.RunProjection, status imageagent.RunStatus) (imageagent.RunProjection, []productasset.ApprovedAsset) {
+	t.Helper()
 	parent.Run.Version++
-	parent.Run.Status, parent.Run.CurrentNode = imageagent.RunStatusCompleted, "complete"
+	parent.Run.Status, parent.Run.CurrentNode = status, "complete"
 	proofHash := strings.Repeat("a", 64)
 	scope := imageagent.ScopeForRun(parent.Run)
 	ownerKey, err := imageagent.ArtifactOwnerKey(scope.OwnerUserID)
@@ -205,6 +213,9 @@ func completeColorReworkParent(t *testing.T, ctx context.Context, repo imageagen
 		RunMutation: &imageagent.RunMutation{Status: parent.Run.Status, CurrentNode: parent.Run.CurrentNode, ActivePlanRevision: 1},
 		EventType:   "run.completed", EventPayload: json.RawMessage(`{}`)})
 	require.NoError(t, err)
+	return parent, assets
+}
+func colorFixtureInventory(parent imageagent.RunProjection, assets []productasset.ApprovedAsset, scope imageagent.RunScope, proofHash string) (imageagent.RunProjection, *colorReworkAssets) {
 	source := parent.Plan.Set.Source
 	head := productasset.ImageInventoryHead{ActionID: uuid.NewString(), PayloadHash: proofHash}
 	inventoryScope := productasset.InventoryScope{TenantID: scope.TenantID, ProductKey: source.ProductID, TargetPlatform: "product", SourceSnapshotVersion: source.EffectiveVersion}

@@ -67,6 +67,7 @@ type ImageSetResultBinding struct {
 }
 
 type ImageSetSelection struct {
+	ContentImageReuse *ContentImageReuseProof   `json:"content_image_reuse,omitempty"`
 	PolicyAdoption    *ImageSetPolicyProvenance `json:"policy_adoption,omitempty"`
 	Schema            string                    `json:"schema"`
 	Source            SourceSelectionRequest    `json:"source"`
@@ -119,6 +120,9 @@ func ValidateImageSetCommit(commit ApprovalCommit) error {
 		return ErrInvalidApproval
 	}
 	if commit.TargetPlatform != "product" && (!imageSetDigest(s.RequirementDigest) || s.Target == nil || !s.Target.Valid()) || commit.TargetPlatform == "product" && (s.RequirementDigest != "" || s.Target != nil) || s.Source.ApplyReceiptID != "" && !validIdentityPart(s.Source.ApplyReceiptID) {
+		return ErrInvalidApproval
+	}
+	if s.ContentImageReuse != nil && !s.ContentImageReuse.valid(commit) {
 		return ErrInvalidApproval
 	}
 	if len(s.Results) > 40 {
@@ -206,6 +210,10 @@ func CloneImageSetSelection(s *ImageSetSelection) *ImageSetSelection {
 		return nil
 	}
 	copy := *s
+	if s.ContentImageReuse != nil {
+		proof := *s.ContentImageReuse
+		copy.ContentImageReuse = &proof
+	}
 	if s.PolicyAdoption != nil {
 		proof := *s.PolicyAdoption
 		copy.PolicyAdoption = &proof

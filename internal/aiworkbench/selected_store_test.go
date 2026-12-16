@@ -40,6 +40,13 @@ func TestSelectedStoreKeepsBaseScopeAndRequiresCurrentAuthority(t *testing.T) {
 	frozen.StoreChoice, err = reader.FreezeStoreChoice(context.Background(), owner, &StoreChoiceInput{Kind: "store", StoreID: "store-b", ScopeConfirmation: confirmation, ConnectionVersion: 1})
 	require.NoError(t, err)
 	require.NoError(t, frozen.Validate())
+	previous := reader.Connection
+	reader.Connection = func(context.Context, Scope, string) (StoreConnectionFacts, error) {
+		return StoreConnectionFacts{Version: 2, ObservedAt: "2026-11-15T00:00:00Z", Connected: true}, nil
+	}
+	_, err = reader.FreezeStoreChoice(context.Background(), owner, &StoreChoiceInput{Kind: "store", StoreID: "store-b", ScopeConfirmation: confirmation, ConnectionVersion: 1})
+	require.ErrorIs(t, err, ErrProposalStale)
+	reader.Connection = previous
 	require.NotEqual(t, before, frozen.Digest())
 	require.Equal(t, base, frozen.Scope)
 	require.NoError(t, reader.Check(context.Background(), frozen, "member", false))

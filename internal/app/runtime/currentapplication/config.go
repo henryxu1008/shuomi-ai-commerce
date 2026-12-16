@@ -147,6 +147,10 @@ func (a *AccountAuditUsageConfig) validate(cfg *Config) error {
 		{"product", "product_agent", "account_audit_product_reader", a.Product, nil},
 	} {
 		if target.name == "image" && cfg.ImageAgent != nil {
+			if p := cfg.ProductAgent; p != nil && p.ContentImageConfigurationOnly && cfg.ImageAgent.WorkerConfigFile != "" &&
+				cfg.SupplyChain != nil && sameDatabaseTarget(cfg.ImageAgent.AssetDatabase, cfg.ImageAgent.Database) && cfg.ImageAgent.AssetDatabase == cfg.SupplyChain.AssetDatabase {
+				target.database = cfg.ImageAgent.AssetDatabase.Database
+			}
 			if cfg.ImageAgent.WorkerConfigFile == "" {
 				target.execution = &cfg.ImageAgent.Database
 			} else if !sameDatabaseTarget(target.value, cfg.ImageAgent.Database) {
@@ -575,6 +579,9 @@ func (cfg *Config) validate() error {
 		}
 	}
 	if image := cfg.ImageAgent; image != nil {
+		if org := image.Generation.OwnedOpenAIOrganization; org != "" && (cfg.ProductAgent == nil || !cfg.ProductAgent.ContentImageConfigurationOnly || len(image.AllowedOrganizationIDs) != 1 || image.AllowedOrganizationIDs[0] != org || image.DeliveryTaskStartEnabled || image.WorkerConfigFile == "" || cfg.ModelRoutePricing == nil || !cfg.channelManagementEnabled()) {
+			return errors.New("manual OpenAI image generation requires a single approved enterprise and managed channel access")
+		}
 		if image.Generation.PlatformImageActualUsageDebit && (!image.Generation.PlatformDefaultProductImage || !image.DeliveryTaskStartEnabled ||
 			cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || cfg.AIWorkbench == nil || !cfg.AIWorkbench.Enabled) {
 			return errors.New("actual image usage debit requires the platform image task entry")
@@ -585,7 +592,7 @@ func (cfg *Config) validate() error {
 		}
 		if image.WorkerConfigFile != "" {
 			if !filepath.IsAbs(image.WorkerConfigFile) || !boundedValue(image.WorkerConfigFile, 4096) || cfg.ProductAgent == nil || image.Generation.Enabled && !image.Generation.Configured() || cfg.Identity.TenantDirectoryToken == "" {
-				return errors.New("full image agent requires a private worker config, enterprise configuration, current membership and a points price")
+				return errors.New("full image agent requires a private worker config, enterprise configuration, current membership and a valid generation policy")
 			}
 			if err := image.AssetDatabase.validate("imageAgent.assetDatabase"); err != nil {
 				return err
@@ -606,7 +613,7 @@ func (cfg *Config) validate() error {
 		generation := image.Generation
 		generation.Enabled = true // validate declared metadata independently of execution
 		if image.Generation != (coreconfig.ImageAgentGenerationConfig{}) && (!generation.Configured() || cfg.CommercialOwnerDatabase == nil) {
-			return errors.New("image generation requires an explicit versioned points price and commercial owner database")
+			return errors.New("image generation requires an explicit generation policy and commercial owner database")
 		}
 		if cfg.ProductAcquisitionDatabase == nil {
 			return errors.New("image agent requires current product acquisition")
@@ -828,6 +835,9 @@ func (cfg *Config) CoreConfig() *coreconfig.Config {
 		core.ImageAgent.DeliveryBatchEnabled = image.DeliveryBatchEnabled
 		core.ImageAgent.DeliveryTaskStartEnabled = image.DeliveryTaskStartEnabled
 		core.ImageAgent.Admission = coreconfig.ImageAgentAdmissionConfig{Enabled: true, AllowedTenantIDs: append([]string(nil), image.AllowedOrganizationIDs...)}
+		if cfg.ProductAgent != nil && cfg.ProductAgent.ContentImageConfigurationOnly && len(image.AllowedOrganizationIDs) == 1 {
+			core.ImageAgent.RestrictedOrganization = image.AllowedOrganizationIDs[0]
+		}
 		core.ImageAgent.ArtifactStore = coreconfig.ImageAgentArtifactStoreConfig{Enabled: true, Provider: "s3", PublicBase: image.PublicBase, IsolatedTrialGeneratedURLs: image.IsolatedTrialGeneratedURLs, S3: coreconfig.ImageAgentArtifactStoreS3Config{Bucket: image.Bucket}}
 	}
 	if cfg.SourceMedia != nil {

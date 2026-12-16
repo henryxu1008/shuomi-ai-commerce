@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	tiktok "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/tiktokshop"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/description"
@@ -15,14 +16,27 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
+type shopifyDraftDomainReader interface {
+	ShopifyDraftPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error)
+}
+
+func shopifyConfirmation(domain string, draft *shopify.Draft) *preparation.ShopifyUploadConfirmation {
+	confirmation := &preparation.ShopifyUploadConfirmation{
+		InitialInventory: draft.InitialInventory, ShopDomain: domain, Title: draft.Title, Description: description.PlainText(draft.DescriptionHTML, description.HTML),
+		Currency: draft.Currency, Options: draft.Options, Variants: draft.Variants, Images: draft.Images,
+	}
+	if draft.InitialInventory != nil {
+		confirmation.InitialInventoryHash = draft.InitialInventory.Hash()
+	}
+	return confirmation
+}
+
 // Projection/authorization adapter; sequencing and durable commands remain in
 // preparation, while this adapter reads facts from the current owners.
 type UploadPlanInputs struct {
-	Application  *Application
-	Operations   preparation.UploadPlanOperationReader
-	ShopifyStore interface {
-		ShopifyDraftPlanDomain(context.Context, collection.Scope, storecenter.ProductMerchantBinding) (string, error)
-	}
+	Application     *Application
+	Operations      preparation.UploadPlanOperationReader
+	ShopifyStore    shopifyDraftDomainReader
 	WalmartAttempts interface {
 		ReadWalmartAttempt(context.Context, submission.ExecutionScope, submission.ExecutionTarget) (submission.ExecutionAttempt, error)
 	}
@@ -114,14 +128,7 @@ func (r UploadPlanInputs) ReadUploadPlanFacts(ctx context.Context, plan preparat
 				facts.Ready = false
 				facts.ManualTargetRequired = true
 			} else {
-				draft := saved.Shopify
-				facts.ShopifyConfirmation = &preparation.ShopifyUploadConfirmation{
-					InitialInventory: draft.InitialInventory, ShopDomain: domain, Title: draft.Title, Description: description.PlainText(draft.DescriptionHTML, description.HTML),
-					Currency: draft.Currency, Options: draft.Options, Variants: draft.Variants, Images: draft.Images,
-				}
-				if draft.InitialInventory != nil {
-					facts.ShopifyConfirmation.InitialInventoryHash = draft.InitialInventory.Hash()
-				}
+				facts.ShopifyConfirmation = shopifyConfirmation(domain, saved.Shopify)
 			}
 		}
 		if saved.Walmart != nil {

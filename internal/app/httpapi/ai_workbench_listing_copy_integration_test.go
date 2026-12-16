@@ -21,6 +21,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
@@ -120,7 +121,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	require.True(t, first.ContentSelection.SellingPointsOnly())
 	require.True(t, second.ContentSelection.DescriptionOnly())
 	msgKey := uuid.NewString()
-	command, err := app.store.StageOfflineListingCopy(actor, owner, chatID, msgKey, points, pointsPrepare, first, second, count)
+	command, err := app.store.StageOfflineListingCopy(actor, owner, chatID, msgKey, points, pointsPrepare, &first, "", second, count)
 	require.NoError(t, err)
 	require.True(t, command.DirectContentAccepted())
 	require.Empty(t, command.PlannerInvocationID)
@@ -144,15 +145,15 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		}
 		return nil
 	}
-	claim := func(continuation bool) (string, string) {
+	claim := func(commandKey string, continuation bool) (string, string) {
 		t.Helper()
-		proposalID, taskKey, mayCreate, err := app.store.ClaimOfflineListingCopy(actor, owner, chatID, msgKey, member, uuid.NewString(),
+		proposalID, taskKey, mayCreate, err := app.store.ClaimOfflineListingCopy(actor, owner, chatID, commandKey, member, uuid.NewString(),
 			continuation, authorize, app.agent.store.Lookup)
 		require.NoError(t, err)
 		require.True(t, mayCreate)
 		return proposalID, taskKey
 	}
-	firstID, firstKey := claim(false)
+	firstID, firstKey := claim(msgKey, false)
 	require.Equal(t, command.ProposalID, firstID)
 	confirmPath := func(id string) string { return chat + "/proposals/" + id + "/confirm" }
 	var firstResult struct{ Task workbenchTaskView }
@@ -177,9 +178,244 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	require.EqualValues(t, 1, calls.Load())
 	require.Equal(t, firstReads, credentials.reads.Load())
 	require.Equal(t, firstLedger, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
-	secondID, secondKey := claim(true)
+	if strings.HasSuffix(t.Name(), "/reuse-pending") {
+		// A later request can refer to an existing pending selling-points
+		// review. Only its missing description should get a new task.
+		var pending struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+firstResult.Task.ID+"/review", uuid.NewString(), "", 200), &pending))
+		require.NotEmpty(t, pending.Task.ReviewID)
+		path := titleBasePath + "/" + pending.Task.ReviewID
+		review := titleCall(t, server, "GET", path, owner.ActorID, owner.OrganizationID, "", "", 200)
+		require.Equal(t, "pending", review.State)
+		require.NotNil(t, review.Content)
+		require.Len(t, review.Content.After, 1)
+		require.Equal(t, "selling_points", review.Content.After[0].Field)
+		nextKey := uuid.NewString()
+		next, err := app.store.StageOfflineListingCopy(actor, owner, chatID, nextKey, description, descriptionPrepare, nil, pending.Task.ReviewID, second, count)
+		require.NoError(t, err)
+		id, execution := claim(nextKey, false)
+		require.Equal(t, next.ProposalID, id)
+		require.NotEqual(t, frozenSecond.ProposalID, id)
+		require.Equal(t, firstReads, credentials.reads.Load())
+		require.Equal(t, firstLedger, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		var generated struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", confirmPath(id), execution, "", 200), &generated))
+		require.NotEmpty(t, generated.Task.ID)
+		taskPath := workbenchTaskBase + "/" + generated.Task.ID
+		require.NoError(t, json.Unmarshal(call("GET", taskPath, "", "", 200), &generated))
+		require.Len(t, generated.Task.UsageReceipts, 1)
+		require.True(t, generated.Task.UsageReceipts[0].SettlementConfirmed)
+		settled := snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID)
+		afterReads := credentials.reads.Load()
+		p, key, create, err := app.store.ClaimOfflineListingCopy(actor, owner, chatID, nextKey, member, uuid.NewString(), true, authorize, app.agent.store.Lookup)
+		require.NoError(t, err)
+		require.False(t, create)
+		require.Equal(t, id, p)
+		require.Equal(t, execution, key)
+		require.Contains(t, string(call("POST", confirmPath(id), execution, "", 200)), generated.Task.ID)
+		reopened := titleCall(t, server, "GET", path, owner.ActorID, owner.OrganizationID, "", "", 200)
+		require.Equal(t, review, reopened)
+		reviewSharedDescriptionFixture(t, ctx, app, server, product, binding, taskPath)
+		require.EqualValues(t, 2, calls.Load())
+		require.Zero(t, plannerCalls.Load())
+		require.Equal(t, afterReads, credentials.reads.Load())
+		require.Equal(t, settled, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		t.Log("reused one pending selling-points review, generated only the missing description, and reopened the exact applied version without sending again")
+		return
+	}
+	secondID, secondKey := claim(msgKey, true)
 	require.Equal(t, frozenSecond.ProposalID, secondID)
 	require.Equal(t, frozenSecond.ExecutionKey, secondKey)
+	// The same page may also contain a later, independent single-task request.
+	// Only that request can expose a version change, never the split command.
+	changes := make(map[chatContentReviewLink]*chatVersionChange)
+	links := func(query string) []chatContentReviewLink {
+		t.Helper()
+		var page struct {
+			ContentReviewLinks                           []chatContentResult
+			ContentSubmissionLinks, ContentProgressLinks []chatContentReviewLink
+		}
+		require.NoError(t, json.Unmarshal(call("GET", chat+query, "", "", 200), &page))
+		require.Empty(t, page.ContentSubmissionLinks, "a split field never becomes an ordinary submission")
+		require.Empty(t, page.ContentProgressLinks, "a split field must not be shown as an ordinary task")
+		clear(changes)
+		var out []chatContentReviewLink
+		for _, link := range page.ContentReviewLinks {
+			out = append(out, link.chatContentReviewLink)
+			if link.Summary != nil && link.Summary.VersionChange != nil {
+				require.NotEqual(t, command.AssistantMessageID, link.AssistantMessageID, "split plans cannot supply a Chat version edge")
+				changes[link.chatContentReviewLink] = link.Summary.VersionChange
+			}
+		}
+		return out
+	}
+	change := func(path string, value string) {
+		t.Helper()
+		tx := f.owner.Exec("UPDATE ai_workbench.isolated_listing_copy_plans SET fields=jsonb_set(fields,?::text[],to_jsonb(?::text)) WHERE organization_id=? AND actor_id=? AND command_key=?", path, value, owner.OrganizationID, owner.ActorID, msgKey)
+		require.NoError(t, tx.Error)
+		require.EqualValues(t, 1, tx.RowsAffected)
+	}
+	if strings.HasSuffix(t.Name(), "/after-points") {
+		ref := catalog.SnapshotIdentity{TenantID: owner.OrganizationID, ProductKey: binding.ProductKey}
+		base, err := app.agent.snapshots.GetCurrentSnapshot(ctx, ref)
+		require.NoError(t, err)
+		pointsProduct := sharedSellingPointsProducts[0]
+		pointsProduct.sharedDescriptionFixtureProduct = product
+		reviewSharedSellingPointsFixture(t, ctx, app, server, pointsProduct, binding, workbenchTaskBase+"/"+firstResult.Task.ID)
+		v2, err := app.agent.snapshots.GetCurrentSnapshot(ctx, ref)
+		require.NoError(t, err)
+		require.Equal(t, base.Version+1, v2.Version)
+		require.Equal(t, product.title, v2.Snapshot.Title)
+		require.Equal(t, product.facts, v2.Snapshot.Description)
+
+		// Open the original review through the real task and the GET conversation page.
+		var firstReceipt struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("GET", workbenchTaskBase+"/"+firstResult.Task.ID, "", "", 200), &firstReceipt))
+		require.Equal(t, "applied", firstReceipt.Task.ReviewState)
+		require.NotEmpty(t, firstReceipt.Task.ReviewID)
+		original := chatContentReviewLink{AssistantMessageID: command.AssistantMessageID, ProposalID: firstID, TaskID: firstResult.Task.ID, ReviewID: firstReceipt.Task.ReviewID}
+		require.Equal(t, []chatContentReviewLink{original}, links(""))
+
+		status, raw, err := acquisitionHTTPRequest(server, "POST", confirmPath(secondID), owner.ActorID, owner.OrganizationID, secondKey, "")
+		require.NoError(t, err)
+		_, found, err := app.store.LookupTask(actor, owner, chatID, secondID, secondKey)
+		require.NoError(t, err)
+		t.Logf("claimed on v%d; after points applied to v%d confirm of old description status=%d taskFound=%t sdkCalls=%d", base.Version, v2.Version, status, found, calls.Load())
+		require.Equal(t, 409, status)
+		require.Contains(t, string(raw), "PROPOSAL_STALE")
+		require.False(t, found)
+		require.Equal(t, firstReads, credentials.reads.Load())
+		require.Equal(t, firstLedger, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		require.EqualValues(t, 1, calls.Load())
+		var current struct{ Subject aiworkbench.Subject }
+		require.NoError(t, json.Unmarshal(call("GET", workbenchSubjectBase+"/own_product/"+binding.ContextID, "", "", 200), &current))
+		require.Equal(t, binding.ContextID, current.Subject.ID)
+		require.Equal(t, fmt.Sprint(v2.Version), current.Subject.CatalogVersion)
+		require.NotEqual(t, binding.PublicationID, current.Subject.PublicationID)
+		body, err := json.Marshal(workbenchMessageBody{Content: "Write an English description from the saved tumbler facts.",
+			BudgetVersion: aicapability.AuthorizedTextBudgetVersion, PrepareProductContent: true,
+			TaskSelection: &aiworkbench.TaskSelection{Subject: current.Subject, Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}}})
+		require.NoError(t, err)
+		var fresh struct{ ProposalID string }
+		reqKey := uuid.NewString()
+		require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", reqKey, string(body), 200), &fresh))
+		require.NotEmpty(t, fresh.ProposalID)
+		require.NotEqual(t, secondID, fresh.ProposalID)
+		frozen, err := app.store.GetProposal(ctx, owner, fresh.ProposalID)
+		require.NoError(t, err)
+		require.True(t, frozen.UsesNativeDescriptionExecution())
+		require.Equal(t, current.Subject.CatalogVersion, frozen.CatalogVersion)
+		require.Equal(t, current.Subject.PublicationID, frozen.PublicationID)
+		require.Equal(t, firstReads, credentials.reads.Load())
+		require.Equal(t, firstLedger, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		var reply struct{ Task workbenchTaskView }
+		key := uuid.NewString()
+		require.NoError(t, json.Unmarshal(call("POST", confirmPath(fresh.ProposalID), key, "", 200), &reply))
+		require.NotEmpty(t, reply.Task.ID)
+		path := workbenchTaskBase + "/" + reply.Task.ID
+		require.NoError(t, json.Unmarshal(call("GET", path, "", "", 200), &reply))
+		t.Logf("new explicit single-field v2 request: state=%s reason=%s usageReceipts=%d sdkCalls=%d", reply.Task.State, reply.Task.Reason, len(reply.Task.UsageReceipts), calls.Load())
+		require.Len(t, reply.Task.UsageReceipts, 1)
+		require.True(t, reply.Task.UsageReceipts[0].SettlementConfirmed)
+		require.EqualValues(t, 2, calls.Load())
+		settled := snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID)
+		reads := credentials.reads.Load()
+		source, err := app.agent.ownSource(actor, identity, binding.ContextID, nil)
+		require.NoError(t, err)
+		require.Equal(t, current.Subject.CatalogVersion, source.Binding.CatalogVersion)
+
+		var pending struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(call("POST", path+"/review", uuid.NewString(), "", 200), &pending))
+		require.NotEmpty(t, pending.Task.ReviewID)
+		newCmd, err := app.store.GetCommand(ctx, owner, reqKey)
+		require.NoError(t, err)
+		next := chatContentReviewLink{AssistantMessageID: newCmd.AssistantMessageID, ProposalID: fresh.ProposalID, TaskID: reply.Task.ID, ReviewID: pending.Task.ReviewID}
+		require.NotEqual(t, original.AssistantMessageID, next.AssistantMessageID)
+		require.NotEqual(t, original.ReviewID, next.ReviewID)
+		both := []chatContentReviewLink{original, next}
+		require.Equal(t, both, links(""))
+		require.Equal(t, []chatContentReviewLink{next}, links("?limit=1"))
+		require.Empty(t, changes, "independent description is still pending")
+		for _, item := range both {
+			read := titleCall(t, server, "GET", titleBasePath+"/"+item.ReviewID, owner.ActorID, owner.OrganizationID, "", "", 200)
+			require.Equal(t, binding.ProductKey, read.Input.ProductKey)
+			if item == original {
+				require.NotNil(t, read.Receipt)
+				require.Equal(t, v2.Version, read.Receipt.ProductVersion)
+				require.Equal(t, "applied", read.State)
+			} else {
+				require.Equal(t, "pending", read.State)
+				require.Nil(t, read.Receipt)
+				require.Equal(t, v2.Version, read.Input.BaseVersion)
+			}
+		}
+		for _, other := range []aiworkbench.Scope{sharedDescriptionProducts[1].owner, {ActorID: "operator", OrganizationID: owner.OrganizationID}} {
+			status, raw, err := acquisitionHTTPRequest(server, "GET", chat, other.ActorID, other.OrganizationID, "", "")
+			require.NoError(t, err)
+			require.Contains(t, []int{401, 403, 404}, status)
+			require.NotContains(t, string(raw), next.ReviewID)
+			require.NotContains(t, string(raw), original.ReviewID)
+			t.Logf("other actor conversation read denied HTTP %d", status)
+		}
+		f.grants.revoked.Store(true)
+		status, raw, err = acquisitionHTTPRequest(server, "GET", chat, owner.ActorID, owner.OrganizationID, "", "")
+		f.grants.revoked.Store(false)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), next.ReviewID)
+		require.NotContains(t, string(raw), original.ReviewID)
+		require.Contains(t, []int{403, 404}, status)
+		// Only the test plan changes. A mismatched second proposal cannot prove the pair.
+		change("{2,ProposalID}", next.ProposalID)
+		require.Equal(t, []chatContentReviewLink{next}, links(""))
+		change("{2,ProposalID}", secondID)
+		require.Equal(t, both, links(""))
+
+		reviewSharedDescriptionFixture(t, ctx, app, server, product, source.Binding, path)
+		require.Equal(t, both, links(""))
+		v3, err := app.agent.snapshots.GetCurrentSnapshot(ctx, ref)
+		require.NoError(t, err)
+		want := base.Snapshot
+		want.SellingPoints = pointsProduct.points
+		want.Description = product.description
+		require.Equal(t, want, v3.Snapshot)
+		require.Equal(t, v2.Version+1, v3.Version)
+		require.Len(t, changes, 1)
+		require.NotNil(t, changes[next])
+		require.Equal(t, current.Subject, changes[next].Before)
+		for _, item := range both {
+			var opened struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(call("GET", workbenchTaskBase+"/"+item.TaskID, "", "", 200), &opened))
+			task := opened.Task
+			require.True(t, task.ProjectionAvailable && task.ProductDetailsAvailable)
+			require.Equal(t, item.ProposalID, task.ProposalID)
+			require.Equal(t, item.ReviewID, task.ReviewID)
+			require.Equal(t, "applied", task.ReviewState)
+			read := titleCall(t, server, "GET", titleBasePath+"/"+item.ReviewID, owner.ActorID, owner.OrganizationID, "", "", 200)
+			require.NotNil(t, read.Receipt)
+			require.NotNil(t, read.Execution)
+			require.NotNil(t, task.TaskSelection)
+			require.Equal(t, task.AgentRunID, read.Execution.RunID)
+			require.Equal(t, task.ProductKey, read.Execution.Binding.ProductKey)
+			require.Equal(t, task.TaskSelection.Subject.CatalogVersion, read.Execution.Binding.CatalogVersion)
+			require.Equal(t, task.TaskSelection.Subject.PublicationID, read.Execution.Binding.PublicationID)
+			require.Equal(t, task.TaskSelection.Parameters, read.Execution.ContentSelection.WithoutExecutionConstraints())
+			require.Equal(t, read.Input.BaseVersion+1, read.Receipt.ProductVersion)
+			if item == next {
+				wantAfter := current.Subject
+				wantAfter.CatalogVersion = fmt.Sprint(v3.Version)
+				wantAfter.PublicationID = read.Receipt.PublicationID
+				require.Equal(t, wantAfter, changes[next].After)
+			}
+		}
+		require.Contains(t, string(call("POST", confirmPath(fresh.ProposalID), key, "", 200)), reply.Task.ID)
+		require.Contains(t, string(call("POST", confirmPath(firstID), firstKey, "", 200)), firstResult.Task.ID)
+		require.EqualValues(t, 2, calls.Load())
+		require.Zero(t, plannerCalls.Load())
+		require.Equal(t, reads, credentials.reads.Load())
+		require.Equal(t, settled, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		t.Logf("exact old T1 guard, explicit missing description on fresh version only: v%d -> v%d -> v%d; title unchanged, points preserved; calls=%d planner=%d; original confirmation keys replayed", base.Version, v2.Version, v3.Version, calls.Load(), plannerCalls.Load())
+		return
+	}
 	call("POST", confirmPath(secondID), uuid.NewString(), "", 409)
 	call("POST", confirmPath(secondID), firstKey, "", 409)
 	other := sharedDescriptionProducts[1].owner
@@ -315,6 +551,51 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	var firstReview struct{ Task workbenchTaskView }
 	firstPath := workbenchTaskBase + "/" + firstResult.Task.ID
 	require.NoError(t, json.Unmarshal(call("POST", firstPath+"/review", uuid.NewString(), "", 200), &firstReview))
+
+	want := []chatContentReviewLink{
+		{AssistantMessageID: command.AssistantMessageID, ProposalID: firstID, TaskID: firstResult.Task.ID, ReviewID: firstReview.Task.ReviewID},
+		{AssistantMessageID: command.AssistantMessageID, ProposalID: secondID, TaskID: result.Task.ID, ReviewID: reviewResult.Task.ReviewID},
+	}
+	require.Equal(t, want, links(""))
+	require.Equal(t, want, links("?limit=1"))
+	require.Empty(t, links(fmt.Sprintf("?limit=1&before=%d", command.SourceSequence+1)))
+	// Break one member of the proof before filtering. Neither sibling is trustworthy.
+	for _, test := range []struct{ path, invalid, valid string }{
+		{"{2,ProposalID}", firstID, secondID},
+		{"{2,ExecutionKey}", firstKey, secondKey},
+	} {
+		change(test.path, test.invalid)
+		require.Empty(t, links(""))
+		change(test.path, test.valid)
+	}
+	require.Equal(t, want, links(""))
+	setVersion := func(version string) {
+		t.Helper()
+		tx := f.owner.Exec("UPDATE ai_workbench.isolated_listing_copy_plans SET subject=jsonb_set(subject,'{catalogVersion}',to_jsonb(?::text)) WHERE organization_id=? AND actor_id=? AND command_key=?", version, owner.OrganizationID, owner.ActorID, msgKey)
+		require.NoError(t, tx.Error)
+		require.EqualValues(t, 1, tx.RowsAffected)
+	}
+	setVersion("999")
+	require.Empty(t, links(""))
+	setVersion(binding.CatalogVersion)
+	require.Equal(t, want, links(""))
+	t.Log("one reply, two proven reviews in field order; mismatched proposal, execution key or version suppresses both")
+	if strings.HasSuffix(t.Name(), "/description-first") {
+		pointsPath := titleBasePath + "/" + firstReview.Task.ReviewID
+		pending := titleCall(t, server, "GET", pointsPath, owner.ActorID, owner.OrganizationID, "", "", 200)
+		accepted := titleCall(t, server, "POST", pointsPath+"/decisions", owner.ActorID, owner.OrganizationID, uuid.NewString(),
+			fmt.Sprintf("{\"action\":\"accept\",\"expected_revision\":%d}", pending.Revision), 200)
+		reviewSharedDescriptionFixture(t, ctx, app, server, product, binding, taskPath)
+		blocked := call("POST", pointsPath+"/apply", uuid.NewString(), fmt.Sprintf("{\"expected_revision\":%d}", accepted.Revision), 409)
+		require.Contains(t, string(blocked), "stale_product_version")
+		require.Equal(t, accepted, titleCall(t, server, "GET", pointsPath, owner.ActorID, owner.OrganizationID, "", "", 200))
+		require.Equal(t, want, links(""))
+		require.EqualValues(t, 2, calls.Load())
+		require.Equal(t, afterReads, credentials.reads.Load())
+		require.Equal(t, settled, snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID))
+		return
+	}
+
 	pointsProduct := sharedSellingPointsProducts[0]
 	pointsProduct.sharedDescriptionFixtureProduct = product
 	reviewSharedSellingPointsFixture(t, ctx, app, server, pointsProduct, binding, firstPath)
@@ -324,6 +605,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		fmt.Sprintf("{\"action\":\"accept\",\"expected_revision\":%d}", view.Revision), 200)
 	blocked := call("POST", descriptionReviewPath+"/apply", uuid.NewString(), fmt.Sprintf("{\"expected_revision\":%d}", accepted.Revision), 409)
 	require.Contains(t, string(blocked), "stale_product_version")
+	require.Equal(t, want, links(""))
 	require.Contains(t, string(call("POST", confirmPath(secondID), secondKey, "", 200)), result.Task.ID)
 	call("GET", chat, "", "", 200)
 	require.EqualValues(t, 2, calls.Load())

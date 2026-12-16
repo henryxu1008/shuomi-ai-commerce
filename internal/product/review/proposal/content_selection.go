@@ -17,13 +17,15 @@ type ContentSelection struct {
 	Description    bool   `json:"description,omitempty"`
 	SellingPoints  bool   `json:"sellingPoints,omitempty"`
 	// A nonzero count is the exact confirmed constraint for selling points.
-	SellingPointsCount int  `json:"sellingPointsCount,omitempty"`
-	SEOKeywords        bool `json:"seoKeywords,omitempty"`
+	SellingPointPosition int  `json:"sellingPointPosition,omitempty"`
+	SellingPointsCount   int  `json:"sellingPointsCount,omitempty"`
+	SEOKeywords          bool `json:"seoKeywords,omitempty"`
 }
 
 // WithoutExecutionConstraints returns the field selection exposed to public callers.
 func (s ContentSelection) WithoutExecutionConstraints() ContentSelection {
 	s.SellingPointsCount = 0
+	s.SellingPointPosition = 0
 	return s
 }
 
@@ -34,6 +36,9 @@ func (s ContentSelection) Valid() bool {
 		return false
 	}
 	if count := s.SellingPointsCount; count < 0 || count != 0 && !s.SellingPoints {
+		return false
+	}
+	if pos := s.SellingPointPosition; pos != 0 && (pos < 1 || pos > s.SellingPointsCount || !s.SellingPoints || s.Title || s.Description || s.SEOKeywords) {
 		return false
 	}
 	tag, err := language.Parse(s.TargetLanguage)

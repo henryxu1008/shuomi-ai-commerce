@@ -84,7 +84,7 @@ func TestFullImageTemporalV3AuthorizesDurableSubjectAndOriginalSourceWithoutBrow
 	require.NoError(t, err)
 	repo := fullImageWorkerRepository{imageSetHTTPRepository: imageSetHTTPRepository{projection: imageagent.RunProjection{Run: imageagent.Run{ID: id.RunID, ScopeProtocol: id.ScopeProtocol, TenantID: id.TenantID, UserID: id.UserID, MemberID: id.MemberID, BusinessTaskID: id.BusinessTaskID}}}, catalog: catalog}
 	probe := &fullImageWorkerSourceProbe{live: live}
-	activities, err := imagetemporal.NewActivities(imagetemporal.ActivityDependencies{Repository: repo, ExecutionAuthorizer: newFullImageWorkerAuthorizer(live), ImageSetPublisher: &fullImageWorkerPublisher{}, StagedSlotExecutor: probe, ArtifactStore: &fullImageWorkerArtifacts{}})
+	activities, err := imagetemporal.NewActivities(imagetemporal.ActivityDependencies{Repository: repo, ExecutionAuthorizer: newFullImageWorkerAuthorizer(live, ""), ImageSetPublisher: &fullImageWorkerPublisher{}, StagedSlotExecutor: probe, ArtifactStore: &fullImageWorkerArtifacts{}})
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

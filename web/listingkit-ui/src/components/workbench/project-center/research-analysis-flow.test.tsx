@@ -1,10 +1,12 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {render,screen,fireEvent,waitFor,cleanup,act,within} from "@testing-library/react";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
+import {webcrypto} from "node:crypto";
 import {ResearchAnalysisFlow} from "./research-analysis-flow";
 import {ResearchPanel} from "./research-panel";
 import {MarketAPIError} from "@/lib/api/supply-market";
 import type {ResearchCandidate} from "@/lib/contracts/market-research";
+import {readResearchSample} from "@/lib/workbench/research-sample";
 const mock=vi.hoisted(()=>({page:vi.fn(),inspect:vi.fn(),prepare:vi.fn(),execute:vi.fn(),preparation:vi.fn(),run:vi.fn(),recent:vi.fn(),config:vi.fn(),context:{effectiveMemberId:"member",permissions:["workbench.collection.read","workbench.project.manage"],registerOrganizationSwitchGuard:()=>()=>{}}}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>mock.context}));
 vi.mock("@/lib/api/market-research",async original=>({...await original<object>(),researchRequest:mock.page}));
@@ -22,6 +24,7 @@ afterEach(()=>{cleanup();queries?.clear();localStorage.clear();vi.unstubAllGloba
 async function prepare(){fireEvent.click(screen.getByRole("button",{name:"查看所选商品比较"}));await waitFor(()=>expect(screen.getByRole("button",{name:"准备AI分析"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"准备AI分析"}));}
 
 it("shows market research comparison only on its own step and keeps the chosen products", async () => {
+ vi.stubGlobal("crypto",webcrypto);
  mock.page.mockResolvedValue({items:selected,incomplete:false});
  queries=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const scope={userId:"user",organizationId:"org"};
@@ -38,7 +41,11 @@ it("shows market research comparison only on its own step and keeps the chosen p
  fireEvent.click(checkboxes[0]);
  expect(screen.queryByRole("link",{name:"前往比较"})).not.toBeInTheDocument();
  fireEvent.click(checkboxes[1]);
- expect(screen.getByRole("link",{name:"前往比较"})).toHaveAttribute("href",`/workbench/data/research/${project}?step=summary`);
+ const compareLink=await screen.findByRole("link",{name:"前往比较"});
+ const comparison=new URL((compareLink as HTMLAnchorElement).href);
+ expect(comparison.pathname).toBe(`/workbench/data/research/${project}`);
+ expect(comparison.searchParams.get("step")).toBe("summary");
+ expect(readResearchSample(comparison.searchParams.get("sample")??"")?.ids).toEqual([key,other]);
  expect(mock.inspect).not.toHaveBeenCalled();
  rerender(panel("summary"));
  fireEvent.click(screen.getByRole("button",{name:"查看所选商品比较"}));

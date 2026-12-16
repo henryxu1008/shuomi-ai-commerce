@@ -1,13 +1,14 @@
 "use client";
 import {useDeliveryChoice,ShopifyDelivery,DeliverySummary,type DeliveryProof} from "./shopify-delivery";
 
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useEffectEvent,useImperativeHandle,useLayoutEffect,useRef,useState,type Ref} from "react";
 import Link from "next/link";
 import {useRouter} from "next/navigation";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {Select} from "@/components/ui/select";
+import {resolveTaskSubject} from "./chat-task-selection";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {requestAIWorkbench} from "@/lib/api/ai-workbench";
 import {readCollectionBatch,readCollectionItem} from "@/lib/api/product-collection";
@@ -18,7 +19,7 @@ import {
   readSupplyPreparation,readSupplyPublication,readSupplyPublicationStatus,readSupplySource,readSupplySavedTarget,type SupplyScope,
 } from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
-import {listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
+import {getWorkbenchStore,listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
 import type {AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {type CollectionItem} from "@/lib/contracts/product-collection";
 import {shopifyChannelPreview,type shopifyChannelResult,type chatListingReference} from "@/lib/contracts/shopify-channel";
@@ -40,18 +41,44 @@ type TaskLink = {id:string;itemId:string};
 type ChannelResult = z.infer<typeof shopifyChannelResult>;
 type Preview = z.infer<typeof shopifyChannelPreview>;
 type ReleaseReference = NonNullable<References["release"]>["preview"];
+export type RevealChatListing = (saved?:{itemId:string;storeId?:string})=>void;
 type Props = {
+  imagesAvailable?:boolean; changedProduct?:{itemId:string};
+  reveal?:Ref<RevealChatListing>; externalTrigger?:boolean;
   scope:SupplyScope;conversationId:string;authorizationKey:string;enabled:boolean;
-  onListingChange?:(title:string)=>void;titleTasks:readonly TaskLink[];onPrepareTitle?: (subject:AITaskSubject)=>void;
+  onRecheckOpened?:(messageId:string)=>void;
+  onListingChange?:(listing?:{title:string;publishedItemId?:string})=>void;titleTasks:readonly TaskLink[];beginSelection?:()=>()=>boolean;onPrepareTitle?: (subject:AITaskSubject)=>void;
 };
 
-export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,titleTasks,onPrepareTitle,onListingChange}:Props) {
+export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,externalTrigger,scope,conversationId,authorizationKey,enabled,titleTasks,beginSelection,onPrepareTitle,onListingChange,onRecheckOpened}:Props) {
   const context = useWorkbenchContext();
   const router = useRouter();
   const key = JSON.stringify(["chat-listing",scope.organizationId,scope.userId,context.effectiveMemberId,conversationId]);
-  const [open,setOpen] = useState(false);
+  const [expanded,setExpanded] = useState(false);
   const [refs,setRefs] = useState<References>({});
-  const [ready,setReady] = useState(false);
+  const [referenceState,setReferenceState]=useState<"loading"|"ready"|"failed">("loading");
+  const [readAttempt,retryReference]=useState(0);
+  const ready=referenceState==="ready";
+  const open=ready&&expanded;
+  const heading=useRef<HTMLHeadingElement>(null);
+  const [focusRequest,requestFocus]=useState(0);
+  const prepareTitle=useRef(onPrepareTitle);
+  useLayoutEffect(()=>{prepareTitle.current=onPrepareTitle},[onPrepareTitle]);
+  const selecting=useRef<AbortController|null>(null);
+  const transferRead=useRef<AbortController|null>(null);
+  useLayoutEffect(()=>()=>{selecting.current?.abort();transferRead.current?.abort()},[enabled,authorizationKey,conversationId]);
+  const titleRequest=useRef<AbortController|null>(null);
+  const mayPrepare=!!onPrepareTitle;
+  useLayoutEffect(()=>()=>titleRequest.current?.abort(),[mayPrepare,refs.itemId]);
+  useEffect(()=>{
+    if(!focusRequest||!enabled)return;
+    // Let the closing store dialog restore its trigger before handing focus to the panel.
+    const frame=requestAnimationFrame(()=>{
+      heading.current?.focus({preventScroll:true});
+      heading.current?.scrollIntoView?.({block:"start"});
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[focusRequest,referenceState,enabled]);
   const [savingReference,setSavingReference] = useState(false);
   const referenceRevision = useRef(0), referenceWrite = useRef(false);
   const referencePath = "chat/conversations/"+conversationId+"/listing";
@@ -102,11 +129,11 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         if (abort.signal.aborted) return;
         referenceRevision.current=saved.revision;
         setRefs(saved.reference);
-        setOpen(Object.keys(saved.reference).length>0);
-        setReady(true);
-      }).catch(()=>{});
+        if(Object.keys(saved.reference).length>0)setExpanded(true);
+        setReferenceState("ready");
+      }).catch(()=>{if(!abort.signal.aborted)setReferenceState("failed")});
     return ()=>abort.abort();
-  },[referencePath,scope]);
+  },[referencePath,scope,readAttempt]);
 
   const command = useListingCommand(scope,(result,intent)=>{
     if (intent.route === "save-target") setEditing(false);
@@ -115,11 +142,16 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       const receipt = transferReceiptSchema.safeParse(result);
       if (request.itemIds?.length!==1 || request.itemIds[0]!==refs.itemId || !receipt.success || receipt.data.preparation.count!==1) return;
       const preparationId = receipt.data.preparation.id;
-      void listSupplySources(scope,preparationId,{limit:2}).then(page=>{
+      const revision=referenceRevision.current;
+      const controller=new AbortController();
+      transferRead.current?.abort();
+      transferRead.current=controller;
+      void listSupplySources(scope,preparationId,{limit:2},controller.signal).then(page=>{
+        if(controller.signal.aborted||referenceRevision.current!==revision||referenceWrite.current)return;
         const source = page.items[0];
-        if (page.total!==1 || !source || source.collectionItemId!==refs.itemId || source.source.kind!=="own") throw new Error("source");
+        if (page.total!==1 || page.items.length!==1 || !source || source.preparationId!==preparationId || source.collectionItemId!==refs.itemId || source.source.kind!=="own") throw new Error("source");
         remember({...refs,preparationId,sourceId:source.id});
-      }).catch(()=>setError("暂时无法读取固定的商品资料，请核对已有刊登。"));
+      }).catch(()=>{if(!controller.signal.aborted&&referenceRevision.current===revision)setError("暂时无法读取固定的商品资料，请核对已有刊登。")});
     }
     if (intent.route === "create-upload-plan") {
       const plan = uploadPlanReceiptSchema.safeParse(result);
@@ -150,6 +182,17 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     return ()=>abort.abort();
   },[scope,refs.preparationId,refs.sourceId]);
   useEffect(()=>{
+    if(!refs.itemId||refs.sourceId||selected?.id===refs.itemId)return;
+    const controller=new AbortController();
+    void readCollectionItem(scope,refs.itemId,controller.signal).then(({item})=>{
+      if(controller.signal.aborted)return;
+      if(item.source.kind!=="own"||item.id!==refs.itemId)throw new Error("item");
+      setSelected(item);
+    }).catch(()=>{if(!controller.signal.aborted)setError("无法核对原商品，请重新打开会话。")});
+    return ()=>controller.abort();
+  },[scope,refs.itemId,refs.sourceId,selected?.id]);
+  const updated=changedProduct?.itemId===refs.itemId?changedProduct:undefined;
+  useEffect(()=>{
     if (!refs.sourceId || !refs.storeId) return;
     const abort = new AbortController(), sourceId=refs.sourceId, storeId=refs.storeId;
     void Promise.all([
@@ -158,10 +201,11 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       readSupplyPublication(scope,sourceId,storeId,abort.signal),
     ]).then(([source,saved,publication])=>{
       if (abort.signal.aborted) return;
+      if(source.source.id!==sourceId||source.source.collectionItemId!==refs.itemId||source.source.preparationId!==refs.preparationId||source.source.source.kind!=="own")throw new Error("source");
       setDetail(source);setTarget(saved && "shopify" in saved?saved:undefined);setDraft(publication);
-    }).catch(()=>{if (!abort.signal.aborted) setError("暂时无法读取这件商品和店铺的原刊登记录。");});
+    }).catch(()=>{if (!abort.signal.aborted) {setDetail(undefined);setError("暂时无法读取这件商品和店铺的原刊登记录。");}});
     return ()=>abort.abort();
-  },[scope,refs.sourceId,refs.storeId,refresh]);
+  },[scope,refs.sourceId,refs.storeId,refs.itemId,refs.preparationId,refresh,updated]);
 
   const taskId = titleTasks.find(task=>task.itemId===refs.itemId)?.id;
   useEffect(()=>{
@@ -182,7 +226,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   },[scope,refs.itemId,taskId,conversationId,refresh]);
 
   const store = stores.find(value=>value.id===refs.storeId);
-  const source = detail?.source.id===refs.sourceId ? detail : undefined;
+  const source = detail && detail.source.id===refs.sourceId && detail.source.collectionItemId===refs.itemId && detail.source.preparationId===refs.preparationId && detail.source.source.kind==="own" ? detail : undefined;
   const savedTarget = target && target.source.id===refs.sourceId && target.merchant.store_id===refs.storeId ? target : undefined;
   const savedDraft = draft && draft.sourceId===refs.sourceId && draft.storeId===refs.storeId ? draft : undefined;
   const adopted = review?.state==="applied" && review.input.product_key===source?.source.source.productKey ? review : undefined;
@@ -195,9 +239,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const originalDraft = savedDraft?.shopify && savedDraft.receiptId && savedDraft.recordId;
   const checkingDraft = !originalDraft && !refs.release && (savedDraft?.shopifyAttemptStatus==="claimed" || savedDraft?.shopifyAttemptStatus==="outcome_unknown");
   const displayTitle = statusDenied ? "" : savedTarget?.shopify.title || source?.product.title || (selected?.id===refs.itemId ? selected?.title : "");
-  useEffect(()=>{
-    if (ready && open) onListingChange?.(displayTitle || "Shopify 商品刊登");
-  },[ready,open,displayTitle,onListingChange]);
+
 
   const release = refs.release;
   const productId = release?.preview.productId ?? (originalDraft ? savedDraft.shopify?.id : undefined);
@@ -209,6 +251,15 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
   const lookupKey = JSON.stringify([sourceId,storeId,receiptId,productId,publicationId,refresh]);
   const current = lookup?.key===lookupKey ? lookup : undefined;
   const channel = current?.channel;
+  const publishedDraft = channel?.published && originalDraft && savedDraft?.receiptId===receiptId &&
+    savedDraft.sourceId===sourceId && savedDraft.storeId===storeId && savedDraft.shopify?.id===productId;
+  const publishedItemId = publishedDraft && !statusDenied && source?.source.source.kind==="own" &&
+    source.source.collectionItemId===refs.itemId ? refs.itemId : undefined;
+  useLayoutEffect(()=>{
+    if (!ready || !open || !onListingChange) return;
+    onListingChange({title:displayTitle || "Shopify 商品刊登",publishedItemId});
+    return ()=>onListingChange();
+  },[ready,open,displayTitle,publishedItemId,onListingChange]);
   const checkedDraft = status && status.sourceId===sourceId && status.storeId===storeId &&
     status.receiptId===receiptId && status.shopify?.id===productId ? status : undefined;
   useEffect(()=>{
@@ -217,7 +268,8 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     void readShopifyChannel(scope,{sourceId,storeId,receiptId,publicationId},abort.signal)
       .then(result=>{
         if (abort.signal.aborted) return;
-        if (result.productId!==productId || publicationId && result.publicationId!==publicationId) throw new Error("publication");
+        if (result.sourceId!==sourceId || result.storeId!==storeId || result.receiptId!==receiptId ||
+          result.productId!==productId || publicationId && result.publicationId!==publicationId) throw new Error("publication");
         setMissingRelease(undefined);
         setLookup({key:lookupKey,channel:result});
       })
@@ -230,7 +282,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     return ()=>abort.abort();
   },[scope,release,sourceId,storeId,receiptId,productId,publicationId,lookupKey]);
 
-  async function checkStatus() {
+  async function checkStatus(refreshChannel=true) {
     if (!sourceId || !storeId || checkRequest.current) return;
     const controller = new AbortController();
     checkRequest.current=controller;
@@ -249,10 +301,14 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         setError("暂时无法查看这件商品，请检查店铺权限后再查询。");
         return;
       }
+      if (!refreshChannel) {
+        if (!controller.signal.aborted) setError("暂时无法核对商品详情，请点击「查看最新状态」重试。");
+        return;
+      }
       throw failure;
     } finally {
       checkRequest.current=null;
-      if (!controller.signal.aborted && productId) setRefresh(value=>value+1);
+      if (!controller.signal.aborted && refreshChannel && productId) setRefresh(value=>value+1);
     }
   }
 
@@ -267,6 +323,67 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
     } finally { setBusy(false); }
   }
 
+  // A confirmed publication needs one detail read per receipt, not another channel lookup.
+  const publishedKey=enabled && ready && open && !statusDenied && publishedDraft
+    ? JSON.stringify([sourceId,storeId,receiptId,productId]) : undefined;
+  const lastPublishedRead=useRef<string|undefined>(undefined);
+  const readPublished=useEffectEvent(()=>{
+    if (!publishedKey || lastPublishedRead.current===publishedKey || busy || checkRequest.current) return;
+    lastPublishedRead.current=publishedKey;
+    if (!checkedDraft) void run(()=>checkStatus(false));
+  });
+  useEffect(()=>{
+    if (!publishedKey || busy) return;
+    let cancelled=false;
+    queueMicrotask(()=>{if (!cancelled) readPublished();});
+    return ()=>{cancelled=true;};
+  },[publishedKey,busy]);
+
+  useImperativeHandle(reveal,()=>saved=>{
+    if(!enabled)return;
+    setExpanded(true);
+    requestFocus(value=>value+1);
+    if(!saved || selecting.current)return;
+    if(!ready || blocked){
+      setError("请先完成当前操作，再从商品卡继续。");
+      return;
+    }
+    if((refs.itemId && refs.itemId!==saved.itemId) || (!refs.itemId && refs.preparationId) ||
+      (saved.storeId && refs.storeId && refs.storeId!==saved.storeId)){
+      setError("当前会话已有其他刊登选择，已保留原记录。请核对商品和店铺。");
+      return;
+    }
+    if(refs.itemId===saved.itemId && (!saved.storeId || refs.storeId===saved.storeId)){
+      setError("");
+      setRefresh(value=>value+1);
+      return;
+    }
+    if(locked || refs.sourceId || refs.preparationId){
+      setError("请在原刊登记录中核对商品和店铺。");
+      return;
+    }
+    const controller=new AbortController();
+    selecting.current=controller;
+    void run(async()=>{
+      try {
+        const {item}=await readCollectionItem(scope,saved.itemId,controller.signal);
+        if(controller.signal.aborted)return;
+        if(item.source.kind!=="own" || item.id!==saved.itemId)throw new Error("item");
+        if(saved.storeId){
+          const target=await getWorkbenchStore(saved.storeId,scope.organizationId);
+          if(controller.signal.aborted)return;
+          if(target.id!==saved.storeId || target.platform!=="shopify" || target.recordStatus!=="active" || target.connectionStatus!=="connected"){
+            setError("请先关联一家已连接的 Shopify 店铺。");
+            return;
+          }
+        }
+        if(await remember({itemId:item.id,storeId:refs.storeId??saved.storeId}))setSelected(item);
+      } finally {
+        selecting.current=null;
+      }
+    });
+  });
+
   async function chooseProduct(item:CollectionItem) {
     if (locked || item.source.kind!=="own") return;
     if (await remember({itemId:item.id,storeId:refs.storeId})) {setSelected(item);setReview(undefined);setLookup(undefined);setPreview(undefined);}
@@ -274,15 +391,21 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
 
   async function productSelectionForTitle() {
     if (!refs.itemId || !onPrepareTitle) return;
-    const value = selected?.id===refs.itemId ? selected : (await readCollectionItem(scope,refs.itemId)).item;
-    onPrepareTitle({kind:"own_product",id:value.id,catalogVersion:value.source.version,publicationId:value.source.publicationId});
+    if(selecting.current)return;
+    const controller=new AbortController();
+    const isLatest=beginSelection?.();
+    selecting.current=titleRequest.current=controller;
+    try{
+      const value=await resolveTaskSubject(scope,{kind:"own_product",id:refs.itemId},controller.signal);
+      if(!controller.signal.aborted&&(!isLatest||isLatest()))prepareTitle.current?.(value);
+    }finally{selecting.current=titleRequest.current=null}
   }
 
   async function prepareProduct() {
     if (!refs.itemId) return;
     const {item} = await readCollectionItem(scope,refs.itemId);
     const batch = await readCollectionBatch(scope,item.batchId);
-    if (item.source.kind!=="own" || !batch.supplyTransferSupported) throw new Error("item");
+    if (item.id!==refs.itemId || item.source.kind!=="own" || batch.id!==item.batchId || !batch.supplyTransferSupported) throw new Error("item");
     void command.execute("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[item.id]});
   }
 
@@ -337,11 +460,26 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       if(checkingDraft || (checkingStock && current))await run(checkStatus);
       else if(pendingChannel&&current&&!current.unavailable)setRefresh(value=>value+1);
     });
-  const canUseTitle = !!refs.itemId && !!onPrepareTitle && !originalDraft && !checkingDraft && !refs.release && !refs.planId;
-  if (!ready) return null;
+  const canUseTitle = canManage && !!refs.itemId && !!onPrepareTitle && !originalDraft && !checkingDraft && !refs.release && !refs.planId;
+  if (!ready) {
+    if(!enabled||!expanded&&(externalTrigger||referenceState==="loading"))return null;
+    return <Card className="grid gap-2 p-4">
+      <h2 tabIndex={-1} ref={heading}>商品刊登</h2>
+      {referenceState==="failed"?<>
+        <p role="alert">暂时无法读取本次会话的刊登资料。</p>
+        <Button type="button" variant="outline" onClick={()=>{
+          requestFocus(value=>value+1);
+          setExpanded(true);
+          setReferenceState("loading");
+          retryReference(value=>value+1);
+        }}>重新读取刊登资料</Button>
+      </>:<p role="status">正在读取刊登资料…</p>}
+    </Card>;
+  }
+  if (externalTrigger && !open && !error) return null;
   return <Card className="grid min-w-0 grid-cols-1 gap-3 p-4 [overflow-wrap:anywhere]">
-    <div className="flex items-center justify-between gap-3"><h2 className="font-semibold">商品刊登</h2>
-      {!open ? <Button variant="outline" onClick={()=>setOpen(true)}>在对话中准备刊登</Button> : null}</div>
+    <div className="flex items-center justify-between gap-3"><h2 ref={heading} tabIndex={-1} className="scroll-mt-6 font-semibold">商品刊登</h2>
+      {!open ? <Button variant="outline" onClick={()=>setExpanded(true)}>在对话中准备刊登</Button> : null}</div>
     {error ? <p role="alert">{error}</p> : null}
     {open ? <>
       <ShopifySteps stage={channel?.published?3:originalDraft||release?2:refs.planId||checkingDraft?1:0}/>
@@ -356,9 +494,11 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
         </Select>
       </label>}
       {!refs.sourceId ? <>
-        <CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={locked}
-          isEligible={item=>item.source.kind==="own"} onSelect={item=>void chooseProduct(item)} emptyMessage="还没有已保存的自有商品。"/>
-        {refs.itemId ? <p>{selected?.title || "已选择自有商品"}</p> : null}
+        {refs.itemId ? <div className="flex flex-wrap items-center gap-2">
+          <p>{selected?.id===refs.itemId && selected.title || "已选择自有商品"}</p>
+          <Button variant="outline" disabled={locked} onClick={()=>void remember({storeId:refs.storeId}).then(ok=>{if(ok){setSelected(undefined);setReview(undefined);}})}>更换商品</Button>
+        </div> : <CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={locked}
+          isEligible={item=>item.source.kind==="own"} onSelect={item=>void chooseProduct(item)} emptyMessage="还没有已保存的自有商品。"/>}
         <div className="flex flex-wrap gap-2">
           {canUseTitle ? <Button variant="outline" disabled={blocked} onClick={()=>void run(productSelectionForTitle)}>在对话中准备英文标题</Button> : null}
           {refs.itemId ? <Button disabled={blocked} onClick={()=>void run(prepareProduct)}>使用这件商品</Button> : null}
@@ -386,7 +526,8 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       {source?.contentChanged && !originalDraft ? <p role="status">商品资料已有变化。请从已保存商品重新选择当前版本，再准备刊登。</p> : null}
       {source && !source.contentChanged && store && !originalDraft && !release && !checkingDraft && (!refs.planId || needsTarget) ? <>
         {refs.planId && needsTarget ? <p role="status">商品已采用新资料。请保存并重新核对 Shopify 草稿。</p> : null}
-        <ShopifyDraftEditor key={JSON.stringify([source.source.id,store.id,savedTarget?.id,appliedReceipt])} scope={scope} source={source}
+        {!imagesAvailable&&<p className="text-sm text-muted-foreground">图片优化暂未开启，可先核对商品资料和已有图片。</p>}
+        <ShopifyDraftEditor imagesAvailable={imagesAvailable&&!locked} key={JSON.stringify([source.source.id,store.id,savedTarget?.id,source.adopted?.version,appliedReceipt])} scope={scope} source={source}
           storeId={store.id} storeName={store.name} existing={savedTarget} appliedProposal={adopted} chat saved={!needsTarget && !editing} onEdit={()=>setEditing(true)} inventoryRevision={refresh} command={command} disabled={blocked}/>
         {savedTarget && !editing && !refs.planId ? <Button disabled={blocked || needsTarget}
           onClick={()=>void run(createPlan)}>核对 Shopify 草稿资料</Button> : null}
@@ -394,6 +535,11 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       {refs.planId && !originalDraft && !release && !checkingDraft && !editing ? <UploadPlanPanel chat scope={scope} storePlatform="shopify" storeName={store?.name}
         planId={refs.planId} reload={refresh} command={command} blocked={blocked} canSubmit={canSubmit}
         onOpen={()=>undefined} onLoaded={()=>undefined}
+        onRecheck={onRecheckOpened && source?.adopted && !statusDenied && !savedDraft?.shopifyAttemptId ? plan=>void run(async()=>{
+          const result=await requestAIWorkbench({route:"listing-recheck",method:"POST",path:referencePath+"/recheck",scope,
+            body:{planId:plan.id,revision:plan.revision}});
+          onRecheckOpened(result.messageId);
+        }) : undefined}
         onItem={()=>router.push(listingStageHref("missing",listingContext))}
         onOperation={operation=>router.push(listingStageHref("waiting",{...listingContext,operation}))}
         onReview={(_,operation)=>router.push(listingStageHref("review",{...listingContext,operation}))}/> : null}
@@ -406,7 +552,7 @@ export function ChatListingPanel({scope,conversationId,authorizationKey,enabled,
       {source && store && !originalDraft && !release && (refs.planId || checkingDraft || savedDraft?.shopifyAttemptId) ?
         <Button variant="ghost" disabled={busy} onClick={()=>void run(checkStatus)}>查看草稿状态</Button> : null}
       {statusDenied && (originalDraft || release) ? <Button variant="outline" disabled={busy} onClick={()=>void run(checkStatus)}>查看最新状态</Button> :
-        originalDraft || release ? <ChatShopifyResult draft={checkedDraft ?? (savedDraft?.shopify?.id===productId ? savedDraft : undefined)}
+        originalDraft || release ? <ChatShopifyResult resultId={publishedItemId?"chat-published-result":undefined} draft={checkedDraft ?? (savedDraft?.shopify?.id===productId ? savedDraft : undefined)}
         target={savedTarget} channel={channel} awaitingPublish={!!release||!!current?.unavailable} loading={!current}
         busy={busy} refresh={()=>void run(checkStatus)}/> : null}
       {!statusDenied && originalDraft && ((checkedDraft??savedDraft)?.shopifyInventory?.verified || !(checkedDraft??savedDraft)?.shopifyInventory&&!savedTarget?.shopify.initialInventory) && source && store && !release && current && !current.unavailable && !channel && !preview ?

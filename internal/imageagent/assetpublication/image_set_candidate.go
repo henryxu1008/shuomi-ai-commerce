@@ -129,9 +129,13 @@ func (r *ImageSetCandidateReader) ReadImageSetCandidate(ctx context.Context, sou
 		if err != nil || !reflect.DeepEqual(published, effect.Published) || imageagent.ValidatePublishedAssetRefForSlot(execution, effect.FinalManifest.Assets[0], 0) != nil {
 			return bad()
 		}
-		// The materialization contract carries the HTTP request ID. The job
-		// ID is separately bound by the succeeded fact and settlement proof.
-		if effect.FinalManifest.Assets[0].ProviderReceiptID != fact.Success.RequestID {
+		// Flare's immutable bundle is keyed by the original response digest.
+		// URL-based results retain the request ID used to publish the artifact.
+		expectedReceipt := fact.Success.RequestID
+		if fact.Success.ResultLocatorKind == "artifact_bundle" {
+			expectedReceipt = fact.Success.ResultDigest
+		}
+		if effect.FinalManifest.Assets[0].ProviderReceiptID != expectedReceipt {
 			return bad()
 		}
 		url, err := imageagent.ResolvePublishedAssetURL(execution, candidate.DurableAsset, 0, r.publicURLs, r.trialURLs)

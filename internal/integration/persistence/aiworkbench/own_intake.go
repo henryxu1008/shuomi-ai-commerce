@@ -114,6 +114,10 @@ func readOwnIntakeRecord(db *gorm.DB, scope aiworkbench.Scope, conversation, mes
 }
 
 func (s *Store) FreezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, next OwnIntakeRecord) (OwnIntakeRecord, bool, error) {
+	return s.FreezeOwnIntakeRevision(ctx, scope, conversation, message, member, next, 0)
+}
+
+func (s *Store) FreezeOwnIntakeRevision(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, next OwnIntakeRecord, expected int64) (OwnIntakeRecord, bool, error) {
 	hash, err := hex.DecodeString(next.InputHash)
 	if !validScope(scope) || !validKey(conversation) || !validKey(message) || !validKey(next.Key) ||
 		member == "" || len(member) > 128 || err != nil || len(hash) != 32 ||
@@ -129,6 +133,20 @@ func (s *Store) FreezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, co
 		if err := verifyOwnIntakeMessage(tx, scope, conversation, message); err != nil {
 			return err
 		}
+		prior, err := readOwnIntakeRecord(tx, scope, conversation, message, member)
+		if err != nil {
+			return err
+		}
+		if prior != nil {
+			if *prior != next {
+				return aiworkbench.ErrIdempotencyConflict
+			}
+			result = *prior
+			return nil
+		}
+		if err := checkDraftFreeze(tx, OwnDraftCard{scope, conversation, message, member}, expected, next.InputHash); err != nil {
+			return err
+		}
 		insert := tx.Exec(`INSERT INTO ai_workbench.message_own_product_intakes
 			(message_id,organization_id,owner_user_id,conversation_id,member_id,request_key,input_hash,input,created_at)
 			VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, message, scope.OrganizationID, scope.ActorID,
@@ -140,15 +158,7 @@ func (s *Store) FreezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, co
 			result, won = next, true
 			return nil
 		}
-		prior, err := readOwnIntakeRecord(tx, scope, conversation, message, member)
-		if err != nil {
-			return err
-		}
-		if prior == nil || *prior != next {
-			return aiworkbench.ErrIdempotencyConflict
-		}
-		result = *prior
-		return nil
+		return aiworkbench.ErrIdempotencyConflict
 	})
 	return result, won && err == nil, err
 }

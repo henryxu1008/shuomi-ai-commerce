@@ -198,6 +198,10 @@ func (p ModelProfile) RequiresWorkbenchSkillBudget() bool {
 	return p.WorkbenchSkillEstimateShape() && p.BillingMode == ModelPlatformPoints
 }
 
+func (e TextCapacityEvidence) AllowsWorkbenchSkillEstimate(p ModelProfile, op Operation, limits TextPurposeSpendLimits, now time.Time) bool {
+	return p.SupportsWorkbenchSkillEstimate(op) && e.UsesEstimate() && e.CurrentAt(now) && e.MatchesProfile(p) && limits.MaximumCostMicros > 0
+}
+
 func (p ModelProfile) SupportsWorkbenchSkillEstimate(operation Operation) bool {
 	return p.RequiresWorkbenchSkillBudget() &&
 		(operation == OperationAIWorkbenchChatIntent && p.AdapterPolicyVersion == BailianMediumResponsesPolicy ||

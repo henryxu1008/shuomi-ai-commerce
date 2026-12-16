@@ -51,9 +51,16 @@ func verifyObjectBounds(db *gorm.DB, role string) error {
 	return nil
 }
 
+// VerifyImageAuditReaderBounds checks effective privileges, including those inherited from PUBLIC.
+func VerifyImageAuditReaderBounds(db *gorm.DB) error {
+	return verifyObjectBounds(db, "account_audit_image_reader")
+}
+
 func ownerGrantBounds(db *gorm.DB, role string) (map[string]configstore.RuntimeTableGrant, error) {
 	var targets []tableGrant
 	switch role {
+	case "account_audit_image_reader":
+		return map[string]configstore.RuntimeTableGrant{"public.ai_invocations": {Select: true}}, nil
 	case "product_agent_runtime", "title_credential_writer", "ai_channel_secret_reader":
 		ledger, err := invocationContract(db)
 		if err != nil {

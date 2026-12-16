@@ -1,73 +1,68 @@
-# Repository Instructions
+# 硕米智能引擎 · 仓库工作约定
 
-## 基本原则
-- 以用户可完成的核心业务结果为目标；指令冲突或设计缺陷先反馈证据和最小方案。从根因修复并检查同根因路径，不增加无价值抽象、兼容、流程或工具。
-- 依次遵循最新用户明确决定、已批准业务/领域合同及安全权限不变量、当前 Issue 有效范围；历史原型、代码、测试、样例不产生新需求，不恢复已撤销需求。
-- 模型提出带来源的语义建议；程序校验确定的结构、格式、数值和来源，不用语义正则/关键词穷举或第二模型互验替代责任；不确定项由用户确认，普通格式校验不受限。
+优先交付用户能实际完成的最小业务闭环，工程投入与当前需求和实测风险相称。依次遵循用户最新明确决定、已批准的业务与领域合同及安全权限不变量、当前 Issue 有效范围。不得从历史原型、代码、测试或样例推导新需求，也不恢复已撤销的要求。
 
-## UI 与用户用语
-- 以[当前在线原型与产品决定](docs/product/final-ui-ia-authority.md)为准，旧 Figma 仅作历史参考。原型不授权业务能力；复用统一设计系统及成熟组件，支持响应式、无障碍。
-- UI 使用业务语言，说明实际状态与下一步，不暴露类名、字段、枚举、状态码、堆栈或 SQL；日志保留诊断，可给反馈编号。API Key 等必要配置名解释用途，型号、平台名及用户输入保持准确；不掩盖失败/UNKNOWN，不把已提交写成已完成。
-- 验收实际操作、导航/返回、权限、状态、错误反馈及不同屏宽，不用截图代替运行；修改相关页面同时核对文案，不扩大到全站或新增扫描器。
-
-## 产品先行与工程投入
-- 优先交付最小可用业务闭环。工程深度与当前需求和实测风险相称，不为样例固化产品限制，不以沉没成本开工。
-- 参数明确且已授权的确定性操作由原服务执行，不增加模型规划、额外用户步骤或费用确认；歧义、推理和原副作用确认遵循合同。
-- 复杂度、调用数或重复失败增加而成果无改善时检查根因、目标和更简单方案；范围内自主修正，范围/权限/风险变化须用户决定。无当前价值的增强入 Backlog。详见[任务范围与交付](docs/engineering/issue-driven-development.md#2-issue-粒度与分工)。
+- 发现指令冲突或架构缺陷，及时说明证据、影响和最小方案。面对质疑，复核事实，有错就改，判断成立就说明依据。
+- 修复根因并排查同一问题影响的其他路径。反复失败、复杂度或调用数增加却无改善时，重查目标与现有能力，在授权内换方法继续验证。无当前价值的增强进 Backlog。
+- 报告关键进展和方向变化，无需逐步等确认。遇阻只暂停受影响部分，继续其余工作。更换交付目标或改变范围、权限、风险须由用户决定。
 
 ## 架构文档的现行权威
-- 用户是最终产品决策者；用户指定的 ChatGPT 产品/架构顾问负责产品战略、业务流程、权威架构/领域合同、开发范围与独立评审；Codex 默认为工程实施者。未经明确专项授权，Codex 不得创建或实质修改设计文档（含候选、AGENTS.md、权威索引和替代关系），也不得借 Issue、PR、测试、Prompt、供应商 Schema 或评审意见制定上层规则。顾问也不得自行扩围、接受新风险或替代用户授权。
-- 设计缺失或冲突时，Writer 在原 Issue/PR 提供证据、用户影响、最小方案与取舍，由授权设计者处理；仅暂停受影响正式实现。不得自行宣布设计准入。普通有界工作不因此增加设计文档或门禁。
-- 可维护真实 API、构建、部署、测试说明及不改变含义的链接/拼写/索引；设计、实现和独立验收不得由同一实现者自行认定完成。
-- 从[文档首页](docs/README.md)按任务读取[目标架构](docs/architecture/project-target-architecture.md)、[事实边界](docs/architecture/project-boundaries.md)及原 owner 合同。仅沿实际依赖扩展；同一现行规则只定义一次，优先更新原 owner、标明替代范围，历史可追溯，仍有效冻结/安全/计费/恢复合同不得删除。详见[文档组织](docs/document-organization.md)。
 
-## 开源复用优先（Open Source First）
-- 优先复用原 owner 与成熟开源原生能力、扩展点，最后最小自研；新通用能力核对上游接口、固定版本、许可及真实缺口。普通局部修复不重新选型。
-- AI 优先评估 Eino Model/Compose/ADK 的真实能力；业务 Agent 不按型号分支，差异留 adapter，型号按配置、核验与用途准入。不建第二运行状态或账本，不绕过预算、计量、恢复及人工采用。
-- 替换稳定实现须有真实收益、兼容性和维护成本证据；先有界验证，不长期双运行。详见[任务范围与复用](docs/engineering/issue-driven-development.md#2-issue-粒度与分工)。
+- 用户做最终产品决定。用户指定的 ChatGPT 产品/架构顾问负责战略、业务流程、权威架构与领域合同、开发范围和独立评审，不得自行扩围、接受新风险或代为授权。
+- Codex 默认负责工程实施，可维护真实 API、构建、部署、测试说明及不改变含义的链接、拼写和索引。未经明确专项授权，不得创建或实质修改设计文档（含候选、AGENTS.md、权威索引和替代关系），也不得借 Issue、PR、测试、Prompt、供应商 Schema 或评审意见制定上层规则。
+- 设计缺失或冲突时，Writer 在原 Issue/PR 记录证据、用户影响、最小方案和取舍，交授权设计者处理，不自行宣布准入。
 
-## 当前架构与能力复用
-- 新代码遵循当前领域 owner 和 [PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08](docs/product/greenfield-no-legacy-migration.md)；禁止新增旧系统兼容、迁移、旧包装、fallback、双读双写或第二事实源，只有用户新的明确产品决定可以改变本禁令。
-- MVP 不豁免认证、授权、租户、凭据、事务、幂等、资金、计费、数据保全及关键外部副作用恢复；不伪造入口、数字或成功。测试保留现行合同，不把源码/测试当作需求授权。
+从[文档首页](docs/README.md)沿实际依赖查[目标架构](docs/architecture/project-target-architecture.md)、[事实边界](docs/architecture/project-boundaries.md)和原 owner 合同。按[文档规则](docs/document-organization.md)在原处维护唯一现行定义，标明替代范围，保留历史和有效的冻结、安全、计费、恢复合同。
 
 ## Architecture First 开工准入
-### Design Basis 分级
-- 每个执行 Issue 必须写 Design Basis：Independent Architecture（新能力、新业务流程或新增/改变领域合同及高风险边界；其他风险提示线命中且既有架构不足时也适用；独立设计及适用独立评审后明确 IMPLEMENTATION_READY）；Reuse Existing Architecture（已批准合同完整覆盖，引用 owner、调用路径、不变量及不改变边界）；N/A（纯文档、文案、纯 UI 样式、测试修复、机械重构或行为不变的局部修复，说明不改变业务/状态/权限/持久化/副作用语义的理由）。
-### Ready 与开工
-- 目标、范围/范围外、依赖、owner、Design Basis 满足方可 Ready。未准入只做只读调查或明确非正式 Spike，不改生产路径、正式 schema/state machine。边界变化升级准入，仅暂停受影响部分。
-- 详细分类、独立设计必填内容、风险提示线及停止条件：[Issue 驱动开发 §3](docs/engineering/issue-driven-development.md#3-architecture-first开工并行和恢复)。
 
-## 开发准入与停止条件
-- 多子系统/一致性边界、大规模变更、基础设施重构与产品交付混合等风险提示线见[准入细则](docs/engineering/issue-driven-development.md#开发准入与停止条件)，不是机械拆 PR 的目标。
+按[派工规范及模板](docs/engineering/issue-driven-development.md)核对当前 Issue、依据、已有接单和 PR，记录接单。目标、范围与非目标、依赖、owner 齐备，执行 Issue 写明并满足 [Design Basis](docs/engineering/issue-driven-development.md#31-派工前设计准入) 才可 Ready。
 
-## Delivery Batch 与里程碑评审
-- 一个用户结果、一个主要 PR、一个 Writer、独立分支/worktree；不机械拆 PR 或持续同步 main。高风险边界适用时独立检查，完整用户路径形成后集中最终复核；修复仅复核增量。有效旧证据可注明复用，不冒充新 SHA 执行。
-- 详细交付、合并窗口与同步规则：[Issue 驱动规范](docs/engineering/issue-driven-development.md#delivery-batch-与里程碑评审)。
+- **Independent Architecture** 用于新能力、新业务流程、领域合同或高风险边界变化（如新增模型调用），以及现有架构未覆盖的[风险情形](docs/engineering/issue-driven-development.md#开发准入与停止条件)。独立设计及适用独立评审后须明确 `IMPLEMENTATION_READY`。
+- **Reuse Existing Architecture** 要求已批准合同完整覆盖，写明 owner、调用路径、不变量与不变边界。
+- **N/A** 限纯文档、文案、纯 UI 样式、测试修复、机械重构或行为不变的局部修复，说明为何不改变业务、状态、权限、持久化或副作用语义。
 
-## 架构敏感修改
-- 实施和审核涉及权限、事实、持久化、状态、幂等、恢复或副作用的改动前，按[架构评审清单](docs/architecture/architecture-review-checklist.md#架构敏感修改)核对实际边界及验证证据。
-## 产品边界与 Threat Model
-- 以已批准 Must/Should/Out of Scope/Accepted Risks 和 Threat Model 为限，不擅自扩风险模型或新建通用机制。详见[评审细则](docs/architecture/architecture-review-checklist.md#产品边界与-threat-model)。
-## 评审 Finding 分类
-- 先分类再修改：BLOCKER、IMPLEMENTATION_TEST、BACKLOG、ACCEPTED_RISK、NOT_APPLICABLE；严重度不自动等于阻塞。指出受影响 Must、具体后果及阻塞层级；[BLOCKER 判定](docs/architecture/architecture-review-checklist.md#评审-finding-分类)必须命中明确后果，当前 Must 未满足仍阻止合并。
-## 架构评审停止规则
-- 正常架构评审默认最多两轮，第二轮后非 Blocker 转实现测试或 Backlog；冻结设计仅因新证据证明 BLOCKER 重新打开，扩范围另行准入。[完整规则](docs/architecture/architecture-review-checklist.md#架构评审停止规则)。
+未准入只做只读调查或明确的非正式 Spike，不改生产路径、正式 schema 或状态机。超出原边界时暂停相关实现，升级为 Independent Architecture。普通有界工作不加门禁。
 
-## 测试职责
-- 测试验证可观察的业务行为、安全/架构边界、机器可读配置和有效文档链接；不以固定自然语言措辞、章节标题或设计文档短语作为行为门禁。资金、权限、租户、事务、幂等与恢复优先由实际行为测试覆盖。
+## 实现边界
 
-## 实施与验证
-- 业务规则/缺陷修复 TDD（先 RED 后最小实现），其他改动做适用检查。风险匹配的必要自检、编译、相关测试和必需 CI；不重复无关验证或新增验收工具/治理系统。
-- 同一批内可独立验证/回滚的小切片是提交边界，不默认拆 PR；修复先查 sibling paths。实现、CI、独立评审、用户验收和生产上线分别取证；无真实执行记 NOT_RUN。实现者不是最终验收者。
-- ListingKit 按[显式 Git 版本构建](docs/operations/application-image-build.md)，构建不授权部署；生产退休/NOT_READY 门禁继续有效。
+- [优先复用](docs/engineering/issue-driven-development.md#产品投入与开源复用细则)原 owner 与成熟开源能力及扩展点。新通用能力核对固定版本、许可和上游接口，只自研确实缺失的部分。局部修复不重新选型。替换稳定实现先小范围验证收益、兼容性和维护成本，不长期双运行。
+- 按 [PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08](docs/product/greenfield-no-legacy-migration.md)，未经用户新的明确产品决定，禁止新增旧系统兼容、迁移、旧包装、fallback、双读双写或第二事实源。
+- MVP 同样保障认证、授权、租户隔离、凭据、事务、幂等、资金、计费、数据保全和关键外部副作用恢复。涉及权限、事实、持久化、状态、幂等、恢复或副作用，实施和评审前按[架构评审清单](docs/architecture/architecture-review-checklist.md#架构敏感修改)核对边界与证据。
+- 参数明确且已授权的确定性操作由原服务执行，不加模型规划、用户步骤或费用确认。歧义、推理和副作用确认遵循原合同。
+- 模型给出带来源的语义建议，程序校验结构、格式、数值和来源。不得用语义正则、关键词穷举或第二模型互验替代判断。不确定项交用户确认。
+- AI 优先评估 Eino Model/Compose/ADK。型号按配置、核验与用途准入，差异留在 adapter，业务 Agent 不按型号分支。不另建运行状态或账本，不绕过预算、计量、恢复及人工采用。
 
-## 开发与试用：避免重复和无效工作（用户长期决定）
-- 复用现有实例、配置、镜像和有效证据；保留原可用功能、身份、权限及数据，仅针对真实风险备份/恢复。不得通用 prune、删除未知卷或为验收关闭其他功能。详见[实例与资源规则](docs/operations/application-image-build.md#开发与试用避免重复和无效工作)。
+## UI 与用户用语
 
-## Issue 驱动派工
-- 遵循[Issue 驱动派工规范](docs/engineering/issue-driven-development.md)及其模板；先读当前 Issue/依据，核对既有接单和 PR，记录接单。
-- 范围内实现、测试、提交、推送和 PR 维护可连续执行；不默认授权合并、部署、关闭 Issue、真实数据/平台操作。合并须最终准确 HEAD、有效授权及必需 CI，不绕过保护规则。进度写 Issue，证据写 PR。
+遵循[当前在线原型和产品决定](docs/product/final-ui-ia-authority.md)，旧 Figma 只供追溯，原型不授权业务能力。复用统一设计系统和成熟组件，支持响应式与无障碍。
 
-## 交付与停止点
-- 交付可运行入口、操作步骤、实际可用功能和限制；底层工作给当前消费者可用的最小接口。实现完成进入 In Review，待独立验证/用户试用，不自行 Done 或认定可上线。
-- 内部试用仅在授权范围内保留，临时验收环境不是交付；凭据私密交接，stop/restart 不等于 destroy。优先汇报能用什么、入口、实际阻塞和必要决策；无价值工具扩展停止，必要安全修复继续。
+用业务语言说明真实状态和下一步。区分已提交、已完成、失败和结果未知（UNKNOWN），不伪造入口、数字或成功。类名、字段、枚举、状态码、堆栈和 SQL 留在日志，可提供反馈编号。解释 API Key 等必要配置的用途，准确保留型号、平台名及用户输入。
+
+实际操作改动涉及的页面，检查文案、导航与返回、权限、状态、错误反馈和不同屏宽。截图不能代替运行，不扩展到全站或新增扫描器。
+
+## 开发与验证
+
+按改动风险选择[本地开发](README.md#本地开发)所需的编译和检查，完成必需 CI，不重复无关验证或新增验收工具、治理系统。
+
+| 位置 | 按需运行 |
+| --- | --- |
+| Go 后端 `cmd/current-application`、`internal/` | 根目录运行 `go test -count=1 ./<受影响包路径>` |
+| `web/listingkit-ui` | 先读[目录指令](web/listingkit-ui/AGENTS.md)。`pnpm test <测试文件>`、`pnpm typecheck`、`pnpm lint`。`pnpm build` 会清空 `.next`，避开正在运行 `pnpm dev` 的工作区 |
+| `extensions/product-capture` | `npm test`、`npm run typecheck`、`npm run lint`。构建前按[插件说明](extensions/product-capture/README.md#build-and-local-checks)设置 `CAPTURE_APP_URL` |
+
+业务规则和缺陷修复用 TDD，先写失败测试（RED），再做最小实现。资金、权限、租户、事务、幂等与恢复优先验证实际行为。可检查机器可读配置和文档链接，不以固定措辞、章节标题或设计文档短语作为行为门禁。
+
+## 交付与评审
+
+- [一个用户结果](docs/engineering/issue-driven-development.md#delivery-batch-与里程碑评审)对应一个 Writer、独立分支及工作区、一个主要 PR。授权范围内可连续实现、隔离测试、提交、推送和维护 PR。按可独立验证和回滚的改动提交，不机械拆 PR 或持续同步 main。进度写 Issue，证据写 PR。
+- 按已批准的 Must、Should、非目标、已接受风险和 Threat Model 评审。适用时独立检查高风险边界，完整路径形成后集中独立复核，修复只复核增量。
+- 评审问题[先分类](docs/architecture/architecture-review-checklist.md#评审-finding-分类)再修改，写清受影响的 Must、后果与阻塞层级。严重度不直接决定阻塞，当前 Must 未满足仍禁止合并。
+- [常规架构评审](docs/architecture/architecture-review-checklist.md#架构评审停止规则)默认最多两轮，之后非阻塞项转实现测试或 Backlog。冻结后仅凭新证据证明 BLOCKER 才重开设计，扩围另行准入。
+
+## 授权与停止点
+
+- 合并、部署、关闭 Issue、真实数据或平台操作各需有效授权。合并须核准最终准确 HEAD、通过必需 CI，不绕过保护规则。ListingKit 按[显式 Git 版本构建](docs/operations/application-image-build.md)，构建不授权部署，生产退休及 NOT_READY 限制继续有效。
+- 按[试用规则](docs/operations/application-image-build.md#开发与试用避免重复和无效工作)复用实例、配置和镜像，保全功能、身份、权限和数据。按实际风险备份或恢复，凭据私密交接。不得通用 prune、删除未知卷或为验收关闭其他功能。仅按授权保留内部试用，停止或重启不等于销毁。
+- 交付时说明入口、操作、可用结果、限制与阻塞。底层改动提供当前消费者可用的最小接口，临时验收环境不能代替交付。
+- 实现、CI、独立评审、用户验收和上线分别取证，未执行标 `NOT_RUN`。复用有效证据注明原版本，不冒充新执行。实现完成进入 `In Review`，实施者不得自行批准、验收、标 `Done` 或宣布可上线。

@@ -1,8 +1,11 @@
 "use client";
 import {useDeliveryChoice,ShopifyDelivery,DeliverySummary} from "./shopify-delivery";
 
-import {useCallback,useEffect,useMemo,useRef,useState} from "react";
+import type {IntakeProduct} from "./chat-own-product-intake";
+import {useCallback,useEffect,useEffectEvent,useMemo,useRef,useState} from "react";
 import {z} from "zod";
+import {ChevronUp, Store} from "lucide-react";
+import Image from "next/image";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
 import {AIWorkbenchError,requestAIWorkbench} from "@/lib/api/ai-workbench";
@@ -11,10 +14,11 @@ import {shopifyTargetInputSchema} from "@/lib/contracts/supply-chain";
 import {readCollectionBatch,readCollectionItem} from "@/lib/api/product-collection";
 import {
   listSupplyPreparations,listSupplySources,previewShopifyChannel,previewUploadPlan,readSupplyPreparation,readSupplyPublication,
-  readSupplySavedTarget,readSupplySource,readSupplyTargetRecord,readSupplyCommand,readUploadPlan,type SupplyScope,
+  readSupplyPublicationStatus,readSupplySavedTarget,readSupplySource,readSupplyTargetRecord,readSupplyCommand,readUploadPlan,type SupplyScope,
 } from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
-import {listWorkbenchStores,type WorkbenchStore} from "@/lib/api/workbench-stores";
+import {listChatShopifyStores} from "./chat-shopify-stores";
+import type {WorkbenchStore} from "@/lib/api/workbench-stores";
 import type {MessageListingStage,messageListingBind,messageListingView} from "@/lib/contracts/chat-message-listing";
 import type {CollectionItem} from "@/lib/contracts/product-collection";
 import type {shopifyChannelPreview} from "@/lib/contracts/shopify-channel";
@@ -23,18 +27,72 @@ import type {UploadPlanPreview} from "@/lib/contracts/upload-plan";
 import {ShopifyDraftEditor} from "../listing/shopify-draft";
 import {awaitingChannel,ShopifySteps,useShopifyRecheck} from "./shopify-recheck";
 import {ChatShopifyResult} from "./chat-shopify-result";
-import {ShopifyDraftDetails} from "../listing/upload-plan-panel";
+import {ShopifyDraftDetails} from "../listing/shopify-draft-details";
+import type {OwnShopifyPreview} from "@/lib/contracts/ai-workbench";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ResourceDialog} from "../resources/resource-dialog";
 import styles from "./chat-message-listing.module.css";
+import type {AppliedOwnTitle} from "../task-center/review-session";
+
+// Both previews use the same strict schema. Ignore only insignificant decimal zeroes.
+export function sameShopifyDraft(reviewed:OwnShopifyPreview["draft"],actual:OwnShopifyPreview["draft"]){
+  const canonical=(draft:OwnShopifyPreview["draft"])=>JSON.stringify({...draft,variants:draft.variants.map(row=>({
+    ...row,price:row.price.includes(".")?row.price.replace(/0+$/,"").replace(/\.$/,""):row.price
+  }))});
+  return !!actual.initialInventory===!!actual.initialInventoryHash&&canonical(reviewed)===canonical(actual);
+}
 
 type View = Extract<z.infer<typeof messageListingView>,{bound:true}>;
 type BindInput = z.infer<typeof messageListingBind>;
 type TitleChoice = {itemId:string;taskId:string;proposalId:string};
+export type AppliedListingTitle = TitleChoice & AppliedOwnTitle;
+
+function matchesAppliedTitle(view:View, applied?:AppliedListingTitle) {
+  return !applied || (view.itemId === applied.itemId && view.selectedProduct.itemId === applied.itemId &&
+    view.selectedProduct.boundVersion === applied.version);
+}
 class TargetStorageError extends Error {}
 class TargetAlreadyPendingError extends Error {}
 
 type OriginalChoice = {draft:SupplyPublication;source:SupplySourceDetail;target?:ShopifySupplyTarget};
+
+const differentListing = "原消息的刊登记录与这次采用的商品或版本不符。请返回原消息查看原记录。";
+function matchesOrigin(view:View, intakeItemId?:string) {
+  return !intakeItemId || (view.itemId===intakeItemId && view.selectedProduct.itemId===intakeItemId);
+}
+
+function needsDraftStatus(view:View) {
+  const draft=view.draft;
+  return draft?.shopify && draft.receiptId && !draft.shopifyInventory &&
+    (!draft.shopifyAttemptStatus || draft.shopifyAttemptStatus==="succeeded") &&
+    !view.stale && !view.channel && !view.repair && !view.stages?.some(stage=>stage==="publish"||stage==="delivery_repair");
+}
+
+function sameDraft(original:SupplyPublication,value:SupplyPublication) {
+  return value.receiptId===original.receiptId && value.recordId===original.recordId &&
+    value.sourceId===original.sourceId && value.storeId===original.storeId && value.shopify?.id===original.shopify?.id;
+}
+
+function sameListing(previous:View,current:View) {
+  if(!previous.draft || !current.draft || current.targetId && current.targetId!==current.draft.recordId)return false;
+  return previous.itemId===current.itemId && current.itemId===current.selectedProduct.itemId &&
+    current.selectedProduct.itemId===previous.selectedProduct.itemId &&
+    current.selectedProduct.boundVersion===previous.selectedProduct.boundVersion && current.targetId===previous.targetId &&
+    current.sourceId===previous.sourceId && current.storeId===previous.storeId &&
+    current.sourceId===previous.draft.sourceId && current.storeId===previous.draft.storeId && sameDraft(previous.draft,current.draft);
+}
+
+async function observeDraft(scope:SupplyScope,draft:SupplyPublication,signal?:AbortSignal) {
+  if(!draft.receiptId || !draft.recordId || !draft.shopify)return;
+  try {
+    const latest=await readSupplyPublicationStatus(scope,draft.sourceId,draft.storeId,signal,draft.receiptId);
+    if(sameDraft(draft,latest) && latest.shopifyStatus?.id===draft.shopify.id) {
+      return {...draft,shopifyStatus:latest.shopifyStatus,shopifyAdminUrl:latest.shopifyAdminUrl,shopifyMediaCheck:latest.shopifyMediaCheck};
+    }
+  } catch(failure) {
+    if(failure instanceof SupplyAPIError && [401,403,404].includes(failure.status))throw failure;
+  }
+}
 
 async function readDraftTarget(scope:SupplyScope,recordId:string,sourceId:string,storeId:string,signal:AbortSignal){
   const value=await readSupplyTargetRecord(scope,recordId,signal);
@@ -46,9 +104,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,intakeProduct,suggestedStoreId,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedTitle,intakeProduct,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  suggestedStoreId?:string;title?:TitleChoice;intakeProduct?:{id:string;title?:string};onClose:()=>void;onChanged:()=>void;
+  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedTitle?:AppliedListingTitle;intakeProduct?:IntakeProduct;onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -65,11 +123,18 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const [original,setOriginal] = useState<OriginalChoice>();
   const [details,setDetails] = useState<{sourceId:string;storeId:string;recordId?:string;refresh:number;source:SupplySourceDetail;target?:ShopifySupplyTarget}>();
   const [editingTarget,setEditingTarget] = useState(false);
+  const [showRecord,setShowRecord] = useState(false);
+  const panel=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    panel.current?.focus({preventScroll:true});
+    panel.current?.scrollIntoView?.({block:"nearest"});
+  },[]);
   const [draftPreview,setDraftPreview] = useState<UploadPlanPreview>();
   const [channelPreview,setChannelPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
   const [recoveryPreview,setRecoveryPreview] = useState<z.infer<typeof shopifyChannelPreview>>();
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
+  const [staleIntake,setStaleIntake]=useState(false);
   const [selectionOpen,setSelectionOpen] = useState(false);
   const [refresh,setRefresh] = useState(0);
   const [priceRulesRevision,setPriceRulesRevision] = useState(0);
@@ -78,11 +143,28 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const pending = useRef<AbortController|null>(null);
   const [uncertain,setUncertain]=useState<"draft"|"publish"|"delivery_repair">();
   const savingTarget = useRef(false);
+  const creating=useRef<View|undefined>(undefined);
+  const [preparedSource,setPreparedSource]=useState<string>();
+  const [confirmedSource,setConfirmedSource]=useState<{id:string;approval:OwnShopifyPreview}>();
+  const appliedOriginals=useRef(false);
+  const intakeItemId=intakeProduct?.id;
 
-  const read = useCallback(async (signal?:AbortSignal,expected?:"draft"|"publish"|"delivery_repair")=>{
+  const read = useCallback(async (signal?:AbortSignal,expected?:"draft"|"publish"|"delivery_repair",refreshFrom?:View,verified?:(view:View)=>void)=>{
     try {
       const result = await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
       if (!signal?.aborted) {
+        if (refreshFrom && (!result.bound || !sameListing(refreshFrom,result))) {
+          setView(undefined);
+          setDetails(undefined);
+          setError("这条消息的商品或草稿记录已变化，请返回原消息重新查看。");
+          return "pending";
+        }
+        if (result.bound && (!matchesOrigin(result,intakeItemId) || !matchesAppliedTitle(result,appliedTitle))) {
+          setView(undefined);
+          setDetails(undefined);
+          setError(differentListing);
+          return "pending";
+        }
         if(expected && (!result.bound || !(result.stages?.includes(expected) ||
           (expected==="delivery_repair"?result.repair:expected==="publish"?result.channel:result.draft?.receiptId)))){
           setView(undefined);
@@ -109,8 +191,27 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           setEditingTarget(false);
         }
         if(pendingVerification){setView(undefined);setError("价格和图片保存结果待核实。");return "pending";}
-        setError(superseded?"本次价格保存未生效。这条消息已在其他窗口提交，请查看原操作结果。":"");
+        const from=creating.current;
+        const created=expected==="draft"&&from&&result.bound&&result.draft?.receiptId&&
+          result.itemId===from.itemId&&result.storeId===from.storeId&&result.sourceId===from.sourceId&&
+          result.planId===from.planId&&result.targetId===from.targetId&&result.draft.recordId===from.targetId&&
+          result.draft.storeId===from.storeId&&result.draft.sourceId===from.sourceId&&
+          result.selectedProduct.boundVersion===from.selectedProduct.boundVersion;
+        if(created)creating.current=undefined;
+        if((refreshFrom||created) && result.bound && result.draft && !result.draft.shopifyStatus && needsDraftStatus(result) && !superseded) {
+          const observed=await observeDraft(scope,result.draft,signal);
+          if(signal?.aborted)return "pending";
+          setError(observed?"":"未能核实这份草稿在 Shopify 的当前状态，以下为创建时的记录。");
+          setView(observed?{...result,draft:observed}:result);
+          return "complete";
+        }
+        const statusUnavailable=result.bound && !result.stale && !result.channel &&
+          !result.stages?.includes("publish") &&
+          !!result.draft?.shopify && !!result.draft.shopifyInventory && !result.draft.shopifyStatus;
+        setError(superseded?"本次价格保存未生效。这条消息已在其他窗口提交，请查看原操作结果。":
+          statusUnavailable?"未能核实这份草稿在 Shopify 的当前状态，库存核对结果仍可查看。":"");
         setView(result.bound?result:null);
+        if(result.bound&&!superseded&&!result.stale)verified?.(result);
         return superseded?"superseded":"complete";
       }
     } catch (failure) {
@@ -120,7 +221,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       }
       throw failure;
     }
-  },[path,scope,owner]);
+  },[path,scope,owner,intakeItemId,appliedTitle]);
 
   useEffect(()=>{
     const controller = new AbortController();
@@ -131,16 +232,27 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     return ()=>{controller.abort();pending.current?.abort();};
   },[read]);
 
+  const startIntake=useEffectEvent((shop:WorkbenchStore)=>{
+    if(view!==null||!intakeProduct?.reviewed||busy||!canManage||!intakeProduct.takeStart?.())return;
+    const approval=intakeProduct.reviewed.confirmation;
+    if(approval&&(!canSubmit||approval.messageId!==message||approval.storeId!==shop.id||approval.storeVersion!==shop.version)){
+      setError("店铺或权限已变化，请重新核对。尚未创建 Shopify 草稿。");return;
+    }
+    setStoreId(shop.id);
+    bind({itemId:intakeProduct.id,storeId:shop.id},approval);
+  });
   const choosing = view===null;
   useEffect(()=>{
     if (!choosing) return;
     const controller = new AbortController();
-    void listWorkbenchStores({page:1,pageSize:100,status:"active"},scope.organizationId,controller.signal)
-      .then(value=>{
+    void listChatShopifyStores(scope.organizationId,controller.signal)
+      .then(shops=>{
         if(controller.signal.aborted)return;
-        const shops=value.items.filter(store=>store.platform==="shopify");
         setStores(shops);
-        if(suggestedStoreId&&shops.some(store=>store.id===suggestedStoreId))setStoreId(suggestedStoreId);
+        const selected=suggestedStoreId?shops.find(store=>store.id===suggestedStoreId):
+          shops.length===1?shops[0]:undefined;
+        if(suggestedStoreId&&selected)setStoreId(selected.id);
+        if(selected?.connectionStatus==="connected")startIntake(selected);
       })
       .catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取已授权店铺。");});
     return ()=>controller.abort();
@@ -182,7 +294,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     ]).then(([next,saved])=>{
       if (controller.signal.aborted) return;
       setDetails({sourceId:currentSource,storeId:currentStore,recordId:draftRecordId,refresh,source:next,target:saved&&"shopify" in saved?saved:undefined});
-    }).catch(()=>{if (!controller.signal.aborted) setError("暂时无法读取商品资料和价格。");});
+    }).catch(()=>{if (!controller.signal.aborted) setError(current=>current||"暂时无法读取商品资料和价格。");});
     return ()=>controller.abort();
   },[scope,currentSource,currentStore,draftRecordId,refresh]);
 
@@ -205,6 +317,10 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         }
         if(failure instanceof TargetAlreadyPendingError||targetPending)setError("价格和图片保存结果待核实。");
         else if(failure instanceof TargetStorageError)setError("当前无法保存恢复信息，本次尚未提交。请检查浏览器存储后重试。");
+        else if(failure instanceof AIWorkbenchError&&failure.code==="PROPOSAL_STALE"&&view===null&&intakeProduct&&onCurrentVersion){
+          setStaleIntake(true);
+          setError("商品或店铺已有变化。可用当前版本重新核对，原消息仍保留之前的资料。");
+        }
         else if(unknown)setError("结果待确认，请查看最新状态。");
         else if((failure instanceof SupplyAPIError||failure instanceof AIWorkbenchError)&&failure.code==="PERMISSION_DENIED")
           setError("当前账号无权进行这项操作，请联系管理员核对授权。");
@@ -220,7 +336,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     }
   }
 
-  async function save(kind:MessageListingStage|"bind",body:object,signal:AbortSignal){
+  async function save(kind:MessageListingStage|"bind",body:object,signal:AbortSignal,next?:(value:View)=>Promise<void>){
+    signal.throwIfAborted();
     if (kind==="target") {
       const command=shopifyTargetInputSchema.parse(body);
       let existing;
@@ -239,13 +356,20 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             failure.code !== "INVALID_REQUEST" || failure.commandAccepted !== false) throw failure;
         removeTargetIntent(intent);
         setPriceRulesRevision(revision=>revision+1);
+        if(view?.rechecked)setRefresh(revision=>revision+1);
         setError(command.shopify.initialInventory?"资料未保存。请重新核对售价、库存地点和各规格数量。":"价格和图片未保存。请按店铺当前币种核对售价后重新保存。");
         return;
       }
       if (signal.aborted) return;
-      const recovered=await read(signal);
-      if(recovered!=="complete" || listTargetIntents(owner).length) return;
-      setRefresh(n=>n+1);onChanged();onClose();return;
+      let confirmed:View|undefined;
+      const recovered=await read(signal,undefined,undefined,value=>{confirmed=value});
+      if(signal.aborted||recovered!=="complete" || listTargetIntents(owner).length) return;
+      savingTarget.current=false;
+      setRefresh(n=>n+1);onChanged();
+      if(confirmed?.targetStage?.key===key&&confirmed.targetId&&confirmed.sourceId===command.sourceId&&
+         confirmed.storeId===command.storeId&&confirmed.itemId===view?.itemId&&
+         confirmed.selectedProduct.boundVersion===view.selectedProduct.boundVersion)await next?.(confirmed);
+      return;
     }
     const payload=JSON.stringify(body);
     const previous=keys.current.get(kind);
@@ -261,17 +385,78 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       throw failure;
     });
     if (signal.aborted || !value.bound) return;
+    if(!matchesOrigin(value,intakeItemId) || !matchesAppliedTitle(value,appliedTitle)){
+      setView(undefined);
+      setError(differentListing);
+      return;
+    }
     setView(value);setRefresh(n=>n+1);onChanged();
     if(stage){
       setUncertain(stage);
       await read(signal,stage);
-    }
+    }else if(!value.stale)await next?.(value);
   }
 
-  function bind(value:BindInput){void run(signal=>save("bind",value,signal));}
+  function bind(value:BindInput,approval?:OwnShopifyPreview){
+    void run(signal=>save("bind",value,signal,async bound=>{
+      if(!intakeProduct?.reviewed||!canManage||bound.itemId!==value.itemId||bound.storeId!==value.storeId||
+        bound.rechecked||bound.stages?.length||bound.sourceId||bound.draft||bound.channel||bound.targetId||bound.planId||
+        bound.selectedProduct.currentVersion!==bound.selectedProduct.boundVersion)return;
+      await transfer(bound,signal,approval);
+    }));
+  }
+  async function transfer(bound:View,signal:AbortSignal,approval?:OwnShopifyPreview){
+    const item=await readCollectionItem(scope,bound.itemId,signal);
+    const batch=await readCollectionBatch(scope,item.item.batchId,signal);
+    if(batch.id!==item.item.batchId||item.item.id!==bound.itemId)throw new Error();
+    await save("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[bound.itemId]},signal,async current=>{
+      if(intakeProduct?.reviewed&&current.sourceId&&current.itemId===bound.itemId&&current.storeId===bound.storeId&&
+         current.selectedProduct.boundVersion===bound.selectedProduct.boundVersion&&!current.targetId&&!current.planId){
+        setPreparedSource(current.sourceId);
+        if(approval)setConfirmedSource({id:current.sourceId,approval});
+      }
+    });
+  }
+  async function planDraft(current:View,signal:AbortSignal,advance=false,approval?:OwnShopifyPreview){
+    if(!canManage||current.stale||!current.preparationId||!current.sourceId||current.planId||current.draft||
+       current.channel||current.stages?.includes("plan"))return;
+    const preparation=await readSupplyPreparation(scope,current.preparationId,signal);
+    if(preparation.id!==current.preparationId)throw new Error();
+    await save("plan",{preparationId:preparation.id,expectedRevision:preparation.revision,storeId:current.storeId,
+      sourceIds:[current.sourceId],rule:"standard",publicationMode:"platform_draft"},signal,async planned=>{
+        if(advance&&planned.sourceId===current.sourceId&&planned.storeId===current.storeId&&planned.targetId===current.targetId&&
+          planned.preparationId===current.preparationId&&planned.itemId===current.itemId&&
+          planned.selectedProduct.boundVersion===current.selectedProduct.boundVersion)await previewDraft(planned,signal,approval);
+      });
+  }
+  async function previewDraft(current:View,signal:AbortSignal,approval?:OwnShopifyPreview){
+    if(!canSubmit||!current.planId||!current.sourceId||current.stale||current.draft||current.stages?.includes("draft"))return;
+    const plan=await readUploadPlan(scope,current.planId,signal);
+    if(plan.id!==current.planId||plan.cancelled||plan.input.storeId!==current.storeId||plan.input.publicationMode!=="platform_draft")throw new Error();
+    const result=await previewUploadPlan(scope,plan.id,{expectedRevision:plan.revision,sourceIds:[current.sourceId]},signal);
+    signal.throwIfAborted();
+    const line=result.items[0];
+    if(result.plan.id!==plan.id||result.plan.revision!==plan.revision||result.items.length!==1||
+      line?.item.sourceId!==current.sourceId||line.step!=="upload"||!line.facts.shopifyConfirmation||
+      ((current.rechecked||current.targetId)&&line.facts.target.recordId!==current.targetId))throw new Error("unavailable draft");
+    if(approval){
+      if(approval.storeId===current.storeId&&approval.messageId===message&&current.itemId===intakeItemId&&
+         current.targetId&&result.hash&&result.plan.input.storeId===current.storeId&&
+         sameShopifyDraft(approval.draft,line.facts.shopifyConfirmation)){
+        creating.current=current;
+        const {initialInventoryHash}=line.facts.shopifyConfirmation;
+        await save("draft",{planId:plan.id,expectedRevision:plan.revision,previewHash:result.hash,
+          ...(initialInventoryHash?{initialInventoryHash}:{}),sourceIds:[current.sourceId]},signal);
+        return;
+      }
+      setError("店铺或商品资料与刚才确认的预览不一致，尚未创建 Shopify 草稿。请核对最新内容。");
+    }
+    setDraftPreview(result);
+  }
   async function continueOriginal(kind:"draft"|"publication",signal:AbortSignal){
+    if(kind==="draft"&&view)creating.current=view;
     await requestAIWorkbench({route:"message-listing-continue",method:"POST",path:`${path}/continue-${kind}`,scope,signal});
-    await read(signal);
+    await read(signal,kind==="draft"?"draft":undefined);
   }
   async function confirmChannelRecovery(key:string, previewHash:string, expiresAt:string, signal:AbortSignal){
     await requestAIWorkbench({route:"message-listing-recovery-confirm",method:"POST",path:`${path}/resume-publication`,
@@ -283,12 +468,23 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const selectedProduct = view?.selectedProduct;
   const locked = busy || !!view?.stale;
   const validTarget = target && source && target.source.id===source.source.id && target.merchant.store_id===view?.storeId &&
-    (!view.targetId || target.id===view.targetId);
+    (!view.targetId || target.id===view.targetId) &&
+    (!view.rechecked || !!view.targetId && canCheckOriginalPrices(source,target));
   const originalDraft = view?.draft?.shopify && view.draft.receiptId ? view.draft : undefined;
   const recoveryContinuation = view?.channel?.recoveryContinuation;
   const deliveryChoice=useDeliveryChoice(JSON.stringify([authorizationKey,owner,originalDraft?.receiptId]));
   const awaitingRepair=staged("delivery_repair")&&view?.repair?.state!=="complete";
   const checked = draftPreview?.items[0]?.facts.shopifyConfirmation;
+  const previewBlock=useRef<HTMLDivElement>(null);
+  const resultBlock=useRef<HTMLDivElement>(null);
+  // After a status read the saved SKU rows arrive separately from the receipt.
+  const resultTarget=originalDraft&&validTarget?target?.id:undefined;
+  useEffect(()=>{
+    // Keep the composer and other messages undisturbed during background checks.
+    if(document.activeElement!==document.body&&!panel.current?.contains(document.activeElement))return;
+    const block=checked?previewBlock.current:resultBlock.current;
+    block?.scrollIntoView?.({block:"nearest"});
+  },[checked,originalDraft?.receiptId,resultTarget]);
 
   const hasResult = !!originalDraft || !!view?.channel || staged("publish");
   const draftAttempt=view?.draft?.shopifyAttemptStatus;
@@ -301,15 +497,45 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   });
   function refreshListing(){
     void run(async signal=>{
-      setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);await read(signal,uncertain);setRefresh(n=>n+1);
+      setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);
+      await read(signal,checkStage,!checkStage&&view&&needsDraftStatus(view)?view:undefined);
+      if(!signal.aborted)setRefresh(n=>n+1);
     });
   }
-  return <ResourceDialog title="核对商品刊登" closeLabel="返回原消息" onClose={onClose} locked={busy} className={styles.panel}>
-    <div className="grid grid-cols-1 gap-4 px-4 pb-4 [overflow-wrap:anywhere]">
+  const priceEditor=source&&view&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale&&(!view.rechecked||view.recheckedMainId)?<ShopifyDraftEditor
+    imagesAvailable={imagesAvailable&&!locked&&!view.rechecked} chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
+    rulesRevision={priceRulesRevision} requiredMainImageId={view.recheckedMainId}
+    priorTargetRevision={view.rechecked ? target?.revision : undefined}
+    reviewed={preparedSource===view.sourceId&&canSubmit&&!editingTarget&&!view.rechecked?intakeProduct?.reviewed:undefined}
+    takeApproval={()=>{
+      if(appliedOriginals.current||active.current||!canManage||!canSubmit||
+         (intakeProduct?.reviewed?.confirmation&&confirmedSource?.id!==view.sourceId))return false;
+      appliedOriginals.current=true;return true;
+    }}
+    onConfirmedTarget={async body=>{
+      if(!canSubmit||!canManage||!confirmedSource||confirmedSource.id!==view.sourceId||
+         body.sourceId!==view.sourceId||body.storeId!==confirmedSource.approval.storeId)return;
+      await run(signal=>save("target",body,signal,current=>planDraft(current,signal,true,confirmedSource.approval)));
+    }}
+    command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") return run(signal=>save("target",body,signal,
+      preparedSource===view.sourceId&&canSubmit?current=>planDraft(current,signal,true):undefined));}}} disabled={locked}
+  />:null;
+  const issue=error?<p role="alert" className="text-sm text-destructive">{error}</p>:null;
+  return <section ref={panel} tabIndex={-1} aria-label="核对商品刊登" className={styles.inline}>
+    <header className="flex flex-wrap items-center justify-between gap-1">
+      <h3 className="flex items-center gap-2 font-semibold"><Store size={17} aria-hidden/>Shopify 商品刊登</h3>
+      <div className="ml-auto flex flex-wrap items-center">
+        {!hasResult && (view || error) ? <Button variant="ghost" size="sm" disabled={busy} onClick={refreshListing}>查看最新状态</Button> : null}
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>
+          收起刊登<ChevronUp size={15} aria-hidden/>
+        </Button>
+      </div>
+    </header>
+    <div className="grid min-w-0 grid-cols-1 gap-3">
       {view!==undefined && !view?.stale && <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>}
+      {busy&&intakeProduct?.reviewed&&!checking&&!hasResult&&<p role="status">{staged("draft")?"正在提交并核对 Shopify 草稿…":"正在核对店铺和商品，准备草稿预览…"}</p>}
       {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":checkStage==="delivery_repair"?"加入系列":"发布"}结果，请勿重复提交。</p>:null}
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-      {!hasResult && (view || error) ? <Button variant="ghost" size="sm" disabled={busy} onClick={refreshListing}>查看最新状态</Button> : null}
+      {!editingTarget||!priceEditor?issue:null}
       {view===undefined&&!error?<p role="status">正在读取商品资料…</p>:null}
       {view===null&&canManage?<>
         <label className="grid gap-1">目标店铺
@@ -318,8 +544,16 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             {stores.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
           </Select>
         </label>
-        {intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
-          {storeId?<Button disabled={busy} onClick={()=>bind({itemId:intakeProduct.id,storeId})}>核对刚保存的商品</Button>:null}
+        {appliedTitle ? <>
+          <div className="grid gap-1">
+            <p className="text-sm text-muted-foreground">已采用的商品标题</p>
+            <p className="font-medium">{appliedTitle.title}</p>
+          </div>
+          <details className="text-sm text-muted-foreground"><summary>商品资料记录</summary>已采用的商品版本 {appliedTitle.version}</details>
+          <Button disabled={busy || !storeId} onClick={() => bind({storeId, itemId:appliedTitle.itemId,
+            taskId:appliedTitle.taskId, proposalId:appliedTitle.proposalId})}>使用此消息已采用的标题</Button>
+        </> : intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
+          {storeId&&staleIntake&&onCurrentVersion?<Button disabled={busy} onClick={()=>onCurrentVersion(intakeProduct.id,storeId)}>核对当前版本</Button>:storeId?<Button disabled={busy} onClick={()=>bind({itemId:intakeProduct.id,storeId})}>核对刚保存的商品</Button>:null}
         </>:<><CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={busy}
           isEligible={item=>item.source.kind==="own"} onSelect={setProduct} emptyMessage="还没有已保存的自有商品。"/>
         {product?<p>{product.title||"已选择自有商品"}</p>:null}
@@ -361,66 +595,72 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       </>:null}
       {view===null&&!canManage?<p>这条消息还没有可查的商品刊登。</p>:null}
       {view && selectedProduct ? <>
-        <dl className="grid gap-2 rounded border p-3 text-sm">
-          <div>
-            <dt>所选商品</dt>
-            <dd className="break-words font-medium">{selectedProduct.title || "已选商品"}</dd>
-          </div>
-          {storeName?<div><dt>目标店铺</dt><dd>{storeName}</dd></div>:null}
-        </dl>
-        <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">商品资料记录</summary><dl>
-          <div><dt>所选商品版本</dt><dd>{selectedProduct.boundVersion}</dd></div>
-          {selectedProduct.currentVersion && selectedProduct.currentVersion!==selectedProduct.boundVersion?
-            <div><dt>当前商品版本</dt><dd>{selectedProduct.currentVersion}</dd></div>:null}
-        </dl></details>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 p-3">
+          <dl className="min-w-0 space-y-1 text-sm">
+            <div><dt className="sr-only">所选商品</dt><dd className="break-words font-medium">{selectedProduct.title || "已选商品"}</dd></div>
+            {storeName?<div className="flex flex-wrap gap-x-2 text-muted-foreground"><dt>目标店铺</dt><dd>{storeName}</dd></div>:null}
+          </dl>
+          <Button type="button" size="sm" variant="ghost" aria-haspopup="dialog" disabled={busy} onClick={()=>setShowRecord(true)}>商品资料记录</Button>
+        </div>
+        {showRecord&&<ResourceDialog title="商品资料记录" closeLabel="返回原消息" className={styles.panel} onClose={()=>setShowRecord(false)}>
+          <dl className="grid gap-4 p-4 text-sm [overflow-wrap:anywhere]">
+            <div><dt>所选商品</dt><dd className="font-medium">{selectedProduct.title || "已选商品"}</dd></div>
+            {storeName&&<div><dt>目标店铺</dt><dd>{storeName}</dd></div>}
+            <div><dt>所选商品版本</dt><dd>{selectedProduct.boundVersion}</dd></div>
+            {selectedProduct.currentVersion && selectedProduct.currentVersion!==selectedProduct.boundVersion?
+              <div><dt>当前商品版本</dt><dd>{selectedProduct.currentVersion}</dd></div>:null}
+          </dl>
+        </ResourceDialog>}
         {!selectedProduct.currentVersion?
           <p role="status">暂时无法核对最新商品资料。请查看最新状态后再继续。</p>:
           view.stale?<p role="status">商品资料或店铺信息已变化，这条记录仅供查看。
             {canManage&&!hasResult&&!staged("draft")&&canPrepareInChat?
-              "返回原消息，点击「在对话中准备刊登」，选择店铺，再从自有商品库选回原商品。无需重新上传图片。":null}</p>:null}
+              "请在「商品刊登」中选择店铺，再从自有商品库选回原商品。无需重新上传图片。":null}</p>:null}
         {!view.stale&&!view.sourceId&&!staged("transfer")&&!staged("publish")&&!view.channel?
           <p role="status">请确认要刊登的商品。</p>:null}
-        {!view.sourceId&&canManage&&!staged("transfer")&&!staged("publish")&&!view.channel?<Button disabled={locked} onClick={()=>void run(async signal=>{
-          const item=await readCollectionItem(scope,view.itemId,signal);
-          const batch=await readCollectionBatch(scope,item.item.batchId,signal);
-          await save("transfer",{batchId:batch.id,expectedRevision:batch.revision,itemIds:[view.itemId]},signal);
-        })}>使用这件商品</Button>:null}
+        {!view.sourceId&&canManage&&!staged("transfer")&&!staged("publish")&&!view.channel?<Button disabled={locked} onClick={()=>void run(signal=>transfer(view,signal))}>使用这件商品</Button>:null}
         {!view.sourceId&&staged("transfer")?<p role="status">商品资料待核实。</p>:null}
-        {validTarget&&canManage&&!editingTarget&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?
-          <Button variant="outline" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
-        {source&&(!validTarget||editingTarget)&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?<ShopifyDraftEditor
-          chat scope={scope} source={source} storeId={view.storeId} storeName={storeName??"Shopify"} existing={validTarget?target:undefined}
-          rulesRevision={priceRulesRevision}
-          command={{busy,execute:(route,body)=>{if (route==="save-target"&&body&&typeof body==="object") void run(signal=>save("target",body,signal));}}} disabled={locked}
-        />:null}
+        {view.rechecked&&!view.stale&&!hasResult&&!view.planId&&!staged("target")&&canManage && !view.recheckedMainId ?
+          view.recheckedMain && source?.adopted ? <section className="space-y-3 rounded border p-3">
+            <h3 className="font-medium">将上版主图用于版本 {selectedProduct.boundVersion}</h3>
+            <Image src={view.recheckedMain.url} alt="上版已采用的主图" width={240} height={240} unoptimized className="h-auto rounded"/>
+            {source.adopted.description && <p className="whitespace-pre-wrap">{source.adopted.description}</p>}
+            <Button disabled={locked} onClick={()=>void run(async signal=>{
+              const value=await requestAIWorkbench({route:"message-listing-confirm-content-main",method:"POST",path:`${path}/confirm-content-main`,
+                scope,signal,body:{digest:view.recheckedMain!.digest}});
+              if (signal.aborted||!value.bound) return;
+              setView(value);
+              setRefresh(n=>n+1);
+            })}>确认将这张主图用于版本 {selectedProduct.boundVersion}</Button>
+          </section> : <p role="status">暂时无法核对上版主图。请查看最新状态后继续。</p> : null}
+        {validTarget&&canManage&&!view.planId&&!originalDraft&&!staged("target")&&!view.stale?
+          <Button variant="outline" aria-haspopup="dialog" disabled={locked} onClick={()=>setEditingTarget(true)}>编辑价格和图片</Button>:null}
+        {editingTarget&&priceEditor?<ResourceDialog title="编辑价格和图片" closeLabel="返回原消息" locked={busy} className={styles.panel} onClose={()=>setEditingTarget(false)}>
+          <div className="grid min-w-0 gap-3 p-4 [overflow-wrap:anywhere]">{issue}{priceEditor}</div>
+        </ResourceDialog>:priceEditor}
         {staged("target")&&!view.targetId?<p role="status">价格和图片保存结果待核实。</p>:null}
         {!editingTarget&&validTarget&&target&&view.preparationId&&view.sourceId&&!view.planId&&!originalDraft&&!staged("plan")&&canManage?
-          <Button disabled={locked||staged("target")&&!view.targetId} onClick={()=>void run(async signal=>{
-            const preparation=await readSupplyPreparation(scope,view.preparationId!,signal);
-            await save("plan",{preparationId:preparation.id,expectedRevision:preparation.revision,storeId:view.storeId,sourceIds:[view.sourceId],rule:"standard",publicationMode:"platform_draft"},signal);
-          })}>核对 Shopify 草稿资料</Button>:null}
+          <Button disabled={locked||staged("target")&&!view.targetId} onClick={()=>void run(signal=>planDraft(view,signal))}>核对 Shopify 草稿资料</Button>:null}
         {!view.planId&&staged("plan")?<p role="status">草稿准备结果待核实。</p>:null}
         {view.planId&&view.sourceId&&!staged("draft")&&!originalDraft&&canSubmit&&!draftPreview?
-          <Button disabled={locked} onClick={()=>void run(async signal=>{
-            const plan=await readUploadPlan(scope,view.planId!,signal);
-            const current=await previewUploadPlan(scope,plan.id,{expectedRevision:plan.revision,sourceIds:[view.sourceId!]},signal);
-            if (current.items.length!==1||current.items[0]?.step!=="upload"||!current.items[0]?.facts.shopifyConfirmation) throw new Error("unavailable draft");
-            setDraftPreview(current);
-          })}>预览草稿</Button>:null}
-        {checked&&draftPreview&&!staged("draft")?<div className="space-y-3 rounded border p-4">
+          <Button disabled={locked} onClick={()=>void run(signal=>previewDraft(view,signal))}>预览草稿</Button>:null}
+        {checked&&draftPreview&&!staged("draft")?<div ref={previewBlock} className="scroll-my-3 space-y-3 rounded-lg border p-3 sm:p-4">
           <p className="text-sm text-muted-foreground">确认后将在 {checked.shopDomain} 创建草稿，暂不发布到在线商店。</p>
           <ShopifyDraftDetails draft={checked}/>
+          <div className="flex flex-wrap gap-2">
           <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
             setDraftPreview(undefined);
+            creating.current=view;
             return save("draft",{planId:draftPreview.plan.id,expectedRevision:draftPreview.plan.revision,previewHash:draftPreview.hash,...(checked.initialInventoryHash?{initialInventoryHash:checked.initialInventoryHash}:{}),sourceIds:[view.sourceId]},signal);
           })}>{checked.initialInventory?"确认创建 Shopify 草稿并设置首次库存":"确认创建草稿"}</Button>
           <Button variant="outline" disabled={busy} onClick={()=>setDraftPreview(undefined)}>返回核对</Button>
+          </div>
         </div>:null}
         {view.draftCanContinue&&canSubmit?<Button disabled={locked}
           onClick={()=>void run(signal=>continueOriginal("draft",signal))}>继续保存原草稿</Button>:null}
         {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{draftAttempt==="not_sent"?"原草稿未发送。":draftAttempt==="failed_definitive"?"草稿创建失败，请核对商品资料。":draftAttempt==="cancelled"?"草稿创建已取消。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
-        {hasResult ? <ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
-          channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/> : null}
+        {hasResult ? <div ref={resultBlock} className="scroll-my-3"><ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
+          channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/></div> : null}
         {awaitingRepair&&!view.channel?<div role="status" className="space-y-2 rounded-xl border p-4 text-sm">
           {view.repair?.state==="stopped"?<p>加入系列的操作已停止，没有发布。请核对店铺权限和商品资料。</p>:<>
             <p>{view.repair?.state==="unobserved"?"尚未查到加入系列的回执。":"加入系列的结果仍待核实。"}请查询原操作，暂时无法发布。</p>
@@ -431,7 +671,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           </>}
         </div>:null}
         {view.repair?.state==="complete"&&!view.channel&&!channelPreview?<p role="status">已核实本次加入系列的结果。请重新核对配送，再确认发布。</p>:null}
-        {!awaitingRepair&&!uncertain&&originalDraft&&(originalDraft.shopifyInventory?.verified||!originalDraft.shopifyInventory&&!target?.shopify.initialInventory)&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<ShopifyDelivery {...deliveryChoice} initial={deliveryChoice.initial??view.repair?.destination} key={authorizationKey+originalDraft.receiptId+(view.repair?.state??"")}
+        {!awaitingRepair&&!uncertain&&originalDraft&&(!originalDraft.shopifyStatus||originalDraft.shopifyStatus.status==="DRAFT")&&(originalDraft.shopifyInventory?.verified||!originalDraft.shopifyInventory&&!target?.shopify.initialInventory)&&!channelPreview&&!staged("publish")&&!view.channel&&canSubmit?<ShopifyDelivery {...deliveryChoice} initial={deliveryChoice.initial??view.repair?.destination} key={authorizationKey+originalDraft.receiptId+(view.repair?.state??"")}
           messagePath={path} onRepair={input=>void run(signal=>save("delivery_repair",input,signal))} scope={scope} disabled={locked}
           draft={{sourceId:originalDraft.sourceId,storeId:originalDraft.storeId,receiptId:originalDraft.receiptId!}}
           onReady={delivery=>void run(async signal=>{
@@ -477,5 +717,5 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           })}>继续发布到在线商店</Button>:null}
       </>:null}
     </div>
-  </ResourceDialog>;
+  </section>;
 }

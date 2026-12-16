@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"slices"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -64,7 +65,7 @@ func (a *aiWorkbenchApplication) previewContentVerification(ctx context.Context,
 	}
 	request := original.request
 	selection := request.ContentSelection
-	current, capacity, err := a.agent.directContentRoute(ctx, c.Scope.OrganizationID)
+	current, capacity, err := a.agent.directContentRoute(ctx, c.Scope.OrganizationID, agentconfig.ContentPurpose(selection))
 	if err != nil || current != original.model.Profile || capacity != original.model.FrozenExecutionBudget.Capacity {
 		return nil
 	}

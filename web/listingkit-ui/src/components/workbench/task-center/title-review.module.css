@@ -34,3 +34,10 @@
 .actions { display:flex;flex-wrap:wrap;gap:12px;margin-top:16px; }
 .actions button { min-height: 44px; white-space: normal; height: auto; }
 @media (max-width: 767px) { .confirmation { padding: 20px; } }
+
+.changePreview {container:review-content / inline-size; min-width:0;}
+.pointRow { grid-column:1/-1; display:grid; grid-template-columns:subgrid; gap:8px 16px; }
+.pointRow>h4,.pointRow>p,.common {grid-column:1/-1;}
+.pointRow>h4 {font-weight:600;}
+.common, .pointRow>p {color:var(--muted-foreground); white-space:pre-wrap; overflow-wrap:anywhere;}
+.scopeSelect {display:block; margin-top:6px; border-radius:var(--radius); border:1px solid var(--border); background:var(--card); color:var(--foreground); padding:8px 10px; max-width:100%; font:inherit;}
