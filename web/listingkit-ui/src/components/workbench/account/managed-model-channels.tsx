@@ -21,13 +21,14 @@ type Props={
  memberId:string;
  testMemberId?:string;
  focusModelId?:string;
+ providerWorkspace?:boolean;
  blocked:boolean;
  onSaved:()=>Promise<unknown>;
  onCredentials:(channel:ManagedConnection,action:"set-key"|"disable")=>void;
  onSelect?:(channel:ManagedConnection,reference:{id:string;version:string})=>void;
 };
 
-export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,blocked,onSaved,onCredentials,onSelect}:Props){
+export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,providerWorkspace=false,blocked,onSaved,onCredentials,onSelect}:Props){
  const query=useQuery({
   queryKey:["model-services",scope,"managed-channels"],
   queryFn:({signal})=>modelRouteRequest(scope,"/managed-channels",managedChannels,{signal}),
@@ -54,7 +55,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
  const locked=blocked||busy||!pending.ready||!!intent||pending.error||query.isFetching||query.isError;
  const channels=query.data?.channels??[];
  const focused=channels.find(channel=>channel.models.some(model=>model.id===focusModelId));
- const selectedChannel=channels.find(channel=>channel.connectionId===(selected??focused?.connectionId));
+ const selectedChannel=channels.find(channel=>channel.connectionId===(selected??focused?.connectionId??(providerWorkspace?channels[0]?.connectionId:undefined)));
  useEffect(()=>{if(selectedChannel)detail.current?.focus()},[selectedChannel]);
 
  async function command(original:ManagedChannelPending,body?:string){
@@ -109,7 +110,8 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
  const queryTarget=query.data?.modelQueryTargets?.find(target=>target.connectionId===selectedChannel?.connectionId);
  return <>
   <Card className={styles.panel}>
-   {!selectedChannel?<><div className={styles.sectionHeader}>
+   <div className={providerWorkspace?styles.prototypePlatformGrid:undefined}>
+   {(!selectedChannel||providerWorkspace)&&<div className={providerWorkspace?styles.prototypePlatformList:undefined}><div className={styles.sectionHeader}>
     <h2>企业自助渠道</h2>
     {query.data?.canSave&&<Button ref={adding} disabled={locked} onClick={()=>open("create")}>添加渠道</Button>}
    </div>
@@ -117,15 +119,16 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     {!channels.length&&<p>暂无企业自助渠道。</p>}
     {!query.data.canSave&&<p>当前无法保存渠道，请核对权限或联系维护人员。</p>}
     {channels.map(channel=><div className={styles.history} key={channel.connectionId}>
-     <Button variant="outline" onClick={()=>setSelected(channel.connectionId)}>{channel.registration?.name}</Button>
+     <Button variant="outline" aria-pressed={providerWorkspace?channel.connectionId===selectedChannel?.connectionId:undefined} onClick={()=>setSelected(channel.connectionId)}>{channel.registration?.name}</Button>
      <p>{channel.baseUrl} · {!channel.enabled?"已停用":channel.keyPresent?"Key 已保存":"尚未保存 Key"} · {isProductImageChannel(channel.registration?.template)?"商品图片":channel.models.length?"已关联文本模型":"尚未关联模型"}</p>
     </div>)}
-   </>}</>:<>
+   </>}</div>}
+   {selectedChannel&&<div className={providerWorkspace?styles.providerDetail:undefined}>
     <h2 ref={detail} tabIndex={-1}>{selectedChannel.registration?.name}</h2>
     <p>{names[selectedChannel.registration!.template]} · {selectedChannel.baseUrl}</p>
     <p>{selectedChannel.enabled?"Key 已保存":"已停用"}{selectedChannel.account!=="default"?" · "+selectedChannel.account:""}</p>
     <div className={styles.actions}>
-     <Button variant="outline" onClick={()=>{setSelected("");requestAnimationFrame(()=>adding.current?.focus())}}>返回渠道列表</Button>
+     {!providerWorkspace&&<Button variant="outline" onClick={()=>{setSelected("");requestAnimationFrame(()=>adding.current?.focus())}}>返回渠道列表</Button>}
      {query.data?.canRename&&<Button variant="outline" disabled={locked} onClick={()=>open("name",selectedChannel)}>更改名称</Button>}
      {query.data?.canSave&&<>
       <Button variant="outline" disabled={locked} onClick={()=>onCredentials(selectedChannel,"set-key")}>{selectedChannel.enabled?"轮换 Key":"重新录入 Key"}</Button>
@@ -165,7 +168,8 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
      queryTarget&&testMemberId?<ChannelModelQuery key={JSON.stringify([selectedChannel.connectionId,selectedChannel.revision,queryTarget.reference])}
       scope={scope} connectionId={selectedChannel.connectionId} disabled={locked||!selectedChannel.enabled}
       input={{expectedMemberId:testMemberId,expectedRevision:selectedChannel.revision,reference:queryTarget.reference}}/>:<p>尚未检查模型资料。</p>}
-   </>}
+   </div>}
+   </div>
    {failure&&<p role="alert">{failure}</p>}
    {message&&<p role="status">{message}</p>}
    {intent&&<div><p>保存结果待核实。原请求编号 {intent.key}</p>

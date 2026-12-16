@@ -882,3 +882,28 @@ it.each([true,false])("stops after a lost receipt and recovers the original key 
  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(committed?2:3);
  expect(keys).toHaveLength(2);client.clear();
 });
+
+it("filters and searches the dedicated purpose workspace without changing configuration",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const fetch=vi.fn(async(_url:string,_init:RequestInit={})=>Response.json({
+  organizationId:scope.organizationId,view:{revision:"r1",rows:[
+   {purpose:"product.content.combined",category:"text",current:a,default:b,specified:true},
+   {purpose:"product.content.title",category:"text",current:b,default:b,specified:false},
+  ],options:[]},
+ }));
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const combined=await screen.findByRole("button",{name:/^设置组合/});
+ expect(combined).toBeVisible();
+ await user.click(screen.getByRole("button",{name:/^单独指定 1$/}));
+ expect(screen.getByRole("button",{name:/^单独指定 1$/})).toHaveAttribute("aria-pressed","true");
+ expect(combined).toBeVisible();
+ const search=screen.getByRole("searchbox");
+ await user.type(search,"no-such-model");
+ expect(screen.queryByRole("button",{name:/^设置组合/})).toBeNull();
+ expect(screen.getByRole("status")).toHaveTextContent(/未找到/);
+ await user.clear(search);
+ expect(screen.getByRole("button",{name:/^设置组合/})).toBeVisible();
+ expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
+ client.clear();
+});

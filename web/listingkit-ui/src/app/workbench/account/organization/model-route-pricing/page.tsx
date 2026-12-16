@@ -7,5 +7,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const query = await searchParams;
   if (query.setup === "product-images") redirect(platformProductImagesPath);
   const user = await requireAccountUserId(modelServicesPath);
-  return <ModelRoutePricingPage expectedUserId={user} navigation={readModelServicesNavigation(query)} />;
+  const section = query.view === "purposes" || query.view === "providers" || query.view === "provider-models" || query.view === "history" || query.view === "text" || query.view === "images" || query.view === "search" ? query.view : undefined;
+  return <ModelRoutePricingPage expectedUserId={user} navigation={readModelServicesNavigation(query)} enterpriseSection={section} />;
 }

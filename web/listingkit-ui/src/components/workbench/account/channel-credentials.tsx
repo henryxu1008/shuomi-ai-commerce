@@ -28,6 +28,7 @@ type ChannelSettingsProps = {
  onSaved?:()=>Promise<void>;
  manageChannelsMemberId?:string;
  canManageKeys?:boolean;
+ providerWorkspace?:boolean;
  onSelectModel?:(channel:ManagedConnection,reference:{id:string;version:string})=>void;
 };
 
@@ -35,7 +36,7 @@ export function ChannelCredentialsManager(props:ChannelSettingsProps){
  return <ChannelCredentialsContent key={JSON.stringify([props.scope,props.testMemberId,props.focusModel?.reference])} {...props}/>;
 }
 
-function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false,unconfirmed=false,onSaved,manageChannelsMemberId,canManageKeys=true,onSelectModel}:ChannelSettingsProps){
+function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false,unconfirmed=false,onSaved,manageChannelsMemberId,canManageKeys=true,providerWorkspace=false,onSelectModel}:ChannelSettingsProps){
  const query=useQuery({queryKey:["model-services",scope,"connections"],queryFn:async({signal})=>{const value=await modelRouteRequest(scope,"/connections",credentialConnections,{signal});if(value.organizationId!==scope.organizationId)throw new ModelRouteError("ORGANIZATION_CONTEXT_CHANGED");return value},enabled:!unconfirmed&&canManageKeys,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["model-route-pricing","credentials","v1"],credentialPending,{storage:"session",maxLength:2048});
  const [dialog,setDialog]=useState<{connection:ManagedConnection;action:"set-key"|"disable"}|null>(null);
@@ -88,9 +89,9 @@ function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false
  }
  return <>
   {manageChannelsMemberId&&!unconfirmed&&<ManagedModelChannels scope={scope} memberId={manageChannelsMemberId} testMemberId={testMemberId}
-   focusModelId={focusModel?.reference.id} blocked={locked||!!dialog} onSelect={onSelectModel} onSaved={()=>onSaved?onSaved():query.refetch()}
+   providerWorkspace={providerWorkspace} focusModelId={focusModel?.reference.id} blocked={locked||!!dialog} onSelect={onSelectModel} onSaved={()=>onSaved?onSaved():query.refetch()}
    onCredentials={(connection,action)=>{if(canManageKeys&&query.data?.canManage)setDialog({connection,action})}} />}
-  {!unconfirmed&&canManageKeys&&<Card className={styles.panel}><h2 ref={heading} tabIndex={-1}>渠道凭据</h2><p>一份渠道 Key 可供下面列出的多个模型共用。保存时不会调用模型或扣点。</p>
+  {!unconfirmed&&canManageKeys&&!providerWorkspace&&<Card className={styles.panel}><h2 ref={heading} tabIndex={-1}>渠道凭据</h2><p>一份渠道 Key 可供下面列出的多个模型共用。保存时不会调用模型或扣点。</p>
    {query.isPending?<p>正在读取渠道连接…</p>:query.isError?<p role="alert">渠道连接读取失败，暂不可保存。</p>:<>
     {!query.data.canManage?<p>当前仅可查看连接状态。如需录入或更新 Key，请联系系统维护人员。</p>:null}
     {focusModel&&query.data.connections.length>0&&!targetId&&<p>暂时无法定位到单个渠道，请从以下连接中核对。</p>}

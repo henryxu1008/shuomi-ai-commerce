@@ -4,10 +4,10 @@ import { requireAccountUserId } from "@/lib/server/account-page-auth";
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams;
-  const section = query.setup === "product-images" ? "images" : query.section === "multimodal" || query.section === "search" || query.section === "prices" ? query.section : undefined;
+  const section = query.setup === "product-images" ? "images" : query.section === "multimodal" || query.section === "search" || query.section === "prices" || query.section === "providers" ? query.section : undefined;
   const returnTo = section === "images" ? platformProductImagesPath : section === "multimodal" ? platformMultimodalModelsPath
     : section === "search" ? platformSearchServicesPath
-    : section === "prices" ? platformModelPricesPath : platformModelServicesPath;
+    : section === "prices" ? platformModelPricesPath : section==="providers"?platformModelServicesPath+"?section=providers":platformModelServicesPath;
   const user = await requireAccountUserId(returnTo);
   return <ModelRoutePricingPage expectedUserId={user} surface="platform" platformSection={section} />;
 }

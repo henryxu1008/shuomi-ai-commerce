@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import Link from "next/link";
+import { PencilLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { modelChannelLabel, type ModelOption, type routeCurrent } from "@/lib/contracts/model-route-pricing";
@@ -25,6 +26,7 @@ type Props = {
   onSelectModel: (category: ModelServiceCategory) => void;
   onCredentials: (model: ModelOption) => void;
   onRefresh: () => void;
+  compact?: boolean;
 };
 
 function modelStatus(model: ModelOption | undefined, status: Props["current"], checking: boolean) {
@@ -48,13 +50,21 @@ const chatLabels: Record<ChatStatus, string> = {
   UNAVAILABLE: "Chat 规划暂不可用",
 };
 
-export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh }: Props) {
+export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false }: Props) {
   const rows = categoryOrder.map(category => {
     const model = current?.preview?.models.find(option => option.category === category);
     const qualification = modelStatus(model, current, checking);
     const ready = qualification === "模型配置符合条件";
     return { category, model, qualification, ready };
-  }).sort((first, second) => Number(first.ready) - Number(second.ready));
+  });
+  if(compact)return <div className={styles.prototypeDefaults}>{rows.map(({category,model,qualification})=>
+    <button className={styles.prototypeDefaultCard} type="button" key={category} aria-label={"修改"+labels[category]} disabled={disabled||checking}
+     onClick={()=>model?.reason==="CREDENTIAL_NOT_ADMITTED"&&credentials?onCredentials(model):onSelectModel(category)}>
+     <span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"图片生成"}<PencilLine size={15} aria-hidden="true"/></span>
+     <strong>{model&&model.model!=="UNKNOWN"?model.model:qualification}</strong>
+     {model&&<small>{modelChannelLabel(model.channel,model.channelName)+(model.ready?(model.billingMode==="usage_only"?" · 企业自付":model.source==="platform"||model.billingMode==="platform_points"?" · 硕米 AI 点数":""):" · "+qualification)}</small>}
+    </button>)}</div>;
+  rows.sort((first, second) => Number(first.ready) - Number(second.ready));
 
   return <Card className={styles.panel}>
     <div className={styles.sectionHeader}>
