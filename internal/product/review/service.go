@@ -265,7 +265,7 @@ func (s *Service) Get(ctx context.Context, id string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	if err := s.authorizeWorkbench(ctx, r.Execution); err != nil {
+	if err := s.authorizeCopy(ctx, r.Execution, r.Restoration); err != nil {
 		return View{}, err
 	}
 	return r.View(), nil
@@ -412,7 +412,7 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 	}
 	if v, found, e := s.store.Preflight(ctx, op); e != nil || found {
 		if e == nil {
-			e = s.authorizeWorkbench(ctx, v.Execution)
+			e = s.authorizeCopy(ctx, v.Execution, v.Restoration)
 		}
 		if e != nil {
 			return View{}, e
@@ -425,8 +425,8 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 		if err != nil {
 			return View{}, err
 		}
-		if before.Execution != nil {
-			copy := *before.Execution
+		if origin := accessExecution(before.Execution, before.Restoration); origin != nil {
+			copy := *origin
 			gated = &copy
 		}
 		release, err := s.acquireExecutionGate(ctx, gated)
@@ -438,7 +438,7 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 	return s.store.Run(ctx, op, func(tx Tx) (View, error) {
 		if v, found, e := tx.Replay(); e != nil || found {
 			if e == nil {
-				e = s.authorizeWorkbench(ctx, v.Execution)
+				e = s.authorizeCopy(ctx, v.Execution, v.Restoration)
 			}
 			if e != nil {
 				return View{}, e
@@ -449,22 +449,38 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 		if e != nil {
 			return View{}, e
 		}
-		if err := s.authorizeWorkbench(ctx, r.Execution); err != nil {
+		if err := s.authorizeCopy(ctx, r.Execution, r.Restoration); err != nil {
 			return View{}, err
 		}
-		if s.executionGate != nil && !sameExecution(gated, r.Execution) {
+		origin, inputs, e := s.restoredOrigin(ctx, tx, r, sourceRead)
+		if e != nil {
+			return View{}, e
+		}
+		if s.executionGate != nil && !sameExecution(gated, origin.Execution) {
 			return View{}, ErrConflict
 		}
-		if r.Execution != nil && !r.Execution.SkillVersionRef.Absent() && s.executionGate == nil {
+		if origin.Execution != nil && !origin.Execution.SkillVersionRef.Absent() && s.executionGate == nil {
 			return View{}, ErrUnavailable
 		}
-		if r.Execution != nil || s.executionPolicy != nil {
-			proof, e := s.resolveRecordExecutionPolicy(ctx, r)
+		if origin.Execution != nil || s.executionPolicy != nil {
+			proof, e := s.resolveRecordExecutionPolicy(ctx, origin)
 			if e != nil {
+				return View{}, e
+			}
+			if e = s.checkCopyPolicies(ctx, proof, inputs); e != nil {
 				return View{}, e
 			}
 			if proof.Mode == agent.ModeReadOnly {
 				return View{}, ErrForbidden
+			}
+		}
+		// Applying a combined proposal also invalidates the pending point it used.
+		point := r.Execution != nil && r.Execution.Binding.ContextKind == "own_product" &&
+			r.Execution.WorkbenchContextRef.Valid() && r.Execution.SkillVersionRef.Absent() &&
+			r.Execution.ContentSelection.SellingPointPosition > 0
+		if sourceRead && (r.Restoration != nil || point) {
+			if err := checkPointHead(ctx, tx, r.Org, r.Input, r.BasePublicationID); err != nil {
+				return View{}, err
 			}
 		}
 		if e = mutate(ctx, tx, &r, a); e != nil {

@@ -19,8 +19,34 @@ import (
 )
 
 func TestPlainReplyClosedAnswer(t *testing.T) {
+	var format struct {
+		JSONSchema struct {
+			Schema struct {
+				Properties map[string]struct{ Enum []string }
+			}
+		} `json:"json_schema"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(aicapability.PlainReplyFormat), &format))
+	hints := format.JSONSchema.Schema.Properties["revisionHint"].Enum
+	require.ElementsMatch(t, append(aiworkbench.PlainRevisionHints(), "none"), hints)
+	for _, hint := range []string{"previous", "continue", "previous-point-1", "previous-point-10", "previous-title", "previous-description", "previous-sellingPoints"} {
+		require.Contains(t, hints, hint)
+	}
+	for _, hint := range hints {
+		terminal, err := parsePlainAnswer(`{"answer":"ok","listingRequest":false,"revisionHint":"` + hint + `"}`)
+		require.NoError(t, err, hint)
+		if hint == "none" {
+			require.Empty(t, terminal.RevisionHint)
+		} else {
+			require.Equal(t, hint, terminal.RevisionHint)
+		}
+	}
+	for _, bad := range []string{`"previous-point-0"`, `"previous-point-11"`, `"undo"`, `"point-0"`, `"point-11"`, `"taskId"`, `"none","revisionHint":"point-1"`, `"point-2","action":"publish"`, `""`, `null`, `2`} {
+		_, err := parsePlainAnswer(`{"answer":"ok","listingRequest":false,"revisionHint":` + bad + `}`)
+		require.Error(t, err, bad)
+	}
 	for _, bad := range []string{
-		`{"answer":"missing"}`, `{"answer":"","listingRequest":true}`, `{"answer":"ok","listingRequest":"true"}`, `{"answer":"ok","listingRequest":null}`,
+		`{"answer":"ok","listingRequest":false}`, `{"answer":"ok","listingRequest":true,"revisionHint":"title"}`, `{"answer":"missing"}`, `{"answer":"","listingRequest":true}`, `{"answer":"ok","listingRequest":"true"}`, `{"answer":"ok","listingRequest":null}`,
 		`{"answer":"ok","listingRequest":true,"listingRequest":false}`, `{"answer":"ok","listingRequest":true,"action":"publish"}`,
 	} {
 		_, err := parsePlainAnswer(bad)
@@ -44,7 +70,15 @@ func TestPlainReplyHTTP(t *testing.T) {
 				require.Equal(t, "system", body.Messages[0].Role)
 				require.Equal(t, plainReplySystem, body.Messages[0].Content)
 				require.Equal(t, "user", body.Messages[1].Role)
-				require.Contains(t, string(body.Format), "json_schema")
+				require.JSONEq(t, aicapability.PlainReplyFormat, string(body.Format))
+				require.Contains(t, string(body.Format), "revisionHint")
+				if n >= 3 {
+					require.Equal(t, "第二条写得更自然一点", body.Messages[5].Content)
+					if n == 4 {
+						require.Equal(t, "请先核对修改范围", body.Messages[6].Content)
+						require.Equal(t, "把第一条换回来", body.Messages[7].Content)
+					}
+				}
 				require.Equal(t, "hello", body.Messages[1].Content)
 				if n == 2 {
 					require.Equal(t, "assistant", body.Messages[2].Role)
@@ -55,9 +89,15 @@ func TestPlainReplyHTTP(t *testing.T) {
 				require.Empty(t, body.Tools)
 				res := httptest.NewRecorder()
 				res.Header().Set("Content-Type", "application/json")
-				out := `{"id":"fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"index":0,"message":{"role":"assistant","content":"{\"answer\":\"Hello there!\",\"listingRequest\":false}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`
+				out := `{"id":"fixture","model":"gpt-5.4-mini-2026-03-17","choices":[{"index":0,"message":{"role":"assistant","content":"{\"answer\":\"Hello there!\",\"listingRequest\":false,\"revisionHint\":\"none\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`
 				if n == 2 {
 					out = strings.ReplaceAll(out, "false", "true")
+				}
+				if n == 3 {
+					out = strings.ReplaceAll(strings.ReplaceAll(out, "Hello there!", "请先核对修改范围"), "none", "point-2")
+				}
+				if n == 4 {
+					out = strings.ReplaceAll(out, "none", "previous-point-1")
 				}
 				res.WriteString(out)
 				return res.Result(), nil
@@ -157,6 +197,38 @@ func TestPlainReplyHTTP(t *testing.T) {
 			for i, m := range hints.Messages {
 				require.Equal(t, i == 2, m.ListingSuggested)
 			}
+			app.messageListings = nil
+			third := uuid.NewString()
+			const revise = `{"plainReply":"chat-plain-reply-v2","content":"第二条写得更自然一点"}`
+			result := call("POST", path+"/messages", third, revise, 200)
+			require.Contains(t, string(result), `"state":"COMPLETE"`)
+			require.JSONEq(t, string(result), string(call("GET", path+"/plain-replies/"+third, "", "", 200)))
+			require.JSONEq(t, string(result), string(call("POST", path+"/messages", third, revise, 200)))
+			require.EqualValues(t, 3, calls.Load())
+			var page struct {
+				Messages []struct {
+					RevisionHint, Content, Author string
+					OrdinaryReply                 bool
+				}
+				Proposals []json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(call("GET", path, "", "", 200), &page))
+			require.Empty(t, page.Proposals)
+			require.Len(t, page.Messages, 6)
+			for i, m := range page.Messages {
+				require.Equal(t, i%2 == 1, m.OrdinaryReply)
+				if i == 4 {
+					require.Equal(t, "USER", m.Author)
+					require.Equal(t, "第二条写得更自然一点", m.Content)
+					require.Equal(t, "point-2", m.RevisionHint)
+				} else {
+					require.Empty(t, m.RevisionHint)
+				}
+			}
+			require.Contains(t, string(call("POST", path+"/messages", uuid.NewString(), `{"plainReply":"chat-plain-reply-v2","content":"把第一条换回来"}`, 200)), `"state":"COMPLETE"`)
+			require.Contains(t, string(call("GET", path, "", "", 200)), `"revisionHint":"previous-point-1"`)
+			require.EqualValues(t, 4, calls.Load())
+			require.Zero(t, plans.Load())
 
 		},
 	})

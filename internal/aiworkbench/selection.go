@@ -51,7 +51,21 @@ func (w WorkScope) DirectSelection() (reviewproposal.ContentSelection, bool) {
 	}
 	parameters := s.Parameters
 	parameters.SellingPointsCount = w.RequestedSellingPointsCount
+	parameters.SellingPointPosition = w.RequestedSellingPointPosition
 	return parameters, parameters.ReadyForDirectGeneration()
+}
+
+// DirectCopySelection limits revisions to one explicit field set, including
+// the requested quantity that is deliberately absent from TaskSelection.
+func (w WorkScope) DirectCopySelection(scope BusinessScope) bool {
+	selection, ok := w.DirectSelection()
+	return ok && w.TaskSelection.Subject.Kind == "own_product" && scope.Kind == "general" && !scope.TrialQuoteOnly &&
+		(w.StoreChoice == nil || w.StoreChoice.Kind == "none") && w.PlainReply == "" &&
+		(selection.SellingPointsOnly() || len(selection.Fields()) > 1)
+}
+
+func (c PlanningCommand) HasDirectCopyHistory() bool {
+	return c.FrozenScope != nil && c.FrozenScope.DirectCopyHistoryV1 != ""
 }
 
 // DirectContentAccepted proves that this is the completed, server-frozen
@@ -69,10 +83,16 @@ func (c PlanningCommand) DirectContentAccepted() bool {
 }
 
 func (c PlanningCommand) validDirectHistory() bool {
-	if c.FrozenScope == nil {
+	if c.FrozenScope == nil || c.FrozenScope.HasOwnFieldHistory() {
 		return false
 	}
 	start := c.WorkScope.HistoryStartSequence
+	if c.HasDirectCopyHistory() {
+		f := c.FrozenScope
+		return c.WorkScope.DirectContentVersion == DirectContentVersion && c.WorkScope.DirectCopySelection(f.Scope) &&
+			f.StoreChoice.Matches(c.WorkScope.StoreChoice) && f.TitleHistoryDigest == "" && len(f.DirectCopyHistoryV1) == 64 &&
+			start > 0 && start <= c.SourceSequence && (c.SourceSequence-start)%2 == 0 && c.SourceSequence-start < 50
+	}
 	switch c.WorkScope.DirectContentVersion {
 	case DirectContentVersion:
 		return start == c.SourceSequence && c.FrozenScope.TitleHistoryDigest == ""
@@ -103,6 +123,65 @@ func (m MessageInput) WantsDirectContent() bool {
 	return m.PrepareProductContent || m.RequestedSellingPointsCount != nil
 }
 
+// PlannedOwnTitle is the ordinary saved-product title action, without extra
+// resources. It cannot grant a model route or turn a plan into a direct request.
+func (m MessageInput) PlannedOwnTitle(scope *BusinessScope) bool {
+	return !m.WantsDirectContent() && !m.UseRecentProjectHistory && m.RecentProductHistory == nil &&
+		m.TaskSelection != nil && m.TaskSelection.Parameters.TitleOnly() && m.WorkScope().plannedOwnField(scope)
+}
+
+// OwnDescriptionSelection is a candidate only. Admission selects the actual
+// route, including native sends that use this same request shape.
+func (m MessageInput) OwnDescriptionSelection(scope *BusinessScope) bool {
+	return !m.WantsDirectContent() && !m.UseRecentProjectHistory && m.TaskSelection != nil &&
+		m.TaskSelection.Parameters.DescriptionOnly() && m.WorkScope().plannedOwnField(scope)
+}
+
+func (w WorkScope) plannedOwnField(scope *BusinessScope) bool {
+	s := w.TaskSelection
+	return scope != nil && scope.Kind == "general" && !scope.TrialQuoteOnly &&
+		w.DirectContentVersion == "" && w.PlainReply == "" && w.RequestedSellingPointsCount == 0 && w.RequestedSellingPointPosition == 0 && w.RevisionTaskID == "" &&
+		s != nil && s.Valid() && s.Subject.Kind == "own_product" && s.Parameters.TargetLanguage == "en-US" &&
+		!w.ShortDescriptionPilot && w.OperationID == "" && w.TargetPlatform == "" && len(w.ChatImages) == 0 &&
+		w.TextSkill == nil && w.TemplateID == "" && w.TemplateRevision == "" && w.KnowledgeBaseID == "" &&
+		(w.StoreChoice == nil || w.StoreChoice.Kind == "none")
+}
+
+func (f *FrozenScope) HasOwnFieldHistory() bool {
+	return f != nil && (f.OwnTitleHistoryV1 != "" || f.OwnDescriptionHistoryV1 != "")
+}
+
+// OwnFieldDigest only accepts a single seal matching the selected field.
+func (f *FrozenScope) OwnFieldDigest(s *TaskSelection) string {
+	if f == nil || s == nil || f.TitleHistoryDigest != "" || f.DirectCopyHistoryV1 != "" {
+		return ""
+	}
+	switch {
+	case s.Parameters.TitleOnly() && f.OwnDescriptionHistoryV1 == "":
+		return f.OwnTitleHistoryV1
+	case s.Parameters.DescriptionOnly() && f.OwnTitleHistoryV1 == "":
+		return f.OwnDescriptionHistoryV1
+	default:
+		return ""
+	}
+}
+
+// PlannedOwnTitle gates title-specific consumers such as task resumption.
+func (c PlanningCommand) PlannedOwnTitle() bool {
+	return c.FrozenScope != nil && c.FrozenScope.OwnTitleHistoryV1 != "" && c.PlannedOwnField()
+}
+
+// This proof also applies while the current planner is waiting for its first
+// reply. Completed predecessor replies are checked separately in the store.
+func (c PlanningCommand) PlannedOwnField() bool {
+	f, w := c.FrozenScope, c.WorkScope
+	return len(f.OwnFieldDigest(w.TaskSelection)) == 64 && w.plannedOwnField(&f.Scope) &&
+		w.ProductTaskContext && f.StoreChoice.Matches(w.StoreChoice) &&
+		c.Operation == "chat_message_plan" && c.PlannerInvocationID != "" && !c.ScopeRef().Absent() &&
+		w.HistoryStartSequence > 0 && w.HistoryStartSequence <= c.SourceSequence &&
+		(c.SourceSequence-w.HistoryStartSequence)%2 == 0 && c.SourceSequence-w.HistoryStartSequence < 50
+}
+
 // NativeTitleRequest identifies the plain page request for an explicitly
 // selected acquisition title. Route and permissions are chosen by the server.
 func (m MessageInput) NativeTitleRequest() bool {
@@ -124,7 +203,7 @@ func (m MessageInput) NativeDescriptionRequest() bool {
 }
 
 func (w WorkScope) OnlyPlainReply() bool {
-	return w.PlainReply == PlainReplyVersion && w.DirectContentVersion == "" && w.RequestedSellingPointsCount == 0 &&
+	return w.PlainReply == PlainReplyVersion && w.DirectContentVersion == "" && w.RequestedSellingPointsCount == 0 && w.RequestedSellingPointPosition == 0 && w.RevisionTaskID == "" &&
 		!w.ProductTaskContext && w.HistoryStartSequence == 0 && !w.ShortDescriptionPilot && w.ChatImages == nil &&
 		w.TextSkill == nil && w.OperationID == "" && w.TargetPlatform == "" && w.TaskSelection == nil && w.TemplateID == "" &&
 		w.TemplateRevision == "" && w.KnowledgeBaseID == "" && w.StoreChoice == nil
@@ -152,6 +231,17 @@ func (c PlanningCommand) PlainReplyCommand() bool {
 }
 
 func (m MessageInput) ValidSelection() bool {
+	if m.RevisionTaskID != "" {
+		id, err := uuid.Parse(m.RevisionTaskID)
+		if err != nil || id.String() != m.RevisionTaskID || !m.WantsDirectContent() || m.PlainReply != "" || m.StoreChoice != nil && m.StoreChoice.Kind != "none" {
+			return false
+		}
+	} else if m.RequestedSellingPointPosition != nil {
+		return false
+	}
+	if m.RequestedSellingPointPosition != nil && (*m.RequestedSellingPointPosition <= 0 || m.RequestedSellingPointsCount == nil || m.PrepareProductContent || m.PlainReply != "" || m.StoreChoice != nil && m.StoreChoice.Kind != "none") {
+		return false
+	}
 	if m.PlainReply != "" {
 		return m.WorkScope().OnlyPlainReply() && m.RequestedSellingPointsCount == nil && !m.PrepareProductContent && m.BudgetVersion == "" &&
 			m.RecentProductHistory == nil && !m.UseRecentProjectHistory && strings.TrimSpace(m.Content) != ""

@@ -417,8 +417,13 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 	}
 	nativeTitle := formalTitle || p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
-	nativeDescription := (p.agent.config.nativeDescription != nil || p.agent.platformTextDescriptionSelected(scope.OrganizationID)) && input.NativeDescriptionRequest() && !projectStep &&
+	nativeDescriptionRoute := p.agent.nativeDescriptionSelected(scope.OrganizationID) && !projectStep &&
 		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
+	nativeDescription := nativeDescriptionRoute && input.NativeDescriptionRequest()
+	ownDescription := !projectStep && einoplanner.IsGeneralScopeWithoutStore(frozen) && input.OwnDescriptionSelection(&frozen.Scope)
+	if ownDescription && nativeDescriptionRoute && input.RecentProductHistory != nil {
+		return nil, aiworkbench.ErrProposalStale
+	}
 	if !nativeTitle && !nativeDescription && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
 	}
@@ -675,7 +680,8 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		productContext = projectWorkbenchProduct(product, routeInput.ChatGeneralProductFacts || sharedSellingPoints ||
 			profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work))
 	}
-	productTaskContext := sharedSellingPoints || profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work)
+	ownTitle := frozen != nil && input.PlannedOwnTitle(&frozen.Scope) && einoplanner.IsGeneralScopeWithoutStore(frozen)
+	productTaskContext := ownTitle || ownDescription || sharedSellingPoints || profile.UsesProductPlanning() && einoplanner.UsesGeneralProductFacts(frozen, work)
 	if input.RecentProductHistory != nil && !productTaskContext {
 		return nil, aiworkbench.ErrProposalStale
 	}
@@ -752,7 +758,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		}
 		return err
 	}
-	return func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
+	prepare := func(history []aiworkbench.Message, invocationID string) (aiworkbench.PreparedPlan, error) {
 		if input.ShortDescriptionPilot && !firstDescriptionPilotMessage(history, conversation) {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrInvalid
 		}
@@ -761,12 +767,22 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			TemplateID: input.TemplateID, TemplateRevision: input.TemplateRevision, KnowledgeBaseID: input.KnowledgeBaseID,
 			History: history, Profile: profile, Budget: dynamicBudget, TaskBudget: taskBudget, FrozenScope: frozen, ProductContext: productContext,
 			RequireFullHistory: productTaskContext}
+		var start uint64
+		if ownTitle || ownDescription {
+			if len(history) == 0 {
+				return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
+			}
+			request = request.WithOwnFieldHistory(history)
+			start = request.HistoryStartSequence
+		}
 		prepared, err := einoplanner.Prepare(request)
 		if err == nil && productTaskContext {
 			err = checkGeneration(history)
 		}
-		var start uint64
-		if productTaskContext && (input.RecentProductHistory != nil || errors.Is(err, aicapability.ErrTextInputLimit)) {
+		if ownDescription && input.RecentProductHistory != nil && !errors.Is(err, aicapability.ErrTextInputLimit) {
+			return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
+		}
+		if productTaskContext && !ownTitle && (input.RecentProductHistory != nil || errors.Is(err, aicapability.ErrTextInputLimit)) {
 			recent, first, recentErr := einoplanner.PrepareRecentProductHistory(request, checkGeneration)
 			if recentErr != nil {
 				return aiworkbench.PreparedPlan{}, recentErr
@@ -778,6 +794,9 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			}
 			if *input.RecentProductHistory != window {
 				return aiworkbench.PreparedPlan{}, aiworkbench.ErrProposalStale
+			}
+			if ownDescription {
+				request = request.WithOwnFieldHistory(history[first-history[0].Sequence:])
 			}
 			prepared, start, err = recent, first, nil
 		}
@@ -807,8 +826,14 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrUnavailable
 		}
 		return aiworkbench.PreparedPlan{HistoryStartSequence: start, ProductTaskContext: productTaskContext, MemberID: identity.EffectiveMemberID, InputHash: prepared.Quote.InputHash,
-			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: frozen}, nil
-	}, nil
+			ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound), FrozenScope: request.FrozenScope}, nil
+	}
+	if ownDescription {
+		return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
+			return aiworkbench.PreparedPlan{MemberID: identity.EffectiveMemberID, PrepareOwnDescription: prepare}, nil
+		}, nil
+	}
+	return prepare, nil
 }
 
 func sameWorkbenchTextRoute(planning, execution aicapability.ModelProfile) bool {
@@ -1449,6 +1474,14 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 		if err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
+		if command.FrozenScope.HasOwnFieldHistory() {
+			if !command.PlannedOwnField() || command.ScopeRef() != p.WorkbenchContextRef || command.ProposalID != p.ID {
+				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
+			}
+			if _, err := x.workbench.contentWorkbenchModelInput(ctx, command); err != nil {
+				return aiworkbench.PreparedTask{}, err
+			}
+		}
 		if command.DirectContentAccepted() {
 			field, err := x.workbench.store.ClaimedListingCopyProposal(ctx, p.Scope, p.WorkbenchContextRef, p.ID, p.Digest, key)
 			if err != nil {
@@ -1460,7 +1493,7 @@ func (x workbenchExecution) Prepare(ctx context.Context, p aiworkbench.Execution
 			if !command.MatchesDirectContentProposal(p) {
 				return aiworkbench.PreparedTask{}, aiworkbench.ErrProposalStale
 			}
-			if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion {
+			if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion || command.HasDirectCopyHistory() {
 				if _, err := x.workbench.contentWorkbenchModelInput(ctx, command); err != nil {
 					return aiworkbench.PreparedTask{}, err
 				}

@@ -94,8 +94,27 @@ func validContentValues(selection reviewproposal.ContentSelection, values []Cont
 	return true
 }
 
-func (p *ContentPayload) valid(revision uint64, state string, native bool) bool {
+func (p *ContentPayload) withinScope(values []ContentValue, restore *Restoration) bool {
+	if restore == nil {
+		return p.respectsPosition(values)
+	}
+	if p.Selection.SellingPoints {
+		if len(p.Before) == 0 {
+			return false
+		}
+		points, err := contentArray(p.Before[len(p.Before)-1].Value)
+		if err != nil || len(points) != p.Selection.SellingPointsCount {
+			return false
+		}
+	}
+	return restore.Source.Targets.preserves(p.Before, values)
+}
+
+func (p *ContentPayload) valid(revision uint64, state string, native bool, restore *Restoration) bool {
 	if p == nil || !validContentValues(p.Selection, p.Before, false) || !validContentValues(p.Selection, p.After, true) {
+		return false
+	}
+	if !p.withinScope(p.After, restore) {
 		return false
 	}
 	previous := uint64(1)
@@ -104,7 +123,7 @@ func (p *ContentPayload) valid(revision uint64, state string, native bool) bool 
 		values = p.Decisions[0].Before
 	}
 	for _, d := range p.Decisions {
-		if (d.Action != "accept" && d.Action != "edit" && d.Action != "reject") || !ValidKey(d.Actor) || d.Revision != previous+1 || d.Revision > revision || d.At.IsZero() || !validContentValues(p.Selection, d.Before, true) || !validContentValues(p.Selection, d.After, true) || !reflect.DeepEqual(values, d.Before) || d.Action != "edit" && !reflect.DeepEqual(d.Before, d.After) {
+		if !p.withinScope(d.Before, restore) || (d.Action != "accept" && d.Action != "edit" && d.Action != "reject") || !ValidKey(d.Actor) || d.Revision != previous+1 || d.Revision > revision || d.At.IsZero() || !validContentValues(p.Selection, d.Before, true) || !validContentValues(p.Selection, d.After, true) || !reflect.DeepEqual(values, d.Before) || d.Action != "edit" && !reflect.DeepEqual(d.Before, d.After) {
 			return false
 		}
 		previous = d.Revision
@@ -122,9 +141,16 @@ func (p *ContentPayload) valid(revision uint64, state string, native bool) bool 
 
 func (r Record) validContentRecord() bool {
 	if r.Policy != reviewproposal.ContentPolicyVersion {
-		return r.Content == nil && (r.Execution == nil || r.Execution.ContentSelection.Absent())
+		return r.Restoration == nil && r.Content == nil && (r.Execution == nil || r.Execution.ContentSelection.Absent())
 	}
-	if !r.Content.valid(r.Revision, r.State, r.PolicyAdoption != nil) || r.Execution == nil || r.Execution.ContentSelection != r.Content.Selection || len(r.History) != 0 || r.Before != "" || r.Title != "" || r.Execution.Scope.OrganizationID != r.Org || r.Execution.Scope.ActorID != r.Owner || r.Execution.Binding.ProductKey != r.Input.ProductKey || r.Execution.Binding.CatalogVersion != strconv.FormatUint(r.Input.BaseVersion, 10) || r.Execution.Binding.PublicationID != r.BasePublicationID {
+	if !r.Content.valid(r.Revision, r.State, r.PolicyAdoption != nil, r.Restoration) || len(r.History) != 0 || r.Before != "" || r.Title != "" {
+		return false
+	}
+	if src := r.Restoration; src != nil {
+		if r.Execution != nil || r.PolicyAdoption != nil || r.ContextProvenance != nil || !src.valid(r.ID, r.Owner, r.Input, r.Content.Selection) || src.Origin.Scope.OrganizationID != r.Org || src.Source.PublicationID != r.BasePublicationID {
+			return false
+		}
+	} else if r.Execution == nil || r.Execution.ContentSelection != r.Content.Selection || r.Execution.Scope.OrganizationID != r.Org || r.Execution.Scope.ActorID != r.Owner || r.Execution.Binding.ProductKey != r.Input.ProductKey || r.Execution.Binding.CatalogVersion != strconv.FormatUint(r.Input.BaseVersion, 10) || r.Execution.Binding.PublicationID != r.BasePublicationID {
 		return false
 	}
 	original, err := originalContentValues(r)
@@ -143,9 +169,15 @@ func (r Record) validContentRecord() bool {
 
 func (v View) validContentView() bool {
 	if v.Policy != reviewproposal.ContentPolicyVersion {
-		return v.Content == nil && (v.Execution == nil || v.Execution.ContentSelection.Absent())
+		return v.Restoration == nil && v.Content == nil && (v.Execution == nil || v.Execution.ContentSelection.Absent())
 	}
-	if !v.Content.valid(v.Revision, v.State, v.PolicyAdoption != nil) || v.Execution == nil || v.Execution.ContentSelection != v.Content.Selection || len(v.History) != 0 || v.Before != "" || v.Title != "" || v.OriginalTitle != "" || v.Execution.Scope.ActorID != v.Owner || v.Execution.Binding.ProductKey != v.Input.ProductKey || v.Execution.Binding.CatalogVersion != strconv.FormatUint(v.Input.BaseVersion, 10) {
+	if !v.Content.valid(v.Revision, v.State, v.PolicyAdoption != nil, v.Restoration) || len(v.History) != 0 || v.Before != "" || v.Title != "" || v.OriginalTitle != "" {
+		return false
+	}
+	if src := v.Restoration; src != nil {
+		return v.Execution == nil && v.PolicyAdoption == nil && v.ContextProvenance == nil && src.valid(v.ID, v.Owner, v.Input, v.Content.Selection)
+	}
+	if v.Execution == nil || v.Execution.ContentSelection != v.Content.Selection || v.Execution.Scope.ActorID != v.Owner || v.Execution.Binding.ProductKey != v.Input.ProductKey || v.Execution.Binding.CatalogVersion != strconv.FormatUint(v.Input.BaseVersion, 10) {
 		return false
 	}
 	return v.PolicyAdoption == nil || v.PolicyAdoption.ActionVersion == ContentPolicyAdoptionVersion && len(v.Content.Decisions) == 0
@@ -178,6 +210,9 @@ func (r *Record) decideContent(actor string, d DecisionInput) error {
 		after, err := orderedContentValues(p.Selection, d.Content, true)
 		if err != nil {
 			return err
+		}
+		if !p.withinScope(after, r.Restoration) {
+			return ErrInvalid
 		}
 		p.After = after
 	}

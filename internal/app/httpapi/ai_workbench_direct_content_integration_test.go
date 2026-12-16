@@ -32,6 +32,43 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	priorCopyRequest = "Use an understated tone. First draft for this selection."
+	otherCopyRequest = "Keep the other selection playful."
+	nextCopyRequest  = "Keep that tone and shorten each sentence."
+)
+
+// Prepare only. Distinct quantities or languages must not contribute any previous text.
+func prepareRevisionFixture(t *testing.T, body []byte, send func(string)) []byte {
+	t.Helper()
+	var input workbenchMessageBody
+	require.NoError(t, json.Unmarshal(body, &input))
+	input.BudgetVersion = aicapability.AuthorizedTextBudgetVersion
+	input.StoreChoice = &aiworkbench.StoreChoiceInput{Kind: "none"}
+	encode := func(text string, count int) []byte {
+		msg := input
+		msg.Content = text
+		if count > 0 {
+			msg.RequestedSellingPointsCount = &count
+		}
+		raw, err := json.Marshal(msg)
+		require.NoError(t, err)
+		return raw
+	}
+	count := 0
+	if input.RequestedSellingPointsCount != nil {
+		count = *input.RequestedSellingPointsCount
+		send(string(encode(otherCopyRequest, count+1)))
+	} else {
+		language := input.TaskSelection.Parameters.TargetLanguage
+		input.TaskSelection.Parameters.TargetLanguage = "de-DE"
+		send(string(encode(otherCopyRequest, 0)))
+		input.TaskSelection.Parameters.TargetLanguage = language
+	}
+	send(string(encode(priorCopyRequest, count)))
+	return encode(input.Content+" "+nextCopyRequest, count)
+}
+
 func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 	for _, name := range []string{"one-shot", "one-shot-unknown", "one-shot-drift", "one-shot-copy-script", "one-shot-copy-evidence", "one-shot-copy-missing", "one-shot-copy-reviewed"} {
 		t.Run(name, func(t *testing.T) {
@@ -42,7 +79,7 @@ func TestUnifiedSavedProductContentHTTPBoundedVerification(t *testing.T) {
 
 const combinedOnlyFixture = "TestUnifiedSavedProductContentHTTP/fixed/japanese"
 
-var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german"}
+var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german", "pair", "description"}
 
 func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
 	for _, name := range []string{"retired-quote-history", "normal-confirmed-evidence", "normal-confirmed-v9", "normal-confirmed-v9-duplicate", "normal-confirmed-v9-unknown", "normal-confirmed-v9-controlled", "normal-confirmed-v9-controlled-unknown", "normal-confirmed-v9-controlled-duplicate", "normal-confirmed-v9-controlled-revoked"} {
@@ -50,6 +87,45 @@ func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
 	}
+}
+
+func checkInlineReviewLinks(t *testing.T, raw []byte, proposal aiworkbench.ExecutionProposal, taskID, reviewID string) {
+	t.Helper()
+	var page struct {
+		ContentSubmissionLinks []chatContentReviewLink
+		ContentReviewLinks     []chatContentReviewLink
+	}
+	require.NoError(t, json.Unmarshal(raw, &page))
+	var result struct {
+		ContentSubmissionLinks, ContentReviewLinks []struct {
+			Summary struct {
+				Parameters                                         reviewproposal.ContentSelection
+				State                                              aiworkbench.TaskState
+				ReviewState, Title, Description, FirstSellingPoint string
+				SellingPointsCount                                 int
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(raw, &result))
+	items := append(result.ContentSubmissionLinks, result.ContentReviewLinks...)
+	require.Len(t, items, 1)
+	item := items[0].Summary
+	require.Equal(t, proposal.ContentSelection.WithoutExecutionConstraints(), item.Parameters)
+	if reviewID == "" {
+		require.Equal(t, aiworkbench.TaskWaitingConfirmation, item.State)
+		require.Empty(t, item.ReviewState+item.Description+item.FirstSellingPoint+item.Title)
+		require.Zero(t, item.SellingPointsCount)
+		require.Empty(t, page.ContentReviewLinks)
+		require.Equal(t, []chatContentReviewLink{{AssistantMessageID: proposal.AssistantMessageID, ProposalID: proposal.ID, TaskID: taskID}}, page.ContentSubmissionLinks)
+		return
+	}
+	require.NotEmpty(t, item.ReviewState)
+	require.Equal(t, proposal.ContentSelection.Title, item.Title != "")
+	require.Equal(t, proposal.ContentSelection.Description, item.Description != "")
+	require.Equal(t, proposal.ContentSelection.SellingPoints, item.FirstSellingPoint != "")
+	require.Equal(t, proposal.ContentSelection.SellingPointsCount, item.SellingPointsCount)
+	require.Empty(t, page.ContentSubmissionLinks)
+	require.Equal(t, []chatContentReviewLink{{AssistantMessageID: proposal.AssistantMessageID, ProposalID: proposal.ID, TaskID: taskID, ReviewID: reviewID}}, page.ContentReviewLinks)
 }
 
 func TestUnifiedSavedProductContentHTTP(t *testing.T) {
@@ -73,6 +149,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	t.Helper()
 	onlyCombined := t.Name() == combinedOnlyFixture
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
+	history := testCase == "history" || testCase == "history-apply"
+	if history {
+		testCase = "german"
+	}
 	if strings.HasPrefix(testCase, "normal-confirmed-v9") {
 		checkConfirmedChatV9(t, ctx, db, app, server, projectChat, selected, calls, planningCalls)
 		return
@@ -89,6 +169,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true, SellingPointsCount: 2}
 	case "japanese":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "ja-JP", Title: true, SellingPoints: true, SellingPointsCount: 2}
+	case "description":
+		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}
+	case "pair":
+		exact = reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true, Description: true}
 	case "german":
 		exact = reviewproposal.ContentSelection{TargetLanguage: "de-DE", Title: true, Description: true, SellingPoints: true, SellingPointsCount: 3}
 	default:
@@ -166,7 +250,12 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				ProposalID string
 				Proposal   workbenchProposalCard
 			}
-			received := get("POST", path+"/messages", messageKey, string(body), http.StatusOK)
+			requestBody := body
+			revising := route.name == "ordinary" && (testCase == "pair" || testCase == "german" || testCase == "japanese" || testCase == "2")
+			if revising {
+				requestBody = prepareRevisionFixture(t, body, func(raw string) { get("POST", path+"/messages", uuid.NewString(), raw, http.StatusOK) })
+			}
+			received := get("POST", path+"/messages", messageKey, string(requestBody), http.StatusOK)
 			require.NoError(t, json.Unmarshal(received, &plan))
 			require.NotEmpty(t, plan.ProposalID)
 			require.True(t, plan.Proposal.ExecutionAuthorized, plan.Proposal.ModeUnavailableReason)
@@ -174,10 +263,14 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			require.Equal(t, before, calls.Load())
 			require.Equal(t, planningBefore, planningCalls.Load())
 			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
-			require.JSONEq(t, string(received), string(get("POST", path+"/messages", messageKey, string(body), http.StatusOK)))
+			require.JSONEq(t, string(received), string(get("POST", path+"/messages", messageKey, string(requestBody), http.StatusOK)))
 			command, err := app.store.GetCommand(ctx, scope, messageKey)
 			require.NoError(t, err)
 			require.True(t, command.DirectContentAccepted())
+			if revising {
+				require.EqualValues(t, 3, command.WorkScope.HistoryStartSequence)
+				require.EqualValues(t, 5, command.SourceSequence)
+			}
 
 			confirmPath, confirmKey := path+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString()
 			type outcome struct {
@@ -499,10 +592,19 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.ElementsMatch(t, exact.Fields(), fields)
 			taskPath := workbenchTaskBase + "/" + taskID
+			checkInline := route.name == "ordinary" && titleListing == nil && (testCase == "german" || testCase == "japanese" || testCase == "pair" || testCase == "2" || testCase == "description")
+			proposal, err := app.store.GetProposal(ctx, scope, plan.ProposalID)
+			require.NoError(t, err)
+			if checkInline {
+				checkInlineReviewLinks(t, get("GET", path, "", "", http.StatusOK), proposal, taskID, "")
+			}
 			var reviewed struct{ Task workbenchTaskView }
 			require.NoError(t, json.Unmarshal(get("POST", taskPath+"/review", uuid.NewString(), "", http.StatusOK), &reviewed))
 			require.NotEmpty(t, reviewed.Task.ReviewID)
 			require.Equal(t, "pending", reviewed.Task.ReviewState)
+			if checkInline {
+				checkInlineReviewLinks(t, get("GET", path, "", "", http.StatusOK), proposal, taskID, reviewed.Task.ReviewID)
+			}
 			if route.name == "ordinary" {
 				ordinaryReviewID = reviewed.Task.ReviewID
 				ordinaryTaskID = taskID
@@ -523,6 +625,64 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			require.Equal(t, readReservations(ledgerBefore)+1, readReservations(snapshotOwnedChannelPointLedger(t, db)))
 		})
+	}
+	if titleListing == nil && ordinaryReviewID != "" && (testCase == "german" || testCase == "japanese" || testCase == "pair" || testCase == "2" || testCase == "description") {
+		chat := workbenchChatBase + "/" + ordinary.Conversation.ID
+		var parallel struct{ Task workbenchTaskView }
+		if testCase == "pair" {
+			var second struct{ ProposalID string }
+			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, scope, "POST", chat+"/messages", uuid.NewString(), string(body), 200), &second))
+			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, scope, "POST", chat+"/proposals/"+second.ProposalID+"/confirm", uuid.NewString(), "", 200), &parallel))
+			require.True(t, parallel.Task.CanReview)
+			require.Contains(t, string(dualTitleHTTP(t, server, scope, "GET", chat, "", "", 200)), "contentSubmissionLinks")
+		}
+		pending := titleCall(t, server, "GET", titleBasePath+"/"+ordinaryReviewID, "admin", "B", "", "", 200)
+		applied := titleApply(t, server, titleDecision(t, server, pending, "accept", "admin", "", 200), uuid.NewString(), 200)
+		require.NotNil(t, applied.Receipt)
+		if testCase == "pair" {
+			proposal, err := app.store.GetProposal(ctx, scope, ordinaryProposalID)
+			require.NoError(t, err)
+			checkInlineReviewLinks(t, dualTitleHTTP(t, server, scope, "GET", chat, "", "", 200), proposal, ordinaryTaskID, ordinaryReviewID)
+			var stale struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, scope, "GET", workbenchTaskBase+"/"+parallel.Task.ID, "", "", 200), &stale))
+			require.False(t, stale.Task.CanReview)
+		}
+		if exact.SellingPointsOnly() || exact.DescriptionOnly() {
+			// A native route may now own this field even if its transport
+			// isn't ready. A general direct route cannot replace it.
+			cfg := &app.agent.config.nativeDescription
+			if exact.SellingPointsOnly() {
+				cfg = &app.agent.config.nativeSellingPoints
+			}
+			require.Nil(t, *cfg)
+			*cfg = &isolatedNativeContentConfig{}
+			var changed struct{ Task workbenchTaskView }
+			raw := dualTitleHTTP(t, server, scope, "GET", workbenchTaskBase+"/"+ordinaryTaskID, "", "", 200)
+			*cfg = nil
+			require.NoError(t, json.Unmarshal(raw, &changed))
+			require.NotNil(t, changed.Task.ChatOrigin)
+			require.Nil(t, changed.Task.ChatOrigin.AppliedContent)
+		}
+		before, plans := calls.Load(), planningCalls.Load()
+		actor, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+		require.True(t, ok)
+		original, err := app.agent.ownSource(ctx, actor, selected.Subject.ID, nil)
+		require.NoError(t, err)
+		exerciseAppliedCopy(t, server, scope, workbenchChatBase+"/"+ordinary.Conversation.ID, workbenchTaskBase+"/"+ordinaryTaskID, selected, "direct", count)
+		wantCalls := before + 1
+		if history {
+			wantCalls++
+		} else if testCase == "german" {
+			wantCalls += 2
+			changed, err := app.agent.ownSource(ctx, actor, selected.Subject.ID, nil)
+			require.NoError(t, err)
+			require.NotEqual(t, original.Effective.Snapshot.Title, changed.Effective.Snapshot.Title)
+			require.Equal(t, original.Effective.Snapshot.Description, changed.Effective.Snapshot.Description)
+			require.Equal(t, original.Effective.Snapshot.DescriptionFormat, changed.Effective.Snapshot.DescriptionFormat)
+			require.Equal(t, original.Effective.Snapshot.SellingPoints, changed.Effective.Snapshot.SellingPoints)
+		}
+		require.Equal(t, wantCalls, calls.Load())
+		require.Equal(t, plans, planningCalls.Load())
 	}
 	if (strings.HasSuffix(t.Name(), "/fixed/0") || titleListing != nil) && ordinaryRun.State.RunID != "" {
 		t.Run("current version at dispatch", func(t *testing.T) {

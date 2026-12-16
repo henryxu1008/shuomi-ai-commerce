@@ -1,0 +1,38 @@
+.card {
+  display: grid;
+  gap: .75rem;
+  min-width: 0;
+  margin-block: .5rem;
+  padding: .875rem 1rem;
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background: var(--card);
+  font-size: .875rem;
+  line-height: 1.55;
+}
+.header, .actions, .badge, .actions a {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+.header, .actions { flex-wrap: wrap; gap: .5rem .875rem; }
+.badge { font-weight: 600; }
+.badge[data-tone=active] { color: var(--primary); }
+.badge[data-tone=done], .badge[data-tone=warning] {
+  padding: .1rem .5rem;
+  border-radius: 999px;
+}
+.badge[data-tone=done] { color: var(--success-foreground); background: var(--success); }
+.badge[data-tone=warning] { color: var(--warning-foreground); background: var(--warning); }
+.fields, .note, .excerpts dt { color: var(--chat-muted, var(--muted-foreground)); }
+.fields, .excerpts dd { overflow-wrap: anywhere; min-width: 0; }
+.excerpts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem .875rem; margin: 0; }
+.excerpts dd { margin: 0; }
+.actions a { color: inherit; padding-block: .375rem; }
+.actions a:hover { text-decoration: underline; }
+@media (max-width: 520px) {
+  .card { padding: .75rem; }
+  .excerpts { grid-template-columns: minmax(0, 1fr); gap: .125rem; }
+  .excerpts dt:not(:first-child) { margin-top: .5rem; }
+}

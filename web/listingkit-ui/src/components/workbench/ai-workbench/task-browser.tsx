@@ -5,7 +5,7 @@ import {useSearchParams} from "next/navigation";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {fetchTaskCenterSummary} from "@/lib/api/task-center-summary";
-import {taskRunKey} from "@/lib/contracts/task-center-summary";
+import {reviewInScope,taskRunKey} from "@/lib/contracts/task-center-summary";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
@@ -98,7 +98,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       returnRow.current = undefined;
     }
   }, [selection]);
-  const showReviews = (filterKind==="all"||filterKind==="unrecorded") && productReviewAvailable && (mode === "all" || mode === "pending");
+  const showReviews = (filterKind==="all"||filterKind==="unrecorded"||filterKind==="general") && productReviewAvailable && (mode === "all" || mode === "pending");
   const canWriteReview = context.permissions.includes("listingkit.admin.write");
   const tasks = useInfiniteQuery({
     queryKey: ["ai-tasks", scope.userId, scope.organizationId, authorizationKey, mode, generation,filterQuery.toString()], enabled: tasksAvailable && filterReady,
@@ -132,9 +132,9 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const matchesSearch = (row: Row) => `${row.title} ${row.caption} ${row.summary}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
   const visibleTaskRows = taskRows.filter(matchesSearch);
   const linked = new Set(page.filter(item => visibleTaskRows.some(row => row.id === item.id)).map(item => item.reviewId).filter(Boolean));
-  const reviewRows: Row[] = !showReviews || accessError || reviews.isError || reviews.isFetching || pausedOnly ? [] : (reviews.data?.items ?? []).filter(item => !item.workbench_scoped && !linked.has(item.proposal_id)).map(item => ({
-    kind:"review",id:item.proposal_id,title:"policy" in item && item.policy === "product-content-review-v1" ? "完善与本地化标准商品内容" : "调整标准商品标题",
-    caption:`${item.product_key} · 未记录工作范围`,summary:`${item.state === "accepted" ? "已接受，待应用" : "提案待审核"} · 基线 ${item.base_version} · 提案修订 ${item.proposal_revision}${"content_selection" in item ? ` · ${contentSelectionLabel(item.content_selection)}` : ""}`,
+  const reviewRows: Row[] = !showReviews || accessError || reviews.isError || reviews.isFetching || pausedOnly ? [] : (reviews.data?.items ?? []).filter(item => reviewInScope(item,filterKind) && !linked.has(item.proposal_id)).map(item => ({
+    kind:"review",id:item.proposal_id,title:"restoration" in item && item.restoration?"恢复与组合文案":"policy" in item && item.policy === "product-content-review-v1" ? "完善与本地化标准商品内容" : "调整标准商品标题",
+    caption:`${item.product_key} · ${item.workbench_scoped?"硕米 Chat":"未记录工作范围"}`,summary:`${item.state === "accepted" ? "已接受，待应用" : "提案待审核"} · 基线 ${item.base_version} · 提案修订 ${item.proposal_revision}${"content_selection" in item ? ` · ${contentSelectionLabel(item.content_selection)}` : ""}`,
     state:"WAITING_CONFIRMATION",available:true,action:reviewPrimaryAction(item.state,canWriteReview),
   }));
   const linkedRuns=new Set(page.map(taskRunKey).filter(Boolean));
@@ -214,7 +214,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
         value={search} disabled={locked} onChange={event=>setSearch(event.target.value)} />
       <Button variant="outline" size="sm" disabled={locked || !search} onClick={()=>setSearch("")}>清除搜索</Button>
       <Button variant="outline" size="sm" disabled={locked} onClick={refresh}>刷新状态</Button>
-      {context.aiWorkbenchAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
+      {context.aiWorkbenchAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setReviewPosition({cursors:[undefined],page:1});setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
       {tasksAvailable&&(filterKind==="project"||filterKind==="store") ? <WorkScopePicker key={filterKind} initialKind={filterKind} fixedKind scope={scope} authorizationKey={authorizationKey} disabled={locked} selected={filterScope} onSelect={value=>{select();setFilterScope(value);}}/> : null}
     </Card>
     <details className={styles.filterHelp}>

@@ -25,23 +25,36 @@ func plainPairs(tx *gorm.DB, owner aiworkbench.Scope, conversation, member strin
 		Where("c.state=? AND c.mode=? AND c.proposal_id IS NULL AND c.work_scope->>'plain_reply' IN ?", aiworkbench.PlanningComplete, aiworkbench.PlanClarify, []string{aiworkbench.OriginalPlainReplyVersion, aiworkbench.PlainReplyVersion})
 }
 
-func (p plainPair) verified() (aiworkbench.PlanningCommand, bool, error) {
+type PlainHint struct {
+	Listing  bool
+	Revision string
+}
+
+func (p plainPair) verified() (aiworkbench.PlanningCommand, PlainHint, error) {
 	c := command(p.Receipt)
 	in := aiworkbench.MessageInput{PlainReply: c.WorkScope.PlainReply, Content: p.UserText}
 	if !c.PlainReplyCommand() || messageFingerprint(c.ConversationID, in) != c.RequestFingerprint {
-		return c, false, aiworkbench.ErrUnavailable
+		return c, PlainHint{}, aiworkbench.ErrUnavailable
 	}
-	// Only the complete positive terminal can project a suggestion. The flag
-	// grants no authority. An absent flag preserves original receipts verbatim.
+	// Omitted hints keep both the original and v2 receipts unchanged.
 	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: p.ReplyText}
 	if c.TerminalDigest == digest(terminal) {
-		return c, false, nil
+		return c, PlainHint{}, nil
 	}
-	terminal.ListingSuggested = true
-	if c.WorkScope.PlainReply == aiworkbench.PlainReplyVersion && c.TerminalDigest == digest(terminal) {
-		return c, true, nil
+	if c.WorkScope.PlainReply == aiworkbench.PlainReplyVersion {
+		terminal.ListingSuggested = true
+		if c.TerminalDigest == digest(terminal) {
+			return c, PlainHint{Listing: true}, nil
+		}
+		terminal.ListingSuggested = false
+		for _, hint := range aiworkbench.PlainRevisionHints() {
+			terminal.RevisionHint = hint
+			if c.TerminalDigest == digest(terminal) {
+				return c, PlainHint{Revision: hint}, nil
+			}
+		}
 	}
-	return c, false, aiworkbench.ErrUnavailable
+	return c, PlainHint{}, aiworkbench.ErrUnavailable
 }
 
 func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, member string, first, before uint64) ([]aiworkbench.Message, error) {
@@ -69,9 +82,9 @@ func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, membe
 	return history, nil
 }
 
-// ListingSuggestions projects hints for this page, even when the reply is on
+// PlainSuggestions projects hints for this page, even when the reply is on
 // another page. A missing or unverifiable hint never hides a bound receipt.
-func (s *Store) ListingSuggestions(ctx context.Context, owner aiworkbench.Scope, conversation, member string, ids []string) (map[string]bool, error) {
+func (s *Store) PlainSuggestions(ctx context.Context, owner aiworkbench.Scope, conversation, member string, ids []string) (map[string]PlainHint, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -80,10 +93,10 @@ func (s *Store) ListingSuggestions(ctx context.Context, owner aiworkbench.Scope,
 		Where("c.user_message_id IN ? AND c.work_scope->>'plain_reply'=?", ids, aiworkbench.PlainReplyVersion).Scan(&pairs).Error; err != nil {
 		return nil, err
 	}
-	hints := make(map[string]bool)
+	hints := make(map[string]PlainHint)
 	for _, p := range pairs {
-		if c, yes, err := p.verified(); err == nil && yes {
-			hints[c.UserMessageID] = true
+		if c, hint, err := p.verified(); err == nil && hint != (PlainHint{}) {
+			hints[c.UserMessageID] = hint
 		}
 	}
 	return hints, nil

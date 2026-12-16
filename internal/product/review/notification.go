@@ -33,7 +33,7 @@ func (s *Service) NotificationFacts(ctx context.Context, after string, limit int
 		return nil, "", err
 	}
 	for _, row := range rows {
-		if err := s.authorizeWorkbench(ctx, row.Execution); err != nil {
+		if err := s.authorizeCopy(ctx, row.Execution, row.Restoration); err != nil {
 			return nil, "", ErrUnavailable
 		}
 	}
@@ -51,7 +51,7 @@ func (s *Service) NotificationFact(ctx context.Context, id string) (Record, erro
 	if err != nil {
 		return Record{}, err
 	}
-	if err := s.authorizeWorkbench(ctx, row.Execution); err != nil {
+	if err := s.authorizeCopy(ctx, row.Execution, row.Restoration); err != nil {
 		return Record{}, err
 	}
 	return row, nil

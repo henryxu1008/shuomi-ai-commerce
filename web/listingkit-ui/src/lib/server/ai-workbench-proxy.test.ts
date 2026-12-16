@@ -6,6 +6,39 @@ const scope = { cookie: "shuomi_effective_organization=org-b", "X-Expected-Organ
 
 describe("AI Workbench BFF boundary", () => {
   beforeEach(() => vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost"));
+  it("forwards the exact copy restoration intent and never forwards proposed copy",async()=>{
+    const parts=["tasks",id,"restore-copy"];
+    const send=(body:object,key=id)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/"),{
+      method:"POST",headers:{...scope,Origin:"http://localhost","Idempotency-Key":key,"Content-Type":"application/json"},body:JSON.stringify(body),
+    }),parts,"server-token","user-a");
+    const input={conversationId:id,assistantMessageId:id,reviewId:id,revision:"2",productVersion:"9007199254740994",publicationId:"review:applied",targets:{title:true,positions:[1,3]}};
+    const ref=(n:number)=>id.slice(0,-1)+n;
+    const prior={assistantMessageId:ref(1),taskId:ref(2),reviewId:ref(3),revision:"3",baseVersion:"1",basePublicationId:"a",targets:{title:true}};
+    const generated={assistantMessageId:ref(4),taskId:ref(5),reviewId:ref(6),revision:"1",baseVersion:input.productVersion,basePublicationId:input.publicationId,targets:{positions:[1]}};
+    const mixed={...input,history:[prior],generated};
+    const forwarded=await send(mixed);
+    expect(forwarded).not.toBeInstanceOf(Response);
+    if(!(forwarded instanceof Response))expect(JSON.parse(String(forwarded.init.body))).toEqual(mixed);
+    for(const invalid of [{history:[]},{history:[prior,prior]},{history:[{...prior,targets:undefined}]},
+      {generated:{...generated,revision:"2"}},{generated:{...generated,basePublicationId:"other"}},
+      {history:[{...prior,targets:{positions:[1]}}]},{history:[{...prior,targets:{description:true}}]},{generated:{...generated,text:"fake"}}]){
+      expect(await send({...mixed,...invalid})).toBeInstanceOf(Response);
+    }
+    const accepted=await send(input);
+    expect(accepted).not.toBeInstanceOf(Response);
+    if(!(accepted instanceof Response)){
+      expect(accepted.url).toContain(parts.join("/"));
+      expect(JSON.parse(String(accepted.init.body))).toEqual(input);
+      expect(new Headers(accepted.init.headers).get("Idempotency-Key")).toBe(id);
+    }
+    for(const invalid of [{text:"forged"},...([{}, {title:false}, {positions:[]},{positions:[0]},{positions:[11]},{positions:[2,1]},{positions:[1,1]},{description:true,text:"fake"}]).map(targets=>({targets})),{revision:1},{productVersion:"01"},{reviewId:"invalid"}]){
+      expect(await send({...input,...invalid})).toBeInstanceOf(Response);
+    }
+    expect(await send(input,"")).toBeInstanceOf(Response);
+    const reply=await buildWorkbenchBrowserResponse(Response.json({reviewId:id}),"ai-task-restore-copy");
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toEqual({reviewId:id});
+  });
   it("keeps visible tasks when a content task has a protected history placeholder", async () => {
     const visible = {id,conversationId:id,proposalId:id,title:"Visible product task",goalSummary:"Visible",
       createdAt:"2026-10-18T00:00:00Z",kind:"product.content.localize",projectionAvailable:true,state:"COMPLETED",

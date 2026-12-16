@@ -152,6 +152,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		return
 	}
 	identity, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
+	ordinaryReplies := make(map[string]bool)
 	for index := range messages {
 		message := &messages[index]
 		if a.chatImages.available() && message.Author == aiworkbench.AuthorUser {
@@ -169,6 +170,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 				continue
 			}
 			if plain {
+				ordinaryReplies[message.ID] = true
 				continue
 			}
 			message.TextSkillVersion = version
@@ -208,8 +210,11 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		cards = append(cards, card)
 	}
 	projected := a.projectStoreMessages(ctx, scope, messages)
+	for i, m := range projected {
+		projected[i].OrdinaryReply = ordinaryReplies[m.ID]
+	}
 	messageListingAvailable := a.projectMessageListings(ctx, scope, conversation, projected)
-	var reviewLinks map[string][]chatContentReviewLink
+	var reviewLinks map[string][]chatContentResult
 	if !verificationConfirmationOnly && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
 		reviewLinks = a.chatContentReviewLinks(ctx, scope, id, projected)
 	}
@@ -228,18 +233,47 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	ordinary := a.plainReplyEnabled(scope.OrganizationID) && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" && !conversation.Archived && !verificationConfirmationOnly
 	ready := ordinary && a.plan.routes.Readiness(ctx, plainReplyRoute(scope.OrganizationID)) == governed.RouteAvailable
+	if ordinary || messageListingAvailable {
+		var ids []string
+		for _, m := range projected {
+			if m.Author == aiworkbench.AuthorUser && (m.Kind == "" || m.Kind == "TEXT") {
+				ids = append(ids, m.ID)
+			}
+		}
+		if hints, readErr := a.store.PlainSuggestions(ctx, scope, id, identity.EffectiveMemberID, ids); readErr == nil {
+			for i, m := range projected {
+				hint := hints[m.ID]
+				projected[i].ListingSuggested = messageListingAvailable && !m.ListingBound && hint.Listing
+				if ordinary && !m.ListingBound {
+					projected[i].RevisionHint = hint.Revision
+				}
+			}
+		}
+	}
 	for {
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
 		linkCount := 0
 		if len(reviewLinks) != 0 {
-			var visibleLinks []chatContentReviewLink
+			var visibleLinks, submissions, progress []chatContentResult
 			for _, message := range projected {
-				if link, exists := reviewLinks[message.ID]; exists {
-					visibleLinks = append(visibleLinks, link...)
+				for _, link := range reviewLinks[message.ID] {
+					if link.ProgressOnly {
+						progress = append(progress, link)
+					} else if link.ReviewID == "" {
+						submissions = append(submissions, link)
+					} else {
+						visibleLinks = append(visibleLinks, link)
+					}
 				}
 			}
+			linkCount = len(visibleLinks) + len(submissions) + len(progress)
+			if len(progress) != 0 {
+				page["contentProgressLinks"] = progress
+			}
+			if len(submissions) != 0 {
+				page["contentSubmissionLinks"] = submissions
+			}
 			if len(visibleLinks) != 0 {
-				linkCount = len(visibleLinks)
 				page["contentReviewLinks"] = visibleLinks
 			}
 		}

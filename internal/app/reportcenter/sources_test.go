@@ -63,6 +63,12 @@ func TestReviewSourceCapturesApplyAtSameRevisionAndEmptyBefore(t *testing.T) {
 	view := review.View{ID: id, Owner: scope.ActorID, Input: review.CreateInput{ProductKey: "product-a", BaseVersion: 1}, Before: "", Title: "suggested title", Policy: "title-review-v1", State: "accepted", Revision: 2}
 	require.NoError(t, review.ValidateView(view))
 	s := Sources{Policy: allowPolicy(true), Reviews: reviewFunc(func(context.Context, string) (review.View, error) { return view, nil })}
+	scoped := view
+	scoped.Policy = "product-content-review-v1"
+	scoped.Restoration = &review.Restoration{}
+	protected := Sources{Policy: allowPolicy(true), Reviews: reviewFunc(func(context.Context, string) (review.View, error) { return scoped, nil })}
+	_, denied := protected.Read(ctx, scope, "TITLE_REVIEW", id)
+	require.ErrorIs(t, denied, rc.ErrNotFound)
 	first, e := s.Read(ctx, scope, "TITLE_REVIEW", id)
 	require.NoError(t, e)
 	_, _, e = first.Bytes()

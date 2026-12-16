@@ -819,6 +819,9 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 		if m.research && m.researchAdmission.ValidateAction(action) != nil {
 			return reject("domain_action", "DomainProposal")
 		}
+		if in.ContentSelection.SellingPointPosition != 0 && (!p.directContent || contentagent.LimitPointRevision(in, &action) != nil) {
+			return reject("invalid_point_revision", "selling_points")
+		}
 		var valid bool
 		citations, valid = validatedKnowledgeCitations(p.knowledge, in.ContextSnapshotRef, action)
 		if !valid {

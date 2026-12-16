@@ -453,6 +453,7 @@ func proposalMatchesSelection(p *aiworkbench.ExecutionProposal, raw json.RawMess
 		selectionMatches = p.Selection() != nil && *p.Selection() == *selected.TaskSelection && selected.OperationID == "" && selected.TargetPlatform == ""
 	}
 	return selectionMatches &&
+		selected.RequestedSellingPointPosition == p.ContentSelection.SellingPointPosition &&
 		(selected.RequestedSellingPointsCount == 0 || p.ContentSelection.SellingPointsCount == selected.RequestedSellingPointsCount) &&
 		p.TemplateID == selected.TemplateID && p.TemplateRevision == selected.TemplateRevision &&
 		p.KnowledgeBaseID == selected.KnowledgeBaseID
@@ -866,7 +867,13 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 				return aiworkbench.ErrInvalid
 			}
 		} else {
-			history, err = s.historyPrefix(tx, scope, conversationID, 1, row.NextSequence-1, 49, 64<<10-len(message.Content))
+			limit, size := 49, 64<<10-len(message.Content)
+			if listing == nil && input.OwnDescriptionSelection(row.BusinessScope) {
+				// Read enough to verify the previous frozen input plus its
+				// reply. The new model request is still limited to 50 / 64 KiB.
+				limit, size = 50, (64<<10)+(16<<10)
+			}
+			history, err = s.historyPrefix(tx, scope, conversationID, 1, row.NextSequence-1, limit, size)
 			if err != nil {
 				return err
 			}
@@ -887,7 +894,38 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			Key            string
 			Fingerprint    string
 		}{scope.OrganizationID, scope.ActorID, conversationID, key, fingerprint})
-		prepared, err := prepare(history, invocationID)
+		ownTitle := listing == nil && input.PlannedOwnTitle(row.BusinessScope)
+		var prepared aiworkbench.PreparedPlan
+		if !ownTitle {
+			prepared, err = prepare(history, invocationID)
+		}
+		ownDescription := err == nil && prepared.PrepareOwnDescription != nil
+		if ownDescription {
+			if listing != nil || !input.OwnDescriptionSelection(row.BusinessScope) {
+				return aiworkbench.ErrUnavailable
+			}
+			prepare = prepared.PrepareOwnDescription
+		}
+		var fieldMember string
+		if ownTitle || ownDescription {
+			// Read the creation receipt inside the same transaction that owns
+			// this conversation. Do not let a client supply the history start.
+			var members []string
+			err = tx.Model(&commandRow{}).Where("organization_id=? AND actor_id=? AND conversation_id=? AND operation=?",
+				scope.OrganizationID, scope.ActorID, conversationID, createOperation).Limit(2).Pluck("member_id", &members).Error
+			if err != nil || len(members) != 1 || !validName(members[0]) {
+				return aiworkbench.ErrUnavailable
+			}
+			fieldMember = members[0]
+			if ownDescription && prepared.MemberID != fieldMember {
+				return aiworkbench.ErrUnavailable
+			}
+			history, err = fieldHistoryWindow(tx, scope, conversationID, fieldMember, input.TaskSelection, nil, history, false)
+			if err != nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
+			}
+			prepared, err = prepare(history, invocationID)
+		}
 		if input.PlainReply != "" && err == nil {
 			// The first local quote establishes the admitted member. No I/O in prepare.
 			member := prepared.MemberID
@@ -911,6 +949,23 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		start := prepared.HistoryStartSequence
 		offered := errors.Is(err, aiworkbench.ErrProjectRecentHistoryAvailable)
 		var productOffer *aiworkbench.RecentProductHistoryAvailable
+		if (ownTitle || ownDescription) && err == nil && !prepared.Unavailable {
+			f := prepared.FrozenScope
+			if !prepared.ProductTaskContext || prepared.MemberID != fieldMember || f == nil || prepared.DirectContent != nil ||
+				prepared.PrepareOwnDescription != nil {
+				return aiworkbench.ErrUnavailable
+			}
+			selected := history
+			if input.RecentProductHistory != nil {
+				selected = recentHistoryTail(history, start, false)
+			}
+			if len(selected) == 0 || start != selected[0].Sequence {
+				return aiworkbench.ErrUnavailable
+			}
+			if f.OwnFieldDigest(input.TaskSelection) != aiworkbench.TitleHistoryDigest(input.TaskSelection, selected) {
+				return aiworkbench.ErrUnavailable
+			}
+		}
 		if errors.As(err, &productOffer) || input.RecentProductHistory != nil {
 			if err != nil && productOffer == nil {
 				return &aiworkbench.MessageNotAcceptedError{Cause: err}
@@ -921,14 +976,14 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 				productOffer == nil && *input.RecentProductHistory != window {
 				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
 			}
-			complete, pairErr := verifyRecentHistoryPairs(tx, scope, conversationID, recentHistoryTail(history, start, true))
+			complete, pairErr := verifyRecentHistoryPairs(tx, scope, conversationID, recentHistoryTail(history, start, !ownDescription))
 			if pairErr != nil {
 				return pairErr
 			}
 			if !complete {
 				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProjectRecentHistoryUnavailable}
 			}
-		} else if input.PlainReply == "" && (start != 0 || offered) {
+		} else if !ownTitle && !ownDescription && input.PlainReply == "" && (start != 0 || offered) {
 			if start == 0 || offered == input.UseRecentProjectHistory || prepared.Unavailable || err != nil && !offered {
 				return &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProjectRecentHistoryUnavailable}
 			}
@@ -952,12 +1007,39 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			len(prepared.ModelProfile) != 0 || !prepared.Deadline.IsZero()) {
 			return aiworkbench.ErrInvalid
 		}
+		copyHistory := direct && listing == nil && (prepared.NativeSellingPoints || prepared.QuoteDirectCopy != nil)
+		if copyHistory {
+			p := prepared.DirectContent.Proposal
+			if p == nil || p.Scope != scope || p.ConversationID != "" && p.ConversationID != conversationID ||
+				row.BusinessScope == nil || !input.WorkScope().DirectCopySelection(*row.BusinessScope) {
+				return aiworkbench.ErrInvalid
+			}
+			target := *p
+			target.ConversationID = conversationID
+			window, err := directHistory(tx, target, prepared.MemberID, history, false, prepared.NativeSellingPoints)
+			if err != nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
+			}
+			if prepared.QuoteDirectCopy != nil {
+				target.ExecutionModelProfile, err = prepared.QuoteDirectCopy(window)
+				if err != nil {
+					return &aiworkbench.MessageNotAcceptedError{Cause: err}
+				}
+				terminal := *prepared.DirectContent
+				terminal.Proposal = &target
+				prepared.DirectContent = &terminal
+			}
+			start = window[0].Sequence
+			f := *prepared.FrozenScope
+			f.DirectCopyHistoryV1 = input.WorkScope().DirectCopyDigest(window)
+			prepared.FrozenScope = &f
+		}
 		if nativeTitle {
 			if prepared.DirectContent.Proposal == nil ||
 				prepared.DirectContent.Proposal.Scope != scope || prepared.DirectContent.Proposal.ConversationID != conversationID {
 				return aiworkbench.ErrInvalid
 			}
-			window, err := titleHistory(tx, *prepared.DirectContent.Proposal, prepared.MemberID, history, false)
+			window, err := directHistory(tx, *prepared.DirectContent.Proposal, prepared.MemberID, history, false, false)
 			if err != nil {
 				return &aiworkbench.MessageNotAcceptedError{Cause: err}
 			}
@@ -1005,7 +1087,9 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			selected.DirectContentVersion = aiworkbench.DirectTitleVersion
 		} else if direct {
 			selected.DirectContentVersion = aiworkbench.DirectContentVersion
-			selected.HistoryStartSequence = sourceSequence
+			if !copyHistory {
+				selected.HistoryStartSequence = sourceSequence
+			}
 		}
 		workScope, _ := json.Marshal(selected)
 		state := string(aiworkbench.PlanningReadyToDispatch)
@@ -1033,7 +1117,8 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			proposal := *terminal.Proposal
 			proposal.WorkbenchContextRef = command(receipt).ScopeRef()
 			if nativeTitle && !proposal.UsesNativeTitleExecution() ||
-				nativeDescription && !proposal.UsesNativeDescriptionExecution() {
+				nativeDescription && !proposal.UsesNativeDescriptionExecution() ||
+				copyHistory && prepared.NativeSellingPoints != proposal.UsesNativeSellingPointsExecution() {
 				return aiworkbench.ErrInvalid
 			}
 			if proposal.UsesNativeContentExecution() && (prepared.FrozenScope.Scope.Kind != "general" ||
@@ -1045,7 +1130,14 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			if !validPlanTerminal(terminal) {
 				return aiworkbench.ErrInvalid
 			}
-			if err := writePlanReply(tx, &receipt, row.NextSequence, terminal, digest(terminal), now); err != nil {
+			terminalDigest := digest(terminal)
+			if copyHistory {
+				terminalDigest = ownFieldTerminalDigest(command(receipt), terminal)
+				if !validDigest(terminalDigest) {
+					return aiworkbench.ErrInvalid
+				}
+			}
+			if err := writePlanReply(tx, &receipt, row.NextSequence, terminal, terminalDigest, now); err != nil {
 				return err
 			}
 			if !isDirectContentReceipt(receipt) {
@@ -1111,16 +1203,43 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 	if err != nil {
 		return nil, aiworkbench.PlanningCommand{}, unavailable(err)
 	}
-	if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion {
-		seq, err := s.AssistantSequence(ctx, scope, command.ConversationID, command.AssistantMessageID)
-		if err != nil || seq != command.SourceSequence+1 {
-			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+	if command.FrozenScope.HasOwnFieldHistory() {
+		if _, err := command.ProductTaskContext(history); err != nil {
+			return nil, aiworkbench.PlanningCommand{}, err
 		}
+		if command.State == aiworkbench.PlanningComplete {
+			var reply messageRow
+			db := s.db.WithContext(ctx)
+			err := db.Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND id=? AND author_kind=? AND message_kind=?",
+				scope.OrganizationID, scope.ActorID, command.ConversationID, command.AssistantMessageID, aiworkbench.AuthorAssistant, "TEXT").Take(&reply).Error
+			if err != nil {
+				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+			}
+			m := aiworkbench.Message{ID: reply.ID, Author: aiworkbench.AuthorAssistant, Sequence: reply.Sequence, Content: reply.Content, CreatedAt: reply.CreatedAt}
+			receipts, proposals, err := fieldHistoryReceipts(db, scope, command.ConversationID, []aiworkbench.Message{m})
+			if err != nil || receipts[m.ID].IdempotencyKey != command.IdempotencyKey || !validOwnFieldReply(db, command, m, proposals) {
+				return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+			}
+		}
+		if _, err := fieldHistoryWindow(s.db.WithContext(ctx), scope, command.ConversationID, command.MemberID, command.WorkScope.TaskSelection, nil, history, true); err != nil {
+			return nil, aiworkbench.PlanningCommand{}, unavailable(err)
+		}
+	}
+	if command.WorkScope.DirectContentVersion == aiworkbench.DirectTitleVersion || command.HasDirectCopyHistory() {
 		p, err := s.GetProposal(ctx, scope, command.ProposalID)
-		if err != nil || !command.MatchesDirectContentProposal(p) || !p.UsesNativeTitleExecution() {
+		if err != nil || !command.MatchesDirectContentProposal(p) || !command.HasDirectCopyHistory() && !p.UsesNativeTitleExecution() {
 			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
 		}
-		if _, err := titleHistory(s.db.WithContext(ctx), p, command.MemberID, history, true); err != nil {
+		var reply messageRow
+		db := s.db.WithContext(ctx)
+		if err := db.Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND id=? AND sequence=? AND author_kind=? AND message_kind=?",
+			scope.OrganizationID, scope.ActorID, command.ConversationID, command.AssistantMessageID, command.SourceSequence+1, aiworkbench.AuthorAssistant, "TEXT").Take(&reply).Error; err != nil {
+			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+		}
+		if command.HasDirectCopyHistory() && !validDirectCopyReply(command, p, aiworkbench.Message{ID: reply.ID, Author: aiworkbench.AuthorAssistant, Sequence: reply.Sequence, Content: reply.Content}) {
+			return nil, aiworkbench.PlanningCommand{}, aiworkbench.ErrUnavailable
+		}
+		if _, err := directHistory(db, p, command.MemberID, history, true, p.UsesNativeSellingPointsExecution()); err != nil {
 			return nil, aiworkbench.PlanningCommand{}, unavailable(err)
 		}
 		if _, err := command.ProductTaskContext(history); err != nil {
@@ -1191,6 +1310,15 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 		if receipt.Operation != messageOperation || receipt.PlannerInvocationID == nil || command(receipt).WorkScope.DirectContentVersion != "" {
 			return aiworkbench.ErrIdempotencyConflict
 		}
+		if current := command(receipt); current.FrozenScope.HasOwnFieldHistory() {
+			if !current.PlannedOwnField() {
+				return aiworkbench.ErrUnavailable
+			}
+			terminalDigest = ownFieldTerminalDigest(current, terminal)
+			if terminalDigest == "" {
+				return aiworkbench.ErrInvalid
+			}
+		}
 		if receipt.State == string(aiworkbench.PlanningComplete) {
 			if receipt.TerminalDigest == nil || *receipt.TerminalDigest != terminalDigest {
 				return aiworkbench.ErrIdempotencyConflict
@@ -1202,6 +1330,9 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 			return aiworkbench.ErrIdempotencyConflict
 		}
 		selection := command(receipt).WorkScope
+		if terminal.RevisionHint != "" && (selection.PlainReply != aiworkbench.PlainReplyVersion || terminal.ListingSuggested || !slices.Contains(aiworkbench.PlainRevisionHints(), terminal.RevisionHint)) {
+			return aiworkbench.ErrInvalid
+		}
 		if terminal.ListingSuggested && selection.PlainReply != aiworkbench.PlainReplyVersion || selection.PlainReply != "" && (!command(receipt).PlainReplyCommand() || terminal.Mode != aiworkbench.PlanClarify || terminal.Proposal != nil || terminal.GoalSummary != "") ||
 			len(selection.ChatImages) != 0 && (terminal.Mode != aiworkbench.PlanClarify || terminal.Proposal != nil) ||
 			selection.TextSkill != nil && terminal.Mode != aiworkbench.PlanClarify {

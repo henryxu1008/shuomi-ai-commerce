@@ -286,9 +286,9 @@ func (input TextInputIdentity) PlainMessages() []PlainReplyMessage {
 }
 
 const PlainReplyHistoryLimit = 6
-const PlainReplyPrompt = "chat-plain-roles-v4"
-const PlainReplyOutput = "chat-plain-answer-v2"
-const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_reply","schema":{"properties":{"answer":{"type":"string"},"listingRequest":{"type":"boolean"}},"additionalProperties":false,"required":["answer","listingRequest"],"type":"object"},"strict":true}}`
+const PlainReplyPrompt = "chat-plain-roles-v6"
+const PlainReplyOutput = "chat-plain-answer-v4"
+const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_reply","schema":{"properties":{"answer":{"type":"string"},"listingRequest":{"type":"boolean"},"revisionHint":{"enum":["none","title","description","sellingPoints","clarify","point-1","point-2","point-3","point-4","point-5","point-6","point-7","point-8","point-9","point-10","continue","previous","previous-title","previous-description","previous-sellingPoints","previous-point-1","previous-point-2","previous-point-3","previous-point-4","previous-point-5","previous-point-6","previous-point-7","previous-point-8","previous-point-9","previous-point-10"],"type":"string"}},"additionalProperties":false,"required":["answer","listingRequest","revisionHint"],"type":"object"},"strict":true}}`
 
 func (input TextInputIdentity) PlainReplyPurpose() bool {
 	return input.ChatPlainReply && input.Operation == OperationAIWorkbenchChatPlan && !input.ChatTextSkill &&
@@ -432,6 +432,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		ProfileDigest  string
 		System         string
 		Prompt         string
+
 		TaskBinding    string              `json:",omitempty"`
 		Image          *SingleImageInput   `json:",omitempty"`
 		Images         []SingleImageInput  `json:",omitempty"`

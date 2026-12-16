@@ -43,6 +43,12 @@ const directContentFixtureMessage = "Prepare the selected saved product content 
 
 func directContentFixtureCandidate(t *testing.T, input string) string {
 	t.Helper()
+	if strings.Contains(input, nextCopyRequest) {
+		require.NotContains(t, input, otherCopyRequest)
+		require.Equal(t, 1, strings.Count(input, priorCopyRequest))
+		require.Equal(t, 1, strings.Count(input, nextCopyRequest))
+		require.Less(t, strings.Index(input, priorCopyRequest), strings.Index(input, nextCopyRequest))
+	}
 	var prompt struct {
 		Input struct {
 			ContentSelection reviewproposal.ContentSelection
@@ -50,6 +56,12 @@ func directContentFixtureCandidate(t *testing.T, input string) string {
 	}
 	require.NoError(t, json.Unmarshal([]byte(input), &prompt))
 	selection := prompt.Input.ContentSelection
+	revising := strings.Contains(input, afterApplyText)
+	if revising {
+		require.NotContains(t, input, directContentFixtureMessage)
+		require.NotContains(t, input, priorCopyRequest)
+		require.NotContains(t, input, nextCopyRequest)
+	}
 	body, err := json.Marshal(map[string]any{"messages": []map[string]string{{"content": input}}})
 	require.NoError(t, err)
 	request := &http.Request{Body: io.NopCloser(strings.NewReader(string(body)))}
@@ -78,10 +90,47 @@ func directContentFixtureCandidate(t *testing.T, input string) string {
 			case "de-DE":
 				points = []string{"600 ml Fassungsvermögen", "Aus Edelstahl", "Als Flasche geformt"}
 			}
+			if revising {
+				if selection.SellingPointPosition == 2 && selection.TargetLanguage == "de-DE" {
+					require.Contains(t, input, "Volumen von 600 ml")
+					points[1] = "Korpus aus Edelstahl"
+				} else {
+					require.Contains(t, input, points[0])
+				}
+				points[0] = "Capacity of 600 mL"
+				if selection.SellingPointsOnly() && selection.SellingPointsCount == 2 {
+					require.Contains(t, input, `"sellingPointPosition":2`)
+					points[1] = "Made with stainless steel."
+				}
+				if selection.TargetLanguage == "de-DE" {
+					points[0] = "Volumen von 600 ml"
+				}
+			}
 			require.LessOrEqual(t, selection.SellingPointsCount, len(points))
 			value, err := json.Marshal(points[:selection.SellingPointsCount])
 			require.NoError(t, err)
 			change.Value = string(value)
+		}
+		if revising && change.Field != "selling_points" {
+			if strings.Contains(input, "THIRD_TITLE") {
+				require.Equal(t, "title", change.Field)
+				require.Equal(t, 1, strings.Count(input, afterApplyText))
+				require.Contains(t, input, "Flasche mit 600 ml")
+				change.Value = "600-ml-Edelstahlflasche"
+				continue
+			}
+			require.Contains(t, input, change.Value)
+			if change.Field == "title" {
+				change.Value = "600 mL bottle"
+				if selection.TargetLanguage == "de-DE" {
+					change.Value = "Flasche mit 600 ml"
+				}
+			} else {
+				change.Value = "Stainless steel bottle with a 600 mL capacity."
+				if selection.TargetLanguage == "de-DE" {
+					change.Value = "Edelstahlflasche mit 600 ml Inhalt."
+				}
+			}
 		}
 	}
 	result, err := json.Marshal(action)
@@ -458,7 +507,7 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		}
 		switch wire.MaxOutput {
 		case 280:
-			if !strings.Contains(wire.Input, directContentFixtureMessage) {
+			if !strings.Contains(wire.Input, directContentFixtureMessage) && !strings.Contains(wire.Input, afterApplyText) {
 				return nil, fmt.Errorf("unexpected daily Qwen output cap: %d", wire.MaxOutput)
 			}
 			require.Empty(t, wire.Text)

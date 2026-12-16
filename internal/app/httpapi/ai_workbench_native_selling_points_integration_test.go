@@ -68,18 +68,34 @@ func nativeSellingPointsFixtureTransport(t *testing.T, calls *atomic.Int32) http
 		require.NoError(t, json.Unmarshal(wire["input"], &rawInput))
 		var input struct {
 			WorkContext struct {
-				Language string `json:"language"`
-				Count    int    `json:"count"`
+				Requirements aiworkbench.ProductTaskContext `json:"requirements"`
+				Language     string                         `json:"language"`
+				Count        int                            `json:"count"`
 			}
 			Canonical canonicalinspect.Output
 		}
 		require.NoError(t, json.Unmarshal([]byte(rawInput), &input))
 		require.Equal(t, "en-US", input.WorkContext.Language)
+		resumed := strings.Contains(rawInput, afterApplyText)
+		if resumed {
+			require.Equal(t, []string{afterApplyText}, input.WorkContext.Requirements.UserRequirements)
+			require.Equal(t, "Holds 600 mL.", input.Canonical.Snapshot.SellingPoints[0])
+		} else if t.Name() == "TestNativeSellingPointsUsesWorkbenchAndDirectLedger/2" {
+			require.Equal(t, []string{priorCopyRequest, "Write English selling points based on the saved tumbler facts. " + nextCopyRequest}, input.WorkContext.Requirements.UserRequirements)
+		}
 		require.Len(t, input.Canonical.Snapshot.Sources, 1)
 		count := input.WorkContext.Count
 		require.Equal(t, nativeSellingPointsFixtureCount(t.Name()), count)
-		require.EqualValues(t, 1, calls.Add(1))
+		if resumed {
+			require.EqualValues(t, 2, calls.Add(1))
+		} else {
+			require.EqualValues(t, 1, calls.Add(1))
+		}
 		answer, err := json.Marshal(nativeSellingPointsFixtureOutput[:count])
+		if resumed && count == 2 {
+			require.Contains(t, rawInput, `"sellingPointPosition":2`)
+			answer = []byte(`["Ignored first","Made with stainless steel."]`)
+		}
 		require.NoError(t, err)
 		usage := `,"usage":{"input_tokens":20,"output_tokens":10,"total_tokens":30}`
 		switch t.Name()[strings.LastIndex(t.Name(), "/")+1:] {
@@ -148,6 +164,9 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 		BudgetVersion:               aicapability.AuthorizedTextBudgetVersion,
 	})
 	require.NoError(t, err)
+	if scenario == "2" {
+		message = prepareRevisionFixture(t, message, func(body string) { call("POST", chatPath+"/messages", uuid.NewString(), body) })
+	}
 	messageKey := uuid.NewString()
 	var plan struct {
 		ProposalID string
@@ -166,6 +185,10 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 	command, err := app.store.GetCommand(ctx, owner, messageKey)
 	require.NoError(t, err)
 	require.True(t, command.DirectContentAccepted())
+	if scenario == "2" {
+		require.EqualValues(t, 3, command.WorkScope.HistoryStartSequence)
+		require.EqualValues(t, 5, command.SourceSequence)
+	}
 	proposal, err := app.store.GetProposal(ctx, owner, plan.ProposalID)
 	require.NoError(t, err)
 	require.True(t, proposal.UsesNativeSellingPointsExecution())
@@ -257,8 +280,10 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 	}
 	if scenario == "2" || scenario == "5" {
 		require.True(t, current.Task.CanReview, "task state=%s phase=%s reason=%s", current.Task.State, current.Task.AgentPhase, current.Task.Reason)
+		checkInlineReviewLinks(t, call("GET", chatPath, "", ""), proposal, current.Task.ID, "")
 		var submitted struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(call("POST", taskPath+"/review", uuid.NewString(), ""), &submitted))
+		checkInlineReviewLinks(t, call("GET", chatPath, "", ""), proposal, current.Task.ID, submitted.Task.ReviewID)
 		reviewPath := titleBasePath + "/" + submitted.Task.ReviewID
 		pending := titleCall(t, server, "GET", reviewPath, owner.ActorID, owner.OrganizationID, "", "", 200)
 		require.Equal(t, "pending", pending.State)
@@ -309,5 +334,11 @@ func checkNativeSellingPointsChat(t *testing.T, ctx context.Context, db *gorm.DB
 	require.Contains(t, string(call("POST", confirmPath, confirmKey, "")), stored.ID)
 	require.Equal(t, baselineCalls+1, calls.Load())
 	require.Equal(t, settled, snapshotOwnedChannelPointLedger(t, db))
-
+	if scenario == "2" || scenario == "5" {
+		var original workbenchMessageBody
+		require.NoError(t, json.Unmarshal(message, &original))
+		exerciseAppliedCopy(t, server, owner, chatPath, taskPath, *original.TaskSelection, "native", count, grants)
+		require.Equal(t, baselineCalls+2, calls.Load())
+		require.Equal(t, baselinePlans, planningCalls.Load())
+	}
 }

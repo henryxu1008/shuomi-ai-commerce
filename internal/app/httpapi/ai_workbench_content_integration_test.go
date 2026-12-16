@@ -169,10 +169,13 @@ func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
 type productContentHTTPFixture struct {
-	plainReply   bool
-	titleHistory *titleHistoryFixture
-	transport    func(*testing.T, *atomic.Int32) http.RoundTripper
-	exercise     func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
+	descriptionStarted chan struct{}
+	descriptionRelease chan struct{}
+	ownTitleWire       chan []byte
+	plainReply         bool
+	titleHistory       *titleHistoryFixture
+	transport          func(*testing.T, *atomic.Int32) http.RoundTripper
+	exercise           func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
 }
 
 func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture, testStoreBudget, standaloneSkillBudget, chatImageBudgetFixture bool, contentFixture *productContentHTTPFixture) {
@@ -601,7 +604,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return
 	}
 	if a.config.nativeDescription != nil {
-		checkNativeDescriptionChat(t, actor, f.owner, f.grants, app, server, binding, calls, planningCalls)
+		checkNativeDescriptionChat(t, actor, f.owner, f.grants, app, server, binding, calls, planningCalls, contentFixture)
 		return
 	}
 	if chatImageBudgetFixture {
@@ -1024,6 +1027,19 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			Subject: aiworkbench.Subject{Kind: source.Binding.ContextKind, ID: source.Binding.ContextID,
 				CatalogVersion: source.Binding.CatalogVersion, PublicationID: source.Binding.PublicationID},
 			Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true},
+		}
+		if contentFixture != nil && contentFixture.ownTitleWire != nil {
+			exerciseOwnTitleRevisions(t, f, server, title, contentFixture.ownTitleWire, calls, sharedPlannerCalls)
+			// Title review may have published a newer revision. Pick the same
+			// product through Chat again before starting the description task.
+			var current struct{ Subject aiworkbench.Subject }
+			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "GET", workbenchSubjectBase+"/own_product/"+title.Subject.ID, "", "", 200), &current))
+			require.Equal(t, title.Subject.Kind, current.Subject.Kind)
+			require.Equal(t, title.Subject.ID, current.Subject.ID)
+			title.Subject = current.Subject
+			exerciseOwnDescriptionRevisions(t, server, title, contentFixture.ownTitleWire, calls, sharedPlannerCalls)
+			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
+			return
 		}
 		goal := miniAllocationFixtureGoal
 		if strings.HasSuffix(t.Name(), "/enterprise_description") {

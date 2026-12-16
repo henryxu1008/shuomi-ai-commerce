@@ -50,6 +50,16 @@ func validateIntakeProposal(ctx context.Context, base catalog.ProductSnapshot, s
 	return proposal, ValidateTitle(proposal.Changes[0].Value)
 }
 
+func encodeContentList(items []string) (string, error) {
+	var raw bytes.Buffer
+	encoder := json.NewEncoder(&raw)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(items) != nil {
+		return "", ErrInvalid
+	}
+	return strings.TrimSuffix(raw.String(), "\n"), nil
+}
+
 func snapshotContentValues(base catalog.ProductSnapshot, selection reviewproposal.ContentSelection) ([]ContentValue, error) {
 	values := make([]ContentValue, 0, 4)
 	for _, field := range selection.Fields() {
@@ -62,13 +72,11 @@ func snapshotContentValues(base catalog.ProductSnapshot, selection reviewproposa
 			if field == "seo_keywords" {
 				items = base.SEOKeywords
 			}
-			var raw bytes.Buffer
-			encoder := json.NewEncoder(&raw)
-			encoder.SetEscapeHTML(false)
-			if err := encoder.Encode(items); err != nil {
-				return nil, ErrInvalid
+			var err error
+			value, err = encodeContentList(items)
+			if err != nil {
+				return nil, err
 			}
-			value = strings.TrimSuffix(raw.String(), "\n")
 		}
 		values = append(values, ContentValue{Field: field, Value: value})
 	}
@@ -104,7 +112,11 @@ func validateContentPatch(ctx context.Context, base catalog.PublishedSnapshot, s
 		return ErrConflict
 	}
 	in := CandidateInput{ContentSelection: r.Content.Selection, Execution: r.Execution, Base: r.Input, PublicationID: r.BasePublicationID, PolicyVersion: r.Policy, Candidate: reviewproposal.Candidate{Changes: r.Original.Changes}}
-	if _, err := validateIntakeProposal(ctx, base.Snapshot, source, in); err != nil {
+	if r.Restoration != nil {
+		if _, err := validateContentProposal(ctx, base.Snapshot, source, r.Content.Selection, in.Candidate); err != nil {
+			return err
+		}
+	} else if _, err := validateIntakeProposal(ctx, base.Snapshot, source, in); err != nil {
 		return err
 	}
 	_, err = applyContentPatch(base.Snapshot, r.Content.Selection, contentChanges(r.Content.After))

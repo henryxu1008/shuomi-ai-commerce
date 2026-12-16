@@ -226,11 +226,28 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	secondID, secondKey := claim(msgKey, true)
 	require.Equal(t, frozenSecond.ProposalID, secondID)
 	require.Equal(t, frozenSecond.ExecutionKey, secondKey)
+	// The same page may also contain a later, independent single-task request.
+	// Only that request can expose a version change, never the split command.
+	changes := make(map[chatContentReviewLink]*chatVersionChange)
 	links := func(query string) []chatContentReviewLink {
 		t.Helper()
-		var page struct{ ContentReviewLinks []chatContentReviewLink }
+		var page struct {
+			ContentReviewLinks                           []chatContentResult
+			ContentSubmissionLinks, ContentProgressLinks []chatContentReviewLink
+		}
 		require.NoError(t, json.Unmarshal(call("GET", chat+query, "", "", 200), &page))
-		return page.ContentReviewLinks
+		require.Empty(t, page.ContentSubmissionLinks, "a split field never becomes an ordinary submission")
+		require.Empty(t, page.ContentProgressLinks, "a split field must not be shown as an ordinary task")
+		clear(changes)
+		var out []chatContentReviewLink
+		for _, link := range page.ContentReviewLinks {
+			out = append(out, link.chatContentReviewLink)
+			if link.Summary != nil && link.Summary.VersionChange != nil {
+				require.NotEqual(t, command.AssistantMessageID, link.AssistantMessageID, "split plans cannot supply a Chat version edge")
+				changes[link.chatContentReviewLink] = link.Summary.VersionChange
+			}
+		}
+		return out
 	}
 	change := func(path string, value string) {
 		t.Helper()
@@ -318,6 +335,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		both := []chatContentReviewLink{original, next}
 		require.Equal(t, both, links(""))
 		require.Equal(t, []chatContentReviewLink{next}, links("?limit=1"))
+		require.Empty(t, changes, "independent description is still pending")
 		for _, item := range both {
 			read := titleCall(t, server, "GET", titleBasePath+"/"+item.ReviewID, owner.ActorID, owner.OrganizationID, "", "", 200)
 			require.Equal(t, binding.ProductKey, read.Input.ProductKey)
@@ -361,6 +379,9 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		want.Description = product.description
 		require.Equal(t, want, v3.Snapshot)
 		require.Equal(t, v2.Version+1, v3.Version)
+		require.Len(t, changes, 1)
+		require.NotNil(t, changes[next])
+		require.Equal(t, current.Subject, changes[next].Before)
 		for _, item := range both {
 			var opened struct{ Task workbenchTaskView }
 			require.NoError(t, json.Unmarshal(call("GET", workbenchTaskBase+"/"+item.TaskID, "", "", 200), &opened))
@@ -379,6 +400,12 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 			require.Equal(t, task.TaskSelection.Subject.PublicationID, read.Execution.Binding.PublicationID)
 			require.Equal(t, task.TaskSelection.Parameters, read.Execution.ContentSelection.WithoutExecutionConstraints())
 			require.Equal(t, read.Input.BaseVersion+1, read.Receipt.ProductVersion)
+			if item == next {
+				wantAfter := current.Subject
+				wantAfter.CatalogVersion = fmt.Sprint(v3.Version)
+				wantAfter.PublicationID = read.Receipt.PublicationID
+				require.Equal(t, wantAfter, changes[next].After)
+			}
 		}
 		require.Contains(t, string(call("POST", confirmPath(fresh.ProposalID), key, "", 200)), reply.Task.ID)
 		require.Contains(t, string(call("POST", confirmPath(firstID), firstKey, "", 200)), firstResult.Task.ID)
