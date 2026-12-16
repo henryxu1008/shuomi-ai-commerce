@@ -730,7 +730,7 @@ it("keeps like-named models separate, including when filtering and inspecting re
  await user.clear(filter);
  await user.click(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道甲"}));
  expect(screen.getByRole("region",{name:"型号开放企业"})).not.toHaveTextContent("企业编号 org-a");
- expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("缺少");
+ expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("尚未确认这个服务能否用于当前任务");
  await user.type(filter,"渠道乙");
  expect(screen.queryByRole("region",{name:"型号开放企业"})).toBeNull();
  expect(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"})).toHaveAttribute("aria-pressed","false");
