@@ -7,8 +7,8 @@ const version=z.string().regex(/^[1-9][0-9]{0,18}$/);
 const offerId=z.string().regex(/^oaip-offer-[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 const numeric=z.number().int().min(0).max(2**31-1);
 export const platformOpenAIProbeInput=z.strictObject({model,modelVersion:routeFact,credentialRevision:version,offerId,expectedMemberId:routeFact});
-export const platformOpenAIProbeStatus=z.enum(["ready","unavailable","checking","unknown","verified","failed"]);
-export const platformOpenAIProbeResult=z.strictObject({
+const platformOpenAIProbeStatus=z.enum(["ready","unavailable","checking","unknown","verified","failed"]);
+const platformOpenAIProbeResult=z.strictObject({
  connectionId:connection,model,modelVersion:routeFact,credentialRevision:version,status:platformOpenAIProbeStatus,
  reason:z.enum(["no-priced-approval","previous-evidence-expired","test-budget-exhausted","prior-test-awaits-verification",
   "probe_authentication","probe_permission","probe_model_not_accessible","probe_rate_limit","probe_unknown",

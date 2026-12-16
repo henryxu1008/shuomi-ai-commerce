@@ -13,7 +13,7 @@ const publicationInput = z.strictObject({connectionId: uc, priceId, organization
 const publication = publicationInput.extend({textModels: z.array(textModel).max(32).optional()});
 const registeredTextView=z.strictObject({revision:routeFact,models:z.array(textModel).max(32),unavailable:z.literal(true).optional()})
  .refine(view=>view.revision==="NONE"?view.models.length===0:!view.unavailable&&view.models.length>0);
-export const platformTextModelId=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
+const platformTextModelId=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
 const context = {organizationId: routeFact};
 const receipt = {...context, actorId: routeFact, requestKey: routeFact};
 
@@ -44,7 +44,7 @@ const platformPublish=z.union([publishBase.extend({textModel:textModelInput.opti
  providerCommand.extend({modelAction:z.literal("register"),capabilityProfile:z.enum(["grsai-responses-v1","openai-responses-v1","bailian-responses-v1"])}),
  providerCommand.extend({modelAction:z.literal("configure"),capabilityProfile:z.enum(["product-planning","project-selling-points"])})]);
 const originalPlatformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
-export const platformRegisteredTextReceipt=originalPlatformPublishReceipt.extend({registeredText:z.literal(true),credentialRevision});
+const platformRegisteredTextReceipt=originalPlatformPublishReceipt.extend({registeredText:z.literal(true),credentialRevision});
 export const platformPublishReceipt=z.union([originalPlatformPublishReceipt,platformRegisteredTextReceipt]);
 export const platformRegisteredTextSettingsIntent=z.strictObject({connectionId:uc,
  expectedConnectionRevision:credentialRevision,model:platformTextModelId,priceId,organizations});
