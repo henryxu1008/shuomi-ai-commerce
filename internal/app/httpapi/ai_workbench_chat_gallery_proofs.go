@@ -118,6 +118,34 @@ func (g chatGalleryProofs) AuthorizeGalleryHistory(ctx context.Context, src asse
 	return nil
 }
 
+type galleryPermissionCheck func(context.Context, aiworkbench.Scope, string) (context.Context, error)
+
+func galleryRecoveryContext(ctx context.Context, scope asset.GalleryScope, check galleryPermissionCheck) (context.Context, error) {
+	owner := aiworkbench.Scope{OrganizationID: scope.TenantID, ActorID: scope.ActorID}
+	for _, permission := range []string{authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchCollectionManage, authz.PermissionImageAgentWrite} {
+		var err error
+		ctx, err = check(ctx, owner, permission)
+		if err != nil {
+			return nil, asset.ErrGalleryNotFound
+		}
+	}
+	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+	if !ok || identity.UserID != scope.ActorID || identity.EffectiveOrganizationID != scope.TenantID || identity.EffectiveMemberID != scope.MemberID {
+		return nil, asset.ErrGalleryNotFound
+	}
+	return ctx, nil
+}
+
+func (g chatGalleryProofs) AuthorizeGalleryRecovery(ctx context.Context, src asset.GallerySource) error {
+	work, err := galleryRecoveryContext(ctx, src.Scope, g.workbench.scopeIdentity)
+	if err != nil {
+		return err
+	}
+	// A later product revision forbids a new preview; it does not move this
+	// original pending result to the new product. Keep history exact.
+	return g.AuthorizeGalleryHistory(work, src)
+}
+
 func galleryDeliverySource(src asset.GallerySource) asset.SourceSelectionRequest {
 	return asset.SourceSelectionRequest{ContextKind: src.ContextKind, ItemID: src.ContextID, OriginalPublicationID: src.PublicationID,
 		OriginalSnapshotVersion: src.Version, EffectiveCatalogVersion: src.Version, TargetPlatform: "product"}

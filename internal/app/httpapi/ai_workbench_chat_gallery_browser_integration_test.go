@@ -20,12 +20,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/stretchr/testify/require"
@@ -34,26 +36,42 @@ import (
 	"gorm.io/gorm"
 )
 
-type galleryBridgeProofs map[asset.GalleryScope]galleryBridgeProduct
+type galleryBridgeProofs struct {
+	products         map[asset.GalleryScope]galleryBridgeProduct
+	removeImageWrite *atomic.Bool
+}
 type galleryBridgeProduct struct {
 	basis asset.GalleryBasis
 	raw   map[string][]byte
 }
 
 func (g galleryBridgeProofs) ResolveGallerySources(_ context.Context, s asset.GalleryScope) (asset.GalleryBasis, error) {
-	if p, ok := g[s]; ok {
+	if p, ok := g.products[s]; ok {
 		return p.basis, nil
 	}
 	return asset.GalleryBasis{}, asset.ErrGalleryNotFound
 }
 func (g galleryBridgeProofs) AuthorizeGalleryHistory(_ context.Context, s asset.GallerySource) error {
-	if p, ok := g[s.Scope]; ok && p.basis.Source == s {
+	if p, ok := g.products[s.Scope]; ok && p.basis.Source == s {
 		return nil
 	}
 	return asset.ErrGalleryNotFound
 }
+func (p galleryBridgeProofs) AuthorizeGalleryRecovery(ctx context.Context, s asset.GallerySource) error {
+	verified, err := galleryRecoveryContext(ctx, s.Scope, func(ctx context.Context, _ aiworkbench.Scope, perm string) (context.Context, error) {
+		if p.removeImageWrite.Load() && perm == authz.PermissionImageAgentWrite {
+			return nil, asset.ErrGalleryNotFound
+		}
+		return ctx, nil
+	})
+	if err != nil {
+		return err
+	}
+	return p.AuthorizeGalleryHistory(verified, s)
+}
+
 func (g galleryBridgeProofs) ReadGalleryMaterial(_ context.Context, s asset.GallerySource, in asset.GalleryInput) ([]byte, error) {
-	p, ok := g[s.Scope]
+	p, ok := g.products[s.Scope]
 	if !ok || p.basis.Source != s {
 		return nil, asset.ErrGalleryNotFound
 	}
@@ -163,7 +181,7 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 	id := func(r string) string {
 		return fmt.Sprintf("%s-%s-4%s-8%s-%s", strings.Repeat(r, 8), strings.Repeat(r, 4), strings.Repeat(r, 3), strings.Repeat(r, 3), strings.Repeat(r, 12))
 	}
-	proofs := galleryBridgeProofs{}
+	proofs := galleryBridgeProofs{products: map[asset.GalleryScope]galleryBridgeProduct{}, removeImageWrite: &atomic.Bool{}}
 	for _, pair := range [][2]string{{"2", "3"}, {"6", "7"}} {
 		scope := asset.GalleryScope{TenantID: "org", ActorID: "user", MemberID: "member", ConversationID: id(pair[0]), MessageID: id(pair[1])}
 		src := asset.GallerySource{Scope: scope, ProductKey: "synthetic-camel-slippers", ItemID: id("1"), ContextKind: asset.ImageDeliveryCollectionSource,
@@ -180,7 +198,7 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 			}
 			p.basis.Slots = append(p.basis.Slots, slot)
 		}
-		proofs[scope] = p
+		proofs.products[scope] = p
 	}
 	objects := &galleryBridgeObjects{publish: map[string][]byte{}}
 	service := asset.GalleryDelivery{Proofs: proofs, Records: repo, Objects: objects}
@@ -189,6 +207,22 @@ func TestChatGalleryBrowserBridge(t *testing.T) {
 	stop := make(chan struct{})
 	var stopOnce sync.Once
 	router.GET("/health", func(c *gin.Context) { c.String(200, "isolated-gallery") })
+	router.POST("/__image-write/:permission", func(c *gin.Context) {
+		if c.GetHeader("Authorization") != "Bearer synthetic-offline-only" {
+			c.Status(403)
+			return
+		}
+		switch c.Param("permission") {
+		case "revoke":
+			proofs.removeImageWrite.Store(true)
+		case "restore":
+			proofs.removeImageWrite.Store(false)
+		default:
+			c.Status(400)
+			return
+		}
+		c.Status(204)
+	})
 	router.POST("/__storage-ack-loss", func(c *gin.Context) {
 		if c.GetHeader("Authorization") != "Bearer synthetic-offline-only" {
 			c.Status(403)

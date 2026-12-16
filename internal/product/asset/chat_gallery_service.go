@@ -57,6 +57,7 @@ type GalleryProofs interface {
 	// AuthorizeGalleryHistory rechecks current access to the saved message and
 	// own product and proves the exact historical source without reading new art.
 	AuthorizeGalleryHistory(context.Context, GallerySource) error
+	AuthorizeGalleryRecovery(context.Context, GallerySource) error
 	ReadGalleryMaterial(context.Context, GallerySource, GalleryInput) ([]byte, error)
 }
 
@@ -500,6 +501,9 @@ func (d GalleryDelivery) Recover(ctx context.Context, scope GalleryScope, action
 	if err != nil || g.State != GalleryPending {
 		return g, err
 	}
+	if err = d.Proofs.AuthorizeGalleryRecovery(ctx, g.Source); err != nil {
+		return GalleryRecord{}, err
+	}
 	if !g.Claimed {
 		// Close the gap before the original Confirm claims the message. If that
 		// other requester wins, the exact capacity row arbitrates dispatch/abort.
@@ -523,6 +527,9 @@ func (d GalleryDelivery) Recover(ctx context.Context, scope GalleryScope, action
 	}
 	// This operation uses the same durable capacity owner/intent and atomic
 	// dispatch-vs-abort transition. NOT_FOUND for the object is never enough.
+	if err = d.Proofs.AuthorizeGalleryRecovery(ctx, g.Source); err != nil {
+		return GalleryRecord{}, err
+	}
 	if err = d.Objects.CloseUnstartedGalleryArchive(ctx, g); err != nil {
 		ready, err = d.Get(ctx, scope, action)
 		if err == nil && ready.State != GalleryPending {
@@ -537,7 +544,7 @@ func (d GalleryDelivery) finishClaim(ctx context.Context, g GalleryRecord) (Gall
 	if g.State != GalleryPending || !g.Claimed {
 		return GalleryRecord{}, ErrGalleryPending
 	}
-	if err := d.Proofs.AuthorizeGalleryHistory(ctx, g.Source); err != nil {
+	if err := d.Proofs.AuthorizeGalleryRecovery(ctx, g.Source); err != nil {
 		return GalleryRecord{}, err
 	}
 	raw, err := d.Objects.ReadGalleryArchive(ctx, g)
@@ -545,6 +552,9 @@ func (d GalleryDelivery) finishClaim(ctx context.Context, g GalleryRecord) (Gall
 		return GalleryRecord{}, ErrGalleryPending
 	}
 	if _, err = readGalleryArchive(g.Manifest, raw); err != nil {
+		return GalleryRecord{}, err
+	}
+	if err = d.Proofs.AuthorizeGalleryRecovery(ctx, g.Source); err != nil {
 		return GalleryRecord{}, err
 	}
 	if err = d.Objects.ConfirmGalleryArchive(ctx, g); err != nil {

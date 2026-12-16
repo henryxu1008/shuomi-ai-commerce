@@ -20,6 +20,7 @@ type galleryMemory struct {
 	readers, reserved, puts, settled  int
 	revoke, loseOnce, revokeOnReserve bool
 	loseClaim, dispatchedOnly         bool
+	denyRecovery                      bool
 	closed                            int
 }
 
@@ -46,6 +47,12 @@ func (f *galleryMemory) AuthorizeGalleryHistory(_ context.Context, s GallerySour
 		return ErrSourceApprovalForbidden
 	}
 	return nil
+}
+func (f *galleryMemory) AuthorizeGalleryRecovery(ctx context.Context, s GallerySource) error {
+	if f.denyRecovery {
+		return ErrGalleryNotFound
+	}
+	return f.AuthorizeGalleryHistory(ctx, s)
 }
 func (f *galleryMemory) ReadGalleryMaterial(_ context.Context, src GallerySource, in GalleryInput) ([]byte, error) {
 	if f.revoke || src != f.b.Source || in.SHA256 != deliveryHash(f.raw) {
@@ -305,4 +312,28 @@ func TestGalleryRecoveryCannotTreatMissingObjectAfterDispatchAsUnstarted(t *test
 	current, err := d.Get(ctx, f.b.Source.Scope, first.ActionID)
 	require.NoError(t, err)
 	require.Equal(t, GalleryPending, current.State)
+}
+
+func TestGalleryReadPermissionCannotRecoverOrSettleAnOriginalKey(t *testing.T) {
+	ctx, f, d := galleryFixture(t)
+	first := galleryReview(t, ctx, f, d, "", "Previously approved")
+	ready, err := d.Confirm(ctx, f.b.Source.Scope, first)
+	require.NoError(t, err)
+	edit := galleryReview(t, ctx, f, d, ready.ActionID, "One later change")
+	f.loseOnce = true
+	_, err = d.Confirm(ctx, f.b.Source.Scope, edit)
+	require.ErrorIs(t, err, ErrGalleryPending)
+	f.denyRecovery = true
+	_, err = d.Recover(ctx, f.b.Source.Scope, edit.ActionID)
+	require.ErrorIs(t, err, ErrGalleryNotFound)
+	_, err = d.Confirm(ctx, f.b.Source.Scope, edit)
+	require.ErrorIs(t, err, ErrGalleryNotFound)
+	require.Equal(t, GalleryPending, f.rows[edit.ActionID].State)
+	require.Zero(t, f.closed)
+	require.Equal(t, 1, f.settled, "never finish the second action without write permissions")
+	require.Equal(t, 2, f.puts, "never re-dispatch")
+	_, err = d.Get(ctx, f.b.Source.Scope, edit.ActionID)
+	require.NoError(t, err, "the authorized status read is independent")
+	_, _, err = d.Download(ctx, f.b.Source.Scope, ready.ActionID, []GalleryRole{GalleryMain}, true)
+	require.NoError(t, err, "readable approved history remains independent")
 }

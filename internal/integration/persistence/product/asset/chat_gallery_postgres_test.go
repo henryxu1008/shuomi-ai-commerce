@@ -41,6 +41,10 @@ func (s isolatedGalleryProof) AuthorizeGalleryHistory(_ context.Context, src ass
 	}
 	return nil
 }
+func (p isolatedGalleryProof) AuthorizeGalleryRecovery(ctx context.Context, s asset.GallerySource) error {
+	return p.AuthorizeGalleryHistory(ctx, s)
+}
+
 func (s isolatedGalleryProof) ReadGalleryMaterial(_ context.Context, src asset.GallerySource, _ asset.GalleryInput) ([]byte, error) {
 	if src != s.basis.Source {
 		return nil, asset.ErrGalleryNotFound

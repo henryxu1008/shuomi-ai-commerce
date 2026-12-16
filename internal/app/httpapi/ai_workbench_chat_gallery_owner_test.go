@@ -113,6 +113,7 @@ func checkGalleryOriginalOwnerProof(t *testing.T, chat *aiWorkbenchApplication, 
 	_, err = engine.ResolveGallerySources(ctx, scope)
 	require.ErrorIs(t, err, asset.ErrGalleryChanged, "a new product version cannot be substituted into the original message")
 	require.NoError(t, engine.AuthorizeGalleryHistory(ctx, basis.Source), "the exact original authorized product remains readable")
+	require.NoError(t, engine.AuthorizeGalleryRecovery(ctx, basis.Source), "current write permission permits settling the original record after the product has moved on")
 	notThisVersion := basis.Source
 	notThisVersion.Version = 2
 	require.ErrorIs(t, engine.AuthorizeGalleryHistory(ctx, notThisVersion), asset.ErrGalleryNotFound)

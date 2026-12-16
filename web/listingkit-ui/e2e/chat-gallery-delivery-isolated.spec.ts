@@ -241,6 +241,17 @@ for(const width of [1440,390]){
   if(live&&width===390){
     await card.getByRole("button",{name:"查看套图"}).click();
     await expect(card.getByRole("status").getByText("这套图的保存结果待确认。")).toBeVisible();
+    const mutate=(op:string)=>context.request.post(endpoint+"/__image-write/"+op,{headers:{Authorization:"Bearer synthetic-offline-only"}});
+    const original=writes[0]!,exact=origin+delivery+"/actions/"+original;
+    const assertions={"X-Expected-User-ID":"user","X-Expected-Organization-ID":"org","X-Expected-Member-ID":"member"};
+    expect((await mutate("revoke")).status()).toBe(204);
+    const current=await context.request.get(exact,{headers:assertions});
+    expect(current.status()).toBe(200);
+    expect(await current.json()).toMatchObject({state:"pending",actionId:original});
+    const refused=await context.request.post(exact+"/recover",{headers:{...assertions,Origin:origin,"Idempotency-Key":original}});
+    expect(refused.status()).toBe(404);
+    expect(await (await context.request.get(exact,{headers:assertions})).json()).toMatchObject({state:"pending",actionId:original});
+    expect((await mutate("restore")).status()).toBe(204);
     await card.getByRole("button",{name:"处理待确认"}).click();
   }
   await expect(card.getByText("已保存 · 第 1 版")).toBeVisible();
