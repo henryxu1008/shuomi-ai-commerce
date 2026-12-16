@@ -73,7 +73,7 @@ function settingsPermissions(permissions: string[]) {
 }
 
 type ModelSettingsSurface = "enterprise" | "platform";
-type PlatformModelSection = "images" | "multimodal" | "search" | "prices" | "providers";
+type PlatformModelSection = "overview" | "chat-features" | "images" | "multimodal" | "search" | "prices" | "providers";
 type EnterpriseModelSection = "purposes" | "providers" | "provider-models" | "history" | "text" | "images" | "search";
 
 export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterprise",platformSection,enterpriseSection}:{expectedUserId:string;navigation?:ModelServicesNavigation;surface?:ModelSettingsSurface;platformSection?:PlatformModelSection;enterpriseSection?:EnterpriseModelSection}){
@@ -86,7 +86,7 @@ export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterp
  const transientError=context.error&&(context.error.status===0||context.error.status>=500);
  const confirmedScope=org&&context.user?.id===expectedUserId&&!context.blockingError&&!context.selectionRequired&&(!context.error||transientError);
  const destination=!platform&&navigation?.organizationId===org?.id?navigation:undefined;
- const title=platform?(platformSection==="providers"?"提供方模型":"平台模型与服务"):enterpriseSection==="purposes"?"按业务选模型":enterpriseSection==="providers"?"服务提供方":enterpriseSection==="provider-models"?"提供方模型":enterpriseSection==="history"?"变更记录":enterpriseSection==="text"?"企业文本模型":enterpriseSection==="images"?"商品图片模型":enterpriseSection==="search"?"联网搜索":"企业模型与服务";
+ const title=platform?(platformSection==="providers"?"平台服务账号与模型":platformSection==="chat-features"?"Chat 专项能力开通":platformSection==="multimodal"?"看图分析":platformSection==="images"?"生图与图片编辑":platformSection==="prices"?"参考价格与汇率":platformSection==="search"?"联网搜索":"平台模型与服务"):enterpriseSection==="purposes"?"按业务选模型":enterpriseSection==="providers"?"自有服务账号":enterpriseSection==="provider-models"?"自有账号可用模型":enterpriseSection==="history"?"变更记录":enterpriseSection==="text"?"企业文本模型":enterpriseSection==="images"?"商品图片模型":enterpriseSection==="search"?"联网搜索":"企业模型与服务";
  const enterpriseSearchAllowed=permissions.configure||permissions.credentials&&permissions.channels;
  const otherSearchHref=platform&&enterpriseSearchAllowed&&org?modelServicesHref("search",org.id):!platform&&permissions.platform?platformSearchServicesPath:undefined;
  return <ConsolePage className={styles.modelPage} title={title} description={platformSection==="providers"?"按平台渠道管理已登记的模型，检查连接与可用条件。":platform?"按渠道和型号维护参考价、核对用量，并指定可选用的企业。":enterpriseSection==="purposes"?"各项用途默认跟随企业设置。单独指定后，切换企业默认模型不会改变该项选择。":"查看当前企业使用的模型、搜索服务和自有渠道。"} breadcrumbs={[{label:"我的账户",href:"/workbench/account"},{label:"企业空间",href:"/workbench/account/organization"},{label:title}]}>
@@ -115,7 +115,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const searchPending=useSearchSettingsPending(scope,context.effectiveMemberId??"");
  const searchAvailable=useSearchSettingsAvailable(scope,configure,credentials&&channels,platform);
  const [destination,setDestination]=useState<ModelDestination>(()=>({
-  area:platform?(platformSection==="images"?"platform-images":platformSection==="multimodal"?"platform-multimodal":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":"platform-text"):enterpriseSection==="search"||navigation?.category==="search"?"search":(enterpriseSection==="providers"&&(credentials||channels)||enterpriseSection==="provider-models"&&channels)?"credentials":configure?"enterprise":"credentials",
+  area:platform?(platformSection==="images"?"platform-images":platformSection==="multimodal"?"platform-multimodal":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":platformSection==="chat-features"?"platform-choice-approval":"platform-text"):enterpriseSection==="search"||navigation?.category==="search"?"search":(enterpriseSection==="providers"&&(credentials||channels)||enterpriseSection==="provider-models"&&channels)?"credentials":configure?"enterprise":"credentials",
   category:configure?(navigation?.category??(enterpriseSection==="text"?"text":enterpriseSection==="images"?"image-generation":undefined)):undefined,
  }));
  const [draft,setDraft]=useState<RouteInput|null>(null);
@@ -171,12 +171,12 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
 
  const areas = [
    { id: "enterprise", label: "企业模型", available: configure },
-   { id: "credentials", label: textChoiceEnabled&&channels?"管理自有渠道":"提供方与 Key", available: credentials||channels },
+   { id: "credentials", label: textChoiceEnabled&&channels?"管理自有渠道":"服务账号和密钥", available: credentials||channels },
    { id: "platform-text", label: "文本模型", available: platform },
    { id: "platform-multimodal", label: "多模态理解", available: platform },
    { id: "platform-images", label: "生图与图片编辑", available: platform },
    { id: "platform-prices", label: "参考价格与汇率", available: platform },
-   { id: "platform-choice-approval", label: "Chat 用途批准", available: platform },
+   { id: "platform-choice-approval", label: "Chat 专项能力开通", available: platform },
    { id: "search", label: "搜索服务", available: searchAvailable.data===true||!!searchPending.command||searchPending.error||navigation?.category==="search"||platform&&platformSection==="search" },
  ] as const;
  const availableAreas = areas.filter(item => item.available);
@@ -201,11 +201,11 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      />
    </div>}
    {!dedicatedPurposes&&platformSection!=="providers"&&enterpriseSection!=="provider-models"&&<div className={styles.workspaceHeader} ref={areaHeading} tabIndex={-1} aria-label="配置区域">
-     {availableAreas.length > 1 && <div className={styles.tabs} role="group" aria-label="配置区域">
+     {!platformSection&&!enterpriseSection&&availableAreas.length > 1 && <div className={styles.tabs} role="group" aria-label="配置区域">
        {availableAreas.map(item => <Button key={item.id} variant="ghost" aria-pressed={area === item.id} disabled={blocked} onClick={() => setDestination({area:item.id})}>{item.label}</Button>)}
      </div>}
      {platform&&area!=="platform-choice-approval"&&<p className={styles.scope}>适用范围：平台共用</p>}
-     {configure&&<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>}
+     {configure&&(enterpriseSection?<Button asChild variant="ghost"><Link href={modelServicesPath} prefetch={false}>返回使用概览</Link></Button>:<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>)}
      {context.error&&!configure&&<Button variant="outline" disabled={checking} onClick={()=>void refresh()}>重新读取状态</Button>}
    </div>}
    {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
@@ -513,7 +513,7 @@ function History({ rows, current, select, disabled, loading, failed, retry, pric
   </>}
  </Card>;
 }
-const rateLabels={inputText:"文字输入 / 百万 Token",cachedInputText:"缓存文字输入 / 百万 Token",inputImage:"图片输入 / 百万 Token",cachedInputImage:"缓存图片输入 / 百万 Token",outputText:"文字输出 / 百万 Token",outputImage:"图片输出 / 百万 Token",outputImagePerItem:"图片输出 / 张"};
+const rateLabels={inputText:"文字输入 / 百万计费单位",cachedInputText:"缓存文字输入 / 百万计费单位",inputImage:"图片输入 / 百万计费单位",cachedInputImage:"缓存图片输入 / 百万计费单位",outputText:"文字输出 / 百万计费单位",outputImage:"图片输出 / 百万计费单位",outputImagePerItem:"图片输出 / 张"};
 function RateSummary({rates,currency}:{rates:z.infer<typeof officialRates>;currency:string}){return <dl>{Object.entries(rates).filter(([,value])=>value>0).map(([key,value])=><div key={key}><dt>{rateLabels[key as keyof typeof rateLabels]}</dt><dd>{formatCurrencyMicros(value)} {currency}</dd></div>)}</dl>}
 const priceTimeLabels={verifiedAt:"核验时间",effectiveFrom:"生效时间",effectiveUntil:"失效时间"} as const;
 const automaticFXLabels=new Map(Object.entries({
@@ -810,7 +810,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
       </span>
      </summary>
      <fieldset disabled={editingDisabled} className={`${styles.form} ${styles.priceDetails}`}>
-      <div className={styles.grid}>{(["id","region","serviceType","channel","model","currency","usageVersion","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{id:"价目标识",region:"适用地区",serviceType:"服务类型",channel:"准确渠道",model:"准确模型版本",currency:"官网币种",usageVersion:"已准入用量映射",sourceUrl:"参考价格来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={price[field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,[field]:event.target.value}:p)})}/></label>)}<label className={styles.field}>模型厂商<select value={price.provider} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,provider:event.target.value as typeof p.provider}:p)})}>{publishedModelManufacturers.map(provider=><option key={provider}>{provider}</option>)}</select></label>
+      <div className={styles.grid}>{(["id","region","serviceType","channel","model","currency","usageVersion","sourceUrl","verifiedAt","effectiveFrom","effectiveUntil"] as const).map(field=><label className={styles.field} key={field}><span>{{id:"价目标识",region:"适用地区",serviceType:"服务类型",channel:"准确渠道",model:"准确模型版本",currency:"官网币种",usageVersion:"服务商的用量统计方式",sourceUrl:"参考价格来源",verifiedAt:"核验时间（含时区）",effectiveFrom:"生效时间（含时区）",effectiveUntil:"失效时间（含时区）"}[field]}</span><input value={price[field]} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,[field]:event.target.value}:p)})}/></label>)}<label className={styles.field}>模型厂商<select value={price.provider} onChange={event=>edit({...input,prices:input.prices.map((p,i)=>i===index?{...p,provider:event.target.value as typeof p.provider}:p)})}>{publishedModelManufacturers.map(provider=><option key={provider}>{provider}</option>)}</select></label>
  {canPublish&&channelData&&<label className={styles.field}>仅用于指定平台渠道
    <select value={price.channel==="bailian-systemone"&&price.platformConnectionId?`bailian-choice:${price.platformConnectionId}`:price.channel==="bailian-product-vision"&&price.platformConnectionId?`bailian-vision:${price.platformConnectionId}`:price.channel==="grsai-gemini-product-vision"&&price.platformConnectionId?`grsai-vision:${price.platformConnectionId}`:price.platformConnectionId??""} onChange={event=>{
     const visionPrefix="grsai-vision:";

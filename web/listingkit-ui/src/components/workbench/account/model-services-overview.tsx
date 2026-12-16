@@ -37,17 +37,17 @@ function modelStatus(model: ModelOption | undefined, status: Props["current"], c
   if (model.reason === "OFFICIAL_PRICE_MISSING") return "缺少适用参考价";
   if (model.reason && priceReasons.has(model.reason)) return "参考价或汇率暂不适用";
   if (model.reason === "CREDENTIAL_NOT_ADMITTED") return "渠道暂不可用，请核对渠道配置";
-  if (model.reason === "PROTOCOL_AND_COST_BOUND_MISSING") return "图片生成服务尚未配置";
-  return "模型配置待处理";
+  if (model.reason === "PROTOCOL_AND_COST_BOUND_MISSING") return "还不能生成图片，请先设置图片服务";
+  return "暂不能使用，请查看原因";
 }
 
 const chatLabels: Record<ChatStatus, string> = {
   checking: "正在检查",
-  unknown: "Chat 规划状态暂时无法确认",
+  unknown: "暂时无法确认对话助手能否使用",
   closed: "当前企业暂未开放 Chat",
-  AVAILABLE: "企业已具备 Chat 规划条件",
-  NEEDS_CONFIGURATION: "Chat 规划需要检查配置",
-  UNAVAILABLE: "Chat 规划暂不可用",
+  AVAILABLE: "对话助手已选好模型",
+  NEEDS_CONFIGURATION: "对话助手需要先选模型",
+  UNAVAILABLE: "对话助手暂不可用",
 };
 
 export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false }: Props) {
@@ -62,7 +62,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
      onClick={()=>model?.reason==="CREDENTIAL_NOT_ADMITTED"&&credentials?onCredentials(model):onSelectModel(category)}>
      <span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"图片生成"}<PencilLine size={15} aria-hidden="true"/></span>
      <strong>{model&&model.model!=="UNKNOWN"?model.model:qualification}</strong>
-     {model&&<small>{modelChannelLabel(model.channel,model.channelName)+(model.ready?(model.billingMode==="usage_only"?" · 企业自付":model.source==="platform"||model.billingMode==="platform_points"?" · 硕米 AI 点数":""):" · "+qualification)}</small>}
+     {model&&<small>{modelChannelLabel(model.channel,model.channelName)+(model.ready?(model.billingMode==="usage_only"?" · 由服务商收费":model.source==="platform"||model.billingMode==="platform_points"?" · 使用硕米 AI 点数":" · 可使用"):" · "+qualification)}</small>}
     </button>)}</div>;
   rows.sort((first, second) => Number(first.ready) - Number(second.ready));
 

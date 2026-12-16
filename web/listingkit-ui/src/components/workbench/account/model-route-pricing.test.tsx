@@ -26,9 +26,9 @@ it("keeps authorized credential settings reachable when enterprise model reads f
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
  render(<QueryClientProvider client={client}><ModelRoutePricingEntry scope={scope}/><ModelRoutePricingPage expectedUserId="maintainer"/></QueryClientProvider>);
  expect(screen.getByRole("link",{name:"企业模型与服务"})).toBeVisible();
- await userEvent.click(screen.getByRole("button",{name:"提供方与 Key"}));
+ await userEvent.click(screen.getByRole("button",{name:"服务账号和密钥"}));
  expect(await screen.findByText("当前企业暂无已登记渠道，请联系系统维护人员。")).toBeVisible();
- expect(screen.queryByRole("button",{name:"录入 Key"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"填写密钥"})).not.toBeInTheDocument();
 });
 
 it("lets the administrator check models when only version history fails", async () => {
@@ -55,8 +55,8 @@ it("uses the published qualification per image model and the workbench projectio
  expect(await within(analysis).findByText("模型配置符合条件")).toBeVisible();
  expect(within(generation).getByText("缺少适用参考价")).toBeVisible();
  const chat=within(screen.getByRole("region",{name:/企业默认文本模型/}));
- expect(screen.getByText("Chat 规划暂不可用")).toBeVisible();
- expect(chat.queryByText("Chat 规划暂不可用")).toBeNull();
+ expect(screen.getByText("对话助手暂不可用")).toBeVisible();
+ expect(chat.queryByText("对话助手暂不可用")).toBeNull();
  expect(chat.getByText("gpt-5.4-mini-2026-03-17 · OpenAI 官方")).toBeVisible();
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/connections"))).toBe(false);
 });
@@ -113,7 +113,7 @@ it("shows the image generation reason and returns focus to that status after ins
  mount(true);
  const user=userEvent.setup();
  const generation=within(screen.getByRole("region",{name:"图片生成模型"}));
- expect(await generation.findByText("图片生成服务尚未配置")).toBeVisible();
+ expect(await generation.findByText("还不能生成图片，请先设置图片服务")).toBeVisible();
  const view=await generation.findByRole("button",{name:"查看模型"});
  const field=await screen.findByRole("combobox",{name:"图片生成模型"});
  await user.click(view);
@@ -156,7 +156,7 @@ it.each([true,false])("locates a connection only for a unique exact model match 
  mount(true);
  const analysis=screen.getByRole("region",{name:"图片分析模型"});
  await userEvent.click(await within(analysis).findByRole("button",{name:"查看渠道配置"}));
- const heading=await screen.findByRole("heading",{name:unique?"correct · openai-direct":"渠道凭据"});
+ const heading=await screen.findByRole("heading",{name:unique?"correct · openai-direct":"服务密钥"});
  await waitFor(()=>expect(heading).toHaveFocus());
  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
  expect(fetch.mock.calls.filter(([url])=>url.includes("/connections")).map(([url])=>url)).toEqual(["/api/model-route-pricing/connections"]);
@@ -189,7 +189,7 @@ it("keeps a save receipt and hides stale configuration when the workbench refres
  await userEvent.click(await screen.findByRole("button",{name:"确认发布三类模型"}));
  expect(await screen.findByText("本次已保存，当前状态暂时无法确认。")).toBeVisible();
  expect(screen.getByRole("heading",{name:"发布回执"})).toBeVisible();
- expect(screen.getByText("Chat 规划状态暂时无法确认")).toBeVisible();
+ expect(screen.getByText("暂时无法确认对话助手能否使用")).toBeVisible();
  expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();
  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(1);
 });
@@ -225,7 +225,7 @@ it("reads again after a publish receipt arrives during an earlier manual refresh
  await act(async()=>finishPublish(Response.json({receipt:revision("saved",new Headers(write?.[1]?.headers).get("Idempotency-Key")!)})));
  expect(await screen.findByRole("heading",{name:"发布回执"})).toBeVisible();
  await act(async()=>finishFirstRead({}));
- expect(await screen.findByText("企业已具备 Chat 规划条件")).toBeVisible();
+ expect(await screen.findByText("对话助手已选好模型")).toBeVisible();
  expect(screen.getByText("当前版本：saved · 已发布")).toBeVisible();
  expect(state.context.retry).toHaveBeenCalledTimes(2);
 });
@@ -248,7 +248,7 @@ it("keeps the model choice across settings areas and clears the old business ret
  await user.click(screen.getByRole("button",{name:"返回使用概览"}));
  expect(screen.getByRole("heading",{name:/企业默认文本模型/})).toHaveFocus();
  await user.selectOptions(await screen.findByLabelText("默认渠道"),"other");
- await user.click(screen.getByRole("button",{name:"提供方与 Key"}));
+ await user.click(screen.getByRole("button",{name:"服务账号和密钥"}));
  await screen.findByText(/暂无已登记渠道/);
  await user.click(screen.getByRole("button",{name:"企业模型"}));
  expect(await screen.findByLabelText("默认渠道")).toHaveValue("other");
@@ -275,13 +275,13 @@ it("opens only credential management for its independent grant and drops the sec
  const fetch=vi.fn(async(url:string)=>{if(!url.endsWith("/connections"))throw new Error("unexpected model or price request");return Response.json({organizationId:"org-a",canManage:true,connections:[{organizationId:"org-a",connectionId:"shared",provider:"openai",channel:"openai-direct",region:"global",account:"",revision:"0",enabled:false,keyPresent:false,models:[]}]})});vi.stubGlobal("fetch",fetch);
  const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
  const view=render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer"/></QueryClientProvider>);
- await user.click(await screen.findByRole("button",{name:"录入 Key"}));await user.type(screen.getByLabelText("新的渠道 Key"),"synthetic-not-sent");
+ await user.click(await screen.findByRole("button",{name:"填写密钥"}));await user.type(screen.getByLabelText("新的服务密钥"),"synthetic-not-sent");
  expect(fetch.mock.calls.every(([url])=>String(url).endsWith("/connections"))).toBe(true);
  state.context.permissions=[];view.rerender(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer"/></QueryClientProvider>);
- expect(screen.queryByLabelText("新的渠道 Key")).not.toBeInTheDocument();expect(JSON.stringify({...sessionStorage})).not.toContain("synthetic-not-sent");
+ expect(screen.queryByLabelText("新的服务密钥")).not.toBeInTheDocument();expect(JSON.stringify({...sessionStorage})).not.toContain("synthetic-not-sent");
  expect(screen.getByText("无模型配置权限或当前企业不可用")).toBeVisible();
 });
-function mount(page=false,surface:"enterprise"|"platform"="enterprise",platformSection?:"prices"){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}>{page?<ModelRoutePricingPage expectedUserId="maintainer" surface={surface} platformSection={platformSection}/>:<EnterpriseModelEditor scope={scope}/>}</QueryClientProvider>)}
+function mount(page=false,surface:"enterprise"|"platform"="enterprise",platformSection?:"prices"|"overview"|"chat-features"){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}>{page?<ModelRoutePricingPage expectedUserId="maintainer" surface={surface} platformSection={platformSection}/>:<EnterpriseModelEditor scope={scope}/>}</QueryClientProvider>)}
 function fixture(ready=false,publish?:(init:RequestInit)=>Promise<Response>){
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.startsWith("/api/model-route-pricing/search/"))return Response.json({code:"UNAVAILABLE"},{status:503});
@@ -387,7 +387,7 @@ it("publishes and links a text price, then keeps the enterprise selection throug
  expect(screen.queryByText("价目标识")).not.toBeInTheDocument();
  expect(screen.queryByRole("region",{name:"人民币汇率"})).not.toBeInTheDocument();
  for(const [label,value] of [
-  ["文字输入 / 百万 Token","2"],["文字输出 / 百万 Token","8"],
+  ["文字输入 / 百万计费单位","2"],["文字输出 / 百万计费单位","8"],
   ["参考价格来源","https://help.aliyun.com/"],
  ]) {
   const field=screen.getByLabelText(label,{exact:true});
@@ -463,24 +463,24 @@ it("navigates between independent platform model areas only with platform access
  const user=userEvent.setup();
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  clients.push(client);
- const page=()=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection="images"/></QueryClientProvider>;
+ const page=(section:"images"|"multimodal"|"overview"="images")=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection={section}/></QueryClientProvider>;
  const view=render(page());
- expect(await screen.findByRole("button",{name:"生图与图片编辑"})).toHaveAttribute("aria-pressed","true");
- expect(await screen.findByRole("button",{name:"录入 OpenAI Key"})).toBeVisible();
+ expect(await screen.findByRole("heading",{level:1,name:"生图与图片编辑"})).toBeVisible();
+ expect(await screen.findByRole("button",{name:"填写 OpenAI 服务密钥"})).toBeVisible();
  expect(screen.queryByRole("region",{name:"模型参考价"})).not.toBeInTheDocument();
  expect(screen.queryByLabelText("图片模型用途")).not.toBeInTheDocument();
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/platform-product-image-planning-default"))).toBe(false);
- await user.click(screen.getByRole("button",{name:"多模态理解"}));
+ view.rerender(page("multimodal"));
  expect(await screen.findByRole("heading",{name:"多模态理解"})).toBeVisible();
  expect(await screen.findByRole("button",{name:"设置多图判断模型"})).toBeDisabled();
  expect(screen.queryByRole("button",{name:"设置生图模型"})).not.toBeInTheDocument();
- await user.click(screen.getByRole("button",{name:"文本模型"}));
+ view.rerender(page("overview"));
  expect(await screen.findByRole("heading",{name:"文本型号"})).toBeVisible();
  expect(screen.queryByRole("button",{name:"设置多图判断模型"})).not.toBeInTheDocument();
- await user.click(screen.getByRole("button",{name:"生图与图片编辑"}));
+ view.rerender(page("images"));
  await user.click(await screen.findByRole("button",{name:"维护生图参考价"}));
  expect(await screen.findByRole("region",{name:"模型参考价"})).toBeVisible();
- expect(screen.queryByRole("button",{name:"录入 OpenAI Key"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"填写 OpenAI 服务密钥"})).not.toBeInTheDocument();
 
  state.context.permissions=["workbench.agent.configure"];
  view.rerender(page());
@@ -580,7 +580,7 @@ it.each([true,false])("reports the platform save from its own readback when ente
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  clients.push(client);
  render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure owned={false} platform canWrite/></QueryClientProvider>);
- expect(await screen.findByText("暂时无法读取搜索服务。",{exact:true})).toBeVisible();
+ expect(await screen.findByText("暂时无法读取搜索服务，请稍后重试。",{exact:true})).toBeVisible();
  const field=await screen.findByRole("textbox",{name:"显示名称"});
  await user.clear(field);
  await user.type(field,"已保存平台搜索");
@@ -646,7 +646,7 @@ it("summarizes active prices and their exchange rates while preserving the full 
  const [openAIPrice,compatiblePrice]=pricesRegion.getAllByText("usd-model",{exact:true}).map(text=>text.closest("details")!);
  expect(within(openAIPrice).getByText("OpenAI 官方 · 通用价目")).toBeVisible();
  expect(within(compatiblePrice).getByText("OpenAI 兼容渠道 · 通用价目")).toBeVisible();
- expect(within(openAIPrice).getByText("文字输入 / 百万 Token · 1 USD")).toBeVisible();
+ expect(within(openAIPrice).getByText("文字输入 / 百万计费单位 · 1 USD")).toBeVisible();
  expect(pricesRegion.getByText("图片输出 / 张 · 3 CNY")).toBeVisible();
  expect(pricesRegion.getAllByText("缺少有效汇率")).toHaveLength(2);
  expect(pricesRegion.getByText("有 2 条价目已过期")).toBeVisible();
@@ -839,7 +839,7 @@ it("never rebases an edited price draft onto a newly published revision",async()
  expect(await screen.findByText(/草稿基于旧版本/)).toBeVisible();expect(screen.getByRole("button",{name:"校验参考价与汇率"})).toBeDisabled();expect(fetch.mock.calls.some(([url])=>url.endsWith("/validate"))).toBe(false);
  await user.click(screen.getByRole("button",{name:"放弃草稿并载入当前版本"}));expect(screen.getByRole("button",{name:"校验参考价与汇率"})).toBeEnabled();
 });
-it("keeps displayed official amounts bound to the surviving price after deleting an earlier row",async()=>{fixture();const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);const add=await screen.findByRole("button",{name:"添加参考价目"});await user.click(add);await user.click(add);const rates=screen.getAllByLabelText("文字输入 / 百万 Token（参考原币）");await user.clear(rates[0]);await user.type(rates[0],"1.25");await user.clear(rates[1]);await user.type(rates[1],"2.5");await user.click(screen.getAllByRole("button",{name:"删除此价目"})[0]);expect(screen.getByLabelText("文字输入 / 百万 Token（参考原币）")).toHaveValue("2.5")});
+it("keeps displayed official amounts bound to the surviving price after deleting an earlier row",async()=>{fixture();const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);const add=await screen.findByRole("button",{name:"添加参考价目"});await user.click(add);await user.click(add);const rates=screen.getAllByLabelText("文字输入 / 百万计费单位（参考原币）");await user.clear(rates[0]);await user.type(rates[0],"1.25");await user.clear(rates[1]);await user.type(rates[1],"2.5");await user.click(screen.getAllByRole("button",{name:"删除此价目"})[0]);expect(screen.getByLabelText("文字输入 / 百万计费单位（参考原币）")).toHaveValue("2.5")});
 
 it("offers Anthropic in the existing reference price form", async () => {
  fixture();
@@ -870,7 +870,7 @@ it("clears the previous model's prices and provenance when choosing official Sol
  await user.click(await screen.findByRole("button",{name:"添加参考价目"}));
  const connection=await screen.findByRole("combobox",{name:"仅用于指定平台渠道"});
  await user.selectOptions(connection,channels[0].connection.connectionId);
- const input=screen.getByLabelText("文字输入 / 百万 Token（参考原币）");
+ const input=screen.getByLabelText("文字输入 / 百万计费单位（参考原币）");
  const source=screen.getByLabelText("参考价格来源");
  await user.clear(input);
  await user.type(input,"1.25");
@@ -908,8 +908,8 @@ it("starts a System One draft for the selected Beijing connection without carryi
  await user.click(await screen.findByRole("button",{name:"添加参考价目"}));
  const picker=await screen.findByRole("combobox",{name:"仅用于指定平台渠道"});
  await user.selectOptions(picker,connectionId);
- const input=screen.getByLabelText("文字输入 / 百万 Token（参考原币）");
- const output=screen.getByLabelText("文字输出 / 百万 Token（参考原币）");
+ const input=screen.getByLabelText("文字输入 / 百万计费单位（参考原币）");
+ const output=screen.getByLabelText("文字输出 / 百万计费单位（参考原币）");
  await user.clear(output);
  await user.type(output,"8");
  await user.selectOptions(picker,screen.getByRole("option",{name:"北京百炼 · 决策模型"}));
@@ -917,7 +917,7 @@ it("starts a System One draft for the selected Beijing connection without carryi
  expect(screen.getByLabelText("模型厂商")).toHaveValue("bailian");
  expect(screen.getByLabelText("准确模型版本")).toHaveValue("decision-model");
  expect(screen.getByLabelText("准确渠道")).toHaveValue("bailian-systemone");
- expect(screen.getByLabelText("已准入用量映射")).toHaveValue("bailian-systemone-input-v1");
+ expect(screen.getByLabelText("服务商的用量统计方式")).toHaveValue("bailian-systemone-input-v1");
  expect(screen.getByLabelText("官网币种")).toHaveValue("CNY");
  expect(input).toHaveValue("0");
  expect(output).toHaveValue("0");
@@ -967,9 +967,9 @@ it("publishes the confirmed Chat purpose as a platform administrator and recover
  });
  const user=userEvent.setup();
  const first=mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
- await user.click(await screen.findByRole("button",{name:"发布用途批准"}));
- const dialog=await screen.findByRole("dialog",{name:"确认发布用途批准"});
+ await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ await user.click(await screen.findByRole("button",{name:"允许 Chat 识别店铺"}));
+ const dialog=await screen.findByRole("dialog",{name:"确认允许 Chat 识别店铺"});
  expect(within(dialog).getByText("企业甲")).toBeVisible();
  expect(within(dialog).getByText("price-v1")).toBeVisible();
  const confirm=within(dialog).getByRole("button",{name:"确认发布"});
@@ -979,7 +979,7 @@ it("publishes the confirmed Chat purpose as a platform administrator and recover
 
  first.unmount();
  mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
  await user.click(await screen.findByRole("button",{name:"查询本次发布结果"}));
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
  expect(screen.queryByText("发布回执")).not.toBeInTheDocument();
@@ -1018,22 +1018,22 @@ it("withdraws an existing Chat approval without a current target and recovers th
  });
  const user=userEvent.setup();
  const reader=mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
  await screen.findByText(/当前批准适用企业/);
- expect(screen.queryByRole("button",{name:"撤回用途批准"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"取消识别店铺许可"})).not.toBeInTheDocument();
  reader.unmount();
  state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];
  const admin=mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
- await user.click(await screen.findByRole("button",{name:"撤回用途批准"}));
- const dialog=await screen.findByRole("dialog",{name:"确认撤回用途批准"});
+ await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ await user.click(await screen.findByRole("button",{name:"取消识别店铺许可"}));
+ const dialog=await screen.findByRole("dialog",{name:"确认取消识别店铺许可"});
  expect(within(dialog).getByText("expired-price")).toBeVisible();
  await user.click(within(dialog).getByRole("button",{name:"确认撤回"}));
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
  admin.unmount();
 
  mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
  await user.click(await screen.findByRole("button",{name:"查询本次撤回结果"}));
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
  expect(screen.queryByText("撤回回执")).not.toBeInTheDocument();
@@ -1080,7 +1080,7 @@ it("keeps title approval recovery on its own key, then withdraws on the same pag
  });
  const user=userEvent.setup();
  const first=mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
  await user.click(await screen.findByRole("button",{name:"发布标题批准"}));
  const dialog=await screen.findByRole("dialog",{name:"确认发布标题批准"});
  expect(within(dialog).getByText("title-price")).toBeVisible();
@@ -1090,7 +1090,7 @@ it("keeps title approval recovery on its own key, then withdraws on the same pag
 
  replacement=true;
  mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 用途批准"}));
+ await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
  await user.click(await screen.findByRole("button",{name:"查询本次标题批准结果"}));
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
  expect(screen.queryByText("标题批准发布回执")).not.toBeInTheDocument();
@@ -1104,10 +1104,23 @@ it("keeps title approval recovery on its own key, then withdraws on the same pag
  await user.click(within(await screen.findByRole("dialog",{name:"确认发布标题批准"})).getByRole("button",{name:"确认发布标题批准"}));
  expect(await screen.findByText("标题批准条件已变化，请重新读取。")).toBeVisible();
  replacement=false;
- await user.click(screen.getByRole("button",{name:"重新读取标题批准"}));
- expect(await screen.findByText("平台尚未配置可发布的标题用途。")).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"重新读取标题开通状态"}));
+ expect(await screen.findByText("暂不能开通：平台还没有设置可用的标题生成服务。")).toBeVisible();
  await user.click(screen.getByRole("button",{name:"撤回标题批准"}));
  await user.click(within(await screen.findByRole("dialog",{name:"确认撤回标题批准"})).getByRole("button",{name:"确认撤回标题批准"}));
  expect(await screen.findByText("标题批准撤回回执")).toBeVisible();
  expect(await screen.findByText("当前标题批准已撤回。")).toBeVisible();
+});
+
+it("distinguishes search that was not enabled from a failed read, with no unusable key form",async()=>{
+ const fetch=vi.fn(async()=>Response.json({code:"SEARCH_NOT_ENABLED"},{status:503}));
+ vi.stubGlobal("fetch",fetch);
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ const {rerender}=render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure owned platform={false} canWrite={false}/></QueryClientProvider>);
+ await waitFor(()=>expect(screen.getByText("当前环境还没开通联网搜索。聊天仍可正常使用，但不会查网页。")).toBeVisible());
+ expect(screen.queryByLabelText(/Brave 搜索密钥/)).toBeNull();
+ fetch.mockImplementation(async()=>Response.json({code:"UNAVAILABLE"},{status:503}));
+ rerender(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="other-member" configure={false} owned={false} platform canWrite/></QueryClientProvider>);
+ expect(await screen.findByRole("alert")).toHaveTextContent(/暂时无法读取/);
+ expect(screen.getByRole("button",{name:"重新读取"})).toBeEnabled();
 });

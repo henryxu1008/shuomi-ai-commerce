@@ -41,9 +41,9 @@ it("recovers an added channel by the original receipt without sending its Key ag
  await user.click(await screen.findByRole("button",{name:"添加渠道"}));
  expect(screen.getAllByRole("option").map(option=>option.textContent)).toEqual(["OpenAI 官方","OpenAI-compatible"]);
  await user.type(screen.getByLabelText("渠道名称"),"官方渠道");
- await user.type(screen.getByLabelText("API Key"),"synthetic-private-key");
+ await user.type(screen.getByLabelText("服务密钥"),"synthetic-private-key");
  await user.click(screen.getByRole("button",{name:"保存"}));
- await waitFor(()=>expect(screen.getByLabelText("API Key")).toHaveValue(""));
+ await waitFor(()=>expect(screen.getByLabelText("服务密钥")).toHaveValue(""));
  await screen.findByRole("alert");
  const saved=JSON.stringify({...sessionStorage});
  expect(saved).toContain(requestKey);

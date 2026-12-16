@@ -18,6 +18,8 @@ type Action = z.infer<typeof pendingSchema>["action"];
 const readSchemas = { enterprise: searchSettingsResponse, platform: searchPlatformResponse, "owned-key": searchKeyResponse, "platform-key": searchKeyResponse };
 const writeSchemas = { ...readSchemas, enterprise: searchSelectionResponse, platform: searchPublicationResponse };
 
+const disabledSearch = (error:unknown) => error instanceof ModelRouteError && error.code === "SEARCH_NOT_ENABLED";
+
 function readSetting<T>(scope: ModelRouteScope, action: Action, schema: z.ZodType<T>, signal?: AbortSignal) {
   return modelRouteRequest(scope, "/search/" + action, schema, { signal });
 }
@@ -171,16 +173,16 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
           {select.data.result.options.map(item => <option key={item.source} value={item.source}>{item.name} · {item.source === "owned" ? "企业自有" : "平台提供"} · 每日最多 {item.limit} 次</option>)}
         </Select></label>
         <Button type="button" disabled={!selection || locked || selection === select.data.result.selection.source} onClick={() => void update("enterprise", { revision: select.data!.result.selection.revision, source: selection })}>保存选择</Button>
-      </> : <p role="status">{select.isPending ? "正在读取搜索服务…" : "暂时无法读取搜索服务。"}</p>}
-      <Button type="button" variant="ghost" disabled={busy} onClick={() => void select.refetch()}>重新读取</Button>
+      </> : <p role="status">{select.isPending ? "正在读取搜索服务…" : disabledSearch(select.error)?"当前环境还没开通联网搜索。聊天仍可正常使用，但不会查网页。":"暂时无法读取搜索服务，请稍后重试。"}</p>}
+      {!disabledSearch(select.error)&&<Button type="button" variant="ghost" disabled={busy} onClick={() => void select.refetch()}>重新读取</Button>}
     </div>}
-    {owned && <SearchKeyEditor scope={scope} member={member} action="owned-key" locked={locked} update={update} />}
+    {owned && !disabledSearch(select.error) && <SearchKeyEditor scope={scope} member={member} action="owned-key" locked={locked} update={update} />}
     {platform && publication.data && <>
       <SearchKeyEditor scope={scope} member={member} action="platform-key" locked={locked || !canWrite || !publication.data.canWrite} update={update} />
       <SearchPlatformEditor key={publication.data.result.revision} value={publication.data.result} organizations={publication.data.organizations ?? []}
         locked={locked || !canWrite || !publication.data.canWrite} update={update} />
     </>}
-    {platform && publication.isError && <><p role="alert">暂时无法读取平台搜索配置。</p><Button variant="outline" onClick={() => void publication.refetch()}>重新读取</Button></>}
+    {platform && publication.isError && (disabledSearch(publication.error)?<p role="status">当前环境还没开通联网搜索。这里暂时不能管理搜索账号，也不会产生搜索费用。</p>:<><p role="alert">暂时无法读取平台搜索设置，请稍后重试。</p><Button variant="outline" onClick={() => void publication.refetch()}>重新读取</Button></>)}
   </section>;
 }
 
@@ -200,15 +202,21 @@ function SearchKeyEditor({ scope, member, action, locked, update }: { scope: Mod
     setKey("");
     await update(action, { revision: value.revision, apiKey: key, enabled });
   }
+  const title=action === "platform-key" ? "平台搜索密钥" : "企业自有搜索密钥";
+  if(!value)return <div className="space-y-2">
+    <h3 className="font-medium">{title}</h3>
+    <p role="status">{status.isPending?"正在查看搜索账号…":disabledSearch(status.error)?"当前环境还没开通联网搜索。":"暂时无法查看搜索账号，恢复后才能填写密钥。"}</p>
+    {status.isError&&!disabledSearch(status.error)&&<Button type="button" variant="ghost" onClick={() => void status.refetch()}>重新读取账号状态</Button>}
+  </div>;
   return <div className="space-y-2">
-    <h3 className="font-medium">{action === "platform-key" ? "平台 Brave Key" : "企业自有 Brave Key"}</h3>
-    <p>{value ? value.enabled ? "Key 已保存，调用权限未验证" : value.keyPresent ? "已停用" : "尚未保存 Key" : "当前无法读取 Key 状态"}</p>
+    <h3 className="font-medium">{title}</h3>
+    <p>{value ? value.enabled ? "密钥已保存，还没试过是否能搜索" : value.keyPresent ? "已停用" : "尚未保存密钥" : "当前无法读取 Key 状态"}</p>
     {value?.updatedAt && <p className="text-sm text-muted-foreground">更新时间 {new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value.updatedAt))}</p>}
-    <label className="block">Brave API Key<Input type="password" value={apiKey} autoComplete="off" onChange={event => setKey(event.target.value)} disabled={locked || !value} maxLength={4096} /></label>
+    <label className="block">Brave 搜索密钥<Input type="password" value={apiKey} autoComplete="off" onChange={event => setKey(event.target.value)} disabled={locked || !value} maxLength={4096} /></label>
     <div className="flex flex-wrap gap-2">
-      <Button type="button" disabled={locked || !value || !apiKey.trim()} onClick={() => void save(true)}>{value?.keyPresent ? "更换 Key" : "保存 Key"}</Button>
+      <Button type="button" disabled={locked || !value || !apiKey.trim()} onClick={() => void save(true)}>{value?.keyPresent ? "更换密钥" : "保存密钥"}</Button>
       {value?.enabled && <Button type="button" variant="outline" disabled={locked} onClick={() => void save(false)}>停用</Button>}
-      <Button type="button" variant="ghost" onClick={() => void status.refetch()}>重新读取 Key 状态</Button>
+      <Button type="button" variant="ghost" onClick={() => void status.refetch()}>重新读取账号状态</Button>
     </div>
   </div>;
 }
