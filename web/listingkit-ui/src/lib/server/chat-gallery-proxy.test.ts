@@ -1,0 +1,72 @@
+import {createHash} from "node:crypto";
+import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
+import {aiWorkbenchPath} from "@/lib/contracts/ai-workbench";
+import {buildWorkbenchBrowserResponse,buildWorkbenchUpstreamRequest} from "./workbench-proxy";
+
+const uuid=(c:string)=>c.repeat(8)+"-"+c.repeat(4)+"-4"+c.repeat(3)+"-8"+c.repeat(3)+"-"+c.repeat(12);
+const path=["chat","conversations",uuid("1"),"own-product-intakes",uuid("2"),"gallery"];
+const origin="http://localhost";
+beforeEach(()=>vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL",origin));
+afterEach(()=>vi.unstubAllEnvs());
+const headers={
+  origin,"sec-fetch-site":"same-origin",cookie:"shuomi_effective_organization=org-a","X-Expected-Organization-ID":"org-a",
+  "X-Expected-User-ID":"seller-a","X-Expected-Member-ID":"member-a","Content-Type":"application/json",
+};
+const req=(additional:string[],method="GET",query="",body?:object,over:Record<string,string>={})=>
+  buildWorkbenchUpstreamRequest(new Request(origin+"/api/workbench/"+[...path,...additional].join("/")+query,
+    {method,headers:{...headers,...over},body:body?JSON.stringify(body):undefined}),[...path,...additional],"server-token","seller-a");
+const key=uuid("3"),h="a".repeat(64);
+describe("Chat gallery proxy - scoped delivery only",()=>{
+  it("requires canonical routes and matching scope headers",async()=>{
+    expect(aiWorkbenchPath("POST",[...path,"draft-generate"])).toBeNull();
+    expect(aiWorkbenchPath("GET",[...path,"actions",key,"image","anything"])).toBeNull();
+    const rejected=await req([],"GET","",undefined,{"X-Expected-User-ID":"wrong"});
+    expect(rejected).toBeInstanceOf(Response);
+    const wrong=await req([],"GET","",undefined,{"X-Expected-Member-ID":"member-a, member-b"});
+    expect(wrong).toBeInstanceOf(Response);
+    const call=await req([]);
+    expect(call).not.toBeInstanceOf(Response);
+    if(call instanceof Response)throw new Error(await call.text());
+    expect(new Headers(call.init.headers).get("X-Expected-Member-ID")).toBe("member-a");
+    expect(call.responseContract).toBe("ai-chat-gallery-overview");
+    expect(call.sourceMutation).toBe(false);
+  });
+  it("only allows stable exact JSON for preview and confirmation, without a retry on preview",async()=>{
+    const input={basisDigest:h,edit:{role:"main",copy:{title:""}}};
+    const preview=await req(["preview"],"POST","",input);
+    expect(preview).not.toBeInstanceOf(Response);
+    if(preview instanceof Response)throw new Error(await preview.text());
+    expect(preview.responseContract).toBe("ai-chat-gallery-preview");
+    expect(preview.sourceMutation).toBe(false);
+    expect(await req(["preview"],"POST","",input,{"Idempotency-Key":key})).toBeInstanceOf(Response);
+    const slots=["main","scene","benefits","detail","specifications"].map(role=>({role,copy:{title:""},digest:h}));
+    const body={basisDigest:h,actionId:key,slots};
+    const wrong=await req(["confirm"],"POST","",body,{"Idempotency-Key":uuid("4")});
+    expect(wrong).toBeInstanceOf(Response);
+    const accepted=await req(["confirm"],"POST","",body,{"Idempotency-Key":key});
+    expect(accepted).not.toBeInstanceOf(Response);
+    if(accepted instanceof Response)throw new Error(await accepted.text());
+    expect(accepted.sourceMutation).toBe(true);
+    expect(accepted.expectedStoreId).toBe(key);
+  });
+  it("validates selected order and hashes binary bytes before returning a private attachment",async()=>{
+    const valid=await req(["actions",key,"zip"],"GET","?slots=main,benefits");
+    expect(valid).not.toBeInstanceOf(Response);
+    for(const value of ["benefits,main","main,main","main&slots=scene","main&secret=1"]){
+      expect(await req(["actions",key,"zip"],"GET","?slots="+value)).toBeInstanceOf(Response);
+    }
+    const png=Buffer.from([137,80,78,71,13,10,26,10]);
+    const sha=createHash("sha256").update(png).digest("hex");
+    const ret=(digest:string,filename="03-benefits.png")=>buildWorkbenchBrowserResponse(new Response(new Uint8Array(png),{
+      headers:{"Content-Type":"image/png","Content-Length":String(png.length),"X-Chat-Gallery-SHA256":digest,
+        "Content-Disposition":'attachment; filename="'+filename+'"'},
+    }),"ai-chat-gallery-image","benefits");
+    const reply=await ret(sha);
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("cache-control")).toBe("private, no-store");
+    expect(reply.headers.get("x-chat-gallery-bytes")).toBe(String(png.length));
+    expect(reply.headers.get("content-disposition")).toBe('attachment; filename="03-benefits.png"');
+    expect((await ret(h)).status).toBe(502);
+    expect((await ret(sha,"02-scene.png")).status).toBe(502);
+  });
+});

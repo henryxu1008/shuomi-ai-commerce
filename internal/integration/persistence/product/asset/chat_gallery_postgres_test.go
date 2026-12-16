@@ -180,4 +180,7 @@ func TestChatGalleryRuntimeUsesExactScopedCASAndImmutablePayload(t *testing.T) {
 	require.Error(t, db.Exec(`DELETE FROM product_chat_gallery_deliveries`).Error)
 	require.NoError(t, owner.Exec(`GRANT UPDATE (payload_json) ON product_chat_gallery_deliveries TO supply_asset_runtime`).Error)
 	require.Error(t, VerifySourceRuntimePermissions(ctx, db))
+	require.NoError(t, owner.Exec(`ALTER TABLE product_chat_gallery_deliveries DROP CONSTRAINT chat_gallery_state_valid`).Error)
+	require.NoError(t, owner.Exec(`ALTER TABLE product_chat_gallery_deliveries ADD CONSTRAINT chat_gallery_state_valid CHECK (true)`).Error)
+	require.Error(t, VerifyChatGallerySchema(ctx, owner), "a same-name check cannot authorize the schema")
 }

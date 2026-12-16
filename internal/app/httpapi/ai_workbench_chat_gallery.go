@@ -175,7 +175,9 @@ func writeChatGalleryError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, asset.ErrGalleryNotFound) || errors.Is(err, asset.ErrSourceApprovalForbidden) || errors.Is(err, aiworkbench.ErrNotFound):
 		status, code = http.StatusNotFound, "NOT_FOUND"
-	case errors.Is(err, asset.ErrGalleryInput) || errors.Is(err, asset.ErrDeliveryImage) || errors.Is(err, asset.ErrDeliverySize):
+	case errors.Is(err, asset.ErrDeliveryImage) || errors.Is(err, asset.ErrDeliverySize):
+		status, code = http.StatusUnprocessableEntity, "GALLERY_SOURCE_FORMAT"
+	case errors.Is(err, asset.ErrGalleryInput):
 		status, code = http.StatusBadRequest, "GALLERY_INPUT"
 	case errors.Is(err, asset.ErrGalleryIncomplete):
 		status, code = http.StatusConflict, "GALLERY_INCOMPLETE"

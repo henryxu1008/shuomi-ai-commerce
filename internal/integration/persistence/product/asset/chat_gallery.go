@@ -60,8 +60,13 @@ func VerifyChatGallerySchema(ctx context.Context, db *gorm.DB) error {
  AND c.contype='p' AND c.convalidated AND NOT c.condeferrable AND
  ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY k(number,position)
  JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.number ORDER BY k.position)=ARRAY['tenant_id','action_id'])
- AND (SELECT count(*)=3 FROM pg_constraint WHERE conrelid=to_regclass('public.product_chat_gallery_deliveries')
- AND convalidated AND contype='c' AND conname IN ('chat_gallery_revision_positive','chat_gallery_state_valid','chat_gallery_payload_limit'))
+ AND (SELECT count(*)=3 FROM (VALUES
+ ('chat_gallery_revision_positive','CHECK(revision>0)'),
+ ('chat_gallery_payload_limit','CHECK(octet_length(payload_json)<=24576)'),
+ ('chat_gallery_state_valid','CHECK((state::text=ANY(ARRAY[''pending''::charactervarying,''ready''::charactervarying,''quota_rejected''::charactervarying,''source_changed''::charactervarying]::text[]))AND(state::text=''pending''::textORclaimed))')) e(name,definition)
+ JOIN pg_constraint c ON c.conname=e.name
+ WHERE c.conrelid=to_regclass('public.product_chat_gallery_deliveries') AND c.convalidated AND c.contype='c'
+ AND regexp_replace(pg_get_constraintdef(c.oid,true),'[[:space:]]','','g')=e.definition)
  AND EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=to_regclass('public.product_chat_gallery_deliveries')
  AND i.indexrelid=to_regclass('public.ux_chat_gallery_revision')
  AND i.indisunique AND i.indisready AND i.indisvalid AND i.indimmediate AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts=6
