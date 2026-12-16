@@ -1112,7 +1112,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 	}
 	if channelErr != nil {
-		if cfg.needsChannelSecrets() {
+		if cfg.needsChannelSecrets() || cfg.hasOpenAIPlatformTextProbe() {
 			return channelErr
 		}
 		channelSecrets = nil
@@ -1260,6 +1260,16 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				GRSaiResponsesRegistration:     channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
 				PlatformGRSaiImageRegistration: channelstore.PlatformGRSaiImageRegistrationEnabled(startupContext, agentDB),
 				BailianResponsesRegistration:   channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),
+			}
+			if g := cfg.ModelRoutePricing.OpenAIPlatformTextProbe; g != nil {
+				if channelSecrets == nil || agentDB == nil {
+					return errors.New("platform OpenAI probe requires existing bounded secrets and filtered usage storage")
+				}
+				ledger, err := aistore.NewStartupInvocationRecorder(startupContext, agentDB)
+				if err != nil || !ledger.SharedPlatformDispatchPrepared(startupContext) {
+					return errors.New("platform OpenAI probe requires the independently prepared platform verification dispatch ledger")
+				}
+				platformChannels.OpenAITextProbe = &qualified.PlatformOpenAITextProbe{Grant: *g, Ledger: ledger, Secrets: channelSecrets, Transport: governed.NewRegisteredChannelTransport()}
 			}
 			if commercialOwnerDB != nil {
 				resources, err := resourceadapter.NewGormRepository(commercialOwnerDB, resourceadapter.TransactionConfig{})

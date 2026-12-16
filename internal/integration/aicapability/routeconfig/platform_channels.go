@@ -41,6 +41,7 @@ type PlatformChannels struct {
 	GRSaiResponsesRegistration        bool
 	PlatformGRSaiImageRegistration    bool
 	IsolatedPlatformTextTitle         *IsolatedPlatformTextTitle
+	OpenAITextProbe                   *PlatformOpenAITextProbe
 	// Empty in normal startup. Once published, the stable connection remains
 	// protected in RouteConfig even if this activation setting is absent.
 	PlatformGRSaiAutoFillConnection string
@@ -50,15 +51,16 @@ type PlatformChannels struct {
 }
 
 type PlatformChannelView struct {
-	Connection              credential.ManagedConnection `json:"connection"`
-	Publication             *d.PlatformChannel           `json:"publication,omitempty"`
-	Revision                string                       `json:"revision"`
-	SellingPointsAvailable  []string                     `json:"sellingPointsAvailable,omitempty"`
-	SellingPointsConfigured []string                     `json:"sellingPointsConfigured,omitempty"`
-	PlanningAvailable       []string                     `json:"planningAvailable,omitempty"`
-	PlanningConfigured      []string                     `json:"planningConfigured,omitempty"`
-	VerifiedTextModels      []string                     `json:"verifiedTextModels,omitempty"`
-	RegisteredText          *PlatformRegisteredTextView  `json:"registeredText,omitempty"`
+	Connection               credential.ManagedConnection `json:"connection"`
+	Publication              *d.PlatformChannel           `json:"publication,omitempty"`
+	Revision                 string                       `json:"revision"`
+	SellingPointsAvailable   []string                     `json:"sellingPointsAvailable,omitempty"`
+	SellingPointsConfigured  []string                     `json:"sellingPointsConfigured,omitempty"`
+	PlanningAvailable        []string                     `json:"planningAvailable,omitempty"`
+	PlanningConfigured       []string                     `json:"planningConfigured,omitempty"`
+	VerifiedTextModels       []string                     `json:"verifiedTextModels,omitempty"`
+	RegisteredText           *PlatformRegisteredTextView  `json:"registeredText,omitempty"`
+	VerifiedOpenAITextProbes []string                     `json:"verifiedOpenAITextProbes,omitempty"`
 }
 
 type PlatformPublishInput struct {
@@ -161,6 +163,9 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					return nil, err
 				}
 				for _, model := range models {
+					if s.OpenAITextProbe != nil && template == credential.OpenAIResponsesTemplate && s.verifiedOpenAITextProbe(ctx, s.MaintainerOrganization, row.ConnectionID, model.Model) {
+						v.VerifiedOpenAITextProbes = append(v.VerifiedOpenAITextProbes, model.Model)
+					}
 					evidence, ok := s.textModelEvidence(ctx, template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID)
 					if ok && (model.ProductPlanningContract == "" || model.ProductPlanningContract == evidence.ProductPlanningContract) {
 						planning := evidence.supportsProfile("product-planning")

@@ -17,6 +17,7 @@ import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
 import {DraftRegistration,ProviderTools,type RegistrationOutcome} from "./provider-models";
 import {BailianVerification} from "./bailian-verification";
+import {PlatformOpenAITextProbe} from "./platform-openai-text-probe";
 import styles from "./model-route-pricing.module.css";
 import {currentExchangeRate,pricePeriod} from "./model-price-period";
 
@@ -745,6 +746,15 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   (channel.registeredText&&!channel.registeredText.unavailable?channel.registeredText.models.length<32:
    isResponsesChannel(channel)&&(channel.publication?.textModels?.length??0)<(channel.connection.registration?.template==="grsai-responses-v1"?32:1)));
  const textWrite=list.data.canWrite&&!!member&&!!connection?.enabled;
+ function openAIProbeModel(name:string){
+  return row&&connection&&(officialText||additionalModel(row,name))?textModels.find(item=>item.model===name):undefined;
+ }
+ function renderOpenAIProbe(name:string){
+  const model=openAIProbeModel(name);
+  return model&&connection?<PlatformOpenAITextProbe key={[connection.connectionId,connection.revision,model.version,name].join(":")}
+   scope={scope} member={member} connectionId={connection.connectionId} model={name} modelVersion={model.version}
+   credentialRevision={connection.revision} canStart={textWrite&&!blocked&&connection.keyPresent}/>:null;
+ }
  const scopedPriceWrite=textWrite&&!price.isError&&!price.isPending&&price.data?.platformPriceWriteAllowed!==false;
  const evidenceMissing=detailResponses&&!!detailModel&&!row?.verifiedTextModels?.includes(detailModel.model);
  function modelStatus(channel:PlatformChannelRow,model:(typeof textRows)[number]["model"]) {
@@ -755,7 +765,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   if(price.isPending||price.isError)return "参考价待确认";
   if(!linked)return matches.length?"待关联参考价":"待补参考价";
   if(!hasExchangeRate(linked.currency,readTime))return "待补汇率";
-  if(responses&&!channel.verifiedTextModels?.includes(model.model))return "待核对调用与用途";
+  if(responses&&!channel.verifiedTextModels?.includes(model.model))return channel.verifiedOpenAITextProbes?.includes(model.model)?"文字已核验，业务尚未开放":"待核对调用与用途";
   return responses?"已有核对记录":"已关联参考价";
  }
  function changeTextView(view:"models"|"channels"|"add",channel?:string) {
@@ -936,12 +946,14 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
        onClick={()=>void command.providerModel(connection.connectionId,connection.revision,row.revision,detailModel.model,profile,"configure")}>启用{name}</Button>}
      </div>
     })}
-    {!(bailianText&&list.data.bailianVerificationAvailable)&&<p>当前型号没有可执行的主动测试。</p>}
+    {!openAIProbeModel(detailModel.model)&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>当前型号没有可执行的主动测试。</p>}
    </section>
    {detailResponses&&<section className={styles.modelCard} aria-label="型号调用与用量">
     <h3 className={styles.detailTitle}><Activity size={18} aria-hidden="true"/>用量核对</h3>
-    <p>{evidenceMissing?"当前渠道或 API Key 缺少适用的调用及业务用途核对。":"已有当前 API Key 的核对记录，开放时还会检查所选企业的用途。"}</p>
-    {evidenceMissing&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>请先由平台维护人员核对该型号的调用和用量，再向企业开放。</p>}
+    <p>{!evidenceMissing?"已有当前 API Key 的核对记录，开放时还会检查所选企业的用途。":row.verifiedOpenAITextProbes?.includes(detailModel.model)?
+     "文字已核验。业务使用仍需相应的用途、参考价和企业开放。":"当前渠道或 API Key 缺少适用的调用及业务用途核对。"}</p>
+    {openAIProbeModel(detailModel.model)?renderOpenAIProbe(detailModel.model):
+     evidenceMissing&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>请先核对该型号的调用和用量，再向企业开放。</p>}
     {bailianText&&list.data.bailianVerificationAvailable&&<BailianVerification key={id+":"+connection.revision}
      scope={scope} member={member} connectionId={connection.connectionId} revision={connection.revision}
      shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&connection.keyPresent&&!price.isError&&!!linkedPrice&&!missingFX}/>}
@@ -973,8 +985,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     {textModels.length===0&&<p>尚未添加文本型号。</p>}
     {textModels.map(item=><div className={styles.history} key={item.model}>
      <strong>{item.model}</strong>
-     {(!bailianText||!list.data?.bailianVerificationAvailable)&&!row.verifiedTextModels?.includes(item.model)?<p>待核对调用和用量</p>:
+     {row.verifiedOpenAITextProbes?.includes(item.model)&&!row.verifiedTextModels?.includes(item.model)?<p>文字已核验 · 业务尚未开放</p>:
+      (!bailianText||!list.data?.bailianVerificationAvailable)&&!row.verifiedTextModels?.includes(item.model)?<p>待核对调用和用量</p>:
       <p>{item.organizations.length>0?"已向 "+item.organizations.length+" 家企业开放":item.priceId?"未开放":"待关联参考价"}</p>}
+     {openAIProbeModel(item.model)&&<Button variant="outline" disabled={blocked} onClick={()=>openDetail(row,item.model)}>查看 {item.model} 的核验与用量</Button>}
      {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,Date.now,item.model)}>设置 {item.model}</Button>}
      {bailianText&&list.data?.bailianVerificationAvailable&&<BailianVerification
       key={id+":"+connection.revision} scope={scope} member={member} connectionId={id} revision={connection.revision}

@@ -23,7 +23,7 @@ const (
 func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context, fact aicapability.InvocationRecord,
 	policy aicapability.SharedPlatformSendPolicy, current func(context.Context) (aicapability.SharedPlatformSendPolicy, error),
 ) (bool, error) {
-	isProbe := validPlatformProbeIdentity(fact) && fact.PlatformVerification.Account == policy.Account
+	isProbe := validPlatformProbeIdentity(fact) && fact.PlatformVerification.OpenAI == nil && fact.PlatformVerification.Account == policy.Account
 	isVision := fact.Operation == aicapability.OperationProductImagePlanning
 	isDirect := fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 && fact.AllowsDirectModelSettlement() &&
 		(fact.Operation == aicapability.OperationProductContentDecision || isVision || fact.IsDirectStoreRouteDecision())
