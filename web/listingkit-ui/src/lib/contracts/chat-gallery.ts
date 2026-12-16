@@ -8,14 +8,14 @@ export const galleryFileLimit = 3 * 1024 * 1024;
 export const galleryZipLimit = 5 * galleryFileLimit + 64 * 1024;
 const plain = (max:number) => z.string().max(max).regex(/^[ -~]*$/);
 const anchor = z.number().int().min(0).max(1000).optional();
-export const galleryCopy = z.strictObject({
+const galleryCopy = z.strictObject({
   title:plain(53), lines:z.array(z.strictObject({text:plain(41).min(1), x:anchor, y:anchor})).max(2).optional(),
 });
 export type GalleryCopy = z.infer<typeof galleryCopy>;
 const galleryEdit = z.strictObject({role:galleryRole,copy:galleryCopy});
 const parent = {basisDigest:galleryDigest,parentActionId:z.uuid().optional()};
 export const galleryPreview = z.strictObject({...parent,edit:galleryEdit});
-export const galleryReviewSlot = galleryEdit.extend({digest:galleryDigest});
+const galleryReviewSlot = galleryEdit.extend({digest:galleryDigest});
 export type GalleryReviewSlot = z.infer<typeof galleryReviewSlot>;
 const fixedRoles = (slots:{role:GalleryRole}[]) => slots.length===5&&slots.every((entry,i)=>entry.role===galleryRoles[i]);
 const reviewed = z.array(galleryReviewSlot).length(5).refine(fixedRoles);
@@ -35,7 +35,7 @@ export function gallerySelection(value:string|null): GalleryRole[] | null {
 export const galleryArchiveName = "product-gallery.zip";
 export {galleryFilename};
 const manifestEntry = z.strictObject({slot:galleryRole,sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryFileLimit)});
-export const galleryReceipt = z.strictObject({
+const galleryReceipt = z.strictObject({
   ...parent,actionId:z.uuid(),revision:z.number().int().positive(),state:z.enum(["pending","ready","quota_rejected","source_changed","closed"]),
   renderer:z.literal("shuomi-gallery-layout-en-v1"),fontDigest:galleryDigest,slots:reviewed,
   manifest:z.strictObject({sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryZipLimit),
@@ -43,7 +43,7 @@ export const galleryReceipt = z.strictObject({
 });
 export type GalleryReceipt = z.infer<typeof galleryReceipt>;
 const fact=z.strictObject({label:plain(24).min(1),value:plain(43).min(1)});
-export const galleryOverview=z.strictObject({
+const galleryOverview=z.strictObject({
   basis:z.strictObject({digest:galleryDigest,slots:z.array(z.strictObject({
     role:galleryRole,available:z.boolean(),facts:z.array(fact).max(3).nullable(),
   })).length(5).refine(fixedRoles)}).optional(),receipt:galleryReceipt.optional(),
