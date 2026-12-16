@@ -596,6 +596,12 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/proposal", authz.PermissionWorkbenchChatUse, "own-intake-proposal", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/shopify-preview", authz.PermissionWorkbenchChatUse, "own-intake-shopify-preview", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/own-product-intakes/:message_id/continue", authz.PermissionWorkbenchChatUse, "own-intake-continue", 2 * time.Minute},
+		{"GET", chatProductGalleryRoute + "", authz.PermissionWorkbenchChatRead, "chat-gallery-overview", 30 * time.Second},
+		{"GET", chatProductGalleryRoute + "/actions/:action_id", authz.PermissionWorkbenchChatRead, "chat-gallery-status", 30 * time.Second},
+		{"POST", chatProductGalleryRoute + "/preview", authz.PermissionWorkbenchChatUse, "chat-gallery-preview", 30 * time.Second},
+		{"POST", chatProductGalleryRoute + "/confirm", authz.PermissionWorkbenchChatUse, "chat-gallery-confirm", 30 * time.Second},
+		{"GET", chatProductGalleryRoute + "/actions/:action_id/image/:slot", authz.PermissionWorkbenchChatRead, "chat-gallery-image", 30 * time.Second},
+		{"GET", chatProductGalleryRoute + "/actions/:action_id/zip", authz.PermissionWorkbenchChatRead, "chat-gallery-zip", 30 * time.Second},
 		{"PATCH", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatUse, "listing-reference", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/recheck", authz.PermissionWorkbenchChatUse, "listing-recheck", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatRead, "message-listing", time.Minute},
@@ -695,6 +701,8 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.listingReference(c, ctx, scope)
 				case "listing-recheck":
 					a.openStoppedShopifyRecheck(c, ctx, scope)
+				case "chat-gallery-overview", "chat-gallery-status", "chat-gallery-preview", "chat-gallery-confirm", "chat-gallery-image", "chat-gallery-zip":
+					a.productGallery(c, ctx, scope, spec.action)
 				case "own-intake-open", "own-intake-read", "own-intake-proposal", "own-intake-shopify-preview", "own-intake-save", "own-intake-continue":
 					a.ownProductIntake(c, ctx, scope, spec.action)
 				case "message-listing", "message-listing-bind", "message-listing-action":

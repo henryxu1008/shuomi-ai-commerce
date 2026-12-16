@@ -62,8 +62,9 @@ type savedScene struct {
 	Version       uint64        `json:"version,string"`
 }
 type ownIntakeView struct {
-	Scene  *savedScene `json:"scene,omitempty"`
-	source collection.Source
+	GalleryDeliveryAvailable bool        `json:"galleryDeliveryAvailable,omitempty"`
+	Scene                    *savedScene `json:"scene,omitempty"`
+	source                   collection.Source
 
 	Draft     *proposalView `json:"draft,omitempty"`
 	State     string        `json:"state"`
@@ -134,6 +135,18 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 	if view.State == "saved" && !conversation.Archived {
 		card := workstore.OwnDraftCard{Scope: scope, Member: identity.EffectiveMemberID, Conversation: conversationID, Message: message}
 		view.Scene = a.savedSceneAdvice(ctx, card, view.source)
+	}
+	if a.chatGallery != nil && !conversation.Archived {
+		if g, ok := chatGalleryIdentity(c, ctx, scope); ok {
+			if view.State == "saved" && view.Scene != nil && view.Scene.Gallery != nil {
+				view.GalleryDeliveryAvailable = true
+			}
+			if view.State == "recheck" {
+				if _, err := a.chatGallery.Get(ctx, g, ""); err == nil {
+					view.GalleryDeliveryAvailable = true
+				}
+			}
+		}
 	}
 	workbenchReply(c, http.StatusOK, view)
 }
@@ -364,6 +377,12 @@ func (a *aiWorkbenchApplication) readOwnIntakeProof(ctx context.Context, record 
 	return a.ownIntake.ReadOwnCreateProof(ctx, record.Key, command)
 }
 
+// The key is a locator, not authority. Callers must independently validate the original save and resource.
+func ownIntakeSceneKey(card workstore.OwnDraftCard, saveKey, publication, action string) string {
+	data, _ := json.Marshal([]string{"shuomi/chat/scene/v1", card.Scope.OrganizationID, card.Scope.ActorID, card.Member, card.Conversation, card.Message, saveKey, publication, action})
+	return uuid.NewSHA1(uuid.NameSpaceURL, data).String()
+}
+
 // Advice is optional. Lost evidence never hides the actual save receipt and
 // cannot turn a later edit, a private reference or an unselected photo into input.
 func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card workstore.OwnDraftCard, source collection.Source) *savedScene {
@@ -395,10 +414,7 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 		if sceneReference(receipt.Result, image, w.Input.Photos, command.Product.Images) {
 			// All tabs resolve the same immutable save and one plan. IDs are
 			// lookup keys only. Each owner still checks scope and exact input.
-			key := func(action string) string {
-				data, _ := json.Marshal([]string{"shuomi/chat/scene/v1", card.Scope.OrganizationID, card.Scope.ActorID, card.Member, card.Conversation, card.Message, record.Key, source.PublicationID, action})
-				return uuid.NewSHA1(uuid.NameSpaceURL, data).String()
-			}
+			key := func(action string) string { return ownIntakeSceneKey(card, record.Key, source.PublicationID, action) }
 			value := "用已保存的商品主图作参考。"
 			if scene != nil {
 				value = scene.Value

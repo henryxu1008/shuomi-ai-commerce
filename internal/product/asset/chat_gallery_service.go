@@ -1,0 +1,546 @@
+package asset
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+)
+
+type GalleryScope struct {
+	TenantID       string `json:"tenantId"`
+	ActorID        string `json:"actorId"`
+	MemberID       string `json:"memberId"`
+	ConversationID string `json:"conversationId"`
+	MessageID      string `json:"messageId"`
+}
+
+type GallerySource struct {
+	Scope         GalleryScope `json:"scope"`
+	ProductKey    string       `json:"productKey"`
+	ItemID        string       `json:"itemId"`
+	ContextID     string       `json:"sourceContextId"`
+	ContextKind   string       `json:"contextKind"`
+	PublicationID string       `json:"publicationId"`
+	Version       uint64       `json:"version,string"`
+}
+
+type GalleryCandidate struct {
+	RunID        string `json:"runId"`
+	PlanRevision int64  `json:"planRevision"`
+	ResultDigest string `json:"resultDigest"`
+	SlotID       string `json:"slotId"`
+	Attempt      int    `json:"attempt"`
+	AssetID      string `json:"assetId"`
+}
+
+type GalleryInput struct {
+	OriginalID string            `json:"originalId"`
+	SHA256     string            `json:"sha256"`
+	Candidate  *GalleryCandidate `json:"candidate,omitempty"`
+}
+
+type GalleryBasisSlot struct {
+	Role  GalleryRole   `json:"role"`
+	Input *GalleryInput `json:"input,omitempty"`
+	Facts []GalleryFact `json:"facts,omitempty"`
+}
+type GalleryBasis struct {
+	Source GallerySource      `json:"source"`
+	Slots  []GalleryBasisSlot `json:"slots"`
+}
+
+type GalleryProofs interface {
+	// ResolveGallerySources proves the caller, exact saved message and source,
+	// and every currently usable role from the authoritative owners.
+	ResolveGallerySources(context.Context, GalleryScope) (GalleryBasis, error)
+	// AuthorizeGalleryHistory rechecks current access to the saved message and
+	// own product and proves the exact historical source without reading new art.
+	AuthorizeGalleryHistory(context.Context, GallerySource) error
+	ReadGalleryMaterial(context.Context, GallerySource, GalleryInput) ([]byte, error)
+}
+
+type GallerySlotEdit struct {
+	Role GalleryRole `json:"role"`
+	Copy GalleryCopy `json:"copy"`
+}
+type GalleryPreviewRequest struct {
+	BasisDigest    string          `json:"basisDigest"`
+	ParentActionID string          `json:"parentActionId,omitempty"`
+	Edit           GallerySlotEdit `json:"edit"`
+}
+type GalleryPreviewResult struct {
+	PNG    []byte      `json:"-"`
+	Digest string      `json:"digest"`
+	File   GalleryFile `json:"file"`
+}
+type GalleryReviewSlot struct {
+	GallerySlotEdit
+	Digest string `json:"digest"`
+}
+type GalleryConfirmRequest struct {
+	ActionID       string              `json:"actionId"`
+	ParentActionID string              `json:"parentActionId,omitempty"`
+	BasisDigest    string              `json:"basisDigest"`
+	Slots          []GalleryReviewSlot `json:"slots"`
+}
+type GalleryState string
+
+const (
+	GalleryPending       GalleryState = "pending"
+	GalleryReady         GalleryState = "ready"
+	GalleryQuotaRejected GalleryState = "quota_rejected"
+	GallerySourceChanged GalleryState = "source_changed"
+)
+
+type GalleryReceipt struct {
+	ActionID       string              `json:"actionId"`
+	ParentActionID string              `json:"parentActionId,omitempty"`
+	Revision       int64               `json:"revision"`
+	State          GalleryState        `json:"state"`
+	BasisDigest    string              `json:"basisDigest"`
+	Renderer       string              `json:"renderer"`
+	FontDigest     string              `json:"fontDigest"`
+	Slots          []GalleryReviewSlot `json:"slots"`
+	Manifest       GalleryManifest     `json:"manifest"`
+}
+
+// GalleryRecord is an immutable reviewed pack. Only State and Claimed can
+// change through the dedicated Gallery CAS; legacy DeliveryRecord is untouched.
+type GalleryRecord struct {
+	GalleryReceipt
+	Source      GallerySource `json:"source"`
+	Basis       GalleryBasis  `json:"basis"`
+	RequestHash string        `json:"requestHash"`
+	Fingerprint string        `json:"fingerprint"`
+	Claimed     bool          `json:"claimed"`
+}
+type GalleryRepository interface {
+	ReadGalleryAction(context.Context, GalleryScope, string) (GalleryRecord, error)
+	ReadGalleryHead(context.Context, GalleryScope) (GalleryRecord, error)
+	BeginGallery(context.Context, GalleryRecord, int64) (GalleryRecord, error)
+	ClaimGallery(context.Context, GalleryRecord) (bool, error)
+	ChangeGalleryState(context.Context, GalleryRecord, GalleryState) (GalleryRecord, error)
+}
+type GalleryPrivateObjects interface {
+	ReadGalleryArchive(context.Context, GalleryRecord) ([]byte, error)
+	ReserveGalleryArchive(context.Context, GalleryRecord) error
+	PublishGalleryArchive(context.Context, GalleryRecord, []byte) error
+	ConfirmGalleryArchive(context.Context, GalleryRecord) error
+	CloseUnstartedGalleryArchive(context.Context, GalleryRecord) error
+}
+
+type GalleryDelivery struct {
+	Proofs  GalleryProofs
+	Records GalleryRepository
+	Objects GalleryPrivateObjects
+}
+
+func validGalleryID(s string) bool { return validDeliveryID(s) }
+
+func (s GalleryScope) Valid() bool {
+	return galleryKey(s.TenantID) && galleryKey(s.ActorID) && galleryKey(s.MemberID) && validGalleryID(s.ConversationID) && validGalleryID(s.MessageID)
+}
+
+func (s GallerySource) valid() bool {
+	return s.Scope.Valid() && galleryKey(s.ProductKey) && galleryKey(s.PublicationID) && validGalleryID(s.ItemID) && validGalleryID(s.ContextID) && ValidImageDeliverySource(s.ContextKind) && s.Version > 0
+}
+func galleryKey(v string) bool {
+	return v != "" && len(v) <= 128 && strings.TrimSpace(v) == v && !strings.ContainsAny(v, "\x00\r\n")
+}
+
+func (m GalleryInput) valid() bool {
+	if !galleryKey(m.OriginalID) || !imageSetDigest(m.SHA256) {
+		return false
+	}
+	if c := m.Candidate; c != nil {
+		return validGalleryID(c.RunID) && c.PlanRevision > 0 && c.Attempt > 0 && galleryKey(c.AssetID) && galleryKey(c.SlotID) && imageSetDigest(c.ResultDigest)
+	}
+	return true
+}
+func (b GalleryBasis) valid() bool {
+	if !b.Source.valid() || len(b.Slots) != len(galleryRoles) {
+		return false
+	}
+	for i, slot := range b.Slots {
+		if slot.Role != galleryRoles[i] || slot.Input != nil && !slot.Input.valid() || slot.Role != GallerySpecs && len(slot.Facts) > 0 {
+			return false
+		}
+		if slot.Role == GallerySpecs && slot.Input != nil {
+			if slot.Input.Candidate != nil || validateGalleryCopy(slot.Role, GalleryCopy{}, slot.Facts) != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+func (b GalleryBasis) Digest() string {
+	return b.digestFor(GalleryRendererVersion, GalleryFontDigest())
+}
+func (b GalleryBasis) digestFor(renderer, font string) string {
+	return deliveryDigest(struct {
+		Source     GallerySource
+		Slots      []GalleryBasisSlot
+		Renderer   string
+		FontDigest string
+	}{b.Source, b.Slots, renderer, font})
+}
+func (b GalleryBasis) slot(role GalleryRole) (GalleryBasisSlot, error) {
+	i := slices.Index(galleryRoles[:], role)
+	if i < 0 {
+		return GalleryBasisSlot{}, ErrGalleryInput
+	}
+	slot := b.Slots[i]
+	if slot.Input == nil {
+		return GalleryBasisSlot{}, ErrGalleryIncomplete
+	}
+	return slot, nil
+}
+func (g GalleryRecord) Valid() bool {
+	if !g.Source.valid() || !g.Basis.valid() || g.Basis.Source != g.Source || g.BasisDigest != g.Basis.digestFor(g.Renderer, g.FontDigest) || !validGalleryID(g.ActionID) || g.ParentActionID != "" && !validGalleryID(g.ParentActionID) || g.Revision < 1 ||
+		g.ParentActionID == g.ActionID || !imageSetDigest(g.BasisDigest) || !imageSetDigest(g.RequestHash) || !imageSetDigest(g.FontDigest) ||
+		!galleryKey(g.Renderer) || len(g.Slots) != len(galleryRoles) || len(g.Manifest.Entries) != len(galleryRoles) || !g.Manifest.valid() ||
+		g.State != GalleryPending && g.State != GalleryReady && g.State != GalleryQuotaRejected && g.State != GallerySourceChanged || g.State != GalleryPending && !g.Claimed ||
+		g.Fingerprint != g.fingerprint() || g.RequestHash != deliveryDigest(GalleryConfirmRequest{ActionID: g.ActionID, ParentActionID: g.ParentActionID, BasisDigest: g.BasisDigest, Slots: g.Slots}) {
+		return false
+	}
+	for i, r := range galleryRoles {
+		if g.Slots[i].Role != r || !imageSetDigest(g.Slots[i].Digest) || g.Manifest.Entries[i].Slot != r || g.Basis.Slots[i].Input == nil {
+			return false
+		}
+	}
+	return true
+}
+func (g GalleryRecord) fingerprint() string {
+	return deliveryDigest(struct {
+		Source           GallerySource
+		Request, Archive string
+		Revision         int64
+	}{g.Source, g.RequestHash, g.Manifest.Digest, g.Revision})
+}
+func (g GalleryRecord) ObjectKey() string {
+	return ImageDeliveryObjectPrefix + "chat-gallery-v1/" + deliveryHash([]byte(g.Source.Scope.TenantID)) + "/" + g.ActionID + "/" + g.Manifest.Digest + ".zip"
+}
+
+func (d GalleryDelivery) ready() bool { return d.Proofs != nil && d.Records != nil && d.Objects != nil }
+
+func (d GalleryDelivery) Basis(ctx context.Context, scope GalleryScope) (GalleryBasis, error) {
+	if !d.ready() || !scope.Valid() {
+		return GalleryBasis{}, ErrGalleryInput
+	}
+	b, err := d.Proofs.ResolveGallerySources(ctx, scope)
+	if err != nil {
+		return GalleryBasis{}, err
+	}
+	if b.Source.Scope != scope || !b.valid() {
+		return GalleryBasis{}, ErrGalleryChanged
+	}
+	return b, nil
+}
+func (d GalleryDelivery) Get(ctx context.Context, scope GalleryScope, action string) (GalleryRecord, error) {
+	if !d.ready() || !scope.Valid() || action != "" && !validGalleryID(action) {
+		return GalleryRecord{}, ErrGalleryInput
+	}
+	var g GalleryRecord
+	var err error
+	if action != "" {
+		g, err = d.Records.ReadGalleryAction(ctx, scope, action)
+	} else {
+		g, err = d.Records.ReadGalleryHead(ctx, scope)
+	}
+	if err != nil {
+		return GalleryRecord{}, err
+	}
+	if g.Source.Scope != scope || action != "" && action != g.ActionID || !g.Valid() {
+		return GalleryRecord{}, ErrGalleryNotFound
+	}
+	if err = d.Proofs.AuthorizeGalleryHistory(ctx, g.Source); err != nil {
+		return GalleryRecord{}, err
+	}
+	return g, nil
+}
+
+func (d GalleryDelivery) Preview(ctx context.Context, scope GalleryScope, in GalleryPreviewRequest) (GalleryPreviewResult, error) {
+	b, err := d.Basis(ctx, scope)
+	if err != nil {
+		return GalleryPreviewResult{}, err
+	}
+	if b.Digest() != in.BasisDigest {
+		return GalleryPreviewResult{}, ErrGalleryChanged
+	}
+	slot, err := b.slot(in.Edit.Role)
+	if err != nil {
+		return GalleryPreviewResult{}, err
+	}
+	if err = validateGalleryCopy(slot.Role, in.Edit.Copy, slot.Facts); err != nil {
+		return GalleryPreviewResult{}, err
+	}
+	reuse, err := d.loadParent(ctx, b, in.ParentActionID)
+	if err != nil {
+		return GalleryPreviewResult{}, err
+	}
+	return d.render(ctx, b, slot, in.Edit.Copy, reuse)
+}
+
+type galleryReusedFiles struct {
+	record GalleryRecord
+	files  [][]byte
+}
+
+func (d GalleryDelivery) loadParent(ctx context.Context, b GalleryBasis, action string) (galleryReusedFiles, error) {
+	if action == "" {
+		return galleryReusedFiles{}, nil
+	}
+	g, err := d.Get(ctx, b.Source.Scope, action)
+	if err != nil {
+		return galleryReusedFiles{}, err
+	}
+	if g.BasisDigest != b.Digest() || g.Source != b.Source || g.State != GalleryReady {
+		return galleryReusedFiles{}, ErrGalleryChanged
+	}
+	raw, err := d.Objects.ReadGalleryArchive(ctx, g)
+	if err != nil {
+		return galleryReusedFiles{}, err
+	}
+	data, err := readGalleryArchive(g.Manifest, raw)
+	return galleryReusedFiles{g, data}, err
+}
+func (d GalleryDelivery) render(ctx context.Context, b GalleryBasis, slot GalleryBasisSlot, copy GalleryCopy, reuse galleryReusedFiles) (GalleryPreviewResult, error) {
+	if err := ctx.Err(); err != nil {
+		return GalleryPreviewResult{}, err
+	}
+	var png []byte
+	i := slices.Index(galleryRoles[:], slot.Role)
+	if i < 0 || slot.Input == nil {
+		return GalleryPreviewResult{}, ErrGalleryIncomplete
+	}
+	if len(reuse.files) == len(galleryRoles) && copy.Title == reuse.record.Slots[i].Copy.Title && slices.Equal(copy.Lines, reuse.record.Slots[i].Copy.Lines) {
+		png = reuse.files[i]
+	} else {
+		input, err := d.Proofs.ReadGalleryMaterial(ctx, b.Source, *slot.Input)
+		if err != nil {
+			return GalleryPreviewResult{}, err
+		}
+		if deliveryHash(input) != slot.Input.SHA256 {
+			return GalleryPreviewResult{}, ErrGalleryChanged
+		}
+		png, err = RenderGalleryImage(slot.Role, input, copy, slot.Facts)
+		if err != nil {
+			return GalleryPreviewResult{}, err
+		}
+	}
+	file := GalleryFile{Slot: slot.Role, Bytes: len(png), Digest: deliveryHash(png)}
+	proof := deliveryDigest(struct {
+		Basis string
+		Copy  GalleryCopy
+		File  GalleryFile
+	}{b.Digest(), copy, file})
+	return GalleryPreviewResult{PNG: png, Digest: proof, File: file}, nil
+}
+
+func (in GalleryConfirmRequest) valid() bool {
+	if !validGalleryID(in.ActionID) || in.ParentActionID != "" && !validGalleryID(in.ParentActionID) || in.ParentActionID == in.ActionID ||
+		!imageSetDigest(in.BasisDigest) || len(in.Slots) != len(galleryRoles) {
+		return false
+	}
+	for i, s := range in.Slots {
+		if s.Role != galleryRoles[i] || !imageSetDigest(s.Digest) {
+			return false
+		}
+	}
+	return true
+}
+
+// Confirm freezes one reviewed selection. If a prior attempt already touched
+// storage, only reconcile that immutable object; never start a second PUT.
+func (d GalleryDelivery) Confirm(ctx context.Context, scope GalleryScope, in GalleryConfirmRequest) (GalleryRecord, error) {
+	if !d.ready() || !scope.Valid() || !in.valid() {
+		return GalleryRecord{}, ErrGalleryInput
+	}
+	hash := deliveryDigest(in)
+	existing, err := d.Get(ctx, scope, in.ActionID)
+	if err == nil {
+		if existing.RequestHash != hash {
+			return GalleryRecord{}, ErrGalleryChanged
+		}
+		if existing.State != GalleryPending {
+			return existing, nil
+		}
+		if existing.Claimed {
+			return d.finishClaim(ctx, existing)
+		}
+	} else if !errors.Is(err, ErrGalleryNotFound) {
+		return GalleryRecord{}, err
+	}
+	b, err := d.Basis(ctx, scope)
+	if err != nil {
+		return GalleryRecord{}, err
+	}
+	if b.Digest() != in.BasisDigest {
+		return GalleryRecord{}, ErrGalleryChanged
+	}
+	head, found := d.Get(ctx, scope, "")
+	if found != nil && !errors.Is(found, ErrGalleryNotFound) {
+		return GalleryRecord{}, found
+	}
+	predecessor := head.ActionID
+	// A rejected quota reservation did not advance the current ready version.
+	if head.State == GalleryQuotaRejected || head.State == GallerySourceChanged {
+		predecessor = head.ParentActionID
+	}
+	revision := head.Revision + 1
+	expected := head.Revision
+	if existing.ActionID != "" {
+		if head.ActionID != existing.ActionID || existing.Source != b.Source {
+			return GalleryRecord{}, ErrGalleryChanged
+		}
+		revision = existing.Revision
+	} else if head.State == GalleryPending || predecessor != in.ParentActionID {
+		return GalleryRecord{}, ErrGalleryChanged
+	}
+	reuse, err := d.loadParent(ctx, b, in.ParentActionID)
+	if err != nil {
+		return GalleryRecord{}, err
+	}
+	images := make([][]byte, len(galleryRoles))
+	for i, s := range in.Slots {
+		slot, err := b.slot(s.Role)
+		if err != nil {
+			return GalleryRecord{}, err
+		}
+		if err = validateGalleryCopy(s.Role, s.Copy, slot.Facts); err != nil {
+			return GalleryRecord{}, err
+		}
+		preview, err := d.render(ctx, b, slot, s.Copy, reuse)
+		if err != nil {
+			return GalleryRecord{}, err
+		}
+		if preview.Digest != s.Digest {
+			return GalleryRecord{}, ErrGalleryChanged
+		}
+		images[i] = preview.PNG
+	}
+	raw, manifest, err := buildGalleryArchive(galleryRoles[:], images)
+	if err != nil {
+		return GalleryRecord{}, err
+	}
+	checked, err := d.Basis(ctx, scope)
+	if err != nil {
+		return GalleryRecord{}, err
+	}
+	if checked.Digest() != in.BasisDigest {
+		return GalleryRecord{}, ErrGalleryChanged
+	}
+	next := GalleryRecord{Source: b.Source, Basis: b, RequestHash: hash, GalleryReceipt: GalleryReceipt{ActionID: in.ActionID, ParentActionID: in.ParentActionID,
+		Revision: revision, State: GalleryPending, BasisDigest: b.Digest(), Renderer: GalleryRendererVersion, FontDigest: GalleryFontDigest(), Slots: in.Slots, Manifest: manifest}}
+	next.Fingerprint = next.fingerprint()
+	g, err := d.Records.BeginGallery(ctx, next, expected)
+	if err != nil {
+		return GalleryRecord{}, err
+	}
+	if !g.Valid() || g.Fingerprint != next.Fingerprint || g.ActionID != next.ActionID {
+		return GalleryRecord{}, ErrGalleryChanged
+	}
+	if g.State != GalleryPending {
+		return g, nil
+	}
+	if g.Claimed {
+		return d.finishClaim(ctx, g)
+	}
+	// The only winner of the durable message/action CAS may reserve or PUT.
+	// A concurrent retry only checks this exact existing claim.
+	claimed, err := d.Records.ClaimGallery(ctx, g)
+	if err != nil {
+		return GalleryRecord{}, ErrGalleryPending
+	}
+	if !claimed {
+		current, err := d.Get(ctx, scope, in.ActionID)
+		if err != nil || current.Fingerprint != g.Fingerprint || !current.Claimed {
+			return GalleryRecord{}, ErrGalleryPending
+		}
+		if current.State != GalleryPending {
+			return current, nil
+		}
+		return d.finishClaim(ctx, current)
+	}
+	g.Claimed = true
+	if err = d.Objects.ReserveGalleryArchive(ctx, g); errors.Is(err, ErrDeliveryQuota) {
+		return d.Records.ChangeGalleryState(ctx, g, GalleryQuotaRejected)
+	}
+	if err != nil {
+		return GalleryRecord{}, ErrGalleryPending
+	}
+	// Recheck current authority after reserve, before this unique writer can
+	// dispatch. This path has not called PUT. Resolve/close the exact reservation.
+	checked, err = d.Basis(ctx, scope)
+	if err != nil || checked.Digest() != in.BasisDigest {
+		if closeErr := d.Objects.CloseUnstartedGalleryArchive(ctx, g); closeErr != nil {
+			return GalleryRecord{}, ErrGalleryPending
+		}
+		closed, stateErr := d.Records.ChangeGalleryState(ctx, g, GallerySourceChanged)
+		if stateErr != nil {
+			return GalleryRecord{}, ErrGalleryPending
+		}
+		return closed, nil
+	}
+	if err = d.Objects.PublishGalleryArchive(ctx, g, raw); err != nil {
+		return GalleryRecord{}, ErrGalleryPending
+	}
+	return d.finishClaim(ctx, g)
+}
+func (d GalleryDelivery) finishClaim(ctx context.Context, g GalleryRecord) (GalleryRecord, error) {
+	if g.State != GalleryPending || !g.Claimed {
+		return GalleryRecord{}, ErrGalleryPending
+	}
+	if err := d.Proofs.AuthorizeGalleryHistory(ctx, g.Source); err != nil {
+		return GalleryRecord{}, err
+	}
+	raw, err := d.Objects.ReadGalleryArchive(ctx, g)
+	if err != nil {
+		return GalleryRecord{}, ErrGalleryPending
+	}
+	if _, err = readGalleryArchive(g.Manifest, raw); err != nil {
+		return GalleryRecord{}, err
+	}
+	if err = d.Objects.ConfirmGalleryArchive(ctx, g); err != nil {
+		return GalleryRecord{}, ErrGalleryPending
+	}
+	return d.Records.ChangeGalleryState(ctx, g, GalleryReady)
+}
+
+func (d GalleryDelivery) Download(ctx context.Context, scope GalleryScope, action string, slots []GalleryRole, single bool) ([]byte, string, error) {
+	if action == "" || !validGallerySelection(slots) || single && len(slots) != 1 {
+		return nil, "", ErrGalleryInput
+	}
+	g, err := d.Get(ctx, scope, action)
+	if err != nil {
+		return nil, "", err
+	}
+	if g.State != GalleryReady {
+		return nil, "", ErrGalleryPending
+	}
+	blob, err := d.Objects.ReadGalleryArchive(ctx, g)
+	if err != nil {
+		return nil, "", err
+	}
+	files, err := readGalleryArchive(g.Manifest, blob)
+	if err != nil {
+		return nil, "", err
+	}
+	// A delayed object read must not disclose bytes after the user loses access.
+	if err = d.Proofs.AuthorizeGalleryHistory(ctx, g.Source); err != nil {
+		return nil, "", err
+	}
+	selected := make([][]byte, len(slots))
+	for i, r := range slots {
+		selected[i] = files[slices.Index(galleryRoles[:], r)]
+	}
+	if single {
+		return selected[0], GalleryFilename(slots[0]), nil
+	}
+	if len(slots) == len(galleryRoles) {
+		return blob, "product-gallery.zip", nil
+	}
+	output, _, err := buildGalleryArchive(slots, selected)
+	return output, "product-gallery.zip", err
+}
