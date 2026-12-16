@@ -63,6 +63,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/create/receipts/:key", "create-receipt", true},
 		{"POST", "/platform-channels/:id/publish", "publication", true},
 		{"GET", "/platform-channels/:id/receipts/:key", "publication-receipt", true},
+		{"GET", "/platform-channels/:id/registered-text-receipts/:key", "registered-text-receipt", true},
 		{"POST", "/platform-channels/:id/credentials", "credentials", true},
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
 		{"GET", "/platform-channels/:id/bailian-verification", "bailian-verification-read", true},
@@ -107,7 +108,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, platform bool) {
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "no-store")
-	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt")
+	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt" || action == "registered-text-receipt")
 	id, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if err != nil || org == credential.PlatformOwner || platform && !m.services.PlatformChannels.allows(id) {
 		modelRouteFailure(c, errModelRouteForbidden)
@@ -376,6 +377,10 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		for index := range rows {
 			rows[index].Publication = platformChannelResponse(rows[index].Publication)
+			if extra := rows[index].RegisteredText; extra != nil && len(extra.Models) > 0 {
+				copy := platformChannelResponse(&d.PlatformChannel{ConnectionID: rows[index].Connection.ConnectionID, TextModels: extra.Models})
+				extra.Models = copy.TextModels
+			}
 		}
 		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
 		out["providerOperations"] = m.providerOperations(ctx, id, true)
@@ -389,6 +394,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		if service.OpenAIResponsesRegistration {
 			out["openAIResponsesRegistration"] = true
+		}
+		if service.OpenAIResponsesRegistration || slices.ContainsFunc(rows, func(row qualified.PlatformChannelView) bool { return row.RegisteredText != nil }) {
 			out["openAIResponsesOrganizations"] = service.CatalogResponsesOrganizations()
 		}
 		if service.BailianResponsesRegistration {
@@ -419,7 +426,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 	case "create-receipt":
 		value, err := service.Management.RegistrationReceipt(ctx, credential.PlatformOwner, actor, key)
 		respond(value, err)
-	case "publication", "publication-receipt":
+	case "publication", "publication-receipt", "registered-text-receipt":
 		var r d.Revision
 		var err error
 		if action == "publication" {
@@ -434,11 +441,15 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 				modelRouteFailure(c, d.ErrInvalid)
 				return
 			}
-			if input.ModelAction != "" {
+			if input.ModelAction != "" || input.RegisteredText {
 				authorize := m.liveMember(c, id, func(ctx context.Context, fresh authidentity.AuthenticatedIdentity) bool {
 					return m.providerAllowed(ctx, fresh, true)
 				})
-				r, err = service.PublishModel(ctx, actor, key, input.PlatformPublishInput, authorize)
+				if input.ModelAction != "" {
+					r, err = service.PublishModel(ctx, actor, key, input.PlatformPublishInput, authorize)
+				} else {
+					r, err = service.PublishRegisteredText(ctx, actor, key, input.PlatformPublishInput, authorize)
+				}
 				if err == nil && !authorize(ctx) {
 					err = d.ErrOutcomeUnknown
 				}
@@ -449,6 +460,19 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			} else {
 				r, err = service.Publish(ctx, actor, key, input.PlatformPublishInput)
 			}
+		} else if action == "registered-text-receipt" {
+			allowed := m.liveMember(c, id, func(ctx context.Context, fresh authidentity.AuthenticatedIdentity) bool {
+				return m.providerAllowed(ctx, fresh, true)
+			})
+			if !allowed(ctx) {
+				modelRouteFailure(c, errModelRouteForbidden)
+				return
+			}
+			r, err = service.RegisteredTextReceipt(ctx, connection, actor, key)
+			if !allowed(ctx) {
+				modelRouteFailure(c, errModelRouteForbidden)
+				return
+			}
 		} else {
 			r, err = service.Receipt(ctx, connection, actor, key)
 		}
@@ -457,6 +481,10 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			return
 		}
 		out["revision"], out["result"] = r.ID, platformChannelResponse(r.Payload.PlatformChannel)
+		if r.Scope == d.PlatformRegisteredTextScope(connection) {
+			out["registeredText"] = true
+			out["credentialRevision"] = strconv.FormatInt(r.Payload.PlatformRegisteredTextCredentialRevision, 10)
+		}
 		c.JSON(200, out)
 	case "credentials", "credential-receipt":
 		var result credential.ManagementResult

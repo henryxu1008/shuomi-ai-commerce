@@ -11,6 +11,9 @@ const textModelInput = z.strictObject({model: routeFact, priceId, organizations}
 const textModel = textModelInput.extend({version: routeFact, publicationVersion: routeFact});
 const publicationInput = z.strictObject({connectionId: uc, priceId, organizations});
 const publication = publicationInput.extend({textModels: z.array(textModel).max(32).optional()});
+const registeredTextView=z.strictObject({revision:routeFact,models:z.array(textModel).max(32),unavailable:z.literal(true).optional()})
+ .refine(view=>view.revision==="NONE"?view.models.length===0:!view.unavailable&&view.models.length>0);
+export const platformTextModelId=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
 const context = {organizationId: routeFact};
 const receipt = {...context, actorId: routeFact, requestKey: routeFact};
 
@@ -24,17 +27,35 @@ const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, refer
 export const platformChannelList = z.strictObject({...context, providerOperations, canWrite: z.boolean(), platformGRSaiImageRegistration:z.boolean().optional(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
  openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
  bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(),
- channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional()})).max(128),
+ channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional(),registeredText:registeredTextView.optional()})).max(128),
  organizations: z.array(routeFact).max(128),
-});
+}).refine(v=>v.channels.every(({connection:c,registeredText})=>!registeredText||
+ c.registration?.template==="openai-mini-v1"&&c.provider==="openai"&&c.channel==="openai-direct"&&c.region==="global"&&
+ c.baseUrl==="https://api.openai.com/v1"&&registeredText.models.every(item=>platformTextModelId.safeParse(item.model).success)));
 const platformCreate = z.strictObject({expectedMemberId: routeFact, name: channelName, template: channelTemplate, baseUrl: channelBaseUrl.optional(), apiKey: channelAPIKey});
 const platformCreateReceipt = z.strictObject({...receipt,result:z.strictObject({registration:channelRegistration,connection:platformConnection})});
 const publishBase=z.strictObject({expectedMemberId:routeFact,expectedRevision:routeFact,channel:publicationInput});
 const providerCommand=publishBase.extend({textModel:textModelInput.extend({priceId:z.literal(""),organizations:z.array(routeFact).max(0)}),expectedConnectionRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
+const credentialRevision=providerCommand.shape.expectedConnectionRevision.refine(v=>BigInt(v)<BigInt(2)**BigInt(63));
+const registeredTextInput=textModelInput.extend({model:platformTextModelId});
 const platformPublish=z.union([publishBase.extend({textModel:textModelInput.optional()}),
+ publishBase.extend({registeredText:z.literal(true),textModel:registeredTextInput,expectedConnectionRevision:credentialRevision}),
+ providerCommand.extend({registeredText:z.literal(true),textModel:providerCommand.shape.textModel.extend({model:platformTextModelId}),modelAction:z.literal("register"),capabilityProfile:z.literal("openai-responses-v1")}),
  providerCommand.extend({modelAction:z.literal("register"),capabilityProfile:z.enum(["grsai-responses-v1","openai-responses-v1","bailian-responses-v1"])}),
  providerCommand.extend({modelAction:z.literal("configure"),capabilityProfile:z.enum(["product-planning","project-selling-points"])})]);
-export const platformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
+const originalPlatformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
+export const platformRegisteredTextReceipt=originalPlatformPublishReceipt.extend({registeredText:z.literal(true),credentialRevision});
+export const platformPublishReceipt=z.union([originalPlatformPublishReceipt,platformRegisteredTextReceipt]);
+export const platformRegisteredTextSettingsIntent=z.strictObject({connectionId:uc,
+ expectedConnectionRevision:credentialRevision,model:platformTextModelId,priceId,organizations});
+export function matchesPlatformRegisteredTextSettings(receipt:unknown,wanted:z.infer<typeof platformRegisteredTextSettingsIntent>){
+ const result=platformRegisteredTextReceipt.safeParse(receipt);
+ if(!result.success||result.data.result.connectionId!==wanted.connectionId||
+  result.data.credentialRevision!==wanted.expectedConnectionRevision)return false;
+ const row=result.data.result.textModels?.find(m=>m.model===wanted.model);
+ return !!row&&row.priceId===wanted.priceId&&
+  JSON.stringify([...row.organizations].sort())===JSON.stringify([...wanted.organizations].sort());
+}
 const platformProductImageDefault = z.discriminatedUnion("enabled",[
  z.strictObject({enabled:z.literal(false)}),
  z.strictObject({enabled:z.literal(true),connectionId:uc,priceId:routeFact,deadlineSeconds:z.number().int().min(1).max(300)}),
@@ -267,7 +288,9 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (post) return {input:sellingPointsVerificationInput,output:bailianSellingPointsVerificationReceipt,connectionId:first,sellingPointsMode};
  }
  if (post && length === 3 && second==="publish") return {input:platformPublish,output:platformPublishReceipt,connectionId:first};
- if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:platformPublishReceipt,receiptKey:third,connectionId:first};
+ if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:originalPlatformPublishReceipt,receiptKey:third,connectionId:first};
+ if (get && length === 4 && second==="registered-text-receipts" && routeFact.safeParse(third).success)
+  return {output:platformRegisteredTextReceipt,receiptKey:third,connectionId:first};
  if (post && length === 3 && second==="credentials") return {input:platformCredential,output:platformCredentialReceipt,connectionId:first};
  if (get && length === 5 && second==="credentials" && third==="receipts" && routeFact.safeParse(fourth).success)
   return {output:platformCredentialReceipt,receiptKey:fourth,connectionId:first};

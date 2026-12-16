@@ -56,6 +56,9 @@ func (s Scope) Valid() bool {
 			_, err := hex.DecodeString(digest)
 			return len(digest) == 64 && strings.ToLower(digest) == digest && err == nil
 		}
+		if connection, ok := strings.CutPrefix(s.Capability, platformRegisteredTextPrefix); ok {
+			return credential.IsRegisteredConnection(connection)
+		}
 		return credential.IsRegisteredConnection(strings.TrimPrefix(s.Capability, "ai.models.platform-channel.")) && strings.HasPrefix(s.Capability, "ai.models.platform-channel.")
 	}
 	switch aicapability.Operation(s.Capability) {
@@ -188,6 +191,10 @@ type Payload struct {
 	Rates                               Rates                            `json:"rates"`
 	Text                                *aicapability.ModelProfile       `json:"text,omitempty"`
 	Image                               *ImageProfile                    `json:"image,omitempty"`
+
+	// The credential revision confirmed by the operator, kept only on a
+	// registered-text publication receipt. It is never a credential value.
+	PlatformRegisteredTextCredentialRevision int64 `json:"platformRegisteredTextCredentialRevision,omitempty"`
 }
 
 func Freeze(b Binding, r Rates, revision string) (Payload, error) {

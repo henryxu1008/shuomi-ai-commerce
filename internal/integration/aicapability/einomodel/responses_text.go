@@ -21,6 +21,7 @@ import (
 const (
 	GRSaiResponsesPolicy               = "grsai-responses-medium-v1"
 	OpenAIResponsesPolicy              = "openai-responses-medium-v1"
+	OpenAIRegisteredResponsesPolicy    = "openai-responses-standard-text-v1"
 	BailianResponsesPolicy             = aicapability.BailianMediumResponsesPolicy
 	BailianShortBusinessPolicy         = "bailian-responses-no-thinking-business-v1"
 	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
@@ -164,7 +165,17 @@ func responsesTextFormat(policy string, productPlanning bool, sellingPoints aica
 	return fixedResponsesTextFormat(policy)
 }
 
+// OfficialOpenAIResponsesPolicy identifies the two frozen usage/price
+// policies; only the classic one imposes a provider reasoning option.
+func OfficialOpenAIResponsesPolicy(policy string) bool {
+	return policy == OpenAIResponsesPolicy || policy == OpenAIRegisteredResponsesPolicy
+}
+
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
+	if policy == OpenAIRegisteredResponsesPolicy {
+		return ""
+	}
+
 	if bailianNonThinkingPolicy(policy) {
 		return shared.ReasoningEffortNone
 	}
@@ -175,9 +186,11 @@ func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.
 	request := responses.ResponseNewParams{
 		Model: cfg.ModelID, Instructions: openai.String(system),
 		Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String(prompt)},
-		Reasoning:       shared.ReasoningParam{Effort: responsesReasoningEffort(cfg.AdapterPolicyVersion)},
 		MaxOutputTokens: openai.Int(int64(cfg.MaximumOutputTokens)),
 		Store:           openai.Bool(false), Background: openai.Bool(false),
+	}
+	if effort := responsesReasoningEffort(cfg.AdapterPolicyVersion); effort != "" {
+		request.Reasoning = shared.ReasoningParam{Effort: effort}
 	}
 	if cfg.Adapter == AdapterOpenAIResponses {
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
@@ -290,9 +303,7 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		Background   *bool           `json:"background"`
 		ServiceTier  json.RawMessage `json:"service_tier"`
 		Text         json.RawMessage `json:"text"`
-		Reasoning    struct {
-			Effort string `json:"effort"`
-		} `json:"reasoning"`
+		Reasoning    json.RawMessage `json:"reasoning"`
 	}
 	if !decodeClosedSingleImageJSON(raw, &request) {
 		return false
@@ -320,9 +331,22 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 	} else if len(request.Text) != 0 {
 		return false
 	}
+	effort := responsesReasoningEffort(cfg.AdapterPolicyVersion)
+	if effort == "" {
+		if len(request.Reasoning) != 0 {
+			return false
+		}
+	} else {
+		var reasoning struct {
+			Effort string `json:"effort"`
+		}
+		if !decodeClosedSingleImageJSON(request.Reasoning, &reasoning) || reasoning.Effort != string(effort) {
+			return false
+		}
+	}
 	return request.Model == cfg.ModelID && request.Input != "" &&
 		request.Instructions != "" && request.Max == cfg.MaximumOutputTokens && request.Store != nil && !*request.Store &&
-		request.Background != nil && !*request.Background && request.Reasoning.Effort == string(responsesReasoningEffort(cfg.AdapterPolicyVersion))
+		request.Background != nil && !*request.Background
 }
 
 func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, string) {

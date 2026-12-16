@@ -203,7 +203,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		return q, nil
 	}
 	q.BoundEvidenceVersion = first.BoundEvidenceVersion
-	officialResponses := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == governed.OpenAIResponsesPolicy
+	officialResponses := first.Text != nil && governed.OfficialOpenAIResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
 	bailianResponses := first.Text != nil && governed.IsBailianBusinessResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
 	grsaiVision := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == aicapability.GRSaiPublicProductImageAdapterPolicy &&
 		ref.ID == d.PlatformProductImagePlanningDefaultBinding && resolved.owner == credential.PlatformOwner

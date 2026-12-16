@@ -3,7 +3,7 @@ import {publicSearchEndpoint} from "../contracts/web-search";
 import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,matchesStoreRouteChoiceApprovalReceipt,
  publishStoreRouteChoiceApproval,selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,
  storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,acquisitionTitleApprovalReceipt,
- matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval} from "../contracts/platform-model-channels";
+ matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval,platformPublishReceipt,matchesPlatformRegisteredTextSettings} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {providerInput,providerResult,credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -117,6 +117,14 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    if(expectedKey&&(parsed.requestKey!==expectedKey||parsed.actorId!==userId))throw new Error();
    const result=parsed.result as {connectionId?:string;mode?:string;verificationReference?:string}|undefined;
    if(flow.connectionId&&result?.connectionId!==flow.connectionId)throw new Error();
+   if(body&&family==="platform-channels"&&parts.length===3&&parts[2]==="publish"){
+    const sent=JSON.parse(body);
+    const published=platformPublishReceipt.parse(parsed);
+    if(("registeredText" in published)!==(sent.registeredText===true))throw new Error();
+    if(sent.registeredText===true&&!matchesPlatformRegisteredTextSettings(published,{
+      connectionId:sent.channel.connectionId,expectedConnectionRevision:sent.expectedConnectionRevision,...sent.textModel,
+    }))throw new Error();
+   }
    if(sellerMode){
     const expectedReference=body?JSON.parse(body).verificationReference:requestedVerification;
     if(result?.mode!==sellerMode||(expectedReference&&result.verificationReference!==expectedReference))throw new Error();
