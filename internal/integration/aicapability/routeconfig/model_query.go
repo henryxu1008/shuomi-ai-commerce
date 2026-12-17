@@ -94,7 +94,16 @@ func (q *ModelQuery) registered(ctx context.Context, org, id string, ref d.Model
 	return binding, binding.ConnectionID != ""
 }
 
+// A local provider inspector may also have a separate Bailian directory
+// reader. Neither grants the single-model OpenAI query capability.
+func (q *ModelQuery) canQueryOpenAI() bool {
+	return q != nil && q.catalog != nil && q.metadata != nil && q.secrets != nil && q.transport != nil
+}
+
 func (q *ModelQuery) Target(connection credential.ManagedConnection) *d.ModelBindingReference {
+	if !q.canQueryOpenAI() {
+		return nil
+	}
 	for _, model := range connection.Models {
 		if model.Category != string(d.ModelCategoryText) || model.Model != OpenAIQueryModel ||
 			connection.Channel != "openai-direct" || connection.Provider != "openai" {
@@ -116,7 +125,7 @@ func (q *ModelQuery) Target(connection credential.ManagedConnection) *d.ModelBin
 
 func (q *ModelQuery) Check(ctx context.Context, org, id string, revision int64, ref d.ModelBindingReference, authorized func(context.Context) bool) (ModelQueryResult, error) {
 	var zero ModelQueryResult
-	if q == nil {
+	if !q.canQueryOpenAI() {
 		return zero, credential.ErrUnavailable
 	}
 	if ctx == nil || ctx.Err() != nil || authorized == nil || !authorized(ctx) {
