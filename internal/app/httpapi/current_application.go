@@ -1467,6 +1467,8 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if cfg.ImageAgent.ChatGalleryDeliveryEnabled && supplyRuntime != nil && supplied.fullImages != nil {
 			if e = projectChat.attachChatGallery(ctx, supplied.fullImages.AssetDB, imageRuntime, planCollections, supplyRuntime.app.Preparations); e != nil {
 				logger.WithError(e).Warn("Chat product gallery delivery is not ready")
+			} else {
+				projectChat.galleryStoryboardEnabled = cfg.ImageAgent.ChatGalleryStoryboardEnabled
 			}
 		}
 		if imageRuntime != nil && imageRuntime.delivery != nil && projectChat.store != nil && !projectChat.conversationOnly && projectChat.store.CanReadImageTasks(ctx) {

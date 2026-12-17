@@ -29,6 +29,7 @@ import (
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
@@ -74,6 +75,8 @@ type AIWorkbenchDependencies struct {
 type aiWorkbenchApplication struct {
 	chatGallery              *asset.GalleryDelivery
 	chatGalleryCapacity      imageagent.ImageConfigurationCapacity
+	galleryStoryboardEnabled bool
+	storyboardSupply         *preparation.Service
 	plainReplyOrganizationID string
 
 	imageRuntime           *fullImageApplication

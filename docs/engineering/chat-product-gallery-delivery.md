@@ -26,3 +26,11 @@ go test ./internal/app/httpapi -run '^TestUnifiedSavedProductContentHTTPTitleToS
 4. 桌面 1440 和移动 390 验证：缺回执只可人工按原键继续；清空本地状态可用服务器 pending 核对已写入结果；编辑只改卖点一张；单个文件及任意勾选的 ZIP 按原顺序下载，逐条核查；错成员、权限撤回或权威响应不可用时不显示旧图。
 
 `imageAgent.chatGalleryDeliveryEnabled` 默认关闭。数据库由 Product Asset owner 显式运行 `supply-asset-init --install-chat-gallery-schema` 安装；应用启动只读验证。没有开启在用实例。Go fonts 的版权与再分发文本见仓库根目录 `THIRD_PARTY_NOTICES`。
+
+### 旧箭头预览的额外启用前置
+
+启用双层箭头版本之前，由 Asset owner 在**已确认的专用 Asset 数据库**显式运行现有 `supply-asset-init`，另带 `--install-chat-gallery-retirement`、`--dsn-file` 和 `--confirm-database`。该步骤不在应用启动执行；先确认共享这些表的旧写者都是原有受限运行角色、写事务使用 PostgreSQL READ COMMITTED，且保留当前备份和原配置；其他隔离级别的写入将明确拒绝。数据库触发器须处于 ENABLE ALWAYS 状态，覆盖尚在运行的旧客户端进程，不能仅靠新版后端判断旧请求不再可写。遇到旧试装或保护配置漂移，安装器与退役写入会拒绝继续。
+
+原 Chat 只在用户核对时尝试结束准确同企业、同成员、同原消息的未送达旧操作。按当前授权商品依据重新复核旧 v1 的每张预览摘要和原前任；旧浏览器的 UUID 由浏览器生成，服务器从未为未送达 UUID 签名，所以不把这个 UUID 自身当作旧动作证明。见不到原记录、鉴权异常、触发器未安装、真正变更或响应不明均不会清空本地记录。已经找到的原操作不参与退休，也不再次上传。退休不占用套图版本或容量，不变动旧档案。
+
+应用可回滚，但**不回滚删除退休表或触发器，不按时间清理退休记录**。否则已明确退休的原键可被晚到旧写者重新接受。额外安装在本开发任务没有对真实场地执行。

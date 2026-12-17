@@ -140,6 +140,21 @@ func TestChatGalleryCandidateProofSeparatelyValidatesBothRunsAndPreviewReference
 	require.Equal(t, first.Run.ID, got["usage_scene"].Candidate.RunID)
 	require.Equal(t, rest.Run.ID, got["detail_closeup"].Candidate.RunID)
 	require.Equal(t, originals[1], got["detail_closeup"].OriginalID)
+	firstAsset := candidates["usage_scene-result"]
+	delete(candidates, "usage_scene-result")
+	originOnly, err := g.readBoundGalleryCandidates(t.Context(), scope, &scene, selection, "detail_closeup", nil)
+	require.NoError(t, err)
+	require.Len(t, originOnly, 1, "an origin read inspects only the requested candidate, using the first stage only as lineage")
+	require.Equal(t, got["detail_closeup"], originOnly["detail_closeup"])
+	require.Equal(t, map[string]int{first.Run.ID: 1, rest.Run.ID: 1}, calls, "read-only origin lookup must not invoke write admission")
+	candidates["usage_scene-result"] = firstAsset
+	closed := rest
+	closed.Run.Status = imageagent.RunStatusCompleted
+	history.data[scene.Gallery.RemainingKey] = closed
+	originOnly, err = g.readBoundGalleryCandidates(t.Context(), scope, &scene, selection, "detail_closeup", nil)
+	require.NoError(t, err)
+	require.Empty(t, originOnly, "old private delivery does not prove the candidate remains readable under the live owner")
+	history.data[scene.Gallery.RemainingKey] = rest
 	wrong := rest
 	wrong.Plan.Set = imageagent.CloneImageSetPlan(rest.Plan.Set)
 	wrong.Plan.Set.Gallery.Preview.AssetID = "different-accepted-asset"

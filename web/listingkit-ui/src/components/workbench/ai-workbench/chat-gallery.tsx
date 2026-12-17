@@ -8,6 +8,9 @@ import type {ImageSetRun} from "@/lib/contracts/product-image-set";
 type Gallery=NonNullable<SavedScene["gallery"]>;
 type Decision=Gallery["shots"][number]["decision"];
 const decisions:Record<Decision,string>={covered:"沿用",recommend:"建议生成",photograph:"需要实拍",unsure:"待核实",unnecessary:"可省略"};
+const storyboardRole={main:"主图",scene:"使用场景",benefits:"卖点说明",detail:"材质或结构特写",specifications:"规格"};
+const storyboardAction={reuse:"沿用原图",pad:"用原图调整留白",crop:"用原图裁切",offer_generation:"待确认后补图",layout_facts:"用已确认的资料排版",missing:"暂不出图"};
+const families={apparel:"鞋服",storage:"家居收纳",accessory:"小配件",generic:"通用商品"};
 const labels:Record<string,string>={product_identity:"白底主图",usage_scene:"使用场景",structure:"外观结构",detail_closeup:"材质微距",product_overview:"画册首屏",key_benefits:"卖点特写"};
 
 export function ShotList({shots}:{shots:{decision:Decision;purpose:string;value:string;source?:number}[]}){
@@ -34,9 +37,16 @@ export function GalleryPlan({gallery,showOriginals=true}:{gallery:Gallery;showOr
     <Image alt={"商品原图 "+(i+1)} src={"/api/image-proxy?url="+encodeURIComponent(url)} unoptimized width={120} height={120} className="aspect-square w-full rounded-lg bg-white object-contain"/>
     <figcaption className="mt-1 text-center text-xs text-muted-foreground">{labels[purposeFor(url)??""]??"原图 "+(i+1)}</figcaption>
    </figure>)}</div>}
-  {missing.length?<div><p>建议补 {missing.length} 张 · {missing.map(s=>labels[s.purpose]).join("、")}</p>
+  {gallery.storyboard?<div aria-label="按商品编排" className="space-y-2 text-xs">
+   <p className="text-sm">按{families[gallery.storyboard.family]}编排。{missing.length?("建议确认后补 "+missing.length+" 张。"):"不需要生成新图。"}</p>
+   <ul className="divide-y">{gallery.storyboard.slots.map(slot=><li key={slot.role} className="grid gap-1 py-2">
+    <span className="font-medium">{storyboardRole[slot.role]} · {storyboardAction[slot.action]}</span>
+    {slot.action==="missing"&&<p className="text-muted-foreground">{slot.role==="specifications"?"补充并确认相关商品规格。":slot.role==="detail"?"套图里可以确认已保存的近拍，没有就先省略。":"需要能看清对应细节的商品原图。"}</p>}
+    {showOriginals&&slot.action==="layout_facts"&&slot.facts?.length?<p className="text-muted-foreground">{slot.facts.map(f=>f.label+" "+f.value).join(" · ")}</p>:null}
+   </li>)}</ul>
+  </div>:missing.length?<div><p>建议补 {missing.length} 张 · {missing.map(s=>labels[s.purpose]).join("、")}</p>
    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">先看{labels[missing[0].purpose]}。{missing[0].value}</p></div>:<p>当前无需生成新图。</p>}
-  <ShotList shots={gallery.shots.map(s=>({...s,source:gallery.originals.indexOf(s.image??"")+1}))}/>
+  {!gallery.storyboard&&<ShotList shots={gallery.shots.map(s=>({...s,source:gallery.originals.indexOf(s.image??"")+1}))}/>}
  </div>;
 }
 

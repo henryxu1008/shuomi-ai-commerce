@@ -1,5 +1,5 @@
 import { AIWorkbenchError, requestAIWorkbench, type AIScope } from "./ai-workbench";
-import { galleryDigest, galleryFileLimit, galleryZipLimit, type GalleryConfirm, type GalleryCopy, type GalleryRole } from "@/lib/contracts/chat-gallery";
+import { galleryDigest, galleryFileLimit, galleryPhotoFrame, galleryPhotoFrameHeader, galleryZipLimit, type GallerySave, type GalleryCopy, type GalleryRole } from "@/lib/contracts/chat-gallery";
 import { readBoundedStrictJSON } from "./strict-json-response";
 
 export type GalleryBinding={scope:AIScope;member:string;conversation:string;message:string};
@@ -10,6 +10,9 @@ function args(target:GalleryBinding,signal:AbortSignal) {
 export function readGallery(target:GalleryBinding,signal:AbortSignal) {
   return requestAIWorkbench({route:"chat-gallery-overview",method:"GET",path:path(target),...args(target,signal)});
 }
+export function readGalleryOrigin(target:GalleryBinding,actionId:string,role:GalleryRole,signal:AbortSignal) {
+  return requestAIWorkbench({route:"chat-gallery-origin",method:"GET",path:path(target)+"/actions/"+actionId+"/origin/"+role,...args(target,signal)});
+}
 export function readGalleryAction(target:GalleryBinding,actionId:string,signal:AbortSignal) {
   return requestAIWorkbench({route:"chat-gallery-status",method:"GET",path:path(target)+"/actions/"+actionId,...args(target,signal)});
 }
@@ -17,7 +20,12 @@ export function recoverGalleryAction(target:GalleryBinding,actionId:string,signa
   return requestAIWorkbench({route:"chat-gallery-recover",method:"POST",path:path(target)+"/actions/"+actionId+"/recover",
     key:actionId,...args(target,signal)});
 }
-export function confirmGallery(target:GalleryBinding,body:GalleryConfirm,signal:AbortSignal) {
+export function retireGalleryOutline(target:GalleryBinding,body:GallerySave,signal:AbortSignal) {
+  return requestAIWorkbench({route:"chat-gallery-retire-outline",method:"POST",path:path(target)+"/actions/"+body.actionId+"/retire-outline",
+    key:body.actionId,body,...args(target,signal)});
+}
+export function confirmGallery(target:GalleryBinding,body:GallerySave,signal:AbortSignal) {
+  if("storyboardApproval" in body)return requestAIWorkbench({route:"chat-gallery-storyboard-confirm",method:"POST",path:path(target)+"/storyboard-confirm",key:body.actionId,body,...args(target,signal)});
   return requestAIWorkbench({route:"chat-gallery-confirm",method:"POST",path:path(target)+"/confirm",key:body.actionId,body,...args(target,signal)});
 }
 async function file(target:GalleryBinding,end:string,signal:AbortSignal,archive:boolean,body?:object) {
@@ -64,7 +72,8 @@ async function file(target:GalleryBinding,end:string,signal:AbortSignal,archive:
   if(offset!==length)throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
   const computed=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),x=>x.toString(16).padStart(2,"0")).join("");
   if(data.byteLength!==length||computed!==supplied.data)throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
-  return {blob:new Blob([data],{type:mime}),sha256:computed,preview:token.success?token.data:undefined};
+  return {blob:new Blob([data],{type:mime}),sha256:computed,preview:token.success?token.data:undefined,
+    photoFrame:body?galleryPhotoFrame.safeParse(response.headers.get(galleryPhotoFrameHeader)).data:undefined};
 }
 export function previewGallery(target:GalleryBinding,basisDigest:string,parentActionId:string|undefined,
   role:GalleryRole,copy:GalleryCopy,signal:AbortSignal) {

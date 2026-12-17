@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,6 +45,7 @@ func (a *aiWorkbenchApplication) attachChatGallery(ctx context.Context, db *gorm
 	a.chatGallery = &asset.GalleryDelivery{Proofs: chatGalleryProofs{workbench: a, runs: images.runs(),
 		collection: owns, supply: supply, materials: support, restricted: images.restrictedOrganization}, Records: store, Objects: objects}
 	a.chatGalleryCapacity = images.capacity
+	a.storyboardSupply = supply
 	return nil
 }
 
@@ -65,11 +68,11 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 	c.Header("X-Content-Type-Options", "nosniff")
 	svc := a.chatGallery
 	query := c.Request.URL.Query()
-	if action != "chat-gallery-zip" && c.Request.URL.RawQuery != "" {
+	if action != "chat-gallery-zip" && c.Request.URL.RawQuery != "" || action == "chat-gallery-origin" && c.GetHeader("Idempotency-Key") != "" {
 		writeChatGalleryError(c, asset.ErrGalleryInput)
 		return
 	}
-	if action == "chat-gallery-confirm" || action == "chat-gallery-recover" || action == "chat-gallery-preview" || action == "chat-gallery-image" || action == "chat-gallery-zip" || action == "chat-gallery-overview" {
+	if action == "chat-gallery-confirm" || action == "chat-gallery-storyboard-confirm" || action == "chat-gallery-recover" || action == "chat-gallery-retire-outline" || action == "chat-gallery-preview" || action == "chat-gallery-image" || action == "chat-gallery-zip" || action == "chat-gallery-origin" || action == "chat-gallery-overview" {
 		done, err := a.chatGalleryCapacity.Acquire(ctx, 1)
 		if err != nil {
 			writeChatGalleryError(c, err)
@@ -91,17 +94,53 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 		if readErr == nil {
 			overview["receipt"] = chatGalleryReadableReceipt(ctx, svc, g)
 		}
-		if basisErr == nil {
+		// Turning off new writes preserves the receipt for already-saved packs
+		// without presenting a storyboard basis as the legacy review mode.
+		if basisErr == nil && (b.StoryboardIdentity == "" || a.galleryStoryboardEnabled) {
+			// An aborted attempt did not supersede the previously saved pack.
+			// Resolve only the exact historical parent through the normal permission check.
+			ready := g
+			if g.ParentActionID != "" && (g.State == asset.GalleryQuotaRejected || g.State == asset.GallerySourceChanged || g.State == asset.GalleryClosed) {
+				parent, err := svc.Get(ctx, s, g.ParentActionID)
+				if err != nil || parent.State != asset.GalleryReady {
+					c.JSON(http.StatusOK, overview)
+					return
+				}
+				ready = parent
+			}
+			b = b.KeepReviewedDetail(ready)
 			slots := make([]gin.H, 0, len(b.Slots))
 			for _, slot := range b.Slots {
 				slots = append(slots, gin.H{"role": slot.Role, "available": slot.Input != nil, "facts": slot.Facts})
 			}
-			overview["basis"] = gin.H{"digest": b.Digest(), "slots": slots}
+			projection := gin.H{"digest": b.Digest(), "slots": slots}
+			if readErr == nil && b.CanReviewOutlinePredecessor(ready) {
+				projection["outlineReviewActionId"] = ready.ActionID
+			}
+			if b.StoryboardIdentity != "" {
+				projection["storyboardIdentity"] = b.StoryboardIdentity
+				if options := b.DetailChoices(); len(options) != 0 && (ready.State != asset.GalleryReady || !slices.ContainsFunc(ready.Slots, func(slot asset.GalleryReviewSlot) bool {
+					return slot.Role == asset.GalleryDetail
+				})) {
+					projection["detailChoices"] = options
+				}
+			}
+			overview["basis"] = projection
 		} else if readErr != nil {
+			if basisErr == nil {
+				basisErr = asset.ErrGalleryNotFound
+			}
 			writeChatGalleryError(c, basisErr)
 			return
 		}
 		c.JSON(http.StatusOK, overview)
+	case "chat-gallery-origin":
+		value, err := svc.Origin(ctx, s, c.Param("action_id"), asset.GalleryRole(c.Param("slot")))
+		if err != nil {
+			writeChatGalleryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, value)
 	case "chat-gallery-status":
 		g, err := svc.Get(ctx, s, c.Param("action_id"))
 		if err != nil {
@@ -121,6 +160,9 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 			return
 		}
 		c.Header("X-Chat-Gallery-Preview", p.Digest)
+		if frame := p.PhotoFrame; !frame.Empty() {
+			c.Header("X-Chat-Gallery-Photo-Frame", fmt.Sprintf("%d,%d,%d,%d", frame.Min.X, frame.Min.Y, frame.Dx(), frame.Dy()))
+		}
 		c.Header("X-Chat-Gallery-SHA256", p.File.Digest)
 		c.Header("Content-Length", strconv.Itoa(len(p.PNG)))
 		c.Data(http.StatusOK, "image/png", p.PNG)
@@ -137,6 +179,36 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 			return
 		}
 		c.JSON(http.StatusOK, g.GalleryReceipt)
+	case "chat-gallery-storyboard-confirm":
+		if !a.galleryStoryboardEnabled {
+			writeChatGalleryError(c, asset.ErrGalleryNotFound)
+			return
+		}
+		var in asset.GalleryStoryboardConfirmRequest
+		key, err := workbenchKey(c)
+		if err != nil || workbenchJSONLimit(c, &in, 16<<10) != nil || key != in.ActionID {
+			writeChatGalleryError(c, asset.ErrGalleryInput)
+			return
+		}
+		g, err := svc.ConfirmStoryboard(ctx, s, in)
+		if err != nil {
+			writeChatGalleryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, g.GalleryReceipt)
+	case "chat-gallery-retire-outline":
+		var in asset.GalleryRetirementRequest
+		key, err := workbenchKey(c)
+		if err != nil || key != c.Param("action_id") || workbenchJSONLimit(c, &in, 16<<10) != nil || key != in.ActionID {
+			writeChatGalleryError(c, asset.ErrGalleryInput)
+			return
+		}
+		result, err := svc.RetireOutline(ctx, s, in)
+		if err != nil {
+			writeChatGalleryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, result)
 	case "chat-gallery-recover":
 		key, err := workbenchKey(c)
 		if err != nil || key != c.Param("action_id") || workbenchEmptyBody(c) != nil {
@@ -207,8 +279,12 @@ func writeChatGalleryError(c *gin.Context, err error) {
 		status, code = http.StatusBadRequest, "GALLERY_INPUT"
 	case errors.Is(err, asset.ErrGalleryIncomplete):
 		status, code = http.StatusConflict, "GALLERY_INCOMPLETE"
+	case errors.Is(err, asset.ErrGalleryRendererChanged):
+		status, code = http.StatusConflict, "GALLERY_RENDER_CHANGED"
 	case errors.Is(err, asset.ErrGalleryChanged) || errors.Is(err, imageagent.ErrRevisionConflict):
 		status, code = http.StatusConflict, "GALLERY_CHANGED"
+	case errors.Is(err, asset.ErrGalleryRetirementUnavailable):
+		status, code = http.StatusServiceUnavailable, "GALLERY_RETIREMENT_UNAVAILABLE"
 	case errors.Is(err, asset.ErrGalleryPending):
 		status, code = http.StatusServiceUnavailable, "GALLERY_PENDING"
 	}

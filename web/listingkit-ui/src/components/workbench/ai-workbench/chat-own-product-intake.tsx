@@ -240,7 +240,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
   }
 
   const gallery=(view?.state==="saved"||view?.state==="recheck")&&view.galleryDeliveryAvailable
-    ? <ChatGalleryDelivery key={keyStore} binding={{scope,member,conversation,message}} canEdit={canSave&&view.state==="saved"}/>:null;
+    ? <ChatGalleryDelivery key={keyStore} binding={{scope,member,conversation,message}} canEdit={canSave&&view.state==="saved"} family={view.state==="saved"?view.scene?.gallery?.storyboard?.family:undefined}/>:null;
   if(view?.state==="saved")return <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
     <p className="min-w-0" role="status">{view.title?`已保存「${view.title}」`:"已保存为自有商品"}</p>
     {view.scene&&canSave&&publishedItemId!==view.itemId&&<div className="w-full min-w-0">{skipPics?<button type="button" className="text-xs text-muted-foreground underline" onClick={()=>setSkipPics(false)}>已保留原图 · 查看补图建议</button>:

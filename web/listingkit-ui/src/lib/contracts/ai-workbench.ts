@@ -1,7 +1,7 @@
 import { imageSetTemplateSchema } from "./image-set-configuration";
 import { deliverySourceSchema } from "./image-delivery";
 import { z } from "zod";
-import { galleryResponses, galleryRole, type GalleryRoute } from "./chat-gallery";
+import { galleryResponses, galleryRole, galleryRoles, type GalleryRoute } from "./chat-gallery";
 import {productContentPurpose} from "./model-route-pricing";
 import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
@@ -38,9 +38,19 @@ const ownShopifyPreview = z.strictObject({messageId:id,revision:z.int().positive
 export type OwnShopifyPreview=z.infer<typeof ownShopifyPreview>;
 export type OwnIntakeBody = z.infer<typeof ownIntakeBody>;
 export const proposalBody=proposalAction.extend({save:ownIntakeBody.optional()});
+const galleryStoryboard=z.strictObject({
+ policy:z.literal("product-gallery-storyboard-v1"),family:z.enum(["generic","apparel","storage","accessory"]),
+ digest:z.string().regex(/^[a-f0-9]{64}$/),
+ slots:z.array(z.strictObject({
+  role:galleryRole,action:z.enum(["reuse","pad","crop","offer_generation","layout_facts","missing"]),
+  reason:z.enum(["need_a_matching_original","need_confirmed_details","confirmed_product_fields","existing_photo_fits","keep_photo_fit_frame","confirmed_visible_crop","confirm_same_view_if_needed"]),
+  image:ownIntakeImage.shape.url.optional(),title:z.string().max(53).optional(),
+  facts:z.array(z.strictObject({label:z.string().max(24),value:z.string().max(43)})).max(3).optional(),
+ })).length(5).refine(entries=>entries.every((entry,i)=>entry.role===galleryRoles[i]&&(entry.action==="missing")!==Boolean(entry.image))),
+});
 const savedGallery=z.strictObject({conversationId:z.uuid(),messageId:z.uuid(),
  key:z.uuid(),image:imageSetTemplateSchema,originals:z.array(ownIntakeImage.shape.url).min(1),
- remainingKey:z.uuid(),remainingAction:z.uuid(),
+ remainingKey:z.uuid(),remainingAction:z.uuid(),storyboard:galleryStoryboard.optional(),
  shots:z.array(z.strictObject({purpose:z.string(),decision:z.enum(["covered","recommend","photograph","unnecessary","unsure"]),
  value:z.string().min(1),image:ownIntakeImage.shape.url.optional()})).length(6),
 });
@@ -425,13 +435,18 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
         if(path.length===7 && method==="POST") {
           if(path[6]==="preview")return "chat-gallery-preview";
           if(path[6]==="confirm")return "chat-gallery-confirm";
+          if(path[6]==="storyboard-confirm")return "chat-gallery-storyboard-confirm";
         }
         if(path[6]!=="actions" || !isAcquisitionUUID(path[7]??""))return null;
         if(method==="POST"&&path.length===9&&path[8]==="recover")return "chat-gallery-recover";
+        if(method==="POST"&&path.length===9&&path[8]==="retire-outline")return "chat-gallery-retire-outline";
         if(method!=="GET")return null;
         if(path.length===8)return "chat-gallery-status";
         if(path.length===9&&path[8]==="zip")return "chat-gallery-zip";
-        if(path.length===10&&path[8]==="image"&&galleryRole.safeParse(path[9]).success)return "chat-gallery-image";
+        if(path.length===10&&galleryRole.safeParse(path[9]).success) {
+          if(path[8]==="image")return "chat-gallery-image";
+          if(path[8]==="origin")return "chat-gallery-origin";
+        }
         return null;
       }
       if (path.length === 5) return method === "GET" ? "own-intake-read" : method === "POST" ? "own-intake-save" : null;

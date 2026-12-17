@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -88,4 +89,36 @@ func TestGalleryImagesPackageVerifiesCompleteFrozenPackBeforeServingSelection(t 
 	require.ErrorIs(t, err, ErrDeliveryArchive)
 	_, _, err = buildGalleryArchive([]GalleryRole{GalleryBenefit, GalleryMain}, [][]byte{restored[2], restored[0]})
 	require.ErrorIs(t, err, ErrGalleryInput)
+}
+
+func TestGalleryRendererMeasuresLocalColumnWidths(t *testing.T) {
+	source := galleryTestSource(t)
+	t.Run("second feature starts to the right of a column width", func(t *testing.T) {
+		copy := GalleryCopy{Title: "From toe to heel", Lines: []GalleryCallout{
+			{Text: "Closed toe", X: 201, Y: 583},
+			{Text: "Open heel", X: 783, Y: 500},
+		}}
+		_, err := RenderGalleryImage(GalleryBenefit, source, copy, nil)
+		require.NoError(t, err)
+		copy.Lines[1].Text = strings.Repeat("W", 20)
+		require.NoError(t, validateGalleryCopy(GalleryBenefit, copy, nil))
+		_, err = RenderGalleryImage(GalleryBenefit, source, copy, nil)
+		require.ErrorIs(t, err, ErrGalleryInput)
+	})
+	t.Run("specification value uses its entire column and wraps when valid", func(t *testing.T) {
+		facts := []GalleryFact{{Label: "Style", Value: "Closed toe, open back"}}
+		_, err := RenderGalleryImage(GallerySpecs, source, GalleryCopy{}, facts)
+		require.NoError(t, err)
+		facts[0].Value = strings.Repeat("W", 24)
+		require.NoError(t, validateGalleryCopy(GallerySpecs, GalleryCopy{}, facts))
+		_, err = RenderGalleryImage(GallerySpecs, source, GalleryCopy{}, facts)
+		require.NoError(t, err)
+		facts[0].Value = strings.Repeat("W", 44)
+		_, err = RenderGalleryImage(GallerySpecs, source, GalleryCopy{}, facts)
+		require.ErrorIs(t, err, ErrGalleryInput)
+	})
+	t.Run("a leading overhang inside the canvas remains valid", func(t *testing.T) {
+		_, err := RenderGalleryImage(GalleryScene, source, GalleryCopy{Title: "just at home"}, nil)
+		require.NoError(t, err)
+	})
 }

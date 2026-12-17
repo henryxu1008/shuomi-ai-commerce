@@ -2,18 +2,27 @@ package asset
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 )
 
-const GalleryRendererVersion = "shuomi-gallery-layout-en-v1"
+const (
+	galleryRendererSingleStroke = "shuomi-gallery-layout-en-v1"
+	galleryRendererOutlined     = "shuomi-gallery-layout-en-v2-outlined-callouts"
+	GalleryRendererVersion      = galleryRendererOutlined
+	// GalleryStoryboardLayoutIdentity pins the geometry and roles of a
+	// saved storyboard. A stroke-only renderer update does not re-plan it.
+	GalleryStoryboardLayoutIdentity = galleryRendererSingleStroke
+)
 const GalleryArchiveLimit = 5*ImageDeliveryFileLimit + 64<<10
 
 var (
-	ErrGalleryInput      = errors.New("invalid product gallery submission")
-	ErrGalleryIncomplete = errors.New("not all required product gallery materials are verified")
-	ErrGalleryChanged    = errors.New("product gallery source, preview or revision changed")
-	ErrGalleryNotFound   = errors.New("product gallery receipt not found")
-	ErrGalleryPending    = errors.New("product gallery save outcome pending")
+	ErrGalleryInput           = errors.New("invalid product gallery submission")
+	ErrGalleryIncomplete      = errors.New("not all required product gallery materials are verified")
+	ErrGalleryChanged         = errors.New("product gallery source, preview or revision changed")
+	ErrGalleryRendererChanged = fmt.Errorf("%w: previous renderer preview retired", ErrGalleryChanged)
+	ErrGalleryNotFound        = errors.New("product gallery receipt not found")
+	ErrGalleryPending         = errors.New("product gallery save outcome pending")
 )
 
 type GalleryRole string

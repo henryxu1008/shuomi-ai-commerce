@@ -99,7 +99,8 @@ function galleryStage(scene:SavedScene,fixed:Fixed,first?:ImageSetRun):Stage|und
   return {taskId:purpose,originalId:match[0].id};
  });
  if(!shots.length)throw new SceneIssue(changed);
- const stage:Stage={conversationId:gallery.conversationId,messageId:gallery.messageId,firstKey:scene.planKey,firstAction:scene.confirmKey,shots};
+ const stage:Stage={conversationId:gallery.conversationId,messageId:gallery.messageId,firstKey:scene.planKey,firstAction:scene.confirmKey,shots,
+  ...(gallery.storyboard?{storyboardDigest:gallery.storyboard.digest}:{})};
  if(first){
   const slot=first.slots[0];
   if(shots.length<2||first.status!=="awaiting_final_approval"||!first.approvalAvailable||!first.resultDigest||

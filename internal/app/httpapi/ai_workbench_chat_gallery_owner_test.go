@@ -15,6 +15,9 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/stretchr/testify/require"
@@ -83,7 +86,53 @@ func checkGalleryOriginalOwnerProof(t *testing.T, chat *aiWorkbenchApplication, 
 	require.NotNil(t, main.Input)
 	require.Nil(t, main.Input.Candidate)
 	require.Nil(t, basis.Slots[1].Input, "a recommended scene without accepted run must remain missing")
-	require.Nil(t, basis.Slots[4].Input, "unconfirmed specifications must remain missing")
+	if story := saved.Scene.Gallery.Storyboard; story != nil {
+		require.Equal(t, imageagent.StoryboardStorage, story.Family)
+		require.Equal(t, imageagent.GalleryStoryboardVersion, story.Policy)
+		require.Equal(t, basis.StoryboardDigest, story.Digest)
+		require.Equal(t, "In context", basis.Slots[1].LayoutTitle)
+		require.Equal(t, []asset.GalleryFact{{Label: "Width", Value: "42 cm"}}, basis.Slots[4].Facts)
+		require.NotNil(t, basis.Slots[4].Input)
+		require.Equal(t, saved.Scene.PlanKey, ownIntakeSceneKey(workstore.OwnDraftCard{Scope: owner, Member: scope.MemberID, Conversation: conversation, Message: message}, proofRecord.Key, src.PublicationID, story.Policy+"/prepare"))
+		chat.storyboardSupply = fixture.listing.Preparations
+		batch, e := fixture.collections.ReadBatch(ctx, item.Item.BatchID)
+		require.NoError(t, e)
+		transferInput := preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item.Item.ID}}
+		transfer, e := chat.storyboardSupply.Transfer(ctx, saved.Scene.TransferKey, transferInput)
+		require.NoError(t, e)
+		bound, e := chat.storyboardSupply.ListSources(ctx, transfer.Preparation.ID, preparation.Query{Limit: 2})
+		require.NoError(t, e)
+		require.Len(t, bound.Items, 1)
+		other, e := chat.storyboardSupply.Transfer(ctx, uuid.NewString(), transferInput)
+		require.NoError(t, e)
+		otherBound, e := chat.storyboardSupply.ListSources(ctx, other.Preparation.ID, preparation.Query{Limit: 2})
+		require.NoError(t, e)
+		require.Len(t, otherBound.Items, 1)
+		require.Equal(t, bound.Items[0].Source, otherBound.Items[0].Source)
+		require.NotEqual(t, bound.Items[0].ID, otherBound.Items[0].ID)
+		id := imageagent.ExecutionIdentity{TenantID: scope.TenantID, UserID: scope.ActorID, MemberID: scope.MemberID, BusinessTaskID: bound.Items[0].ID}
+		source := imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceListing, OperationID: id.BusinessTaskID,
+			ProductID: src.ProductKey, OriginalPublicationID: src.PublicationID, OriginalVersion: 1, EffectiveVersion: 1}
+		stage := &imageagent.GalleryStage{ConversationID: conversation, MessageID: message, FirstKey: saved.Scene.PlanKey, FirstAction: saved.Scene.ConfirmKey,
+			StoryboardDigest: story.Digest, Shots: []imageagent.ImageSetSlotOriginal{{TaskID: "usage_scene", OriginalID: main.Input.OriginalID}}}
+		require.True(t, chat.verifyChatGallery(ctx, id, stage, source), "attach only the one proposed missing scene to the original live generation authorization")
+		wrongID, wrongSource := id, source
+		wrongID.BusinessTaskID, wrongSource.OperationID = otherBound.Items[0].ID, otherBound.Items[0].ID
+		require.False(t, chat.verifyChatGallery(ctx, wrongID, stage, wrongSource), "another preparation of the same product version cannot use this message's original key")
+		require.Zero(t, fixture.shop.drafts, "lookups and rejected preparation binding do not send anything to a store")
+		stage.StoryboardDigest = ""
+		require.False(t, chat.verifyChatGallery(ctx, id, stage, source), "old stage shape must not bypass the new frozen plan")
+		stage.StoryboardDigest = story.Digest
+		stage.Shots = append(stage.Shots, imageagent.ImageSetSlotOriginal{TaskID: "product_overview", OriginalID: main.Input.OriginalID})
+		require.False(t, chat.verifyChatGallery(ctx, id, stage, source), "do not add a redundant overview or generation charge")
+		stage.Shots = stage.Shots[:1]
+		chat.galleryStoryboardEnabled = false
+		require.False(t, chat.verifyChatGallery(ctx, id, stage, source))
+		chat.galleryStoryboardEnabled = true
+	} else {
+		require.Empty(t, basis.StoryboardDigest)
+		require.Nil(t, basis.Slots[4].Input, "unconfirmed specifications must remain missing")
+	}
 	b, err := engine.ReadGalleryMaterial(ctx, basis.Source, *main.Input)
 	require.NoError(t, err)
 	hash := sha256.Sum256(b)

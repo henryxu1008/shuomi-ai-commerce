@@ -77,6 +77,14 @@ func validateGalleryCopy(role GalleryRole, copy GalleryCopy, facts []GalleryFact
 // RenderGalleryImage only paints a presentation over the exact authorized
 // input. It does not change the input, plan, product or any existing receipt.
 func RenderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts []GalleryFact) ([]byte, error) {
+	return renderGalleryImage(role, source, copy, facts, nil)
+}
+
+func renderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts []GalleryFact, photoFrame *image.Rectangle) ([]byte, error) {
+	return renderGalleryLayout(role, source, copy, facts, photoFrame, true)
+}
+
+func renderGalleryLayout(role GalleryRole, source []byte, copy GalleryCopy, facts []GalleryFact, photoFrame *image.Rectangle, outlined bool) ([]byte, error) {
 	if err := validateGalleryCopy(role, copy, facts); err != nil {
 		return nil, err
 	}
@@ -132,7 +140,8 @@ func RenderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts
 		}
 		pen := font.Drawer{Dst: out, Src: src, Face: face, Dot: fixed.P(x, y)}
 		bounds, advance := pen.BoundString(text)
-		if bounds.Min.X.Ceil() < -3 || bounds.Max.X.Ceil() > maxWidth || advance.Ceil() > maxWidth {
+		// Ink bounds include the page offset; the advance is a local width.
+		if bounds.Min.X.Ceil() < -3 || bounds.Max.X.Ceil() > x+maxWidth || advance.Ceil() > maxWidth {
 			return ErrGalleryInput
 		}
 		pen.DrawString(text)
@@ -154,9 +163,13 @@ func RenderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts
 	switch role {
 	case GalleryBenefit:
 		photo := letPhoto(42, 250, 940, 731)
+		if photoFrame != nil {
+			*photoFrame = photo
+		}
 		if err = print(title, 56, 107, 910, 56, true, ink); err != nil {
 			return nil, err
 		}
+		var strokes [][2]image.Point
 		for i, line := range copy.Lines {
 			x := 52 + i*475
 			// Lines stay within the user's chosen real source frame. A marker never
@@ -165,11 +178,31 @@ func RenderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts
 			if err = print(line.Text, x, 196, 440, 31, true, ink); err != nil {
 				return nil, err
 			}
-			drawGalleryLine(out, image.Pt(x+105, 211), image.Pt(x+105, 230), galleryInk)
-			drawGalleryLine(out, image.Pt(x+105, 230), image.Pt(targetX, 230), galleryInk)
-			drawGalleryLine(out, image.Pt(targetX, 230), image.Pt(targetX, max(235, targetY-7)), galleryInk)
-			drawGalleryLine(out, image.Pt(targetX-9, targetY-11), image.Pt(targetX, targetY), galleryInk)
-			drawGalleryLine(out, image.Pt(targetX+9, targetY-11), image.Pt(targetX, targetY), galleryInk)
+			start := len(strokes)
+			strokes = append(strokes,
+				[2]image.Point{{X: x + 105, Y: 211}, {X: x + 105, Y: 230}},
+				[2]image.Point{{X: x + 105, Y: 230}, {X: targetX, Y: 230}},
+				[2]image.Point{{X: targetX, Y: 230}, {X: targetX, Y: max(235, targetY-7)}},
+				[2]image.Point{{X: targetX - 9, Y: targetY - 11}, {X: targetX, Y: targetY}},
+				[2]image.Point{{X: targetX + 9, Y: targetY - 11}, {X: targetX, Y: targetY}},
+			)
+			if !outlined {
+				for _, segment := range strokes[start:] {
+					drawGalleryStroke(out, segment[0], segment[1], galleryInk, 1)
+				}
+			}
+		}
+		// Trace the same coordinates twice, including both arrowhead legs.
+		// Outline all paths before the dark cores so a join never erases ink.
+		if outlined {
+			for _, line := range strokes {
+				drawGalleryStroke(out, line[0], line[1], galleryPaper, 3)
+			}
+		}
+		if outlined {
+			for _, line := range strokes {
+				drawGalleryStroke(out, line[0], line[1], galleryInk, 1)
+			}
 		}
 	case GallerySpecs:
 		letPhoto(56, 152, 912, 455)
@@ -216,13 +249,13 @@ func RenderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts
 	return b.Bytes(), nil
 }
 
-func drawGalleryLine(img *image.NRGBA, a, b image.Point, c color.RGBA) {
+func drawGalleryStroke(img *image.NRGBA, a, b image.Point, c color.RGBA, radius int) {
 	dx, dy := b.X-a.X, b.Y-a.Y
 	n := max(absGallery(dx), absGallery(dy), 1)
 	for i := 0; i <= n; i++ {
 		x, y := a.X+dx*i/n, a.Y+dy*i/n
-		for j := -1; j <= 1; j++ {
-			for k := -1; k <= 1; k++ {
+		for j := -radius; j <= radius; j++ {
+			for k := -radius; k <= radius; k++ {
 				img.Set(x+j, y+k, c)
 			}
 		}
