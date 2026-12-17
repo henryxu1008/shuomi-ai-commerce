@@ -98,5 +98,6 @@ export function focusReturnedTaskMessage(origin:HTMLElement,id:string){
  const trigger=match?.querySelector<HTMLAnchorElement>('[data-chat-action-kind="task"] a[href]');
  if(!trigger)return false;
  trigger.focus();
- return true;
+ // A link in collapsed details can exist without accepting focus.
+ return trigger.ownerDocument.activeElement===trigger;
 }
