@@ -270,12 +270,14 @@ it("labels configured text channels without exposing internal identifiers",async
 });
 
 it("guides platform image setup from the official Key to the missing price", async () => {
- const client=prepare(),user=userEvent.setup(),managePrices=vi.fn();
+ const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner";
  const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
  const registration={organizationId,connectionId,template:"openai-mini-v1",name:"商品生图",revision:"1"};
  const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",
   account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ const originalId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d2";
+ const original={...connection,connectionId:originalId,registration:{...registration,connectionId:originalId,name:"既有账号"}};
  let saved=false;
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",revision:null,preview:null});
@@ -285,16 +287,22 @@ it("guides platform image setup from the official Key to the missing price", asy
    saved=true;
    return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),result:{registration,connection}});
   }
-  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:saved?[{connection,revision:"NONE"}]:[],organizations:["org-a"]});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:[{connection:original,revision:"NONE"},...(saved?[{connection,revision:"NONE"}]:[])],organizations:["org-a"]});
  });
  vi.stubGlobal("fetch",fetch);
- render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} imagePurpose="generation" onManageImagePrices={managePrices}/></QueryClientProvider>);
- await user.click(await screen.findByRole("button",{name:"录入 OpenAI Key"}));
- expect(screen.queryByLabelText("提供方")).not.toBeInTheDocument();
- await user.type(screen.getByLabelText("API Key"),"synthetic-image-key");
+ const renderPane=(providers:boolean)=>render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}
+  imagePurpose={providers?undefined:"generation"} workspace={providers} providers={providers} initialTextView={providers?"channels":"models"}/></QueryClientProvider>);
+ const old=renderPane(false);
+ expect(await screen.findByRole("link",{name:"前往提供方管理账号"})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=providers");
+ expect(screen.queryByLabelText("服务密钥")).not.toBeInTheDocument();
+ old.unmount();renderPane(true);
+ await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
+ await user.type(screen.getByLabelText("渠道名称"),"商品生图");
+ await user.type(screen.getByLabelText("服务密钥"),"synthetic-image-key");
  await user.click(screen.getByRole("button",{name:"保存"}));
- await user.click(await screen.findByRole("button",{name:"维护生图参考价"}));
- expect(managePrices).toHaveBeenCalledOnce();
+ expect(await screen.findByRole("heading",{name:"商品生图",level:3})).toBeVisible();
+ await user.click(await screen.findByRole("button",{name:"配置生图与图片编辑"}));
+ expect(await screen.findByRole("link",{name:"维护适用参考价"})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=prices");
  expect(screen.getByRole("button",{name:"设置生图模型"})).toBeDisabled();
  expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST")).toHaveLength(1);
  expect(JSON.stringify({...sessionStorage})).not.toContain("synthetic-image-key");
@@ -307,13 +315,13 @@ it("explains a server refusal on the dedicated setup page", async () => {
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} imagePurpose="generation"/></QueryClientProvider>);
  expect(await screen.findByRole("alert")).toHaveTextContent("当前账号或企业无法管理生图与图片编辑。");
- expect(screen.queryByRole("button",{name:"录入 OpenAI Key"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"填写 OpenAI 服务密钥"})).not.toBeInTheDocument();
  expect(fetch.mock.calls).toHaveLength(1);
  client.clear();
 });
 
-it.each(["generation","planning","grsai-planning","bailian-planning"] as const)("reads the original publication receipt for %s", async (purpose) => {
- const grsai=purpose==="grsai-planning",bailian=purpose==="bailian-planning",planning=purpose!=="generation";
+it.each(["generation","planning","grsai-planning","bailian-planning","bailian-expiry"] as const)("checks the applicable price and original publication receipt for %s", async (purpose) => {
+ const grsai=purpose==="grsai-planning",bailian=purpose.startsWith("bailian-"),planning=purpose!=="generation";
  const root=planning?"/platform-product-image-planning-default":"/platform-product-image-default";
  const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
@@ -334,7 +342,7 @@ it.each(["generation","planning","grsai-planning","bailian-planning"] as const)(
   channel:"bailian-product-vision",region:"cn-beijing",currency:"CNY",platformConnectionId:connectionId,serviceType:"standard-sync",
   sourceUrl:"https://help.aliyun.com/zh/model-studio/qwen3-8-flash",usageVersion:"openai-text-v1",
   rates:{...prices[0].rates,inputText:800000,cachedInputText:100000,outputText:2700000,inputImage:0,outputImage:0}});
- else if(planning)prices.push({...prices[0],image:undefined as never,id:"mini",model:"gpt-5.4-mini-2026-03-17",
+ if(planning)prices.push({...prices[0],image:undefined as never,id:"mini",model:"gpt-5.4-mini-2026-03-17",
   serviceType:"standard-sync",usageVersion:"openai-text-v1",rates:{...prices[0].rates,inputText:750000,outputText:4500000,inputImage:0,outputImage:0}});
  const result={enabled:true,connectionId,priceId:bailian?"qwen-vision":grsai?"gemini":planning?"mini":"flare",deadlineSeconds:planning?40:120};
  let requestKey="",confirmed=false;
@@ -360,19 +368,30 @@ it.each(["generation","planning","grsai-planning","bailian-planning"] as const)(
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} imagePurpose={planning?"planning":"generation"}/></QueryClientProvider>);
  expect(await screen.findByRole("heading",{name:planning?"多模态理解":"生图与图片编辑"})).toBeVisible();
  if(bailian) {
-  expect(await screen.findByText("已保存可用的多图判断渠道。")).toBeVisible();
+  expect(await screen.findByText("已有保存密钥的候选渠道；仍需核对适用参考价和服务配置。")).toBeVisible();
   expect(screen.queryByText("已保存 OpenAI Key。")).not.toBeInTheDocument();
  }
  const configure=await screen.findByRole("button",{name:planning?"设置多图判断模型":"设置生图模型"});
  await waitFor(()=>expect(configure).toBeEnabled());
  await user.click(configure);
  const dialog=within(screen.getByRole("dialog",{name:planning?"设置多图判断模型":"设置商品生图模型"}));
+ expect(dialog.getByRole("combobox",{name:"适用参考价"})).toHaveValue(result.priceId);
+ if(grsai||bailian)expect(dialog.queryByRole("option",{name:"mini · USD"})).toBeNull();
+ if(purpose==="bailian-expiry"){
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.parse(effectiveUntil));
+  try{await user.click(dialog.getByRole("button",{name:"发布默认模型"}))}finally{clock.mockRestore()}
+  expect(dialog.getByRole("button",{name:"发布默认模型"})).toBeDisabled();
+  expect(dialog.getByRole("combobox",{name:"适用参考价"})).toHaveValue("");
+  expect(fetch.mock.calls.some(([,request])=>request?.method==="POST")).toBe(false);
+  client.clear();
+  return;
+ }
  if(!planning)await user.type(dialog.getByRole("spinbutton",{name:"每张图最长等待时间（秒）"}),"120");
  await user.click(dialog.getByRole("button",{name:"发布默认模型"}));
  expect(await dialog.findByText("结果暂未确认，请使用原请求查询结果。")).toBeVisible();
  expect(dialog.getByRole("button",{name:"发布默认模型"})).toBeDisabled();
  await user.click(dialog.getByRole("button",{name:"查询本次结果"}));
- expect(await screen.findByText(planning?"已发布，所有企业共用，按各企业实际用量扣点。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。")).toBeVisible();
+ expect(await screen.findByText(planning?"已发布配置，实际使用仍以企业资格及账户状态为准。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。")).toBeVisible();
  const expectedModel=bailian?"qwen3.8-flash":grsai?"gemini-3.8-flash":planning?"gpt-5.4-mini-2026-03-17":"gpt-image-2.5-flare-2026-09-08";
  expect(screen.getByText(`当前发布型号：${expectedModel}`)).toBeVisible();
  expect(fetch.mock.calls.filter(([,request])=>request?.method==="POST").map(([url])=>new URL(url,"http://fixture").pathname)).toEqual(["/api/model-route-pricing"+root+"/publish"]);
@@ -381,7 +400,7 @@ it.each(["generation","planning","grsai-planning","bailian-planning"] as const)(
  client.clear();
 });
 
-it("registers an existing supported Bailian provider from the multi-image settings",async()=>{
+it("registers a supported Bailian vision provider only from providers",async()=>{
  const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner";
  const createCommands:unknown[]=[];
@@ -396,13 +415,13 @@ it("registers an existing supported Bailian provider from the multi-image settin
   }
   return Response.json({organizationId,canWrite:true,bailianResponsesRegistration:true,channels:[],organizations:[]});
  }));
- render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} imagePurpose="planning"/></QueryClientProvider>);
- await user.click(await screen.findByRole("button",{name:"录入渠道 Key"}));
- const dialog=within(screen.getByRole("dialog",{name:"录入多图判断渠道 Key"}));
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}} workspace providers initialTextView="channels"/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
+ const dialog=within(screen.getByRole("dialog",{name:"添加平台渠道"}));
  await user.selectOptions(dialog.getByLabelText("提供方"),"bailian-responses-v1");
  await user.type(dialog.getByLabelText("渠道名称"),"百炼北京多图");
  await user.type(dialog.getByLabelText(/北京业务空间地址/),"https://fixture.cn-beijing.maas.aliyuncs.com");
- await user.type(dialog.getByLabelText("API Key"),"synthetic-key");
+ await user.type(dialog.getByLabelText("服务密钥"),"synthetic-key");
  await user.click(dialog.getByRole("button",{name:"保存"}));
  await waitFor(()=>expect(createCommands).toEqual([{expectedMemberId:"member",name:"百炼北京多图",template:"bailian-responses-v1",
   baseUrl:"https://fixture.cn-beijing.maas.aliyuncs.com",apiKey:"synthetic-key"}]));
@@ -448,16 +467,23 @@ it("clears the platform key and recovers a successful create after a lost reply"
   if(url.endsWith("/receipts/"+key)){
    return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:key,result:{registration,connection}});
   }
-  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:key?[{connection,revision:"NONE"}]:[],organizations:["org-a"]});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,channels:key?[{connection,revision:"NONE"}]:[],organizations:["org-a"],bailianResponsesRegistration:true});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={saved}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"管理渠道"}));
  await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
+ await user.click(screen.getByText("查看常用模型提供商"));
+ await user.click(screen.getByRole("button",{name:/选用阿里云百炼/}));
+ expect(screen.getByLabelText("提供方")).toHaveValue("bailian-responses-v1");
+ expect(screen.getByLabelText(/^北京业务空间地址/)).toHaveValue("");
+ expect(screen.getByRole("link",{name:"OpenRouter官方说明"}).closest("li")).toHaveTextContent("此处暂不可配置");
+ expect(fetch.mock.calls.filter(([,call])=>call.method==="POST")).toHaveLength(0);
+ await user.click(screen.getByRole("button",{name:"选用OpenAI模板"}));
  await user.type(screen.getByLabelText("渠道名称"),"主渠道");
- await user.type(screen.getByLabelText("API Key"),"synthetic-platform-key");
+ await user.type(screen.getByLabelText("服务密钥"),"synthetic-platform-key");
  await user.click(screen.getByRole("button",{name:"保存"}));
- expect(screen.getByLabelText("API Key")).toHaveValue("");
+ expect(screen.getByLabelText("服务密钥")).toHaveValue("");
  expect(JSON.stringify({...sessionStorage})).not.toContain("synthetic-platform-key");
  await user.click(screen.getByRole("button",{name:"取消"}));
  await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
@@ -707,7 +733,7 @@ it("filters enterprise options and refuses a quote that changed without a select
  client.clear();
 });
 
-it("keeps like-named models separate, including when filtering and inspecting read-only access",async()=>{
+function prepareLikeNamedModels(firstEmpty=false) {
  const client=prepare(),user=userEvent.setup(),organizationId="platform-model-channel-owner";
  const channels=["渠道甲","渠道乙"].map((name,i)=>{
   const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d"+i;
@@ -717,20 +743,67 @@ it("keeps like-named models separate, including when filtering and inspecting re
   const model={model:"gpt-6.2-sol",priceId:"",organizations:i?["org-a"]:[],version:"first",publicationVersion:"first"};
   return {connection,revision:"first",publication:{connectionId,priceId:"",organizations:[],textModels:[model]},verifiedTextModels:i?[model.model]:[]};
  });
+ const result={organizationId:scope.organizationId,canWrite:false,channels,organizations:["org-a"]};
  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.endsWith("/platform-prices")?Response.json({status:"UNCONFIGURED",preview:null,revision:null}):
-  Response.json({organizationId:scope.organizationId,canWrite:false,channels,organizations:["org-a"]})));
+  Response.json(firstEmpty?{...result,channels:[{...channels[0],publication:undefined},channels[1]]}:result)));
+ return {client,user,result};
+}
+
+it.each([true,false])("keeps the implicit model's account across a provider refresh (original remains: %s)",async remains=>{
+ const {client,user,result}=prepareLikeNamedModels(true);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration workspace scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ const model=(name:string)=>screen.getByRole("button",{name:"gpt-6.2-sol · 渠道"+name});
+ await user.click(await screen.findByRole("button",{name:"配置与测试"}));
+ expect(screen.getByRole("heading",{name:"渠道乙"})).toBeVisible();
+ const [first,second]=result.channels;
+ await act(async()=>{client.setQueryData(["model-services",scope,"platform-channels"],{
+  ...result,channels:[first,remains?second:{...second,publication:undefined}],
+ })});
+ await user.click(screen.getByRole("button",{name:"返回文本型号"}));
+ expect(model("甲")).toHaveAttribute("aria-pressed","false");
+ if(remains){
+  expect(model("乙")).toHaveAttribute("aria-pressed","true");
+  expect(screen.getByRole("region",{name:"型号开放企业"})).toHaveTextContent("企业编号 org-a");
+ }else{
+  expect(screen.getByRole("alert")).toHaveTextContent("该型号已不在当前渠道中，请重新选择。");
+  expect(screen.queryByRole("region",{name:"型号开放企业"})).toBeNull();
+ }
+ client.clear();
+});
+
+it("returns from either embedded provider entry to the filtered model and selected channel",async()=>{
+ const {client,user}=prepareLikeNamedModels();
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration workspace scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ const filter=()=>screen.getByRole("searchbox",{name:"搜索型号或渠道"});
+ const model=()=>screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"});
+ await screen.findByRole("searchbox",{name:"搜索型号或渠道"});
+ await user.type(filter(),"渠道乙");
+ await user.click(model());
+ for(const name of ["配置与测试","查看平台服务账号"]) {
+  await user.click(screen.getByRole("button",{name}));
+  expect(screen.getByRole("heading",{name:name==="配置与测试"?"渠道乙":"渠道甲"})).toBeVisible();
+  await user.click(screen.getByRole("button",{name:"返回文本型号"}));
+  expect(filter()).toHaveValue("渠道乙");
+  expect(model()).toHaveAttribute("aria-pressed","true");
+  expect(screen.getByRole("region",{name:"型号开放企业"})).toHaveTextContent("企业编号 org-a");
+ }
+ client.clear();
+});
+
+it("keeps like-named models separate, including when filtering and inspecting read-only access",async()=>{
+ const {client,user}=prepareLikeNamedModels();
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
  const filter=await screen.findByRole("searchbox",{name:"搜索型号或渠道"});
  await user.type(filter,"渠道乙");
  expect(screen.queryByRole("button",{name:/渠道甲/})).toBeNull();
  await user.click(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"}));
  expect(screen.getByRole("region",{name:"型号开放企业"})).toHaveTextContent("企业编号 org-a");
- expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("已有当前 API Key 的核对记录");
+ expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("已核对这个服务");
  expect(screen.queryByRole("button",{name:"调整开放企业"})).toBeNull();
  await user.clear(filter);
  await user.click(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道甲"}));
  expect(screen.getByRole("region",{name:"型号开放企业"})).not.toHaveTextContent("企业编号 org-a");
- expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("缺少");
+ expect(screen.getByRole("region",{name:"型号调用与用量"})).toHaveTextContent("尚未确认这个服务能否用于当前任务");
  await user.type(filter,"渠道乙");
  expect(screen.queryByRole("region",{name:"型号开放企业"})).toBeNull();
  expect(screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"})).toHaveAttribute("aria-pressed","false");
@@ -881,4 +954,31 @@ it.each([true,false])("stops after a lost receipt and recovers the original key 
  expect(await screen.findByText("已保存。")).toBeVisible();
  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(committed?2:3);
  expect(keys).toHaveLength(2);client.clear();
+});
+
+it("filters and searches the dedicated purpose workspace without changing configuration",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const fetch=vi.fn(async(_url:string,init:RequestInit={})=>{
+  expect(init.method??"GET").toBe("GET");
+  return Response.json({
+  organizationId:scope.organizationId,view:{revision:"r1",rows:[
+   {purpose:"product.content.combined",category:"text",current:a,default:b,specified:true},
+   {purpose:"product.content.title",category:"text",current:b,default:b,specified:false},
+  ],options:[]},
+ });});
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const combined=await screen.findByRole("button",{name:/^设置组合/});
+ expect(combined).toBeVisible();
+ await user.click(screen.getByRole("button",{name:/^单独指定 1$/}));
+ expect(screen.getByRole("button",{name:/^单独指定 1$/})).toHaveAttribute("aria-pressed","true");
+ expect(combined).toBeVisible();
+ const search=screen.getByRole("searchbox");
+ await user.type(search,"no-such-model");
+ expect(screen.queryByRole("button",{name:/^设置组合/})).toBeNull();
+ expect(screen.getByRole("status")).toHaveTextContent(/未找到/);
+ await user.clear(search);
+ expect(screen.getByRole("button",{name:/^设置组合/})).toBeVisible();
+ expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
+ client.clear();
 });
