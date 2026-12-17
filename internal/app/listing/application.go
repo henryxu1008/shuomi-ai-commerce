@@ -20,6 +20,10 @@ import (
 )
 
 type Application struct {
+	ShopifyReuse interface {
+		History(context.Context, string, string) (ShopifyDraftHistory, error)
+		Preview(context.Context, string, string) (WalmartTextPreview, error)
+	}
 	MatchesUploadedOriginal func(context.Context, string, string) bool
 	ShopifyChannel          *ShopifyChannelPublicationService
 	Amazon                  *AmazonListingService

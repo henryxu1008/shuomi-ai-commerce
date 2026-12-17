@@ -53,6 +53,7 @@ type AIWorkbenchDependencies struct {
 	Schedules               aiworkbench.ScheduleBackend
 	DB                      *gorm.DB
 	ContentTasks            bool
+	ShopTitleReceipts       bool // Read only, off unless explicitly enabled alongside ContentTasks.
 	ConversationOnly        bool
 	AllowedOrganizationIDs  []string
 	resolver                organizationIdentityResolver
@@ -90,6 +91,7 @@ type aiWorkbenchApplication struct {
 	projectPlanStorage     bool
 	search                 *websearch.Service
 	chatTurnsEnabled       bool
+	shopTitleReceipts      bool
 	authoring              *workbenchSkillAuthoring
 	dailyReports           *scheduledreport.Application
 	dailyReportsEnabled    bool
@@ -319,6 +321,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	app := &aiWorkbenchApplication{search: cfg.Search, plainReplyOrganizationID: cfg.PlainReplyOrganizationID, chatTurnsEnabled: cfg.ChatTurnsEnabled, store: store, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
 	app.chatImages = cfg.ChatImages
 	app.dailyReportsEnabled = cfg.StoreDailyReports
+	app.shopTitleReceipts = cfg.ContentTasks && cfg.ShopTitleReceipts
 	app.resolver, app.authorizer = cfg.resolver, cfg.authorizer
 	storeRouteAllowed := make(map[string]bool, len(cfg.StoreRouteTextPolicies))
 	for org := range cfg.StoreRouteTextPolicies {

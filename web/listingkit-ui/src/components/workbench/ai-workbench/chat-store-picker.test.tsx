@@ -108,7 +108,7 @@ it("shows Shopify approval time and requires a new selection when the local bind
  expect(choice.querySelector("time")).toHaveAttribute("datetime",connection.observedAt);
  fireEvent.click(choice);
  fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
- expect(onChange).toHaveBeenLastCalledWith({choice:{kind:"store",storeId:a,scopeConfirmation:token,connectionVersion:9},ready:true,name:"Shopify 1613"});
+ expect(onChange).toHaveBeenLastCalledWith({choice:{kind:"store",storeId:a,scopeConfirmation:token,connectionVersion:9},ready:true,name:"Shopify 1613",shopify:true});
  view.unmount();
  calls.connection.mockResolvedValue({...connection,version:10});
  render(wrapper(onChange));

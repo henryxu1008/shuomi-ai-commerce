@@ -130,8 +130,13 @@ func estimatedContentSystem(profile aicapability.ModelProfile, selection reviewp
 	if selection.SellingPointPosition != 0 {
 		system += " Revise only the saved selling point at ContentSelection.sellingPointPosition (one-based). Preserve the original order and all other values."
 	}
-	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy {
+	freshPair := selection.TargetLanguage == "en-US" && selection.Description && selection.SellingPointsCount > 0 &&
+		selection.SellingPoints && !selection.Title && !selection.SEOKeywords
+	if profile.AdapterPolicyVersion == governed.BailianBuyerCopyVerificationPolicy || freshPair {
 		system += "\n" + buyerCopyInstructions
+	}
+	if freshPair {
+		system += " Rewrite the description as concise buyer-facing copy rather than repeating the source description or its internal labels. If the evidence is insufficient, ask for the missing facts instead of inventing them."
 	}
 	return system + "\nOutputContract=" + string(contract), nil
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
 )
@@ -186,5 +187,38 @@ func TestContentNativeAdoptionRejectsDiagnosticsEvenWhenFieldValidationPassed(t 
 		}
 		require.True(t, r.Original.Validation.Valid, "a structurally valid fieldset is not permission to ignore diagnostic facts")
 		require.False(t, originalNativeCandidate(r))
+	}
+}
+
+func TestOwnDescriptionAndPointsMustChangeDescriptionBeforeAdoption(t *testing.T) {
+	const markup = "<p><strong>Two compartments</strong></p>"
+	for _, repeated := range []string{"Two compartments", "Two  compartments", "Two\ncompartments", markup} {
+		r := contentRecordFixture(t)
+		sel := reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true, SellingPoints: true, SellingPointsCount: 3}
+		r.Execution.Binding.ContextKind = "own_product"
+		r.Execution.ContentSelection, r.Content.Selection = sel, sel
+		r.Content.Before = []ContentValue{{Field: "description", Value: "Two compartments"}, {Field: "selling_points", Value: "[]"}}
+		r.Content.After = []ContentValue{{Field: "description", Value: repeated}, {Field: "selling_points", Value: "[\"Two compartments\",\"Raised edges\",\"Ink or Sand\"]"}}
+		for i, v := range r.Content.After {
+			r.Original.Changes[i].Field = v.Field
+			r.Original.Changes[i].Value = v.Value
+		}
+		require.True(t, r.validContentRecord())
+		require.ErrorIs(t, r.Decide("owner", DecisionInput{Action: "accept", ExpectedRevision: 1}), ErrInvalid)
+		require.Equal(t, "pending", r.State)
+		// A previously accepted draft cannot silently strip source formatting on apply.
+		base := catalog.PublishedSnapshot{Snapshot: catalog.ProductSnapshot{Title: "Ink tray", Description: markup, DescriptionFormat: "html-v1"}}
+		before := base.Snapshot
+		accepted := r
+		accepted.State = "accepted"
+		require.ErrorIs(t, publishReview(t.Context(), nil, &accepted, Scope{}, base), ErrInvalid)
+		require.Equal(t, before, base.Snapshot)
+		require.Nil(t, accepted.Receipt)
+		edited := cloneContentValues(r.Content.After)
+		edited[0].Value = "Organize your desk with two separate compartments."
+		require.NoError(t, r.Decide("owner", DecisionInput{Action: "edit", ExpectedRevision: 1, Content: edited}))
+		require.NoError(t, r.Decide("owner", DecisionInput{Action: "accept", ExpectedRevision: 2}))
+		require.Equal(t, "accepted", r.State)
+		require.Equal(t, edited, r.Content.After)
 	}
 }

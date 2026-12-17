@@ -419,3 +419,18 @@ func checkProjectPreflight(t *testing.T, ctx context.Context, model *AgentTextMo
 	}
 	require.Zero(t, executor.calls)
 }
+
+func TestExactDescriptionAndPointsAskForFreshBuyerCopy(t *testing.T) {
+	profile := aicapability.ModelProfile{PromptVersion: agentconfig.ContentPromptVersion, OutputSchemaVersion: agentconfig.ContentActionVersion}
+	sel := reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true, SellingPoints: true, SellingPointsCount: 3}
+	system, err := estimatedContentSystem(profile, sel)
+	require.NoError(t, err)
+	require.Contains(t, system, "Rewrite the description")
+	require.Contains(t, system, "distinct")
+	require.Contains(t, system, "Do not pad")
+	require.Contains(t, system, "exact number of selling points")
+	sel.Title = true
+	control, err := estimatedContentSystem(profile, sel)
+	require.NoError(t, err)
+	require.NotContains(t, control, "Rewrite the description")
+}

@@ -9,6 +9,17 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
+// WalmartCompletionCopy is the complete text-only projection shared by the
+// unsaved preview and explicit adoption. It is not a validated marketplace SKU.
+type WalmartCompletionCopy struct {
+	ProductName      string `json:"productName"`
+	ShortDescription string `json:"shortDescription"`
+}
+
+func WalmartCopy(content completiondraft.Content) WalmartCompletionCopy {
+	return WalmartCompletionCopy{ProductName: content.Title, ShortDescription: description.PlainText(content.Description, content.DescriptionFormat)}
+}
+
 type CompletionDraftSelection struct {
 	RecordID string `json:"recordId"`
 	Revision int64  `json:"revision"`
@@ -25,8 +36,9 @@ func validateCompletionVersion(input TargetInput, source preparation.SourceItem,
 		}
 		// Only explicit text adoption is supported. Structured candidate facts
 		// remain in CompletionDraft and must be entered/checked separately.
+		copy := WalmartCopy(saved.Content)
 		for _, sku := range input.Walmart.SKUs {
-			if sku.Visible["productName"] != saved.Content.Title || sku.Visible["shortDescription"] != description.PlainText(saved.Content.Description, saved.Content.DescriptionFormat) {
+			if sku.Visible["productName"] != copy.ProductName || sku.Visible["shortDescription"] != copy.ShortDescription {
 				return ErrConflict
 			}
 		}
