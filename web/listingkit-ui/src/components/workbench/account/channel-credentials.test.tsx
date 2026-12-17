@@ -17,15 +17,15 @@ afterEach(()=>{cleanup();for(const c of clients)c.clear();clients.length=0;sessi
 it("retains a readable connection list without exposing a Key form when management material is unavailable",async()=>{
  const fetch=vi.fn(async()=>Response.json({organizationId:"org-a",canManage:false,connections:[connection]}));vi.stubGlobal("fetch",fetch);mount();
  expect(await screen.findByText(/当前仅可查看连接状态/)).toBeVisible();
- expect(screen.getByRole("button",{name:"录入 Key"})).toBeDisabled();expect(screen.queryByLabelText("新的渠道 Key")).not.toBeInTheDocument();expect(fetch).toHaveBeenCalledTimes(1);
+ expect(screen.getByRole("button",{name:"填写密钥"})).toBeDisabled();expect(screen.queryByLabelText("新的服务密钥")).not.toBeInTheDocument();expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("clears a submitted Key, retains only sanitized references after ACK loss and never infers success from current revision",async()=>{
  const user=userEvent.setup(),fetch=fixture();const view=mount();
- await user.click(await screen.findByRole("button",{name:"录入 Key"}));
- await user.type(screen.getByLabelText("账号备注"),"account");await user.type(screen.getByLabelText("新的渠道 Key"),"synthetic-ui-secret");
- await user.click(screen.getByRole("button",{name:"确认保存 Key"}));
+ await user.click(await screen.findByRole("button",{name:"填写密钥"}));
+ await user.type(screen.getByLabelText("账号备注"),"account");await user.type(screen.getByLabelText("新的服务密钥"),"synthetic-ui-secret");
+ await user.click(screen.getByRole("button",{name:"确认保存密钥"}));
  await screen.findByRole("heading",{name:"保存结果待核实"});
- expect(screen.getByLabelText("新的渠道 Key")).toHaveValue("");
+ expect(screen.getByLabelText("新的服务密钥")).toHaveValue("");
  const storage=JSON.stringify({...sessionStorage});expect(storage).not.toContain("synthetic-ui-secret");expect(storage).not.toContain("apiKey");expect(JSON.stringify({...localStorage})).not.toContain("synthetic-ui-secret");
  const post=fetch.mock.calls.find(([,init])=>init?.method==="POST")!;const key=new Headers(post[1]?.headers).get("Idempotency-Key")!;
  view.unmount();
@@ -35,11 +35,11 @@ it("clears a submitted Key, retains only sanitized references after ACK loss and
  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.endsWith("/receipts/"+key))).toBe(true));
  expect(screen.getByRole("heading",{name:"保存结果待核实"})).toBeVisible();
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
- expect(screen.getByRole("button",{name:"轮换 Key"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"更换服务密钥"})).toBeDisabled();
 });
 it("recovers the exact scoped receipt without resending a Key and keeps other-target replies pending",async()=>{
  const user=userEvent.setup(),fetch=fixture();mount();
- await user.click(await screen.findByRole("button",{name:"录入 Key"}));await user.type(screen.getByLabelText("账号备注"),"account");await user.type(screen.getByLabelText("新的渠道 Key"),"synthetic-ui-secret");await user.click(screen.getByRole("button",{name:"确认保存 Key"}));
+ await user.click(await screen.findByRole("button",{name:"填写密钥"}));await user.type(screen.getByLabelText("账号备注"),"account");await user.type(screen.getByLabelText("新的服务密钥"),"synthetic-ui-secret");await user.click(screen.getByRole("button",{name:"确认保存密钥"}));
  await screen.findByRole("heading",{name:"保存结果待核实"});
  const key=new Headers(fetch.mock.calls.find(([,init])=>init?.method==="POST")![1]?.headers).get("Idempotency-Key")!;
  const original=fetch.getMockImplementation()!;

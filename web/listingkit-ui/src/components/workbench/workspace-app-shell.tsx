@@ -16,6 +16,7 @@ import { SupportLauncher } from "@/components/workbench/support-launcher";
 import { WorkbenchThemeControl } from "@/components/workbench/workbench-theme-control";
 import { WorkbenchAccountPopover } from "@/components/workbench/workbench-account-popover";
 import { ConsoleNavigation } from "@/components/workbench/console/console-navigation";
+import { ModelSettingsSidebar } from "@/components/workbench/account/model-settings-sidebar";
 import { parseCaptureEntry } from "@/app/capture/1688/capture-handoff";
 import { NotificationPopover } from "@/components/workbench/notifications/notification-center";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
@@ -201,6 +202,7 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
   const isAccountOverview = pathname === "/workbench/account";
   const usesAlignedLayout = isCockpitRoute || usesAlignedAccountChrome(pathname) || pathname === "/workbench/plans";
   const usesIconToolbar = !isBrowserCaptureRoute;
+  const isModelSettings = pathname===modelServicesPath||pathname===platformModelServicesPath;
   function closeNavigation() { setMobileOpen(false); trigger.current?.focus(); }
   function closeOrganizationSwitcher() { setOrganizationSwitcherOpen(false); }
   return <div onKeyDown={(event) => { if (mobileOpen && !organizationSwitcherOpen && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); closeNavigation(); } }}>
@@ -209,9 +211,10 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
       <aside className="console-sidebar" id="workbench-desktop-navigation">
         <div className="console-sidebar-head"><Link href="/workbench" className="console-brand" aria-label="硕米智能引擎首页" prefetch={false}><Image src="/console/sumi-logo.png" alt="" width={42} height={42} unoptimized /><span className="console-brand-label"><strong>硕米智能引擎</strong><small>SUMI AI ENGINE</small></span></Link><Button className="console-sidebar-toggle" variant="ghost" size="icon" aria-label={sidebarCollapsed ? "展开侧栏" : "收窄侧栏"} title={sidebarCollapsed ? "展开侧栏" : "收窄侧栏"} aria-expanded={!sidebarCollapsed} aria-controls="workbench-desktop-navigation" onClick={onToggleSidebar}>{sidebarCollapsed ? <PanelLeftOpen aria-hidden="true" size={20} /> : <PanelLeftClose aria-hidden="true" size={20} />}</Button></div>
         <Suspense fallback={null}>
-          <FulfillmentNavigation enabled={fulfillmentReady} scope={fulfillmentScope} permissions={permissions}>
+          {isModelSettings?<ModelSettingsSidebar platform={pathname===platformModelServicesPath} permissions={permissions} label="模型设置"/>:
+           <FulfillmentNavigation enabled={fulfillmentReady} scope={fulfillmentScope} permissions={permissions}>
             <ConsoleNavigation key={navigationKey} {...navigationProps} ariaLabel="工作台导航" />
-          </FulfillmentNavigation>
+           </FulfillmentNavigation>}
         </Suspense>
 
       </aside>
@@ -248,9 +251,10 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
         {contextConfirmed && context.effectiveOrganization && context.effectiveOrganization.id !== context.homeOrganizationId ? <div className="console-delegation"><DelegatedOperationIndicator effectiveOrganization={context.effectiveOrganization} homeOrganizationId={context.homeOrganizationId} organizations={context.organizations} /></div> : null}
         {mobileOpen ? <div className="console-mobile-nav" id={MOBILE_NAVIGATION_ID}>
           <Suspense fallback={null}>
-            <FulfillmentNavigation enabled={fulfillmentReady} scope={fulfillmentScope} permissions={permissions}>
+            {isModelSettings?<ModelSettingsSidebar platform={pathname===platformModelServicesPath} permissions={permissions} label="移动模型设置" onNavigate={closeNavigation}/>:
+             <FulfillmentNavigation enabled={fulfillmentReady} scope={fulfillmentScope} permissions={permissions}>
               <ConsoleNavigation key={navigationKey} {...navigationProps} ariaLabel="移动工作台导航" onNavigate={closeNavigation} />
-            </FulfillmentNavigation>
+             </FulfillmentNavigation>}
           </Suspense>
         </div> : null}
         <main className="console-content" id="console-main" tabIndex={-1}>{children}</main>

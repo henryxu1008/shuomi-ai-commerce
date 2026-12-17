@@ -2,6 +2,8 @@ import type {ImageSetTemplate} from "@/lib/contracts/image-set-configuration";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {render,screen,cleanup,fireEvent,waitFor} from "@testing-library/react";
 import {ChatSceneCard} from "./chat-scene";
+import {GalleryResults} from "./chat-gallery";
+import type {ImageSetRun} from "@/lib/contracts/product-image-set";
 import {genericImagePresets} from "@/lib/image-template-presets";
 import {SupplyAPIError} from "@/lib/api/supply-error";
 
@@ -257,4 +259,27 @@ it("recovers a lost first confirmation by reading only",async()=>{
  await click("准备首张");await click("生成首张预览");await screen.findByRole("alert");
  v.unmount();a.open();await screen.findByRole("button",{name:"核对余图"});
  expect(posts).toEqual(["prepare","confirm"]);
+});
+
+it("switches independently between verified previews in one gallery without sending another command",()=>{
+ const a = galleryFixture();
+ const base = run();
+ const ready = (purpose: string, candidates = base.slots[0].candidates) => ({
+  ...base.slots[0], slotId: purpose, status: "accepted" as const, attempt: 1, candidates,
+ });
+ const generated = [{assetId,url:asset.url,width:1024,height:1024}];
+ render(<GalleryResults gallery={a.gallery} run={{...base, slots:[
+  ready("detail_closeup", generated),
+  ready("product_overview", [{...generated[0],assetId:id(),url:"https://media.example.org/overview.png"}]),
+  ready("structure", generated),
+ ]} as ImageSetRun}/>);
+ expect(screen.getByRole("button",{name:"查看材质微距"})).toHaveAttribute("aria-pressed","true");
+ expect(screen.getByAltText("生成的材质微距")).toBeVisible();
+ expect(screen.queryByRole("button",{name:"查看外观结构"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"查看画册首屏"}));
+ expect(screen.getByRole("button",{name:"查看画册首屏"})).toHaveAttribute("aria-pressed","true");
+ expect(screen.getByAltText("生成的画册首屏")).toHaveAttribute("src","https://media.example.org/overview.png");
+ expect(screen.queryByAltText("生成的材质微距")).toBeNull();
+ expect(screen.getByAltText("参考原图")).toBeVisible();
+ expect(posts).toEqual([]);
 });

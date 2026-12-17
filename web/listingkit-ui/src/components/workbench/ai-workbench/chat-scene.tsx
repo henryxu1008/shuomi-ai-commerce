@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import {useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import type {CollectionScope} from "@/lib/api/product-collection";
@@ -21,14 +21,28 @@ export function ChatSceneCard(props:Props){
  if(context.isLoading||context.isSwitching||context.error||context.blockingError||context.selectionRequired||
     context.user?.id!==props.scope.userId||context.effectiveOrganization?.id!==props.scope.organizationId||context.effectiveMemberId!==props.member||
     !rights.every(p=>context.permissions.includes(p)))return null;
- if(props.scene.gallery)return <section aria-label="商品套图" className="mx-auto grid w-full min-w-0 max-w-xl gap-3 rounded-xl border bg-muted/20 p-3 text-sm">
-  <GalleryPlan gallery={props.scene.gallery}/>
-  {galleryShots(props.scene).length?<SceneSession key={props.scene.planKey} {...props}/>:props.scene.manual&&<SceneSession key={props.scene.planKey} {...props} scene={{...props.scene,gallery:undefined}}/>}
- </section>;
+ if(props.scene.gallery)return <SceneGallery key={props.scene.planKey} {...props} gallery={props.scene.gallery}/>;
  return <SceneSession key={props.scene.planKey} {...props}/>;
 }
 
-function SceneSession({scope,scene,itemId,member,first}:Props&{first?:ImageSetRun}){
+function SceneGallery(props:Props&{gallery:NonNullable<SavedScene["gallery"]>}){
+ const hasRun = galleryShots(props.scene).length>0;
+ const [verified,setVerified] = useState({first:!hasRun,remainingRequired:false,remaining:false});
+ const markFirst = useCallback((fresh:boolean,remainingRequired=false)=>setVerified({first:fresh,remainingRequired,remaining:false}),[]);
+ const markRemaining = useCallback((fresh:boolean)=>setVerified(value=>({...value,remaining:fresh})),[]);
+ const visible = verified.first && (!verified.remainingRequired || verified.remaining);
+ return <section aria-label="商品套图" className="mx-auto grid w-full min-w-0 max-w-xl gap-3 rounded-xl border bg-muted/20 p-3 text-sm">
+  <GalleryPlan gallery={props.gallery} showOriginals={visible}/>
+  {hasRun?<SceneSession {...props} galleryVisible={visible} onGalleryValidation={markFirst} onRemainingValidation={markRemaining}/>:props.scene.manual&&<SceneSession {...props} scene={{...props.scene,gallery:undefined}}/>}
+ </section>;
+}
+
+type GalleryValidation = {galleryVisible?:boolean;onGalleryValidation?:(fresh:boolean,remainingRequired?:boolean)=>void;onRemainingValidation?:(fresh:boolean)=>void};
+function galleryAwaitingReview(run:ImageSetRun|undefined){
+ return run?.status==="awaiting_final_approval"&&run.approvalAvailable&&!run.pendingCommand&&!run.recoverableEffects?.length&&
+   run.slots.every(s=>s.status==="accepted"&&s.candidates.length===1);
+}
+function SceneSession({scope,scene,itemId,member,first,galleryVisible,onGalleryValidation,onRemainingValidation}:Props&{first?:ImageSetRun}&GalleryValidation){
  const {gallery}=scene;
  const planKey=first?gallery!.remainingKey:scene.planKey;
  const confirmKey=first?gallery!.remainingAction:scene.confirmKey;
@@ -55,6 +69,8 @@ function SceneSession({scope,scene,itemId,member,first}:Props&{first?:ImageSetRu
   const controller=new AbortController(),signal=controller.signal;
   active.current=controller;
   setBusy(true);setProblem("");setResume(undefined);
+  // Keep old data for the existing command identity, not for display during revalidation.
+  if(gallery)onGalleryValidation?.(false);
   try{
    const saveOnce=(name:string,value:string)=>{
     const previous=localStorage.getItem(marker+name);
@@ -76,7 +92,7 @@ function SceneSession({scope,scene,itemId,member,first}:Props&{first?:ImageSetRu
      if(localStorage.getItem(marker+"transfer")===JSON.stringify(source.command))setResume("transfer");
      throw new SceneIssue("尚未查到原商品转入结果，可继续核实或沿用同一次操作。");
     }
-    if(action!=="prepare"){setData(undefined);return}
+    if(action!=="prepare"){if(!signal.aborted){setData(undefined);onGalleryValidation?.(true)}return}
     if(!transfer.ready||transfer.pending||transfer.busy)throw new SceneIssue("请先核实上一次商品操作。");
     rememberChoice();
     saveOnce("transfer",JSON.stringify(source.command));
@@ -99,7 +115,7 @@ function SceneSession({scope,scene,itemId,member,first}:Props&{first?:ImageSetRu
     if(localStorage.getItem(marker+"plan")&&!continueOriginal){
      setResume("plan");throw new SceneIssue("尚未查到原方案。可按原图和原方案继续准备。");
     }
-    if(action!=="prepare"){setData(undefined);return}
+    if(action!=="prepare"){if(!signal.aborted){setData(undefined);onGalleryValidation?.(true)}return}
     rememberChoice();
     const configKey=gallery?.key??scene.home?.key;
     const create=canConfigure&&configKey&&!(continueOriginal&&resume==="plan")?()=>{
@@ -170,6 +186,7 @@ function SceneSession({scope,scene,itemId,member,first}:Props&{first?:ImageSetRu
    if(!signal.aborted){
     if(!run)setCollapsed(false);
     setData(state);
+    if(gallery)onGalleryValidation?.(true,!first&&galleryShots(scene).length>1&&galleryAwaitingReview(state.run));
    }
   }catch(e){
    if(!signal.aborted)setProblem(e instanceof SceneIssue?e.message:uncertain);
@@ -195,28 +212,27 @@ function SceneSession({scope,scene,itemId,member,first}:Props&{first?:ImageSetRu
  const canChoose=run?.status==="awaiting_final_approval"&&run.candidateSelectionAvailable&&run.approvalAvailable&&slot?.status==="accepted"&&generated;
  if(gallery){
   const count=galleryShots(scene).length-1;
-  const ready=run?.status==="awaiting_final_approval"&&run.approvalAvailable&&!run.pendingCommand&&!run.recoverableEffects?.length&&
-    run.slots.every(s=>s.status==="accepted"&&s.candidates.length===1);
+  const ready=galleryAwaitingReview(run);
   const prepare=first?"核对余图":"准备首张";
   const confirm=first?"确认首张并生成剩余 "+count+" 张":"生成首张预览";
   return <div className="grid gap-2 border-t pt-3">
-   {run&&<GalleryResults run={run} gallery={gallery}/>}
+   {run&&galleryVisible&&!busy&&!problem&&<GalleryResults run={run} gallery={gallery}/>}
    {run&&(run.status==="awaiting_plan_approval"||resume==="confirm")&&<p className="text-xs leading-relaxed text-muted-foreground">企业 OpenAI · {run.images} 张 · {slot?.recipe.Quote.Resolution} · 按企业账户实际用量计费。{!first&&count>0?"其余图片等你看过首张再生成。":""}</p>}
    {problem?<p role="alert">{problem}</p>:
     !run?<p className="text-xs leading-relaxed text-muted-foreground">{first?"核对其余 "+count+" 张的方案，不会开始生成。":canConfigure?"优先复用企业套图模板，缺少时会保存一份，不改默认。":"使用企业已有套图模板。"}</p>:
     waiting?<p role="status">正在生成{first?"余图":"首张预览"}，完成后会显示在这里。</p>:
     run.status==="awaiting_plan_approval"?null:
-    ready?<p role="status">{first?"余图已生成，尚未采用。":count?"请先核对首张的外观、纹样和文字。确认后才会生成余图，原图保持不变。":"首张已生成，待你核对。原图保持不变。"}</p>:
+    ready?<p role="status">{first?"余图已生成，尚未采用。":"首张已生成，待你核对。原图保持不变。"}</p>:
     <p role="status">尚未得到完整结果，请核对原任务。不会自动重试。</p>}
    <div className="flex flex-wrap gap-2">
     {resume&&resume!=="approve"&&<Button type="button" size="sm" disabled={busy||resume==="config"&&!canConfigure} onClick={()=>void step(resume==="confirm"?"confirm":"prepare",true)}>{resume==="confirm"?"继续原生成确认":"继续原方案准备"}</Button>}
     {ownPending&&<Button type="button" variant="outline" size="sm" disabled={busy||transfer.busy} onClick={transfer.verify}>核实原商品操作</Button>}
-    {problem||waiting||run&&!ready&&run.status!=="awaiting_plan_approval"?
+    {problem||waiting||run&&run.status!=="awaiting_plan_approval"?
      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void step("read")}>查看原进度</Button>:
      !run?<Button type="button" size="sm" disabled={busy||!!transfer.pending||!transfer.ready} onClick={()=>void step("prepare")}>{prepare}</Button>:
      run.status==="awaiting_plan_approval"?<Button type="button" size="sm" disabled={busy||!run.generationAllowed} onClick={()=>void step("confirm")}>{confirm}</Button>:null}
    </div>
-   {!problem&&!first&&ready&&count>0&&<SceneSession key={run.resultDigest} scope={scope} scene={scene} itemId={itemId} member={member} first={run}/>}
+   {!problem&&!busy&&!first&&run&&ready&&count>0&&<SceneSession key={run.resultDigest} scope={scope} scene={scene} itemId={itemId} member={member} first={run} galleryVisible={galleryVisible} onGalleryValidation={onRemainingValidation}/>}
   </div>;
  }
  if(collapsed)return <Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>setCollapsed(false)}>{!run&&scene.manual?"补场景图":"查看补图与原图"}</Button>;

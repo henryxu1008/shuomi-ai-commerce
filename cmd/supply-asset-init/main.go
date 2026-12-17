@@ -24,16 +24,18 @@ func main() {
 	database := flag.String("confirm-database", "", "exact dedicated Asset database")
 	install := flag.Bool("install-empty-schema", false, "install current Asset schema only in an empty dedicated database")
 	delivery := flag.Bool("install-image-delivery-schema", false, "install the reviewed product image delivery table in the confirmed Asset database")
+	gallery := flag.Bool("install-chat-gallery-schema", false, "install the reviewed Chat gallery receipt table in the confirmed Asset database")
+	retirement := flag.Bool("install-chat-gallery-retirement", false, "install the reviewed old Chat gallery action fence")
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if flag.NArg() != 0 || initialize(ctx, *path, *database, *install, *delivery) != nil {
+	if flag.NArg() != 0 || initialize(ctx, *path, *database, *install, *delivery, *gallery, *retirement) != nil {
 		fmt.Fprintln(os.Stderr, "Asset initialization refused; require a private owner file, confirmed dedicated database and pre-provisioned supply runtime role")
 		os.Exit(1)
 	}
 	fmt.Println("Current Asset schema and supply grants ready")
 }
-func initialize(ctx context.Context, path, confirmed string, install, delivery bool) error {
+func initialize(ctx context.Context, path, confirmed string, install, delivery, gallery, retirement bool) error {
 	refused := errors.New("Asset initialization refused")
 	if ctx == nil || !filepath.IsAbs(path) || confirmed == "" || coreconfig.VerifyPrivateFiles(ctx, []string{path}) != nil {
 		return refused
@@ -92,6 +94,14 @@ func initialize(ctx context.Context, path, confirmed string, install, delivery b
 			if err := assetstore.InstallImageDeliverySchema(ctx, tx); err != nil {
 				return refused
 			}
+		}
+		if gallery {
+			if err := assetstore.InstallChatGallerySchema(ctx, tx); err != nil {
+				return refused
+			}
+		}
+		if retirement && assetstore.InstallChatGalleryRetirement(ctx, tx) != nil {
+			return refused
 		}
 		return assetstore.GrantSourceRuntimePermissions(ctx, tx)
 	})

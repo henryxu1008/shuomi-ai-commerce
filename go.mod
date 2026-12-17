@@ -13,7 +13,7 @@ require (
 	github.com/aws/smithy-go v1.28.1
 	github.com/casbin/casbin/v2 v2.128.0
 	github.com/cenkalti/backoff/v5 v5.0.3
-	github.com/cloudwego/eino v0.9.21
+	github.com/cloudwego/eino v0.9.24
 	github.com/cloudwego/eino-ext/components/model/gemini v0.1.36
 	github.com/cloudwego/eino-ext/components/model/qwen v0.1.9
 	github.com/gin-gonic/gin v1.10.1

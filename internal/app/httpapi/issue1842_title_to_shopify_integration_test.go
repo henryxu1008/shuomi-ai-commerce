@@ -72,6 +72,12 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 						testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 					})
 				}
+				t.Run("gallery-storyboard/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
+				t.Run("gallery-proof/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
 				t.Run("frozen-output/0", func(t *testing.T) {
 					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 				})

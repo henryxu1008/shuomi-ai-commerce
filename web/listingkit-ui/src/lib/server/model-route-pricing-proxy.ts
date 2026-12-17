@@ -95,7 +95,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    const middleware=parseCommercialReadFailure(payload,response.status);
    const parsed=z.strictObject({code:z.string().regex(/^[A-Z_]{1,80}$/)}).safeParse(payload);
    const statuses:Record<string,number>={FORBIDDEN:403,INVALID:400,NOT_FOUND:404,CONFLICT:409,NEEDS_CONFIGURATION:409,CHANNEL_LIMIT:409,SEARCH_LIMIT:429,UNAVAILABLE:503,OUTCOME_UNKNOWN:503};
-   const code=middleware?.code??(parsed.success&&statuses[parsed.data.code]===response.status?parsed.data.code:null);
+   const searchOff=publicSearch&&!publicSearch.conversationId&&!publicSearch.receiptKey&&request.method==="GET"&&response.status===503&&parsed.success&&parsed.data.code==="SEARCH_NOT_ENABLED";
+   const code=middleware?.code??(searchOff?"SEARCH_NOT_ENABLED":parsed.success&&statuses[parsed.data.code]===response.status?parsed.data.code:null);
    return routeFailure(response.status>=400&&response.status<600?response.status:502,uncertain&&(response.status>=500||!code)?"OUTCOME_UNKNOWN":code??"UNAVAILABLE")
   }
   const parsed=output.parse(payload) as Record<string,unknown>;
