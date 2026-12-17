@@ -59,6 +59,7 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
   const urls=useRef(new Set<string>());
   const storageKey="shuomi-chat-gallery:v1:"+JSON.stringify([organizationId,userId,member,conversation,message]);
   const receipt=overview?.receipt;
+  const canRecover=receipt?.state==="pending"&&receipt.recoveryAllowed===true&&(!pending||pending.actionId===receipt.actionId);
   const [previousReady,setPreviousReady]=useState<GalleryReceipt>();
   const ready=receipt?.state==="ready"?receipt:previousReady?.actionId===receipt?.parentActionId?previousReady:undefined;
   const basis=overview?.basis;
@@ -268,11 +269,19 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
     });
   }
   async function verifyWrittenCopy(){
-    if(receipt?.state!=="pending"||!canEdit)return;
+    if(receipt?.state!=="pending"||!canRecover)return;
     const action=receipt.actionId;
     if(pending&&pending.actionId!==action)return;
     await run(async signal=>{
-      const value=await recoverGalleryAction(binding,action,signal);
+      let value:GalleryReceipt;
+      try { value=await recoverGalleryAction(binding,action,signal); }
+      catch(error) {
+        if(!signal.aborted&&error instanceof AIWorkbenchError&&(error.code==="NOT_FOUND"||error.code==="FORBIDDEN")){
+          setOverview(previous=>previous?.receipt?.actionId===action?
+            {...previous,receipt:{...previous.receipt,recoveryAllowed:undefined}}:previous);
+        }
+        throw error;
+      }
       if(signal.aborted)return;
       applyKnownAction(value,action);
       if(value.state==="ready")await readReady(role,value,signal);
@@ -319,7 +328,7 @@ export function ChatGalleryDelivery({binding,canEdit}:{binding:GalleryBinding;ca
       {(pending||receipt?.state==="pending")&&<div className="flex flex-wrap items-center gap-2" role="status">
         <span>这套图的保存结果待确认。</span>
         <Button size="sm" variant="outline" disabled={busy} onClick={()=>void checkSubmission()}>核对保存结果</Button>
-        {receipt?.state==="pending"&&(!pending||receipt.actionId===pending.actionId)&&canEdit&&
+        {canRecover&&
           <Button size="sm" variant="outline" disabled={busy} onClick={()=>void verifyWrittenCopy()}>处理待确认</Button>}
         {mayResume&&pending&&canEdit&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void retryMissing()}>继续原保存</Button>}
       </div>}
