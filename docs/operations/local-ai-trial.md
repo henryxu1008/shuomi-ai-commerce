@@ -8,13 +8,24 @@
 
 ## 1. 专用原生入口
 
-在原资源 owner 内提供 `cmd/local-ai-trial-grant`；已有 API 镜像打包为 `/app/local-ai-trial-grant`。无 HTTP 赠点接口、启动 seed、自动续发或新表。默认 `inspect` 使用现有库的只读连接，核角色/表权限后只读回执；`grant` 还要求私密配置中明确启用当前批准。
+在原资源 owner 内提供 `cmd/local-ai-trial-grant`。普通 API 镜像不再包含此工具；专用镜像仍使用 `/app/local-ai-trial-grant`。无 HTTP 赠点接口、启动 seed、自动续发或新表。默认 `inspect` 使用现有库的只读连接，核角色/表权限后只读回执；`grant` 还要求私密配置中明确启用当前批准。
 
 ```powershell
 go build -o C:\private\local-ai-trial-grant.exe ./cmd/local-ai-trial-grant
 # 以下为获准后在正确原实例上的操作示例；当前不执行。
 C:\private\local-ai-trial-grant.exe -config C:\private\trial-724.json -operation-id trial-724-local-v1
 ```
+
+现有 Windows 原生命令不变。需要容器时，从同一已批准提交显式构建专用目标；不启动 API、不进入现有 API 容器执行。私密配置在构建目录外，运行时以只读方式挂载；Linux 请以有权读取原 0600 文件的操作者 UID/GID 启动一次性容器。在原 owner 明确批准且核对原环境后，默认只读检查示例如下：
+
+~~~sh
+docker build --target local-ai-trial-grant -f deployments/docker/Dockerfile.product-listing-api -t local-ai-trial-grant:approved .
+docker run --rm --read-only --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$TRIAL_APPROVED_CONFIG,target=/private/trial.json,readonly" \
+  local-ai-trial-grant:approved -config /private/trial.json -operation-id trial-724-local-v1
+~~~
+
+容器必须使用原 owner 已批准的私网连接路径；默认网段无法访问时，勿临时开放数据库或改用其他账套。私有配置、原权限、写入的另行批准和同一操作号要求不变。
 
 配置是绝对路径、普通私密文件，最多16KiB；Linux mode0600，Windows ACL 仅原用户/管理员/SYSTEM。拒绝重复或未知 JSON 字段、尾随 JSON；不从命令行、环境变量或浏览器接收密码。以下仅是格式说明，密码由原运行 owner 私密引用现有受限账号，不创建这个示例文件或新密码：
 
