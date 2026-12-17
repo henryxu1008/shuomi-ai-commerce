@@ -20,6 +20,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/scheduledreport"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	routeconfiguration "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
@@ -28,6 +29,7 @@ import (
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -70,6 +72,8 @@ type AIWorkbenchDependencies struct {
 }
 
 type aiWorkbenchApplication struct {
+	chatGallery              *asset.GalleryDelivery
+	chatGalleryCapacity      imageagent.ImageConfigurationCapacity
 	plainReplyOrganizationID string
 
 	imageRuntime           *fullImageApplication

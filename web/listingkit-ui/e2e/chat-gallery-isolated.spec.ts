@@ -1,0 +1,177 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { encode } from "@auth/core/jwt";
+import { expect, test } from "@playwright/test";
+
+const secret = "codex-chat-compose-synthetic-ui-only";
+test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE !== "1" || process.env.AUTH_SECRET !== secret, "requires the isolated synthetic UI fixture");
+const id = (c: string) => c.repeat(8) + "-" + c.repeat(4) + "-4" + c.repeat(3) + "-8" + c.repeat(3) + "-" + c.repeat(12);
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQpoAAAAASUVORK5CYII=", "base64");
+
+for (const width of [1440, 390]) {
+ test("opens the original saved product and previews its authorized shots at " + width, async ({page, context, baseURL}, info) => {
+  test.setTimeout(90_000);
+  const origin = baseURL!;
+  expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  const names = ["01-hero", "02-home", "04-texture", "03-features"];
+  const images = new Map(names.map(name => {
+   const filename = process.env.CHAT_GALLERY_FIXTURE_IMAGES;
+   return [name, filename ? {contentType:"image/jpeg",body:readFileSync(join(filename,"final-"+name+".jpg"))} : {contentType:"image/png",body:png}];
+  }));
+  const ns = createHash("sha256").update(JSON.stringify([origin, "https://chat-compose.invalid", "chat-compose-fixture"])).digest("hex").slice(0,32);
+  const session = "shuomi." + ns + ".session-token";
+  const value = await encode({secret, salt:session, maxAge:600, token:{accessToken:"synthetic-chat-gallery", expiresAt:Math.floor(Date.now()/1000)+600,
+   identityVersion:3, identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
+  await context.addCookies([{name:session,value,url:origin,httpOnly:true,sameSite:"Lax"}]);
+  await page.setViewportSize({width,height:width === 390 ? 844 : 900});
+  const conversationId=id("1"),messageId=id("2"),itemId=id("3"),batchId=id("4"),contextId=id("5"),preparationId=id("6"),publicationId=id("7"),originalId=id("8"),
+   firstRun=id("9"),lastRun=id("a"),planKey=id("b"),transferKey=id("c"),confirmKey=id("d"),remainingKey=id("e"),remainingAction=id("f");
+  const photo = "https://gallery-fixture.invalid/test-gallery-media/01-hero.jpg";
+  const namesForSlot: Record<string,string> = {usage_scene:"02-home",detail_closeup:"04-texture",key_benefits:"03-features"};
+  const semantics = ["product_identity","usage_scene","structure","detail_closeup","product_overview","key_benefits"];
+  const tasks = semantics.map(purpose => ({id:purpose,purpose,brief:"inspect product structure and preserve known details"}));
+  const image = {schema:"image-config-v1",mode:"standard",shareOriginals:true,background:"Cotton and warm light",language:"en",carousel:tasks.slice(0,3),detail:tasks.slice(3)};
+  const gallery = {conversationId,messageId,key:id("7"),image,originals:[photo],remainingKey,remainingAction,
+   shots:semantics.map(purpose=>({purpose,decision:namesForSlot[purpose]?"recommend":"covered",image:photo,value:"按原图核对，保留商品外观。"}))};
+  const firstStage = {conversationId,messageId,firstKey:planKey,firstAction:confirmKey,shots:gallery.shots.filter(shot=>shot.decision==="recommend").map(shot=>({taskId:shot.purpose,originalId}))};
+  const planDigest = "a".repeat(64), result = "b".repeat(64), quoteDigest = "c".repeat(64);
+  const date="2026-12-10T00:00:00Z", productKey="gallery-fixture";
+  const source={productKey,publicationId,version:"1",kind:"own"};
+  const product = {title:"暖驼色绒面拖鞋（合成商品）",images:[{url:photo}]};
+  const supply = {id:contextId,preparationId,collectionItemId:itemId,collectionRevision:1,source};
+  const slot = (purpose:string) => ({slotId:purpose,status:"accepted",attempt:1,errorCode:"",
+   recipe:{Purpose:purpose,Background:image.background,Language:"en",Placement:{Group:"carousel",Order:1},References:[{AssetID:originalId}],
+    Quote:{BillingMode:"usage_only",Points:"0",Provider:"openai",Model:"fixture-only",Quality:"auto",Resolution:"1024x1024"}},
+   candidates:[{assetId:purpose+"-fixture",url:origin+"/test-gallery-media/"+namesForSlot[purpose]+".jpg",width:1024,height:1024}],closure:null});
+  const firstSlot=slot("usage_scene");
+  const makeRun = (isFirst:boolean) => ({runId:isFirst?firstRun:lastRun,status:"awaiting_final_approval",generationAdmitted:true,
+   confirmationActionId:isFirst?confirmKey:remainingAction,executionModeAvailable:true,generationAllowed:true,executionMode:"default",
+   modeRevision:"0",modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:firstRun,Digest:planDigest},unitVersion:"provider-image-count-v1",
+   template:{templateId:id("a"),revision:"1"},memberTemplate:image,planRevision:1,planDigest,quoteDigest,images:isFirst?1:2,points:"0",settledPoints:"0",resultDigest:result,
+   approvalAvailable:true,candidateSelectionAvailable:true,regenerationAvailable:false,
+   plan:{Source:{ContextKind:"supply",ProductID:productKey,OperationID:contextId,OriginalPublicationID:publicationId,OriginalVersion:"1",EffectiveVersion:"1"},
+    Target:{Platform:"product",StoreID:"",Site:"",CategoryID:0},PerSlotReferences:true,Route:{BindingID:"1".repeat(64),RevisionID:"2".repeat(64)},
+    Text:{PolicyVersion:"image-reviewed-text-v1",Mode:"none",Language:"en"},
+    gallery:isFirst?firstStage:{...firstStage,preview:{runId:firstRun,planRevision:1,planDigest,resultDigest:result,slotId:firstSlot.slotId,attempt:1,assetId:firstSlot.candidates[0].assetId}}},
+   slots:isFirst?[firstSlot]:[slot("detail_closeup"),slot("key_benefits")],
+   originals:[{ID:originalId,DisplayURL:photo,Width:1024,Height:1024}],recoverableEffects:null,pendingCommand:null,block:null});
+  const permissions=["workbench.agent.use","workbench.collection.read","workbench.collection.manage","workbench.supply.read","workbench.supply.manage","listingkit.image_agent.read","listingkit.image_agent.write","workbench.chat.read","workbench.chat.use"];
+  const conv = "/api/workbench/chat/conversations/"+conversationId;
+  const api = "/api/workbench/supply-preparations";
+  const writes: string[] = [];
+  const reads: string[] = [];
+  let allow = true;
+  let changeBinding = false;
+  let denyReads = false;
+  let delayDenial = false;
+  let releaseDenial: (()=>void) | undefined;
+  let delayRemaining = false;
+  let releaseRemaining: (()=>void) | undefined;
+  await page.route("**/*", async route=>{
+   const req=route.request(),u=new URL(req.url()),path=u.pathname;
+   if(u.origin!==origin) return route.abort();
+   if(path.startsWith("/test-gallery-media/")){
+    const item = images.get(path.split("/").at(-1)!.replace(".jpg",""));
+    return item ? route.fulfill(item) : route.abort();
+   }
+   if(!path.startsWith("/api/"))return route.continue();
+   const json=(body:unknown,status=200)=>route.fulfill({json:body,status});
+   if(req.method()!=="GET"){writes.push(path);return json({code:"ISOLATED_FIXTURE_READ_ONLY"},409)}
+   if(path==="/api/image-proxy"){
+    return u.searchParams.get("url")===photo?route.fulfill(images.get("01-hero")!):route.abort();
+   }
+   if(path==="/api/workbench/context")return json({
+    user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+    aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"隔离合成企业",roles:["listingkit_admin"],
+     permissions:allow?permissions:permissions.filter(p=>p!=="listingkit.image_agent.write"),
+     capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+   if(path===conv)return json({conversation:{ID:conversationId,Scope:{OrganizationID:"org",ActorID:"user"},Title:"独立套图验收",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:3,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+    messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"ASSISTANT",Content:"商品资料",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"},
+     {ID:id("9"),ConversationID:conversationId,Sequence:2,Author:"ASSISTANT",Content:"另外一条消息",CreatedAt:date}],proposals:[],before:"",ownProductIntakeAvailable:true});
+   if(path===conv+"/own-product-intakes/"+messageId)return json({state:"saved",messageId,itemId,title:product.title,
+    scene:{gallery,transferKey,planKey,confirmKey,approvalKey:id("a"),value:"商品图",image:photo,publicationId,version:"1"}});
+   if(path==="/api/workbench/collections/items/"+itemId)return json({item:{id:itemId,batchId,revision:1,source,createdAt:date},product});
+   if(path==="/api/workbench/collections/batches/"+batchId)return json({id:batchId,name:"合成来源",kind:"own",revision:1,count:1,supplyTransferSupported:true,createdAt:date});
+   if(path===api+"/transfers/by-key/"+transferKey)return json({preparation:{id:preparationId,sourceBatchId:batchId,sourceRevision:1,count:1,name:"合成候选",revision:1,createdAt:date},replayed:false});
+   if(path===api+"/"+preparationId+"/sources")return json({items:[supply],total:1});
+   if(path===api+"/sources/"+contextId)return json({source:supply,product,images:[{id:originalId,url:photo,width:1024,height:1024}]});
+   if(path.startsWith(api+"/sources/"+contextId+"/images/")){
+    if(denyReads){
+     if(delayDenial)await new Promise<void>(resolve=>{releaseDenial=resolve});
+     return json({code:"FORBIDDEN"},403);
+    }
+    if(path.endsWith("/"+planKey)||path.endsWith("/"+firstRun)){reads.push("first");return json(makeRun(true))}
+    if(path.endsWith("/"+remainingKey)||path.endsWith("/"+lastRun)){
+     if(delayRemaining)await new Promise<void>(resolve=>{releaseRemaining=resolve});
+     reads.push("remaining");const run=makeRun(false);
+     if(changeBinding && "preview" in run.plan.gallery)run.plan.gallery.preview!.assetId="unrelated-asset";
+     return json(run);
+    }
+   }
+   return json({code:"NOT_FOUND"},404);
+  });
+  await page.goto("/workbench/ai/chat/"+conversationId);
+  const card=page.getByRole("region",{name:"商品套图",exact:true});
+  const workspace=page.getByRole("region",{name:"会话消息",exact:true});
+  const showBenefits=card.getByRole("button",{name:"查看卖点特写"});
+  await expect(card.getByAltText("生成的材质微距")).toBeVisible({timeout:25_000});
+  expect(await workspace.getByRole("region",{name:"商品套图",exact:true}).count()).toBe(1);
+  await expect(card.getByAltText("生成的使用场景")).toBeVisible();
+  await showBenefits.focus();await page.keyboard.press("Enter");
+  await expect(showBenefits).toHaveAttribute("aria-pressed","true");
+  await expect(card.getByAltText("生成的卖点特写")).toBeVisible();
+  expect(await card.getByAltText("生成的卖点特写").evaluate((image:HTMLImageElement)=>image.complete&&image.naturalWidth>0)).toBe(true);
+  await expect(card.getByAltText("生成的材质微距")).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  expect(writes).toEqual([]);
+  expect(reads).toContain("remaining");
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath("chat-gallery-"+width+".png"),fullPage:false});
+  await page.reload();
+  await expect(card.getByAltText("生成的材质微距")).toBeVisible();
+  expect(writes).toEqual([]);
+  changeBinding=true;
+  await card.getByRole("button",{name:"查看原进度",exact:true}).first().click({timeout:4500});
+  await expect(card.getByRole("alert").filter({hasText:"补图方案已变化"})).toBeVisible();
+  await expect(showBenefits).toHaveCount(0);
+  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
+  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  const recheck=card.getByRole("button",{name:"查看原进度",exact:true}).first();
+  await page.evaluate(()=>{
+   sessionStorage.removeItem("fixture-stale-frame");
+   const visible=()=>{if(document.querySelector(`img[alt="生成的使用场景"],img[alt="商品原图 1"]`))sessionStorage.setItem("fixture-stale-frame","shown")};
+   const checks=new MutationObserver(visible);checks.observe(document.body,{childList:true,subtree:true});
+   window.addEventListener("fixture-stop-gallery-observer",()=>checks.disconnect(),{once:true});
+  });
+  delayRemaining=true;
+  await recheck.click();
+  await expect.poll(()=>!!releaseRemaining).toBe(true);
+  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
+  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem("fixture-stale-frame"))).toBeNull();
+  delayRemaining=false;releaseRemaining!();
+  await expect(card.getByRole("alert").filter({hasText:"补图方案已变化"})).toBeVisible();
+  await page.evaluate(()=>window.dispatchEvent(new Event("fixture-stop-gallery-observer")));
+  changeBinding=false;
+  await recheck.click();
+  await expect(showBenefits).toBeVisible();
+  denyReads=true;
+  delayDenial=true;
+  await recheck.click();
+  await expect.poll(()=>!!releaseDenial).toBe(true);
+  await expect(showBenefits).toHaveCount(0);
+  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
+  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  releaseDenial!();
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expect(showBenefits).toHaveCount(0);
+  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
+  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  allow=false;
+  await page.reload();
+  await expect(page.getByText("另外一条消息")).toBeVisible();
+  await expect(card).toHaveCount(0);
+  expect(writes).toEqual([]);
+ });
+}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import {ImagePlus,PackagePlus} from "lucide-react";
 import {storageKey,notesError} from "./chat-product-notes";
 import {ChatSceneCard} from "./chat-scene";
+import {ChatGalleryDelivery} from "./chat-gallery-delivery";
 import type {ProductReplySlot} from "./chat-product-reply";
 import {ChatProductSummary,type ReviewedProduct} from "./chat-product-summary";
 import {ImagePreview} from "./chat-image-draft";
@@ -238,10 +239,13 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
     }
   }
 
+  const gallery=(view?.state==="saved"||view?.state==="recheck")&&view.galleryDeliveryAvailable
+    ? <ChatGalleryDelivery key={keyStore} binding={{scope,member,conversation,message}} canEdit={canSave&&view.state==="saved"}/>:null;
   if(view?.state==="saved")return <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm">
     <p className="min-w-0" role="status">{view.title?`已保存「${view.title}」`:"已保存为自有商品"}</p>
     {view.scene&&canSave&&publishedItemId!==view.itemId&&<div className="w-full min-w-0">{skipPics?<button type="button" className="text-xs text-muted-foreground underline" onClick={()=>setSkipPics(false)}>已保留原图 · 查看补图建议</button>:
       <ChatSceneCard scope={scope} member={member} itemId={view.itemId} scene={view.scene}/>}</div>}
+    {gallery}
     <div className="flex flex-wrap gap-2">
     {publishedItemId!==view.itemId&&savedActions?.({id:view.itemId,title:view.title})}
     <Button asChild variant="outline" size="sm"><Link href={`/workbench/data/mine/own/${view.itemId}`}>查看自有商品</Link></Button>
@@ -250,7 +254,7 @@ export function ChatOwnProductIntake({scope,member,conversation,message,canSave,
     </div>
   </div>;
   if(view?.state==="draft_unavailable")return <p role="status">这件商品有已保存的草稿。当前暂时无法读取，请核对账号权限或联系管理员后再打开。</p>;
-  if(view?.state==="recheck")return <p role="status">商品已保存，原资料版本发生变化。请先在自有商品库核对。</p>;
+  if(view?.state==="recheck")return <><p role="status">商品已保存，原资料版本发生变化。请先在自有商品库核对。</p>{gallery}</>;
   return <section aria-label="录入自有商品" className="space-y-3">
     {error?<p role="alert">{error}</p>:null}
     {view?.state==="editing"&&canSave&&<div hidden={!!pending}><ChatProductSummary key={keyStore+":"+view.draft?.revision}

@@ -1,0 +1,120 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
+	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/stretchr/testify/require"
+)
+
+// The original proposal/save, Catalog versions and object media in the
+// existing offline integration fixture are real owners. This substitutes
+// only the input to the business selection port, not the Chat/proof adapter.
+type galleryOwnSelection struct{ selection asset.SourceSelection }
+
+func (f galleryOwnSelection) ReadSourceSelection(_ context.Context, in asset.SourceSelectionRequest) (asset.SourceSelection, error) {
+	s := f.selection
+	if in.ContextKind != s.ContextKind || in.ItemID != s.ItemID || in.OriginalPublicationID != s.OriginalPublicationID ||
+		in.OriginalSnapshotVersion != s.OriginalSnapshotVersion || in.EffectiveCatalogVersion != s.EffectiveCatalogVersion ||
+		in.TargetPlatform != "product" || in.ApplyReceiptID != "" {
+		return asset.SourceSelection{}, asset.ErrGalleryChanged
+	}
+	return s, nil
+}
+func checkGalleryOriginalOwnerProof(t *testing.T, chat *aiWorkbenchApplication, fixture *titleToShopifyFixture, media productsourcing.SourceMedia,
+	conversation, message string, saved ownIntakeView, input ownIntakeInput) {
+	t.Helper()
+	scope := asset.GalleryScope{TenantID: "B", ActorID: "admin", MemberID: "member-B-admin", ConversationID: conversation, MessageID: message}
+	ctx := authidentity.WithAuthenticatedIdentity(fixture.ctx, authidentity.AuthenticatedIdentity{TenantID: "B", UserID: "admin",
+		HomeOrganizationID: "A", EffectiveOrganizationID: "B", EffectiveMemberID: "member-B-admin", TokenExpiresAt: time.Now().Add(time.Minute)})
+	ctx, err := (productReviewCapabilityBinder{}).Bind(ctx, "Bearer admin")
+	require.NoError(t, err)
+	item, err := fixture.collections.ReadItem(ctx, saved.ItemID)
+	require.NoError(t, err)
+	pub, err := newOwnProductHistoryReader(fixture.ownerDB)
+	require.NoError(t, err)
+	fixture.collections.WithOwnHistory(pub)
+	src := item.Item.Source
+	selection := galleryOwnSelection{asset.SourceSelection{TenantID: "B", ActorID: "admin", MemberID: "member-B-admin",
+		ContextKind: asset.ImageDeliveryCollectionSource, ItemID: item.Item.ID, ProductKey: src.ProductKey,
+		OriginalPublicationID: src.PublicationID, OriginalSnapshotVersion: 1, EffectiveCatalogVersion: 1, TargetPlatform: "product", OwnProduct: true}}
+	engine := chatGalleryProofs{workbench: chat, collection: fixture.collections, materials: imageapp.DeliveryMaterials{
+		Sources: selection, WriteSources: selection, Publications: pub, IdentifyOriginals: listingapp.SourceImages,
+		LocalAdmission: func(context.Context, asset.SourceSelection) error { return nil },
+		OwnedSource:    media.ReadAuthorizedPublished, OwnedReference: media.MatchesPublishedReference,
+	}}
+	owner := aiworkbench.Scope{OrganizationID: scope.TenantID, ActorID: scope.ActorID}
+	for _, permit := range []string{authz.PermissionWorkbenchChatRead, authz.PermissionWorkbenchCollectionRead, authz.PermissionImageAgentRead,
+		authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchCollectionManage, authz.PermissionImageAgentWrite} {
+		_, err := chat.scopeIdentity(ctx, owner, permit)
+		require.NoError(t, err, "test principal's existing permission: %s", permit)
+	}
+	chatRecord, err := chat.store.Get(ctx, owner, scope.ConversationID)
+	require.NoError(t, err)
+	require.True(t, messageListingConversation(chatRecord), "fixture uses an eligible underlying conversation")
+	proofRecord, err := chat.store.ReadOwnIntake(ctx, owner, scope.ConversationID, scope.MessageID, scope.MemberID)
+	require.NoError(t, err)
+	require.NotNil(t, proofRecord)
+	original, err := chat.readOwnIntakeProof(ctx, *proofRecord)
+	require.NoError(t, err)
+	require.NotNil(t, original.Item)
+	version, err := fixture.collections.ReadOwnVersion(ctx, saved.ItemID, 1)
+	require.NoError(t, err)
+	require.Equal(t, original.Receipt.OperationID, version.Version.PublicationID)
+	basis, err := engine.ResolveGallerySources(ctx, scope)
+	require.NoError(t, err)
+	require.Equal(t, scope, basis.Source.Scope)
+	require.Equal(t, saved.Scene.PublicationID, basis.Source.PublicationID)
+	require.Len(t, basis.Slots, 5)
+	main := basis.Slots[0]
+	require.NotNil(t, main.Input)
+	require.Nil(t, main.Input.Candidate)
+	require.Nil(t, basis.Slots[1].Input, "a recommended scene without accepted run must remain missing")
+	require.Nil(t, basis.Slots[4].Input, "unconfirmed specifications must remain missing")
+	b, err := engine.ReadGalleryMaterial(ctx, basis.Source, *main.Input)
+	require.NoError(t, err)
+	hash := sha256.Sum256(b)
+	require.Equal(t, main.Input.SHA256, hex.EncodeToString(hash[:]), "the original saved resource must carry its original byte proof")
+	wrong := *main.Input
+	wrong.OriginalID = uuid.NewString()
+	_, err = engine.ReadGalleryMaterial(ctx, basis.Source, wrong)
+	require.ErrorIs(t, err, asset.ErrGalleryChanged)
+	another := scope
+	another.MessageID = uuid.NewString()
+	_, err = engine.ResolveGallerySources(ctx, another)
+	require.ErrorIs(t, err, asset.ErrGalleryNotFound)
+	require.NoError(t, engine.AuthorizeGalleryHistory(ctx, basis.Source))
+	wrongSource := basis.Source
+	wrongSource.PublicationID = uuid.NewString()
+	require.ErrorIs(t, engine.AuthorizeGalleryHistory(ctx, wrongSource), asset.ErrGalleryNotFound)
+	var mutation collection.Mutation
+	require.NoError(t, json.Unmarshal(input.Command, &mutation))
+	mutation.Action = "revise_product"
+	mutation.ItemID = item.Item.ID
+	mutation.ExpectedRevision = item.Item.Revision
+	mutation.ExpectedSourceVersion = src.Version
+	mutation.ExpectedPublicationID = src.PublicationID
+	mutation.Product.Title = "Revised only after the gallery original was frozen"
+	_, err = fixture.collections.Mutate(ctx, uuid.NewString(), mutation.WithVerifiedStockFields())
+	require.NoError(t, err)
+	_, err = engine.ResolveGallerySources(ctx, scope)
+	require.ErrorIs(t, err, asset.ErrGalleryChanged, "a new product version cannot be substituted into the original message")
+	require.NoError(t, engine.AuthorizeGalleryHistory(ctx, basis.Source), "the exact original authorized product remains readable")
+	require.NoError(t, engine.AuthorizeGalleryRecovery(ctx, basis.Source), "current write permission permits settling the original record after the product has moved on")
+	notThisVersion := basis.Source
+	notThisVersion.Version = 2
+	require.ErrorIs(t, engine.AuthorizeGalleryHistory(ctx, notThisVersion), asset.ErrGalleryNotFound)
+}

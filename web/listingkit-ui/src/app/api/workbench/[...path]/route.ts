@@ -146,7 +146,7 @@ async function handleWorkbenchRequest(
   if (request.signal.aborted) abort();
   const path = new URL(request.url).pathname.split("/").filter(Boolean).slice(2);
   const workbenchAction = aiWorkbenchPath(request.method, path) ?? "";
-  const imageSetRequest = imageSetRoutes.some((action) => imageSetMethods[action] === request.method && imageSetPath(path, action) !== null);
+  const imageSetRequest = workbenchAction.startsWith("chat-gallery-") || imageSetRoutes.some((action) => imageSetMethods[action] === request.method && imageSetPath(path, action) !== null);
   const ownAgentRunRequest = path[4] === "runs" && ownAgentPath(path) !== null &&
     (request.method === "GET" && path.length === 6 || request.method === "POST" && (path.length === 5 || path.length === 7));
   const agentRequest=analysisRoutes.some(a=>analysisMethods[a]===request.method&&analysisPath(path,a)!==null)||agentPath(path)!==null || ownAgentRunRequest || ["materials-start","materials-resume","materials-adopt"].includes(materialsPath(request.method,path)??"") || ["chat-turn-submit", "chat-turn-recover", "project-plan-generate", "message", "store-route", "confirm", "task-start", "task-resume", "task-review"].includes(workbenchAction);
@@ -208,6 +208,7 @@ function isSourceMutation(method: string, path: string[]) {
   if(supplyPath(method,path)==="shopify-channel-confirm")return true;
   if (collectionPath(method.toUpperCase(), path) === "command") return true;
   const workbench = aiWorkbenchPath(method, path);
+  if (workbench?.startsWith("chat-gallery-")) return workbench==="chat-gallery-confirm"||workbench==="chat-gallery-recover";
   if (workbench === "own-intake-read") return false;
   if (workbench?.startsWith("project-plan-")) return workbench === "project-plan-generate";
   if (workbench === "message-listing-recovery-preview" || workbench === "message-listing-target-check") return false;
