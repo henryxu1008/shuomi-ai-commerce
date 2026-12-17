@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { previewWalmartCopy, readShopifyHistory, SupplyAPIError, type SupplyScope } from "@/lib/api/supply-chain";
 import type { ShopifyHistory, WalmartTextPreview } from "@/lib/contracts/supply-chain";
+import {OriginalShopifyText,WalmartDraftEditor} from "./walmart-draft-editor";
 
-type Props = { scope: SupplyScope; itemId: string; canManage: boolean };
+type Props = { scope: SupplyScope; itemId: string; canManage: boolean; saveDrafts?:boolean };
 type Source = WalmartTextPreview["source"];
 
 function failureMessage(error: unknown) {
@@ -22,15 +23,7 @@ function failureMessage(error: unknown) {
   return "暂时无法读取刊登记录，请稍后重试。";
 }
 
-function OriginalText({ source }: { source: Source }) {
-  return <div className="min-w-0 space-y-3 break-words text-sm leading-6">
-    <p className="whitespace-pre-wrap">{source.description}</p>
-    {source.sellingPoints?.length ? <div>
-      <h4 className="font-medium">同版商品的已审卖点</h4>
-      <ul className="list-disc ps-5">{source.sellingPoints.map((point, i) => <li key={i}>{point}</li>)}</ul>
-    </div> : null}
-  </div>;
-}
+
 
 function CopyEditor({ preview, cancel }: { preview: WalmartTextPreview; cancel: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -50,7 +43,7 @@ function CopyEditor({ preview, cancel }: { preview: WalmartTextPreview; cancel: 
       <div className="min-w-0 space-y-3 rounded-lg bg-muted/50 p-4">
         <p className="text-sm text-muted-foreground">Shopify 草稿 · V{source.version} · {source.language}</p>
         <h4 className="break-words font-medium">{source.title}</h4>
-        <OriginalText source={source}/>
+        <OriginalShopifyText source={source}/>
         {!source.sellingPoints && <p className="text-sm text-muted-foreground">没有单独审核的卖点，不从描述中提取。</p>}
         {source.imageCount > 0 && <p className="text-sm text-muted-foreground">原稿有 {source.imageCount} 张图，需按新平台要求另选。</p>}
       </div>
@@ -68,12 +61,14 @@ function CopyEditor({ preview, cancel }: { preview: WalmartTextPreview; cancel: 
   </div>;
 }
 
-export function OwnProductListingHistory({ scope, itemId, canManage }: Props) {
+export function OwnProductListingHistory({ scope, itemId, canManage, saveDrafts=false }: Props) {
   const regionId = useId();
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<ShopifyHistory>();
   const [cursor, setCursor] = useState<string>();
   const [preview, setPreview] = useState<WalmartTextPreview>();
+  const [savedOpen,setSavedOpen]=useState(false);
+  const reopen=useRef<HTMLButtonElement>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -81,11 +76,12 @@ export function OwnProductListingHistory({ scope, itemId, canManage }: Props) {
   const returnTo = useRef<string | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
-    if (!preview && returnTo.current) {
-      buttons.current.get(returnTo.current)?.focus();
+    if (!preview && !savedOpen && returnTo.current) {
+      if(returnTo.current==="saved")reopen.current?.focus();
+      else buttons.current.get(returnTo.current)?.focus();
       returnTo.current = null;
     }
-  }, [preview]);
+  }, [preview,savedOpen]);
 
   async function read(source?: Source, after?: string) {
     if (request.current) return;
@@ -132,11 +128,15 @@ export function OwnProductListingHistory({ scope, itemId, canManage }: Props) {
     setOpen(!open);
   }
 
+  function closeEditor() {
+    returnTo.current=preview?.source.receiptId??"saved";
+    setPreview(undefined);
+    setSavedOpen(false);
+  }
+
   return <Card role="region" aria-label="刊登记录">
-    {preview ? <CopyEditor preview={preview} cancel={() => {
-      returnTo.current = preview.source.receiptId;
-      setPreview(undefined);
-    }}/> : <>
+    {saveDrafts&&(preview||savedOpen)?<WalmartDraftEditor scope={scope} itemId={itemId} preview={preview} canManage={canManage} close={closeEditor}/>:
+      preview ? <CopyEditor preview={preview} cancel={closeEditor}/> : <>
       <h2>
         <button type="button" className="flex w-full items-center gap-3 rounded-lg p-5 text-left font-semibold hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring"
           aria-expanded={open} aria-controls={regionId} onClick={toggle}>
@@ -161,7 +161,7 @@ export function OwnProductListingHistory({ scope, itemId, canManage }: Props) {
                 <h3 className="font-medium">{d.title}</h3>
                 {d.state === "available" ? <details>
                   <summary className="cursor-pointer text-sm text-muted-foreground">查看已审文案</summary>
-                  <div className="mt-2"><OriginalText source={d}/></div>
+                  <div className="mt-2"><OriginalShopifyText source={d}/></div>
                 </details> : <p className="text-sm text-muted-foreground">{d.state === "changed"
                   ? "商品资料已更新，需重新核对。" : "没有完整的已审文案，暂不能复用。"}</p>}
               </div>
@@ -172,6 +172,9 @@ export function OwnProductListingHistory({ scope, itemId, canManage }: Props) {
               </Button>}
             </li>)}
           </ul>}
+        {saveDrafts && page && !error && !loading && <div className="border-t border-border p-4">
+          <Button ref={reopen} variant="outline" size="sm" onClick={()=>setSavedOpen(true)}>打开 Walmart 草稿</Button>
+        </div>}
         {page && (page.next || cursor) && <div className="flex justify-end gap-2 border-t border-border p-4">
           {cursor && <Button variant="ghost" size="sm" disabled={!!loading} onClick={()=>void read()}>返回首页</Button>}
           {page.next && <Button variant="outline" size="sm" disabled={!!loading} onClick={()=>void read(undefined,page.next)}>更早的记录</Button>}

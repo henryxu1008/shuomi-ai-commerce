@@ -437,6 +437,9 @@ func execute() error {
 				}
 				options = append(options, httpapi.WithDataServices(dataDependencies))
 			}
+			if features.WalmartReuseDrafts {
+				options = append(options, httpapi.WithWalmartReuseDrafts())
+			}
 			if features.AdoptedSheinDrafts {
 				options = append(options, httpapi.WithAdoptedSheinDrafts())
 			}

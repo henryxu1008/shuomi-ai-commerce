@@ -72,8 +72,60 @@ func TestOfflineRecordCapabilityIsExplicitForEveryProductConsumer(t *testing.T) 
 	_, _, err = collectionAcquisitionOptions([]bool{false, false, false, false, false, false, false, true})
 	require.Error(t, err)
 	require.False(t, cap.AdoptedSheinDrafts)
-	_, _, err = collectionAcquisitionOptions(make([]bool, 11))
-	require.Error(t, err)
+	// The 11th slot is now the explicit Walmart draft opt-in, not an
+	// unknown capability. Even a false unknown trailing slot must fail.
+	for _, unknown := range [][]bool{{false}, {true}, {false, false}} {
+		options := append([]bool{true, true, false, false, false, false, false, true, false, false, true}, unknown...)
+		_, _, err = collectionAcquisitionOptions(options)
+		require.Error(t, err, "reject unrecognized trailing capabilities")
+	}
+}
+
+func TestWalmartReuseDraftCapabilityIsExplicitAndRequiresFullSupply(t *testing.T) {
+	options := []bool{true, true, false, false, false, false, false, true, false, true}
+	legacy, _, err := collectionAcquisitionOptions(options)
+	require.NoError(t, err)
+	require.True(t, legacy.OfflineRecords)
+	require.True(t, legacy.AdoptedSheinDrafts)
+	require.False(t, legacy.WalmartReuseDrafts, "omission cannot enable a new capability")
+	off, _, err := collectionAcquisitionOptions(append(options, false))
+	require.NoError(t, err)
+	require.Equal(t, legacy, off, "explicit off preserves every existing slot")
+	on, _, err := collectionAcquisitionOptions(append(options, true))
+	require.NoError(t, err)
+	legacy.WalmartReuseDrafts = true
+	require.Equal(t, legacy, on, "explicit on changes only the declared Walmart slot")
+	options = []bool{true, true, false, false, false, false, false, false, false, false, true}
+	options[1] = false
+	_, _, err = collectionAcquisitionOptions(options)
+	require.Error(t, err, "Walmart draft storage requires Supply")
+	options[0], options[1] = false, true
+	_, _, err = collectionAcquisitionOptions(options)
+	require.Error(t, err, "Walmart draft storage does not bypass Collection admission")
+}
+
+func TestSupplyMarketPreservesCollectionCapabilityPositions(t *testing.T) {
+	// The Market composition inserts Market/POD without changing the
+	// pre-existing Supply, Image, Plans, Drafts, Offline, Shopify or SHEIN slots.
+	legacy := []bool{true, false, true, false, true, false, true}
+	positions, err := supplyMarketCollectionFeatures(legacy, true)
+	require.NoError(t, err)
+	require.Equal(t, []bool{true, true, true, false, true, false, true, false, true}, positions)
+	legacyCaps, _, err := collectionAcquisitionOptions(append([]bool{true}, positions...))
+	require.NoError(t, err)
+	require.False(t, legacyCaps.WalmartReuseDrafts)
+	for _, enabled := range []bool{false, true} {
+		extended, err := supplyMarketCollectionFeatures(append(legacy, enabled), true)
+		require.NoError(t, err)
+		require.Equal(t, append(positions, enabled), extended)
+		got, _, err := collectionAcquisitionOptions(append([]bool{true}, extended...))
+		require.NoError(t, err)
+		want := legacyCaps
+		want.WalmartReuseDrafts = enabled
+		require.Equal(t, want, got)
+	}
+	_, err = supplyMarketCollectionFeatures(append(legacy, false, false), true)
+	require.Error(t, err, "unknown trailing position is not forwarded")
 }
 
 func TestAdoptedSheinDraftCapabilityRequiresCollectionAndPreservesOfflineRecords(t *testing.T) {
