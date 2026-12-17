@@ -1,5 +1,5 @@
 // Loaded only into the disposable Next process and its compiler workers.
-const net=require("node:net");
+import net from "node:net";
 const allow=new Set(["127.0.0.1","::ffff:127.0.0.1","::1","localhost"]);
 const connect=net.Socket.prototype.connect;
 net.Socket.prototype.connect=function(...args){

@@ -4,7 +4,7 @@ import {randomBytes,createHash} from "node:crypto";
 import {existsSync,lstatSync,mkdtempSync,writeFileSync,rmSync,createWriteStream,readFileSync,realpathSync,rmdirSync,symlinkSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {dirname,join,resolve} from "node:path";
-import {fileURLToPath} from "node:url";
+import {fileURLToPath,pathToFileURL} from "node:url";
 import {createServer} from "node:net";
 import {localDocker,rejectDockerOverrides} from "./local-docker.mjs";
 import {makeSyntheticPODImage} from "./synthetic-png.mjs";
@@ -93,7 +93,7 @@ try{
    docker=localDocker({tmp,env:base,exec,delay,workdir:ui});
   }
   const wp=await port(),gp=await port(),web="http://127.0.0.1:"+wp,goOrigin="http://127.0.0.1:"+gp;
-  const app={...base,POD_PREVIEW_UI:"isolated",NODE_OPTIONS:"--require="+JSON.stringify(join(work,"no-egress.cjs")),NEXT_TELEMETRY_DISABLED:"1",
+  const app={...base,POD_PREVIEW_UI:"isolated",NODE_OPTIONS:"--import="+pathToFileURL(join(work,"no-egress.mjs")).href,NEXT_TELEMETRY_DISABLED:"1",
    AUTH_SECRET:secret(),LISTINGKIT_PUBLIC_BASE_URL:web,POD_PREVIEW_SESSION_KEY:session,
    POD_PREVIEW_BROKER_KEY:broker,POD_PREVIEW_GO_ORIGIN:goOrigin,POD_PREVIEW_IDENTITY_FILE:identity,POD_PREVIEW_CONFIRM_FAULT_FILE:fault};
   exec(execPath,[join(work,"materialize.mjs"),lane,tmp],ui,app);

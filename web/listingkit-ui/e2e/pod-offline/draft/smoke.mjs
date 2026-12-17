@@ -40,7 +40,6 @@ ensure((await context.request.get(origin+"/api/workbench/context")).status()===4
  function watch(p) {p.on("response",r=>{if (r.url().startsWith(api)){const path=r.url().slice(api.length);counts[path]=(counts[path]||0)+1; if(path==="confirm")void r.json().then(v=>console.log("confirm response",r.status(),v.status),()=>{})}})}
  const page=await context.newPage();page.setDefaultTimeout(70000);page.setDefaultNavigationTimeout(90000);watch(page);
  ensure((await page.goto(url))?.ok(),"signed page didn't open");
- const area=page.getByRole("region",{name:"POD 离线刊登预览"});
  await page.getByRole("heading",{name:"POD 离线刊登预览"}).waitFor();
  const x=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth);
  ensure(x,"horizontal overflow");
