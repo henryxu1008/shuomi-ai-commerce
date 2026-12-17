@@ -32,12 +32,13 @@ func frozenStoryboardPolicy(record *workstore.OwnIntakeRecord) (string, bool) {
 }
 
 type savedStoryboard struct {
-	Policy     string                             `json:"policy"`
-	Family     imageagent.GalleryStoryboardFamily `json:"family"`
-	Digest     string                             `json:"digest"`
-	Slots      []savedStoryboardSlot              `json:"slots"`
-	identity   string
-	generation []imageagent.ImageSetSlotOriginal
+	Policy          string                             `json:"policy"`
+	Family          imageagent.GalleryStoryboardFamily `json:"family"`
+	Digest          string                             `json:"digest"`
+	Slots           []savedStoryboardSlot              `json:"slots"`
+	identity        string
+	generation      []imageagent.ImageSetSlotOriginal
+	detailOriginals []asset.GalleryDetailOriginal
 }
 
 type savedStoryboardSlot struct {
@@ -59,7 +60,7 @@ func buildSavedStoryboard(card workstore.OwnDraftCard, source collection.Source,
 	in := imageagent.GalleryStoryboardInput{
 		Scope: asset.GalleryScope{TenantID: card.Scope.OrganizationID, ActorID: card.Scope.ActorID, MemberID: card.Member,
 			ConversationID: card.Conversation, MessageID: card.Message},
-		ProductKey: source.ProductKey, PublicationID: source.PublicationID, ProductVersion: source.Version, Target: "product",
+		ProductKey: source.ProductKey, PublicationID: source.PublicationID, ProductVersion: source.Version, Target: "product", RequireDetailChoice: true,
 	}
 	in.Category, in.Facts = galleryStoryboardProductFacts(product)
 	ids := map[string]string{}
@@ -101,6 +102,42 @@ func buildSavedStoryboard(card workstore.OwnDraftCard, source collection.Source,
 		return nil, err
 	}
 	view := &savedStoryboard{Policy: imageagent.GalleryStoryboardVersion, Digest: plan.Digest, Family: plan.Family, identity: plan.Identity, generation: plan.GenerationShots()}
+	// Only consider the common original photos accepted into this exact
+	// publication. Do not use a different SKU, URL alias of the cover or
+	// the designated main source. The current delivered (possibly generated)
+	// main file gets a second independent hash check in the Asset owner.
+	if len(product.Images) > 0 && ids[product.Images[0].URL] != "" {
+		coverHash := ""
+		blocked := map[string]bool{}
+		for _, photo := range photos {
+			if photo.URL == product.Images[0].URL {
+				coverHash = photo.Hash
+				blocked[photo.Hash] = true
+			}
+			for _, shot := range gallery.Shots {
+				if shot.Purpose == "product_identity" && shot.Image == photo.URL {
+					blocked[photo.Hash] = true
+				}
+			}
+		}
+		if coverHash != "" {
+			seen := map[string]bool{}
+			originals := map[string]imageagent.GalleryStoryboardOriginal{}
+			for _, original := range in.Originals {
+				originals[urls[original.ID]] = original
+			}
+			for index, url := range gallery.Originals {
+				original := originals[url]
+				if original.ID == "" || !original.Common || blocked[original.SHA256] || seen[original.SHA256] {
+					continue
+				}
+				seen[original.SHA256] = true
+				view.detailOriginals = append(view.detailOriginals, asset.GalleryDetailOriginal{
+					Input: asset.GalleryInput{OriginalID: original.ID, SHA256: original.SHA256}, Image: url, Number: index + 1,
+				})
+			}
+		}
+	}
 	for _, slot := range plan.Slots {
 		projected := savedStoryboardSlot{Role: slot.Role, Action: slot.Action, Reason: slot.Reason,
 			Title: slot.SuggestedTitle, Facts: slot.Facts, original: slot.Original, crop: slot.Crop}
@@ -211,6 +248,11 @@ func galleryStoryboardBasis(src asset.GallerySource, story *savedStoryboard, own
 			}
 		}
 		basis.Slots = append(basis.Slots, slot)
+	}
+	for _, photo := range story.detailOriginals {
+		if original := own[photo.Image]; original != nil && original.OriginalID == photo.Input.OriginalID && original.SHA256 == photo.Input.SHA256 {
+			basis.DetailOriginals = append(basis.DetailOriginals, photo)
+		}
 	}
 	return basis
 }

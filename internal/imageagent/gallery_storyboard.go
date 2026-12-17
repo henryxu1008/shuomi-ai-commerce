@@ -91,6 +91,7 @@ type GalleryStoryboardInput struct {
 	Originals                 []GalleryStoryboardOriginal
 	Facts                     []GalleryStoryboardFact
 	Assessments               []GalleryStoryboardAssessment
+	RequireDetailChoice       bool `json:",omitempty"`
 }
 
 type GalleryStoryboardSlot struct {
@@ -192,6 +193,9 @@ func BuildGalleryStoryboard(in GalleryStoryboardInput) (GalleryStoryboard, error
 			if len(slot.Facts) > 0 && cover.ID != "" {
 				slot.Action, slot.Reason, slot.Original = StoryboardFacts, "confirmed_product_fields", &cover
 			}
+		case slot.Role == asset.GalleryDetail && in.RequireDetailChoice:
+			// A normal Chat suggestion is not the user's confirmation that
+			// a particular saved original is a close-up. Leave the slot open.
 		case photo.ID == "":
 		case a.Decision == "covered" && !(photo.SHA256 == mainOriginal && (slot.Role == asset.GalleryScene || slot.Role == asset.GalleryDetail)):
 			slot.Action, slot.Reason, slot.Original = StoryboardReuse, "existing_photo_fits", &photo
@@ -221,7 +225,7 @@ func BuildGalleryStoryboard(in GalleryStoryboardInput) (GalleryStoryboard, error
 		VersionNumber                                      uint64
 		Family                                             GalleryStoryboardFamily
 		Roles                                              []asset.GalleryRole
-	}{GalleryStoryboardVersion, asset.GalleryRendererVersion, in.ProductKey, in.PublicationID, in.SKU, in.Target,
+	}{GalleryStoryboardVersion, asset.GalleryStoryboardLayoutIdentity, in.ProductKey, in.PublicationID, in.SKU, in.Target,
 		in.Scope, in.ProductVersion, plan.Family, asset.GalleryRoles()})
 	if err != nil {
 		return GalleryStoryboard{}, err

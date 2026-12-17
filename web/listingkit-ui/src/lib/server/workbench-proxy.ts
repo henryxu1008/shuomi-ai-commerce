@@ -11,7 +11,7 @@ import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
 import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingReferenceVersion,shopifyChannelRecoveryConfirmation} from "@/lib/contracts/shopify-channel";
 import { createHash } from "node:crypto";
-import { galleryArchiveName, galleryConfirm, galleryDigest, galleryFileLimit, galleryFilename, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
+import { galleryArchiveName, galleryConfirm, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
 import { restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import {messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
@@ -356,7 +356,7 @@ const workbenchRouteAllowlist = [
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
     ["POST","listing-recheck"], ["POST","message-listing-confirm-content-main"],
-    ["GET","chat-gallery-overview"], ["GET","chat-gallery-status"], ["POST","chat-gallery-preview"], ["POST","chat-gallery-confirm"], ["POST","chat-gallery-storyboard-confirm"], ["POST","chat-gallery-recover"], ["GET","chat-gallery-image"], ["GET","chat-gallery-zip"],
+    ["GET","chat-gallery-overview"], ["GET","chat-gallery-status"], ["POST","chat-gallery-preview"], ["POST","chat-gallery-confirm"], ["POST","chat-gallery-storyboard-confirm"], ["POST","chat-gallery-recover"], ["GET","chat-gallery-image"], ["GET","chat-gallery-origin"], ["GET","chat-gallery-zip"],
     ["POST","own-intake-shopify-preview"], ["POST","own-intake-proposal"], ["POST","own-intake-open"], ["GET","own-intake-read"], ["POST","own-intake-save"], ["POST","own-intake-continue"],
     ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-target-save"], ["POST", "message-listing-target-check"], ["POST", "message-listing-continue"],
     ["POST","message-listing-delivery"],["POST", "message-listing-recovery-preview"], ["POST", "message-listing-recovery-confirm"],
@@ -512,6 +512,7 @@ export async function buildWorkbenchUpstreamRequest(
   let body: BodyInit | undefined;
   let query = "";
   let expectedCollectionMedia: string | undefined;
+  let expectedGalleryPreviewRole: string | undefined;
 
   if (route.requestContract === "context-switch") {
     const rawBody = await readRequestBody(request, SWITCH_REQUEST_BODY_MAX_BYTES);
@@ -735,6 +736,8 @@ export async function buildWorkbenchUpstreamRequest(
           query="?"+new URLSearchParams({slots:slots.join(",")}).toString();
         } else if(!hasExactNoQuery(request))return protocolError(400,"INVALID_REQUEST","Query is not allowed");
         if(request.method==="GET") {
+          if(action==="chat-gallery-origin"&&(request.headers.has("Idempotency-Key")||request.headers.has("content-encoding")))
+            return protocolError(400,"INVALID_REQUEST","Source lookup is not a write");
           if(!(await requestHasNoBody(request)))return protocolError(400,"INVALID_REQUEST","Body is not allowed");
         } else if(action==="chat-gallery-recover"){
           const assertion=validateSourceMutationBoundary(request,authenticatedActorSubject);
@@ -758,6 +761,7 @@ export async function buildWorkbenchUpstreamRequest(
           } else {
             const checked=galleryPreview.safeParse(parsed?.payload);
             if(!checked.success || request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Preview is invalid");
+            expectedGalleryPreviewRole=checked.data.edit.role;
             body=JSON.stringify(checked.data);
           }
           headers.set("Content-Type","application/json");
@@ -1205,7 +1209,7 @@ export async function buildWorkbenchUpstreamRequest(
       cache: "no-store",
     },
     responseContract: route.responseContract,
-    expectedStoreId:(route.requestContract==="ai-chat-gallery-status"||route.requestContract==="ai-chat-gallery-recover")?path[7]:(route.requestContract==="ai-chat-gallery-confirm"||route.requestContract==="ai-chat-gallery-storyboard-confirm")?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
+    expectedStoreId:route.requestContract==="ai-chat-gallery-preview"?expectedGalleryPreviewRole:(route.requestContract==="ai-chat-gallery-status"||route.requestContract==="ai-chat-gallery-recover")?path[7]:(route.requestContract==="ai-chat-gallery-confirm"||route.requestContract==="ai-chat-gallery-storyboard-confirm")?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-chat-gallery-origin"?path[7]+":"+path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
       route.requestContract.startsWith("supply-amazon-")&&typeof body==="string"?body:
       route.requestContract==="supply-shopify-draft-media-confirm"?headers.get("Idempotency-Key")??undefined:
       route.requestContract.startsWith("supply-shein-")&&route.requestContract!=="supply-shein-completion-preview"&&route.requestContract!=="supply-shein-sales-mapping-preview"&&typeof body==="string"?JSON.stringify({...JSON.parse(body),key:headers.get("Idempotency-Key")??JSON.parse(body).key}):
@@ -1292,6 +1296,12 @@ export async function buildWorkbenchBrowserResponse(
       const headers=new Headers({"Content-Type":type,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","X-Chat-Gallery-SHA256":sha});
       if(preview) {
         headers.set("X-Chat-Gallery-Preview",galleryDigest.parse(upstream.headers.get("X-Chat-Gallery-Preview")));
+        const frame=upstream.headers.get(galleryPhotoFrameHeader);
+        if(frame!==null){
+          if(expectedStoreId!=="benefits")throw new InvalidUpstreamBodyError();
+          const {x,y,width,height}=galleryPhotoFrame.parse(frame);
+          headers.set(galleryPhotoFrameHeader,[x,y,width,height].join(","));
+        }
       } else {
         const name=zip?galleryArchiveName:galleryFilename(galleryRole.parse(expectedStoreId));
         if(upstream.headers.get("Content-Disposition")!=='attachment; filename="'+name+'"')throw new InvalidUpstreamBodyError();
@@ -1434,6 +1444,8 @@ export async function buildWorkbenchBrowserResponse(
       const checked = parseAIWorkbenchResponse(contract.slice(3) as AIWorkbenchRoute, upstream.status, payload);
       if((contract==="ai-chat-gallery-status"||contract==="ai-chat-gallery-confirm"||contract==="ai-chat-gallery-storyboard-confirm"||contract==="ai-chat-gallery-recover")&&
         (!checked || !("actionId" in checked) || checked.actionId!==expectedStoreId))return unavailable();
+      if(contract==="ai-chat-gallery-origin"&&
+        (!checked||!("actionId" in checked)||!("role" in checked)||checked.actionId+":"+checked.role!==expectedStoreId))return unavailable();
       if(contract==="ai-message-listing-delivery"){
         try{
           const query=deliveryQuery.parse(JSON.parse(expectedStoreId??""));
@@ -1447,6 +1459,7 @@ export async function buildWorkbenchBrowserResponse(
     const code = typeof payload.code === "string" ? payload.code : standard.success ? standard.data.code : "";
     const statuses: Record<string, number> = { INVALID_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404,
       ...(contract.startsWith("ai-chat-gallery-")?{GALLERY_INPUT:400,GALLERY_SOURCE_FORMAT:422,GALLERY_CHANGED:409,GALLERY_INCOMPLETE:409,GALLERY_PENDING:503}:{}),
+      ...(["ai-chat-gallery-preview","ai-chat-gallery-confirm","ai-chat-gallery-storyboard-confirm"].includes(contract)?{GALLERY_RENDER_CHANGED:409}:{}),
       IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, PROJECT_STEP_NOT_AVAILABLE: 409, STORAGE_LIMIT_EXCEEDED: 409, PLAIN_REPLY_UNAVAILABLE: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
       CONVERSATION_ARCHIVED: 409, MANUAL_REVIEW_REQUIRED:409,SCHEDULE_COMMAND_REJECTED:409, TASK_OUTCOME_UNKNOWN: 503, DEPENDENCY_UNAVAILABLE: 503,
       AUTHENTICATION_REQUIRED: 401, ORGANIZATION_SELECTION_REQUIRED: 409, ORGANIZATION_ACCESS_DENIED: 403,

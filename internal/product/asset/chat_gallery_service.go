@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"errors"
+	"image"
 	"slices"
 	"strings"
 )
@@ -42,16 +43,20 @@ type GalleryInput struct {
 }
 
 type GalleryBasisSlot struct {
-	Role        GalleryRole   `json:"role"`
-	Input       *GalleryInput `json:"input,omitempty"`
-	Facts       []GalleryFact `json:"facts,omitempty"`
-	LayoutTitle string        `json:"layoutTitle,omitempty"`
+	Role            GalleryRole   `json:"role"`
+	Input           *GalleryInput `json:"input,omitempty"`
+	Facts           []GalleryFact `json:"facts,omitempty"`
+	LayoutTitle     string        `json:"layoutTitle,omitempty"`
+	ConfirmedDetail bool          `json:"confirmedDetail,omitempty"`
 }
 type GalleryBasis struct {
 	Source             GallerySource      `json:"source"`
 	Slots              []GalleryBasisSlot `json:"slots"`
 	StoryboardDigest   string             `json:"storyboardDigest,omitempty"`
 	StoryboardIdentity string             `json:"storyboardIdentity,omitempty"`
+	// DetailOriginals is a live, authorized read projection, never part of a
+	// frozen pack. Only a deliberately picked detail becomes a frozen slot.
+	DetailOriginals []GalleryDetailOriginal `json:"-"`
 }
 
 type GalleryProofs interface {
@@ -78,6 +83,9 @@ type GalleryPreviewResult struct {
 	PNG    []byte      `json:"-"`
 	Digest string      `json:"digest"`
 	File   GalleryFile `json:"file"`
+	// PhotoFrame is rendering metadata for a fresh benefits preview only.
+	// It is not part of a saved receipt, review digest, or reused PNG.
+	PhotoFrame image.Rectangle `json:"-"`
 }
 type GalleryReviewSlot struct {
 	GallerySlotEdit
@@ -181,6 +189,10 @@ func (b GalleryBasis) valid() bool {
 		if slot.LayoutTitle != "" && (b.StoryboardDigest == "" || !galleryText(slot.LayoutTitle, 53)) {
 			return false
 		}
+		if slot.ConfirmedDetail && (b.StoryboardIdentity == "" || slot.Role != GalleryDetail ||
+			slot.Input == nil || slot.Input.Candidate != nil || slot.Input.Crop != nil) {
+			return false
+		}
 		if slot.Role == GalleryMain && slot.LayoutTitle != "" {
 			return false
 		}
@@ -194,6 +206,16 @@ func (b GalleryBasis) valid() bool {
 }
 func (b GalleryBasis) Digest() string {
 	return b.digestFor(GalleryRendererVersion, GalleryFontDigest())
+}
+
+// OutlineV1Digest identifies exactly the previous stroke-only preview for
+// these unchanged inputs. It is a read-only retirement witness, never a
+// digest accepted by Preview or Confirm in the outlined renderer.
+func (b GalleryBasis) OutlineV1Digest() string {
+	if GalleryRendererVersion != galleryRendererOutlined {
+		return ""
+	}
+	return b.digestFor(galleryRendererSingleStroke, GalleryFontDigest())
 }
 func (b GalleryBasis) digestFor(renderer, font string) string {
 	return deliveryDigest(struct {
@@ -292,12 +314,9 @@ func (d GalleryDelivery) Get(ctx context.Context, scope GalleryScope, action str
 }
 
 func (d GalleryDelivery) Preview(ctx context.Context, scope GalleryScope, in GalleryPreviewRequest) (GalleryPreviewResult, error) {
-	b, err := d.Basis(ctx, scope)
+	b, err := d.reviewBasis(ctx, scope, in.BasisDigest)
 	if err != nil {
 		return GalleryPreviewResult{}, err
-	}
-	if b.Digest() != in.BasisDigest {
-		return GalleryPreviewResult{}, ErrGalleryChanged
 	}
 	slot, err := b.slot(in.Edit.Role)
 	if err != nil {
@@ -318,6 +337,13 @@ type galleryReusedFiles struct {
 	files  [][]byte
 }
 
+// Only this known stroke change can share an older approved archive.
+// It is not a general allowance to mix renderer or font versions.
+func galleryOutlinePredecessor(g GalleryRecord) bool {
+	return g.Renderer == galleryRendererSingleStroke && GalleryRendererVersion == galleryRendererOutlined &&
+		g.FontDigest == GalleryFontDigest()
+}
+
 func (d GalleryDelivery) loadParent(ctx context.Context, b GalleryBasis, action string) (galleryReusedFiles, error) {
 	if action == "" {
 		return galleryReusedFiles{}, nil
@@ -326,7 +352,8 @@ func (d GalleryDelivery) loadParent(ctx context.Context, b GalleryBasis, action 
 	if err != nil {
 		return galleryReusedFiles{}, err
 	}
-	if g.State != GalleryReady {
+	outlineUpgrade := galleryOutlinePredecessor(g)
+	if g.State != GalleryReady || g.Renderer != GalleryRendererVersion && !outlineUpgrade {
 		return galleryReusedFiles{}, ErrGalleryChanged
 	}
 	if g.StoryboardApproval != nil {
@@ -335,7 +362,15 @@ func (d GalleryDelivery) loadParent(ctx context.Context, b GalleryBasis, action 
 		if g.StoryboardApproval.Identity != b.StoryboardIdentity || !sameGalleryProduct(g.Source, b.Source) {
 			return galleryReusedFiles{}, ErrGalleryChanged
 		}
-	} else if g.BasisDigest != b.Digest() || g.Source != b.Source {
+		i := slices.Index(galleryRoles[:], GalleryDetail)
+		prior, chosen := g.Basis.Slots[i], b.Slots[i]
+		if chosen.ConfirmedDetail && prior.Input != nil && (!prior.ConfirmedDetail || prior.Input.OriginalID != chosen.Input.OriginalID || prior.Input.SHA256 != chosen.Input.SHA256) {
+			// This operation adds a missing close-up. Replaying an option
+			// digest must not replace one already in a saved pack.
+			return galleryReusedFiles{}, ErrGalleryChanged
+		}
+	} else if g.Source != b.Source || g.BasisDigest != b.Digest() &&
+		(!outlineUpgrade || g.BasisDigest != b.digestFor(g.Renderer, g.FontDigest)) {
 		return galleryReusedFiles{}, ErrGalleryChanged
 	}
 	raw, err := d.Objects.ReadGalleryArchive(ctx, g)
@@ -350,12 +385,15 @@ func (d GalleryDelivery) render(ctx context.Context, b GalleryBasis, slot Galler
 		return GalleryPreviewResult{}, err
 	}
 	var png []byte
+	var photoFrame image.Rectangle
 	i := slices.Index(galleryRoles[:], slot.Role)
 	if i < 0 || slot.Input == nil {
 		return GalleryPreviewResult{}, ErrGalleryIncomplete
 	}
 	priorIndex := slices.Index(galleryReviewRoles(reuse.record.Slots), slot.Role)
-	if priorIndex >= 0 && priorIndex < len(reuse.files) && reuse.record.Renderer == GalleryRendererVersion &&
+	sameRender := reuse.record.Renderer == GalleryRendererVersion ||
+		slot.Role != GalleryBenefit && galleryOutlinePredecessor(reuse.record)
+	if priorIndex >= 0 && priorIndex < len(reuse.files) && sameRender &&
 		reuse.record.FontDigest == GalleryFontDigest() && copy.Title == reuse.record.Slots[priorIndex].Copy.Title &&
 		slices.Equal(copy.Lines, reuse.record.Slots[priorIndex].Copy.Lines) &&
 		deliveryDigest(slot) == deliveryDigest(reuse.record.Basis.Slots[i]) {
@@ -378,7 +416,7 @@ func (d GalleryDelivery) render(ctx context.Context, b GalleryBasis, slot Galler
 		if layout.Title == "" && slot.LayoutTitle != "" {
 			layout.Title = slot.LayoutTitle
 		}
-		png, err = RenderGalleryImage(slot.Role, input, layout, slot.Facts)
+		png, err = renderGalleryImage(slot.Role, input, layout, slot.Facts, &photoFrame)
 		if err != nil {
 			return GalleryPreviewResult{}, err
 		}
@@ -389,7 +427,7 @@ func (d GalleryDelivery) render(ctx context.Context, b GalleryBasis, slot Galler
 		Copy  GalleryCopy
 		File  GalleryFile
 	}{b.Digest(), copy, file})
-	return GalleryPreviewResult{PNG: png, Digest: proof, File: file}, nil
+	return GalleryPreviewResult{PNG: png, Digest: proof, File: file, PhotoFrame: photoFrame}, nil
 }
 
 func (in GalleryConfirmRequest) valid() bool {
@@ -430,12 +468,9 @@ func (d GalleryDelivery) confirmReview(ctx context.Context, scope GalleryScope, 
 	} else if !errors.Is(err, ErrGalleryNotFound) {
 		return GalleryRecord{}, err
 	}
-	b, err := d.Basis(ctx, scope)
+	b, err := d.reviewBasis(ctx, scope, in.BasisDigest)
 	if err != nil {
 		return GalleryRecord{}, err
-	}
-	if b.Digest() != in.BasisDigest {
-		return GalleryRecord{}, ErrGalleryChanged
 	}
 	roles := galleryReviewRoles(in.Slots)
 	// A storyboard never enters the legacy write path, even if all roles are
@@ -501,12 +536,8 @@ func (d GalleryDelivery) confirmReview(ctx context.Context, scope GalleryScope, 
 	if err != nil {
 		return GalleryRecord{}, err
 	}
-	checked, err := d.Basis(ctx, scope)
-	if err != nil {
+	if _, err := d.reviewBasis(ctx, scope, in.BasisDigest); err != nil {
 		return GalleryRecord{}, err
-	}
-	if checked.Digest() != in.BasisDigest {
-		return GalleryRecord{}, ErrGalleryChanged
 	}
 	next := GalleryRecord{Source: b.Source, Basis: b, RequestHash: hash, GalleryReceipt: GalleryReceipt{ActionID: in.ActionID, ParentActionID: in.ParentActionID,
 		Revision: revision, State: GalleryPending, BasisDigest: b.Digest(), Renderer: GalleryRendererVersion, FontDigest: GalleryFontDigest(), Slots: in.Slots, Manifest: manifest, StoryboardApproval: approval}}
@@ -549,8 +580,7 @@ func (d GalleryDelivery) confirmReview(ctx context.Context, scope GalleryScope, 
 	}
 	// Recheck current authority after reserve, before this unique writer can
 	// dispatch. This path has not called PUT. Resolve/close the exact reservation.
-	checked, err = d.Basis(ctx, scope)
-	if err != nil || checked.Digest() != in.BasisDigest {
+	if _, err := d.reviewBasis(ctx, scope, in.BasisDigest); err != nil {
 		if closeErr := d.Objects.CloseUnstartedGalleryArchive(ctx, g); closeErr != nil {
 			return GalleryRecord{}, ErrGalleryPending
 		}

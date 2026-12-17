@@ -442,7 +442,10 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
         if(method!=="GET")return null;
         if(path.length===8)return "chat-gallery-status";
         if(path.length===9&&path[8]==="zip")return "chat-gallery-zip";
-        if(path.length===10&&path[8]==="image"&&galleryRole.safeParse(path[9]).success)return "chat-gallery-image";
+        if(path.length===10&&galleryRole.safeParse(path[9]).success) {
+          if(path[8]==="image")return "chat-gallery-image";
+          if(path[8]==="origin")return "chat-gallery-origin";
+        }
         return null;
       }
       if (path.length === 5) return method === "GET" ? "own-intake-read" : method === "POST" ? "own-intake-save" : null;

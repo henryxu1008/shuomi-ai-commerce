@@ -63,6 +63,22 @@ describe("Chat gallery proxy - scoped delivery only",()=>{
     expect(valid.expectedStoreId).toBe(key);
     expect(valid.responseContract).toBe("ai-chat-gallery-storyboard-confirm");
   });
+  it("reads the exact historical and outlined gallery receipts, never an unknown renderer",async()=>{
+    const roles=["main","benefits"];
+    const payload={actionId:key,state:"ready",revision:1,basisDigest:h,fontDigest:h,
+      slots:roles.map(role=>({role,copy:{title:""},digest:h})),
+      storyboardApproval:{mode:"product-gallery-storyboard-archive-v1",identity:h,missing:["scene","detail","specifications"]},
+      manifest:{sha256:h,bytes:400,entries:roles.map(role=>({slot:role,sha256:h,bytes:100}))}};
+    const ret=(renderer:string)=>buildWorkbenchBrowserResponse(new Response(JSON.stringify({...payload,renderer}),{
+      headers:{"Content-Type":"application/json"},
+    }),"ai-chat-gallery-status",key);
+    for(const renderer of ["shuomi-gallery-layout-en-v1","shuomi-gallery-layout-en-v2-outlined-callouts"]){
+      const reply=await ret(renderer);
+      expect(reply.status).toBe(200);
+      expect((await reply.json()).renderer).toBe(renderer);
+    }
+    expect((await ret("shuomi-gallery-layout-en-v3-unknown")).status).toBe(502);
+  });
   it("recovers only the existing action at the same key with no input replacement",async()=>{
     const original=await req(["actions",key,"recover"],"POST","",undefined,{"Idempotency-Key":key});
     expect(original).not.toBeInstanceOf(Response);
@@ -74,6 +90,54 @@ describe("Chat gallery proxy - scoped delivery only",()=>{
     expect(wrong).toBeInstanceOf(Response);
     const override=await req(["actions",key,"recover"],"POST","",{edit:"wrong"},{"Idempotency-Key":key});
     expect(override).toBeInstanceOf(Response);
+  });
+  it("only reads the exact approved source slot and rejects raw upstream details",async()=>{
+    const p=["actions",key,"origin","scene"];
+    const valid=await req(p);
+    expect(valid).not.toBeInstanceOf(Response);
+    if(valid instanceof Response)throw new Error(await valid.text());
+    expect(valid.responseContract).toBe("ai-chat-gallery-origin");
+    expect(valid.sourceMutation).toBe(false);
+    expect(valid.expectedStoreId).toBe(key+":scene");
+    expect(await req(p,"GET","?run=outside")).toBeInstanceOf(Response);
+    expect(await req(p,"GET","",undefined,{"Idempotency-Key":key})).toBeInstanceOf(Response);
+    expect(aiWorkbenchPath("GET",[...path,"actions",key,"origin","wrong"])).toBeNull();
+    expect(aiWorkbenchPath("POST",[...path,...p])).toBeNull();
+    const payload={actionId:key,role:"scene",basisDigest:h,revision:1,kind:"generated_candidate",sourceVersion:"1",attempt:2};
+    const ret=(value:object)=>buildWorkbenchBrowserResponse(new Response(JSON.stringify(value),{
+      headers:{"Content-Type":"application/json"},
+    }),"ai-chat-gallery-origin",valid.expectedStoreId);
+    const reply=await ret(payload);
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get("cache-control")).toBe("private, no-store");
+    expect(await reply.json()).toEqual(payload);
+    for(const wrong of [{...payload,role:"main"},{...payload,actionId:uuid("8")},{...payload,rawUrl:"https://example.invalid/private"},
+      {...payload,providerReceipt:"not-issued-by-this-route"},{...payload,kind:"unavailable"}]){
+      expect((await ret(wrong)).status).toBe(502);
+    }
+  });
+  it("forwards only a bounded photo frame on an authenticated benefit preview",async()=>{
+    const body={basisDigest:h,edit:{role:"benefits",copy:{title:""}}};
+    const preview=await req(["preview"],"POST","",body);
+    if(preview instanceof Response)throw new Error(await preview.text());
+    expect(preview.expectedStoreId).toBe("benefits");
+    const png=Buffer.from([137,80,78,71,13,10,26,10]);
+    const frame="42,302,940,626";
+    const response=(layout?:string, digest=createHash("sha256").update(png).digest("hex"))=>new Response(new Uint8Array(png),{
+      headers:{"Content-Type":"image/png","Content-Length":String(png.length),"X-Chat-Gallery-SHA256":digest,
+        "X-Chat-Gallery-Preview":h,...(layout===undefined?{}:{"X-Chat-Gallery-Photo-Frame":layout})},
+    });
+    const ret=(layout?:string,role="benefits")=>buildWorkbenchBrowserResponse(response(layout),"ai-chat-gallery-preview",role);
+    const r=await ret(frame);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("x-chat-gallery-photo-frame")).toBe(frame);
+    expect(r.headers.get("cache-control")).toBe("private, no-store");
+    expect((await ret()).status).toBe(200);
+    for(const invalid of ["42,302,983,626","42,-1,940,626","42,302,0,626","42,302,940,0","42,302,940,723","42.5,302,940,626",frame+",1"]){
+      expect((await ret(invalid)).status).toBe(502);
+    }
+    expect((await ret(frame,"scene")).status).toBe(502);
+    expect((await buildWorkbenchBrowserResponse(response(frame,h),"ai-chat-gallery-preview","benefits")).status).toBe(502);
   });
   it("validates selected order and hashes binary bytes before returning a private attachment",async()=>{
     const valid=await req(["actions",key,"zip"],"GET","?slots=main,benefits");

@@ -85,6 +85,93 @@ func sameGalleryProduct(a, b GallerySource) bool {
 		a.PublicationID == b.PublicationID && a.Version == b.Version
 }
 
+// GalleryDetailOriginal is an already authorized original from this exact
+// release. It is not a close-up by implication; only an explicit choice of
+// its alternative review digest makes it a detail slot.
+type GalleryDetailOriginal struct {
+	Input  GalleryInput
+	Image  string
+	Number int
+}
+type GalleryDetailChoice struct {
+	Digest string `json:"digest"`
+	Image  string `json:"image"`
+	Number int    `json:"number"`
+}
+
+func (b GalleryBasis) withDetail(photo GalleryDetailOriginal) (GalleryBasis, bool) {
+	i := slices.Index(galleryRoles[:], GalleryDetail)
+	if b.StoryboardIdentity == "" || len(b.Slots) != len(galleryRoles) || b.Slots[i].Input != nil ||
+		!photo.Input.valid() || photo.Input.Crop != nil || photo.Input.Candidate != nil ||
+		photo.Image == "" || photo.Number < 1 || photo.Number > 40 {
+		return GalleryBasis{}, false
+	}
+	main := b.Slots[slices.Index(galleryRoles[:], GalleryMain)].Input
+	if main != nil && main.SHA256 == photo.Input.SHA256 {
+		return GalleryBasis{}, false
+	}
+	b.Slots = slices.Clone(b.Slots)
+	b.Slots[i].Input, b.Slots[i].ConfirmedDetail = &photo.Input, true
+	b.DetailOriginals = nil
+	return b, true
+}
+
+func (b GalleryBasis) DetailChoices() []GalleryDetailChoice {
+	var out []GalleryDetailChoice
+	for _, photo := range b.DetailOriginals {
+		if chosen, ok := b.withDetail(photo); ok {
+			out = append(out, GalleryDetailChoice{Digest: chosen.Digest(), Image: photo.Image, Number: photo.Number})
+		}
+	}
+	return out
+}
+
+// For a later edit, use the original consciously picked close-up only if
+// it is still eligible. Old archives retain their exact bytes regardless.
+func (b GalleryBasis) KeepReviewedDetail(record GalleryRecord) GalleryBasis {
+	if record.State != GalleryReady || record.StoryboardApproval == nil || !sameGalleryProduct(record.Source, b.Source) ||
+		record.StoryboardApproval.Identity != b.StoryboardIdentity || len(record.Basis.Slots) != len(galleryRoles) {
+		return b
+	}
+	saved := record.Basis.Slots[slices.Index(galleryRoles[:], GalleryDetail)]
+	if !saved.ConfirmedDetail || saved.Input == nil {
+		return b
+	}
+	for _, photo := range b.DetailOriginals {
+		if saved.Input.OriginalID == photo.Input.OriginalID && saved.Input.SHA256 == photo.Input.SHA256 {
+			if chosen, ok := b.withDetail(photo); ok {
+				return chosen
+			}
+		}
+	}
+	return b
+}
+
+// All preview, confirmation and pre-dispatch checks resolve the same
+// current whitelist. The request cannot supply a URL, candidate, crop or SKU.
+func (d GalleryDelivery) reviewBasis(ctx context.Context, scope GalleryScope, digest string) (GalleryBasis, error) {
+	b, err := d.Basis(ctx, scope)
+	if err != nil {
+		return GalleryBasis{}, err
+	}
+	if b.Digest() == digest {
+		return b, nil
+	}
+	retiredOutline := digest != "" && b.OutlineV1Digest() == digest
+	for _, photo := range b.DetailOriginals {
+		if chosen, ok := b.withDetail(photo); ok {
+			if chosen.Digest() == digest {
+				return chosen, nil
+			}
+			retiredOutline = retiredOutline || digest != "" && chosen.OutlineV1Digest() == digest
+		}
+	}
+	if retiredOutline {
+		return GalleryBasis{}, ErrGalleryRendererChanged
+	}
+	return GalleryBasis{}, ErrGalleryChanged
+}
+
 // ConfirmStoryboard is only for the displayed frozen storyboard and requires
 // explicit acceptance of every absent role. A caller cannot use this command
 // to suppress a currently available file, invent one, or migrate a v1 pack.

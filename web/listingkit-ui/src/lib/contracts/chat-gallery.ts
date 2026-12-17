@@ -1,9 +1,20 @@
 import { z } from "zod";
+import {mediaImageSchema} from "./product-collection";
 
 export const galleryRoles = ["main", "scene", "benefits", "detail", "specifications"] as const;
 export const galleryRole = z.enum(galleryRoles);
 export type GalleryRole = z.infer<typeof galleryRole>;
 export const galleryDigest = z.string().regex(/^[a-f0-9]{64}$/);
+// PNG from the delivery renderer is always square; the fitted photo frame is
+// calculated from the authorized source on the server, not from CSS.
+export const galleryCanvasSide = 1024;
+export const galleryPhotoFrameHeader = "X-Chat-Gallery-Photo-Frame";
+export const galleryPhotoFrame = z.string().regex(/^\d{1,4},\d{1,4},\d{1,4},\d{1,4}$/)
+  .transform(value=>{
+    const [x,y,width,height]=value.split(",").map(Number);
+    return {x,y,width,height};
+  }).refine(({x,y,width,height})=>width>0&&height>0&&x+width<=galleryCanvasSide&&y+height<=galleryCanvasSide);
+export type GalleryPhotoFrame = z.infer<typeof galleryPhotoFrame>;
 export const galleryFileLimit = 3 * 1024 * 1024;
 export const galleryZipLimit = 5 * galleryFileLimit + 64 * 1024;
 const plain = (max:number) => z.string().max(max).regex(/^[ -~]*$/);
@@ -46,7 +57,7 @@ export {galleryFilename};
 const manifestEntry = z.strictObject({slot:galleryRole,sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryFileLimit)});
 const galleryReceipt = z.strictObject({
   ...parent,actionId:z.uuid(),revision:z.number().int().positive(),state:z.enum(["pending","ready","quota_rejected","source_changed","closed"]),
-  renderer:z.literal("shuomi-gallery-layout-en-v1"),fontDigest:galleryDigest,slots:reviewed,
+  renderer:z.enum(["shuomi-gallery-layout-en-v1","shuomi-gallery-layout-en-v2-outlined-callouts"]),fontDigest:galleryDigest,slots:reviewed,
   manifest:z.strictObject({sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryZipLimit),
     entries:z.array(manifestEntry).length(5).refine(entries=>entries.every((entry,i)=>entry.slot===galleryRoles[i]))}),
 });
@@ -63,13 +74,27 @@ export function galleryReceiptStoryboard(value?:GalleryReceipt) {
   return checked.success?checked.data:undefined;
 }
 const fact=z.strictObject({label:plain(24).min(1),value:plain(43).min(1)});
+const detailChoice=z.strictObject({digest:galleryDigest,image:mediaImageSchema.shape.url,number:z.int().min(1).max(40)});
 const galleryOverview=z.strictObject({
   basis:z.strictObject({digest:galleryDigest,storyboardIdentity:galleryDigest.optional(),slots:z.array(z.strictObject({
     role:galleryRole,available:z.boolean(),facts:z.array(fact).max(3).nullable(),
-  })).length(5).refine(fixedRoles)}).optional(),receipt:readableGalleryReceipt.optional(),
+  })).length(5).refine(fixedRoles),detailChoices:z.array(detailChoice).min(1).max(40).optional()})
+    .refine(b=>!b.detailChoices||Boolean(b.storyboardIdentity&&!b.slots[3].available&&
+      b.detailChoices.every(x=>x.digest!==b.digest)&&new Set(b.detailChoices.map(x=>x.digest)).size===b.detailChoices.length&&
+      new Set(b.detailChoices.map(x=>x.number)).size===b.detailChoices.length)).optional(),receipt:readableGalleryReceipt.optional(),
 }).refine(value=>Boolean(value.basis||value.receipt));
 export type GalleryOverview=z.infer<typeof galleryOverview>;
+const originBinding={actionId:z.uuid(),role:galleryRole,basisDigest:galleryDigest,revision:z.number().int().positive()};
+const originWithVersion={...originBinding,sourceVersion:z.string().regex(/^[1-9][0-9]{0,19}$/)};
+const galleryOrigin=z.discriminatedUnion("kind",[
+  z.strictObject({...originWithVersion,kind:z.literal("original")}),
+  z.strictObject({...originWithVersion,kind:z.literal("original_crop")}),
+  z.strictObject({...originWithVersion,kind:z.literal("generated_candidate"),attempt:z.number().int().positive()}),
+  z.strictObject({...originBinding,kind:z.literal("unavailable")}),
+]);
+export type GalleryOrigin=z.infer<typeof galleryOrigin>;
 export const galleryResponses = {
+  "chat-gallery-origin":galleryOrigin,
   "chat-gallery-overview":galleryOverview,"chat-gallery-status":readableGalleryReceipt,"chat-gallery-confirm":galleryReceipt,
   "chat-gallery-storyboard-confirm":storyboardReceipt,"chat-gallery-recover":readableGalleryReceipt,
   "chat-gallery-preview":z.never(),"chat-gallery-image":z.never(),"chat-gallery-zip":z.never(),

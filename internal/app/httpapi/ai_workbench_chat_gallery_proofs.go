@@ -269,7 +269,11 @@ func (g chatGalleryProofs) ResolveGallerySources(ctx context.Context, scope asse
 		}
 	}
 	if story := scene.Gallery.Storyboard; story != nil {
-		return galleryStoryboardBasis(src, story, own, candidates), nil
+		basis := galleryStoryboardBasis(src, story, own, candidates)
+		if !g.workbench.galleryStoryboardEnabled {
+			basis.DetailOriginals = nil
+		}
+		return basis, nil
 	}
 	basis := asset.GalleryBasis{Source: src}
 	for _, role := range asset.GalleryRoles() {
@@ -280,7 +284,7 @@ func (g chatGalleryProofs) ResolveGallerySources(ctx context.Context, scope asse
 				slot.Input = own[scene.Image]
 			}
 		} else {
-			purpose := map[asset.GalleryRole]string{asset.GalleryMain: "product_identity", asset.GalleryScene: "usage_scene", asset.GalleryBenefit: "key_benefits", asset.GalleryDetail: "detail_closeup"}[role]
+			purpose := galleryPurposeForRole(role)
 			for _, shot := range scene.Gallery.Shots {
 				if shot.Purpose != purpose {
 					continue
@@ -325,6 +329,20 @@ func confirmedGalleryFacts(p catalog.ProductSnapshot) []asset.GalleryFact {
 }
 
 func (g chatGalleryProofs) readGalleryCandidates(ctx context.Context, scope asset.GalleryScope, scene *savedScene, selection asset.SourceSelection) (map[string]*asset.GalleryInput, error) {
+	admit := func(ctx context.Context, source asset.SourceSelection, bind asset.ImageSetResultBinding, choice asset.ImageSetChoice) error {
+		return g.materials.RunAdmission(ctx, source, asset.ImageSetCommand{Source: asset.SourceSelectionRequest{ContextKind: source.ContextKind, ItemID: source.ItemID,
+			OriginalPublicationID: source.OriginalPublicationID, OriginalSnapshotVersion: source.OriginalSnapshotVersion, EffectiveCatalogVersion: source.EffectiveCatalogVersion, TargetPlatform: "product"},
+			ApprovingResult: bind, Choices: []asset.ImageSetChoice{choice}})
+	}
+	return g.readBoundGalleryCandidates(ctx, scope, scene, selection, "", admit)
+}
+
+type galleryCandidateAdmission func(context.Context, asset.SourceSelection, asset.ImageSetResultBinding, asset.ImageSetChoice) error
+
+// Share the original first/remaining lineage and exact candidate reader.
+// Selection uses an additional write admission; read-only source evidence
+// neither needs it nor inspects unrelated candidates.
+func (g chatGalleryProofs) readBoundGalleryCandidates(ctx context.Context, scope asset.GalleryScope, scene *savedScene, selection asset.SourceSelection, onlySlot string, admit galleryCandidateAdmission) (map[string]*asset.GalleryInput, error) {
 	results := map[string]*asset.GalleryInput{}
 	var first imageagent.RunProjection
 	action := []string{scene.ConfirmKey, scene.Gallery.RemainingAction}
@@ -376,13 +394,16 @@ func (g chatGalleryProofs) readGalleryCandidates(ctx context.Context, scope asse
 				!slices.Equal(s.Slot.SourceAssetIDs, []string{shot.OriginalID}) {
 				return nil, asset.ErrGalleryChanged
 			}
+			if onlySlot != "" && s.Slot.ID != onlySlot {
+				continue
+			}
 			c := asset.GalleryCandidate{RunID: p.Run.ID, SlotID: s.Slot.ID, PlanRevision: p.Plan.Revision, Attempt: s.Attempt, AssetID: s.Candidates[0].AssetID, ResultDigest: p.ResultDigest}
 			bind := asset.ImageSetResultBinding{RunID: c.RunID, PlanRevision: c.PlanRevision, ResultDigest: c.ResultDigest}
 			choice := galleryChoice(c)
-			if err = g.materials.RunAdmission(ctx, selection, asset.ImageSetCommand{Source: asset.SourceSelectionRequest{ContextKind: selection.ContextKind, ItemID: selection.ItemID,
-				OriginalPublicationID: selection.OriginalPublicationID, OriginalSnapshotVersion: selection.OriginalSnapshotVersion, EffectiveCatalogVersion: selection.EffectiveCatalogVersion, TargetPlatform: "product"},
-				ApprovingResult: bind, Choices: []asset.ImageSetChoice{choice}}); err != nil {
-				return nil, err
+			if admit != nil {
+				if err = admit(ctx, selection, bind, choice); err != nil {
+					return nil, err
+				}
 			}
 			verified, err := g.materials.Candidates.ReadImageSetCandidate(ctx, selection, bind, choice)
 			if err != nil {
@@ -393,6 +414,9 @@ func (g chatGalleryProofs) readGalleryCandidates(ctx context.Context, scope asse
 				return nil, asset.ErrGalleryChanged
 			}
 			results[shot.TaskID] = &asset.GalleryInput{OriginalID: shot.OriginalID, SHA256: result.GenerationEvidence.ArtifactHash, Candidate: &c}
+			if onlySlot != "" {
+				return results, nil
+			}
 		}
 	}
 	return results, nil

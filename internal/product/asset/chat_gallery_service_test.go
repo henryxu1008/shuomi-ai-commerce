@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"slices"
 	"testing"
 
@@ -177,6 +181,14 @@ func TestGalleryConfirmEditOnlyOneVersionAndDownloadFrozenBytes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, GalleryReady, old.State)
 	require.Equal(t, 1, f.puts)
+	unchangedReads := f.readers
+	reused, err := d.Preview(ctx, f.b.Source.Scope, GalleryPreviewRequest{
+		BasisDigest: f.b.Digest(), ParentActionID: old.ActionID, Edit: first.Slots[2].GallerySlotEdit,
+	})
+	require.NoError(t, err)
+	require.True(t, reused.PhotoFrame.Empty(), "do not give old PNGs a guessed photo frame")
+	require.Equal(t, unchangedReads, f.readers)
+	require.Equal(t, old.Manifest.Entries[2].Digest, reused.File.Digest)
 	second := galleryReview(t, ctx, f, d, old.ActionID, "Warmth you can see")
 	priorReads := f.readers
 	now, err := d.Confirm(ctx, f.b.Source.Scope, second)
@@ -336,4 +348,45 @@ func TestGalleryReadPermissionCannotRecoverOrSettleAnOriginalKey(t *testing.T) {
 	require.NoError(t, err, "the authorized status read is independent")
 	_, _, err = d.Download(ctx, f.b.Source.Scope, ready.ActionID, []GalleryRole{GalleryMain}, true)
 	require.NoError(t, err, "readable approved history remains independent")
+}
+
+func TestGalleryPreviewReportsTheRenderedBenefitPhotoFrame(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		w, h int
+		crop *DeliveryEdit
+		want image.Rectangle
+	}{
+		{"landscape", 1536, 1024, nil, image.Rect(42, 302, 982, 928)},
+		{"portrait", 1024, 1536, nil, image.Rect(268, 250, 755, 981)},
+		{"verified crop", 1536, 1024, &DeliveryEdit{Operation: DeliveryCrop, X: 256, Side: 1024}, image.Rect(146, 250, 877, 981)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, f, d := galleryFixture(t)
+			blank := image.NewNRGBA(image.Rect(0, 0, tc.w, tc.h))
+			draw.Draw(blank, blank.Bounds(), image.NewUniform(color.NRGBA{R: 150, G: 90, B: 40, A: 255}), image.Point{}, draw.Src)
+			var raw bytes.Buffer
+			require.NoError(t, png.Encode(&raw, blank))
+			f.raw = raw.Bytes()
+			for i := range f.b.Slots {
+				f.b.Slots[i].Input.SHA256 = deliveryHash(f.raw)
+			}
+			f.b.Slots[2].Input.Crop = tc.crop
+			edit := GallerySlotEdit{Role: GalleryBenefit, Copy: GalleryCopy{Lines: []GalleryCallout{{Text: "Closed toe", X: 320, Y: 284}, {Text: "Open heel", X: 783, Y: 500}}}}
+			p, err := d.Preview(ctx, f.b.Source.Scope, GalleryPreviewRequest{BasisDigest: f.b.Digest(), Edit: edit})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, p.PhotoFrame)
+			raster, err := png.Decode(bytes.NewReader(p.PNG))
+			require.NoError(t, err)
+			for _, line := range edit.Copy.Lines {
+				x, y := tc.want.Min.X+tc.want.Dx()*line.X/1000, tc.want.Min.Y+tc.want.Dy()*line.Y/1000
+				require.Equal(t, color.NRGBAModel.Convert(galleryInk), color.NRGBAModel.Convert(raster.At(x, y)), "arrow endpoint must agree with the reported photo frame")
+			}
+			edit = GallerySlotEdit{Role: GalleryScene}
+			p, err = d.Preview(ctx, f.b.Source.Scope, GalleryPreviewRequest{BasisDigest: f.b.Digest(), Edit: edit})
+			require.NoError(t, err)
+			require.True(t, p.PhotoFrame.Empty(), "other roles must not advertise an editable photo")
+			require.Zero(t, f.puts, "preview does not save a package")
+		})
+	}
 }

@@ -41,7 +41,7 @@ export function GalleryPlan({gallery,showOriginals=true}:{gallery:Gallery;showOr
    <p className="text-sm">按{families[gallery.storyboard.family]}编排。{missing.length?("建议确认后补 "+missing.length+" 张。"):"不需要生成新图。"}</p>
    <ul className="divide-y">{gallery.storyboard.slots.map(slot=><li key={slot.role} className="grid gap-1 py-2">
     <span className="font-medium">{storyboardRole[slot.role]} · {storyboardAction[slot.action]}</span>
-    {slot.action==="missing"&&<p className="text-muted-foreground">{slot.role==="specifications"?"补充并确认相关商品规格。":"需要能看清对应细节的商品原图。"}</p>}
+    {slot.action==="missing"&&<p className="text-muted-foreground">{slot.role==="specifications"?"补充并确认相关商品规格。":slot.role==="detail"?"套图里可以确认已保存的近拍，没有就先省略。":"需要能看清对应细节的商品原图。"}</p>}
     {showOriginals&&slot.action==="layout_facts"&&slot.facts?.length?<p className="text-muted-foreground">{slot.facts.map(f=>f.label+" "+f.value).join(" · ")}</p>:null}
    </li>)}</ul>
   </div>:missing.length?<div><p>建议补 {missing.length} 张 · {missing.map(s=>labels[s.purpose]).join("、")}</p>

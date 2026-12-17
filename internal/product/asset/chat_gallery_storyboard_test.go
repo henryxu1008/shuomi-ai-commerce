@@ -131,3 +131,56 @@ func TestGalleryStoryboardDoesNotAllowLegacyConfirmationEvenWhenFullyReady(t *te
 	require.Empty(t, actual.StoryboardApproval.Missing)
 	require.Len(t, actual.Manifest.Entries, 5)
 }
+
+func TestGalleryReviewRequiresExplicitCurrentDistinctDetail(t *testing.T) {
+	ctx, f, d := galleryFixture(t)
+	f.b.StoryboardIdentity = deliveryHash([]byte("photo selection workflow"))
+	f.b.StoryboardDigest = deliveryHash([]byte("frozen product v1"))
+	i := slices.Index(GalleryRoles(), GalleryDetail)
+	f.b.Slots[i].Input = nil
+	main := *f.b.Slots[0].Input
+	duplicate := main
+	duplicate.OriginalID = uuid.NewString()
+	separate := GalleryInput{OriginalID: uuid.NewString(), SHA256: deliveryHash([]byte("different photo bytes"))}
+	f.b.DetailOriginals = []GalleryDetailOriginal{
+		{Input: duplicate, Image: "https://gallery.invalid/different-address-same-bytes.png", Number: 2},
+		{Input: separate, Image: "https://gallery.invalid/separate.png", Number: 3},
+	}
+	basis, err := d.Basis(ctx, f.b.Source.Scope)
+	require.NoError(t, err)
+	require.NotContains(t, basis.availableGalleryRoles(), GalleryDetail)
+	options := basis.DetailChoices()
+	require.Len(t, options, 1)
+	require.Equal(t, 3, options[0].Number)
+	require.NotEqual(t, basis.Digest(), options[0].Digest)
+	selected, err := d.reviewBasis(ctx, f.b.Source.Scope, options[0].Digest)
+	require.NoError(t, err)
+	require.Contains(t, selected.availableGalleryRoles(), GalleryDetail)
+	require.Equal(t, separate, *selected.Slots[i].Input)
+	require.True(t, selected.Slots[i].ConfirmedDetail)
+	require.Nil(t, basis.Slots[i].Input, "selecting must not change the base or pick a photo for another request")
+	saved := GalleryRecord{Source: f.b.Source, Basis: selected, GalleryReceipt: GalleryReceipt{
+		State: GalleryReady, StoryboardApproval: &GalleryStoryboardApproval{Identity: f.b.StoryboardIdentity},
+	}}
+	require.Equal(t, selected.Digest(), basis.KeepReviewedDetail(saved).Digest())
+	changed := basis
+	changed.Source.Version++
+	require.Empty(t, changed.KeepReviewedDetail(saved).Slots[i].Input)
+	old := saved
+	old.Basis.Slots = slices.Clone(saved.Basis.Slots)
+	old.Basis.Slots[i].ConfirmedDetail = false
+	require.Empty(t, basis.KeepReviewedDetail(old).Slots[i].Input, "historical detail is not retroactively claimed to be an explicit choice")
+
+	_, err = d.reviewBasis(ctx, f.b.Source.Scope, deliveryHash([]byte("unlisted digest")))
+	require.ErrorIs(t, err, ErrGalleryChanged)
+	main.SHA256 = separate.SHA256
+	main.Candidate = &GalleryCandidate{RunID: uuid.NewString(), PlanRevision: 1, SlotID: "product_identity", Attempt: 1,
+		AssetID: "approved-generated-main", ResultDigest: deliveryHash([]byte("accepted candidate result"))}
+	f.b.Slots[0].Input = &main
+	require.Empty(t, f.b.KeepReviewedDetail(saved).Slots[i].Input)
+	_, err = d.reviewBasis(ctx, f.b.Source.Scope, options[0].Digest)
+	require.ErrorIs(t, err, ErrGalleryChanged, "an old option cannot escape current main-image hash validation")
+	f.revoke = true
+	_, err = d.reviewBasis(ctx, f.b.Source.Scope, options[0].Digest)
+	require.ErrorIs(t, err, ErrSourceApprovalForbidden)
+}

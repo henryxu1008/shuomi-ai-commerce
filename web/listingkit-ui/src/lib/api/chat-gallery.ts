@@ -1,5 +1,5 @@
 import { AIWorkbenchError, requestAIWorkbench, type AIScope } from "./ai-workbench";
-import { galleryDigest, galleryFileLimit, galleryZipLimit, type GallerySave, type GalleryCopy, type GalleryRole } from "@/lib/contracts/chat-gallery";
+import { galleryDigest, galleryFileLimit, galleryPhotoFrame, galleryPhotoFrameHeader, galleryZipLimit, type GallerySave, type GalleryCopy, type GalleryRole } from "@/lib/contracts/chat-gallery";
 import { readBoundedStrictJSON } from "./strict-json-response";
 
 export type GalleryBinding={scope:AIScope;member:string;conversation:string;message:string};
@@ -9,6 +9,9 @@ function args(target:GalleryBinding,signal:AbortSignal) {
 }
 export function readGallery(target:GalleryBinding,signal:AbortSignal) {
   return requestAIWorkbench({route:"chat-gallery-overview",method:"GET",path:path(target),...args(target,signal)});
+}
+export function readGalleryOrigin(target:GalleryBinding,actionId:string,role:GalleryRole,signal:AbortSignal) {
+  return requestAIWorkbench({route:"chat-gallery-origin",method:"GET",path:path(target)+"/actions/"+actionId+"/origin/"+role,...args(target,signal)});
 }
 export function readGalleryAction(target:GalleryBinding,actionId:string,signal:AbortSignal) {
   return requestAIWorkbench({route:"chat-gallery-status",method:"GET",path:path(target)+"/actions/"+actionId,...args(target,signal)});
@@ -65,7 +68,8 @@ async function file(target:GalleryBinding,end:string,signal:AbortSignal,archive:
   if(offset!==length)throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
   const computed=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",data)),x=>x.toString(16).padStart(2,"0")).join("");
   if(data.byteLength!==length||computed!==supplied.data)throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
-  return {blob:new Blob([data],{type:mime}),sha256:computed,preview:token.success?token.data:undefined};
+  return {blob:new Blob([data],{type:mime}),sha256:computed,preview:token.success?token.data:undefined,
+    photoFrame:body?galleryPhotoFrame.safeParse(response.headers.get(galleryPhotoFrameHeader)).data:undefined};
 }
 export function previewGallery(target:GalleryBinding,basisDigest:string,parentActionId:string|undefined,
   role:GalleryRole,copy:GalleryCopy,signal:AbortSignal) {
