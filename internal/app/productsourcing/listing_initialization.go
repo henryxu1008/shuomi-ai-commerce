@@ -40,19 +40,24 @@ func listingFeatureNewTables() []string {
 
 // EnableListing is an explicit owner operation on the confirmed nonempty
 // collections/completion installation. It never migrates or repairs that base.
-func EnableListing(ctx context.Context, manifest, confirmedDatabase string, adoptedSheinDraftsOnly ...bool) error {
-	if len(adoptedSheinDraftsOnly) > 0 && adoptedSheinDraftsOnly[0] {
+func EnableListing(ctx context.Context, manifest, confirmedDatabase string, featureOnly ...bool) error {
+	refused := errors.New("supply chain initialization refused; require a private current owner manifest and exact nonempty Product database confirmation")
+	if len(featureOnly) > 2 || len(featureOnly) == 2 && featureOnly[0] && featureOnly[1] {
+		return refused
+	}
+	if len(featureOnly) > 0 && featureOnly[0] {
 		return enableAdoptedSheinDrafts(ctx, manifest, confirmedDatabase)
 	}
-
-	refused := errors.New("supply chain initialization refused; require a private current owner manifest and exact nonempty Product database confirmation")
+	walmartOnly := len(featureOnly) == 2 && featureOnly[1]
 	if ctx == nil {
 		return refused
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cfg, err := readAcquisitionInitManifest(manifest, confirmedDatabase, refused)
-	if err != nil || cfg.OfflineRecords || !cfg.Collections || !cfg.CompletionDrafts || !cfg.SupplyChain || cfg.POD {
+	if err != nil || !cfg.Collections || !cfg.SupplyChain ||
+		walmartOnly && !cfg.WalmartReuseDrafts ||
+		!walmartOnly && (cfg.OfflineRecords || !cfg.CompletionDrafts || cfg.POD) {
 		return refused
 	}
 	d := cfg.Database
@@ -61,6 +66,9 @@ func EnableListing(ctx context.Context, manifest, confirmedDatabase string, adop
 		return refused
 	}
 	defer platformdatabase.Close(db)
+	if walmartOnly {
+		return enableWalmartReuseDrafts(ctx, db, cfg, refused)
+	}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':source-acquisition-init',0))").Error != nil || verifyListingTableOwner(tx, listingFeatureBaseTables) != nil || prepstore.VerifySourcePageIndex(ctx, tx) != nil {
 			return refused

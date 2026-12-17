@@ -2,34 +2,15 @@ package productsourcing
 
 import (
 	"context"
-	"errors"
-	"time"
 
 	copydraftstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/copydraft"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
 	"gorm.io/gorm"
 )
 
-// EnableWalmartReuseDrafts is an explicit maintenance operation on a
-// designated Product DB; the application never performs DDL or changes ACLs.
-func EnableWalmartReuseDrafts(ctx context.Context, manifest, confirmedDatabase string) error {
-	refused := errors.New("Walmart draft storage initialization refused; require the exact current Product owner manifest and database confirmation")
-	if ctx == nil {
-		return refused
-	}
-	cfg, err := readAcquisitionInitManifest(manifest, confirmedDatabase, refused)
-	if err != nil || !cfg.Collections || !cfg.SupplyChain || !cfg.WalmartReuseDrafts {
-		return refused
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	d := cfg.Database
-	db, err := platformdatabase.OpenExistingWritableContext(ctx, &platformdatabase.Config{Host: d.Host, Port: d.Port, User: d.User, Password: d.Password, Database: d.Database, MaxConnections: 2, MaxIdleConnections: 2, ConnectionMaxLifetime: time.Minute})
-	if err != nil {
-		return refused
-	}
-	defer platformdatabase.Close(db)
+// Only the existing explicit Listing owner maintenance connection may call
+// this installer. Application startup only verifies the schema.
+func enableWalmartReuseDrafts(ctx context.Context, db *gorm.DB, cfg acquisitionInitManifest, refused error) error {
 	cap := acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true, WalmartReuseDrafts: true,
 		AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, CompletionDrafts: cfg.CompletionDrafts, AcquisitionPlans: cfg.AcquisitionPlans,
 		OfflineRecords: cfg.OfflineRecords, SupplyMarket: cfg.SupplyMarket, POD: cfg.POD, ImageSets: cfg.ImageSets, GoogleMerchant: cfg.GoogleMerchant, ShopifyChannelTrial: cfg.ShopifyChannelTrial}

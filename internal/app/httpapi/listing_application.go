@@ -6,6 +6,7 @@ import (
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
+	copydraftstore "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listingrecordstore"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
@@ -13,7 +14,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	completionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/completiondraft"
-	copydraftstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/copydraft"
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
@@ -346,7 +346,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		reuse := &listingapp.ShopifyReuseService{Authorization: auth, Items: collections, Index: official, Upload: uploader, Products: shopifyProducts}
 		app.ShopifyReuse = reuse
 		if d.walmartReuseDrafts {
-			drafts, err := copydraftstore.NewRepository(ctx, productDB)
+			drafts, err := copydraftstore.NewCopyDraftRepository(ctx, productDB)
 			if err != nil {
 				return empty, err
 			}

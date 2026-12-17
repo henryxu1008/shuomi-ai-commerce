@@ -63,12 +63,8 @@ func main() {
 			err = productsourcing.EnableSHEINUSTrialLedger(ctx, *manifest, *featureDatabase)
 		} else if *delivery || *shopifyChannel {
 			shopifyInstalled, err = productsourcing.PrepareShopifyChannelTrial(ctx, *manifest, *featureDatabase, *delivery)
-		} else if *supply {
-			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase)
-		} else if *walmartDrafts {
-			err = productsourcing.EnableWalmartReuseDrafts(ctx, *manifest, *featureDatabase)
-		} else if *adoptedDrafts {
-			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase, true)
+		} else if *supply || *walmartDrafts || *adoptedDrafts {
+			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase, *adoptedDrafts, *walmartDrafts)
 		} else if *completion {
 			err = productsourcing.EnableCompletionDrafts(ctx, *manifest, *featureDatabase)
 		} else {

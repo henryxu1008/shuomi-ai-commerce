@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	copydraftadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listingrecordstore"
 	copydraftstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/copydraft"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
@@ -22,7 +23,7 @@ func testCopyDraftPostgres(t *testing.T, ctx context.Context, db *gorm.DB, saved
 	t.Helper()
 	require.NoError(t, copydraftstore.InstallSchema(db))
 	require.NoError(t, copydraftstore.InstallSchema(db), "an opted-in schema install is repeatable")
-	repo, err := copydraftstore.NewRepository(ctx, db)
+	repo, err := copydraftadapter.NewCopyDraftRepository(ctx, db)
 	require.NoError(t, err)
 	sc := r.Owner
 	item := collection.Item{ID: saved.Source.CollectionItemID, Source: saved.Source.Source, Revision: saved.Source.CollectionRevision}
