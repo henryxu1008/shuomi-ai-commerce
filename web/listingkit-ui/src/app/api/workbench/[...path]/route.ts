@@ -37,7 +37,7 @@ type WorkbenchDispatchState = {
   sourceRequest: boolean;
   sourceMutation: boolean;
   acquisitionRequest: boolean;
-  endStream?:()=>void;
+  endStream?: (abortUpstream: boolean) => void;
 };
 type WorkbenchRouteContext = {
   params: Promise<{ path: string[] }>;
@@ -173,7 +173,10 @@ async function handleWorkbenchRequest(
     controller.signal.removeEventListener("abort", resolveAbort);
     controller.signal.removeEventListener("abort", cleanup);
   };
-  dispatchState.endStream = cleanup;
+  dispatchState.endStream = (abortUpstream) => {
+    cleanup();
+    if (abortUpstream) abort();
+  };
   controller.signal.addEventListener("abort",cleanup,{once:true});
   let streaming=false;
   try {

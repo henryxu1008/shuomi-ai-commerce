@@ -1301,16 +1301,17 @@ function plainStreamAuth(){
   authState.session={accessToken:"fixture"};authState.token="fixture";authState.identity={userId:"user-a"};
   vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
 }
-function plainStreamStub(){
+function plainStreamStub(pull?:()=>void){
   let writer!:ReadableStreamDefaultController<Uint8Array>;
   const onCancel=vi.fn();
-  const body=new ReadableStream<Uint8Array>({start(controller){writer=controller},cancel:onCancel});
+  const body=new ReadableStream<Uint8Array>({start(controller){writer=controller},pull,cancel:onCancel},{highWaterMark:0});
   const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(body,{headers:{"Content-Type":"text/event-stream","X-Private-Provider":"private-metadata"}}));
   vi.stubGlobal("fetch",fetcher);
-  return {fetcher,writer,onCancel};
+  return {fetcher,writer,onCancel,body};
 }
 
 it("streams only authorized plain reply frames while the same POST is still running",async()=>{
+  vi.useFakeTimers();
   plainStreamAuth();
   const {fetcher,writer}=plainStreamStub();
   const provided=await call(POST,plainStreamRequest(),plainStreamPath);
@@ -1333,7 +1334,66 @@ it("streams only authorized plain reply frames while the same POST is still runn
   writer.close();
   expect(new TextDecoder().decode((await client.read()).value)).toContain("event: committed");
   expect((await client.read()).done).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(false);
   expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each(["downstream cancellation", "request abort", "deadline"])(
+  "releases the ordinary preview before first read on %s",async(method)=>{
+    vi.useFakeTimers();
+    plainStreamAuth();
+    const request=new AbortController();
+    const pull=vi.fn();
+    const {fetcher,onCancel}=plainStreamStub(pull);
+    const response=await call(POST,plainStreamRequest({signal:request.signal}),plainStreamPath);
+    expect(response.headers.get("Content-Type")).toContain("text/event-stream");
+    const upstream=fetcher.mock.calls[0][1]?.signal;
+    expect(upstream?.aborted).toBe(false);
+    expect(vi.getTimerCount()).toBe(1);
+
+    if(method==="downstream cancellation")await response.body!.cancel();
+    if(method==="request abort")request.abort();
+    if(method==="deadline")await vi.advanceTimersByTimeAsync(125000);
+
+    expect(pull).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(upstream?.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(fetcher).toHaveBeenCalledOnce();
+  },
+);
+
+it("releases the ordinary preview during a pending downstream read",async()=>{
+  vi.useFakeTimers();
+  plainStreamAuth();
+  const request=new AbortController();
+  let pulling=()=>{};
+  const reachedUpstream=new Promise<void>(resolve=>{pulling=resolve;});
+  const {fetcher,onCancel,body}=plainStreamStub(pulling);
+  // A transport need not finish asynchronous teardown before we release the read.
+  onCancel.mockImplementation(()=>new Promise<void>(()=>{}));
+  const response=await call(POST,plainStreamRequest({signal:request.signal}),plainStreamPath);
+  const client=response.body!.getReader();
+  const waiting=client.read();
+  await reachedUpstream;
+  const upstream=fetcher.mock.calls[0][1]?.signal;
+  expect(upstream?.aborted).toBe(false);
+  let stopped=false;
+  const cancelled=client.cancel().then(()=>{stopped=true;});
+  try{
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(upstream?.aborted).toBe(true);
+    expect(stopped).toBe(true);
+    expect(body.locked).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(fetcher).toHaveBeenCalledOnce();
+    await expect(waiting).resolves.toEqual({done:true,value:undefined});
+    await cancelled;
+  }finally{
+    request.abort();
+  }
 });
 
 it("keeps abort and request timeout active after stream headers, never issuing another POST",async()=>{

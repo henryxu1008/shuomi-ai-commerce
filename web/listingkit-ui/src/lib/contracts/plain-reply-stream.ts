@@ -81,20 +81,48 @@ export async function* readPlainReplyEvents(source:ReadableStream<Uint8Array>, s
   }
 }
 
-export function validatePlainReplyStream(source:ReadableStream<Uint8Array>, signal:AbortSignal|undefined, finish:()=>void) {
-  const frames=readPlainReplyEvents(source,signal);
+export function validatePlainReplyStream(source:ReadableStream<Uint8Array>, signal:AbortSignal|undefined, finish:(abortUpstream:boolean)=>void) {
+  const observer=new AbortController();
+  const frames=readPlainReplyEvents(source,observer.signal);
   const encoder=new TextEncoder();
+  let started=false, cancelled=false, finished=false;
+  function end(abortUpstream=false){
+    if(finished)return;
+    finished=true;
+    signal?.removeEventListener("abort",onAbort);
+    finish(abortUpstream);
+  }
+  function stop(abortUpstream:boolean){
+    if(finished)return;
+    // Returning an async iterator does not interrupt its pending read.
+    observer.abort();
+    // Before the first pull, the iterator has not acquired a reader yet.
+    if(!started)void source.cancel().catch(()=>undefined);
+    void frames.return(undefined).catch(()=>undefined);
+    end(abortUpstream);
+  }
+  const onAbort=()=>stop(false);
+  signal?.addEventListener("abort",onAbort,{once:true});
+  if(signal?.aborted)onAbort();
+
   return new ReadableStream<Uint8Array>({
     async pull(controller){
+      started=true;
       try{
         const next=await frames.next();
-        if(next.done){controller.close();finish();return;}
+        if(cancelled)return;
+        observer.signal.throwIfAborted();
+        if(next.done){controller.close();end();return;}
         const {event,data}=next.value;
         controller.enqueue(encoder.encode("event: "+event+"\ndata: "+JSON.stringify(data)+"\n\n"));
-      }catch(error){controller.error(error);finish();}
+      }catch(error){
+        if(!cancelled)controller.error(error);
+        end();
+      }
     },
-    async cancel(){
-      try{await frames.return(undefined)}finally{finish()}
+    cancel(){
+      cancelled=true;
+      stop(true);
     },
   },{highWaterMark:0});
 }

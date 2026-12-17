@@ -1280,7 +1280,7 @@ export async function buildWorkbenchBrowserResponse(
     sourceMutation?: boolean;
     requestId?: string;
     signal?: AbortSignal;
-    plainStreamEnd?: () => void;
+    plainStreamEnd?: (abortUpstream: boolean) => void;
   } = {},
 ) {
   if (isPlainReplyEventStream(upstream)) {
