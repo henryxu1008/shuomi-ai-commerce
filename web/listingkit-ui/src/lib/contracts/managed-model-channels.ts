@@ -1,7 +1,7 @@
 import {providerOperations} from "./channel-credentials";
 import {z} from "zod";
 import {routeFact} from "./model-route-pricing";
-import {beijingBailianBase,beijingWorkspace,enterpriseBailianCatalogTemplate,enterpriseBailianConnection,enterpriseBailianModelID} from "./enterprise-bailian-catalog";
+import {beijingWorkspace,enterpriseBailianCatalogTemplate,enterpriseBailianConnection,enterpriseBailianModelID} from "./enterprise-bailian-catalog";
 import {channelAPIKey,channelBaseUrl,channelName,channelRegistration,channelTemplate,managedConnection,modelQueryTargets} from "./channel-credentials";
 
 const connectionID=z.string().regex(/^uc-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);

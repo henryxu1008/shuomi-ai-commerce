@@ -56,7 +56,7 @@ func (f enterpriseFixtureTransport) RoundTrip(r *http.Request) (*http.Response, 
 func TestEnterpriseBailianNativeCatalogUsesOwnKeyAndDraftOnly(t *testing.T) {
 	ctx := t.Context()
 	const orgA, orgB, actor, memberA, memberB, project = "org-a", "org-b", "fixture-operator", "member-org-a", "member-org-b", "fixture-project"
-	const hostA = "enterprise-alpha.cn-beijing.maas.aliyuncs.com"
+	const hostA = "llm-synthetic01.cn-beijing.maas.aliyuncs.com"
 	const fakeA = "synthetic-enterprise-key-A"
 	db, cfg := commercialPostgres(t)
 	require.NoError(t, installHTTPChannelFixture(db))
@@ -224,12 +224,14 @@ func TestEnterpriseBailianNativeCatalogUsesOwnKeyAndDraftOnly(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(raw), &envelope))
 		return envelope.Result
 	}
-	a := create(orgA, memberA, "enterprise-alpha", fakeA)
+	a := create(orgA, memberA, "llm-synthetic01", fakeA)
 	aid := a.Connection.ConnectionID
 	require.Equal(t, "https://"+hostA+"/api/v1", a.Connection.BaseURL)
-	bad, raw := send(orgA, "POST", "/create", uuid.NewString(), map[string]any{"expectedMemberId": memberA,
-		"input": map[string]any{"template": credential.EnterpriseBailianCatalog, "name": "Forged", "workspace": "enterprise-alpha.cn-singapore", "apiKey": fakeA}})
-	require.Equal(t, 400, bad, raw)
+	for _, invalid := range []string{"trial", "public", "dashscope", "unverified", "llm-synthetic01.cn-singapore"} {
+		bad, raw := send(orgA, "POST", "/create", uuid.NewString(), map[string]any{"expectedMemberId": memberA,
+			"input": map[string]any{"template": credential.EnterpriseBailianCatalog, "name": "Forged", "workspace": invalid, "apiKey": fakeA}})
+		require.Equal(t, 400, bad, raw)
+	}
 	meta, e := data.Metadata(ctx, orgA, aid)
 	require.NoError(t, e)
 	_, e = reader.store.Resolve(ctx, orgA, aid, meta.Reference)

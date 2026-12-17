@@ -174,9 +174,7 @@ func (q *ModelQuery) ListEnterpriseBailianDirectory(ctx context.Context, org, id
 
 func enterpriseBailianDirectoryURL(base string, page int) string {
 	// The address is canonical and derives only from the admitted account.
-	const suffix = ".cn-beijing.maas.aliyuncs.com/api/v1"
-	workspace, ok := strings.CutSuffix(strings.TrimPrefix(base, "https://"), suffix)
-	if !ok || base == "" || credential.EnterpriseBailianCatalogBase(workspace) != base || page < 1 || page > BailianDirectoryMaxPage {
+	if !credential.ValidEnterpriseBailianCatalogBase(base) || page < 1 || page > BailianDirectoryMaxPage {
 		return ""
 	}
 	return base + "/models?" + url.Values{"capabilities": {"TG"}, "page_no": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(bailianDirectoryPageSize)}}.Encode()

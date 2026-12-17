@@ -7,7 +7,7 @@ import {Card} from "@/components/ui/card";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {channelTemplate,openAIQueryModel,type ManagedConnection} from "@/lib/contracts/channel-credentials";
 import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,enterpriseBailianDraftInput,enterpriseBailianDraftReceipt,grsaiChinaImageURL,managedChannelPath,managedChannelPending,managedChannels,renameChannel,renameChannelReceipt,type ManagedChannelPending,type ManagedChannelReceipt} from "@/lib/contracts/managed-model-channels";
-import {beijingBailianBase,enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
+import {beijingBailianBase,beijingWorkspace,enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
 import {EnterpriseBailianDraftEditor} from "./enterprise-bailian-draft-editor";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
@@ -214,8 +214,13 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
     event.preventDefault();
     const data=new FormData(event.currentTarget),name=String(data.get("name")??"").trim();
     if(dialog.action==="name"){save("name",{name,expectedRevision:dialog.channel?.registration?.revision},dialog.channel?.connectionId);return;}
+    const workspace=String(data.get("workspace")??"").trim()||undefined;
+    if(template===enterpriseBailianCatalogTemplate&&!beijingWorkspace.safeParse(workspace).success){
+     setFormError("请从百炼控制台复制以 llm- 开头的北京业务空间 ID，不要填写试用域名或网址。");
+     return;
+    }
     save("create",{name,template,baseUrl:String(data.get("baseUrl")??"").trim()||undefined,
-     workspace:String(data.get("workspace")??"").trim()||undefined,account:String(data.get("account")??"").trim()||undefined,apiKey:keyInput.current?.value??""});
+     workspace,account:String(data.get("account")??"").trim()||undefined,apiKey:keyInput.current?.value??""});
    }}>
     <label className={styles.field}>渠道名称<input name="name" required maxLength={128} defaultValue={dialog.channel?.registration?.name}/></label>
     {dialog.action!=="name"&&<>
@@ -225,7 +230,8 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
        value==="openai-mini-v1"||value==="grsai-product-image-v1"&&query.data?.grsaiImageRegistration||
        value==="toapis-product-image-v1"&&query.data?.toapisImageRegistration||
        value===enterpriseBailianCatalogTemplate&&query.data?.bailianAccountAvailable)).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
-     {dialog.action==="create"&&<CommonModelProviders chooseOpenAI={()=>setTemplate("openai-mini-v1")}/>}
+     {dialog.action==="create"&&<CommonModelProviders chooseOpenAI={()=>setTemplate("openai-mini-v1")}
+      chooseBailian={query.data?.bailianAccountAvailable?()=>setTemplate(enterpriseBailianCatalogTemplate):undefined}/>}
      {template===enterpriseBailianCatalogTemplate?<label className={styles.field}>北京业务空间 ID<input name="workspace" required maxLength={63} spellCheck={false}/></label>:template==="openai-compatible-mini-v1"?<label className={styles.field}>服务基础地址<input name="baseUrl" type="url" required maxLength={2048} placeholder="https://models.example.com/v1"/></label>:template==="grsai-product-image-v1"?<label className={styles.field}>GRSai 服务节点<select name="baseUrl" defaultValue=""><option value="">全球 · grsaiapi.com</option><option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option></select></label>:<p>服务地址 {template==="toapis-product-image-v1"?"https://api.toapis.cn":"https://api.openai.com/v1"}</p>}
      {template!==enterpriseBailianCatalogTemplate&&<label className={styles.field}>账号备注（选填）<input name="account" maxLength={128}/></label>}
      <label className={styles.field}>服务密钥<input key={template} ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>
