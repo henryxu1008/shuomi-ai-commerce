@@ -3,6 +3,7 @@ import { isAcquisitionUUID } from "./product-acquisition";
 
 export const modelServicesPath = "/workbench/account/organization/model-route-pricing";
 export const platformModelServicesPath = "/workbench/account/organization/platform-models";
+export const platformChatFeaturesPath = platformModelServicesPath + "?section=chat-features";
 export const platformModelPricesPath = platformModelServicesPath + "?section=prices";
 export const platformProductImagesPath = platformModelServicesPath + "?setup=product-images";
 export const platformMultimodalModelsPath = platformModelServicesPath + "?section=multimodal";
