@@ -325,3 +325,37 @@ test('#36 init opt-in fails closed and retained rehearsals do not reseed', () =>
     rmSync(dir,{force:true,recursive:true});
   }
 });
+
+test('the local AI trial grant tool is opt-in and cannot leak into the default API build', () => {
+  const source = readFileSync(path.join(repo, 'deployments/docker/Dockerfile.product-listing-api'), 'utf8');
+  const raw = [...source.matchAll(/^FROM\s+(\S+)(?:\s+AS\s+(\S+))?\s*$/gmi)];
+  const stages = new Map(raw.map(([line, base, alias], index) => [
+    alias ?? 'runtime',
+    {base, body: source.slice(raw[index].index + line.length, raw[index + 1]?.index)},
+  ]));
+  const closure = name => {
+    const found = new Set();
+    const visit = stage => {
+      if (found.has(stage) || !stages.has(stage)) return;
+      found.add(stage);
+      const {base, body} = stages.get(stage);
+      visit(base);
+      for (const [, origin] of body.matchAll(/--from=(\S+)/g)) visit(origin);
+    };
+    visit(name);
+    return found;
+  };
+  assert.equal(raw.at(-1)[1], '${API_RUNTIME_BASE_IMAGE}');
+  const tool = 'local-ai-trial-grant';
+  const toolBuilder = tool + '-builder';
+  assert.deepEqual([...closure('runtime')], ['runtime', 'builder', 'go-modules']);
+  assert.deepEqual([...closure(tool)], [tool, toolBuilder, 'go-modules']);
+  for (const stage of closure('runtime')) assert.doesNotMatch(stages.get(stage).body, /local-ai-trial-grant/);
+  assert.match(stages.get(toolBuilder).body, /go build[^\n]*\.\/cmd\/local-ai-trial-grant/);
+  assert.match(stages.get(tool).body, /ENTRYPOINT \["\/app\/local-ai-trial-grant"\]/);
+  assert.match(stages.get('runtime').body, /CMD \["\/app\/current-application"\]/);
+  for (const binary of ['current-application', 'product-agent-runtime-prepare', 'image-agent-temporal-worker', 'image-agent-schema-init']) {
+    assert.ok(stages.get('runtime').body.includes('/out/' + binary + ' /app/' + binary), binary);
+    assert.ok(!stages.get(tool).body.includes('/app/' + binary), binary);
+  }
+});
