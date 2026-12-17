@@ -1,6 +1,7 @@
 import { aiProductHistoryRange, aiResponseSchemas, aiSellingPointEvidenceGap, parseAIWorkbenchResponse, type AIWorkbenchRoute, type ProductHistoryRange, type SellingPointEvidenceGap } from "@/lib/contracts/ai-workbench";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { readBoundedStrictJSON } from "./strict-json-response";
+import {isPlainReplyEventStream,plainReplyEventStream,readPlainReplyEvents} from "@/lib/contracts/plain-reply-stream";
 
 export class AIWorkbenchError extends Error {
   constructor(public code: string,public readonly messageAccepted?:false,public readonly conversationAccepted?:false,public readonly commandAccepted?:false,
@@ -38,6 +39,12 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
   } catch {
     throw new AIWorkbenchError(input.method === "GET" ? "DEPENDENCY_UNAVAILABLE" : "OUTCOME_UNKNOWN");
   }
+  return decodeAIWorkbenchResponse(input,response);
+}
+
+async function decodeAIWorkbenchResponse<R extends AIWorkbenchRoute>(
+  input: AIRequest & {route:R}, response:Response
+):Promise<ReturnType<(typeof aiResponseSchemas)[R]["parse"]>> {
   let payload: unknown;
   try { payload = await readBoundedStrictJSON(response, 256 * 1024, input.signal); }
   catch { throw new AIWorkbenchError(input.method === "GET" ? "DEPENDENCY_UNAVAILABLE" : "OUTCOME_UNKNOWN"); }
@@ -69,4 +76,46 @@ export async function requestAIWorkbench<R extends AIWorkbenchRoute>(input: AIRe
   const checked = parseAIWorkbenchResponse(input.route, response.status, payload);
   if (!checked) throw new AIWorkbenchError(input.method === "GET" ? "DEPENDENCY_UNAVAILABLE" : "OUTCOME_UNKNOWN");
   return checked as ReturnType<(typeof aiResponseSchemas)[R]["parse"]>;
+}
+
+
+// One POST with the original ordinary-chat key. Returning a receipt does not
+// promote a preview to conversation history; the caller reopens the same
+// command/conversation via the existing read-only GET path.
+export async function requestPlainReplyStream(input:{
+  scope:AIScope;conversationId:string;key:string;
+  body:{content:string;plainReply:"chat-plain-reply-v2"};
+  signal:AbortSignal;onPreview:(text:string)=>void;
+}):Promise<ReturnType<typeof aiResponseSchemas.message.parse>> {
+  const {body,key,scope,signal,onPreview,conversationId}=input;
+  const path="chat/conversations/"+encodeURIComponent(conversationId)+"/messages";
+  let response:Response;
+  try{
+    response=await fetch("/api/workbench/"+path,{
+      method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",signal,
+      headers:{Accept:plainReplyEventStream,"Content-Type":"application/json","Idempotency-Key":key,
+        "X-Expected-User-ID":scope.userId,"X-Expected-Organization-ID":scope.organizationId},
+      body:JSON.stringify(body),
+    });
+  }catch{
+    throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+  }
+  if(!isPlainReplyEventStream(response)){
+    return decodeAIWorkbenchResponse({route:"message",method:"POST",path,scope,key,body,signal},response);
+  }
+  if(response.status!==200||!response.body){
+    void response.body?.cancel().catch(()=>undefined);
+    throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+  }
+  try{
+    for await(const frame of readPlainReplyEvents(response.body,signal)){
+      if(signal.aborted)break;
+      if(frame.event==="answer_delta")onPreview(frame.data.text);
+      if(frame.event==="committed")return aiResponseSchemas.message.parse(frame.data.receipt);
+      if(frame.event==="outcome")throw new Error("Unconfirmed Chat response");
+    }
+  }catch{
+    throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+  }
+  throw new AIWorkbenchError("OUTCOME_UNKNOWN");
 }

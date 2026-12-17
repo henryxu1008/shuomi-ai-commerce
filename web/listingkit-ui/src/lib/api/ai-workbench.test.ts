@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from "vitest";
-import {requestAIWorkbench} from "./ai-workbench";
+import {requestAIWorkbench,requestPlainReplyStream} from "./ai-workbench";
 afterEach(()=>vi.unstubAllGlobals());
 it("retains the owner's confirmed task reference through response validation",async()=>{
  const id="550e8400-e29b-41d4-a716-446655440000",taskId="5892474d-1c8a-47e4-9550-45ed946e8197";
@@ -68,4 +68,30 @@ it.each([
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({code,commandAccepted},{status})));
  await expect(requestAIWorkbench({route,method:"POST",path:"chat/conversations/id/own-product-intakes/id",
   scope:{userId:"actor",organizationId:"org"},key:"key"})).rejects.toMatchObject({code,commandAccepted:visibleProof});
+});
+
+
+it.each([false,undefined] as const)("keeps early non-acceptance proof on the one negotiated POST: %s",async(messageAccepted)=>{
+ const fetcher=vi.fn().mockResolvedValue(Response.json({code:"PLAIN_REPLY_UNAVAILABLE",messageAccepted},{status:409}));
+ vi.stubGlobal("fetch",fetcher);
+ const onPreview=vi.fn();
+ await expect(requestPlainReplyStream({scope:{userId:"actor",organizationId:"org"},conversationId:"id",key:"original",
+   signal:new AbortController().signal,body:{content:"hello",plainReply:"chat-plain-reply-v2"},onPreview}))
+  .rejects.toMatchObject({code:"PLAIN_REPLY_UNAVAILABLE",messageAccepted});
+ expect(fetcher).toHaveBeenCalledOnce();
+ expect(new Headers(fetcher.mock.calls[0][1].headers).get("Idempotency-Key")).toBe("original");
+ expect(onPreview).not.toHaveBeenCalled();
+});
+
+it("emits only preview text and leaves an interrupted request unknown without replay",async()=>{
+ const chunk=new TextEncoder().encode('event: answer_delta\ndata: {"seq":1,"text":"早安"}\n\n');
+ const body=new ReadableStream<Uint8Array>({start(c){c.enqueue(chunk);c.close()}});
+ const fetcher=vi.fn().mockResolvedValue(new Response(body,{headers:{"Content-Type":"text/event-stream"}}));
+ vi.stubGlobal("fetch",fetcher);
+ const onPreview=vi.fn();
+ await expect(requestPlainReplyStream({scope:{userId:"actor",organizationId:"org"},conversationId:"id",key:"original",
+   signal:new AbortController().signal,body:{content:"hello",plainReply:"chat-plain-reply-v2"},onPreview}))
+  .rejects.toMatchObject({code:"OUTCOME_UNKNOWN",messageAccepted:undefined});
+ expect(onPreview.mock.calls).toEqual([["早安"]]);
+ expect(fetcher).toHaveBeenCalledOnce();
 });

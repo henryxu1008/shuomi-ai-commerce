@@ -478,6 +478,27 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		diagnostic.emit(req.Context(), "wire_guard", "rejected_before_handoff")
 		return nil, ErrNotDispatched
 	}
+	preview := plainReplyPreview(req.Context())
+	stream := preview != nil && g.cfg.Adapter == AdapterOpenAICompatible &&
+		g.cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && g.cfg.UsageOnly &&
+		len(g.cfg.plainMessages) >= 2 && g.cfg.decisionFormat == aicapability.PlainReplyFormat
+	if stream {
+		// This path is bound to the ordinary official Mini input above;
+		// don't turn another adapter, a route approval or a new execution
+		// into a trial just because it happens to carry a context value.
+		if g.endpoint.String() != aicapability.OfficialOpenAITextEndpoint ||
+			g.cfg.ModelID != aicapability.SingleImageMiniModel || g.cfg.BillingUsageVersion != "openai-text-v1" ||
+			req.URL.Scheme != "https" || req.URL.ForceQuery || req.URL.User != nil ||
+			g.cfg.approvedResponseWireDigest != "" || req.Host != "" && !strings.EqualFold(req.Host, g.endpoint.Host) {
+			return nil, ErrNotDispatched
+		}
+		body, err = plainStreamWire(body, g.cfg.MaximumRequestBytes)
+		if err != nil {
+			return nil, err
+		}
+		req = req.Clone(req.Context())
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	g.sendMu.Lock()
 	if g.sent.Load() {
 		g.sendMu.Unlock()
@@ -520,6 +541,20 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	diagnostic.response(response.StatusCode, response.Header.Get("X-Request-Id"), nil, g.cfg.Adapter)
 	contentType := response.Header.Get("Content-Type")
+	if stream && response.StatusCode == http.StatusOK {
+		mediaType, _, err := mime.ParseMediaType(contentType)
+		if err != nil || mediaType != "text/event-stream" {
+			_ = response.Body.Close()
+			return nil, ErrOutcomeUnknown
+		}
+		normalized, err := readPlainProviderStream(req.Context(), response.Body, g.cfg.ModelID, g.cfg.MaximumResponseBytes, preview)
+		_ = response.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		plainStreamResponse(response, normalized)
+		contentType = "application/json"
+	}
 	jsonResponse := strings.HasPrefix(contentType, "application/json")
 	if standardResponsesAdapter(g.cfg.Adapter) {
 		mediaType, _, err := mime.ParseMediaType(contentType)

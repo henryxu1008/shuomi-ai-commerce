@@ -180,6 +180,19 @@ func (p *workbenchPlanner) replyPlain(ctx context.Context, c aiworkbench.Plannin
 		}
 		return nil
 	}
+	if preview, ok := ctx.Value(plainReplyHTTPPreviewKey{}).(*plainReplyHTTPPreview); ok {
+		ctx = governed.WithPlainReplyPreview(ctx, func(gate context.Context, text string) {
+			if !preview.closed {
+				// A delayed model chunk may arrive after losing the role,
+				// conversation, scope/member, or after browser cancellation.
+				if gate.Err() != nil || !a.plainReplyPreviewEnabled(c.Scope.OrganizationID) || check(gate) != nil {
+					preview.closed = true
+					return
+				}
+				preview.write("answer_delta", gin.H{"text": text})
+			}
+		})
+	}
 	var terminal aiworkbench.PlanTerminal
 	_, err = p.text.GenerateWithGates(ctx, input, quote, func(raw string) error {
 		parsed, err := parsePlainAnswer(raw)
@@ -209,18 +222,25 @@ func (a *aiWorkbenchApplication) readPlainReply(c *gin.Context, ctx context.Cont
 }
 
 func (a *aiWorkbenchApplication) plainReplyReceipt(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, id string, cmd aiworkbench.PlanningCommand, permission string) {
-	if !cmd.PlainReplyCommand() || cmd.ConversationID != id || cmd.Scope != scope {
-		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+	envelope, err := a.authorizedPlainReplyReceipt(ctx, scope, id, cmd, permission)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
 		return
+	}
+	workbenchReply(c, http.StatusOK, envelope)
+}
+
+func (a *aiWorkbenchApplication) authorizedPlainReplyReceipt(ctx context.Context, scope aiworkbench.Scope, id string, cmd aiworkbench.PlanningCommand, permission string) (gin.H, error) {
+	if !cmd.PlainReplyCommand() || cmd.ConversationID != id || cmd.Scope != scope {
+		return nil, aiworkbench.ErrNotFound
 	}
 	fresh, _, member, err := a.checkGeneralConversation(ctx, scope, id, permission, true)
 	if err != nil || member != cmd.MemberID || a.scopes.reader.Check(fresh, *cmd.FrozenScope, member, false) != nil {
-		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
-		return
+		return nil, aiworkbench.ErrNotFound
 	}
 	state := cmd.State
 	if state == aiworkbench.PlanningReadyToDispatch && time.Now().After(cmd.Deadline.Add(30*time.Second)) {
 		state = aiworkbench.PlanningUnknown
 	}
-	workbenchReply(c, http.StatusOK, gin.H{"state": state, "userMessageId": cmd.UserMessageID, "assistantMessageId": cmd.AssistantMessageID, "sourceSequence": cmd.SourceSequence, "plainReply": cmd.WorkScope.PlainReply})
+	return gin.H{"state": state, "userMessageId": cmd.UserMessageID, "assistantMessageId": cmd.AssistantMessageID, "sourceSequence": cmd.SourceSequence, "plainReply": cmd.WorkScope.PlainReply}, nil
 }
