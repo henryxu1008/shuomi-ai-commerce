@@ -8,7 +8,7 @@
 
 ## 1. 专用原生入口
 
-在原资源 owner 内提供 `cmd/local-ai-trial-grant`。普通 API 镜像不再包含此工具；专用镜像仍使用 `/app/local-ai-trial-grant`。无 HTTP 赠点接口、启动 seed、自动续发或新表。默认 `inspect` 使用现有库的只读连接，核角色/表权限后只读回执；`grant` 还要求私密配置中明确启用当前批准。
+在原资源 owner 内提供 `cmd/local-ai-trial-grant`。普通 API 发行镜像不包含此工具；BuildKit 构建默认目标时会跳过专用阶段，旧版构建器的中间缓存不在此保证内。专用镜像仍使用 `/app/local-ai-trial-grant`。无 HTTP 赠点接口、启动 seed、自动续发或新表。默认 `inspect` 使用现有库的只读连接，核角色/表权限后只读回执；`grant` 还要求私密配置中明确启用当前批准。
 
 ```powershell
 go build -o C:\private\local-ai-trial-grant.exe ./cmd/local-ai-trial-grant

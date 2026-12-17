@@ -12,8 +12,8 @@ RUN apk add --no-cache git make
 COPY go.mod go.sum ./
 RUN go mod download
 
-# Isolated operator tool. Build this target explicitly; the shipped API does
-# not build, inherit, or copy this command.
+# Build the isolated operator target explicitly. The shipped API never
+# contains it; BuildKit skips this branch for the default target.
 FROM go-modules AS local-ai-trial-grant-builder
 COPY cmd/local-ai-trial-grant/ cmd/local-ai-trial-grant/
 COPY internal/ internal/
