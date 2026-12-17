@@ -62,7 +62,7 @@ func (p *PODShopifyPreparation) preview(ctx context.Context, id string, input po
 		Finished pod.FinishedReference
 		Review   pod.ShopifyDraftReview
 		Media    collection.MediaIdentity
-		Approval *PODApprovedRenderReceipt
+		Approval *PODApprovedRenderReceipt `json:",omitempty"`
 	}{o.Plan, f, input.Review(), media, approval})}}, nil
 }
 func (p *PODShopifyPreparation) Preview(ctx context.Context, id string, input pod.ShopifyPreparationInput) (pod.ShopifyPreparationPreview, error) {
