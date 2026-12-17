@@ -28,6 +28,7 @@ import (
 )
 
 type responsesFixture struct {
+	db         *gorm.DB
 	prices     *d.PlatformPricesService
 	service    *d.SharedModelService
 	platform   *qualified.PlatformChannels
@@ -146,7 +147,7 @@ func newResponsesFixtureFor(t *testing.T, org string, budgets map[aicapability.O
 		handler.servePlatformChannel(c, actor, action, key, gin.H{})
 		return rr.Code, rr.Body.Bytes()
 	}
-	return responsesFixture{prices: prices, service: service, platform: platform, channels: channels, management: management, request: request, actor: actor}
+	return responsesFixture{db: db, prices: prices, service: service, platform: platform, channels: channels, management: management, request: request, actor: actor}
 }
 
 func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testing.T) {

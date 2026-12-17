@@ -374,7 +374,10 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 		p.AdapterPolicyVersion == aicapability.EinoClaudeTextPolicy) && !ReferenceMappingReady(p) {
 		return false
 	}
-	if p.AdapterPolicyVersion == OpenAIResponsesPolicy {
+	if OfficialOpenAIResponsesPolicy(p.AdapterPolicyVersion) {
+		if p.AdapterPolicyVersion == OpenAIRegisteredResponsesPolicy && p.BillingMode != aicapability.ModelPlatformPoints {
+			return false
+		}
 		return p.EndpointIdentityDigest == EndpointIdentityDigest(credential.OfficialOpenAIBaseURL) &&
 			credential.IsRegisteredConnection(p.ConnectionID) && ReferenceMappingReady(p) &&
 			p.ImagePromptTokenEstimate == 0 && aicapability.SupportsObservedUsageFailure(operation) && !aicapability.VisionTextOperation(operation) &&
@@ -484,11 +487,11 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 				p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy && p.UsageMappingVersion == "openai-text-v1") &&
 			p.Validate() == nil && ValidRouteShape(p, operation)
 	}
-	if p.AdapterPolicyVersion == OpenAIResponsesPolicy {
+	if OfficialOpenAIResponsesPolicy(p.AdapterPolicyVersion) {
 		t := p.OfficialTariff
 		in, out, err := t.ReferenceCNYTextRates()
 		if p.BillingMode != aicapability.ModelPlatformPoints || t.Channel != credential.OfficialOpenAIChannel ||
-			t.Model != credential.OpenAIResponsesModel || t.WireModel != "" || err != nil ||
+			t.Model != p.ModelID || t.WireModel != "" || err != nil ||
 			p.Currency != "CNY" || p.CostPricingVersion != t.PriceVersion || p.InputMicrosPerMillion != in || p.OutputMicrosPerMillion != out {
 			return false
 		}

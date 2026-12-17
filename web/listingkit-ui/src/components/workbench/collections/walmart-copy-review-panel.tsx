@@ -43,7 +43,6 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
   const [form,setForm]=useState<Fields>(empty);
   const [checked,setChecked]=useState<WalmartReviewConfirm>();
   const [pending,setPending]=useState<Attempt>();
-  const [mayRetry,setMayRetry]=useState(false);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
   const [checkNumber,setCheckNumber]=useState(0);
@@ -187,8 +186,8 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
     });
   }
   function confirm(a:Attempt){
-    if(busy)return;
-    setError("");setMayRetry(false);
+    if(busy||pending||ruleRequest)return;
+    setError("");
     request(async signal=>{
       try{
         const result=await confirmWalmartReview(scope,item,store,a.input,a.key,signal);
@@ -206,7 +205,7 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
   }
   function recover(a:Attempt){
     if(busy)return;
-    setMayRetry(false);setError("");
+    setError("");
     request(async signal=>{
       try{
         const result=await readWalmartDraft(scope,item,store,signal,a.key);
@@ -219,8 +218,7 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
         if(signal.aborted)return;
         if(privateDenied(e)){permissionLost();return;}
         const missing=e instanceof SupplyAPIError&&e.status===404;
-        setMayRetry(missing);
-        setError(missing?"没有查到这次审核。可按原资料再试一次。":"暂时未能查到结果，请稍后再查。");
+        setError(missing?"尚未查到原审核结果，不能确认是否已保存。请稍后再次查询，本次不会重新发送。":"暂时无法确认原审核结果，请稍后再次查询。");
       }
     });
   }
@@ -230,7 +228,7 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="space-y-1"><h4 ref={heading} id="walmart-copy-review" tabIndex={-1} className="font-semibold outline-none">补齐刊登资料</h4>
         <p className="text-sm text-muted-foreground">Walmart 美国站 · 美国英语 · 只做本地审核，不提交。</p></div>
-      <Button variant="ghost" size="sm" onClick={cancel} disabled={busy}>返回草稿</Button>
+      <Button variant="ghost" size="sm" onClick={cancel} disabled={disabled}>返回草稿</Button>
     </div>
     {!options&&!state.error&&<p role="status" className="text-sm">正在读取已保存的规则和图片…</p>}
     {state.error&&<div role="alert" className="space-y-2 text-sm"><p>{state.error}</p><Button variant="outline" size="sm" onClick={()=>{setState({});setCheckNumber(c=>c+1);}}>重新读取</Button></div>}
@@ -304,7 +302,7 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
     {error&&<div role="alert" className="space-y-2 rounded-lg bg-muted/50 p-3 text-sm leading-6">
       <p>{error}</p>
       {pending&&<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={()=>recover(pending)}>查询本地审核结果</Button>
-        {mayRetry&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>confirm(pending)}>按原资料再试</Button>}</div>}
+      </div>}
     </div>}
     {checked&&rules&&!pending&&!ruleRequest&&<div className="space-y-3 rounded-lg bg-muted/40 p-4">
       <p role="status" className="text-sm font-medium">本地校验通过 · 尚未确认</p>

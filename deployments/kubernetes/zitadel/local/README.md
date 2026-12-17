@@ -1,4 +1,7 @@
-# Local ZITADEL
+# Local ZITADEL (historical)
+
+> This retired local Kubernetes workflow is retained for historical reference only.
+> The commands below are not instructions for operating current environments.
 
 This directory contains a local-only ZITADEL Helm configuration for testing the
 ListingKit OIDC integration.
@@ -26,13 +29,6 @@ Open ZITADEL at:
 https://auth.shuomiai.com
 ```
 
-Default local admin:
-
-```text
-username: supperadmin
-password: Zone5571886$$$
-```
-
 ## Create the ListingKit OIDC app
 
 In ZITADEL, create an OIDC Web application for ListingKit:
@@ -50,34 +46,10 @@ issuer/client credentials into `listingkit.zitadel.*`. Additional rollout
 checks and allowlist guidance are documented in
 [listingkit-config-migration-checklist.md](../../../../docs/development/repository-structure.md).
 
-## Provision ListingKit project roles
+## Retired role provisioning
 
-Run role provisioning as an operator step after ZITADEL is reachable and before
-you rely on role-based menus or authorization. Do not run this from the normal
-ListingKit UI/API startup path; the management token should stay outside
-application runtime secrets.
-
-```powershell
-$env:ZITADEL_ISSUER_URL = "https://auth.shuomiai.com"
-$env:ZITADEL_MANAGEMENT_TOKEN = "<management-api-token>"
-$env:ZITADEL_ORG_ID = "<org-id>"
-go run ./cmd/listingkit-zitadel-provision -project-name ListingKit -create-project
-```
-
-The command is idempotent. It finds or optionally creates the `ListingKit`
-project, ensures these project roles exist, and prints the runtime environment
-values to copy into the workbench secret:
-
-```text
-listingkit_viewer
-listingkit_operator
-listingkit_admin
-platform_admin
-```
-
-Use the printed `ZITADEL_SCOPES` value for the OIDC Web application runtime
-configuration so access tokens include the project role claim parsed by
-ListingKit.
+The former standalone role-provisioning command has been removed. This historical
+configuration does not provide a current operator role-provisioning workflow.
 
 ## Optional local ListingKit ingress host
 

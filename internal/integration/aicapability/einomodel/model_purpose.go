@@ -40,7 +40,7 @@ func ComponentExecutionBinding(p aicapability.ModelProfile) string {
 func ReferenceMappingReady(p aicapability.ModelProfile) bool {
 	switch AdapterKind(p.AdapterKind) {
 	case AdapterOpenAIResponses:
-		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && p.AdapterPolicyVersion == OpenAIResponsesPolicy
+		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && OfficialOpenAIResponsesPolicy(p.AdapterPolicyVersion)
 	case AdapterBailianResponses:
 		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 &&
 			(IsBailianBusinessResponsesPolicy(p.AdapterPolicyVersion) || IsBailianPilotPolicy(p.AdapterPolicyVersion) ||

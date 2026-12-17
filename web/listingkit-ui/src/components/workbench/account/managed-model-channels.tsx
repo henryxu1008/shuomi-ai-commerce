@@ -6,28 +6,32 @@ import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {channelTemplate,openAIQueryModel,type ManagedConnection} from "@/lib/contracts/channel-credentials";
-import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,grsaiChinaImageURL,managedChannelPath,managedChannelPending,managedChannels,renameChannel,renameChannelReceipt,type ManagedChannelPending,type ManagedChannelReceipt} from "@/lib/contracts/managed-model-channels";
+import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,enterpriseBailianDraftInput,enterpriseBailianDraftReceipt,grsaiChinaImageURL,managedChannelPath,managedChannelPending,managedChannels,renameChannel,renameChannelReceipt,type ManagedChannelPending,type ManagedChannelReceipt} from "@/lib/contracts/managed-model-channels";
+import {beijingBailianBase,beijingWorkspace,enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
+import {EnterpriseBailianDraftEditor} from "./enterprise-bailian-draft-editor";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
 import {ProviderTools} from "./provider-models";
+import {CommonModelProviders} from "./common-model-providers";
 import {ChannelModelQuery} from "./channel-model-query";
 import styles from "./model-route-pricing.module.css";
 
 const definitiveFailures=new Set(["INVALID","FORBIDDEN","CONFLICT","NEEDS_CONFIGURATION","CHANNEL_LIMIT","NOT_FOUND","AUTHENTICATION_REQUIRED","PERMISSION_DENIED","ORGANIZATION_ACCESS_REVOKED","ORGANIZATION_ACCESS_DENIED","ORGANIZATION_SUSPENDED","ORGANIZATION_SELECTION_REQUIRED","ORGANIZATION_CONTEXT_CHANGED","IDENTITY_CONTEXT_CHANGED"]);
 function isProductImageChannel(template?:string){return template==="grsai-product-image-v1"||template==="toapis-product-image-v1"}
-const names={"openai-mini-v1":"OpenAI 官方","openai-compatible-mini-v1":"OpenAI-compatible","grsai-product-image-v1":"GRSai 商品图片","platform-grsai-product-image-v1":"平台 GRSai 商品图片","toapis-product-image-v1":"ToAPIs 商品图片","grsai-responses-v1":"GRSai 文本","openai-responses-v1":"OpenAI 官方文本","bailian-responses-v1":"阿里云百炼文本"};
+const names={"openai-mini-v1":"OpenAI 官方","openai-compatible-mini-v1":"OpenAI-compatible","grsai-product-image-v1":"GRSai 商品图片","platform-grsai-product-image-v1":"平台 GRSai 商品图片","toapis-product-image-v1":"ToAPIs 商品图片","grsai-responses-v1":"GRSai 文本","openai-responses-v1":"OpenAI 官方文本","bailian-responses-v1":"阿里云百炼文本",[enterpriseBailianCatalogTemplate]:"阿里云百炼（北京）"};
 type Props={
  scope:ModelRouteScope;
  memberId:string;
  testMemberId?:string;
  focusModelId?:string;
+ providerWorkspace?:boolean;
  blocked:boolean;
  onSaved:()=>Promise<unknown>;
  onCredentials:(channel:ManagedConnection,action:"set-key"|"disable")=>void;
  onSelect?:(channel:ManagedConnection,reference:{id:string;version:string})=>void;
 };
 
-export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,blocked,onSaved,onCredentials,onSelect}:Props){
+export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,providerWorkspace=false,blocked,onSaved,onCredentials,onSelect}:Props){
  const query=useQuery({
   queryKey:["model-services",scope,"managed-channels"],
   queryFn:({signal})=>modelRouteRequest(scope,"/managed-channels",managedChannels,{signal}),
@@ -54,7 +58,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
  const locked=blocked||busy||!pending.ready||!!intent||pending.error||query.isFetching||query.isError;
  const channels=query.data?.channels??[];
  const focused=channels.find(channel=>channel.models.some(model=>model.id===focusModelId));
- const selectedChannel=channels.find(channel=>channel.connectionId===(selected??focused?.connectionId));
+ const selectedChannel=channels.find(channel=>channel.connectionId===(selected??focused?.connectionId??(providerWorkspace?channels[0]?.connectionId:undefined)));
  useEffect(()=>{if(selectedChannel)detail.current?.focus()},[selectedChannel]);
 
  async function command(original:ManagedChannelPending,body?:string){
@@ -65,15 +69,20 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
   try{
    if(body)pending.persist(original);
    const path=managedChannelPath(original)+(body?"":"/receipts/"+encodeURIComponent(original.key));
-   const schema=original.operation==="create"?createChannelReceipt:original.operation==="name"?renameChannelReceipt:editBindingReceipt;
+   const schema=original.operation==="create"?createChannelReceipt:original.operation==="name"?renameChannelReceipt:original.operation==="bailian-drafts"?enterpriseBailianDraftReceipt:editBindingReceipt;
    const init=body?{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":original.key},body,signal:request.signal}:{signal:request.signal};
    const receipt=await modelRouteRequest<ManagedChannelReceipt>(scope,path,schema,init);
    const connectionId="connection" in receipt.result?receipt.result.connection.connectionId:receipt.result.connectionId;
    if(receipt.organizationId!==original.organizationId||receipt.actorId!==original.userId||receipt.memberId!==original.memberId||
       receipt.requestKey!==original.key||original.connectionId&&connectionId!==original.connectionId)throw new ModelRouteError("OUTCOME_UNKNOWN");
+   if(original.bailianDraft&&(!("model" in receipt.result)||receipt.result.model!==original.bailianDraft.model||
+    receipt.result.credentialRevision!==original.bailianDraft.expectedCredentialRevision))throw new ModelRouteError("OUTCOME_UNKNOWN");
+   if(original.bailianCreate&&(!("registration" in receipt.result)||receipt.result.registration.template!==enterpriseBailianCatalogTemplate||
+    receipt.result.registration.name!==original.bailianCreate.name||receipt.result.connection.baseUrl!==beijingBailianBase(original.bailianCreate.workspace)))
+     throw new ModelRouteError("OUTCOME_UNKNOWN");
    if(active.current){
     pending.clear(original);setSelected(connectionId);setDialog(null);setConfirmDetach(null);
-    setMessage(original.operation==="create"?"渠道与 Key 已保存。":original.operation==="name"?"渠道名称已保存。":"模型配置已保存。");
+    setMessage(original.operation==="create"?"渠道与密钥已保存。":original.operation==="name"?"渠道名称已保存。":original.operation==="bailian-drafts"?"型号草稿已保存。":"模型配置已保存。");
     await onSaved();
    }
   }catch(error){
@@ -98,7 +107,17 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
   if(!parsed.success){setFormError("请检查填写内容后再试。");return;}
   setFormError("");
   if(keyInput.current)keyInput.current.value="";
-  void command({key:crypto.randomUUID(),userId:scope.userId,organizationId:scope.organizationId,memberId,operation,connectionId},JSON.stringify(parsed.data));
+  const create=operation==="create"?createChannel.parse(parsed.data).input:undefined;
+  const bailianCreate=create?.template===enterpriseBailianCatalogTemplate?{name:create.name,workspace:create.workspace!}:undefined;
+  void command({key:crypto.randomUUID(),userId:scope.userId,organizationId:scope.organizationId,memberId,operation,connectionId,bailianCreate},JSON.stringify(parsed.data));
+ }
+ function saveBailianDraft(model:string,expectedRevision:string,channel:ManagedConnection){
+  if(locked)return;
+  const parsed=enterpriseBailianDraftInput.safeParse({expectedMemberId:memberId,model,expectedRevision,expectedCredentialRevision:channel.revision});
+  if(!parsed.success)return;
+  const {expectedMemberId,...bailianDraft}=parsed.data;
+  void command({key:crypto.randomUUID(),userId:scope.userId,organizationId:scope.organizationId,
+   memberId:expectedMemberId,operation:"bailian-drafts",connectionId:channel.connectionId,bailianDraft},JSON.stringify(parsed.data));
  }
  function open(action:"create"|"name"|"replace",channel?:ManagedConnection){
   setFailure("");setFormError("");
@@ -107,9 +126,14 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
  }
  const activeBinding=query.data?.bindings.find(binding=>binding.enabled&&binding.connectionId===selectedChannel?.connectionId);
  const queryTarget=query.data?.modelQueryTargets?.find(target=>target.connectionId===selectedChannel?.connectionId);
+ const isBailian=selectedChannel?.registration?.template===enterpriseBailianCatalogTemplate;
+ const bailianDirectory=!!testMemberId&&testMemberId===memberId&&!!query.data?.bailianDirectoryTargets?.some(target=>
+  target.connectionId===selectedChannel?.connectionId&&target.revision===selectedChannel.revision);
+ const bailianDraft=selectedChannel?query.data?.bailianDrafts?.[selectedChannel.connectionId]:undefined;
  return <>
   <Card className={styles.panel}>
-   {!selectedChannel?<><div className={styles.sectionHeader}>
+   <div className={providerWorkspace?styles.prototypePlatformGrid:undefined}>
+   {(!selectedChannel||providerWorkspace)&&<div className={providerWorkspace?styles.prototypePlatformList:undefined}><div className={styles.sectionHeader}>
     <h2>企业自助渠道</h2>
     {query.data?.canSave&&<Button ref={adding} disabled={locked} onClick={()=>open("create")}>添加渠道</Button>}
    </div>
@@ -117,27 +141,33 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     {!channels.length&&<p>暂无企业自助渠道。</p>}
     {!query.data.canSave&&<p>当前无法保存渠道，请核对权限或联系维护人员。</p>}
     {channels.map(channel=><div className={styles.history} key={channel.connectionId}>
-     <Button variant="outline" onClick={()=>setSelected(channel.connectionId)}>{channel.registration?.name}</Button>
-     <p>{channel.baseUrl} · {!channel.enabled?"已停用":channel.keyPresent?"Key 已保存":"尚未保存 Key"} · {isProductImageChannel(channel.registration?.template)?"商品图片":channel.models.length?"已关联文本模型":"尚未关联模型"}</p>
+     <Button variant="outline" aria-pressed={providerWorkspace?channel.connectionId===selectedChannel?.connectionId:undefined} onClick={()=>setSelected(channel.connectionId)}>{channel.registration?.name}</Button>
+     <p>{channel.baseUrl} · {!channel.enabled?"已停用":channel.keyPresent?"密钥已保存":"尚未保存密钥"} · {isProductImageChannel(channel.registration?.template)?"商品图片":channel.models.length?"已关联文本模型":"尚未关联模型"}</p>
     </div>)}
-   </>}</>:<>
+   </>}</div>}
+   {selectedChannel&&<div className={providerWorkspace?styles.providerDetail:undefined}>
     <h2 ref={detail} tabIndex={-1}>{selectedChannel.registration?.name}</h2>
     <p>{names[selectedChannel.registration!.template]} · {selectedChannel.baseUrl}</p>
-    <p>{selectedChannel.enabled?"Key 已保存":"已停用"}{selectedChannel.account!=="default"?" · "+selectedChannel.account:""}</p>
+    <p>{selectedChannel.enabled?"密钥已保存":"已停用"}{selectedChannel.account!=="default"?" · "+selectedChannel.account:""}</p>
     <div className={styles.actions}>
-     <Button variant="outline" onClick={()=>{setSelected("");requestAnimationFrame(()=>adding.current?.focus())}}>返回渠道列表</Button>
-     {query.data?.canRename&&<Button variant="outline" disabled={locked} onClick={()=>open("name",selectedChannel)}>更改名称</Button>}
-     {query.data?.canSave&&<>
-      <Button variant="outline" disabled={locked} onClick={()=>onCredentials(selectedChannel,"set-key")}>{selectedChannel.enabled?"轮换 Key":"重新录入 Key"}</Button>
+     {!providerWorkspace&&<Button variant="outline" onClick={()=>{setSelected("");requestAnimationFrame(()=>adding.current?.focus())}}>返回渠道列表</Button>}
+     {query.data?.canRename&&!selectedChannel.readOnly&&<Button variant="outline" disabled={locked} onClick={()=>open("name",selectedChannel)}>更改名称</Button>}
+     {query.data?.canSave&&!selectedChannel.readOnly&&<>
+      <Button variant="outline" disabled={locked} onClick={()=>onCredentials(selectedChannel,"set-key")}>{selectedChannel.enabled?"更换服务密钥":"重新填写服务密钥"}</Button>
       {selectedChannel.enabled&&<Button variant="outline" disabled={locked} onClick={()=>onCredentials(selectedChannel,"disable")}>停用渠道</Button>}
-      <Button variant="outline" disabled={locked} onClick={()=>open("replace",selectedChannel)}>更换服务地址</Button>
+      {!isBailian&&<Button variant="outline" disabled={locked} onClick={()=>open("replace",selectedChannel)}>更换服务地址</Button>}
      </>}
     </div>
+    {isBailian?<EnterpriseBailianDraftEditor
+     key={JSON.stringify([scope.organizationId,scope.userId,memberId,testMemberId,selectedChannel.connectionId,selectedChannel.revision,bailianDirectory,bailianDraft?.revision,selectedChannel.readOnly])}
+     scope={scope} connectionId={selectedChannel.connectionId} credentialRevision={selectedChannel.revision}
+     memberId={memberId} directory={bailianDirectory} draft={bailianDraft} disabled={locked}
+     save={(model,revision)=>saveBailianDraft(model,revision,selectedChannel)}/>:<>
     <ProviderTools scope={scope} member={testMemberId??""} connection={selectedChannel} operations={query.data?.providerOperations}
      disabled={locked} registered={selectedChannel.models.map(model=>model.model)}
      onPick={!activeBinding&&query.data?.canAttach&&selectedChannel.enabled&&selectedChannel.keyPresent&&query.data.bindingTemplates.includes(selectedChannel.registration!.template)?
       ()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId):undefined}/>
-    {!isProductImageChannel(selectedChannel.registration?.template)&&<p>固定能力 · Chat Completions · 文本输入与文本输出。当前没有已开放的推理测试。</p>}
+    {!isProductImageChannel(selectedChannel.registration?.template)&&<p>只支持文字输入和文字回复。这里暂时不能试发消息。</p>}
     {activeBinding?<div className={styles.history}>
      <h3>已关联文本模型</h3><p>{openAIQueryModel}</p>
      {query.data?.bindingReadiness&&((query.data.bindingReadiness.find(r=>r.bindingId===activeBinding.bindingId)?.ready&&selectedChannel.enabled)
@@ -164,8 +194,10 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     {isProductImageChannel(selectedChannel.registration?.template)?null:selectedChannel.registration?.template==="openai-compatible-mini-v1"?<p>此渠道暂不支持资料查询。</p>:
      queryTarget&&testMemberId?<ChannelModelQuery key={JSON.stringify([selectedChannel.connectionId,selectedChannel.revision,queryTarget.reference])}
       scope={scope} connectionId={selectedChannel.connectionId} disabled={locked||!selectedChannel.enabled}
-      input={{expectedMemberId:testMemberId,expectedRevision:selectedChannel.revision,reference:queryTarget.reference}}/>:<p>尚未检查模型资料。</p>}
-   </>}
+      input={{expectedMemberId:testMemberId,expectedRevision:selectedChannel.revision,reference:queryTarget.reference}}/>:<p>还没有检查这个模型的资料。</p>}
+    </>}
+   </div>}
+   </div>
    {failure&&<p role="alert">{failure}</p>}
    {message&&<p role="status">{message}</p>}
    {intent&&<div><p>保存结果待核实。原请求编号 {intent.key}</p>
@@ -182,8 +214,13 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     event.preventDefault();
     const data=new FormData(event.currentTarget),name=String(data.get("name")??"").trim();
     if(dialog.action==="name"){save("name",{name,expectedRevision:dialog.channel?.registration?.revision},dialog.channel?.connectionId);return;}
+    const workspace=String(data.get("workspace")??"").trim()||undefined;
+    if(template===enterpriseBailianCatalogTemplate&&!beijingWorkspace.safeParse(workspace).success){
+     setFormError("请从百炼控制台复制以 llm- 开头的北京业务空间 ID，不要填写试用域名或网址。");
+     return;
+    }
     save("create",{name,template,baseUrl:String(data.get("baseUrl")??"").trim()||undefined,
-     account:String(data.get("account")??"").trim()||undefined,apiKey:keyInput.current?.value??""});
+     workspace,account:String(data.get("account")??"").trim()||undefined,apiKey:keyInput.current?.value??""});
    }}>
     <label className={styles.field}>渠道名称<input name="name" required maxLength={128} defaultValue={dialog.channel?.registration?.name}/></label>
     {dialog.action!=="name"&&<>
@@ -191,11 +228,14 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
      <label className={styles.field}>提供方<select value={template} onChange={e=>setTemplate(e.target.value as keyof typeof names)}>
       {channelTemplate.options.filter(value=>value==="openai-compatible-mini-v1"||dialog.action!=="replace"&&(
        value==="openai-mini-v1"||value==="grsai-product-image-v1"&&query.data?.grsaiImageRegistration||
-       value==="toapis-product-image-v1"&&query.data?.toapisImageRegistration)).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
-     {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务基础地址<input name="baseUrl" type="url" required maxLength={2048} placeholder="https://models.example.com/v1"/></label>:template==="grsai-product-image-v1"?<label className={styles.field}>GRSai 服务节点<select name="baseUrl" defaultValue=""><option value="">全球 · grsaiapi.com</option><option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option></select></label>:<p>服务地址 {template==="toapis-product-image-v1"?"https://api.toapis.cn":"https://api.openai.com/v1"}</p>}
-     <label className={styles.field}>账号备注（选填）<input name="account" maxLength={128}/></label>
-     <label className={styles.field}>API Key<input ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>
-     <p>使用此渠道时，Key 和请求内容会发送到上面的服务地址。保存时不会调用模型。</p>
+       value==="toapis-product-image-v1"&&query.data?.toapisImageRegistration||
+       value===enterpriseBailianCatalogTemplate&&query.data?.bailianAccountAvailable)).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
+     {dialog.action==="create"&&<CommonModelProviders chooseOpenAI={()=>setTemplate("openai-mini-v1")}
+      chooseBailian={query.data?.bailianAccountAvailable?()=>setTemplate(enterpriseBailianCatalogTemplate):undefined}/>}
+     {template===enterpriseBailianCatalogTemplate?<label className={styles.field}>北京业务空间 ID<input name="workspace" required maxLength={63} spellCheck={false}/></label>:template==="openai-compatible-mini-v1"?<label className={styles.field}>服务基础地址<input name="baseUrl" type="url" required maxLength={2048} placeholder="https://models.example.com/v1"/></label>:template==="grsai-product-image-v1"?<label className={styles.field}>GRSai 服务节点<select name="baseUrl" defaultValue=""><option value="">全球 · grsaiapi.com</option><option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option></select></label>:<p>服务地址 {template==="toapis-product-image-v1"?"https://api.toapis.cn":"https://api.openai.com/v1"}</p>}
+     {template!==enterpriseBailianCatalogTemplate&&<label className={styles.field}>账号备注（选填）<input name="account" maxLength={128}/></label>}
+     <label className={styles.field}>服务密钥<input key={template} ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>
+     <p>{template===enterpriseBailianCatalogTemplate?"保存不会调用百炼。加载型号时使用此密钥读取该业务空间的目录。":"使用此渠道时，Key 和请求内容会发送到上面的服务地址。保存时不会调用模型。"}</p>
     </>}
     {formError&&<p role="alert">{formError}</p>}
     <div className={styles.actions}><Button type="button" variant="outline" onClick={()=>setDialog(null)}>取消</Button><Button type="submit" disabled={locked}>{busy?"正在保存…":"保存"}</Button></div>

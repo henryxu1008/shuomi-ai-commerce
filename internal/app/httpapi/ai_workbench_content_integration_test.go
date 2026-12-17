@@ -169,6 +169,7 @@ func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
 type productContentHTTPFixture struct {
+	shopTitleReceipts  *shopTitleFixture
 	descriptionStarted chan struct{}
 	descriptionRelease chan struct{}
 	ownTitleWire       chan []byte
@@ -488,7 +489,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		routePolicies = nil
 		runStoreRoute = false
 	}
-	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, PlainReplyOrganizationID: plainOrg, ContentTasks: true, ChatTurnsEnabled: chatTurns, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
+	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, PlainReplyOrganizationID: plainOrg, ContentTasks: true, ChatTurnsEnabled: chatTurns,
+		ShopTitleReceipts: contentFixture != nil && contentFixture.shopTitleReceipts != nil, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
 	if qwenDaily && !sharedPlanning && !usesDualTenantPlatformTextFixture(t) {
@@ -566,6 +568,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NoError(t, e)
 		require.Equal(t, status, code, string(raw))
 		return raw
+	}
+	if contentFixture != nil && contentFixture.shopTitleReceipts != nil {
+		contentFixture.shopTitleReceipts.exercise(t, actor, f, app, server, selected, calls, planningCalls)
+		return
 	}
 	if isAcquisitionTitleRetirementFixture(t) {
 		checkPendingLegacyAcquisitionTitleAtNativeCutover(t, actor, f.owner, app, server, operationID, calls, planningCalls)

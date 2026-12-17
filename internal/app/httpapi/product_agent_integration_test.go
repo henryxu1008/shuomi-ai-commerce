@@ -1009,7 +1009,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if isSharedSellingPointsAcceptance(t) {
 		settings.TextTransport = sharedSellingPointsFixtureTransport(t, &calls)
 	}
-	if contentFixture != nil && !titleHistory && contentFixture.ownTitleWire == nil && !nativeDescription {
+	if contentFixture != nil && contentFixture.shopTitleReceipts != nil {
+		settings.TextTransport = contentFixture.shopTitleReceipts.transport(settings.TextTransport)
+	} else if contentFixture != nil && !titleHistory && contentFixture.ownTitleWire == nil && !nativeDescription {
 		settings.TextTransport = contentFixture.transport(t, &calls)
 	}
 	if nativeSellingPoints {

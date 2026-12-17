@@ -105,18 +105,22 @@ func (s *ShopifyReuseService) History(ctx context.Context, itemID, after string)
 		return ShopifyDraftHistory{}, err
 	}
 	page := ShopifyDraftHistory{ItemID: itemID, Drafts: []ShopifyDraftSummary{}}
+	stores := make(shopifyReuseStores)
 	for i, ref := range refs {
 		if i == historyPageSize {
 			page.Next = page.Drafts[i-1].ReceiptID
 			break
 		}
-		source, err := s.summary(ctx, scope, item, ref)
+		source, err := s.summary(ctx, scope, item, ref, stores)
 		if err != nil {
 			return ShopifyDraftHistory{}, err
 		}
 		page.Drafts = append(page.Drafts, source)
 	}
 	if err := s.recheck(ctx, scope, item, false); err != nil {
+		return ShopifyDraftHistory{}, err
+	}
+	if err := s.recheckStores(ctx, scope, stores); err != nil {
 		return ShopifyDraftHistory{}, err
 	}
 	return page, nil
@@ -165,7 +169,25 @@ func (s *ShopifyReuseService) Preview(ctx context.Context, itemID, receiptID str
 	if err := s.recheck(ctx, scope, item, true); err != nil {
 		return WalmartTextPreview{}, err
 	}
+	if err := s.recheckStores(ctx, scope, shopifyReuseStores{source.store.StoreID: source.store}); err != nil {
+		return WalmartTextPreview{}, err
+	}
 	return result, nil
+}
+
+type shopifyReuseStores map[string]storecenter.ProductMerchantBinding
+
+func (s *ShopifyReuseService) recheckStores(ctx context.Context, scope collection.Scope, stores shopifyReuseStores) error {
+	for id, retained := range stores {
+		current, err := s.Upload.dependencies.ShopifyStores.Binding(ctx, scope, id, storecenter.ProductPurposeShopifyDraftRead)
+		if err != nil || !sameShopifyReadBinding(scope, id, current, retained) {
+			return preparation.ErrForbidden
+		}
+	}
+	if ctx.Err() != nil {
+		return preparation.ErrForbidden
+	}
+	return nil
 }
 
 type copyApproval struct {
@@ -186,9 +208,16 @@ func (s *ShopifyReuseService) approvedCopy(ctx context.Context, scope collection
 	return s.inspectCopy(ctx, scope, item, refs[0])
 }
 
-func (s *ShopifyReuseService) summary(ctx context.Context, scope collection.Scope, item collection.Item, ref submission.ShopifyDraftReference) (ShopifyDraftSummary, error) {
+func (s *ShopifyReuseService) summary(ctx context.Context, scope collection.Scope, item collection.Item, ref submission.ShopifyDraftReference, stores shopifyReuseStores) (ShopifyDraftSummary, error) {
 	value, err := s.inspectCopy(ctx, scope, item, ref)
-	return value.summary, err
+	if err != nil {
+		return ShopifyDraftSummary{}, err
+	}
+	if previous, exists := stores[ref.StoreID]; exists && !sameShopifyReadBinding(scope, ref.StoreID, value.store, previous) {
+		return ShopifyDraftSummary{}, preparation.ErrForbidden
+	}
+	stores[ref.StoreID] = value.store
+	return value.summary, nil
 }
 
 func (s *ShopifyReuseService) inspectCopy(ctx context.Context, scope collection.Scope, item collection.Item, ref submission.ShopifyDraftReference) (copyApproval, error) {

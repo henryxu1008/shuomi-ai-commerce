@@ -4,6 +4,7 @@ import {materialsPath} from "@/lib/contracts/listing-materials";
 import {supplyPath} from "@/lib/contracts/supply-chain";
 import { aiWorkbenchPath } from "@/lib/contracts/ai-workbench";
 import { collectionPath } from "@/lib/contracts/product-collection";
+import {isPlainReplyEventStream,plainReplyEventStream} from "@/lib/contracts/plain-reply-stream";
 import {planPath} from "@/lib/contracts/acquisition-plan";
 import { imageSetMethods, imageSetPath, imageSetRoutes } from "@/lib/contracts/product-image-set";
 import {analysisMethods,analysisPath,analysisRoutes} from "@/lib/contracts/product-image-analysis";
@@ -36,6 +37,7 @@ type WorkbenchDispatchState = {
   sourceRequest: boolean;
   sourceMutation: boolean;
   acquisitionRequest: boolean;
+  endStream?: (abortUpstream: boolean) => void;
 };
 type WorkbenchRouteContext = {
   params: Promise<{ path: string[] }>;
@@ -97,6 +99,8 @@ async function proxyWorkbenchRequest(
         sourceMutation: upstreamRequest.sourceMutation,
         requestId: upstreamRequest.requestId,
         signal: request.signal,
+        plainStreamEnd: new Headers(upstreamRequest.init.headers).get("Accept")===plainReplyEventStream
+          ? dispatchState.endStream : undefined,
       },
     );
     return request.signal.aborted ? deadlineFailure(dispatchState) : response;
@@ -163,6 +167,18 @@ async function handleWorkbenchRequest(
   const ownIntakeSave = workbenchAction === "own-intake-proposal" || workbenchAction === "own-intake-save" || workbenchAction === "own-intake-continue";
   const googleListing = path[0] === "supply-preparations" && path[1] === "google";
   const timeout = setTimeout(abort, shopifyChannelRequest ? SHOPIFY_CHANNEL_TIMEOUT_MS : googleListing ? GOOGLE_LISTING_TIMEOUT_MS : shopifyMediaPreviewRequest?SHOPIFY_MEDIA_PREVIEW_TIMEOUT_MS:amazonListingRequest?105000:sheinPublicationRequest?SHEIN_PUBLICATION_TIMEOUT_MS:planPath(request.method,path)?52000:imageSetRequest ? IMAGE_SET_TIMEOUT_MS : agentRequest || skillGeneration || ownIntakeSave ?125000:dispatchState.acquisitionRequest ? ACQUISITION_TIMEOUT_MS : UPSTREAM_TIMEOUT_MS);
+  const cleanup = () => {
+    clearTimeout(timeout);
+    request.signal.removeEventListener("abort", abort);
+    controller.signal.removeEventListener("abort", resolveAbort);
+    controller.signal.removeEventListener("abort", cleanup);
+  };
+  dispatchState.endStream = (abortUpstream) => {
+    cleanup();
+    if (abortUpstream) abort();
+  };
+  controller.signal.addEventListener("abort",cleanup,{once:true});
+  let streaming=false;
   try {
     const scopedRequest = new NextRequest(request, { signal: controller.signal });
     const result = await Promise.race([
@@ -172,6 +188,7 @@ async function handleWorkbenchRequest(
       }),
       aborted,
     ]);
+    streaming=Boolean(result && isPlainReplyEventStream(result));
     return result ?? workbenchProtocolError(
       503,
       "DEPENDENCY_UNAVAILABLE",
@@ -188,9 +205,9 @@ async function handleWorkbenchRequest(
           dispatchState.requestId,
         );
   } finally {
-    clearTimeout(timeout);
-    request.signal.removeEventListener("abort", abort);
-    controller.signal.removeEventListener("abort", resolveAbort);
+    // A streamed Response is returned after headers, not after the body.
+    // The bounded stream owns cancellation and timeout until EOF.
+    if (!streaming) cleanup();
   }
 }
 

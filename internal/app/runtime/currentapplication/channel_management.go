@@ -118,5 +118,9 @@ func prepareChannelManagement(ctx context.Context, c *Config, reader, writer *go
 	if e != nil || !managed {
 		return manager, e
 	}
-	return manager.WithRegistrations(metadata, registrations), nil
+	manager = manager.WithRegistrations(metadata, registrations)
+	if org := c.enterpriseBailianCatalogOwner(); org != "" && channelstore.EnterpriseBailianCatalogRegistrationEnabled(ctx, reader) {
+		return manager.WithEnterpriseBailianCatalogOwner(true, org)
+	}
+	return manager, nil
 }
