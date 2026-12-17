@@ -218,6 +218,14 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if !verificationConfirmationOnly && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
 		reviewLinks = a.chatContentReviewLinks(ctx, scope, id, projected)
 	}
+	var showShopTitleReceipts bool
+	if a.shopTitleReceipts && before == 0 && !verificationConfirmationOnly && !conversation.Archived && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
+		_, taskErr := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchTaskRead)
+		_, storeErr := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchStoreRead)
+		_, productErr := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchCollectionRead)
+		controlled, trialErr := a.isContentVerificationSuccessor(ctx, scope, id)
+		showShopTitleReceipts = taskErr == nil && storeErr == nil && productErr == nil && trialErr == nil && !controlled
+	}
 	var failure *workbenchMessageFailure
 	if before == 0 {
 		failure = a.latestPlanningFailure(ctx, scope, messages)
@@ -252,6 +260,12 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	for {
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		if showShopTitleReceipts {
+			page["shopTitleReceiptsAvailable"] = true
+		}
+		if ready && !quoteOnly && !controlledChat && a.plainReplyPreviewEnabled(scope.OrganizationID) {
+			page["plainReplyStreamingAvailable"] = true
+		}
 		linkCount := 0
 		if len(reviewLinks) != 0 {
 			var visibleLinks, submissions, progress []chatContentResult
@@ -504,13 +518,29 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 		writeAIWorkbenchError(c, err)
 		return
 	}
+	// Only the server-authorized plain input can negotiate this trial. The
+	// existing command owns admission, replay, dispatch, and finalization.
+	stream, ctx := a.openPlainReplyPreview(c, ctx, scope, input)
 	command, err := a.service.Message(ctx, scope, id, key, input)
 	if err != nil {
-		writeAIWorkbenchError(c, err)
+		if stream != nil && stream.started {
+			stream.outcome()
+		} else {
+			writeAIWorkbenchError(c, err)
+		}
 		return
 	}
 	if input.PlainReply != "" {
-		a.plainReplyReceipt(c, ctx, scope, id, command, authz.PermissionWorkbenchChatUse)
+		if stream != nil && stream.started {
+			receipt, receiptErr := a.authorizedPlainReplyReceipt(ctx, scope, id, command, authz.PermissionWorkbenchChatUse)
+			if receiptErr != nil || command.State != aiworkbench.PlanningComplete {
+				stream.outcome()
+			} else {
+				stream.write("committed", gin.H{"receipt": receipt})
+			}
+		} else {
+			a.plainReplyReceipt(c, ctx, scope, id, command, authz.PermissionWorkbenchChatUse)
+		}
 		return
 	}
 	through := command.SourceSequence

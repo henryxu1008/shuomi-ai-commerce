@@ -1,0 +1,90 @@
+package aicapability
+
+import (
+	"encoding/hex"
+	"net/url"
+	"time"
+)
+
+// This is a platform-maintenance diagnostic, not a customer activation, quote,
+// point debit or any of the existing Bailian verification modes.
+const (
+	OpenAITextProbeVersion                = "openai-platform-responses-text-v1"
+	OpenAITextProbeAccount                = "openai-platform-text-probe-conservative-payer-v1"
+	OpenAITextProbeMaximumInput           = 128
+	OpenAITextProbeMaximumOutput          = 32
+	OpenAITextProbeMaximumBudgetUSDMicros = 100_000
+)
+
+type OpenAITextProbePrice struct {
+	Reference       string    `json:"reference"`
+	Version         string    `json:"version"`
+	Model           string    `json:"model"`
+	ServiceTier     string    `json:"serviceTier"`
+	Source          string    `json:"source"`
+	ValidFrom       time.Time `json:"validFrom"`
+	ValidUntil      time.Time `json:"validUntil"`
+	InputUSDMicros  int64     `json:"inputUsdMicrosPerMillion"`
+	OutputUSDMicros int64     `json:"outputUsdMicrosPerMillion"`
+}
+
+func (p OpenAITextProbePrice) Valid() bool {
+	u, err := url.Parse(p.Source)
+	return err == nil && u.Scheme == "https" && u.Host == "developers.openai.com" && u.User == nil &&
+		u.RawQuery == "" && u.Fragment == "" && (u.Path == "/api/docs/pricing" || u.Path == "/api/docs/models/"+p.Model) &&
+		validTextFact(p.Reference, 128) && validTextFact(p.Version, 128) && ValidRegisteredPlatformTextModel(p.Model) &&
+		p.ServiceTier == "default" && !p.ValidFrom.IsZero() && p.ValidUntil.After(p.ValidFrom) &&
+		p.InputUSDMicros > 0 && p.OutputUSDMicros > 0 && p.InputUSDMicros <= 1_000_000_000_000 && p.OutputUSDMicros <= 1_000_000_000_000
+}
+
+func (p OpenAITextProbePrice) Active(now time.Time) bool {
+	return p.Valid() && !now.Before(p.ValidFrom) && now.Before(p.ValidUntil)
+}
+
+// Cost uses full uncached input and all output, including reasoning. It is a
+// frozen supplier reference, never an invoice or an enterprise price.
+func (p OpenAITextProbePrice) Cost(input, output int64) (int64, bool) {
+	if !p.Valid() || input < 0 || input > OpenAITextProbeMaximumInput || output < 0 || output > OpenAITextProbeMaximumOutput {
+		return 0, false
+	}
+	return (input*p.InputUSDMicros + output*p.OutputUSDMicros + 999_999) / 1_000_000, true
+}
+
+type OpenAITextProbeEvidence struct {
+	GrantVersion       string               `json:"grantVersion"`
+	GrantFingerprint   string               `json:"grantFingerprint"`
+	CredentialRevision int64                `json:"credentialRevision"`
+	ModelRevision      string               `json:"modelRevision"`
+	BoundsProofVersion string               `json:"boundsProofVersion"`
+	WireSHA            string               `json:"wireSha"`
+	Price              OpenAITextProbePrice `json:"price"`
+	WorstCaseUSDMicros int64                `json:"worstCaseUsdMicros"`
+}
+
+func OpenAITextProbeReference(connection, credentialReference, endpointDigest, model, modelRevision string) string {
+	return ScopedCommandID("oaip-ref-", OpenAITextProbeVersion, connection,
+		ScopedCommandID("", "openai-probe-target", endpointDigest, credentialReference, model), modelRevision)
+}
+
+func OpenAITextProbeInvocationID(reference string) string {
+	return ScopedCommandID("oaip-", OpenAITextProbeVersion, reference, "one", "standard-responses")
+}
+
+type OpenAITextProbeBudgetPolicy struct {
+	Bounds           OpenAITextProbeBounds `json:"-"`
+	GrantVersion     string
+	GrantFingerprint string
+	ValidFrom        time.Time
+	ValidUntil       time.Time
+	LimitUSD         int64
+}
+
+func ValidOpenAITextProbeGrantFingerprint(v string) bool {
+	b, err := hex.DecodeString(v)
+	return err == nil && len(b) == 32 && hex.EncodeToString(b) == v
+}
+
+func (p OpenAITextProbeBudgetPolicy) Active(now time.Time) bool {
+	return validTextFact(p.GrantVersion, 128) && ValidOpenAITextProbeGrantFingerprint(p.GrantFingerprint) && !p.ValidFrom.IsZero() && p.ValidUntil.After(p.ValidFrom) &&
+		!now.Before(p.ValidFrom) && now.Before(p.ValidUntil) && p.LimitUSD > 0 && p.LimitUSD <= OpenAITextProbeMaximumBudgetUSDMicros
+}

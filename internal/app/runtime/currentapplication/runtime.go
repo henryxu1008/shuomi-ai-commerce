@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	dataservicesapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/dataservices"
 	fulfillmentapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/fulfillment"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
@@ -1113,7 +1114,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 	}
 	if channelErr != nil {
-		if cfg.needsChannelSecrets() {
+		if cfg.needsChannelSecrets() || cfg.hasOpenAIPlatformTextProbe() {
 			return channelErr
 		}
 		channelSecrets = nil
@@ -1212,6 +1213,19 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			}
 			modelQuery = qualified.NewModelQuery(catalog, metadata, channelSecrets).WithManagedDefinitions(manage.Catalog.(*qualified.SharedCatalog).Managed)
 		}
+		if org := cfg.enterpriseBailianCatalogOwner(); org != "" && channelSecrets != nil && channelstore.EnterpriseBailianCatalogRegistrationEnabled(startupContext, agentDB) {
+			managed := manage.Catalog.(*qualified.SharedCatalog).Managed
+			secrets, ok := channelSecrets.(qualified.EnterpriseBailianDirectorySecrets)
+			if !ok || managed == nil {
+				return credential.ErrUnavailable
+			}
+			if modelQuery == nil {
+				modelQuery = managed.LocalProviderCheck()
+			}
+			if e = modelQuery.SetEnterpriseBailianDirectory(org, secrets, nil); e != nil {
+				return e
+			}
+		}
 		credentialManager, e = prepareChannelManagement(startupContext, cfg, agentDB, credentialWriter, defs, manage.Catalog.(*qualified.SharedCatalog).Managed != nil)
 		if e != nil {
 			return e
@@ -1261,6 +1275,21 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				GRSaiResponsesRegistration:     channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
 				PlatformGRSaiImageRegistration: channelstore.PlatformGRSaiImageRegistrationEnabled(startupContext, agentDB),
 				BailianResponsesRegistration:   channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),
+			}
+			if g := cfg.ModelRoutePricing.OpenAIPlatformTextProbe; g != nil {
+				if agentDB == nil || cfg.hasOpenAIPlatformTextProbe() && channelSecrets == nil {
+					return errors.New("platform OpenAI probe requires existing bounded secrets and filtered usage storage")
+				}
+				ledger, err := aistore.NewStartupInvocationRecorder(startupContext, agentDB)
+				if err != nil || !ledger.SharedPlatformDispatchPrepared(startupContext) {
+					return errors.New("platform OpenAI probe requires the independently prepared platform verification dispatch ledger")
+				}
+				probe := &qualified.PlatformOpenAITextProbe{Grant: *g, Ledger: ledger}
+				if cfg.hasOpenAIPlatformTextProbe() {
+					probe.Secrets = channelSecrets
+					probe.Transport = governed.NewRegisteredChannelTransport()
+				}
+				platformChannels.OpenAITextProbe = probe
 			}
 			if commercialOwnerDB != nil {
 				resources, err := resourceadapter.NewGormRepository(commercialOwnerDB, resourceadapter.TransactionConfig{})

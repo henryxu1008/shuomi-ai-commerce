@@ -7,6 +7,7 @@ import {useQuery} from "@tanstack/react-query";
 import {Card} from "@/components/ui/card";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
+import {focusReturnedTaskMessage} from "@/components/workbench/ai-workbench/chat-message-actions";
 
 type ContentReturn = {
   access:string;
@@ -40,7 +41,8 @@ export function ChatTaskOrigin({scope,authorizationKey,conversation,search,canRe
     const key=authorizationKey+":"+conversation+":"+message.ID;
     if(focused.current===key){return;}
     focused.current=key;
-    if(revision.isInitialSelection())heading.current?.focus();
+    const target=heading.current;
+    if(revision.isInitialSelection()&&target&&!focusReturnedTaskMessage(target,message.ID))target.focus();
   },[authorizationKey,conversation,message,revision]);
   if(!ids.length && !cursors.length){return null;}
   const adopted=params.getAll("resumeAppliedContent");
