@@ -177,13 +177,20 @@ func RenderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts
 			return nil, err
 		}
 		paint(image.Rect(0, 630, 1024, 1024), color.RGBA{240, 225, 207, 255})
+		printSpec := func(text string, x, y, width int, bold bool) error {
+			original := print(text, x, y, width, 35, bold, ink)
+			if original != ErrGalleryInput {
+				return original
+			}
+			return drawGallerySpecOverflow(out, ink, text, x, y, width, bold)
+		}
 		for i, fact := range facts {
 			y := 708 + i*110
 			paint(image.Rect(56, y+30, 968, y+32), color.RGBA{204, 182, 159, 255})
-			if err = print(fact.Label, 56, y, 280, 35, false, ink); err != nil {
+			if err = printSpec(fact.Label, 56, y, 280, false); err != nil {
 				return nil, err
 			}
-			if err = print(fact.Value, 363, y, 605, 35, true, ink); err != nil {
+			if err = printSpec(fact.Value, 363, y, 605, true); err != nil {
 				return nil, err
 			}
 		}
