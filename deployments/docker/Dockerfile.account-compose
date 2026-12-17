@@ -25,7 +25,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM go-modules AS go-builder
 
 COPY cmd/store-center-schema-init ./cmd/store-center-schema-init
-COPY cmd/issue36-local-trial-init ./cmd/issue36-local-trial-init
 COPY cmd/knowledge-schema-init ./cmd/knowledge-schema-init
 COPY cmd/ecoservices-schema-init ./cmd/ecoservices-schema-init
 COPY cmd/ai-workbench-schema-init ./cmd/ai-workbench-schema-init
@@ -49,7 +48,6 @@ COPY internal ./internal
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/store-center-schema-init ./cmd/store-center-schema-init && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/issue36-local-trial-init ./cmd/issue36-local-trial-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/knowledge-schema-init ./cmd/knowledge-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/ecoservices-schema-init ./cmd/ecoservices-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/ai-workbench-schema-init ./cmd/ai-workbench-schema-init && \
@@ -85,8 +83,6 @@ FROM alpine:3.22 AS schema-init
 RUN apk add --no-cache jq openssl postgresql17-client tzdata
 COPY deployments/docker/account-compose/deployment-origins.sh /usr/local/lib/account-compose/deployment-origins.sh
 COPY --from=go-builder /out/store-center-schema-init /usr/local/bin/store-center-schema-init
-COPY --from=go-builder /out/issue36-local-trial-init /usr/local/bin/issue36-local-trial-init
-COPY internal/app/listingrecordstore/schema.sql /etc/issue36-listing-schema.sql
 COPY --from=go-builder /out/knowledge-schema-init /usr/local/bin/knowledge-schema-init
 COPY --from=go-builder /out/ecoservices-schema-init /usr/local/bin/ecoservices-schema-init
 COPY --from=go-builder /out/ai-workbench-schema-init /usr/local/bin/ai-workbench-schema-init
@@ -110,6 +106,19 @@ COPY --chmod=0755 deployments/docker/account-compose/data-services-init.sh /usr/
 COPY --from=go-builder /out/commercial-owner-schema-migrate /usr/local/bin/commercial-owner-schema-migrate
 COPY --chmod=0755 deployments/docker/account-compose/init.sh /usr/local/bin/account-schema-init
 ENTRYPOINT ["/usr/local/bin/account-schema-init"]
+
+# #36 is an isolated reproduction, never a dependency of the shared builder.
+FROM go-modules AS issue36-trial-builder
+COPY cmd/issue36-local-trial-init ./cmd/issue36-local-trial-init
+COPY internal ./internal
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/issue36-local-trial-init ./cmd/issue36-local-trial-init
+
+FROM schema-init AS issue36-trial-init
+COPY --from=issue36-trial-builder /out/issue36-local-trial-init /usr/local/bin/issue36-local-trial-init
+COPY internal/app/listingrecordstore/schema.sql /etc/issue36-listing-schema.sql
+COPY deployments/docker/account-compose/issue36-trial-init.sh /usr/local/lib/account-compose/issue36-trial-init.sh
 
 FROM alpine:3.22 AS acceptance
 RUN apk add --no-cache ca-certificates

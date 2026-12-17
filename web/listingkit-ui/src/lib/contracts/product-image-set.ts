@@ -55,7 +55,7 @@ const perSlotReferencesSchema=z.strictObject({colorOption:id.optional(),selectio
  .refine(value=>new Set(value.selections.flatMap(pick=>pick.originalIds??(pick.originalId?[pick.originalId]:[]))).size<=16 &&
   value.selections.every(pick=>!!value.colorOption===!!pick.color));
 const galleryStage=z.strictObject({conversationId:uuid,messageId:uuid,
- firstKey:uuid,firstAction:uuid,shots:z.array(z.strictObject({taskId:id,originalId:id})).min(1).max(6),
+ firstKey:uuid,firstAction:uuid,shots:z.array(z.strictObject({taskId:id,originalId:id})).min(1).max(6),storyboardDigest:hash.optional(),
  preview:z.strictObject({runId:uuid,planRevision:positive,planDigest:hash,resultDigest:hash,slotId:id,attempt:positive,assetId:id}).optional(),
 });
 const imageSetRequestFields=z.strictObject({perSlot:perSlotReferencesSchema.optional(),colorImages:colorImageSelectionSchema.optional(),route:imageRouteSelectionSchema.optional(),text:imageTextSelectionSchema.optional(),expectedModeRevision:modeRevisionSchema,skill:skillSelectionSchema.optional(),template:templateRefSchema.optional(),target:z.strictObject({Platform:z.enum(["product","shein"]),StoreID:z.string().max(192).optional(),Site:z.string().max(192).optional(),CategoryID:positive.optional(),RecordID:z.string().max(192).optional()}),sharedOriginalIds:z.array(id).max(8).optional(),carouselOriginalIds:z.array(id).max(8).optional(),detailOriginalIds:z.array(id).max(8).optional(),selectedTaskIds:z.array(id).max(maxImageSetImages).optional(),officialPlacements:z.record(id,officialImagePositionSchema).optional(),effectiveCatalogVersion:catalogVersionSchema.optional(),applyReceiptId:uuid.optional()});

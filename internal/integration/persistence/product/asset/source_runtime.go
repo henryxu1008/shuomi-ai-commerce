@@ -69,6 +69,14 @@ func GrantSourceRuntimePermissions(ctx context.Context, db *gorm.DB) error {
 				return asset.ErrRepositoryUnavailable
 			}
 		}
+		if tx.Migrator().HasTable(chatGalleryTable) {
+			if VerifyChatGallerySchema(ctx, tx) != nil ||
+				tx.Exec("REVOKE ALL ON public.product_chat_gallery_deliveries FROM PUBLIC,supply_asset_runtime").Error != nil ||
+				tx.Exec("REVOKE UPDATE (tenant_id, action_id, actor_id, member_id, conversation_id, message_id, revision, fingerprint, state, claimed, payload_json) ON public.product_chat_gallery_deliveries FROM PUBLIC,supply_asset_runtime").Error != nil ||
+				tx.Exec("GRANT SELECT,INSERT, UPDATE (state,claimed) ON public.product_chat_gallery_deliveries TO supply_asset_runtime").Error != nil {
+				return asset.ErrRepositoryUnavailable
+			}
+		}
 		return nil
 	})
 }
@@ -83,14 +91,16 @@ func VerifySourceRuntimePermissions(ctx context.Context, db *gorm.DB) error {
 	var role string
 	var ready bool
 	query := `WITH original(name,privilege) AS (VALUES('product_approved_assets','SELECT'),('product_approved_assets','INSERT'),('product_approval_receipts','SELECT'),('product_approval_receipts','INSERT'),('product_approved_inventory_heads','SELECT'),('product_approved_inventory_heads','INSERT'),('product_approved_inventory_heads','UPDATE'),('product_approved_inventory_version_heads','SELECT'),('product_approved_inventory_version_heads','INSERT'),('product_approved_inventory_version_heads','UPDATE')),
- admitted AS (SELECT * FROM original UNION ALL SELECT 'product_image_deliveries',p FROM unnest(ARRAY['SELECT','INSERT','UPDATE']) p WHERE to_regclass('public.product_image_deliveries') IS NOT NULL)
+ admitted AS (SELECT * FROM original UNION ALL SELECT 'product_image_deliveries',p FROM unnest(ARRAY['SELECT','INSERT','UPDATE']) p WHERE to_regclass('public.product_image_deliveries') IS NOT NULL
+ UNION ALL SELECT 'product_chat_gallery_deliveries',p FROM unnest(ARRAY['SELECT','INSERT','UPDATE']) p WHERE to_regclass('public.product_chat_gallery_deliveries') IS NOT NULL)
  SELECT current_user::text,session_user=current_user AND current_schemas(false)=ARRAY['public']::name[] AND pg_my_temp_schema()=0
  AND EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls)
  AND has_database_privilege(current_user,current_database(),'CONNECT') AND has_schema_privilege(current_user,'public','USAGE')
  AND NOT has_database_privilege(current_user,current_database(),'CREATE,TEMPORARY')
  AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user))
- AND NOT EXISTS(SELECT 1 FROM admitted WHERE CASE WHEN name='product_image_deliveries' AND privilege='UPDATE' THEN NOT has_column_privilege(current_user,format('public.%I',name),'state','UPDATE') ELSE NOT has_table_privilege(current_user,format('public.%I',name),privilege) END)
+ AND NOT EXISTS(SELECT 1 FROM admitted WHERE CASE WHEN name='product_image_deliveries' AND privilege='UPDATE' THEN NOT has_column_privilege(current_user,format('public.%I',name),'state','UPDATE') WHEN name='product_chat_gallery_deliveries' AND privilege='UPDATE' THEN NOT (has_column_privilege(current_user,format('public.%I',name),'state','UPDATE') AND has_column_privilege(current_user,format('public.%I',name),'claimed','UPDATE')) ELSE NOT has_table_privilege(current_user,format('public.%I',name),privilege) END)
  AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass('public.product_image_deliveries') AND a.attnum>0 AND NOT a.attisdropped AND a.attname<>'state' AND has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE'))
+ AND NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass('public.product_chat_gallery_deliveries') AND a.attnum>0 AND NOT a.attisdropped AND a.attname NOT IN ('state','claimed') AND has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE'))
  AND NOT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname NOT LIKE 'pg_%' AND nspname<>'information_schema' AND (has_schema_privilege(current_user,oid,'CREATE') OR nspname<>'public' AND has_schema_privilege(current_user,oid,'USAGE')))
  AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN LATERAL aclexplode(acldefault('r',c.relowner)) p WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema' AND c.relkind IN ('r','p','v','m','f') AND CASE WHEN p.privilege_type IN ('SELECT','INSERT','UPDATE','REFERENCES') THEN has_any_column_privilege(current_user,c.oid,p.privilege_type) ELSE has_table_privilege(current_user,c.oid,p.privilege_type) END AND NOT EXISTS(SELECT 1 FROM admitted a WHERE n.nspname='public' AND a.name=c.relname AND a.privilege=p.privilege_type))
  AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN (SELECT name FROM admitted) AND (c.relkind<>'r' OR c.relrowsecurity OR c.relforcerowsecurity OR c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user)))`
