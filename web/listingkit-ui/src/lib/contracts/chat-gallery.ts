@@ -84,9 +84,15 @@ const galleryOverview=z.strictObject({
       b.detailChoices.every(x=>x.digest!==b.digest)&&new Set(b.detailChoices.map(x=>x.digest)).size===b.detailChoices.length&&
       new Set(b.detailChoices.map(x=>x.number)).size===b.detailChoices.length)).optional(),receipt:readableGalleryReceipt.optional(),
 }).refine(value=>Boolean(value.basis||value.receipt))
-  .refine(value=>!value.basis?.outlineReviewActionId||
-    value.receipt?.state==="ready"&&value.receipt.actionId===value.basis.outlineReviewActionId&&
-    value.receipt.renderer==="shuomi-gallery-layout-en-v1"&&!galleryReceiptStoryboard(value.receipt));
+  .refine(({basis,receipt})=>{
+    const action=basis?.outlineReviewActionId;
+    if(!action)return true;
+    if(!receipt||basis?.storyboardIdentity)return false;
+    if(receipt.state==="ready")return receipt.actionId===action&&
+      receipt.renderer==="shuomi-gallery-layout-en-v1"&&!galleryReceiptStoryboard(receipt);
+    return (receipt.state==="quota_rejected"||receipt.state==="source_changed"||receipt.state==="closed")&&
+      receipt.parentActionId===action&&receipt.actionId!==action&&!galleryReceiptStoryboard(receipt);
+  });
 export type GalleryOverview=z.infer<typeof galleryOverview>;
 const originBinding={actionId:z.uuid(),role:galleryRole,basisDigest:galleryDigest,revision:z.number().int().positive()};
 const originWithVersion={...originBinding,sourceVersion:z.string().regex(/^[1-9][0-9]{0,19}$/)};

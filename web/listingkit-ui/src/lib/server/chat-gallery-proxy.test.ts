@@ -91,6 +91,13 @@ describe("Chat gallery proxy - scoped delivery only",()=>{
     expect((await ret({...basis,outlineReviewActionId:uuid("4")},receipt)).status).toBe(502);
     expect((await ret(basis,{...receipt,state:"pending"})).status).toBe(502);
     expect((await ret(basis,{...receipt,renderer:"shuomi-gallery-layout-en-v2-outlined-callouts"})).status).toBe(502);
+    const successor={...receipt,actionId:uuid("4"),parentActionId:key,renderer:"shuomi-gallery-layout-en-v2-outlined-callouts",revision:2};
+    for(const state of ["quota_rejected","source_changed","closed"]){
+      expect((await ret(basis,{...successor,state})).status).toBe(200);
+      expect((await ret({...basis,outlineReviewActionId:uuid("4")},{...successor,state})).status).toBe(502);
+    }
+    expect((await ret(basis,{...successor,state:"pending"})).status).toBe(502);
+    expect((await ret(basis,{...successor,state:"closed",parentActionId:undefined})).status).toBe(502);
   });
   it("binds the separate old-preview retirement to the old action, source basis and mutation token",async()=>{
     const roles=["main","scene","benefits","detail","specifications"];

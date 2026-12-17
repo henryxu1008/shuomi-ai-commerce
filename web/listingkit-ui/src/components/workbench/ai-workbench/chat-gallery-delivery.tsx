@@ -94,7 +94,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
   const approval=galleryReceiptStoryboard(ready);
   const planned=Boolean(basis?.storyboardIdentity&&(!ready||approval?.identity===basis.storyboardIdentity));
   const outlineReview=ready?.actionId===basis?.outlineReviewActionId&&Boolean(ready&&basis?.outlineReviewActionId&&
-    base?.digest===basis.digest);
+    base?.digest===basis.digest&&ready.renderer==="shuomi-gallery-layout-en-v1"&&!approval);
   const editable=canEdit&&!needsPrevious&&receipt?.state!=="pending"&&(planned?available.length>0&&readyRoles.every(slot=>available.includes(slot)):
     !approval&&enough&&(!ready||ready.basisDigest===basis?.digest||outlineReview));
   const toReview=planned?available:[...galleryRoles];
