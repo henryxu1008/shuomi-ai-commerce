@@ -387,11 +387,26 @@ test('account acceptance fixture is built only for the opt-in acceptance target'
   assert.deepEqual(binaries, [
     'account-audit-ledger-schema-init', 'agent-configuration-schema-init', 'agent-customization-schema-init',
     'ai-workbench-schema-init', 'commercial-owner-schema-migrate', 'ecoservices-schema-init',
-    'knowledge-schema-init', 'market-research-schema-init', 'notification-center-schema-init',
+    'knowledge-schema-init', 'notification-center-schema-init',
     'organization-membership-schema-init', 'product-acquisition-init', 'project-center-schema-init',
     'referral-schema-init', 'report-center-schema-init', 'source-account-registry-schema-init', 'store-center-schema-init',
   ]);
 
   const compose = readFileSync(path.join(deployments, 'account-compose/docker-compose.yml'), 'utf8');
   assert.match(compose, /^  acceptance-fixture:\s+build: \{[^}]+target: acceptance \}\s+profiles: \[acceptance\]/m);
+});
+
+test('Research schema owner tool is opt-in', () => {
+  const { stages, closure } = accountComposeBuildGraph();
+  const isolated = ['market-research-schema-builder', 'market-research-schema-tool'];
+  for (const [name, { block }] of stages) {
+    if (isolated.includes(name)) continue;
+    assert.doesNotMatch(block, /market-research-schema-init/, name);
+    assert.ok([...closure(name)].every(dep => !isolated.includes(dep)), name);
+  }
+  assert.deepEqual([...closure('market-research-schema-tool')].sort(), ['go-modules', ...isolated]);
+  assert.match(stages.get(isolated[0]).block, /go build[^\n]+\/out\/market-research-schema-init \.\/cmd\/market-research-schema-init/);
+  const tool = stages.get(isolated[1]).block;
+  assert.match(tool, /COPY --from=market-research-schema-builder \/out\/market-research-schema-init \/usr\/local\/bin\/market-research-schema-init/);
+  assert.match(tool, /ENTRYPOINT \["\/usr\/local\/bin\/market-research-schema-init"\]/);
 });
