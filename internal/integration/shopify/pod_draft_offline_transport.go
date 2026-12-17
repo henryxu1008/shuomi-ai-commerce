@@ -125,3 +125,17 @@ func (p *PODOfflineTransport) Read(ctx context.Context, key, ack string) (PODOff
 	out.VerifiedImage = p.proof
 	return out, nil
 }
+
+func (p *PODOfflineTransport) Preflight(ctx context.Context, key string) error {
+	if key != p.binding.sourceKey {
+		return ErrDraftUnverified
+	}
+	if err := p.protocol.checkBinding(ctx, p.binding, p.token, true); err != nil {
+		return err
+	}
+	r, err := p.Read(ctx, key, "")
+	if err != nil || r.ProductID != "" {
+		return ErrDraftUnverified
+	}
+	return nil
+}

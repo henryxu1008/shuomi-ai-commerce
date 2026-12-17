@@ -32,6 +32,8 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+var podBrowserFixture func(*testing.T, podFormalJournal, podFormalBinding, uuid.UUID, string, string, []byte, func() podFormalTypedFixture)
+
 type podFormalTypedFixture struct{ p *admin.PODOfflineTransport }
 
 func (f podFormalTypedFixture) ticket(c context.Context) error           { return f.p.Ticket(c) }
@@ -119,6 +121,7 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				require.Equal(t, newer.PublicationID, current.PublicationID)
 			}
 			headMode := os.Getenv("POD_FORMAL_HEAD_MODE")
+			browser := podBrowserFixture != nil && os.Getenv("POD_PREVIEW_GO_ADDR") != ""
 			key, e := submission.ShopifyDraftSourceKey(b.Merchant, b.ProductKey)
 			require.NoError(t, e)
 			observePhase := func(want string) {
@@ -181,6 +184,9 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 						t.Fatal("create used different staged media")
 					}
 					original = bytes.Clone(staged)
+					if browser && os.Getenv("POD_PREVIEW_LOST_ACK") == "true" {
+						return nil, io.ErrUnexpectedEOF
+					}
 					payload = `{"productSet":{"product":{"id":"gid://shopify/Product/15"},"userErrors":[]}}`
 				case strings.Contains(wire.Query, "query ReadPODDraft"):
 					payload = `{"productByIdentifier":null}`
@@ -258,6 +264,35 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				w, e := admin.NewPODOfflineTransport(ad, uploadsFake, originals, inst, b.DefinitionGID, "offline-only-fixture", d, b.ImageSize, b.ImageSHA)
 				require.NoError(t, e)
 				return podFormalTypedFixture{w}
+			}
+			if browser {
+				if headMode == "before_first" {
+					advanceHead()
+				}
+				if headMode == "during_confirmed_read" {
+					readFence = func() {
+						if verifiedReads == 2 {
+							advanceHead()
+						}
+					}
+				}
+				if headMode == "during_confirmed_revoke" {
+					readFence = func() {
+						if verifiedReads == 2 {
+							revoke()
+						}
+					}
+				}
+				if headMode == "during_confirmed_image" {
+					readFence = func() {
+						if verifiedReads == 2 {
+							original[10] ^= 1
+						}
+					}
+				}
+				podBrowserFixture(t, one, b, epoch, s.TargetID, s.Shopify.Title, file, openWire)
+				t.Logf("offline effects: ticket=%d upload=%d create=%d original-read=%d", tickets, uploads, creates, verifiedReads)
+				return
 			}
 			if headMode == "before_first" {
 				advanceHead()
