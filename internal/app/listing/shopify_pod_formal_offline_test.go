@@ -78,7 +78,7 @@ func (f *podFormalFakeFixture) read(_ context.Context, key, _ string) (podFormal
 }
 
 func TestPODFormalOfflinePG(t *testing.T) {
-	const sha = "ea4bea8d0641172da9fa8d9bb9dfb8f851e48e277c39622c72550aee9cf28920"
+	sha := expectedPODFixtureImageSHA(t)
 	dsn, img, mode := os.Getenv("POD_FORMAL_DSN"), os.Getenv("POD_SELECTED_PNG"), os.Getenv("POD_FORMAL_MODE")
 	if dsn == "" || img == "" || mode == "" {
 		t.Skip("requires isolated PostgreSQL and local QA image")

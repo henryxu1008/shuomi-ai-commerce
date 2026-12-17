@@ -6,6 +6,8 @@ import {tmpdir} from "node:os";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createServer} from "node:net";
+import {localDocker,rejectDockerOverrides} from "./local-docker.mjs";
+import {makeSyntheticPODImage} from "./synthetic-png.mjs";
 const here=dirname(fileURLToPath(import.meta.url)),sourceUI=resolve(here,"../..");
 const execPath=process.execPath;
 const lane=process.argv[2];
@@ -18,6 +20,7 @@ if(lane==="all"){
  process.exit(0);
 }
 const draft=lane==="draft";
+if(draft)rejectDockerOverrides(process.env);
 if(!draft&&lane!=="readiness") throw Error("Usage: node .../run.mjs draft|readiness|all [normal … | off | default]");
 const allowed=["PATH","PATHEXT","SYSTEMROOT","WINDIR","TEMP","TMP","USERPROFILE","APPDATA","LOCALAPPDATA","COMSPEC","HOMEDRIVE","HOMEPATH","PROGRAMFILES","PROGRAMFILES(X86)"];
 const base=Object.fromEntries(Object.entries(process.env).filter(([k])=>allowed.includes(k.toUpperCase())));
@@ -33,8 +36,10 @@ if(!existsSync(join(packages,"next/dist/bin/next")))throw Error("Use the existin
 const tmp=mkdtempSync(join(realpathSync(tmpdir()),"shuomi-pod-e2e-"));
 const repo=join(tmp,"repo"),ui=join(repo,"web","listingkit-ui"),linked=join(ui,"node_modules");
 const identity=join(tmp,"identity.json"),stop=join(tmp,"stop"),fault=join(tmp,"fault"),exe=join(tmp,"fixture.exe");
-const png=process.env.SHUOMI_POD_APPROVED_PNG||join(tmpdir(),"shuomi-pod-reader-readonly-identity","shuomi-pod-qa-ivory-tee-display.png");
-const pngSHA="ea4bea8d0641172da9fa8d9bb9dfb8f851e48e277c39622c72550aee9cf28920";
+const selected=process.env.SHUOMI_POD_APPROVED_PNG;
+const png=selected||join(tmp,"synthetic-approved.png");
+const synthetic=selected?{}:{POD_E2E_SYNTHETIC_IMAGE:"true"};
+const pngSHA=selected?"ea4bea8d0641172da9fa8d9bb9dfb8f851e48e277c39622c72550aee9cf28920":"3c33df41995e90ea03a1953a81d26eaf4bcfd1b876eeada778c50e27832bb7f6";
 const suite=draft?["normal","lost","before_claim","stale","head","revoke","image"]:
  ["normal","mobile","missing","binding","role","expired","shop","installation","app","scope_write","scope_unknown","credential_write","credential_unknown","credential_expired","undefined","legacy","owner","public","mid_revoke","version"];
 const requested=process.argv.slice(3),cases=requested.length?requested:suite,off=cases.length===1&&cases[0]==="off";
@@ -67,22 +72,10 @@ const kill=c=>{
 };
 const rr={normal:[1,1],mobile:[1,1],off:[0,0],missing:[0,0],binding:[0,0],role:[0,0],expired:[0,0],
  credential_write:[0,0],credential_unknown:[0,0],credential_expired:[0,0],shop:[1,0],app:[1,0],installation:[1,0],scope_write:[1,0],scope_unknown:[1,0],mid_revoke:[1,0],version:[1,0],undefined:[1,1],legacy:[1,1],owner:[1,1],public:[1,1]};
-let next,worker,browser,dockerName;
-function container(user,database){
- const pass=secret();dockerName="pod-offline-"+randomBytes(5).toString("hex");
- exec("docker",["run","--pull=never","--rm","-d","--name",dockerName,"-e","POSTGRES_PASSWORD","-e","POSTGRES_USER="+user,"-e","POSTGRES_DB="+database,"-p","127.0.0.1::5432","postgres:17.2-alpine"],ui,{...base,POSTGRES_PASSWORD:pass},true);
- return (async()=>{
-  for(let i=0;i<30;i++){try{exec("docker",["exec",dockerName,"pg_isready","-h","127.0.0.1","-U",user,"-d",database],ui,base,true);break}catch{if(i===29)throw Error("disposable PostgreSQL unavailable");await delay(200)}}
-  const pg=exec("docker",["port",dockerName,"5432"],ui,base,true).split(":").at(-1);
-  return "postgresql://"+user+":"+pass+"@127.0.0.1:"+pg+"/"+database+"?sslmode=disable";
- })();
-}
-function stopDB(){
- if(dockerName){exec("docker",["stop",dockerName],ui,base,true);dockerName=undefined}
-}
+let next,worker,browser,docker;
 try{
  if(process.platform!=="win32")throw Error("Current reviewed Edge runner uses the Windows developer fixture");
- exec("git",["worktree","add","--detach","--quiet",repo,exact],source);
+ exec("git",["-c","core.hooksPath="+join(tmp,"no-hooks"),"worktree","add","--detach","--quiet",repo,exact],source);
  writeFileSync(join(tmp,".pod-e2e-scratch"),exact);
  symlinkSync(packages,linked,"junction");
  for(const file of [".env",".env.local",".env.test",".env.test.local",".env.development",".env.development.local",".env.production",".env.production.local"])if(existsSync(join(ui,file)))throw Error("fixture refuses dotenv");
@@ -93,7 +86,12 @@ try{
   if(/pod-offline-preview|pod-readiness-offline/.test(types)||!types.includes("/workbench/listing/[stage]"))throw Error("unexpected default route exposure");
   console.log("default: Listing route present; both fixture namespaces absent",exact);
  }else{
-  if(draft&&createHash("sha256").update(readFileSync(png)).digest("hex")!==pngSHA)throw Error("the approved local PNG is required for the draft lane");
+  if(draft){
+   if(!selected)writeFileSync(png,makeSyntheticPODImage());
+   const st=lstatSync(png);
+   if(!st.isFile()||st.size>3*1024*1024||createHash("sha256").update(readFileSync(png)).digest("hex")!==pngSHA)throw Error("draft fixture PNG does not match its pinned synthetic or explicitly selected SHA-256");
+   docker=localDocker({tmp,env:base,exec,delay,workdir:ui});
+  }
   const wp=await port(),gp=await port(),web="http://127.0.0.1:"+wp,goOrigin="http://127.0.0.1:"+gp;
   const app={...base,POD_PREVIEW_UI:"isolated",NODE_OPTIONS:"--require="+JSON.stringify(join(work,"no-egress.cjs")),NEXT_TELEMETRY_DISABLED:"1",
    AUTH_SECRET:secret(),LISTINGKIT_PUBLIC_BASE_URL:web,POD_PREVIEW_SESSION_KEY:session,
@@ -101,7 +99,7 @@ try{
   exec(execPath,[join(work,"materialize.mjs"),lane,tmp],ui,app);
   const tags=draft?"podformaloffline podbrowserpreview":"podbrowserreadonly";
   const test=draft?"^TestPODFormalOfflineThroughExistingProductOwners$":"^TestPODReadinessFixtureServer$";
-  exec("go",["test","-tags",tags,"-c","-o",exe,"./internal/app/listing"],repo,{...base,GOPROXY:"off",GOSUMDB:"off"});
+  exec("go",["test","-tags",tags,"-c","-o",exe,"./internal/app/listing"],repo,{...base,GOPROXY:"off",GOSUMDB:"off",GOTOOLCHAIN:"local",GOVCS:"*:off"});
   next=running(execPath,["node_modules/next/dist/bin/next","dev","--webpack","-H","127.0.0.1","-p",String(wp)],ui,{...app,POD_PREVIEW_UI:off?"disabled":"isolated"},nextLog);
   const api=draft?"/api/workbench/pod-offline-preview/receipt":"/api/workbench/pod-readiness-offline/check";
   await waitReady(next,async()=>(await fetch(web+api)).status===404);
@@ -110,7 +108,7 @@ try{
    rmSync(stop,{force:true});rmSync(fault,{force:true});
    if(scenario==="before_claim")writeFileSync(fault,"fixture pre-claim failure");
    const mode={stale:"before_first",head:"during_confirmed_read",revoke:"during_confirmed_revoke",image:"during_confirmed_image"}[scenario]??"";
-   const extra=draft?{POD_PREP_TEST_DSN:await container("issue398_owner","pod_prep_fixture"),POD_SELECTED_PNG:png,POD_FORMAL_HEAD_MODE:mode,POD_PREVIEW_LOST_ACK:scenario==="lost"?"true":"false"}:{POD_READINESS_SCENARIO:scenario};
+   const extra=draft?{POD_PREP_TEST_DSN:await docker.start("issue398_owner","pod_prep_fixture"),POD_SELECTED_PNG:png,...synthetic,POD_FORMAL_HEAD_MODE:mode,POD_PREVIEW_LOST_ACK:scenario==="lost"?"true":"false"}:{POD_READINESS_SCENARIO:scenario};
    worker=running(exe,["-test.run="+test,"-test.count=1","-test.v"],repo,{...base,...extra,
     POD_PREVIEW_GO_ADDR:"127.0.0.1:"+gp,POD_PREVIEW_BROKER_KEY:broker,POD_PREVIEW_IDENTITY_FILE:identity,POD_PREVIEW_STOP_FILE:stop},log);
    try{
@@ -134,13 +132,13 @@ try{
      if(!m||[+m[1],+m[2]].some((v,i)=>v!==rr[scenario][i]))throw Error("unexpected readiness query count");
      console.log(JSON.stringify({scenario,installationQueries:+m[1],definitionQueries:+m[2],providerMutations:0}));
     }
-    stopDB();worker=undefined;
+    docker?.stop();worker=undefined;
    }
   }
   if(draft&&!off){
-   const dsn=await container("pod_formal_owner","pod_formal_fixture");
-   exec(exe,["-test.run=^TestPODFormalOfflinePG$","-test.count=1","-test.v"],repo,{...base,POD_FORMAL_DSN:dsn,POD_FORMAL_MODE:"complete",POD_SELECTED_PNG:png});
-   stopDB();
+   const dsn=await docker.start("pod_formal_owner","pod_formal_fixture");
+   exec(exe,["-test.run=^TestPODFormalOfflinePG$","-test.count=1","-test.v"],repo,{...base,POD_FORMAL_DSN:dsn,POD_FORMAL_MODE:"complete",POD_SELECTED_PNG:png,...synthetic});
+   docker?.stop();
   }
  }
 }catch(e){
@@ -148,14 +146,14 @@ try{
  throw e;
 }finally{
  kill(browser);kill(worker);kill(next);
- if(dockerName)spawnSync("docker",["stop",dockerName],{env:base,stdio:"ignore",windowsHide:true});
+ docker?.stop();
  if(resolve(tmp).startsWith(join(realpathSync(tmpdir()),"shuomi-pod-e2e-"))){
   if(existsSync(linked)){
    if(!lstatSync(linked).isSymbolicLink())throw Error("refusing to remove an unexpected node_modules path");
    rmdirSync(linked);
   }
   if(existsSync(repo)){
-   const result=spawnSync("git",["worktree","remove","--force",repo],{cwd:source,env:base,stdio:"inherit",windowsHide:true});
+   const result=spawnSync("git",["-c","core.hooksPath="+join(tmp,"no-hooks"),"worktree","remove","--force",repo],{cwd:source,env:base,stdio:"inherit",windowsHide:true});
    if(result.status!==0)throw Error("scratch worktree cleanup failed");
   }
   rmSync(tmp,{recursive:true,force:true});
