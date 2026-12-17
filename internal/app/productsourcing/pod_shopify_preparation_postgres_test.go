@@ -8,12 +8,12 @@ import (
 	"image"
 	"image/png"
 	"os"
-	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
-	s3integration "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/pod"
 	"github.com/jackc/pgx/v5"
@@ -39,40 +39,18 @@ func (s podPGSource) ReadShopifyDraftFinished(_ context.Context, scope collectio
 	return s.operation, s.proof, nil
 }
 
-type podPGRender []byte
+type podPGRender struct {
+	Value   []byte
+	Receipt PODApprovedRenderReceipt
+}
 
-func (r podPGRender) ReadVerifiedRender(_ context.Context, _ collection.Scope, _ pod.QualifiedFinished, slot int) (VerifiedPODRender, error) {
-	if slot != 0 {
+func (r podPGRender) ReadVerifiedRender(_ context.Context, scope collection.Scope, f pod.QualifiedFinished, slot int) (VerifiedPODRender, error) {
+	p := r.Receipt
+	if !p.matches(scope, f.Reference(), slot) {
 		return VerifiedPODRender{}, collection.ErrConflict
 	}
-	return VerifiedPODRender{PublicProductMediaApproved: true, Bytes: bytes.Clone(r), SHA256: fmt.Sprintf("%x", sha256.Sum256(r))}, nil
+	return VerifiedPODRender{Bytes: bytes.Clone(r.Value), SHA256: p.SHA256, PrivateApproval: &p}, nil
 }
-
-type podPGStorage struct {
-	mu     sync.Mutex
-	values map[string]s3integration.ImmutableObjectPut
-}
-
-func (m *podPGStorage) PutImmutable(_ context.Context, v s3integration.ImmutableObjectPut) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.values == nil {
-		m.values = make(map[string]s3integration.ImmutableObjectPut)
-	}
-	if old, ok := m.values[v.Key]; ok && !bytes.Equal(old.Data, v.Data) {
-		return collection.ErrConflict
-	}
-	m.values[v.Key] = v
-	return nil
-}
-func (m *podPGStorage) ReadObject(_ context.Context, key string, _ int64) ([]byte, s3integration.ObjectInspection, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	v, ok := m.values[key]
-	return bytes.Clone(v.Data), s3integration.ObjectInspection{Exists: ok, ContentLength: v.SizeBytes, ContentType: v.ContentType}, nil
-}
-func (m *podPGStorage) PublicURL(key string) string { return "https://images.example.org/" + key }
-
 func TestPODPreparationUsesActualOwnPostgresAndReadsOriginalReceipt(t *testing.T) {
 	dsn := os.Getenv("POD_PREP_TEST_DSN")
 	if dsn == "" {
@@ -117,7 +95,8 @@ func TestPODPreparationUsesActualOwnPostgresAndReadsOriginalReceipt(t *testing.T
 	require.NoError(t, png.Encode(&raw, image.NewRGBA(image.Rect(0, 0, 4, 4))))
 	publications, e := NewOwnHistoryReader(db)
 	require.NoError(t, e)
-	service := PODShopifyPreparation{Reads: repo, Publications: publications, Receiver: PODShopifyDraftReceiver{Authorization: auth, Finished: src, Render: podPGRender(raw.Bytes()), Collections: repo, Media: SourceMedia{Storage: &podPGStorage{}, Authorization: auth}}}
+	private := PODApprovedRenderReceipt{Owner: scope, OperationID: p.OperationID, FinishedID: ref.ID, FinishedDigest: ref.EvidenceDigest, MerchantID: ref.MerchantID, Slot: 0, ApprovalID: uuid.NewString(), ArtifactID: uuid.NewString(), SHA256: fmt.Sprintf("%x", sha256.Sum256(raw.Bytes())), MIME: "image/png", Bytes: int64(raw.Len())}
+	service := PODShopifyPreparation{Reads: repo, Publications: publications, Receiver: PODShopifyDraftReceiver{Authorization: auth, Finished: src, Render: podPGRender{Value: raw.Bytes(), Receipt: private}, Collections: repo, AllowPrivateRender: true}}
 	in := pod.ShopifyPreparationInput{SKU: "TEE-M", Color: "Black", Size: "M", Price: "19.95", Currency: "USD"}
 	_, e = service.Read(ctx, p.OperationID)
 	require.Error(t, e)
@@ -158,7 +137,10 @@ func TestPODPreparationUsesActualOwnPostgresAndReadsOriginalReceipt(t *testing.T
 	var other bytes.Buffer
 	require.NoError(t, png.Encode(&other, image.NewRGBA(image.Rect(0, 0, 5, 5))))
 	changedRender := service
-	changedRender.Receiver.Render = podPGRender(other.Bytes())
+	changedPrivate := private
+	changedPrivate.SHA256 = fmt.Sprintf("%x", sha256.Sum256(other.Bytes()))
+	changedPrivate.Bytes = int64(other.Len())
+	changedRender.Receiver.Render = podPGRender{Value: other.Bytes(), Receipt: changedPrivate}
 	_, e = changedRender.Confirm(ctx, p.OperationID, preview.PreviewHash, in)
 	require.ErrorIs(t, e, collection.ErrConflict)
 	_, e = changedRender.Read(ctx, p.OperationID)
@@ -177,6 +159,31 @@ func TestPODPreparationUsesActualOwnPostgresAndReadsOriginalReceipt(t *testing.T
 		require.NoError(t, db.Table(table).Count(&count).Error)
 		require.EqualValues(t, 1, count)
 	}
+	item, e := repo.ReadItem(ctx, scope, read.Receipt.ItemID)
+	require.NoError(t, e)
+	published, e := publications.Read(ctx, scope.OrganizationID, item.Source.PublicationID)
+	require.NoError(t, e)
+	require.Empty(t, published.Envelope.AssetCandidates)
+	require.Empty(t, published.Snapshot.Images)
+	snapshot := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: item.Source.ProductKey}, PublicationID: item.Source.PublicationID, Version: item.Source.Version, Snapshot: published.Snapshot}
+	original := preparation.SourceItem{CollectionItemID: item.ID, Source: item.Source}
+	listingImage, e := reopened.ReadPODPrivateListingImage(ctx, scope, original, snapshot)
+	require.NoError(t, e)
+	require.Equal(t, private.ArtifactID, listingImage.ArtifactID)
+	require.Equal(t, private.ApprovalID, listingImage.ApprovalID)
+	require.Equal(t, private.SHA256, listingImage.SHA256)
+	require.Equal(t, "19.95", listingImage.ApprovedPrice)
+	originalBytes, e := reopened.ReadPODPrivateListingBytes(ctx, scope, original, snapshot, listingImage)
+	require.NoError(t, e)
+	require.Equal(t, raw.Bytes(), originalBytes)
+	unrelated := listingImage
+	unrelated.ArtifactID = uuid.NewString()
+	_, e = reopened.ReadPODPrivateListingBytes(ctx, scope, original, snapshot, unrelated)
+	require.ErrorIs(t, e, collection.ErrConflict)
+	stale := snapshot
+	stale.Version++
+	_, e = reopened.ReadPODPrivateListingImage(ctx, scope, original, stale)
+	require.ErrorIs(t, e, collection.ErrConflict)
 	auth.scope.MemberID = "different-member"
 	_, e = reopened.Read(ctx, p.OperationID)
 	require.ErrorIs(t, e, collection.ErrForbidden)

@@ -3,6 +3,7 @@ package productsourcing
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/pod"
@@ -23,6 +24,7 @@ type prepSnapshot struct {
 	Preview    pod.ShopifyPreparationPreview
 	Owner      collection.Scope
 	RenderHash string
+	Approval   *PODApprovedRenderReceipt
 }
 
 func (p *PODShopifyPreparation) scope(ctx context.Context) (collection.Scope, error) {
@@ -51,16 +53,17 @@ func (p *PODShopifyPreparation) preview(ctx context.Context, id string, input po
 	if o.Plan.Scope != scope || o.Plan.OperationID != id || f.OperationID != id || len(f.RenderURLs) == 0 {
 		return prepSnapshot{}, collection.ErrConflict
 	}
-	media, _, e := p.Receiver.render(ctx, scope, q)
+	media, _, approval, e := p.Receiver.readRender(ctx, scope, q)
 	if e != nil {
 		return prepSnapshot{}, e
 	}
-	return prepSnapshot{Owner: scope, RenderHash: media.Hash, Preview: pod.ShopifyPreparationPreview{ID: id, Status: "READY_TO_CONFIRM", PreviewHash: collection.Digest(struct {
+	return prepSnapshot{Owner: scope, RenderHash: media.Hash, Approval: approval, Preview: pod.ShopifyPreparationPreview{ID: id, Status: "READY_TO_CONFIRM", PreviewHash: collection.Digest(struct {
 		Plan     pod.Plan
 		Finished pod.FinishedReference
 		Review   pod.ShopifyDraftReview
 		Media    collection.MediaIdentity
-	}{o.Plan, f, input.Review(), media})}}, nil
+		Approval *PODApprovedRenderReceipt
+	}{o.Plan, f, input.Review(), media, approval})}}, nil
 }
 func (p *PODShopifyPreparation) Preview(ctx context.Context, id string, input pod.ShopifyPreparationInput) (pod.ShopifyPreparationPreview, error) {
 	s, e := p.preview(ctx, id, input)
@@ -79,7 +82,7 @@ func (p *PODShopifyPreparation) Confirm(ctx context.Context, id, expectedHash st
 	} else if !errors.Is(e, collection.ErrNotFound) {
 		return pod.ShopifyPreparedOwn{}, e
 	}
-	if _, e = p.Receiver.adopt(ctx, s.Owner, id, input.Review(), s.RenderHash, expectedHash); e != nil {
+	if _, e = p.Receiver.adopt(ctx, s.Owner, id, input.Review(), s.RenderHash, s.Approval, expectedHash); e != nil {
 		return pod.ShopifyPreparedOwn{}, e
 	}
 	saved, err := p.Read(ctx, id)
@@ -127,7 +130,7 @@ func (p *PODShopifyPreparation) read(ctx context.Context, id, confirmationHash s
 	if e != nil {
 		return pod.ShopifyPreparedOwn{}, collection.ErrUnknown
 	}
-	media, _, e := p.Receiver.render(ctx, scope, q)
+	media, _, approval, e := p.Receiver.readRender(ctx, scope, q)
 	if e != nil {
 		return pod.ShopifyPreparedOwn{}, e
 	}
@@ -138,6 +141,13 @@ func (p *PODShopifyPreparation) read(ctx context.Context, id, confirmationHash s
 		er.ReferenceType != "pod-shopify-draft-v1" || m["member_id"] != scope.MemberID || m["pod_operation_id"] != id || m["merchant_id"] != f.MerchantID ||
 		m["finished_id"] != f.ID || m["finished_digest"] != f.EvidenceDigest || m["plan_digest"] != collection.Digest(o.Plan) ||
 		len(m["confirmation_hash"]) != 64 || (confirmationHash != "" && m["confirmation_hash"] != confirmationHash) || m["artwork_hash"] != o.Plan.Artwork.Hash || m["render_slot"] != "0" || m["render_hash"] != media.Hash {
+		return pod.ShopifyPreparedOwn{}, collection.ErrConflict
+	}
+	if approval != nil {
+		if m["render_custody"] != "approved_private_v1" || m["render_artifact_id"] != approval.ArtifactID || m["render_approval_id"] != approval.ApprovalID || m["render_mime"] != approval.MIME || m["render_bytes"] != strconv.FormatInt(approval.Bytes, 10) {
+			return pod.ShopifyPreparedOwn{}, collection.ErrConflict
+		}
+	} else if m["render_custody"] != "" {
 		return pod.ShopifyPreparedOwn{}, collection.ErrConflict
 	}
 	return pod.ShopifyPreparedOwn{ID: id, Status: "PRODUCT_PREPARED_NOT_LISTED", Receipt: receipt}, nil

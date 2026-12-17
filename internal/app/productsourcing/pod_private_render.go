@@ -97,5 +97,5 @@ func (r *PODPrivateRenderReader) ReadVerifiedRender(ctx context.Context, owner c
 	if err = verifyScope(); err != nil {
 		return empty, err
 	}
-	return VerifiedPODRender{Bytes: bytes.Clone(raw), SHA256: p.SHA256}, nil
+	return VerifiedPODRender{Bytes: bytes.Clone(raw), SHA256: p.SHA256, PrivateApproval: &p}, nil
 }

@@ -48,6 +48,16 @@ type ShopifyDraftSource struct {
 // operation ownership, media custody, old Shopify effects, and the target shop
 // before committing these inputs; this function never writes or calls a store.
 func PrepareShopifyDraftSource(scope collection.Scope, o Operation, confirmed QualifiedFinished, review ShopifyDraftReview, pinned PinnedRender, shopCurrency string) (ShopifyDraftSource, error) {
+	return prepareShopifyDraftSource(scope, o, confirmed, review, pinned, shopCurrency, false)
+}
+
+// PreparePrivateShopifyDraftSource never places the private mockup in the
+// public image candidate list. The original publication owns its typed proof.
+func PreparePrivateShopifyDraftSource(scope collection.Scope, o Operation, confirmed QualifiedFinished, review ShopifyDraftReview, raw []byte, digest string) (ShopifyDraftSource, error) {
+	return prepareShopifyDraftSource(scope, o, confirmed, review, PinnedRender{Bytes: raw, SHA256: digest}, "USD", true)
+}
+
+func prepareShopifyDraftSource(scope collection.Scope, o Operation, confirmed QualifiedFinished, review ShopifyDraftReview, pinned PinnedRender, shopCurrency string, private bool) (ShopifyDraftSource, error) {
 	if scope != o.Plan.Scope || o.Plan.Validate() != nil ||
 		o.Finished == nil || o.Intent == nil || o.Material == nil || o.Object == nil ||
 		!confirmed.MatchesIntent(*o.Intent) {
@@ -71,7 +81,7 @@ func PrepareShopifyDraftSource(scope collection.Scope, o Operation, confirmed Qu
 	if !ValidShopifyDraftReview(review, shopCurrency) {
 		return ShopifyDraftSource{}, ErrInvalid
 	}
-	if len(f.RenderURLs) == 0 || pinned.OriginalURL != f.RenderURLs[0] || !validPinnedRender(pinned) {
+	if len(f.RenderURLs) == 0 || (!private && (pinned.OriginalURL != f.RenderURLs[0] || !validPinnedRender(pinned))) || (private && !validRenderBytes(pinned)) {
 		return ShopifyDraftSource{}, ErrInvalid
 	}
 	price, err := strconv.ParseFloat(review.Price, 64)
@@ -86,10 +96,13 @@ func PrepareShopifyDraftSource(scope collection.Scope, o Operation, confirmed Qu
 		return ShopifyDraftSource{}, e
 	}
 	variantID := collection.StableID(sourceID, o.Plan.Template.VariantID)
-	product := collection.OwnProduct{Title: o.Plan.Name, Images: []string{pinned.MediaURL}, Variants: []collection.OwnVariant{{
+	product := collection.OwnProduct{Title: o.Plan.Name, Variants: []collection.OwnVariant{{
 		SourceID: variantID, Title: o.Plan.Name, SKU: review.SKU, Price: price, Currency: review.Currency,
 		Attributes: map[string]string{"Color": review.Color, "Size": review.Size},
 	}}}
+	if !private {
+		product.Images = []string{pinned.MediaURL}
+	}
 	if _, err = collection.OwnEnvelope(sourceID, product); err != nil {
 		return ShopifyDraftSource{}, ErrInvalid
 	}
@@ -120,7 +133,13 @@ func validReviewText(v string, max int) bool {
 func validPinnedRender(m PinnedRender) bool {
 	u, err := url.Parse(m.MediaURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
-		u.RawQuery != "" || m.MediaURL == m.OriginalURL || len(m.Bytes) < 1 || len(m.Bytes) > MaxArtworkBytes ||
+		u.RawQuery != "" || m.MediaURL == m.OriginalURL {
+		return false
+	}
+	return validRenderBytes(m)
+}
+func validRenderBytes(m PinnedRender) bool {
+	if len(m.Bytes) < 1 || len(m.Bytes) > MaxArtworkBytes ||
 		!hexDigest(m.SHA256) {
 		return false
 	}

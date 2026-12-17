@@ -64,7 +64,7 @@ func validHash(value string) bool {
 	return err == nil && len(decoded) == 32
 }
 func validateRecord(scope collection.Scope, value record.TargetRecord) bool {
-	return scope.Validate() == nil && collection.ValidID(value.ID) && collection.ValidID(value.Source.ID) && collection.ValidID(value.Input.StoreID) &&
+	return scope.Validate() == nil && (value.PODPrivateMainImage == nil || value.PODPrivateMainImage.Owner == scope) && collection.ValidID(value.ID) && collection.ValidID(value.Source.ID) && collection.ValidID(value.Input.StoreID) &&
 		record.ValidColorPartition(scope, value.Input) && value.TargetID == record.RecordIdentity(scope, value.Input) && value.Revision > 0 && value.Revision == value.Input.ExpectedRevision+1 &&
 		value.Input.SourceID == value.Source.ID && value.EffectiveVersion == value.Input.EffectiveVersion && value.ApplyReceiptID == value.Input.ApplyReceiptID &&
 		value.Merchant.OrganizationID == scope.OrganizationID && value.Merchant.StoreID == value.Input.StoreID && record.ValidPlatformRecord(value) &&
