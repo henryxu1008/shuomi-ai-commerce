@@ -1,7 +1,6 @@
 import {z} from "zod";
 import {collectionID} from "./product-collection";
 
-export const walmartReviewRequestBytes = 16 * 1024;
 const text = (max:number) => z.string().refine(s=>!!s && s.trim()===s && !/[\p{Cc}]/u.test(s) && new TextEncoder().encode(s).length<=max);
 const time = z.iso.datetime({offset:true});
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
