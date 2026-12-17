@@ -48,19 +48,29 @@ func (g PlatformOpenAITextProbeGrant) Policy() aicapability.OpenAITextProbeBudge
 }
 
 // Validate is mandatory for any new offer or dispatch. A grant can select
-// a reviewed wire, but cannot define its own proof or token allowance.
+// a reviewed wire and tariff, but cannot set its own rates or token allowance.
 func (g PlatformOpenAITextProbeGrant) Validate() bool {
+	return g.approvalFailure() == ""
+}
+
+func (g PlatformOpenAITextProbeGrant) approvalFailure() string {
 	if !g.ValidForReceiptRead() {
-		return false
+		return "no-priced-approval"
 	}
 	for _, x := range g.Targets {
 		wire, ok := governed.NewOpenAITextProbeWire(x.Model, x.MaximumOutputTokens)
-		if !ok || wire.Digest() != x.WireSHA ||
-			!g.Bounds.Covers(x.Model, x.Price.ServiceTier, wire.Digest(), x.BoundsProofVersion, int64(x.MaximumInputTokens), int64(x.MaximumOutputTokens)) {
-			return false
+		if !ok || wire.Digest() != x.WireSHA {
+			return "unproven-input-bound"
+		}
+		rate, proven := g.Bounds.ReviewedRate(x.Model, x.Price.ServiceTier, wire.Digest(), x.BoundsProofVersion, int64(x.MaximumInputTokens), int64(x.MaximumOutputTokens))
+		if !proven {
+			return "unproven-input-bound"
+		}
+		if !x.Price.MatchesReviewed(rate) {
+			return "no-priced-approval"
 		}
 	}
-	return true
+	return ""
 }
 
 // Historical receipts remain readable even after the serializer changes or
@@ -279,10 +289,11 @@ func (s *PlatformChannels) ViewOpenAITextProbe(ctx context.Context, op PlatformO
 		offer := p.offer(t, x, op)
 		out.Offer = &offer
 		out.Status = "ready"
-	} else if p != nil && p.Grant.ValidForReceiptRead() && !p.Grant.Validate() {
-		out.Reason = "unproven-input-bound"
 	} else {
 		out.Reason = "no-priced-approval"
+		if p != nil && p.Grant.approvalFailure() == "unproven-input-bound" {
+			out.Reason = "unproven-input-bound"
+		}
 	}
 	if !s.openAIProbeActor(op, authorize, ctx) {
 		return out, ErrModelQueryForbidden

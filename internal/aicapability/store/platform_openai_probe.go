@@ -183,8 +183,9 @@ func (r *GormInvocationRecorder) ClaimOpenAITextProbe(ctx context.Context, fact 
 			return err
 		}
 		evidence := fact.PlatformVerification.OpenAI
-		if !policy.Bounds.Covers(fact.ModelID, evidence.Price.ServiceTier, fact.InputHash, evidence.BoundsProofVersion,
-			fact.MaximumPromptTokens, fact.MaximumCompletionTokens) {
+		rate, proven := policy.Bounds.ReviewedRate(fact.ModelID, evidence.Price.ServiceTier, fact.InputHash, evidence.BoundsProofVersion,
+			fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+		if !proven || !evidence.Price.MatchesReviewed(rate) || policy.ValidFrom.Before(evidence.Price.ValidFrom) || policy.ValidUntil.After(evidence.Price.ValidUntil) {
 			return aicapability.ErrSharedPlatformSendStopped
 		}
 		if !policy.Active(now) || !evidence.Price.Active(now) {
