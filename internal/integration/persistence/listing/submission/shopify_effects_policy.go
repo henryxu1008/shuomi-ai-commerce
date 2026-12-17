@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
 func shopifyGuardError(err error) error {
@@ -37,7 +36,7 @@ func requireShopifyGuard(ctx context.Context, tx *gorm.DB, attempt submission.Ex
 	source := ""
 	if create {
 		source = intent.Source.Source.ProductKey
-		if intent.Source.Source.Kind == "sds_finished" || collection.IsPODShopifyDraftProductKey(source) {
+		if submission.ShopifySourceRequiresPODWriteAdmission(intent.Source) {
 			// No POD Shopify send without a transaction-verified no-prior-effect
 			// contract. Do not affect read-only access to existing evidence.
 			return submission.ErrExecutionEvidenceRequired

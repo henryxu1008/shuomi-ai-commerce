@@ -85,7 +85,7 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 	if !errors.Is(err, submission.ErrExecutionNotFound) && !errors.Is(err, submission.ErrExecutionTargetClaimed) {
 		return UploadResult{}, err
 	}
-	if saved.Source.Source.Kind == "sds_finished" || collection.IsPODShopifyDraftProductKey(saved.Source.Source.ProductKey) {
+	if submission.ShopifySourceRequiresPODWriteAdmission(saved.Source) {
 		// Canonical POD remains read-only until private staging and the old-effect fence are jointly admitted.
 		return UploadResult{}, record.ErrForbidden
 	}

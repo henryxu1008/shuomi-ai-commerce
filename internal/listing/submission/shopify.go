@@ -15,6 +15,12 @@ import (
 
 const ShopifyDraftAction = "create_shopify_draft"
 
+// ShopifySourceRequiresPODWriteAdmission classifies an already authorized
+// Listing source. Canonical POD products use Collection's identity contract.
+func ShopifySourceRequiresPODWriteAdmission(source preparation.SourceItem) bool {
+	return source.Source.Kind == "sds_finished" || collection.IsPODShopifyDraftProductKey(source.Source.ProductKey)
+}
+
 // A basic draft may be captured before any Store service period exists.
 // The original Shopify-specific intent and receipt validation still applies.
 func shopifyDraftMayHaveNoServicePeriod(target ExecutionTarget, kind string, channel bool) bool {
