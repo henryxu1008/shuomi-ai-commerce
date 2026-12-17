@@ -84,6 +84,8 @@ func ListingRouteContracts(shopifyMediaTrial bool) []httproute.Descriptor {
 
 func listingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error), shopifyMediaConfirmation bool) []httproute.Descriptor {
 	specs := []struct{ method, path, action, permission string }{
+		{"GET", "/collection-items/:item_id/shopify-drafts", "shopify-history", preparation.PermissionRead},
+		{"GET", "/collection-items/:item_id/shopify-drafts/:receipt_id/walmart-us-preview", "walmart-text-preview", preparation.PermissionManage},
 		{"POST", "/upload-plans", "create-upload-plan", preparation.PermissionManage},
 		{"GET", "/upload-plans", "upload-plans", preparation.PermissionRead},
 		{"GET", "/upload-plans/by-key/:key", "upload-plan-key", preparation.PermissionRead},
@@ -179,11 +181,35 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 					return
 				}
 			}
-			if spec.action != "submission-overview-metrics" && spec.action != "cockpit-metrics" && spec.action != "walmart-feed-metrics" && spec.action != "tiktok-publish-metrics" && spec.action != "shein-publish-metrics" && spec.action != "temu-create-metrics" && spec.action != "upload-plans" && spec.action != "optimization-options" && spec.action != "list" && spec.action != "sources" && spec.action != "stages" && spec.action != "operation-items" && spec.action != "operations" && c.Request.URL.RawQuery != "" {
+			if spec.action != "shopify-history" && spec.action != "submission-overview-metrics" && spec.action != "cockpit-metrics" && spec.action != "walmart-feed-metrics" && spec.action != "tiktok-publish-metrics" && spec.action != "shein-publish-metrics" && spec.action != "temu-create-metrics" && spec.action != "upload-plans" && spec.action != "optimization-options" && spec.action != "list" && spec.action != "sources" && spec.action != "stages" && spec.action != "operation-items" && spec.action != "operations" && c.Request.URL.RawQuery != "" {
 				listingError(c, preparation.ErrInvalid)
 				return
 			}
 			switch spec.action {
+			case "shopify-history", "walmart-text-preview":
+				if app.ShopifyReuse == nil {
+					listingError(c, preparation.ErrNotFound)
+					return
+				}
+				if len(c.Request.Header.Values("Content-Encoding")) != 0 || !collection.ValidID(c.Param("item_id")) {
+					listingError(c, preparation.ErrInvalid)
+					return
+				}
+				if spec.action == "shopify-history" {
+					raw := c.Request.URL.RawQuery
+					after := strings.TrimPrefix(raw, "after=")
+					if raw != "" && (raw == after || !collection.ValidID(after)) {
+						listingError(c, preparation.ErrInvalid)
+						return
+					}
+					output, err = app.ShopifyReuse.History(ctx, c.Param("item_id"), after)
+				} else {
+					if !collection.ValidID(c.Param("receipt_id")) {
+						listingError(c, preparation.ErrInvalid)
+						return
+					}
+					output, err = app.ShopifyReuse.Preview(ctx, c.Param("item_id"), c.Param("receipt_id"))
+				}
 			case "amazon-review", "amazon-details", "amazon-confirm", "amazon-result", "amazon-check":
 				output, err = handleAmazonListing(ctx, app, spec.action, c.Request)
 			case "submission-overview-metrics", "cockpit-metrics", "walmart-feed-metrics", "tiktok-publish-metrics", "shein-publish-metrics", "temu-create-metrics":

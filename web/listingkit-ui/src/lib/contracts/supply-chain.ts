@@ -214,8 +214,38 @@ export const resolveUploadSchema=z.object({recordId:collectionID,attemptId:colle
 export const uploadResolutionSchema=z.object({recordId:collectionID,publishedRecordId:collectionID.optional(),attemptId:collectionID,status:z.enum(["succeeded","outcome_unknown"]),currentRecordUploaded:z.boolean().optional(),message:text(8192).optional(),product:z.object({spu_name:text(128),skc_list:z.array(z.object({skc_name:text(128).min(1),sku_list:z.array(z.object({sku_code:text(128).min(1),supplier_sku:text(800).min(1)})).min(1).max(400)})).max(40).nullable()}).optional()}).refine(v=>v.status!=="succeeded"||!!v.product?.spu_name&&!!v.product.skc_list?.length&&v.publishedRecordId===v.recordId&&v.currentRecordUploaded===true);
 export const localDraftContextSchema=z.object({sourceId:collectionID,completionDraft:z.object({recordId:collectionID,revision:z.number().int().positive()}).strict(),storeId:collectionID,writesEnabled:z.boolean()}).strict();
 export type DraftKind="local"|"official";
-export type SupplyRoute=AmazonListingRoute|"shopify-channel-delivery"|"shopify-channel-preview"|"shopify-channel-confirm"|"shopify-channel-result"|"shopify-draft-media-preview"|"shopify-draft-media-confirm"|"local-context"|"shein-sales-mapping-preview"|"color-split-list"|"color-split-preview"|"create-color-split"|"color-split-command"|"color-split-family"|plans.UploadPlanRoute|"cockpit-metrics"|"walmart-feed-metrics"|"tiktok-publish-metrics"|"shein-publish-metrics"|"temu-create-metrics"|"submission-overview-metrics"|"product-inputs"|"shein-status"|"shein-shelf-prepare"|"shein-shelf-confirm"|"shein-shelf-result"|MaterialsRoute|"shein-completion-preview"|"completion-history"|"completion-history-detail"|"item-completion-drafts"|"completion-draft"|"completion-drafts"|"completion-command"|"save-completion-draft"|"upload-attempt"|"resolve-upload"|"stages"|"optimization-options"|"publication"|"publication-status"|"preparation"|"operations"|"list"|"transfer"|"transfer-read"|"sources"|"source"|"target"|"save-target"|"rules"|"target-command"|"record"|"approve"|"inventory"|"create-operation"|"operation-key"|"operation"|"operation-items"|"ensure"|"cancel";
-export const supplyRouteMethods:ReadonlyArray<readonly["GET"|"POST",SupplyRoute]>=[...amazonListingActions.map(action=>["POST",`amazon-${action}`] as const),["GET","local-context"],["POST","shopify-draft-media-preview"],["POST","shopify-channel-delivery"],["POST","shopify-channel-preview"],["POST","shopify-channel-confirm"],["POST","shopify-channel-result"],["POST","shopify-draft-media-confirm"],["POST","shein-sales-mapping-preview"],["GET","color-split-list"],["POST","color-split-preview"],["POST","create-color-split"],["GET","color-split-command"],["GET","color-split-family"],...plans.uploadPlanRoutes,...materialsRouteMethods,["GET","cockpit-metrics"],["GET","walmart-feed-metrics"],["GET","tiktok-publish-metrics"],["GET","shein-publish-metrics"],["GET","temu-create-metrics"],["GET","submission-overview-metrics"],["GET","product-inputs"],["POST","shein-status"],["POST","shein-shelf-prepare"],["POST","shein-shelf-confirm"],["POST","shein-shelf-result"],["POST","shein-completion-preview"],["GET","completion-history"],["GET","completion-history-detail"],["GET","item-completion-drafts"],["POST","save-completion-draft"],["GET","completion-draft"],["GET","completion-drafts"],["GET","completion-command"],["GET","upload-attempt"],["POST","resolve-upload"],["GET","stages"],["GET","optimization-options"],["GET","publication"],["GET","publication-status"],["GET","preparation"],["GET","operations"],["GET","list"],["POST","transfer"],["GET","transfer-read"],["GET","sources"],["GET","source"],["GET","target"],["POST","save-target"],["POST","rules"],["GET","target-command"],["GET","record"],["POST","approve"],["POST","inventory"],["POST","create-operation"],["GET","operation-key"],["GET","operation"],["GET","operation-items"],["POST","ensure"],["POST","cancel"]];
+
+// A Shopify acceptance proves the saved draft only. The destination has no
+// merchant, approval, target key or remotely usable submission payload.
+const draftReceipt = z.object({
+  receiptId: collectionID, status: z.literal("DRAFT"), observedAt: time, version,
+  title: text(1024).refine(v => !!v.trim()), imageCount: integer.max(SHOPIFY_MAX_DRAFT_IMAGES),
+}).strict();
+const reviewedDraft = draftReceipt.extend({
+  state: z.literal("available"),
+  language: z.string().max(128).regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/),
+  description: text(65536).refine(v => !!v.trim()),
+  sellingPoints: z.array(text(65536).refine(v => !!v.trim())).min(1).optional(),
+});
+const historyEntry = z.discriminatedUnion("state", [
+  reviewedDraft, draftReceipt.extend({state: z.enum(["changed","unconfirmed"])}),
+]);
+export const shopifyHistorySchema = z.object({
+  itemId: collectionID, drafts: z.array(historyEntry).max(5), next: collectionID.optional(),
+}).strict().refine(p => new Set(p.drafts.map(d => d.receiptId)).size === p.drafts.length &&
+  (!p.next || (p.drafts.length === 5 && p.drafts.at(-1)?.receiptId === p.next)));
+export const walmartTextPreviewSchema = z.object({
+  itemId: collectionID, source: reviewedDraft, market: z.literal("walmart-us"), language: z.literal("en-US"),
+  state: z.enum(["pending_completion","pending_localization"]),
+  content: z.object({productName: text(1024), shortDescription: text(32768)}).strict(),
+}).strict().refine(p => p.source.language === p.language
+  ? p.state === "pending_completion" && p.content.productName === p.source.title && p.content.shortDescription === p.source.description
+  : p.state === "pending_localization" && !p.content.productName && !p.content.shortDescription);
+export type ShopifyHistory = z.infer<typeof shopifyHistorySchema>;
+export type WalmartTextPreview = z.infer<typeof walmartTextPreviewSchema>;
+
+export type SupplyRoute=AmazonListingRoute|"shopify-history"|"walmart-text-preview"|"shopify-channel-delivery"|"shopify-channel-preview"|"shopify-channel-confirm"|"shopify-channel-result"|"shopify-draft-media-preview"|"shopify-draft-media-confirm"|"local-context"|"shein-sales-mapping-preview"|"color-split-list"|"color-split-preview"|"create-color-split"|"color-split-command"|"color-split-family"|plans.UploadPlanRoute|"cockpit-metrics"|"walmart-feed-metrics"|"tiktok-publish-metrics"|"shein-publish-metrics"|"temu-create-metrics"|"submission-overview-metrics"|"product-inputs"|"shein-status"|"shein-shelf-prepare"|"shein-shelf-confirm"|"shein-shelf-result"|MaterialsRoute|"shein-completion-preview"|"completion-history"|"completion-history-detail"|"item-completion-drafts"|"completion-draft"|"completion-drafts"|"completion-command"|"save-completion-draft"|"upload-attempt"|"resolve-upload"|"stages"|"optimization-options"|"publication"|"publication-status"|"preparation"|"operations"|"list"|"transfer"|"transfer-read"|"sources"|"source"|"target"|"save-target"|"rules"|"target-command"|"record"|"approve"|"inventory"|"create-operation"|"operation-key"|"operation"|"operation-items"|"ensure"|"cancel";
+export const supplyRouteMethods:ReadonlyArray<readonly["GET"|"POST",SupplyRoute]>=[["GET","shopify-history"],["GET","walmart-text-preview"],...amazonListingActions.map(action=>["POST",`amazon-${action}`] as const),["GET","local-context"],["POST","shopify-draft-media-preview"],["POST","shopify-channel-delivery"],["POST","shopify-channel-preview"],["POST","shopify-channel-confirm"],["POST","shopify-channel-result"],["POST","shopify-draft-media-confirm"],["POST","shein-sales-mapping-preview"],["GET","color-split-list"],["POST","color-split-preview"],["POST","create-color-split"],["GET","color-split-command"],["GET","color-split-family"],...plans.uploadPlanRoutes,...materialsRouteMethods,["GET","cockpit-metrics"],["GET","walmart-feed-metrics"],["GET","tiktok-publish-metrics"],["GET","shein-publish-metrics"],["GET","temu-create-metrics"],["GET","submission-overview-metrics"],["GET","product-inputs"],["POST","shein-status"],["POST","shein-shelf-prepare"],["POST","shein-shelf-confirm"],["POST","shein-shelf-result"],["POST","shein-completion-preview"],["GET","completion-history"],["GET","completion-history-detail"],["GET","item-completion-drafts"],["POST","save-completion-draft"],["GET","completion-draft"],["GET","completion-drafts"],["GET","completion-command"],["GET","upload-attempt"],["POST","resolve-upload"],["GET","stages"],["GET","optimization-options"],["GET","publication"],["GET","publication-status"],["GET","preparation"],["GET","operations"],["GET","list"],["POST","transfer"],["GET","transfer-read"],["GET","sources"],["GET","source"],["GET","target"],["POST","save-target"],["POST","rules"],["GET","target-command"],["GET","record"],["POST","approve"],["POST","inventory"],["POST","create-operation"],["GET","operation-key"],["GET","operation"],["GET","operation-items"],["POST","ensure"],["POST","cancel"]];
 export function supplyPath(method:string,p:string[]):SupplyRoute|null{
  if(p[0]==="local-platform-drafts") {
   if(method==="GET" && p.length===2 && p[1]==="context")return "local-context";
@@ -239,6 +269,10 @@ export function supplyPath(method:string,p:string[]):SupplyRoute|null{
   if(p.length===5&&p[1]==="sources"&&isAcquisitionUUID(p[2]!)&&p[3]==="completion-draft"&&p[4]==="history")return "completion-history";
   if(p.length===6&&p[1]==="sources"&&isAcquisitionUUID(p[2]!)&&p[3]==="completion-draft"&&p[4]==="history"&&completionRevision(p[5])!==null)return "completion-history-detail";
   if(p.length===4&&p[1]==="sources"&&isAcquisitionUUID(p[2]!)&&p[3]==="completion-draft")return "completion-draft";
+  if(p[1]==="collection-items" && isAcquisitionUUID(p[2]??"") && p[3]==="shopify-drafts"){
+    if(p.length===4)return "shopify-history";
+    if(p.length===6&&isAcquisitionUUID(p[4]!)&&p[5]==="walmart-us-preview")return "walmart-text-preview";
+  }
   if(p.length===4&&p[1]==="collection-items"&&isAcquisitionUUID(p[2]!)&&p[3]==="completion-drafts")return "item-completion-drafts";
   if(p.length===3&&isAcquisitionUUID(p[1]!)&&p[2]==="completion-drafts")return "completion-drafts";
   if(p.length===4&&p[1]==="uploads"&&isAcquisitionUUID(p[2]!)&&isAcquisitionUUID(p[3]!))return "upload-attempt";
@@ -301,6 +335,8 @@ export function supplyResponseSchema(route:SupplyRoute):z.ZodType {
  if(route==="completion-draft")return completionRecordSchema;
  if(route==="completion-command"||route==="save-completion-draft")return completionReceiptSchema;
  if(route==="completion-drafts")return completionPageSchema;
+ if(route==="shopify-history")return shopifyHistorySchema;
+ if(route==="walmart-text-preview")return walmartTextPreviewSchema;
  if(route==="item-completion-drafts")return itemCompletionPageSchema;
  return route==="upload-attempt"?uploadAttemptSchema:route==="resolve-upload"?uploadResolutionSchema:route==="stages"?stagePageSchema:route==="optimization-options"?optimizationOptionsSchema:route==="publication"||route==="publication-status"?publicationSchema:route==="preparation"?preparationSchema:route==="operations"?operationPageSchema:route==="list"?preparationPageSchema:route==="sources"?sourcePageSchema:route==="source"?sourceDetailSchema:route==="transfer"||route==="transfer-read"?transferReceiptSchema:route==="target"||route==="record"?targetRecordSchema:route==="save-target"||route==="target-command"?targetReceiptSchema:route==="approve"?imageApprovalReceiptSchema:route==="inventory"?inventorySchema:route==="create-operation"?operationReceiptSchema:route==="operation-items"?operationItemPageSchema:operationSchema;
 }
@@ -322,6 +358,11 @@ export function parseSupplyResponse(route:SupplyRoute,payload:unknown,expected?:
   return result.success && result.data.operationId===expected ? result.data : null;
  }
  const result=supplyResponseSchema(route).safeParse(payload);if(!result.success)return null;
+ if(route==="shopify-history")return shopifyHistorySchema.parse(result.data).itemId===expected?result.data:null;
+ if(route==="walmart-text-preview"){
+   const preview=walmartTextPreviewSchema.parse(result.data);
+   return `${preview.itemId}:${preview.source.receiptId}`===expected?result.data:null;
+ }
  if (route.startsWith("shopify-channel-")) {
   try {
    if(route==="shopify-channel-delivery"){
