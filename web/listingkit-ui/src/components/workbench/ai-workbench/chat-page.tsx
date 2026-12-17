@@ -1214,10 +1214,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   // Never downgrade it to a planner turn or silently restore the old count.
   const confirmedCount = !pendingMessage && !!pointHint?.confirmed && pointHint.text === content;
   const countExpired = confirmedCount && (pointHint.expired || (!detail.isFetching && !countEligible));
-  useEffect(() => {
-    if (!countExpired || !pointHint || pointHint.expired) return;
-    setPointHint(current => current === pointHint ? {...pointHint, expired:true} : current);
-  }, [countExpired, pointHint]);
+  if (countExpired && pointHint && !pointHint.expired) {
+    setPointHint({...pointHint, expired: true});
+  }
   const countBlocked = confirmedCount && (countExpired || !hint);
   const chosenCount = sellingPointsCount || (hint?.confirmed && !countExpired ? hint.count : "");
   const directCount = canSpecifySellingPoints && Boolean(chosenCount) && !invalidSellingPoints;
