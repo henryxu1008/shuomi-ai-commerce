@@ -4,10 +4,10 @@ import {afterEach,expect,it,vi} from "vitest";
 import {WalmartCopyReviewPanel} from "./walmart-copy-review-panel";
 import {SupplyAPIError} from "@/lib/api/supply-chain";
 
-const api=vi.hoisted(()=>({options:vi.fn(),fields:vi.fn(),prepare:vi.fn(),confirm:vi.fn(),read:vi.fn()}));
+const api=vi.hoisted(()=>({options:vi.fn(),fields:vi.fn(),prepare:vi.fn(),confirm:vi.fn(),read:vi.fn(),ruleCommand:vi.fn(),capture:vi.fn()}));
 vi.mock("@/lib/api/supply-chain",async importActual=>({
  ...await importActual<object>(),readWalmartReviewOptions:api.options,readWalmartReviewFields:api.fields,
- prepareWalmartReview:api.prepare,confirmWalmartReview:api.confirm,readWalmartDraft:api.read,
+ prepareWalmartReview:api.prepare,confirmWalmartReview:api.confirm,readWalmartDraft:api.read,readWalmartRuleCommand:api.ruleCommand,captureWalmartRule:api.capture,
 }));
 afterEach(()=>{cleanup();vi.resetAllMocks()});
 
@@ -47,4 +47,23 @@ it.each(["unknown","saved"])("keeps the first explicit confirmation and reads on
  expect(api.read.mock.calls.map(call=>call[4])).toEqual([key,key,key]);
  expect(api.confirm).toHaveBeenCalledTimes(1);
  expect(accepted).toHaveBeenCalledWith(response);
+});
+
+it("keeps the original rule lookup readable while blocking cancel and further work",async()=>{
+ const u=userEvent.setup(),id="22222233-4455-4677-8899-aabbccddeeff", key="33332233-4455-4677-8899-aabbccddeeff";
+ const cancel=vi.fn();
+ api.options.mockResolvedValue({draftId:id,revision:1,state:"rules_unavailable",ruleCaptureAvailable:true,pendingRule:{commandKey:key}});
+ api.ruleCommand.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+ const saved={id,revision:1,content:{title:"Oak case"}} as React.ComponentProps<typeof WalmartCopyReviewPanel>["saved"];
+ render(<WalmartCopyReviewPanel scope={{organizationId:"org",userId:"actor"}} item="item" store="store" saved={saved} cancel={cancel} accepted={vi.fn()} permissionLost={vi.fn()}/>);
+ const lookup=await screen.findByRole("button",{name:"查询规则读取结果"});
+ expect(screen.getByRole("button",{name:"返回草稿"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"读取本店类目"})).toBeDisabled();
+ await u.click(lookup);
+ expect(await screen.findByRole("alert")).toBeVisible();
+ expect(screen.getByRole("button",{name:"返回草稿"})).toBeDisabled();
+ expect(api.ruleCommand).toHaveBeenCalledWith({organizationId:"org",userId:"actor"},"item","store",key,expect.any(AbortSignal));
+ expect(api.capture).not.toHaveBeenCalled();
+ expect(api.confirm).not.toHaveBeenCalled();
+ expect(cancel).not.toHaveBeenCalled();
 });

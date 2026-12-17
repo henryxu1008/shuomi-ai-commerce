@@ -19,10 +19,11 @@ import (
 var ErrLocalWalmartValidation = errors.New("listing details did not pass the saved Walmart rule")
 
 type WalmartCopyReview struct {
-	Drafts *WalmartSavedDrafts
-	Rules  RetainedWalmartRules
-	Assets asset.ApprovedInventoryReader
-	now    func() time.Time
+	Drafts  *WalmartSavedDrafts
+	Rules   RetainedWalmartRules
+	Assets  asset.ApprovedInventoryReader
+	Capture *WalmartCopyRuleCapture
+	now     func() time.Time
 }
 
 type WalmartReviewImage struct {
@@ -31,14 +32,16 @@ type WalmartReviewImage struct {
 	Height int    `json:"height"`
 }
 type WalmartReviewOptions struct {
-	ItemID    string               `json:"itemId"`
-	StoreID   string               `json:"storeId"`
-	DraftID   string               `json:"draftId"`
-	Revision  int64                `json:"revision"`
-	State     string               `json:"state"`
-	SourceSKU string               `json:"sourceSKU,omitempty"`
-	Rules     []copydraft.RuleRef  `json:"rules"`
-	Images    []WalmartReviewImage `json:"images"`
+	ItemID               string                      `json:"itemId"`
+	StoreID              string                      `json:"storeId"`
+	DraftID              string                      `json:"draftId"`
+	Revision             int64                       `json:"revision"`
+	State                string                      `json:"state"`
+	SourceSKU            string                      `json:"sourceSKU,omitempty"`
+	Rules                []copydraft.RuleRef         `json:"rules"`
+	RuleCaptureAvailable bool                        `json:"ruleCaptureAvailable,omitempty"`
+	PendingRule          *copydraft.RuleCaptureState `json:"pendingRule,omitempty"`
+	Images               []WalmartReviewImage        `json:"images"`
 }
 type WalmartReviewRequirements struct {
 	ItemID           string                    `json:"itemId"`
@@ -159,7 +162,17 @@ func (s *WalmartCopyReview) Options(ctx context.Context, itemID, storeID string)
 		out.State = "sku_required"
 	default:
 		out.SourceSKU = v.source.sourceSKUs[0]
-		rules, e := s.Rules.List(ctx, v.target.Target, s.time())
+		if s.RuleCaptureEnabled() {
+			out.RuleCaptureAvailable = true
+			queued, e := s.Capture.Repository.PendingRule(ctx, v.draft.RuleSlot())
+			if e == nil && queued.DraftID == v.draft.ID && queued.Revision == v.draft.Revision {
+				out.PendingRule = &queued
+			}
+			if e != nil && !errors.Is(e, preparation.ErrNotFound) {
+				return WalmartReviewOptions{}, e
+			}
+		}
+		rules, e := s.Rules.List(ctx, v.draft, s.time())
 		if e != nil && !errors.Is(e, preparation.ErrNotFound) {
 			return WalmartReviewOptions{}, e
 		}
@@ -206,7 +219,7 @@ func (s *WalmartCopyReview) Requirements(ctx context.Context, itemID, storeID, r
 	if v.source.summary.State != "available" {
 		return WalmartReviewRequirements{}, preparation.ErrConflict
 	}
-	r, e := s.Rules.Read(ctx, v.target.Target, ruleID, s.time())
+	r, e := s.Rules.Read(ctx, v.draft, ruleID, s.time())
 	if e != nil {
 		return WalmartReviewRequirements{}, e
 	}
@@ -231,7 +244,7 @@ func (s *WalmartCopyReview) validate(ctx context.Context, v copyReviewSession, i
 		strings.TrimSpace(v.draft.Content.Title) == "" || strings.TrimSpace(v.draft.Content.Description) == "" {
 		return copydraft.LocalReview{}, ErrLocalWalmartValidation
 	}
-	r, e := s.Rules.Read(ctx, v.target.Target, in.RuleRecordID, s.time())
+	r, e := s.Rules.Read(ctx, v.draft, in.RuleRecordID, s.time())
 	if e != nil {
 		return copydraft.LocalReview{}, e
 	}
@@ -264,7 +277,7 @@ func (s *WalmartCopyReview) validate(ctx context.Context, v copyReviewSession, i
 		return copydraft.LocalReview{}, ErrLocalWalmartValidation
 	}
 	out := copydraft.LocalReview{Input: in, Rule: r.ref, WireHash: d.WireHash, ImageHash: collection.Digest(img),
-		RuleBindingHash: walmartRuleBindingHash(r.store, r.ref.Version)}
+		RuleBindingHash: r.bindingHash()}
 	out.Digest = collection.Digest(struct {
 		Site, Language, Target, TargetProof, OriginProof, TextHash string
 		Review                                                     copydraft.LocalReview
@@ -340,7 +353,11 @@ func (s *WalmartCopyReview) Confirm(ctx context.Context, itemID, storeID, key st
 			if e != nil {
 				return e
 			}
-			if !out.Rule.Fresh(s.time()) || walmartRuleBindingHash(binding, version) != out.RuleBindingHash {
+			currentHash := walmartRuleBindingHash(binding, version)
+			if s.Rules.Captured != nil && captureBindingHash(binding, version) == out.RuleBindingHash {
+				currentHash = out.RuleBindingHash
+			}
+			if !out.Rule.Fresh(s.time()) || currentHash != out.RuleBindingHash {
 				return preparation.ErrConflict
 			}
 			items, e := s.inventory(c, v.draft)
@@ -383,11 +400,11 @@ func (s *WalmartCopyReview) current(ctx context.Context, row copydraft.Revision)
 	if latest.ID != row.ID {
 		return false, nil
 	}
-	current, e := s.Rules.Read(ctx, row.Target, r.Rule.ID, s.time())
+	current, e := s.Rules.Read(ctx, row, r.Rule.ID, s.time())
 	if errors.Is(e, preparation.ErrForbidden) {
 		return false, e
 	}
-	if e != nil || current.ref != r.Rule || walmartRuleBindingHash(current.store, current.ref.Version) != r.RuleBindingHash {
+	if e != nil || current.ref != r.Rule || current.bindingHash() != r.RuleBindingHash {
 		return false, nil
 	}
 	inv, e := s.inventory(ctx, row)

@@ -16,13 +16,16 @@ import (
 	"gorm.io/gorm"
 )
 
-type CopyDraftRepository struct{ db *gorm.DB }
+type CopyDraftRepository struct {
+	db          *gorm.DB
+	ruleCapture bool
+}
 
 func NewCopyDraftRepository(ctx context.Context, db *gorm.DB) (*CopyDraftRepository, error) {
 	if err := copydraftstore.VerifySchema(ctx, db); err != nil {
 		return nil, preparation.ErrUnavailable
 	}
-	return &CopyDraftRepository{db}, nil
+	return &CopyDraftRepository{db: db}, nil
 }
 
 type copyDraftRow struct {
@@ -134,6 +137,12 @@ func lockCopyDraft(ctx context.Context, tx *gorm.DB, c copydraft.Commit) error {
 		item.Source.PublicationID, item.Source.Version, item.Source.OperationID, o.RecordID, o.RecordRevision, o.ReceiptID)...)
 }
 
+func copyDraftLock(tx *gorm.DB, prefix, key string) error {
+	if tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", prefix+key).Error != nil {
+		return preparation.ErrUnavailable
+	}
+	return nil
+}
 func (r *CopyDraftRepository) Append(ctx context.Context, c copydraft.Commit) (copydraft.Revision, error) {
 	if ctx == nil || r == nil || r.db == nil || !c.Valid() {
 		return copydraft.Revision{}, preparation.ErrInvalid
@@ -145,13 +154,7 @@ func (r *CopyDraftRepository) Append(ctx context.Context, c copydraft.Commit) (c
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Fixed acquisition order prevents command reuse from racing a different
 		// target. The unique constraints are the final duplicate-effect fence.
-		advisory := func(prefix, key string) error {
-			if tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", prefix+key).Error != nil {
-				return preparation.ErrUnavailable
-			}
-			return nil
-		}
-		if err := advisory("listing-copy-command:", copydraft.ID(t.Scope, c.Key)); err != nil {
+		if err := copyDraftLock(tx, "listing-copy-command:", copydraft.ID(t.Scope, c.Key)); err != nil {
 			return err
 		}
 		old, err := commandCopyDraft(tx, t.Scope, c.Key)
@@ -165,7 +168,7 @@ func (r *CopyDraftRepository) Append(ctx context.Context, c copydraft.Commit) (c
 		if !errors.Is(err, preparation.ErrNotFound) {
 			return err
 		}
-		if err = advisory("listing-copy-target:", t.ID()); err != nil {
+		if err = copyDraftLock(tx, "listing-copy-target:", t.ID()); err != nil {
 			return err
 		}
 		head, err := latestCopyDraft(tx, t)
@@ -195,6 +198,25 @@ func (r *CopyDraftRepository) Append(ctx context.Context, c copydraft.Commit) (c
 			rule := c.Review.Rule
 			if !rule.Fresh(now) {
 				return preparation.ErrConflict
+			}
+			// A captured rule, including one that is no longer admissible,
+			// exclusively owns this draft lineage and category. Never fall
+			// through to a former formal Target candidate in that case.
+			if r.ruleCapture {
+				captured, x := latestCaptureType(tx, head.RuleSlot(), rule.ProductType)
+				if x == nil {
+					dbNow, x := ruleDBTime(tx)
+					if x != nil {
+						return x
+					}
+					if captured.Rule != rule || !captured.Rule.Fresh(dbNow) || captured.BindingHash != c.Review.RuleBindingHash {
+						return preparation.ErrConflict
+					}
+					return nil
+				}
+				if !errors.Is(x, preparation.ErrNotFound) {
+					return x
+				}
 			}
 			same, lookup := recordstore.ReadWalmartRuleRecordIDs(ctx, tx, t.Scope, recordstore.WalmartRuleHistoryQuery{StoreID: t.StoreID,
 				Version: rule.Version, ProductType: rule.ProductType, NotBefore: now.Add(-copydraft.RuleUseWindow)})

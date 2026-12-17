@@ -2,6 +2,7 @@ package listingapp
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
@@ -32,14 +33,16 @@ type WalmartRuleHistoryReader interface {
 }
 
 type RetainedWalmartRules struct {
-	Store   WalmartLocalRuleStore
-	Records WalmartRuleHistoryReader
+	Store    WalmartLocalRuleStore
+	Records  WalmartRuleHistoryReader
+	Captured copydraft.RuleCaptureRepository
 }
 
 type savedWalmartRule struct {
-	ref      copydraft.RuleRef
-	snapshot walmart.RuleSnapshot
-	store    storecenter.ProductMerchantBinding
+	ref            copydraft.RuleRef
+	snapshot       walmart.RuleSnapshot
+	store          storecenter.ProductMerchantBinding
+	captureBinding string
 }
 
 func (r RetainedWalmartRules) binding(ctx context.Context, t copydraft.Target) (storecenter.ProductMerchantBinding, string, error) {
@@ -81,36 +84,97 @@ func walmartRuleBindingHash(s storecenter.ProductMerchantBinding, version string
 	}{s.OrganizationID, s.StoreID, s.SupplierIdentityHash, s.ApplicationID, s.ApplicationRevision, s.Walmart.Environment, s.Walmart.GrantID, version, uint64(s.Walmart.GrantVersion), uint64(s.Walmart.Generation)})
 }
 
-func (r RetainedWalmartRules) List(ctx context.Context, t copydraft.Target, now time.Time) ([]copydraft.RuleRef, error) {
+func (w savedWalmartRule) bindingHash() string {
+	if w.captureBinding != "" {
+		return w.captureBinding
+	}
+	return walmartRuleBindingHash(w.store, w.ref.Version)
+}
+func (r RetainedWalmartRules) currentCapture(current copydraft.CapturedRuleRef, store storecenter.ProductMerchantBinding, version string, now time.Time) bool {
+	return current.DBFresh && current.Rule.Version == version && current.Rule.Fresh(now) && current.BindingHash == captureBindingHash(store, version)
+}
+
+func (r RetainedWalmartRules) List(ctx context.Context, draft copydraft.Revision, now time.Time) ([]copydraft.RuleRef, error) {
+	t := draft.Target
 	s, version, err := r.binding(ctx, t)
 	if err != nil {
 		return nil, err
+	}
+	refs := []copydraft.RuleRef{}
+	if r.Captured != nil {
+		attached, e := r.Captured.LatestCapturedRules(ctx, draft.RuleSlot())
+		if e != nil {
+			return nil, e
+		}
+		for _, v := range attached {
+			if r.currentCapture(v, s, version, now) {
+				refs = append(refs, v.Rule)
+			}
+		}
+	}
+	if len(refs) >= 24 {
+		return refs[:24], nil
 	}
 	ids, err := r.Records.ListWalmartRuleRecordIDs(ctx, t.Scope, recordstore.WalmartRuleHistoryQuery{StoreID: t.StoreID, Version: version, NotBefore: now.Add(-copydraft.RuleUseWindow)})
 	if err != nil {
 		return nil, err
 	}
-	refs := []copydraft.RuleRef{}
 	for _, id := range ids {
 		v, e := r.retained(ctx, t, s, version, id, now)
 		if e != nil {
 			continue
 		}
+		if r.Captured != nil {
+			if _, x := r.Captured.LatestCapturedRuleType(ctx, draft.RuleSlot(), v.ref.ProductType); !errors.Is(x, preparation.ErrNotFound) {
+				if x != nil {
+					return nil, x
+				}
+				continue
+			}
+		}
 		refs = append(refs, v.ref)
+		if len(refs) == 24 {
+			break
+		}
 	}
 	return refs, nil
 }
-func (r RetainedWalmartRules) Read(ctx context.Context, t copydraft.Target, id string, now time.Time) (savedWalmartRule, error) {
+
+func (r RetainedWalmartRules) Read(ctx context.Context, draft copydraft.Revision, id string, now time.Time) (savedWalmartRule, error) {
+	t := draft.Target
 	s, version, err := r.binding(ctx, t)
 	if err != nil {
 		return savedWalmartRule{}, err
+	}
+	if r.Captured != nil {
+		cap, e := r.Captured.CapturedRule(ctx, draft.RuleSlot(), id)
+		if e == nil {
+			last, x := r.Captured.LatestCapturedRuleType(ctx, draft.RuleSlot(), cap.Ref.ProductType)
+			if x != nil {
+				return savedWalmartRule{}, x
+			}
+			if last.Rule != cap.Ref || last.BindingHash != cap.BindingHash || !r.currentCapture(last, s, version, now) {
+				return savedWalmartRule{}, preparation.ErrConflict
+			}
+			return savedWalmartRule{ref: cap.Ref, snapshot: cap.Snapshot, store: s, captureBinding: cap.BindingHash}, nil
+		}
+		if !errors.Is(e, preparation.ErrNotFound) {
+			return savedWalmartRule{}, e
+		}
 	}
 	v, err := r.retained(ctx, t, s, version, id, now)
 	if err != nil {
 		return savedWalmartRule{}, err
 	}
-	ids, err := r.Records.ListWalmartRuleRecordIDs(ctx, t.Scope, recordstore.WalmartRuleHistoryQuery{StoreID: t.StoreID, Version: version,
-		ProductType: v.ref.ProductType, NotBefore: now.Add(-copydraft.RuleUseWindow)})
+	if r.Captured != nil {
+		if _, x := r.Captured.LatestCapturedRuleType(ctx, draft.RuleSlot(), v.ref.ProductType); !errors.Is(x, preparation.ErrNotFound) {
+			if x != nil {
+				return savedWalmartRule{}, x
+			}
+			return savedWalmartRule{}, preparation.ErrConflict
+		}
+	}
+	ids, err := r.Records.ListWalmartRuleRecordIDs(ctx, t.Scope, recordstore.WalmartRuleHistoryQuery{StoreID: t.StoreID, Version: version, ProductType: v.ref.ProductType, NotBefore: now.Add(-copydraft.RuleUseWindow)})
 	if err != nil {
 		return savedWalmartRule{}, err
 	}

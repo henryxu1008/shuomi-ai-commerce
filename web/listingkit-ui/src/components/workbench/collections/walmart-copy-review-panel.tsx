@@ -4,9 +4,9 @@ import {useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {Select} from "@/components/ui/select";
-import {confirmWalmartReview,prepareWalmartReview,readWalmartDraft,readWalmartReviewFields,readWalmartReviewOptions,SupplyAPIError,type SupplyScope} from "@/lib/api/supply-chain";
+import {captureWalmartRule,readWalmartRuleCatalog,readWalmartRuleCommand,confirmWalmartReview,prepareWalmartReview,readWalmartDraft,readWalmartReviewFields,readWalmartReviewOptions,SupplyAPIError,type SupplyScope} from "@/lib/api/supply-chain";
 import type {WalmartCopyDraft} from "@/lib/contracts/supply-chain";
-import {matchesWalmartReview,walmartReviewInput,type WalmartReviewConfirm,type WalmartReviewFields,type WalmartReviewOptions} from "@/lib/contracts/walmart-copy-review";
+import {matchesWalmartReview,walmartReviewInput,type WalmartReviewConfirm,type WalmartReviewFields,type WalmartReviewOptions,type WalmartRuleCatalog,type WalmartRuleCaptureState} from "@/lib/contracts/walmart-copy-review";
 
 type Props={scope:SupplyScope;item:string;store:string;saved:NonNullable<WalmartCopyDraft["draft"]>;cancel:()=>void;accepted:(v:WalmartCopyDraft)=>void;permissionLost:()=>void};
 type Fields={identifierType:string;identifier:string;condition:string;price:string;weight:string;image:string;english:boolean;values:Record<string,string>};
@@ -36,6 +36,9 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
   const heading=useRef<HTMLHeadingElement>(null);
   const [state,setState]=useState<{options?:WalmartReviewOptions;error?:string}>({});
   const [rule,setRule]=useState("");
+  const [catalog,setCatalog]=useState<WalmartRuleCatalog>();
+  const [category,setCategory]=useState("");
+  const [ruleRequest,setRuleRequest]=useState<string>();
   const [rules,setRules]=useState<WalmartReviewFields>();
   const [form,setForm]=useState<Fields>(empty);
   const [checked,setChecked]=useState<WalmartReviewConfirm>();
@@ -50,7 +53,7 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
       if(ctrl.signal.aborted)return;
       if(options.draftId!==saved.id||options.revision!==saved.revision){
         setState({error:"这份草稿在别处更新了。请关闭此表单，再重新打开草稿。"});
-      }else setState({options});
+      }else {setState({options});if(options.pendingRule)setRuleRequest(options.pendingRule.commandKey);}
     }).catch(e=>{
       if(ctrl.signal.aborted)return;
       if(privateDenied(e))permissionLost();else setState({error:issue(e)});
@@ -100,9 +103,72 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
       }catch(e){display(e,signal);}
     });
   }
+  const sameDraft=(v:{draftId:string;revision:number})=>v.draftId===saved.id&&v.revision===saved.revision;
+  function readCatalog(){
+    setError("");setCatalog(undefined);setCategory("");
+    request(async signal=>{
+      try{
+        const result=await readWalmartRuleCatalog(scope,item,store,signal);
+        if(signal.aborted)return;
+        if(!sameDraft(result)){setError("草稿已更新，请重新打开。");return;}
+        setCatalog(result);
+      }catch(e){display(e,signal);}
+    });
+  }
+  async function finishRuleCapture(out:WalmartRuleCaptureState,signal:AbortSignal){
+    if(signal.aborted)return;
+    if(!sameDraft(out)){setError("查到的是另一版本；请重新打开原草稿。没有重送。");return;}
+    if(out.state==="pending"){
+      setRuleRequest(out.commandKey);setError("正在核对原请求。请查询结果，不会自动重读。");return;
+    }
+    setRuleRequest(undefined);
+    if(out.state==="not_saved"){
+      setError("已确认这次没有保存规则。可以重新读取本店类目；标题和描述仍在。");setCatalog(undefined);setCategory("");return;
+    }
+    const next=await readWalmartReviewOptions(scope,item,store,signal);
+    if(signal.aborted)return;
+    if(!sameDraft(next)){setError("草稿已更新，请重新打开。");return;}
+    setState({options:next});setCatalog(undefined);setCategory("");setRule("");setRules(undefined);setChecked(undefined);
+    setForm(empty);
+    if(next.state!=="ready"||!out.rule||!next.rules.some(x=>x.id===out.rule?.id))return;
+    setRule(out.rule.id);
+    const fields=await readWalmartReviewFields(scope,item,store,out.rule.id,signal);
+    if(signal.aborted)return;
+    if(fields.draftId!==saved.id||fields.rule.hash!==out.rule.hash){setError("类目规则或草稿已变化，请重新核对。");return;}
+    setRules(fields);
+  }
+  function attachRule(){
+    if(!catalog||!sameDraft(catalog)||!category||ruleRequest||pending||busy)return;
+    const key=crypto.randomUUID();
+    setError("");setChecked(undefined);
+    request(async signal=>{
+      let out:WalmartRuleCaptureState;
+      try{
+        out=await captureWalmartRule(scope,item,store,{draftId:saved.id,expectedRevision:saved.revision,productType:category,version:catalog.version},key,signal);
+      }catch(e){
+        if(signal.aborted)return;
+        if(uncertain(e)){setRuleRequest(key);setError("暂未确认规则是否保存，请先查询原请求。不会自动重读。");}
+        else display(e,signal);
+        return;
+      }
+      try{await finishRuleCapture(out,signal);}catch(e){display(e,signal);}
+    });
+  }
+  function recoverRule(key:string){
+    setError("");
+    request(async signal=>{
+      try{await finishRuleCapture(await readWalmartRuleCommand(scope,item,store,key,signal),signal);}
+      catch(e){
+        if(signal.aborted)return;
+        if(privateDenied(e)){permissionLost();return;}
+        if(e instanceof SupplyAPIError&&e.code==="UNSUPPORTED_WALMART_FIELDS"){display(e,signal);return;}
+        setError("暂时未能查到原请求，请稍后再查。不会自动重读。");
+      }
+    });
+  }
   function prepare(){
     const options=state.options;
-    if(!rules||!options?.sourceSKU||pending||busy)return;
+    if(!rules||!options?.sourceSKU||pending||ruleRequest||busy)return;
     if(rules.fields.some(f=>!form.values[f.section+"."+f.name]?.trim())){
       setError("请填完类目必填项，再做本地检查。");return;
     }
@@ -120,7 +186,7 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
     });
   }
   function confirm(a:Attempt){
-    if(busy||pending)return;
+    if(busy||pending||ruleRequest)return;
     setError("");
     request(async signal=>{
       try{
@@ -156,7 +222,7 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
       }
     });
   }
-  const options=state.options, disabled=busy||!!pending;
+  const options=state.options, disabled=busy||!!pending||!!ruleRequest;
   const values=checked?.values;
   return <section aria-labelledby="walmart-copy-review" aria-busy={busy} className="space-y-4 rounded-xl border bg-background p-4 sm:p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -166,7 +232,21 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
     </div>
     {!options&&!state.error&&<p role="status" className="text-sm">正在读取已保存的规则和图片…</p>}
     {state.error&&<div role="alert" className="space-y-2 text-sm"><p>{state.error}</p><Button variant="outline" size="sm" onClick={()=>{setState({});setCheckNumber(c=>c+1);}}>重新读取</Button></div>}
-    {options&&options.state!=="ready"&&<p role="status" className="rounded-lg bg-muted/50 p-3 text-sm leading-6">{bindings[options.state]}</p>}
+    {options&&options.state!=="ready"&&<p role="status" className="rounded-lg bg-muted/50 p-3 text-sm leading-6">{options.state==="rules_unavailable"&&options.ruleCaptureAvailable?"这家店还没有可用的类目规则。读取后仍在这份草稿补资料，不用另建商品。":bindings[options.state]}</p>}
+    {options?.ruleCaptureAvailable&&<div className="space-y-2 rounded-lg border p-3">
+      <p className="text-sm">按本店的 Walmart 要求核对资料。只读取类目规则，不上传商品或图片。</p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" disabled={disabled} onClick={readCatalog}>{catalog?"重新读取本店类目":"读取本店类目"}</Button>
+        {ruleRequest&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>recoverRule(ruleRequest)}>查询规则读取结果</Button>}
+      </div>
+      {catalog&&<label className="grid max-w-lg gap-2 text-sm">从本店读取的类目
+        <Select value={category} disabled={disabled} onChange={e=>setCategory(e.target.value)}>
+          <option value="">选择本商品的 Walmart 类目</option>
+          {catalog.productTypes.map(p=><option key={p}>{p}</option>)}
+        </Select>
+      </label>}
+      {catalog&&<Button variant="outline" size="sm" disabled={disabled||!category} onClick={attachRule}>读取规则并用于这份草稿</Button>}
+    </div>}
     {options?.state==="ready"&&<>
       <label className="grid max-w-lg gap-2 text-sm font-medium">Walmart 商品类目
         <Select value={rule} disabled={disabled} onChange={e=>choose(e.target.value)}>
@@ -224,7 +304,7 @@ export function WalmartCopyReviewPanel({scope,item,store,saved,cancel,accepted,p
       {pending&&<div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={()=>recover(pending)}>查询本地审核结果</Button>
       </div>}
     </div>}
-    {checked&&rules&&!pending&&<div className="space-y-3 rounded-lg bg-muted/40 p-4">
+    {checked&&rules&&!pending&&!ruleRequest&&<div className="space-y-3 rounded-lg bg-muted/40 p-4">
       <p role="status" className="text-sm font-medium">本地校验通过 · 尚未确认</p>
       <p className="break-words text-sm">{saved.content.title} · {rules.rule.productType} · US${checked.price} · {checked.shippingWeight} 磅</p>
       <p className="break-words text-sm">{checked.identifier.productIdType} {checked.identifier.productId} · {checked.condition==="New"?"全新":checked.condition}</p>

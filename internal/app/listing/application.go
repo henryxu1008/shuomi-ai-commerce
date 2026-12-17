@@ -21,6 +21,12 @@ import (
 )
 
 type Application struct {
+	WalmartRuleCapture interface {
+		RuleCaptureEnabled() bool
+		RuleCatalog(context.Context, string, string) (WalmartCopyRuleCatalog, error)
+		CaptureRule(context.Context, string, string, string, copydraft.RuleCaptureInput) (copydraft.RuleCaptureState, error)
+		RuleCaptureCommand(context.Context, string, string, string) (copydraft.RuleCaptureState, error)
+	}
 	WalmartCopyReview interface {
 		Options(context.Context, string, string) (WalmartReviewOptions, error)
 		Requirements(context.Context, string, string, string) (WalmartReviewRequirements, error)

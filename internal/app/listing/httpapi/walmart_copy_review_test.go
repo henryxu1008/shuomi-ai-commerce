@@ -113,3 +113,79 @@ func TestWalmartCopyReviewOnlyAdmitsExplicitLocalManageCommands(t *testing.T) {
 	require.Equal(t, 2, stub.prepares)
 	require.Equal(t, 2, stub.confirms)
 }
+
+type captureHTTPStub struct {
+	on                           bool
+	catalogs, captures, commands int
+}
+
+func (s *captureHTTPStub) RuleCaptureEnabled() bool { return s.on }
+func (s *captureHTTPStub) RuleCatalog(context.Context, string, string) (listingapp.WalmartCopyRuleCatalog, error) {
+	s.catalogs++
+	return listingapp.WalmartCopyRuleCatalog{}, nil
+}
+func (s *captureHTTPStub) CaptureRule(context.Context, string, string, string, copydraft.RuleCaptureInput) (copydraft.RuleCaptureState, error) {
+	s.captures++
+	return copydraft.RuleCaptureState{}, nil
+}
+func (s *captureHTTPStub) RuleCaptureCommand(context.Context, string, string, string) (copydraft.RuleCaptureState, error) {
+	s.commands++
+	return copydraft.RuleCaptureState{}, nil
+}
+func TestWalmartRuleCaptureHTTPIsExplicitIsolatedAndStrict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := &captureHTTPStub{}
+	app := &listingapp.Application{WalmartCopyReview: &walmartReviewHTTPStub{}, WalmartRuleCapture: s}
+	bind := func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }
+	for _, r := range ListingRoutes(app, bind) {
+		require.NotContains(t, r.Path, "/rule-evidence")
+		require.NotContains(t, r.Path, "/rule-catalog")
+	}
+	s.on = true
+	router := gin.New()
+	var n int
+	for _, r := range ListingRoutes(app, bind) {
+		if strings.Contains(r.Path, "/rule-evidence") || strings.Contains(r.Path, "/rule-catalog") {
+			n++
+			require.Equal(t, preparation.PermissionManage, r.Permission)
+			require.False(t, IsPrivateDraftReadRoute(r.Method, r.Path))
+			require.False(t, IsPreparationRoute(r.Method, r.Path))
+			router.Handle(r.Method, r.Path, r.Handler)
+		}
+	}
+	require.Equal(t, 3, n)
+	path := ListingBasePath + "/collection-items/" + uuid.NewString() + "/walmart-us-drafts/" + uuid.NewString() + "/review"
+	key := uuid.NewString()
+	wire, e := json.Marshal(copydraft.RuleCaptureInput{DraftID: uuid.NewString(), ExpectedRevision: 1, ProductType: "Storage", Version: "exact"})
+	require.NoError(t, e)
+	call := func(method, suffix, key, payload string, want int) {
+		t.Helper()
+		var body io.Reader
+		if payload != "" {
+			body = strings.NewReader(payload)
+		}
+		request := httptest.NewRequest(method, path+suffix, body)
+		if key != "" {
+			request.Header.Set("Idempotency-Key", key)
+		}
+		if body != nil {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, request)
+		require.Equal(t, want, out.Code, out.Body.String())
+	}
+	call("GET", "/rule-catalog", "", "", 200)
+	call("GET", "/rule-catalog?app=outside", "", "", 400)
+	call("GET", "/rule-catalog", key, "", 400)
+	call("GET", "/rule-evidence/commands/"+key, "", "", 200)
+	call("GET", "/rule-evidence/commands/bad", "", "", 400)
+	call("POST", "/rule-evidence", "", string(wire), 400)
+	call("POST", "/rule-evidence", key, string(wire), 200)
+	for _, inject := range []string{`,"schema":{}`, `,"merchant":"foreign"`, `,"version":"second"`, `,"baseUrl":"https://fixture.invalid"`} {
+		call("POST", "/rule-evidence", key, string(wire[:len(wire)-1])+inject+"}", 400)
+	}
+	require.Equal(t, 1, s.catalogs)
+	require.Equal(t, 1, s.captures)
+	require.Equal(t, 1, s.commands)
+}
