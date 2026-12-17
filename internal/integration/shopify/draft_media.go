@@ -226,7 +226,11 @@ func (c *AdminClient) readDraftMediaEvidenceBounded(ctx context.Context, expecte
 }
 
 func (c *AdminClient) readDraftMediaEvidenceAtStatus(ctx context.Context, expected Installation, token, productID string, images *http.Client, query string, limit int, status string) (DraftMediaEvidence, error) {
-	view, gallery, err := c.readDraftMediaAtStatus(ctx, expected, token, productID, query, limit, status)
+	return c.readDraftMediaEvidenceInScope(ctx, expected, token, productID, images, query, limit, status, false)
+}
+
+func (c *AdminClient) readDraftMediaEvidenceInScope(ctx context.Context, expected Installation, token, productID string, images *http.Client, query string, limit int, status string, readOnlyPOD bool) (DraftMediaEvidence, error) {
+	view, gallery, err := c.readDraftMediaAtStatusInScope(ctx, expected, token, productID, query, limit, status, readOnlyPOD)
 	if err != nil {
 		return DraftMediaEvidence{}, err
 	}
@@ -262,10 +266,21 @@ func (c *AdminClient) readDraftMedia(ctx context.Context, expected Installation,
 }
 
 func (c *AdminClient) readDraftMediaAtStatus(ctx context.Context, expected Installation, token, productID, query string, limit int, status string) (DraftMediaObservation, []draftGalleryMedia, error) {
+	return c.readDraftMediaAtStatusInScope(ctx, expected, token, productID, query, limit, status, false)
+}
+
+func (c *AdminClient) readDraftMediaAtStatusInScope(ctx context.Context, expected Installation, token, productID, query string, limit int, status string, readOnlyPOD bool) (DraftMediaObservation, []draftGalleryMedia, error) {
 	if ctx == nil || !validGID(productID, "Product") {
 		return DraftMediaObservation{}, nil, ErrInvalidRequest
 	}
-	if _, err := c.matchInstallation(ctx, expected, token); err != nil {
+	if readOnlyPOD {
+		if status != "DRAFT" {
+			return DraftMediaObservation{}, nil, ErrDraftUnverified
+		}
+		if err := c.verifyReadOnlyPODInstallation(ctx, expected, token); err != nil {
+			return DraftMediaObservation{}, nil, err
+		}
+	} else if _, err := c.matchInstallation(ctx, expected, token); err != nil {
 		return DraftMediaObservation{}, nil, err
 	}
 	var data struct {

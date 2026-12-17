@@ -16,6 +16,9 @@ type OwnPublisher interface {
 	PublishOwn(context.Context, collection.Scope, string, sourcing.SourceEnvelope) (collection.Source, error)
 	ReviseOwn(context.Context, collection.Scope, string, collection.Source, sourcing.SourceEnvelope) (collection.Source, error)
 }
+type podShopifyDraftOwnPublisher interface {
+	PublishPODShopifyDraft(context.Context, collection.Scope, string, sourcing.SourceEnvelope) (collection.Source, error)
+}
 type OwnPublisherFactory func(*gorm.DB) (OwnPublisher, error)
 type Repository struct {
 	db          *gorm.DB
@@ -158,14 +161,24 @@ func (r *Repository) Execute(ctx context.Context, command collection.Command) (c
 				}
 			}
 			receipt.ItemID, receipt.Revision = input.ItemID, input.ExpectedRevision+1
-		case "create_product", "add_acquisition", "adopt_artwork":
+		case "create_product", "add_acquisition", "adopt_artwork", "adopt_pod_shopify_draft":
 			var source collection.Source
-			if input.Action == "create_product" || input.Action == "adopt_artwork" {
+			if input.Action == "create_product" || input.Action == "adopt_artwork" || input.Action == "adopt_pod_shopify_draft" {
 				if command.Envelope == nil {
 					return collection.ErrInvalid
 				}
 				generated := command.Envelope.Identity.SourceType == "agent_generated" || command.Envelope.Identity.SourcePlatform == "pod_artwork" || command.Envelope.RawReference.ReferenceType == "pod-artwork-v1"
-				if input.Action == "adopt_artwork" {
+				podSource := command.Envelope.Identity.SourcePlatform == collection.PODShopifyDraftSourcePlatform || command.Envelope.RawReference.ReferenceType == "pod-shopify-draft-v1"
+				if input.Action == "adopt_pod_shopify_draft" {
+					if generated || command.Envelope.Identity.SourceType != "user_input" || command.Envelope.Identity.SourcePlatform != collection.PODShopifyDraftSourcePlatform || command.Envelope.RawReference.ReferenceType != "pod-shopify-draft-v1" || command.PODShopifyDraftWriteGuard == nil {
+						return collection.ErrForbidden
+					}
+					if err := command.PODShopifyDraftWriteGuard(ctx); err != nil {
+						return err
+					}
+				} else if podSource {
+					return collection.ErrForbidden
+				} else if input.Action == "adopt_artwork" {
 					if command.Envelope.Identity.SourceType != "agent_generated" || command.Envelope.Identity.SourcePlatform != "pod_artwork" || command.Envelope.RawReference.ReferenceType != "pod-artwork-v1" || command.ArtworkWriteGuard == nil {
 						return collection.ErrForbidden
 					}
@@ -179,7 +192,15 @@ func (r *Repository) Execute(ctx context.Context, command collection.Command) (c
 				if err != nil {
 					return err
 				}
-				source, err = publisher.PublishOwn(ctx, scope, command.OperationID, *command.Envelope)
+				if input.Action == "adopt_pod_shopify_draft" {
+					podPublisher, ok := publisher.(podShopifyDraftOwnPublisher)
+					if !ok {
+						return collection.ErrUnavailable
+					}
+					source, err = podPublisher.PublishPODShopifyDraft(ctx, scope, command.OperationID, *command.Envelope)
+				} else {
+					source, err = publisher.PublishOwn(ctx, scope, command.OperationID, *command.Envelope)
+				}
 				if err != nil {
 					return err
 				}

@@ -21,17 +21,25 @@ type Starter interface {
 	Ensure(context.Context, Execution) error
 }
 type ProductReceiver func(context.Context, *gorm.DB, collection.Authorizer, collection.Scope, string, string, string, sourcing.SourceEnvelope) (collection.Receipt, error)
+type ShopifyPreparation interface {
+	Preview(context.Context, string, pod.ShopifyPreparationInput) (pod.ShopifyPreparationPreview, error)
+	Confirm(context.Context, string, string, pod.ShopifyPreparationInput) (pod.ShopifyPreparedOwn, error)
+	Read(context.Context, string) (pod.ShopifyPreparedOwn, error)
+}
+
 type Service struct {
-	Authorization  collection.Authorizer
-	Repository     *podstore.Repository
-	Inputs         OriginalInputs
-	Templates      Templates
-	Credentials    sds.CredentialSource
-	Approvals      *asset.SourceApprovalService
-	Processor      *Processor
-	Starter        Starter
-	Intents        submission.ExecutionIntentReader
-	ReceiveProduct ProductReceiver
+	// Nil by default. The POD preparation feature has no Shopify send port.
+	ShopifyPreparation ShopifyPreparation
+	Authorization      collection.Authorizer
+	Repository         *podstore.Repository
+	Inputs             OriginalInputs
+	Templates          Templates
+	Credentials        sds.CredentialSource
+	Approvals          *asset.SourceApprovalService
+	Processor          *Processor
+	Starter            Starter
+	Intents            submission.ExecutionIntentReader
+	ReceiveProduct     ProductReceiver
 }
 type DesignRequest struct {
 	TemplateItem     pod.InputReference `json:"templateItem"`

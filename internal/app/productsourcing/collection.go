@@ -80,6 +80,15 @@ func (p ownProductWriter) PublishOwn(ctx context.Context, scope collection.Scope
 	return p.publish(ctx, scope, operation, "own-"+operation, &zero, envelope)
 }
 
+func (p ownProductWriter) PublishPODShopifyDraft(ctx context.Context, scope collection.Scope, operation string, envelope sourcing.SourceEnvelope) (collection.Source, error) {
+	key := envelope.Identity.SourceKey()
+	if !collection.IsPODShopifyDraftProductKey(key) || envelope.RawReference.ReferenceType != "pod-shopify-draft-v1" {
+		return collection.Source{}, collection.ErrInvalid
+	}
+	zero := uint64(0)
+	return p.publish(ctx, scope, operation, key, &zero, envelope)
+}
+
 func (p ownProductWriter) ReviseOwn(ctx context.Context, scope collection.Scope, operation string, base collection.Source, envelope sourcing.SourceEnvelope) (collection.Source, error) {
 	if base.Kind != "own" || base.ProductKey == "" || base.Version == 0 || !collection.ValidID(base.PublicationID) {
 		return collection.Source{}, collection.ErrInvalid

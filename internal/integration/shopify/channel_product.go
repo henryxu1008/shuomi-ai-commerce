@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 )
@@ -37,6 +38,37 @@ type channelProductVariant struct {
 }
 
 func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Installation, token, productID string, draft Draft, imageHashes []string) error {
+	return c.verifyChannelProduct(ctx, expected, token, productID, draft, imageHashes, false, nil)
+}
+
+// VerifyReadOnlyPODDraft checks the exact retained product ID on the original
+// Shopify installation. It can never perform a creation or publication.
+func (c *AdminClient) VerifyReadOnlyPODDraft(ctx context.Context, expected Installation, token, productID string, draft Draft, imageHash string) error {
+	return c.verifyPODDraft(ctx, expected, token, productID, draft, imageHash, nil)
+}
+
+func (c *AdminClient) verifyPODDraft(ctx context.Context, expected Installation, token, productID string, draft Draft, imageHash string, images *http.Client) error {
+	if ctx == nil || !validGID(productID, "Product") || expected.Currency != "USD" || draft.Currency != expected.Currency ||
+		draft.InventoryLocation != "" || len(draft.InventoryIDs) != 0 || len(draft.Variants) != 1 || len(draft.Images) != 1 ||
+		draft.Variants[0].Available != nil || !sourceKeyPattern.MatchString(imageHash) {
+		return ErrDraftUnverified
+	}
+	if err := c.verifyReadOnlyPODInstallation(ctx, expected, token); err != nil {
+		return err
+	}
+	return c.verifyChannelProduct(ctx, expected, token, productID, draft, []string{imageHash}, true, images)
+}
+
+func (c *AdminClient) verifyReadOnlyPODInstallation(ctx context.Context, expected Installation, token string) error {
+	current, scopes, err := c.readInstallationScopes(ctx, expected.Domain, token, expected.AppID)
+	if err != nil || current != expected || !slices.Contains(scopes, "read_products") {
+		return ErrDraftUnverified
+	}
+	return nil
+}
+
+func (c *AdminClient) verifyChannelProduct(ctx context.Context, expected Installation, token, productID string, draft Draft, imageHashes []string, strictlyDraft bool, images *http.Client) error {
+
 	if !validGID(productID, "Product") || !sourceKeyPattern.MatchString(draft.SourceKey) || len(draft.Variants) == 0 || len(imageHashes) != len(draft.Images) {
 		return ErrInvalidRequest
 	}
@@ -54,14 +86,14 @@ func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Install
 		} `json:"product"`
 	}
 	query := channelDraftProductQuery
-	if draft.InventoryLocation != "" {
+	if draft.InventoryLocation != "" || strictlyDraft {
 		query = strings.Replace(query, "nodes { sku price", "nodes { id sku price", 1)
 	}
 	if err := c.query(ctx, expected.Domain, token, query, map[string]string{"id": productID}, &data); err != nil || data.Product == nil {
 		return ErrChannelProductChanged
 	}
 	product := data.Product
-	if product.ID != productID || product.Status != "DRAFT" && product.Status != "ACTIVE" || product.Title != draft.Title ||
+	if product.ID != productID || product.Status != "DRAFT" && (strictlyDraft || product.Status != "ACTIVE") || product.Title != draft.Title ||
 		!matchesChannelDescription(draft.DescriptionHTML, product.DescriptionHTML) || product.Source == nil || product.Source.Value != draft.SourceKey ||
 		!completeChannelProductPage(product.Media, len(draft.Images)) || !completeChannelProductPage(product.Variants, len(draft.Variants)) {
 		return ErrChannelProductChanged
@@ -72,9 +104,11 @@ func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Install
 		}
 	}
 	if len(imageHashes) > 0 {
-		images := newDraftOriginalClient()
-		defer images.CloseIdleConnections()
-		evidence, err := c.readDraftMediaEvidenceAtStatus(ctx, expected, token, productID, images, newDraftMediaQuery, maxDraftImages, product.Status)
+		if images == nil {
+			images = newDraftOriginalClient()
+			defer images.CloseIdleConnections()
+		}
+		evidence, err := c.readDraftMediaEvidenceInScope(ctx, expected, token, productID, images, newDraftMediaQuery, maxDraftImages, product.Status, strictlyDraft)
 		if err != nil || evidence.ID != productID || !matchesChannelGallery(product.Media.Nodes, evidence.Gallery, imageHashes) {
 			return ErrChannelProductChanged
 		}
@@ -88,7 +122,7 @@ func (c *AdminClient) VerifyChannelProduct(ctx context.Context, expected Install
 	}
 	for i, expected := range draft.Variants {
 		actual := product.Variants.Nodes[i]
-		if actual.SKU != expected.SKU || normalizeChannelPrice(actual.Price) != normalizeChannelPrice(expected.Price) ||
+		if (strictlyDraft && !validGID(actual.ID, "ProductVariant")) || actual.SKU != expected.SKU || normalizeChannelPrice(actual.Price) != normalizeChannelPrice(expected.Price) ||
 			!matchChannelOptions(actual.Options, draft.Options, expected.Values) {
 			return ErrChannelProductChanged
 		}
