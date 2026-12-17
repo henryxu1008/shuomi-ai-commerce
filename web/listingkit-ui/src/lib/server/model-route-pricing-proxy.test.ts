@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {proxyModelRoutePricing} from "./model-route-pricing-proxy";
 
@@ -441,4 +442,18 @@ it("preserves the stopped search message only on current settings reads",async()
  expect(await original.json()).toEqual({code:"UNAVAILABLE"});
  const write=await run(request({revision:0,source:"owned",expectedMemberId:"member"},{},"/search/enterprise"));
  expect(await write.json()).toEqual({code:"OUTCOME_UNKNOWN"});
+});
+
+it("keeps the platform list readable with the backend rename handler installed",async()=>{
+ const list=JSON.parse(readFileSync("../../internal/app/httpapi/testdata/platform-channels-maintainer.json","utf8"));
+ const get=async(payload:unknown)=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(payload)));
+  return proxyModelRoutePricing(request(undefined,{"X-Expected-Organization-ID":list.organizationId,Cookie:"shuomi_effective_organization="+list.organizationId},"/platform-channels","GET"),"token","maintainer");
+ };
+ for(const payload of [list,{...list,canWrite:false}]){
+  const reply=await get(payload);
+  expect(reply.status).toBe(200);
+  expect(await reply.json()).toEqual(payload);
+ }
+ expect((await get({...list,unexpected:true})).status).toBe(502);
 });
