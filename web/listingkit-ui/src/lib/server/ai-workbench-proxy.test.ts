@@ -6,6 +6,44 @@ const scope = { cookie: "shuomi_effective_organization=org-b", "X-Expected-Organ
 
 describe("AI Workbench BFF boundary", () => {
   beforeEach(() => vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost"));
+  it("pins the title receipt lookup to one member, one explicit shop, one original task and GET only",async()=>{
+    const params="storeId="+id+"&scopeConfirmation="+"a".repeat(64)+"&connectionVersion=3";
+    const base=["chat","conversations",id,"title-receipts"];
+    const send=(query:string,parts=base,member="member-a",headers={},method="GET")=>
+      buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/")+"?"+query,{
+        method,headers:{...scope,"X-Expected-Member-ID":member,...headers},
+      }),parts,"server-token","user-a");
+    const receipt={taskId:id,createdAt:"2026-12-16T21:00:00Z",status:"unknown"};
+    const list=await send(params);
+    expect(list).not.toBeInstanceOf(Response);
+    if(!(list instanceof Response)){
+      expect(list.url).toContain(base.join("/")+"?"+params);
+      expect(new Headers(list.init.headers).get("X-Expected-Member-ID")).toBe("member-a");
+      expect(list.init.body).toBeUndefined();
+      expect(list.init.cache).toBe("no-store");
+      expect((await buildWorkbenchBrowserResponse(Response.json({receipts:[receipt]}),list.responseContract)).status).toBe(200);
+      for(const receipts of [[{...receipt,canStart:true}],[{...receipt,status:"success"}],[receipt,receipt],Array(7).fill(receipt)]){
+        expect((await buildWorkbenchBrowserResponse(Response.json({receipts}),list.responseContract)).status).toBe(502);
+      }
+    }
+    const lookup=await send(params,[...base,id]);
+    expect(lookup).not.toBeInstanceOf(Response);
+    if(!(lookup instanceof Response)){
+      const read=(row:object)=>buildWorkbenchBrowserResponse(Response.json({receipt:row}),lookup.responseContract,lookup.expectedStoreId);
+      expect((await read(receipt)).status).toBe(200);
+      expect((await read({...receipt,taskId:id.slice(0,-1)+"2"})).status).toBe(502);
+      expect((await read({...receipt,candidate:"private"})).status).toBe(502);
+    }
+    for(const invalid of ["",params+"&cursor=other",params+"&storeId="+id,params+"e2",params.slice(0,-1)+"03",params.replace("aa","zz")]){
+      expect(await send(invalid)).toBeInstanceOf(Response);
+    }
+    expect(await send(params,base,"")).toBeInstanceOf(Response);
+    expect(await send(params,base,"member-a",{"X-Expected-Organization-ID":"other"})).toBeInstanceOf(Response);
+    expect(await send(params,base,"member-a",{"Idempotency-Key":id})).toBeInstanceOf(Response);
+    expect(await send(params,base,"member-a",{},"POST")).toBeInstanceOf(Response);
+    expect(await send(params,[...base,id,"start"])).toBeInstanceOf(Response);
+  });
+
   it("forwards the exact copy restoration intent and never forwards proposed copy",async()=>{
     const parts=["tasks",id,"restore-copy"];
     const send=(body:object,key=id)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/"),{

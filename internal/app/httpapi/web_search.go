@@ -89,7 +89,12 @@ func (m modelRoutePricingModule) searchSettings(c *gin.Context, action, permissi
 	}
 	service := m.services.Search
 	if service == nil || !platform && !slices.Contains(m.services.SearchOrganizations, org) {
-		writeSearchError(c, websearch.ErrUnavailable)
+		if service == nil && !write && c.Param("key") == "" && c.Request.URL.RawQuery == "" && !c.Request.URL.ForceQuery {
+			c.Header("Cache-Control", "private, no-store")
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "SEARCH_NOT_ENABLED"})
+		} else {
+			writeSearchError(c, websearch.ErrUnavailable)
+		}
 		return
 	}
 	if c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery {

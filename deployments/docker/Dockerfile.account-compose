@@ -25,7 +25,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM go-modules AS go-builder
 
 COPY cmd/store-center-schema-init ./cmd/store-center-schema-init
-COPY cmd/issue36-local-trial-init ./cmd/issue36-local-trial-init
 COPY cmd/knowledge-schema-init ./cmd/knowledge-schema-init
 COPY cmd/ecoservices-schema-init ./cmd/ecoservices-schema-init
 COPY cmd/ai-workbench-schema-init ./cmd/ai-workbench-schema-init
@@ -34,13 +33,11 @@ COPY cmd/agent-customization-schema-init ./cmd/agent-customization-schema-init
 COPY cmd/account-audit-ledger-schema-init ./cmd/account-audit-ledger-schema-init
 COPY cmd/notification-center-schema-init ./cmd/notification-center-schema-init
 COPY cmd/project-center-schema-init ./cmd/project-center-schema-init
-COPY cmd/market-research-schema-init ./cmd/market-research-schema-init
 COPY cmd/report-center-schema-init ./cmd/report-center-schema-init
 COPY cmd/referral-schema-init ./cmd/referral-schema-init
 COPY cmd/organization-membership-schema-init ./cmd/organization-membership-schema-init
 COPY cmd/source-account-registry-schema-init ./cmd/source-account-registry-schema-init
 COPY cmd/commercial-owner-schema-migrate ./cmd/commercial-owner-schema-migrate
-COPY cmd/account-acceptance-fixture ./cmd/account-acceptance-fixture
 COPY cmd/product-acquisition-init ./cmd/product-acquisition-init
 COPY cmd/image-agent-schema-init ./cmd/image-agent-schema-init
 COPY cmd/image-agent-temporal-worker ./cmd/image-agent-temporal-worker
@@ -49,7 +46,6 @@ COPY internal ./internal
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/store-center-schema-init ./cmd/store-center-schema-init && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/issue36-local-trial-init ./cmd/issue36-local-trial-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/knowledge-schema-init ./cmd/knowledge-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/ecoservices-schema-init ./cmd/ecoservices-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/ai-workbench-schema-init ./cmd/ai-workbench-schema-init && \
@@ -58,13 +54,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/account-audit-ledger-schema-init ./cmd/account-audit-ledger-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/notification-center-schema-init ./cmd/notification-center-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/project-center-schema-init ./cmd/project-center-schema-init && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/market-research-schema-init ./cmd/market-research-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/report-center-schema-init ./cmd/report-center-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/referral-schema-init ./cmd/referral-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/organization-membership-schema-init ./cmd/organization-membership-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/source-account-registry-schema-init ./cmd/source-account-registry-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/commercial-owner-schema-migrate ./cmd/commercial-owner-schema-migrate && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/account-acceptance-fixture ./cmd/account-acceptance-fixture && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/product-acquisition-init ./cmd/product-acquisition-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/image-agent-schema-init ./cmd/image-agent-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/image-agent-temporal-worker ./cmd/image-agent-temporal-worker
@@ -85,8 +79,6 @@ FROM alpine:3.22 AS schema-init
 RUN apk add --no-cache jq openssl postgresql17-client tzdata
 COPY deployments/docker/account-compose/deployment-origins.sh /usr/local/lib/account-compose/deployment-origins.sh
 COPY --from=go-builder /out/store-center-schema-init /usr/local/bin/store-center-schema-init
-COPY --from=go-builder /out/issue36-local-trial-init /usr/local/bin/issue36-local-trial-init
-COPY internal/app/listingrecordstore/schema.sql /etc/issue36-listing-schema.sql
 COPY --from=go-builder /out/knowledge-schema-init /usr/local/bin/knowledge-schema-init
 COPY --from=go-builder /out/ecoservices-schema-init /usr/local/bin/ecoservices-schema-init
 COPY --from=go-builder /out/ai-workbench-schema-init /usr/local/bin/ai-workbench-schema-init
@@ -95,7 +87,6 @@ COPY --from=go-builder /out/agent-customization-schema-init /usr/local/bin/agent
 COPY --from=go-builder /out/account-audit-ledger-schema-init /usr/local/bin/account-audit-ledger-schema-init
 COPY --from=go-builder /out/notification-center-schema-init /usr/local/bin/notification-center-schema-init
 COPY --from=go-builder /out/project-center-schema-init /usr/local/bin/project-center-schema-init
-COPY --from=go-builder /out/market-research-schema-init /usr/local/bin/market-research-schema-init
 COPY --from=go-builder /out/report-center-schema-init /usr/local/bin/report-center-schema-init
 COPY internal/integration/persistence/toolmarket/schema.sql /etc/tool-market-schema.sql
 COPY --chmod=0755 deployments/docker/account-compose/native-modules-init.sh /usr/local/bin/native-modules-init
@@ -111,10 +102,44 @@ COPY --from=go-builder /out/commercial-owner-schema-migrate /usr/local/bin/comme
 COPY --chmod=0755 deployments/docker/account-compose/init.sh /usr/local/bin/account-schema-init
 ENTRYPOINT ["/usr/local/bin/account-schema-init"]
 
+# #36 is an isolated reproduction, never a dependency of the shared builder.
+FROM go-modules AS issue36-trial-builder
+COPY cmd/issue36-local-trial-init ./cmd/issue36-local-trial-init
+COPY internal ./internal
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/issue36-local-trial-init ./cmd/issue36-local-trial-init
+
+FROM schema-init AS issue36-trial-init
+COPY --from=issue36-trial-builder /out/issue36-local-trial-init /usr/local/bin/issue36-local-trial-init
+COPY internal/app/listingrecordstore/schema.sql /etc/issue36-listing-schema.sql
+COPY deployments/docker/account-compose/issue36-trial-init.sh /usr/local/lib/account-compose/issue36-trial-init.sh
+
+# Account acceptance fixtures are built only for the opt-in acceptance target.
+FROM go-modules AS account-acceptance-builder
+COPY cmd/account-acceptance-fixture ./cmd/account-acceptance-fixture
+COPY internal ./internal
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/account-acceptance-fixture ./cmd/account-acceptance-fixture
+
 FROM alpine:3.22 AS acceptance
 RUN apk add --no-cache ca-certificates
-COPY --from=go-builder /out/account-acceptance-fixture /usr/local/bin/account-acceptance-fixture
+COPY --from=account-acceptance-builder /out/account-acceptance-fixture /usr/local/bin/account-acceptance-fixture
 ENTRYPOINT ["/usr/local/bin/account-acceptance-fixture"]
+
+# Opt-in Research owner tool; never built for normal schema initialization.
+FROM go-modules AS market-research-schema-builder
+COPY cmd/market-research-schema-init ./cmd/market-research-schema-init
+COPY internal ./internal
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/market-research-schema-init ./cmd/market-research-schema-init
+
+FROM alpine:3.22 AS market-research-schema-tool
+RUN apk add --no-cache ca-certificates tzdata
+COPY --from=market-research-schema-builder /out/market-research-schema-init /usr/local/bin/market-research-schema-init
+ENTRYPOINT ["/usr/local/bin/market-research-schema-init"]
 
 FROM schema-init AS image-trial-init
 COPY --from=go-builder /out/product-acquisition-init /usr/local/bin/product-acquisition-init

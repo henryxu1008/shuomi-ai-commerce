@@ -99,8 +99,7 @@ func (s *UploadService) loadOriginalShopifyDraft(ctx context.Context, scope coll
 		if err != nil {
 			return shopifyChannelDraft{}, err
 		}
-		if current.OrganizationID != scope.OrganizationID || current.StoreID != storeID ||
-			current.Shopify.ShopKey != receipt.Binding.Shopify.ShopKey || current.ApplicationID != receipt.Binding.ApplicationID {
+		if !sameShopifyReadBinding(scope, storeID, current, receipt.Binding) {
 			return shopifyChannelDraft{}, record.ErrConflict
 		}
 		return shopifyChannelDraft{receipt: receipt, target: saved, readSource: source}, nil
@@ -156,4 +155,8 @@ func (r EffectiveProductReader) RequireCurrentShopifyContent(ctx context.Context
 		return record.ErrNotReady
 	}
 	return nil
+}
+
+func sameShopifyReadBinding(scope collection.Scope, storeID string, current, retained storecenter.ProductMerchantBinding) bool {
+	return current.OrganizationID == scope.OrganizationID && current.StoreID == storeID && current.Shopify.ShopKey == retained.Shopify.ShopKey && current.ApplicationID == retained.ApplicationID
 }

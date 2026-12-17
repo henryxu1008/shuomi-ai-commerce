@@ -2,7 +2,7 @@
 
 ARG API_RUNTIME_BASE_IMAGE=docker.io/xuwei190/crawler-env:latest
 
-FROM golang:1.26-alpine AS builder
+FROM golang:1.26-alpine AS go-modules
 
 WORKDIR /src
 
@@ -12,10 +12,22 @@ RUN apk add --no-cache git make
 COPY go.mod go.sum ./
 RUN go mod download
 
+# Build the isolated operator target explicitly. The shipped API never
+# contains it; BuildKit skips this branch for the default target.
+FROM go-modules AS local-ai-trial-grant-builder
+COPY cmd/local-ai-trial-grant/ cmd/local-ai-trial-grant/
+COPY internal/ internal/
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/local-ai-trial-grant ./cmd/local-ai-trial-grant
+
+FROM alpine:3.22 AS local-ai-trial-grant
+COPY --chmod=0755 --from=local-ai-trial-grant-builder /out/local-ai-trial-grant /app/local-ai-trial-grant
+ENTRYPOINT ["/app/local-ai-trial-grant"]
+
+FROM go-modules AS builder
+
 # Copy only the necessary source files for compilation
 COPY cmd/current-application/ cmd/current-application/
 COPY cmd/product-agent-runtime-prepare/ cmd/product-agent-runtime-prepare/
-COPY cmd/local-ai-trial-grant/ cmd/local-ai-trial-grant/
 COPY cmd/image-agent-temporal-worker/ cmd/image-agent-temporal-worker/
 COPY cmd/image-agent-schema-init/ cmd/image-agent-schema-init/
 COPY internal/ internal/
@@ -24,7 +36,6 @@ COPY config/ config/
 # Build the binary
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/current-application ./cmd/current-application
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/product-agent-runtime-prepare ./cmd/product-agent-runtime-prepare
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/local-ai-trial-grant ./cmd/local-ai-trial-grant
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/image-agent-temporal-worker ./cmd/image-agent-temporal-worker
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/image-agent-schema-init ./cmd/image-agent-schema-init
 
@@ -38,13 +49,12 @@ WORKDIR /app
 
 COPY --from=builder /out/current-application /app/current-application
 COPY --from=builder /out/product-agent-runtime-prepare /app/product-agent-runtime-prepare
-COPY --from=builder /out/local-ai-trial-grant /app/local-ai-trial-grant
 COPY --from=builder /out/image-agent-temporal-worker /app/image-agent-temporal-worker
 COPY --from=builder /out/image-agent-schema-init /app/image-agent-schema-init
 COPY --from=builder /src/config /app/config
 
 RUN mkdir -p /app/logs /app/tmp /app/chrome && \
-    chmod +x /app/current-application /app/product-agent-runtime-prepare /app/local-ai-trial-grant /app/image-agent-temporal-worker /app/image-agent-schema-init
+    chmod +x /app/current-application /app/product-agent-runtime-prepare /app/image-agent-temporal-worker /app/image-agent-schema-init
 
 EXPOSE 8085
 

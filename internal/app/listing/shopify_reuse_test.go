@@ -405,3 +405,40 @@ func TestShopifyReuseCopyDoesNotSatisfyWalmartRequirements(t *testing.T) {
 	sku.Price = ""
 	require.Error(t, build(selection, sku))
 }
+
+type reuseBindingPolicyFixture struct {
+	ShopifyExecutionStore
+	scope    collection.Scope
+	bindings shopifyReuseStores
+	calls    map[string]int
+}
+
+func (f *reuseBindingPolicyFixture) Binding(_ context.Context, scope collection.Scope, id, purpose string) (storecenter.ProductMerchantBinding, error) {
+	f.calls[id]++
+	b, allowed := f.bindings[id]
+	if !allowed || scope != f.scope || purpose != storecenter.ProductPurposeShopifyDraftRead {
+		return storecenter.ProductMerchantBinding{}, preparation.ErrUnavailable
+	}
+	return b, nil
+}
+
+func TestShopifyReuseResponseStorePolicy(t *testing.T) {
+	f := newReuseFixture(t, "en-US")
+	a := f.store.binding
+	b := a
+	b.StoreID = uuid.NewString()
+	stores := shopifyReuseStores{a.StoreID: a, b.StoreID: b}
+	store := &reuseBindingPolicyFixture{scope: f.scope, bindings: shopifyReuseStores{a.StoreID: a, b.StoreID: b}, calls: map[string]int{}}
+	f.service.Upload.dependencies.ShopifyStores = store
+	require.NoError(t, f.service.recheckStores(context.Background(), f.scope, stores))
+	require.Equal(t, map[string]int{a.StoreID: 1, b.StoreID: 1}, store.calls)
+	t.Run("missing permission denies", func(t *testing.T) {
+		delete(store.bindings, b.StoreID)
+		require.ErrorIs(t, f.service.recheckStores(context.Background(), f.scope, stores), preparation.ErrForbidden)
+	})
+	t.Run("different application denies", func(t *testing.T) {
+		b.ApplicationID = uuid.NewString()
+		store.bindings[b.StoreID] = b
+		require.ErrorIs(t, f.service.recheckStores(context.Background(), f.scope, stores), preparation.ErrForbidden)
+	})
+}

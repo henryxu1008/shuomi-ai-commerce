@@ -10,16 +10,26 @@ import { Select } from "@/components/ui/select";
 import { modelRouteRequest, ModelRouteError, type ModelRouteScope } from "@/lib/api/model-route-pricing";
 import { searchKeyResponse, searchPlatformResponse, searchPublicationResponse, searchSelectionResponse, searchSettingsResponse } from "@/lib/contracts/web-search";
 import { useResourcePending } from "../resources/resource-pending";
+import {platformProviderHref} from "@/lib/contracts/provider-workspace-navigation";
+import {platformSearchServicesPath} from "@/lib/contracts/model-services-navigation";
 
-type Props = { scope: ModelRouteScope; member: string; configure: boolean; owned: boolean; platform: boolean; canWrite: boolean; otherSearchHref?: string };
+type Props = { scope: ModelRouteScope; member: string; configure: boolean; owned: boolean; platform: boolean; canWrite: boolean; otherSearchHref?: string; platformView?:"policy"|"credential"; disabled?:boolean };
 
 const pendingSchema = z.strictObject({ key: z.uuid(), action: z.enum(["enterprise", "platform", "platform-key", "owned-key"]) });
 type Action = z.infer<typeof pendingSchema>["action"];
 const readSchemas = { enterprise: searchSettingsResponse, platform: searchPlatformResponse, "owned-key": searchKeyResponse, "platform-key": searchKeyResponse };
 const writeSchemas = { ...readSchemas, enterprise: searchSelectionResponse, platform: searchPublicationResponse };
 
-function readSetting<T>(scope: ModelRouteScope, action: Action, schema: z.ZodType<T>, signal?: AbortSignal) {
-  return modelRouteRequest(scope, "/search/" + action, schema, { signal });
+export const disabledSearch = (error:unknown) => error instanceof ModelRouteError && error.code === "SEARCH_NOT_ENABLED";
+
+async function readSetting<T extends {organizationId:string;actorId:string;memberId:string}>(scope:ModelRouteScope, action:Action, schema:z.ZodType<T>, signal?:AbortSignal,member?:string) {
+ const result=await modelRouteRequest(scope,"/search/"+action,schema,{signal});
+ if(result.organizationId!==scope.organizationId||result.actorId!==scope.userId||member&&result.memberId!==member)throw new ModelRouteError("ORGANIZATION_CONTEXT_CHANGED");
+ return result;
+}
+export function usePlatformSearchCredential(scope:ModelRouteScope,member:string,enabled:boolean){
+ return useQuery({queryKey:["search-key",scope,member,"platform-key"],queryFn:({signal})=>
+  readSetting(scope,"platform-key",searchKeyResponse,signal,member),enabled:enabled&&!!member,retry:false,gcTime:0,refetchOnWindowFocus:false});
 }
 
 export function useSearchSettingsAvailable(scope: ModelRouteScope, configure: boolean, owned: boolean, platform: boolean) {
@@ -42,17 +52,19 @@ export function useSearchSettingsPending(scope: ModelRouteScope, member: string)
     ["search-settings", member], pendingSchema, { storage: "session" });
 }
 
-export function SearchServiceSettings({ scope, member, configure, owned, platform, canWrite, otherSearchHref }: Props) {
-  const client = useQueryClient();
+export function SearchServiceSettings({ scope, member, configure, owned, platform, canWrite, otherSearchHref, platformView="policy",disabled=false }: Props) {
+  const client=useQueryClient();
+  const platformPolicy=platform&&platformView==="policy",platformCredential=platform&&platformView==="credential";
+  const credentialHref=platformProviderHref({step:"brave-search"});
   const select = useQuery({
     queryKey: ["search-selection", scope, member],
-    queryFn: ({ signal }) => readSetting(scope, "enterprise", searchSettingsResponse, signal),
+    queryFn: ({ signal }) => readSetting(scope, "enterprise", searchSettingsResponse, signal,member),
     enabled: configure, retry: false, gcTime: 0,
   });
   const publication = useQuery({
     queryKey: ["search-platform", scope, member],
-    queryFn: ({ signal }) => readSetting(scope, "platform", searchPlatformResponse, signal),
-    enabled: platform, retry: false, gcTime: 0,
+    queryFn: ({ signal }) => readSetting(scope, "platform", searchPlatformResponse, signal,member),
+    enabled: platformPolicy, retry: false, gcTime: 0,
   });
   const [selection, setSelection] = useState("");
   const [notice, setNotice] = useState("");
@@ -62,10 +74,10 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
   useEffect(() => () => running.current?.abort(), []);
   const pending = useSearchSettingsPending(scope, member);
   const original = pending.command;
-  const access: Record<Action, boolean> = { enterprise: configure, "owned-key": owned, "platform-key": platform, platform };
+  const access: Record<Action, boolean> = { enterprise: configure, "owned-key": owned, "platform-key": platformCredential, platform:platformPolicy };
   const originalIsPlatform = original?.action === "platform" || original?.action === "platform-key";
   const originalCanBeReadHere = original && access[original.action];
-  const locked = busy || !pending.ready || Boolean(pending.command) || !member;
+  const locked = disabled || busy || !pending.ready || pending.error || Boolean(pending.command) || !member;
 
   async function refreshConfiguration(action: Action) {
     if (action === "platform") {
@@ -74,7 +86,7 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
     }
     const reads: Promise<unknown>[] = [];
     if (configure) reads.push(select.refetch({ throwOnError: true }));
-    if (platform) reads.push(publication.refetch({ throwOnError: true }));
+    if (platformPolicy) reads.push(publication.refetch({ throwOnError: true }));
     if (action === "owned-key" || action === "platform-key") {
       reads.push(client.refetchQueries({ queryKey: ["search-key", scope, member, action], exact: true }, { throwOnError: true }));
     }
@@ -156,7 +168,9 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
       ? <Button type="button" variant="outline" disabled={busy} onClick={() => void update(original.action, {}, true)}>核对原操作</Button>
       : <div className="space-y-2">
           <p role="status">{originalIsPlatform?"平台搜索服务":"企业搜索服务"}有一项操作待核实，请在原设置页面核对。</p>
-          {otherSearchHref&&platform!==originalIsPlatform&&<Button asChild variant="outline"><Link href={otherSearchHref} prefetch={false}>前往核对原操作</Link></Button>}
+          {platform&&originalIsPlatform?<Button asChild variant="outline"><Link href={original.action==="platform-key"?credentialHref:platformSearchServicesPath} prefetch={false}>
+           {original.action==="platform-key"?"到提供方核对原操作":"到联网搜索核对原操作"}</Link></Button>:
+           otherSearchHref&&platform!==originalIsPlatform&&<Button asChild variant="outline"><Link href={otherSearchHref} prefetch={false}>前往核对原操作</Link></Button>}
         </div>)}
     {original && originalCanBeReadHere && missing === original.key && <Button type="button" variant="ghost" disabled={busy} onClick={() => void abandon(original)}>放弃核对</Button>}
     {notice && <p role="status">{notice}</p>}
@@ -171,16 +185,17 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
           {select.data.result.options.map(item => <option key={item.source} value={item.source}>{item.name} · {item.source === "owned" ? "企业自有" : "平台提供"} · 每日最多 {item.limit} 次</option>)}
         </Select></label>
         <Button type="button" disabled={!selection || locked || selection === select.data.result.selection.source} onClick={() => void update("enterprise", { revision: select.data!.result.selection.revision, source: selection })}>保存选择</Button>
-      </> : <p role="status">{select.isPending ? "正在读取搜索服务…" : "暂时无法读取搜索服务。"}</p>}
-      <Button type="button" variant="ghost" disabled={busy} onClick={() => void select.refetch()}>重新读取</Button>
+      </> : <p role="status">{select.isPending ? "正在读取搜索服务…" : disabledSearch(select.error)?"当前环境还没开通联网搜索。聊天仍可正常使用，但不会查网页。":"暂时无法读取搜索服务，请稍后重试。"}</p>}
+      {!disabledSearch(select.error)&&<Button type="button" variant="ghost" disabled={busy} onClick={() => void select.refetch()}>重新读取</Button>}
     </div>}
-    {owned && <SearchKeyEditor scope={scope} member={member} action="owned-key" locked={locked} update={update} />}
-    {platform && publication.data && <>
-      <SearchKeyEditor scope={scope} member={member} action="platform-key" locked={locked || !canWrite || !publication.data.canWrite} update={update} />
+    {owned && !disabledSearch(select.error) && <SearchKeyEditor scope={scope} member={member} action="owned-key" locked={locked} update={update} />}
+    {platformCredential&&<SearchKeyEditor scope={scope} member={member} action="platform-key" locked={locked||!canWrite} update={update}/>}
+    {platformPolicy&&publication.data&&!publication.isError&&<>
+      <p><Link href={credentialHref} prefetch={false}>到服务提供方管理 Brave 搜索账号</Link></p>
       <SearchPlatformEditor key={publication.data.result.revision} value={publication.data.result} organizations={publication.data.organizations ?? []}
-        locked={locked || !canWrite || !publication.data.canWrite} update={update} />
+        locked={locked||!canWrite||!publication.data.canWrite||publication.isFetching} update={update} />
     </>}
-    {platform && publication.isError && <><p role="alert">暂时无法读取平台搜索配置。</p><Button variant="outline" onClick={() => void publication.refetch()}>重新读取</Button></>}
+    {platformPolicy&&publication.isError&& (disabledSearch(publication.error)?<p role="status">当前环境还没开通联网搜索。不能开放搜索，也不会产生搜索费用。</p>:<><p role="alert">暂时无法读取平台搜索设置，请稍后重试。</p><Button variant="outline" onClick={() => void publication.refetch()}>重新读取</Button></>)}
   </section>;
 }
 
@@ -189,26 +204,32 @@ type Update = (action: Action, input: object) => Promise<boolean>;
 function SearchKeyEditor({ scope, member, action, locked, update }: { scope: ModelRouteScope; member: string; action: "owned-key" | "platform-key"; locked: boolean; update: Update }) {
   const status = useQuery({
     queryKey: ["search-key", scope, member, action],
-    queryFn: ({ signal }) => readSetting(scope, action, searchKeyResponse, signal),
-    retry: false, gcTime: 0,
+    queryFn: ({ signal }) => readSetting(scope, action, searchKeyResponse, signal,member),
+    enabled:!!member,retry:false,gcTime:0,refetchOnWindowFocus:false,
   });
   const [apiKey, setKey] = useState("");
   const value = !status.isError ? status.data?.result : undefined;
   async function save(enabled: boolean) {
-    if (!value || locked || (enabled && !apiKey.trim())) return;
+    if (!value || locked || status.isFetching || (enabled && !apiKey.trim())) return;
     const key = enabled ? apiKey.trim() : undefined;
     setKey("");
     await update(action, { revision: value.revision, apiKey: key, enabled });
   }
+  const title=action === "platform-key" ? "平台搜索账号" : "企业自有搜索密钥";
+  if(!value)return <div className="space-y-2">
+    <h3 className="font-medium">{title}</h3>
+    <p role="status">{status.isPending?"正在查看搜索账号…":disabledSearch(status.error)?"当前环境还没开通联网搜索。":"暂时无法查看搜索账号，恢复后才能填写密钥。"}</p>
+    {status.isError&&!disabledSearch(status.error)&&<Button type="button" variant="ghost" onClick={() => void status.refetch()}>重新读取账号状态</Button>}
+  </div>;
   return <div className="space-y-2">
-    <h3 className="font-medium">{action === "platform-key" ? "平台 Brave Key" : "企业自有 Brave Key"}</h3>
-    <p>{value ? value.enabled ? "Key 已保存，调用权限未验证" : value.keyPresent ? "已停用" : "尚未保存 Key" : "当前无法读取 Key 状态"}</p>
+    <h3 className="font-medium">{title}</h3>
+    <p>{value ? value.enabled ? "密钥已保存，还没试过是否能搜索" : value.keyPresent ? "已停用" : "尚未保存密钥" : "当前无法读取 Key 状态"}</p>
     {value?.updatedAt && <p className="text-sm text-muted-foreground">更新时间 {new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value.updatedAt))}</p>}
-    <label className="block">Brave API Key<Input type="password" value={apiKey} autoComplete="off" onChange={event => setKey(event.target.value)} disabled={locked || !value} maxLength={4096} /></label>
+    <label className="block">Brave 搜索密钥<Input type="password" value={apiKey} autoComplete="off" onChange={event => setKey(event.target.value)} disabled={locked || !value || status.isFetching} maxLength={4096} /></label>
     <div className="flex flex-wrap gap-2">
-      <Button type="button" disabled={locked || !value || !apiKey.trim()} onClick={() => void save(true)}>{value?.keyPresent ? "更换 Key" : "保存 Key"}</Button>
-      {value?.enabled && <Button type="button" variant="outline" disabled={locked} onClick={() => void save(false)}>停用</Button>}
-      <Button type="button" variant="ghost" onClick={() => void status.refetch()}>重新读取 Key 状态</Button>
+      <Button type="button" disabled={locked || !value || status.isFetching || !apiKey.trim()} onClick={() => void save(true)}>{value?.keyPresent ? "更换密钥" : "保存密钥"}</Button>
+      {value?.enabled && <Button type="button" variant="outline" disabled={locked || status.isFetching} onClick={() => void save(false)}>停用</Button>}
+      <Button type="button" variant="ghost" onClick={() => void status.refetch()}>重新读取账号状态</Button>
     </div>
   </div>;
 }
