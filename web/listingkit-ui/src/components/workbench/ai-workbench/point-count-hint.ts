@@ -19,6 +19,6 @@ export function pointCountHint(text: string): string | undefined {
   // cancel, or remove the pair. "保留原标题，…补一份英文描述" is still clear.
   const action = lead.trim().replace(/(?:一份)?(?:简短的?)?(?:英文)?(?:商品|产品)?$/u, "");
   if (action && !/(?:写|生成|补|输出|整理|拟)$/u.test(action)) return;
-  if (/取消|撤销|删掉|删除/u.test(lead)) return;
+  if (/取消|撤销|撤回|删掉|删除|拒绝|禁止|暂停|停止|暂缓|避免|终止/u.test(lead)) return;
   return pair[1];
 }
