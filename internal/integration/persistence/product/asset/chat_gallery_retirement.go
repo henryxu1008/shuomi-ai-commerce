@@ -42,7 +42,7 @@ BEGIN
  LOCK TABLE public.product_chat_gallery_deliveries IN ROW EXCLUSIVE MODE;
  IF NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.product_chat_gallery_deliveries'::regclass
   AND tgfoid='public.enforce_chat_gallery_retirement()'::regprocedure AND
-  tgname='guard_chat_gallery_retirements' AND tgtype=7 AND tgenabled='O' AND tgqual IS NULL) THEN
+  tgname='guard_chat_gallery_retirements' AND tgtype=7 AND tgenabled='A' AND tgqual IS NULL) THEN
   RETURN false;
  END IF;
  IF EXISTS(SELECT 1 FROM public.product_chat_gallery_deliveries
@@ -109,13 +109,14 @@ conversation_id varchar(36) NOT NULL, message_id varchar(36) NOT NULL, action_id
 basis_digest text NOT NULL CHECK(basis_digest ~ '^[0-9a-f]{64}$'), request_hash text NOT NULL CHECK(request_hash ~ '^[0-9a-f]{64}$'),
 recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
 PRIMARY KEY(tenant_id,actor_id,member_id,conversation_id,message_id,action_id))`,
-			"CREATE FUNCTION " + galleryRetireGuardSignature + " RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $guard$" + galleryRetireGuardBody + "$guard$",
-			"CREATE FUNCTION public.record_chat_gallery_retirement(t text,a text,m text,c text,msg text,k text,b text,h text,parent text,rev bigint) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $mark$" + galleryRetireWriteBody + "$mark$",
+			"CREATE FUNCTION " + galleryRetireGuardSignature + " RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog, pg_temp AS $guard$" + galleryRetireGuardBody + "$guard$",
+			"CREATE FUNCTION public.record_chat_gallery_retirement(t text,a text,m text,c text,msg text,k text,b text,h text,parent text,rev bigint) RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog, pg_temp AS $mark$" + galleryRetireWriteBody + "$mark$",
 			"REVOKE ALL ON TABLE public.product_chat_gallery_retirements FROM PUBLIC,supply_asset_runtime",
 			"REVOKE ALL ON FUNCTION " + galleryRetireGuardSignature + " FROM PUBLIC,supply_asset_runtime",
 			"REVOKE ALL ON FUNCTION " + galleryRetireWriteSignature + " FROM PUBLIC,supply_asset_runtime",
 			"GRANT EXECUTE ON FUNCTION " + galleryRetireWriteSignature + " TO supply_asset_runtime",
 			"CREATE TRIGGER guard_chat_gallery_retirements BEFORE INSERT ON public.product_chat_gallery_deliveries FOR EACH ROW EXECUTE FUNCTION " + galleryRetireGuardSignature,
+			"ALTER TABLE public.product_chat_gallery_deliveries ENABLE ALWAYS TRIGGER guard_chat_gallery_retirements",
 		}
 		for _, q := range statements {
 			if tx.Exec(q).Error != nil {
@@ -136,7 +137,7 @@ func verifyChatGalleryRetirement(db *gorm.DB) error {
  WHERE m.relowner=o.relowner AND g.proowner=o.relowner AND w.proowner=o.relowner
  AND pg_get_userbyid(o.relowner)<>'supply_asset_runtime'
  AND g.prosrc=? AND w.prosrc=? AND g.prosecdef AND w.prosecdef AND g.provolatile='v' AND w.provolatile='v'
- AND g.proconfig=ARRAY['search_path=pg_catalog'] AND w.proconfig=ARRAY['search_path=pg_catalog']
+ AND g.proconfig=ARRAY['search_path=pg_catalog, pg_temp'] AND w.proconfig=ARRAY['search_path=pg_catalog, pg_temp']
  AND has_function_privilege('supply_asset_runtime',w.oid,'EXECUTE')
  AND NOT has_function_privilege('supply_asset_runtime',g.oid,'EXECUTE')
  AND NOT has_table_privilege('supply_asset_runtime',m.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
@@ -146,7 +147,7 @@ func verifyChatGalleryRetirement(db *gorm.DB) error {
    =ARRAY['tenant_id','actor_id','member_id','conversation_id','message_id','action_id','basis_digest','request_hash','recorded_at']
  AND NOT EXISTS(SELECT 1 FROM aclexplode(COALESCE(w.proacl,acldefault('f',w.proowner))) x WHERE x.grantee=0)
  AND EXISTS(SELECT 1 FROM pg_trigger tr WHERE tr.tgrelid=o.oid AND tr.tgfoid=g.oid
-  AND tr.tgname='guard_chat_gallery_retirements' AND tr.tgtype=7 AND tr.tgenabled='O' AND tr.tgqual IS NULL)
+  AND tr.tgname='guard_chat_gallery_retirements' AND tr.tgtype=7 AND tr.tgenabled='A' AND tr.tgqual IS NULL)
  AND EXISTS(SELECT 1 FROM pg_constraint c WHERE c.conrelid=m.oid AND c.contype='p' AND c.convalidated AND NOT c.condeferrable
   AND pg_get_constraintdef(c.oid)='PRIMARY KEY (tenant_id, actor_id, member_id, conversation_id, message_id, action_id)'))`
 	if db.Raw(query, galleryRetireGuardSignature, galleryRetireWriteSignature, galleryRetireGuardBody, galleryRetireWriteBody).Scan(&ok).Error != nil || !ok {

@@ -29,7 +29,7 @@ go test ./internal/app/httpapi -run '^TestUnifiedSavedProductContentHTTPTitleToS
 
 ### 旧箭头预览的额外启用前置
 
-启用双层箭头版本之前，由 Asset owner 在**已确认的专用 Asset 数据库**显式运行现有 `supply-asset-init`，另带 `--install-chat-gallery-retirement`、`--dsn-file` 和 `--confirm-database`。该步骤不在应用启动执行；先确认共享这些表的旧写者都是原有受限运行角色、写事务使用 PostgreSQL READ COMMITTED，且保留当前备份和原配置；其他隔离级别的写入将明确拒绝。数据库触发器覆盖尚在运行的旧客户端进程，不能仅靠新版后端判断旧请求不再可写。
+启用双层箭头版本之前，由 Asset owner 在**已确认的专用 Asset 数据库**显式运行现有 `supply-asset-init`，另带 `--install-chat-gallery-retirement`、`--dsn-file` 和 `--confirm-database`。该步骤不在应用启动执行；先确认共享这些表的旧写者都是原有受限运行角色、写事务使用 PostgreSQL READ COMMITTED，且保留当前备份和原配置；其他隔离级别的写入将明确拒绝。数据库触发器须处于 ENABLE ALWAYS 状态，覆盖尚在运行的旧客户端进程，不能仅靠新版后端判断旧请求不再可写。遇到旧试装或保护配置漂移，安装器与退役写入会拒绝继续。
 
 原 Chat 只在用户核对时尝试结束准确同企业、同成员、同原消息的未送达旧操作。按当前授权商品依据重新复核旧 v1 的每张预览摘要和原前任；旧浏览器的 UUID 由浏览器生成，服务器从未为未送达 UUID 签名，所以不把这个 UUID 自身当作旧动作证明。见不到原记录、鉴权异常、触发器未安装、真正变更或响应不明均不会清空本地记录。已经找到的原操作不参与退休，也不再次上传。退休不占用套图版本或容量，不变动旧档案。
 

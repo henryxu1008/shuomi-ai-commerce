@@ -43,6 +43,9 @@ func TestChatGalleryRetirementInstallerIsExplicitAndRuntimeCannotWeakenFence(t *
 	require.NoError(t, InstallChatGalleryRetirement(ctx, owner))
 	require.NoError(t, InstallChatGalleryRetirement(ctx, owner))
 	require.NoError(t, GrantSourceRuntimePermissions(ctx, owner))
+	var enabled string
+	require.NoError(t, owner.Raw("SELECT tgenabled::text FROM pg_catalog.pg_trigger WHERE tgrelid='public.product_chat_gallery_deliveries'::regclass AND tgname='guard_chat_gallery_retirements'").Scan(&enabled).Error)
+	require.Equal(t, "A", enabled)
 	require.NoError(t, repo.RetireGallery(ctx, scope, witness))
 	require.NoError(t, repo.RetireGallery(ctx, scope, witness))
 	different := witness
@@ -58,7 +61,7 @@ func TestChatGalleryRetirementInstallerIsExplicitAndRuntimeCannotWeakenFence(t *
 	} {
 		require.Error(t, db.Exec(attempt).Error, attempt)
 	}
-	require.NoError(t, owner.Exec("ALTER TABLE public.product_chat_gallery_deliveries DISABLE TRIGGER guard_chat_gallery_retirements").Error)
+	require.NoError(t, owner.Exec("ALTER TABLE public.product_chat_gallery_deliveries ENABLE TRIGGER guard_chat_gallery_retirements").Error)
 	require.ErrorIs(t, repo.RetireGallery(ctx, scope, witness), asset.ErrGalleryRetirementUnavailable)
 	require.Error(t, InstallChatGalleryRetirement(ctx, owner), "installer must refuse unexpected existing objects")
 }

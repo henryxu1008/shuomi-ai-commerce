@@ -97,18 +97,29 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 		// Turning off new writes preserves the receipt for already-saved packs
 		// without presenting a storyboard basis as the legacy review mode.
 		if basisErr == nil && (b.StoryboardIdentity == "" || a.galleryStoryboardEnabled) {
-			b = b.KeepReviewedDetail(g)
+			// An aborted attempt did not supersede the previously saved pack.
+			// Resolve only the exact historical parent through the normal permission check.
+			ready := g
+			if g.ParentActionID != "" && (g.State == asset.GalleryQuotaRejected || g.State == asset.GallerySourceChanged || g.State == asset.GalleryClosed) {
+				parent, err := svc.Get(ctx, s, g.ParentActionID)
+				if err != nil || parent.State != asset.GalleryReady {
+					c.JSON(http.StatusOK, overview)
+					return
+				}
+				ready = parent
+			}
+			b = b.KeepReviewedDetail(ready)
 			slots := make([]gin.H, 0, len(b.Slots))
 			for _, slot := range b.Slots {
 				slots = append(slots, gin.H{"role": slot.Role, "available": slot.Input != nil, "facts": slot.Facts})
 			}
 			projection := gin.H{"digest": b.Digest(), "slots": slots}
-			if readErr == nil && b.CanReviewOutlinePredecessor(g) {
-				projection["outlineReviewActionId"] = g.ActionID
+			if readErr == nil && b.CanReviewOutlinePredecessor(ready) {
+				projection["outlineReviewActionId"] = ready.ActionID
 			}
 			if b.StoryboardIdentity != "" {
 				projection["storyboardIdentity"] = b.StoryboardIdentity
-				if options := b.DetailChoices(); len(options) != 0 && (g.State != asset.GalleryReady || !slices.ContainsFunc(g.Slots, func(slot asset.GalleryReviewSlot) bool {
+				if options := b.DetailChoices(); len(options) != 0 && (ready.State != asset.GalleryReady || !slices.ContainsFunc(ready.Slots, func(slot asset.GalleryReviewSlot) bool {
 					return slot.Role == asset.GalleryDetail
 				})) {
 					projection["detailChoices"] = options

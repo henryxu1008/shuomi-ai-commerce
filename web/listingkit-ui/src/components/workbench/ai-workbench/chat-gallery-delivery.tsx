@@ -83,7 +83,9 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
   const receipt=overview?.receipt;
   const canRecover=receipt?.state==="pending"&&receipt.recoveryAllowed===true&&(!pending||pending.actionId===receipt.actionId);
   const [previousReady,setPreviousReady]=useState<GalleryReceipt>();
-  const ready=receipt?.state==="ready"?receipt:previousReady?.actionId===receipt?.parentActionId?previousReady:undefined;
+  const previousAction=receipt?.state==="source_changed"||receipt?.state==="quota_rejected"||receipt?.state==="closed"?receipt.parentActionId:undefined;
+  const ready=receipt?.state==="ready"?receipt:previousAction&&previousReady?.actionId===previousAction?previousReady:undefined;
+  const needsPrevious=Boolean(previousAction&&!ready);
   const base=overview?.basis;
   const basis=withDetail(base,detailDigest);
   const enough=Boolean(basis?.slots.every(slot=>slot.available));
@@ -92,14 +94,14 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
   const approval=galleryReceiptStoryboard(ready);
   const planned=Boolean(basis?.storyboardIdentity&&(!ready||approval?.identity===basis.storyboardIdentity));
   const outlineReview=ready?.actionId===basis?.outlineReviewActionId&&Boolean(ready&&basis?.outlineReviewActionId&&
-    base?.digest===basis.digest&&ready.actionId===receipt?.actionId&&receipt?.state==="ready");
-  const editable=canEdit&&(planned?available.length>0&&readyRoles.every(slot=>available.includes(slot)):
+    base?.digest===basis.digest);
+  const editable=canEdit&&!needsPrevious&&receipt?.state!=="pending"&&(planned?available.length>0&&readyRoles.every(slot=>available.includes(slot)):
     !approval&&enough&&(!ready||ready.basisDigest===basis?.digest||outlineReview));
   const toReview=planned?available:[...galleryRoles];
   const previewed=toReview.filter(slot=>draftShots[slot]);
   const missing=galleryRoles.filter(slot=>!available.includes(slot));
   const moreReady=Boolean(planned&&ready&&available.some(slot=>!readyRoles.includes(slot)));
-  const detailChoices=canEdit&&planned&&!singleEdit&&!readyRoles.includes("detail")?base?.detailChoices:undefined;
+  const detailChoices=editable&&planned&&!singleEdit&&!readyRoles.includes("detail")?base?.detailChoices:undefined;
   const slot=basis?.slots.find(item=>item.role===role);
   const quick=editable&&!editing&&!moreReady&&!pending?readySingleCopy(overview,role):undefined;
   const textChange=!!singleEdit&&previewCopyChange(overview,singleEdit,copies[role]);
@@ -199,13 +201,15 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
     }
   }
   async function readPrevious() {
-    if(!receipt?.parentActionId)return;
+    if(!previousAction)return;
     await run(async signal=>{
-      const record=await readGalleryAction(binding,receipt.parentActionId!,signal);
+      const record=await readGalleryAction(binding,previousAction,signal);
       if(signal.aborted)return;
-      if(record.state!=="ready")throw new AIWorkbenchError("GALLERY_CHANGED");
+      if(record.state!=="ready"||record.actionId!==previousAction)throw new AIWorkbenchError("GALLERY_CHANGED");
       setPreviousReady(record);setCopies(copyOf(record));
-      await readReady(role,record,signal);
+      const first=record.manifest.entries[0]?.slot;
+      const priorRole=record.manifest.entries.some(entry=>entry.slot===role)?role:first;
+      if(priorRole){setRole(priorRole);await readReady(priorRole,record,signal)}
     });
   }
   async function check(){
@@ -482,7 +486,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
       {receipt?.state==="closed"&&<p role="status">这次保存没有写入文件，已结束。可以重新预览。</p>}
       {receipt?.state==="source_changed"&&<p role="alert">商品资料或图片已变化，本次没有保存新一版。</p>}
       {receipt?.state==="quota_rejected"&&<p role="alert">存储空间不足，本次没有保存新一版。</p>}
-      {receipt?.parentActionId&&!ready&&(receipt.state==="source_changed"||receipt.state==="quota_rejected"||receipt.state==="closed")&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void readPrevious()}>查看上个已保存版本</Button>}
+      {needsPrevious&&!pending&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void readPrevious()}>查看上个已保存版本</Button>}
       {(pending||receipt?.state==="pending")&&<div className="flex flex-wrap items-center gap-2" role="status">
         <span>这套图的保存结果待确认。</span>
         <Button size="sm" variant="outline" disabled={busy} onClick={()=>void checkSubmission()}>核对保存结果</Button>
@@ -494,7 +498,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
       {ready&&!editing&&approval?.missing.length?<p role="status" className="text-muted-foreground">上一版未包含：{approval.missing.map(name=>names[name]).join("、")}。</p>:null}
       {!basis&&!receipt&&!problem&&<p role="status">正在核对图片。</p>}
       {checking&&<p role="status">正在核对图片。</p>}
-      {!checking&&(basis||ready)&&!pending&&receipt?.state!=="pending"&&<>
+      {!checking&&!needsPrevious&&(basis||ready)&&!pending&&receipt?.state!=="pending"&&<>
         {planned&&!readyRoles.includes("detail")&&!available.includes("detail")&&<p className="text-xs text-muted-foreground">
           {detailChoices?.length?"还没确认近拍。": "这套图没有可用的近拍。"}{ready?"可以先下载其余图片。":"可以先保存其余图片。"}
         </p>}
