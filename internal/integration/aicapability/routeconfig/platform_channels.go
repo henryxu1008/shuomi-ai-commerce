@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -40,6 +41,7 @@ type PlatformChannels struct {
 	GRSaiResponsesRegistration        bool
 	PlatformGRSaiImageRegistration    bool
 	IsolatedPlatformTextTitle         *IsolatedPlatformTextTitle
+	OpenAITextProbe                   *PlatformOpenAITextProbe
 	// Empty in normal startup. Once published, the stable connection remains
 	// protected in RouteConfig even if this activation setting is absent.
 	PlatformGRSaiAutoFillConnection string
@@ -49,14 +51,16 @@ type PlatformChannels struct {
 }
 
 type PlatformChannelView struct {
-	Connection              credential.ManagedConnection `json:"connection"`
-	Publication             *d.PlatformChannel           `json:"publication,omitempty"`
-	Revision                string                       `json:"revision"`
-	SellingPointsAvailable  []string                     `json:"sellingPointsAvailable,omitempty"`
-	SellingPointsConfigured []string                     `json:"sellingPointsConfigured,omitempty"`
-	PlanningAvailable       []string                     `json:"planningAvailable,omitempty"`
-	PlanningConfigured      []string                     `json:"planningConfigured,omitempty"`
-	VerifiedTextModels      []string                     `json:"verifiedTextModels,omitempty"`
+	Connection               credential.ManagedConnection `json:"connection"`
+	Publication              *d.PlatformChannel           `json:"publication,omitempty"`
+	Revision                 string                       `json:"revision"`
+	SellingPointsAvailable   []string                     `json:"sellingPointsAvailable,omitempty"`
+	SellingPointsConfigured  []string                     `json:"sellingPointsConfigured,omitempty"`
+	PlanningAvailable        []string                     `json:"planningAvailable,omitempty"`
+	PlanningConfigured       []string                     `json:"planningConfigured,omitempty"`
+	VerifiedTextModels       []string                     `json:"verifiedTextModels,omitempty"`
+	RegisteredText           *PlatformRegisteredTextView  `json:"registeredText,omitempty"`
+	VerifiedOpenAITextProbes []string                     `json:"verifiedOpenAITextProbes,omitempty"`
 }
 
 type PlatformPublishInput struct {
@@ -66,6 +70,7 @@ type PlatformPublishInput struct {
 	ExpectedConnectionRevision int64                     `json:"expectedConnectionRevision,string,omitempty"`
 	CapabilityProfile          string                    `json:"capabilityProfile,omitempty"`
 	TextModel                  *d.PlatformTextModelInput `json:"textModel,omitempty"`
+	RegisteredText             bool                      `json:"registeredText,omitempty"`
 }
 
 func (s *PlatformChannels) read(ctx context.Context, connection string) (d.PlatformChannel, string, error) {
@@ -73,13 +78,20 @@ func (s *PlatformChannels) read(ctx context.Context, connection string) (d.Platf
 }
 
 func readPlatformChannel(ctx context.Context, reader d.CurrentReader, connection string) (d.PlatformChannel, string, error) {
+	return readPlatformChannelInScope(ctx, reader, connection, false)
+}
+
+func readPlatformChannelInScope(ctx context.Context, reader d.CurrentReader, connection string, registered bool) (d.PlatformChannel, string, error) {
 	scope := d.PlatformChannelScope(connection)
+	if registered {
+		scope = d.PlatformRegisteredTextScope(connection)
+	}
 	r, err := reader.Current(ctx, scope)
 	if err != nil {
 		return d.PlatformChannel{}, "", err
 	}
 	p := r.Payload.PlatformChannel
-	if r.Scope != scope || r.SchemaVersion != 1 || p == nil || p.Validate(connection) != nil {
+	if r.Scope != scope || r.SchemaVersion != 1 || p == nil || p.Validate(connection) != nil || registered && (len(p.TextModels) == 0 || r.Payload.PlatformRegisteredTextCredentialRevision <= 0) {
 		return d.PlatformChannel{}, "", d.ErrUnavailable
 	}
 	return *p, r.ID, nil
@@ -120,9 +132,24 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 	for _, row := range rows {
 		v := PlatformChannelView{Connection: row, Revision: d.NoRevision}
 		publication, rev, err := s.read(ctx, row.ConnectionID)
+		v.RegisteredText = s.registeredTextView(ctx, row)
+		if err != nil && !errors.Is(err, d.ErrNotFound) {
+			return nil, err
+		}
 		if err == nil {
 			v.Publication, v.Revision = &publication, rev
-			for _, model := range publication.TextModels {
+		}
+		models := publication.TextModels
+		template := ""
+		if row.Registration != nil {
+			template = row.Registration.Template
+		}
+		if v.RegisteredText != nil && !v.RegisteredText.Unavailable {
+			models = v.RegisteredText.Models
+			template = credential.OpenAIResponsesTemplate
+		}
+		if len(models) > 0 {
+			for _, model := range models {
 				if model.ProjectSellingPointsContract != "" {
 					v.SellingPointsConfigured = append(v.SellingPointsConfigured, model.Model)
 				}
@@ -130,13 +157,16 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					v.PlanningConfigured = append(v.PlanningConfigured, model.Model)
 				}
 			}
-			if len(publication.TextModels) > 0 && row.Registration != nil && row.Enabled && row.KeyPresent {
+			if row.Registration != nil && row.Enabled && row.KeyPresent {
 				meta, err := s.Catalog.Managed.Metadata.Metadata(ctx, credential.PlatformOwner, row.ConnectionID)
 				if err != nil {
 					return nil, err
 				}
-				for _, model := range publication.TextModels {
-					evidence, ok := s.textModelEvidence(ctx, row.Registration.Template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID)
+				for _, model := range models {
+					if s.OpenAITextProbe != nil && template == credential.OpenAIResponsesTemplate && s.verifiedOpenAITextProbe(ctx, s.MaintainerOrganization, row.ConnectionID, model.Model) {
+						v.VerifiedOpenAITextProbes = append(v.VerifiedOpenAITextProbes, model.Model)
+					}
+					evidence, ok := s.textModelEvidence(ctx, template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID)
 					if ok && (model.ProductPlanningContract == "" || model.ProductPlanningContract == evidence.ProductPlanningContract) {
 						planning := evidence.supportsProfile("product-planning")
 						selling := evidence.supportsProfile("project-selling-points") && (row.Registration.Template != credential.BailianResponsesTemplate || evidence.verifiedShortTaskPriceVersion != "")
@@ -152,8 +182,6 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					}
 				}
 			}
-		} else if !errors.Is(err, d.ErrNotFound) {
-			return nil, err
 		}
 		out = append(out, v)
 	}
@@ -161,7 +189,7 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 }
 
 func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input PlatformPublishInput) (d.Revision, error) {
-	if input.ModelAction != "" || input.CapabilityProfile != "" || input.ExpectedConnectionRevision != 0 {
+	if input.RegisteredText || input.ModelAction != "" || input.CapabilityProfile != "" || input.ExpectedConnectionRevision != 0 {
 		return d.Revision{}, d.ErrInvalid
 	}
 	return s.publish(ctx, actor, key, input, nil)
@@ -173,6 +201,7 @@ func (s *PlatformChannels) PublishModel(ctx context.Context, actor, key string, 
 		return d.Revision{}, ErrModelQueryForbidden
 	}
 	if input.ExpectedConnectionRevision <= 0 || input.TextModel == nil || input.TextModel.PriceID != "" || len(input.TextModel.Organizations) > 0 ||
+		input.RegisteredText && input.ModelAction != "register" ||
 		input.ModelAction != "register" && input.ModelAction != "configure" || input.ModelAction == "configure" && input.CapabilityProfile != "product-planning" && input.CapabilityProfile != "project-selling-points" {
 		return d.Revision{}, d.ErrInvalid
 	}
@@ -194,6 +223,9 @@ func (s *PlatformChannels) publish(ctx context.Context, actor, key string, input
 	}
 	digest := sha256.Sum256(ident)
 	scope := d.PlatformChannelScope(release.ConnectionID)
+	if input.RegisteredText {
+		scope = d.PlatformRegisteredTextScope(release.ConnectionID)
+	}
 	var check func(context.Context) error
 	if authorize != nil {
 		check = func(ctx context.Context) error {
@@ -218,26 +250,36 @@ func (s *PlatformChannels) publish(ctx context.Context, actor, key string, input
 			if err != nil {
 				return d.Payload{}, d.ErrNotFound
 			}
-			if authorize != nil {
-				if !authorize(ctx) {
-					return d.Payload{}, ErrModelQueryForbidden
+			template := registration.Template
+			if input.RegisteredText {
+				if authorize == nil || registration.Template != credential.OfficialMiniTemplate || input.TextModel == nil {
+					return d.Payload{}, d.ErrInvalid
 				}
-				if !isPlatformResponsesTemplate(registration.Template) || input.ModelAction == "register" && input.CapabilityProfile != registration.Template {
+				template = credential.OpenAIResponsesTemplate
+			}
+			if authorize != nil && !authorize(ctx) {
+				return d.Payload{}, ErrModelQueryForbidden
+			}
+			if input.ModelAction != "" || input.RegisteredText {
+				if !isPlatformResponsesTemplate(template) || input.ModelAction == "register" && input.CapabilityProfile != template {
 					return d.Payload{}, d.ErrInvalid
 				}
 				meta, err := s.Catalog.Managed.Metadata.Metadata(ctx, credential.PlatformOwner, release.ConnectionID)
 				if err != nil {
 					return d.Payload{}, d.ErrUnavailable
 				}
-				if meta.OrganizationID != credential.PlatformOwner || meta.ConnectionID != release.ConnectionID || !registration.Matches(meta) || !meta.Enabled || !meta.KeyPresent || meta.Revision != input.ExpectedConnectionRevision {
+				if meta.OrganizationID != credential.PlatformOwner || meta.ConnectionID != release.ConnectionID || !registration.Matches(meta) ||
+					input.ModelAction != "" && (!meta.Enabled || !meta.KeyPresent || meta.Revision != input.ExpectedConnectionRevision) ||
+					input.RegisteredText && (meta.Revision != input.ExpectedConnectionRevision || meta.Provider != "openai" ||
+						meta.Channel != credential.OfficialOpenAIChannel || meta.BaseURL != credential.OfficialOpenAIBaseURL || meta.Region != "global") {
 					return d.Payload{}, d.ErrConflict
 				}
 			}
-			if registration.Template == credential.PlatformGRSaiImageTemplate {
+			if template == credential.PlatformGRSaiImageTemplate {
 				return d.Payload{}, d.ErrInvalid
 			}
-			if isPlatformResponsesTemplate(registration.Template) {
-				return s.publishTextModel(ctx, tx, input, revision, registration.Template)
+			if isPlatformResponsesTemplate(template) {
+				return s.publishTextModel(ctx, tx, input, revision, template)
 			}
 			if input.TextModel != nil {
 				return d.Payload{}, d.ErrInvalid
@@ -278,20 +320,25 @@ func (s *PlatformChannels) references(ctx context.Context, org string) ([]d.Mode
 	refs := []d.ModelBindingReference{}
 	for _, row := range rows {
 		p, _, err := s.read(ctx, row.ConnectionID)
-		if errors.Is(err, d.ErrNotFound) {
-			continue
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, d.ErrNotFound) {
 			return nil, err
 		}
-		if isPlatformResponsesTemplate(row.Template) {
-			for _, model := range p.TextModels {
-				if slices.Contains(model.Organizations, org) {
-					refs = append(refs, model.Reference(p.ConnectionID))
-				}
-			}
-		} else if p.Allows(org, p.Reference()) {
+		if err == nil && !isPlatformResponsesTemplate(row.Template) && p.Allows(org, p.Reference()) {
 			refs = append(refs, p.Reference())
+		}
+		models := p.TextModels
+		if row.Template == credential.OfficialMiniTemplate {
+			text, _, e := readPlatformChannelInScope(ctx, s.Reader, row.ConnectionID, true)
+			// A bad additive model record must not hide the deployed Mini or other
+			// accounts. The explicit pmt reference still fails closed in admitted.
+			if e == nil {
+				models = text.TextModels
+			}
+		}
+		for _, model := range models {
+			if slices.Contains(model.Organizations, org) {
+				refs = append(refs, model.Reference(row.ConnectionID))
+			}
 		}
 	}
 	return refs, nil
@@ -299,14 +346,29 @@ func (s *PlatformChannels) references(ctx context.Context, org string) ([]d.Mode
 
 func (s *PlatformChannels) admitted(ctx context.Context, org string, ref d.ModelBindingReference, optionalScope d.Scope) (modelDefinitions, error) {
 	hidden := modelDefinitions{owner: credential.PlatformOwner, reason: "PLATFORM_ACCESS_WITHDRAWN"}
-	p, rev, err := s.read(ctx, d.PlatformConnection(ref.ID))
+	connection := d.PlatformConnection(ref.ID)
+	if connection == "" {
+		return hidden, nil
+	}
+	registered := false
+	if strings.HasPrefix(ref.ID, "pmt-") {
+		reg, e := s.Catalog.Managed.Registrations.Registration(ctx, credential.PlatformOwner, connection)
+		if errors.Is(e, credential.ErrNotFound) {
+			return hidden, nil
+		}
+		if e != nil {
+			return modelDefinitions{}, d.ErrUnavailable
+		}
+		registered = reg.Template == credential.OfficialMiniTemplate
+	}
+	p, rev, err := readPlatformChannelInScope(ctx, s.Reader, connection, registered)
 	if errors.Is(err, d.ErrNotFound) {
 		return hidden, nil
 	}
 	if err != nil {
 		return modelDefinitions{}, err
 	}
-	if len(p.TextModels) != 0 {
+	if strings.HasPrefix(ref.ID, "pmt-") {
 		for _, model := range p.TextModels {
 			current := model.Reference(p.ConnectionID)
 			if current.ID != ref.ID || !slices.Contains(model.Organizations, org) {

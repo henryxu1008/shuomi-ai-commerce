@@ -110,7 +110,9 @@ func TestSupplyMarketNativeCompositionPostgres(t *testing.T) {
 		require.NotNil(t, p.Kernel)
 		return nativePODWorker{}, nil
 	}}
-	module, e := buildSupplyMarketModule(ctx, product, SupplyMarketDependencies{Storage: nativeMarketStorage{}}, pod, routeAuthDependencies{organizationResolver: &workbenchcontext.Resolver{}}, authz.DefaultListingKitAuthorizer(), cfg, false, false, false, false, false, false, false)
+	// Match exactly the startup caller's eight inputs, including explicit
+	// false for the new Walmart opt-in. It must not block existing Market/POD.
+	module, e := buildSupplyMarketModule(ctx, product, SupplyMarketDependencies{Storage: nativeMarketStorage{}}, pod, routeAuthDependencies{organizationResolver: &workbenchcontext.Resolver{}}, authz.DefaultListingKitAuthorizer(), cfg, false, false, false, false, false, false, false, false)
 	require.NoError(t, e)
 	require.Len(t, module.routes, 35)
 	require.NotNil(t, module.worker)
@@ -128,6 +130,42 @@ func TestSupplyMarketNativeCompositionPostgres(t *testing.T) {
 	require.NoError(t, e)
 	require.Len(t, module.routes, 35)
 	require.NotNil(t, module.worker)
+	t.Run("Walmart slot passes through restricted Product assembly", func(t *testing.T) {
+		const walmartDatabase = "native_walmart_product"
+		require.NoError(t, owner.Exec("CREATE DATABASE "+walmartDatabase+" OWNER native_owner").Error)
+		walmartOwnerURL := *u
+		walmartOwnerURL.Path = "/" + walmartDatabase
+		manifest, err := json.Marshal(map[string]any{
+			"schemaVersion": 1, "collections": true, "supplyChain": true, "supplyMarket": true, "walmartReuseDrafts": true,
+			"database": map[string]any{"host": "127.0.0.1", "port": port, "user": "native_owner", "password": "isolated-owner", "database": walmartDatabase},
+		})
+		require.NoError(t, err)
+		v := filepath.Join(t.TempDir(), "walmart-owner.json")
+		require.NoError(t, os.WriteFile(v, manifest, 0600))
+		require.NoError(t, productsourcing.InitializeAcquisitionDatabase(ctx, v, walmartDatabase))
+		walmartRuntimeURL := walmartOwnerURL
+		walmartRuntimeURL.User = url.UserPassword(acquisitionstore.RuntimeRole, "isolated-runtime")
+		walmartProduct := open(&walmartRuntimeURL)
+		deps := routeAuthDependencies{organizationResolver: &workbenchcontext.Resolver{}}
+		auth := authz.DefaultListingKitAuthorizer()
+		market := SupplyMarketDependencies{Storage: nativeMarketStorage{}}
+		walmartFlags := []bool{true, false, false, false, false, false, false, true}
+		suffix := []bool{true, false, false, false, false, false, false, false, true}
+
+		collections, err := buildProductCollectionModuleWithSourceMedia(ctx, walmartProduct, deps, auth, nil, true, nil, nil, suffix...)
+		require.NoError(t, err)
+		require.NotNil(t, collections)
+		_, err = buildNativeDraftReadCore(ctx, walmartProduct, deps, auth, nil, suffix...)
+		require.NoError(t, err, "normal Listing startup uses the same Collection admission")
+		built, err := buildSupplyMarketModule(ctx, walmartProduct, market, nil, deps, auth, cfg, walmartFlags...)
+		require.NoError(t, err, "Supply Market must forward the explicit Walmart slot without changing scopes")
+		require.NotEmpty(t, built.routes)
+		_, err = buildSupplyMarketModule(ctx, walmartProduct, market, nil, deps, auth, cfg, append(walmartFlags, false)...)
+		require.ErrorIs(t, err, supplymarket.ErrUnavailable, "unknown slot still fails closed")
+		_, err = buildProductCollectionModuleWithSourceMedia(ctx, walmartProduct, deps, auth, nil, true, nil, nil, append(suffix, false)...)
+		require.Error(t, err, "unknown trailing Product option cannot reach a new owner")
+	})
+
 	cap.AdoptedSheinDrafts = true
 	require.NoError(t, owner.Exec("GRANT DELETE ON supply_market_records TO source_acquisition_runtime").Error)
 	require.Error(t, acquisitionstore.VerifyRuntimePermissions(ctx, product, cap), "extra destructive permission refuses startup")

@@ -9,8 +9,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/workbenchmetrics"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/copydraft"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/walmart"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"io"
@@ -84,6 +86,18 @@ func ListingRouteContracts(shopifyMediaTrial bool) []httproute.Descriptor {
 
 func listingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error), shopifyMediaConfirmation bool) []httproute.Descriptor {
 	specs := []struct{ method, path, action, permission string }{
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id", "walmart-copy-draft", preparation.PermissionRead},
+		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id", "save-walmart-copy-draft", preparation.PermissionManage},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/commands/:key", "walmart-copy-draft-command", preparation.PermissionRead},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rule-catalog", "walmart-rule-capture-catalog", preparation.PermissionManage},
+		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rule-evidence", "walmart-rule-capture-save", preparation.PermissionManage},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rule-evidence/commands/:key", "walmart-rule-capture-command", preparation.PermissionManage},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review", "walmart-copy-review-options", preparation.PermissionManage},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rules/:rule_id", "walmart-copy-review-fields", preparation.PermissionManage},
+		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/prepare", "prepare-walmart-copy-review", preparation.PermissionManage},
+		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/confirm", "confirm-walmart-copy-review", preparation.PermissionManage},
+		{"GET", "/collection-items/:item_id/shopify-drafts", "shopify-history", preparation.PermissionRead},
+		{"GET", "/collection-items/:item_id/shopify-drafts/:receipt_id/walmart-us-preview", "walmart-text-preview", preparation.PermissionManage},
 		{"POST", "/upload-plans", "create-upload-plan", preparation.PermissionManage},
 		{"GET", "/upload-plans", "upload-plans", preparation.PermissionRead},
 		{"GET", "/upload-plans/by-key/:key", "upload-plan-key", preparation.PermissionRead},
@@ -136,6 +150,9 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 	}
 	result := []httproute.Descriptor{}
 	for _, spec := range specs {
+		if strings.HasPrefix(spec.action, "walmart-rule-capture-") && (app == nil || app.WalmartRuleCapture == nil || !app.WalmartRuleCapture.RuleCaptureEnabled()) {
+			continue
+		}
 		if strings.HasPrefix(spec.path, "/amazon-listings/") && (app == nil || app.Amazon == nil) {
 			continue
 		}
@@ -146,6 +163,9 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 			continue
 		}
 		budget := 20 * time.Second
+		if spec.action == "walmart-rule-capture-save" {
+			budget = 40 * time.Second
+		}
 		if strings.HasPrefix(spec.path, "/shopify-channel/") {
 			budget = 125 * time.Second
 		}
@@ -179,11 +199,39 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 					return
 				}
 			}
-			if spec.action != "submission-overview-metrics" && spec.action != "cockpit-metrics" && spec.action != "walmart-feed-metrics" && spec.action != "tiktok-publish-metrics" && spec.action != "shein-publish-metrics" && spec.action != "temu-create-metrics" && spec.action != "upload-plans" && spec.action != "optimization-options" && spec.action != "list" && spec.action != "sources" && spec.action != "stages" && spec.action != "operation-items" && spec.action != "operations" && c.Request.URL.RawQuery != "" {
+			if spec.action != "shopify-history" && spec.action != "submission-overview-metrics" && spec.action != "cockpit-metrics" && spec.action != "walmart-feed-metrics" && spec.action != "tiktok-publish-metrics" && spec.action != "shein-publish-metrics" && spec.action != "temu-create-metrics" && spec.action != "upload-plans" && spec.action != "optimization-options" && spec.action != "list" && spec.action != "sources" && spec.action != "stages" && spec.action != "operation-items" && spec.action != "operations" && c.Request.URL.RawQuery != "" {
 				listingError(c, preparation.ErrInvalid)
 				return
 			}
 			switch spec.action {
+			case "walmart-copy-draft", "save-walmart-copy-draft", "walmart-copy-draft-command":
+				output, err = handleWalmartCopyDraft(ctx, c, app, spec.action)
+			case "walmart-rule-capture-catalog", "walmart-rule-capture-save", "walmart-rule-capture-command", "walmart-copy-review-options", "walmart-copy-review-fields", "prepare-walmart-copy-review", "confirm-walmart-copy-review":
+				output, err = handleWalmartCopyReview(ctx, c, app, spec.action)
+			case "shopify-history", "walmart-text-preview":
+				if app.ShopifyReuse == nil {
+					listingError(c, preparation.ErrNotFound)
+					return
+				}
+				if len(c.Request.Header.Values("Content-Encoding")) != 0 || !collection.ValidID(c.Param("item_id")) {
+					listingError(c, preparation.ErrInvalid)
+					return
+				}
+				if spec.action == "shopify-history" {
+					raw := c.Request.URL.RawQuery
+					after := strings.TrimPrefix(raw, "after=")
+					if raw != "" && (raw == after || !collection.ValidID(after)) {
+						listingError(c, preparation.ErrInvalid)
+						return
+					}
+					output, err = app.ShopifyReuse.History(ctx, c.Param("item_id"), after)
+				} else {
+					if !collection.ValidID(c.Param("receipt_id")) {
+						listingError(c, preparation.ErrInvalid)
+						return
+					}
+					output, err = app.ShopifyReuse.Preview(ctx, c.Param("item_id"), c.Param("receipt_id"))
+				}
 			case "amazon-review", "amazon-details", "amazon-confirm", "amazon-result", "amazon-check":
 				output, err = handleAmazonListing(ctx, app, spec.action, c.Request)
 			case "submission-overview-metrics", "cockpit-metrics", "walmart-feed-metrics", "tiktok-publish-metrics", "shein-publish-metrics", "temu-create-metrics":
@@ -659,6 +707,10 @@ func listingError(c *gin.Context, err error) {
 		status, code = http.StatusForbidden, "PERMISSION_DENIED"
 	case errors.Is(err, submission.ErrExecutionNotFound), errors.Is(err, collection.ErrNotFound), errors.Is(err, preparation.ErrNotFound), errors.Is(err, record.ErrNotFound):
 		status, code = http.StatusNotFound, "NOT_FOUND"
+	case errors.Is(err, walmart.ErrGuidedRequirementsUnsupported):
+		status, code = http.StatusUnprocessableEntity, "UNSUPPORTED_WALMART_FIELDS"
+	case errors.Is(err, listingapp.ErrLocalWalmartValidation):
+		status, code = http.StatusUnprocessableEntity, "WALMART_LOCAL_VALIDATION_FAILED"
 	case errors.Is(err, record.ErrSplitExists):
 		status, code = http.StatusConflict, "SPLIT_ALREADY_EXISTS"
 	case errors.Is(err, asset.ErrUploadedOriginalsChanged):
@@ -667,7 +719,7 @@ func listingError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "REVISION_CONFLICT"
 	case errors.Is(err, submission.ErrExecutionTargetClaimed), errors.Is(err, submission.ErrExecutionTargetSucceeded), errors.Is(err, record.ErrNotReady):
 		status, code = http.StatusConflict, "NOT_READY"
-	case errors.Is(err, submission.ErrExecutionOutcomeUnknown), errors.Is(err, preparation.ErrUnknown), errors.Is(err, record.ErrTargetUnknown), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, submission.ErrExecutionOutcomeUnknown), errors.Is(err, preparation.ErrUnknown), errors.Is(err, record.ErrTargetUnknown), errors.Is(err, copydraft.ErrUnknown), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		status, code = http.StatusConflict, "OUTCOME_UNKNOWN"
 	}
 	c.JSON(status, gin.H{"code": code})

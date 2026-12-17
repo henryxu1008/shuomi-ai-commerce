@@ -78,6 +78,34 @@ CREATE ROLE retained_reader NOLOGIN`).Error)
 		return listingFeatureFixture{owner: owner, runtime: openSupplyFeatureTestDB(t, parsed.String()), manifest: path, database: name, baseTables: tables}
 	}
 
+	t.Run("Walmart draft mode reuses existing Listing owner only", func(t *testing.T) {
+		f := newFixture(t)
+		require.NoError(t, EnableListing(ctx, f.manifest, f.database))
+		var manifest acquisitionInitManifest
+		raw, err := os.ReadFile(f.manifest)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(raw, &manifest))
+		require.Error(t, EnableListing(ctx, f.manifest, f.database, false, true), "explicit opt-in in the owner manifest")
+		require.Error(t, EnableListing(ctx, f.manifest, f.database, true, true), "only one maintenance mode is allowed")
+		manifest.WalmartReuseDrafts = true
+		writeSupplyFeatureManifest(t, f.manifest, manifest)
+		const table = "public.listing_target_copy_draft_revisions"
+		caps := acquisitionstore.RuntimeCapabilities{Collections: true, CompletionDrafts: true, SupplyChain: true}
+		require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, f.runtime, caps))
+		before := listingFeatureSnapshot(t, f.owner, f.baseTables)
+		require.Error(t, EnableListing(ctx, f.manifest, "wrong_database", false, true))
+		require.Error(t, EnableListing(ctx, f.manifest, f.database), "plain Supply installation must not silently opt in")
+		require.Error(t, f.runtime.Exec("SELECT id FROM "+table+" LIMIT 0").Error)
+		require.NoError(t, EnableListing(ctx, f.manifest, f.database, false, true))
+		require.NoError(t, EnableListing(ctx, f.manifest, f.database, false, true), "owner operation is idempotent")
+		caps.WalmartReuseDrafts = true
+		require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, f.runtime, caps))
+		require.NoError(t, f.runtime.Exec("SELECT id FROM "+table+" LIMIT 0").Error)
+		require.Error(t, f.runtime.Exec("UPDATE "+table+" SET revision=1 WHERE false").Error)
+		require.Error(t, f.runtime.Exec("DELETE FROM "+table+" WHERE false").Error)
+		require.Equal(t, before, listingFeatureSnapshot(t, f.owner, f.baseTables))
+	})
+
 	t.Run("Shopify channel trial initializes the restricted serving role", func(t *testing.T) {
 		f := newFixture(t, func(m *acquisitionInitManifest) { m.SupplyChain = true; m.ShopifyChannelTrial = true })
 		caps := acquisitionstore.RuntimeCapabilities{Collections: true, CompletionDrafts: true, SupplyChain: true, ShopifyChannelTrial: true}

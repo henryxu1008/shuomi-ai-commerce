@@ -331,12 +331,12 @@ func (r *uploadOfficial) FindOfficialTarget(_ context.Context, org string, targe
 	return submission.OfficialReceipt{}, submission.ErrExecutionNotFound
 }
 func uploadPointer[T any](v T) *T { return &v }
-func uploadFixture(t *testing.T) (*UploadService, collection.Scope, *uploadRecords, *uploadMerchant, *uploadKernel, *uploadOfficial, *uploadAuth) {
+func uploadFixture(t *testing.T, variants ...catalog.Variant) (*UploadService, collection.Scope, *uploadRecords, *uploadMerchant, *uploadKernel, *uploadOfficial, *uploadAuth) {
 	t.Helper()
 	scope := collection.Scope{"org-a", "actor-a", "member-a"}
 	auth := &uploadAuth{scope: scope}
 	source := preparation.SourceItem{ID: uuid.NewString(), PreparationID: uuid.NewString(), CollectionItemID: uuid.NewString(), CollectionRevision: 1, Source: collection.Source{ProductKey: "product-a", PublicationID: uuid.NewString(), Version: 1, Kind: "own"}}
-	snapshot := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: "product-a"}, PublicationID: source.Source.PublicationID, Version: 1, Snapshot: catalog.ProductSnapshot{Title: "Original"}}
+	snapshot := catalog.PublishedSnapshot{Identity: catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: "product-a"}, PublicationID: source.Source.PublicationID, Version: 1, Snapshot: catalog.ProductSnapshot{Title: "Original", Variants: variants}}
 	collections, err := collection.NewService(uploadCollections{}, auth, uploadUnusedSources{})
 	require.NoError(t, err)
 	sources := uploadSources{source: source}

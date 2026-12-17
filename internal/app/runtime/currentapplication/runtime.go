@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	dataservicesapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/dataservices"
 	fulfillmentapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/fulfillment"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
@@ -171,6 +172,7 @@ type ApplicationFeatures struct {
 	ShopifyMediaLiveIsolation                            *shopifyguard.LiveIsolation
 	ShopifyMediaUnusedRecovery                           *shopifyguard.UnusedMediaRecovery
 	ShopifyMediaRestartReadOnly                          bool
+	WalmartReuseDrafts                                   bool
 	AdoptedSheinDrafts                                   bool
 	ProductCollections                                   bool
 	AcquisitionPlans                                     bool
@@ -1112,7 +1114,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 	}
 	if channelErr != nil {
-		if cfg.needsChannelSecrets() {
+		if cfg.needsChannelSecrets() || cfg.hasOpenAIPlatformTextProbe() {
 			return channelErr
 		}
 		channelSecrets = nil
@@ -1211,6 +1213,19 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			}
 			modelQuery = qualified.NewModelQuery(catalog, metadata, channelSecrets).WithManagedDefinitions(manage.Catalog.(*qualified.SharedCatalog).Managed)
 		}
+		if org := cfg.enterpriseBailianCatalogOwner(); org != "" && channelSecrets != nil && channelstore.EnterpriseBailianCatalogRegistrationEnabled(startupContext, agentDB) {
+			managed := manage.Catalog.(*qualified.SharedCatalog).Managed
+			secrets, ok := channelSecrets.(qualified.EnterpriseBailianDirectorySecrets)
+			if !ok || managed == nil {
+				return credential.ErrUnavailable
+			}
+			if modelQuery == nil {
+				modelQuery = managed.LocalProviderCheck()
+			}
+			if e = modelQuery.SetEnterpriseBailianDirectory(org, secrets, nil); e != nil {
+				return e
+			}
+		}
 		credentialManager, e = prepareChannelManagement(startupContext, cfg, agentDB, credentialWriter, defs, manage.Catalog.(*qualified.SharedCatalog).Managed != nil)
 		if e != nil {
 			return e
@@ -1260,6 +1275,21 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				GRSaiResponsesRegistration:     channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
 				PlatformGRSaiImageRegistration: channelstore.PlatformGRSaiImageRegistrationEnabled(startupContext, agentDB),
 				BailianResponsesRegistration:   channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),
+			}
+			if g := cfg.ModelRoutePricing.OpenAIPlatformTextProbe; g != nil {
+				if agentDB == nil || cfg.hasOpenAIPlatformTextProbe() && channelSecrets == nil {
+					return errors.New("platform OpenAI probe requires existing bounded secrets and filtered usage storage")
+				}
+				ledger, err := aistore.NewStartupInvocationRecorder(startupContext, agentDB)
+				if err != nil || !ledger.SharedPlatformDispatchPrepared(startupContext) {
+					return errors.New("platform OpenAI probe requires the independently prepared platform verification dispatch ledger")
+				}
+				probe := &qualified.PlatformOpenAITextProbe{Grant: *g, Ledger: ledger}
+				if cfg.hasOpenAIPlatformTextProbe() {
+					probe.Secrets = channelSecrets
+					probe.Transport = governed.NewRegisteredChannelTransport()
+				}
+				platformChannels.OpenAITextProbe = probe
 			}
 			if commercialOwnerDB != nil {
 				resources, err := resourceadapter.NewGormRepository(commercialOwnerDB, resourceadapter.TransactionConfig{})
@@ -1371,7 +1401,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		if cfg.SupplyChain != nil {
 			shopifyChannelWindowFile = cfg.SupplyChain.ShopifyChannelWindowFile
 		}
-		server, err = dependencies.NewApplicationWithFeatures(startupContext, sourceAccountDB, ApplicationFeatures{ShopifyChannelWindowFile: shopifyChannelWindowFile, TitlePilot: cfg.TitlePilot, RegisterTitlePilotOperator: registerOperator, VerifyTitlePilotIsolation: verifyOperator, ChannelCredentialManagement: credentialManager, ChannelModelQuery: modelQuery, ChannelCredentials: executionChannelSecrets, SHEINUSTrial: sheinTrial, AmazonFirstPage: amazonFirstPage, SheinOfflineRecords: cfg.SheinOfflineRecords != nil, BrowserKernelDB: browserKernelDB, BrowserKernel: cfg.BrowserKernel, SharedModels: sharedManager, PlatformChannels: platformChannels, Search: webSearch, OfficialModelPrices: priceManager, AutomaticFX: fxControl, CurrentTextPolicies: textReader, CurrentImagePolicies: imageReader, DataServicesDB: dataDB, DataServices: cfg.DataServices, DataServicesProvider: dataProvider, DataServicesWorkflow: dataWorkflow, DataServicesWorker: dataWorkerSlot, ReportCenterDB: reportDB, SheinTargetReportSources: cfg.ReportCenter != nil && cfg.ReportCenter.SheinTargetSourcesEnabled, MarketStorage: marketStorage, POD: cfg.POD, PODCredentials: podCredentials, PODAssetDB: podAssetDB, PODWorkflow: podWorkflow, PODWorker: &podWorker, AgentCustomizationDB: customizationDB, ProjectCenterDB: projectDB, MarketResearchDB: researchDB, ResearchFixture: cfg.ResearchFixture, ResearchManualOriginal: cfg.ResearchManualOriginal, MarketResearchSupplierReview: cfg.MarketResearch != nil && cfg.MarketResearch.SupplierReview, OperationsCockpit: cfg.StoreCenter != nil && cfg.StoreCenter.Enabled && cfg.StoreCenter.OperationsCockpit, ToolMarketDB: toolMarketDB, ToolMarket: cfg.ToolMarket, Ecoservices: ecoservicesRuntime, NotificationCenterDB: notificationDB, Knowledge: knowledgeService, OfficialStoreApplications: officialApplications, StoreCenterDB: storeDB, LocalTrialDB: trialDB, MoneyOwnerDB: moneyOwnerDB, CommercialBillingRecoveryStop: &stopCommercialBillingRecovery, ResourceConsumerRecoveryStop: &stopResourceConsumerRecovery, ProductAgentDB: agentDB, ProductReviewDB: agentReviewDB, ProductAgentAssetDB: agentAssetDB, ProductAgent: cfg.ProductAgent, AIWorkbenchDB: workbenchDB, AIWorkbench: cfg.AIWorkbench, ChatImageStorage: chatImageStorage, AIWorkbenchScheduleClient: workbenchScheduleClient, AIWorkbenchScheduleStop: &workbenchScheduleStop, CommercialOwnerDB: commercialOwnerDB, ProductAcquisitionDB: productDB, ShopifyMediaLedgerDB: shopifyMediaDB, ShopifyMediaFreezeDB: shopifyMediaFreezeDB, ShopifyMediaTrial: cfg.ShopifyMediaTrial, ShopifyMediaTrialPreparation: cfg.ShopifyMediaTrialPreparation, ShopifyMediaLiveIsolation: shopifyMediaLive, ShopifyMediaUnusedRecovery: shopifyMediaRecovery, ShopifyMediaRestartReadOnly: shopifyMediaRestartReadOnly, AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, ProductCollections: cfg.ProductCollections, AcquisitionPlans: cfg.AcquisitionPlans, SupplyCompletionDrafts: cfg.SupplyCompletionDrafts, SourceMaterials: cfg.SourceMaterials != nil, PrivateDraftTrial: cfg.PrivateDraftTrial, ControlledLocalDraft: cfg.ControlledLocalDraft, SourceMediaStorage: sourceMediaStorage, ApprovedAssetDB: approvedAssetDB, Fulfillment: fulfillmentConfiguration, FulfillmentWorkflow: fulfillmentWorkflow, FulfillmentLifecycle: &fulfillmentLifecycle, StoreObservationsWorkflow: observationWorkflow, StoreObservationsLifecycle: &observationLifecycle, StoreObservationsPreparationOnly: cfg.StoreCenter != nil && cfg.StoreCenter.Observations != nil && cfg.StoreCenter.Observations.PreparationOnly, ListingWorkflow: listingWorkflow, ListingWorker: &listingWorker, FullImageSet: cfg.ImageAgent != nil && cfg.ImageAgent.WorkerConfigFile != "", ImageAgentDB: imageDB, ImageSetAssetDB: imageAssetDB, ImageSetWorkerDB: imageWorkerDB, ImageSetWorkerConfig: imageWorkerConfig, ImageSetTemporal: imageTemporal, ImageSetWorker: &imageWorker, AccountAuditImageDB: auditImageDB, AccountAuditProductDB: auditProductDB, ImageAgentWorkflow: imageWorkflow, ReferralDB: referralDB, ReferralMaturityStop: &stopReferralMaturity, MembershipDB: membershipDB, Membership: cfg.Membership, RuntimeContext: ctx}, core, logger)
+		server, err = dependencies.NewApplicationWithFeatures(startupContext, sourceAccountDB, ApplicationFeatures{ShopifyChannelWindowFile: shopifyChannelWindowFile, TitlePilot: cfg.TitlePilot, RegisterTitlePilotOperator: registerOperator, VerifyTitlePilotIsolation: verifyOperator, ChannelCredentialManagement: credentialManager, ChannelModelQuery: modelQuery, ChannelCredentials: executionChannelSecrets, SHEINUSTrial: sheinTrial, AmazonFirstPage: amazonFirstPage, SheinOfflineRecords: cfg.SheinOfflineRecords != nil, BrowserKernelDB: browserKernelDB, BrowserKernel: cfg.BrowserKernel, SharedModels: sharedManager, PlatformChannels: platformChannels, Search: webSearch, OfficialModelPrices: priceManager, AutomaticFX: fxControl, CurrentTextPolicies: textReader, CurrentImagePolicies: imageReader, DataServicesDB: dataDB, DataServices: cfg.DataServices, DataServicesProvider: dataProvider, DataServicesWorkflow: dataWorkflow, DataServicesWorker: dataWorkerSlot, ReportCenterDB: reportDB, SheinTargetReportSources: cfg.ReportCenter != nil && cfg.ReportCenter.SheinTargetSourcesEnabled, MarketStorage: marketStorage, POD: cfg.POD, PODCredentials: podCredentials, PODAssetDB: podAssetDB, PODWorkflow: podWorkflow, PODWorker: &podWorker, AgentCustomizationDB: customizationDB, ProjectCenterDB: projectDB, MarketResearchDB: researchDB, ResearchFixture: cfg.ResearchFixture, ResearchManualOriginal: cfg.ResearchManualOriginal, MarketResearchSupplierReview: cfg.MarketResearch != nil && cfg.MarketResearch.SupplierReview, OperationsCockpit: cfg.StoreCenter != nil && cfg.StoreCenter.Enabled && cfg.StoreCenter.OperationsCockpit, ToolMarketDB: toolMarketDB, ToolMarket: cfg.ToolMarket, Ecoservices: ecoservicesRuntime, NotificationCenterDB: notificationDB, Knowledge: knowledgeService, OfficialStoreApplications: officialApplications, StoreCenterDB: storeDB, LocalTrialDB: trialDB, MoneyOwnerDB: moneyOwnerDB, CommercialBillingRecoveryStop: &stopCommercialBillingRecovery, ResourceConsumerRecoveryStop: &stopResourceConsumerRecovery, ProductAgentDB: agentDB, ProductReviewDB: agentReviewDB, ProductAgentAssetDB: agentAssetDB, ProductAgent: cfg.ProductAgent, AIWorkbenchDB: workbenchDB, AIWorkbench: cfg.AIWorkbench, ChatImageStorage: chatImageStorage, AIWorkbenchScheduleClient: workbenchScheduleClient, AIWorkbenchScheduleStop: &workbenchScheduleStop, CommercialOwnerDB: commercialOwnerDB, ProductAcquisitionDB: productDB, ShopifyMediaLedgerDB: shopifyMediaDB, ShopifyMediaFreezeDB: shopifyMediaFreezeDB, ShopifyMediaTrial: cfg.ShopifyMediaTrial, ShopifyMediaTrialPreparation: cfg.ShopifyMediaTrialPreparation, ShopifyMediaLiveIsolation: shopifyMediaLive, ShopifyMediaUnusedRecovery: shopifyMediaRecovery, ShopifyMediaRestartReadOnly: shopifyMediaRestartReadOnly, AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, WalmartReuseDrafts: cfg.WalmartReuseDrafts, ProductCollections: cfg.ProductCollections, AcquisitionPlans: cfg.AcquisitionPlans, SupplyCompletionDrafts: cfg.SupplyCompletionDrafts, SourceMaterials: cfg.SourceMaterials != nil, PrivateDraftTrial: cfg.PrivateDraftTrial, ControlledLocalDraft: cfg.ControlledLocalDraft, SourceMediaStorage: sourceMediaStorage, ApprovedAssetDB: approvedAssetDB, Fulfillment: fulfillmentConfiguration, FulfillmentWorkflow: fulfillmentWorkflow, FulfillmentLifecycle: &fulfillmentLifecycle, StoreObservationsWorkflow: observationWorkflow, StoreObservationsLifecycle: &observationLifecycle, StoreObservationsPreparationOnly: cfg.StoreCenter != nil && cfg.StoreCenter.Observations != nil && cfg.StoreCenter.Observations.PreparationOnly, ListingWorkflow: listingWorkflow, ListingWorker: &listingWorker, FullImageSet: cfg.ImageAgent != nil && cfg.ImageAgent.WorkerConfigFile != "", ImageAgentDB: imageDB, ImageSetAssetDB: imageAssetDB, ImageSetWorkerDB: imageWorkerDB, ImageSetWorkerConfig: imageWorkerConfig, ImageSetTemporal: imageTemporal, ImageSetWorker: &imageWorker, AccountAuditImageDB: auditImageDB, AccountAuditProductDB: auditProductDB, ImageAgentWorkflow: imageWorkflow, ReferralDB: referralDB, ReferralMaturityStop: &stopReferralMaturity, MembershipDB: membershipDB, Membership: cfg.Membership, RuntimeContext: ctx}, core, logger)
 	} else if membershipDB != nil {
 		server, err = dependencies.NewApplicationWithMembership(startupContext, sourceAccountDB, membershipDB, core, cfg.Membership, logger)
 	} else if referralDB != nil {

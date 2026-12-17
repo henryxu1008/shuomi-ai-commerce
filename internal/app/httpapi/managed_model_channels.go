@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -25,6 +26,8 @@ func (m modelRoutePricingModule) managedChannelRoutes() []httproute.Descriptor {
 		{http.MethodGet, "/:id/name/receipts/:key", "rename-receipt"},
 		{http.MethodPost, "/:id/models", "binding"},
 		{http.MethodGet, "/:id/models/receipts/:key", "binding-receipt"},
+		{http.MethodPost, "/:id/bailian-drafts", "bailian-drafts"},
+		{http.MethodGet, "/:id/bailian-drafts/receipts/:key", "bailian-drafts-receipt"},
 	} {
 		routes = append(routes, httproute.Descriptor{Method: entry.method, Path: modelRouteBase + "/managed-channels" + entry.path,
 			Module: m.Name(), AuthPolicy: httproute.AuthPolicyCurrentIdentity,
@@ -113,6 +116,30 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 			"canSave": canSave && manager.CanRegister(), "canRename": manager.CanRegister(), "canAttach": managed != nil, "bindingReadiness": readiness,
 			"providerOperations": m.providerOperations(ctx, id, false), "modelQueryTargets": m.modelQueryTargets(ctx, id, channels),
 		}
+		catalogWritable := canSave && manager.CanRegisterEnterpriseBailian(org)
+		if catalogWritable {
+			response["bailianAccountAvailable"] = true
+		}
+		if directory, ok := m.services.ModelQuery.(enterpriseBailianDirectoryInspector); ok && m.organizationResolver != nil && m.modelQueryAllowed(ctx, id) {
+			targets := []gin.H{}
+			for _, account := range channels {
+				if directory.EnterpriseBailianDirectoryTarget(org, account) {
+					targets = append(targets, gin.H{"connectionId": account.ConnectionID, "revision": strconv.FormatInt(account.Revision, 10)})
+				}
+			}
+			if len(targets) != 0 {
+				response["bailianDirectoryTargets"] = targets
+			}
+		}
+		drafts := map[string]*qualified.EnterpriseBailianDraftView{}
+		for _, account := range channels {
+			if v := qualified.ReadEnterpriseBailianDrafts(ctx, m.services.Shared.Repository, account, catalogWritable); v != nil {
+				drafts[account.ConnectionID] = v
+			}
+		}
+		if len(drafts) != 0 {
+			response["bailianDrafts"] = drafts
+		}
 		if ownedImageRegistration {
 			response["grsaiImageRegistration"] = true
 		}
@@ -132,6 +159,9 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 	}
 	envelope := gin.H{"organizationId": org, "actorId": actor, "memberId": member, "requestKey": key}
 	switch action {
+	case "bailian-drafts", "bailian-drafts-receipt":
+		m.serveEnterpriseBailianDrafts(c, id, action, key, envelope)
+		return
 	case "create", "create-receipt":
 		var result credential.RegistrationResult
 		var err error
@@ -146,6 +176,13 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 			}
 			if body.Input.Template == credential.GRSaiImageTemplate && !ownedImageRegistration ||
 				body.Input.Template == credential.ToAPIsImageTemplate && !toapisRegistration {
+				forbidden()
+				return
+			}
+			if body.Input.Template == credential.EnterpriseBailianCatalog && !m.liveMember(c, id, func(ctx context.Context, current authidentity.AuthenticatedIdentity) bool {
+				return authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchChannelsManage) &&
+					authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchCredentialsManage)
+			})(ctx) {
 				forbidden()
 				return
 			}

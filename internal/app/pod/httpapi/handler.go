@@ -30,12 +30,6 @@ type spec struct{ method, path, action, permission string }
 func Routes(s *podapp.Service, bind func(context.Context, string) (context.Context, error)) []httproute.Descriptor {
 	specs := []spec{{"GET", "/templates", "templates", supplymarket.PermissionRead}, {"GET", "/templates/:id", "template", supplymarket.PermissionRead}, {"POST", "/templates/select", "select-template", supplymarket.PermissionSelect}, {"GET", "/manifests/:id", "manifest", supplymarket.PermissionDesign}, {"GET", "/artwork/:id", "artwork", supplymarket.PermissionDesign}, {"POST", "/approvals", "approve", supplymarket.PermissionDesign}, {"POST", "/designs", "design", supplymarket.PermissionDesign}, {"GET", "/designs/:id", "operation", supplymarket.PermissionRead}, {"GET", "/designs/:id/verify", "verify", supplymarket.PermissionDesign}, {"POST", "/designs/:id/select", "select-finished", supplymarket.PermissionSelect}, {"GET", "/by-key/:key", "by-key", supplymarket.PermissionRead}, {"GET", "/imports/by-key/:key", "import-by-key", supplymarket.PermissionRead}}
 	specs = append(specs, spec{"GET", "/artwork/:id/approvals/:action_id", "approval", supplymarket.PermissionDesign})
-	specs = append(specs,
-		spec{"POST", "/designs/:id/save-product/preview", "shopify-prepare-preview", supplymarket.PermissionSelect},
-		spec{"POST", "/designs/:id/save-product/confirm", "shopify-prepare-confirm", supplymarket.PermissionSelect},
-		spec{"GET", "/designs/:id/save-product", "shopify-prepared", supplymarket.PermissionSelect},
-	)
-
 	result := []httproute.Descriptor{}
 	for _, sp := range specs {
 		access := httproute.OrganizationAccessPolicyCachedRead
@@ -96,32 +90,6 @@ func Routes(s *podapp.Service, bind func(context.Context, string) (context.Conte
 				value, e = s.ByKey(ctx, c.Param("key"))
 			case "import-by-key":
 				value, e = s.ImportByKey(ctx, c.Param("key"))
-			case "shopify-prepare-preview", "shopify-prepare-confirm", "shopify-prepared":
-				if s.ShopifyPreparation == nil {
-					writeError(c, pod.ErrUnavailable)
-					return
-				}
-				id := c.Param("id")
-				if !collection.ValidID(id) {
-					writeError(c, pod.ErrInvalid)
-					return
-				}
-				if sp.action == "shopify-prepared" {
-					value, e = s.ShopifyPreparation.Read(ctx, id)
-				} else if sp.action == "shopify-prepare-preview" {
-					var in pod.ShopifyPreparationInput
-					if _, e = readBody(c.Request, &in); e == nil {
-						value, e = s.ShopifyPreparation.Preview(ctx, id, in)
-					}
-				} else {
-					var in struct {
-						pod.ShopifyPreparationInput
-						PreviewHash string `json:"previewHash"`
-					}
-					if _, e = readBody(c.Request, &in); e == nil {
-						value, e = s.ShopifyPreparation.Confirm(ctx, id, in.PreviewHash, in.ShopifyPreparationInput)
-					}
-				}
 			case "design":
 				var in podapp.DesignRequest
 				key, err := readBody(c.Request, &in)
@@ -226,10 +194,10 @@ func writeError(c *gin.Context, e error) {
 		status, code = 403, "PERMISSION_DENIED"
 	case errors.Is(e, pod.ErrNotFound), errors.Is(e, collection.ErrNotFound):
 		status, code = 404, "NOT_FOUND"
-	case errors.Is(e, pod.ErrUnknown), errors.Is(e, collection.ErrUnknown), errors.Is(e, context.DeadlineExceeded), errors.Is(e, context.Canceled):
-		status, code = 409, "OUTCOME_UNKNOWN"
 	case errors.Is(e, pod.ErrConflict), errors.Is(e, collection.ErrConflict), errors.Is(e, asset.ErrApprovalConflict):
 		status, code = 409, "REVISION_CONFLICT"
+	case errors.Is(e, pod.ErrUnknown), errors.Is(e, context.DeadlineExceeded), errors.Is(e, context.Canceled):
+		status, code = 409, "OUTCOME_UNKNOWN"
 	}
 	c.JSON(status, gin.H{"code": code})
 }

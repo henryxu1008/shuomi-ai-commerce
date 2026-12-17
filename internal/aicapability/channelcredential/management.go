@@ -64,17 +64,19 @@ type ManagementResult struct {
 }
 
 type Management struct {
-	reader             MetadataReader
-	writer             ManagementWriter
-	connections        []ConnectionDefinition
-	registrations      RegistrationReader
-	registrationWriter RegistrationWriter
+	reader                 MetadataReader
+	writer                 ManagementWriter
+	connections            []ConnectionDefinition
+	registrations          RegistrationReader
+	registrationWriter     RegistrationWriter
+	enterpriseCatalogOwner string
 }
 
 // WithRegistrations connects only the existing bounded read and write ports.
 func (m *Management) WithRegistrations(reader RegistrationReader, writer RegistrationWriter) *Management {
 	copy := *m
 	copy.registrations, copy.registrationWriter = reader, writer
+	copy.enterpriseCatalogOwner = ""
 	return &copy
 }
 
@@ -82,11 +84,37 @@ func (m *Management) CanRegister() bool {
 	return m != nil && m.registrations != nil && m.registrationWriter != nil
 }
 
+// WithEnterpriseBailianCatalogOwner admits mutation for exactly one current
+// enterprise. Its account and historical receipts remain readable without it.
+func (m *Management) WithEnterpriseBailianCatalogOwner(schemaReady bool, org string) (*Management, error) {
+	if !m.CanRegister() || !schemaReady || !ValidID(org) || org == PlatformOwner {
+		return nil, ErrUnavailable
+	}
+	out := *m
+	out.enterpriseCatalogOwner = org
+	return &out, nil
+}
+
+func (m *Management) CanRegisterEnterpriseBailian(org string) bool {
+	return m.CanRegister() && ValidID(org) && m.enterpriseCatalogOwner == org
+}
+
+func (m *Management) enterpriseBailianReadOnly(r Registration) bool {
+	return r.Template == EnterpriseBailianCatalog && !m.CanRegisterEnterpriseBailian(r.OrganizationID)
+}
+
 func (m *Management) CreateRegistration(ctx context.Context, org, actor, key string, input RegistrationInput) (RegistrationResult, error) {
 	if !m.CanRegister() {
 		return RegistrationResult{}, ErrUnavailable
 	}
-	command, err := NewRegistrationCommand(org, actor, key, input)
+	catalogOwner := ""
+	if input.Template == EnterpriseBailianCatalog {
+		if !m.CanRegisterEnterpriseBailian(org) {
+			return RegistrationResult{}, ErrUnavailable
+		}
+		catalogOwner = org
+	}
+	command, err := newRegistrationCommand(org, actor, key, input, catalogOwner)
 	if err != nil {
 		return RegistrationResult{}, err
 	}
@@ -102,6 +130,16 @@ func (m *Management) RegistrationReceipt(ctx context.Context, org, actor, key st
 
 func (m *Management) RenameRegistration(ctx context.Context, command RenameRegistrationCommand) (Registration, error) {
 	if !m.CanRegister() {
+		return Registration{}, ErrUnavailable
+	}
+	r, err := m.registrations.Registration(ctx, command.OrganizationID, command.ConnectionID)
+	if err != nil {
+		return Registration{}, err
+	}
+	if r.OrganizationID != command.OrganizationID || r.ConnectionID != command.ConnectionID {
+		return Registration{}, ErrNotFound
+	}
+	if m.enterpriseBailianReadOnly(r) {
 		return Registration{}, ErrUnavailable
 	}
 	return m.registrationWriter.RenameRegistration(ctx, command)
@@ -208,7 +246,12 @@ func (m *Management) RegisteredConnections(ctx context.Context, org string) ([]M
 		if err != nil || metadata.OrganizationID != org || metadata.ConnectionID != registration.ConnectionID {
 			return nil, ErrUnavailable
 		}
-		out = append(out, NewRegistrationResult(registration, metadata).Connection)
+		if registration.Template == EnterpriseBailianCatalog && !registration.Matches(metadata) {
+			return nil, ErrUnavailable
+		}
+		c := NewRegistrationResult(registration, metadata).Connection
+		c.ReadOnly = m.enterpriseBailianReadOnly(registration)
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -243,6 +286,9 @@ func (m *Management) Publish(ctx context.Context, org, actor, id, key string, in
 		}
 		if r.OrganizationID != org || r.ConnectionID != id || v.OrganizationID != org || v.ConnectionID != id {
 			return ManagementResult{}, ErrNotFound
+		}
+		if r.Template == EnterpriseBailianCatalog && (m.enterpriseBailianReadOnly(r) || !r.Matches(v)) {
+			return ManagementResult{}, ErrUnavailable
 		}
 		definition = &ConnectionDefinition{OrganizationID: org, ConnectionID: id, Provider: v.Provider, Channel: v.Channel, Region: v.Region, BaseURL: v.BaseURL}
 	}

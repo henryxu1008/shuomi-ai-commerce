@@ -17,12 +17,6 @@ export const podArtworkSchema=z.object({item:podInputSchema,selection,images:z.a
 export const podApprovalSchema=z.object({actionId:podID,assetIds:z.array(text(128).min(1)).length(1),image:z.object({url:https,hash,width:integer.positive().max(10000),height:integer.positive().max(10000)}).strict().refine(v=>v.width*v.height<=40000000)}).strict();
 export const podProgressSchema=z.object({id:podID,name:text(200).min(1),state:z.enum(["QUEUED","MATERIAL_PENDING","DESIGN_PENDING","VERIFYING","UNKNOWN","SAVED"]),createdAt:z.iso.datetime({offset:true}),finished:z.object({id:remote,number:text(128).min(1),images:z.array(image).min(1).max(32)}).strict().optional()}).strict().refine(p=>(p.state==="SAVED")===!!p.finished);
 export const podReceiptSchema=z.object({operationId:podID,batchId:podID,itemId:podID,revision:integer.positive(),replayed:z.boolean()}).strict();
-const retailText=(n:number)=>text(n).min(1).refine(v=>v===v.trim()&&!/[\x00-\x1f\x7f]/.test(v));
-export const podShopifyPreparationInput=z.object({sku:retailText(80),color:retailText(60),size:retailText(40),price:z.string().regex(/^(0|[1-9][0-9]{0,8})\.[0-9]{2}$/).refine(v=>v!=="0.00"),currency:z.literal("USD")}).strict();
-export const podShopifyPreparationConfirm=podShopifyPreparationInput.extend({previewHash:hash}).strict();
-export const podShopifyPreparationPreview=z.object({id:podID,status:z.literal("READY_TO_CONFIRM"),previewHash:hash}).strict();
-export const podShopifyPrepared=z.object({id:podID,status:z.literal("PRODUCT_PREPARED_NOT_LISTED"),receipt:podReceiptSchema}).strict();
-
 const podDesignSchema=z.object({templateItem:podInputSchema,variantId:remote,manifestHash:hash,artworkHash:hash,artworkItem:podInputSchema,effectiveVersion:version,applyReceiptId:podID.optional(),actionId:text(128).min(1),assetId:text(128).min(1),transforms:z.array(z.object({layerId:remote,x:z.number().finite().min(0).max(1),y:z.number().finite().min(0).max(1),scale:z.number().finite().min(.05).max(4),angle:z.number().finite().min(-180).max(180)}).strict()).min(1).max(16),name:text(200).min(1).refine(s=>s.trim()===s&&!/[\r\n]/.test(s))}).strict();
 const approveBody=z.object({actionId:podID,selection,images:z.array(z.object({id:podID,role:z.literal("design")}).strict()).length(1),approved:z.array(z.never()).length(0)}).strict();
 const templateBody=z.object({id:remote,hash}).strict(),empty=z.object({}).strict();
@@ -37,15 +31,9 @@ export type PODInput=z.infer<typeof podInputSchema>;
 export type PODManifest=z.infer<typeof podManifestSchema>;
 export type PODApproval=z.infer<typeof podApprovalSchema>;
 export type PODResult=z.infer<typeof podApprovalSchema>|z.infer<typeof podProgressSchema>|z.infer<typeof podReceiptSchema>;
-export function podEndpoint(url:URL,method:string,allowShopifyPreparation=false):{path:string;output:z.ZodType;input?:z.ZodType;approval?:boolean;responseDesignId?:string}|null{
+export function podEndpoint(url:URL,method:string):{path:string;output:z.ZodType;input?:z.ZodType;approval?:boolean}|null{
  const prefix="/api/workbench/pod/";if(!url.pathname.startsWith(prefix))return null;const path=url.pathname.slice(prefix.length),p=path.split("/");if(p.some(s=>!s||/%/.test(s)))return null;
  const noQuery=()=>!url.search;const valid=(s?:string)=>podID.safeParse(s).success;
- if(allowShopifyPreparation&&p[0]==="designs"&&valid(p[1])&&p[2]==="save-product"&&noQuery()){
-  if(method==="GET"&&p.length===3)return {path,output:podShopifyPrepared,responseDesignId:p[1]};
-  if(method==="POST"&&p.length===4&&p[3]==="preview")return {path,input:podShopifyPreparationInput,output:podShopifyPreparationPreview,responseDesignId:p[1]};
-  if(method==="POST"&&p.length===4&&p[3]==="confirm")return {path,input:podShopifyPreparationConfirm,output:podShopifyPrepared,responseDesignId:p[1]};
- }
-
  if(method==="GET"){
   if(path==="templates"){for(const [k,v]of url.searchParams){if(!["page","size","keyword"].includes(k)||url.searchParams.getAll(k).length!==1)return null;if(k==="keyword"){if(new TextEncoder().encode(v).length>200||/[\x00\r\n]/.test(v))return null}else if(!/^\d+$/.test(v))return null}const page=Number(url.searchParams.get("page")??1),size=Number(url.searchParams.get("size")??10);if(page<1||page>10000||size<1||size>50)return null;return {path,output:podTemplatesSchema}}
   if(p.length===2&&p[0]==="templates"&&remote.safeParse(p[1]).success&&noQuery())return {path,output:podTemplateDetailSchema};

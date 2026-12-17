@@ -1,7 +1,8 @@
 import { metaContracts, metaUpstreamPath, type MetaAction, type MetaRouteContract } from "@/lib/contracts/meta-catalog";
 import { googleContracts, googleUpstreamPath, type GoogleAction, type GoogleRouteContract } from "@/lib/contracts/google-merchant";
 import { isCockpitMetricsQuery } from "@/lib/contracts/cockpit-metrics";
-import { catalogVersionSchema, COMPLETION_MAX_BYTES, SUPPLY_MAX_BYTES, supplyRouteMethods, supplyPath, supplyRequestSchema, supplyUsesKey, supplyMutates, parseSupplyResponse, type SupplyRoute } from "@/lib/contracts/supply-chain";
+import { isShopifyReuseAvailable, isWalmartReuseDraftAvailable } from "./shopify-reuse-availability";
+import { catalogVersionSchema, COMPLETION_MAX_BYTES, SUPPLY_MAX_BYTES, supplyRouteMethods, supplyPath, supplyRequestSchema, supplyUsesKey, supplyMutates, supplyWalmartReview, parseSupplyResponse, type SupplyRoute } from "@/lib/contracts/supply-chain";
 import {completionRevision} from "@/lib/contracts/completion-draft-navigation";
 import {materialsErrorStatuses} from "@/lib/contracts/listing-materials";
 import { hasValidStoreServiceFacts, workbenchStorePlatformSchema, workbenchStoreResponsePlatformSchema } from "@/lib/validation/workbench-store";
@@ -16,6 +17,7 @@ import { aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChat
 import {messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
+import {isPlainReplyEventStream,plainReplyEventHeaders,plainReplyEventStream,validatePlainReplyStream} from "@/lib/contracts/plain-reply-stream";
 import { NextResponse } from "next/server";
 import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionRoutes, collectionCommandSchema, collectionSourceKindSchema, collectionVersion, adoptedSheinSaveSchema, parseCollectionResponse, type CollectionRoute } from "@/lib/contracts/product-collection";
 import {
@@ -488,6 +490,7 @@ export async function buildWorkbenchUpstreamRequest(
   const catalogContract = googleContract || metaContract;
   const collectionContract = route.requestContract.startsWith("collection-");
   const supplyContract = route.requestContract.startsWith("supply-");
+  const reviewHandshake = supplyContract && supplyWalmartReview(route.requestContract.slice(7) as SupplyRoute);
   const imageSetContract = route.requestContract.startsWith("image-set-");
   const analysisContract = route.requestContract.startsWith("product-agent-image-analysis-");
   if (
@@ -633,22 +636,27 @@ export async function buildWorkbenchUpstreamRequest(
       query = url.search;
     } else if (supplyContract) {
       const action=route.requestContract.slice(7) as SupplyRoute;
+      const listingReuse = action==="shopify-history" || action==="walmart-text-preview";
+      const walmartDraft=action==="walmart-copy-draft"||action==="save-walmart-copy-draft"||action==="walmart-copy-draft-command";
+      if((walmartDraft || reviewHandshake) && !isWalmartReuseDraftAvailable())return protocolError(404,"NOT_FOUND","Listing draft unavailable");
+      if(listingReuse && !isShopifyReuseAvailable())return protocolError(404,"NOT_FOUND","Listing history unavailable");
       if(action.startsWith("amazon-") && process.env.LISTINGKIT_ISOLATED_AMAZON_LISTING_ENABLED!=="true")return protocolError(404,"NOT_FOUND","Amazon listing unavailable");
       if(!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER)!==authenticatedActorSubject)return protocolError(409,"IDENTITY_CONTEXT_CHANGED","Identity context changed");
       const url=new URL(request.url);
+      if((action==="walmart-rule-catalog"||action==="walmart-rule-command"||action==="capture-walmart-rule")&&!hasExactNoQuery(request))return protocolError(400,"INVALID_REQUEST","Rule request query is not allowed");
       const schema=supplyRequestSchema(action);
       if(supplyMutates(action)){const boundary=validateSourceMutationBoundary(request,authenticatedActorSubject);if(boundary)return boundary;}
       if(schema){
         const key=readCanonicalUUIDHeader(request.headers,"Idempotency-Key");
         if(url.search || request.headers.get("content-type")!=="application/json" || request.headers.has("content-encoding") || (supplyUsesKey(action)?!key:request.headers.has("Idempotency-Key")))return protocolError(400,"INVALID_REQUEST","Supply command invalid");
-        const raw=await readRequestBody(request,action.startsWith("amazon-")?16384:action.startsWith("materials-")?8192:action==="save-completion-draft"?COMPLETION_MAX_BYTES:SUPPLY_MAX_BYTES,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
+        const raw=await readRequestBody(request,action==="capture-walmart-rule"?1024:(action.startsWith("amazon-")||reviewHandshake)?16384:action.startsWith("materials-")?8192:action==="save-completion-draft"?COMPLETION_MAX_BYTES:action==="save-walmart-copy-draft"?COMPLETION_MAX_BYTES+512:SUPPLY_MAX_BYTES,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
         const parsed=parseJSONBody(raw);const checked=schema.safeParse(parsed?.payload);
         if(!parsed || !checked.success)return protocolError(400,"INVALID_REQUEST","Supply command invalid");
         if(action==="approve" && "actionId" in checked.data && checked.data.actionId && checked.data.actionId!==key)return protocolError(400,"INVALID_REQUEST","Approval action differs from its original key");
         body=JSON.stringify(checked.data);headers.set("Content-Type","application/json");if(key)headers.set("Idempotency-Key",key);
       }else{
-        if(request.headers.has("Idempotency-Key") || ((action==="item-completion-drafts"||action.startsWith("completion-history"))&&request.headers.has("content-encoding")) || !(await requestHasNoBody(request)))return protocolError(400,"INVALID_REQUEST","Body or command key is not allowed");
-        const allowed=action==="local-context"?new Set(["sourceId","completionRecordId","revision"]):action==="completion-history"?new Set(["before","limit"]):["upload-plans","item-completion-drafts","completion-drafts","list","sources","stages","operation-items","operations","optimization-options"].includes(action)?new Set(["limit","after",...action==="stages"?["storeId","stage","keyword","sourceKind","planId"]:action==="operations"?["storeId"]:action==="optimization-options"||action==="upload-plans"?[]:["keyword"]]):new Set<string>();
+        if(request.headers.has("Idempotency-Key") || ((listingReuse||walmartDraft||reviewHandshake||action==="item-completion-drafts"||action.startsWith("completion-history"))&&request.headers.has("content-encoding")) || !(await requestHasNoBody(request)))return protocolError(400,"INVALID_REQUEST","Body or command key is not allowed");
+        const allowed=action==="shopify-history"?new Set(["after"]):action==="local-context"?new Set(["sourceId","completionRecordId","revision"]):action==="completion-history"?new Set(["before","limit"]):["upload-plans","item-completion-drafts","completion-drafts","list","sources","stages","operation-items","operations","optimization-options"].includes(action)?new Set(["limit","after",...action==="stages"?["storeId","stage","keyword","sourceKind","planId"]:action==="operations"?["storeId"]:action==="optimization-options"||action==="upload-plans"?[]:["keyword"]]):new Set<string>();
         if(/%(?![0-9A-Fa-f]{2})/.test(url.search)||(action==="operations"||action==="stages")&&!isAcquisitionUUID(url.searchParams.get("storeId")??"")||action==="stages"&&!["all","waiting","missing","ready","review","uploaded"].includes(url.searchParams.get("stage")??""))return protocolError(400,"INVALID_REQUEST","Supply query invalid");
         for(const key of url.searchParams.keys()){
           const values=url.searchParams.getAll(key);if(!allowed.has(key)||values.length!==1||!values[0])return protocolError(400,"INVALID_REQUEST","Supply query invalid");
@@ -866,6 +874,10 @@ export async function buildWorkbenchUpstreamRequest(
             if (!parsed || !valid.success) return protocolError(400, "INVALID_REQUEST", "Request body is invalid");
             body = JSON.stringify(valid.data);
             headers.set("Content-Type", "application/json");
+            if (action==="message" && request.headers.get("Accept")===plainReplyEventStream &&
+                typeof valid.data==="object" && valid.data && "plainReply" in valid.data) {
+              headers.set("Accept",plainReplyEventStream);
+            }
           }
         }
       }
@@ -1237,6 +1249,12 @@ export async function buildWorkbenchUpstreamRequest(
       route.requestContract.startsWith("supply-materials-")?`${path[2]}:${path[5]??request.headers.get("Idempotency-Key")??(typeof body==="string"?JSON.parse(body).requestKey:"")}`:
       route.requestContract==="product-acquisition-plan-read"||route.requestContract==="product-acquisition-plan-advance"?path[3]:
       ["supply-cancel-upload-plan","supply-upload-plan","supply-upload-plan-preview","supply-continue-upload-plan","supply-upload-plan-command"].includes(route.requestContract)?path[2]:
+      reviewHandshake?JSON.stringify([path[2],path[4],typeof body==="string"?JSON.parse(body):path[8]??path[7]??null,headers.get("Idempotency-Key")]):
+      route.requestContract==="supply-walmart-copy-draft"?`${path[2]}:${path[4]}:`:
+      route.requestContract==="supply-save-walmart-copy-draft"?`${path[2]}:${path[4]}:${headers.get("Idempotency-Key")}`:
+      route.requestContract==="supply-walmart-copy-draft-command"?`${path[2]}:${path[4]}:${path[6]}`:
+      route.requestContract==="supply-shopify-history"?path[2]:
+      route.requestContract==="supply-walmart-text-preview"?`${path[2]}:${path[4]}`:
       route.requestContract==="supply-completion-history"?`${path[2]}:${new URL(request.url).searchParams.get("before")??0}:${new URL(request.url).searchParams.get("limit")??20}`:
       route.requestContract==="supply-completion-history-detail"?`${path[2]}:${path[5]}`:
       (route.requestContract==="supply-target"||route.requestContract==="supply-publication"||route.requestContract==="supply-publication-status") ? `${path[2]}:${path[4]}` :
@@ -1260,7 +1278,7 @@ export async function buildWorkbenchUpstreamRequest(
       (catalogContract && request.method==="POST") ||
       (route.requestContract.startsWith("product-acquisition-plan-")&&request.method==="POST") ||
       (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-delivery-plan" && route.requestContract!=="image-set-requirements") ||
-      (supplyContract && supplyMutates(route.requestContract.slice(7) as SupplyRoute)) ||
+      (supplyContract && route.requestContract!=="supply-prepare-walmart-copy-review" && supplyMutates(route.requestContract.slice(7) as SupplyRoute)) ||
       route.requestContract === "collection-command" || route.requestContract === "collection-media-upload" || route.requestContract === "collection-save-adopted-shein-draft" ||
       (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-message-listing-delivery") ||
       (route.requestContract.startsWith("store-connection-") && route.requestContract !== "store-connection-read" && route.requestContract !== "store-connection-applications") ||
@@ -1287,8 +1305,19 @@ export async function buildWorkbenchBrowserResponse(
     sourceMutation?: boolean;
     requestId?: string;
     signal?: AbortSignal;
+    plainStreamEnd?: (abortUpstream: boolean) => void;
   } = {},
 ) {
+  if (isPlainReplyEventStream(upstream)) {
+    if (contract==="ai-message" && options.sourceMutation && options.plainStreamEnd &&
+        upstream.status===200 && upstream.body && !upstream.headers.has("content-encoding")) {
+      return new NextResponse(validatePlainReplyStream(upstream.body,options.signal,options.plainStreamEnd),
+        {status:200,headers:plainReplyEventHeaders});
+    }
+    void upstream.body?.cancel().catch(()=>undefined);
+    return protocolError(options.sourceMutation?503:502,options.sourceMutation?"OUTCOME_UNKNOWN":"DEPENDENCY_UNAVAILABLE",
+      "Chat stream was not negotiated", options.requestId ?? "");
+  }
   const planContract=contract.startsWith("product-acquisition-plan-");
   const acquisitionContract = planContract || contract === "product-acquisition" || contract === "product-acquisition-product";
   const imageSetContract=contract.startsWith("image-set-");
@@ -1433,7 +1462,8 @@ export async function buildWorkbenchBrowserResponse(
     if(!parsedBody||!payload)return invalid();
     if(upstream.ok){const checked=parseSupplyResponse(contract.slice(7) as SupplyRoute,payload,expectedStoreId);return upstream.status===200 && checked?new NextResponse(JSON.stringify(checked),{status:200,headers:safeJSONHeaders()}):invalid();}
     const standard=parseWorkbenchErrorEnvelopePayload(payload);const code=typeof payload.code==="string"?payload.code:standard.success?standard.data.code:"";
-    const statuses:Record<string,number>={...acquisitionErrorStatuses,INVALID_REQUEST:400,PERMISSION_DENIED:403,NOT_FOUND:404,REVISION_CONFLICT:409,NOT_READY:409,SPLIT_ALREADY_EXISTS:409,OUTCOME_UNKNOWN:409,...(contract==="supply-approve"?{UPLOADED_ORIGINALS_CHANGED:409}:{}),...(contract.startsWith("supply-materials-")?materialsErrorStatuses:{})};
+    const statuses:Record<string,number>={...acquisitionErrorStatuses,INVALID_REQUEST:400,PERMISSION_DENIED:403,NOT_FOUND:404,REVISION_CONFLICT:409,NOT_READY:409,SPLIT_ALREADY_EXISTS:409,OUTCOME_UNKNOWN:409,...(contract==="supply-approve"?{UPLOADED_ORIGINALS_CHANGED:409}:{}),...(contract.startsWith("supply-materials-")?materialsErrorStatuses:{}),
+      ...(supplyWalmartReview(contract.slice(7) as SupplyRoute)?{UNSUPPORTED_WALMART_FIELDS:422,WALMART_LOCAL_VALIDATION_FAILED:422}:{})};
     if(statuses[code]!==upstream.status)return invalid();
     const response=protocolError(upstream.status,code,"Supply request could not be completed",options.requestId??"");
     if(code==="ORGANIZATION_ACCESS_REVOKED"||code==="ORGANIZATION_ACCESS_DENIED")clearSelectionCookie(response);return response;

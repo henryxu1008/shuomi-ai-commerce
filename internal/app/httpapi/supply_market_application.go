@@ -70,16 +70,30 @@ func (s supplyMarketModule) Register(r *kernelmodule.Registry) error {
 	return nil
 }
 
+// Collection, Supply Market and POD are supplied by this composition; all
+// other caller positions keep their declaration in collectionAcquisitionOptions.
+func supplyMarketCollectionFeatures(listing []bool, pod bool) ([]bool, error) {
+	if len(listing) > collectionAcquisitionCapabilityCount-3 {
+		return nil, supplymarket.ErrUnavailable
+	}
+	features := []bool{len(listing) > 0 && listing[0], true, pod}
+	if len(listing) > 1 {
+		features = append(features, listing[1:]...)
+	}
+	return features, nil
+}
+
 func buildSupplyMarketModule(ctx context.Context, db *gorm.DB, d SupplyMarketDependencies, p *PODDependencies, deps routeAuthDependencies, a *authz.ListingKitAuthorizer, cfg *config.Config, listing ...bool) (supplyMarketModule, error) {
 	var empty supplyMarketModule
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
 	if !ok || resolver == nil || db == nil || d.Storage == nil || a == nil || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" {
 		return empty, supplymarket.ErrUnavailable
 	}
-	if len(listing) > 7 {
-		return empty, supplymarket.ErrUnavailable
+	features, e := supplyMarketCollectionFeatures(listing, p != nil)
+	if e != nil {
+		return empty, e
 	}
-	collections, e := buildProductCollectionService(ctx, db, deps, a, len(listing) >= 1 && listing[0], true, p != nil, len(listing) >= 2 && listing[1], len(listing) >= 3 && listing[2], len(listing) >= 4 && listing[3], len(listing) >= 5 && listing[4], len(listing) >= 6 && listing[5], len(listing) >= 7 && listing[6])
+	collections, e := buildProductCollectionService(ctx, db, deps, a, features...)
 	if e != nil {
 		return empty, e
 	}

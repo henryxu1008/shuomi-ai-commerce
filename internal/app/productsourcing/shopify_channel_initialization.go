@@ -59,7 +59,7 @@ func PrepareShopifyChannelTrial(ctx context.Context, manifest, confirmedDatabase
 		capabilities := acquisitionstore.RuntimeCapabilities{
 			Collections: true, CompletionDrafts: true, SupplyChain: true, ShopifyChannelTrial: ready,
 			AcquisitionPlans: cfg.AcquisitionPlans, SupplyMarket: cfg.SupplyMarket, ImageSets: cfg.ImageSets,
-			AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, OfflineRecords: cfg.OfflineRecords,
+			AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, WalmartReuseDrafts: cfg.WalmartReuseDrafts, OfflineRecords: cfg.OfflineRecords,
 			POD: cfg.POD, GoogleMerchant: cfg.GoogleMerchant,
 		}
 		if err := acquisitionstore.VerifyOwnerRuntimePermissions(ctx, tx, capabilities); err != nil ||

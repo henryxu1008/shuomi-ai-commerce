@@ -56,7 +56,13 @@ func (s Scope) Valid() bool {
 			_, err := hex.DecodeString(digest)
 			return len(digest) == 64 && strings.ToLower(digest) == digest && err == nil
 		}
+		if connection, ok := strings.CutPrefix(s.Capability, platformRegisteredTextPrefix); ok {
+			return credential.IsRegisteredConnection(connection)
+		}
 		return credential.IsRegisteredConnection(strings.TrimPrefix(s.Capability, "ai.models.platform-channel.")) && strings.HasPrefix(s.Capability, "ai.models.platform-channel.")
+	}
+	if IsEnterpriseBailianCatalogDraftScope(s) {
+		return true
 	}
 	switch aicapability.Operation(s.Capability) {
 	case aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchProjectPlan, aicapability.OperationProductImageAnalysis, aicapability.OperationProductImagePlanning, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatImages:
@@ -166,28 +172,33 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
-	PlatformTextSellingPointsGrant      *PlatformTextPurposeGrant        `json:"platformTextSellingPointsGrant,omitempty"`
-	PlatformTextDescriptionGrant        *PlatformTextPurposeGrant        `json:"platformTextDescriptionGrant,omitempty"`
-	PlatformTextDefault                 *PlatformTextDefault             `json:"platformTextDefault,omitempty"`
-	PlatformTextTitleGrant              *PlatformTextTitleGrant          `json:"platformTextTitleGrant,omitempty"`
-	BailianAcquisitionTitleApproval     *BailianAcquisitionTitleApproval `json:"bailianAcquisitionTitleApproval,omitempty"`
-	BailianStoreRouteChoiceApproval     *BailianStoreRouteChoiceApproval `json:"bailianStoreRouteChoiceApproval,omitempty"`
-	PlatformProductImagePlanningDefault *PlatformProductImageDefault     `json:"platformProductImagePlanningDefault,omitempty"`
-	BailianVerification                 *BailianVerification             `json:"bailianVerification,omitempty"`
-	PlatformGRSaiProductImage           *PlatformProductImageDefault     `json:"platformGRSaiProductImage,omitempty"`
-	PlatformGRSaiAutoFill               *PlatformProductImageDefault     `json:"platformGRSaiAutoFill,omitempty"`
-	PlatformProductImageDefault         *PlatformProductImageDefault     `json:"platformProductImageDefault,omitempty"`
-	PlatformChannel                     *PlatformChannel                 `json:"platformChannel,omitempty"`
-	PlatformPrices                      *PlatformPricesSnapshot          `json:"platformPrices,omitempty"`
-	ModelPurposeCommand                 string                           `json:"modelPurposeCommand,omitempty"`
-	ImagePurposeCommand                 ImageModelPurpose                `json:"imagePurposeCommand,omitempty"`
-	SharedModels                        *SharedModelSelection            `json:"sharedModels,omitempty"`
-	Optional                            bool                             `json:"optional,omitempty"`
-	BindingID                           string                           `json:"bindingId"`
-	CredentialVersion                   string                           `json:"credentialVersion"`
-	Rates                               Rates                            `json:"rates"`
-	Text                                *aicapability.ModelProfile       `json:"text,omitempty"`
-	Image                               *ImageProfile                    `json:"image,omitempty"`
+	EnterpriseBailianCatalogDrafts      *EnterpriseBailianCatalogDraftRecord `json:"enterpriseBailianCatalogDrafts,omitempty"`
+	PlatformTextSellingPointsGrant      *PlatformTextPurposeGrant            `json:"platformTextSellingPointsGrant,omitempty"`
+	PlatformTextDescriptionGrant        *PlatformTextPurposeGrant            `json:"platformTextDescriptionGrant,omitempty"`
+	PlatformTextDefault                 *PlatformTextDefault                 `json:"platformTextDefault,omitempty"`
+	PlatformTextTitleGrant              *PlatformTextTitleGrant              `json:"platformTextTitleGrant,omitempty"`
+	BailianAcquisitionTitleApproval     *BailianAcquisitionTitleApproval     `json:"bailianAcquisitionTitleApproval,omitempty"`
+	BailianStoreRouteChoiceApproval     *BailianStoreRouteChoiceApproval     `json:"bailianStoreRouteChoiceApproval,omitempty"`
+	PlatformProductImagePlanningDefault *PlatformProductImageDefault         `json:"platformProductImagePlanningDefault,omitempty"`
+	BailianVerification                 *BailianVerification                 `json:"bailianVerification,omitempty"`
+	PlatformGRSaiProductImage           *PlatformProductImageDefault         `json:"platformGRSaiProductImage,omitempty"`
+	PlatformGRSaiAutoFill               *PlatformProductImageDefault         `json:"platformGRSaiAutoFill,omitempty"`
+	PlatformProductImageDefault         *PlatformProductImageDefault         `json:"platformProductImageDefault,omitempty"`
+	PlatformChannel                     *PlatformChannel                     `json:"platformChannel,omitempty"`
+	PlatformPrices                      *PlatformPricesSnapshot              `json:"platformPrices,omitempty"`
+	ModelPurposeCommand                 string                               `json:"modelPurposeCommand,omitempty"`
+	ImagePurposeCommand                 ImageModelPurpose                    `json:"imagePurposeCommand,omitempty"`
+	SharedModels                        *SharedModelSelection                `json:"sharedModels,omitempty"`
+	Optional                            bool                                 `json:"optional,omitempty"`
+	BindingID                           string                               `json:"bindingId"`
+	CredentialVersion                   string                               `json:"credentialVersion"`
+	Rates                               Rates                                `json:"rates"`
+	Text                                *aicapability.ModelProfile           `json:"text,omitempty"`
+	Image                               *ImageProfile                        `json:"image,omitempty"`
+
+	// The credential revision confirmed by the operator, kept only on a
+	// registered-text publication receipt. It is never a credential value.
+	PlatformRegisteredTextCredentialRevision int64 `json:"platformRegisteredTextCredentialRevision,omitempty"`
 }
 
 func Freeze(b Binding, r Rates, revision string) (Payload, error) {

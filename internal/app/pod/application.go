@@ -33,10 +33,8 @@ type Dependencies struct {
 	OSSHosts              []string
 	Starter               Starter
 	ReceiveProduct        ProductReceiver
-	// Loopback/isolated composition may explicitly install the preparation
-	// owner. Existing serving construction leaves this nil; no send API exists.
-	ShopifyPreparationFactory func(*Service) (ShopifyPreparation, error)
-	SupplierPreview           *SupplierPreviewDependencies
+
+	SupplierPreview *SupplierPreviewDependencies
 }
 type Application struct {
 	Service        *Service
@@ -105,16 +103,6 @@ func NewApplication(ctx context.Context, d Dependencies) (*Application, error) {
 	}
 	processor := &Processor{Repository: repo, Inputs: inputs, Templates: templates, Credentials: d.Credentials, Kernel: kernel, Mutations: mutations, Observer: observer}
 	service := &Service{Authorization: d.Authorization, Repository: repo, Inputs: inputs, Templates: templates, Credentials: d.Credentials, Approvals: approvalService, Processor: processor, Starter: d.Starter, Intents: kernel, ReceiveProduct: d.ReceiveProduct}
-	if d.ShopifyPreparationFactory != nil {
-		preparation, err := d.ShopifyPreparationFactory(service)
-		if err != nil {
-			return nil, err
-		}
-		if preparation == nil {
-			return nil, pod.ErrUnavailable
-		}
-		service.ShopifyPreparation = preparation
-	}
 
 	var supplier *SupplierSwitchPreview
 	if d.SupplierPreview != nil {

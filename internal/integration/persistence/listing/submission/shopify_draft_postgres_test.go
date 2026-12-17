@@ -141,6 +141,30 @@ func TestPostgresShopifyDraftRetainsOriginalAttemptAndBlocksDuplicate(t *testing
 	retained, err := official.FindOfficialTarget(ctx, scope.OrganizationID, reboundTarget)
 	require.NoError(t, err)
 	require.Equal(t, receipt.ID, retained.ID)
+	t.Run("private item history uses retained store and exact receipt", func(t *testing.T) {
+		expected := []submission.ShopifyDraftReference{{SourceID: saved.Source.ID, StoreID: saved.Merchant.StoreID, RecordID: saved.ID, ReceiptID: receipt.ID}}
+		byItem, err := official.ListShopifyDrafts(ctx, scope, saved.Source.CollectionItemID, "", "", 6)
+		require.NoError(t, err)
+		require.Equal(t, expected, byItem)
+		byReceipt, err := official.ListShopifyDrafts(ctx, scope, saved.Source.CollectionItemID, "", receipt.ID, 1)
+		require.NoError(t, err)
+		require.Equal(t, expected, byReceipt)
+		others := []collection.Scope{scope, scope, scope}
+		others[0].MemberID = "other"
+		others[1].ActorID = "other"
+		others[2].OrganizationID = "other"
+		for _, other := range others {
+			rows, err := official.ListShopifyDrafts(ctx, other, saved.Source.CollectionItemID, "", receipt.ID, 1)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+		}
+		for _, q := range [][3]string{{uuid.NewString(), "", receipt.ID}, {saved.Source.CollectionItemID, "", uuid.NewString()}, {saved.Source.CollectionItemID, receipt.ID, ""}, {saved.Source.CollectionItemID, uuid.NewString(), ""}} {
+			rows, err := official.ListShopifyDrafts(ctx, scope, q[0], q[1], q[2], 1)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+		}
+	})
+	t.Run("copy draft uses independent append-only target revisions", func(t *testing.T) { testCopyDraftPostgres(t, ctx, db, saved, receipt) })
 	_, err = kernel.PrepareShopifyExecution(ctx, command)
 	require.ErrorIs(t, err, submission.ErrExecutionTargetSucceeded)
 

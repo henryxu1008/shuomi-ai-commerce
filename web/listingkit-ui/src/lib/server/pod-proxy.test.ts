@@ -15,18 +15,3 @@ it("accepts only the original approval action after a sent write",async()=>{
   expect(await result.json()).toEqual(actionId===id?receipt:{code:"OUTCOME_UNKNOWN"});
  }
 });
-
-it.each(["preview","confirm"] as const)("binds save-product %s to the requested design",async(action)=>{
- vi.stubEnv("LISTINGKIT_POD_SHOPIFY_PREPARATION_ENABLED","true");
- const previewHash="a".repeat(64),wrongID="b99c0426-fc19-4375-87f7-460d4b8180be";
- const body={sku:"TEE-M",color:"Black",size:"M",price:"19.95",currency:"USD",...(action==="confirm"?{previewHash}:{})};
- for(const responseID of [wrongID,id]){
-  const response=action==="preview"?{id:responseID,status:"READY_TO_CONFIRM",previewHash}:
-   {id:responseID,status:"PRODUCT_PREPARED_NOT_LISTED",receipt:{operationId:id,batchId:id,itemId:id,revision:1,replayed:false}};
-  const fetcher=vi.fn(async()=>Response.json(response));vi.stubGlobal("fetch",fetcher);
-  const result=await proxyPOD(request("designs/"+id+"/save-product/"+action,{method:"POST",headers:{Origin:"https://console.example","Content-Type":"application/json","Idempotency-Key":id},body:JSON.stringify(body)}),"private-token","user-a");
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(result.status).toBe(responseID===id?200:502);
-  expect(await result.json()).toEqual(responseID===id?response:{code:"OUTCOME_UNKNOWN"});
- }
-});

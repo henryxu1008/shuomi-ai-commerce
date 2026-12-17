@@ -434,7 +434,7 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 			return false
 		}
 		observed.Probe.Sent, observed.Probe.Passed = initial.Probe.Sent, initial.Probe.Passed
-		if initial != observed {
+		if !reflect.DeepEqual(initial, observed) {
 			return false
 		}
 		proposed.OfficialTariffJSON = original.OfficialTariffJSON
@@ -734,7 +734,11 @@ func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow
 	billable, _ := json.Marshal(record.BillableUsage)
 	official := []byte("null")
 	if record.PlatformVerification != nil {
-		official, _ = json.Marshal(platformVerificationPricing{Version: platformVerificationPricingVersion, Tariff: record.OfficialTariff, Probe: *record.PlatformVerification})
+		version := platformVerificationPricingVersion
+		if record.PlatformVerification.OpenAI != nil {
+			version = aicapability.OpenAITextProbeVersion
+		}
+		official, _ = json.Marshal(platformVerificationPricing{Version: version, Tariff: record.OfficialTariff, Probe: *record.PlatformVerification})
 	} else if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
 		official, _ = json.Marshal(directInvocationPricing{Version: record.SettlementVersion, Tariff: record.OfficialTariff})
 	} else if record.TextEstimate != (aicapability.TextEstimate{}) {

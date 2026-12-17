@@ -70,6 +70,7 @@ type Config struct {
 	MoneyOwnerDatabase                   *DatabaseConfig                           `json:"moneyOwnerDatabase,omitempty"`
 	WalletTopUp                          topupconfig.Config                        `json:"walletTopUp,omitempty"`
 	ProductAcquisitionDatabase           *DatabaseConfig                           `json:"productAcquisitionDatabase,omitempty"`
+	WalmartReuseDrafts                   bool                                      `json:"walmartReuseDrafts,omitempty"`
 	AdoptedSheinDrafts                   bool                                      `json:"adoptedSheinLocalDrafts,omitempty"`
 	ProductCollections                   bool                                      `json:"productCollections,omitempty"`
 	AcquisitionPlans                     bool                                      `json:"acquisitionPlans,omitempty"`
@@ -514,6 +515,12 @@ func (cfg *Config) validate() error {
 				return errors.New("membership requires a dedicated database")
 			}
 		}
+	}
+	if cfg.WalmartReuseDrafts && (!cfg.ProductCollections || cfg.ProductAcquisitionDatabase == nil || cfg.StoreCenter == nil ||
+		!cfg.StoreCenter.Enabled || cfg.StoreCenter.Shopify == nil || cfg.StoreCenter.WalmartUS == nil || cfg.SupplyChain == nil ||
+		cfg.SupplyChain.ShopifyPreviewArtifacts != nil || cfg.Identity.TenantDirectoryToken == "" || cfg.PrivateDraftTrial != nil ||
+		cfg.ControlledLocalDraft != nil || cfg.ShopifyMediaTrial != nil || cfg.ShopifyMediaTrialPreparation != nil) {
+		return errors.New("Walmart reuse drafts require normal Supply Chain, Shopify and Walmart Store authority, and Product Collections")
 	}
 	if cfg.AdoptedSheinDrafts && (!cfg.ProductCollections || cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || cfg.Identity.TenantDirectoryToken == "") {
 		return errors.New("adopted SHEIN local drafts require current Collection and Review authority")

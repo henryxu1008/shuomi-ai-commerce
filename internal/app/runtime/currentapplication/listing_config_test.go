@@ -47,6 +47,13 @@ func TestSupplyManifestRejectsIncompleteOwnerAssembly(t *testing.T) {
 	}
 }
 
+func TestWalmartReuseDraftManifestDoesNotEnableWithAnUnrelatedStore(t *testing.T) {
+	c := supplyRuntimeConfig(t)
+	require.NoError(t, c.validate(), "standard serving remains unchanged when the draft feature is absent")
+	c.WalmartReuseDrafts = true
+	require.ErrorContains(t, c.validate(), "Walmart reuse drafts require normal Supply Chain")
+}
+
 func TestSupplyManifestAdmitsShopifyWithoutUnrelatedStoreApps(t *testing.T) {
 	c := supplyRuntimeConfig(t)
 	c.StoreCenter.OfficialApplications = nil

@@ -6,6 +6,7 @@ import (
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
+	copydraftstore "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listingrecordstore"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
@@ -48,6 +49,7 @@ type ListingDependencies struct {
 	shopifyManualImages    func(context.Context, collection.Scope, asset.ApprovedAsset, int64) ([]byte, error)
 	shopifyOwnedImages     listingapp.ShopifyOwnedSourceReader
 	shopifyPreviewOnly     bool
+	walmartReuseDrafts     bool
 	shopifyMediaTrial      *listingapp.ShopifyMediaConfirmation
 	shopifyMediaWindow     storecenter.ShopifyMediaTrialWindow
 }
@@ -89,6 +91,9 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	var empty listingModule
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
 	if !ok || resolver == nil || permissions == nil || d.AssetDB == nil || apps == nil || productDB == nil || storeDB == nil || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" {
+		return empty, preparation.ErrUnavailable
+	}
+	if d.walmartReuseDrafts && (d.shopifyPreviewOnly || d.shopifyMediaTrialEnabled() || d.localDraftPolicy != nil || !apps.ShopifyConfigured() || !apps.WalmartConfigured()) {
 		return empty, preparation.ErrUnavailable
 	}
 	if d.shopifyPreviewOnly {
@@ -237,12 +242,12 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	var currentShopifyContent func(context.Context, collection.Scope, record.TargetRecord, preparation.AuthorizedSource) error
 	// The merchant confirmed this version for the draft itself. Revalidate it
 	// before sending even when sales-channel publication is disabled.
+	shopifyProducts, hasShopifyProducts := effective.(listingapp.EffectiveProductReader)
 	if apps.ShopifyConfigured() {
-		reader, ok := effective.(listingapp.EffectiveProductReader)
-		if !ok {
+		if !hasShopifyProducts {
 			return empty, preparation.ErrUnavailable
 		}
-		currentShopifyContent = reader.RequireCurrentShopifyContent
+		currentShopifyContent = shopifyProducts.RequireCurrentShopifyContent
 	}
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyInventoryReady: func(ctx context.Context) error { return officialstore.VerifyShopifyChannelSchema(ctx, productDB) }, ShopifyCurrentContent: currentShopifyContent, ShopifyGeneratedImages: d.shopifyGeneratedImages, ShopifyManualImages: d.shopifyManualImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
 	if err != nil {
@@ -337,6 +342,24 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		return result, nil
 	}
 	app.Uploader = uploader
+	if currentShopifyContent != nil && d.localDraftPolicy == nil && !d.shopifyMediaTrialEnabled() {
+		reuse := &listingapp.ShopifyReuseService{Authorization: auth, Items: collections, Index: official, Upload: uploader, Products: shopifyProducts}
+		app.ShopifyReuse = reuse
+		if d.walmartReuseDrafts {
+			drafts, err := copydraftstore.NewCopyDraftRepository(ctx, productDB)
+			if err != nil {
+				return empty, err
+			}
+			history, ok := records.(listingapp.WalmartRuleHistoryReader)
+			if !ok {
+				return empty, preparation.ErrUnavailable
+			}
+			saved := &listingapp.WalmartSavedDrafts{Reuse: reuse, Stores: walmartStores, Drafts: drafts}
+			review := &listingapp.WalmartCopyReview{Drafts: saved, Rules: listingapp.RetainedWalmartRules{Store: walmartStores, Records: history}, Assets: assets}
+			saved.Review = review
+			app.WalmartDrafts, app.WalmartCopyReview = saved, review
+		}
+	}
 	app.SheinPublication, err = listingapp.NewSheinPublicationService(listingapp.SheinPublicationDependencies{Sources: sources, Records: records, Authorization: auth, ExecutionAuthorization: executionAuth, Receipts: official, Intents: official, Kernel: kernel, Attempts: effects, Stores: listingapp.OfficialSheinPublicationStore{Access: access}})
 	if err != nil {
 		return empty, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/copydraft"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
@@ -20,6 +21,26 @@ import (
 )
 
 type Application struct {
+	WalmartRuleCapture interface {
+		RuleCaptureEnabled() bool
+		RuleCatalog(context.Context, string, string) (WalmartCopyRuleCatalog, error)
+		CaptureRule(context.Context, string, string, string, copydraft.RuleCaptureInput) (copydraft.RuleCaptureState, error)
+		RuleCaptureCommand(context.Context, string, string, string) (copydraft.RuleCaptureState, error)
+	}
+	WalmartCopyReview interface {
+		Options(context.Context, string, string) (WalmartReviewOptions, error)
+		Requirements(context.Context, string, string, string) (WalmartReviewRequirements, error)
+		Prepare(context.Context, string, string, copydraft.ReviewInput) (WalmartReviewPreview, error)
+		Confirm(context.Context, string, string, string, copydraft.ReviewConfirm) (TargetCopyDraftView, error)
+	}
+	WalmartDrafts interface {
+		Read(context.Context, string, string, string) (TargetCopyDraftView, error)
+		Save(context.Context, string, string, string, copydraft.SaveInput) (TargetCopyDraftView, error)
+	}
+	ShopifyReuse interface {
+		History(context.Context, string, string) (ShopifyDraftHistory, error)
+		Preview(context.Context, string, string) (WalmartTextPreview, error)
+	}
 	MatchesUploadedOriginal func(context.Context, string, string) bool
 	ShopifyChannel          *ShopifyChannelPublicationService
 	Amazon                  *AmazonListingService

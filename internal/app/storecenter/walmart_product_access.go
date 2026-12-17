@@ -144,6 +144,19 @@ func (a *OfficialProductAccess) ReadSavedWalmartFeedBinding(ctx context.Context,
 	return binding, nil
 }
 
+// WalmartFullSpecVersion returns the configured version without acquiring a
+// rule token or issuing a provider request.
+func (a *OfficialProductAccess) WalmartFullSpecVersion() string {
+	if a == nil || !a.applications.WalmartConfigured() {
+		return ""
+	}
+	p, ok := a.applications.walmartProvider.(interface{ SpecVersion(string) string })
+	if !ok {
+		return ""
+	}
+	return p.SpecVersion(marketplace.FullFeed)
+}
+
 func walmartMerchantBinding(m storecenter.ProductExecutionMaterial, g storecenter.WalmartGrant) MerchantBinding {
 	return MerchantBinding{Platform: storecenter.PlatformWalmart, Site: "walmart-us", OrganizationID: g.OrganizationID, StoreID: g.StoreID, StoreVersion: m.StoreVersion, ConnectionRevision: m.Connection.Version, ApplicationRevision: g.AppRevision, ApplicationID: g.AppID, SupplierIdentityHash: g.MerchantIdentityHash, ServiceExpiresAt: m.ServiceExpiresAt.UTC(), CredentialExpiresAt: g.AccessExpiresAt.UTC(), ScopesHash: g.ScopesHash, Walmart: storecenter.WalmartMerchantBinding{Market: "US", Environment: g.Environment, GrantID: g.ID, Generation: g.Generation, GrantVersion: g.Version}}
 }
