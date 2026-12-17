@@ -37,6 +37,16 @@ type PlatformOpenAITextProbeTarget struct {
 	Price               aicapability.OpenAITextProbePrice `json:"price"`
 }
 
+func openAIProbeQuoteExpiry(grant, configuredPrice, reviewedPrice time.Time) time.Time {
+	cutoff := grant
+	for _, expires := range []time.Time{configuredPrice, reviewedPrice} {
+		if expires.Before(cutoff) {
+			cutoff = expires
+		}
+	}
+	return cutoff
+}
+
 func (g PlatformOpenAITextProbeGrant) Policy() aicapability.OpenAITextProbeBudgetPolicy {
 	raw, err := json.Marshal(g)
 	if err != nil {
@@ -329,6 +339,12 @@ func (s *PlatformChannels) VerifyOpenAITextProbe(ctx context.Context, op Platfor
 	if !ok || w.Digest() != c.WireSHA {
 		return out, d.ErrInvalid
 	}
+	reviewedPrice, proven := p.Grant.Bounds.ReviewedRate(c.Model, c.Price.ServiceTier, w.Digest(), c.BoundsProofVersion,
+		int64(c.MaximumInputTokens), int64(c.MaximumOutputTokens))
+	if !proven || !c.Price.MatchesReviewed(reviewedPrice) {
+		return out, d.ErrConflict
+	}
+	quoteExpires := openAIProbeQuoteExpiry(p.Grant.ValidUntil, c.Price.ValidUntil, reviewedPrice.ValidUntil)
 	sameTarget := func(active context.Context) bool {
 		fresh, err := s.currentOpenAIProbeTarget(active, op, t, authorize)
 		if err != nil {
@@ -376,7 +392,7 @@ func (s *PlatformChannels) VerifyOpenAITextProbe(ctx context.Context, op Platfor
 	if sameTarget(ctx) {
 		secret, err := p.Secrets.Resolve(ctx, credential.PlatformOwner, connection, t.meta.Reference)
 		if err == nil && secret.Metadata == t.meta && secret.APIKey != "" {
-			observation = governed.SendOpenAITextProbe(ctx, w, fact.InvocationID, secret.APIKey, sameTarget, p.Transport)
+			observation = governed.SendOpenAITextProbe(ctx, w, fact.InvocationID, secret.APIKey, quoteExpires, sameTarget, p.Transport)
 		}
 	}
 	// An authorized send belongs to the original payer even if the browser

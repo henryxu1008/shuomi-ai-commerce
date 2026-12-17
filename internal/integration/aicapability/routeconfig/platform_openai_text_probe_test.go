@@ -36,3 +36,16 @@ func TestOpenAIProbeGrantCannotSelfCertifyInput(t *testing.T) {
 		require.False(t, parsed.Validate())
 	}
 }
+
+func TestOpenAIProbeQuoteExpiryUsesEarliestApproval(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	early, later, last := now.Add(time.Hour), now.Add(2*time.Hour), now.Add(3*time.Hour)
+	for _, tt := range [][3]time.Time{
+		{early, later, last},
+		{last, early, later},
+		{later, last, early},
+		{early, early, early},
+	} {
+		require.Equal(t, early, openAIProbeQuoteExpiry(tt[0], tt[1], tt[2]))
+	}
+}

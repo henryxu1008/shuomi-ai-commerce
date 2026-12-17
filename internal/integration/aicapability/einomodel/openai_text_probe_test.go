@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -71,10 +72,10 @@ func TestOpenAITextProbeNoRetryAndSettledEvidence(t *testing.T) {
 				return &http.Response{StatusCode: tc.code, Header: http.Header{"X-Request-Id": {"private-fixture-id"}, "Location": {"https://never-follow.invalid"}},
 					Body: io.NopCloser(strings.NewReader(tc.data))}, nil
 			})
-			obs := SendOpenAITextProbe(t.Context(), w, id, "synthetic-only", func(context.Context) bool { return false }, transport)
+			obs := SendOpenAITextProbe(t.Context(), w, id, "synthetic-only", time.Now().Add(time.Hour), func(context.Context) bool { return false }, transport)
 			require.False(t, obs.Sent)
 			require.Zero(t, calls)
-			obs = SendOpenAITextProbe(t.Context(), w, id, "synthetic-only", func(context.Context) bool { return true }, transport)
+			obs = SendOpenAITextProbe(t.Context(), w, id, "synthetic-only", time.Now().Add(time.Hour), func(context.Context) bool { return true }, transport)
 			require.True(t, obs.Sent)
 			require.Equal(t, tc.reason, obs.Status)
 			require.Equal(t, tc.usage, obs.Usage.Known)
@@ -85,5 +86,46 @@ func TestOpenAITextProbeNoRetryAndSettledEvidence(t *testing.T) {
 				require.NotContains(t, obs.RequestHash, "private-fixture-id")
 			}
 		})
+	}
+}
+
+func TestOpenAITextProbeContextUsesFirstDeadline(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		label               string
+		parent, quote, want time.Duration
+	}{
+		{"quote", 20 * time.Second, 3 * time.Second, 3 * time.Second},
+		{"parent", 2 * time.Second, 20 * time.Second, 2 * time.Second},
+		{"adapter timeout", 20 * time.Second, 20 * time.Second, 8 * time.Second},
+		{"same cutoff", 8 * time.Second, 8 * time.Second, 8 * time.Second},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			parent, endParent := context.WithDeadline(t.Context(), now.Add(tc.parent))
+			defer endParent()
+			ctx, end := openAITextProbeContext(parent, now, now.Add(tc.quote))
+			defer end()
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			require.Equal(t, now.Add(tc.want), deadline)
+		})
+	}
+}
+
+func TestOpenAITextProbeExpiredQuoteIsNotSent(t *testing.T) {
+	w, ok := NewOpenAITextProbeWire("synthetic-exact-version", 32)
+	require.True(t, ok)
+	id := aicapability.OpenAITextProbeInvocationID("expired-local-test")
+	for _, quoteExpires := range []time.Time{time.Now().Add(-time.Hour), {}} {
+		got := SendOpenAITextProbe(t.Context(), w, id, "synthetic-only", quoteExpires, func(context.Context) bool {
+			t.Fatal("expired quote must not enter the send gate")
+			return false
+		}, openAIProbeTransport(func(*http.Request) (*http.Response, error) {
+			t.Fatal("expired quote must not invoke RoundTrip")
+			return nil, nil
+		}))
+		require.False(t, got.Sent)
+		require.Empty(t, got.Status)
+		require.False(t, got.Usage.Known)
 	}
 }

@@ -51,15 +51,23 @@ type OpenAITextProbeObservation struct {
 	Usage       ObservedUsage
 }
 
+func openAITextProbeContext(ctx context.Context, now, quoteExpires time.Time) (context.Context, context.CancelFunc) {
+	deadline := now.Add(8 * time.Second)
+	if quoteExpires.Before(deadline) {
+		deadline = quoteExpires
+	}
+	return context.WithDeadline(ctx, deadline) // A shorter parent deadline still wins.
+}
+
 // SendOpenAITextProbe sends one already-frozen SDK wire body. Outbound
 // RoundTrip is deliberately single, with no SDK automatic retry or redirect.
 // Its normal transport does public TLS DNS and host verification. The test
 // composition may provide a local synthetic round tripper instead.
-func SendOpenAITextProbe(ctx context.Context, w OpenAITextProbeWire, id, key string, gate func(context.Context) bool, transport http.RoundTripper) OpenAITextProbeObservation {
+func SendOpenAITextProbe(ctx context.Context, w OpenAITextProbeWire, id, key string, quoteExpires time.Time, gate func(context.Context) bool, transport http.RoundTripper) OpenAITextProbeObservation {
 	if ctx == nil || w.digest == "" || key == "" || transport == nil || gate == nil || !aicapability.IsScopedCommandID("oaip-", id) {
 		return OpenAITextProbeObservation{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	ctx, cancel := openAITextProbeContext(ctx, time.Now(), quoteExpires)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, credential.OfficialOpenAIBaseURL+"/responses", bytes.NewReader(w.body))
 	if err != nil {
@@ -70,7 +78,7 @@ func SendOpenAITextProbe(ctx context.Context, w OpenAITextProbeWire, id, key str
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("X-Client-Request-Id", id)
-	if !gate(ctx) || ctx.Err() != nil {
+	if ctx.Err() != nil || !gate(ctx) || ctx.Err() != nil {
 		return OpenAITextProbeObservation{}
 	}
 	out := OpenAITextProbeObservation{Sent: true, Status: "probe_unknown"}
