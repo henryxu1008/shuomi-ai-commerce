@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -45,4 +46,38 @@ func TestChatGalleryRecoveryRequiresEveryCurrentWritePermissionAndExactMember(t 
 			require.ErrorIs(t, err, asset.ErrGalleryNotFound)
 		})
 	}
+}
+
+type galleryRecoveryReadProof struct {
+	asset.GalleryProofs
+	err error
+	got []asset.GallerySource
+}
+
+func (p *galleryRecoveryReadProof) AuthorizeGalleryRecovery(_ context.Context, source asset.GallerySource) error {
+	p.got = append(p.got, source)
+	return p.err
+}
+func TestGalleryReadableReceiptProjectsOnlyAuthorizedOriginalPending(t *testing.T) {
+	proof := &galleryRecoveryReadProof{}
+	svc := &asset.GalleryDelivery{Proofs: proof}
+	record := asset.GalleryRecord{Source: asset.GallerySource{ProductKey: "old-original", Version: 2}, GalleryReceipt: asset.GalleryReceipt{ActionID: "original-action", State: asset.GalleryPending}}
+	wire := func() map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(chatGalleryReadableReceipt(t.Context(), svc, record))
+		require.NoError(t, err)
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(raw, &got))
+		require.Equal(t, record.ActionID, got["actionId"])
+		return got
+	}
+	require.Equal(t, true, wire()["recoveryAllowed"])
+	require.Equal(t, []asset.GallerySource{record.Source}, proof.got)
+	for _, err := range []error{asset.ErrGalleryNotFound, errors.New("authority unavailable")} {
+		proof.err = err
+		require.NotContains(t, wire(), "recoveryAllowed")
+	}
+	record.State = asset.GalleryReady
+	require.NotContains(t, wire(), "recoveryAllowed")
+	require.Len(t, proof.got, 3)
 }

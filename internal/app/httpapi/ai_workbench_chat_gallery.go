@@ -92,7 +92,7 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 		b, basisErr := svc.Basis(ctx, s)
 		overview := gin.H{}
 		if readErr == nil {
-			overview["receipt"] = g.GalleryReceipt
+			overview["receipt"] = chatGalleryReadableReceipt(ctx, svc, g)
 		}
 		// Turning off new writes preserves the receipt for already-saved packs
 		// without presenting a storyboard basis as the legacy review mode.
@@ -136,7 +136,7 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 			writeChatGalleryError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, g.GalleryReceipt)
+		c.JSON(http.StatusOK, chatGalleryReadableReceipt(ctx, svc, g))
 	case "chat-gallery-preview":
 		var in asset.GalleryPreviewRequest
 		if workbenchJSONLimit(c, &in, 16<<10) != nil {
@@ -227,6 +227,20 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 		c.Data(http.StatusOK, typ, raw)
 	default:
 		writeChatGalleryError(c, asset.ErrGalleryNotFound)
+	}
+}
+
+// RecoveryAllowed is read metadata about this exact pending action, never
+// a recorded grant or a substitute for Recover's fresh authorization.
+func chatGalleryReadableReceipt(ctx context.Context, svc *asset.GalleryDelivery, record asset.GalleryRecord) any {
+	type receiptWithRecovery struct {
+		asset.GalleryReceipt
+		RecoveryAllowed bool `json:"recoveryAllowed,omitempty"`
+	}
+	return receiptWithRecovery{
+		GalleryReceipt: record.GalleryReceipt,
+		RecoveryAllowed: record.State == asset.GalleryPending &&
+			svc.Proofs.AuthorizeGalleryRecovery(ctx, record.Source) == nil,
 	}
 }
 

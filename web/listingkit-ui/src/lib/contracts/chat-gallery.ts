@@ -57,6 +57,7 @@ export {galleryFilename};
 const manifestEntry = z.strictObject({slot:galleryRole,sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryFileLimit)});
 const galleryReceipt = z.strictObject({
   ...parent,actionId:z.uuid(),revision:z.number().int().positive(),state:z.enum(["pending","ready","quota_rejected","source_changed","closed"]),
+  recoveryAllowed:z.literal(true).optional(),
   renderer:z.enum(["shuomi-gallery-layout-en-v1","shuomi-gallery-layout-en-v2-outlined-callouts"]),fontDigest:galleryDigest,slots:reviewed,
   manifest:z.strictObject({sha256:galleryDigest,bytes:z.number().int().min(1).max(galleryZipLimit),
     entries:z.array(manifestEntry).length(5).refine(entries=>entries.every((entry,i)=>entry.slot===galleryRoles[i]))}),

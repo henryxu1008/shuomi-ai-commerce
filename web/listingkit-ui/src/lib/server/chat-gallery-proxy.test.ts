@@ -79,6 +79,19 @@ describe("Chat gallery proxy - scoped delivery only",()=>{
     }
     expect((await ret("shuomi-gallery-layout-en-v3-unknown")).status).toBe(502);
   });
+  it("keeps the outline review authority bound to the exact ready v1 archive",async()=>{
+    const roles=["main","scene","benefits","detail","specifications"];
+    const receipt={actionId:key,state:"ready",revision:1,basisDigest:h,fontDigest:h,renderer:"shuomi-gallery-layout-en-v1",
+      slots:roles.map(role=>({role,copy:{title:""},digest:h})),
+      manifest:{sha256:h,bytes:600,entries:roles.map(slot=>({slot,sha256:h,bytes:100}))}};
+    const basis={digest:"b".repeat(64),outlineReviewActionId:key,slots:roles.map(role=>({role,available:true,facts:null}))};
+    const ret=(b:object,r:object)=>buildWorkbenchBrowserResponse(new Response(JSON.stringify({basis:b,receipt:r}),
+      {headers:{"Content-Type":"application/json"}}),"ai-chat-gallery-overview");
+    expect((await ret(basis,receipt)).status).toBe(200);
+    expect((await ret({...basis,outlineReviewActionId:uuid("4")},receipt)).status).toBe(502);
+    expect((await ret(basis,{...receipt,state:"pending"})).status).toBe(502);
+    expect((await ret(basis,{...receipt,renderer:"shuomi-gallery-layout-en-v2-outlined-callouts"})).status).toBe(502);
+  });
   it("recovers only the existing action at the same key with no input replacement",async()=>{
     const original=await req(["actions",key,"recover"],"POST","",undefined,{"Idempotency-Key":key});
     expect(original).not.toBeInstanceOf(Response);
