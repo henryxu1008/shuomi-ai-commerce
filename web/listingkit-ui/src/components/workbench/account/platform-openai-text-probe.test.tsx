@@ -102,3 +102,11 @@ it("cannot reuse a wrong account or credential result and does not send when app
  await waitFor(()=>expect(screen.queryByRole("button",{name:"测试能否使用"})).not.toBeInTheDocument());
  expect(writes()).toHaveLength(0);
 });
+
+it("does not offer a paid test without a reviewed input bound",async()=>{
+ calls.request.mockResolvedValueOnce(reply(a,{status:"unavailable",reason:"unproven-input-bound"}));
+ mount();
+ expect(await screen.findByText("尚未确认该型号测试请求的最高输入用量，无法确定费用上限，未发送请求。")).toBeVisible();
+ expect(screen.queryByRole("button",{name:"测试能否使用"})).not.toBeInTheDocument();
+ expect(writes()).toHaveLength(0);
+});

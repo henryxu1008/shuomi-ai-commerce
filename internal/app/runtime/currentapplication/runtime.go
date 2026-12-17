@@ -1262,14 +1262,19 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				BailianResponsesRegistration:   channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),
 			}
 			if g := cfg.ModelRoutePricing.OpenAIPlatformTextProbe; g != nil {
-				if channelSecrets == nil || agentDB == nil {
+				if agentDB == nil || cfg.hasOpenAIPlatformTextProbe() && channelSecrets == nil {
 					return errors.New("platform OpenAI probe requires existing bounded secrets and filtered usage storage")
 				}
 				ledger, err := aistore.NewStartupInvocationRecorder(startupContext, agentDB)
 				if err != nil || !ledger.SharedPlatformDispatchPrepared(startupContext) {
 					return errors.New("platform OpenAI probe requires the independently prepared platform verification dispatch ledger")
 				}
-				platformChannels.OpenAITextProbe = &qualified.PlatformOpenAITextProbe{Grant: *g, Ledger: ledger, Secrets: channelSecrets, Transport: governed.NewRegisteredChannelTransport()}
+				probe := &qualified.PlatformOpenAITextProbe{Grant: *g, Ledger: ledger}
+				if cfg.hasOpenAIPlatformTextProbe() {
+					probe.Secrets = channelSecrets
+					probe.Transport = governed.NewRegisteredChannelTransport()
+				}
+				platformChannels.OpenAITextProbe = probe
 			}
 			if commercialOwnerDB != nil {
 				resources, err := resourceadapter.NewGormRepository(commercialOwnerDB, resourceadapter.TransactionConfig{})

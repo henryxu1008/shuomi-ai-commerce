@@ -18,11 +18,12 @@ import (
 )
 
 type PlatformOpenAITextProbeGrant struct {
-	Version        string                          `json:"version"`
-	ValidFrom      time.Time                       `json:"validFrom"`
-	ValidUntil     time.Time                       `json:"validUntil"`
-	LimitUSDMicros int64                           `json:"limitUsdMicros"`
-	Targets        []PlatformOpenAITextProbeTarget `json:"targets"`
+	Bounds         aicapability.OpenAITextProbeBounds `json:"-"`
+	Version        string                             `json:"version"`
+	ValidFrom      time.Time                          `json:"validFrom"`
+	ValidUntil     time.Time                          `json:"validUntil"`
+	LimitUSDMicros int64                              `json:"limitUsdMicros"`
+	Targets        []PlatformOpenAITextProbeTarget    `json:"targets"`
 }
 
 type PlatformOpenAITextProbeTarget struct {
@@ -42,11 +43,29 @@ func (g PlatformOpenAITextProbeGrant) Policy() aicapability.OpenAITextProbeBudge
 		return aicapability.OpenAITextProbeBudgetPolicy{}
 	}
 	sum := sha256.Sum256(raw)
-	return aicapability.OpenAITextProbeBudgetPolicy{GrantVersion: g.Version, GrantFingerprint: hex.EncodeToString(sum[:]),
+	return aicapability.OpenAITextProbeBudgetPolicy{Bounds: g.Bounds, GrantVersion: g.Version, GrantFingerprint: hex.EncodeToString(sum[:]),
 		ValidFrom: g.ValidFrom, ValidUntil: g.ValidUntil, LimitUSD: g.LimitUSDMicros}
 }
 
+// Validate is mandatory for any new offer or dispatch. A grant can select
+// a reviewed wire, but cannot define its own proof or token allowance.
 func (g PlatformOpenAITextProbeGrant) Validate() bool {
+	if !g.ValidForReceiptRead() {
+		return false
+	}
+	for _, x := range g.Targets {
+		wire, ok := governed.NewOpenAITextProbeWire(x.Model, x.MaximumOutputTokens)
+		if !ok || wire.Digest() != x.WireSHA ||
+			!g.Bounds.Covers(x.Model, x.Price.ServiceTier, wire.Digest(), x.BoundsProofVersion, int64(x.MaximumInputTokens), int64(x.MaximumOutputTokens)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Historical receipts remain readable even after the serializer changes or
+// a previously configured bound loses approval. This never authorizes a send.
+func (g PlatformOpenAITextProbeGrant) ValidForReceiptRead() bool {
 	if !g.Policy().Active(g.ValidFrom) || len(g.Targets) < 1 || len(g.Targets) > 32 {
 		return false
 	}
@@ -54,10 +73,9 @@ func (g PlatformOpenAITextProbeGrant) Validate() bool {
 	for _, x := range g.Targets {
 		key := [2]string{x.ConnectionID, x.Model}
 		price, ok := x.Price.Cost(int64(x.MaximumInputTokens), int64(x.MaximumOutputTokens))
-		wire, wireOK := governed.NewOpenAITextProbeWire(x.Model, x.MaximumOutputTokens)
 		if seen[key] || !credential.IsRegisteredConnection(x.ConnectionID) || !aicapability.ValidRegisteredPlatformTextModel(x.Model) ||
 			x.CredentialRevision <= 0 || !d.ValidFact(x.BoundsProofVersion, 128) ||
-			x.Price.Model != x.Model || !wireOK || x.WireSHA != wire.Digest() ||
+			x.Price.Model != x.Model || !aicapability.ValidOpenAITextProbeGrantFingerprint(x.WireSHA) ||
 			x.MaximumInputTokens <= 0 || x.MaximumOutputTokens < 16 || !ok || price <= 0 || price > g.LimitUSDMicros ||
 			g.ValidFrom.Before(x.Price.ValidFrom) || g.ValidUntil.After(x.Price.ValidUntil) {
 			return false
@@ -174,7 +192,7 @@ func (s *PlatformChannels) currentOpenAIProbeTarget(ctx context.Context, op Plat
 
 func (p *PlatformOpenAITextProbe) target(t openAITextTarget, now time.Time) (PlatformOpenAITextProbeTarget, bool) {
 	if p == nil || p.Ledger == nil || p.Secrets == nil || p.Transport == nil ||
-		!p.Grant.Policy().Active(now) || !t.meta.Enabled || !t.meta.KeyPresent {
+		!p.Grant.Validate() || !p.Grant.Policy().Active(now) || !t.meta.Enabled || !t.meta.KeyPresent {
 		return PlatformOpenAITextProbeTarget{}, false
 	}
 	for _, r := range p.Grant.Targets {
@@ -261,6 +279,8 @@ func (s *PlatformChannels) ViewOpenAITextProbe(ctx context.Context, op PlatformO
 		offer := p.offer(t, x, op)
 		out.Offer = &offer
 		out.Status = "ready"
+	} else if p != nil && p.Grant.ValidForReceiptRead() && !p.Grant.Validate() {
+		out.Reason = "unproven-input-bound"
 	} else {
 		out.Reason = "no-priced-approval"
 	}
@@ -304,7 +324,7 @@ func (s *PlatformChannels) VerifyOpenAITextProbe(ctx context.Context, op Platfor
 			return false
 		}
 		allowed, ready := p.target(fresh, time.Now())
-		return ready && allowed == c && p.offer(fresh, allowed, op).ID == in.OfferID
+		return s.OpenAITextProbe == p && ready && allowed == c && p.offer(fresh, allowed, op).ID == in.OfferID
 	}
 	offer := p.offer(t, c, op)
 	now := time.Now().UTC()

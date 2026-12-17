@@ -15,6 +15,8 @@ import (
 	"gorm.io/gorm"
 )
 
+// Stored facts also cover historical attempts. Check today's proof separately
+// under the payer lock for a new claim, never to recover an original receipt.
 func validOpenAITextProbeIdentity(f aicapability.InvocationRecord) bool {
 	p := f.PlatformVerification
 	if p == nil || p.OpenAI == nil {
@@ -180,7 +182,12 @@ func (r *GormInvocationRecorder) ClaimOpenAITextProbe(ctx context.Context, fact 
 			}
 			return err
 		}
-		if !policy.Active(now) || !fact.PlatformVerification.OpenAI.Price.Active(now) {
+		evidence := fact.PlatformVerification.OpenAI
+		if !policy.Bounds.Covers(fact.ModelID, evidence.Price.ServiceTier, fact.InputHash, evidence.BoundsProofVersion,
+			fact.MaximumPromptTokens, fact.MaximumCompletionTokens) {
+			return aicapability.ErrSharedPlatformSendStopped
+		}
+		if !policy.Active(now) || !evidence.Price.Active(now) {
 			return ErrOpenAITextProbeBudget
 		}
 		if err = openAITextProbeBudget(tx, fact, policy); err != nil {

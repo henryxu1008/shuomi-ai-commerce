@@ -12,6 +12,7 @@ import styles from "./model-route-pricing.module.css";
 type Props={scope:ModelRouteScope;member:string;connectionId:string;model:string;modelVersion:string;credentialRevision:string;canStart:boolean};
 const pendingSchema=z.strictObject({key:z.uuid(),input:platformOpenAIProbeInput});
 const explanations:Record<string,string>={
+ "unproven-input-bound":"尚未确认该型号测试请求的最高输入用量，无法确定费用上限，未发送请求。",
  "no-priced-approval":"当前型号尚未配置有效的测试额度与服务商参考费率。",
  "test-budget-exhausted":"测试额度已用完，未发送请求。",
  "prior-test-awaits-verification":"前一次平台测试仍待核实，未发送新请求。",

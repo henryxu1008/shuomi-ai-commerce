@@ -71,6 +71,7 @@ func OpenAITextProbeInvocationID(reference string) string {
 }
 
 type OpenAITextProbeBudgetPolicy struct {
+	Bounds           OpenAITextProbeBounds `json:"-"`
 	GrantVersion     string
 	GrantFingerprint string
 	ValidFrom        time.Time

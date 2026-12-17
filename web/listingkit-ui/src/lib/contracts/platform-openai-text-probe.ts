@@ -10,7 +10,7 @@ export const platformOpenAIProbeInput=z.strictObject({model,modelVersion:routeFa
 const platformOpenAIProbeStatus=z.enum(["ready","unavailable","checking","unknown","verified","failed"]);
 const platformOpenAIProbeResult=z.strictObject({
  connectionId:connection,model,modelVersion:routeFact,credentialRevision:version,status:platformOpenAIProbeStatus,
- reason:z.enum(["no-priced-approval","previous-evidence-expired","test-budget-exhausted","prior-test-awaits-verification",
+ reason:z.enum(["no-priced-approval","unproven-input-bound","previous-evidence-expired","test-budget-exhausted","prior-test-awaits-verification",
   "probe_authentication","probe_permission","probe_model_not_accessible","probe_rate_limit","probe_unknown",
   "probe_usage_unverified","probe_reply_unverified","probe_usage_bound_exceeded","rejected_before_dispatch"]).optional(),
  checkedAt:z.iso.datetime({offset:true}).optional(),

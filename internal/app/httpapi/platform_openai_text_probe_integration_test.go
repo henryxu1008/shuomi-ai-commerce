@@ -56,9 +56,9 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 		return result.Connection
 	}
 	first, second := create("First official account"), create("Second official account")
-	models := []string{"fixture-probe-output-A", "fixture-probe-missing-usage", "fixture-probe-other-account"}
-	conns := []credential.ManagedConnection{first, first, second}
-	versions := map[string]string{}
+	models := []string{"fixture-probe-output-A", "fixture-probe-missing-usage", "fixture-probe-other-account", "fixture-probe-output-A"}
+	conns := []credential.ManagedConnection{first, first, second, second}
+	versions := make([]string, len(models))
 	revs := map[string]string{}
 	now := time.Now().UTC()
 	g := qualified.PlatformOpenAITextProbeGrant{Version: "synthetic-platform-ceiling", ValidFrom: now.Add(-time.Hour), ValidUntil: now.Add(time.Hour), LimitUSDMicros: 600}
@@ -77,7 +77,7 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 		revs[c.ConnectionID] = record.ID
 		for _, saved := range record.Payload.PlatformChannel.TextModels {
 			if saved.Model == m {
-				versions[m] = saved.Version
+				versions[i] = saved.Version
 			}
 		}
 		wire, ok := governed.NewOpenAITextProbeWire(m, 32)
@@ -88,6 +88,10 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 				Source: "https://developers.openai.com/api/docs/pricing", ValidFrom: now.Add(-2 * time.Hour), ValidUntil: now.Add(2 * time.Hour),
 				InputUSDMicros: 1_000_000, OutputUSDMicros: 2_000_000}})
 	}
+	noProof := g
+	require.True(t, noProof.ValidForReceiptRead())
+	require.False(t, noProof.Validate())
+	g.Bounds = aicapability.SyntheticOpenAIProbeBounds(t)
 	require.True(t, g.Validate())
 	tampered := func(edit func(*qualified.PlatformOpenAITextProbeTarget)) qualified.PlatformOpenAITextProbeGrant {
 		bad := g
@@ -96,6 +100,21 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 		require.False(t, bad.Validate())
 		return bad
 	}
+	understated := tampered(func(x *qualified.PlatformOpenAITextProbeTarget) { x.MaximumInputTokens = 1 })
+	tampered(func(x *qualified.PlatformOpenAITextProbeTarget) { x.MaximumInputTokens = 63 })
+	tampered(func(x *qualified.PlatformOpenAITextProbeTarget) { x.MaximumInputTokens = 128 })
+	tampered(func(x *qualified.PlatformOpenAITextProbeTarget) {
+		x.MaximumOutputTokens = 16
+		w, _ := governed.NewOpenAITextProbeWire(x.Model, 16)
+		x.WireSHA = w.Digest()
+	})
+	tampered(func(x *qualified.PlatformOpenAITextProbeTarget) {
+		x.Model = "unapproved-model"
+		x.Price.Model = x.Model
+		w, _ := governed.NewOpenAITextProbeWire(x.Model, 32)
+		x.WireSHA = w.Digest()
+	})
+	tampered(func(x *qualified.PlatformOpenAITextProbeTarget) { x.BoundsProofVersion = "arbitrary-label" })
 	wrongPrice := tampered(func(x *qualified.PlatformOpenAITextProbeTarget) { x.Price.Model = models[1] })
 	tampered(func(x *qualified.PlatformOpenAITextProbeTarget) { x.Price.ServiceTier = "priority" })
 	tampered(func(x *qualified.PlatformOpenAITextProbeTarget) { x.Price.Version = "" })
@@ -203,7 +222,7 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 	}
 	start := func(i int, offer *qualified.PlatformOpenAITextProbeOffer, key string) *httptest.ResponseRecorder {
 		return handler(viewer, http.MethodPost, urlFor(conns[i].ConnectionID), key, map[string]any{
-			"model": models[i], "modelVersion": versions[models[i]], "credentialRevision": "1", "offerId": offer.ID, "expectedMemberId": member,
+			"model": models[i], "modelVersion": versions[i], "credentialRevision": "1", "offerId": offer.ID, "expectedMemberId": member,
 		})
 	}
 	a, b, c := read(0), read(1), read(2)
@@ -229,6 +248,13 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 		require.Equal(t, 403, start(0, a.Offer, uuid.NewString()).Code)
 	}
 	load.grants = []authidentity.OrganizationGrant{who}
+	for _, grant := range []qualified.PlatformOpenAITextProbeGrant{noProof, understated} {
+		f.platform.OpenAITextProbe.Grant = grant
+		view := read(0)
+		require.Nil(t, view.Offer)
+		require.Equal(t, "unproven-input-bound", view.Reason)
+		require.Equal(t, 409, start(0, a.Offer, uuid.NewString()).Code)
+	}
 	f.platform.OpenAITextProbe.Grant = wrongPrice
 	require.Equal(t, "no-priced-approval", read(0).Reason)
 	require.Equal(t, 409, start(0, a.Offer, uuid.NewString()).Code)
@@ -247,10 +273,32 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 	require.Equal(t, "checking", same.Status)
 	meta, err := f.channels.Metadata(ctx, credential.PlatformOwner, first.ConnectionID)
 	require.NoError(t, err)
-	ref := aicapability.OpenAITextProbeReference(first.ConnectionID, meta.Reference, meta.EndpointDigest, models[0], versions[models[0]])
+	ref := aicapability.OpenAITextProbeReference(first.ConnectionID, meta.Reference, meta.EndpointDigest, models[0], versions[0])
 	original, found, err := ledger.FindOpenAITextProbe(ctx, org, aicapability.OpenAITextProbeInvocationID(ref))
 	require.NoError(t, err)
 	require.True(t, found)
+	// Even an internally consistent lower charge with a live scope and matching
+	// grant fingerprint cannot get past the payer lock for an unclaimed target.
+	forged := original
+	forged.ModelID = models[1]
+	forged.MaximumPromptTokens = 1
+	forged.ConfigurationVersion = versions[1]
+	forged.InputHash = g.Targets[1].WireSHA
+	proof := *original.PlatformVerification
+	evidence := *proof.OpenAI
+	proof.Reference = aicapability.OpenAITextProbeReference(first.ConnectionID, meta.Reference, meta.EndpointDigest, forged.ModelID, forged.ConfigurationVersion)
+	forged.InvocationID = aicapability.OpenAITextProbeInvocationID(proof.Reference)
+	evidence.Price = g.Targets[1].Price
+	evidence.ModelRevision = forged.ConfigurationVersion
+	evidence.WireSHA = forged.InputHash
+	evidence.WorstCaseUSDMicros, _ = evidence.Price.Cost(forged.MaximumPromptTokens, forged.MaximumCompletionTokens)
+	proof.OpenAI = &evidence
+	forged.PlatformVerification = &proof
+	checked := false
+	admitted, err := ledger.ClaimOpenAITextProbe(ctx, forged, g.Policy(), func(context.Context) bool { checked = true; return true })
+	require.True(t, checked)
+	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped)
+	require.False(t, admitted)
 	policy := aicapability.SharedPlatformSendPolicy{Account: aicapability.OpenAITextProbeAccount, Window: time.Hour, ActualLimitMicropoints: 1000, MaxInFlight: 1}
 	claimed, err := ledger.ClaimSharedPlatformDispatch(ctx, original, policy, func(context.Context) (aicapability.SharedPlatformSendPolicy, error) {
 		t.Error("old platform account policy must never see an OpenAI fee fact")
@@ -269,6 +317,26 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 	require.Equal(t, passed, decode(start(0, a.Offer, key)))
 	require.EqualValues(t, 1, sends.Load())
 	require.EqualValues(t, 1, secretReads.Load())
+	// Lose the trusted proof after the payer claim and secret read. Even on the
+	// same model in a different authorized account, the final send must stop.
+	originalProbe := f.platform.OpenAITextProbe
+	revoked := *originalProbe
+	var revokedReads atomic.Int64
+	revoked.Secrets = countOpenAIProbeSecret{inner: f.channels, refs: &revokedReads, after: func() { revoked.Grant = noProof }}
+	revoked.Transport = platformProbeRoundTrip(func(*http.Request) (*http.Response, error) {
+		t.Fatal("stale proof reached transport")
+		return nil, nil
+	})
+	f.platform.OpenAITextProbe = &revoked
+	lastOffer := read(3).Offer
+	require.NotNil(t, lastOffer)
+	denied := decode(start(3, lastOffer, uuid.NewString()))
+	require.Equal(t, "failed", denied.Status)
+	require.Equal(t, "rejected_before_dispatch", denied.Reason)
+	require.EqualValues(t, 1, revokedReads.Load())
+	f.platform.OpenAITextProbe = originalProbe
+	require.Equal(t, denied, read(3))
+	require.EqualValues(t, 1, sends.Load())
 	// Extending a spent grant under the same designation cannot authorize another call.
 	raised := g
 	raised.LimitUSDMicros++
@@ -288,6 +356,14 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 	require.EqualValues(t, 2, secretReads.Load())
 	require.Equal(t, "prior-test-awaits-verification", decode(start(2, c.Offer, uuid.NewString())).Reason)
 	require.EqualValues(t, 2, sends.Load())
+	// The original UNKNOWN is still readable without a current proof, secrets or transport.
+	active := f.platform.OpenAITextProbe
+	f.platform.OpenAITextProbe = &qualified.PlatformOpenAITextProbe{Grant: noProof, Ledger: ledger}
+	require.Equal(t, x, read(1))
+	require.Equal(t, x, decode(start(1, b.Offer, uuid.NewString())))
+	require.EqualValues(t, 2, sends.Load())
+	require.EqualValues(t, 2, secretReads.Load())
+	f.platform.OpenAITextProbe = active
 	rotated, err := f.management.Publish(ctx, credential.PlatformOwner, "fixture-actor", first.ConnectionID, uuid.NewString(),
 		credential.ManagementInput{Action: "set-key", ExpectedRevision: first.Revision, APIKey: "synthetic-rotated-probe-key"})
 	require.NoError(t, err)
@@ -310,9 +386,10 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 		OfficialTariffJSON string
 	}
 	require.NoError(t, f.db.Table("ai_invocations").Where("provider_id=?", "openai").Order("started_at").Select("outcome,official_tariff_json").Scan(&rows).Error)
-	require.Len(t, rows, 2)
+	require.Len(t, rows, 3)
 	require.Equal(t, "succeeded", rows[0].Outcome)
-	require.Equal(t, "dispatched", rows[1].Outcome)
+	require.Equal(t, "failed", rows[1].Outcome)
+	require.Equal(t, "dispatched", rows[2].Outcome)
 	for _, row := range rows {
 		require.NotContains(t, row.OfficialTariffJSON, synthetic)
 		require.NotContains(t, row.OfficialTariffJSON, "Reply only")
@@ -323,9 +400,14 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 type countOpenAIProbeSecret struct {
 	inner credential.SecretReader
 	refs  *atomic.Int64
+	after func()
 }
 
 func (f countOpenAIProbeSecret) Resolve(ctx context.Context, org, id, reference string) (credential.Secret, error) {
 	f.refs.Add(1)
-	return f.inner.Resolve(ctx, org, id, reference)
+	secret, err := f.inner.Resolve(ctx, org, id, reference)
+	if err == nil && f.after != nil {
+		f.after()
+	}
+	return secret, err
 }

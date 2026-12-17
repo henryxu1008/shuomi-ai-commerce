@@ -79,7 +79,7 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			return nil, errors.New("StoreRoute purpose publication requires a managed platform and an admitted Workbench organization")
 		}
 	}
-	if g := m.OpenAIPlatformTextProbe; g != nil && (!g.Validate() || c.ProductAgent == nil ||
+	if g := m.OpenAIPlatformTextProbe; g != nil && (!g.ValidForReceiptRead() || c.ProductAgent == nil ||
 		!c.channelManagementEnabled() || !credential.ValidID(m.PlatformMaintainerOrganization) ||
 		m.PlatformMaintainerOrganization == credential.PlatformOwner || !credential.ValidID(c.Identity.ProjectID)) {
 		return nil, errors.New("platform OpenAI text probe requires its exact, bounded and separate deployment approval")

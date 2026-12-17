@@ -21,7 +21,7 @@ import (
 const (
 	GRSaiResponsesPolicy               = "grsai-responses-medium-v1"
 	OpenAIResponsesPolicy              = "openai-responses-medium-v1"
-	OpenAIRegisteredResponsesPolicy    = "openai-responses-standard-text-v1"
+	OpenAIRegisteredResponsesPolicy    = aicapability.OpenAIRegisteredResponsesPolicy
 	BailianResponsesPolicy             = aicapability.BailianMediumResponsesPolicy
 	BailianShortBusinessPolicy         = "bailian-responses-no-thinking-business-v1"
 	BailianShortTaskVerificationPolicy = "bailian-responses-no-thinking-verification-v1"
