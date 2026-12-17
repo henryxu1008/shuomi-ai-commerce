@@ -7,6 +7,14 @@ export const platformModelPricesPath = platformModelServicesPath + "?section=pri
 export const platformProductImagesPath = platformModelServicesPath + "?setup=product-images";
 export const platformMultimodalModelsPath = platformModelServicesPath + "?section=multimodal";
 export const platformSearchServicesPath = platformModelServicesPath + "?section=search";
+
+export function readPlatformModelSection(query: { section?: unknown; setup?: unknown }) {
+  if (query.setup === "product-images") return "images";
+  const section = query.section;
+  return section === "multimodal" || section === "search" || section === "prices" || section === "providers" ? section : "overview";
+}
+
+export type PlatformModelSection = ReturnType<typeof readPlatformModelSection>;
 const modelServiceCategories = ["text", "multimodal", "image-generation", "search"] as const;
 export type ModelServiceCategory = (typeof modelServiceCategories)[number];
 
