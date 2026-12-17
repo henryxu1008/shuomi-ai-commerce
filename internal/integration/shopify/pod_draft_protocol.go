@@ -1,8 +1,10 @@
 package shopify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"slices"
@@ -33,7 +35,7 @@ const podDraftReadQuery = `query ReadPODDraft($identifier: ProductIdentifierInpu
     metafield(namespace: $namespace, key: $key) { namespace key type value }
     media(first: 2) {
       pageInfo { hasNextPage }
-      nodes { id status mediaContentType }
+      nodes { id status mediaContentType ... on MediaImage { originalSource { url fileSize } } }
     }
   }
 }`
@@ -137,7 +139,7 @@ func (p podDraftProtocol) createDraft(ctx context.Context, b podDraftBinding, to
 			UserErrors *[]json.RawMessage `json:"userErrors"`
 		} `json:"productSet"`
 	}
-	if err := p.client.query(ctx, b.installation.Domain, token, podDraftCreateQuery, variables, &data); err != nil ||
+	if err := p.sendCreate(ctx, b.installation.Domain, token, variables, &data); err != nil ||
 		data.Result == nil || data.Result.UserErrors == nil || len(*data.Result.UserErrors) != 0 ||
 		data.Result.Product == nil || !validGID(data.Result.Product.ID, "Product") {
 		return "", ErrDraftOutcomeUnknown
@@ -145,9 +147,52 @@ func (p podDraftProtocol) createDraft(ctx context.Context, b podDraftBinding, to
 	return data.Result.Product.ID, nil
 }
 
+// sendCreate has no repeatable body, redirect, retry loop or idempotency
+// header. The offline injected RoundTripper is the boundary of this proof;
+// this does not claim every future intermediary can never replay a request.
+func (p podDraftProtocol) sendCreate(ctx context.Context, domain, token string, variables any, output any) error {
+	wire, err := json.Marshal(struct {
+		Query     string `json:"query"`
+		Variables any    `json:"variables"`
+	}{podDraftCreateQuery, variables})
+	if err != nil {
+		return ErrDraftOutcomeUnknown
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+domain+adminPath, bytes.NewReader(wire))
+	if err != nil {
+		return ErrDraftOutcomeUnknown
+	}
+	req.GetBody = nil
+	req.Header.Set("X-Shopify-Access-Token", token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := p.client.http.Do(req)
+	if err != nil {
+		return ErrDraftOutcomeUnknown
+	}
+	defer resp.Body.Close()
+	versions := resp.Header.Values("X-Shopify-API-Version")
+	if resp.StatusCode != http.StatusOK || len(versions) != 1 || versions[0] != podDraftAPIVersion {
+		return ErrDraftOutcomeUnknown
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAdminResponse+1))
+	var reply struct {
+		Data   json.RawMessage   `json:"data"`
+		Errors []json.RawMessage `json:"errors"`
+	}
+	if err != nil || len(raw) > maxAdminResponse || !decodeAdminJSON(raw, &reply) ||
+		len(reply.Errors) != 0 || len(reply.Data) == 0 || string(reply.Data) == "null" || !decodeAdminJSON(reply.Data, output) {
+		return ErrDraftOutcomeUnknown
+	}
+	return nil
+}
+
 // podDraftEvidence identifies the one READY media record. It does not assert
 // hosted byte equality, which this GraphQL response cannot prove.
-type podDraftEvidence struct{ productID, mediaID string }
+type podDraftEvidence struct {
+	productID, mediaID string
+	media              draftGalleryMedia
+}
 
 func (p podDraftProtocol) readOriginal(ctx context.Context, b podDraftBinding, token, expectedACK string) (podDraftEvidence, error) {
 	if expectedACK != "" && !validGID(expectedACK, "Product") {
@@ -182,11 +227,7 @@ func (p podDraftProtocol) readOriginal(ctx context.Context, b podDraftBinding, t
 			PageInfo *struct {
 				HasNextPage *bool `json:"hasNextPage"`
 			} `json:"pageInfo"`
-			Nodes []struct {
-				ID               string `json:"id"`
-				Status           string `json:"status"`
-				MediaContentType string `json:"mediaContentType"`
-			} `json:"nodes"`
+			Nodes []draftGalleryMedia `json:"nodes"`
 		} `json:"media"`
 	}
 	if !decodeAdminJSON(data.Product, &product) || !validGID(product.ID, "Product") ||
@@ -201,5 +242,18 @@ func (p podDraftProtocol) readOriginal(ctx context.Context, b podDraftBinding, t
 	if !validGID(m.ID, "MediaImage") || m.Status != "READY" || m.MediaContentType != "IMAGE" {
 		return podDraftEvidence{}, ErrDraftUnverified
 	}
-	return podDraftEvidence{product.ID, m.ID}, nil
+	return podDraftEvidence{product.ID, m.ID, m}, nil
+}
+
+// verifyOriginalMedia is distinct from metadata observation. Missing or
+// re-encoded originals hold; READY alone is not evidence of approved bytes.
+func (e podDraftEvidence) verifyOriginalMedia(ctx context.Context, offlineImages *http.Client, expected DraftMediaFingerprint) error {
+	if e.productID == "" || e.media.ID == "" || offlineImages == nil || expected.Size <= 0 || expected.Hash == ([32]byte{}) {
+		return ErrDraftUnverified
+	}
+	matched := matchDraftOriginal(expected, downloadDraftOriginals(ctx, boundedClient(offlineImages), []draftGalleryMedia{e.media}))
+	if matched.State != DraftMediaPresent || matched.MediaID != e.media.ID {
+		return ErrDraftUnverified
+	}
+	return nil
 }

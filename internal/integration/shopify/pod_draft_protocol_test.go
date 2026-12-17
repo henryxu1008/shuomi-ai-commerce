@@ -2,10 +2,12 @@ package shopify
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -63,6 +65,9 @@ func TestPODDraftProtocol(t *testing.T) {
 					}
 				case podDraftCreateQuery:
 					creates++
+					if r.GetBody != nil || r.Header.Get("Idempotency-Key") != "" || r.Header.Get("X-Idempotency-Key") != "" {
+						t.Fatal("create request has replay metadata")
+					}
 					if strings.Contains(wire.Query, "identifier") || len(wire.Variables) != 1 {
 						t.Fatal("not create-only")
 					}
@@ -125,5 +130,37 @@ func TestPODDraftProtocol(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPODDraftOriginalEvidence(t *testing.T) {
+	const body = "offline-immutable-approved-source"
+	const hosted = "https://" + draftOriginalHost + "/original.png"
+	e := podDraftEvidence{productID: "gid://shopify/Product/15", mediaID: "gid://shopify/MediaImage/16"}
+	e.media.ID = e.mediaID
+	e.media.Status = "READY"
+	e.media.MediaContentType = "IMAGE"
+	e.media.OriginalSource.URL = hosted
+	e.media.OriginalSource.FileSize = json.Number(strconv.Itoa(len(body)))
+	calls := 0
+	client := &http.Client{Transport: podTestTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Method != "GET" || r.URL.String() != hosted || r.Header.Get("X-Shopify-Access-Token") != "" || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected original image read")
+			return nil, ErrInvalidRequest
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), ContentLength: int64(len(body))}, nil
+	})}
+	proof := DraftMediaFingerprint{Size: int64(len(body)), Hash: sha256.Sum256([]byte(body))}
+	if err := e.verifyOriginalMedia(context.Background(), client, proof); err != nil {
+		t.Fatal(err)
+	}
+	proof.Hash = sha256.Sum256([]byte("different approved bytes"))
+	if err := e.verifyOriginalMedia(context.Background(), client, proof); !errors.Is(err, ErrDraftUnverified) {
+		t.Fatal("changed original was accepted")
+	}
+	e.media.OriginalSource.URL = ""
+	if err := e.verifyOriginalMedia(context.Background(), client, proof); !errors.Is(err, ErrDraftUnverified) || calls != 2 {
+		t.Fatal("READY without original should hold")
 	}
 }
