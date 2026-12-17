@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {EnterpriseModelEditor,ModelRoutePricingPage,OfficialPriceEditor,ModelRoutePricingEntry} from "./model-route-pricing";
 import {SearchServiceSettings} from "./search-service-settings";
+import {PlatformAcquisitionTitleApproval,PlatformStoreRouteChoiceApproval} from "./model-channel-configuration";
 import {withoutPublicationVersion} from "@/lib/contracts/model-route-pricing";
 const state=vi.hoisted(()=>({context:{permissions:["workbench.agent.configure"],roles:[],user:{id:"maintainer"},effectiveOrganization:{id:"org-a",name:"企业甲"},effectiveMemberId:"member-a",registerOrganizationSwitchGuard:()=>()=>{},isLoading:false,isSwitching:false,error:null as {status:number}|null,blockingError:null,selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"NEEDS_CONFIGURATION",retry:vi.fn<()=>Promise<object|null>>(async()=>({}))}}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>state.context}));
@@ -281,7 +282,55 @@ it("opens only credential management for its independent grant and drops the sec
  expect(screen.queryByLabelText("新的服务密钥")).not.toBeInTheDocument();expect(JSON.stringify({...sessionStorage})).not.toContain("synthetic-not-sent");
  expect(screen.getByText("无模型配置权限或当前企业不可用")).toBeVisible();
 });
-function mount(page=false,surface:"enterprise"|"platform"="enterprise",platformSection?:"prices"|"overview"|"chat-features"){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}>{page?<ModelRoutePricingPage expectedUserId="maintainer" surface={surface} platformSection={platformSection}/>:<EnterpriseModelEditor scope={scope}/>}</QueryClientProvider>)}
+function mount(page=false,surface:"enterprise"|"platform"="enterprise",platformSection?:"prices"|"overview"){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}>{page?<ModelRoutePricingPage expectedUserId="maintainer" surface={surface} platformSection={platformSection}/>:<EnterpriseModelEditor scope={scope}/>}</QueryClientProvider>)}
+it.each([true,false])("preserves both original business approvals on the platform overview (can publish: %s)",async canPublish=>{
+ state.context.permissions=["listingkit.platform_admin",...(canPublish?["listingkit.admin.write"]:[])];
+ const fetch=fixture(),fallback=fetch.getMockImplementation()!;
+ const store="/api/model-route-pricing/platform-store-route-choice",title="/api/model-route-pricing/platform-acquisition-title";
+ const titleApproval={enabled:true,organizationId:"org-a",priceVersion:"title-price",validUntil:"2027-01-01T00:00:00Z"};
+ const storeApproval={enabled:true,organizationId:"org-a",operation:"aiworkbench_store_route",capability:"decision",model:"decision-model",
+  region:"cn-beijing",adapter:"bailian-systemone",usageVersion:"bailian-systemone-input-v1",
+  connectionId:"uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",credentialVersion:"credential-reference",
+  account:"beijing-payer",endpointDigest:"a".repeat(64),priceId:"beijing-systemone",priceVersion:"price-v1",validUntil:"2027-01-01T00:00:00Z"};
+ fetch.mockImplementation(async (url,init={})=>{
+  if(url===store||url===title)return Response.json({organizationId:"org-a",revision:"NONE",
+   result:url===store?{enabled:false,validUntil:"0001-01-01T00:00:00Z"}:{enabled:false,organizationId:""},
+   target:{version:"b".repeat(64),approval:url===store?storeApproval:titleApproval}});
+  return fallback(url,init);
+ });
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ const page=(open=false)=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer"
+  surface="platform" platformSection="overview" openBusinessApprovals={open}/></QueryClientProvider>;
+ const view=render(page());
+ const opened=()=>within(screen.getByRole("region",{name:"业务用途授权"}));
+ expect(fetch.mock.calls.filter(([url])=>url===store||url===title)).toHaveLength(0);
+ expect(opened().queryByRole("heading",{name:"聊天中识别店铺"})).not.toBeInTheDocument();
+ if(canPublish)await userEvent.click(opened().getByRole("button",{name:"管理授权"}));
+ else{view.rerender(page(true));expect(opened().getByRole("heading",{name:"业务用途授权"})).toHaveFocus()}
+ expect(await opened().findByText("尚未允许识别店铺。")).toBeVisible();
+ expect(await opened().findByText("尚未开放生成英文标题。")).toBeVisible();
+ expect(fetch.mock.calls.filter(([url])=>url===store||url===title).map(([url])=>url).sort()).toEqual([store,title].sort());
+ if(canPublish){
+  expect(opened().getByRole("button",{name:"允许 Chat 识别店铺"})).toBeEnabled();
+  expect(opened().getByRole("button",{name:"发布标题批准"})).toBeEnabled();
+ }else{
+  expect(opened().queryByRole("button",{name:"允许 Chat 识别店铺"})).not.toBeInTheDocument();
+  expect(opened().queryByRole("button",{name:"发布标题批准"})).not.toBeInTheDocument();
+ }
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ fetch.mockClear();state.context.permissions=["workbench.agent.configure"];view.rerender(page(true));
+ expect(screen.queryByRole("region",{name:"业务用途授权"})).not.toBeInTheDocument();
+ expect(fetch.mock.calls.filter(([url])=>url===store||url===title)).toHaveLength(0);
+});
+
+// Exercise each unchanged approval contract and receipt independently.
+function mountApproval(kind:"store"|"title"){
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ const Approval=kind==="store"?PlatformStoreRouteChoiceApproval:PlatformAcquisitionTitleApproval;
+ return render(<QueryClientProvider client={client}><Approval scope={scope} member={state.context.effectiveMemberId}
+  organizationName={state.context.effectiveOrganization.name} canPublish={state.context.permissions.includes("listingkit.admin.write")} disabled={false}/></QueryClientProvider>);
+}
+
 function fixture(ready=false,publish?:(init:RequestInit)=>Promise<Response>){
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.startsWith("/api/model-route-pricing/search/"))return Response.json({code:"UNAVAILABLE"},{status:503});
@@ -309,7 +358,7 @@ it("keeps platform prices out of the enterprise page even for a dual-role accoun
  enterprise.unmount();
  fetch.mockClear();
  mount(true,"platform");
- expect(await screen.findByRole("heading",{name:"平台模型与服务"})).toBeVisible();
+ expect(await screen.findByRole("heading",{name:"平台设置"})).toBeVisible();
  expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();
  expect(screen.getByRole("button",{name:"文本模型",pressed:true})).toBeVisible();
  expect(screen.queryByRole("region",{name:"模型参考价"})).not.toBeInTheDocument();
@@ -466,7 +515,8 @@ it("navigates between independent platform model areas only with platform access
  const page=(section:"images"|"multimodal"|"overview"="images")=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection={section}/></QueryClientProvider>;
  const view=render(page());
  expect(await screen.findByRole("heading",{level:1,name:"生图与图片编辑"})).toBeVisible();
- expect(await screen.findByRole("button",{name:"填写 OpenAI 服务密钥"})).toBeVisible();
+ expect(await screen.findByRole("link",{name:"前往提供方管理账号"})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=providers");
+ expect(screen.queryByLabelText("服务密钥")).not.toBeInTheDocument();
  expect(screen.queryByRole("region",{name:"模型参考价"})).not.toBeInTheDocument();
  expect(screen.queryByLabelText("图片模型用途")).not.toBeInTheDocument();
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/platform-product-image-planning-default"))).toBe(false);
@@ -507,7 +557,7 @@ it("blocks the page on organization switch or missing configure permission",()=>
 it("opens platform search for a maintainer whose enterprise is outside the Chat allowlist",async()=>{
  state.context.permissions=["workbench.agent.configure","listingkit.platform_admin","listingkit.admin.write"];
  const fetch=fixture(),original=fetch.getMockImplementation()!;
- const owner={organizationId:"org-a",actorId:"maintainer",memberId:"member",requestKey:""};
+ const owner={organizationId:"org-a",actorId:"maintainer",memberId:state.context.effectiveMemberId,requestKey:""};
  fetch.mockImplementation(async(url,init)=>{
   if(url==="/api/model-route-pricing/search/platform"){
    return Response.json({...owner,canWrite:true,organizations:["org-b"],result:{
@@ -530,13 +580,13 @@ it("recovers an original search command only on the page for that scope",async()
  const fetch=fixture();
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  clients.push(client);
- const alternate="/workbench/account/organization/platform-models?section=search";
+ const alternate="/workbench/account/organization/platform-models?section=providers&providerStep=brave-search";
  const enterprise=render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure owned={false} platform={false} canWrite={false} otherSearchHref={alternate}/></QueryClientProvider>);
  expect(await screen.findByRole("link",{name:"前往核对原操作"})).toHaveAttribute("href",alternate);
  expect(screen.queryByRole("button",{name:"核对原操作"})).not.toBeInTheDocument();
  expect(fetch.mock.calls.every(([url])=>!url.includes("/search/platform"))).toBe(true);
  enterprise.unmount();
- render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure={false} owned={false} platform canWrite/></QueryClientProvider>);
+ render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure={false} owned={false} platform canWrite platformView="credential"/></QueryClientProvider>);
  await userEvent.click(await screen.findByRole("button",{name:"核对原操作"}));
  expect(fetch.mock.calls.some(([url,init])=>url.endsWith("/search/platform-key/receipts/"+key)&&init?.method!=="POST")).toBe(true);
  expect(fetch.mock.calls.some(([,request])=>request?.method==="POST")).toBe(false);
@@ -966,8 +1016,7 @@ it("publishes the confirmed Chat purpose as a platform administrator and recover
   return fallback(url,init);
  });
  const user=userEvent.setup();
- const first=mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ const first=mountApproval("store");
  await user.click(await screen.findByRole("button",{name:"允许 Chat 识别店铺"}));
  const dialog=await screen.findByRole("dialog",{name:"确认允许 Chat 识别店铺"});
  expect(within(dialog).getByText("企业甲")).toBeVisible();
@@ -978,8 +1027,7 @@ it("publishes the confirmed Chat purpose as a platform administrator and recover
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
 
  first.unmount();
- mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ mountApproval("store");
  await user.click(await screen.findByRole("button",{name:"查询本次发布结果"}));
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
  expect(screen.queryByText("发布回执")).not.toBeInTheDocument();
@@ -1017,14 +1065,12 @@ it("withdraws an existing Chat approval without a current target and recovers th
   return fallback(url,init);
  });
  const user=userEvent.setup();
- const reader=mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ const reader=mountApproval("store");
  await screen.findByText(/当前批准适用企业/);
  expect(screen.queryByRole("button",{name:"取消识别店铺许可"})).not.toBeInTheDocument();
  reader.unmount();
  state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];
- const admin=mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ const admin=mountApproval("store");
  await user.click(await screen.findByRole("button",{name:"取消识别店铺许可"}));
  const dialog=await screen.findByRole("dialog",{name:"确认取消识别店铺许可"});
  expect(within(dialog).getByText("expired-price")).toBeVisible();
@@ -1032,8 +1078,7 @@ it("withdraws an existing Chat approval without a current target and recovers th
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
  admin.unmount();
 
- mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ mountApproval("store");
  await user.click(await screen.findByRole("button",{name:"查询本次撤回结果"}));
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
  expect(screen.queryByText("撤回回执")).not.toBeInTheDocument();
@@ -1079,8 +1124,7 @@ it("keeps title approval recovery on its own key, then withdraws on the same pag
   return fallback(url,init);
  });
  const user=userEvent.setup();
- const first=mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ const first=mountApproval("title");
  await user.click(await screen.findByRole("button",{name:"发布标题批准"}));
  const dialog=await screen.findByRole("dialog",{name:"确认发布标题批准"});
  expect(within(dialog).getByText("title-price")).toBeVisible();
@@ -1089,8 +1133,7 @@ it("keeps title approval recovery on its own key, then withdraws on the same pag
  first.unmount();
 
  replacement=true;
- mount(true,"platform");
- await user.click(await screen.findByRole("button",{name:"Chat 专项能力开通"}));
+ mountApproval("title");
  await user.click(await screen.findByRole("button",{name:"查询本次标题批准结果"}));
  expect(await screen.findByText(/结果暂未确认/)).toBeVisible();
  expect(screen.queryByText("标题批准发布回执")).not.toBeInTheDocument();

@@ -2,10 +2,15 @@
 import {ImageReferenceEstimate} from "./image-reference-estimate";
 import {useEffect,useId,useRef,useState} from "react";
 import Link from "next/link";
+import {useSearchParams} from "next/navigation";
+import {ArrowLeft} from "lucide-react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {z} from "zod";
 import {automaticFXStatus} from "@/lib/contracts/model-route-pricing";
 import { SearchServiceSettings, useSearchSettingsAvailable, useSearchSettingsPending } from "./search-service-settings";
+import {platformProviderHref,providerWorkspaceLocationFromSearch,type ProviderWorkspaceLocation} from "@/lib/contracts/provider-workspace-navigation";
+import {PlatformSettingsOverview} from "./platform-settings-overview";
+import {PlatformBusinessApprovals} from "./platform-business-approvals";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
@@ -13,13 +18,13 @@ import {ConsolePage,ConsoleState} from "../console/console-page";
 import {useResourcePending} from "../resources/resource-pending";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {categorySelection,publishedModelManufacturers,canonicalPriceFacts,withoutPublicationVersion,officialRates,routeInput,priceInput,pricePreview,routeOptions,routeCurrent,routeHistory,routePreview,routeReceipt,modelLabels,modelChannelLabel,formatCurrencyMicros,parseCurrencyMicros,type RouteInput,type RouteRevision,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
-import {modelServicesHref,modelServicesPath,platformModelPricesPath,platformModelServicesPath,platformSearchServicesPath,type ModelServiceCategory,type ModelServicesNavigation} from "@/lib/contracts/model-services-navigation";
+import {modelServicesHref,modelServicesPath,platformModelPricesPath,platformModelServicesPath,platformSearchServicesPath,type ModelServiceCategory,type ModelServicesNavigation,type PlatformModelSection} from "@/lib/contracts/model-services-navigation";
 import styles from "./model-route-pricing.module.css";
 import {currentExchangeRate,pricePeriod} from "./model-price-period";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformAcquisitionTitleApproval,PlatformChannelConfiguration,PlatformStoreRouteChoiceApproval,type PlatformTextPriceTarget} from "./model-channel-configuration";
+import {EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration,UnavailablePlatformProvider,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 const defaults:RouteInput["selection"]={schemaVersion:1,unitVersion:"ai-micropoint-v1",defaultChannel:"openai-direct",text:{id:"openai-mini",version:"approved-default-v1"},image:{id:"openai-flare",version:"approved-default-v1"},multimodal:{id:"openai-mini",version:"approved-default-v1"}};
@@ -73,35 +78,38 @@ function settingsPermissions(permissions: string[]) {
 }
 
 type ModelSettingsSurface = "enterprise" | "platform";
-type PlatformModelSection = "overview" | "chat-features" | "images" | "multimodal" | "search" | "prices" | "providers";
 type EnterpriseModelSection = "purposes" | "providers" | "provider-models" | "history" | "text" | "images" | "search";
 
-export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterprise",platformSection,enterpriseSection}:{expectedUserId:string;navigation?:ModelServicesNavigation;surface?:ModelSettingsSurface;platformSection?:PlatformModelSection;enterpriseSection?:EnterpriseModelSection}){
+export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterprise",platformSection,enterpriseSection,platformProvider,openBusinessApprovals=false}:{expectedUserId:string;navigation?:ModelServicesNavigation;surface?:ModelSettingsSurface;platformSection?:PlatformModelSection;enterpriseSection?:EnterpriseModelSection;platformProvider?:ProviderWorkspaceLocation;openBusinessApprovals?:boolean}){
  const context=useWorkbenchContext();
  const org=context.effectiveOrganization;
  const permissions=settingsPermissions(context.permissions);
  const platform=surface==="platform";
+ // History may restore an earlier server snapshot after an in-place account change.
+ const search=useSearchParams();
+ const currentProvider=platform&&platformSection==="providers"&&search?.get("section")==="providers"
+  ?providerWorkspaceLocationFromSearch(search):platformProvider;
  const enterpriseAllowed=permissions.configure||permissions.credentials||permissions.channels;
  const allowed=platform?permissions.platform:enterpriseAllowed;
  const transientError=context.error&&(context.error.status===0||context.error.status>=500);
  const confirmedScope=org&&context.user?.id===expectedUserId&&!context.blockingError&&!context.selectionRequired&&(!context.error||transientError);
  const destination=!platform&&navigation?.organizationId===org?.id?navigation:undefined;
- const title=platform?(platformSection==="providers"?"平台服务账号与模型":platformSection==="chat-features"?"Chat 专项能力开通":platformSection==="multimodal"?"看图分析":platformSection==="images"?"生图与图片编辑":platformSection==="prices"?"参考价格与汇率":platformSection==="search"?"联网搜索":"平台模型与服务"):enterpriseSection==="purposes"?"按业务选模型":enterpriseSection==="providers"?"自有服务账号":enterpriseSection==="provider-models"?"自有账号可用模型":enterpriseSection==="history"?"变更记录":enterpriseSection==="text"?"企业文本模型":enterpriseSection==="images"?"商品图片模型":enterpriseSection==="search"?"联网搜索":"企业模型与服务";
+ const title=platform?(platformSection==="providers"?"提供方模型":platformSection==="multimodal"?"看图分析":platformSection==="images"?"生图与图片编辑":platformSection==="prices"?"参考价格与汇率":platformSection==="search"?"联网搜索":"平台设置"):enterpriseSection==="purposes"?"按业务选模型":enterpriseSection==="providers"?"自有服务账号":enterpriseSection==="provider-models"?"自有账号可用模型":enterpriseSection==="history"?"变更记录":enterpriseSection==="text"?"企业文本模型":enterpriseSection==="images"?"商品图片模型":enterpriseSection==="search"?"联网搜索":"企业模型与服务";
  const enterpriseSearchAllowed=permissions.configure||permissions.credentials&&permissions.channels;
  const otherSearchHref=platform&&enterpriseSearchAllowed&&org?modelServicesHref("search",org.id):!platform&&permissions.platform?platformSearchServicesPath:undefined;
  return <ConsolePage className={styles.modelPage} title={title} description={platformSection==="providers"?"按平台渠道管理已登记的模型，检查连接与可用条件。":platform?"按渠道和型号维护参考价、核对用量，并指定可选用的企业。":enterpriseSection==="purposes"?"各项用途默认跟随企业设置。单独指定后，切换企业默认模型不会改变该项选择。":"查看当前企业使用的模型、搜索服务和自有渠道。"} breadcrumbs={[{label:"我的账户",href:"/workbench/account"},{label:"企业空间",href:"/workbench/account/organization"},{label:title}]}>
  {context.isLoading||context.isSwitching?<ConsoleState kind="loading" title="正在确认当前企业"/>
-  :confirmedScope&&allowed?<ModelSettings key={JSON.stringify([expectedUserId,org.id,context.effectiveMemberId,context.permissions,context.roles,surface,destination,platformSection,enterpriseSection])}
+  :confirmedScope&&allowed?<ModelSettings key={JSON.stringify([expectedUserId,org.id,context.effectiveMemberId,context.permissions,context.roles,surface,destination,platformSection,enterpriseSection,platformProvider,openBusinessApprovals])}
    scope={{userId:expectedUserId,organizationId:org.id}} name={org.name} configure={!platform&&permissions.configure} credentials={!platform&&permissions.credentials}
    channels={!platform&&permissions.channels} platform={platform} canMaintain={platform&&context.permissions.includes("listingkit.admin.write")}
-   canLinkToPlatform={!platform&&permissions.platform} navigation={destination} platformSection={platformSection} enterpriseSection={enterpriseSection} otherSearchHref={otherSearchHref}/>
+   canLinkToPlatform={!platform&&permissions.platform} navigation={destination} platformSection={platformSection} enterpriseSection={enterpriseSection} platformProvider={currentProvider} otherSearchHref={otherSearchHref} openBusinessApprovals={platform&&openBusinessApprovals}/>
   :<ConsoleState kind="error" title={platform?"无平台模型配置权限或当前企业不可用":"无模型配置权限或当前企业不可用"}>
    {confirmedScope&&!platform&&permissions.platform&&<Button asChild variant="outline"><Link href={platformModelServicesPath}>前往平台模型与服务</Link></Button>}
   </ConsoleState>}
  </ConsolePage>;
 }
 
-type ModelSettingsArea = "enterprise" | "platform-text" | "platform-images" | "platform-multimodal" | "platform-prices" | "platform-choice-approval" | "credentials" | "search";
+type ModelSettingsArea = "enterprise" | "platform-text" | "platform-images" | "platform-multimodal" | "platform-prices" | "credentials" | "search";
 type ModelDestination = { area: ModelSettingsArea; category?: ModelServiceCategory; model?: ModelOption };
 const settingsKey = (scope: ModelRouteScope) => ["model-services",scope] as const;
 
@@ -109,13 +117,13 @@ function usePublishedModels(scope:ModelRouteScope,enabled=true) {
  return useQuery({queryKey:[...settingsKey(scope),"current"],queryFn:({signal})=>modelRouteRequest(scope,"/enterprise",routeCurrent,{signal}),enabled,retry:false,gcTime:0,refetchOnWindowFocus:false});
 }
 
-function ModelSettings({ scope, name, configure, platform, credentials, channels, canMaintain, canLinkToPlatform, navigation, platformSection, enterpriseSection, otherSearchHref }: { scope: ModelRouteScope; name: string; configure: boolean; platform: boolean; credentials: boolean; channels:boolean; canMaintain: boolean; canLinkToPlatform:boolean; navigation?:ModelServicesNavigation; platformSection?:PlatformModelSection; enterpriseSection?:EnterpriseModelSection; otherSearchHref?:string }) {
+function ModelSettings({ scope, name, configure, platform, credentials, channels, canMaintain, canLinkToPlatform, navigation, platformSection, enterpriseSection, otherSearchHref,platformProvider,openBusinessApprovals }: { scope: ModelRouteScope; name: string; configure: boolean; platform: boolean; credentials: boolean; channels:boolean; canMaintain: boolean; canLinkToPlatform:boolean; navigation?:ModelServicesNavigation; platformSection?:PlatformModelSection; enterpriseSection?:EnterpriseModelSection; otherSearchHref?:string;platformProvider?:ProviderWorkspaceLocation;openBusinessApprovals:boolean }) {
  const context=useWorkbenchContext();
  const client=useQueryClient();
  const searchPending=useSearchSettingsPending(scope,context.effectiveMemberId??"");
- const searchAvailable=useSearchSettingsAvailable(scope,configure,credentials&&channels,platform);
+ const searchAvailable=useSearchSettingsAvailable(scope,configure,credentials&&channels,platform&&!platformSection);
  const [destination,setDestination]=useState<ModelDestination>(()=>({
-  area:platform?(platformSection==="images"?"platform-images":platformSection==="multimodal"?"platform-multimodal":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":platformSection==="chat-features"?"platform-choice-approval":"platform-text"):enterpriseSection==="search"||navigation?.category==="search"?"search":(enterpriseSection==="providers"&&(credentials||channels)||enterpriseSection==="provider-models"&&channels)?"credentials":configure?"enterprise":"credentials",
+  area:platform?(platformSection==="images"?"platform-images":platformSection==="multimodal"?"platform-multimodal":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":"platform-text"):enterpriseSection==="search"||navigation?.category==="search"?"search":(enterpriseSection==="providers"&&(credentials||channels)||enterpriseSection==="provider-models"&&channels)?"credentials":configure?"enterprise":"credentials",
   category:configure?(navigation?.category??(enterpriseSection==="text"?"text":enterpriseSection==="images"?"image-generation":undefined)):undefined,
  }));
  const [draft,setDraft]=useState<RouteInput|null>(null);
@@ -176,10 +184,16 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    { id: "platform-multimodal", label: "多模态理解", available: platform },
    { id: "platform-images", label: "生图与图片编辑", available: platform },
    { id: "platform-prices", label: "参考价格与汇率", available: platform },
-   { id: "platform-choice-approval", label: "Chat 专项能力开通", available: platform },
    { id: "search", label: "搜索服务", available: searchAvailable.data===true||!!searchPending.command||searchPending.error||navigation?.category==="search"||platform&&platformSection==="search" },
  ] as const;
  const availableAreas = areas.filter(item => item.available);
+ if(platform&&platformProvider?.step==="unavailable")return <UnavailablePlatformProvider/>;
+ if(platform&&platformProvider?.step==="brave-search")return <div className={styles.stack}>
+   <Button asChild variant="ghost"><Link href={platformProviderHref({step:"list"})} prefetch={false}><ArrowLeft aria-hidden size={16}/>返回提供方</Link></Button>
+   <h2>Brave Search</h2>
+   <SearchServiceSettings disabled={blocked} scope={scope} member={context.effectiveMemberId??""}
+     configure={false} owned={false} platform canWrite={canMaintain&&!blocked} platformView="credential"/>
+ </div>;
  if(enterpriseSection==="history"&&configure)return <EnterpriseHistory scope={scope} current={published.data?.revision?.id} unconfirmed={!!context.error}/>;
 
  return <div className={styles.stack}>
@@ -204,11 +218,17 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      {!platformSection&&!enterpriseSection&&availableAreas.length > 1 && <div className={styles.tabs} role="group" aria-label="配置区域">
        {availableAreas.map(item => <Button key={item.id} variant="ghost" aria-pressed={area === item.id} disabled={blocked} onClick={() => setDestination({area:item.id})}>{item.label}</Button>)}
      </div>}
-     {platform&&area!=="platform-choice-approval"&&<p className={styles.scope}>适用范围：平台共用</p>}
+     {platform&&<p className={styles.scope}>适用范围：平台共用</p>}
      {configure&&(enterpriseSection?<Button asChild variant="ghost"><Link href={modelServicesPath} prefetch={false}>返回使用概览</Link></Button>:<Button variant="ghost" onClick={returnToOverview}>返回使用概览</Button>)}
      {context.error&&!configure&&<Button variant="outline" disabled={checking} onClick={()=>void refresh()}>重新读取状态</Button>}
    </div>}
-   {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
+   {platform&&platformSection==="overview"&&<>
+    <PlatformSettingsOverview scope={scope} member={context.effectiveMemberId??""} disabled={blocked}/>
+    <PlatformBusinessApprovals
+     scope={scope} member={context.effectiveMemberId??""} organizationName={name}
+     canPublish={canMaintain} disabled={blocked} initialOpen={openBusinessApprovals}/>
+   </>}
+   {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings disabled={blocked} scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
      : area === "credentials" ? <ChannelCredentialsManager scope={scope} testMemberId={context.permissions.includes("workbench.ai.connection.test")?context.effectiveMemberId??undefined:undefined} focusModel={model} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)}
        canManageKeys={credentials} providerWorkspace={enterpriseSection==="provider-models"} manageChannelsMemberId={channels?context.effectiveMemberId??undefined:undefined}
        onSelectModel={configure&&published.data&&!published.isError?(connection,reference)=>{
@@ -226,13 +246,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
        : area==="platform-images"||area==="platform-multimodal"?<PlatformChannelConfiguration key={area} scope={scope} member={context.effectiveMemberId??""}
           imagePurpose={area==="platform-images"?"generation":"planning"} disabled={blocked} onSaved={()=>refresh(true)}
           onManageImagePrices={()=>openSettings({area:"platform-prices"})}/>
-       : area==="platform-choice-approval"?<>
-          <PlatformStoreRouteChoiceApproval scope={scope} member={context.effectiveMemberId??""}
-            organizationName={name} canPublish={canMaintain} disabled={blocked}/>
-          <PlatformAcquisitionTitleApproval scope={scope} member={context.effectiveMemberId??""}
-            organizationName={name} canPublish={canMaintain} disabled={blocked}/>
-         </>
-       : area==="platform-text"?<PlatformChannelConfiguration workspace key="platform-channels" initialTextView={platformSection==="providers"?"channels":"models"} scope={scope} member={context.effectiveMemberId??""}
+       : area==="platform-text"?<PlatformChannelConfiguration workspace key="platform-channels" initialTextView={platformSection==="providers"?"channels":"models"} providers={platformSection==="providers"}
+          selectedChannel={platformProvider?.step==="detail"?platformProvider.connectionId:undefined} scope={scope} member={context.effectiveMemberId??""}
           organizations={context.organizations} disabled={blocked} onSaved={()=>refresh(true)}
           renderTextPrice={(target,onSaved,onClose,channelName)=><OfficialPriceEditor channelName={channelName} key={target?`${target.platformConnectionId}:${target.model}`:"price-status"}
             scope={scope} target={target} canPublish={canMaintain}

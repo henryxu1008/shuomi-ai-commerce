@@ -1,6 +1,12 @@
 "use client";
 
 import {useEffect,useRef,useState,type ReactNode} from "react";
+import Link from "next/link";
+import {platformModelPricesPath,platformModelServicesPath} from "@/lib/contracts/model-services-navigation";
+import {platformProviderHref} from "@/lib/contracts/provider-workspace-navigation";
+import {grsaiChinaImageURL} from "@/lib/contracts/managed-model-channels";
+import {platformImageSettingsEntries,platformImageServiceLabel,platformProviderImageServices,type PlatformImageService} from "./platform-image-settings-entries";
+import {disabledSearch,usePlatformSearchCredential} from "./search-service-settings";
 import {Activity,Building2,ChevronDown,Coins,Search} from "lucide-react";
 import {useQuery} from "@tanstack/react-query";
 import {z} from "zod";
@@ -658,22 +664,38 @@ function EnterpriseAccessFields({current,available,organizations,canAdd,checked,
  </fieldset>;
 }
 
-export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved,imagePurpose,onManageImagePrices,renderTextPrice,disabled=false,initialTextView="models",workspace=false}:{
+export function UnavailablePlatformProvider() {
+ return <div className={styles.stack}>
+  <p role="status">该提供方账号不存在或无权查看。</p>
+  <Button asChild variant="ghost"><Link href={platformProviderHref({step:"list"})} prefetch={false}>返回提供方列表</Link></Button>
+ </div>;
+}
+
+export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved,imagePurpose,onManageImagePrices,renderTextPrice,disabled=false,initialTextView="models",workspace=false,providers=false,selectedChannel,imageAccount,imageService}:{
  scope:ModelRouteScope;member:string;organizations?:{id:string;name:string}[];onSaved:()=>Promise<unknown>;
  imagePurpose?:"generation"|"planning";onManageImagePrices?:()=>void;disabled?:boolean;initialTextView?:"models"|"channels";workspace?:boolean;
+ providers?:boolean;selectedChannel?:string;imageAccount?:string;imageService?:PlatformImageService;
  renderTextPrice?:(target:PlatformTextPriceTarget|null,onSaved:()=>Promise<void>,onClose:()=>void,channelName?:string)=>ReactNode;
 }) {
  const list=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),retry:false,gcTime:0});
  const price=useQuery({queryKey:["model-services",scope,"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!!list.data,retry:false,gcTime:0});
- const [imageProvider,setImageProvider]=useState<"openai"|"grsai">("openai");
+ const [imageProvider,setImageProvider]=useState<"openai"|"grsai">(imageService==="grsai"?"grsai":"openai");
+ const [serviceSetup,setServiceSetup]=useState<{id:string;service:PlatformImageService}>();
+ const searchKey=usePlatformSearchCredential(scope,member,providers&&!disabled);
+ const providerHref=platformProviderHref({step:"list"});
+ const braveHref=platformProviderHref({step:"brave-search"});
+ const allowAccountManagement=providers||!workspace&&!imagePurpose;
  const planningImages=imagePurpose==="planning";
  const grsaiImages=!planningImages&&imageProvider==="grsai";
  const imageProviderName=grsaiImages?"GRSai":"OpenAI";
  const imageChannelTitle=planningImages?"多图判断渠道":`${imageProviderName} 渠道`;
  const imageRoot=planningImages?"/platform-product-image-planning-default":grsaiImages?"/platform-product-image-grsai":"/platform-product-image-default";
  const imageDefault=useQuery({queryKey:["model-services",scope,imageRoot],queryFn:({signal})=>modelRouteRequest(scope,imageRoot,currentPlatformProductImageDefault,{signal}),enabled:!!list.data&&!!imagePurpose,retry:false,gcTime:0});
- const [imageEdit,setImageEdit]=useState<{operation:"publish"|"disable";revision:string;at:number}>();
- const [selected,setSelected]=useState<string>();
+ const [imageEdit,setImageEdit]=useState<
+  {operation:"publish";revision:string;at:number;connectionId:string;priceId:string}|
+  {operation:"disable";revision:string;at:number}
+ >();
+ const [selected,setSelected]=useState<string|undefined>(selectedChannel);
  const [editor,setEditor]=useState<ChannelEditor>();
  const [selectedAccess,setSelectedAccess]=useState<Set<string>>(new Set());
  const [modelSearch,setModelSearch]=useState("");
@@ -697,9 +719,21 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  function openDetail(channel:PlatformChannelRow,model:string) {
   setDetail({connectionId:channel.connection.connectionId,model});setAddingPrice(false);setTextView("models");focusHeading.current=true;
  }
- const command=useConfigurationCommand(scope,member,async(receiptPath)=>{
+ function selectChannel(connectionId:string) {
+  setSelected(connectionId);focusHeading.current=true;
+  // Reopening or refreshing must target this exact account, never a label or a secret.
+  if(providers&&window.location.pathname===platformModelServicesPath){
+   window.history.replaceState(null,"",platformProviderHref({step:"detail",connectionId}));
+  }
+ }
+ const command=useConfigurationCommand(scope,member,async(receiptPath,result)=>{
   setEditor(undefined);setImageEdit(undefined);
   const channels=await list.refetch();
+  if(providers&&receiptPath.startsWith("/platform-channels/create/receipts/")){
+   const saved=z.object({result:z.object({connection:z.object({connectionId:z.string()})})}).parse(result).result.connection.connectionId;
+   if(!channels.data?.channels.some(item=>item.connection.connectionId===saved))throw new Error("Cannot read saved provider");
+   selectChannel(saved);
+  }
   if(imagePurpose&&receiptPath.startsWith(imageRoot+"/receipts/")&&(await imageDefault.refetch()).error)throw new Error("Image default unavailable");
   await onSaved();
   if(channels.error)throw channels.error;
@@ -718,6 +752,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  async function refreshPrice(){await onSaved();closePrice()}
  if(list.isError) {
   if(list.error instanceof ModelRouteError&&[403,404].includes(list.error.status)){
+   if(providers&&selected!==undefined)return <UnavailablePlatformProvider/>;
    const message=list.error.status===403?`当前账号或企业无法管理${imagePurpose?title:"平台模型"}。`
     :`当前环境未开放${imagePurpose?title:"平台模型"}设置。`;
    return <Card className={styles.panel}><h2>{title}</h2><p role="alert">{message}</p></Card>;
@@ -727,6 +762,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    {renderTextPrice?.(null,refreshPrice,closePrice)}</>;
  }
  if(!list.data)return <Card className={styles.panel}><h2>{title}</h2><p role="status">正在读取平台渠道。</p></Card>;
+ if(providers&&selected!==undefined&&!row)return <UnavailablePlatformProvider/>;
  const root="/platform-channels";
  const connection=row?.connection;
  const id=connection?.connectionId;
@@ -735,6 +771,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    (editor==="link-price"||editor==="organizations")&&opened.priceRevision!==price.data?.revision?.id
  );
  function openEdit(action:Exclude<ChannelEditor,"create">,target:PlatformChannelRow,now:()=>number,model?:string) {
+  if((action==="rotate"||action==="disable")&&!allowAccountManagement)return;
   const connection=target.connection;
   setSelected(connection.connectionId);
   command.clearFeedback();
@@ -744,17 +781,17 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   setPriceUnavailable(false);
   setEditor(action);
  }
- function openCreate() {
-  command.clearFeedback();
-  setOpened(undefined);
-  setTemplate(grsaiImages?"platform-grsai-product-image-v1":"openai-mini-v1");
-  setEditor("create");
+ function openCreate(){
+  if(!allowAccountManagement)return;
+  command.clearFeedback();setOpened(undefined);setTemplate("openai-mini-v1");setEditor("create");
  }
  const grsai=connection?.registration?.template==="grsai-responses-v1";
  const officialText=connection?.registration?.template==="openai-responses-v1";
  const bailianText=connection?.registration?.template==="bailian-responses-v1";
  const fixedText=officialText||bailianText;
  const responsesText=grsai||fixedText;
+ const imageOnly=connection?.registration?.template==="platform-grsai-product-image-v1";
+ const imageServices=providers&&connection?platformProviderImageServices(connection):[];
  const textOrganizations=bailianText?list.data.bailianResponsesOrganizations??[]:officialText?list.data.openAIResponsesOrganizations??[]:list.data.grsaiOrganizations??list.data.organizations;
  const textModels=row?.publication?.textModels??[];
  const editingText=textModels.find(item=>item.model===opened?.model);
@@ -853,41 +890,52 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   (editor==="organizations"||editor==="link-price")&&(!detailModel||!textWrite);
  const imageConfig=imageDefault.data?.result;
  const imageRevision=imageDefault.data?.revision;
- const officialChannels=list.data.channels.filter(({connection})=>grsaiImages
-  ?connection.channel==="grsai-platform-product-image"&&connection.registration?.template==="platform-grsai-product-image-v1"
-  :connection.channel==="openai-direct"&&connection.registration?.template==="openai-mini-v1"||
-    planningImages&&(connection.channel==="grsai-responses"&&connection.registration?.template==="grsai-responses-v1"||
-     connection.channel==="bailian-responses"&&connection.registration?.template==="bailian-responses-v1"));
- const imageChannels=officialChannels.map(item=>item.connection).filter(channel=>channel.enabled&&channel.keyPresent);
- const imagePriceTime=imageEdit?.at??price.dataUpdatedAt;
- const imagePrices=(price.data?.revision?.payload.platformPrices?.prices??[]).filter(item=>
-  (planningImages
-   ?item.serviceType==="standard-sync"&&(
-     item.region==="cn-beijing"&&item.provider==="qwen"&&item.channel==="bailian-product-vision"&&item.model==="qwen3.8-flash"&&
-      item.currency==="CNY"&&item.usageVersion==="openai-text-v1"&&
-      imageChannels.some(channel=>channel.channel==="bailian-responses"&&channel.connectionId===item.platformConnectionId)||
-     item.region==="global"&&(
-     item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-5.4-mini-2026-03-17"&&
-      item.currency==="USD"&&item.usageVersion==="openai-text-v1"&&
-      (!item.platformConnectionId||imageChannels.some(channel=>channel.connectionId===item.platformConnectionId))||
-     item.provider==="grsai"&&item.channel==="grsai-gemini-product-vision"&&item.model==="gemini-3.8-flash"&&
-      item.currency==="CNY"&&item.usageVersion==="reference-text-totals-v1"&&
-      imageChannels.some(channel=>channel.channel==="grsai-responses"&&channel.connectionId===item.platformConnectionId)))
-   :grsaiImages
-   ?item.provider==="grsai"&&item.channel==="grsai-platform-product-image"&&item.model==="gpt-image-2.5-flare"&&
-    item.serviceType==="image-async"&&item.usageVersion==="grsai-images-count-v1"&&imageChannels.some(channel=>channel.connectionId===item.platformConnectionId)
-   :item.provider==="openai"&&item.channel==="openai-direct"&&item.model==="gpt-image-2.5-flare-2026-09-08"&&
-    item.serviceType==="image-sync"&&item.usageVersion==="reference-images-totals-v1"&&!!item.image?.referenceEstimate)&&
-  Date.parse(item.effectiveFrom)<=imagePriceTime&&imagePriceTime<Date.parse(item.effectiveUntil)
+ const {imageChannels,imagePrices,pricesFor:pricesForImageChannel}=platformImageSettingsEntries(
+  imageAccount?list.data.channels.filter(row=>row.connection.connectionId===imageAccount):list.data.channels,
+  publishedPrices,imageEdit?.at??price.dataUpdatedAt,planningImages?"planning":grsaiImages?"grsai":"openai",
  );
- const publishedImageModel=imageConfig?.enabled?imagePrices.find(item=>item.id===imageConfig.priceId)?.model:undefined;
- const canPublishImage=!price.isError&&!imageDefault.isError&&imageChannels.length>0&&imagePrices.length>0;
+ const publishedForAccount=imageConfig?.enabled&&(!imageAccount||imageConfig.connectionId===imageAccount)?imageConfig:undefined;
+ const publishedImageModel=publishedForAccount?pricesForImageChannel(publishedForAccount.connectionId).find(p=>p.id===publishedForAccount.priceId)?.model:undefined;
+ const canPublishImage=list.data.canWrite&&!price.isError&&!imageDefault.isError&&imagePrices.length>0;
+ const draftImage=imageEdit?.operation==="publish"?imageEdit:undefined;
+ const draftPrices=draftImage?pricesForImageChannel(draftImage.connectionId):[];
+ const draftPrice=draftPrices.find(p=>p.id===draftImage?.priceId);
+ const imageSubmitBlocked=blocked||!list.data.canWrite||imageDefault.isError||imageRevision!==imageEdit?.revision||
+  !!draftImage&&(!canPublishImage||!draftPrice);
+ function chooseImageChannel(connectionId:string,now:()=>number){
+  if(!imageRevision||imageEdit&&imageEdit.revision!==imageRevision)return;
+  const prices=pricesForImageChannel(connectionId);
+  const priceId=publishedForAccount?.connectionId===connectionId
+   ?prices.find(p=>p.id===publishedForAccount.priceId)?.id??""
+   :prices.length===1?prices[0].id:"";
+  setImageEdit({operation:"publish",revision:imageRevision,at:now(),connectionId,priceId});
+ }
+ function submitImage(form:HTMLFormElement,now:()=>number){
+  if(!imageEdit||imageSubmitBlocked)return;
+  const at=now();
+  if(draftPrice&&(at<Date.parse(draftPrice.effectiveFrom)||at>=Date.parse(draftPrice.effectiveUntil))){
+   setImageEdit({...imageEdit,at});
+   return;
+  }
+  const imageSelection=imageEdit.operation==="disable"?{enabled:false}:{
+   enabled:true,connectionId:imageEdit.connectionId,priceId:imageEdit.priceId,deadlineSeconds:Number(new FormData(form).get("timeout")),
+  };
+  void command.send(imageRoot+"/publish",imageRoot+"/receipts/",{expectedRevision:imageEdit.revision,default:imageSelection});
+ }
+ if(serviceSetup&&connection?.connectionId===serviceSetup.id&&imageServices.includes(serviceSetup.service)){
+  return <div className={styles.stack}>
+   <Button type="button" variant="ghost" onClick={()=>setServiceSetup(undefined)}>返回提供方账号</Button>
+   <PlatformChannelConfiguration key={serviceSetup.id+":"+serviceSetup.service} scope={scope} member={member}
+    imagePurpose={serviceSetup.service==="planning"?"planning":"generation"} imageAccount={serviceSetup.id} imageService={serviceSetup.service}
+    disabled={disabled} onSaved={onSaved}/>
+  </div>;
+ }
  return <><Card className={styles.panel}>
   <h2 ref={detailModel?undefined:focusTitle} tabIndex={-1}>{textView==="channels"&&!channelWorkspace?connection?.registration?.name??title:title}</h2>
   {!imageEdit&&!editor&&commandFeedback}
   {imagePurpose?<div className={styles.stack}>
    {planningImages&&<p>用于判断商品原图可覆盖哪些场景，以及哪些场景需要补图。</p>}
-   {!planningImages&&list.data.platformGRSaiImageRegistration&&<label className={styles.field}>供应商
+   {!planningImages&&!imageAccount&&(list.data.platformGRSaiImageRegistration||list.data.channels.some(({connection})=>platformProviderImageServices(connection).includes("grsai")))&&<label className={styles.field}>供应商
     <select value={imageProvider} disabled={blocked||!!editor||!!imageEdit}
      onChange={event=>setImageProvider(event.target.value==="grsai"?"grsai":"openai")}>
      <option value="openai">OpenAI</option><option value="grsai">GRSai</option>
@@ -895,19 +943,11 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    </label>}
    <section className={styles.editorRecord} aria-label={imageChannelTitle}>
     <h3>{imageChannelTitle}</h3>
-    <p>{planningImages
-     ?imageChannels.length>0?"已保存可用的多图判断渠道。":"请录入平台用于判断原图和缺图的服务密钥。"
-     :imageChannels.length>0?`已保存 ${imageProviderName} Key。`:`请录入平台用于商品生图的 ${imageProviderName} Key。`}</p>
-    {list.data.canWrite&&<div className={styles.actions}>
-     <Button variant={imageChannels.length>0?"outline":"default"} disabled={blocked} onClick={openCreate}>{planningImages?"填写服务密钥":`填写 ${imageProviderName} 服务密钥`}</Button>
-     {officialChannels.length>0&&<details className={styles.help}>
-      <summary>更换已有服务的密钥</summary>
-      <div className={styles.actions}>
-       {officialChannels.map(channel=><Button key={channel.connection.connectionId} variant="outline" disabled={blocked}
-        onClick={()=>openEdit("rotate",channel,Date.now)}>{channel.connection.registration?.name}</Button>)}
-      </div>
-     </details>}
-    </div>}
+    <p>{imageChannels.length?"已有保存密钥的候选渠道；仍需核对适用参考价和服务配置。":"没有已保存密钥的适用渠道。请到提供方添加账号。"}</p>
+    {grsaiImages&&<p>这里仅配置手动生图。专供自动补图的账号不能在此发布。</p>}
+    {!imageAccount&&<Button asChild variant="outline"><Link href={providerHref} prefetch={false}>前往提供方管理账号</Link></Button>}
+    {imageAccount&&imageConfig?.enabled&&!publishedForAccount&&<p>当前发布项使用另一账号。本次发布才会切换平台配置。</p>}
+    {imageAccount&&!price.isPending&&<Link href={platformModelPricesPath} prefetch={false}>维护适用参考价</Link>}
    </section>
    {!planningImages&&<section className={styles.editorRecord} aria-label="生图参考价">
     <h3>生图参考价</h3>
@@ -918,11 +958,12 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    <section className={styles.editorRecord} aria-label={planningImages?"默认多图判断模型":grsaiImages?"可选生图模型":"默认生图模型"}>
     <h3>{planningImages?"默认多图判断模型":grsaiImages?"可选生图模型":"默认生图模型"}</h3>
     {imageDefault.isError?<><p role="alert">暂时无法读取模型配置。</p><Button variant="outline" onClick={()=>void imageDefault.refetch()}>重新读取默认模型</Button></>
-     :<p>{imageDefault.isPending?"正在读取模型配置。":planningImages?(imageConfig?.enabled?"已发布，所有企业共用，按各企业实际用量扣点。":imagePrices.length?"尚未发布默认多图判断模型。":"请先在参考价格与汇率区发布适用的多图判断模型价目。"):imageConfig?.enabled?(grsaiImages?"已发布 GRSai 可选模型，生成费用由发起企业的 AI 点余额结算。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。"):grsaiImages?"尚未发布 GRSai 可选模型。":"尚未发布默认模型。"}</p>}
+     :publishedForAccount&&!publishedImageModel&&!price.isPending&&!price.isError?<p role="status">当前发布的渠道与参考价不再匹配，请重新选择。</p>
+     :<p>{imageDefault.isPending?"正在读取模型配置。":planningImages?(publishedForAccount?"已发布配置，实际使用仍以企业资格及账户状态为准。":imagePrices.length?"尚未发布默认多图判断模型。":"请先在参考价格与汇率区发布适用的多图判断模型价目。"):publishedForAccount?(grsaiImages?"已发布 GRSai 可选模型，生成费用由发起企业的 AI 点余额结算。":"已发布默认模型，生成费用由发起企业的 AI 点余额结算。"):grsaiImages?"尚未发布 GRSai 可选模型。":"尚未发布默认模型。"}</p>}
     {publishedImageModel&&<p>当前发布型号：{publishedImageModel}</p>}
     {list.data.canWrite&&imageRevision&&<div className={styles.actions}>
-     <Button disabled={blocked||!canPublishImage} onClick={()=>setImageEdit({operation:"publish",revision:imageRevision,at:Date.now()})}>{planningImages?"设置多图判断模型":"设置生图模型"}</Button>
-     {imageConfig?.enabled&&<Button variant="outline" disabled={blocked||imageDefault.isError} onClick={()=>setImageEdit({operation:"disable",revision:imageRevision,at:Date.now()})}>{grsaiImages?"撤下 GRSai 模型":"撤下默认模型"}</Button>}
+     <Button disabled={blocked||!canPublishImage} onClick={()=>chooseImageChannel(publishedForAccount?.connectionId??(imageChannels.length===1?imageChannels[0].connectionId:""),Date.now)}>{planningImages?"设置多图判断模型":"设置生图模型"}</Button>
+     {publishedForAccount&&<Button variant="outline" disabled={blocked||imageDefault.isError} onClick={()=>setImageEdit({operation:"disable",revision:imageRevision,at:Date.now()})}>{grsaiImages?"撤下 GRSai 模型":"撤下默认模型"}</Button>}
     </div>}
    </section>
   </div>:addingPrice&&target?null:textView==="models"?<>
@@ -1018,20 +1059,32 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    {channelWorkspace&&<div className={styles.prototypePlatformList}>
     {initialTextView==="models"&&<Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>}
     <strong>服务提供方</strong>
-    {list.data.canWrite&&<Button variant="outline" disabled={command.blocked} onClick={openCreate}>添加平台渠道</Button>}
+    {list.data.canWrite&&(allowAccountManagement?<Button variant="outline" disabled={blocked||!member} onClick={openCreate}>添加平台渠道</Button>:
+     <Button variant="outline" asChild><Link href={providerHref} prefetch={false}>到提供方管理账号</Link></Button>)}
     {list.data.channels.map(({connection:entry})=>
      <button type="button" className={styles.modelItem} key={entry.connectionId} aria-pressed={entry.connectionId===activeChannel}
-      onClick={()=>{command.clearFeedback();setSelected(entry.connectionId);focusHeading.current=true}}>
+      onClick={()=>{command.clearFeedback();selectChannel(entry.connectionId)}}>
       <strong>{channelLabel(entry)}</strong><small>{!entry.enabled?"已停用":entry.keyPresent?"密钥已保存":"尚未保存密钥"}</small>
      </button>)}
     {!list.data.channels.length&&<p role="status">暂无平台渠道。</p>}
+    {providers&&<section className={styles.history} aria-label="Brave Search">
+     <strong>Brave Search</strong>
+     <p>{searchKey.isPending?"正在读取搜索账号。":disabledSearch(searchKey.error)?"当前环境尚未开通联网搜索。":searchKey.isError?"暂时无法确认搜索账号。":searchKey.data?.result.enabled&&searchKey.data.result.keyPresent?"搜索密钥已保存，服务开放另行设置。":searchKey.data?.result.keyPresent?"搜索账号已停用。":"尚未保存搜索密钥。"}</p>
+     {!disabledSearch(searchKey.error)&&<Button asChild variant="outline"><Link href={braveHref} prefetch={false}>查看 Brave 搜索账号</Link></Button>}
+    </section>}
    </div>}
    {row&&connection&&id?<div className={channelWorkspace?styles.providerDetail:styles.stack}>
    {channelWorkspace&&<h3 ref={focusTitle} tabIndex={-1}>{channelLabel(connection)}</h3>}
-   <p>{bailianText?"阿里云百炼文本":officialText?"OpenAI 官方文本":grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {!connection.enabled?"已停用":connection.keyPresent?"密钥已保存":"尚未保存密钥"}</p>
-   <ProviderTools platform scope={scope} member={member} connection={connection} operations={list.data.providerOperations}
+   <p>{imageOnly?"GRSai 商品生图":bailianText?"阿里云百炼文本":officialText?"OpenAI 官方文本":grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {!connection.enabled?"已停用":connection.keyPresent?"密钥已保存":"尚未保存密钥"}</p>
+   {!imageOnly&&<ProviderTools platform scope={scope} member={member} connection={connection} operations={list.data.providerOperations}
     registered={listedTextModels(row).map(model=>model.model)} disabled={blocked}
-    onPick={textWrite&&responsesText&&textModels.length<(fixedText?1:32)?models=>{openTextModel(row,Date.now);setDrafts(models)}:undefined}/>
+    onPick={textWrite&&responsesText&&textModels.length<(fixedText?1:32)?models=>{openTextModel(row,Date.now);setDrafts(models)}:undefined}/>}
+   {imageServices.length>0&&<section className={styles.editorRecord} aria-label="图片服务">
+    <h4>图片服务</h4>
+    <p>{imageOnly?"可以核对手动生图设置。专供自动补图的账号不能用于手动生图。":"保存密钥不等于通过核验或开放。"}</p>
+    <div className={styles.actions}>{imageServices.map(service=><Button type="button" key={service} variant="outline"
+     disabled={blocked||!connection.enabled||!connection.keyPresent} onClick={()=>setServiceSetup({id,service})}>配置{platformImageServiceLabel[service]}</Button>)}</div>
+   </section>}
    {responsesText?<section aria-label="文本型号">
     {textModels.length===0&&<p>尚未添加文本型号。</p>}
     {textModels.map(item=><div className={styles.history} key={item.model}>
@@ -1043,19 +1096,21 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       key={id+":"+connection.revision} scope={scope} member={member} connectionId={id} revision={connection.revision}
       shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&connection.keyPresent&&!price.isError&&pricesFor(textPriceTarget(row,item.model),readTime).some(price=>price.id===item.priceId&&hasExchangeRate(price.currency,readTime))}/>}
     </div>)}
-   </section>:<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {organizationCount} 家企业开放</p>}
+   </section>:imageOnly?null:<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {organizationCount} 家企业开放</p>}
    <div className={styles.actions}>
     {!channelWorkspace&&<Button variant="outline" onClick={()=>setSelected(undefined)}>返回渠道列表</Button>}
     {list.data.canWrite&&<>
      {responsesText?<Button disabled={blocked||!connection.enabled||!connection.keyPresent||textModels.length>=(fixedText?1:32)} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>:
-      <Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
-     <Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"更换服务密钥":"重新填写密钥"}</Button>
-     {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}
+      !imageOnly&&<Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
+     {allowAccountManagement?<><Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"更换服务密钥":"重新填写密钥"}</Button>
+      {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}</>:
+      <Button asChild variant="outline"><Link href={platformProviderHref({step:"detail",connectionId:id})} prefetch={false}>管理此账号</Link></Button>}
     </>}
    </div>
   </div>:channelWorkspace?null:<>
     <Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>
-    {list.data.canWrite&&<Button disabled={command.blocked} onClick={openCreate}>添加平台渠道</Button>}
+    {list.data.canWrite&&(allowAccountManagement?<Button disabled={command.blocked||!member} onClick={openCreate}>添加平台渠道</Button>:
+     <Button asChild variant="outline"><Link href={providerHref} prefetch={false}>到提供方管理账号</Link></Button>)}
     {list.data.channels.length===0&&<p>暂无平台渠道。</p>}
     {list.data.channels.map(({connection,publication})=><div className={styles.history} key={connection.connectionId}>
      <Button variant="outline" onClick={()=>setSelected(connection.connectionId)}>{channelLabel(connection)}</Button>
@@ -1064,31 +1119,25 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   </>}
   </div>}
   {imageEdit&&<AccountDialog title={imageEdit.operation==="publish"?(planningImages?"设置多图判断模型":"设置商品生图模型"):grsaiImages?"撤下 GRSai 可选模型":"撤下商品生图默认模型"} onClose={()=>setImageEdit(undefined)}>
-   <form className={styles.form} onSubmit={event=>{
-    event.preventDefault();
-    if(blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&!canPublishImage)return;
-    const data=new FormData(event.currentTarget);
-    const imageSelection=imageEdit.operation==="disable"?{enabled:false}:{enabled:true,connectionId:String(data.get("connection")),priceId:String(data.get("price")),deadlineSeconds:Number(data.get("timeout"))};
-    void command.send(imageRoot+"/publish",imageRoot+"/receipts/",{expectedRevision:imageEdit.revision,default:imageSelection});
-   }}>
+   <form className={styles.form} onSubmit={event=>{event.preventDefault();submitImage(event.currentTarget,Date.now)}}>
     {imageEdit.operation==="publish"?<>
      <p>{planningImages?"所有有权操作商品的企业共用，按发起企业实际用量扣点。":"所有有效企业可使用该模型，确认生成后按所属企业的点数扣费。"}</p>
-     <label className={styles.field}>{planningImages?"平台多图判断渠道":grsaiImages?"平台 GRSai 图片渠道":"OpenAI 官方渠道"}<select name="connection" required defaultValue={imageConfig?.enabled?imageConfig.connectionId:imageChannels.length===1?imageChannels[0].connectionId:""}>
+     <label className={styles.field}>{planningImages?"平台多图判断渠道":grsaiImages?"平台 GRSai 图片渠道":"OpenAI 官方渠道"}<select name="connection" required value={imageEdit.connectionId} onChange={e=>chooseImageChannel(e.target.value,Date.now)}>
       <option value="">请选择渠道</option>{imageChannels.map(channel=><option key={channel.connectionId} value={channel.connectionId}>{channel.registration?.name}</option>)}
      </select></label>
-     <label className={styles.field}>适用参考价<select name="price" required defaultValue={imageConfig?.enabled?imageConfig.priceId:imagePrices.length===1?imagePrices[0].id:""}>
-      <option value="">请选择参考价</option>{imagePrices.map(row=><option key={row.id} value={row.id}>{row.id} · {row.currency}</option>)}
+     <label className={styles.field}>适用参考价<select name="price" required disabled={!draftPrices.length} value={draftPrice?.id??""} onChange={e=>setImageEdit({...imageEdit,priceId:e.target.value})}>
+      <option value="">请选择参考价</option>{draftPrices.map(row=><option key={row.id} value={row.id}>{row.id} · {row.currency}</option>)}
      </select></label>
-     <label className={styles.field}>{planningImages?"多图判断最长等待时间（秒）":"每张图最长等待时间（秒）"}<input type="number" name="timeout" required min="1" max={planningImages?120:300} defaultValue={imageConfig?.enabled?imageConfig.deadlineSeconds:planningImages?40:undefined}/></label>
+     <label className={styles.field}>{planningImages?"多图判断最长等待时间（秒）":"每张图最长等待时间（秒）"}<input type="number" name="timeout" required min="1" max={planningImages?120:300} defaultValue={publishedForAccount?.deadlineSeconds??(planningImages?40:undefined)}/></label>
      {imageChannels.length===0&&<p>请先保存可用的{imageChannelTitle}。</p>}
-     {imagePrices.length===0&&<p>请先在参考价格与汇率区发布该图片模型的参考价。</p>}
+     {imageEdit.connectionId&&!draftPrices.length&&<p role="status">此渠道没有适用的参考价，请切换渠道或维护参考价。</p>}
     </>:<p>撤下后，各企业将无法使用这个模型提交新任务，原任务仍可查看。</p>}
     {imageRevision!==imageEdit.revision&&<p role="status">配置已更新，请关闭后重新读取。</p>}
     {commandFeedback}
-    <Button disabled={blocked||imageRevision!==imageEdit.revision||imageEdit.operation==="publish"&&!canPublishImage} type="submit">{imageEdit.operation==="publish"?(grsaiImages?"发布 GRSai 可选模型":"发布默认模型"):"确认撤下"}</Button>
+    <Button disabled={imageSubmitBlocked} type="submit">{imageEdit.operation==="publish"?(grsaiImages?"发布 GRSai 可选模型":"发布默认模型"):"确认撤下"}</Button>
    </form>
   </AccountDialog>}
-  {editor==="text-model"&&!opened?.model&&row&&connection&&id?<AccountDialog title="添加文本型号" onClose={()=>setEditor(undefined)}>
+  {editor==="text-model"&&!opened?.model&&row&&connection&&id?<AccountDialog title="添加文本型号" onClose={()=>{setEditor(undefined);if(textView==="add")changeTextView("models")}}>
    {commandFeedback}
    {textView==="add"&&<ProviderTools platform scope={scope} member={member} connection={connection} operations={list.data.providerOperations}
     registered={textModels.map(model=>model.model)} disabled={blocked||drifted} onPick={models=>setDrafts(models)}/>}
@@ -1104,8 +1153,8 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       setEditor(undefined);setModelSearch("");openDetail(latest,added);
      }
     }}
-    close={()=>{setEditor(undefined);if(textView==="add")changeTextView("channels",id)}}/>
-  </AccountDialog>:editor&&<AccountDialog title={{create:imagePurpose?planningImages?"填写看图服务密钥":`填写 ${imageProviderName} 服务密钥`:"添加平台渠道",publish:"设置开放企业与价目",
+    close={()=>{setEditor(undefined);if(textView==="add")changeTextView("models")}}/>
+  </AccountDialog>:editor&&<AccountDialog title={{create:"添加平台渠道",publish:"设置开放企业与价目",
     "text-model":editingText?"设置文本型号":"添加文本型号","link-price":"关联参考价",organizations:"确认开放范围",rotate:"保存新密钥",disable:"停用平台渠道"}[editor]} onClose={()=>setEditor(undefined)}>
    <form className={styles.form} onSubmit={event=>{
     event.preventDefault();
@@ -1113,7 +1162,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     const form=event.currentTarget,data=new FormData(form);
     const keyInput=form.elements.namedItem("apiKey") as HTMLInputElement|null;
     const apiKey=keyInput?.value;
-    if(editor==="create")void command.send(root+"/create",root+"/create/receipts/",{name:String(data.get("name")).trim(),template,baseUrl:data.get("baseUrl")||undefined,apiKey});
+    if(editor==="create"){
+     if(!allowAccountManagement||template==="platform-grsai-product-image-v1"&&!list.data?.platformGRSaiImageRegistration)return;
+     void command.send(root+"/create",root+"/create/receipts/",{name:String(data.get("name")).trim(),template,baseUrl:data.get("baseUrl")||undefined,apiKey});
+    }
     else if(id&&connection&&row&&opened) {
      if(editor==="link-price"||editor==="organizations"||editor==="text-model"||editor==="publish") {
       const model=editor==="text-model"?textModelName.trim():editor==="publish"?openAIQueryModel:detailModel?.model;
@@ -1138,11 +1190,12 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     if(keyInput)keyInput.value="";
    }}>
     {editor==="create"&&<>
-     <label className={styles.field}>渠道名称<input name="name" required maxLength={128} defaultValue={imagePurpose==="generation"?"商品生图":undefined}/></label>
+     <label className={styles.field}>渠道名称<input name="name" required maxLength={128} placeholder={template==="platform-grsai-product-image-v1"?"GRSai 商品生图":undefined}/></label>
      {imagePurpose!=="generation"&&<label className={styles.field}>提供方<select value={template} onChange={event=>setTemplate(event.target.value)}>
       <option value="openai-mini-v1">OpenAI 官方</option>
       {!planningImages&&<option value="openai-compatible-mini-v1">OpenAI-compatible</option>}
-      {!planningImages&&list.data.openAIResponsesRegistration&&<option value="openai-responses-v1">OpenAI 官方文本（gpt-6.2-sol）</option>}
+      {list.data.openAIResponsesRegistration&&<option value="openai-responses-v1">OpenAI 官方文本（gpt-6.2-sol）</option>}
+      {providers&&list.data.platformGRSaiImageRegistration&&<option value="platform-grsai-product-image-v1">GRSai 商品生图（手动）</option>}
       {list.data.grsaiResponsesRegistration&&<option value="grsai-responses-v1">{planningImages?"GRSai":"GRSai 文本"}</option>}
       {list.data.bailianResponsesRegistration&&<option value="bailian-responses-v1">{planningImages?"阿里云百炼":"阿里云百炼文本（Qwen4-Max）"}</option>}
      </select></label>}
@@ -1150,7 +1203,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      {template==="bailian-responses-v1"?<label className={styles.field}>北京业务空间地址
       <input key={template} name="baseUrl" required type="url" placeholder="https://workspace.cn-beijing.maas.aliyuncs.com"/>
       <small>从百炼的「业务空间管理」复制 API Host，粘贴时加上 HTTPS 地址前缀。</small>
-     </label>:template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input key={template} name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 {template==="platform-grsai-product-image-v1"?"https://grsai.dakka.com.cn":template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1"}</p>}
+     </label>:template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input key={template} name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 {template==="platform-grsai-product-image-v1"?grsaiChinaImageURL:template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1"}</p>}
     </>}
     {(editor==="create"||editor==="rotate")&&<label className={styles.field}>服务密钥<input key={editor==="create"?template:editor} name="apiKey" required type="password" autoComplete="new-password" maxLength={4096}/></label>}
     {editor==="publish"&&<>
