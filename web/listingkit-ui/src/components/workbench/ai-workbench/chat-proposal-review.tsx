@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {ChatMessageActions,useReviewActionFocus} from "@/components/workbench/ai-workbench/chat-message-actions";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
@@ -44,6 +45,8 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   useLayoutEffect(()=>{latestChange.current=onChanged},[onChanged]);
   const [submittedReview, setSubmittedReview] = useState<string>();
   const [opened, setOpened] = useState(false);
+  const messageRow=!!reviewId&&!submission&&!field&&!outsidePage;
+  const focus=useReviewActionFocus({enabled:messageRow&&!recheckingHistory,opened});
   const [outsideTaskVerifiedAt, setOutsideTaskVerifiedAt] = useState<number>();
   const [heldReview, setHeldReview] = useState<ReviewIdentity>();
   const setLocked = useCallback((locked: boolean) => onLocked({ proposalId, taskId, messageId, reviewId, submission }, locked),
@@ -86,7 +89,8 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
     setLocked(value);
   }
   if (!opened || anchor.progress) {
-    const action = anchor.progress ? null : <Button type="button" variant="outline" disabled={recheckingHistory} onClick={() => setOpened(true)}>{submission ? "查看待送审文案" : field === "sellingPoints" ? "查看卖点建议" : field === "description" ? "查看描述建议" : "查看商品建议"}</Button>;
+    const trigger = anchor.progress ? null : <Button ref={focus.triggerRef} type="button" variant="outline" disabled={recheckingHistory} onClick={event=>{focus.beforeOpen?.(event.currentTarget);setOpened(true)}}>{submission ? "查看待送审文案" : field === "sellingPoints" ? "查看卖点建议" : field === "description" ? "查看描述建议" : "查看商品建议"}</Button>;
+    const action=messageRow&&trigger?<ChatMessageActions kind="review">{trigger}</ChatMessageActions>:trigger;
     if(!anchor.summary||recheckingHistory||locked||outsidePage)return action;
     return <ChatContentStatus key={historyReadAt} summary={anchor.summary} submission={submission} taskId={taskId}
       watch={watchProgress?{scope,conversationId,taskId,proposalId,refresh:refreshHistory}:undefined}>
@@ -106,8 +110,8 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   const recoveryOnly = outsidePage || Boolean(heldReview && taskUnverified);
   const checkingOriginalTask = !recheckingHistory && (outsidePage || heldReview) && taskUnverified;
   const retryOriginalTask = checkingOriginalTask && !taskQuery.isFetching && !liveSessionMatches;
-  return <section aria-label="商品建议审核" className={styles.messageReview}>
-    {!outsidePage && <Button type="button" variant="ghost" disabled={locked} onClick={() => {setOpened(false);if(anchor.summary)refreshHistory()}}>收起商品建议</Button>}
+  return <section aria-label="商品建议审核" ref={focus.panelRef} tabIndex={focus.panelTabIndex} className={styles.messageReview}>
+    {!outsidePage && <Button type="button" variant="ghost" disabled={locked} onClick={() => {focus.beforeClose?.();setOpened(false);if(anchor.summary)refreshHistory()}}>收起商品建议</Button>}
     {checkingOriginalTask && <p role="status">{retryOriginalTask ? "暂时无法核对原任务。" : "正在重新核对原任务。"}</p>}
     {retryOriginalTask && <Button variant="outline" onClick={verifyOriginalTask}>重新读取原任务</Button>}
     <ProposalSession key={sessionReview.id} proposalId={sessionReview.id} userId={scope.userId} organizationId={scope.organizationId}
