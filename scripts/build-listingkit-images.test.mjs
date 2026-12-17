@@ -176,3 +176,102 @@ test('browser base excludes application source and canonical serving target adds
   assert.equal((serving.match(/^COPY /gm) || []).length, 1);
   assert.match(serving, /--from=current-application-builder/);
 });
+
+test('#36 trial artifacts are reachable only from its schema-init target', () => {
+  const deployments = path.join(repo, 'deployments/docker');
+  const stages = new Map(readFileSync(path.join(deployments, 'Dockerfile.account-compose'), 'utf8')
+    .split(/^FROM /m).slice(1).map(block => {
+      const [header] = block.split('\n');
+      const [, base, name] = /^(\S+) AS (\S+)$/.exec(header.trim());
+      return [name, { base, block }];
+    }));
+  const closure = (name, visited = new Set()) => {
+    if (!stages.has(name) || visited.has(name)) return visited;
+    visited.add(name);
+    const {base, block} = stages.get(name);
+    closure(base, visited);
+    for (const match of block.matchAll(/--from=(\S+)/g)) closure(match[1], visited);
+    return visited;
+  };
+  const trial = new Set(['issue36-trial-builder','issue36-trial-init']);
+  for (const [name, {block}] of stages) {
+    if (trial.has(name)) continue;
+    assert.doesNotMatch(block, /issue36-local-trial-init|issue36-trial-init\.sh|issue36-listing-schema\.sql/);
+    assert.ok([...closure(name)].every(stage => !trial.has(stage)), name);
+  }
+  assert.ok(closure('issue36-trial-init').has('schema-init'));
+  assert.ok(closure('issue36-trial-init').has('issue36-trial-builder'));
+  assert.match(stages.get('issue36-trial-init').block, /issue36-local-trial-init[\s\S]+issue36-listing-schema\.sql[\s\S]+issue36-trial-init\.sh/);
+  const composeDir=path.join(deployments,'account-compose');
+  const compose=readFileSync(path.join(composeDir,'docker-compose.yml'),'utf8');
+  const overlay=readFileSync(path.join(composeDir,'docker-compose.issue36-trial.yml'),'utf8');
+  assert.match(compose, /^  schema-init:\s+build: \{[^}]+target: schema-init \}/m);
+  assert.match(overlay, /^  schema-init:\s+build:\s+target: issue36-trial-init\s+environment:\s+ACCOUNT_ISSUE36_LOCAL_TRIAL: ISOLATED_TRIAL_ONLY/m);
+  assert.doesNotMatch(overlay, /(?:bootstrap|business-db|listingkit-ui):\s+build:/);
+  const init=readFileSync(path.join(composeDir,'init.sh'),'utf8');
+  const helper=readFileSync(path.join(composeDir,'issue36-trial-init.sh'),'utf8');
+  assert.doesNotMatch(init, /-mode (?:schema|seed)|GRANT[^\n]+issue36_trial_runtime/);
+  assert.match(helper, /if \[ -f "\$state\/\.init-complete" \]; then return; fi[\s\S]+-mode schema[\s\S]+-mode seed/);
+});
+
+test('#36 init opt-in fails closed and retained rehearsals do not reseed', () => {
+  const dir = mkdtempSync(path.join(tmpdir(),'issue36-init-gate-'));
+  const sh = process.env.ACCOUNT_TEST_SH ?? (process.platform==='win32' ? path.join(process.env.ProgramFiles ?? 'C:/Program Files','Git','bin','sh.exe') : 'sh');
+  const source = readFileSync(path.join(repo,'deployments/docker/account-compose/init.sh'),'utf8');
+  const guard = source.slice(source.indexOf('# Select the isolated installer'),source.indexOf('read_bootstrap_user_id()'))
+    .replaceAll('/usr/local/lib/account-compose/issue36-trial-init.sh','./issue36-helper')
+    .replaceAll('/usr/local/bin/issue36-local-trial-init','./issue36-binary.exe')
+    .replaceAll('/etc/issue36-listing-schema.sql','./issue36.sql')
+    .replaceAll('/secrets/issue36-trial-runtime','./trial-secret');
+  const helper = readFileSync(path.join(repo,'deployments/docker/account-compose/issue36-trial-init.sh'),'utf8');
+  assert.match(guard, /case "\$\{ACCOUNT_ISSUE36_LOCAL_TRIAL:-\}"/);
+  try {
+    mkdirSync(path.join(dir,'state'));
+    mkdirSync(path.join(dir,'trial-secret'));
+    writeFileSync(path.join(dir,'gate.sh'),[
+      'set -eu',
+      'state=./state; runtime=.; work=.; store_owner_secret=.; export CASE_TOPOLOGY',
+      // Only the two jq predicates used by the gate. No real files or database.
+      'jq() { case "$2:$CASE_TOPOLOGY" in has*\:ordinary|.localTrial*\:trial) return 0 ;; *) return 1 ;; esac; }',
+      guard,
+      'if [ -f "$state/.init-complete" ] || [ -z "$ACCOUNT_ISSUE36_LOCAL_TRIAL" ]; then initialize_issue36_trial; fi',
+      'echo admitted',
+    ].join('\n'));
+    const run = (trial,topology='ordinary',other={}) => spawnSync(sh,['gate.sh'],{
+      cwd:dir,encoding:'utf8',env:{...process.env,ACCOUNT_ISSUE36_LOCAL_TRIAL:trial,CASE_TOPOLOGY:topology,
+        ACCOUNT_PUBLIC_TRIAL:'',ACCOUNT_IMAGE_AGENT_TRIAL:'',ACCOUNT_DATA_SERVICES_ENABLED:'',...other},
+    });
+    const denied = (result,message) => {
+      assert.equal(result.status,1,result.error?.message??result.stderr);
+      assert.match(result.stderr,message);
+      assert.doesNotMatch(result.stdout,/admitted/);
+    };
+    const ordinary=run(''); assert.equal(ordinary.status,0,ordinary.error?.message??ordinary.stderr); assert.match(ordinary.stdout,/admitted/);
+    writeFileSync(path.join(dir,'state','.init-complete'),'');
+    assert.match(run('').stdout,/admitted/);
+    denied(run('','trial'),/retained #36 trial/);
+    rmSync(path.join(dir,'state','.init-complete'));
+    denied(run('unknown'),/invalid #36/);
+    denied(run('ISOLATED_TRIAL_ONLY'),/dedicated schema-init image/);
+    writeFileSync(path.join(dir,'issue36-binary.exe'),'#!/bin/sh\nexit 99\n',{mode:0o755});
+    writeFileSync(path.join(dir,'issue36.sql'),'synthetic');
+    writeFileSync(path.join(dir,'issue36-helper'),helper);
+    denied(run(''),/require the original overlay/);
+    denied(run('ISOLATED_TRIAL_ONLY'),/runtime role credential unavailable/);
+    writeFileSync(path.join(dir,'trial-secret','password'),'synthetic');
+    for(const mode of ['ACCOUNT_PUBLIC_TRIAL','ACCOUNT_IMAGE_AGENT_TRIAL','ACCOUNT_DATA_SERVICES_ENABLED']){
+      denied(run('ISOLATED_TRIAL_ONLY','ordinary',{[mode]:'1'}),/without other trial profiles/);
+    }
+    assert.match(run('ISOLATED_TRIAL_ONLY').stdout,/admitted/);
+    denied(run('ISOLATED_TRIAL_ONLY','trial'),/requires a new empty project/);
+    writeFileSync(path.join(dir,'state','.init-complete'),'');
+    denied(run('ISOLATED_TRIAL_ONLY'),/trial topology changed/);
+    denied(run('ISOLATED_TRIAL_ONLY','trial'),/sample record unavailable/);
+    writeFileSync(path.join(dir,'issue36-sample.json'),'{}');
+    // Uses the actual helper function on a retained trial. It must return
+    // before trying to read the absent owner password or invoke psql/seed.
+    assert.match(run('ISOLATED_TRIAL_ONLY','trial').stdout,/admitted/);
+  } finally {
+    rmSync(dir,{force:true,recursive:true});
+  }
+});

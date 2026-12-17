@@ -15,7 +15,6 @@ membership_db_owner_secret=/secrets/membership-owner
 membership_runtime_secret=/secrets/membership-runtime
 store_owner_secret=/secrets/store-owner
 store_runtime_secret=/secrets/store-runtime
-issue36_trial_runtime_secret=/secrets/issue36-trial-runtime
 image_db_owner_secret=/secrets/image-owner
 product_agent_db_owner_secret=/secrets/product-agent-owner
 image_audit_reader_secret=/secrets/image-audit-reader
@@ -33,8 +32,43 @@ if [ -n "${ACCOUNT_ISOLATED_TRIAL_CATALOG:-}" ]; then
   echo 'subscription trial catalog is retired; resource prices must be configured separately' >&2
   exit 1
 fi
+# Select the isolated installer before doing any schema or runtime writes.
+issue36_helper=/usr/local/lib/account-compose/issue36-trial-init.sh
+issue36_trial_runtime_secret=/secrets/issue36-trial-runtime
+initialize_issue36_trial() { :; }
 case "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" in
-  ''|ISOLATED_TRIAL_ONLY) ;;
+  '')
+    if [ -e "$issue36_helper" ] || [ -e /usr/local/bin/issue36-local-trial-init ] ||
+       [ -e /etc/issue36-listing-schema.sql ] || [ -e "$issue36_trial_runtime_secret/password" ]; then
+      echo '#36 trial init or credentials require the original overlay' >&2
+      exit 1
+    fi
+    jq -e 'has("localTrial") | not' "$runtime/current-application.json" >/dev/null ||
+      { echo 'retained #36 trial requires its original overlay' >&2; exit 1; }
+    ;;
+  ISOLATED_TRIAL_ONLY)
+    if [ -n "${ACCOUNT_PUBLIC_TRIAL:-}${ACCOUNT_IMAGE_AGENT_TRIAL:-}${ACCOUNT_DATA_SERVICES_ENABLED:-}" ]; then
+      echo '#36 local trial requires the isolated loopback overlay without other trial profiles' >&2
+      exit 1
+    fi
+    if [ ! -r "$issue36_helper" ] || [ ! -x /usr/local/bin/issue36-local-trial-init ] ||
+       [ ! -s /etc/issue36-listing-schema.sql ]; then
+      echo '#36 local trial requires its dedicated schema-init image and original overlay' >&2
+      exit 1
+    fi
+    test -s "$issue36_trial_runtime_secret/password" ||
+      { echo '#36 trial runtime role credential unavailable' >&2; exit 1; }
+    if [ -f "$state/.init-complete" ]; then
+      jq -e '.localTrial.enabled == true and .localTrial.database.database == "store_center" and .localTrial.database.user == "issue36_trial_runtime" and .localTrial.database.port == 5433' "$runtime/current-application.json" >/dev/null ||
+        { echo '#36 trial topology changed; use its original checkout' >&2; exit 1; }
+      test -s "$runtime/issue36-sample.json" ||
+        { echo '#36 trial sample record unavailable' >&2; exit 1; }
+    else
+      jq -e 'has("localTrial") | not' "$runtime/current-application.json" >/dev/null ||
+        { echo '#36 local trial requires a new empty project' >&2; exit 1; }
+    fi
+    . "$issue36_helper"
+    ;;
   *) echo 'invalid #36 local trial opt-in' >&2; exit 1 ;;
 esac
 
@@ -82,44 +116,6 @@ initialize_store_center() {
 {"host":"127.0.0.1","port":5433,"user":"store_center_owner","password":"$(tr -d '\r\n' < "$store_owner_secret/store-owner-password")","database":"store_center","maxConnections":2,"maxIdleConnections":1}
 EOF
   store-center-schema-init -config "$work/store-owner-schema.json"
-}
-
-initialize_issue36_trial() {
-  if [ "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" != ISOLATED_TRIAL_ONLY ]; then
-    jq -e 'has("localTrial") | not' "$runtime/current-application.json" >/dev/null || { echo 'retained #36 trial requires its original overlay' >&2; exit 1; }
-    return
-  fi
-  test -s "$issue36_trial_runtime_secret/password" || { echo '#36 trial runtime role credential unavailable' >&2; exit 1; }
-  if [ -f "$state/.init-complete" ]; then
-    jq -e '.localTrial.enabled == true and .localTrial.database.database == "store_center" and .localTrial.database.user == "issue36_trial_runtime" and .localTrial.database.port == 5433' "$runtime/current-application.json" >/dev/null || { echo '#36 trial topology changed; use its original checkout' >&2; exit 1; }
-    test -s "$runtime/issue36-sample.json" || { echo '#36 trial sample record unavailable' >&2; exit 1; }
-    return
-  fi
-  owner_dsn="postgresql://store_center_owner:$(tr -d '\r\n' < "$store_owner_secret/store-owner-password")@127.0.0.1:5433/store_center?sslmode=disable"
-  issue36-local-trial-init -mode schema -config "$work/store-owner-schema.json"
-  psql "$owner_dsn" -v ON_ERROR_STOP=1 -f /etc/issue36-listing-schema.sql
-  psql "$owner_dsn" -v ON_ERROR_STOP=1 <<SQL
-GRANT CONNECT ON DATABASE store_center TO issue36_trial_runtime;
-GRANT USAGE ON SCHEMA public TO issue36_trial_runtime;
-GRANT SELECT ON TABLE public.workbench_stores TO issue36_trial_runtime;
-GRANT SELECT, INSERT, UPDATE ON TABLE
-  public.product_snapshot_versions, public.product_snapshot_heads,
-  public.product_source_publications, public.product_source_publication_receipts,
-  public.product_title_proposals, public.product_title_operations,
-  public.product_approved_assets, public.product_approval_receipts,
-  public.product_approved_inventory_heads, public.product_approved_inventory_version_heads,
-  public.listing_shein_records, public.listing_shein_record_operations
-  TO issue36_trial_runtime;
-SQL
-  jq --rawfile password "$issue36_trial_runtime_secret/password" \
-    '.localTrial = {enabled:true,database:{host:"127.0.0.1",port:5433,user:"issue36_trial_runtime",password:($password|rtrimstr("\n")),database:"store_center",maxConnections:4}}' \
-    "$runtime/current-application.json" > "$runtime/current-application.json.tmp"
-  chmod 600 "$runtime/current-application.json.tmp"
-  mv "$runtime/current-application.json.tmp" "$runtime/current-application.json"
-  issue36-local-trial-init -mode seed -config "$work/store-owner-schema.json" \
-    -organization-id "$(tr -d '\r\n' < "$runtime/signup-org-id")" \
-    -actor-id "$(tr -d '\r\n' < "$runtime/bootstrap-user-id")" \
-    -sample-output "$runtime/issue36-sample.json"
 }
 
 initialize_audit_ledgers() {

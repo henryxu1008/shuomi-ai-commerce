@@ -54,6 +54,13 @@ case "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" in
   *) echo 'invalid #36 local trial opt-in' >&2; exit 1 ;;
 esac
 
+if [ "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" = ISOLATED_TRIAL_ONLY ]; then
+  if [ -n "${ACCOUNT_PUBLIC_TRIAL:-}${ACCOUNT_IMAGE_AGENT_TRIAL:-}${ACCOUNT_DATA_SERVICES_ENABLED:-}" ]; then
+    echo '#36 local trial requires the isolated loopback overlay without other trial profiles' >&2
+    exit 1
+  fi
+fi
+
 if [ -f "$marker" ]; then
   if [ "${ACCOUNT_STORAGE_CAPACITY_ENABLED:-}" = 1 ]; then
     test -f "$state/.storage-capacity-enabled" || { echo 'storage capacity requires a new empty project' >&2; exit 1; }
