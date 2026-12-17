@@ -12,6 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/copydraft"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/walmart"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"io"
@@ -88,6 +89,10 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id", "walmart-copy-draft", preparation.PermissionRead},
 		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id", "save-walmart-copy-draft", preparation.PermissionManage},
 		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/commands/:key", "walmart-copy-draft-command", preparation.PermissionRead},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review", "walmart-copy-review-options", preparation.PermissionManage},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rules/:rule_id", "walmart-copy-review-fields", preparation.PermissionManage},
+		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/prepare", "prepare-walmart-copy-review", preparation.PermissionManage},
+		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/confirm", "confirm-walmart-copy-review", preparation.PermissionManage},
 		{"GET", "/collection-items/:item_id/shopify-drafts", "shopify-history", preparation.PermissionRead},
 		{"GET", "/collection-items/:item_id/shopify-drafts/:receipt_id/walmart-us-preview", "walmart-text-preview", preparation.PermissionManage},
 		{"POST", "/upload-plans", "create-upload-plan", preparation.PermissionManage},
@@ -192,6 +197,8 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 			switch spec.action {
 			case "walmart-copy-draft", "save-walmart-copy-draft", "walmart-copy-draft-command":
 				output, err = handleWalmartCopyDraft(ctx, c, app, spec.action)
+			case "walmart-copy-review-options", "walmart-copy-review-fields", "prepare-walmart-copy-review", "confirm-walmart-copy-review":
+				output, err = handleWalmartCopyReview(ctx, c, app, spec.action)
 			case "shopify-history", "walmart-text-preview":
 				if app.ShopifyReuse == nil {
 					listingError(c, preparation.ErrNotFound)
@@ -691,6 +698,10 @@ func listingError(c *gin.Context, err error) {
 		status, code = http.StatusForbidden, "PERMISSION_DENIED"
 	case errors.Is(err, submission.ErrExecutionNotFound), errors.Is(err, collection.ErrNotFound), errors.Is(err, preparation.ErrNotFound), errors.Is(err, record.ErrNotFound):
 		status, code = http.StatusNotFound, "NOT_FOUND"
+	case errors.Is(err, walmart.ErrGuidedRequirementsUnsupported):
+		status, code = http.StatusUnprocessableEntity, "UNSUPPORTED_WALMART_FIELDS"
+	case errors.Is(err, listingapp.ErrLocalWalmartValidation):
+		status, code = http.StatusUnprocessableEntity, "WALMART_LOCAL_VALIDATION_FAILED"
 	case errors.Is(err, record.ErrSplitExists):
 		status, code = http.StatusConflict, "SPLIT_ALREADY_EXISTS"
 	case errors.Is(err, asset.ErrUploadedOriginalsChanged):

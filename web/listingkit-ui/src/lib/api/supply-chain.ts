@@ -15,6 +15,7 @@ import type { CollectionScope } from "./product-collection";
 import { readBoundedStrictJSON } from "./strict-json-response";
 import { supplyReviewCommand,supplyReviewApplyCommandSchema,supplyReviewDecisionCommandSchema } from "./supply-review-command";
 import { SupplyAPIError } from "./supply-error";
+import {matchesWalmartReview,walmartReviewConfirm,walmartReviewFields,walmartReviewInput,walmartReviewOptions,walmartReviewPreview,type WalmartReviewConfirm,type WalmartReviewInput} from "../contracts/walmart-copy-review";
 import {amazonListingInputSchema,amazonConfirmSchema,amazonListingResultSchema,amazonReviewInputSchema,amazonReviewSchema,matchesAmazonListingResponse} from "@/lib/contracts/amazon-listing";
 
 export type SupplyScope=CollectionScope & {draftKind?:c.DraftKind;draftSourceId?:string};
@@ -116,6 +117,32 @@ export async function saveWalmartDraft(scope:SupplyScope,itemId:string,storeId:s
  if(out.itemId!==itemId||out.storeId!==storeId||out.commandKey!==key||out.targetProof!==command.targetProof||
     out.draft?.receiptId!==command.receiptId||out.draft.revision!==command.expectedRevision+1||
     out.draft.content.title!==command.content.title||out.draft.content.description!==command.content.description)throw new SupplyAPIError("OUTCOME_UNKNOWN",503);
+ return out;
+}
+const walmartReviewPath=(item:string,store:string)=>walmartDraftPath(item,store)+"/review";
+
+export async function readWalmartReviewOptions(scope:SupplyScope,item:string,store:string,signal?:AbortSignal){
+ const out=await send(walmartReviewPath(item,store),scope,walmartReviewOptions,signal);
+ if(out.itemId!==item||out.storeId!==store)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return out;
+}
+export async function readWalmartReviewFields(scope:SupplyScope,item:string,store:string,rule:string,signal?:AbortSignal){
+ const out=await send(walmartReviewPath(item,store)+"/rules/"+collectionID.parse(rule),scope,walmartReviewFields,signal);
+ if(out.itemId!==item||out.storeId!==store||out.rule.id!==rule)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return out;
+}
+export async function prepareWalmartReview(scope:SupplyScope,item:string,store:string,inb:WalmartReviewInput,signal?:AbortSignal){
+ const command=walmartReviewInput.parse(inb);
+ const out=await send(walmartReviewPath(item,store)+"/prepare",scope,walmartReviewPreview,signal,{method:"POST",command});
+ if(out.itemId!==item||out.storeId!==store||out.draftId!==command.draftId||out.revision!==command.expectedRevision||out.rule.id!==command.ruleRecordId)
+   throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return out;
+}
+export async function confirmWalmartReview(scope:SupplyScope,item:string,store:string,inb:WalmartReviewConfirm,key:string,signal?:AbortSignal){
+ const command=walmartReviewConfirm.parse(inb);
+ const out=await send(walmartReviewPath(item,store)+"/confirm",scope,c.walmartCopyDraftSchema,signal,{method:"POST",command,key:collectionID.parse(key),mutates:true});
+ if(out.itemId!==item||out.storeId!==store||out.commandKey!==key||!out.draft?.localReview||!matchesWalmartReview(command,out.draft.localReview.input))
+   throw new SupplyAPIError("OUTCOME_UNKNOWN",503);
  return out;
 }
 export const listItemCompletionDrafts=async(scope:SupplyScope,id:string,q:Query={},signal?:AbortSignal)=>{

@@ -118,6 +118,7 @@ type Revision struct {
 	ID, CommandKey, InputHash, TargetProof string
 	Revision                               int64
 	Content                                Text
+	LocalReview                            *LocalReview
 	CreatedAt                              time.Time
 }
 
@@ -128,7 +129,9 @@ func ID(scope collection.Scope, commandKey string) string {
 func (r Revision) Valid() bool {
 	return r.Target.Valid() && r.Origin.Valid() && r.ID == ID(r.Target.Scope, r.CommandKey) &&
 		collection.ValidID(r.CommandKey) && ValidProof(r.InputHash) && ValidProof(r.TargetProof) &&
-		r.Revision > 0 && r.Revision <= MaxRevision && !r.CreatedAt.IsZero() && r.Content.validate(r.Origin.ReceiptID) == nil
+		r.Revision > 0 && r.Revision <= MaxRevision && !r.CreatedAt.IsZero() && r.Content.validate(r.Origin.ReceiptID) == nil &&
+		(r.LocalReview == nil || r.LocalReview.Valid() && r.LocalReview.Input.ExpectedRevision+1 == r.Revision &&
+			r.LocalReview.Confirm().DraftID != r.ID && r.Target.ReviewHash(r.LocalReview.Confirm()) == r.InputHash)
 }
 
 func (r Revision) State() string {
@@ -144,6 +147,7 @@ type Commit struct {
 	Origin Origin
 	Key    string
 	Input  SaveInput
+	Review *LocalReview
 	// The application supplies live original and destination access; this
 	// callback does not consume the Product transaction or its connection.
 	CheckAccess func(context.Context) error
@@ -153,7 +157,9 @@ func (c Commit) Valid() bool {
 	return c.Target.Valid() && c.Origin.Valid() && c.Input.Validate() == nil && collection.ValidID(c.Key) &&
 		c.Target.ItemID == c.Item.ID && collection.ValidID(c.Item.BatchID) && c.Item.ArchivedAt == nil && c.Item.Revision > 0 &&
 		c.Item.Source.Kind == "own" && c.Item.Source.ProductKey == c.Target.ProductKey && c.Item.Source.Version > 0 &&
-		c.Origin.ReceiptID == c.Input.ReceiptID && c.Origin.Proof(c.Target.Scope, c.Item) == c.Input.OriginProof && c.CheckAccess != nil
+		c.Origin.ReceiptID == c.Input.ReceiptID && c.Origin.Proof(c.Target.Scope, c.Item) == c.Input.OriginProof && c.CheckAccess != nil &&
+		(c.Review == nil || c.Review.Valid() && c.Review.Input.ExpectedRevision == c.Input.ExpectedRevision &&
+			strings.TrimSpace(c.Input.Content.Title) != "" && strings.TrimSpace(c.Input.Content.Description) != "")
 }
 
 type Repository interface {

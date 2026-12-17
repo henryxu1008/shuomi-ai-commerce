@@ -1,6 +1,7 @@
 "use client";
 
-import {useEffect, useRef, useState} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
+import {WalmartCopyReviewPanel} from "./walmart-copy-review-panel";
 import {Badge} from "@/components/ui/badge";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
@@ -45,6 +46,7 @@ export function WalmartDraftEditor({scope,itemId,preview,canManage,close}:Props)
   const [blocked,setBlocked]=useState(false);
   const [pending,setPending]=useState<Attempt>();
   const [retryAllowed,setRetryAllowed]=useState(false);
+  const [reviewOpen,setReviewOpen]=useState(false);
 
   useEffect(()=>{
     heading.current?.focus();
@@ -113,7 +115,8 @@ export function WalmartDraftEditor({scope,itemId,preview,canManage,close}:Props)
     setNotice("");
   }
 
-  function hide(){
+  const hide=useCallback(()=>{
+    setReviewOpen(false);
     // A permission failure does not leave previously authorized text on
     // screen or let this component keep a retry for a revoked store.
     setActive(undefined);
@@ -121,7 +124,7 @@ export function WalmartDraftEditor({scope,itemId,preview,canManage,close}:Props)
     setPending(undefined);
     setRetryAllowed(false);
     setNotice("当前身份或店铺权限已变更，无法核对保存结果。");
-  }
+  },[]);
 
   function send(attempt:Attempt) {
     run(async signal=>{
@@ -175,6 +178,12 @@ export function WalmartDraftEditor({scope,itemId,preview,canManage,close}:Props)
   const changed=!!active && !same(text,stored?.content??draftText(active.original));
   const inProgress=busy||!!pending;
   const localized=(stored?.sourceLanguage??original?.source.language)!=="en-US";
+  const review=stored?.localReview;
+
+  if(reviewOpen&&stored&&editable){
+    return <div className="p-4"><WalmartCopyReviewPanel key={store+":"+stored.id} scope={scope} item={itemId} store={store} saved={stored}
+      cancel={()=>setReviewOpen(false)} accepted={v=>{setSaved(v);setReviewOpen(false);heading.current?.focus();}} permissionLost={hide}/></div>;
+  }
 
   function save(){
     if(!active||!active.original?.originProof||!editable||inProgress||blocked||(stored&&!changed))return;
@@ -189,6 +198,7 @@ export function WalmartDraftEditor({scope,itemId,preview,canManage,close}:Props)
       <div className="flex flex-wrap items-center gap-2">
         <h3 ref={heading} tabIndex={-1} className="font-semibold outline-none">Walmart 美国站草稿</h3>
         {active?<Badge variant="secondary">{stored&&!changed?`已保存 · 第 ${stored.revision} 版`:"未保存"}</Badge>:null}
+        {review&&!changed&&<Badge variant="outline">{review.state==="confirmed"?"本地确认 · 未提交":"本地审核待复核"}</Badge>}
       </div>
       <Button variant="outline" size="sm" onClick={close} disabled={busy}>返回刊登记录</Button>
     </div>
@@ -214,6 +224,14 @@ export function WalmartDraftEditor({scope,itemId,preview,canManage,close}:Props)
     </div>}
     {store && !active && !notice && busy?<p role="status" className="text-sm">正在读取此店草稿…</p>:null}
     {stored?.outdated&&<p className="text-sm font-medium">商品资料已更新，已保存的草稿仅供查看。</p>}
+    {review&&!changed&&<details className="space-y-2 rounded-lg border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">查看本地审核资料</summary>
+      <div className="space-y-1 break-words leading-6">
+        <p>{review.rule.productType} · 美国英语 · {new Date(review.reviewedAt).toLocaleString("zh-CN",{hour12:false})}</p>
+        <p>{review.input.identifier.productIdType} {review.input.identifier.productId} · {review.input.condition==="New"?"全新":review.input.condition} · US${review.input.price} · {review.input.shippingWeight} 磅</p>
+        <p>{review.state==="confirmed"?"这版资料已在硕米确认，未提交 Walmart。":"草稿、规则或主图已变化，旧确认仅供查看。请重新审核。"}</p>
+      </div>
+    </details>}
     {active?.differentSource&&<p className="text-sm font-medium">此店已有另一份原稿的草稿，不会覆盖。请从「打开 Walmart 草稿」继续。</p>}
     {stored&&!editable? <div className="space-y-2 rounded-lg bg-muted/50 p-4 text-sm">
       <p className="text-muted-foreground">来自 Shopify 草稿 V{stored.sourceVersion} · {stored.sourceLanguage}</p>
@@ -229,16 +247,19 @@ export function WalmartDraftEditor({scope,itemId,preview,canManage,close}:Props)
       </div>
       <div className="min-w-0 space-y-3">
         <p className="text-sm text-muted-foreground">{localized&&(!text.title.trim()||!text.description.trim())?
-          "待本地化 · 请填写美国英语文案。":"美国英语 · 文案需重新审核。"}</p>
+          "待本地化 · 请填写美国英语文案。":review?.state==="confirmed"&&!changed?"美国英语 · 已完成本地审核。":"美国英语 · 待审核。"}</p>
         <label className="grid gap-2 text-sm font-medium">商品标题
           <Input value={text.title} lang="en-US" onChange={e=>setText({...text,title:e.target.value})} readOnly={inProgress}/>
         </label>
         <label className="grid gap-2 text-sm font-medium">商品描述
           <Textarea value={text.description} rows={5} lang="en-US" onChange={e=>setText({...text,description:e.target.value})} readOnly={inProgress}/>
         </label>
-        <p className="text-sm leading-6 text-muted-foreground">只保存文案。类目、规格、图片、价格、库存及合规需按此店要求补全，不会提交。</p>
+        {(!review||changed)&&<p className="text-sm leading-6 text-muted-foreground">{review&&changed?
+          "修改文案后需要重新审核本版资料。":"保存文案后可补齐此店刊登资料。"}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <Button disabled={inProgress||blocked||!!stored&&!changed} onClick={save}>{busy&&!pending?"正在保存…":"保存草稿"}</Button>
+          {stored&&!changed&&!!text.title.trim()&&!!text.description.trim()&&<Button variant="outline" disabled={inProgress||blocked}
+            onClick={()=>setReviewOpen(true)}>{review?"重新审核资料":"补齐资料并审核"}</Button>}
           {changed&&!notice&&!inProgress&&<span className="text-xs text-muted-foreground">返回将放弃未保存的修改。</span>}
         </div>
       </div>

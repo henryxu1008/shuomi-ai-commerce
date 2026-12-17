@@ -1,6 +1,7 @@
 package recordpersistence
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	copydraftstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/copydraft"
 	"time"
 
+	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/copydraft"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -54,10 +56,17 @@ func getCopyDraft(tx *gorm.DB, where string, args ...any) (copydraft.Revision, e
 	}
 	v := copydraft.Revision{Target: copydraft.Target{Scope: collection.Scope{OrganizationID: r.OrganizationID, ActorID: r.ActorID, MemberID: r.MemberID},
 		ItemID: r.ItemID, ProductKey: r.ProductKey, StoreID: r.StoreID}, ID: r.ID, CommandKey: r.CommandKey, InputHash: r.InputHash, TargetProof: r.TargetProof, Revision: r.Revision, CreatedAt: r.CreatedAt.UTC()}
+	var document copydraft.Document
+	content := json.NewDecoder(bytes.NewReader(r.ContentJSON))
+	content.DisallowUnknownFields()
 	if r.Platform != copydraft.Platform || r.Market != copydraft.Market || r.Language != copydraft.Language ||
-		len(r.OriginJSON) > 4096 || len(r.ContentJSON) > 65536 || json.Unmarshal(r.OriginJSON, &v.Origin) != nil || json.Unmarshal(r.ContentJSON, &v.Content) != nil ||
+		len(r.OriginJSON) > 4096 || len(r.ContentJSON) > 65536 || json.Unmarshal(r.OriginJSON, &v.Origin) != nil || content.Decode(&document) != nil ||
 		v.Origin.ProductVersion != r.SourceVersion || v.Origin.ReceiptID != r.SourceReceiptID || collection.Digest(v.Origin) != r.OriginHash ||
-		collection.Digest(v.Content) != r.ContentHash || !v.Valid() {
+		collection.Digest(document) != r.ContentHash {
+		return copydraft.Revision{}, preparation.ErrUnavailable
+	}
+	v.Content, v.LocalReview = document.Text, document.LocalReview
+	if !v.Valid() {
 		return copydraft.Revision{}, preparation.ErrUnavailable
 	}
 	return v, nil
@@ -131,7 +140,7 @@ func (r *CopyDraftRepository) Append(ctx context.Context, c copydraft.Commit) (c
 	}
 	var result copydraft.Revision
 	t := c.Target
-	hash := t.RequestHash(c.Input)
+	hash := c.RequestHash()
 	var insertStarted bool
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Fixed acquisition order prevents command reuse from racing a different
@@ -172,28 +181,56 @@ func (r *CopyDraftRepository) Append(ctx context.Context, c copydraft.Commit) (c
 		default:
 			return err
 		}
+		if c.Review != nil && (head.ID != c.Review.Input.DraftID || head.Content != c.Input.Content) {
+			return preparation.ErrConflict
+		}
 		if err = lockCopyDraft(ctx, tx, c); err != nil {
 			return err
 		}
+		checkRetainedRule := func() error {
+			if c.Review == nil {
+				return nil
+			}
+			now := time.Now().UTC()
+			rule := c.Review.Rule
+			if !rule.Fresh(now) {
+				return preparation.ErrConflict
+			}
+			same, lookup := recordstore.ReadWalmartRuleRecordIDs(ctx, tx, t.Scope, recordstore.WalmartRuleHistoryQuery{StoreID: t.StoreID,
+				Version: rule.Version, ProductType: rule.ProductType, NotBefore: now.Add(-copydraft.RuleUseWindow)})
+			if lookup != nil {
+				return preparation.ErrUnavailable
+			}
+			if len(same) != 1 || same[0] != rule.ID {
+				return preparation.ErrConflict
+			}
+			return nil
+		}
+		if err = checkRetainedRule(); err != nil {
+			return err
+		}
 		result = copydraft.Revision{Target: t, Origin: c.Origin, ID: copydraft.ID(t.Scope, c.Key), CommandKey: c.Key, InputHash: hash, TargetProof: c.Input.TargetProof,
-			Revision: c.Input.ExpectedRevision + 1, Content: c.Input.Content, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
-		if !result.Valid() {
+			Revision: c.Input.ExpectedRevision + 1, Content: c.Input.Content, LocalReview: c.Review, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
+		if copydraft.ValidateDocument(result) != nil {
 			return preparation.ErrInvalid
 		}
 		origin, _ := json.Marshal(result.Origin)
-		content, _ := json.Marshal(result.Content)
+		content, _ := json.Marshal(result.Document())
 		insertStarted = true
 		insert := tx.Exec("INSERT INTO "+copyDraftTable+" ("+copydraftstore.Columns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?::jsonb,?,?,?)",
 			append(copyDraftOwnerArgs(t.Scope), t.ItemID, t.ProductKey, copydraft.Platform, t.StoreID, copydraft.Market, copydraft.Language,
 				result.ID, result.CommandKey, result.InputHash, result.TargetProof, result.Origin.ReceiptID, result.Origin.ProductVersion, result.Revision,
-				string(origin), string(content), collection.Digest(result.Origin), collection.Digest(result.Content), result.CreatedAt)...)
+				string(origin), string(content), collection.Digest(result.Origin), collection.Digest(result.Document()), result.CreatedAt)...)
 		if insert.Error != nil {
 			return insert.Error
 		}
 		if insert.RowsAffected != 1 {
 			return copydraft.ErrUnknown
 		}
-		return c.CheckAccess(ctx)
+		if err = c.CheckAccess(ctx); err != nil {
+			return err
+		}
+		return checkRetainedRule()
 	})
 	if err != nil {
 		if errors.Is(err, preparation.ErrConflict) || errors.Is(err, preparation.ErrInvalid) || errors.Is(err, preparation.ErrForbidden) || errors.Is(err, preparation.ErrUnavailable) {

@@ -21,6 +21,12 @@ import (
 )
 
 type Application struct {
+	WalmartCopyReview interface {
+		Options(context.Context, string, string) (WalmartReviewOptions, error)
+		Requirements(context.Context, string, string, string) (WalmartReviewRequirements, error)
+		Prepare(context.Context, string, string, copydraft.ReviewInput) (WalmartReviewPreview, error)
+		Confirm(context.Context, string, string, string, copydraft.ReviewConfirm) (TargetCopyDraftView, error)
+	}
 	WalmartDrafts interface {
 		Read(context.Context, string, string, string) (TargetCopyDraftView, error)
 		Save(context.Context, string, string, string, copydraft.SaveInput) (TargetCopyDraftView, error)

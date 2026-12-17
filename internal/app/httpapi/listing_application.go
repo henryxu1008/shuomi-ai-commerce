@@ -350,7 +350,14 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 			if err != nil {
 				return empty, err
 			}
-			app.WalmartDrafts = &listingapp.WalmartSavedDrafts{Reuse: reuse, Stores: walmartStores, Drafts: drafts}
+			history, ok := records.(listingapp.WalmartRuleHistoryReader)
+			if !ok {
+				return empty, preparation.ErrUnavailable
+			}
+			saved := &listingapp.WalmartSavedDrafts{Reuse: reuse, Stores: walmartStores, Drafts: drafts}
+			review := &listingapp.WalmartCopyReview{Drafts: saved, Rules: listingapp.RetainedWalmartRules{Store: walmartStores, Records: history}, Assets: assets}
+			saved.Review = review
+			app.WalmartDrafts, app.WalmartCopyReview = saved, review
 		}
 	}
 	app.SheinPublication, err = listingapp.NewSheinPublicationService(listingapp.SheinPublicationDependencies{Sources: sources, Records: records, Authorization: auth, ExecutionAuthorization: executionAuth, Receipts: official, Intents: official, Kernel: kernel, Attempts: effects, Stores: listingapp.OfficialSheinPublicationStore{Access: access}})

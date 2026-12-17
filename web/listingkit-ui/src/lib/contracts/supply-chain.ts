@@ -12,6 +12,7 @@ import {sheinPublicationStatusSchema,sheinRequestSchema,sheinResponseSchema,matc
 export * from "./shein-publication";
 import {walmartDraftInputSchema,walmartMerchantSchema,walmartDraftSchema,walmartRulesSchema,walmartReceiptSchema,walmartResultSchema,walmartSelectionSchema} from "./walmart-model";
 import { collectionID, collectionItemSchema, collectionDetailSchema } from "./product-collection";
+import {matchesWalmartReview,walmartReviewConfirm,walmartReviewFields,walmartReviewInput,walmartReviewOptions,walmartReviewPreview,walmartReviewView} from "./walmart-copy-review";
 import { isAcquisitionUUID } from "./product-acquisition";
 import { completionRevision } from "./completion-draft-navigation";
 import {completionContentSchema,completionPayloadBytes} from "./completion-content";
@@ -246,9 +247,10 @@ export const walmartCopyDraftSchema=z.object({
   targetProof:draftProof,commandKey:collectionID.optional(),
   draft:z.object({id:collectionID,receiptId:collectionID,revision:z.number().int().positive(),sourceVersion:version,
     sourceLanguage:z.string().max(128).regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/),
-    state:z.enum(["pending_localization","pending_completion"]),outdated:z.boolean(),content:draftText,savedAt:time,
+    state:z.enum(["pending_localization","pending_completion"]),outdated:z.boolean(),content:draftText,savedAt:time,localReview:walmartReviewView.optional(),
   }).strict().optional(),
-}).strict().refine(v=>!v.commandKey || !!v.draft);
+}).strict().refine(v=>(!v.commandKey || !!v.draft) && (!v.draft?.localReview ||
+  v.draft.revision===v.draft.localReview.input.expectedRevision+1 && (!v.draft.outdated || v.draft.localReview.state==="needs_recheck")));
 export type WalmartCopyDraft=z.infer<typeof walmartCopyDraftSchema>;
 export type WalmartCopySave=z.infer<typeof walmartCopySaveInput>;
 
@@ -263,8 +265,11 @@ export const walmartTextPreviewSchema = z.object({
 export type ShopifyHistory = z.infer<typeof shopifyHistorySchema>;
 export type WalmartTextPreview = z.infer<typeof walmartTextPreviewSchema>;
 
-export type SupplyRoute=AmazonListingRoute|"walmart-copy-draft"|"save-walmart-copy-draft"|"walmart-copy-draft-command"|"shopify-history"|"walmart-text-preview"|"shopify-channel-delivery"|"shopify-channel-preview"|"shopify-channel-confirm"|"shopify-channel-result"|"shopify-draft-media-preview"|"shopify-draft-media-confirm"|"local-context"|"shein-sales-mapping-preview"|"color-split-list"|"color-split-preview"|"create-color-split"|"color-split-command"|"color-split-family"|plans.UploadPlanRoute|"cockpit-metrics"|"walmart-feed-metrics"|"tiktok-publish-metrics"|"shein-publish-metrics"|"temu-create-metrics"|"submission-overview-metrics"|"product-inputs"|"shein-status"|"shein-shelf-prepare"|"shein-shelf-confirm"|"shein-shelf-result"|MaterialsRoute|"shein-completion-preview"|"completion-history"|"completion-history-detail"|"item-completion-drafts"|"completion-draft"|"completion-drafts"|"completion-command"|"save-completion-draft"|"upload-attempt"|"resolve-upload"|"stages"|"optimization-options"|"publication"|"publication-status"|"preparation"|"operations"|"list"|"transfer"|"transfer-read"|"sources"|"source"|"target"|"save-target"|"rules"|"target-command"|"record"|"approve"|"inventory"|"create-operation"|"operation-key"|"operation"|"operation-items"|"ensure"|"cancel";
-export const supplyRouteMethods:ReadonlyArray<readonly["GET"|"POST",SupplyRoute]>=[["GET","shopify-history"],["GET","walmart-text-preview"],["GET","walmart-copy-draft"],["POST","save-walmart-copy-draft"],["GET","walmart-copy-draft-command"],...amazonListingActions.map(action=>["POST",`amazon-${action}`] as const),["GET","local-context"],["POST","shopify-draft-media-preview"],["POST","shopify-channel-delivery"],["POST","shopify-channel-preview"],["POST","shopify-channel-confirm"],["POST","shopify-channel-result"],["POST","shopify-draft-media-confirm"],["POST","shein-sales-mapping-preview"],["GET","color-split-list"],["POST","color-split-preview"],["POST","create-color-split"],["GET","color-split-command"],["GET","color-split-family"],...plans.uploadPlanRoutes,...materialsRouteMethods,["GET","cockpit-metrics"],["GET","walmart-feed-metrics"],["GET","tiktok-publish-metrics"],["GET","shein-publish-metrics"],["GET","temu-create-metrics"],["GET","submission-overview-metrics"],["GET","product-inputs"],["POST","shein-status"],["POST","shein-shelf-prepare"],["POST","shein-shelf-confirm"],["POST","shein-shelf-result"],["POST","shein-completion-preview"],["GET","completion-history"],["GET","completion-history-detail"],["GET","item-completion-drafts"],["POST","save-completion-draft"],["GET","completion-draft"],["GET","completion-drafts"],["GET","completion-command"],["GET","upload-attempt"],["POST","resolve-upload"],["GET","stages"],["GET","optimization-options"],["GET","publication"],["GET","publication-status"],["GET","preparation"],["GET","operations"],["GET","list"],["POST","transfer"],["GET","transfer-read"],["GET","sources"],["GET","source"],["GET","target"],["POST","save-target"],["POST","rules"],["GET","target-command"],["GET","record"],["POST","approve"],["POST","inventory"],["POST","create-operation"],["GET","operation-key"],["GET","operation"],["GET","operation-items"],["POST","ensure"],["POST","cancel"]];
+const walmartReviewRoutes=[["GET","walmart-copy-review-options"],["GET","walmart-copy-review-fields"],["POST","prepare-walmart-copy-review"],["POST","confirm-walmart-copy-review"]] as const;
+type WalmartReviewRoute=(typeof walmartReviewRoutes)[number][1];
+export const supplyWalmartReview=(route:SupplyRoute)=>walmartReviewRoutes.some(([,kind])=>kind===route);
+export type SupplyRoute=(typeof walmartReviewRoutes)[number][1]|AmazonListingRoute|"walmart-copy-draft"|"save-walmart-copy-draft"|"walmart-copy-draft-command"|"shopify-history"|"walmart-text-preview"|"shopify-channel-delivery"|"shopify-channel-preview"|"shopify-channel-confirm"|"shopify-channel-result"|"shopify-draft-media-preview"|"shopify-draft-media-confirm"|"local-context"|"shein-sales-mapping-preview"|"color-split-list"|"color-split-preview"|"create-color-split"|"color-split-command"|"color-split-family"|plans.UploadPlanRoute|"cockpit-metrics"|"walmart-feed-metrics"|"tiktok-publish-metrics"|"shein-publish-metrics"|"temu-create-metrics"|"submission-overview-metrics"|"product-inputs"|"shein-status"|"shein-shelf-prepare"|"shein-shelf-confirm"|"shein-shelf-result"|MaterialsRoute|"shein-completion-preview"|"completion-history"|"completion-history-detail"|"item-completion-drafts"|"completion-draft"|"completion-drafts"|"completion-command"|"save-completion-draft"|"upload-attempt"|"resolve-upload"|"stages"|"optimization-options"|"publication"|"publication-status"|"preparation"|"operations"|"list"|"transfer"|"transfer-read"|"sources"|"source"|"target"|"save-target"|"rules"|"target-command"|"record"|"approve"|"inventory"|"create-operation"|"operation-key"|"operation"|"operation-items"|"ensure"|"cancel";
+export const supplyRouteMethods:ReadonlyArray<readonly["GET"|"POST",SupplyRoute]>=[["GET","shopify-history"],["GET","walmart-text-preview"],["GET","walmart-copy-draft"],["POST","save-walmart-copy-draft"],["GET","walmart-copy-draft-command"],...walmartReviewRoutes,...amazonListingActions.map(action=>["POST",`amazon-${action}`] as const),["GET","local-context"],["POST","shopify-draft-media-preview"],["POST","shopify-channel-delivery"],["POST","shopify-channel-preview"],["POST","shopify-channel-confirm"],["POST","shopify-channel-result"],["POST","shopify-draft-media-confirm"],["POST","shein-sales-mapping-preview"],["GET","color-split-list"],["POST","color-split-preview"],["POST","create-color-split"],["GET","color-split-command"],["GET","color-split-family"],...plans.uploadPlanRoutes,...materialsRouteMethods,["GET","cockpit-metrics"],["GET","walmart-feed-metrics"],["GET","tiktok-publish-metrics"],["GET","shein-publish-metrics"],["GET","temu-create-metrics"],["GET","submission-overview-metrics"],["GET","product-inputs"],["POST","shein-status"],["POST","shein-shelf-prepare"],["POST","shein-shelf-confirm"],["POST","shein-shelf-result"],["POST","shein-completion-preview"],["GET","completion-history"],["GET","completion-history-detail"],["GET","item-completion-drafts"],["POST","save-completion-draft"],["GET","completion-draft"],["GET","completion-drafts"],["GET","completion-command"],["GET","upload-attempt"],["POST","resolve-upload"],["GET","stages"],["GET","optimization-options"],["GET","publication"],["GET","publication-status"],["GET","preparation"],["GET","operations"],["GET","list"],["POST","transfer"],["GET","transfer-read"],["GET","sources"],["GET","source"],["GET","target"],["POST","save-target"],["POST","rules"],["GET","target-command"],["GET","record"],["POST","approve"],["POST","inventory"],["POST","create-operation"],["GET","operation-key"],["GET","operation"],["GET","operation-items"],["POST","ensure"],["POST","cancel"]];
 export function supplyPath(method:string,p:string[]):SupplyRoute|null{
  if(p[0]==="local-platform-drafts") {
   if(method==="GET" && p.length===2 && p[1]==="context")return "local-context";
@@ -278,6 +283,12 @@ export function supplyPath(method:string,p:string[]):SupplyRoute|null{
  if(p[1]==="collection-items"&&isAcquisitionUUID(p[2]??"")&&p[3]==="walmart-us-drafts"&&isAcquisitionUUID(p[4]??"")){
   if(p.length===5)return method==="GET"?"walmart-copy-draft":method==="POST"?"save-walmart-copy-draft":null;
   if(method==="GET"&&p.length===7&&p[5]==="commands"&&isAcquisitionUUID(p[6]??""))return "walmart-copy-draft-command";
+  if(p[5]==="review"){
+   if(method==="GET"&&p.length===6)return "walmart-copy-review-options";
+   if(method==="GET"&&p.length===8&&p[6]==="rules"&&isAcquisitionUUID(p[7]??""))return "walmart-copy-review-fields";
+   if(method==="POST"&&p.length===7&&p[6]==="prepare")return "prepare-walmart-copy-review";
+   if(method==="POST"&&p.length===7&&p[6]==="confirm")return "confirm-walmart-copy-review";
+  }
   return null;
  }
  if(method==="GET"){
@@ -329,9 +340,9 @@ export function supplyPath(method:string,p:string[]):SupplyRoute|null{
  }
  return null;
 }
-export const supplyRequestSchema=(route:SupplyRoute)=>route==="save-walmart-copy-draft"?walmartCopySaveInput:shopifyChannelRequest(route)??(route==="shopify-draft-media-confirm"?shopifyMediaConfirmInput:route==="shopify-draft-media-preview"?shopifyMediaPreviewInput:route.startsWith("amazon-")?amazonListingRequest(route):route==="shein-sales-mapping-preview"?sheinSalesRequestSchema:route==="color-split-preview"?colorSplitRequestSchema:route==="create-color-split"?colorSplitPlanSchema:plans.uploadPlanRequest(route)??(route.startsWith("shein-")&&route!=="shein-completion-preview"?sheinRequestSchema(route):route==="shein-completion-preview"?sheinImportRequestSchema:route.startsWith("materials-")?materialsRequestSchema(route as MaterialsRoute):route==="save-completion-draft"?completionInputSchema:route==="resolve-upload"?resolveUploadSchema:route==="transfer"?transferInputSchema:route==="save-target"||route==="rules"?targetInputSchema:route==="approve"?imageApprovalSchema:route==="inventory"?listingInventorySelectionSchema:route==="create-operation"?operationInputSchema:null));
-export const supplyUsesKey=(route:SupplyRoute)=>["save-walmart-copy-draft","shopify-draft-media-confirm","shopify-channel-confirm","amazon-review","amazon-confirm","create-color-split","create-upload-plan","continue-upload-plan","shein-shelf-prepare","shein-shelf-confirm","materials-start","transfer","save-target","save-completion-draft","approve","create-operation"].includes(route);
-export const supplyMutates=(route:SupplyRoute)=>supplyUsesKey(route)||["cancel-upload-plan","materials-prepare","materials-resume","materials-adopt","resolve-upload","ensure","cancel"].includes(route);
+export const supplyRequestSchema=(route:SupplyRoute)=>route==="prepare-walmart-copy-review"?walmartReviewInput:route==="confirm-walmart-copy-review"?walmartReviewConfirm:route==="save-walmart-copy-draft"?walmartCopySaveInput:shopifyChannelRequest(route)??(route==="shopify-draft-media-confirm"?shopifyMediaConfirmInput:route==="shopify-draft-media-preview"?shopifyMediaPreviewInput:route.startsWith("amazon-")?amazonListingRequest(route):route==="shein-sales-mapping-preview"?sheinSalesRequestSchema:route==="color-split-preview"?colorSplitRequestSchema:route==="create-color-split"?colorSplitPlanSchema:plans.uploadPlanRequest(route)??(route.startsWith("shein-")&&route!=="shein-completion-preview"?sheinRequestSchema(route):route==="shein-completion-preview"?sheinImportRequestSchema:route.startsWith("materials-")?materialsRequestSchema(route as MaterialsRoute):route==="save-completion-draft"?completionInputSchema:route==="resolve-upload"?resolveUploadSchema:route==="transfer"?transferInputSchema:route==="save-target"||route==="rules"?targetInputSchema:route==="approve"?imageApprovalSchema:route==="inventory"?listingInventorySelectionSchema:route==="create-operation"?operationInputSchema:null));
+export const supplyUsesKey=(route:SupplyRoute)=>["confirm-walmart-copy-review","save-walmart-copy-draft","shopify-draft-media-confirm","shopify-channel-confirm","amazon-review","amazon-confirm","create-color-split","create-upload-plan","continue-upload-plan","shein-shelf-prepare","shein-shelf-confirm","materials-start","transfer","save-target","save-completion-draft","approve","create-operation"].includes(route);
+export const supplyMutates=(route:SupplyRoute)=>supplyUsesKey(route)||["prepare-walmart-copy-review","cancel-upload-plan","materials-prepare","materials-resume","materials-adopt","resolve-upload","ensure","cancel"].includes(route);
 export function supplyResponseSchema(route:SupplyRoute):z.ZodType {
  if(route.startsWith("amazon-"))return amazonListingResponse(route);
  if(route==="local-context")return localDraftContextSchema;
@@ -359,7 +370,10 @@ export function supplyResponseSchema(route:SupplyRoute):z.ZodType {
  if(route==="completion-draft")return completionRecordSchema;
  if(route==="completion-command"||route==="save-completion-draft")return completionReceiptSchema;
  if(route==="completion-drafts")return completionPageSchema;
- if(route==="walmart-copy-draft"||route==="save-walmart-copy-draft"||route==="walmart-copy-draft-command")return walmartCopyDraftSchema;
+ if(route==="walmart-copy-review-options")return walmartReviewOptions;
+ if(route==="walmart-copy-review-fields")return walmartReviewFields;
+ if(route==="prepare-walmart-copy-review")return walmartReviewPreview;
+ if(route==="walmart-copy-draft"||route==="save-walmart-copy-draft"||route==="walmart-copy-draft-command"||route==="confirm-walmart-copy-review")return walmartCopyDraftSchema;
  if(route==="shopify-history")return shopifyHistorySchema;
  if(route==="walmart-text-preview")return walmartTextPreviewSchema;
  if(route==="item-completion-drafts")return itemCompletionPageSchema;
@@ -377,6 +391,27 @@ export type SupplyOperation=z.infer<typeof operationSchema>;
 export type SupplyOperationItem=z.infer<typeof operationItemSchema>;
 export type OfficialProduct=z.infer<typeof officialProductSchema>;
 
+function correlateWalmartReview(route:WalmartReviewRoute,payload:unknown,expected?:string):unknown|null {
+ try {
+   const [item,store,bound]=JSON.parse(expected??"");
+   if(route==="walmart-copy-review-options"){
+     const v=walmartReviewOptions.parse(payload);
+     return v.itemId===item&&v.storeId===store?v:null;
+   }
+   if(route==="walmart-copy-review-fields"){
+     const v=walmartReviewFields.parse(payload);
+     return v.itemId===item&&v.storeId===store&&v.rule.id===bound?v:null;
+   }
+   if(route==="prepare-walmart-copy-review"){
+     const inb=walmartReviewInput.parse(bound), v=walmartReviewPreview.parse(payload);
+     return v.itemId===item&&v.storeId===store&&v.draftId===inb.draftId&&v.revision===inb.expectedRevision&&v.rule.id===inb.ruleRecordId?v:null;
+   }
+   const command=walmartReviewConfirm.parse(bound), v=walmartCopyDraftSchema.parse(payload), key=JSON.parse(expected??"")[3];
+   return key&&v.itemId===item&&v.storeId===store&&v.commandKey===key&&v.draft?.localReview&&
+     matchesWalmartReview(command,v.draft.localReview.input)?v:null;
+ } catch {return null;}
+}
+
 export function parseSupplyResponse(route:SupplyRoute,payload:unknown,expected?:string):unknown|null {
  if(route==="shopify-draft-media-confirm"){
   const result=shopifyMediaConfirmSchema.safeParse(payload);
@@ -388,6 +423,7 @@ export function parseSupplyResponse(route:SupplyRoute,payload:unknown,expected?:
    const command=route!=="walmart-copy-draft";
    return command===!!v.commandKey && `${v.itemId}:${v.storeId}:${v.commandKey??""}`===expected?v:null;
  }
+ if(supplyWalmartReview(route))return correlateWalmartReview(route as WalmartReviewRoute,result.data,expected);
  if(route==="shopify-history")return shopifyHistorySchema.parse(result.data).itemId===expected?result.data:null;
  if(route==="walmart-text-preview"){
    const preview=walmartTextPreviewSchema.parse(result.data);

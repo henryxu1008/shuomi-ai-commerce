@@ -39,7 +39,7 @@ func TestWalmartReuseDraftRejectsAuthorityAndOutputFieldsAtHTTPBoundary(t *testi
 	router := gin.New()
 	count := 0
 	for _, d := range ListingRoutes(app, func(ctx context.Context, auth string) (context.Context, error) { return ctx, nil }) {
-		if !strings.Contains(d.Path, "/walmart-us-drafts/") {
+		if !strings.Contains(d.Path, "/walmart-us-drafts/") || strings.Contains(d.Path, "/review") {
 			continue
 		}
 		count++
