@@ -10,6 +10,7 @@ import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,grsaiC
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
 import {ProviderTools} from "./provider-models";
+import {CommonModelProviders} from "./common-model-providers";
 import {ChannelModelQuery} from "./channel-model-query";
 import styles from "./model-route-pricing.module.css";
 
@@ -21,13 +22,14 @@ type Props={
  memberId:string;
  testMemberId?:string;
  focusModelId?:string;
+ providerWorkspace?:boolean;
  blocked:boolean;
  onSaved:()=>Promise<unknown>;
  onCredentials:(channel:ManagedConnection,action:"set-key"|"disable")=>void;
  onSelect?:(channel:ManagedConnection,reference:{id:string;version:string})=>void;
 };
 
-export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,blocked,onSaved,onCredentials,onSelect}:Props){
+export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,providerWorkspace=false,blocked,onSaved,onCredentials,onSelect}:Props){
  const query=useQuery({
   queryKey:["model-services",scope,"managed-channels"],
   queryFn:({signal})=>modelRouteRequest(scope,"/managed-channels",managedChannels,{signal}),
@@ -54,7 +56,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
  const locked=blocked||busy||!pending.ready||!!intent||pending.error||query.isFetching||query.isError;
  const channels=query.data?.channels??[];
  const focused=channels.find(channel=>channel.models.some(model=>model.id===focusModelId));
- const selectedChannel=channels.find(channel=>channel.connectionId===(selected??focused?.connectionId));
+ const selectedChannel=channels.find(channel=>channel.connectionId===(selected??focused?.connectionId??(providerWorkspace?channels[0]?.connectionId:undefined)));
  useEffect(()=>{if(selectedChannel)detail.current?.focus()},[selectedChannel]);
 
  async function command(original:ManagedChannelPending,body?:string){
@@ -73,7 +75,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
       receipt.requestKey!==original.key||original.connectionId&&connectionId!==original.connectionId)throw new ModelRouteError("OUTCOME_UNKNOWN");
    if(active.current){
     pending.clear(original);setSelected(connectionId);setDialog(null);setConfirmDetach(null);
-    setMessage(original.operation==="create"?"渠道与 Key 已保存。":original.operation==="name"?"渠道名称已保存。":"模型配置已保存。");
+    setMessage(original.operation==="create"?"渠道与 密钥已保存。":original.operation==="name"?"渠道名称已保存。":"模型配置已保存。");
     await onSaved();
    }
   }catch(error){
@@ -109,7 +111,8 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
  const queryTarget=query.data?.modelQueryTargets?.find(target=>target.connectionId===selectedChannel?.connectionId);
  return <>
   <Card className={styles.panel}>
-   {!selectedChannel?<><div className={styles.sectionHeader}>
+   <div className={providerWorkspace?styles.prototypePlatformGrid:undefined}>
+   {(!selectedChannel||providerWorkspace)&&<div className={providerWorkspace?styles.prototypePlatformList:undefined}><div className={styles.sectionHeader}>
     <h2>企业自助渠道</h2>
     {query.data?.canSave&&<Button ref={adding} disabled={locked} onClick={()=>open("create")}>添加渠道</Button>}
    </div>
@@ -117,18 +120,19 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     {!channels.length&&<p>暂无企业自助渠道。</p>}
     {!query.data.canSave&&<p>当前无法保存渠道，请核对权限或联系维护人员。</p>}
     {channels.map(channel=><div className={styles.history} key={channel.connectionId}>
-     <Button variant="outline" onClick={()=>setSelected(channel.connectionId)}>{channel.registration?.name}</Button>
-     <p>{channel.baseUrl} · {!channel.enabled?"已停用":channel.keyPresent?"Key 已保存":"尚未保存 Key"} · {isProductImageChannel(channel.registration?.template)?"商品图片":channel.models.length?"已关联文本模型":"尚未关联模型"}</p>
+     <Button variant="outline" aria-pressed={providerWorkspace?channel.connectionId===selectedChannel?.connectionId:undefined} onClick={()=>setSelected(channel.connectionId)}>{channel.registration?.name}</Button>
+     <p>{channel.baseUrl} · {!channel.enabled?"已停用":channel.keyPresent?"密钥已保存":"尚未保存密钥"} · {isProductImageChannel(channel.registration?.template)?"商品图片":channel.models.length?"已关联文本模型":"尚未关联模型"}</p>
     </div>)}
-   </>}</>:<>
+   </>}</div>}
+   {selectedChannel&&<div className={providerWorkspace?styles.providerDetail:undefined}>
     <h2 ref={detail} tabIndex={-1}>{selectedChannel.registration?.name}</h2>
     <p>{names[selectedChannel.registration!.template]} · {selectedChannel.baseUrl}</p>
-    <p>{selectedChannel.enabled?"Key 已保存":"已停用"}{selectedChannel.account!=="default"?" · "+selectedChannel.account:""}</p>
+    <p>{selectedChannel.enabled?"密钥已保存":"已停用"}{selectedChannel.account!=="default"?" · "+selectedChannel.account:""}</p>
     <div className={styles.actions}>
-     <Button variant="outline" onClick={()=>{setSelected("");requestAnimationFrame(()=>adding.current?.focus())}}>返回渠道列表</Button>
+     {!providerWorkspace&&<Button variant="outline" onClick={()=>{setSelected("");requestAnimationFrame(()=>adding.current?.focus())}}>返回渠道列表</Button>}
      {query.data?.canRename&&<Button variant="outline" disabled={locked} onClick={()=>open("name",selectedChannel)}>更改名称</Button>}
      {query.data?.canSave&&<>
-      <Button variant="outline" disabled={locked} onClick={()=>onCredentials(selectedChannel,"set-key")}>{selectedChannel.enabled?"轮换 Key":"重新录入 Key"}</Button>
+      <Button variant="outline" disabled={locked} onClick={()=>onCredentials(selectedChannel,"set-key")}>{selectedChannel.enabled?"更换服务密钥":"重新填写服务密钥"}</Button>
       {selectedChannel.enabled&&<Button variant="outline" disabled={locked} onClick={()=>onCredentials(selectedChannel,"disable")}>停用渠道</Button>}
       <Button variant="outline" disabled={locked} onClick={()=>open("replace",selectedChannel)}>更换服务地址</Button>
      </>}
@@ -137,7 +141,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
      disabled={locked} registered={selectedChannel.models.map(model=>model.model)}
      onPick={!activeBinding&&query.data?.canAttach&&selectedChannel.enabled&&selectedChannel.keyPresent&&query.data.bindingTemplates.includes(selectedChannel.registration!.template)?
       ()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId):undefined}/>
-    {!isProductImageChannel(selectedChannel.registration?.template)&&<p>固定能力 · Chat Completions · 文本输入与文本输出。当前没有已开放的推理测试。</p>}
+    {!isProductImageChannel(selectedChannel.registration?.template)&&<p>只支持文字输入和文字回复。这里暂时不能试发消息。</p>}
     {activeBinding?<div className={styles.history}>
      <h3>已关联文本模型</h3><p>{openAIQueryModel}</p>
      {query.data?.bindingReadiness&&((query.data.bindingReadiness.find(r=>r.bindingId===activeBinding.bindingId)?.ready&&selectedChannel.enabled)
@@ -164,8 +168,9 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
     {isProductImageChannel(selectedChannel.registration?.template)?null:selectedChannel.registration?.template==="openai-compatible-mini-v1"?<p>此渠道暂不支持资料查询。</p>:
      queryTarget&&testMemberId?<ChannelModelQuery key={JSON.stringify([selectedChannel.connectionId,selectedChannel.revision,queryTarget.reference])}
       scope={scope} connectionId={selectedChannel.connectionId} disabled={locked||!selectedChannel.enabled}
-      input={{expectedMemberId:testMemberId,expectedRevision:selectedChannel.revision,reference:queryTarget.reference}}/>:<p>尚未检查模型资料。</p>}
-   </>}
+      input={{expectedMemberId:testMemberId,expectedRevision:selectedChannel.revision,reference:queryTarget.reference}}/>:<p>还没有检查这个模型的资料。</p>}
+   </div>}
+   </div>
    {failure&&<p role="alert">{failure}</p>}
    {message&&<p role="status">{message}</p>}
    {intent&&<div><p>保存结果待核实。原请求编号 {intent.key}</p>
@@ -192,9 +197,10 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,b
       {channelTemplate.options.filter(value=>value==="openai-compatible-mini-v1"||dialog.action!=="replace"&&(
        value==="openai-mini-v1"||value==="grsai-product-image-v1"&&query.data?.grsaiImageRegistration||
        value==="toapis-product-image-v1"&&query.data?.toapisImageRegistration)).map(value=><option key={value} value={value}>{names[value]}</option>)}</select></label>
+     {dialog.action==="create"&&<CommonModelProviders chooseOpenAI={()=>setTemplate("openai-mini-v1")}/>}
      {template==="openai-compatible-mini-v1"?<label className={styles.field}>服务基础地址<input name="baseUrl" type="url" required maxLength={2048} placeholder="https://models.example.com/v1"/></label>:template==="grsai-product-image-v1"?<label className={styles.field}>GRSai 服务节点<select name="baseUrl" defaultValue=""><option value="">全球 · grsaiapi.com</option><option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option></select></label>:<p>服务地址 {template==="toapis-product-image-v1"?"https://api.toapis.cn":"https://api.openai.com/v1"}</p>}
      <label className={styles.field}>账号备注（选填）<input name="account" maxLength={128}/></label>
-     <label className={styles.field}>API Key<input ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>
+     <label className={styles.field}>服务密钥<input key={template} ref={keyInput} type="password" autoComplete="new-password" spellCheck={false} required maxLength={4096}/></label>
      <p>使用此渠道时，Key 和请求内容会发送到上面的服务地址。保存时不会调用模型。</p>
     </>}
     {formError&&<p role="alert">{formError}</p>}
