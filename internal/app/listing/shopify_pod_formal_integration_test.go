@@ -145,9 +145,11 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 					return nil, err
 				}
-				if strings.Contains(wire.Query, "mutation") || strings.Contains(wire.Query, "query") {
-					if strings.Contains(fmt.Sprint(wire.Variables), key) {
-						t.Fatal("canonical source key leaked to typed Shopify wire")
+				for _, value := range wire.Variables {
+					for _, local := range []string{key, b.ProductKey, b.Owner.OrganizationID, b.Owner.ActorID, b.Owner.MemberID, b.RecordHash, b.SnapshotHash, b.ImageSHA} {
+						if bytes.Contains(value, []byte(local)) {
+							t.Fatal("local source, ownership or approval metadata leaked to Shopify variables")
+						}
 					}
 				}
 				var payload string

@@ -24,6 +24,17 @@ func TestPODDraftProtocol(t *testing.T) {
 	binding := podDraftBinding{Installation{ShopID: "gid://shopify/Shop/11", Domain: "qa-fixture.myshopify.com", Currency: "USD", ID: "gid://shopify/AppInstallation/12", AppID: "gid://shopify/App/13"}, "gid://shopify/MetafieldDefinition/14", PODOpaqueID{value: strings.Repeat("a", 64)}}
 	draft := Draft{Title: "Offline POD", Currency: "USD", Images: []DraftImage{{URL: "https://" + stagedHost + "/tmp/design.png"}},
 		Options: []DraftOption{{Name: "Size", Values: []string{"S", "M"}}}, Variants: []DraftVariant{{SKU: "SKU-S", Price: "12.00", Values: []string{"S"}}, {SKU: "SKU-M", Price: "13.00", Values: []string{"M"}}}}
+	t.Run("reject legacy source at wire boundary", func(t *testing.T) {
+		d := draft
+		d.SourceKey = strings.Repeat("b", 64)
+		p := newPODDraftProtocol(&http.Client{Transport: podTestTransport(func(_ *http.Request) (*http.Response, error) {
+			t.Fatal("legacy source provided to Shopify transport")
+			return nil, ErrInvalidRequest
+		})})
+		if id, err := p.createDraft(context.Background(), binding, "test", d); id != "" || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatal("legacy source accepted")
+		}
+	})
 	for _, tc := range []struct {
 		name, definition, read, create string
 		createStatus                   int
