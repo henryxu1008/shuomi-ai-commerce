@@ -234,3 +234,6 @@ func (t stagedImageTarget) post(ctx context.Context, client *http.Client, filena
 	}
 	return response, nil
 }
+
+// ValidStagedDraftImageResource accepts only the existing Shopify staging resource.
+func ValidStagedDraftImageResource(value string) bool { _, ok := stagedResource(value); return ok }

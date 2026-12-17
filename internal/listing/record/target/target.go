@@ -48,6 +48,7 @@ type TargetInput struct {
 	SheinImport       *SheinImport              `json:"sheinImport,omitempty"`
 }
 type TargetRecord struct {
+	PODPrivateMainImage      *PODPrivateMainImage                  `json:"podPrivateMainImage,omitempty"`
 	Shopify                  *shopify.Draft                        `json:"shopify,omitempty"`
 	Amazon                   *AmazonTarget                         `json:"amazon,omitempty"`
 	LocalTrial               *LocalTrial                           `json:"localTrial,omitempty"`
