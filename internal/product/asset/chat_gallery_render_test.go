@@ -105,12 +105,15 @@ func TestGalleryRendererMeasuresLocalColumnWidths(t *testing.T) {
 		_, err = RenderGalleryImage(GalleryBenefit, source, copy, nil)
 		require.ErrorIs(t, err, ErrGalleryInput)
 	})
-	t.Run("specification value uses its entire column", func(t *testing.T) {
+	t.Run("specification value uses its entire column and wraps when valid", func(t *testing.T) {
 		facts := []GalleryFact{{Label: "Style", Value: "Closed toe, open back"}}
 		_, err := RenderGalleryImage(GallerySpecs, source, GalleryCopy{}, facts)
 		require.NoError(t, err)
 		facts[0].Value = strings.Repeat("W", 24)
 		require.NoError(t, validateGalleryCopy(GallerySpecs, GalleryCopy{}, facts))
+		_, err = RenderGalleryImage(GallerySpecs, source, GalleryCopy{}, facts)
+		require.NoError(t, err)
+		facts[0].Value = strings.Repeat("W", 44)
 		_, err = RenderGalleryImage(GallerySpecs, source, GalleryCopy{}, facts)
 		require.ErrorIs(t, err, ErrGalleryInput)
 	})
