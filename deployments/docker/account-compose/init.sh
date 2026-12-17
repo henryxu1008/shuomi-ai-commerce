@@ -35,6 +35,26 @@ fi
 # Select the isolated installer before doing any schema or runtime writes.
 issue36_helper=/usr/local/lib/account-compose/issue36-trial-init.sh
 issue36_trial_runtime_secret=/secrets/issue36-trial-runtime
+manifest="$runtime/current-application.json"
+init_complete="$state/.init-complete"
+# Only a genuinely absent first-run manifest is acceptable. A retained init,
+# a dangling link, or an unreadable/existing invalid manifest is not fresh.
+if [ -L "$init_complete" ] || { [ -e "$init_complete" ] && [ ! -f "$init_complete" ]; }; then
+  echo 'invalid schema initialization marker' >&2
+  exit 1
+fi
+case_manifest=absent
+if [ -L "$manifest" ] || [ -e "$manifest" ] || [ -f "$init_complete" ]; then
+  if [ -L "$manifest" ] || [ ! -f "$manifest" ] || [ ! -s "$manifest" ] || [ ! -r "$manifest" ] ||
+     ! jq -es 'length == 1 and (.[0] | type == "object")' "$manifest" >/dev/null; then
+    echo 'missing or invalid current application manifest' >&2
+    exit 1
+  fi
+  case_manifest=present
+fi
+manifest_has_no_trial() {
+  [ "$case_manifest" = absent ] || jq -e 'has("localTrial") | not' "$manifest" >/dev/null
+}
 initialize_issue36_trial() { :; }
 case "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" in
   '')
@@ -43,7 +63,7 @@ case "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" in
       echo '#36 trial init or credentials require the original overlay' >&2
       exit 1
     fi
-    jq -e 'has("localTrial") | not' "$runtime/current-application.json" >/dev/null ||
+    manifest_has_no_trial ||
       { echo 'retained #36 trial requires its original overlay' >&2; exit 1; }
     ;;
   ISOLATED_TRIAL_ONLY)
@@ -59,12 +79,12 @@ case "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" in
     test -s "$issue36_trial_runtime_secret/password" ||
       { echo '#36 trial runtime role credential unavailable' >&2; exit 1; }
     if [ -f "$state/.init-complete" ]; then
-      jq -e '.localTrial.enabled == true and .localTrial.database.database == "store_center" and .localTrial.database.user == "issue36_trial_runtime" and .localTrial.database.port == 5433' "$runtime/current-application.json" >/dev/null ||
+      jq -e '.localTrial.enabled == true and .localTrial.database.database == "store_center" and .localTrial.database.user == "issue36_trial_runtime" and .localTrial.database.port == 5433' "$manifest" >/dev/null ||
         { echo '#36 trial topology changed; use its original checkout' >&2; exit 1; }
       test -s "$runtime/issue36-sample.json" ||
         { echo '#36 trial sample record unavailable' >&2; exit 1; }
     else
-      jq -e 'has("localTrial") | not' "$runtime/current-application.json" >/dev/null ||
+      manifest_has_no_trial ||
         { echo '#36 local trial requires a new empty project' >&2; exit 1; }
     fi
     . "$issue36_helper"

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -228,27 +228,57 @@ test('#36 init opt-in fails closed and retained rehearsals do not reseed', () =>
   try {
     mkdirSync(path.join(dir,'state'));
     mkdirSync(path.join(dir,'trial-secret'));
+    const manifest=path.join(dir,'current-application.json');
+    const localTrial={enabled:true,database:{database:'store_center',user:'issue36_trial_runtime',port:5433}};
+    // Windows does not ship jq. Exercise the actual file and reject bad JSON in
+    // the narrow fallback, and execute the real predicates whenever jq exists.
+    writeFileSync(path.join(dir,'gate-jq.cjs'), String.raw`
+      const fs = require('node:fs');
+      const [opts, filter, file] = process.argv.slice(2);
+      try {
+        const obj = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const shape = obj && typeof obj === 'object' && !Array.isArray(obj);
+        let ok = false;
+        if (opts === '-es' && filter === 'length == 1 and (.[0] | type == "object")') ok = shape;
+        else if (opts === '-e' && filter === 'has("localTrial") | not') ok = shape && !Object.hasOwn(obj,'localTrial');
+        else if (opts === '-e' && filter.startsWith('.localTrial.enabled == true')) {
+          const t=obj?.localTrial, d=t?.database;
+          ok = t?.enabled === true && d?.database === 'store_center' && d?.user === 'issue36_trial_runtime' && d?.port === 5433;
+        }
+        process.exit(ok ? 0 : 1);
+      } catch { process.exit(1); }
+    `);
     writeFileSync(path.join(dir,'gate.sh'),[
       'set -eu',
-      'state=./state; runtime=.; work=.; store_owner_secret=.; export CASE_TOPOLOGY',
-      // Only the two jq predicates used by the gate. No real files or database.
-      'jq() { case "$2:$CASE_TOPOLOGY" in has*\:ordinary|.localTrial*\:trial) return 0 ;; *) return 1 ;; esac; }',
+      'state=./state; runtime=.; work=.; store_owner_secret=.',
+      'if ! command -v jq >/dev/null; then jq() { node ./gate-jq.cjs "$@"; }; fi',
       guard,
       'if [ -f "$state/.init-complete" ] || [ -z "$ACCOUNT_ISSUE36_LOCAL_TRIAL" ]; then initialize_issue36_trial; fi',
       'echo admitted',
     ].join('\n'));
-    const run = (trial,topology='ordinary',other={}) => spawnSync(sh,['gate.sh'],{
-      cwd:dir,encoding:'utf8',env:{...process.env,ACCOUNT_ISSUE36_LOCAL_TRIAL:trial,CASE_TOPOLOGY:topology,
-        ACCOUNT_PUBLIC_TRIAL:'',ACCOUNT_IMAGE_AGENT_TRIAL:'',ACCOUNT_DATA_SERVICES_ENABLED:'',...other},
-    });
+    const run = (trial,topology='missing',other={}) => {
+      if (topology === 'missing') rmSync(manifest,{force:true});
+      else if (topology === 'linked') symlinkSync('absent-manifest-target.json',manifest);
+      else {
+        const content={ordinary:'{}',trial:JSON.stringify({localTrial}),wrong:JSON.stringify({localTrial:{...localTrial,enabled:false}}),
+          malformed:'{',empty:'',array:'[]',multiple:'{} {}'};
+        writeFileSync(manifest,content[topology]);
+      }
+      return spawnSync(sh,['gate.sh'],{
+        cwd:dir,encoding:'utf8',env:{...process.env,ACCOUNT_ISSUE36_LOCAL_TRIAL:trial,
+          ACCOUNT_PUBLIC_TRIAL:'',ACCOUNT_IMAGE_AGENT_TRIAL:'',ACCOUNT_DATA_SERVICES_ENABLED:'',...other},
+      });
+    };
     const denied = (result,message) => {
       assert.equal(result.status,1,result.error?.message??result.stderr);
       assert.match(result.stderr,message);
       assert.doesNotMatch(result.stdout,/admitted/);
     };
     const ordinary=run(''); assert.equal(ordinary.status,0,ordinary.error?.message??ordinary.stderr); assert.match(ordinary.stdout,/admitted/);
+    denied(run('','malformed'),/missing or invalid current application manifest/);
     writeFileSync(path.join(dir,'state','.init-complete'),'');
-    assert.match(run('').stdout,/admitted/);
+    assert.match(run('','ordinary').stdout,/admitted/);
+    denied(run(''),/missing or invalid current application manifest/);
     denied(run('','trial'),/retained #36 trial/);
     rmSync(path.join(dir,'state','.init-complete'));
     denied(run('unknown'),/invalid #36/);
@@ -263,11 +293,25 @@ test('#36 init opt-in fails closed and retained rehearsals do not reseed', () =>
       denied(run('ISOLATED_TRIAL_ONLY','ordinary',{[mode]:'1'}),/without other trial profiles/);
     }
     assert.match(run('ISOLATED_TRIAL_ONLY').stdout,/admitted/);
+    denied(run('ISOLATED_TRIAL_ONLY','malformed'),/missing or invalid current application manifest/);
     denied(run('ISOLATED_TRIAL_ONLY','trial'),/requires a new empty project/);
     writeFileSync(path.join(dir,'state','.init-complete'),'');
-    denied(run('ISOLATED_TRIAL_ONLY'),/trial topology changed/);
+    denied(run('ISOLATED_TRIAL_ONLY'),/missing or invalid current application manifest/);
+    denied(run('ISOLATED_TRIAL_ONLY','ordinary'),/trial topology changed/);
+    denied(run('ISOLATED_TRIAL_ONLY','wrong'),/trial topology changed/);
     denied(run('ISOLATED_TRIAL_ONLY','trial'),/sample record unavailable/);
     writeFileSync(path.join(dir,'issue36-sample.json'),'{}');
+    for (const invalid of ['malformed','empty','array','multiple']) {
+      denied(run('',invalid),/missing or invalid current application manifest/);
+      denied(run('ISOLATED_TRIAL_ONLY',invalid),/missing or invalid current application manifest/);
+    }
+    // POSIX CI checks dangling symlinks; Windows symlink creation requires
+    // developer mode or elevated privileges, neither needed for this suite.
+    if (process.platform !== 'win32') {
+      rmSync(manifest,{force:true});
+      denied(run('ISOLATED_TRIAL_ONLY','linked'),/missing or invalid current application manifest/);
+      rmSync(manifest,{force:true});
+    }
     // Uses the actual helper function on a retained trial. It must return
     // before trying to read the absent owner password or invoke psql/seed.
     assert.match(run('ISOLATED_TRIAL_ONLY','trial').stdout,/admitted/);
