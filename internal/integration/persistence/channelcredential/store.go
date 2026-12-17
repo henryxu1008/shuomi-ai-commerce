@@ -199,6 +199,10 @@ func (s *Store) SearchCredentialVersionTime(ctx context.Context, org string, rev
 }
 
 func (s *Store) commandTransaction(ctx context.Context, c credential.Command, fingerprint, version string, write func(*gorm.DB) (any, error), replay func(ReceiptRow) error) error {
+	return s.commandTransactionWithFence(ctx, c, fingerprint, version, nil, write, replay)
+}
+
+func (s *Store) withLockedCommand(ctx context.Context, c credential.Command, run func(*gorm.DB) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	tx := s.db.WithContext(ctx).Begin()
@@ -214,28 +218,49 @@ func (s *Store) commandTransaction(ctx context.Context, c credential.Command, fi
 			return credential.ErrUnavailable
 		}
 	}
-	prior, err := commandReceipt(tx, c.OrganizationID, c.ActorID, c.Key, fingerprint, version)
-	if err == nil {
-		return replay(prior)
-	}
-	if !errors.Is(err, credential.ErrNotFound) {
-		return err
-	}
-	result, err := write(tx)
-	if err != nil {
-		return err
-	}
-	payload, err := json.Marshal(result)
-	if err != nil {
-		return credential.ErrUnavailable
-	}
-	if tx.Create(&ReceiptRow{OrganizationID: c.OrganizationID, ActorID: c.ActorID, RequestKey: c.Key, Fingerprint: fingerprint, Payload: payload}).Error != nil {
-		return credential.ErrUnavailable
-	}
-	if s.commitTransaction(tx) != nil {
-		return credential.ErrOutcomeUnknown
-	}
-	return nil
+	return run(tx)
+}
+
+func (s *Store) commandTransactionWithFence(ctx context.Context, c credential.Command, fingerprint, version string, fence func(context.Context) error, write func(*gorm.DB) (any, error), replay func(ReceiptRow) error) error {
+	return s.withLockedCommand(ctx, c, func(tx *gorm.DB) error {
+		check := func() error {
+			if fence != nil {
+				return fence(tx.Statement.Context)
+			}
+			return nil
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		prior, err := commandReceipt(tx, c.OrganizationID, c.ActorID, c.Key, fingerprint, version)
+		if err == nil {
+			if err := replay(prior); err != nil {
+				return err
+			}
+			return check()
+		}
+		if !errors.Is(err, credential.ErrNotFound) {
+			return err
+		}
+		result, err := write(tx)
+		if err != nil {
+			return err
+		}
+		payload, err := json.Marshal(result)
+		if err != nil {
+			return credential.ErrUnavailable
+		}
+		if tx.Create(&ReceiptRow{OrganizationID: c.OrganizationID, ActorID: c.ActorID, RequestKey: c.Key, Fingerprint: fingerprint, Payload: payload}).Error != nil {
+			return credential.ErrUnavailable
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		if s.commitTransaction(tx) != nil {
+			return credential.ErrOutcomeUnknown
+		}
+		return nil
+	})
 }
 
 func (s *Store) writeConnection(tx *gorm.DB, c credential.Command) (credential.Metadata, error) {
