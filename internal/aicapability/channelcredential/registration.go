@@ -39,11 +39,12 @@ const PlatformOwner = "platform-model-channel-owner"
 const PlatformGRSaiImageTemplate = "platform-grsai-product-image-v1"
 
 type RegistrationInput struct {
-	Template string `json:"template"`
-	Name     string `json:"name"`
-	BaseURL  string `json:"baseUrl,omitempty"`
-	Account  string `json:"account,omitempty"`
-	APIKey   string `json:"apiKey"`
+	Template  string `json:"template"`
+	Name      string `json:"name"`
+	BaseURL   string `json:"baseUrl,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	Account   string `json:"account,omitempty"`
+	APIKey    string `json:"apiKey"`
 }
 
 type Registration struct {
@@ -56,7 +57,8 @@ type Registration struct {
 
 type RegistrationCommand struct {
 	Command
-	Registration Registration
+	Registration           Registration
+	enterpriseCatalogOwner string
 }
 
 type RegistrationResult struct {
@@ -102,7 +104,10 @@ func (cmd RegistrationCommand) Validate() error {
 		input.Template == GRSaiImageTemplate && cmd.BaseURL == aicapability.GRSaiProductImageChinaBaseURL {
 		input.BaseURL = cmd.BaseURL
 	}
-	expected, err := NewRegistrationCommand(cmd.OrganizationID, cmd.ActorID, cmd.Key, input)
+	if input.Template == EnterpriseBailianCatalog {
+		input.Workspace = enterpriseBailianWorkspace(cmd.BaseURL)
+	}
+	expected, err := newRegistrationCommand(cmd.OrganizationID, cmd.ActorID, cmd.Key, input, cmd.enterpriseCatalogOwner)
 	if err != nil || expected != cmd {
 		return ErrInvalid
 	}
@@ -114,6 +119,14 @@ func IsRegisteredConnection(id string) bool {
 }
 
 func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (RegistrationCommand, error) {
+	return newRegistrationCommand(org, actor, key, input, "")
+}
+
+func newRegistrationCommand(org, actor, key string, input RegistrationInput, enterpriseCatalogOwner string) (RegistrationCommand, error) {
+	if input.Template == EnterpriseBailianCatalog && (enterpriseCatalogOwner != org || org == PlatformOwner) ||
+		input.Template != EnterpriseBailianCatalog && enterpriseCatalogOwner != "" {
+		return RegistrationCommand{}, ErrInvalid
+	}
 	if !ValidID(org) || !ValidID(actor) || !ValidID(key) || !ValidID(input.Name) {
 		return RegistrationCommand{}, ErrInvalid
 	}
@@ -133,7 +146,7 @@ func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (Re
 		return RegistrationCommand{}, err
 	}
 	return RegistrationCommand{
-		Command: cmd,
+		Command: cmd, enterpriseCatalogOwner: enterpriseCatalogOwner,
 		Registration: Registration{OrganizationID: org, ConnectionID: id, Template: input.Template,
 			Name: input.Name, Revision: 1},
 	}, nil
@@ -212,6 +225,9 @@ func (r Registration) Matches(m Metadata) bool {
 		input.Template == GRSaiImageTemplate && m.BaseURL == aicapability.GRSaiProductImageChinaBaseURL {
 		input.BaseURL = m.BaseURL
 	}
+	if r.Template == EnterpriseBailianCatalog {
+		input.Workspace = enterpriseBailianWorkspace(m.BaseURL)
+	}
 	target, err := registrationEndpoint(m.OrganizationID, input)
 	return err == nil && target == (registrationTarget{m.BaseURL, m.Channel, m.Provider, m.Region})
 }
@@ -219,7 +235,16 @@ func (r Registration) Matches(m Metadata) bool {
 func registrationEndpoint(org string, input RegistrationInput) (registrationTarget, error) {
 	base, channel := OfficialOpenAIBaseURL, OfficialOpenAIChannel
 	provider, region := "openai", "global"
+	if input.Template != EnterpriseBailianCatalog && input.Workspace != "" {
+		return registrationTarget{}, ErrInvalid
+	}
 	switch input.Template {
+	case EnterpriseBailianCatalog:
+		base = EnterpriseBailianCatalogBase(input.Workspace)
+		if org == PlatformOwner || base == "" || input.BaseURL != "" || input.Account != "" && input.Account != "default" {
+			return registrationTarget{}, ErrInvalid
+		}
+		channel, provider, region = EnterpriseBailianCatalog, BailianResponsesProvider, BailianResponsesRegion
 	case OfficialMiniTemplate:
 		if input.BaseURL != "" {
 			return registrationTarget{}, ErrInvalid

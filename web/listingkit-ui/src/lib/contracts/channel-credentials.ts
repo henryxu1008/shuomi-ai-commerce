@@ -1,5 +1,6 @@
 import {z} from "zod";
 import {routeFact} from "./model-route-pricing";
+import {beijingBailianBaseURL,enterpriseBailianCatalogTemplate,enterpriseBailianConnection} from "./enterprise-bailian-catalog";
 
 const credentialRevision=z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine(v=>BigInt(v)<BigInt(2)**BigInt(63));
 const expectedRevision=credentialRevision.refine(v=>BigInt(v)<BigInt(2)**BigInt(62));
@@ -29,19 +30,26 @@ export const credentialInput=z.discriminatedUnion("action",[
  z.strictObject({action:z.literal("set-key"),expectedRevision,expectedMemberId:routeFact.optional(),account:account.optional(),apiKey:secret}),
  z.strictObject({action:z.literal("disable"),expectedRevision,expectedMemberId:routeFact.optional()}),
 ]);
-export const channelTemplate=z.enum(["openai-mini-v1","openai-compatible-mini-v1","grsai-product-image-v1","platform-grsai-product-image-v1","toapis-product-image-v1","grsai-responses-v1","openai-responses-v1","bailian-responses-v1"]);
+export const channelTemplate=z.enum(["openai-mini-v1","openai-compatible-mini-v1","grsai-product-image-v1","platform-grsai-product-image-v1","toapis-product-image-v1","grsai-responses-v1","openai-responses-v1","bailian-responses-v1",enterpriseBailianCatalogTemplate]);
 export const channelName=account;
 export const channelBaseUrl=z.url().max(2048).refine(v=>v.startsWith("https://"));
 export const channelAPIKey=secret;
 export const channelRegistration=z.strictObject({
  organizationId:routeFact,connectionId:routeFact,template:channelTemplate,name:account,revision:credentialRevision,
 });
-export const managedConnection=z.strictObject({
+const managedConnectionShape=z.strictObject({
  organizationId:routeFact,connectionId:routeFact,provider:routeFact,channel:routeFact,region:routeFact,
  account:z.union([account,z.literal("")]),revision:credentialRevision,enabled:z.boolean(),keyPresent:z.boolean(),
  models:z.array(z.strictObject({id:routeFact,version:routeFact,model:routeFact,category:z.enum(["text","multimodal","image-generation"])})).max(128),
  registration:channelRegistration.optional(),baseUrl:channelBaseUrl.optional(),readOnly:z.literal(true).optional(),
 }).refine(c=>c.revision==="0"?!c.enabled&&!c.keyPresent&&c.account==="":!!c.account&&c.keyPresent);
+const enterpriseBailianAccount=(c:z.infer<typeof managedConnectionShape>)=>c.organizationId!=="platform-model-channel-owner"&&
+ c.provider==="bailian"&&c.region==="cn-beijing"&&c.models.length===0&&enterpriseBailianConnection.safeParse(c.connectionId).success;
+export const managedConnection=managedConnectionShape.refine(c=>{
+ if(c.channel!==enterpriseBailianCatalogTemplate&&c.registration?.template!==enterpriseBailianCatalogTemplate)return true;
+ return enterpriseBailianAccount(c)&&beijingBailianBaseURL.safeParse(c.baseUrl).success&&c.registration?.template===c.channel&&
+  c.organizationId===c.registration.organizationId&&c.connectionId===c.registration.connectionId;
+});
 export const credentialConnections=z.strictObject({organizationId:routeFact,canManage:z.boolean(),connections:z.array(managedConnection).max(128),modelQueryTargets:modelQueryTargets.optional()}).refine(v=>{
  const connections=new Map(v.connections.map(c=>[c.connectionId,c]));
  const targets=v.modelQueryTargets??[];
@@ -53,7 +61,8 @@ export const credentialConnections=z.strictObject({organizationId:routeFact,canM
 });
 export const credentialReceipt=z.strictObject({receipt:z.strictObject({
  organizationId:routeFact,actorId:routeFact,requestKey:routeFact,connectionId:routeFact,expectedRevision:credentialRevision,
- action:z.enum(["set-key","disable"]),connection:managedConnection,
+ action:z.enum(["set-key","disable"]),connection:z.union([managedConnection,managedConnectionShape.refine(c=>
+  c.channel===enterpriseBailianCatalogTemplate&&enterpriseBailianAccount(c)&&!c.baseUrl&&!c.registration)]),
 }).refine(r=>r.connection.organizationId===r.organizationId&&r.connection.connectionId===r.connectionId&&BigInt(r.connection.revision)===BigInt(r.expectedRevision)+BigInt(1)&&r.connection.enabled===(r.action==="set-key")&&r.connection.keyPresent)});
 
 // This is the only persisted command shape. In particular it cannot accept an
