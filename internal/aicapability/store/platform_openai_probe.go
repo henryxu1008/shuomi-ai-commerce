@@ -1,0 +1,258 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"gorm.io/gorm"
+)
+
+// Stored facts also cover historical attempts. Check today's proof separately
+// under the payer lock for a new claim, never to recover an original receipt.
+func validOpenAITextProbeIdentity(f aicapability.InvocationRecord) bool {
+	p := f.PlatformVerification
+	if p == nil || p.OpenAI == nil {
+		return false
+	}
+	q := p.OpenAI
+	endpoint := sha256.Sum256([]byte(credential.OfficialOpenAIBaseURL))
+	want := aicapability.OpenAITextProbeReference(p.ConnectionID, f.CredentialReference, p.EndpointSHA, f.ModelID, q.ModelRevision)
+	cost, costOK := q.Price.Cost(f.MaximumPromptTokens, f.MaximumCompletionTokens)
+	return p.Reference == want && f.InvocationID == aicapability.OpenAITextProbeInvocationID(want) &&
+		p.ClaimRevision == q.GrantVersion && p.Account == aicapability.OpenAITextProbeAccount && p.EndpointSHA == hex.EncodeToString(endpoint[:]) &&
+		p.SchemaSHA == "" && p.PriceID == q.Price.Reference && q.Price.Model == f.ModelID &&
+		q.WireSHA == f.InputHash && safeVerificationDigest(q.WireSHA) && credential.IsRegisteredConnection(p.ConnectionID) &&
+		routeconfig.ValidFact(q.GrantVersion, 128) && aicapability.ValidOpenAITextProbeGrantFingerprint(q.GrantFingerprint) && routeconfig.ValidFact(q.ModelRevision, 128) && routeconfig.ValidFact(q.BoundsProofVersion, 128) &&
+		q.CredentialRevision > 0 && costOK && q.Price.Active(f.StartedAt) && cost == q.WorstCaseUSDMicros && cost > 0 &&
+		cost <= aicapability.OpenAITextProbeMaximumBudgetUSDMicros &&
+		f.MaximumPromptTokens > 0 && f.MaximumCompletionTokens >= 16 && aicapability.ValidRegisteredPlatformTextModel(f.ModelID) &&
+		f.Operation == aicapability.OperationPlatformModelVerification && f.Capability == aicapability.CapabilityPlatformModelVerification &&
+		f.BillingMode == aicapability.ModelPlatformVerification && f.ProviderID == "openai" && f.Currency == "USD" &&
+		f.PromptVersion == aicapability.OpenAITextProbeVersion && f.ConfigurationVersion == q.ModelRevision &&
+		f.PolicyVersion == q.GrantVersion && f.Attempt == 1 && f.FallbackIndex == 0 &&
+		f.TenantID != credential.PlatformOwner && routeconfig.ValidFact(f.TenantID, 128) &&
+		routeconfig.ValidFact(f.UserID, 128) && routeconfig.ValidFact(f.MemberID, 128) &&
+		routeconfig.ValidFact(f.CredentialReference, 128) && strings.HasPrefix(f.CredentialReference, "channel-credential-v1:") &&
+		safeVerificationDigest(f.InputHash) && f.AgentRunID == "" && f.BusinessTaskID == "" && f.ParentInvocationID == "" &&
+		f.SettlementVersion == "" && f.OfficialTariff == (aicapability.OfficialModelTariff{}) &&
+		f.TextEstimate == (aicapability.TextEstimate{}) && f.ProviderRejectionProof == nil &&
+		!f.EstimatedCostKnown && f.EstimatedCostMicros == 0 && f.ImageCount == 0 && f.UpstreamJobID == ""
+}
+
+func validateOpenAITextProbeUsage(f aicapability.InvocationRecord) error {
+	bad := aicapability.ErrInvalidInvocationUsage
+	if !validOpenAITextProbeIdentity(f) || f.OutputHash != "" ||
+		(f.ProviderRequestID != "" && !safeVerificationDigest(f.ProviderRequestID)) {
+		return bad
+	}
+	p := f.PlatformVerification
+	switch f.Outcome {
+	case aicapability.InvocationDispatched, aicapability.InvocationFailed:
+		if p.Passed || f.UsageKnown || f.BillableUsage != nil || f.PromptTokens != 0 || f.CompletionTokens != 0 || f.TotalTokens != 0 {
+			return bad
+		}
+		if f.Outcome == aicapability.InvocationFailed {
+			if p.Sent || !f.NotSent() || f.ErrorCode != "rejected_before_dispatch" ||
+				f.ProviderRequestID != "" || f.FinishedAt.IsZero() || f.FinishedAt.Before(f.StartedAt) {
+				return bad
+			}
+			return nil
+		}
+		if !f.FinishedAt.IsZero() || !p.Sent && (f.ErrorCode != "" || f.ProviderRequestID != "") {
+			return bad
+		}
+		if p.Sent {
+			switch f.ErrorCode {
+			case "probe_authentication", "probe_permission", "probe_model_not_accessible", "probe_rate_limit", "probe_unknown", "probe_usage_unverified", "probe_reply_unverified":
+			default:
+				return bad
+			}
+		}
+	case aicapability.InvocationSucceeded, aicapability.InvocationUsageObservedFailed:
+		u := f.BillableUsage
+		if !p.Sent || p.Passed != (f.Outcome == aicapability.InvocationSucceeded) || f.FinishedAt.IsZero() || f.FinishedAt.Before(f.StartedAt) ||
+			!f.UsageKnown || u == nil || u.Validate() != nil || u.MappingVersion != aicapability.ReferenceTextTotalsV1 ||
+			*u != (aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: int64(f.PromptTokens), OutputText: int64(f.CompletionTokens)}) ||
+			f.PromptTokens <= 0 || f.TotalTokens != f.PromptTokens+f.CompletionTokens {
+			return bad
+		}
+		over := int64(f.PromptTokens) > f.MaximumPromptTokens || int64(f.CompletionTokens) > f.MaximumCompletionTokens
+		if p.Passed && (f.ErrorCode != "" || f.CompletionTokens <= 0 || over) ||
+			!p.Passed && ((!over && f.ErrorCode != "probe_reply_unverified") || (over && f.ErrorCode != "probe_usage_bound_exceeded")) {
+			return bad
+		}
+	default:
+		return bad
+	}
+	return nil
+}
+
+var ErrOpenAITextProbeBudget = errors.New("platform OpenAI test budget unavailable")
+var ErrOpenAITextProbePending = errors.New("platform OpenAI test cost awaits confirmation")
+
+// FindOpenAITextProbe is called only after the live platform-maintainer
+// authorization and exact current registered target have been resolved. The
+// returned recorder fact is private and never directly serialized.
+func (r *GormInvocationRecorder) FindOpenAITextProbe(ctx context.Context, org, invocation string) (aicapability.InvocationRecord, bool, error) {
+	var zero aicapability.InvocationRecord
+	if r == nil || r.db == nil || ctx == nil || !routeconfig.ValidFact(org, 128) || org == credential.PlatformOwner ||
+		!aicapability.IsScopedCommandID("oaip-", invocation) {
+		return zero, false, aicapability.ErrSharedPlatformSendStopped
+	}
+	var fact aicapability.InvocationRecord
+	var found bool
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Ready without a row permits an explicit resume. A standby, RLS, or
+		// wrong schema must never be interpreted as no original record.
+		if err := authoritativeInvocationPrimary(tx); err != nil {
+			return err
+		}
+		var err error
+		fact, found, err = findOpenAITextProbe(tx, org, invocation)
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	return fact, found && err == nil, err
+}
+
+// The backing transaction must have established authoritative primary visibility.
+func findOpenAITextProbe(tx *gorm.DB, org, invocation string) (aicapability.InvocationRecord, bool, error) {
+	var zero aicapability.InvocationRecord
+	var row invocationRow
+	err := tx.Where("invocation_id = ? AND tenant_id = ? AND billing_mode = ? AND provider_id = ?",
+		invocation, org, aicapability.ModelPlatformVerification, "openai").Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return zero, false, nil
+	}
+	if err != nil {
+		return zero, false, err
+	}
+	fact, err := invocationRecordFromRow(row)
+	if err != nil || validateOpenAITextProbeUsage(fact) != nil {
+		return zero, false, aicapability.ErrInvalidInvocationUsage
+	}
+	return fact, true, nil
+}
+
+// ClaimOpenAITextProbe holds the same payer lock across the budget check and
+// the original invocation insert. Different channels, actors, credentials
+// and model IDs do not receive a separate budget. Unknown never releases it.
+func (r *GormInvocationRecorder) ClaimOpenAITextProbe(ctx context.Context, fact aicapability.InvocationRecord,
+	policy aicapability.OpenAITextProbeBudgetPolicy, current func(context.Context) bool) (bool, error) {
+	if ctx == nil || r == nil || !r.sharedPlatformDispatch || current == nil || !validOpenAITextProbeIdentity(fact) ||
+		fact.PlatformVerification.Sent || fact.Outcome != aicapability.InvocationDispatched || fact.PlatformVerification.OpenAI.GrantVersion != policy.GrantVersion ||
+		fact.PlatformVerification.OpenAI.GrantFingerprint != policy.GrantFingerprint {
+		return false, aicapability.ErrSharedPlatformSendStopped
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var claimed bool
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := authoritativeInvocationPrimary(tx); err != nil {
+			return err
+		}
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
+			"model-shared-dispatch:"+aicapability.OpenAITextProbeAccount).Error; err != nil {
+			return err
+		}
+		billing, err := readInvocationBillingCheck(tx)
+		if err != nil || billing != platformVerificationBillingModeCheck {
+			return aicapability.ErrSharedPlatformSendStopped
+		}
+		var now time.Time
+		if err = tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+			return err
+		}
+		if now.IsZero() || !current(ctx) {
+			return aicapability.ErrSharedPlatformSendStopped
+		}
+		scoped := *r
+		scoped.db = tx
+		old, found, err := findOpenAITextProbe(tx, fact.TenantID, fact.InvocationID)
+		if err != nil || found {
+			if err == nil && (old.InputHash != fact.InputHash || old.PlatformVerification.Reference != fact.PlatformVerification.Reference) {
+				return aicapability.ErrInvalidInvocationUsage
+			}
+			return err
+		}
+		evidence := fact.PlatformVerification.OpenAI
+		rate, proven := policy.Bounds.ReviewedRate(fact.ModelID, evidence.Price.ServiceTier, fact.InputHash, evidence.BoundsProofVersion,
+			fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+		if !proven || !evidence.Price.MatchesReviewed(rate) || policy.ValidFrom.Before(evidence.Price.ValidFrom) || policy.ValidUntil.After(evidence.Price.ValidUntil) {
+			return aicapability.ErrSharedPlatformSendStopped
+		}
+		if !policy.Active(now) || !evidence.Price.Active(now) {
+			return ErrOpenAITextProbeBudget
+		}
+		if err = openAITextProbeBudget(tx, fact, policy); err != nil {
+			return err
+		}
+		if !current(ctx) {
+			return aicapability.ErrSharedPlatformSendStopped
+		}
+		ok, err := scoped.claimInvocation(ctx, fact)
+		if err != nil || !ok {
+			return err
+		}
+		update := tx.Model(&invocationRow{}).Where("invocation_id=? AND shared_dispatch_account IS NULL", fact.InvocationID).
+			UpdateColumn(SharedDispatchAccountColumn, aicapability.OpenAITextProbeAccount)
+		if update.Error != nil || update.RowsAffected != 1 {
+			return aicapability.ErrSharedPlatformSendStopped
+		}
+		claimed = true
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	return claimed && err == nil, err
+}
+
+func openAITextProbeBudget(tx *gorm.DB, fact aicapability.InvocationRecord, policy aicapability.OpenAITextProbeBudgetPolicy) error {
+	const limit = 512
+	rows, err := tx.Model(&invocationRow{}).Where("shared_dispatch_account=? AND (policy_version=? OR outcome=? OR error_code=?)",
+		aicapability.OpenAITextProbeAccount, policy.GrantVersion, aicapability.InvocationDispatched, "probe_usage_bound_exceeded").
+		Order("invocation_id").Limit(limit + 1).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	left := policy.LimitUSD
+	for i := 0; rows.Next(); i++ {
+		if i >= limit {
+			return ErrOpenAITextProbeBudget
+		}
+		var row invocationRow
+		if err := tx.ScanRows(rows, &row); err != nil {
+			return err
+		}
+		f, err := invocationRecordFromRow(row)
+		if err != nil || validateOpenAITextProbeUsage(f) != nil {
+			return aicapability.ErrInvalidInvocationUsage
+		}
+		if f.Outcome == aicapability.InvocationDispatched || f.ErrorCode == "probe_usage_bound_exceeded" {
+			return ErrOpenAITextProbePending
+		}
+		if f.PlatformVerification.OpenAI.GrantFingerprint != policy.GrantFingerprint ||
+			(f.PlatformVerification.ConnectionID == fact.PlatformVerification.ConnectionID && f.ModelID == fact.ModelID) {
+			return ErrOpenAITextProbeBudget
+		}
+		// Keep even known/rejected attempts charged against the conservative
+		// test ceiling; this is not a claim about the supplier's actual bill.
+		left -= f.PlatformVerification.OpenAI.WorstCaseUSDMicros
+		if left < 0 {
+			return ErrOpenAITextProbeBudget
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if left < fact.PlatformVerification.OpenAI.WorstCaseUSDMicros {
+		return ErrOpenAITextProbeBudget
+	}
+	return nil
+}

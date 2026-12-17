@@ -77,6 +77,12 @@ func (r PlatformChannel) Allows(org string, ref ModelBindingReference) bool {
 	})
 }
 
+const platformRegisteredTextPrefix = "ai.models.platform-registered-text."
+
+func PlatformRegisteredTextScope(connection string) Scope {
+	return Scope{OrganizationID: credential.PlatformOwner, Capability: platformRegisteredTextPrefix + connection}
+}
+
 func PlatformChannelScope(connection string) Scope {
 	return Scope{OrganizationID: credential.PlatformOwner, Capability: "ai.models.platform-channel." + connection}
 }

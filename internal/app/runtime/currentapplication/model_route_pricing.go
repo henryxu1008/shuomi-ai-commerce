@@ -26,6 +26,7 @@ type ModelRoutePricingConfig struct {
 	Writer                                *DatabaseConfig                                  `json:"writer,omitempty"`
 	Bindings                              []qualified.Definition                           `json:"bindings,omitempty"`
 	OpenAITextEvidence                    []qualified.OpenAITextEvidence                   `json:"openAITextEvidence,omitempty"`
+	OpenAIPlatformTextProbe               *qualified.PlatformOpenAITextProbeGrant          `json:"openAIPlatformTextProbe,omitempty"`
 	BailianTextEvidence                   []qualified.BailianTextEvidence                  `json:"bailianTextEvidence,omitempty"`
 	ConfirmedChatVerification             *qualified.BailianConfirmedChatVerification      `json:"bailianConfirmedChatVerification,omitempty"`
 	BailianDescriptionPilot               *qualified.BailianDescriptionPilot               `json:"bailianDescriptionPilot,omitempty"`
@@ -88,6 +89,11 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			w == nil || !w.Enabled || !slices.Contains(w.AllowedOrganizationIDs, target.OrganizationID) {
 			return nil, errors.New("StoreRoute purpose publication requires a managed platform and an admitted Workbench organization")
 		}
+	}
+	if g := m.OpenAIPlatformTextProbe; g != nil && (!g.ValidForReceiptRead() || c.ProductAgent == nil ||
+		!c.channelManagementEnabled() || !credential.ValidID(m.PlatformMaintainerOrganization) ||
+		m.PlatformMaintainerOrganization == credential.PlatformOwner || !credential.ValidID(c.Identity.ProjectID)) {
+		return nil, errors.New("platform OpenAI text probe requires its exact, bounded and separate deployment approval")
 	}
 	if err := qualified.ValidateOpenAITextEvidence(m.OpenAITextEvidence); err != nil {
 		return nil, err

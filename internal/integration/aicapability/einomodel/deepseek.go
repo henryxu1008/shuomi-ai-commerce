@@ -19,8 +19,9 @@ func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy stri
 	if adapter == AdapterGRSaiResponses || policy == GRSaiResponsesPolicy {
 		return adapter == AdapterGRSaiResponses && provider == "grsai" && policy == GRSaiResponsesPolicy
 	}
-	if adapter == AdapterOpenAIResponses || policy == OpenAIResponsesPolicy {
-		return adapter == AdapterOpenAIResponses && provider == "openai" && modelID == credential.OpenAIResponsesModel && policy == OpenAIResponsesPolicy
+	if adapter == AdapterOpenAIResponses || OfficialOpenAIResponsesPolicy(policy) {
+		return adapter == AdapterOpenAIResponses && provider == "openai" && (policy == OpenAIResponsesPolicy && modelID == credential.OpenAIResponsesModel ||
+			policy == OpenAIRegisteredResponsesPolicy && aicapability.ValidRegisteredPlatformTextModel(modelID))
 	}
 	bailianPolicy := IsBailianBusinessResponsesPolicy(policy) || bailianNonThinkingPolicy(policy) || policy == aicapability.BailianProjectSellingPointsPolicy
 	if adapter == AdapterBailianResponses || bailianPolicy {

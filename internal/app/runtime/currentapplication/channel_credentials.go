@@ -169,7 +169,7 @@ func (c *Config) validateChannelCredentials() error {
 			}
 		}
 	}
-	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || !c.needsChannelSecrets() {
+	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !c.hasOpenAIPlatformTextProbe()) {
 		return nil
 	}
 	return c.validateChannelSecretReader()
@@ -194,7 +194,7 @@ func (c *Config) channelManagementEnabled() bool {
 }
 
 func openChannelCredentials(ctx context.Context, c *Config, open func(context.Context, DatabaseConfig) (*gorm.DB, error)) (credential.SecretReader, *gorm.DB, error) {
-	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !c.channelModelQueryEnabled() && c.enterpriseBailianCatalogOwner() == "") {
+	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !c.channelModelQueryEnabled() && !c.hasOpenAIPlatformTextProbe() && c.enterpriseBailianCatalogOwner() == "") {
 		return nil, nil, nil
 	}
 	if open == nil || c.validateChannelCredentials() != nil || (!c.needsChannelSecrets() && c.validateChannelSecretReader() != nil) {
