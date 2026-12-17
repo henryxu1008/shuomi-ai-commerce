@@ -45,12 +45,13 @@ type podBrowserIdentity struct {
 	Shop   string `json:"shop"`
 }
 type podBrowserEnvelope struct {
-	Identity podBrowserIdentity `json:"identity"`
-	Status   string             `json:"status"`
-	DraftID  string             `json:"draftId,omitempty"`
-	Intent   string             `json:"intent,omitempty"`
-	Title    string             `json:"title,omitempty"`
-	Version  uint64             `json:"version,omitempty"`
+	Identity     podBrowserIdentity `json:"identity"`
+	Status       string             `json:"status"`
+	DraftID      string             `json:"draftId,omitempty"`
+	Intent       string             `json:"intent,omitempty"`
+	EffectMarker string             `json:"effectMarker,omitempty"`
+	Title        string             `json:"title,omitempty"`
+	Version      uint64             `json:"version,omitempty"`
 }
 
 func init() { podBrowserFixture = servePODBrowserFixture }
@@ -168,6 +169,10 @@ func servePODBrowserFixture(t *testing.T, j podFormalJournal, b podFormalBinding
 			state, readErr := j.read(ctx, b, epoch)
 			if readErr == nil {
 				result.Title, result.Version = title, b.Version
+				effect, e := b.key()
+				if e == nil {
+					result.EffectMarker = podBrowserMAC(secret, "browser-effect", podBrowserAudience, auth.Org, auth.Actor, auth.Member, effect)
+				}
 				wire := openWire()
 				switch {
 				case state.phase == "confirmed":
