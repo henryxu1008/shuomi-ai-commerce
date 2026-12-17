@@ -26,6 +26,8 @@ func (m modelRoutePricingModule) credentialRoutes() []httproute.Descriptor {
 func credentialHTTPFailure(c *gin.Context, e error) {
 	status, code := 503, "UNAVAILABLE"
 	switch {
+	case errors.Is(e, credential.ErrPlatformAccountWriteForbidden):
+		status, code = 403, "FORBIDDEN"
 	case errors.Is(e, credential.ErrInvalid):
 		status, code = 400, "INVALID"
 	case errors.Is(e, credential.ErrNotFound):

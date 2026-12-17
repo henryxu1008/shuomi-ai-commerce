@@ -61,6 +61,12 @@ func PreparePlatformBailianText(ctx context.Context, db *gorm.DB) (Result, error
 	return prepareChannelTemplate(ctx, db, "platform-bailian-text", channelstore.EnableBailianResponsesRegistration)
 }
 
+const EnterpriseBailianCatalogRegistrationTarget = "enterprise-bailian-catalog-registration"
+
+func PrepareEnterpriseBailianCatalogRegistration(ctx context.Context, db *gorm.DB) (Result, error) {
+	return prepareChannelTemplate(ctx, db, EnterpriseBailianCatalogRegistrationTarget, channelstore.EnableEnterpriseBailianCatalogRegistration)
+}
+
 func prepareChannelTemplate(ctx context.Context, db *gorm.DB, target string, enable func(context.Context, *gorm.DB) (bool, error)) (Result, error) {
 	return prepare(ctx, db, target, "product_agent_owner", func(tx *gorm.DB, result *Result) error {
 		if !routestore.ManagedChannelSchemaInstalled(ctx, tx) {

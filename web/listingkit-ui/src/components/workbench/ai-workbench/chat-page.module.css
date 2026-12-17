@@ -261,6 +261,10 @@
   width:100%; padding:.25rem max(.25rem,calc((100% - var(--chat-width)) / 2));
 }
 .detail[data-docked] .timeline { padding-block:1rem; }
+.messageActionGroup { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
+.messageActionGroup :is(a,button):focus-visible,[data-chat-action-panel]:focus-visible {
+  outline:2px solid var(--ring); outline-offset:3px;
+}
 .detail[data-docked] .messagePanel:has(.messages),
 .detail[data-docked] .messages { border:0; box-shadow:none; background:transparent; gap:1.25rem; padding:0; min-width:0; }
 .detail[data-docked] .intakeMessage { max-width:44rem; justify-self:center; border-radius:1rem; }

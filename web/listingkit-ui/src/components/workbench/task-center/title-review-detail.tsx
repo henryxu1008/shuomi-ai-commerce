@@ -4,7 +4,7 @@ import {copySourceLabels,copyTargetsLabel} from "@/lib/contracts/content-selecti
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { ProductTitleProposal, ProductContentProposal, ContentValue } from "@/lib/api/product-title-review";
-import { ContentComparison, ContentEditor, ContentChanges, type CopyDraft } from "./content-review-presentation";
+import { needsDescriptionRewrite, ContentComparison, ContentEditor, ContentChanges, type CopyDraft } from "./content-review-presentation";
 import { TitleApplyConfirmation, TitleComparison, TitleEditor } from "./title-review-presentation";
 import styles from "./title-review.module.css";
 import { KnowledgeCitations } from "./knowledge-citations";
@@ -83,14 +83,18 @@ function ContentReviewControls({ proposal: p, permissions, userId, pending, deci
   if (p.execution_mode?.mode === "read_only") return <p role="status">本次为只读权限，已保存建议，不能编辑、接受或采用。</p>;
   const admin = permissions.includes("listingkit.admin.write"), editor = admin || permissions.includes("local_agent.write") && p.owner === userId;
   if (!editor) return <p role="status">你可以查看文案和修改记录。请由有权限的成员处理审核。</p>;
-  return <section className={styles.controls} aria-label="内容审核操作"><h3>{p.state==="accepted"?"已接受，等待应用":admin?"等待你确认":"等待管理员审核"}</h3><p>{allowApply?"接受完整内容后，再确认采用到标准商品；操作时会重新检查当前权限与版本。":"接受后可将译文用于图片计划，本入口不应用商品。"}</p>
+  const needsRewrite = needsDescriptionRewrite(p);
+  return <section className={styles.controls} aria-label="内容审核操作">
+    {needsRewrite ? <p role="status">描述未改写，请先编辑描述，再确认整份文案。</p> :
+      <><h3>{p.state==="accepted"?"已接受，等待应用":admin?"等待你确认":"等待管理员审核"}</h3>
+        <p>{allowApply?"接受完整内容后，再确认采用到标准商品；操作时会重新检查当前权限与版本。":"接受后可将译文用于图片计划，本入口不应用商品。"}</p></>}
     {mode === "edit" ? <ContentEditor key={JSON.stringify([p.proposal_id,p.revision])} position={p.selling_point_position} targets={p.restored_from?.targets} copyDraft={copyDraft} values={p.content.after}
       history={allowApply&&p.execution?.binding.ContextKind==="own_product"&&!p.content.selection.seoKeywords?p.content:undefined} pending={pending} onCancel={()=>{copyDraft?.update();setMode("view")}} onSave={values=>decide("edit",undefined,values)} /> : <div className={styles.actions}>
-      {admin && p.state === "pending" && <Button disabled={pending} onClick={()=>decide("accept")}>接受提案</Button>}
+      {!needsRewrite && admin && p.state === "pending" && <Button disabled={pending} onClick={()=>decide("accept")}>接受提案</Button>}
       {editor && <Button variant="outline" disabled={pending} onClick={()=>setMode("edit")}>编辑内容</Button>}
       {admin && <Button variant="outline" disabled={pending} onClick={()=>decide("reject")}>拒绝提案</Button>}
-      {allowApply && admin && p.state === "accepted" && <Button disabled={pending} onClick={()=>setMode("confirm")}>应用到标准商品</Button>}
+      {!needsRewrite && allowApply && admin && p.state === "accepted" && <Button disabled={pending} onClick={()=>setMode("confirm")}>应用到标准商品</Button>}
     </div>}
-    {allowApply && mode === "confirm" && admin && p.state === "accepted" && <TitleApplyConfirmation productKey={p.input.product_key} baseVersion={p.input.base_version} revision={p.revision} contentSelection={p.content.selection} targets={p.restored_from?.targets} sources={p.restored_from} pending={pending} onCancel={()=>setMode("view")} onConfirm={()=>{setMode("view");apply()}} />}
+    {!needsRewrite && allowApply && mode === "confirm" && admin && p.state === "accepted" && <TitleApplyConfirmation productKey={p.input.product_key} baseVersion={p.input.base_version} revision={p.revision} contentSelection={p.content.selection} targets={p.restored_from?.targets} sources={p.restored_from} pending={pending} onCancel={()=>setMode("view")} onConfirm={()=>{setMode("view");apply()}} />}
   </section>;
 }

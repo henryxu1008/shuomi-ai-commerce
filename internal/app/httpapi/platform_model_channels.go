@@ -63,6 +63,8 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/create/receipts/:key", "create-receipt", true},
 		{"POST", "/platform-channels/:id/publish", "publication", true},
 		{"GET", "/platform-channels/:id/receipts/:key", "publication-receipt", true},
+		{"POST", "/platform-channels/:id/name", "account-name", true},
+		{"GET", "/platform-channels/:id/name/receipts/:key", "account-name-receipt", true},
 		{"GET", "/platform-channels/:id/registered-text-receipts/:key", "registered-text-receipt", true},
 		{"POST", "/platform-channels/:id/credentials", "credentials", true},
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
@@ -110,7 +112,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, platform bool) {
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "no-store")
-	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt" || action == "registered-text-receipt")
+	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt" || action == "account-name-receipt" || action == "registered-text-receipt")
 	id, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if err != nil || org == credential.PlatformOwner || platform && !m.services.PlatformChannels.allows(id) {
 		modelRouteFailure(c, errModelRouteForbidden)
@@ -302,6 +304,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 	switch action {
 	case "acquisition-title-approval", "acquisition-title-approval-publish", "acquisition-title-approval-receipt":
 		m.serveBailianAcquisitionTitleApproval(c, id, action, key, out)
+	case "account-name", "account-name-receipt":
+		m.servePlatformAccountName(c, id, service.Management, action, key, out)
 	case "store-route-choice-approval", "store-route-choice-approval-publish", "store-route-choice-approval-receipt":
 		m.serveBailianStoreRouteChoiceApproval(c, id, action, key, out)
 	case "openai-text-probe-read", "openai-text-probe-start":

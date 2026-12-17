@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {proxyModelRoutePricing} from "./model-route-pricing-proxy";
 
@@ -481,4 +482,36 @@ it("preserves the stopped search message only on current settings reads",async()
  expect(await original.json()).toEqual({code:"UNAVAILABLE"});
  const write=await run(request({revision:0,source:"owned",expectedMemberId:"member"},{},"/search/enterprise"));
  expect(await write.json()).toEqual({code:"OUTCOME_UNKNOWN"});
+});
+
+it("keeps the platform list readable with the backend rename handler installed",async()=>{
+ const list=JSON.parse(readFileSync("../../internal/app/httpapi/testdata/platform-channels-maintainer.json","utf8"));
+ const get=async(payload:unknown)=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(payload)));
+  return proxyModelRoutePricing(request(undefined,{"X-Expected-Organization-ID":list.organizationId,Cookie:"shuomi_effective_organization="+list.organizationId},"/platform-channels","GET"),"token","maintainer");
+ };
+ for(const payload of [list,{...list,canWrite:false}]){
+  const reply=await get(payload);
+  expect(reply.status).toBe(200);
+  expect(await reply.json()).toEqual(payload);
+ }
+ expect((await get({...list,unexpected:true})).status).toBe(502);
+});
+
+it("keeps the enterprise directory reply separate from platform probe and generic mutation replies",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const path="/managed-channels/"+connectionId+"/bailian-model-directory";
+ const input={expectedMemberId:"member-a",expectedRevision:"2",page:1};
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:input.expectedMemberId,connectionId,expectedRevision:"2",
+  result:{status:"listed",page:1,hasMore:false,models:["synthetic-text-draft"]}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const proxy=()=>proxyModelRoutePricing(request(input,{},path),"token","maintainer");
+ fetch.mockResolvedValueOnce(Response.json(reply));
+ const res=await proxy();
+ expect(res.status).toBe(200);expect(await res.json()).toEqual(reply);
+ expect(new Headers(fetch.mock.calls[0][1].headers).has("Idempotency-Key")).toBe(false);
+ for(const mismatch of [{memberId:"other"},{expectedRevision:"3"},{result:{...reply.result,page:2}}]){
+  fetch.mockResolvedValueOnce(Response.json({...reply,...mismatch}));
+  expect((await proxy()).status).toBe(502);
+ }
 });

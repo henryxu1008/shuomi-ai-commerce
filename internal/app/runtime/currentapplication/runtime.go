@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	dataservicesapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/dataservices"
 	fulfillmentapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/fulfillment"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
@@ -1210,6 +1211,19 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				return e
 			}
 			modelQuery = qualified.NewModelQuery(catalog, metadata, channelSecrets).WithManagedDefinitions(manage.Catalog.(*qualified.SharedCatalog).Managed)
+		}
+		if org := cfg.enterpriseBailianCatalogOwner(); org != "" && channelSecrets != nil && channelstore.EnterpriseBailianCatalogRegistrationEnabled(startupContext, agentDB) {
+			managed := manage.Catalog.(*qualified.SharedCatalog).Managed
+			secrets, ok := channelSecrets.(qualified.EnterpriseBailianDirectorySecrets)
+			if !ok || managed == nil {
+				return credential.ErrUnavailable
+			}
+			if modelQuery == nil {
+				modelQuery = managed.LocalProviderCheck()
+			}
+			if e = modelQuery.SetEnterpriseBailianDirectory(org, secrets, nil); e != nil {
+				return e
+			}
 		}
 		credentialManager, e = prepareChannelManagement(startupContext, cfg, agentDB, credentialWriter, defs, manage.Catalog.(*qualified.SharedCatalog).Managed != nil)
 		if e != nil {

@@ -177,7 +177,7 @@ test('browser base excludes application source and canonical serving target adds
   assert.match(serving, /--from=current-application-builder/);
 });
 
-test('#36 trial artifacts are reachable only from its schema-init target', () => {
+function accountComposeBuildGraph() {
   const deployments = path.join(repo, 'deployments/docker');
   const stages = new Map(readFileSync(path.join(deployments, 'Dockerfile.account-compose'), 'utf8')
     .split(/^FROM /m).slice(1).map(block => {
@@ -193,6 +193,11 @@ test('#36 trial artifacts are reachable only from its schema-init target', () =>
     for (const match of block.matchAll(/--from=(\S+)/g)) closure(match[1], visited);
     return visited;
   };
+  return { deployments, stages, closure };
+}
+
+test('#36 trial artifacts are reachable only from its schema-init target', () => {
+  const { deployments, stages, closure } = accountComposeBuildGraph();
   const trial = new Set(['issue36-trial-builder','issue36-trial-init']);
   for (const [name, {block}] of stages) {
     if (trial.has(name)) continue;
@@ -358,4 +363,50 @@ test('the local AI trial grant tool is opt-in and cannot leak into the default A
     assert.ok(stages.get('runtime').body.includes('/out/' + binary + ' /app/' + binary), binary);
     assert.ok(!stages.get(tool).body.includes('/app/' + binary), binary);
   }
+});
+
+test('account acceptance fixture is built only for the opt-in acceptance target', () => {
+  const { deployments, stages, closure } = accountComposeBuildGraph();
+  const isolated = new Set(['account-acceptance-builder', 'acceptance']);
+  for (const [name, { block }] of stages) {
+    if (isolated.has(name)) continue;
+    assert.doesNotMatch(block, /account-acceptance-fixture/, name);
+    assert.ok([...closure(name)].every(stage => !isolated.has(stage)), name);
+  }
+  assert.deepEqual([...closure('acceptance')].sort(), ['acceptance', 'account-acceptance-builder', 'go-modules']);
+  assert.match(stages.get('account-acceptance-builder').block,
+    /^COPY cmd\/account-acceptance-fixture \.\/cmd\/account-acceptance-fixture$/m);
+  assert.match(stages.get('account-acceptance-builder').block,
+    /go build[^\n]+-o \/out\/account-acceptance-fixture \.\/cmd\/account-acceptance-fixture/);
+  assert.match(stages.get('acceptance').block,
+    /^COPY --from=account-acceptance-builder \/out\/account-acceptance-fixture \/usr\/local\/bin\/account-acceptance-fixture$/m);
+  assert.match(stages.get('acceptance').block, /^ENTRYPOINT \["\/usr\/local\/bin\/account-acceptance-fixture"\]$/m);
+
+  const binaries = [...stages.get('schema-init').block.matchAll(/^COPY --from=go-builder \/out\/([\w-]+) \/usr\/local\/bin\/\1$/gm)]
+    .map(match => match[1]).sort();
+  assert.deepEqual(binaries, [
+    'account-audit-ledger-schema-init', 'agent-configuration-schema-init', 'agent-customization-schema-init',
+    'ai-workbench-schema-init', 'commercial-owner-schema-migrate', 'ecoservices-schema-init',
+    'knowledge-schema-init', 'notification-center-schema-init',
+    'organization-membership-schema-init', 'product-acquisition-init', 'project-center-schema-init',
+    'referral-schema-init', 'report-center-schema-init', 'source-account-registry-schema-init', 'store-center-schema-init',
+  ]);
+
+  const compose = readFileSync(path.join(deployments, 'account-compose/docker-compose.yml'), 'utf8');
+  assert.match(compose, /^  acceptance-fixture:\s+build: \{[^}]+target: acceptance \}\s+profiles: \[acceptance\]/m);
+});
+
+test('Research schema owner tool is opt-in', () => {
+  const { stages, closure } = accountComposeBuildGraph();
+  const isolated = ['market-research-schema-builder', 'market-research-schema-tool'];
+  for (const [name, { block }] of stages) {
+    if (isolated.includes(name)) continue;
+    assert.doesNotMatch(block, /market-research-schema-init/, name);
+    assert.ok([...closure(name)].every(dep => !isolated.includes(dep)), name);
+  }
+  assert.deepEqual([...closure('market-research-schema-tool')].sort(), ['go-modules', ...isolated]);
+  assert.match(stages.get(isolated[0]).block, /go build[^\n]+\/out\/market-research-schema-init \.\/cmd\/market-research-schema-init/);
+  const tool = stages.get(isolated[1]).block;
+  assert.match(tool, /COPY --from=market-research-schema-builder \/out\/market-research-schema-init \/usr\/local\/bin\/market-research-schema-init/);
+  assert.match(tool, /ENTRYPOINT \["\/usr\/local\/bin\/market-research-schema-init"\]/);
 });

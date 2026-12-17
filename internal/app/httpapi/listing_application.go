@@ -237,12 +237,12 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	var currentShopifyContent func(context.Context, collection.Scope, record.TargetRecord, preparation.AuthorizedSource) error
 	// The merchant confirmed this version for the draft itself. Revalidate it
 	// before sending even when sales-channel publication is disabled.
+	shopifyProducts, hasShopifyProducts := effective.(listingapp.EffectiveProductReader)
 	if apps.ShopifyConfigured() {
-		reader, ok := effective.(listingapp.EffectiveProductReader)
-		if !ok {
+		if !hasShopifyProducts {
 			return empty, preparation.ErrUnavailable
 		}
-		currentShopifyContent = reader.RequireCurrentShopifyContent
+		currentShopifyContent = shopifyProducts.RequireCurrentShopifyContent
 	}
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyInventoryReady: func(ctx context.Context) error { return officialstore.VerifyShopifyChannelSchema(ctx, productDB) }, ShopifyCurrentContent: currentShopifyContent, ShopifyGeneratedImages: d.shopifyGeneratedImages, ShopifyManualImages: d.shopifyManualImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
 	if err != nil {
@@ -337,6 +337,9 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		return result, nil
 	}
 	app.Uploader = uploader
+	if currentShopifyContent != nil && d.localDraftPolicy == nil && !d.shopifyMediaTrialEnabled() {
+		app.ShopifyReuse = &listingapp.ShopifyReuseService{Authorization: auth, Items: collections, Index: official, Upload: uploader, Products: shopifyProducts}
+	}
 	app.SheinPublication, err = listingapp.NewSheinPublicationService(listingapp.SheinPublicationDependencies{Sources: sources, Records: records, Authorization: auth, ExecutionAuthorization: executionAuth, Receipts: official, Intents: official, Kernel: kernel, Attempts: effects, Stores: listingapp.OfficialSheinPublicationStore{Access: access}})
 	if err != nil {
 		return empty, err
