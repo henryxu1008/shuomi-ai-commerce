@@ -17,6 +17,7 @@ import (
 type shopifyChannelDraft struct {
 	receipt     submission.OfficialReceipt
 	target      record.TargetRecord
+	readSource  preparation.AuthorizedSource // authorized retained source for read projections only
 	imageHashes []string
 }
 
@@ -90,7 +91,8 @@ func (s *UploadService) loadOriginalShopifyDraft(ctx context.Context, scope coll
 		saved.Shopify = &d
 	}
 	if !forWrite {
-		if _, err := s.source(ctx, scope, saved); err != nil {
+		source, err := s.source(ctx, scope, saved)
+		if err != nil {
 			return shopifyChannelDraft{}, err
 		}
 		current, err := s.dependencies.ShopifyStores.Binding(ctx, scope, storeID, purpose)
@@ -101,7 +103,7 @@ func (s *UploadService) loadOriginalShopifyDraft(ctx context.Context, scope coll
 			current.Shopify.ShopKey != receipt.Binding.Shopify.ShopKey || current.ApplicationID != receipt.Binding.ApplicationID {
 			return shopifyChannelDraft{}, record.ErrConflict
 		}
-		return shopifyChannelDraft{receipt: receipt, target: saved}, nil
+		return shopifyChannelDraft{receipt: receipt, target: saved, readSource: source}, nil
 	}
 	_, inventory, err := s.shopifyDraftFacts(ctx, scope, saved)
 	if err != nil {
