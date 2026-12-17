@@ -37,13 +37,13 @@ export type PODInput=z.infer<typeof podInputSchema>;
 export type PODManifest=z.infer<typeof podManifestSchema>;
 export type PODApproval=z.infer<typeof podApprovalSchema>;
 export type PODResult=z.infer<typeof podApprovalSchema>|z.infer<typeof podProgressSchema>|z.infer<typeof podReceiptSchema>;
-export function podEndpoint(url:URL,method:string,allowShopifyPreparation=false):{path:string;output:z.ZodType;input?:z.ZodType;approval?:boolean}|null{
+export function podEndpoint(url:URL,method:string,allowShopifyPreparation=false):{path:string;output:z.ZodType;input?:z.ZodType;approval?:boolean;responseDesignId?:string}|null{
  const prefix="/api/workbench/pod/";if(!url.pathname.startsWith(prefix))return null;const path=url.pathname.slice(prefix.length),p=path.split("/");if(p.some(s=>!s||/%/.test(s)))return null;
  const noQuery=()=>!url.search;const valid=(s?:string)=>podID.safeParse(s).success;
  if(allowShopifyPreparation&&p[0]==="designs"&&valid(p[1])&&p[2]==="save-product"&&noQuery()){
-  if(method==="GET"&&p.length===3)return {path,output:podShopifyPrepared};
-  if(method==="POST"&&p.length===4&&p[3]==="preview")return {path,input:podShopifyPreparationInput,output:podShopifyPreparationPreview};
-  if(method==="POST"&&p.length===4&&p[3]==="confirm")return {path,input:podShopifyPreparationConfirm,output:podShopifyPrepared};
+  if(method==="GET"&&p.length===3)return {path,output:podShopifyPrepared,responseDesignId:p[1]};
+  if(method==="POST"&&p.length===4&&p[3]==="preview")return {path,input:podShopifyPreparationInput,output:podShopifyPreparationPreview,responseDesignId:p[1]};
+  if(method==="POST"&&p.length===4&&p[3]==="confirm")return {path,input:podShopifyPreparationConfirm,output:podShopifyPrepared,responseDesignId:p[1]};
  }
 
  if(method==="GET"){

@@ -47,6 +47,6 @@ export async function proxyPOD(request:Request,token:string,userId:string){
    if(p[0]==="runs"&&data.runId!==p[1]||p[0]==="by-key"&&(data.contextId!==p[1]||data.requestKey!==p[2])||p[0]==="prepare"&&data.requestKey!==request.headers.get("Idempotency-Key"))throw new Error();
   }
   if(("approval" in route&&route.approval)&&data.actionId!==request.headers.get("Idempotency-Key"))throw new Error();
-  if(p[0]==="designs"&&(request.method==="GET"||p[2]==="shopify-preparation")&&data.id!==p[1]||p[0]==="templates"&&p.length===2&&request.method==="GET"&&data.template?.id!==p[1]||p[0]==="artwork"&&p.length===2&&data.item?.itemId!==p[1]||p[0]==="artwork"&&p.length===4&&data.actionId!==p[3]||p[0]==="manifests"&&data.manifest?.variantId!==url.searchParams.get("variant"))throw new Error();return Response.json(parsed.data,{headers});
+  if(("responseDesignId" in route&&data.id!==route.responseDesignId)||p[0]==="designs"&&request.method==="GET"&&data.id!==p[1]||p[0]==="templates"&&p.length===2&&request.method==="GET"&&data.template?.id!==p[1]||p[0]==="artwork"&&p.length===2&&data.item?.itemId!==p[1]||p[0]==="artwork"&&p.length===4&&data.actionId!==p[3]||p[0]==="manifests"&&data.manifest?.variantId!==url.searchParams.get("variant"))throw new Error();return Response.json(parsed.data,{headers});
  }catch{return podFailure(sent?502:400,write&&sent?"OUTCOME_UNKNOWN":sent?"DEPENDENCY_UNAVAILABLE":"INVALID_REQUEST")}finally{clearTimeout(timer);request.signal.removeEventListener("abort",abort)}
 }
