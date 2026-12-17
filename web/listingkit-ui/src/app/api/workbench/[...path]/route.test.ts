@@ -1279,3 +1279,103 @@ describe("/api/workbench BFF", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+
+const plainStreamPath=["chat","conversations",storeId,"messages"];
+const plainOriginal={content:"你好",plainReply:"chat-plain-reply-v2"};
+const plainReceipt={state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:storeId,assistantMessageId:operationKey};
+const plainEncoder=new TextEncoder();
+function plainFrame(event:string,data:object){
+  return plainEncoder.encode("event: "+event+"\ndata: "+JSON.stringify(data)+"\n\n");
+}
+function plainStreamRequest(options: {signal?:AbortSignal; org?:string; body?:object; accept?:string}={}){
+  return new NextRequest("http://localhost/api/workbench/"+plainStreamPath.join("/"),{
+    method:"POST",signal:options.signal,
+    headers:{cookie:"shuomi_effective_organization=org-b","Origin":"http://localhost","Content-Type":"application/json",
+      "Idempotency-Key":operationKey,"X-Expected-Organization-ID":options.org??"org-b","X-Expected-User-ID":"user-a",
+      Accept:options.accept??"text/event-stream"},
+    body:JSON.stringify(options.body??plainOriginal),
+  });
+}
+function plainStreamAuth(){
+  authState.session={accessToken:"fixture"};authState.token="fixture";authState.identity={userId:"user-a"};
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+}
+function plainStreamStub(){
+  let writer!:ReadableStreamDefaultController<Uint8Array>;
+  const onCancel=vi.fn();
+  const body=new ReadableStream<Uint8Array>({start(controller){writer=controller},cancel:onCancel});
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(body,{headers:{"Content-Type":"text/event-stream","X-Private-Provider":"private-metadata"}}));
+  vi.stubGlobal("fetch",fetcher);
+  return {fetcher,writer,onCancel};
+}
+
+it("streams only authorized plain reply frames while the same POST is still running",async()=>{
+  plainStreamAuth();
+  const {fetcher,writer}=plainStreamStub();
+  const provided=await call(POST,plainStreamRequest(),plainStreamPath);
+  expect(provided.headers.get("Content-Type")).toContain("text/event-stream");
+  expect(provided.headers.get("Cache-Control")).toContain("no-store");
+  expect(provided.headers.has("X-Private-Provider")).toBe(false);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("Accept")).toBe("text/event-stream");
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("Idempotency-Key")).toBe(operationKey);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(plainOriginal);
+  const client=provided.body!.getReader();
+  const first=plainFrame("answer_delta",{seq:1,text:"早安 😃"});
+  const middle=first.length-5;
+  writer.enqueue(first.slice(0,middle));
+  writer.enqueue(first.slice(middle));
+  const early=await client.read();
+  expect(new TextDecoder().decode(early.value)).toContain("早安 😃");
+  expect(early.done).toBe(false);
+  writer.enqueue(plainFrame("committed",{seq:2,receipt:plainReceipt}));
+  writer.close();
+  expect(new TextDecoder().decode((await client.read()).value)).toContain("event: committed");
+  expect((await client.read()).done).toBe(true);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("keeps abort and request timeout active after stream headers, never issuing another POST",async()=>{
+  plainStreamAuth();
+  const controller=new AbortController();
+  const {fetcher,writer,onCancel}=plainStreamStub();
+  const provided=await call(POST,plainStreamRequest({signal:controller.signal}),plainStreamPath);
+  const client=provided.body!.getReader();
+  writer.enqueue(plainFrame("answer_delta",{seq:1,text:"部分"}));
+  await client.read();
+  const upstream=fetcher.mock.calls[0][1]?.signal;
+  const waiting=client.read();
+  controller.abort();
+  await expect(waiting).rejects.toThrow();
+  expect(upstream?.aborted).toBe(true);
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["answer_delta",{seq:2,text:"out of order"}],
+  ["answer_delta",{seq:1,text:"preview",usage:123}],
+  ["tool",{seq:1,text:"not a user-visible action"}],
+  ["committed",{seq:1,receipt:{...plainReceipt,state:"PLANNER_UNKNOWN"}}],
+] as const)("rejects invalid %s frames without forwarding model metadata",async(event,data)=>{
+  plainStreamAuth();
+  const {fetcher,writer}=plainStreamStub();
+  const response=await call(POST,plainStreamRequest(),plainStreamPath);
+  writer.enqueue(plainFrame(event,data));writer.close();
+  await expect(response.text()).rejects.toThrow();
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("rejects cross-enterprise and never negotiates a stream for a business message",async()=>{
+  plainStreamAuth();
+  const {fetcher,onCancel}=plainStreamStub();
+  const foreign=await call(POST,plainStreamRequest({org:"elsewhere"}),plainStreamPath);
+  expect((await foreign.json()).code).toBe("ORGANIZATION_CONTEXT_CHANGED");
+  expect(fetcher).not.toHaveBeenCalled();
+  const response=await call(POST,plainStreamRequest({body:{content:"business",operationId:operationKey,targetPlatform:"shein"}}),plainStreamPath);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("Accept")).toBe("application/json");
+  expect(response.status).toBe(503);
+  expect(onCancel).toHaveBeenCalledOnce();
+});

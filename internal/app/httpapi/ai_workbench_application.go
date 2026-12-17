@@ -78,6 +78,9 @@ type aiWorkbenchApplication struct {
 	galleryStoryboardEnabled bool
 	storyboardSupply         *preparation.Service
 	plainReplyOrganizationID string
+	// Set only by the isolated in-package HTTP fixture. Runtime config has
+	// no binding for incremental previews or their provider transport.
+	plainReplyPreviewTrial bool
 
 	imageRuntime           *fullImageApplication
 	proposals              *chatProposalService
