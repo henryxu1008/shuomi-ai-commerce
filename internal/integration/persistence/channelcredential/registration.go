@@ -91,6 +91,15 @@ func EnableBailianResponsesRegistration(ctx context.Context, db *gorm.DB) (bool,
 	return enableRegistrationTemplates(ctx, db, templateBailianResponses)
 }
 
+func EnableEnterpriseBailianCatalogRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
+	return enableRegistrationTemplates(ctx, db, templateEnterpriseBailianCatalog)
+}
+
+func EnterpriseBailianCatalogRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templateEnterpriseBailianCatalog != 0
+}
+
 const (
 	templateGRSaiImage = 1 << iota
 	templateToAPIsImage
@@ -98,6 +107,7 @@ const (
 	templateOpenAIResponses
 	templateBailianResponses
 	templatePlatformGRSaiImage
+	templateEnterpriseBailianCatalog
 )
 
 func registrationTemplateList(mask int) string {
@@ -120,6 +130,9 @@ func registrationTemplateList(mask int) string {
 	if mask&templatePlatformGRSaiImage != 0 {
 		templates = append(templates, "'"+credential.PlatformGRSaiImageTemplate+"'")
 	}
+	if mask&templateEnterpriseBailianCatalog != 0 {
+		templates = append(templates, "'"+credential.EnterpriseBailianCatalog+"'")
+	}
 	return strings.Join(templates, ",")
 }
 
@@ -128,7 +141,7 @@ func installedRegistrationTemplates(ctx context.Context, db *gorm.DB) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	for mask := 0; mask < templatePlatformGRSaiImage<<1; mask++ {
+	for mask := 0; mask < templateEnterpriseBailianCatalog<<1; mask++ {
 		if mask&templateToAPIsImage != 0 && mask&templateGRSaiImage == 0 {
 			continue
 		}
@@ -287,9 +300,8 @@ func decodeRegistrationReceipt(row ReceiptRow, org string) (credential.Registrat
 
 func (s *Store) RenameRegistration(ctx context.Context, cmd credential.RenameRegistrationCommand) (credential.Registration, error) {
 	var result credential.Registration
-	if !credential.ValidID(cmd.OrganizationID) || !credential.ValidID(cmd.ActorID) || !credential.ValidID(cmd.RequestKey) ||
-		!credential.IsRegisteredConnection(cmd.ConnectionID) || !credential.ValidID(cmd.Input.Name) ||
-		cmd.Input.ExpectedRevision < 1 || cmd.Input.ExpectedRevision >= 1<<62 {
+	if cmd.OrganizationID == credential.PlatformOwner || !credential.ValidID(cmd.OrganizationID) || !credential.ValidID(cmd.ActorID) || !credential.ValidID(cmd.RequestKey) ||
+		!credential.IsRegisteredConnection(cmd.ConnectionID) || !validRenameInput(cmd.Input) {
 		return result, credential.ErrInvalid
 	}
 	if s == nil || s.protection == nil || ctx == nil || ctx.Err() != nil {
@@ -301,22 +313,9 @@ func (s *Store) RenameRegistration(ctx context.Context, cmd credential.RenameReg
 	}
 	key := credential.Command{OrganizationID: cmd.OrganizationID, ActorID: cmd.ActorID, Key: cmd.RequestKey, ConnectionID: cmd.ConnectionID}
 	err = s.commandTransaction(ctx, key, fingerprint, renameRegistrationVersion+":", func(tx *gorm.DB) (any, error) {
-		local := &Store{db: tx}
 		var err error
-		result, err = local.Registration(ctx, cmd.OrganizationID, cmd.ConnectionID)
-		if err != nil {
-			return nil, err
-		}
-		if result.Revision != cmd.Input.ExpectedRevision {
-			return nil, credential.ErrConflict
-		}
-		result.Name, result.Revision = cmd.Input.Name, result.Revision+1
-		write := tx.Table("public.ai_channel_registrations").Where("organization_id=? AND connection_id=? AND revision=?",
-			cmd.OrganizationID, cmd.ConnectionID, cmd.Input.ExpectedRevision).Updates(map[string]any{"name": result.Name, "revision": result.Revision})
-		if write.Error != nil || write.RowsAffected != 1 {
-			return nil, credential.ErrUnavailable
-		}
-		return result, nil
+		result, err = renameRegistrationInTransaction(tx, cmd.OrganizationID, cmd.ConnectionID, cmd.Input, nil)
+		return result, err
 	}, func(row ReceiptRow) error {
 		var err error
 		result, err = decodeRenameReceipt(row, cmd.OrganizationID)
@@ -328,8 +327,36 @@ func (s *Store) RenameRegistration(ctx context.Context, cmd credential.RenameReg
 	return result, nil
 }
 
+func validRenameInput(input credential.RenameRegistrationInput) bool {
+	return credential.ValidID(input.Name) && input.ExpectedRevision >= 1 && input.ExpectedRevision < 1<<62
+}
+
+func renameRegistrationInTransaction(tx *gorm.DB, org, connection string, input credential.RenameRegistrationInput, fence func(context.Context) error) (credential.Registration, error) {
+	local := &Store{db: tx}
+	ctx := tx.Statement.Context
+	result, err := local.Registration(ctx, org, connection)
+	if err != nil {
+		return credential.Registration{}, err
+	}
+	if result.Revision != input.ExpectedRevision {
+		return credential.Registration{}, credential.ErrConflict
+	}
+	if fence != nil {
+		if err := fence(ctx); err != nil {
+			return credential.Registration{}, err
+		}
+	}
+	result.Name, result.Revision = input.Name, result.Revision+1
+	write := tx.Table("public.ai_channel_registrations").Where("organization_id=? AND connection_id=? AND revision=?",
+		org, connection, input.ExpectedRevision).Updates(map[string]any{"name": result.Name, "revision": result.Revision})
+	if write.Error != nil || write.RowsAffected != 1 {
+		return credential.Registration{}, credential.ErrUnavailable
+	}
+	return result, nil
+}
+
 func (s *Store) RenameReceipt(ctx context.Context, org, actor, key string) (credential.Registration, error) {
-	if s == nil || ctx == nil || ctx.Err() != nil || !credential.ValidID(org) || !credential.ValidID(actor) || !credential.ValidID(key) {
+	if s == nil || ctx == nil || ctx.Err() != nil || org == credential.PlatformOwner || !credential.ValidID(org) || !credential.ValidID(actor) || !credential.ValidID(key) {
 		return credential.Registration{}, credential.ErrUnavailable
 	}
 	row, err := commandReceipt(s.db.WithContext(ctx), org, actor, key, "", renameRegistrationVersion+":")

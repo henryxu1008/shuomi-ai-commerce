@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {proxyModelRoutePricing} from "./model-route-pricing-proxy";
 
@@ -425,4 +426,34 @@ it.each(["managed-channels","platform-channels"])("restricts %s provider reads t
  fetch.mockResolvedValueOnce(Response.json(reply));expect(await (await read()).json()).toEqual(reply);
  expect(fetch).toHaveBeenCalledTimes(4);
  expect(new Headers(fetch.mock.calls[3][1].headers).has("Idempotency-Key")).toBe(false);
+});
+
+it("preserves the stopped search message only on current settings reads",async()=>{
+ const fetch=vi.fn().mockImplementation(async()=>Response.json({code:"SEARCH_NOT_ENABLED"},{status:503}));
+ vi.stubGlobal("fetch",fetch);
+ const run=(req:Request)=>proxyModelRoutePricing(req,"token","maintainer");
+ for(const path of ["/search/enterprise","/search/owned-key","/search/platform","/search/platform-key"]){
+  const disabled=await run(request(undefined,{},path,"GET"));
+  expect(disabled.status).toBe(503);
+  expect(await disabled.json()).toEqual({code:"SEARCH_NOT_ENABLED"});
+ }
+ expect(await (await run(request(undefined,{},"/enterprise","GET"))).json()).toEqual({code:"UNAVAILABLE"});
+ const original=await run(request(undefined,{},"/search/enterprise/receipts/ba3c2838-63fa-4d2b-a454-e4079a3dfb7f","GET"));
+ expect(await original.json()).toEqual({code:"UNAVAILABLE"});
+ const write=await run(request({revision:0,source:"owned",expectedMemberId:"member"},{},"/search/enterprise"));
+ expect(await write.json()).toEqual({code:"OUTCOME_UNKNOWN"});
+});
+
+it("keeps the platform list readable with the backend rename handler installed",async()=>{
+ const list=JSON.parse(readFileSync("../../internal/app/httpapi/testdata/platform-channels-maintainer.json","utf8"));
+ const get=async(payload:unknown)=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(payload)));
+  return proxyModelRoutePricing(request(undefined,{"X-Expected-Organization-ID":list.organizationId,Cookie:"shuomi_effective_organization="+list.organizationId},"/platform-channels","GET"),"token","maintainer");
+ };
+ for(const payload of [list,{...list,canWrite:false}]){
+  const reply=await get(payload);
+  expect(reply.status).toBe(200);
+  expect(await reply.json()).toEqual(payload);
+ }
+ expect((await get({...list,unexpected:true})).status).toBe(502);
 });

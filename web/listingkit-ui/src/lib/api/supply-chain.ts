@@ -87,6 +87,20 @@ export const readCompletionRevision=async(scope:SupplyScope,id:string,revision:n
 export const listSupplyCompletionDrafts=async(scope:SupplyScope,id:string,q:Query={},signal?:AbortSignal)=>{
  const value=await send(`${base}/${collectionID.parse(id)}/completion-drafts${query(q)}`,scope,c.completionPageSchema,signal);if(value.items.some(r=>r.source.preparationId!==id))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;
 };
+export async function readShopifyHistory(scope: SupplyScope, itemId: string, after?: string, signal?: AbortSignal) {
+ const cursor = after ? `?after=${collectionID.parse(after)}` : "";
+ const value = await send(`${base}/collection-items/${collectionID.parse(itemId)}/shopify-drafts${cursor}`,scope,c.shopifyHistorySchema,signal);
+ if(value.itemId!==itemId || (after && value.drafts.some(d=>d.receiptId===after)))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return value;
+}
+
+export async function previewWalmartCopy(scope: SupplyScope, itemId: string, receiptId: string, signal?: AbortSignal) {
+ const path = `${base}/collection-items/${collectionID.parse(itemId)}/shopify-drafts/${collectionID.parse(receiptId)}/walmart-us-preview`;
+ const value = await send(path,scope,c.walmartTextPreviewSchema,signal);
+ if(value.itemId!==itemId || value.source.receiptId!==receiptId)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return value;
+}
+
 export const listItemCompletionDrafts=async(scope:SupplyScope,id:string,q:Query={},signal?:AbortSignal)=>{
  const value=await send(`${base}/collection-items/${collectionID.parse(id)}/completion-drafts${query({limit:20,...q})}`,scope,c.itemCompletionPageSchema,signal);
  if(value.collectionItemId!==id||value.items.some(r=>r.source.collectionItemId!==id||r.source.source.kind!=="own"))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;

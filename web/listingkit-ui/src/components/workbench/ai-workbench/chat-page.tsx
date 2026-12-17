@@ -33,8 +33,10 @@ import {ChatSkillAuthoring, ChatSkillDrawer, ChatSkillTurn, ContinueTextSkill, G
 import type {AISkillAuthoringChoice} from "@/lib/contracts/ai-workbench";
 import {ChatProjectCreateCard,readProjectWorkScope,useChatProjectCreation,type ProjectSkill} from "./chat-project-actions";
 import {ChatTaskSelection,SavedProductTasks} from "./chat-task-selection";
+import {pointCountHint} from "./point-count-hint";
 import {ChatContextPicker} from "./chat-context-picker";
 import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav";
+import { ChatShopTitleReceipts } from "./chat-shop-title-receipts";
 import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreState} from "./chat-store-picker";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel,type RevealChatListing} from "./chat-listing-panel";
@@ -54,6 +56,7 @@ import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/conte
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
 import { ChatProjectPlanning, projectPlanExamples, stageProjectPlanGeneration, useProjectPlanAvailability } from "./chat-project-planning";
 import {textFailureMessage, textFailureReason} from "./text-failure-feedback";
+import {ChatMessageActions} from "./chat-message-actions";
 import {PlainReplyPreview,usePlainReplyPreview} from "./chat-plain-reply-preview";
 import styles from "./chat-page.module.css";
 function libraryReturn(path:string,search:{toString:()=>string}){const q=new URLSearchParams(search.toString());for(const k of [...q.keys()])if(!["projectId","storeId","operationId","projectTask","recheckStore"].includes(k))q.delete(k);return path+(q.size?"?"+q.toString():"");}
@@ -548,6 +551,10 @@ function ConversationLink({ item }: { item: AIConversation }) {
   </Link>;
 }
 
+function combinedCopyCountFields(fields: ContentSelection) {
+  return fields.targetLanguage === "en-US" && fields.description && fields.sellingPoints && !fields.title && !fields.seoKeywords;
+}
+
 function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planningReadiness, titleReadiness, id, productReviewAvailable, shopifyImagesAvailable }: { scope: AIScope; authorizationKey: string; canUse: boolean; canPlan: boolean; planningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; id: string; productReviewAvailable: boolean; shopifyImagesAvailable:boolean }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -572,6 +579,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [conversationStore,setConversationStore]=useState<ChatStoreState>({choice:undefined,ready:false});
   const [parameters,setParameters]=useState<ContentSelection>({targetLanguage:"en-US",description:true});
   const [sellingPointsCount, setSellingPointsCount] = useState("");
+  const [pointHint, setPointHint] = useState<{
+    text: string; count: string; member?: string; subject: AITaskSubject; fields: ContentSelection;
+  }>();
+  const [combinedCount, setCombinedCount] = useState<{
+    count: string; suggestedFor?: string; expired?: boolean; member?: string; subject: AITaskSubject; fields: ContentSelection;
+  }>();
   const [platform, setPlatform] = useState<"shein" | "temu" | "amazon">("shein");
   const [content, setContent] = useState("");
   const library=useChatLibrarySkill(scope,libraryReturn("/workbench/ai/chat/"+id,search),authorizationKey);
@@ -717,8 +730,6 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canSpecifySellingPoints = !skillAuthoringSelected && !textSkill &&
     (explicitOwnContent || nativeSellingPoints) && parameters.sellingPoints;
   const requiresSellingPointsCount = nativeSellingPoints && canSpecifySellingPoints;
-  const invalidSellingPoints = Boolean(canSpecifySellingPoints && sellingPointsCount &&
-    (!/^[1-9][0-9]*$/.test(sellingPointsCount) || !Number.isSafeInteger(Number(sellingPointsCount))));
   const conversationImages=useChatImageDraft(scope,execution.effectiveMemberId??"","conversation:"+id,
     canUse&&current?.businessScope?.kind==="general"&&!current.Archived&&!projectTask,authorizationKey);
   const canChatTurn=canUse&&Boolean(current?.businessScope)&&execution.aiWorkbenchChatTurnsReady&&(execution.aiWorkbenchChatIntentReadiness==="AVAILABLE"||!!revisionContext);
@@ -941,6 +952,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const hasUnsentDraft = Boolean(content.trim());
   const canConfirmProject = canGenerateProject && proposalMatchesProject && draftHydrated && !hasUnsentDraft;
   function invalidateProposal(keepProductHistoryPreview = false) {
+    setPointHint(undefined);
     setRecentHistoryAvailable(false);
     if (!keepProductHistoryPreview) setProductHistoryPreview(undefined);
     if (projectTask && activeProposal && !awaitingConfirm && !activeProposal.confirmedTaskId) setSupersededProposal(activeProposal.id);
@@ -1085,8 +1097,16 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
               setIntakeSuggestion({subject:normal.taskSelection.subject,prompt:"",recoveredScope});
             }
             setSelectedProductName("");
-            setParameters(normal.taskSelection.parameters);
-            setSellingPointsCount("requestedSellingPointsCount" in normal ? String(normal.requestedSellingPointsCount ?? "") : "");
+            const {subject: savedSubject, parameters: savedFields} = normal.taskSelection;
+            const savedCount = "requestedSellingPointsCount" in normal ? String(normal.requestedSellingPointsCount ?? "") : "";
+            setParameters(savedFields);
+            const savedCombinedCount = savedCount && savedSubject.kind === "own_product" &&
+                combinedCopyCountFields(savedFields) &&
+                !("revisionTaskId" in normal && normal.revisionTaskId);
+            // Retry the original body and key while pending. Only the
+            // original combination may later ask for a new count.
+            setCombinedCount(savedCombinedCount ? {count:savedCount,subject:savedSubject,fields:savedFields,expired:true} : undefined);
+            setSellingPointsCount(savedCombinedCount ? "" : savedCount);
           } else {
             setOperationId(normal.operationId);
             setSelectedProductName("");
@@ -1196,12 +1216,55 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !!productHistoryOffer||offerRecentHistory||skillAuthoringSelected||!!textSkill||!!library.launch||
     !!scopedRevision.sellingPointsCount&&Number(sellingPointsCount)!==scopedRevision.sellingPointsCount) || restored?.parameters===parameters && !!restored &&
     (!routeAvailable(restored,returnRoutes) || !!restored.sellingPointsCount && !canSpecifySellingPoints));
-  const directCount = canSpecifySellingPoints && Boolean(sellingPointsCount) && !invalidSellingPoints;
+  // Recognize the original field selection even when its authority is lost.
+  // The optional count must not disappear from the send guard with its input.
+  const combinedProduct = subject?.kind === "own_product" && current?.businessScope?.kind === "general" && !restored && !recoveredScope;
+  const combinedSelection = combinedProduct && combinedCopyCountFields(parameters);
+  const countEligible = combinedSelection && canSpecifySellingPoints && explicitOwnContent && !!execution.effectiveMemberId &&
+    !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.collection.read") &&
+    canDisplayConversation && current?.ID === id && !current.Archived && !current.businessScope?.trialQuoteOnly &&
+    !verificationConfirmationOnly && !newest?.contentVerificationQuote && !activeProposal?.contentVerificationState &&
+    conversationStore.choice?.kind !== "store" && !productHistoryOffer && !offerRecentHistory && !library.launch && !library.error &&
+    !photoLocked && !photos.opening && !photos.files.length && !photos.target && !photoNotice && !productReply && !imageDraftLocked;
+  const countChecked = historyProjectionFresh && !detail.isFetching && !detail.isError && !checkingProduct &&
+    draftHydrated && messageChecked === messageStorageKey;
+  const confirmedCount = !pendingMessage && combinedSelection && combinedCount && combinedCount.subject === subject;
+  const selectionChanged = combinedCount && (combinedCount.subject !== subject || combinedCount.fields !== parameters ||
+    combinedCount.member !== execution.effectiveMemberId);
+  const countInvalidated = !pendingMessage && combinedCount &&
+    (combinedCount.expired || selectionChanged || !detail.isFetching && !countEligible);
+  if (countInvalidated && combinedCount && !combinedCount.expired) {
+    setCombinedCount({...combinedCount, expired: true});
+  }
+  const countExpired = confirmedCount && countInvalidated;
+  const countBlocked = confirmedCount && (countExpired || !countChecked);
+  const canSuggestCount = countEligible && countChecked && !pendingMessage;
+  const hint = canSuggestCount && (!confirmedCount || countExpired)
+    ? pointHint?.text === content && pointHint.subject === subject && pointHint.fields === parameters &&
+      pointHint.member === execution.effectiveMemberId ? pointHint.count : countExpired ? pointCountHint(content) : undefined
+    : undefined;
+  const chosenCount = pendingMessage && "requestedSellingPointsCount" in pendingMessage.body
+    ? String(pendingMessage.body.requestedSellingPointsCount ?? "")
+    : combinedSelection ? confirmedCount && !countExpired ? combinedCount.count : "" : sellingPointsCount;
+  const invalidSellingPoints = Boolean(canSpecifySellingPoints && chosenCount &&
+    (!/^[1-9][0-9]*$/.test(chosenCount) || !Number.isSafeInteger(Number(chosenCount))));
+  function changeSellingPointsCount(count: string, suggestedFor?: string) {
+    if (combinedSelection && (!countEligible || !countChecked || !subject || pendingMessage)) return;
+    selectionSequence.current++;
+    invalidateProposal();
+    if (combinedSelection && subject) {
+      setSellingPointsCount("");
+      setCombinedCount(count ? {count,suggestedFor,member:execution.effectiveMemberId,subject,fields:parameters} : undefined);
+    } else {
+      setSellingPointsCount(count);
+    }
+  }
+  const directCount = canSpecifySellingPoints && Boolean(chosenCount) && !invalidSellingPoints;
   const projectOrCreationBlocksSend = !pendingMessage &&
     (projectTask && !canGenerateProject || projectAvailable && (awaitingConfirm || visibleSkill === "create-project"));
   const incompatibleReferences=!pendingMessage&&contentTasks&&Boolean(templateId||knowledgeBaseId)&&
     (!subject||skillAuthoringSelected||!!textSkill||!!library.launch);
-  const messageSendDisabled = returnUnavailable || incompatibleReferences || photosBusy || reviewLocked || skillAuthoringSelected && !pendingMessage && !canChatTurn ||
+  const messageSendDisabled = countBlocked || returnUnavailable || incompatibleReferences || photosBusy || reviewLocked || skillAuthoringSelected && !pendingMessage && !canChatTurn ||
     Boolean(library.launch || library.error) && !pendingMessage || pending || imageDraftLocked || projectSaveLocked ||
     projectOrCreationBlocksSend || !draftHydrated || messageChecked !== messageStorageKey || Boolean(messageRecoveryError) ||
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
@@ -1213,7 +1276,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
 
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false, retryOriginalPlain = false) {
     if (retryOriginalPlain && !canRetryOriginalPlain) return;
-    if (reviewLocked||photosBusy||incompatibleReferences||returnUnavailable) return;
+    if (reviewLocked||photosBusy||incompatibleReferences||returnUnavailable||countBlocked||confirmedCount && verifiedGeneration.current!==focusGeneration.current) return;
     if (!pendingMessage && requiresSellingPointsCount && !directCount) {
       setError("请填写大于 0 的整数作为卖点条数。");
       return;
@@ -1271,7 +1334,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     }
     const exactContent = !useRecentProjectHistory && !confirmedProductHistory
       ? prepareContentDirectly ? {prepareProductContent: true as const}
-        : canSpecifySellingPoints && sellingPointsCount ? {requestedSellingPointsCount: Number(sellingPointsCount)} : {}
+        : canSpecifySellingPoints && chosenCount ? {requestedSellingPointsCount: Number(chosenCount)} : {}
       : {};
     const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: plain ? {content,plainReply:"chat-plain-reply-v2" as const} : textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
       content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1",...exactContent,
@@ -1325,6 +1388,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         setPendingMessage(null);setActiveMessageKey(messageStorageKey);
         if (result.state === "COMPLETE") {
           setCreatorSelected(!!clarify);setRevisionContext(undefined);setHasRecoveredRevision(false);setTextSkill(undefined);setClarifySkillPurpose(!!clarify);
+          setPointHint(undefined);
+          setCombinedCount(undefined);
           if (!clarify) setContent("");
           sentProduct.current=subject?.kind==="own_product" && "taskSelection" in saved.body &&
             "proposalId" in result && result.proposalId
@@ -1468,6 +1533,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
       confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)}
+      inlineTitleAction={!!proposalSourceMessageId&&activeProposal.kind==="product.content.localize"&&activeProposal.taskSelection?.subject.kind==="own_product"&&activeProposal.taskSelection.parameters.title===true}
       onConfirm={() => void confirm(activeProposal.id)} /> : null;
   const hasInlineResult=activeProposal?.confirmedTaskId && proposalSourceMessageId &&
     Array.from(reviewAnchors.values()).some(group=>group.some(entry=>entry.summary &&
@@ -1484,7 +1550,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canReadTemplates=execution.permissions.includes("workbench.agent.read")||execution.permissions.includes("workbench.agent.configure");
   const canReadKnowledge=execution.permissions.includes("workbench.knowledge.read");
   const taskSelection=contentTasks&&(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer)?
-    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={selectSubject} onParameters={value=>{selectionSequence.current++;invalidateProposal();setParameters(value);}} disabled={!!scopedRevision||!!recoveredScope||pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
+    <ChatTaskSelection authorizationKey={authorizationKey} scope={scope} subject={subject} parameters={parameters} compactSummary={projectTask} onChecking={docked?checkProduct:undefined} summaryName={docked?selectedProductName:undefined} onSubject={selectSubject} onParameters={value=>{
+       selectionSequence.current++;
+       invalidateProposal();
+       if (combinedProduct && (combinedCopyCountFields(parameters) || combinedCopyCountFields(value))) setSellingPointsCount("");
+       setParameters(value);
+     }} disabled={!!scopedRevision||!!recoveredScope||pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm}/>:null;
   const renderPicker=(resources?:React.ComponentProps<typeof ChatSkillDrawer>["resources"])=><ChatSkillDrawer resources={resources} scope={scope} authorizationKey={authorizationKey}
         disabled={photosBusy||pending||Boolean(pendingMessage)||conversationImages.recoveryBlocked||Boolean(conversationImages.pending)||awaitingConfirm}
         onSelect={canStartSkillAuthoring ? ()=>{if(!selectSkillRevision(undefined))return;library.choose();setTextSkill(undefined);setCreatorSelected(true);clearSkillPurposeHint();closeTitleAuthoring();setGeneralAuthoring(undefined);requestAnimationFrame(()=>composerInput.current?.focus());} : undefined}
@@ -1575,6 +1646,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   function selectSubject(value:AITaskSubject|null,name?:string){
     selectionSequence.current++;
     invalidateProposal();
+    setCombinedCount(undefined);
     setSubject(value);
     setSelectedProductName(name||"");
   }
@@ -1647,12 +1719,20 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       photos={photos} disabled={photoLocked||pending||reviewLocked} scope={scope} member={execution.effectiveMemberId!} conversation={id} onOpened={()=>{void detail.refetch();}}/>:null}
     {!docked&&overview ? <Button variant="outline" disabled={overview.disabled} aria-label={overview.label} onClick={overview.onSelect}><ChartNoAxesCombined aria-hidden/>{overview.label==="查看全部可见店铺概况"?"店铺概况":overview.label}</Button> : null}
   </> : null;
-  const controls=current && canDisplayConversation && (canUse || projectAvailable && canCreateProject) && !current.Archived && !current.businessScope?.trialQuoteOnly ? <div className={styles.contextControls}>
+  const readTitles = Boolean(newest?.shopTitleReceiptsAvailable && current?.businessScope?.kind==="general" &&
+    canReadProducts && execution.effectiveMemberId && !projectTask && !pendingMessage &&
+    ["workbench.chat.read","workbench.task.read","workbench.store.read"].every(permission=>execution.permissions.includes(permission)));
+  const controls=current && canDisplayConversation && (canUse || projectAvailable && canCreateProject || readTitles) && !current.Archived && !current.businessScope?.trialQuoteOnly ? <div className={styles.contextControls}>
       {canSaveIntake&&<ChatProductPhotos photos={photos} notes={docked?content:undefined} manual={docked?shortcuts:null} disabled={photoLocked||pending||reviewLocked} onOpened={()=>{void detail.refetch()}}/>}
-      {(projectAvailable || contentTasks) && !pendingMessage ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"conversation:"+id}
+      {(projectAvailable || contentTasks || readTitles) && !pendingMessage ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"conversation:"+id}
         onListing={listingVisible&&listingManage&&!projectTask&&!inListing?openListing:undefined} overview={docked?overview:undefined}
         disabled={pending||projectSaveLocked||awaitingConfirm||usingTextSkill} baseStoreName={!projectTask&&current.businessScope?.storeId?"原会话店铺":undefined}
         onChange={setConversationStore} onUserChange={invalidateProposal}/> : null}
+      {readTitles && conversationStore.ready && conversationStore.shopify && conversationStore.choice?.kind==="store" &&
+        <ChatShopTitleReceipts key={JSON.stringify([scope.userId,scope.organizationId,authorizationKey,id,conversationStore.choice])}
+          scope={scope} member={execution.effectiveMemberId!} anchor={id}
+          shop={conversationStore.name||"当前店铺"} choice={conversationStore.choice}/>}
+
       {canUse&&(!docked?skillPicker:<ChatContextPicker canReadTemplates={canReadTemplates} canReadKnowledge={canReadKnowledge} scope={scope} authorizationKey={authorizationKey} agentId={contentTasks?"product.content.agent":"product.title.agent"} target={contentTasks?"product":platform} enabled={contextExpanded||Boolean(templateId)||Boolean(knowledgeBaseId)} disabled={pending||Boolean(pendingMessage)} templateId={templateId} templateRevision={templateRevision} knowledgeBaseId={knowledgeBaseId} onTemplate={(id,revision)=>{invalidateProposal();setTemplateId(id);setTemplateRevision(revision)}} onKnowledge={value=>{invalidateProposal();setKnowledgeBaseId(value);}} onReady={setContextReady}
         render={(fields,template,knowledge)=><>
           {renderResources(fields)}
@@ -1668,6 +1748,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const plannedIntake=!scopedRevision&&plannedContentAvailable&&intakeCopy&&
     !showDirectContentAction&&!pendingMessage&&!productHistoryOffer&&!offerRecentHistory&&!skillAuthoringSelected&&!usingTextSkill;
   const simpleSend=!plannedIntake&&docked&&!pending&&!pendingMessage&&!conversationImages.pending&&!productHistoryOffer&&!offerRecentHistory;
+  const baseMessageSend=<Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingPlain || pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : plannedIntake ? "生成文案方案" : simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>;
+  const retryOriginalPlain=canRetryOriginalPlain&&<Button type="button" variant="outline" disabled={messageSendDisabled}
+          onClick={() => void send(false, false, undefined, false, true)}>重新提交原消息</Button>;
   const scopeKind=current?.businessScope?.kind;
   const scopedContextLabel=scopeKind==="project"?"项目工作范围":scopeKind==="store"?"店铺工作范围":null;
   return <div className={styles.detail} data-welcome={welcome||undefined} data-authoring={showAuthoring || undefined} data-docked={docked||undefined}>
@@ -1686,7 +1769,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {canUse ? <Button variant="outline" disabled={pending} onClick={() => void change({ archived: !current.Archived })} title={current.Archived ? "恢复会话" : "归档"}>{docked&&<Archive aria-hidden/>}<span>{current.Archived ? "恢复会话" : "归档"}</span></Button> : null}
       <Button variant="outline" disabled={reviewLocked} onClick={() => void detail.refetch()} title="刷新">{docked&&<RefreshCw aria-hidden/>}<span>刷新</span></Button></div></Card>
     </div>}
-    <div className={styles.timeline}>
+    <div className={styles.timeline} data-chat-timeline>
     {canDisplayConversation && current ? <>
     {canUse && editingTitle ? <Card className={styles.titleEditor}><label>会话标题 <Input value={titleDraft} disabled={pending} onChange={event => setTitleDraft(event.target.value)} /></label><div className={styles.toolbar}>
       <Button disabled={pending || new TextEncoder().encode(titleDraft).length > 256} onClick={() => void change({ title: titleDraft })}>保存标题</Button>
@@ -1728,7 +1811,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       }}
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     </> : conversationProblem}
-    {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,reviews,listingOrigin}) => <Card key={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
+    {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,reviews,listingOrigin}) => <Card key={rowId} data-chat-message-id={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       {item ? intakeAvailable&&item.kind==="OWN_PRODUCT_INTAKE"?null:<><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}
         {messageListingAvailable && !listingOrigin && listingManage && item.Author==="USER" && !item.listingBound && !item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE" &&
           <DropdownMenu.Root>
@@ -1896,14 +1979,23 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         <span>只改{scopedRevision.label}，其他内容保持原样。</span>
         <Button type="button" variant="ghost" disabled={resourcesLocked} onClick={()=>selectSubject(null)}>取消续改</Button>
       </div>}
+      {countExpired && <div className={styles.contextControls}>
+        <p role="alert">可用的文案功能已变化，请重新确认卖点条数或调整所选字段。</p>
+        <Button type="button" variant="ghost" onClick={()=>setCombinedCount(undefined)}>不指定条数</Button>
+      </div>}
       {canSpecifySellingPoints ? (
+        <div className={styles.contextControls}>
         <label className={styles.promptLabel}>
           {scopedRevision ? "卖点条数（沿用已采用版本）" : requiresSellingPointsCount ? "卖点条数（必填）" : "卖点条数（选填）"}
           <Input type="text" inputMode="numeric" required={requiresSellingPointsCount}
             placeholder={requiresSellingPointsCount ? "填写大于 0 的整数" : undefined}
-            value={sellingPointsCount} disabled={!!scopedRevision || !!recoveredScope || pending || Boolean(pendingMessage) || projectAvailable && awaitingConfirm}
-            onChange={event => { selectionSequence.current++; invalidateProposal(); setSellingPointsCount(event.target.value); }} />
+            value={chosenCount} disabled={!!scopedRevision || !!recoveredScope || pending || Boolean(pendingMessage) || projectAvailable && awaitingConfirm ||
+              combinedSelection && (!countEligible || !countChecked)}
+            onChange={event => changeSellingPointsCount(event.target.value)} />
         </label>
+        {hint && <Button type="button" variant="outline" disabled={pending || awaitingConfirm}
+          onClick={() => changeSellingPointsCount(hint, content)}>填入 {hint} 条卖点</Button>}
+        </div>
       ) : null}
       {!contentTasks&&canPlan?<div className={styles.formGrid}><fieldset disabled={pending||Boolean(pendingMessage)}><legend>选择商品</legend><CollectionPicker authorizationKey={authorizationKey} scope={scope} kind="product" disabled={pending||Boolean(pendingMessage)} isEligible={item=>item.source.kind==="acquisition"&&isAcquisitionUUID(item.source.operationId??"")} emptyMessage="当前页没有可用于标题任务的采集商品。" onSelect={item=>{setOperationId(item.source.operationId??"");setSelectedProductName(item.title||"未命名商品")}}/>{operationId?<p>已选择：{selectedProductName||"已保存商品"}</p>:<p>请选择已保存的采集商品。</p>}</fieldset>
         <label>目标平台<Select disabled={Boolean(pendingMessage)} value={platform} onChange={e => setPlatform(e.target.value as typeof platform)}><option value="shein">SHEIN</option><option value="temu">Temu</option><option value="amazon">Amazon</option></Select></label></div>:null}
@@ -1923,7 +2015,17 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         onDrop={privateInput?conversationImages.drop:event=>{
           if(event.dataTransfer.files.length){event.preventDefault();if(canAddPhotos&&docked&&!pending)photos.addReferences(event.dataTransfer.files)}
         }}
-        onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} onChange={event=>updateConversationDraft(event.target.value)} placeholder={organizePhotos?"写下已有的商品资料，发送后我来整理":docked&&!subject?subjectRequired&&canReadProducts?"从「资源与能力」选择商品后，描述你的需求":"向硕米提问，或描述你想完成的任务":contentTasks?"例如：请根据已保存资料，将描述和卖点整理成英文。":"例如：请优化这个商品的标题，突出已有证据支持的卖点。"} /></label>{draftSaveError ? <p role="status">{draftSaveError}</p> : null}
+        onDragOver={event=>{if(event.dataTransfer.types.includes("Files"))event.preventDefault()}} onChange={event => {
+          const text = event.target.value;
+          updateConversationDraft(text);
+          if (combinedCount?.suggestedFor !== undefined && !countExpired && combinedCount.suggestedFor !== text) {
+            setCombinedCount(undefined);
+          }
+          if (canSuggestCount && subject) {
+            const count = pointCountHint(text);
+            if (count) setPointHint({text,count,member:execution.effectiveMemberId,subject,fields:parameters});
+          }
+        }} placeholder={organizePhotos?"写下已有的商品资料，发送后我来整理":docked&&!subject?subjectRequired&&canReadProducts?"从「资源与能力」选择商品后，描述你的需求":"向硕米提问，或描述你想完成的任务":contentTasks?"例如：请根据已保存资料，将描述和卖点整理成英文。":"例如：请优化这个商品的标题，突出已有证据支持的卖点。"} /></label>{draftSaveError ? <p role="status">{draftSaveError}</p> : null}
       {!docked&&<details className={styles.optionalContext} open={contextExpanded} onToggle={event => setContextExpanded(event.currentTarget.open)}><summary>模板与知识库（可选）</summary>
         <ChatContextPicker scope={scope} authorizationKey={authorizationKey} agentId={contentTasks?"product.content.agent":"product.title.agent"} target={contentTasks?"product":platform} enabled={contextExpanded||Boolean(templateId)||Boolean(knowledgeBaseId)} disabled={pending||Boolean(pendingMessage)} templateId={templateId} templateRevision={templateRevision} knowledgeBaseId={knowledgeBaseId} onTemplate={(id,revision)=>{invalidateProposal();setTemplateId(id);setTemplateRevision(revision)}} onKnowledge={value=>{invalidateProposal();setKnowledgeBaseId(value);}} onReady={setContextReady}/></details>}
       {offerRecentHistory ? <p role="status">你可以只用最近的对话继续规划。较早的消息仍可查看。</p> : null}
@@ -1950,9 +2052,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       {organizePhotos?<Button disabled={organizeLocked} className={styles.send} title="发送并整理商品" aria-label="发送并整理商品" onClick={()=>void organizeProduct()}><ArrowUp aria-hidden/></Button>:
        (conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={reviewLocked||pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>:
-        <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingPlain || pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : plannedIntake ? "生成文案方案" : simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>}
-        {canRetryOriginalPlain && <Button type="button" variant="outline" disabled={messageSendDisabled}
-          onClick={() => void send(false, false, undefined, false, true)}>重新提交原消息</Button>}
+        pendingPlain?<ChatMessageActions kind="pending" available={canUse}>{baseMessageSend}{retryOriginalPlain}</ChatMessageActions>:baseMessageSend}
+        {organizePhotos&&retryOriginalPlain}
         {intakeCopy&&!pendingMessage&&(selectedTaskStore||plannedIntake)&&<p className="text-sm text-muted-foreground">
           {selectedTaskStore?"所选店铺仅用于刊登。":""}
           {plannedIntake?"使用当前模型规划文案，确认方案后再生成。企业自有渠道由模型供应商计费。":""}
@@ -1980,7 +2081,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   </div>;
 }
 
-function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, onConfirm }: { confirming:boolean; proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; onConfirm: () => void }) {
+function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, confirmedTaskId, recovering, projectTask, inlineTitleAction, onConfirm }: { confirming:boolean; proposal: AIProposal; canUse: boolean; titleReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE"; disabled: boolean; confirmedTaskId?: string; recovering?:boolean; projectTask?:boolean; inlineTitleAction?:boolean; onConfirm: () => void }) {
   const execution=useWorkbenchContext();
   const content=proposal.kind==="product.content.localize";
   const readiness=proposal.shortDescriptionPilot?"AVAILABLE":content?(execution.aiWorkbenchExecutionKind===proposal.kind?execution.aiWorkbenchExecutionReadiness:"UNAVAILABLE"):titleReadiness;
@@ -2026,7 +2127,9 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
       "需要当前企业的执行权限，已有方案仍可查看。"
     }</p> : null}
     {confirming && !confirmedTaskId ? <p role="status">正在确认任务…</p> : null}
-    {confirmedTaskId ? <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
+    {confirmedTaskId ? inlineTitleAction?<ChatMessageActions kind="task" available={execution.permissions.includes("workbench.task.read")}>
+      <Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button>
+    </ChatMessageActions>:<Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;
 }
