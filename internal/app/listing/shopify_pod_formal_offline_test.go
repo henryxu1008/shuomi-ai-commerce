@@ -33,6 +33,7 @@ type podFormalFakeFixture struct {
 	size                     int64
 	ticketN, bytesN, createN atomic.Int32
 	observePhase             func(string)
+	afterRead                func()
 }
 
 func (f *podFormalFakeFixture) ticket(_ context.Context) error {
@@ -69,6 +70,9 @@ func (f *podFormalFakeFixture) read(_ context.Context, key string) (podFormalObs
 	out := podFormalObservation{GID: "gid://shopify/Product/15", SourceKey: key, MediaID: "gid://shopify/MediaImage/16", Draft: true, ImageSHA: f.image, ImageSize: f.size}
 	if f.mode == "bad_media" {
 		out.ImageSHA = collection.Digest("different image")
+	}
+	if f.afterRead != nil {
+		f.afterRead()
 	}
 	return out, nil
 }
@@ -158,6 +162,13 @@ func TestPODFormalOfflinePG(t *testing.T) {
 		require.NoError(t, e)
 		require.Equal(t, "confirmed", st.phase)
 		require.Equal(t, "gid://shopify/MediaImage/16", st.mediaID)
+		f.afterRead = func() { permits.Store(false) }
+		denied, e := runPODFormal(ctx, restarted, b, epoch, f, png)
+		require.ErrorIs(t, e, errPODFormalHold)
+		require.Empty(t, denied, "revoked while reading the confirmed draft; never release this GID")
+		require.Equal(t, [3]int32{1, 1, 1}, [3]int32{f.ticketN.Load(), f.bytesN.Load(), f.createN.Load()})
+		f.afterRead = nil
+		permits.Store(true)
 		drift := b
 		drift.Version++
 		effect, e := b.key()

@@ -181,6 +181,12 @@ func reconcilePODFormal(ctx context.Context, j podFormalJournal, b podFormalBind
 	if st.phase == "ack" && j.advance(ctx, b, e, "ack", "confirmed", st.ack, r.MediaID) != nil {
 		return "", errPODFormalHold
 	}
+	// The observation can outlive a permission or binding revision. Recheck
+	// immediately before releasing even an already-confirmed result.
+	current, err := j.read(ctx, b, e)
+	if err != nil || current.phase != "confirmed" || current.ack != st.ack || current.mediaID != r.MediaID {
+		return "", errPODFormalHold
+	}
 	return st.ack, nil
 }
 
