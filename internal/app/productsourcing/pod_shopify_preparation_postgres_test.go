@@ -45,7 +45,7 @@ func (r podPGRender) ReadVerifiedRender(_ context.Context, _ collection.Scope, _
 	if slot != 0 {
 		return VerifiedPODRender{}, collection.ErrConflict
 	}
-	return VerifiedPODRender{Bytes: bytes.Clone(r), SHA256: fmt.Sprintf("%x", sha256.Sum256(r))}, nil
+	return VerifiedPODRender{PublicProductMediaApproved: true, Bytes: bytes.Clone(r), SHA256: fmt.Sprintf("%x", sha256.Sum256(r))}, nil
 }
 
 type podPGStorage struct {

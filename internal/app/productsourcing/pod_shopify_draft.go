@@ -16,15 +16,18 @@ type SavedPODDraftSource interface {
 
 type PODFinishedRenderReader interface {
 	// ReadVerifiedRender accepts the sealed finished proof, not a browser URL.
-	// It must verify the exact SDS render URL, host, path, no redirects and a bounded body.
+	// It must read an approved immutable object bound to this proof and slot.
 	ReadVerifiedRender(context.Context, collection.Scope, pod.QualifiedFinished, int) (VerifiedPODRender, error)
 }
 
 // VerifiedPODRender must come from an immutable approved artifact bound to
 // this exact finished proof and slot, not a live supplier URL or browser input.
 type VerifiedPODRender struct {
-	Bytes  []byte
-	SHA256 string
+	// PublicProductMediaApproved is distinct from permission to read a private approved picture.
+	// Default false: the existing Own product media path requires a public URL.
+	PublicProductMediaApproved bool
+	Bytes                      []byte
+	SHA256                     string
 }
 type PODShopifyDraftReceiver struct {
 	Authorization collection.Authorizer
@@ -121,6 +124,9 @@ func (r PODShopifyDraftReceiver) render(ctx context.Context, scope collection.Sc
 	approved, err := r.Render.ReadVerifiedRender(ctx, scope, q, 0)
 	if err != nil {
 		return collection.MediaIdentity{}, nil, err
+	}
+	if !approved.PublicProductMediaApproved {
+		return collection.MediaIdentity{}, nil, collection.ErrForbidden
 	}
 	raw := approved.Bytes
 	sum := sha256.Sum256(raw)
