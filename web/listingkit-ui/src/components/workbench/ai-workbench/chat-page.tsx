@@ -36,6 +36,7 @@ import {ChatTaskSelection,SavedProductTasks} from "./chat-task-selection";
 import {pointCountHint} from "./point-count-hint";
 import {ChatContextPicker} from "./chat-context-picker";
 import {WorkbenchViewNav,workbenchViewPage} from "../console/workbench-view-nav";
+import { ChatShopTitleReceipts } from "./chat-shop-title-receipts";
 import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreState} from "./chat-store-picker";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel,type RevealChatListing} from "./chat-listing-panel";
@@ -1710,12 +1711,20 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       photos={photos} disabled={photoLocked||pending||reviewLocked} scope={scope} member={execution.effectiveMemberId!} conversation={id} onOpened={()=>{void detail.refetch();}}/>:null}
     {!docked&&overview ? <Button variant="outline" disabled={overview.disabled} aria-label={overview.label} onClick={overview.onSelect}><ChartNoAxesCombined aria-hidden/>{overview.label==="查看全部可见店铺概况"?"店铺概况":overview.label}</Button> : null}
   </> : null;
-  const controls=current && canDisplayConversation && (canUse || projectAvailable && canCreateProject) && !current.Archived && !current.businessScope?.trialQuoteOnly ? <div className={styles.contextControls}>
+  const readTitles = Boolean(newest?.shopTitleReceiptsAvailable && current?.businessScope?.kind==="general" &&
+    canReadProducts && execution.effectiveMemberId && !projectTask && !pendingMessage &&
+    ["workbench.chat.read","workbench.task.read","workbench.store.read"].every(permission=>execution.permissions.includes(permission)));
+  const controls=current && canDisplayConversation && (canUse || projectAvailable && canCreateProject || readTitles) && !current.Archived && !current.businessScope?.trialQuoteOnly ? <div className={styles.contextControls}>
       {canSaveIntake&&<ChatProductPhotos photos={photos} notes={docked?content:undefined} manual={docked?shortcuts:null} disabled={photoLocked||pending||reviewLocked} onOpened={()=>{void detail.refetch()}}/>}
-      {(projectAvailable || contentTasks) && !pendingMessage ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"conversation:"+id}
+      {(projectAvailable || contentTasks || readTitles) && !pendingMessage ? <ChatStorePicker scope={scope} authorizationKey={authorizationKey} context={"conversation:"+id}
         onListing={listingVisible&&listingManage&&!projectTask&&!inListing?openListing:undefined} overview={docked?overview:undefined}
         disabled={pending||projectSaveLocked||awaitingConfirm||usingTextSkill} baseStoreName={!projectTask&&current.businessScope?.storeId?"原会话店铺":undefined}
         onChange={setConversationStore} onUserChange={invalidateProposal}/> : null}
+      {readTitles && conversationStore.ready && conversationStore.shopify && conversationStore.choice?.kind==="store" &&
+        <ChatShopTitleReceipts key={JSON.stringify([scope.userId,scope.organizationId,authorizationKey,id,conversationStore.choice])}
+          scope={scope} member={execution.effectiveMemberId!} anchor={id}
+          shop={conversationStore.name||"当前店铺"} choice={conversationStore.choice}/>}
+
       {canUse&&(!docked?skillPicker:<ChatContextPicker canReadTemplates={canReadTemplates} canReadKnowledge={canReadKnowledge} scope={scope} authorizationKey={authorizationKey} agentId={contentTasks?"product.content.agent":"product.title.agent"} target={contentTasks?"product":platform} enabled={contextExpanded||Boolean(templateId)||Boolean(knowledgeBaseId)} disabled={pending||Boolean(pendingMessage)} templateId={templateId} templateRevision={templateRevision} knowledgeBaseId={knowledgeBaseId} onTemplate={(id,revision)=>{invalidateProposal();setTemplateId(id);setTemplateRevision(revision)}} onKnowledge={value=>{invalidateProposal();setKnowledgeBaseId(value);}} onReady={setContextReady}
         render={(fields,template,knowledge)=><>
           {renderResources(fields)}

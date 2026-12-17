@@ -383,3 +383,38 @@ func TestWebSearchLedgerFencesExpiredAndClaimedRequests(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, websearch.Complete, closed.Status)
 }
+
+func TestWebSearchSettingsNotEnabledIsDifferentFromAReadProblem(t *testing.T) {
+	grants := &searchFixtureGrants{}
+	auth, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	auth.SetRolePolicyReader(grants)
+	deps := newRouteAuthDependencies()
+	deps.workbenchVerifier = titleVerifier{}
+	deps.organizationResolver = workbenchcontext.NewResolver(grants, "project", "v1", nil)
+	deps.authorizer = auth
+	module := modelRoutePricingModule{authorizer: auth, services: ModelRoutePricingDependencies{
+		PlatformChannels: &PlatformModelChannels{MaintainerOrganization: "A", ProjectID: "project"},
+	}}
+	server := httptest.NewServer(buildCurrentApplicationHTTPServer(module.searchSettingsRoutes(), deps).Handler)
+	defer server.Close()
+	for _, row := range []struct {
+		path, actor, org string
+		status           int
+		code             string
+	}{
+		{"enterprise", "admin", "A", 503, "SEARCH_NOT_ENABLED"},
+		{"owned-key", "owner", "A", 503, "SEARCH_NOT_ENABLED"},
+		{"platform", "platform", "A", 503, "SEARCH_NOT_ENABLED"},
+		{"platform-key", "platform", "A", 503, "SEARCH_NOT_ENABLED"},
+		{"platform", "viewer", "A", 403, "PERMISSION_DENIED"},
+		{"enterprise/receipts/" + uuid.NewString(), "admin", "A", 503, "UNAVAILABLE"},
+	} {
+		t.Run(row.path+"/"+row.actor, func(t *testing.T) {
+			status, raw, err := acquisitionHTTPRequest(server, "GET", modelRouteBase+"/search/"+row.path, row.actor, row.org, "", "")
+			require.NoError(t, err)
+			require.Equal(t, row.status, status, string(raw))
+			require.Contains(t, string(raw), row.code)
+		})
+	}
+}

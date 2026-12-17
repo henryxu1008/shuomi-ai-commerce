@@ -218,6 +218,14 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if !verificationConfirmationOnly && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
 		reviewLinks = a.chatContentReviewLinks(ctx, scope, id, projected)
 	}
+	var showShopTitleReceipts bool
+	if a.shopTitleReceipts && before == 0 && !verificationConfirmationOnly && !conversation.Archived && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
+		_, taskErr := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchTaskRead)
+		_, storeErr := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchStoreRead)
+		_, productErr := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchCollectionRead)
+		controlled, trialErr := a.isContentVerificationSuccessor(ctx, scope, id)
+		showShopTitleReceipts = taskErr == nil && storeErr == nil && productErr == nil && trialErr == nil && !controlled
+	}
 	var failure *workbenchMessageFailure
 	if before == 0 {
 		failure = a.latestPlanningFailure(ctx, scope, messages)
@@ -252,6 +260,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	for {
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		if showShopTitleReceipts {
+			page["shopTitleReceiptsAvailable"] = true
+		}
 		linkCount := 0
 		if len(reviewLinks) != 0 {
 			var visibleLinks, submissions, progress []chatContentResult
