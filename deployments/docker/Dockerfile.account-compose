@@ -39,7 +39,6 @@ COPY cmd/referral-schema-init ./cmd/referral-schema-init
 COPY cmd/organization-membership-schema-init ./cmd/organization-membership-schema-init
 COPY cmd/source-account-registry-schema-init ./cmd/source-account-registry-schema-init
 COPY cmd/commercial-owner-schema-migrate ./cmd/commercial-owner-schema-migrate
-COPY cmd/account-acceptance-fixture ./cmd/account-acceptance-fixture
 COPY cmd/product-acquisition-init ./cmd/product-acquisition-init
 COPY cmd/image-agent-schema-init ./cmd/image-agent-schema-init
 COPY cmd/image-agent-temporal-worker ./cmd/image-agent-temporal-worker
@@ -62,7 +61,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/organization-membership-schema-init ./cmd/organization-membership-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/source-account-registry-schema-init ./cmd/source-account-registry-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/commercial-owner-schema-migrate ./cmd/commercial-owner-schema-migrate && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/account-acceptance-fixture ./cmd/account-acceptance-fixture && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/product-acquisition-init ./cmd/product-acquisition-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/image-agent-schema-init ./cmd/image-agent-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/image-agent-temporal-worker ./cmd/image-agent-temporal-worker
@@ -120,9 +118,17 @@ COPY --from=issue36-trial-builder /out/issue36-local-trial-init /usr/local/bin/i
 COPY internal/app/listingrecordstore/schema.sql /etc/issue36-listing-schema.sql
 COPY deployments/docker/account-compose/issue36-trial-init.sh /usr/local/lib/account-compose/issue36-trial-init.sh
 
+# Account acceptance fixtures are built only for the opt-in acceptance target.
+FROM go-modules AS account-acceptance-builder
+COPY cmd/account-acceptance-fixture ./cmd/account-acceptance-fixture
+COPY internal ./internal
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/account-acceptance-fixture ./cmd/account-acceptance-fixture
+
 FROM alpine:3.22 AS acceptance
 RUN apk add --no-cache ca-certificates
-COPY --from=go-builder /out/account-acceptance-fixture /usr/local/bin/account-acceptance-fixture
+COPY --from=account-acceptance-builder /out/account-acceptance-fixture /usr/local/bin/account-acceptance-fixture
 ENTRYPOINT ["/usr/local/bin/account-acceptance-fixture"]
 
 FROM schema-init AS image-trial-init
