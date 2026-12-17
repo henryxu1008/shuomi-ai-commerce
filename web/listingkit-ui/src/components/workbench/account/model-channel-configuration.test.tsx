@@ -714,7 +714,7 @@ it("filters enterprise options and refuses a quote that changed without a select
  client.clear();
 });
 
-it("keeps like-named models separate, including when filtering and inspecting read-only access",async()=>{
+function prepareLikeNamedModels() {
  const client=prepare(),user=userEvent.setup(),organizationId="platform-model-channel-owner";
  const channels=["渠道甲","渠道乙"].map((name,i)=>{
   const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d"+i;
@@ -726,6 +726,30 @@ it("keeps like-named models separate, including when filtering and inspecting re
  });
  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.endsWith("/platform-prices")?Response.json({status:"UNCONFIGURED",preview:null,revision:null}):
   Response.json({organizationId:scope.organizationId,canWrite:false,channels,organizations:["org-a"]})));
+ return {client,user};
+}
+
+it("returns from either embedded provider entry to the filtered model and selected channel",async()=>{
+ const {client,user}=prepareLikeNamedModels();
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration workspace scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ const filter=()=>screen.getByRole("searchbox",{name:"搜索型号或渠道"});
+ const model=()=>screen.getByRole("button",{name:"gpt-6.2-sol · 渠道乙"});
+ await screen.findByRole("searchbox",{name:"搜索型号或渠道"});
+ await user.type(filter(),"渠道乙");
+ await user.click(model());
+ for(const name of ["配置与测试","查看平台服务账号"]) {
+  await user.click(screen.getByRole("button",{name}));
+  expect(screen.getByRole("heading",{name:name==="配置与测试"?"渠道乙":"渠道甲"})).toBeVisible();
+  await user.click(screen.getByRole("button",{name:"返回文本型号"}));
+  expect(filter()).toHaveValue("渠道乙");
+  expect(model()).toHaveAttribute("aria-pressed","true");
+  expect(screen.getByRole("region",{name:"型号开放企业"})).toHaveTextContent("企业编号 org-a");
+ }
+ client.clear();
+});
+
+it("keeps like-named models separate, including when filtering and inspecting read-only access",async()=>{
+ const {client,user}=prepareLikeNamedModels();
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
  const filter=await screen.findByRole("searchbox",{name:"搜索型号或渠道"});
  await user.type(filter,"渠道乙");

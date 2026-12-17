@@ -63,6 +63,14 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await expect(page.getByText(/暂无发布记录/)).toBeVisible();
  await (await sidebar()).getByRole("link",{name:/^\u5e73\u53f0\u6a21\u578b\u4e0e\u670d\u52a1$/}).click();
  await expect(page.getByRole("heading",{level:1,name:/^\u5e73\u53f0\u6a21\u578b\u4e0e\u670d\u52a1$/})).toBeVisible();
+ const modelUrl=page.url();
+ const filter=page.getByRole("searchbox",{name:"搜索型号或渠道"});
+ await filter.fill("Fixture OpenAI");
+ await page.getByRole("button",{name:"查看平台服务账号"}).click();
+ await expect(page.getByRole("heading",{name:"Fixture OpenAI",exact:true})).toBeVisible();
+ await page.getByRole("button",{name:"返回文本型号"}).click();
+ await expect(filter).toHaveValue("Fixture OpenAI");
+ await expect(page).toHaveURL(modelUrl);
  await (await sidebar()).getByRole("link",{name:/^(自有账号可用模型|平台服务账号与模型)$/}).click();
  await expect(page.getByRole("heading",{level:1,name:/^(自有账号可用模型|平台服务账号与模型)$/})).toBeVisible();
  await expect(page.getByRole("button",{name:/Fixture OpenAI/})).toHaveAttribute("aria-pressed","true");

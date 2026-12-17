@@ -689,7 +689,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const initialModel=workspace&&!closedDefault&&!imagePurpose&&textView==="models"&&!detail&&!modelSearch.trim()
   ?list.data?.channels.flatMap(channel=>listedTextModels(channel).map(model=>({connectionId:channel.connection.connectionId,model:model.model})))[0]
   :undefined;
- const activeDetail=detail??initialModel;
+ const activeDetail=textView==="models"?detail??initialModel:undefined;
  const channelWorkspace=workspace&&!imagePurpose&&textView==="channels";
  const activeChannel=selected??(channelWorkspace?list.data?.channels[0]?.connection.connectionId:undefined);
  const row=list.data?.channels.find(item=>item.connection.connectionId===(activeDetail?.connectionId??activeChannel));
@@ -809,7 +809,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  }
  function changeTextView(view:"models"|"channels"|"add",channel?:string) {
   command.clearFeedback();
-  setDetail(undefined);setSelected(channel);setAddingPrice(false);setTextView(view);setClosedDefault(true);focusHeading.current=true;
+  const roundTrip=workspace&&initialTextView==="models"&&(
+   textView==="models"&&view==="channels"||textView==="channels"&&view==="models");
+  if(!roundTrip){setDetail(undefined);setClosedDefault(true)}
+  setSelected(channel);setAddingPrice(false);setTextView(view);focusHeading.current=true;
  }
  function focusTitle(node:HTMLHeadingElement|null) {
   if(node&&focusHeading.current){focusHeading.current=false;node.focus()}
@@ -1011,6 +1014,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    <Button variant="outline" onClick={()=>changeTextView("channels")}>管理渠道</Button>
   </>:<div className={channelWorkspace?styles.prototypePlatformGrid:styles.form}>
    {channelWorkspace&&<div className={styles.prototypePlatformList}>
+    {initialTextView==="models"&&<Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>}
     <strong>服务提供方</strong>
     {list.data.canWrite&&<Button variant="outline" disabled={command.blocked} onClick={openCreate}>添加平台渠道</Button>}
     {list.data.channels.map(({connection:entry})=>
