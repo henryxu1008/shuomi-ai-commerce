@@ -139,7 +139,7 @@ func (p podDraftProtocol) createDraft(ctx context.Context, b podDraftBinding, to
 			UserErrors *[]json.RawMessage `json:"userErrors"`
 		} `json:"productSet"`
 	}
-	if err := p.sendCreate(ctx, b.installation.Domain, token, variables, &data); err != nil ||
+	if err := p.sendOneMutation(ctx, b.installation.Domain, token, podDraftCreateQuery, variables, &data); err != nil ||
 		data.Result == nil || data.Result.UserErrors == nil || len(*data.Result.UserErrors) != 0 ||
 		data.Result.Product == nil || !validGID(data.Result.Product.ID, "Product") {
 		return "", ErrDraftOutcomeUnknown
@@ -147,14 +147,14 @@ func (p podDraftProtocol) createDraft(ctx context.Context, b podDraftBinding, to
 	return data.Result.Product.ID, nil
 }
 
-// sendCreate has no repeatable body, redirect, retry loop or idempotency
+// sendOneMutation has no repeatable body, redirect, retry loop or idempotency
 // header. The offline injected RoundTripper is the boundary of this proof;
 // this does not claim every future intermediary can never replay a request.
-func (p podDraftProtocol) sendCreate(ctx context.Context, domain, token string, variables any, output any) error {
+func (p podDraftProtocol) sendOneMutation(ctx context.Context, domain, token, document string, variables any, output any) error {
 	wire, err := json.Marshal(struct {
 		Query     string `json:"query"`
 		Variables any    `json:"variables"`
-	}{podDraftCreateQuery, variables})
+	}{document, variables})
 	if err != nil {
 		return ErrDraftOutcomeUnknown
 	}
