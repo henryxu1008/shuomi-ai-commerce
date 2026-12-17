@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	target "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
@@ -62,7 +63,7 @@ func (r podPGRender) ReadVerifiedRender(_ context.Context, scope collection.Scop
 	}
 	return productsourcing.VerifiedPODRender{Bytes: bytes.Clone(r.Value), SHA256: p.SHA256, PrivateApproval: &p}, nil
 }
-func TestPODCompositionSavesOwnAndTargetInPostgresAndStagesOnceLocally(t *testing.T) {
+func TestPODCompositionSavesOneOwnTargetAndCreatesOneOfflineDraft(t *testing.T) {
 	dsn := os.Getenv("POD_PREP_TEST_DSN")
 	if dsn == "" {
 		t.Skip("requires task-owned, initially empty loopback PostgreSQL via POD_PREP_TEST_DSN")
@@ -242,6 +243,7 @@ func TestPODCompositionSavesOwnAndTargetInPostgresAndStagesOnceLocally(t *testin
 	require.NoError(t, e)
 	targetRows, e := recordstore.NewRepository(ctx, db)
 	require.NoError(t, e)
+	gate := newPODFixtureGate(t, ctx, db)
 	merchant := storecenter.ProductMerchantBinding{Platform: storecenter.PlatformShopify, Site: "shopify", OrganizationID: scope.OrganizationID, StoreID: uuid.NewString(), ApplicationID: "gid://shopify/App/812", ApplicationRevision: "shopify-admin-2026-10", Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}, StoreVersion: 1, ConnectionRevision: 1, SupplierIdentityHash: collection.Digest("test-only shop installation")}
 	targets, e := target.NewTargetService(target.TargetDependencies{Sources: selections, Products: target.OriginalTargetProduct{}, Assets: uploadAssets{inventory: asset.ApprovedAssetInventory{Scope: asset.InventoryScope{TenantID: scope.OrganizationID, ProductKey: source.Source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: 1}}}, Rules: uploadRules{}, Records: targetRows, Images: uploadProbe{}, Authorizer: auth, ShopifyStores: podComposedStore{merchant}, PODPrivateImage: reopened.ReadPODPrivateListingImage})
 	require.NoError(t, e)
@@ -268,7 +270,7 @@ func TestPODCompositionSavesOwnAndTargetInPostgresAndStagesOnceLocally(t *testin
 			if e != nil {
 				return podPrivateImageFacts{}, e
 			}
-			return podPrivateImageFacts{Owner: scope, RecordHash: collection.Digest(current), ApprovalHash: collection.Digest(currentRef), BindingHash: collection.Digest(merchant), PartnerDevelopment: true, NoPriorEffectVerified: true}, nil
+			return podPrivateImageFacts{Owner: scope, RecordHash: collection.Digest(current), ApprovalHash: collection.Digest(currentRef), BindingHash: collection.Digest(merchant), PartnerDevelopment: true, NoPriorEffectVerified: gate.Fresh(c, db)}, nil
 		},
 		read: func(c context.Context, owner collection.Scope, expected target.PODPrivateMainImage) ([]byte, error) {
 			return reopened.ReadPODPrivateListingBytes(c, owner, source, snapshot, expected)
@@ -290,6 +292,14 @@ func TestPODCompositionSavesOwnAndTargetInPostgresAndStagesOnceLocally(t *testin
 	var targetsWritten int64
 	require.NoError(t, db.Table("listing_target_records").Count(&targetsWritten).Error)
 	require.EqualValues(t, 1, targetsWritten)
+	frozen := collection.Digest(stored)
+	rebound := stored
+	rebound.Merchant.StoreVersion++
+	require.ErrorIs(t, gate.Consume(ctx, db, scope, rebound, frozen), shopifyguard.ErrConflict)
+	verifyPODFixtureDraft(t, ctx, stored, assembled, func() error { return gate.Consume(ctx, db, scope, stored, frozen) })
+	var dispatches int64
+	require.NoError(t, db.Table("listing_shopify_dispatches").Count(&dispatches).Error)
+	require.EqualValues(t, 1, dispatches)
 	auth.scope.MemberID = "different-member"
 	_, e = reopened.Read(ctx, p.OperationID)
 	require.ErrorIs(t, e, collection.ErrForbidden)
