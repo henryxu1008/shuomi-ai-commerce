@@ -17,6 +17,7 @@ import { aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChat
 import {messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
+import {isPlainReplyEventStream,plainReplyEventHeaders,plainReplyEventStream,validatePlainReplyStream} from "@/lib/contracts/plain-reply-stream";
 import { NextResponse } from "next/server";
 import { COLLECTION_MAX_BYTES, COLLECTION_DETAIL_RESPONSE_MAX_BYTES, collectionRoutes, collectionCommandSchema, collectionSourceKindSchema, collectionVersion, adoptedSheinSaveSchema, parseCollectionResponse, type CollectionRoute } from "@/lib/contracts/product-collection";
 import {
@@ -871,6 +872,10 @@ export async function buildWorkbenchUpstreamRequest(
             if (!parsed || !valid.success) return protocolError(400, "INVALID_REQUEST", "Request body is invalid");
             body = JSON.stringify(valid.data);
             headers.set("Content-Type", "application/json");
+            if (action==="message" && request.headers.get("Accept")===plainReplyEventStream &&
+                typeof valid.data==="object" && valid.data && "plainReply" in valid.data) {
+              headers.set("Accept",plainReplyEventStream);
+            }
           }
         }
       }
@@ -1297,8 +1302,19 @@ export async function buildWorkbenchBrowserResponse(
     sourceMutation?: boolean;
     requestId?: string;
     signal?: AbortSignal;
+    plainStreamEnd?: (abortUpstream: boolean) => void;
   } = {},
 ) {
+  if (isPlainReplyEventStream(upstream)) {
+    if (contract==="ai-message" && options.sourceMutation && options.plainStreamEnd &&
+        upstream.status===200 && upstream.body && !upstream.headers.has("content-encoding")) {
+      return new NextResponse(validatePlainReplyStream(upstream.body,options.signal,options.plainStreamEnd),
+        {status:200,headers:plainReplyEventHeaders});
+    }
+    void upstream.body?.cancel().catch(()=>undefined);
+    return protocolError(options.sourceMutation?503:502,options.sourceMutation?"OUTCOME_UNKNOWN":"DEPENDENCY_UNAVAILABLE",
+      "Chat stream was not negotiated", options.requestId ?? "");
+  }
   const planContract=contract.startsWith("product-acquisition-plan-");
   const acquisitionContract = planContract || contract === "product-acquisition" || contract === "product-acquisition-product";
   const imageSetContract=contract.startsWith("image-set-");

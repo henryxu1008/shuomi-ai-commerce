@@ -57,6 +57,7 @@ import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skil
 import { ChatProjectPlanning, projectPlanExamples, stageProjectPlanGeneration, useProjectPlanAvailability } from "./chat-project-planning";
 import {textFailureMessage, textFailureReason} from "./text-failure-feedback";
 import {ChatMessageActions} from "./chat-message-actions";
+import {PlainReplyPreview,usePlainReplyPreview} from "./chat-plain-reply-preview";
 import styles from "./chat-page.module.css";
 function libraryReturn(path:string,search:{toString:()=>string}){const q=new URLSearchParams(search.toString());for(const k of [...q.keys()])if(!["projectId","storeId","operationId","projectTask","recheckStore"].includes(k))q.delete(k);return path+(q.size?"?"+q.toString():"");}
 
@@ -1180,6 +1181,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [plainReceiptMissing, setPlainReceiptMissing] = useState<string>();
   const plainAvailable = canUse && newest?.plainReplyAvailable === true && current?.businessScope?.kind === "general" &&
     !current.Archived && !current.businessScope.trialQuoteOnly && !verificationConfirmationOnly;
+  const previewAvailable = plainAvailable && canDisplayConversation && !detail.isError && newest?.plainReplyStreamingAvailable===true;
+  const replyPreview = usePlainReplyPreview(previewAvailable ? JSON.stringify([scope.userId,scope.organizationId,authorizationKey,id]) : null);
+  const replyPreviewText=replyPreview.text(assistantId=>messages.some(item=>item.ID===assistantId&&item.Author==="ASSISTANT"));
   const canRetryOriginalPlain = plainAvailable && pendingMessage && "plainReply" in pendingMessage.body &&
     pendingMessage.body.plainReply === "chat-plain-reply-v2" && pendingMessage.key === plainReceiptMissing;
   const plainInput = plainAvailable && !pendingMessage && !subject && !operationId && !visibleSkill &&
@@ -1360,6 +1364,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     try {
       const result = readOriginalPlain
         ? await requestAIWorkbench({route:"plain-reply-read",method:"GET",path:`chat/conversations/${id}/plain-replies/${saved.key}`,scope,signal:controller.signal})
+        : plain && !pendingPlain && plainInput && previewAvailable
+          ? await replyPreview.send(scope,id,saved.key,saved.body.content,controller)
         : useChatTurn ? await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${id}/turns`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : intentRoute ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${id}/intent`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : await requestAIWorkbench({ route: "message", method: "POST", path: `chat/conversations/${id}/messages`, scope, key: saved.key, signal: controller.signal, body: saved.body });
       if (controller.signal.aborted) return;
       if ("scopeUnavailable" in result && result.scopeUnavailable) { setError("工作范围暂不可读。请核对当前权限。"); await detail.refetch(); return; }
@@ -1450,7 +1456,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       setError(plain && !(cause instanceof AIWorkbenchError && cause.messageAccepted===false)
         ? "还无法确认回复。请核对原消息，系统不会自动重发。" : errorText(cause));
     } }
-    finally { setPending(false); abort.current = null; }
+    finally { replyPreview.finish(controller);setPending(false); abort.current = null; }
   }
   async function confirm(proposalId:string) {
     if (isPrivateConfirmation(proposalId)) return;
@@ -1892,10 +1898,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         <Button size="sm" variant="outline" onClick={()=>openMessageListing(item.ID)}>
           {item.listingBound?(item.kind==="OWN_PRODUCT_INTAKE"?"查看原刊登记录":"查看刊登"):"核对刊登"}
         </Button> : null}
-      {item?.kind === "STORE_OVERVIEW_REF" ? !historyProjectionFresh || detail.isFetching || detail.isError ? <p>正在重新核对店铺权限…</p> : item.currentStoreOverview ? <div><p>全部可见店铺：当前可查看 {item.currentStoreOverview.total} 家店铺。</p><p>平台：{Object.entries(item.currentStoreOverview.platforms).map(([name,count])=>`${name} ${count} 家`).join("、") || "暂无"}。</p><p>状态：启用 {item.currentStoreOverview.statuses.active ?? 0} 家、停用 {item.currentStoreOverview.statuses.disabled ?? 0} 家、删除中 {item.currentStoreOverview.statuses.deleting ?? 0} 家。</p><p>经营类型未确认：{item.currentStoreOverview.operatingTypeUnknown} 家。读取开始时间：{new Date(item.currentStoreOverview.readStartedAt).toLocaleString("zh-CN")}</p><Link href="/workbench/stores">前往店铺中心</Link></div> : <p>当前无权查看或店铺数据暂不可用。</p> : null}</Card>) : inListing ? null : docked ? <ChatGreeting>
+      {item?.kind === "STORE_OVERVIEW_REF" ? !historyProjectionFresh || detail.isFetching || detail.isError ? <p>正在重新核对店铺权限…</p> : item.currentStoreOverview ? <div><p>全部可见店铺：当前可查看 {item.currentStoreOverview.total} 家店铺。</p><p>平台：{Object.entries(item.currentStoreOverview.platforms).map(([name,count])=>`${name} ${count} 家`).join("、") || "暂无"}。</p><p>状态：启用 {item.currentStoreOverview.statuses.active ?? 0} 家、停用 {item.currentStoreOverview.statuses.disabled ?? 0} 家、删除中 {item.currentStoreOverview.statuses.deleting ?? 0} 家。</p><p>经营类型未确认：{item.currentStoreOverview.operatingTypeUnknown} 家。读取开始时间：{new Date(item.currentStoreOverview.readStartedAt).toLocaleString("zh-CN")}</p><Link href="/workbench/stores">前往店铺中心</Link></div> : <p>当前无权查看或店铺数据暂不可用。</p> : null}</Card>) : inListing || replyPreviewText ? null : docked ? <ChatGreeting>
         <span className={styles.visuallyHidden}>开始讨论</span>
         {(subject||!canSaveIntake)&&<p>{subject?"已选择商品，描述一下你想完成的任务。":canReadProducts?"从资源中选择商品，或直接描述你的需求。":"直接描述问题或工作目标。"}</p>}
       </ChatGreeting> : <ConsoleState kind="empty" title="开始讨论">先选定已有商品，再描述任务目标。</ConsoleState>}
+      {replyPreviewText?<PlainReplyPreview text={replyPreviewText}/>:null}
       {canDisplayConversation && detail.hasNextPage ? <Button variant="outline" disabled={detail.isFetching} onClick={() => void loadEarlierMessages()}>{detail.isFetchingNextPage ? "正在加载…" : "加载更早消息"}</Button> : null}</div></Card>}
     {canDisplayConversation && current && <>
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}

@@ -33,6 +33,7 @@ type PlatformTextEvidence struct {
 	MaximumCompletionTokens          int64                    `json:"maximumCompletionTokens"`
 	InputMicrosPerMillion            int64                    `json:"inputMicrosPerMillion"`
 	OutputMicrosPerMillion           int64                    `json:"outputMicrosPerMillion"`
+	adapterPolicy                    string
 	textCapacity                     aicapability.TextCapacityEvidence
 	purposeLimits                    []BailianTextPurposeLimit
 	verifiedShortTaskPriceVersion    string
@@ -51,6 +52,7 @@ type StandardResponsesTextEvidence struct {
 	ProjectSellingPointsContract   string                            `json:"projectSellingPointsContract,omitempty"`
 	ProjectSellingPointsPlanSHA256 string                            `json:"projectSellingPointsPlanSha256,omitempty"`
 	ServiceTier                    string                            `json:"serviceTier"`
+	OpenAIWirePolicy               string                            `json:"openaiWirePolicy,omitempty"`
 	Version                        string                            `json:"version"`
 	Purposes                       []aicapability.Operation          `json:"purposes"`
 	MaximumPromptTokens            int64                             `json:"maximumPromptTokens"`
@@ -94,7 +96,7 @@ func ValidateBailianTextEvidence(rows []BailianTextEvidence) error {
 	for _, row := range rows {
 		digest, err := hex.DecodeString(row.EndpointDigest)
 		if err != nil || len(digest) != 32 || strings.ToLower(row.EndpointDigest) != row.EndpointDigest ||
-			!validStandardTextEvidence(row.StandardResponsesTextEvidence, credential.BailianResponsesModel) ||
+			row.OpenAIWirePolicy != "" || !validStandardTextEvidence(row.StandardResponsesTextEvidence, credential.BailianResponsesModel) ||
 			!row.validPurposeLimits() || !row.validShortBusinessEvidence() ||
 			row.ConfirmedChatSellingPoints != nil && !row.validConfirmedChatSellingPoints() || seen[row.ConnectionID] {
 			return d.ErrInvalid
@@ -160,12 +162,24 @@ func ValidateOpenAITextEvidence(rows []OpenAITextEvidence) error {
 	if len(rows) > 128 {
 		return d.ErrInvalid
 	}
-	seen := map[string]bool{}
+	seen := map[[2]string]bool{}
 	for _, row := range rows {
-		if !validStandardTextEvidence(row, credential.OpenAIResponsesModel) || seen[row.ConnectionID] {
+		key := [2]string{row.ConnectionID, row.Model}
+		model := credential.OpenAIResponsesModel
+		switch row.OpenAIWirePolicy {
+		case "", governed.OpenAIResponsesPolicy:
+		case governed.OpenAIRegisteredResponsesPolicy:
+			if !aicapability.ValidRegisteredPlatformTextModel(row.Model) || row.ProductPlanningContract != "" || row.ProjectSellingPointsContract != "" || row.ProjectSellingPointsPlanSHA256 != "" {
+				return d.ErrInvalid
+			}
+			model = row.Model
+		default:
 			return d.ErrInvalid
 		}
-		seen[row.ConnectionID] = true
+		if !validStandardTextEvidence(row, model) || seen[key] {
+			return d.ErrInvalid
+		}
+		seen[key] = true
 	}
 	return nil
 }
@@ -237,7 +251,17 @@ func validProjectSellingPointsEvidence(contract string, purposes []aicapability.
 }
 
 func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.CredentialReader, input PlatformPublishInput, revision, template string) (d.Payload, error) {
-	if input.TextModel == nil || template == credential.OpenAIResponsesTemplate && input.TextModel.Model != credential.OpenAIResponsesModel ||
+	if input.TextModel == nil {
+		return d.Payload{}, d.ErrInvalid
+	}
+	// The original single-model templates retain their existing contract. Only
+	// the additive scope on the existing OfficialMini account accepts other IDs.
+	if input.RegisteredText {
+		if template != credential.OpenAIResponsesTemplate || !aicapability.ValidRegisteredPlatformTextModel(input.TextModel.Model) ||
+			input.TextModel.Model == aicapability.SingleImageMiniModel {
+			return d.Payload{}, d.ErrInvalid
+		}
+	} else if template == credential.OpenAIResponsesTemplate && input.TextModel.Model != credential.OpenAIResponsesModel ||
 		template == credential.BailianResponsesTemplate && input.TextModel.Model != credential.BailianResponsesModel {
 		return d.Payload{}, d.ErrInvalid
 	}
@@ -246,7 +270,7 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 	if !ok {
 		return d.Payload{}, d.ErrUnavailable
 	}
-	release, current, err := readPlatformChannel(ctx, reader, connection)
+	release, current, err := readPlatformChannelInScope(ctx, reader, connection, input.RegisteredText)
 	if errors.Is(err, d.ErrNotFound) {
 		release, current = d.PlatformChannel{ConnectionID: connection, Organizations: []string{}}, d.NoRevision
 	} else if err != nil {
@@ -294,6 +318,21 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 		}
 	}
 	model := release.TextModels[i]
+	if input.RegisteredText && model.PriceID != "" && before.PriceID != model.PriceID {
+		published, err := reader.Current(ctx, d.PlatformPricesScope())
+		if err != nil || published.Payload.PlatformPrices == nil {
+			return d.Payload{}, d.ErrNeedsConfiguration
+		}
+		now := time.Now().UTC()
+		if !slices.ContainsFunc(published.Payload.PlatformPrices.Prices, func(p d.PublishedModelPrice) bool {
+			return p.ID == model.PriceID && p.PlatformConnectionID == connection && p.Model == model.Model &&
+				p.Provider == "openai" && p.Channel == credential.OfficialOpenAIChannel && p.Region == "global" &&
+				p.Currency == "USD" && p.ServiceType == "standard-sync" && p.UsageVersion == aicapability.ReferenceTextTotalsV1 &&
+				!now.Before(p.EffectiveFrom) && now.Before(p.EffectiveUntil)
+		}) {
+			return d.Payload{}, d.ErrNeedsConfiguration
+		}
+	}
 	for _, org := range model.Organizations {
 		// Revocation must remain possible even if a proof has expired. Only new grants
 		// or execution changes require the affected organization's current evidence.
@@ -328,7 +367,11 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 			return d.Payload{}, d.ErrNeedsConfiguration
 		}
 	}
-	return d.Payload{PlatformChannel: &release}, nil
+	payload := d.Payload{PlatformChannel: &release}
+	if input.RegisteredText {
+		payload.PlatformRegisteredTextCredentialRevision = input.ExpectedConnectionRevision
+	}
+	return payload, nil
 }
 
 func isPlatformResponsesTemplate(template string) bool {
@@ -369,10 +412,17 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 		return PlatformTextEvidence{}, false
 	}
 	if template == credential.OpenAIResponsesTemplate {
+		if baseURL != credential.OfficialOpenAIBaseURL {
+			return PlatformTextEvidence{}, false
+		}
 		for _, row := range s.OpenAITextEvidence {
 			if row.ConnectionID == connection && row.CredentialReference == credentialReference && row.Model == model &&
 				ValidateOpenAITextEvidence([]OpenAITextEvidence{row}) == nil {
 				evidence := row.qualification()
+				evidence.adapterPolicy = row.OpenAIWirePolicy
+				if evidence.adapterPolicy == "" {
+					evidence.adapterPolicy = governed.OpenAIResponsesPolicy
+				}
 				if evidence.ProjectSellingPointsPlanSHA256 != sellerVerificationSchemaDigest(aicapability.OperationAIWorkbenchChatPlan) {
 					evidence.ProjectSellingPointsContract = ""
 				}
@@ -405,7 +455,7 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model, optionalScope: optionalScope}
 	managed := s.Catalog.Managed
 	registration, err := managed.Registrations.Registration(ctx, credential.PlatformOwner, connection)
-	if err != nil || !isPlatformResponsesTemplate(registration.Template) || registration.ConnectionID != connection || registration.OrganizationID != credential.PlatformOwner {
+	if err != nil || (!isPlatformResponsesTemplate(registration.Template) && registration.Template != credential.OfficialMiniTemplate) || registration.ConnectionID != connection || registration.OrganizationID != credential.PlatformOwner {
 		return result, d.ErrUnavailable
 	}
 	result.label = registration.Name
@@ -416,7 +466,11 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 	if err != nil || metadata.ConnectionID != connection || metadata.OrganizationID != credential.PlatformOwner {
 		return result, d.ErrUnavailable
 	}
-	switch registration.Template {
+	effectiveTemplate := registration.Template
+	if effectiveTemplate == credential.OfficialMiniTemplate {
+		effectiveTemplate = credential.OpenAIResponsesTemplate
+	}
+	switch effectiveTemplate {
 	case credential.OpenAIResponsesTemplate:
 		endpoint, provider, channel = credential.OfficialOpenAIBaseURL, "openai", credential.OfficialOpenAIChannel
 		adapter, policy = governed.AdapterOpenAIResponses, governed.OpenAIResponsesPolicy
@@ -427,16 +481,19 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		adapter, policy = governed.AdapterBailianResponses, governed.BailianResponsesPolicy
 	}
 	if endpoint == "" || metadata.BaseURL != endpoint || metadata.Provider != provider || metadata.Channel != channel ||
-		adapter == governed.AdapterBailianResponses && metadata.Region != region {
+		(adapter == governed.AdapterBailianResponses || registration.Template == credential.OfficialMiniTemplate) && metadata.Region != region {
 		return result, d.ErrUnavailable
 	}
 	if !metadata.Enabled || !metadata.KeyPresent {
 		result.reason = "CHANNEL_DISABLED"
 		return result, nil
 	}
-	evidence, verified := s.textModelEvidence(ctx, registration.Template, connection, metadata.Reference, model.Model, metadata.BaseURL, model.PriceID)
+	evidence, verified := s.textModelEvidence(ctx, effectiveTemplate, connection, metadata.Reference, model.Model, metadata.BaseURL, model.PriceID)
 	if !verified {
 		return result, nil
+	}
+	if adapter == governed.AdapterOpenAIResponses {
+		policy = evidence.adapterPolicy
 	}
 	if optionalScope == (d.Scope{}) {
 		result.productPlanningContract = model.ProductPlanningContract

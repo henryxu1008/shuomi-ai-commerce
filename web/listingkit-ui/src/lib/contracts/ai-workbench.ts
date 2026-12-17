@@ -531,7 +531,7 @@ export const aiResponseSchemas = {
       receipts:z.array(shopTitleReceipt).max(6).refine(rows=>new Set(rows.map(row=>row.taskId)).size===rows.length),
     }),
     "shop-title-receipt": z.strictObject({receipt:shopTitleReceipt}),
-    "conversation-read": z.object({ conversation, shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
+    "conversation-read": z.object({ conversation, shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
       contentProgressLinks: z.array(contentLink.extend({summary:contentStage})).max(50).optional(),
       contentSubmissionLinks: z.array(contentLink.extend({summary:contentStage.optional()})).max(50).optional(),
       contentReviewLinks: z.array(contentLink.extend({reviewId:id,summary:reviewedContent.optional()})).max(50).optional(),

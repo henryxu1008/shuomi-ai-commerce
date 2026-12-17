@@ -1,9 +1,10 @@
 import {z} from "zod";
+import {openAITextProbeEndpoint,parseOpenAIProbeReadModel,platformOpenAIProbeInput,platformOpenAIProbeReply} from "../contracts/platform-openai-text-probe";
 import {publicSearchEndpoint} from "../contracts/web-search";
 import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,matchesStoreRouteChoiceApprovalReceipt,
  publishStoreRouteChoiceApproval,selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,
  storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,acquisitionTitleApprovalReceipt,
- matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval} from "../contracts/platform-model-channels";
+ matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval,platformPublishReceipt,matchesPlatformRegisteredTextSettings} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {providerInput,providerResult,credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -24,13 +25,15 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const bailianDirectory=write&&family==="managed-channels"&&parts.length===3&&parts[2]==="bailian-model-directory"&&enterpriseBailianConnection.safeParse(op).success;
  const managed=family==="managed-channels"?managedChannelRoute(path,request.method):null;
  const flow=selectionEndpoint(parts,request.method);
+ const openAIProbe=openAITextProbeEndpoint(parts,request.method);
  const purposeApproval="/"+family===storeRouteChoiceApprovalPath;
  const titleApproval="/"+family===acquisitionTitleApprovalPath;
  const publicSearch=publicSearchEndpoint(parts,request.method);
- const fxControl=platform&&write&&parts.length===3&&op==="automatic-fx"&&["start","prepare"].includes(parts[2]),uncertain=publish||fxControl||!!flow?.input||!!managed?.input||!!publicSearch?.input;
+ const fxControl=platform&&write&&parts.length===3&&op==="automatic-fx"&&["start","prepare"].includes(parts[2]),uncertain=publish||fxControl||!!flow?.input||!!managed?.input||!!publicSearch?.input||!!openAIProbe?.write;
  const modelQuery=credentials&&write&&parts.length===3&&parts[2]==="model-query"&&routeFact.safeParse(parts[1]).success;
  let output:z.ZodType;
  if(bailianDirectory)output=enterpriseBailianDirectoryReply;
+ else if(openAIProbe)output=platformOpenAIProbeReply;
  else if(provider)output=providerResult;
  else if(publicSearch)output=publicSearch.output;
  else if(flow)output=flow.nativeOutput??flow.output;
@@ -61,13 +64,16 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  }
  const sellerRead=!!sellerMode&&request.method==="GET", requestedVerification=url.searchParams.get("verificationReference");
  if(url.search.length>512||(credentials||managed||flow||publicSearch||provider||bailianDirectory)&&!sellerRead&&url.search!==""||request.url.endsWith("?")||request.headers.has("content-encoding"))return routeFailure(400,"INVALID");
+ const openAIReadModel=openAIProbe&&!write?parseOpenAIProbeReadModel(url.searchParams):undefined;
+ if(openAIProbe&&(write?url.search!=="":!openAIReadModel))return routeFailure(400,"INVALID");
  for(const [k,v] of url.searchParams){
+  if(openAIReadModel)continue;
   if(sellerRead){
    if(k!=="verificationReference"||url.searchParams.getAll(k).length!==1||!sellingPointsVerificationReference.safeParse(v).success)return routeFailure(400,"INVALID");
   }else if(op!=="history"||url.searchParams.getAll(k).length!==1||(k==="cursor"?!routeFact.safeParse(v).success:k==="limit"?!/^[1-9][0-9]?$/.test(v)||Number(v)>50:true))return routeFailure(400,"INVALID");
  }
  if(write&&!hasTrustedSameOriginWrite(request))return routeFailure(403,"FORBIDDEN");
- if((provider||modelQuery||bailianDirectory||write&&(purposeApproval||titleApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
+ if((provider||modelQuery||bailianDirectory||write&&(openAIProbe||purposeApproval||titleApproval||publicSearch||sellerMode||family==="platform-channels"&&["bailian-verification","bailian-short-task-verification","bailian-product-planning-verification"].includes(parts[2])))&&/\bprefetch\b/i.test([request.headers.get("purpose"),request.headers.get("sec-purpose")].join(" ")))return routeFailure(403,"FORBIDDEN");
  const cookies=(request.headers.get("cookie")??"").split(";").map(v=>v.trim()).filter(v=>v.startsWith(WORKBENCH_COOKIE_NAME+"="));let org="";
  try{if(cookies.length===1)org=decodeURIComponent(cookies[0].slice(WORKBENCH_COOKIE_NAME.length+1))}catch{}
  if(!routeFact.safeParse(org).success||org!==request.headers.get("X-Expected-Organization-ID"))return routeFailure(409,"ORGANIZATION_CONTEXT_CHANGED");
@@ -76,8 +82,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   const headers=new Headers({Accept:"application/json",Authorization:"Bearer "+token,"X-Requested-Organization-ID":org});let body:string|undefined;
   if(verificationVersion!==null)headers.set(sellingPointsVerificationVersionHeader,verificationVersion);
   if(write){
-   const payload=await readBoundedStrictJSON(request as unknown as Response,provider||bailianDirectory?1024:16*1024,controller.signal),parsed=(bailianDirectory?enterpriseBailianDirectoryInput:provider?providerInput:publicSearch?.input??flow?.input??managed?.input??(modelQuery?modelQueryInput:fxControl?z.strictObject({}):credentials?credentialInput:platform?priceInput:routeInput)).safeParse(payload);if(!parsed.success)return routeFailure(400,"INVALID");
-   if(publish||managed?.input||flow?.input||publicSearch?.input){const key=request.headers.get("Idempotency-Key");if(!routeFact.safeParse(key).success)return routeFailure(400,"INVALID");headers.set("Idempotency-Key",key!)}
+   const payload=await readBoundedStrictJSON(request as unknown as Response,provider||bailianDirectory?1024:16*1024,controller.signal),parsed=(bailianDirectory?enterpriseBailianDirectoryInput:provider?providerInput:openAIProbe?platformOpenAIProbeInput:publicSearch?.input??flow?.input??managed?.input??(modelQuery?modelQueryInput:fxControl?z.strictObject({}):credentials?credentialInput:platform?priceInput:routeInput)).safeParse(payload);if(!parsed.success)return routeFailure(400,"INVALID");
+   if(publish||managed?.input||flow?.input||publicSearch?.input||openAIProbe?.write){const key=request.headers.get("Idempotency-Key");if(!routeFact.safeParse(key).success)return routeFailure(400,"INVALID");headers.set("Idempotency-Key",key!)}
    body=JSON.stringify(parsed.data);headers.set("Content-Type","application/json");
   }else if(!(await hasEmptyBody(request,controller.signal)))return routeFailure(400,"INVALID");
   const origin=configuredAgentConfigurationOrigin();if(!origin)return routeFailure(503,"UNAVAILABLE");controller.signal.throwIfAborted();dispatched=true;
@@ -101,6 +107,14 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    const input=enterpriseBailianDirectoryInput.parse(JSON.parse(body!)),reply=enterpriseBailianDirectoryReply.parse(parsed);
    if(reply.organizationId!==org||reply.actorId!==userId||reply.memberId!==input.expectedMemberId||
     reply.connectionId!==op||reply.expectedRevision!==input.expectedRevision||reply.result.page!==input.page)throw new Error();
+   return Response.json(reply,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
+  }
+  if(openAIProbe){
+   const reply=platformOpenAIProbeReply.parse(parsed), sent=body?platformOpenAIProbeInput.parse(JSON.parse(body)):undefined;
+   if(reply.organizationId!==org||reply.actorId!==userId||reply.result.connectionId!==openAIProbe.connectionId||
+    (sent?reply.memberId!==sent.expectedMemberId||reply.requestKey!==headers.get("Idempotency-Key")||reply.result.model!==sent.model||
+      reply.result.credentialRevision!==sent.credentialRevision||reply.result.modelVersion!==sent.modelVersion:
+      reply.requestKey!==undefined||reply.result.model!==openAIReadModel))throw new Error();
    return Response.json(reply,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
   }
   if(provider){
@@ -127,6 +141,14 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    if(expectedKey&&(parsed.requestKey!==expectedKey||parsed.actorId!==userId))throw new Error();
    const result=parsed.result as {connectionId?:string;mode?:string;verificationReference?:string}|undefined;
    if(flow.connectionId&&result?.connectionId!==flow.connectionId)throw new Error();
+   if(body&&family==="platform-channels"&&parts.length===3&&parts[2]==="publish"){
+    const sent=JSON.parse(body);
+    const published=platformPublishReceipt.parse(parsed);
+    if(("registeredText" in published)!==(sent.registeredText===true))throw new Error();
+    if(sent.registeredText===true&&!matchesPlatformRegisteredTextSettings(published,{
+      connectionId:sent.channel.connectionId,expectedConnectionRevision:sent.expectedConnectionRevision,...sent.textModel,
+    }))throw new Error();
+   }
    if(sellerMode){
     const expectedReference=body?JSON.parse(body).verificationReference:requestedVerification;
     if(result?.mode!==sellerMode||(expectedReference&&result.verificationReference!==expectedReference))throw new Error();

@@ -98,11 +98,11 @@ function ProviderSession({scope,member,connection,platform,operations,registered
 
 export type RegistrationOutcome={revision:string}|{failure:string};
 
-export function DraftRegistration({connection,revision:publicationRevision,initial,existing,disabled,register,refresh,close}:{
+export function DraftRegistration({connection,revision:publicationRevision,initial,existing,disabled,register,refresh,close,dynamic=false}:{
  connection:ManagedConnection;revision:string;initial:string[];existing:string[];disabled:boolean;
- register:(model:string,revision:string)=>Promise<RegistrationOutcome>;refresh:(added?:string)=>Promise<void>;close:()=>void;
+ register:(model:string,revision:string)=>Promise<RegistrationOutcome>;refresh:(added?:string)=>Promise<void>;close:()=>void;dynamic?:boolean;
 }){
- const fixed=fixedProviderModel(connection.registration?.template);
+ const fixed=dynamic?undefined:fixedProviderModel(connection.registration?.template);
  const [value,setValue]=useState(initial.join("\n"));
  const [rows,setRows]=useState<string[]>([]);
  const [busy,setBusy]=useState(false);
@@ -121,7 +121,7 @@ export function DraftRegistration({connection,revision:publicationRevision,initi
   for(const [i,model] of models.entries()){
    if(stop.current)break;
    if(seen.has(model)){statuses[i]="已存在";continue}
-   if(!routeFact.safeParse(model).success||new TextEncoder().encode(model).length>128){statuses[i]="无法登记，请检查型号";continue}
+   if(!(dynamic?/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model):routeFact.safeParse(model).success&&new TextEncoder().encode(model).length<=128)){statuses[i]="无法登记，请检查型号";continue}
    if(count>=remaining){statuses[i]="无法登记，渠道已满";continue}
    statuses[i]="正在添加";report();
    const result=await register(model,revision);
@@ -138,7 +138,7 @@ export function DraftRegistration({connection,revision:publicationRevision,initi
   <p>使用渠道固定的 Responses 文本输入和文本输出。添加后为未开放的草稿，请在型号详情核对能力、价格和用量。</p>
   {!!rows.length&&<div className={styles.directory} role="status">{rows.map((row,i)=><p key={i}>{row}</p>)}</div>}
   <div className={styles.actions}>
-   {!rows.length&&<Button disabled={disabled||busy||remaining<=0||!fixed&&!value.trim()} onClick={()=>void add(publicationRevision)}>添加为草稿</Button>}
+   {!rows.length&&<Button disabled={disabled||busy||remaining<=0||!fixed&&!value.trim()} onClick={()=>void add(publicationRevision)}>{dynamic?"添加型号":"添加为草稿"}</Button>}
    {busy?<Button variant="outline" onClick={()=>{stop.current=true}}>停止后续添加</Button>:<Button variant="outline" onClick={close}>{rows.length?"完成":"取消"}</Button>}
   </div>
  </div>

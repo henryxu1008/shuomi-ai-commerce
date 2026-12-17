@@ -13,7 +13,7 @@ import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {platformPublishReceipt,currentModelPurposes,modelPurposeConfirmation,modelPurposeReceipt,currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
+import {platformPublishReceipt,platformRegisteredTextSettingsIntent,matchesPlatformRegisteredTextSettings,currentModelPurposes,modelPurposeConfirmation,modelPurposeReceipt,currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
  storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,purposeApprovalConfirmation,storeRouteChoiceApprovalReceipt,
  matchesStoreRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,currentAcquisitionTitleApproval,acquisitionTitleApprovalReceipt,
  matchesAcquisitionTitleApprovalReceipt} from "@/lib/contracts/platform-model-channels";
@@ -24,14 +24,16 @@ import {AccountDialog} from "./account-dialog";
 import {DraftRegistration,ProviderTools,type RegistrationOutcome} from "./provider-models";
 import {CommonModelProviders} from "./common-model-providers";
 import {BailianVerification} from "./bailian-verification";
+import {PlatformOpenAITextProbe} from "./platform-openai-text-probe";
 import styles from "./model-route-pricing.module.css";
 import {currentExchangeRate,pricePeriod} from "./model-price-period";
 
 const intentSchema=z.strictObject({
  modelChoice:modelPurposeConfirmation.optional(),
+ registeredTextSettings:platformRegisteredTextSettingsIntent.optional(),
  providerModel:z.strictObject({
   connectionId:z.string().regex(/^uc-[a-f0-9-]{36}$/),model:z.string().max(128),action:z.enum(["register","configure"]),
-  expectedConnectionRevision:z.string(),expectedRevision:z.string(),capabilityProfile:z.string(),
+  expectedConnectionRevision:z.string(),expectedRevision:z.string(),capabilityProfile:z.string(),registeredText:z.literal(true).optional(),
  }).optional(),
  key:z.uuid(),receiptPath:z.string().max(260),approval:purposeApprovalConfirmation.optional(),
 });
@@ -79,7 +81,8 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
  useEffect(()=>()=>active.current?.abort(),[]);
  async function run(intent:z.infer<typeof intentSchema>,path:string,body?:unknown,deferRefresh=false):Promise<RegistrationOutcome|undefined> {
   const endpoint=selectionEndpoint(path.slice(1).split("/"),body===undefined?"GET":"POST");
-  if(intent.providerModel&&(family!=="platform"||intent.receiptPath!=="/platform-channels/"+intent.providerModel.connectionId+"/receipts/"+intent.key))return;
+  if(intent.providerModel&&(family!=="platform"||intent.receiptPath!=="/platform-channels/"+intent.providerModel.connectionId+(intent.providerModel.registeredText?"/registered-text-receipts/":"/receipts/")+intent.key))return;
+  if(intent.registeredTextSettings&&(family!=="platform"||intent.receiptPath!=="/platform-channels/"+intent.registeredTextSettings.connectionId+"/registered-text-receipts/"+intent.key))return;
   if(!endpoint||active.current||body===undefined&&endpoint.receiptKey!==intent.key)return;
   if(family==="enterprise-model-purposes"&&(!intent.modelChoice||intent.receiptPath!==purposePath+"/receipts/"+intent.key))return;
   if(titleApproval&&(!intent.approval||intent.receiptPath!==acquisitionTitleApprovalPath+"/receipts/"+intent.key))return;
@@ -106,13 +109,20 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
     if((result as {requestKey:string}).requestKey!==intent.key||!matches)
      throw new ModelRouteError("OUTCOME_UNKNOWN");
    }
+   if(intent.registeredTextSettings){
+    const receipt=platformPublishReceipt.parse(result);
+    if(receipt.requestKey!==intent.key||receipt.organizationId!==scope.organizationId||receipt.actorId!==scope.userId||
+     !matchesPlatformRegisteredTextSettings(receipt,intent.registeredTextSettings))throw new ModelRouteError("OUTCOME_UNKNOWN");
+   }
    let saved:RegistrationOutcome|undefined;
    if(intent.providerModel){
     const receipt=platformPublishReceipt.parse(result);
     const model=receipt.result.textModels?.find(item=>item.model===intent.providerModel?.model);
     if(receipt.requestKey!==intent.key||receipt.actorId!==scope.userId||receipt.organizationId!==scope.organizationId||
      receipt.result.connectionId!==intent.providerModel.connectionId||!model||model.version!==receipt.revision||
-     model.publicationVersion!==receipt.revision||intent.providerModel.action==="register"&&(model.priceId||model.organizations.length))throw new ModelRouteError("OUTCOME_UNKNOWN");
+     model.publicationVersion!==receipt.revision||("registeredText" in receipt)!==!!intent.providerModel.registeredText||
+     "credentialRevision" in receipt&&receipt.credentialRevision!==intent.providerModel.expectedConnectionRevision||
+     intent.providerModel.action==="register"&&(model.priceId||model.organizations.length))throw new ModelRouteError("OUTCOME_UNKNOWN");
     saved={revision:receipt.revision};
    }
    pending.clear(intent);
@@ -138,28 +148,28 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
    if(active.current===controller)active.current=null;
   }
  }
- function send(path:string,receiptPrefix:string,body:object) {
+ function send(path:string,receiptPrefix:string,body:object,settings?:z.infer<typeof platformRegisteredTextSettingsIntent>) {
   if(!pending.ready||pending.error||pending.command||active.current||!member)return;
   try {
    const key=crypto.randomUUID();
    const approval=path===storeRouteChoiceApprovalPath+"/publish"||titleApproval?purposeApprovalConfirmation.parse(body):undefined;
    const modelChoice=family==="enterprise-model-purposes"?modelPurposeConfirmation.parse(body):undefined;
-   const intent={key,receiptPath:receiptPrefix+key,approval,modelChoice};
+   const intent={key,receiptPath:receiptPrefix+key,approval,modelChoice,...(settings?{registeredTextSettings:platformRegisteredTextSettingsIntent.parse(settings)}:{})};
    pending.persist(intent);
    return run(intent,path,{...body,expectedMemberId:member});
   } catch {setMessage("暂无法记录本次操作，请重新打开页面。")}
  }
  function sendProvider(intent:z.infer<typeof intentSchema>,batch:boolean){
   if(!intent.providerModel)return;
-  const {connectionId,model,action,expectedRevision,expectedConnectionRevision,capabilityProfile}=intent.providerModel;
+  const {connectionId,model,action,expectedRevision,expectedConnectionRevision,capabilityProfile,registeredText}=intent.providerModel;
   return run(intent,"/platform-channels/"+connectionId+"/publish",{expectedMemberId:member,expectedRevision,expectedConnectionRevision,capabilityProfile,
-   modelAction:action,channel:{connectionId,priceId:"",organizations:[]},textModel:{model,priceId:"",organizations:[]}},batch);
+   modelAction:action,...(registeredText?{registeredText}:{}),channel:{connectionId,priceId:"",organizations:[]},textModel:{model,priceId:"",organizations:[]}},batch);
  }
- async function providerModel(connectionId:string,expectedConnectionRevision:string,expectedRevision:string,model:string,capabilityProfile:string,action:"register"|"configure"):Promise<RegistrationOutcome>{
+ async function providerModel(connectionId:string,expectedConnectionRevision:string,expectedRevision:string,model:string,capabilityProfile:string,action:"register"|"configure",registeredText?:true):Promise<RegistrationOutcome>{
   if(!pending.ready||pending.error||active.current||!member)return {failure:"未处理"};
   try{
    const key=crypto.randomUUID(),root="/platform-channels/"+connectionId;
-   const intent={key,receiptPath:root+"/receipts/"+key,providerModel:{connectionId,model,action,expectedConnectionRevision,expectedRevision,capabilityProfile}};
+   const intent={key,receiptPath:root+(registeredText?"/registered-text-receipts/":"/receipts/")+key,providerModel:{connectionId,model,action,expectedConnectionRevision,expectedRevision,capabilityProfile,...(registeredText?{registeredText}:{})}};
    pending.persist(intent);
    return await sendProvider(intent,action==="register")??{failure:"结果待核实"};
   }catch{setMessage("无法记录本次操作，请先查询上次结果。");return {failure:"未处理"}}
@@ -616,17 +626,21 @@ function isResponsesChannel({connection}:PlatformChannelRow) {
  return template==="grsai-responses-v1"||template==="openai-responses-v1"||template==="bailian-responses-v1";
 }
 
-function textPriceTarget({connection}:PlatformChannelRow, model:string):PlatformTextPriceTarget {
- const bailian=connection.registration?.template==="bailian-responses-v1";
+function additionalModels(row:PlatformChannelRow){return row.registeredText?.models??[]}
+function additionalModel(row:PlatformChannelRow,model:string){return additionalModels(row).some(item=>item.model===model)}
+function registeredResponses(row:PlatformChannelRow,model:string){return isResponsesChannel(row)||additionalModel(row,model)}
+function textPriceTarget(row:PlatformChannelRow, model:string):PlatformTextPriceTarget {
+ const {connection}=row;
+ const bailian=connection.registration?.template==="bailian-responses-v1",additional=additionalModel(row,model);
  return {platformConnectionId:connection.connectionId,model,channel:connection.channel,provider:bailian?"qwen":"openai",
   region:bailian?"cn-beijing":"global",serviceType:"standard-sync",currency:bailian?"CNY":"USD",
-  usageVersion:connection.registration?.template==="openai-mini-v1"?"openai-text-v1":"reference-text-totals-v1"};
+  usageVersion:connection.registration?.template==="openai-mini-v1"&&!additional?"openai-text-v1":"reference-text-totals-v1"};
 }
 
 function listedTextModels(row:PlatformChannelRow) {
  if(isResponsesChannel(row))return row.publication?.textModels??[];
  if(row.connection.registration?.template!=="openai-mini-v1"&&row.connection.registration?.template!=="openai-compatible-mini-v1")return [];
- return [{model:openAIQueryModel,priceId:row.publication?.priceId??"",organizations:row.publication?.organizations??[]}];
+ return [{model:openAIQueryModel,priceId:row.publication?.priceId??"",organizations:row.publication?.organizations??[]},...additionalModels(row)];
 }
 
 function EnterpriseAccessFields({current,available,organizations,canAdd,checked,setChecked}:{
@@ -707,7 +721,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const [drafts,setDrafts]=useState<string[]>([]);
  const [textModelName,setTextModelName]=useState("");
  const [template,setTemplate]=useState("openai-mini-v1");
- const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number;model?:string;priceRevision?:string}>();
+ const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number;model?:string;priceRevision?:string;registeredText?:true}>();
  const initialModel=workspace&&!closedDefault&&!imagePurpose&&textView==="models"&&!detail&&!modelSearch.trim()
   ?list.data?.channels.flatMap(channel=>listedTextModels(channel).map(model=>({connectionId:channel.connection.connectionId,model:model.model})))[0]
   :undefined;
@@ -767,7 +781,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const connection=row?.connection;
  const id=connection?.connectionId;
  const drifted=!!opened&&!!editor&&editor!=="create"&&(
-   opened.id!==id || opened.revision!==row?.revision || opened.credentialRevision!==connection?.revision ||
+   opened.id!==id || opened.revision!==(opened.registeredText?row?.registeredText?.revision:row?.revision) || opened.credentialRevision!==connection?.revision ||
    (editor==="link-price"||editor==="organizations")&&opened.priceRevision!==price.data?.revision?.id
  );
  function openEdit(action:Exclude<ChannelEditor,"create">,target:PlatformChannelRow,now:()=>number,model?:string) {
@@ -777,7 +791,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   command.clearFeedback();
   const previous=model?listedTextModels(target).find(item=>item.model===model)?.organizations:action==="publish"?target.publication?.organizations:undefined;
   setSelectedAccess(new Set(previous));
-  setOpened({id:connection.connectionId,revision:target.revision,credentialRevision:connection.revision,at:now(),model,priceRevision:price.data?.revision?.id});
+  const registeredText=action==="text-model"&&!model?!!target.registeredText&&!target.registeredText.unavailable:!!model&&additionalModel(target,model);
+  setOpened({id:connection.connectionId,revision:registeredText?target.registeredText!.revision:target.revision,
+   credentialRevision:connection.revision,at:now(),model,priceRevision:price.data?.revision?.id,...(registeredText?{registeredText:true}:{})});
   setPriceUnavailable(false);
   setEditor(action);
  }
@@ -792,8 +808,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const responsesText=grsai||fixedText;
  const imageOnly=connection?.registration?.template==="platform-grsai-product-image-v1";
  const imageServices=providers&&connection?platformProviderImageServices(connection):[];
- const textOrganizations=bailianText?list.data.bailianResponsesOrganizations??[]:officialText?list.data.openAIResponsesOrganizations??[]:list.data.grsaiOrganizations??list.data.organizations;
- const textModels=row?.publication?.textModels??[];
+ const officialAdditional=!!row?.registeredText&&!row.registeredText.unavailable;
+ const textOrganizations=bailianText?list.data.bailianResponsesOrganizations??[]:officialText||officialAdditional?list.data.openAIResponsesOrganizations??[]:list.data.grsaiOrganizations??list.data.organizations;
+ const textModels=row?[...(row.publication?.textModels??[]),...additionalModels(row)]:[];
  const editingText=textModels.find(item=>item.model===opened?.model);
  const detailModel=activeDetail&&row?listedTextModels(row).find(item=>item.model===activeDetail.model):undefined;
  const target=detailModel&&row?textPriceTarget(row,detailModel.model):null;
@@ -806,7 +823,8 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    (!item.platformConnectionId?allowShared:item.platformConnectionId===target.platformConnectionId)&&
    pricePeriod(item,at)==="current");
  }
- const matchingPrices=target?pricesFor(target,readTime,!responsesText):[];
+ const detailResponses=!!detailModel&&!!row&&registeredResponses(row,detailModel.model);
+ const matchingPrices=target?pricesFor(target,readTime,!detailResponses):[];
  const linkedPrice=matchingPrices.find(item=>item.id===detailModel?.priceId);
  const fx=price.data?.revision?.payload.platformPrices?.fx??[];
  function hasExchangeRate(currency:string,at:number) {
@@ -824,24 +842,34 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   return (channelLabels.get(label)??0)>1?`${label} · 渠道编号 ${channel.connectionId}`:label;
  }
  const visibleModels=textRows.filter(({model,channel})=>matchesSearch(modelSearch,model.model,channelLabel(channel.connection)));
- const addChannels=list.data.channels.filter(channel=>channel.connection.enabled&&channel.connection.keyPresent&&isResponsesChannel(channel)&&
-  (channel.publication?.textModels?.length??0)<(channel.connection.registration?.template==="grsai-responses-v1"?32:1));
+ const addChannels=list.data.channels.filter(channel=>channel.connection.enabled&&channel.connection.keyPresent&&
+  (channel.registeredText&&!channel.registeredText.unavailable?channel.registeredText.models.length<32:
+   isResponsesChannel(channel)&&(channel.publication?.textModels?.length??0)<(channel.connection.registration?.template==="grsai-responses-v1"?32:1)));
  const textWrite=list.data.canWrite&&!!member&&!!connection?.enabled;
+ function openAIProbeModel(name:string){
+  return row&&connection&&(officialText||additionalModel(row,name))?textModels.find(item=>item.model===name):undefined;
+ }
+ function renderOpenAIProbe(name:string){
+  const model=openAIProbeModel(name);
+  return model&&connection?<PlatformOpenAITextProbe key={[connection.connectionId,connection.revision,model.version,name].join(":")}
+   scope={scope} member={member} connectionId={connection.connectionId} model={name} modelVersion={model.version}
+   credentialRevision={connection.revision} canStart={textWrite&&!blocked&&connection.keyPresent}/>:null;
+ }
  const scopedPriceWrite=textWrite&&!price.isError&&!price.isPending&&price.data?.platformPriceWriteAllowed!==false;
- const evidenceMissing=responsesText&&!!detailModel&&!row?.verifiedTextModels?.includes(detailModel.model);
+ const evidenceMissing=detailResponses&&!!detailModel&&!row?.verifiedTextModels?.includes(detailModel.model);
  function changeModelSearch(value:string) {
   setModelSearch(value);
   if(detailModel&&connection&&!matchesSearch(value,detailModel.model,channelLabel(connection)))setDetail(undefined);
  }
  function modelStatus(channel:PlatformChannelRow,model:(typeof textRows)[number]["model"]) {
   if(!channel.connection.enabled)return "渠道已停用";
-  const responses=isResponsesChannel(channel);
+  const responses=registeredResponses(channel,model.model);
   const matches=pricesFor(textPriceTarget(channel,model.model),readTime,!responses);
   const linked=matches.find(item=>item.id===model.priceId);
   if(price.isPending||price.isError)return "参考价待确认";
   if(!linked)return matches.length?"待关联参考价":"待补参考价";
   if(!hasExchangeRate(linked.currency,readTime))return "待补汇率";
-  if(responses&&!channel.verifiedTextModels?.includes(model.model))return "待核对调用与用途";
+  if(responses&&!channel.verifiedTextModels?.includes(model.model))return channel.verifiedOpenAITextProbes?.includes(model.model)?"文字已核验，业务尚未开放":"待核对调用与用途";
   return responses?"已有核对记录":"已关联参考价";
  }
  function changeTextView(view:"models"|"channels"|"add",channel?:string) {
@@ -859,10 +887,15 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  function saveDetails(targetRow:PlatformChannelRow, model:string, priceId:string, selectedOrganizations:string[], expectedRevision:string) {
   const connectionId=targetRow.connection.connectionId;
   const channel={connectionId,priceId,organizations:selectedOrganizations};
-  void command.send(root+"/"+connectionId+"/publish",root+"/"+connectionId+"/receipts/",{
-   expectedRevision,channel:isResponsesChannel(targetRow)?{connectionId,priceId:"",organizations:[]}:channel,
-   ...(isResponsesChannel(targetRow)?{textModel:{model,priceId,organizations:selectedOrganizations}}:{}),
-  });
+  const textModel={model,priceId,organizations:selectedOrganizations};
+  const registered=additionalModel(targetRow,model);
+  const settings=registered&&opened?.registeredText?{connectionId,expectedConnectionRevision:opened.credentialRevision,...textModel}:undefined;
+  if(registered&&!settings)return;
+  const responses=registeredResponses(targetRow,model);
+  void command.send(root+"/"+connectionId+"/publish",root+"/"+connectionId+(settings?"/registered-text-receipts/":"/receipts/"),{
+   expectedRevision,channel:responses?{connectionId,priceId:"",organizations:[]}:channel,...(responses?{textModel}:{}),
+   ...(settings?{registeredText:true,expectedConnectionRevision:settings.expectedConnectionRevision}:{}),
+  },settings);
  }
  const duplicateText=editor==="text-model"&&!editingText&&textModels.some(item=>item.model===textModelName.trim());
  const textModelPrices=editor==="text-model"&&opened&&row?pricesFor(textPriceTarget(row,textModelName.trim()),opened.at):[];
@@ -877,7 +910,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const missingEditorFX=editorPrices.length>0&&!editorPrices.some(item=>hasExchangeRate(item.currency,readTime));
  const canPriceAccess=!price.isError&&editorPrices.length>0&&!missingEditorFX;
  const access=editor==="organizations"&&detailModel?
-  {available:responsesText?textOrganizations:list.data.organizations,current:detailModel.organizations,canAdd:!!linkedPrice&&!missingFX&&!evidenceMissing&&!price.isError}:
+  {available:detailResponses?textOrganizations:list.data.organizations,current:detailModel.organizations,canAdd:!!linkedPrice&&!missingFX&&!evidenceMissing&&!price.isError}:
   editor==="publish"?{available:list.data.organizations,current:row?.publication?.organizations??[],canAdd:canPriceAccess}:
   editor==="text-model"&&textView!=="add"?{available:textOrganizations,current:editingText?.organizations??[],
    canAdd:canPriceAccess&&!!row?.verifiedTextModels?.includes(textModelName)}:undefined;
@@ -1014,9 +1047,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    </section>
    <section className={styles.modelCard} aria-label="型号能力">
     <h3 className={styles.detailTitle}>能力配置</h3>
-    <p>{responsesText?"Responses":"Chat Completions"} · 文本输入与文本输出 · 渠道模板固定</p>
+    <p>{detailResponses?"Responses":"Chat Completions"} · 文本输入与文本输出</p>
     <p>目录只提供型号名称。专项能力需有当前渠道和型号的核验记录，启用后需要重新核对企业选用。</p>
-    {responsesText&&([
+    {detailResponses&&!additionalModel(row,detailModel.model)&&([
      {profile:"product-planning",name:"商品规划",available:row.planningAvailable,configured:row.planningConfigured},
      {profile:"project-selling-points",name:"项目卖点规划与生成",available:row.sellingPointsAvailable,configured:row.sellingPointsConfigured},
     ]).map(({profile,name,available,configured})=>{
@@ -1027,12 +1060,14 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
        onClick={()=>void command.providerModel(connection.connectionId,connection.revision,row.revision,detailModel.model,profile,"configure")}>启用{name}</Button>}
      </div>
     })}
-    {!(bailianText&&list.data.bailianVerificationAvailable)&&<p>当前型号没有可执行的主动测试。</p>}
+    {!openAIProbeModel(detailModel.model)&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>当前型号没有可执行的主动测试。</p>}
    </section>
-   {responsesText&&<section className={styles.modelCard} aria-label="型号调用与用量">
+   {detailResponses&&<section className={styles.modelCard} aria-label="型号调用与用量">
     <h3 className={styles.detailTitle}><Activity size={18} aria-hidden="true"/>用量核对</h3>
-    <p>{evidenceMissing?"尚未确认这个服务能否用于当前任务。":"已核对这个服务；开放前还会检查企业是否可以用于这项业务。"}</p>
-    {evidenceMissing&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>请先由平台维护人员核对该型号的调用和用量，再向企业开放。</p>}
+    <p>{!evidenceMissing?"已核对这个服务；开放前还会检查企业是否可以用于这项业务。":row.verifiedOpenAITextProbes?.includes(detailModel.model)?
+     "文字已核验。业务使用仍需相应的用途、参考价和企业开放。":"尚未确认这个服务能否用于当前任务。"}</p>
+    {openAIProbeModel(detailModel.model)?renderOpenAIProbe(detailModel.model):
+     evidenceMissing&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>请先由平台维护人员核对该型号的调用和用量，再向企业开放。</p>}
     {bailianText&&list.data.bailianVerificationAvailable&&<BailianVerification key={id+":"+connection.revision}
      scope={scope} member={member} connectionId={connection.connectionId} revision={connection.revision}
      shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&connection.keyPresent&&!price.isError&&!!linkedPrice&&!missingFX}/>}
@@ -1078,30 +1113,33 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    <p>{imageOnly?"GRSai 商品生图":bailianText?"阿里云百炼文本":officialText?"OpenAI 官方文本":grsai?"GRSai 文本":connection.channel==="openai-direct"?"OpenAI 官方":"OpenAI-compatible"} · {!connection.enabled?"已停用":connection.keyPresent?"密钥已保存":"尚未保存密钥"}</p>
    {!imageOnly&&<ProviderTools platform scope={scope} member={member} connection={connection} operations={list.data.providerOperations}
     registered={listedTextModels(row).map(model=>model.model)} disabled={blocked}
-    onPick={textWrite&&responsesText&&textModels.length<(fixedText?1:32)?models=>{openTextModel(row,Date.now);setDrafts(models)}:undefined}/>}
+    onPick={textWrite&&(responsesText||officialAdditional)&&textModels.length<(fixedText?1:32)?models=>{openTextModel(row,Date.now);setDrafts(models)}:undefined}/>}
    {imageServices.length>0&&<section className={styles.editorRecord} aria-label="图片服务">
     <h4>图片服务</h4>
     <p>{imageOnly?"可以核对手动生图设置。专供自动补图的账号不能用于手动生图。":"保存密钥不等于通过核验或开放。"}</p>
     <div className={styles.actions}>{imageServices.map(service=><Button type="button" key={service} variant="outline"
      disabled={blocked||!connection.enabled||!connection.keyPresent} onClick={()=>setServiceSetup({id,service})}>配置{platformImageServiceLabel[service]}</Button>)}</div>
    </section>}
-   {responsesText?<section aria-label="文本型号">
+   {responsesText||officialAdditional?<section aria-label="文本型号">
     {textModels.length===0&&<p>尚未添加文本型号。</p>}
     {textModels.map(item=><div className={styles.history} key={item.model}>
      <strong>{item.model}</strong>
-     {(!bailianText||!list.data?.bailianVerificationAvailable)&&!row.verifiedTextModels?.includes(item.model)?<p>待核对调用和用量</p>:
+     {row.verifiedOpenAITextProbes?.includes(item.model)&&!row.verifiedTextModels?.includes(item.model)?<p>文字已核验 · 业务尚未开放</p>:
+      (!bailianText||!list.data?.bailianVerificationAvailable)&&!row.verifiedTextModels?.includes(item.model)?<p>待核对调用和用量</p>:
       <p>{item.organizations.length>0?"已向 "+item.organizations.length+" 家企业开放":item.priceId?"未开放":"待关联参考价"}</p>}
+     {openAIProbeModel(item.model)&&<Button variant="outline" disabled={blocked} onClick={()=>openDetail(row,item.model)}>查看 {item.model} 的核验与用量</Button>}
      {list.data.canWrite&&<Button variant="outline" disabled={blocked||!connection.enabled} onClick={()=>openTextModel(row,Date.now,item.model)}>设置 {item.model}</Button>}
      {bailianText&&list.data?.bailianVerificationAvailable&&<BailianVerification
       key={id+":"+connection.revision} scope={scope} member={member} connectionId={id} revision={connection.revision}
       shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&connection.keyPresent&&!price.isError&&pricesFor(textPriceTarget(row,item.model),readTime).some(price=>price.id===item.priceId&&hasExchangeRate(price.currency,readTime))}/>}
     </div>)}
-   </section>:imageOnly?null:<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {organizationCount} 家企业开放</p>}
+   </section>:null}
+   {!responsesText&&!imageOnly&&<p>支持型号 gpt-5.4-mini-2026-03-17 · 已向 {row.publication?.organizations.length??0} 家企业开放</p>}
    <div className={styles.actions}>
     {!channelWorkspace&&<Button variant="outline" onClick={()=>setSelected(undefined)}>返回渠道列表</Button>}
     {list.data.canWrite&&<>
-     {responsesText?<Button disabled={blocked||!connection.enabled||!connection.keyPresent||textModels.length>=(fixedText?1:32)} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>:
-      !imageOnly&&<Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
+     {(responsesText||officialAdditional)&&<Button disabled={blocked||!connection.enabled||!connection.keyPresent||textModels.length>=(fixedText?1:32)} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>}
+     {!responsesText&&!imageOnly&&<Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
      {allowAccountManagement?<><Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"更换服务密钥":"重新填写密钥"}</Button>
       {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}</>:
       <Button asChild variant="outline"><Link href={platformProviderHref({step:"detail",connectionId:id})} prefetch={false}>管理此账号</Link></Button>}
@@ -1143,9 +1181,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     registered={textModels.map(model=>model.model)} disabled={blocked||drifted} onPick={models=>setDrafts(models)}/>}
    {drifted&&<p role="status">渠道已更新，请在型号列表中查看最新配置。</p>}
    <DraftRegistration key={JSON.stringify([id,connection.revision,scope.userId,scope.organizationId,member,drafts])}
-    connection={connection} revision={row.revision} initial={drafts} existing={textModels.map(model=>model.model)}
-    disabled={blocked||drifted||!textWrite||!connection.keyPresent}
-    register={(model,revision)=>command.providerModel(id,connection.revision,revision,model,connection.registration!.template,"register")}
+    connection={connection} revision={opened?.revision??row.revision} initial={drafts} existing={textModels.map(model=>model.model)}
+    dynamic={!!opened?.registeredText} disabled={blocked||drifted||!textWrite||!connection.keyPresent||!!row.registeredText?.unavailable}
+    register={(model,revision)=>command.providerModel(id,connection.revision,revision,model,opened?.registeredText?"openai-responses-v1":connection.registration!.template,"register",opened?.registeredText)}
     refresh={async added=>{
      const channels=await list.refetch();if(channels.error)throw channels.error;await onSaved();
      const latest=channels.data?.channels.find(item=>item.connection.connectionId===id);
@@ -1176,7 +1214,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       if(selectedPrice===undefined)return;
       const at=Date.now();
       if((editor==="link-price"||selectedOrganizations.length>0)&&(price.isError||
-        !pricesFor(textPriceTarget(row,model),at,!responsesText).some(item=>item.id===selectedPrice&&
+        !pricesFor(textPriceTarget(row,model),at,!registeredResponses(row,model)).some(item=>item.id===selectedPrice&&
           (!selectedOrganizations.length||hasExchangeRate(item.currency,at))))){
        setPriceUnavailable(true);
        void price.refetch();

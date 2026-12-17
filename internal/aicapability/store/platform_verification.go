@@ -32,6 +32,9 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 	if evidence == nil {
 		return false
 	}
+	if evidence.OpenAI != nil {
+		return validOpenAITextProbeIdentity(fact)
+	}
 	if fact.InvocationID != aicapability.PlatformVerificationInvocationID(evidence.Reference, fact.ConfigurationVersion, fact.PromptVersion, fact.Attempt) ||
 		!routeconfig.ValidFact(evidence.ClaimRevision, 128) || !routeconfig.ValidFact(evidence.Account, 128) ||
 		!routeconfig.ValidFact(evidence.PriceID, 128) || !credential.IsRegisteredConnection(evidence.ConnectionID) ||
@@ -79,6 +82,9 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 }
 
 func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
+	if fact.PlatformVerification != nil && fact.PlatformVerification.OpenAI != nil {
+		return validateOpenAITextProbeUsage(fact)
+	}
 	if !validPlatformProbeIdentity(fact) || fact.OutputHash != "" && !safeVerificationDigest(fact.OutputHash) {
 		return aicapability.ErrInvalidInvocationUsage
 	}
@@ -130,7 +136,9 @@ type platformVerificationPricing struct {
 
 func decodePlatformVerificationPricing(raw []byte) (platformVerificationPricing, bool) {
 	var price platformVerificationPricing
-	if len(raw) > 8<<10 || json.Unmarshal(raw, &price) != nil || price.Version != platformVerificationPricingVersion {
+	if len(raw) > 8<<10 || json.Unmarshal(raw, &price) != nil ||
+		price.Version != platformVerificationPricingVersion && price.Version != aicapability.OpenAITextProbeVersion ||
+		(price.Version == aicapability.OpenAITextProbeVersion) != (price.Probe.OpenAI != nil) {
 		return platformVerificationPricing{}, false
 	}
 	canonical, err := json.Marshal(price)

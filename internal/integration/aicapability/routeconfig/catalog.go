@@ -216,7 +216,7 @@ func qualifyDefinition(def Definition, id string, row d.Credential) (d.Binding, 
 		if _, derived := aicapability.LookupBailianPlanningPolicy(p.AdapterPolicyVersion); derived {
 			return d.Binding{}, d.ErrNeedsConfiguration
 		}
-		versionBound := p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || p.AdapterPolicyVersion == governed.OpenAIResponsesPolicy ||
+		versionBound := p.AdapterPolicyVersion == governed.GRSaiResponsesPolicy || governed.OfficialOpenAIResponsesPolicy(p.AdapterPolicyVersion) ||
 			p.AdapterPolicyVersion == aicapability.BailianProductVisionPolicy ||
 			governed.IsBailianBusinessResponsesPolicy(p.AdapterPolicyVersion)
 		if endpoint == "" {
