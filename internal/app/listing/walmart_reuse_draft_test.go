@@ -68,8 +68,8 @@ func (m *reuseDraftMemory) Append(ctx context.Context, c copydraft.Commit) (copy
 		return copydraft.Revision{}, err
 	}
 	row := copydraft.Revision{Target: c.Target, Origin: c.Origin, ID: copydraft.ID(c.Target.Scope, c.Key), CommandKey: c.Key,
-		InputHash: c.Target.RequestHash(c.Input), TargetProof: c.Input.TargetProof, Revision: c.Input.ExpectedRevision + 1,
-		Content: c.Input.Content, CreatedAt: time.Now().UTC()}
+		InputHash: c.RequestHash(), TargetProof: c.Input.TargetProof, Revision: c.Input.ExpectedRevision + 1,
+		Content: c.Input.Content, CreatedAt: time.Now().UTC(), LocalReview: c.Review}
 	m.records = append(m.records, row)
 	return row, nil
 }

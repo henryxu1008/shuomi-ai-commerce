@@ -169,9 +169,10 @@ func (s *ShopifyReuseService) Preview(ctx context.Context, itemID, receiptID str
 }
 
 type copyApproval struct {
-	summary ShopifyDraftSummary
-	origin  copydraft.Origin
-	store   storecenter.ProductMerchantBinding
+	summary    ShopifyDraftSummary
+	origin     copydraft.Origin
+	store      storecenter.ProductMerchantBinding
+	sourceSKUs []string
 }
 
 func (s *ShopifyReuseService) approvedCopy(ctx context.Context, scope collection.Scope, item collection.Item, receiptID string) (copyApproval, error) {
@@ -264,6 +265,7 @@ func (s *ShopifyReuseService) inspectCopy(ctx context.Context, scope collection.
 		out.State = "changed"
 		return result, nil
 	}
+	result.sourceSKUs = record.WalmartSourceSKUKeys(head.Snapshot)
 	out.Language = language
 	out.Description = head.Snapshot.PlainDescription()
 	if points {

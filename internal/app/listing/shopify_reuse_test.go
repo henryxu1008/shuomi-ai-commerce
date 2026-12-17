@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/walmart"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
@@ -52,9 +53,18 @@ func (f *reuseFixture) ListShopifyDrafts(_ context.Context, scope collection.Sco
 
 func newReuseFixture(t *testing.T, locale string, points ...string) *reuseFixture {
 	t.Helper()
+	return newReuseFixtureWithSKU(t, locale, "", points...)
+}
+
+func newReuseFixtureWithSKU(t *testing.T, locale, sku string, points ...string) *reuseFixture {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	uploader, scope, records, _, ledger, receipts, auth := uploadFixture(t)
+	var variants []catalog.Variant
+	if sku != "" {
+		variants = []catalog.Variant{{SourceID: sku, SKU: sku}}
+	}
+	uploader, scope, records, _, ledger, receipts, auth := uploadFixture(t, variants...)
 	repository := &shopifyUploadFixtureRepository{tiktokUploadKernelRepository: tiktokUploadKernelRepository{kernel: ledger}}
 	kernel, err := submission.NewExecutionKernel(repository)
 	require.NoError(t, err)

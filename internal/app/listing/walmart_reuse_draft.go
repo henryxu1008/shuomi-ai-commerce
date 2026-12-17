@@ -30,6 +30,7 @@ type WalmartSavedDrafts struct {
 	Reuse  *ShopifyReuseService
 	Stores LocalWalmartDraftStore
 	Drafts copydraft.Repository
+	Review *WalmartCopyReview
 }
 
 type TargetCopyDraftView struct {
@@ -43,15 +44,16 @@ type TargetCopyDraftView struct {
 }
 
 type SavedTargetCopy struct {
-	ID             string         `json:"id"`
-	Revision       int64          `json:"revision"`
-	ReceiptID      string         `json:"receiptId"`
-	SourceVersion  uint64         `json:"sourceVersion,string"`
-	SourceLanguage string         `json:"sourceLanguage"`
-	State          string         `json:"state"`
-	Outdated       bool           `json:"outdated"`
-	Content        copydraft.Text `json:"content"`
-	SavedAt        time.Time      `json:"savedAt"`
+	ID             string             `json:"id"`
+	Revision       int64              `json:"revision"`
+	ReceiptID      string             `json:"receiptId"`
+	SourceVersion  uint64             `json:"sourceVersion,string"`
+	SourceLanguage string             `json:"sourceLanguage"`
+	State          string             `json:"state"`
+	Outdated       bool               `json:"outdated"`
+	Content        copydraft.Text     `json:"content"`
+	SavedAt        time.Time          `json:"savedAt"`
+	LocalReview    *WalmartReviewView `json:"localReview,omitempty"`
 }
 
 type selectedCopyTarget struct {
@@ -150,6 +152,22 @@ func (s *WalmartSavedDrafts) view(ctx context.Context, item collection.Item, tar
 	result := copyDraftView(target)
 	result.Draft = &SavedTargetCopy{ID: r.ID, Revision: r.Revision, ReceiptID: r.Origin.ReceiptID, SourceVersion: r.Origin.ProductVersion, SourceLanguage: r.Origin.Language,
 		State: r.State(), Outdated: source.summary.State == "changed", Content: r.Content, SavedAt: r.CreatedAt}
+	if review := r.LocalReview; review != nil {
+		state := "needs_recheck"
+		if !result.Draft.Outdated && s.Review != nil {
+			current, readErr := s.Review.current(ctx, r)
+			if errors.Is(readErr, preparation.ErrForbidden) {
+				return TargetCopyDraftView{}, readErr
+			}
+			if readErr == nil && current {
+				state = "confirmed"
+			}
+		}
+		if err = s.checkAccess(ctx, target, source.store, false); err != nil {
+			return TargetCopyDraftView{}, err
+		}
+		result.Draft.LocalReview = &WalmartReviewView{State: state, Input: review.Input, Rule: review.Rule, ReviewedAt: r.CreatedAt}
+	}
 	return result, nil
 }
 
