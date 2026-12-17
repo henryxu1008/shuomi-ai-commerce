@@ -714,7 +714,7 @@ it("filters enterprise options and refuses a quote that changed without a select
  client.clear();
 });
 
-function prepareLikeNamedModels() {
+function prepareLikeNamedModels(firstEmpty=false) {
  const client=prepare(),user=userEvent.setup(),organizationId="platform-model-channel-owner";
  const channels=["渠道甲","渠道乙"].map((name,i)=>{
   const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d"+i;
@@ -724,10 +724,33 @@ function prepareLikeNamedModels() {
   const model={model:"gpt-6.2-sol",priceId:"",organizations:i?["org-a"]:[],version:"first",publicationVersion:"first"};
   return {connection,revision:"first",publication:{connectionId,priceId:"",organizations:[],textModels:[model]},verifiedTextModels:i?[model.model]:[]};
  });
+ const result={organizationId:scope.organizationId,canWrite:false,channels,organizations:["org-a"]};
  vi.stubGlobal("fetch",vi.fn(async(url:string)=>url.endsWith("/platform-prices")?Response.json({status:"UNCONFIGURED",preview:null,revision:null}):
-  Response.json({organizationId:scope.organizationId,canWrite:false,channels,organizations:["org-a"]})));
- return {client,user};
+  Response.json(firstEmpty?{...result,channels:[{...channels[0],publication:undefined},channels[1]]}:result)));
+ return {client,user,result};
 }
+
+it.each([true,false])("keeps the implicit model's account across a provider refresh (original remains: %s)",async remains=>{
+ const {client,user,result}=prepareLikeNamedModels(true);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration workspace scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ const model=(name:string)=>screen.getByRole("button",{name:"gpt-6.2-sol · 渠道"+name});
+ await user.click(await screen.findByRole("button",{name:"配置与测试"}));
+ expect(screen.getByRole("heading",{name:"渠道乙"})).toBeVisible();
+ const [first,second]=result.channels;
+ await act(async()=>{client.setQueryData(["model-services",scope,"platform-channels"],{
+  ...result,channels:[first,remains?second:{...second,publication:undefined}],
+ })});
+ await user.click(screen.getByRole("button",{name:"返回文本型号"}));
+ expect(model("甲")).toHaveAttribute("aria-pressed","false");
+ if(remains){
+  expect(model("乙")).toHaveAttribute("aria-pressed","true");
+  expect(screen.getByRole("region",{name:"型号开放企业"})).toHaveTextContent("企业编号 org-a");
+ }else{
+  expect(screen.getByRole("alert")).toHaveTextContent("该型号已不在当前渠道中，请重新选择。");
+  expect(screen.queryByRole("region",{name:"型号开放企业"})).toBeNull();
+ }
+ client.clear();
+});
 
 it("returns from either embedded provider entry to the filtered model and selected channel",async()=>{
  const {client,user}=prepareLikeNamedModels();

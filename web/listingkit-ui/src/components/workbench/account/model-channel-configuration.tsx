@@ -809,9 +809,11 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  }
  function changeTextView(view:"models"|"channels"|"add",channel?:string) {
   command.clearFeedback();
-  const roundTrip=workspace&&initialTextView==="models"&&(
-   textView==="models"&&view==="channels"||textView==="channels"&&view==="models");
-  if(!roundTrip){setDetail(undefined);setClosedDefault(true)}
+  const embedded=workspace&&initialTextView==="models";
+  // Pin even an implicit selection: a refresh can add a like-named model to an earlier account.
+  if(embedded&&textView==="models"&&view==="channels")setDetail(activeDetail);
+  else if(!(embedded&&textView==="channels"&&view==="models"))setDetail(undefined);
+  setClosedDefault(true);
   setSelected(channel);setAddingPrice(false);setTextView(view);focusHeading.current=true;
  }
  function focusTitle(node:HTMLHeadingElement|null) {
