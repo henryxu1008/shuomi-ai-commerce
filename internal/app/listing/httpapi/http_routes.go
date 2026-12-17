@@ -9,6 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/workbenchmetrics"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/copydraft"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
@@ -84,6 +85,9 @@ func ListingRouteContracts(shopifyMediaTrial bool) []httproute.Descriptor {
 
 func listingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error), shopifyMediaConfirmation bool) []httproute.Descriptor {
 	specs := []struct{ method, path, action, permission string }{
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id", "walmart-copy-draft", preparation.PermissionRead},
+		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id", "save-walmart-copy-draft", preparation.PermissionManage},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/commands/:key", "walmart-copy-draft-command", preparation.PermissionRead},
 		{"GET", "/collection-items/:item_id/shopify-drafts", "shopify-history", preparation.PermissionRead},
 		{"GET", "/collection-items/:item_id/shopify-drafts/:receipt_id/walmart-us-preview", "walmart-text-preview", preparation.PermissionManage},
 		{"POST", "/upload-plans", "create-upload-plan", preparation.PermissionManage},
@@ -186,6 +190,8 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 				return
 			}
 			switch spec.action {
+			case "walmart-copy-draft", "save-walmart-copy-draft", "walmart-copy-draft-command":
+				output, err = handleWalmartCopyDraft(ctx, c, app, spec.action)
 			case "shopify-history", "walmart-text-preview":
 				if app.ShopifyReuse == nil {
 					listingError(c, preparation.ErrNotFound)
@@ -693,7 +699,7 @@ func listingError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "REVISION_CONFLICT"
 	case errors.Is(err, submission.ErrExecutionTargetClaimed), errors.Is(err, submission.ErrExecutionTargetSucceeded), errors.Is(err, record.ErrNotReady):
 		status, code = http.StatusConflict, "NOT_READY"
-	case errors.Is(err, submission.ErrExecutionOutcomeUnknown), errors.Is(err, preparation.ErrUnknown), errors.Is(err, record.ErrTargetUnknown), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, submission.ErrExecutionOutcomeUnknown), errors.Is(err, preparation.ErrUnknown), errors.Is(err, record.ErrTargetUnknown), errors.Is(err, copydraft.ErrUnknown), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		status, code = http.StatusConflict, "OUTCOME_UNKNOWN"
 	}
 	c.JSON(status, gin.H{"code": code})

@@ -1,7 +1,7 @@
 import { metaContracts, metaUpstreamPath, type MetaAction, type MetaRouteContract } from "@/lib/contracts/meta-catalog";
 import { googleContracts, googleUpstreamPath, type GoogleAction, type GoogleRouteContract } from "@/lib/contracts/google-merchant";
 import { isCockpitMetricsQuery } from "@/lib/contracts/cockpit-metrics";
-import { isShopifyReuseAvailable } from "./shopify-reuse-availability";
+import { isShopifyReuseAvailable, isWalmartReuseDraftAvailable } from "./shopify-reuse-availability";
 import { catalogVersionSchema, COMPLETION_MAX_BYTES, SUPPLY_MAX_BYTES, supplyRouteMethods, supplyPath, supplyRequestSchema, supplyUsesKey, supplyMutates, parseSupplyResponse, type SupplyRoute } from "@/lib/contracts/supply-chain";
 import {completionRevision} from "@/lib/contracts/completion-draft-navigation";
 import {materialsErrorStatuses} from "@/lib/contracts/listing-materials";
@@ -634,6 +634,8 @@ export async function buildWorkbenchUpstreamRequest(
     } else if (supplyContract) {
       const action=route.requestContract.slice(7) as SupplyRoute;
       const listingReuse = action==="shopify-history" || action==="walmart-text-preview";
+      const walmartDraft=action==="walmart-copy-draft"||action==="save-walmart-copy-draft"||action==="walmart-copy-draft-command";
+      if(walmartDraft && !isWalmartReuseDraftAvailable())return protocolError(404,"NOT_FOUND","Listing draft unavailable");
       if(listingReuse && !isShopifyReuseAvailable())return protocolError(404,"NOT_FOUND","Listing history unavailable");
       if(action.startsWith("amazon-") && process.env.LISTINGKIT_ISOLATED_AMAZON_LISTING_ENABLED!=="true")return protocolError(404,"NOT_FOUND","Amazon listing unavailable");
       if(!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER)!==authenticatedActorSubject)return protocolError(409,"IDENTITY_CONTEXT_CHANGED","Identity context changed");
@@ -643,13 +645,13 @@ export async function buildWorkbenchUpstreamRequest(
       if(schema){
         const key=readCanonicalUUIDHeader(request.headers,"Idempotency-Key");
         if(url.search || request.headers.get("content-type")!=="application/json" || request.headers.has("content-encoding") || (supplyUsesKey(action)?!key:request.headers.has("Idempotency-Key")))return protocolError(400,"INVALID_REQUEST","Supply command invalid");
-        const raw=await readRequestBody(request,action.startsWith("amazon-")?16384:action.startsWith("materials-")?8192:action==="save-completion-draft"?COMPLETION_MAX_BYTES:SUPPLY_MAX_BYTES,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
+        const raw=await readRequestBody(request,action.startsWith("amazon-")?16384:action.startsWith("materials-")?8192:action==="save-completion-draft"?COMPLETION_MAX_BYTES:action==="save-walmart-copy-draft"?COMPLETION_MAX_BYTES+512:SUPPLY_MAX_BYTES,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
         const parsed=parseJSONBody(raw);const checked=schema.safeParse(parsed?.payload);
         if(!parsed || !checked.success)return protocolError(400,"INVALID_REQUEST","Supply command invalid");
         if(action==="approve" && "actionId" in checked.data && checked.data.actionId && checked.data.actionId!==key)return protocolError(400,"INVALID_REQUEST","Approval action differs from its original key");
         body=JSON.stringify(checked.data);headers.set("Content-Type","application/json");if(key)headers.set("Idempotency-Key",key);
       }else{
-        if(request.headers.has("Idempotency-Key") || ((listingReuse||action==="item-completion-drafts"||action.startsWith("completion-history"))&&request.headers.has("content-encoding")) || !(await requestHasNoBody(request)))return protocolError(400,"INVALID_REQUEST","Body or command key is not allowed");
+        if(request.headers.has("Idempotency-Key") || ((listingReuse||walmartDraft||action==="item-completion-drafts"||action.startsWith("completion-history"))&&request.headers.has("content-encoding")) || !(await requestHasNoBody(request)))return protocolError(400,"INVALID_REQUEST","Body or command key is not allowed");
         const allowed=action==="shopify-history"?new Set(["after"]):action==="local-context"?new Set(["sourceId","completionRecordId","revision"]):action==="completion-history"?new Set(["before","limit"]):["upload-plans","item-completion-drafts","completion-drafts","list","sources","stages","operation-items","operations","optimization-options"].includes(action)?new Set(["limit","after",...action==="stages"?["storeId","stage","keyword","sourceKind","planId"]:action==="operations"?["storeId"]:action==="optimization-options"||action==="upload-plans"?[]:["keyword"]]):new Set<string>();
         if(/%(?![0-9A-Fa-f]{2})/.test(url.search)||(action==="operations"||action==="stages")&&!isAcquisitionUUID(url.searchParams.get("storeId")??"")||action==="stages"&&!["all","waiting","missing","ready","review","uploaded"].includes(url.searchParams.get("stage")??""))return protocolError(400,"INVALID_REQUEST","Supply query invalid");
         for(const key of url.searchParams.keys()){
@@ -1228,6 +1230,9 @@ export async function buildWorkbenchUpstreamRequest(
       route.requestContract.startsWith("supply-materials-")?`${path[2]}:${path[5]??request.headers.get("Idempotency-Key")??(typeof body==="string"?JSON.parse(body).requestKey:"")}`:
       route.requestContract==="product-acquisition-plan-read"||route.requestContract==="product-acquisition-plan-advance"?path[3]:
       ["supply-cancel-upload-plan","supply-upload-plan","supply-upload-plan-preview","supply-continue-upload-plan","supply-upload-plan-command"].includes(route.requestContract)?path[2]:
+      route.requestContract==="supply-walmart-copy-draft"?`${path[2]}:${path[4]}:`:
+      route.requestContract==="supply-save-walmart-copy-draft"?`${path[2]}:${path[4]}:${headers.get("Idempotency-Key")}`:
+      route.requestContract==="supply-walmart-copy-draft-command"?`${path[2]}:${path[4]}:${path[6]}`:
       route.requestContract==="supply-shopify-history"?path[2]:
       route.requestContract==="supply-walmart-text-preview"?`${path[2]}:${path[4]}`:
       route.requestContract==="supply-completion-history"?`${path[2]}:${new URL(request.url).searchParams.get("before")??0}:${new URL(request.url).searchParams.get("limit")??20}`:

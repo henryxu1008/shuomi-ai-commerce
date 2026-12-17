@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/copydraft"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
@@ -20,6 +21,10 @@ import (
 )
 
 type Application struct {
+	WalmartDrafts interface {
+		Read(context.Context, string, string, string) (TargetCopyDraftView, error)
+		Save(context.Context, string, string, string, copydraft.SaveInput) (TargetCopyDraftView, error)
+	}
 	ShopifyReuse interface {
 		History(context.Context, string, string) (ShopifyDraftHistory, error)
 		Preview(context.Context, string, string) (WalmartTextPreview, error)

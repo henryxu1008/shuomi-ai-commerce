@@ -7,3 +7,7 @@ export function isShopifyReuseAvailable() {
     && !process.env.LISTINGKIT_SHOPIFY_MEDIA_TRIAL_TARGET
     && process.env.LISTINGKIT_SHOPIFY_ISOLATED_GENERATED_IMAGES_ENABLED !== "true";
 }
+
+export function isWalmartReuseDraftAvailable(){
+  return isShopifyReuseAvailable() && process.env.LISTINGKIT_WALMART_REUSE_DRAFTS_ENABLED === "true";
+}

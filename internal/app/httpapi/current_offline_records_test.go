@@ -76,6 +76,20 @@ func TestOfflineRecordCapabilityIsExplicitForEveryProductConsumer(t *testing.T) 
 	require.Error(t, err)
 }
 
+func TestWalmartReuseDraftCapabilityIsExplicitAndRequiresFullSupply(t *testing.T) {
+	options := []bool{true, true, false, false, false, false, false, false, false, false}
+	capability, _, err := collectionAcquisitionOptions(options)
+	require.NoError(t, err)
+	require.False(t, capability.WalmartReuseDrafts)
+	options = append(options, true)
+	capability, _, err = collectionAcquisitionOptions(options)
+	require.NoError(t, err)
+	require.True(t, capability.WalmartReuseDrafts)
+	options[1] = false
+	_, _, err = collectionAcquisitionOptions(options)
+	require.Error(t, err)
+}
+
 func TestAdoptedSheinDraftCapabilityRequiresCollectionAndPreservesOfflineRecords(t *testing.T) {
 	options := []bool{true, false, false, false, false, false, false, true, false, true}
 	capability, _, err := collectionAcquisitionOptions(options)

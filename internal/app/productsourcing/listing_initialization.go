@@ -65,7 +65,7 @@ func EnableListing(ctx context.Context, manifest, confirmedDatabase string, adop
 		if tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':source-acquisition-init',0))").Error != nil || verifyListingTableOwner(tx, listingFeatureBaseTables) != nil || prepstore.VerifySourcePageIndex(ctx, tx) != nil {
 			return refused
 		}
-		capabilities := acquisitionstore.RuntimeCapabilities{Collections: true, AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, CompletionDrafts: true, AcquisitionPlans: cfg.AcquisitionPlans, SupplyMarket: cfg.SupplyMarket, ImageSets: cfg.ImageSets}
+		capabilities := acquisitionstore.RuntimeCapabilities{Collections: true, AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, WalmartReuseDrafts: cfg.WalmartReuseDrafts, CompletionDrafts: true, AcquisitionPlans: cfg.AcquisitionPlans, SupplyMarket: cfg.SupplyMarket, ImageSets: cfg.ImageSets}
 		tables := listingFeatureNewTables()
 		var present int64
 		if tx.Raw("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ?", tables).Scan(&present).Error != nil {
@@ -200,7 +200,7 @@ func enableAdoptedSheinDrafts(ctx context.Context, manifest, confirmedDatabase s
 			verifyListingTableOwner(tx, []string{"product_collection_batches", "product_collection_items", "product_snapshot_versions"}) != nil {
 			return refused
 		}
-		capability := acquisitionstore.RuntimeCapabilities{Collections: true, AdoptedSheinDrafts: true, OfflineRecords: cfg.OfflineRecords,
+		capability := acquisitionstore.RuntimeCapabilities{Collections: true, AdoptedSheinDrafts: true, WalmartReuseDrafts: cfg.WalmartReuseDrafts, OfflineRecords: cfg.OfflineRecords,
 			CompletionDrafts: cfg.CompletionDrafts, AcquisitionPlans: cfg.AcquisitionPlans, SupplyChain: cfg.SupplyChain,
 			SupplyMarket: cfg.SupplyMarket, POD: cfg.POD, ImageSets: cfg.ImageSets, GoogleMerchant: cfg.GoogleMerchant, ShopifyChannelTrial: cfg.ShopifyChannelTrial}
 		const table = "listing_adopted_shein_drafts"

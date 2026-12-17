@@ -164,6 +164,7 @@ func TestPostgresShopifyDraftRetainsOriginalAttemptAndBlocksDuplicate(t *testing
 			require.Empty(t, rows)
 		}
 	})
+	t.Run("copy draft uses independent append-only target revisions", func(t *testing.T) { testCopyDraftPostgres(t, ctx, db, saved, receipt) })
 	_, err = kernel.PrepareShopifyExecution(ctx, command)
 	require.ErrorIs(t, err, submission.ErrExecutionTargetSucceeded)
 

@@ -14,6 +14,7 @@ func main() {
 	manifest := flag.String("config", "", "absolute private initialization manifest path")
 	confirmed := flag.String("confirm-empty-database", "", "exact pre-created empty database name")
 	feature := flag.Bool("enable-acquisition-plans", false, "explicitly add current acquisition-plan and preparation tables; preserve existing Product facts")
+	walmartDrafts := flag.Bool("enable-walmart-reuse-drafts", false, "explicitly install Walmart text reuse draft storage on the confirmed Product database")
 	adoptedDrafts := flag.Bool("enable-adopted-shein-local-drafts", false, "explicitly install adopted SHEIN local draft storage in the confirmed Product database")
 	completion := flag.Bool("enable-completion-drafts", false, "explicitly add unbound completion drafts and minimum grants; preserve existing Product facts")
 	supply := flag.Bool("enable-supply-chain", false, "explicitly add current supply tables and exact grants to a confirmed nonempty Product database")
@@ -33,7 +34,7 @@ func main() {
 	var err error
 	var shopifyInstalled bool
 	features := 0
-	for _, enabled := range []bool{*feature, *adoptedDrafts, *completion, *supply, *delivery, *shopifyChannel, *sheinTrial, *assessment, *priceAlignment, *retained, *inspect} {
+	for _, enabled := range []bool{*feature, *walmartDrafts, *adoptedDrafts, *completion, *supply, *delivery, *shopifyChannel, *sheinTrial, *assessment, *priceAlignment, *retained, *inspect} {
 		if enabled {
 			features++
 		}
@@ -64,6 +65,8 @@ func main() {
 			shopifyInstalled, err = productsourcing.PrepareShopifyChannelTrial(ctx, *manifest, *featureDatabase, *delivery)
 		} else if *supply {
 			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase)
+		} else if *walmartDrafts {
+			err = productsourcing.EnableWalmartReuseDrafts(ctx, *manifest, *featureDatabase)
 		} else if *adoptedDrafts {
 			err = productsourcing.EnableListing(ctx, *manifest, *featureDatabase, true)
 		} else if *completion {

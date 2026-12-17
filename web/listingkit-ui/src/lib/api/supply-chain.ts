@@ -101,6 +101,23 @@ export async function previewWalmartCopy(scope: SupplyScope, itemId: string, rec
  return value;
 }
 
+const walmartDraftPath=(itemId:string,storeId:string)=>`${base}/collection-items/${collectionID.parse(itemId)}/walmart-us-drafts/${collectionID.parse(storeId)}`;
+
+export async function readWalmartDraft(scope:SupplyScope,itemId:string,storeId:string,signal?:AbortSignal,key?:string){
+ const path=walmartDraftPath(itemId,storeId)+(key?`/commands/${collectionID.parse(key)}`:"");
+ const out=await send(path,scope,c.walmartCopyDraftSchema,signal);
+ if(out.itemId!==itemId||out.storeId!==storeId||out.commandKey!==key)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return out;
+}
+
+export async function saveWalmartDraft(scope:SupplyScope,itemId:string,storeId:string,key:string,input:c.WalmartCopySave,signal?:AbortSignal){
+ const command=c.walmartCopySaveInput.parse(input);
+ const out=await send(walmartDraftPath(itemId,storeId),scope,c.walmartCopyDraftSchema,signal,{method:"POST",key:collectionID.parse(key),command,mutates:true});
+ if(out.itemId!==itemId||out.storeId!==storeId||out.commandKey!==key||out.targetProof!==command.targetProof||
+    out.draft?.receiptId!==command.receiptId||out.draft.revision!==command.expectedRevision+1||
+    out.draft.content.title!==command.content.title||out.draft.content.description!==command.content.description)throw new SupplyAPIError("OUTCOME_UNKNOWN",503);
+ return out;
+}
 export const listItemCompletionDrafts=async(scope:SupplyScope,id:string,q:Query={},signal?:AbortSignal)=>{
  const value=await send(`${base}/collection-items/${collectionID.parse(id)}/completion-drafts${query({limit:20,...q})}`,scope,c.itemCompletionPageSchema,signal);
  if(value.collectionItemId!==id||value.items.some(r=>r.source.collectionItemId!==id||r.source.source.kind!=="own"))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;

@@ -8,6 +8,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/completiondraft"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/copydraft"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
@@ -52,12 +53,13 @@ type ShopifyDraftSummary struct {
 }
 
 type WalmartTextPreview struct {
-	ItemID   string                       `json:"itemId"`
-	Source   ShopifyDraftSummary          `json:"source"`
-	Market   string                       `json:"market"`
-	Language string                       `json:"language"`
-	State    string                       `json:"state"`
-	Content  record.WalmartCompletionCopy `json:"content"`
+	ItemID      string                       `json:"itemId"`
+	Source      ShopifyDraftSummary          `json:"source"`
+	Market      string                       `json:"market"`
+	Language    string                       `json:"language"`
+	State       string                       `json:"state"`
+	Content     record.WalmartCompletionCopy `json:"content"`
+	OriginProof string                       `json:"originProof"`
 }
 
 func (s *ShopifyReuseService) item(ctx context.Context, id string, manage bool) (collection.Scope, collection.Item, error) {
@@ -144,23 +146,16 @@ func (s *ShopifyReuseService) Preview(ctx context.Context, itemID, receiptID str
 	if err != nil {
 		return WalmartTextPreview{}, err
 	}
-	refs, err := s.Index.ListShopifyDrafts(ctx, scope, itemID, "", receiptID, 1)
+	source, err := s.approvedCopy(ctx, scope, item, receiptID)
 	if err != nil {
 		return WalmartTextPreview{}, err
 	}
-	if len(refs) != 1 || refs[0].ReceiptID != receiptID {
-		return WalmartTextPreview{}, preparation.ErrNotFound
-	}
-	source, err := s.summary(ctx, scope, item, refs[0])
-	if err != nil {
-		return WalmartTextPreview{}, err
-	}
-	if source.State != "available" {
+	if source.summary.State != "available" || !source.origin.Valid() {
 		return WalmartTextPreview{}, preparation.ErrConflict
 	}
-	result := WalmartTextPreview{ItemID: itemID, Source: source, Market: "walmart-us", Language: "en-US", State: "pending_localization"}
-	if source.Language == result.Language {
-		candidate := completiondraft.SaveInput{SourceID: refs[0].SourceID, Content: completiondraft.Content{Title: source.Title, Description: source.Description}}
+	result := WalmartTextPreview{ItemID: itemID, Source: source.summary, Market: copydraft.Market, Language: copydraft.Language, State: "pending_localization", OriginProof: source.origin.Proof(scope, item)}
+	if source.summary.Language == result.Language {
+		candidate := completiondraft.SaveInput{SourceID: source.origin.SourceID, Content: completiondraft.Content{Title: source.summary.Title, Description: source.summary.Description}}
 		if err := candidate.Validate(); err != nil {
 			return WalmartTextPreview{}, preparation.ErrConflict
 		}
@@ -173,69 +168,101 @@ func (s *ShopifyReuseService) Preview(ctx context.Context, itemID, receiptID str
 	return result, nil
 }
 
+type copyApproval struct {
+	summary ShopifyDraftSummary
+	origin  copydraft.Origin
+	store   storecenter.ProductMerchantBinding
+}
+
+func (s *ShopifyReuseService) approvedCopy(ctx context.Context, scope collection.Scope, item collection.Item, receiptID string) (copyApproval, error) {
+	refs, err := s.Index.ListShopifyDrafts(ctx, scope, item.ID, "", receiptID, 1)
+	if err != nil {
+		return copyApproval{}, err
+	}
+	if len(refs) != 1 || refs[0].ReceiptID != receiptID {
+		return copyApproval{}, preparation.ErrNotFound
+	}
+	return s.inspectCopy(ctx, scope, item, refs[0])
+}
+
 func (s *ShopifyReuseService) summary(ctx context.Context, scope collection.Scope, item collection.Item, ref submission.ShopifyDraftReference) (ShopifyDraftSummary, error) {
+	value, err := s.inspectCopy(ctx, scope, item, ref)
+	return value.summary, err
+}
+
+func (s *ShopifyReuseService) inspectCopy(ctx context.Context, scope collection.Scope, item collection.Item, ref submission.ShopifyDraftReference) (copyApproval, error) {
 	original, err := s.Upload.loadOriginalShopifyDraft(ctx, scope, ref.SourceID, ref.StoreID, ref.ReceiptID, storecenter.ProductPurposeShopifyDraftRead)
 	if err != nil {
-		return ShopifyDraftSummary{}, err
+		return copyApproval{}, err
 	}
 	t, r := original.target, original.receipt
 	if t.ID != ref.RecordID || t.Source.CollectionItemID != item.ID || t.Source.Source.Kind != "own" ||
 		r.ProductKey != item.Source.ProductKey || r.ProductKey != t.Source.Source.ProductKey ||
 		t.Input.SourceID != ref.SourceID || t.Input.ApplyReceiptID != t.ApplyReceiptID || t.Input.EffectiveVersion != t.EffectiveVersion ||
 		t.TargetID != record.TargetIdentity(scope, ref.SourceID, ref.StoreID) || !record.PublicationReady(t) {
-		return ShopifyDraftSummary{}, preparation.ErrConflict
+		return copyApproval{}, preparation.ErrConflict
 	}
-	out := ShopifyDraftSummary{ReceiptID: r.ID, ObservedAt: r.ObservedAt, Version: t.EffectiveVersion, Status: r.Shopify.Status, ImageCount: len(t.Shopify.Images), Title: t.Shopify.Title, State: "unconfirmed"}
+	result := copyApproval{summary: ShopifyDraftSummary{ReceiptID: r.ID, ObservedAt: r.ObservedAt, Version: t.EffectiveVersion, Status: r.Shopify.Status, ImageCount: len(t.Shopify.Images), Title: t.Shopify.Title, State: "unconfirmed"},
+		store: r.Binding,
+	}
+	out := &result.summary
 	if item.Source != t.Source.Source {
 		out.State = "changed"
-		return out, nil
 	}
 	if !collection.ValidID(t.ApplyReceiptID) {
-		return out, nil
+		return result, nil
 	}
 	reader, ok := s.Products.Snapshots.(catalog.CompleteSnapshotReader)
 	lookup, canRead := s.Products.Reviews.(review.AppliedPublicationLookup)
 	if !ok || !canRead {
-		return ShopifyDraftSummary{}, preparation.ErrUnavailable
+		return copyApproval{}, preparation.ErrUnavailable
 	}
 	_, _, base, err := original.readSource.Read(ctx)
 	if err != nil {
-		return ShopifyDraftSummary{}, err
+		return copyApproval{}, err
 	}
 	head, err := reader.GetSnapshot(ctx, base.Identity, t.EffectiveVersion)
 	if err != nil {
-		return ShopifyDraftSummary{}, preparation.ErrUnavailable
+		return copyApproval{}, preparation.ErrUnavailable
 	}
 	if head.Identity != base.Identity || head.Version != t.EffectiveVersion || collection.Digest(head.Snapshot) != t.ProductHash {
 		out.State = "changed"
-		return out, nil
+		return result, nil
 	}
 	// ResolveAppliedSnapshot validates and replays each typed patch back to
 	// the exact retained base. A receipt for a different field is not approval.
-	approvals := fieldApprovals{AppliedPublicationLookup: lookup, human: make(map[string]bool)}
+	approvals := fieldApprovals{AppliedPublicationLookup: lookup, human: make(map[string]bool), appliedRevisions: make(map[string]uint64)}
 	lineage, err := review.ResolveAppliedSnapshot(ctx, review.Scope{Org: scope.OrganizationID, Actor: scope.ActorID}, head, reader, approvals)
 	if err != nil || len(lineage.Applied) == 0 || lineage.Applied[0].ProposalID != t.ApplyReceiptID || !reflect.DeepEqual(lineage.Original, base) {
-		return out, nil
+		return result, nil
 	}
 	language, points := approvals.copyLanguage(lineage.Applied, len(head.Snapshot.SellingPoints))
 	if language == "" || head.Snapshot.PlainDescription() == "" {
-		return out, nil
+		return result, nil
 	}
 	// Reproject only the text using Shopify's actual HTML serializer. No
 	// external description, asset URL or latest remote product is substituted.
 	copy, err := shopify.PreviewOwnDraft(head.Snapshot, t.Shopify.Currency, t.Input.Shopify.Prices, nil, nil)
 	if err != nil || copy.Title != t.Shopify.Title || copy.DescriptionHTML != t.Shopify.DescriptionHTML {
-		return out, nil
+		return result, nil
 	}
 	// A new catalog publication can land while the approval chain is read.
 	// Check freshness last and never substitute the new content.
 	current, err := reader.GetCurrentSnapshot(ctx, base.Identity)
 	if err != nil {
-		return ShopifyDraftSummary{}, preparation.ErrUnavailable
+		return copyApproval{}, preparation.ErrUnavailable
 	}
-	if !reflect.DeepEqual(current, head) {
+	result.origin = copydraft.Origin{ReceiptID: r.ID, SourceID: ref.SourceID, RecordID: t.ID, RecordRevision: t.Revision,
+		ProductVersion: head.Version, PublicationID: head.PublicationID, ProductHash: t.ProductHash,
+		ApplyReceiptID: t.ApplyReceiptID, ApplyRevision: approvals.appliedRevisions[t.ApplyReceiptID], Language: language,
+		ApprovalHash: collection.Digest(struct {
+			Applied   []review.AppliedPublicationReference
+			Revisions map[string]uint64
+		}{lineage.Applied, approvals.appliedRevisions}),
+	}
+	if out.State == "changed" || !reflect.DeepEqual(current, head) {
 		out.State = "changed"
-		return out, nil
+		return result, nil
 	}
 	out.Language = language
 	out.Description = head.Snapshot.PlainDescription()
@@ -243,16 +270,20 @@ func (s *ShopifyReuseService) summary(ctx context.Context, scope collection.Scop
 		out.SellingPoints = slices.Clone(head.Snapshot.SellingPoints)
 	}
 	out.State = "available"
-	return out, nil
+	return result, nil
 }
 
 type fieldApprovals struct {
 	review.AppliedPublicationLookup
-	human map[string]bool
+	human            map[string]bool
+	appliedRevisions map[string]uint64
 }
 
 func (a fieldApprovals) ReadAppliedPublication(ctx context.Context, scope review.Scope, key string, version uint64, publication string) (review.Record, error) {
 	r, err := a.AppliedPublicationLookup.ReadAppliedPublication(ctx, scope, key, version, publication)
+	if err == nil && a.appliedRevisions != nil && r.Receipt != nil {
+		a.appliedRevisions[r.ID] = r.Receipt.Revision
+	}
 	if err == nil && r.PolicyAdoption == nil && r.Content != nil && len(r.Content.Decisions) > 0 {
 		a.human[r.ID] = r.Content.Decisions[len(r.Content.Decisions)-1].Action == "accept"
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	completionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/completiondraft"
+	copydraftstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/copydraft"
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
@@ -48,6 +49,7 @@ type ListingDependencies struct {
 	shopifyManualImages    func(context.Context, collection.Scope, asset.ApprovedAsset, int64) ([]byte, error)
 	shopifyOwnedImages     listingapp.ShopifyOwnedSourceReader
 	shopifyPreviewOnly     bool
+	walmartReuseDrafts     bool
 	shopifyMediaTrial      *listingapp.ShopifyMediaConfirmation
 	shopifyMediaWindow     storecenter.ShopifyMediaTrialWindow
 }
@@ -89,6 +91,9 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	var empty listingModule
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
 	if !ok || resolver == nil || permissions == nil || d.AssetDB == nil || apps == nil || productDB == nil || storeDB == nil || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" {
+		return empty, preparation.ErrUnavailable
+	}
+	if d.walmartReuseDrafts && (d.shopifyPreviewOnly || d.shopifyMediaTrialEnabled() || d.localDraftPolicy != nil || !apps.ShopifyConfigured() || !apps.WalmartConfigured()) {
 		return empty, preparation.ErrUnavailable
 	}
 	if d.shopifyPreviewOnly {
@@ -338,7 +343,15 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	}
 	app.Uploader = uploader
 	if currentShopifyContent != nil && d.localDraftPolicy == nil && !d.shopifyMediaTrialEnabled() {
-		app.ShopifyReuse = &listingapp.ShopifyReuseService{Authorization: auth, Items: collections, Index: official, Upload: uploader, Products: shopifyProducts}
+		reuse := &listingapp.ShopifyReuseService{Authorization: auth, Items: collections, Index: official, Upload: uploader, Products: shopifyProducts}
+		app.ShopifyReuse = reuse
+		if d.walmartReuseDrafts {
+			drafts, err := copydraftstore.NewRepository(ctx, productDB)
+			if err != nil {
+				return empty, err
+			}
+			app.WalmartDrafts = &listingapp.WalmartSavedDrafts{Reuse: reuse, Stores: walmartStores, Drafts: drafts}
+		}
 	}
 	app.SheinPublication, err = listingapp.NewSheinPublicationService(listingapp.SheinPublicationDependencies{Sources: sources, Records: records, Authorization: auth, ExecutionAuthorization: executionAuth, Receipts: official, Intents: official, Kernel: kernel, Attempts: effects, Stores: listingapp.OfficialSheinPublicationStore{Access: access}})
 	if err != nil {
