@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,10 @@ type platformNameRouteFixture struct {
 	credential.RegistrationReader
 	credential.RegistrationWriter
 	calls []credential.PlatformAccountNameBinding
+}
+
+func (*platformNameRouteFixture) Registrations(context.Context, string) ([]credential.Registration, error) {
+	return nil, nil
 }
 
 func (f *platformNameRouteFixture) RenamePlatformAccount(ctx context.Context, b credential.PlatformAccountNameBinding, input credential.RenameRegistrationInput, guard func(context.Context) bool) (credential.Registration, error) {
@@ -42,7 +47,7 @@ func TestPlatformAccountNameRouteRequiresLiveMaintainerAndOriginalMember(t *test
 	a, e := authz.NewListingKitAuthorizer(nil, nil)
 	require.NoError(t, e)
 	f := &platformNameRouteFixture{}
-	m := modelRoutePricingModule{authorizer: a, organizationResolver: &mountedCapturingOrganizationResolver{}, services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{MaintainerOrganization: "fixture-maintainer", ProjectID: "fixture-project", Service: &qualified.PlatformChannels{Management: (&credential.Management{}).WithRegistrations(f, f)}}}}
+	m := modelRoutePricingModule{authorizer: a, organizationResolver: &mountedCapturingOrganizationResolver{}, services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{MaintainerOrganization: "fixture-maintainer", ProjectID: "fixture-project", Service: &qualified.PlatformChannels{Catalog: &qualified.SharedCatalog{Catalog: &qualified.Catalog{}}, Management: (&credential.Management{}).WithRegistrations(f, f)}}}}
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		org := c.GetHeader("X-Fixture-Organization")
@@ -52,6 +57,21 @@ func TestPlatformAccountNameRouteRequiresLiveMaintainerAndOriginalMember(t *test
 	for _, route := range m.selectionRoutes() {
 		router.Handle(route.Method, route.Path, route.Handler)
 	}
+	t.Run("list matches the strict BFF contract with rename enabled", func(t *testing.T) {
+		list := func(org string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, modelRouteBase+"/platform-channels", nil)
+			req.Header.Set("X-Fixture-Organization", org)
+			out := httptest.NewRecorder()
+			router.ServeHTTP(out, req)
+			return out
+		}
+		require.Equal(t, http.StatusForbidden, list("other-org").Code)
+		got := list("fixture-maintainer")
+		require.Equal(t, http.StatusOK, got.Code, got.Body.String())
+		expected, err := os.ReadFile("testdata/platform-channels-maintainer.json")
+		require.NoError(t, err)
+		require.JSONEq(t, string(expected), got.Body.String())
+	})
 	const conn = "uc-aaaaaaaa-aaaa-8aaa-aaaa-aaaaaaaaaaaa"
 	request := func(method, org, member, token string, duplicates bool) *httptest.ResponseRecorder {
 		url := modelRouteBase + "/platform-channels/" + conn + "/name"

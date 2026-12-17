@@ -383,9 +383,6 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		}
 		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
 		out["providerOperations"] = m.providerOperations(ctx, id, true)
-		if out["canWrite"] == true && m.organizationResolver != nil && service.Management.CanRenamePlatformAccount() {
-			out["platformAccountNameAvailable"] = true
-		}
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
 		if service.PlatformGRSaiImageRegistration {
 			out["platformGRSaiImageRegistration"] = true
