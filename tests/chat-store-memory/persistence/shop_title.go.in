@@ -1,0 +1,239 @@
+package aiworkbenchpersistence
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"sync"
+	"time"
+
+	wb "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"gorm.io/gorm"
+)
+
+const titlePurpose = "product.content.title"
+
+type TitleSetting struct {
+	Revision   uint64       `json:"revision"`
+	Ref        *wb.TitleRef `json:"ref,omitempty"`
+	Style      string       `json:"style,omitempty"`
+	SourceID   string       `json:"sourceId,omitempty"`
+	SavedAt    *time.Time   `json:"savedAt,omitempty"`
+	NeedsReset bool         `json:"needsReset,omitempty"`
+}
+
+type TitleChange struct {
+	Key       string
+	Expected  uint64
+	Action    string
+	Style     string
+	Confirmed bool
+}
+
+func titleHash(v ...any) string {
+	b, _ := json.Marshal(v)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// A general Chat still belongs to its original creator membership. Check that
+// fact under a share lock: an archive cannot cross a committed send permit.
+func activeChat(tx *gorm.DB, f wb.FrozenScope, id string) (uint64, error) {
+	if f.Validate() != nil || !f.HasTitleStore() || !validKey(id) {
+		return 0, wb.ErrInvalid
+	}
+	var row struct{ MetadataRevision uint64 }
+	res := tx.Raw(`SELECT c.metadata_revision FROM ai_workbench.conversations c
+        JOIN ai_workbench.commands m ON m.conversation_id=c.id AND m.organization_id=c.organization_id
+        AND m.actor_id=c.owner_user_id AND m.operation=? AND m.member_id=?
+        WHERE c.organization_id=? AND c.owner_user_id=? AND c.id=? AND c.lifecycle='ACTIVE'
+        AND c.business_scope->>'kind'='general' AND COALESCE(c.business_scope->>'trialQuoteOnly','false')='false'
+        FOR SHARE OF c`, createOperation, f.MemberID, f.Owner.OrganizationID, f.Owner.ActorID, id).Scan(&row)
+	if res.Error != nil {
+		return 0, wb.ErrUnavailable
+	}
+	if res.RowsAffected != 1 || row.MetadataRevision == 0 {
+		return 0, wb.ErrNotFound
+	}
+	return row.MetadataRevision, nil
+}
+
+func titleRead(tx *gorm.DB, f wb.FrozenScope) (TitleSetting, error) {
+	if _, err := activeChat(tx, f, f.ConversationID); err != nil {
+		return TitleSetting{}, err
+	}
+	s := f.StoreChoice.Store
+	var r struct {
+		Revision, StoreVersion, ConnectionVersion, SourceRevision uint64
+		Style, SourceID                                           string
+		SavedAt                                                   time.Time
+	}
+	read := tx.Raw(`SELECT revision,store_version,connection_version,source_revision,style,source_id,saved_at
+        FROM sm4.title_preferences WHERE org=? AND actor=? AND member=? AND store=? AND purpose=? FOR SHARE`,
+		f.Owner.OrganizationID, f.Owner.ActorID, f.MemberID, s.StoreID, titlePurpose).Scan(&r)
+	if read.Error != nil || read.RowsAffected > 1 {
+		return TitleSetting{}, wb.ErrUnavailable
+	}
+	view := TitleSetting{Revision: r.Revision}
+	if read.RowsAffected == 0 || r.Style == "" {
+		return view, nil
+	}
+	if !wb.ValidTitleStyle(r.Style) || r.Revision == 0 || r.SourceID == "" {
+		return TitleSetting{}, wb.ErrUnavailable
+	}
+	rev, err := activeChat(tx, f, r.SourceID)
+	if err != nil && err != wb.ErrNotFound {
+		return TitleSetting{}, err
+	}
+	if err != nil || rev != r.SourceRevision || r.StoreVersion != s.StoreVersion || r.ConnectionVersion != s.ConnectionVersion {
+		view.NeedsReset = true
+		return view, nil
+	}
+	proof := titleHash("shop-title/1", f.Owner, f.MemberID, s.StoreID, s.StoreVersion, s.ConnectionVersion,
+		titlePurpose, r.Revision, r.Style, r.SourceID, r.SourceRevision)
+	view.Style, view.SourceID, view.SavedAt = r.Style, r.SourceID, &r.SavedAt
+	view.Ref = &wb.TitleRef{Revision: r.Revision, Proof: proof}
+	return view, nil
+}
+
+func (s *Store) ReadTitle(ctx context.Context, f wb.FrozenScope) (TitleSetting, error) {
+	var v TitleSetting
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		v, err = titleRead(tx, f)
+		return err
+	})
+	if err != nil {
+		return TitleSetting{}, err
+	}
+	return v, nil
+}
+
+// Mutations are explicit and versioned. Receipts do NOT contain prior values,
+// messages, source chat ids or a pointer to live content. Same-key retry never
+// re-applies an old choice. A new tab must re-read after a version conflict.
+func (s *Store) ChangeTitle(ctx context.Context, f wb.FrozenScope, c TitleChange, check func(context.Context) error) (uint64, error) {
+	if check == nil {
+		return 0, wb.ErrUnavailable
+	}
+	if !c.Confirmed || !validKey(c.Key) || c.Expected >= 1<<53-1 ||
+		!(c.Action == "save" && wb.ValidTitleStyle(c.Style) || c.Action == "forget" && c.Style == "" && c.Expected > 0) {
+		return 0, wb.ErrInvalid
+	}
+	var result uint64
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		revision, e := activeChat(tx, f, f.ConversationID)
+		if e != nil {
+			return e
+		}
+		st := f.StoreChoice.Store
+		fingerprint := titleHash("change/1", f.Owner, f.MemberID, f.ConversationID, st.StoreID, st.StoreVersion,
+			st.ConnectionVersion, titlePurpose, c.Expected, c.Action, c.Style)
+		// One operation key is shared across stores for this authenticated
+		// member. The key lock precedes the row CAS; different keys race on CAS.
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", titleHash("sm4", f.Owner, f.MemberID, c.Key)).Error; err != nil {
+			return wb.ErrUnavailable
+		}
+		var receipt struct {
+			Fingerprint string
+			Revision    uint64
+		}
+		read := tx.Raw(`SELECT fingerprint,revision FROM sm4.title_receipts WHERE
+          org=? AND actor=? AND member=? AND op_key=?`, f.Owner.OrganizationID, f.Owner.ActorID, f.MemberID, c.Key).Scan(&receipt)
+		if read.Error != nil {
+			return wb.ErrUnavailable
+		}
+		if read.RowsAffected != 0 {
+			if receipt.Fingerprint != fingerprint {
+				return wb.ErrIdempotencyConflict
+			}
+			result = receipt.Revision
+			return check(ctx)
+		}
+		var style, source, sourceRev, storeRev, connRev any
+		if c.Action == "save" {
+			style, source, sourceRev, storeRev, connRev = c.Style, f.ConversationID, revision, st.StoreVersion, st.ConnectionVersion
+		}
+		result = c.Expected + 1
+		var write *gorm.DB
+		if c.Expected == 0 {
+			write = tx.Exec(`INSERT INTO sm4.title_preferences (org,actor,member,store,purpose,
+                revision,style,source_id,source_revision,store_version,connection_version,saved_at)
+                VALUES(?,?,?,?,?,1,?,?,?,?,?,clock_timestamp()) ON CONFLICT DO NOTHING`,
+				f.Owner.OrganizationID, f.Owner.ActorID, f.MemberID, st.StoreID, titlePurpose,
+				style, source, sourceRev, storeRev, connRev)
+		} else {
+			write = tx.Exec(`UPDATE sm4.title_preferences SET revision=revision+1,style=?,source_id=?,
+                source_revision=?,store_version=?,connection_version=?,saved_at=clock_timestamp()
+                WHERE org=? AND actor=? AND member=? AND store=? AND purpose=? AND revision=?
+                AND (?='save' OR style IS NOT NULL)`,
+				style, source, sourceRev, storeRev, connRev, f.Owner.OrganizationID, f.Owner.ActorID,
+				f.MemberID, st.StoreID, titlePurpose, c.Expected, c.Action)
+		}
+		if write.Error != nil {
+			return wb.ErrUnavailable
+		}
+		if write.RowsAffected != 1 {
+			return wb.ErrRevisionMismatch
+		}
+		if err := tx.Exec(`INSERT INTO sm4.title_receipts(org,actor,member,op_key,fingerprint,action,revision)
+            VALUES(?,?,?,?,?,?,?)`, f.Owner.OrganizationID, f.Owner.ActorID, f.MemberID, c.Key,
+			fingerprint, c.Action, result).Error; err != nil {
+			return wb.ErrUnavailable
+		}
+		// Re-read authority after waiting for a concurrent change, before commit.
+		return check(ctx)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return result, nil
+}
+
+// Recheck in the transaction that appends the original message, not a separate
+// stale preflight. A missing reference must never invent a frozen preference.
+func lockTitle(tx *gorm.DB, f wb.FrozenScope, ref *wb.TitleRef) error {
+	if f.TitlePreference == nil && ref == nil {
+		return nil
+	}
+	if ref == nil || f.TitlePreference == nil || f.TitlePreference.Ref != *ref {
+		return wb.ErrInvalid
+	}
+	active, err := titleRead(tx, f)
+	if err != nil {
+		return err
+	}
+	if active.Ref == nil || *active.Ref != *ref || active.Style != f.TitlePreference.Style {
+		return wb.ErrProposalStale
+	}
+	return nil
+}
+
+// The model executor calls release even on rejection, timeout or UNKNOWN.
+// A concurrent forget that wins the row lock prevents this handoff. The lock
+// is held across the ORIGINAL governed handoff, not a second dispatch path.
+func (s *Store) AcquireTitle(ctx context.Context, f wb.FrozenScope, check func(context.Context) error) (func(), error) {
+	if f.TitlePreference == nil || check == nil || ctx.Err() != nil {
+		return nil, wb.ErrUnavailable
+	}
+	tx := s.db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return nil, wb.ErrUnavailable
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { tx.Rollback() }) }
+	if err := lockTitle(tx, f, &f.TitlePreference.Ref); err != nil {
+		release()
+		return nil, err
+	}
+	if err := check(ctx); err != nil {
+		release()
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		release()
+		return nil, wb.ErrUnavailable
+	}
+	return release, nil
+}
