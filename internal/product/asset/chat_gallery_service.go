@@ -344,6 +344,19 @@ func galleryOutlinePredecessor(g GalleryRecord) bool {
 		g.FontDigest == GalleryFontDigest()
 }
 
+// CanReviewOutlinePredecessor projects a fresh-review entry point for an
+// existing, authorized full archive. Callers first obtain g via Get and b via
+// Basis. Preview/Confirm still re-read and verify the parent bytes and hashes.
+func (b GalleryBasis) CanReviewOutlinePredecessor(g GalleryRecord) bool {
+	return g.State == GalleryReady && g.StoryboardApproval == nil &&
+		galleryOutlinePredecessor(g) && b.matchesLegacyGalleryParent(g)
+}
+
+func (b GalleryBasis) matchesLegacyGalleryParent(g GalleryRecord) bool {
+	return g.Source == b.Source && (g.BasisDigest == b.Digest() ||
+		galleryOutlinePredecessor(g) && g.BasisDigest == b.digestFor(g.Renderer, g.FontDigest))
+}
+
 func (d GalleryDelivery) loadParent(ctx context.Context, b GalleryBasis, action string) (galleryReusedFiles, error) {
 	if action == "" {
 		return galleryReusedFiles{}, nil
@@ -369,8 +382,7 @@ func (d GalleryDelivery) loadParent(ctx context.Context, b GalleryBasis, action 
 			// digest must not replace one already in a saved pack.
 			return galleryReusedFiles{}, ErrGalleryChanged
 		}
-	} else if g.Source != b.Source || g.BasisDigest != b.Digest() &&
-		(!outlineUpgrade || g.BasisDigest != b.digestFor(g.Renderer, g.FontDigest)) {
+	} else if !b.matchesLegacyGalleryParent(g) {
 		return galleryReusedFiles{}, ErrGalleryChanged
 	}
 	raw, err := d.Objects.ReadGalleryArchive(ctx, g)

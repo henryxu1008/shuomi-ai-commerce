@@ -103,6 +103,9 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 				slots = append(slots, gin.H{"role": slot.Role, "available": slot.Input != nil, "facts": slot.Facts})
 			}
 			projection := gin.H{"digest": b.Digest(), "slots": slots}
+			if readErr == nil && b.CanReviewOutlinePredecessor(g) {
+				projection["outlineReviewActionId"] = g.ActionID
+			}
 			if b.StoryboardIdentity != "" {
 				projection["storyboardIdentity"] = b.StoryboardIdentity
 				if options := b.DetailChoices(); len(options) != 0 && (g.State != asset.GalleryReady || !slices.ContainsFunc(g.Slots, func(slot asset.GalleryReviewSlot) bool {

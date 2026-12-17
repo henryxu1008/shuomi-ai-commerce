@@ -76,13 +76,16 @@ export function galleryReceiptStoryboard(value?:GalleryReceipt) {
 const fact=z.strictObject({label:plain(24).min(1),value:plain(43).min(1)});
 const detailChoice=z.strictObject({digest:galleryDigest,image:mediaImageSchema.shape.url,number:z.int().min(1).max(40)});
 const galleryOverview=z.strictObject({
-  basis:z.strictObject({digest:galleryDigest,storyboardIdentity:galleryDigest.optional(),slots:z.array(z.strictObject({
+  basis:z.strictObject({digest:galleryDigest,outlineReviewActionId:z.uuid().optional(),storyboardIdentity:galleryDigest.optional(),slots:z.array(z.strictObject({
     role:galleryRole,available:z.boolean(),facts:z.array(fact).max(3).nullable(),
   })).length(5).refine(fixedRoles),detailChoices:z.array(detailChoice).min(1).max(40).optional()})
     .refine(b=>!b.detailChoices||Boolean(b.storyboardIdentity&&!b.slots[3].available&&
       b.detailChoices.every(x=>x.digest!==b.digest)&&new Set(b.detailChoices.map(x=>x.digest)).size===b.detailChoices.length&&
       new Set(b.detailChoices.map(x=>x.number)).size===b.detailChoices.length)).optional(),receipt:readableGalleryReceipt.optional(),
-}).refine(value=>Boolean(value.basis||value.receipt));
+}).refine(value=>Boolean(value.basis||value.receipt))
+  .refine(value=>!value.basis?.outlineReviewActionId||
+    value.receipt?.state==="ready"&&value.receipt.actionId===value.basis.outlineReviewActionId&&
+    value.receipt.renderer==="shuomi-gallery-layout-en-v1"&&!galleryReceiptStoryboard(value.receipt));
 export type GalleryOverview=z.infer<typeof galleryOverview>;
 const originBinding={actionId:z.uuid(),role:galleryRole,basisDigest:galleryDigest,revision:z.number().int().positive()};
 const originWithVersion={...originBinding,sourceVersion:z.string().regex(/^[1-9][0-9]{0,19}$/)};

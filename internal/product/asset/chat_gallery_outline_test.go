@@ -254,3 +254,39 @@ func TestGalleryOutlineMigrationRechecksChangedSiblingEvidence(t *testing.T) {
 	require.ErrorIs(t, err, ErrGalleryChanged, "a mismatched new source hash must never use a frozen sibling as a substitute")
 	require.Zero(t, f.puts)
 }
+
+func TestGalleryOutlineReviewGateUsesExactLegacyParent(t *testing.T) {
+	_, f, _ := galleryFixture(t)
+	old, _, _ := storeGallerySingleStroke(t, f, GalleryFontDigest(), galleryRendererSingleStroke)
+	baseline := f.b
+	require.True(t, baseline.CanReviewOutlinePredecessor(old))
+	for name, edit := range map[string]func(*GalleryBasis){
+		"different product version": func(b *GalleryBasis) { b.Source.Version++ },
+		"different confirmed fact": func(b *GalleryBasis) {
+			b.Slots = slices.Clone(b.Slots)
+			b.Slots[4].Facts = []GalleryFact{{Label: "Color", Value: "Brown"}}
+		},
+		"different original input": func(b *GalleryBasis) {
+			b.Slots = slices.Clone(b.Slots)
+			in := *b.Slots[0].Input
+			in.SHA256 = deliveryHash([]byte("new-photo"))
+			b.Slots[0].Input = &in
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := baseline
+			edit(&changed)
+			require.False(t, changed.CanReviewOutlinePredecessor(old))
+		})
+	}
+	for _, change := range []func(*GalleryRecord){
+		func(g *GalleryRecord) { g.State = GalleryPending },
+		func(g *GalleryRecord) { g.FontDigest = deliveryHash([]byte("other font")) },
+		func(g *GalleryRecord) { g.Renderer = "unknown-renderer" },
+		func(g *GalleryRecord) { g.StoryboardApproval = &GalleryStoryboardApproval{} },
+	} {
+		altered := old
+		change(&altered)
+		require.False(t, baseline.CanReviewOutlinePredecessor(altered))
+	}
+}

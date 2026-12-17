@@ -90,8 +90,10 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
   const available=basis?.slots.filter(slot=>slot.available).map(slot=>slot.role)??[];
   const approval=galleryReceiptStoryboard(ready);
   const planned=Boolean(basis?.storyboardIdentity&&(!ready||approval?.identity===basis.storyboardIdentity));
+  const outlineReview=ready?.actionId===basis?.outlineReviewActionId&&Boolean(ready&&basis?.outlineReviewActionId&&
+    base?.digest===basis.digest&&ready.actionId===receipt?.actionId&&receipt?.state==="ready");
   const editable=canEdit&&(planned?available.length>0&&readyRoles.every(slot=>available.includes(slot)):
-    !approval&&enough&&(!ready||ready.basisDigest===basis?.digest));
+    !approval&&enough&&(!ready||ready.basisDigest===basis?.digest||outlineReview));
   const toReview=planned?available:[...galleryRoles];
   const previewed=toReview.filter(slot=>draftShots[slot]);
   const missing=galleryRoles.filter(slot=>!available.includes(slot));
