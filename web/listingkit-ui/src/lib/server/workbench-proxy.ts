@@ -641,12 +641,13 @@ export async function buildWorkbenchUpstreamRequest(
       if(action.startsWith("amazon-") && process.env.LISTINGKIT_ISOLATED_AMAZON_LISTING_ENABLED!=="true")return protocolError(404,"NOT_FOUND","Amazon listing unavailable");
       if(!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER)!==authenticatedActorSubject)return protocolError(409,"IDENTITY_CONTEXT_CHANGED","Identity context changed");
       const url=new URL(request.url);
+      if((action==="walmart-rule-catalog"||action==="walmart-rule-command"||action==="capture-walmart-rule")&&!hasExactNoQuery(request))return protocolError(400,"INVALID_REQUEST","Rule request query is not allowed");
       const schema=supplyRequestSchema(action);
       if(supplyMutates(action)){const boundary=validateSourceMutationBoundary(request,authenticatedActorSubject);if(boundary)return boundary;}
       if(schema){
         const key=readCanonicalUUIDHeader(request.headers,"Idempotency-Key");
         if(url.search || request.headers.get("content-type")!=="application/json" || request.headers.has("content-encoding") || (supplyUsesKey(action)?!key:request.headers.has("Idempotency-Key")))return protocolError(400,"INVALID_REQUEST","Supply command invalid");
-        const raw=await readRequestBody(request,(action.startsWith("amazon-")||reviewHandshake)?16384:action.startsWith("materials-")?8192:action==="save-completion-draft"?COMPLETION_MAX_BYTES:action==="save-walmart-copy-draft"?COMPLETION_MAX_BYTES+512:SUPPLY_MAX_BYTES,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
+        const raw=await readRequestBody(request,action==="capture-walmart-rule"?1024:(action.startsWith("amazon-")||reviewHandshake)?16384:action.startsWith("materials-")?8192:action==="save-completion-draft"?COMPLETION_MAX_BYTES:action==="save-walmart-copy-draft"?COMPLETION_MAX_BYTES+512:SUPPLY_MAX_BYTES,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
         const parsed=parseJSONBody(raw);const checked=schema.safeParse(parsed?.payload);
         if(!parsed || !checked.success)return protocolError(400,"INVALID_REQUEST","Supply command invalid");
         if(action==="approve" && "actionId" in checked.data && checked.data.actionId && checked.data.actionId!==key)return protocolError(400,"INVALID_REQUEST","Approval action differs from its original key");
@@ -1231,7 +1232,7 @@ export async function buildWorkbenchUpstreamRequest(
       route.requestContract.startsWith("supply-materials-")?`${path[2]}:${path[5]??request.headers.get("Idempotency-Key")??(typeof body==="string"?JSON.parse(body).requestKey:"")}`:
       route.requestContract==="product-acquisition-plan-read"||route.requestContract==="product-acquisition-plan-advance"?path[3]:
       ["supply-cancel-upload-plan","supply-upload-plan","supply-upload-plan-preview","supply-continue-upload-plan","supply-upload-plan-command"].includes(route.requestContract)?path[2]:
-      reviewHandshake?JSON.stringify([path[2],path[4],typeof body==="string"?JSON.parse(body):path[7]??null,headers.get("Idempotency-Key")]):
+      reviewHandshake?JSON.stringify([path[2],path[4],typeof body==="string"?JSON.parse(body):path[8]??path[7]??null,headers.get("Idempotency-Key")]):
       route.requestContract==="supply-walmart-copy-draft"?`${path[2]}:${path[4]}:`:
       route.requestContract==="supply-save-walmart-copy-draft"?`${path[2]}:${path[4]}:${headers.get("Idempotency-Key")}`:
       route.requestContract==="supply-walmart-copy-draft-command"?`${path[2]}:${path[4]}:${path[6]}`:

@@ -21,6 +21,26 @@ func handleWalmartCopyReview(ctx context.Context, c *gin.Context, app *listingap
 		return nil, preparation.ErrInvalid
 	}
 	switch action {
+	case "walmart-rule-capture-catalog":
+		if c.Request.URL.ForceQuery {
+			return nil, preparation.ErrInvalid
+		}
+		return app.WalmartRuleCapture.RuleCatalog(ctx, itemID, storeID)
+	case "walmart-rule-capture-command":
+		if c.Request.URL.ForceQuery || !collection.ValidID(c.Param("key")) {
+			return nil, preparation.ErrInvalid
+		}
+		return app.WalmartRuleCapture.RuleCaptureCommand(ctx, itemID, storeID, c.Param("key"))
+	case "walmart-rule-capture-save":
+		if c.Request.URL.ForceQuery {
+			return nil, preparation.ErrInvalid
+		}
+		var in copydraft.RuleCaptureInput
+		key, e := listingBodyLimit(c.Request, &in, true, 1024)
+		if e != nil || !in.Valid() {
+			return nil, preparation.ErrInvalid
+		}
+		return app.WalmartRuleCapture.CaptureRule(ctx, itemID, storeID, key, in)
 	case "walmart-copy-review-options":
 		return app.WalmartCopyReview.Options(ctx, itemID, storeID)
 	case "walmart-copy-review-fields":

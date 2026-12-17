@@ -15,7 +15,7 @@ import type { CollectionScope } from "./product-collection";
 import { readBoundedStrictJSON } from "./strict-json-response";
 import { supplyReviewCommand,supplyReviewApplyCommandSchema,supplyReviewDecisionCommandSchema } from "./supply-review-command";
 import { SupplyAPIError } from "./supply-error";
-import {matchesWalmartReview,walmartReviewConfirm,walmartReviewFields,walmartReviewInput,walmartReviewOptions,walmartReviewPreview,type WalmartReviewConfirm,type WalmartReviewInput} from "../contracts/walmart-copy-review";
+import {matchesWalmartReview,walmartReviewConfirm,walmartReviewFields,walmartReviewInput,walmartReviewOptions,walmartReviewPreview,walmartRuleCatalog,walmartRuleCaptureInput,walmartRuleCaptureState,type WalmartRuleCaptureInput,type WalmartReviewConfirm,type WalmartReviewInput} from "../contracts/walmart-copy-review";
 import {amazonListingInputSchema,amazonConfirmSchema,amazonListingResultSchema,amazonReviewInputSchema,amazonReviewSchema,matchesAmazonListingResponse} from "@/lib/contracts/amazon-listing";
 
 export type SupplyScope=CollectionScope & {draftKind?:c.DraftKind;draftSourceId?:string};
@@ -355,4 +355,23 @@ export function confirmShopifyChannel(scope:SupplyScope,input:z.input<typeof sho
 
 export function readShopifyChannel(scope:SupplyScope,input:z.input<typeof shopifyChannelQuery>,signal?:AbortSignal) {
  return send(base+"/shopify-channel/result",scope,shopifyChannelResult,signal,{method:"POST",command:shopifyChannelQuery.parse(input)});
+}
+
+
+export async function readWalmartRuleCatalog(scope:SupplyScope,item:string,store:string,signal?:AbortSignal){
+ const out=await send(walmartReviewPath(item,store)+"/rule-catalog",scope,walmartRuleCatalog,signal);
+ if(out.itemId!==item||out.storeId!==store)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return out;
+}
+export async function captureWalmartRule(scope:SupplyScope,item:string,store:string,inb:WalmartRuleCaptureInput,key:string,signal?:AbortSignal){
+ const command=walmartRuleCaptureInput.parse(inb);
+ const out=await send(walmartReviewPath(item,store)+"/rule-evidence",scope,walmartRuleCaptureState,signal,{method:"POST",command,key:collectionID.parse(key),mutates:true});
+ if(out.itemId!==item||out.storeId!==store||out.commandKey!==key||out.draftId!==command.draftId||out.revision!==command.expectedRevision||
+    out.productType!==command.productType||(out.rule&&out.rule.version!==command.version))throw new SupplyAPIError("OUTCOME_UNKNOWN",503);
+ return out;
+}
+export async function readWalmartRuleCommand(scope:SupplyScope,item:string,store:string,key:string,signal?:AbortSignal){
+ const out=await send(walmartReviewPath(item,store)+"/rule-evidence/commands/"+collectionID.parse(key),scope,walmartRuleCaptureState,signal);
+ if(out.itemId!==item||out.storeId!==store||out.commandKey!==key)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return out;
 }

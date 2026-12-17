@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {parseSupplyResponse,supplyMutates,supplyPath,supplyUsesKey,walmartCopyDraftSchema} from "./supply-chain";
+import {parseSupplyResponse,supplyMutates,supplyRequestSchema,supplyPath,supplyUsesKey,walmartCopyDraftSchema} from "./supply-chain";
 import {walmartReviewInput,walmartReviewFields} from "./walmart-copy-review";
 
 const item="00112233-4455-4677-8899-aabbccddeeff";
@@ -19,7 +19,7 @@ const confirm={...input,digest:hash};
 const path=["supply-preparations","collection-items",item,"walmart-us-drafts",store,"review"];
 
 describe("an isolated Walmart local review contract",()=>{
- test("provides only these four routes; no trial or upload path can enter them",()=>{
+ test("provides local review routes; no trial or upload path can enter them",()=>{
   expect(supplyPath("GET",path)).toBe("walmart-copy-review-options");
   expect(supplyPath("GET",[...path,"rules",ruleId])).toBe("walmart-copy-review-fields");
   expect(supplyPath("POST",[...path,"prepare"])).toBe("prepare-walmart-copy-review");
@@ -61,5 +61,40 @@ describe("an isolated Walmart local review contract",()=>{
   }
   expect(walmartReviewFields.safeParse({itemId:item,storeId:store,draftId:draft,rule,fields:[
     {name:"fabric",section:"visible",label:"Fabric",kind:"string"},{name:"fabric",section:"visible",label:"Fabric",kind:"string"}]}).success).toBe(false);
+ });
+});
+
+
+describe("explicit rules for the same Walmart copy draft",()=>{
+ const inb={draftId:draft,expectedRevision:1,productType:"Storage",version:rule.version};
+ const state={itemId:item,storeId:store,draftId:draft,revision:1,productType:"Storage",commandKey:key,state:"stored",rule};
+ test("only the explicitly keyed POST may retain a rule; catalog and command reads do not mutate",()=>{
+  expect(supplyPath("GET",[...path,"rule-catalog"])).toBe("walmart-rule-catalog");
+  expect(supplyPath("GET",[...path,"rule-evidence","commands",key])).toBe("walmart-rule-command");
+  expect(supplyPath("POST",[...path,"rule-evidence"])).toBe("capture-walmart-rule");
+  expect(supplyUsesKey("capture-walmart-rule")).toBe(true);
+  expect(supplyMutates("walmart-rule-catalog")).toBe(false);
+  expect(supplyMutates("walmart-rule-command")).toBe(false);
+  for(const [method,p] of [["POST",[...path,"rule-evidence","commands",key]],["GET",[...path,"rule-evidence"]],["POST",[...path,"publish"]]] as const){
+   expect(supplyPath(method,[...p])).toBe(null);
+  }
+  for(const patch of [{merchantId:another},{schema:{}},{grantVersion:1},{baseUrl:"https://untrusted.invalid"},{storeId:another}]){
+   expect(supplyRequestSchema("capture-walmart-rule")?.safeParse({...inb,...patch}).success).toBe(false);
+  }
+ });
+ test("scope, original request, evidence reference and explicit outcome agree",()=>{
+  const post=JSON.stringify([item,store,inb,key]), get=JSON.stringify([item,store,key]);
+  expect(parseSupplyResponse("capture-walmart-rule",state,post)).toEqual(state);
+  expect(parseSupplyResponse("walmart-rule-command",state,get)).toEqual(state);
+  for(const extra of [{draftId:another},{revision:2},{itemId:another},{storeId:another},{commandKey:another},
+                      {schema:{}},{rule:{...rule,version:"newVersion"}},{rule:{...rule,productType:"Apparel"}},{state:"pending"}]){
+   expect(parseSupplyResponse("capture-walmart-rule",{...state,...extra},post)).toBe(null);
+  }
+  const notSaved={...state,state:"not_saved",rule:undefined};
+  expect(parseSupplyResponse("walmart-rule-command",notSaved,get)).toEqual(notSaved);
+  expect(parseSupplyResponse("walmart-rule-command",{...notSaved,commandKey:another},get)).toBe(null);
+  const options={itemId:item,storeId:store,draftId:draft,revision:1,state:"rules_unavailable",rules:[],images:[],ruleCaptureAvailable:true,pendingRule:{...state,state:"pending",rule:undefined}};
+  expect(parseSupplyResponse("walmart-copy-review-options",options,JSON.stringify([item,store]))).toEqual(options);
+  expect(parseSupplyResponse("walmart-copy-review-options",{...options,pendingRule:{...options.pendingRule,draftId:another}},JSON.stringify([item,store]))).toBe(null);
  });
 });

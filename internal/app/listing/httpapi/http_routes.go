@@ -89,6 +89,9 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id", "walmart-copy-draft", preparation.PermissionRead},
 		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id", "save-walmart-copy-draft", preparation.PermissionManage},
 		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/commands/:key", "walmart-copy-draft-command", preparation.PermissionRead},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rule-catalog", "walmart-rule-capture-catalog", preparation.PermissionManage},
+		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rule-evidence", "walmart-rule-capture-save", preparation.PermissionManage},
+		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rule-evidence/commands/:key", "walmart-rule-capture-command", preparation.PermissionManage},
 		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review", "walmart-copy-review-options", preparation.PermissionManage},
 		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/rules/:rule_id", "walmart-copy-review-fields", preparation.PermissionManage},
 		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id/review/prepare", "prepare-walmart-copy-review", preparation.PermissionManage},
@@ -147,6 +150,9 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 	}
 	result := []httproute.Descriptor{}
 	for _, spec := range specs {
+		if strings.HasPrefix(spec.action, "walmart-rule-capture-") && (app == nil || app.WalmartRuleCapture == nil || !app.WalmartRuleCapture.RuleCaptureEnabled()) {
+			continue
+		}
 		if strings.HasPrefix(spec.path, "/amazon-listings/") && (app == nil || app.Amazon == nil) {
 			continue
 		}
@@ -157,6 +163,9 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 			continue
 		}
 		budget := 20 * time.Second
+		if spec.action == "walmart-rule-capture-save" {
+			budget = 40 * time.Second
+		}
 		if strings.HasPrefix(spec.path, "/shopify-channel/") {
 			budget = 125 * time.Second
 		}
@@ -197,7 +206,7 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 			switch spec.action {
 			case "walmart-copy-draft", "save-walmart-copy-draft", "walmart-copy-draft-command":
 				output, err = handleWalmartCopyDraft(ctx, c, app, spec.action)
-			case "walmart-copy-review-options", "walmart-copy-review-fields", "prepare-walmart-copy-review", "confirm-walmart-copy-review":
+			case "walmart-rule-capture-catalog", "walmart-rule-capture-save", "walmart-rule-capture-command", "walmart-copy-review-options", "walmart-copy-review-fields", "prepare-walmart-copy-review", "confirm-walmart-copy-review":
 				output, err = handleWalmartCopyReview(ctx, c, app, spec.action)
 			case "shopify-history", "walmart-text-preview":
 				if app.ShopifyReuse == nil {

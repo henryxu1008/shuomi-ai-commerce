@@ -22,9 +22,16 @@ export type WalmartReviewConfirm=z.infer<typeof walmartReviewConfirm>;
 
 const rule=z.object({id:collectionID,productType:text(200),version:text(128),observedAt:time,hash:digest}).strict();
 const target={itemId:collectionID,storeId:collectionID,draftId:collectionID};
+export const walmartRuleCaptureInput=z.object({draftId:collectionID,expectedRevision:revision,productType:text(200),version:text(128)}).strict();
+export const walmartRuleCaptureState=z.object({...target,commandKey:collectionID,revision,productType:text(200),state:z.enum(["pending","stored","not_saved"]),rule:rule.optional()}).strict()
+  .refine(v=>(v.state==="stored")===!!v.rule&&(!v.rule||v.rule.productType===v.productType));
+export const walmartRuleCatalog=z.object({...target,revision,version:text(128),productTypes:z.array(text(200)).min(1).max(10000)}).strict();
+export type WalmartRuleCatalog=z.infer<typeof walmartRuleCatalog>;
+export type WalmartRuleCaptureInput=z.infer<typeof walmartRuleCaptureInput>;
+export type WalmartRuleCaptureState=z.infer<typeof walmartRuleCaptureState>;
 export const walmartReviewOptions=z.object({
   ...target,revision,state:z.enum(["ready","outdated","text_missing","sku_required","rules_unavailable","image_missing"]),
-  sourceSKU:text(512).optional(),rules:z.array(rule).max(24),
+  sourceSKU:text(512).optional(),rules:z.array(rule).max(24),ruleCaptureAvailable:z.literal(true).optional(),pendingRule:walmartRuleCaptureState.optional(),
   images:z.array(z.object({id:imageID,width:z.number().int().positive(),height:z.number().int().positive()}).strict()).max(40),
 }).strict();
 const field=z.object({section:z.enum(["orderable","visible"]),name:fieldName,label:text(160),
