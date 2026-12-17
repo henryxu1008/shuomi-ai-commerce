@@ -645,7 +645,13 @@ Use this opt-in path only for a **new, empty, isolated loopback project**. It
 starts the normal local ZITADEL/Auth.js application with synthetic Product
 Review and completed Listing records. Do not add the overlay to an existing
 account-compose project. From this directory in PowerShell, choose unused ports
-and start with **both** Compose files:
+and start with **both** Compose files. Only the trial overlay builds the
+`issue36-trial-init` target for `schema-init`; the normal target neither
+compiles nor contains the #36 initializer, seed script, or listing SQL.
+An existing isolated project must keep its original overlay. When moving an
+already retained trial to this layout, rebuild its dedicated image once with
+`--build`; later restarts can keep using `--no-build`. No trial volume or sample
+needs to be recreated.
 
 ```powershell
 Copy-Item .env.example .env

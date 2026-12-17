@@ -32,3 +32,24 @@ it("opens the multimodal area after sign-in", async () => {
   expect(auth).toHaveBeenLastCalledWith(platform + "?section=multimodal");
   expect(page.props.platformSection).toBe(section);
 });
+
+it("restores a valid older bookmark within the single platform settings landing",async()=>{
+ const settings=await PlatformModelsPage({searchParams:Promise.resolve({section:"chat-features"})});
+ expect(auth).toHaveBeenLastCalledWith(platform+"?section=chat-features");
+ expect(settings.props.platformSection).toBe("overview");
+ expect(settings.props.openBusinessApprovals).toBe(true);
+ const duplicate=await PlatformModelsPage({searchParams:Promise.resolve({section:["chat-features","providers"]})});
+ expect(duplicate.props.platformSection).toBe("overview");
+ expect(duplicate.props.openBusinessApprovals).toBe(false);
+ const image=await PlatformModelsPage({searchParams:Promise.resolve({section:"chat-features",setup:"product-images"})});
+ expect(image.props.platformSection).toBe("images");
+ expect(image.props.openBusinessApprovals).toBe(false);
+});
+
+it("keeps the fixed Brave account route independent of business approvals",async()=>{
+ const brave=await PlatformModelsPage({searchParams:Promise.resolve({section:"providers",providerStep:"brave-search"})});
+ expect(auth).toHaveBeenLastCalledWith(platform+"?section=providers&providerStep=brave-search");
+ expect(brave.props.platformProvider).toEqual({step:"brave-search"});
+ await PlatformModelsPage({searchParams:Promise.resolve({section:"search",providerStep:"brave-search"})});
+ expect(auth).toHaveBeenLastCalledWith(platform+"?section=search");
+});

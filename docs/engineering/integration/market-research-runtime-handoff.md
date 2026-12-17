@@ -270,3 +270,13 @@ UI修复复用现有严格Workbench错误解析器并校验code/status，只重�
 当前没有已保存的服务端 Data Services 采集任务/证据；因此真实研究证据 → 人工决定 → 转入的运行验收仍为 **NOT_RUN**，不能用已存在的插件 `amazon_data` 代替服务端证据或伪造计费记录。此前隔离合成测试证据仍有效，实际用户试用由用户独立确认。
 
 运维备份、固定镜像回执、候选/回退配置与运行记录保存在操作员专属受限目录，私密路径由 #1072/PR 仅作非秘密交接，不向公开讨论复制配置、凭据或数据库内容。镜像回退保留新 durable records 和所有卷，不自动还原整个数据库或收紧已消费的 Amazon CHECK。构建镜像使用 Docker 接受的 OCI index ID 固定；linux/amd64 平台 config ID 另行记录，不能把不可寻址的 config ID 当作创建容器的镜像引用。
+
+### Standalone Research schema tool image
+
+This opt-in tool is not shipped in the default Account Compose schema-init image. Build without running it:
+
+```sh
+docker build -f deployments/docker/Dockerfile.account-compose --target market-research-schema-tool -t listingkit-market-research-schema-tool:local .
+```
+
+The image retains the same CLI. Running it still requires a separately approved Research owner operation; building it does not install a schema.
