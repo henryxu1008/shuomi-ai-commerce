@@ -109,7 +109,7 @@ func TestPODFormalOfflinePG(t *testing.T) {
 	}
 	b := podFormalBinding{Owner: collection.Scope{OrganizationID: "org-fixture", ActorID: "actor-fixture", MemberID: "member-fixture"},
 		Merchant:   storecenter.ProductMerchantBinding{Platform: storecenter.PlatformShopify, Site: "shopify", OrganizationID: "org-fixture", StoreID: uuid.NewString(), ApplicationID: "gid://shopify/App/13", ApplicationRevision: "shopify-admin-2026-10", Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}, StoreVersion: 1, ConnectionRevision: 1, SupplierIdentityHash: collection.Digest("fixture-installation")},
-		ProductKey: "user_input:" + collection.PODShopifyDraftSourcePlatform + ":" + uuid.NewString(), PublicationID: uuid.NewString(), RecordHash: collection.Digest("fixture-record"), ImageSHA: sha, ImageSize: int64(len(png)), ShopGID: "gid://shopify/Shop/11", InstallationGID: "gid://shopify/AppInstallation/12", DefinitionGID: "gid://shopify/MetafieldDefinition/14", Version: 1}
+		ProductKey: "user_input:" + collection.PODShopifyDraftSourcePlatform + ":" + uuid.NewString(), PublicationID: uuid.NewString(), SnapshotHash: collection.Digest("fixture-snapshot"), RecordHash: collection.Digest("fixture-record"), ImageSHA: sha, ImageSize: int64(len(png)), ShopGID: "gid://shopify/Shop/11", InstallationGID: "gid://shopify/AppInstallation/12", DefinitionGID: "gid://shopify/MetafieldDefinition/14", Version: 1}
 	epoch := uuid.New()
 	var permits atomic.Bool
 	permits.Store(mode != "no_approval")

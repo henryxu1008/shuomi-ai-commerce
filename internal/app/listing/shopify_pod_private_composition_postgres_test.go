@@ -66,8 +66,8 @@ func (r podPGRender) ReadVerifiedRender(_ context.Context, scope collection.Scop
 
 type podPGCompositionHooks struct {
 	selectedPNG  []byte
-	beforeTarget func(context.Context, *gorm.DB, collection.Scope, storecenter.ProductMerchantBinding, preparation.SourceItem, target.PODPrivateMainImage)
-	afterTarget  func(context.Context, *gorm.DB, collection.Scope, target.TargetRecord, []byte, func(context.Context, *gorm.DB) (target.PODPrivateMainImage, error), func())
+	beforeTarget func(context.Context, *gorm.DB, collection.Scope, storecenter.ProductMerchantBinding, preparation.SourceItem, catalog.PublishedSnapshot, target.PODPrivateMainImage)
+	afterTarget  func(context.Context, *gorm.DB, collection.Scope, target.TargetRecord, []byte, catalog.PublishedSnapshot, func(context.Context, *gorm.DB, catalog.PublishedSnapshot) (target.PODPrivateMainImage, error), func())
 }
 
 func TestPODCompositionSavesOneOwnTargetAndCreatesOneOfflineDraft(t *testing.T) {
@@ -264,7 +264,7 @@ func runPODCompositionPG(t *testing.T, hooks *podPGCompositionHooks) {
 	if hooks == nil {
 		gate = newPODFixtureGate(t, ctx, db)
 	} else {
-		hooks.beforeTarget(ctx, db, scope, merchant, source, listingImage)
+		hooks.beforeTarget(ctx, db, scope, merchant, source, snapshot, listingImage)
 	}
 	targets, e := target.NewTargetService(target.TargetDependencies{Sources: selections, Products: target.OriginalTargetProduct{}, Assets: uploadAssets{inventory: asset.ApprovedAssetInventory{Scope: asset.InventoryScope{TenantID: scope.OrganizationID, ProductKey: source.Source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: 1}}}, Rules: uploadRules{}, Records: targetRows, Images: uploadProbe{}, Authorizer: auth, ShopifyStores: podComposedStore{merchant}, PODPrivateImage: reopened.ReadPODPrivateListingImage})
 	require.NoError(t, e)
@@ -275,7 +275,7 @@ func runPODCompositionPG(t *testing.T, hooks *podPGCompositionHooks) {
 	require.Equal(t, &listingImage, stored.PODPrivateMainImage)
 	require.Empty(t, stored.Shopify.Images)
 	if hooks != nil {
-		hooks.afterTarget(ctx, db, scope, stored, originalBytes, func(c context.Context, tx *gorm.DB) (target.PODPrivateMainImage, error) {
+		hooks.afterTarget(ctx, db, scope, stored, originalBytes, snapshot, func(c context.Context, tx *gorm.DB, currentHead catalog.PublishedSnapshot) (target.PODPrivateMainImage, error) {
 			var e error
 			current := reopened
 			current.Publications, e = productsourcing.NewOwnHistoryReader(tx)
@@ -288,7 +288,7 @@ func runPODCompositionPG(t *testing.T, hooks *podPGCompositionHooks) {
 			if e != nil {
 				return target.PODPrivateMainImage{}, e
 			}
-			return current.ReadPODPrivateListingImage(c, scope, source, snapshot)
+			return current.ReadPODPrivateListingImage(c, scope, source, currentHead)
 		}, func() { auth.scope.MemberID = "revoked-member" })
 		return
 	}

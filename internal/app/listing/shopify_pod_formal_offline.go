@@ -25,18 +25,18 @@ var errPODFormalHold = errors.New("POD offline effect held")
 // The effect excludes version and install generation, preventing new attempts
 // from escaping an older sticky attempt for the same canonical product/shop.
 type podFormalBinding struct {
-	Owner                                                                                    collection.Scope
-	Merchant                                                                                 storecenter.ProductMerchantBinding
-	ProductKey, PublicationID, RecordHash, ImageSHA, ShopGID, InstallationGID, DefinitionGID string
-	Version                                                                                  uint64
-	ImageSize                                                                                int64
+	Owner                                                                                                  collection.Scope
+	Merchant                                                                                               storecenter.ProductMerchantBinding
+	ProductKey, PublicationID, SnapshotHash, RecordHash, ImageSHA, ShopGID, InstallationGID, DefinitionGID string
+	Version                                                                                                uint64
+	ImageSize                                                                                              int64
 }
 
 func (b podFormalBinding) key() (string, error) {
 	t, err := submission.ShopifyDraftTarget(b.Merchant, b.ProductKey)
 	if err != nil || b.Owner.OrganizationID != b.Merchant.OrganizationID ||
 		!collection.IsPODShopifyDraftProductKey(b.ProductKey) || b.Owner.ActorID == "" || b.Owner.MemberID == "" ||
-		b.Version < 1 || b.ImageSize < 1 || b.PublicationID == "" || len(b.ImageSHA) != 64 ||
+		b.Version < 1 || b.ImageSize < 1 || b.PublicationID == "" || len(b.SnapshotHash) != 64 || len(b.ImageSHA) != 64 ||
 		b.ShopGID == "" || b.InstallationGID == "" || b.DefinitionGID == "" {
 		return "", errPODFormalHold
 	}

@@ -18,10 +18,12 @@ import (
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
 	effectsstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
+	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	admin "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	target "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/stretchr/testify/require"
@@ -54,14 +56,14 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 	epoch := uuid.New()
 	var b podFormalBinding
 	runPODCompositionPG(t, &podPGCompositionHooks{selectedPNG: selected,
-		beforeTarget: func(c context.Context, db *gorm.DB, owner collection.Scope, m storecenter.ProductMerchantBinding, s preparation.SourceItem, img target.PODPrivateMainImage) {
+		beforeTarget: func(c context.Context, db *gorm.DB, owner collection.Scope, m storecenter.ProductMerchantBinding, s preparation.SourceItem, snapshot catalog.PublishedSnapshot, img target.PODPrivateMainImage) {
 			require.NoError(t, effectsstore.InstallSchema(db))
 			require.NoError(t, officialstore.InstallOfficialSchema(db))
-			b = podFormalBinding{Owner: owner, Merchant: m, ProductKey: s.Source.ProductKey, PublicationID: s.Source.PublicationID, Version: s.Source.Version,
+			b = podFormalBinding{Owner: owner, Merchant: m, ProductKey: s.Source.ProductKey, PublicationID: s.Source.PublicationID, Version: s.Source.Version, SnapshotHash: collection.Digest(snapshot.Snapshot),
 				ImageSHA: img.SHA256, ImageSize: img.Size, ShopGID: "gid://shopify/Shop/11", InstallationGID: "gid://shopify/AppInstallation/12", DefinitionGID: "gid://shopify/MetafieldDefinition/14"}
 			require.NoError(t, bootstrapPODFormal(c, db, b, epoch))
 		},
-		afterTarget: func(ctx context.Context, db *gorm.DB, owner collection.Scope, s target.TargetRecord, file []byte, rereadImage func(context.Context, *gorm.DB) (target.PODPrivateMainImage, error), revoke func()) {
+		afterTarget: func(ctx context.Context, db *gorm.DB, owner collection.Scope, s target.TargetRecord, file []byte, frozenSnapshot catalog.PublishedSnapshot, rereadImage func(context.Context, *gorm.DB, catalog.PublishedSnapshot) (target.PODPrivateMainImage, error), revoke func()) {
 			b.RecordHash = collection.Digest(s)
 			authorize := func(c context.Context, tx *gorm.DB, frozen podFormalBinding) error {
 				if frozen != b {
@@ -75,7 +77,19 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				if e != nil || collection.Digest(current) != b.RecordHash || current.Merchant != b.Merchant || current.Source.Source.PublicationID != b.PublicationID || current.Source.Source.Version != b.Version {
 					return errPODFormalHold
 				}
-				img, e := rereadImage(c, tx)
+				// Listing may still read the retained source version, but this
+				// one-shot effect requires the current canonical Product head.
+				heads, e := catalogstore.NewBoundedSnapshotReader(tx, 2<<20)
+				if e != nil {
+					return errPODFormalHold
+				}
+				head, e := heads.GetCurrentSnapshot(c, frozenSnapshot.Identity)
+				if e != nil || head.Identity != frozenSnapshot.Identity || head.Identity.TenantID != owner.OrganizationID || head.Identity.ProductKey != b.ProductKey ||
+					head.PublicationID != b.PublicationID || head.Version != b.Version ||
+					collection.Digest(head.Snapshot) != b.SnapshotHash {
+					return errPODFormalHold
+				}
+				img, e := rereadImage(c, tx, head)
 				if e != nil || current.PODPrivateMainImage == nil || *current.PODPrivateMainImage != img || img.SHA256 != b.ImageSHA || img.Size != b.ImageSize {
 					return errPODFormalHold
 				}
@@ -87,6 +101,24 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 			require.NoError(t, e)
 			defer sepPool.Close()
 			one, two := podFormalJournal{db, authorize}, podFormalJournal{separate, authorize}
+			advanceHead := func() {
+				publisher, err := catalogstore.NewRepository(separate)
+				require.NoError(t, err)
+				revised := frozenSnapshot.Snapshot
+				revised.Title += " revised"
+				newer, err := publisher.PublishSnapshot(ctx, catalog.PublishRequest{Identity: frozenSnapshot.Identity, PublicationID: uuid.NewString(), ExpectedBaseVersion: &frozenSnapshot.Version, Snapshot: revised})
+				require.NoError(t, err)
+				require.Equal(t, frozenSnapshot.Version+1, newer.Version)
+				heads, err := catalogstore.NewBoundedSnapshotReader(separate, 2<<20)
+				require.NoError(t, err)
+				history, err := heads.GetSnapshot(ctx, frozenSnapshot.Identity, frozenSnapshot.Version)
+				require.NoError(t, err)
+				require.Equal(t, collection.Digest(frozenSnapshot), collection.Digest(history))
+				current, err := heads.GetCurrentSnapshot(ctx, frozenSnapshot.Identity)
+				require.NoError(t, err)
+				require.Equal(t, newer.PublicationID, current.PublicationID)
+			}
+			headMode := os.Getenv("POD_FORMAL_HEAD_MODE")
 			key, e := submission.ShopifyDraftSourceKey(b.Merchant, b.ProductKey)
 			require.NoError(t, e)
 			observePhase := func(want string) {
@@ -117,6 +149,9 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				case strings.Contains(wire.Query, "mutation StageShopifyDraftImages"):
 					tickets++
 					observePhase("ticket")
+					if headMode == "during_ticket" {
+						advanceHead()
+					}
 					if r.GetBody != nil || r.Header.Get("Idempotency-Key") != "" {
 						t.Fatal("ticket may be replayed")
 					}
@@ -224,7 +259,24 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				require.NoError(t, e)
 				return podFormalTypedFixture{w}
 			}
+			if headMode == "before_first" {
+				advanceHead()
+			}
 			id, e := runPODFormal(ctx, one, b, epoch, openWire(), file)
+			if headMode == "before_first" || headMode == "during_ticket" {
+				require.ErrorIs(t, e, errPODFormalHold)
+				require.Empty(t, id)
+				count := 0
+				if headMode == "during_ticket" {
+					count = 1
+				}
+				require.Equal(t, [4]int{count, 0, 0, 0}, [4]int{tickets, uploads, creates, verifiedReads})
+				id, e = runPODFormal(ctx, two, b, epoch, openWire(), file)
+				require.ErrorIs(t, e, errPODFormalHold)
+				require.Empty(t, id)
+				require.Equal(t, [4]int{count, 0, 0, 0}, [4]int{tickets, uploads, creates, verifiedReads})
+				return
+			}
 			require.NoError(t, e)
 			require.Equal(t, "gid://shopify/Product/15", id)
 			pool, e := db.DB()
@@ -241,6 +293,9 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 			require.Equal(t, [4]int{1, 1, 1, 3}, [4]int{tickets, uploads, creates, verifiedReads})
 			original[10] ^= 1
 			readFence = revoke
+			if headMode == "during_confirmed_read" {
+				readFence = advanceHead
+			}
 			held, e = runPODFormal(ctx, two, b, epoch, openWire(), file)
 			require.ErrorIs(t, e, errPODFormalHold)
 			require.Empty(t, held)
