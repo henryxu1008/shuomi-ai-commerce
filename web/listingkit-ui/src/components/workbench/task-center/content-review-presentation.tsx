@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { editedContentValuesSchema, type ContentValue, type ProductContentProposal } from "@/lib/api/product-title-review";
+import { descriptionPlainText } from "@/lib/contracts/product-description";
 import { contentSelectionLabel,type CopyTargets } from "@/lib/contracts/content-selection";
 import styles from "./title-review.module.css";
 
@@ -68,12 +69,23 @@ export function ContentChanges({before,after}:{before:ContentValue[];after:Conte
   </div>;
 }
 
+export function needsDescriptionRewrite(p: ProductContentProposal) {
+  const {selection, before, after} = p.content;
+  if (p.execution?.binding.ContextKind !== "own_product" || selection.targetLanguage !== "en-US" ||
+    !selection.description || !selection.sellingPoints || selection.title || selection.seoKeywords) return false;
+  // The Review contract keeps both rows in field order, starting with description.
+  const words = (text: string) => text.split(/\p{White_Space}+/u).filter(Boolean).join(" ");
+  const source = words(before[0].value), suggestion = after[0].value;
+  return source === words(suggestion) || /[<&]/u.test(suggestion) && source === words(descriptionPlainText(suggestion, "html-v1"));
+}
+
 export function ContentComparison({ proposal: p }: { proposal: ProductContentProposal }) {
+  const descriptionUnchanged = needsDescriptionRewrite(p);
   const original = p.content.decisions?.[0]?.before ?? p.content.after;
   return <section aria-label="内容修改前后对比"><p>{contentSelectionLabel(p.content.selection)}</p>
     {p.selling_point_position && <p>只改第 {p.selling_point_position} 条卖点，其他条目保持原样。</p>}
     {p.content.after.map((after, i) => <section key={after.field} className={`${styles.comparison} ${styles.comparisonGrid}`} aria-label={`${contentValueLabels[after.field]}修改`}>
-      <h3>{contentValueLabels[after.field]}{!listField(after.field)&&` · ${status(p.content.before[i].value,after.value)}`}</h3>
+      <h3>{contentValueLabels[after.field]}{!listField(after.field)&&` · ${after.field === "description" && descriptionUnchanged ? "未改写" : status(p.content.before[i].value,after.value)}`}</h3>
       <Difference before={p.content.before[i]} after={after}/>
       {original[i]?.value !== after.value && <details><summary>查看原始内容建议</summary><ValueDisplay {...original[i]} /></details>}
     </section>)}

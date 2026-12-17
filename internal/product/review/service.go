@@ -345,7 +345,10 @@ func (s *Service) Decide(ctx context.Context, key, id string, in DecisionInput) 
 			return err
 		}
 		if in.Action != "reject" {
-			_, err := s.validatePatch(ctx, tx, r, a)
+			base, err := s.validatePatch(ctx, tx, r, a)
+			if err == nil && in.Action == "accept" && r.needsDescriptionRewrite(base.Snapshot.Description) {
+				return ErrInvalid
+			}
 			return err
 		}
 		return nil
