@@ -36,10 +36,12 @@ type Dependencies struct {
 	// Loopback/isolated composition may explicitly install the preparation
 	// owner. Existing serving construction leaves this nil; no send API exists.
 	ShopifyPreparationFactory func(*Service) (ShopifyPreparation, error)
+	SupplierPreview           *SupplierPreviewDependencies
 }
 type Application struct {
-	Service   *Service
-	Processor *Processor
+	Service        *Service
+	Processor      *Processor
+	SupplierSwitch *SupplierSwitchPreview
 }
 
 // The serving root owns start/stop; constructing a worker never starts it.
@@ -114,5 +116,12 @@ func NewApplication(ctx context.Context, d Dependencies) (*Application, error) {
 		service.ShopifyPreparation = preparation
 	}
 
-	return &Application{service, processor}, nil
+	var supplier *SupplierSwitchPreview
+	if d.SupplierPreview != nil {
+		supplier, e = NewSupplierSwitchPreview(service, *d.SupplierPreview)
+		if e != nil {
+			return nil, e
+		}
+	}
+	return &Application{Service: service, Processor: processor, SupplierSwitch: supplier}, nil
 }
