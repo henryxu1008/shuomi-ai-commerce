@@ -570,6 +570,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		return raw
 	}
 	if contentFixture != nil && contentFixture.shopTitleReceipts != nil {
+		if t.Name() == "TestShopTitleReceiptsBrowser" && os.Getenv("SHUOMI_TITLE_QA_READY") != "" {
+			bridgeIsolatedTitleAuthority(t, app, m.application, deps, f, configuration, calls, planningCalls)
+			return
+		}
 		contentFixture.shopTitleReceipts.exercise(t, actor, f, app, server, selected, calls, planningCalls)
 		return
 	}

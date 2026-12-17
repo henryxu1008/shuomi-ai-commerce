@@ -169,3 +169,25 @@ runner no longer expects grants on the unconnected `commercial_runtime` role to
 block startup; this removes an obsolete RUN-1 assertion, not the commercial
 permission matrix or its dedicated safety tests. Implementer checks and CI are
 development evidence; independent validation/user trial is still required.
+
+## Read-only Chat title receipts (#2125)
+
+From an isolated Windows checkout with cached Go dependencies, the pinned UI
+dependencies installed, Docker Desktop's Linux engine with
+`postgres:17.2-alpine` cached, and Microsoft Edge installed, run:
+
+```powershell
+pwsh -NoProfile -File scripts/test-shop-title-receipts-browser.ps1
+```
+
+This opt-in regression creates a fresh loopback-only PostgreSQL container and a
+local signed test identity issuer. It exercises real Auth.js login, organization
+selection, the Chat BFF and the existing Gin receipt handler against the same
+database. One deliberately interrupted **synthetic** title confirmation creates
+a real local `unknown` receipt; the second conversation and refresh can only
+retrieve it. The test checks access denial and compares database, ledger and
+mock call observations before and after receipt reads.
+
+This validates browser-driven HTTP, not the rendered shop-picker or receipt
+dialog, a real ZITADEL instance, vendor calls, or a deployment. It does not
+enable the receipt feature in application startup or use an existing database.
