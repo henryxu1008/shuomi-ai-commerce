@@ -4,7 +4,7 @@ import {routeFact} from "./model-route-pricing";
 export const enterpriseBailianCatalogTemplate="enterprise-bailian-beijing-catalog-v1";
 export const beijingWorkspace=z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
 export const enterpriseBailianModelID=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
-export const enterpriseBailianRevision=z.string().regex(/^[1-9][0-9]{0,18}$/).refine(v=>BigInt(v)<BigInt(2)**BigInt(62));
+const enterpriseBailianRevision=z.string().regex(/^[1-9][0-9]{0,18}$/).refine(v=>BigInt(v)<BigInt(2)**BigInt(62));
 export const enterpriseBailianConnection=z.string().regex(/^uc-[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
 export const beijingBailianBase=(workspace:string)=>beijingWorkspace.safeParse(workspace).success?"https://"+workspace+".cn-beijing.maas.aliyuncs.com/api/v1":"";
 export const beijingBailianBaseURL=z.string().regex(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.cn-beijing\.maas\.aliyuncs\.com\/api\/v1$/);
