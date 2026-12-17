@@ -243,6 +243,45 @@ it.each(["exact", "other ID", "other conversation", "wrong sequence", "hidden sc
   }
 );
 
+it.each(["collapsed summary", "expanded summary", "visible link"] as const)(
+  "restores original task focus with a legitimate %s", async (scenario) => {
+    const messageId="22222222-2222-4222-8222-222222222222",replyId="33333333-3333-4333-8333-333333333333";
+    const taskId="44444444-4444-4444-8444-444444444444",reviewId="55555555-5555-4555-8555-555555555555";
+    const parameters={targetLanguage:"en-US",title:true};
+    const active={...conversation,NextSequence:9,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+    const userMessage={ID:messageId,ConversationID:conversationId,Sequence:7,Author:"USER",Content:"原始标题需求",CreatedAt:conversation.CreatedAt};
+    const verified=Promise.withResolvers<{conversation:typeof active;messages:typeof userMessage[]}>();
+    fixture.search=new URLSearchParams({sourceMessage:messageId,beforeSource:"8"});
+    fixture.request.mockImplementation(async({path}:{path:string})=>{
+      if(path.endsWith("?limit=1&before=8"))return verified.promise;
+      return {conversation:active,messages:[userMessage,{...userMessage,ID:replyId,Sequence:8,Author:"ASSISTANT",Content:"标题建议"}],before:"",
+        proposals:[{id:operationId,digest:"a".repeat(64),sourceSequence:7,kind:"product.content.localize",goalSummary:"优化标题",
+          taskSelection:{capability:"product.content.localize",subject:{kind:"own_product",id:taskId,catalogVersion:"1",publicationId:"publication"},parameters},
+          confirmedTaskId:taskId,humanReviewRequired:true,detailsAvailable:true,titleProfileReady:true,executionAuthorized:true}],
+        contentReviewLinks:[{assistantMessageId:replyId,proposalId:operationId,taskId,reviewId,
+          ...scenario==="visible link"?{}:{summary:{state:"WAITING_CONFIRMATION",reviewState:"pending",parameters}}}]};
+    });
+    render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable/></QueryClientProvider>);
+    const row=await screen.findByText("原始标题需求",{exact:true});
+    const link=row.closest("[data-chat-message-id]")?.querySelector<HTMLAnchorElement>('[data-chat-action-kind="task"] a[href]');
+    expect(link).toHaveAttribute("href","/workbench/ai/tasks/"+taskId);
+    const details=link!.closest("details");
+    if(scenario==="visible link")expect(details).toBeNull();
+    else expect(details).not.toHaveAttribute("open");
+    if(scenario==="expanded summary")details!.open=true;
+    // jsdom does not block focus on links hidden in a closed details. Model
+    // that native no-op on the real classified task link only.
+    const simulatedFocus=scenario==="collapsed summary"?vi.spyOn(link!,"focus").mockImplementation(()=>{}):undefined;
+    try {
+      await act(async()=>verified.resolve({conversation:active,messages:[userMessage]}));
+      const origin=within(screen.getByRole("region",{name:"任务原消息"}));
+      expect(await origin.findByText("原始标题需求",{exact:true})).toBeVisible();
+      expect(scenario==="collapsed summary"?origin.getByRole("heading"):link).toHaveFocus();
+      if(scenario==="collapsed summary")expect(details).not.toHaveAttribute("open");
+    }finally{simulatedFocus?.mockRestore();}
+  }
+);
+
 it("does not request original history for duplicate deep-link parameters", async () => {
   const messageId = "22222222-2222-4222-8222-222222222222";
   fixture.search = new URLSearchParams({sourceMessage:messageId,beforeSource:"8"});
