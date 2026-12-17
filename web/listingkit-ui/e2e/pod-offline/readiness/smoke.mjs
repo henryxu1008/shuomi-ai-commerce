@@ -54,6 +54,7 @@ try {
  ensure((await page.goto(url))?.ok(),"preview page not reachable");
  await page.getByRole("heading",{name:"Shopify 离线只读核验"}).waitFor();
  await page.getByText("尚未核验").waitFor();
+ await page.getByText(/商户在后台可读、不可编辑，店面和客户不可读/).waitFor();
  ensure(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),"horizontal overflow");
  ensure(checks===0,"page prefetched checks before action");
  const button=page.getByRole("button",{name:"核验店铺"});

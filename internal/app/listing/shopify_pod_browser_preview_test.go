@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -164,7 +164,7 @@ func servePODBrowserFixture(t *testing.T, j podFormalJournal, b podFormalBinding
 		defer operation.Unlock()
 		result := podBrowserEnvelope{Identity: auth, Status: "LOCKED"}
 		ctx := r.Context()
-		key, e := submission.ShopifyDraftSourceKey(b.Merchant, b.ProductKey)
+		_, e = b.key()
 		if e == nil {
 			state, readErr := j.read(ctx, b, epoch)
 			if readErr == nil {
@@ -177,9 +177,9 @@ func servePODBrowserFixture(t *testing.T, j podFormalJournal, b podFormalBinding
 				switch {
 				case state.phase == "confirmed":
 					// Replicate the final read guard without ever running a transition.
-					observed, err := wire.read(ctx, key, state.ack)
+					observed, err := wire.read(ctx, state.opaque, state.ack)
 					fresh, renewErr := j.read(ctx, b, epoch)
-					if err == nil && renewErr == nil && fresh == state && state.ack != "" && observed.GID == state.ack &&
+					if err == nil && renewErr == nil && fresh == state && observed.OpaqueID == state.opaque && state.ack != "" && observed.GID == state.ack &&
 						observed.MediaID == state.mediaID && observed.ImageSHA == b.ImageSHA && observed.ImageSize == b.ImageSize {
 						result.Status, result.DraftID = "CONFIRMED", state.ack
 					}
@@ -206,7 +206,7 @@ func servePODBrowserFixture(t *testing.T, j podFormalJournal, b podFormalBinding
 						}
 					}
 				default:
-					if wire.p.Preflight(ctx, key) == nil {
+					if wire.p.Preflight(ctx) == nil {
 						result.Status = "READY"
 						if r.URL.Path == "/preview" {
 							result.Intent = podBrowserIntent(secret, b, epoch, now+60)

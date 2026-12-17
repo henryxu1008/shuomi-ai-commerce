@@ -42,7 +42,7 @@ func TestPODOfflinePrivateTicketToOriginal(t *testing.T) {
 				case installationQuery:
 					payload = `{"shop":{"id":"gid://shopify/Shop/11","myshopifyDomain":"qa-fixture.myshopify.com","currencyCode":"USD"},"currentAppInstallation":{"id":"gid://shopify/AppInstallation/12","app":{"id":"gid://shopify/App/13"},"accessScopes":[{"handle":"read_products"},{"handle":"write_products"}]}}`
 				case podDraftDefinitionQuery:
-					payload = `{"metafieldDefinition":{"id":"gid://shopify/MetafieldDefinition/14","namespace":"app--13","key":"pod_draft_source_id","ownerType":"PRODUCT","type":{"name":"id"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"admin":"PRIVATE","storefront":"NONE","customerAccount":"NONE"}}}`
+					payload = `{"metafieldDefinition":{"id":"gid://shopify/MetafieldDefinition/14","namespace":"app--13","key":"pod_draft_source_id","ownerType":"PRODUCT","type":{"name":"id"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"admin":"MERCHANT_READ","storefront":"NONE","customerAccount":"NONE"}}}`
 				case stagedUploadsQuery:
 					tickets++
 					if r.GetBody != nil || r.Header.Get("Idempotency-Key") != "" {
@@ -129,15 +129,15 @@ func TestPODOfflinePrivateTicketToOriginal(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(original)), ContentLength: int64(len(original))}, nil
 			})
-			d := Draft{SourceKey: key, Title: "Offline POD", Currency: "USD", Variants: []DraftVariant{{SKU: "T-shirt", Price: "19.95"}}}
+			d := Draft{Title: "Offline POD", Currency: "USD", Variants: []DraftVariant{{SKU: "T-shirt", Price: "19.95"}}}
 			p, err := NewPODOfflineTransport(ad, uploadsFake, originals, inst, "gid://shopify/MetafieldDefinition/14", "fake-only", d, int64(len(file)), fmt.Sprintf("%x", sha256.Sum256(file)))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r, err := p.Read(context.Background(), key, ""); err != nil || r.ProductID != "" {
+			if r, err := p.Read(context.Background(), PODOpaqueID{value: key}, ""); err != nil || r.ProductID != "" {
 				t.Fatal("null isn't not-observed")
 			}
-			err = p.Ticket(context.Background())
+			err = p.Ticket(context.Background(), PODOpaqueID{value: key}, func() error { return nil })
 			if acl != "private" {
 				if err == nil || p.Bytes(context.Background(), file) == nil || uploads != 0 || creates != 0 {
 					t.Fatal("nonprivate ticket reached an effect")
@@ -154,15 +154,15 @@ func TestPODOfflinePrivateTicketToOriginal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r, err := p.Read(context.Background(), key, ""); err != nil || r.VerifiedImage.Size != 0 {
+			if r, err := p.Read(context.Background(), PODOpaqueID{value: key}, ""); err != nil || r.VerifiedImage.Size != 0 {
 				t.Fatal("without ACK read is for observation only")
 			}
-			r, err := p.Read(context.Background(), key, ack)
+			r, err := p.Read(context.Background(), PODOpaqueID{value: key}, ack)
 			if err != nil || r.ProductID != ack || r.MediaID != "gid://shopify/MediaImage/16" || r.VerifiedImage.Hash != sha256.Sum256(file) {
 				t.Fatalf("original cannot be confirmed: %v", err)
 			}
 			original[10] ^= 1
-			if _, err = p.Read(context.Background(), key, ack); err == nil {
+			if _, err = p.Read(context.Background(), PODOpaqueID{value: key}, ack); err == nil {
 				t.Fatal("rewritten original didn't hold")
 			}
 			if tickets != 1 || uploads != 1 || creates != 1 || verifiedReads != 2 {

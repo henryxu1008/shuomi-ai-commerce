@@ -18,11 +18,11 @@ func (f podTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 
 func TestPODDraftProtocol(t *testing.T) {
 	const identity = `{"shop":{"id":"gid://shopify/Shop/11","myshopifyDomain":"qa-fixture.myshopify.com","currencyCode":"USD"},"currentAppInstallation":{"id":"gid://shopify/AppInstallation/12","app":{"id":"gid://shopify/App/13"},"accessScopes":[{"handle":"read_products"},{"handle":"write_products"}]}}`
-	const definition = `{"metafieldDefinition":{"id":"gid://shopify/MetafieldDefinition/14","namespace":"app--13","key":"pod_draft_source_id","ownerType":"PRODUCT","type":{"name":"id"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"admin":"PRIVATE","storefront":"NONE","customerAccount":"NONE"}}}`
+	const definition = `{"metafieldDefinition":{"id":"gid://shopify/MetafieldDefinition/14","namespace":"app--13","key":"pod_draft_source_id","ownerType":"PRODUCT","type":{"name":"id"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"admin":"MERCHANT_READ","storefront":"NONE","customerAccount":"NONE"}}}`
 	const read = `{"productByIdentifier":{"id":"gid://shopify/Product/15","status":"DRAFT","metafield":{"namespace":"app--13","key":"pod_draft_source_id","type":"id","value":"SOURCE"},"media":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/MediaImage/16","status":"READY","mediaContentType":"IMAGE"}]}}}`
 	ackJSON := `{"productSet":{"product":{"id":"gid://shopify/Product/15"},"userErrors":[]}}`
-	binding := podDraftBinding{Installation{ShopID: "gid://shopify/Shop/11", Domain: "qa-fixture.myshopify.com", Currency: "USD", ID: "gid://shopify/AppInstallation/12", AppID: "gid://shopify/App/13"}, "gid://shopify/MetafieldDefinition/14", strings.Repeat("a", 64)}
-	draft := Draft{SourceKey: binding.sourceKey, Title: "Offline POD", Currency: "USD", Images: []DraftImage{{URL: "https://" + stagedHost + "/tmp/design.png"}},
+	binding := podDraftBinding{Installation{ShopID: "gid://shopify/Shop/11", Domain: "qa-fixture.myshopify.com", Currency: "USD", ID: "gid://shopify/AppInstallation/12", AppID: "gid://shopify/App/13"}, "gid://shopify/MetafieldDefinition/14", PODOpaqueID{value: strings.Repeat("a", 64)}}
+	draft := Draft{Title: "Offline POD", Currency: "USD", Images: []DraftImage{{URL: "https://" + stagedHost + "/tmp/design.png"}},
 		Options: []DraftOption{{Name: "Size", Values: []string{"S", "M"}}}, Variants: []DraftVariant{{SKU: "SKU-S", Price: "12.00", Values: []string{"S"}}, {SKU: "SKU-M", Price: "13.00", Values: []string{"M"}}}}
 	for _, tc := range []struct {
 		name, definition, read, create string
@@ -33,7 +33,10 @@ func TestPODDraftProtocol(t *testing.T) {
 		creates                        int
 	}{
 		{name: "DRAFT with one image and same ID", reads: true, creates: 1},
-		{name: "non-private definition", definition: strings.ReplaceAll(definition, "PRIVATE", "MERCHANT_READ"), wantCreateErr: ErrInstallationUnavailable},
+		{name: "editable definition", definition: strings.ReplaceAll(definition, "MERCHANT_READ", "MERCHANT_READ_WRITE"), wantCreateErr: ErrInstallationUnavailable},
+		{name: "old PRIVATE contract", definition: strings.ReplaceAll(definition, "MERCHANT_READ", "PRIVATE"), wantCreateErr: ErrInstallationUnavailable},
+		{name: "storefront exposure", definition: strings.ReplaceAll(definition, `"storefront":"NONE"`, `"storefront":"PUBLIC_READ"`), wantCreateErr: ErrInstallationUnavailable},
+		{name: "customer account exposure", definition: strings.ReplaceAll(definition, `"customerAccount":"NONE"`, `"customerAccount":"READ"`), wantCreateErr: ErrInstallationUnavailable},
 		{name: "historical field type incompatible", definition: strings.ReplaceAll(definition, `"name":"id"`, `"name":"single_line_text_field"`), wantCreateErr: ErrInstallationUnavailable},
 		{name: "version unavailable", wrongVersion: true, wantCreateErr: ErrInstallationUnavailable},
 		{name: "no redirect replay", createStatus: 307, wantCreateErr: ErrDraftOutcomeUnknown, creates: 1},
@@ -74,7 +77,7 @@ func TestPODDraftProtocol(t *testing.T) {
 					raw := string(wire.Variables["input"])
 					if strings.Contains(raw, `"handle":`) || strings.Contains(raw, `"id":`) || strings.Contains(raw, sourceMetafield) ||
 						!strings.Contains(raw, `"status":"DRAFT"`) || !strings.Contains(raw, `"sku":"SKU-S"`) || !strings.Contains(raw, `"price":"13.00"`) ||
-						!strings.Contains(raw, `"metafields":[{"namespace":"app--13","key":"pod_draft_source_id","type":"id","value":"`+binding.sourceKey+`"}]`) {
+						!strings.Contains(raw, `"metafields":[{"namespace":"app--13","key":"pod_draft_source_id","type":"id","value":"`+binding.opaqueID.value+`"}]`) {
 						t.Fatal("unexpected draft contract")
 					}
 					var input struct {
@@ -95,14 +98,14 @@ func TestPODDraftProtocol(t *testing.T) {
 					}
 				case podDraftReadQuery:
 					identifier := string(wire.Variables["identifier"])
-					if identifier != `{"customId":{"key":"pod_draft_source_id","namespace":"app--13","value":"`+binding.sourceKey+`"}}` {
+					if identifier != `{"customId":{"key":"pod_draft_source_id","namespace":"app--13","value":"`+binding.opaqueID.value+`"}}` {
 						t.Fatal("did not use sole original identity")
 					}
 					payload = read
 					if tc.read != "" {
 						payload = tc.read
 					}
-					payload = strings.ReplaceAll(payload, "SOURCE", binding.sourceKey)
+					payload = strings.ReplaceAll(payload, "SOURCE", binding.opaqueID.value)
 				default:
 					t.Fatal("unexpected query")
 				}

@@ -27,13 +27,13 @@ type PODOfflineTransport struct {
 
 func NewPODOfflineTransport(admin, upload, originals http.RoundTripper, i Installation, definition, token string, d Draft, size int64, sha string) (*PODOfflineTransport, error) {
 	hash, err := hex.DecodeString(sha)
-	if admin == nil || upload == nil || originals == nil || err != nil || len(hash) != 32 || size < 1 || size > MaxStagedDraftImageBytes || len(d.Images) != 0 {
+	if admin == nil || upload == nil || originals == nil || err != nil || len(hash) != 32 || size < 1 || size > MaxStagedDraftImageBytes || len(d.Images) != 0 || d.SourceKey != "" {
 		return nil, ErrInvalidRequest
 	}
 	d.Images = nil
 	return &PODOfflineTransport{
 		protocol: newPODDraftProtocol(&http.Client{Transport: admin}),
-		binding:  podDraftBinding{i, definition, d.SourceKey}, token: token, filename: uuid.NewString() + ".png",
+		binding:  podDraftBinding{installation: i, definitionID: definition}, token: token, filename: uuid.NewString() + ".png",
 		upload: boundedClient(&http.Client{Transport: upload}), originals: boundedClient(&http.Client{Transport: originals}),
 		proof: DraftMediaFingerprint{Size: size, Hash: [32]byte(hash)}, draft: d,
 	}, nil
@@ -42,14 +42,18 @@ func NewPODOfflineTransport(admin, upload, originals http.RoundTripper, i Instal
 func (*PODOfflineTransport) String() string   { return "POD offline transport [redacted]" }
 func (*PODOfflineTransport) GoString() string { return "POD offline transport [redacted]" }
 
-func (p *PODOfflineTransport) Ticket(ctx context.Context) error {
-	if p.ticketStarted {
+func (p *PODOfflineTransport) Ticket(ctx context.Context, opaque PODOpaqueID, fresh func() error) error {
+	if p.ticketStarted || opaque == (PODOpaqueID{}) || fresh == nil {
 		return ErrDraftOutcomeUnknown
 	}
 	if err := p.protocol.checkBinding(ctx, p.binding, p.token, true); err != nil {
 		return err
 	}
+	if err := fresh(); err != nil {
+		return ErrDraftUnverified
+	}
 	p.ticketStarted = true
+	p.binding.opaqueID = opaque
 	var data struct {
 		Result *struct {
 			Targets []stagedImageTarget `json:"stagedTargets"`
@@ -103,18 +107,21 @@ func (p *PODOfflineTransport) Create(ctx context.Context) (string, error) {
 
 type PODOfflineObservation struct {
 	ProductID, MediaID string
+	OpaqueID           PODOpaqueID
 	VerifiedImage      DraftMediaFingerprint
 }
 
-func (p *PODOfflineTransport) Read(ctx context.Context, key, ack string) (PODOfflineObservation, error) {
-	if key != p.binding.sourceKey {
+func (p *PODOfflineTransport) Read(ctx context.Context, opaque PODOpaqueID, ack string) (PODOfflineObservation, error) {
+	if opaque == (PODOpaqueID{}) {
 		return PODOfflineObservation{}, ErrDraftUnverified
 	}
-	e, err := p.protocol.readOriginal(ctx, p.binding, p.token, ack)
+	b := p.binding
+	b.opaqueID = opaque
+	e, err := p.protocol.readOriginal(ctx, b, p.token, ack)
 	if err != nil || e.productID == "" {
 		return PODOfflineObservation{}, err
 	}
-	out := PODOfflineObservation{ProductID: e.productID, MediaID: e.mediaID}
+	out := PODOfflineObservation{ProductID: e.productID, MediaID: e.mediaID, OpaqueID: opaque}
 	// Preflight and lost ACK observations never confirm approval/settlement.
 	if ack == "" {
 		return out, nil
@@ -126,16 +133,6 @@ func (p *PODOfflineTransport) Read(ctx context.Context, key, ack string) (PODOff
 	return out, nil
 }
 
-func (p *PODOfflineTransport) Preflight(ctx context.Context, key string) error {
-	if key != p.binding.sourceKey {
-		return ErrDraftUnverified
-	}
-	if err := p.protocol.checkBinding(ctx, p.binding, p.token, true); err != nil {
-		return err
-	}
-	r, err := p.Read(ctx, key, "")
-	if err != nil || r.ProductID != "" {
-		return ErrDraftUnverified
-	}
-	return nil
+func (p *PODOfflineTransport) Preflight(ctx context.Context) error {
+	return p.protocol.checkBinding(ctx, p.binding, p.token, true)
 }

@@ -241,14 +241,14 @@ func TestPODReadinessFixtureServer(t *testing.T) {
 			if string(vars) != `{"identifier":{"key":"pod_draft_source_id","namespace":"app--13","ownerType":"PRODUCT"}}` {
 				return nil, errors.New("unknown definition request")
 			}
-			payload = `{"metafieldDefinition":{"id":"gid://shopify/MetafieldDefinition/14","namespace":"app--13","key":"pod_draft_source_id","ownerType":"PRODUCT","type":{"name":"id"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"admin":"PRIVATE","storefront":"NONE","customerAccount":"NONE"}}}`
+			payload = `{"metafieldDefinition":{"id":"gid://shopify/MetafieldDefinition/14","namespace":"app--13","key":"pod_draft_source_id","ownerType":"PRODUCT","type":{"name":"id"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"admin":"MERCHANT_READ","storefront":"NONE","customerAccount":"NONE"}}}`
 			switch scenario {
 			case "legacy":
 				payload = strings.ReplaceAll(payload, `"name":"id"`, `"name":"single_line_text_field"`)
 			case "owner":
 				payload = strings.ReplaceAll(payload, "app--13", "app--89")
 			case "public":
-				payload = strings.ReplaceAll(payload, "PRIVATE", "MERCHANT_READ")
+				payload = strings.ReplaceAll(payload, "MERCHANT_READ", "MERCHANT_READ_WRITE")
 			case "undefined":
 				payload = `{"metafieldDefinition":null}`
 			}
