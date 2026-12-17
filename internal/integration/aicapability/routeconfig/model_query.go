@@ -40,7 +40,8 @@ type ModelQuery struct {
 	secrets   credential.SecretReader
 	transport http.RoundTripper
 	// Isolation fixtures only. No production directory adapter has been admitted.
-	directory http.RoundTripper
+	directory                  http.RoundTripper
+	enterpriseBailianDirectory *enterpriseBailianDirectory
 }
 
 func (q *ModelQuery) WithManagedDefinitions(definitions *ManagedDefinitions) *ModelQuery {

@@ -115,6 +115,19 @@ func commandReceipt(db *gorm.DB, org, actor, key, fingerprint, version string) (
 }
 
 func (s *Store) Resolve(ctx context.Context, org, id, reference string) (credential.Secret, error) {
+	return s.resolve(ctx, org, id, reference, nil)
+}
+
+// ResolveEnterpriseBailianDirectory reads exactly one admitted directory-only
+// revision. Generic resolution rejects this template before decrypting it.
+func (s *Store) ResolveEnterpriseBailianDirectory(ctx context.Context, expected credential.Metadata) (credential.Secret, error) {
+	if !expected.EnterpriseBailianCatalogAccount() {
+		return credential.Secret{}, credential.ErrChanged
+	}
+	return s.resolve(ctx, expected.OrganizationID, expected.ConnectionID, expected.Reference, &expected)
+}
+
+func (s *Store) resolve(ctx context.Context, org, id, reference string, directory *credential.Metadata) (credential.Secret, error) {
 	if s == nil || s.protection == nil || ctx == nil || ctx.Err() != nil || !credential.ValidID(org) || !credential.ValidID(id) {
 		return credential.Secret{}, credential.ErrUnavailable
 	}
@@ -131,7 +144,9 @@ func (s *Store) Resolve(ctx context.Context, org, id, reference string) (credent
 		return credential.Secret{}, credential.ErrNotFound
 	}
 	m := metadata(r)
-	if reference == "" || reference != m.Reference || !r.Enabled || !m.KeyPresent {
+	if directory == nil && m.Channel == credential.EnterpriseBailianCatalog ||
+		directory != nil && (!m.EnterpriseBailianCatalogAccount() || m != *directory) ||
+		reference == "" || reference != m.Reference || !r.Enabled || !m.KeyPresent {
 		return credential.Secret{}, credential.ErrChanged
 	}
 	plain, e := s.protection.cipher.Open(r.ProtectionKeyID, r.SecretCiphertext, associatedData(m))

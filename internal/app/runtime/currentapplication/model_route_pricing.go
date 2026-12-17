@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
@@ -19,6 +20,7 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
+	EnterpriseBailianCatalogOrganization  string                                           `json:"enterpriseBailianCatalogOrganization,omitempty"`
 	StoreRouteChoiceApprovalTarget        *d.BailianStoreRouteChoiceApproval               `json:"storeRouteChoiceApprovalTarget,omitempty"`
 	PlatformMaintainerOrganization        string                                           `json:"platformMaintainerOrganization,omitempty"`
 	Writer                                *DatabaseConfig                                  `json:"writer,omitempty"`
@@ -65,10 +67,20 @@ func (m *ModelRoutePricingConfig) writerConnections(target DatabaseConfig) int {
 	return required
 }
 
+func (c *Config) enterpriseBailianCatalogOwner() string {
+	if c == nil || c.ModelRoutePricing == nil {
+		return ""
+	}
+	return c.ModelRoutePricing.EnterpriseBailianCatalogOrganization
+}
+
 func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	m := c.ModelRoutePricing
 	if m == nil {
 		return nil, nil
+	}
+	if org := c.enterpriseBailianCatalogOwner(); org != "" && (!credential.ValidID(org) || org == credential.PlatformOwner || !c.channelManagementEnabled() || c.ProductAgent == nil || c.validateChannelSecretReader() != nil) {
+		return nil, errors.New("enterprise Bailian catalog requires one dedicated enterprise and existing bounded credential roles")
 	}
 	if target := m.StoreRouteChoiceApprovalTarget; target != nil {
 		w := c.AIWorkbench

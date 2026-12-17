@@ -146,7 +146,7 @@ func TestModelRoutePricingDescriptorsKeepLiveAuthorizationAndBounds(t *testing.T
 		require.Equal(t, httproute.AuthPolicyCurrentIdentity, r.AuthPolicy)
 		require.Equal(t, httproute.OrganizationAccessPolicyLiveWrite, r.OrganizationAccessPolicy)
 		permission := authz.PermissionWorkbenchAgentConfigure
-		if r.Path == modelRouteBase+"/connections/:id/model-query" || r.Path == modelRouteBase+"/managed-channels/:id/configuration-check" || r.Path == modelRouteBase+"/managed-channels/:id/model-directory" {
+		if r.Path == modelRouteBase+"/connections/:id/model-query" || r.Path == modelRouteBase+"/managed-channels/:id/configuration-check" || r.Path == modelRouteBase+"/managed-channels/:id/model-directory" || r.Path == modelRouteBase+"/managed-channels/:id/bailian-model-directory" {
 			permission = authz.PermissionWorkbenchConnectionTest
 		} else if strings.Contains(r.Path, "/connections") {
 			permission = authz.PermissionWorkbenchCredentialsManage
