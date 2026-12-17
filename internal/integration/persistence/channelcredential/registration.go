@@ -91,6 +91,15 @@ func EnableBailianResponsesRegistration(ctx context.Context, db *gorm.DB) (bool,
 	return enableRegistrationTemplates(ctx, db, templateBailianResponses)
 }
 
+func EnableEnterpriseBailianCatalogRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
+	return enableRegistrationTemplates(ctx, db, templateEnterpriseBailianCatalog)
+}
+
+func EnterpriseBailianCatalogRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templateEnterpriseBailianCatalog != 0
+}
+
 const (
 	templateGRSaiImage = 1 << iota
 	templateToAPIsImage
@@ -98,6 +107,7 @@ const (
 	templateOpenAIResponses
 	templateBailianResponses
 	templatePlatformGRSaiImage
+	templateEnterpriseBailianCatalog
 )
 
 func registrationTemplateList(mask int) string {
@@ -120,6 +130,9 @@ func registrationTemplateList(mask int) string {
 	if mask&templatePlatformGRSaiImage != 0 {
 		templates = append(templates, "'"+credential.PlatformGRSaiImageTemplate+"'")
 	}
+	if mask&templateEnterpriseBailianCatalog != 0 {
+		templates = append(templates, "'"+credential.EnterpriseBailianCatalog+"'")
+	}
 	return strings.Join(templates, ",")
 }
 
@@ -128,7 +141,7 @@ func installedRegistrationTemplates(ctx context.Context, db *gorm.DB) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	for mask := 0; mask < templatePlatformGRSaiImage<<1; mask++ {
+	for mask := 0; mask < templateEnterpriseBailianCatalog<<1; mask++ {
 		if mask&templateToAPIsImage != 0 && mask&templateGRSaiImage == 0 {
 			continue
 		}

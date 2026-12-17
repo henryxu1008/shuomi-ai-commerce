@@ -52,13 +52,25 @@ for(const mode of ["normal","lost","offline"])test("ordinary reply with a tempor
  const recover=page.getByRole("button",{name:"核对原消息",exact:true});
  await expect(recover).toBeEnabled();
  await page.reload();
- await recover.click();
+ const recoveryActions=page.getByRole("group",{name:"原请求操作"});
+ const retry=recoveryActions.getByRole("button",{name:"重新提交原消息",exact:true});
+ await expect(recover).toBeEnabled();
+ await expect(retry).toHaveCount(0);
+ expect(posts).toBe(1);expect(reads).toBe(0);
+ await recoveryActions.evaluate(group=>{group.setAttribute("tabindex","-1");(group as HTMLElement).focus()});
+ await page.keyboard.press("Tab");
+ await expect(recoveryActions.getByRole("button",{name:"核对原消息",exact:true})).toBeFocused();
+ await page.keyboard.press("Enter");
  if(mode==="offline"){
- const retry=page.getByRole("button",{name:"重新提交原消息",exact:true});
- await expect(retry).toBeEnabled();
- expect(posts).toBe(1);expect(reads).toBe(1);
- await expect(input).toHaveValue("hello");
- await retry.click();
+  await expect(retry).toBeEnabled();
+  expect(posts).toBe(1);expect(reads).toBe(1);
+  await expect(input).toHaveValue("hello");
+  await recover.focus();
+  await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
+ } else {
+  await expect(retry).toHaveCount(0);
  }
  }
  await expect(page.getByText("Hello there!",{exact:true})).toBeVisible();
