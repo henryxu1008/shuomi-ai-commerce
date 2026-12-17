@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectError } from "@/lib/api/project-center";
 import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { ChatPage } from "./chat-page";
+import { chatStoreChoiceKey } from "./chat-store-picker";
 import { titleProposalFixture } from "@/test/product-title-review-fixture";
 import { contentProposalFixture } from "@/test/product-content-review-fixture";
 import ChatLanding from "@/app/workbench/ai/chat/page";
@@ -1341,6 +1342,79 @@ it("keeps planning available but disables execution when this actor lacks the cu
   expect(screen.getByText(/需要当前企业的执行权限/)).toBeVisible();
   expect(screen.getByRole("button", { name: "发送消息" })).toBeVisible();
   expect(fixture.request).toHaveBeenCalledTimes(1);
+});
+
+it("opens read-only shop title receipts from a separate Chat, re-reads the selected task and drops late replies",async()=>{
+  fixture.context.roles=["listingkit_viewer"];
+  fixture.context.permissions=["workbench.chat.read","workbench.store.read","workbench.task.read","workbench.collection.read"];
+  fixture.context.effectiveOrganization.capabilities["workbench.chat.use"]=false;
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  const owned={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+  const item={taskId:operationId,createdAt:conversation.CreatedAt,status:"not_started"};
+  let finish!:(x:unknown)=>void;
+  let details=0;
+  fixture.connection.mockResolvedValue({platform:"shopify",connectionStatus:"connected",version:3,observedAt:"2026-11-14T00:00:00Z"});
+  fixture.request.mockImplementation(async ({route})=>{
+    switch(route){
+      case "conversation-read":return {conversation:owned,messages:[],proposals:[],before:"",shopTitleReceiptsAvailable:true};
+      case "scope-options":return {options:[{scope:{version:"workbench-scope-v1",kind:"store",storeId:operationId},
+        storeName:"北岸店",confirmation:scopeConfirmation}],next:"",incomplete:false};
+      case "shop-title-receipts":return {receipts:[
+        item,{...item,taskId:conversationId,status:"unknown"},
+        {...item,taskId:"ab5256b8-8f25-46bc-b2ee-266691ce8304",status:"not_reviewable"},
+      ]};
+      case "shop-title-receipt":
+        if(++details===1)return {receipt:{...item,status:"applied"}};
+        if(details===2)throw new AIWorkbenchError("NOT_FOUND");
+        return new Promise(resolve=>{finish=resolve});
+      default:throw new AIWorkbenchError("FORBIDDEN");
+    }
+  });
+  const view=render(tree());
+  const click=async(name:string|RegExp)=>fireEvent.click(await screen.findByRole("button",{name}));
+  await click("选择店铺");await click("北岸店");await click("确认关联");
+  expect(fixture.request.mock.calls.some(([v])=>v.route==="shop-title-receipts")).toBe(false);
+  await click("本店标题任务");
+  expect(await screen.findByText("结果待确认")).toBeVisible();
+  expect(screen.getByText("尚未开始")).toBeVisible();
+  expect(screen.getByText("没有可审核的结果")).toBeVisible();
+  await click(/尚未开始/);
+  expect(await screen.findByText("已采用")).toBeVisible();
+  expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({method:"GET",route:"shop-title-receipt",expectedMember:"member-a",
+    path:"chat/conversations/"+conversationId+"/title-receipts/"+operationId+"?storeId="+operationId+"&scopeConfirmation="+scopeConfirmation+"&connectionVersion=3"}));
+  for(const name of ["重新生成","继续执行","采用","继续任务","发送消息"])expect(screen.queryByRole("button",{name})).toBeNull();
+  await click("刷新回执");
+  expect(await screen.findByText("这条记录已不可查看。")).toBeVisible();
+  expect(screen.queryByText("已采用")).toBeNull();
+  await click("返回列表");await click(/尚未开始/);
+  await waitFor(()=>expect(details).toBe(3));
+  const signal=fixture.request.mock.calls.filter(([v])=>v.route==="shop-title-receipt").at(-1)?.[0].signal;
+  fixture.context.effectiveMemberId="member-new";
+  view.rerender(tree());
+  await act(async()=>finish({receipt:{...item,status:"accepted"}}));
+  expect(signal.aborted).toBe(true);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("已通过审核")).toBeNull();
+  expect(fixture.request.mock.calls.filter(([v])=>v.method!=="GET")).toEqual([]);
+});
+
+it.each(["off","other-store-type","no-task-access","archived","trial"])("does not offer shop title receipts for %s",async(reason)=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  if(reason==="no-task-access")fixture.context.permissions=fixture.context.permissions.filter(p=>p!=="workbench.task.read");
+  const owned={...conversation,Title:"本店标题资格",Archived:reason==="archived",businessScope:{version:"workbench-scope-v1",kind:"general",trialQuoteOnly:reason==="trial"}};
+  sessionStorage.setItem(chatStoreChoiceKey({userId:"user-a",organizationId:"org-a"},"conversation:"+conversationId),
+    JSON.stringify({kind:"store",storeId:operationId,scopeConfirmation,connectionVersion:3}));
+  fixture.connection.mockResolvedValue({platform:reason==="other-store-type"?"temu":"shopify",connectionStatus:"connected",version:3,observedAt:"2026-11-14T00:00:00Z"});
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="conversation-read")return {conversation:owned,messages:[],proposals:[],before:"",shopTitleReceiptsAvailable:reason==="off"?undefined:true};
+    if(route==="scope-options")return {options:[{scope:{version:"workbench-scope-v1",kind:"store",storeId:operationId},storeName:"北岸店",confirmation:scopeConfirmation}],next:"",incomplete:false};
+    throw new AIWorkbenchError("FORBIDDEN");
+  });
+  render(tree());
+  if(reason!=="archived"&&reason!=="trial")await screen.findByRole("button",{name:"北岸店"});
+  else await screen.findByText(owned.Title);
+  expect(screen.queryByRole("button",{name:"本店标题任务"})).toBeNull();
+  expect(fixture.request.mock.calls.some(([v])=>v.route.startsWith("shop-title-receipt"))).toBe(false);
 });
 
 it("shows chat history without mutation controls when the current organization lacks chat use", async () => {

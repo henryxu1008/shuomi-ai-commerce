@@ -625,6 +625,13 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"POST", workbenchTaskBase + "/:task_id/restore-copy", authz.PermissionWorkbenchAgentUse, "task-restore-copy", 30 * time.Second},
 		{"POST", workbenchTaskBase + "/:task_id/review", authz.PermissionWorkbenchAgentUse, "task-review", 2 * time.Minute},
 	}
+	if a != nil && a.shopTitleReceipts {
+		path := workbenchChatBase + "/:conversation_id/title-receipts"
+		specs = append(specs,
+			routeSpec{"GET", path, authz.PermissionWorkbenchTaskRead, "shop-title-receipts", 8 * time.Second},
+			routeSpec{"GET", path + "/:task_id", authz.PermissionWorkbenchTaskRead, "shop-title-receipt", 8 * time.Second},
+		)
+	}
 	routes := make([]httproute.Descriptor, 0, len(specs))
 	for _, spec := range specs {
 		spec := spec
@@ -644,6 +651,9 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 				}
 				ctx, scope, err := bind(c, spec.permission)
 				if err != nil {
+					if (spec.action == "shop-title-receipts" || spec.action == "shop-title-receipt") && errors.Is(err, review.ErrForbidden) {
+						err = aiworkbench.ErrNotFound
+					}
 					writeAIWorkbenchError(c, err)
 					return
 				}
@@ -723,6 +733,8 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.postExplicitStoreOverview(c, ctx, scope)
 				case "confirm":
 					a.confirmProposal(c, ctx, scope)
+				case "shop-title-receipts", "shop-title-receipt":
+					a.readShopTitleReceipts(c, ctx, scope)
 				case "list-tasks":
 					a.listTasks(c, ctx, scope)
 				case "task-cockpit-metrics":
