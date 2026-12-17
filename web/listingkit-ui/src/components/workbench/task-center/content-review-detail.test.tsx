@@ -174,14 +174,14 @@ it("edits only frozen copy targets and rejects out-of-scope review history",()=>
   expect(decide).toHaveBeenCalledWith("edit",undefined,[{field:"title",value:"Edited title"},points(["Old first","Keep","Edited third"])]);
 });
 
-it.each(["pending", "accepted"])("never offers adoption of a %s pair with an unchanged description", state => {
+it.each([["pending", "Two  compartments"], ["accepted", "Two  compartments"], ["pending", "<p><strong>Two compartments</strong></p>"]])("never offers adoption of a %s pair with unchanged description: %s", (state, repeated) => {
   const f = contentProposalFixture();
   const selection = {targetLanguage:"en-US", description:true, sellingPoints:true};
   const proposal = parseProductTitleProposal({...f, state,
     execution:{...f.execution, ContentSelection:selection,binding:{...f.execution.binding,ContextKind:"own_product"}},
     content:{...f.content,selection,
       before:[{field:"description",value:"Two compartments"},{field:"selling_points",value:"[]"}],
-      after:[{field:"description",value:"Two  compartments"},{field:"selling_points",value:'["Raised edges","Ink or Sand","Two compartments"]'}]}
+      after:[{field:"description",value:repeated},{field:"selling_points",value:'["Raised edges","Ink or Sand","Two compartments"]'}]}
   })!;
   const decide=vi.fn(),apply=vi.fn();
   render(<><TitleReviewDetail proposal={proposal}/><TitleReviewControls proposal={proposal} permissions={["listingkit.admin.write"]} roles={[]} userId="owner" pending={false} decide={decide} apply={apply}/></>);

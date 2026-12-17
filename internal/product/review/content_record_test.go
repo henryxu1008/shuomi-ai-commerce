@@ -191,7 +191,8 @@ func TestContentNativeAdoptionRejectsDiagnosticsEvenWhenFieldValidationPassed(t 
 }
 
 func TestOwnDescriptionAndPointsMustChangeDescriptionBeforeAdoption(t *testing.T) {
-	for _, repeated := range []string{"Two compartments", "Two  compartments", "Two\ncompartments"} {
+	const markup = "<p><strong>Two compartments</strong></p>"
+	for _, repeated := range []string{"Two compartments", "Two  compartments", "Two\ncompartments", markup} {
 		r := contentRecordFixture(t)
 		sel := reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true, SellingPoints: true, SellingPointsCount: 3}
 		r.Execution.Binding.ContextKind = "own_product"
@@ -206,7 +207,7 @@ func TestOwnDescriptionAndPointsMustChangeDescriptionBeforeAdoption(t *testing.T
 		require.ErrorIs(t, r.Decide("owner", DecisionInput{Action: "accept", ExpectedRevision: 1}), ErrInvalid)
 		require.Equal(t, "pending", r.State)
 		// A previously accepted draft cannot silently strip source formatting on apply.
-		base := catalog.PublishedSnapshot{Snapshot: catalog.ProductSnapshot{Title: "Ink tray", Description: "<p><strong>Two compartments</strong></p>", DescriptionFormat: "html-v1"}}
+		base := catalog.PublishedSnapshot{Snapshot: catalog.ProductSnapshot{Title: "Ink tray", Description: markup, DescriptionFormat: "html-v1"}}
 		before := base.Snapshot
 		accepted := r
 		accepted.State = "accepted"

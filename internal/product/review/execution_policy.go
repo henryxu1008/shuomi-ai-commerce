@@ -252,7 +252,7 @@ func publishReview(ctx context.Context, tx Tx, r *Record, scope Scope, base cata
 	}
 	if r.Policy == reviewproposal.ContentPolicyVersion {
 		// Also covers suggestions accepted before the rewrite check was added.
-		if r.needsDescriptionRewrite() {
+		if r.needsDescriptionRewrite(base.Snapshot.Description) {
 			return ErrInvalid
 		}
 		snapshot, err = applyContentPatch(base.Snapshot, r.Content.Selection, contentChanges(r.Content.After))

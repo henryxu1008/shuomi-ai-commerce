@@ -4302,12 +4302,15 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
 
 const exactDescriptionAndPoints = "保留这件商品的原标题，只根据已保存的商品资料补一份简短的英文商品描述和 3 条英文卖点。只生成待审核草稿，不采用、不发布，也不要修改其他字段。";
 
-async function chooseOwnDescriptionAndPoints(purposes = ["product.content.combined"]) {
+async function chooseOwnDescriptionAndPoints(purposes = ["product.content.combined"], mode: {trial?:boolean; verification?:boolean} = {}) {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
   const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
   fixture.request.mockImplementation(async ({route}) => {
-    if (route === "conversation-read") return {conversation: scoped, before: "", directProductContentPurposes: purposes, messages: [], proposals: []};
+    if (route === "conversation-read") return {
+      conversation: {...scoped,businessScope:{...scoped.businessScope,trialQuoteOnly:mode.trial}},
+      contentVerificationConfirmationOnly:mode.verification, before: "", directProductContentPurposes: [...purposes], messages: [], proposals: []
+    };
     if (route === "subject-read") return {subject, productKey: "product"};
     if (route === "message") return {state: "COMPLETE", userMessageId: operationId, sourceSequence: 1};
     throw new AIWorkbenchError("INVALID_REQUEST");
@@ -4384,4 +4387,51 @@ it("does not infer a combined route from two separately eligible purposes", asyn
   expect(screen.queryByRole("button", {name:/填入.*条卖点/})).not.toBeInTheDocument();
   expect(screen.queryByLabelText(/卖点条数/)).not.toBeInTheDocument();
   expect(await send()).not.toHaveProperty("requestedSellingPointsCount");
+});
+
+it.each(["purpose", "trial", "verification"])("keeps the draft but requires a new choice after a refocus loses and later regains combined eligibility: %s", async reason => {
+  const purposes = ["product.content.combined"];
+  const mode: {trial?:boolean; verification?:boolean} = {};
+  const {quantity, send} = await chooseOwnDescriptionAndPoints(purposes,mode);
+  const fill = () => screen.findByRole("button", {name:"填入 3 条卖点"});
+  fireEvent.click(await fill());
+  expect(quantity()).toHaveValue("3");
+  const focus = async () => {
+    const count = () => fixture.request.mock.calls.filter(([request]) => request.route === "conversation-read").length;
+    const was = count();
+    await act(async () => {
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(count()).toBeGreaterThan(was));
+  };
+  if (reason === "purpose") purposes.splice(0,1,"product.content.description");
+  else if (reason === "trial") mode.trial=true;
+  else mode.verification=true;
+  await focus();
+  const submit = () => screen.getByRole("button", {name:"发送消息"});
+  if (reason === "trial") {
+    // A quote-only conversation hides the entire composer.
+    await waitFor(() => expect(screen.queryByLabelText("需求")).toBeNull());
+    expect(screen.queryByRole("button", {name:"发送消息"})).toBeNull();
+  } else {
+    await screen.findByText(/请重新确认卖点条数/);
+    expect(screen.getByLabelText("需求")).toHaveValue(exactDescriptionAndPoints);
+    if (reason === "purpose") expect(screen.queryByLabelText(/卖点条数/)).toBeNull();
+    expect(submit()).toBeDisabled();
+    fireEvent.click(submit());
+  }
+  expect(screen.queryByRole("button",{name:"填入 3 条卖点"})).toBeNull();
+  purposes.splice(0,1,"product.content.combined");
+  delete mode.trial; delete mode.verification;
+  await focus();
+  const reselect = await fill();
+  expect(screen.getByLabelText("需求")).toHaveValue(exactDescriptionAndPoints);
+  expect(screen.getByText(/请重新确认卖点条数/)).toBeVisible();
+  expect(quantity()).toHaveValue("");
+  expect(submit()).toBeDisabled();
+  fireEvent.click(submit());
+  expect(fixture.request.mock.calls.some(([request]) => request.route === "message")).toBe(false);
+  fireEvent.click(reselect);
+  expect(await send()).toMatchObject({requestedSellingPointsCount:3});
 });

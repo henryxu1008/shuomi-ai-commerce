@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { editedContentValuesSchema, type ContentValue, type ProductContentProposal } from "@/lib/api/product-title-review";
+import { descriptionPlainText } from "@/lib/contracts/product-description";
 import { contentSelectionLabel,type CopyTargets } from "@/lib/contracts/content-selection";
 import styles from "./title-review.module.css";
 
@@ -74,7 +75,8 @@ export function needsDescriptionRewrite(p: ProductContentProposal) {
     !selection.description || !selection.sellingPoints || selection.title || selection.seoKeywords) return false;
   // The Review contract keeps both rows in field order, starting with description.
   const words = (text: string) => text.split(/\p{White_Space}+/u).filter(Boolean).join(" ");
-  return words(before[0].value) === words(after[0].value);
+  const source = words(before[0].value), suggestion = after[0].value;
+  return source === words(suggestion) || /[<&]/u.test(suggestion) && source === words(descriptionPlainText(suggestion, "html-v1"));
 }
 
 export function ContentComparison({ proposal: p }: { proposal: ProductContentProposal }) {

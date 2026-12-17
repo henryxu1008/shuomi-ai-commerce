@@ -15,5 +15,10 @@ export function pointCountHint(text: string): string | undefined {
   if (!pair || !Number.isSafeInteger(Number(pair[1]))) return;
   const lead = request.slice(0, pair.index);
   if (/[不无非别勿未否除再增追加或约条另各每多减二两三四五六七八九十]|额外|补充|之外|原有|分别|如下/u.test(lead)) return;
+  // An explicit generation verb or a bare field list, not a request to keep,
+  // cancel, or remove the pair. "保留原标题，…补一份英文描述" is still clear.
+  const action = lead.trim().replace(/(?:一份)?(?:简短的?)?(?:英文)?(?:商品|产品)?$/u, "");
+  if (action && !/(?:写|生成|补|输出|整理|拟)$/u.test(action)) return;
+  if (/取消|撤销|删掉|删除/u.test(lead)) return;
   return pair[1];
 }

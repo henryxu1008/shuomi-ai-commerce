@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/description"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 )
 
@@ -198,7 +199,7 @@ func originalContentValues(r Record) ([]ContentValue, error) {
 // Before contains the buyer-visible plain text, including for rich descriptions.
 // Guard new decisions and writes, not replay: old receipts must continue to
 // reproduce the exact snapshot that was originally published.
-func (r *Record) needsDescriptionRewrite() bool {
+func (r *Record) needsDescriptionRewrite(rawSource string) bool {
 	if r.Execution == nil || r.Execution.Binding.ContextKind != "own_product" || r.Content == nil {
 		return false
 	}
@@ -208,7 +209,13 @@ func (r *Record) needsDescriptionRewrite() bool {
 	}
 	// Validated content rows follow the frozen selection order: description, points.
 	before, after := r.Content.Before[0].Value, r.Content.After[0].Value
-	return strings.Join(strings.Fields(before), " ") == strings.Join(strings.Fields(after), " ")
+	words := func(value string) string { return strings.Join(strings.Fields(value), " ") }
+	if words(before) == words(after) || rawSource != "" && words(rawSource) == words(after) {
+		return true
+	}
+	// A model can echo the original HTML rather than its visible text. Review
+	// only carries the latter; never render or store markup to compare it.
+	return strings.ContainsAny(after, "<&") && words(description.PlainText(after, description.HTML)) == words(before)
 }
 
 func (r *Record) decideContent(actor string, d DecisionInput) error {
@@ -221,7 +228,7 @@ func (r *Record) decideContent(actor string, d DecisionInput) error {
 	if (d.Action != "edit" && d.Action != "accept" && d.Action != "reject") || d.Title != "" || d.Action != "edit" && len(d.Content) != 0 {
 		return ErrInvalid
 	}
-	if d.Action == "accept" && r.needsDescriptionRewrite() {
+	if d.Action == "accept" && r.needsDescriptionRewrite("") {
 		return ErrInvalid
 	}
 	p := r.Content.clone()
