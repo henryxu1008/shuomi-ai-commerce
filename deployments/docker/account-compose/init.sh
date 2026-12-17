@@ -37,6 +37,7 @@ issue36_helper=/usr/local/lib/account-compose/issue36-trial-init.sh
 issue36_trial_runtime_secret=/secrets/issue36-trial-runtime
 manifest="$runtime/current-application.json"
 init_complete="$state/.init-complete"
+init_started="$state/.init-started"
 # Only a genuinely absent first-run manifest is acceptable. A retained init,
 # a dangling link, or an unreadable/existing invalid manifest is not fresh.
 if [ -L "$init_complete" ] || { [ -e "$init_complete" ] && [ ! -f "$init_complete" ]; }; then
@@ -48,6 +49,10 @@ if [ -L "$manifest" ] || [ -e "$manifest" ] || [ -f "$init_complete" ]; then
   if [ -L "$manifest" ] || [ ! -f "$manifest" ] || [ ! -s "$manifest" ] || [ ! -r "$manifest" ] ||
      ! jq -es 'length == 1 and (.[0] | type == "object")' "$manifest" >/dev/null; then
     echo 'missing or invalid current application manifest' >&2
+    exit 1
+  fi
+  if [ ! -f "$init_complete" ] && { [ -L "$init_started" ] || [ ! -f "$init_started" ]; }; then
+    echo 'current application manifest does not match the schema initialization volume' >&2
     exit 1
   fi
   case_manifest=present

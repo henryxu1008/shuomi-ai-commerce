@@ -254,6 +254,7 @@ test('#36 init opt-in fails closed and retained rehearsals do not reseed', () =>
       'if ! command -v jq >/dev/null; then jq() { node ./gate-jq.cjs "$@"; }; fi',
       guard,
       'if [ -f "$state/.init-complete" ] || [ -z "$ACCOUNT_ISSUE36_LOCAL_TRIAL" ]; then initialize_issue36_trial; fi',
+      source.split('\n').find(line => line.includes('local initialization is incomplete')),
       'echo admitted',
     ].join('\n'));
     const run = (trial,topology='missing',other={}) => {
@@ -276,6 +277,7 @@ test('#36 init opt-in fails closed and retained rehearsals do not reseed', () =>
     };
     const ordinary=run(''); assert.equal(ordinary.status,0,ordinary.error?.message??ordinary.stderr); assert.match(ordinary.stdout,/admitted/);
     denied(run('','malformed'),/missing or invalid current application manifest/);
+    denied(run('','ordinary'),/does not match the schema initialization volume/);
     writeFileSync(path.join(dir,'state','.init-complete'),'');
     assert.match(run('','ordinary').stdout,/admitted/);
     denied(run(''),/missing or invalid current application manifest/);
@@ -290,11 +292,15 @@ test('#36 init opt-in fails closed and retained rehearsals do not reseed', () =>
     denied(run('ISOLATED_TRIAL_ONLY'),/runtime role credential unavailable/);
     writeFileSync(path.join(dir,'trial-secret','password'),'synthetic');
     for(const mode of ['ACCOUNT_PUBLIC_TRIAL','ACCOUNT_IMAGE_AGENT_TRIAL','ACCOUNT_DATA_SERVICES_ENABLED']){
-      denied(run('ISOLATED_TRIAL_ONLY','ordinary',{[mode]:'1'}),/without other trial profiles/);
+      denied(run('ISOLATED_TRIAL_ONLY','missing',{[mode]:'1'}),/without other trial profiles/);
     }
     assert.match(run('ISOLATED_TRIAL_ONLY').stdout,/admitted/);
     denied(run('ISOLATED_TRIAL_ONLY','malformed'),/missing or invalid current application manifest/);
-    denied(run('ISOLATED_TRIAL_ONLY','trial'),/requires a new empty project/);
+    denied(run('ISOLATED_TRIAL_ONLY','ordinary'),/does not match the schema initialization volume/);
+    denied(run('ISOLATED_TRIAL_ONLY','trial'),/does not match the schema initialization volume/);
+    writeFileSync(path.join(dir,'state','.init-started'),'');
+    denied(run('ISOLATED_TRIAL_ONLY','ordinary'),/local initialization is incomplete/);
+    rmSync(path.join(dir,'state','.init-started'));
     writeFileSync(path.join(dir,'state','.init-complete'),'');
     denied(run('ISOLATED_TRIAL_ONLY'),/missing or invalid current application manifest/);
     denied(run('ISOLATED_TRIAL_ONLY','ordinary'),/trial topology changed/);
