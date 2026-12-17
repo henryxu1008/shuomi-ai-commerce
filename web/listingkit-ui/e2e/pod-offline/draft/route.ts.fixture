@@ -1,0 +1,53 @@
+import {existsSync} from "node:fs";
+import {randomUUID} from "node:crypto";
+import {cookies} from "next/headers";
+import {z} from "zod";
+import {hasEmptyBody} from "@/lib/server/members-proxy";
+import {hasTrustedSameOriginWrite} from "@/lib/server/same-origin-write";
+import {readBoundedStrictJSON} from "@/lib/api/strict-json-response";
+import {audience,cookieName,equal,identity,mac,previewConfig,previewSession,sha} from "@/lib/server/pod-offline-preview-session";
+export const runtime="nodejs";
+const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
+const message=z.object({identity,status:z.enum(["READY","CONFIRMED","UNKNOWN","LOCKED"]),draftId:z.string().regex(/^gid:\/\/shopify\/Product\/[1-9]\d{0,19}$/).optional(),intent:z.string().regex(/^\d{10}\.[a-f0-9]{64}$/).optional(),title:z.string().min(1).max(255).optional(),version:z.number().int().min(1).optional(),effectMarker:z.string().regex(/^[0-9a-f]{64}$/).optional()}).strict();
+const command=z.object({intent:z.string().regex(/^\d{10}\.[a-f0-9]{64}$/)}).strict();
+const deny=(status=404)=>Response.json({status:"LOCKED"},{status,headers});
+async function handle(r:Request,{params}:{params:Promise<{action:string}>}){
+ const c=previewConfig();if(!c)return deny();
+ const jar=await cookies();
+ if(jar.getAll(cookieName).length!==1||!previewSession(jar.get(cookieName)?.value,c))return deny();
+ const {action}=await params;
+ const url=new URL(r.url);
+ if(r.headers.get("host")!==c.browser.host||url.search||url.pathname!=="/api/workbench/pod-offline-preview/"+action||
+    !(r.method==="GET"&&action==="receipt"||r.method==="POST"&&["preview","confirm"].includes(action))||
+    r.headers.has("authorization")||r.headers.has("content-encoding")||
+    (r.method==="POST"&&!hasTrustedSameOriginWrite(r)))return deny();
+ const nonce=randomUUID(),time=String(Math.floor(Date.now()/1000)),path="/"+action;
+ const signal=AbortSignal.timeout(18000);
+ let body="";
+ try{
+  if(action==="confirm"){
+   const input=command.safeParse(await readBoundedStrictJSON(new Response(r.body,{headers:{"Content-Type":r.headers.get("Content-Type")??""}}),200,signal));
+   if(!input.success)return deny(400);
+   body=JSON.stringify(input.data);
+   const fault=process.env.POD_PREVIEW_CONFIRM_FAULT_FILE;
+   if(fault&&existsSync(fault))return deny(502);
+  }else if(!(await hasEmptyBody(r,signal)))return deny(400);
+  const reply=await fetch(new URL(path,c.broker),{method:r.method,headers:{
+   "X-POD-Audience":audience,"X-POD-Time":time,"X-POD-Nonce":nonce,
+   "X-POD-Signature":mac(c.brokerKey,audience,r.method,path,time,nonce,sha(body),c.scopeHash),
+   ...(body?{"Content-Type":"application/json"}:{})},body:body||undefined,signal,cache:"no-store",redirect:"error"});
+  const length=Number(reply.headers.get("content-length"));
+  if(!reply.ok||!reply.body||!Number.isInteger(length)||length>2048||length<2)return deny(502);
+  const raw=await reply.text();
+  if(raw.length>2048||!equal(reply.headers.get("X-POD-Response-Signature")??"",mac(c.brokerKey,"response",audience,nonce,sha(raw))))return deny(502);
+  const data=message.parse(JSON.parse(raw));
+  if(JSON.stringify(data.identity)!==JSON.stringify(c.expected)||
+     (data.status==="CONFIRMED")!==!!data.draftId||
+     (action==="preview"&&data.status==="READY")!==!!data.intent||
+     (data.status!=="LOCKED"&&(!data.title||!data.version||!data.effectMarker)))return deny(502);
+  const {identity:_,...safe}=data;
+  return Response.json(safe,{headers});
+ }catch{return deny(502)}
+}
+export const GET=handle;
+export const POST=handle;

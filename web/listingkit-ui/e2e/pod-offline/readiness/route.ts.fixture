@@ -1,0 +1,47 @@
+import {randomUUID} from "node:crypto";
+import {cookies} from "next/headers";
+import {z} from "zod";
+import {audience,cookieName,equal,identity,mac,previewConfig,previewSession,sha} from "@/lib/server/pod-readiness-session";
+export const runtime="nodejs";
+const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
+const publicReceipt=z.object({
+ identity,
+ status:z.enum(["READ_CHECKS_PASSED","AUTHORITY_DENIED","AUTHORITY_EXPIRED","BINDING_MISSING","BINDING_UNVERIFIED","CREDENTIAL_UNVERIFIED","CREDENTIAL_EXPIRED","CREDENTIAL_NOT_READ_ONLY","INSTALLATION_UNVERIFIED","INSTALLATION_SCOPE_NOT_READ_ONLY","DEFINITION_NOT_FOUND","DEFINITION_UNVERIFIED"]),
+ installation:z.enum(["NOT_CHECKED","READ_ONLY","NOT_READ_ONLY","UNVERIFIED"]),
+ credential:z.enum(["NOT_CHECKED","SYNTHETIC_READ_ONLY","NOT_READ_ONLY","UNVERIFIED","EXPIRED"]),
+}).strict();
+const deny=(status=404)=>Response.json({status:"UNAVAILABLE"},{status,headers});
+export async function GET(r:Request){
+ const c=previewConfig();if(!c)return deny();
+ const jar=await cookies(),token=jar.get(cookieName)?.value;
+ if(jar.getAll(cookieName).length!==1||!previewSession(token,c))return deny();
+ const url=new URL(r.url),origin=r.headers.get("origin");
+ if(r.method!=="GET"||url.pathname!=="/api/workbench/pod-readiness-offline/check"||r.url.endsWith("?")||url.search||
+  r.headers.get("host")!==c.browser.host||r.headers.get("referer")!==c.browser.origin+"/workbench/listing/waiting?mode=pod-readiness-offline"||
+  r.headers.get("sec-fetch-site")!=="same-origin"||origin!==null&&origin!==c.browser.origin||
+  r.headers.has("authorization")||r.headers.has("content-encoding")||
+  [...r.headers.keys()].some(k=>k.startsWith("x-pod-")||k.startsWith("x-expected-")||k.startsWith("x-requested-"))||r.body!==null
+ )return deny();
+ const sid=token!.split(".")[1]!,nonce=randomUUID(),time=String(Math.floor(Date.now()/1000)),path="/shopify-readiness";
+ try{
+  const reply=await fetch(new URL(path,c.broker),{method:"GET",headers:{
+   "X-POD-Audience":audience,"X-POD-Time":time,"X-POD-Nonce":nonce,"X-POD-Session":sid,
+   "X-POD-Signature":mac(c.brokerKey,audience,"GET",path,time,nonce,sid,c.scopeHash)},
+   signal:AbortSignal.timeout(15000),cache:"no-store",redirect:"error"});
+  const length=Number(reply.headers.get("content-length"));
+  if(!reply.ok||!reply.body||!Number.isInteger(length)||length>2048||length<2)return deny(502);
+  const raw=await reply.text();
+  if(raw.length>2048||!equal(reply.headers.get("X-POD-Response-Signature")??"",mac(c.brokerKey,"response",audience,nonce,sid,sha(raw))))return deny(502);
+  const answer=publicReceipt.parse(JSON.parse(raw));
+  if(JSON.stringify(answer.identity)!==JSON.stringify(c.expected)||
+     (answer.status==="READ_CHECKS_PASSED"&&(answer.installation!=="READ_ONLY"||answer.credential!=="SYNTHETIC_READ_ONLY")))return deny(502);
+  const {identity:_,...safe}=answer;
+  return Response.json(safe,{headers});
+ }catch{return deny(502)}
+}
+export const POST=()=>deny(405);
+export const PUT=POST;
+export const PATCH=POST;
+export const DELETE=POST;
+export const HEAD=POST;
+export const OPTIONS=POST;

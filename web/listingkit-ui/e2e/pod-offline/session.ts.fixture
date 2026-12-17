@@ -1,0 +1,40 @@
+import "server-only";
+import {createHash,createHmac,timingSafeEqual} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {z} from "zod";
+
+export const audience="shuomi-pod-offline-browser-v1";
+export const cookieName="pod-offline-preview";
+const uuid=z.string().uuid();
+export const identity=z.object({org:z.string().min(1).max(96),actor:z.string().min(1).max(96),member:z.string().min(1).max(96),target:uuid,shop:uuid}).strict();
+export function sha(x:string){return createHash("sha256").update(x).digest("hex")}
+export function mac(secret:string,...v:string[]){return createHmac("sha256",secret).update(v.join("\n")).digest("hex")}
+export function equal(a:string,b:string){const x=Buffer.from(a);const y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y)}
+function localOrigin(value:string|undefined){
+ if(!value||!/^http:\/\/127\.0\.0\.1:[1-9]\d{1,4}$/.test(value))return null;
+ const u=new URL(value);
+ return u.origin===value?u:null;
+}
+export function previewConfig(){
+ try{
+  if(process.env.POD_PREVIEW_UI!=="isolated"||process.env.NODE_ENV==="production")return null;
+  const browser=localOrigin(process.env.LISTINGKIT_PUBLIC_BASE_URL);
+  const broker=localOrigin(process.env.POD_PREVIEW_GO_ORIGIN);
+  const sessionKey=process.env.POD_PREVIEW_SESSION_KEY??"";
+  const brokerKey=process.env.POD_PREVIEW_BROKER_KEY??"";
+  if(!browser||!broker||browser.origin===broker.origin||!/^[0-9a-f]{64}$/.test(sessionKey)||
+     !/^[0-9a-f]{64}$/.test(brokerKey)||sessionKey===brokerKey)return null;
+  const scope=readFileSync(process.env.POD_PREVIEW_IDENTITY_FILE??"","utf8");
+  if(scope.length>1024)return null;
+  const expected=identity.parse(JSON.parse(scope));
+  return {browser,broker,sessionKey,brokerKey,expected,scopeHash:sha(scope)};
+ }catch{return null}
+}
+export function previewSession(token:string|undefined,c:NonNullable<ReturnType<typeof previewConfig>>){
+ const parts=(token??"").split(".");
+ if(parts.length!==3)return false;
+ const [exp,nonce,sig]=parts;
+ const now=Math.floor(Date.now()/1000);
+ return /^\d{10}$/.test(exp!)&&Number(exp)>=now&&Number(exp)<=now+420&&uuid.safeParse(nonce).success&&
+ equal(sig!,mac(c.sessionKey,"session",audience,exp!,nonce!,c.scopeHash));
+}
