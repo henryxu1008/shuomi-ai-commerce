@@ -1,0 +1,68 @@
+"use client";
+import {useEffect,useRef,useState} from "react";
+import {Button} from "@/components/ui/button";
+import {Card} from "@/components/ui/card";
+import {ListingStagePage} from "@/components/workbench/listing/listing-stage-page";
+
+type Model={status:"READY"|"CONFIRMED"|"UNKNOWN"|"LOCKED",title?:string,version?:number,draftId?:string,intent?:string,effectMarker?:string};
+const locked:Model={status:"LOCKED"};
+const root="/api/workbench/pod-offline-preview/";
+const storageKey=(effect:string)=>"pod-offline-send:"+effect;
+function fresh(effect:string|undefined){
+ if(!effect||!/^[a-f0-9]{64}$/.test(effect))return false;
+ try{return window.localStorage.getItem(storageKey(effect))===null}catch{return false}
+}
+function markBeforeSend(effect:string|undefined){
+ if(!effect||!fresh(effect))return false;
+ try{
+  window.localStorage.setItem(storageKey(effect),"sent");
+  return window.localStorage.getItem(storageKey(effect))==="sent";
+ }catch{return false}
+}
+async function request(action:"receipt"|"preview"|"confirm",intent?:string):Promise<Model>{
+ const r=await fetch(root+action,{method:action==="receipt"?"GET":"POST",cache:"no-store",credentials:"same-origin",
+  ...(intent?{body:JSON.stringify({intent}),headers:{"Content-Type":"application/json"}}:{})});
+ if(!r.ok)return locked;
+ const m:Model=await r.json();
+ if(!["READY","CONFIRMED","UNKNOWN","LOCKED"].includes(m.status))return locked;
+ return m;
+}
+export default function PODOfflinePreview(){
+ const [model,setModel]=useState<Model>(locked);
+ const [maySend,setMaySend]=useState(false);
+ const [busy,busySet]=useState(true);
+ const pending=useRef(false);
+ function show(m:Model) {setModel(m);setMaySend(fresh(m.effectMarker))}
+ useEffect(()=>{let ignore=false;request("receipt").then(v=>{if(!ignore)show(v)},()=>{if(!ignore)show(locked)}).finally(()=>{if(!ignore)busySet(false)});return()=>{ignore=true}},[]);
+ useEffect(()=>{
+  const changed=(event:StorageEvent)=>{
+   if(event.key===null||model.effectMarker&&event.key===storageKey(model.effectMarker))setMaySend(previous=>previous&&fresh(model.effectMarker));
+  };
+  window.addEventListener("storage",changed);
+  return()=>window.removeEventListener("storage",changed);
+ },[model.effectMarker]);
+ async function click(){
+  if(busy||pending.current)return;
+  pending.current=true;busySet(true);
+  try {
+   const action=model.status==="READY"&&maySend&&fresh(model.effectMarker)?(model.intent?"confirm":"preview"):"receipt";
+   if(action==="confirm"){
+    if(!markBeforeSend(model.effectMarker)){setMaySend(false);return}
+    setMaySend(false);
+   }
+   show(await request(action,action==="confirm"?model.intent:undefined));
+  }catch{show(locked)}
+  finally{busySet(false);pending.current=false}
+ }
+ const primary=model.status==="READY"&&maySend?(model.intent?"确认创建一份离线草稿":"核对离线刊登资料"):"只读核对原结果";
+ return <ListingStagePage current="waiting" context={{}} description="按目标店铺核对商品资料与刊登结果">
+  <Card className="space-y-3 p-5" aria-label="POD 离线刊登预览">
+   <h2 className="text-base font-semibold">POD 离线刊登预览</h2>
+   <p>只向隔离替身提交一份草稿。不连接真实店铺，不发布商品。</p>
+   {model.title?<p>{model.title} · 商品版本 {model.version}</p>:null}
+   <p role="status" aria-live="polite">{busy?"正在核对原记录…":model.status==="CONFIRMED"?"离线草稿已核实":model.status==="UNKNOWN"||model.status==="READY"&&!maySend?"结果待核对，不会重新提交":model.status==="READY"?(model.intent?"已核对商品、店铺和私图，可确认一次":"目前没有草稿记录"):"暂不能确认，不会发送"}</p>
+   {model.status==="CONFIRMED"&&model.draftId?<p className="break-all">{model.draftId}</p>:null}
+   <Button type="button" disabled={busy} onClick={()=>void click()}>{primary}</Button>
+  </Card>
+ </ListingStagePage>;
+}

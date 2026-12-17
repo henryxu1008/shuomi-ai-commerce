@@ -85,6 +85,10 @@ func (s *UploadService) uploadShopify(ctx context.Context, scope collection.Scop
 	if !errors.Is(err, submission.ErrExecutionNotFound) && !errors.Is(err, submission.ErrExecutionTargetClaimed) {
 		return UploadResult{}, err
 	}
+	if submission.ShopifySourceRequiresPODWriteAdmission(saved.Source) {
+		// Canonical POD remains read-only until private staging and the old-effect fence are jointly admitted.
+		return UploadResult{}, record.ErrForbidden
+	}
 	if binding != saved.Merchant || !record.PublicationReady(saved) {
 		return UploadResult{}, record.ErrNotReady
 	}
@@ -269,6 +273,9 @@ func (s *UploadService) shopifyDraftFacts(ctx context.Context, scope collection.
 	}
 	var draft shopify.Draft
 	if frozen := saved.Shopify.InitialInventory; frozen != nil {
+		if collection.IsPODShopifyDraftProductKey(saved.Source.Source.ProductKey) {
+			return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, record.ErrForbidden
+		}
 		reader, ok := s.dependencies.ShopifyStores.(record.ShopifyInventoryStore)
 		if !ok || saved.Source.Source.Kind != "own" {
 			return preparation.AuthorizedSource{}, asset.ApprovedAssetInventory{}, record.ErrNotReady

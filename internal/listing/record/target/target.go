@@ -48,6 +48,7 @@ type TargetInput struct {
 	SheinImport       *SheinImport              `json:"sheinImport,omitempty"`
 }
 type TargetRecord struct {
+	PODPrivateMainImage      *PODPrivateMainImage                  `json:"podPrivateMainImage,omitempty"`
 	Shopify                  *shopify.Draft                        `json:"shopify,omitempty"`
 	Amazon                   *AmazonTarget                         `json:"amazon,omitempty"`
 	LocalTrial               *LocalTrial                           `json:"localTrial,omitempty"`
@@ -197,6 +198,7 @@ type TargetRepository interface {
 	SaveTarget(context.Context, TargetPrepared) (TargetReceipt, error)
 }
 type TargetDependencies struct {
+	PODPrivateImage        func(context.Context, collection.Scope, preparation.SourceItem, catalog.PublishedSnapshot) (PODPrivateMainImage, error)
 	ShopifyStores          ShopifyTargetStore
 	Amazon                 AmazonTargetPreparer
 	Sources                TargetSourceSelector
@@ -455,6 +457,36 @@ func (s *TargetService) create(ctx context.Context, scope collection.Scope, key 
 		}
 	}
 	value := TargetRecord{ID: collection.StableID(scope.OrganizationID, scope.ActorID, "supply-record", key), TargetID: RecordIdentity(scope, input), Revision: input.ExpectedRevision + 1, Source: source, EffectiveVersion: product.Version, ApplyReceiptID: input.ApplyReceiptID, ProductHash: collection.Digest(product.Snapshot), InventoryHash: collection.Digest(inventory), RulesHash: prepared.rulesHash, Merchant: prepared.merchant, Input: input, Result: prepared.shein, CreatedAt: time.Now().UTC()}
+	if input.Shopify != nil && collection.IsPODShopifyDraftProductKey(source.Source.ProductKey) {
+		if s.dependencies.PODPrivateImage == nil || input.LocalTrial != nil {
+			return TargetReceipt{}, ErrNotReady
+		}
+		readPrivate := func(ctx context.Context) (PODPrivateMainImage, error) {
+			return s.dependencies.PODPrivateImage(ctx, scope, source, product)
+		}
+		private, e := readPrivate(ctx)
+		if e != nil {
+			return TargetReceipt{}, e
+		}
+		value.Shopify = prepared.shopify
+		value.PODPrivateMainImage = &private
+		if !private.ValidFor(value) || private.ApprovedCurrency != "USD" || private.ApprovedCurrency != input.Shopify.Currency || len(input.Shopify.Prices) != 1 || private.ApprovedPrice == "" || private.ApprovedPrice != input.Shopify.Prices[0] {
+			return TargetReceipt{}, ErrNotReady
+		}
+		previousCheck := completionVersion
+		completionVersion = func(ctx context.Context) error {
+			if previousCheck != nil {
+				if e := previousCheck(ctx); e != nil {
+					return e
+				}
+			}
+			current, e := readPrivate(ctx)
+			if e != nil || current != private {
+				return ErrConflict
+			}
+			return nil
+		}
+	}
 	value.ImageObservations = prepared.images
 	value.LocalTrial = input.LocalTrial
 	value.Shopify = prepared.shopify

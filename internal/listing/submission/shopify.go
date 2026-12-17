@@ -15,6 +15,12 @@ import (
 
 const ShopifyDraftAction = "create_shopify_draft"
 
+// ShopifySourceRequiresPODWriteAdmission classifies an already authorized
+// Listing source. Canonical POD products use Collection's identity contract.
+func ShopifySourceRequiresPODWriteAdmission(source preparation.SourceItem) bool {
+	return source.Source.Kind == "sds_finished" || collection.IsPODShopifyDraftProductKey(source.Source.ProductKey)
+}
+
 // A basic draft may be captured before any Store service period exists.
 // The original Shopify-specific intent and receipt validation still applies.
 func shopifyDraftMayHaveNoServicePeriod(target ExecutionTarget, kind string, channel bool) bool {
@@ -31,12 +37,25 @@ func ShopifyDraftTarget(binding storecenter.ProductMerchantBinding, productKey s
 		SubjectID: "shopify-draft-" + digestExecutionParts(binding.OrganizationID, binding.Shopify.ShopKey, productKey)}, nil
 }
 
+// ShopifyDraftSourceKey returns the existing private metafield value for the
+// exact canonical product in the stable shop. It is not write admission.
+func ShopifyDraftSourceKey(binding storecenter.ProductMerchantBinding, productKey string) (string, error) {
+	if _, err := ShopifyDraftTarget(binding, productKey); err != nil {
+		return "", err
+	}
+	return shopifyDraftSourceKey(binding, productKey), nil
+}
+
+func shopifyDraftSourceKey(binding storecenter.ProductMerchantBinding, productKey string) string {
+	return digestExecutionParts("shopify-draft", binding.OrganizationID, binding.Shopify.ShopKey, productKey)
+}
+
 func ShopifyDraftPayload(saved record.TargetRecord) (shopify.Draft, []byte, error) {
 	if saved.Merchant.Platform != storecenter.PlatformShopify || !record.PublicationReady(saved) {
 		return shopify.Draft{}, nil, ErrExecutionEvidenceRequired
 	}
 	draft := *saved.Shopify
-	draft.SourceKey = digestExecutionParts("shopify-draft", saved.Merchant.OrganizationID, saved.Merchant.Shopify.ShopKey, saved.Source.Source.ProductKey)
+	draft.SourceKey = shopifyDraftSourceKey(saved.Merchant, saved.Source.Source.ProductKey)
 	raw, err := json.Marshal(draft)
 	if err != nil || len(raw) > MaxExecutionPayloadBytes {
 		return shopify.Draft{}, nil, ErrExecutionEvidenceRequired

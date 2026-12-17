@@ -18,6 +18,10 @@ import (
 // ValidPlatformRecord rejects ambiguous payloads at persistence boundaries.
 // The current qualified SHEIN path and the TEMU variant stay explicit.
 func ValidPlatformRecord(value TargetRecord) bool {
+	if value.PODPrivateMainImage != nil && !value.PODPrivateMainImage.ValidFor(value) {
+		return false
+	}
+
 	if value.Input.Shopify != nil || value.Shopify != nil || value.Merchant.Platform == storecenter.PlatformShopify {
 		return validShopifyRecord(value)
 	}
@@ -57,6 +61,9 @@ func ValidPlatformRecord(value TargetRecord) bool {
 }
 
 func PublicationReady(value TargetRecord) bool {
+	if value.Merchant.Platform == storecenter.PlatformShopify && collection.IsPODShopifyDraftProductKey(value.Source.Source.ProductKey) && value.PODPrivateMainImage == nil {
+		return false
+	}
 	if value.LocalTrial != nil || value.Input.LocalTrial != nil {
 		return false
 	}

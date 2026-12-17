@@ -1,0 +1,48 @@
+"use client";
+import {useRef,useState} from "react";
+import {Button} from "@/components/ui/button";
+import {Card} from "@/components/ui/card";
+import {ListingStagePage} from "@/components/workbench/listing/listing-stage-page";
+
+const copy:Record<string,string>={
+ READ_CHECKS_PASSED:"离线只读核验通过",
+ AUTHORITY_DENIED:"未取得当前成员的只读授权",
+ AUTHORITY_EXPIRED:"只读授权已过期",
+ BINDING_MISSING:"未找到指定店铺的绑定",
+ BINDING_UNVERIFIED:"当前店铺绑定与指定范围不符",
+ CREDENTIAL_UNVERIFIED:"未核实合成凭据的权限",
+ CREDENTIAL_EXPIRED:"合成只读凭据已过期",
+ CREDENTIAL_NOT_READ_ONLY:"合成凭据并非仅只读，已停止",
+ INSTALLATION_UNVERIFIED:"未核实指定开发店和应用安装",
+ INSTALLATION_SCOPE_NOT_READ_ONLY:"应用安装权限不是仅只读，已停止",
+ DEFINITION_NOT_FOUND:"未找到专用私有字段",
+ DEFINITION_UNVERIFIED:"专用私有字段的类型或归属不符",
+};
+type Result={status:string;installation?:string;credential?:string};
+export default function PODReadinessCard(){
+ const [result,set]=useState<Result>();
+ const [busy,working]=useState(false);
+ const gate=useRef(false);
+ async function check(){
+  if(gate.current)return;
+  gate.current=true;working(true);set(undefined);
+  try{
+   const response=await fetch("/api/workbench/pod-readiness-offline/check",{method:"GET",cache:"no-store",credentials:"same-origin"});
+   if(!response.ok)throw Error("unavailable");
+   set(await response.json() as Result);
+  }catch{set({status:"UNAVAILABLE"})}
+  finally{gate.current=false;working(false)}
+ }
+ return <ListingStagePage current="waiting" context={{}} description="按目标店铺核对商品刊登前的条件">
+  <Card className="space-y-3 p-5" aria-label="Shopify 离线只读核验">
+   <h2 className="text-base font-semibold">Shopify 离线只读核验</h2>
+   <p>仅使用隔离替身核对指定店铺的安装权限和私有字段。不连接真实店铺，也不创建草稿。</p>
+   <p role="status" aria-live="polite">{busy?"正在核验店铺…":result?(copy[result.status]??"暂时无法完成只读核验"):"尚未核验"}</p>
+   {result?<dl className="space-y-1 text-sm">
+    <div><dt className="inline font-semibold">安装授权：</dt><dd className="inline">{result.installation==="READ_ONLY"?"仅允许读取商品":result.installation==="NOT_READ_ONLY"?"不是仅只读":"未核实"}</dd></div>
+    <div><dt className="inline font-semibold">合成凭据权限：</dt><dd className="inline">{result.credential==="SYNTHETIC_READ_ONLY"?"仅允许读取商品":result.credential==="NOT_READ_ONLY"?"不是仅只读":result.credential==="EXPIRED"?"已过期":"未核实"}</dd></div>
+   </dl>:null}
+   <Button type="button" disabled={busy} onClick={()=>void check()}>核验店铺</Button>
+  </Card>
+ </ListingStagePage>;
+}

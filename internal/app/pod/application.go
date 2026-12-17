@@ -33,10 +33,13 @@ type Dependencies struct {
 	OSSHosts              []string
 	Starter               Starter
 	ReceiveProduct        ProductReceiver
+
+	SupplierPreview *SupplierPreviewDependencies
 }
 type Application struct {
-	Service   *Service
-	Processor *Processor
+	Service        *Service
+	Processor      *Processor
+	SupplierSwitch *SupplierSwitchPreview
 }
 
 // The serving root owns start/stop; constructing a worker never starts it.
@@ -100,5 +103,13 @@ func NewApplication(ctx context.Context, d Dependencies) (*Application, error) {
 	}
 	processor := &Processor{Repository: repo, Inputs: inputs, Templates: templates, Credentials: d.Credentials, Kernel: kernel, Mutations: mutations, Observer: observer}
 	service := &Service{Authorization: d.Authorization, Repository: repo, Inputs: inputs, Templates: templates, Credentials: d.Credentials, Approvals: approvalService, Processor: processor, Starter: d.Starter, Intents: kernel, ReceiveProduct: d.ReceiveProduct}
-	return &Application{service, processor}, nil
+
+	var supplier *SupplierSwitchPreview
+	if d.SupplierPreview != nil {
+		supplier, e = NewSupplierSwitchPreview(service, *d.SupplierPreview)
+		if e != nil {
+			return nil, e
+		}
+	}
+	return &Application{Service: service, Processor: processor, SupplierSwitch: supplier}, nil
 }

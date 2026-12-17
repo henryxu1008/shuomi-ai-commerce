@@ -36,6 +36,11 @@ func requireShopifyGuard(ctx context.Context, tx *gorm.DB, attempt submission.Ex
 	source := ""
 	if create {
 		source = intent.Source.Source.ProductKey
+		if submission.ShopifySourceRequiresPODWriteAdmission(intent.Source) {
+			// No POD Shopify send without a transaction-verified no-prior-effect
+			// contract. Do not affect read-only access to existing evidence.
+			return submission.ErrExecutionEvidenceRequired
+		}
 	}
 	binding := intent.Binding
 	return shopifyGuardError(shopifyguard.Check(tx, attempt.OrganizationID, binding.Shopify.ShopKey, binding.ConnectionRevision, source))

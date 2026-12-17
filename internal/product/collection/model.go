@@ -148,7 +148,16 @@ func (m Mutation) WithVerifiedStockFields() Mutation {
 	return m
 }
 
+const PODShopifyDraftSourcePlatform = "pod_shopify_draft"
+
+func IsPODShopifyDraftProductKey(key string) bool {
+	p := "user_input:" + PODShopifyDraftSourcePlatform + ":"
+	return strings.HasPrefix(key, p) && ValidID(strings.TrimPrefix(key, p))
+}
+
 type Command struct {
+	// PODShopifyDraftWriteGuard is server-local authority; the generic mutation handler never accepts it.
+	PODShopifyDraftWriteGuard func(context.Context) error
 	// Only internal artwork adoption consumes this gate, after receipt lookup
 	// and before a new Product UoW write. It is never a transport parameter.
 	ArtworkWriteGuard           func(context.Context) error `json:"-"`

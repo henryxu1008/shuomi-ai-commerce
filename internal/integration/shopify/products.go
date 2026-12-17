@@ -181,6 +181,28 @@ func (c *AdminClient) FindDraftBySource(ctx context.Context, expected Installati
 	if _, err := c.matchInstallation(ctx, expected, token); err != nil {
 		return ProductObservation{}, err
 	}
+	return c.findDraftBySource(ctx, expected, token, sourceKey)
+}
+
+// FindReadOnlyPODDraftBySource tries only the original private source identity
+// after an ambiguous acknowledgement. An empty result is still UNKNOWN; it
+// never authorizes a retry. Callers must also verify the same returned GID and
+// retained draft contents before reporting success.
+func (c *AdminClient) FindReadOnlyPODDraftBySource(ctx context.Context, expected Installation, token, sourceKey string) (ProductObservation, error) {
+	if ctx == nil || expected.Currency != "USD" || !sourceKeyPattern.MatchString(sourceKey) {
+		return ProductObservation{}, ErrInvalidRequest
+	}
+	if err := c.verifyReadOnlyPODInstallation(ctx, expected, token); err != nil {
+		return ProductObservation{}, err
+	}
+	got, err := c.findDraftBySource(ctx, expected, token, sourceKey)
+	if err != nil || got.Status != "DRAFT" {
+		return ProductObservation{}, ErrDraftUnverified
+	}
+	return got, nil
+}
+
+func (c *AdminClient) findDraftBySource(ctx context.Context, expected Installation, token, sourceKey string) (ProductObservation, error) {
 	var data struct {
 		Product *remoteProduct `json:"productByIdentifier"`
 	}
