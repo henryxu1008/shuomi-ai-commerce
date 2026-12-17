@@ -4299,3 +4299,89 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     expect(fixture.request.mock.calls.some(([r])=>r.method==="POST")).toBe(false);
   }finally{vi.unstubAllGlobals()}
 });
+
+const exactDescriptionAndPoints = "保留这件商品的原标题，只根据已保存的商品资料补一份简短的英文商品描述和 3 条英文卖点。只生成待审核草稿，不采用、不发布，也不要修改其他字段。";
+
+async function chooseOwnDescriptionAndPoints(purposes = ["product.content.combined"]) {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const subject = {kind: "own_product", id: operationId, catalogVersion: "3", publicationId: "effective-publication"};
+  const scoped = {...conversation, businessScope: {version: "workbench-scope-v1", kind: "general"}};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation: scoped, before: "", directProductContentPurposes: purposes, messages: [], proposals: []};
+    if (route === "subject-read") return {subject, productKey: "product"};
+    if (route === "message") return {state: "COMPLETE", userMessageId: operationId, sourceSequence: 1};
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  fixture.context.permissions.push("workbench.collection.read");
+  render(tree());
+  await openProductResources();
+  fireEvent.click(await screen.findByRole("button", {name: "选择我的商品"}));
+  await screen.findByText(/版本 3/);
+  fireEvent.click(screen.getByRole("checkbox", {name: "卖点"}));
+  closeProductResources();
+  const type = (value: string) => fireEvent.change(screen.getByLabelText("需求"), {target: {value}});
+  type(exactDescriptionAndPoints);
+  return {
+    type, subject,
+    quantity: () => screen.getByLabelText("卖点条数（选填）"),
+    send: async () => {
+      const send = screen.getByRole("button", {name: "发送消息"});
+      await waitFor(() => expect(send).toBeEnabled());
+      fireEvent.click(send);
+      return waitFor(() => {
+        const call = fixture.request.mock.calls.find(([req]) => req.route === "message");
+        expect(call).toBeDefined();
+        return call![0].body;
+      });
+    }
+  };
+}
+
+it("only uses a visible confirmed count for the original description and points request", async () => {
+  const {quantity, send, subject} = await chooseOwnDescriptionAndPoints();
+  expect(quantity()).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", {name:"填入 3 条卖点"}));
+  expect(quantity()).toHaveValue("3");
+  expect(fixture.request.mock.calls.some(([req]) => req.route === "message")).toBe(false);
+  const body = await send();
+  expect(body).toMatchObject({content:exactDescriptionAndPoints,requestedSellingPointsCount:3,
+    taskSelection:{subject,parameters:{description:true,sellingPoints:true,targetLanguage:"en-US"}}});
+  expect(body.taskSelection.parameters.title).toBeFalsy();
+  expect(body.taskSelection.parameters.seoKeywords).toBeFalsy();
+});
+
+it("keeps the planner path when a suggested count is not confirmed", async () => {
+  const {send} = await chooseOwnDescriptionAndPoints();
+  expect(await send()).not.toHaveProperty("requestedSellingPointsCount");
+});
+
+it("invalidates the confirmed count on edits and leaves a manually corrected count alone", async () => {
+  const {type,quantity,send} = await chooseOwnDescriptionAndPoints();
+  fireEvent.click(screen.getByRole("button", {name:"填入 3 条卖点"}));
+  type("英文描述和 4 条卖点");
+  expect(quantity()).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", {name:"填入 4 条卖点"}));
+  fireEvent.change(quantity(), {target:{value:"5"}});
+  type(exactDescriptionAndPoints);
+  expect(screen.queryByRole("button", {name:/填入.*条卖点/})).not.toBeInTheDocument();
+  expect(await send()).toMatchObject({requestedSellingPointsCount:5});
+});
+
+it("does not carry a confirmed count through changing and restoring the field selection", async () => {
+  const {quantity} = await chooseOwnDescriptionAndPoints();
+  fireEvent.click(screen.getByRole("button", {name:"填入 3 条卖点"}));
+  await openProductResources();
+  const title = screen.getByRole("checkbox", {name:"标题"});
+  fireEvent.click(title);
+  fireEvent.click(title);
+  closeProductResources();
+  expect(quantity()).toHaveValue("");
+});
+
+
+it("does not infer a combined route from two separately eligible purposes", async () => {
+  const {send} = await chooseOwnDescriptionAndPoints(["product.content.description","product.content.selling_points"]);
+  expect(screen.queryByRole("button", {name:/填入.*条卖点/})).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/卖点条数/)).not.toBeInTheDocument();
+  expect(await send()).not.toHaveProperty("requestedSellingPointsCount");
+});
