@@ -81,6 +81,10 @@ func RenderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts
 }
 
 func renderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts []GalleryFact, photoFrame *image.Rectangle) ([]byte, error) {
+	return renderGalleryLayout(role, source, copy, facts, photoFrame, true)
+}
+
+func renderGalleryLayout(role GalleryRole, source []byte, copy GalleryCopy, facts []GalleryFact, photoFrame *image.Rectangle, outlined bool) ([]byte, error) {
 	if err := validateGalleryCopy(role, copy, facts); err != nil {
 		return nil, err
 	}
@@ -174,6 +178,7 @@ func renderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts
 			if err = print(line.Text, x, 196, 440, 31, true, ink); err != nil {
 				return nil, err
 			}
+			start := len(strokes)
 			strokes = append(strokes,
 				[2]image.Point{{X: x + 105, Y: 211}, {X: x + 105, Y: 230}},
 				[2]image.Point{{X: x + 105, Y: 230}, {X: targetX, Y: 230}},
@@ -181,14 +186,23 @@ func renderGalleryImage(role GalleryRole, source []byte, copy GalleryCopy, facts
 				[2]image.Point{{X: targetX - 9, Y: targetY - 11}, {X: targetX, Y: targetY}},
 				[2]image.Point{{X: targetX + 9, Y: targetY - 11}, {X: targetX, Y: targetY}},
 			)
+			if !outlined {
+				for _, segment := range strokes[start:] {
+					drawGalleryStroke(out, segment[0], segment[1], galleryInk, 1)
+				}
+			}
 		}
 		// Trace the same coordinates twice, including both arrowhead legs.
 		// Outline all paths before the dark cores so a join never erases ink.
-		for _, line := range strokes {
-			drawGalleryStroke(out, line[0], line[1], galleryPaper, 3)
+		if outlined {
+			for _, line := range strokes {
+				drawGalleryStroke(out, line[0], line[1], galleryPaper, 3)
+			}
 		}
-		for _, line := range strokes {
-			drawGalleryStroke(out, line[0], line[1], galleryInk, 1)
+		if outlined {
+			for _, line := range strokes {
+				drawGalleryStroke(out, line[0], line[1], galleryInk, 1)
+			}
 		}
 	case GallerySpecs:
 		letPhoto(56, 152, 912, 455)

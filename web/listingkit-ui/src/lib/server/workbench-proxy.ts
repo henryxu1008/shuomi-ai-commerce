@@ -11,7 +11,7 @@ import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts
 import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
 import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingReferenceVersion,shopifyChannelRecoveryConfirmation} from "@/lib/contracts/shopify-channel";
 import { createHash } from "node:crypto";
-import { galleryArchiveName, galleryConfirm, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
+import { galleryArchiveName, galleryConfirm, gallerySave, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
 import { restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import {messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
@@ -356,7 +356,7 @@ const workbenchRouteAllowlist = [
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
     ["POST","listing-recheck"], ["POST","message-listing-confirm-content-main"],
-    ["GET","chat-gallery-overview"], ["GET","chat-gallery-status"], ["POST","chat-gallery-preview"], ["POST","chat-gallery-confirm"], ["POST","chat-gallery-storyboard-confirm"], ["POST","chat-gallery-recover"], ["GET","chat-gallery-image"], ["GET","chat-gallery-origin"], ["GET","chat-gallery-zip"],
+    ["GET","chat-gallery-overview"], ["GET","chat-gallery-status"], ["POST","chat-gallery-preview"], ["POST","chat-gallery-confirm"], ["POST","chat-gallery-storyboard-confirm"], ["POST","chat-gallery-recover"], ["POST","chat-gallery-retire-outline"], ["GET","chat-gallery-image"], ["GET","chat-gallery-origin"], ["GET","chat-gallery-zip"],
     ["POST","own-intake-shopify-preview"], ["POST","own-intake-proposal"], ["POST","own-intake-open"], ["GET","own-intake-read"], ["POST","own-intake-save"], ["POST","own-intake-continue"],
     ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-target-save"], ["POST", "message-listing-target-check"], ["POST", "message-listing-continue"],
     ["POST","message-listing-delivery"],["POST", "message-listing-recovery-preview"], ["POST", "message-listing-recovery-confirm"],
@@ -753,9 +753,11 @@ export async function buildWorkbenchUpstreamRequest(
           const raw=await readRequestBody(request,16*1024,"INPUT_TOO_LARGE");
           if(raw instanceof Response)return raw;
           const parsed=parseJSONBody(raw);
-          if(action==="chat-gallery-confirm"||action==="chat-gallery-storyboard-confirm") {
-            const checked=(action==="chat-gallery-confirm"?galleryConfirm:galleryStoryboardConfirm).safeParse(parsed?.payload),key=readCanonicalUUIDHeader(request.headers,"Idempotency-Key");
-            if(!checked.success || !key || key!==checked.data.actionId)return protocolError(400,"INVALID_REQUEST","Confirmation is invalid");
+          if(action==="chat-gallery-confirm"||action==="chat-gallery-storyboard-confirm"||action==="chat-gallery-retire-outline") {
+            const checked=(action==="chat-gallery-confirm"?galleryConfirm:
+              action==="chat-gallery-retire-outline"?gallerySave:galleryStoryboardConfirm).safeParse(parsed?.payload),key=readCanonicalUUIDHeader(request.headers,"Idempotency-Key");
+            if(!checked.success || !key || key!==checked.data.actionId || action==="chat-gallery-retire-outline"&&key!==path[7])
+              return protocolError(400,"INVALID_REQUEST","Review is invalid");
             headers.set("Idempotency-Key",key);
             body=JSON.stringify(checked.data);
           } else {
@@ -1209,7 +1211,9 @@ export async function buildWorkbenchUpstreamRequest(
       cache: "no-store",
     },
     responseContract: route.responseContract,
-    expectedStoreId:route.requestContract==="ai-chat-gallery-preview"?expectedGalleryPreviewRole:(route.requestContract==="ai-chat-gallery-status"||route.requestContract==="ai-chat-gallery-recover")?path[7]:(route.requestContract==="ai-chat-gallery-confirm"||route.requestContract==="ai-chat-gallery-storyboard-confirm")?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-chat-gallery-origin"?path[7]+":"+path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
+    expectedStoreId:route.requestContract==="ai-chat-gallery-preview"?expectedGalleryPreviewRole:
+      route.requestContract==="ai-chat-gallery-retire-outline"&&typeof body==="string"?path[7]+":"+JSON.parse(body).basisDigest:
+      (route.requestContract==="ai-chat-gallery-status"||route.requestContract==="ai-chat-gallery-recover")?path[7]:(route.requestContract==="ai-chat-gallery-confirm"||route.requestContract==="ai-chat-gallery-storyboard-confirm")?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-chat-gallery-origin"?path[7]+":"+path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
       route.requestContract.startsWith("supply-amazon-")&&typeof body==="string"?body:
       route.requestContract==="supply-shopify-draft-media-confirm"?headers.get("Idempotency-Key")??undefined:
       route.requestContract.startsWith("supply-shein-")&&route.requestContract!=="supply-shein-completion-preview"&&route.requestContract!=="supply-shein-sales-mapping-preview"&&typeof body==="string"?JSON.stringify({...JSON.parse(body),key:headers.get("Idempotency-Key")??JSON.parse(body).key}):
@@ -1444,6 +1448,8 @@ export async function buildWorkbenchBrowserResponse(
       const checked = parseAIWorkbenchResponse(contract.slice(3) as AIWorkbenchRoute, upstream.status, payload);
       if((contract==="ai-chat-gallery-status"||contract==="ai-chat-gallery-confirm"||contract==="ai-chat-gallery-storyboard-confirm"||contract==="ai-chat-gallery-recover")&&
         (!checked || !("actionId" in checked) || checked.actionId!==expectedStoreId))return unavailable();
+      if(contract==="ai-chat-gallery-retire-outline"&&
+        (!checked||!("actionId" in checked)||!("basisDigest" in checked)||checked.actionId+":"+checked.basisDigest!==expectedStoreId))return unavailable();
       if(contract==="ai-chat-gallery-origin"&&
         (!checked||!("actionId" in checked)||!("role" in checked)||checked.actionId+":"+checked.role!==expectedStoreId))return unavailable();
       if(contract==="ai-message-listing-delivery"){
@@ -1460,6 +1466,7 @@ export async function buildWorkbenchBrowserResponse(
     const statuses: Record<string, number> = { INVALID_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404,
       ...(contract.startsWith("ai-chat-gallery-")?{GALLERY_INPUT:400,GALLERY_SOURCE_FORMAT:422,GALLERY_CHANGED:409,GALLERY_INCOMPLETE:409,GALLERY_PENDING:503}:{}),
       ...(["ai-chat-gallery-preview","ai-chat-gallery-confirm","ai-chat-gallery-storyboard-confirm"].includes(contract)?{GALLERY_RENDER_CHANGED:409}:{}),
+      ...(contract==="ai-chat-gallery-retire-outline"?{GALLERY_RETIREMENT_UNAVAILABLE:503}:{}),
       IDEMPOTENCY_CONFLICT: 409, PROPOSAL_STALE: 409, PROJECT_STEP_NOT_AVAILABLE: 409, STORAGE_LIMIT_EXCEEDED: 409, PLAIN_REPLY_UNAVAILABLE: 409, TEXT_SKILL_UNAVAILABLE: 409, TEXT_SKILL_INPUT_LIMIT: 413, REVISION_MISMATCH: 409,
       CONVERSATION_ARCHIVED: 409, MANUAL_REVIEW_REQUIRED:409,SCHEDULE_COMMAND_REJECTED:409, TASK_OUTCOME_UNKNOWN: 503, DEPENDENCY_UNAVAILABLE: 503,
       AUTHENTICATION_REQUIRED: 401, ORGANIZATION_SELECTION_REQUIRED: 409, ORGANIZATION_ACCESS_DENIED: 403,

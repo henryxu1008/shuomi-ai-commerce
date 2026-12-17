@@ -8,7 +8,7 @@ import {GalleryOriginControl} from "./chat-gallery-origin";
 import {GalleryArrowPlacement} from "./chat-gallery-arrow-placement";
 import {previewCopyChange,readySingleCopy,singleCopyRequest,singleCopyStillCurrent,type GallerySubjectFamily,type SingleCopyReview} from "./chat-gallery-review";
 import {AIWorkbenchError} from "@/lib/api/ai-workbench";
-import {confirmGallery,galleryArchive,galleryImage,previewGallery,readGallery,readGalleryAction,recoverGalleryAction,type GalleryBinding} from "@/lib/api/chat-gallery";
+import {confirmGallery,galleryArchive,galleryImage,previewGallery,readGallery,readGalleryAction,recoverGalleryAction,retireGalleryOutline,type GalleryBinding} from "@/lib/api/chat-gallery";
 import {galleryArchiveName,galleryFilename,galleryReceiptStoryboard,galleryRoles,gallerySave,type GalleryCopy,type GallerySave,type GalleryOverview,type GalleryPhotoFrame,type GalleryReceipt,type GalleryRole,type GalleryReviewSlot} from "@/lib/contracts/chat-gallery";
 
 const names:Record<GalleryRole,string>={main:"主图",scene:"使用场景",benefits:"卖点说明",detail:"材质特写",specifications:"规格"};
@@ -186,10 +186,11 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
       }
       setProblem(noAccess.has(code)?"无法查看这条消息的套图，请确认当前企业和访问权限。":
         code==="GALLERY_CHANGED"?"图片或商品资料已变化，请检查当前版本后再预览。":
-        code==="GALLERY_RENDER_CHANGED"?"上次预览已失效，重新预览后再保存。":
+        code==="GALLERY_RENDER_CHANGED"?"上次预览已过期，请先核对旧保存。":
         code==="GALLERY_INCOMPLETE"?"还有图片或已确认的规格未准备好。":
         code==="GALLERY_SOURCE_FORMAT"?"有一张素材的格式暂不支持。请用标准 sRGB 的 PNG 或 JPEG，再检查图片。":
         code==="GALLERY_INPUT"?"文案超出此版式范围。请用较短的英文，并检查箭头位置。":
+        code==="GALLERY_RETIREMENT_UNAVAILABLE"?"旧保存还不能结束，原操作已保留。请稍后核对。":
         code==="GALLERY_PENDING"||code==="OUTCOME_UNKNOWN"?"保存结果还不能确认，请核对这一次保存。":
         "暂时无法完成，请再检查一次。");
     }finally{
@@ -340,22 +341,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
   async function saveReviewed(body:GallerySave,signal:AbortSignal) {
     try{save(storageKey,body)}catch{setProblem("无法在此浏览器保留保存状态；请检查浏览器存储后再试。");return}
     setPending(body);
-    let value:GalleryReceipt;
-    try{value=await confirmGallery(binding,body,signal)}
-    catch(error){
-      // Only a definitive rejection of this newly created action unlocks a
-      // retired preview. Unknown/replayed actions still use status recovery.
-      if(!signal.aborted && error instanceof AIWorkbenchError && error.code==="GALLERY_RENDER_CHANGED"){
-        save(storageKey);setPending(undefined);
-        const fresh=await readGallery(binding,signal).catch(()=>undefined);
-        if(!signal.aborted&&fresh){
-          clearShots();setSelected([]);setEditing(false);setSingleEdit(undefined);setOverview(fresh);
-          setProblem("上次预览已失效，重新预览后再保存。");
-          return;
-        }
-      }
-      throw error;
-    }
+    const value=await confirmGallery(binding,body,signal);
     if(signal.aborted)return;
     applyReceipt(value,body);
     if(value.state==="ready")await readReady(role,value,signal);
@@ -408,9 +394,29 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
         const current=await readGallery(binding,signal);
         const last=current.receipt;
         const parent=last?.state==="ready"?last.actionId:last?.parentActionId;
-        if(!signal.aborted && last?.state!=="pending" && last?.actionId!==action &&
-          withDetail(current.basis,pending.basisDigest)?.digest===pending.basisDigest && parent===pending.parentActionId){
-          setMayResume(true);setProblem("未找到这一次的保存记录。可以用原内容继续，不会新建另一条操作。");
+        if(!signal.aborted&&canEdit&&current.basis&&last?.state!=="pending"&&last?.actionId!==action&&parent===pending.parentActionId){
+          if(withDetail(current.basis,pending.basisDigest)?.digest===pending.basisDigest){
+            setMayResume(true);setProblem("未找到这一次的保存记录。可以用原内容继续，不会新建另一条操作。");
+            return;
+          }
+          let retired;
+          try{retired=await retireGalleryOutline(binding,pending,signal)}
+          catch(error){
+            if(!signal.aborted&&error instanceof AIWorkbenchError&&error.code==="GALLERY_CHANGED"){
+              setProblem("暂不能确认这次旧保存已结束。原操作已保留，不会重新发送。");
+              return;
+            }
+            throw error;
+          }
+          if(signal.aborted)return;
+          if(retired.actionId!==action||retired.basisDigest!==pending.basisDigest||retired.disposition!=="retired")
+            throw new AIWorkbenchError("GALLERY_CHANGED");
+          // Only the durable exact-action receipt releases the local record.
+          save(storageKey);setPending(undefined);setMayResume(false);clearShots();
+          setEditing(false);setSingleEdit(undefined);setOverview(undefined);
+          const fresh=await readGallery(binding,signal);
+          if(!signal.aborted){setOverview(fresh);setCopies(copyOf(fresh.receipt));
+            setProblem("旧预览已安全结束。重新预览后再保存。");}
           return;
         }
         throw error;

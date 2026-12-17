@@ -393,6 +393,10 @@ func (d GalleryDelivery) loadParent(ctx context.Context, b GalleryBasis, action 
 	return galleryReusedFiles{g, data}, err
 }
 func (d GalleryDelivery) render(ctx context.Context, b GalleryBasis, slot GalleryBasisSlot, copy GalleryCopy, reuse galleryReusedFiles) (GalleryPreviewResult, error) {
+	return d.renderReview(ctx, b, slot, copy, reuse, false)
+}
+
+func (d GalleryDelivery) renderReview(ctx context.Context, b GalleryBasis, slot GalleryBasisSlot, copy GalleryCopy, reuse galleryReusedFiles, legacy bool) (GalleryPreviewResult, error) {
 	if err := ctx.Err(); err != nil {
 		return GalleryPreviewResult{}, err
 	}
@@ -405,6 +409,9 @@ func (d GalleryDelivery) render(ctx context.Context, b GalleryBasis, slot Galler
 	priorIndex := slices.Index(galleryReviewRoles(reuse.record.Slots), slot.Role)
 	sameRender := reuse.record.Renderer == GalleryRendererVersion ||
 		slot.Role != GalleryBenefit && galleryOutlinePredecessor(reuse.record)
+	if legacy {
+		sameRender = galleryOutlinePredecessor(reuse.record)
+	}
 	if priorIndex >= 0 && priorIndex < len(reuse.files) && sameRender &&
 		reuse.record.FontDigest == GalleryFontDigest() && copy.Title == reuse.record.Slots[priorIndex].Copy.Title &&
 		slices.Equal(copy.Lines, reuse.record.Slots[priorIndex].Copy.Lines) &&
@@ -428,17 +435,21 @@ func (d GalleryDelivery) render(ctx context.Context, b GalleryBasis, slot Galler
 		if layout.Title == "" && slot.LayoutTitle != "" {
 			layout.Title = slot.LayoutTitle
 		}
-		png, err = renderGalleryImage(slot.Role, input, layout, slot.Facts, &photoFrame)
+		png, err = renderGalleryLayout(slot.Role, input, layout, slot.Facts, &photoFrame, !legacy)
 		if err != nil {
 			return GalleryPreviewResult{}, err
 		}
 	}
 	file := GalleryFile{Slot: slot.Role, Bytes: len(png), Digest: deliveryHash(png)}
+	basisDigest := b.Digest()
+	if legacy {
+		basisDigest = b.OutlineV1Digest()
+	}
 	proof := deliveryDigest(struct {
 		Basis string
 		Copy  GalleryCopy
 		File  GalleryFile
-	}{b.Digest(), copy, file})
+	}{basisDigest, copy, file})
 	return GalleryPreviewResult{PNG: png, Digest: proof, File: file, PhotoFrame: photoFrame}, nil
 }
 

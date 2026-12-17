@@ -101,6 +101,7 @@ export const galleryResponses = {
   "chat-gallery-origin":galleryOrigin,
   "chat-gallery-overview":galleryOverview,"chat-gallery-status":readableGalleryReceipt,"chat-gallery-confirm":galleryReceipt,
   "chat-gallery-storyboard-confirm":storyboardReceipt,"chat-gallery-recover":readableGalleryReceipt,
+  "chat-gallery-retire-outline":z.strictObject({actionId:z.uuid(),basisDigest:galleryDigest,disposition:z.literal("retired")}),
   "chat-gallery-preview":z.never(),"chat-gallery-image":z.never(),"chat-gallery-zip":z.never(),
 } as const;
 export type GalleryRoute=keyof typeof galleryResponses;

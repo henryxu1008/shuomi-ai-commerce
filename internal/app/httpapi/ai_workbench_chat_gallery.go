@@ -72,7 +72,7 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 		writeChatGalleryError(c, asset.ErrGalleryInput)
 		return
 	}
-	if action == "chat-gallery-confirm" || action == "chat-gallery-storyboard-confirm" || action == "chat-gallery-recover" || action == "chat-gallery-preview" || action == "chat-gallery-image" || action == "chat-gallery-zip" || action == "chat-gallery-origin" || action == "chat-gallery-overview" {
+	if action == "chat-gallery-confirm" || action == "chat-gallery-storyboard-confirm" || action == "chat-gallery-recover" || action == "chat-gallery-retire-outline" || action == "chat-gallery-preview" || action == "chat-gallery-image" || action == "chat-gallery-zip" || action == "chat-gallery-origin" || action == "chat-gallery-overview" {
 		done, err := a.chatGalleryCapacity.Acquire(ctx, 1)
 		if err != nil {
 			writeChatGalleryError(c, err)
@@ -185,6 +185,19 @@ func (a *aiWorkbenchApplication) productGallery(c *gin.Context, ctx context.Cont
 			return
 		}
 		c.JSON(http.StatusOK, g.GalleryReceipt)
+	case "chat-gallery-retire-outline":
+		var in asset.GalleryRetirementRequest
+		key, err := workbenchKey(c)
+		if err != nil || key != c.Param("action_id") || workbenchJSONLimit(c, &in, 16<<10) != nil || key != in.ActionID {
+			writeChatGalleryError(c, asset.ErrGalleryInput)
+			return
+		}
+		result, err := svc.RetireOutline(ctx, s, in)
+		if err != nil {
+			writeChatGalleryError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, result)
 	case "chat-gallery-recover":
 		key, err := workbenchKey(c)
 		if err != nil || key != c.Param("action_id") || workbenchEmptyBody(c) != nil {
@@ -259,6 +272,8 @@ func writeChatGalleryError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "GALLERY_RENDER_CHANGED"
 	case errors.Is(err, asset.ErrGalleryChanged) || errors.Is(err, imageagent.ErrRevisionConflict):
 		status, code = http.StatusConflict, "GALLERY_CHANGED"
+	case errors.Is(err, asset.ErrGalleryRetirementUnavailable):
+		status, code = http.StatusServiceUnavailable, "GALLERY_RETIREMENT_UNAVAILABLE"
 	case errors.Is(err, asset.ErrGalleryPending):
 		status, code = http.StatusServiceUnavailable, "GALLERY_PENDING"
 	}

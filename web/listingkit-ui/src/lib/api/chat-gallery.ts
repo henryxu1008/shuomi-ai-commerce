@@ -20,6 +20,10 @@ export function recoverGalleryAction(target:GalleryBinding,actionId:string,signa
   return requestAIWorkbench({route:"chat-gallery-recover",method:"POST",path:path(target)+"/actions/"+actionId+"/recover",
     key:actionId,...args(target,signal)});
 }
+export function retireGalleryOutline(target:GalleryBinding,body:GallerySave,signal:AbortSignal) {
+  return requestAIWorkbench({route:"chat-gallery-retire-outline",method:"POST",path:path(target)+"/actions/"+body.actionId+"/retire-outline",
+    key:body.actionId,body,...args(target,signal)});
+}
 export function confirmGallery(target:GalleryBinding,body:GallerySave,signal:AbortSignal) {
   if("storyboardApproval" in body)return requestAIWorkbench({route:"chat-gallery-storyboard-confirm",method:"POST",path:path(target)+"/storyboard-confirm",key:body.actionId,body,...args(target,signal)});
   return requestAIWorkbench({route:"chat-gallery-confirm",method:"POST",path:path(target)+"/confirm",key:body.actionId,body,...args(target,signal)});

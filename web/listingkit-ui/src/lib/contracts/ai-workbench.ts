@@ -439,6 +439,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
         }
         if(path[6]!=="actions" || !isAcquisitionUUID(path[7]??""))return null;
         if(method==="POST"&&path.length===9&&path[8]==="recover")return "chat-gallery-recover";
+        if(method==="POST"&&path.length===9&&path[8]==="retire-outline")return "chat-gallery-retire-outline";
         if(method!=="GET")return null;
         if(path.length===8)return "chat-gallery-status";
         if(path.length===9&&path[8]==="zip")return "chat-gallery-zip";

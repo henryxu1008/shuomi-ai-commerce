@@ -92,6 +92,20 @@ describe("Chat gallery proxy - scoped delivery only",()=>{
     expect((await ret(basis,{...receipt,state:"pending"})).status).toBe(502);
     expect((await ret(basis,{...receipt,renderer:"shuomi-gallery-layout-en-v2-outlined-callouts"})).status).toBe(502);
   });
+  it("binds the separate old-preview retirement to the old action, source basis and mutation token",async()=>{
+    const roles=["main","scene","benefits","detail","specifications"];
+    const body={actionId:key,basisDigest:h,slots:roles.map(role=>({role,copy:{title:""},digest:h}))};
+    const ok=await req(["actions",key,"retire-outline"],"POST","",body,{"Idempotency-Key":key});
+    expect(ok).not.toBeInstanceOf(Response);
+    if(ok instanceof Response)throw new Error(await ok.text());
+    expect(ok.sourceMutation).toBe(true);
+    expect(ok.expectedStoreId).toBe(key+":"+h);
+    expect(await req(["actions",uuid("4"),"retire-outline"],"POST","",body,{"Idempotency-Key":key})).toBeInstanceOf(Response);
+    const response=(basisDigest:string)=>buildWorkbenchBrowserResponse(new Response(JSON.stringify({actionId:key,basisDigest,disposition:"retired"}),
+      {headers:{"Content-Type":"application/json"}}),"ai-chat-gallery-retire-outline",ok.expectedStoreId);
+    expect((await response(h)).status).toBe(200);
+    expect((await response("b".repeat(64))).status).toBe(502);
+  });
   it("recovers only the existing action at the same key with no input replacement",async()=>{
     const original=await req(["actions",key,"recover"],"POST","",undefined,{"Idempotency-Key":key});
     expect(original).not.toBeInstanceOf(Response);

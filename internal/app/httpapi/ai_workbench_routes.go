@@ -602,6 +602,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"POST", chatProductGalleryRoute + "/confirm", authz.PermissionWorkbenchChatUse, "chat-gallery-confirm", 30 * time.Second},
 		{"POST", chatProductGalleryRoute + "/storyboard-confirm", authz.PermissionWorkbenchChatUse, "chat-gallery-storyboard-confirm", 30 * time.Second},
 		{"POST", chatProductGalleryRoute + "/actions/:action_id/recover", authz.PermissionWorkbenchChatUse, "chat-gallery-recover", 30 * time.Second},
+		{"POST", chatProductGalleryRoute + "/actions/:action_id/retire-outline", authz.PermissionWorkbenchChatUse, "chat-gallery-retire-outline", 30 * time.Second},
 		{"GET", chatProductGalleryRoute + "/actions/:action_id/image/:slot", authz.PermissionWorkbenchChatRead, "chat-gallery-image", 30 * time.Second},
 		{"GET", chatProductGalleryRoute + "/actions/:action_id/origin/:slot", authz.PermissionWorkbenchChatRead, "chat-gallery-origin", 10 * time.Second},
 		{"GET", chatProductGalleryRoute + "/actions/:action_id/zip", authz.PermissionWorkbenchChatRead, "chat-gallery-zip", 30 * time.Second},
@@ -704,7 +705,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 					a.listingReference(c, ctx, scope)
 				case "listing-recheck":
 					a.openStoppedShopifyRecheck(c, ctx, scope)
-				case "chat-gallery-overview", "chat-gallery-status", "chat-gallery-preview", "chat-gallery-confirm", "chat-gallery-storyboard-confirm", "chat-gallery-recover", "chat-gallery-image", "chat-gallery-origin", "chat-gallery-zip":
+				case "chat-gallery-overview", "chat-gallery-status", "chat-gallery-preview", "chat-gallery-confirm", "chat-gallery-storyboard-confirm", "chat-gallery-recover", "chat-gallery-retire-outline", "chat-gallery-image", "chat-gallery-origin", "chat-gallery-zip":
 					a.productGallery(c, ctx, scope, spec.action)
 				case "own-intake-open", "own-intake-read", "own-intake-proposal", "own-intake-shopify-preview", "own-intake-save", "own-intake-continue":
 					a.ownProductIntake(c, ctx, scope, spec.action)
