@@ -63,7 +63,18 @@ func (r podPGRender) ReadVerifiedRender(_ context.Context, scope collection.Scop
 	}
 	return productsourcing.VerifiedPODRender{Bytes: bytes.Clone(r.Value), SHA256: p.SHA256, PrivateApproval: &p}, nil
 }
+
+type podPGCompositionHooks struct {
+	selectedPNG  []byte
+	beforeTarget func(context.Context, *gorm.DB, collection.Scope, storecenter.ProductMerchantBinding, preparation.SourceItem, target.PODPrivateMainImage)
+	afterTarget  func(context.Context, *gorm.DB, collection.Scope, target.TargetRecord, []byte, func(context.Context, *gorm.DB) (target.PODPrivateMainImage, error), func())
+}
+
 func TestPODCompositionSavesOneOwnTargetAndCreatesOneOfflineDraft(t *testing.T) {
+	runPODCompositionPG(t, nil)
+}
+
+func runPODCompositionPG(t *testing.T, hooks *podPGCompositionHooks) {
 	dsn := os.Getenv("POD_PREP_TEST_DSN")
 	if dsn == "" {
 		t.Skip("requires task-owned, initially empty loopback PostgreSQL via POD_PREP_TEST_DSN")
@@ -108,7 +119,12 @@ func TestPODCompositionSavesOneOwnTargetAndCreatesOneOfflineDraft(t *testing.T) 
 	ref := q.Reference()
 	src := podPGSource{operation: pod.Operation{Plan: p, Object: &pod.ObjectReceipt{FileCode: m.FileCode, Hash: p.Artwork.Hash}, Material: &m, Intent: &i, Payload: payload, Finished: &ref}, proof: q}
 	var raw bytes.Buffer
-	require.NoError(t, png.Encode(&raw, image.NewRGBA(image.Rect(0, 0, 4, 4))))
+	if hooks == nil {
+		require.NoError(t, png.Encode(&raw, image.NewRGBA(image.Rect(0, 0, 4, 4))))
+	} else {
+		_, e = raw.Write(hooks.selectedPNG)
+		require.NoError(t, e)
+	}
 	publications, e := productsourcing.NewOwnHistoryReader(db)
 	require.NoError(t, e)
 	private := productsourcing.PODApprovedRenderReceipt{Owner: scope, OperationID: p.OperationID, FinishedID: ref.ID, FinishedDigest: ref.EvidenceDigest, MerchantID: ref.MerchantID, Slot: 0, ApprovalID: uuid.NewString(), ArtifactID: uuid.NewString(), SHA256: fmt.Sprintf("%x", sha256.Sum256(raw.Bytes())), MIME: "image/png", Bytes: int64(raw.Len())}
@@ -243,8 +259,13 @@ func TestPODCompositionSavesOneOwnTargetAndCreatesOneOfflineDraft(t *testing.T) 
 	require.NoError(t, e)
 	targetRows, e := recordstore.NewRepository(ctx, db)
 	require.NoError(t, e)
-	gate := newPODFixtureGate(t, ctx, db)
+	var gate podFixtureGate
 	merchant := storecenter.ProductMerchantBinding{Platform: storecenter.PlatformShopify, Site: "shopify", OrganizationID: scope.OrganizationID, StoreID: uuid.NewString(), ApplicationID: "gid://shopify/App/812", ApplicationRevision: "shopify-admin-2026-10", Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}, StoreVersion: 1, ConnectionRevision: 1, SupplierIdentityHash: collection.Digest("test-only shop installation")}
+	if hooks == nil {
+		gate = newPODFixtureGate(t, ctx, db)
+	} else {
+		hooks.beforeTarget(ctx, db, scope, merchant, source, listingImage)
+	}
 	targets, e := target.NewTargetService(target.TargetDependencies{Sources: selections, Products: target.OriginalTargetProduct{}, Assets: uploadAssets{inventory: asset.ApprovedAssetInventory{Scope: asset.InventoryScope{TenantID: scope.OrganizationID, ProductKey: source.Source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: 1}}}, Rules: uploadRules{}, Records: targetRows, Images: uploadProbe{}, Authorizer: auth, ShopifyStores: podComposedStore{merchant}, PODPrivateImage: reopened.ReadPODPrivateListingImage})
 	require.NoError(t, e)
 	preparedTarget, e := targets.Create(ctx, uuid.NewString(), target.TargetInput{SourceID: source.ID, StoreID: merchant.StoreID, EffectiveVersion: 1, Shopify: &shopify.Input{Currency: "USD", Prices: []string{"19.95"}}})
@@ -253,6 +274,24 @@ func TestPODCompositionSavesOneOwnTargetAndCreatesOneOfflineDraft(t *testing.T) 
 	require.NoError(t, e)
 	require.Equal(t, &listingImage, stored.PODPrivateMainImage)
 	require.Empty(t, stored.Shopify.Images)
+	if hooks != nil {
+		hooks.afterTarget(ctx, db, scope, stored, originalBytes, func(c context.Context, tx *gorm.DB) (target.PODPrivateMainImage, error) {
+			var e error
+			current := reopened
+			current.Publications, e = productsourcing.NewOwnHistoryReader(tx)
+			if e != nil {
+				return target.PODPrivateMainImage{}, e
+			}
+			current.Reads, e = collectionstore.NewRepository(c, tx, func(tx *gorm.DB) (collectionstore.OwnPublisher, error) {
+				return productsourcing.NewOwnProductWriter(tx, auth)
+			})
+			if e != nil {
+				return target.PODPrivateMainImage{}, e
+			}
+			return current.ReadPODPrivateListingImage(c, scope, source, snapshot)
+		}, func() { auth.scope.MemberID = "revoked-member" })
+		return
+	}
 	const staged = "https://shopify-staged-uploads.storage.googleapis.com/tmp/isolated/pod-main.png"
 	fake := &podStagingFixture{stage: func(b [][]byte) ([]string, error) {
 		require.Equal(t, [][]byte{raw.Bytes()}, b)

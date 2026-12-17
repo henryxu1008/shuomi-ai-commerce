@@ -63,7 +63,7 @@ func (f *podFormalFakeFixture) create(_ context.Context) (string, error) {
 	}
 	return "gid://shopify/Product/15", nil
 }
-func (f *podFormalFakeFixture) read(_ context.Context, key string) (podFormalObservation, error) {
+func (f *podFormalFakeFixture) read(_ context.Context, key, _ string) (podFormalObservation, error) {
 	if f.createN.Load() == 0 && f.mode != "legacy" {
 		return podFormalObservation{}, nil
 	}

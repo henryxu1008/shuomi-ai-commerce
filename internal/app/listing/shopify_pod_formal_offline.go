@@ -28,14 +28,15 @@ type podFormalBinding struct {
 	Owner                                                                                    collection.Scope
 	Merchant                                                                                 storecenter.ProductMerchantBinding
 	ProductKey, PublicationID, RecordHash, ImageSHA, ShopGID, InstallationGID, DefinitionGID string
-	Version, ImageSize                                                                       int64
+	Version                                                                                  uint64
+	ImageSize                                                                                int64
 }
 
 func (b podFormalBinding) key() (string, error) {
 	t, err := submission.ShopifyDraftTarget(b.Merchant, b.ProductKey)
 	if err != nil || b.Owner.OrganizationID != b.Merchant.OrganizationID ||
 		!collection.IsPODShopifyDraftProductKey(b.ProductKey) || b.Owner.ActorID == "" || b.Owner.MemberID == "" ||
-		b.Version < 1 || b.ImageSize < 1 || b.PublicationID == "" || len(b.RecordHash) != 64 || len(b.ImageSHA) != 64 ||
+		b.Version < 1 || b.ImageSize < 1 || b.PublicationID == "" || len(b.ImageSHA) != 64 ||
 		b.ShopGID == "" || b.InstallationGID == "" || b.DefinitionGID == "" {
 		return "", errPODFormalHold
 	}
@@ -53,7 +54,8 @@ const podFormalSchema = `CREATE SCHEMA pod_formal_offline;
 CREATE TABLE pod_formal_offline.bootstrap (effect text PRIMARY KEY, epoch uuid NOT NULL, binding text NOT NULL);
 CREATE TABLE pod_formal_offline.effects (
  effect text PRIMARY KEY REFERENCES pod_formal_offline.bootstrap(effect),
- phase text NOT NULL CHECK(phase IN ('ticket','bytes','create','ack','confirmed','ack_blocked')),
+ binding text NOT NULL,
+phase text NOT NULL CHECK(phase IN ('ticket','bytes','create','ack','confirmed','ack_blocked')),
  ack text NOT NULL DEFAULT '',
  media_id text NOT NULL DEFAULT '',
  CHECK ((phase='confirmed') = (media_id<>'')),
@@ -62,6 +64,11 @@ CREATE TABLE pod_formal_offline.effects (
 
 // No standard initializer or serving role invokes this bootstrap. Its witness
 // is durably tied to the exact candidate and epoch before any target is saved.
+func (b podFormalBinding) bootstrapHash() string {
+	b.RecordHash = ""
+	return collection.Digest(b)
+}
+
 func bootstrapPODFormal(ctx context.Context, db *gorm.DB, b podFormalBinding, epoch uuid.UUID) error {
 	effect, err := b.key()
 	if err != nil || epoch == uuid.Nil {
@@ -77,7 +84,7 @@ func bootstrapPODFormal(ctx context.Context, db *gorm.DB, b podFormalBinding, ep
 		if err := tx.Exec(podFormalSchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec("INSERT INTO pod_formal_offline.bootstrap(effect,epoch,binding) VALUES(?,?,?)", effect, epoch, collection.Digest(b)).Error
+		return tx.Exec("INSERT INTO pod_formal_offline.bootstrap(effect,epoch,binding) VALUES(?,?,?)", effect, epoch, b.bootstrapHash()).Error
 	})
 }
 
@@ -85,7 +92,7 @@ type podFormalState struct{ phase, ack, mediaID string }
 
 func (j podFormalJournal) transact(ctx context.Context, b podFormalBinding, epoch uuid.UUID, write bool, op func(*gorm.DB, string, podFormalState) error) error {
 	effect, err := b.key()
-	if err != nil || j.authorize == nil || epoch == uuid.Nil {
+	if err != nil || j.authorize == nil || epoch == uuid.Nil || len(b.RecordHash) != 64 {
 		return errPODFormalHold
 	}
 	return shopifyguard.RequireIsolated(j.db).WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)}).Transaction(func(tx *gorm.DB) error {
@@ -102,12 +109,16 @@ func (j podFormalJournal) transact(ctx context.Context, b podFormalBinding, epoc
 			return errPODFormalHold
 		}
 		var proof bool
-		if tx.Raw("SELECT EXISTS (SELECT 1 FROM pod_formal_offline.bootstrap WHERE effect=? AND epoch=? AND binding=?)", effect, epoch, collection.Digest(b)).Row().Scan(&proof) != nil || !proof {
+		if tx.Raw("SELECT EXISTS (SELECT 1 FROM pod_formal_offline.bootstrap WHERE effect=? AND epoch=? AND binding=?)", effect, epoch, b.bootstrapHash()).Row().Scan(&proof) != nil || !proof {
 			return errPODFormalHold
 		}
 		var st podFormalState
-		err := tx.Raw("SELECT phase,ack,media_id FROM pod_formal_offline.effects WHERE effect=?", effect).Row().Scan(&st.phase, &st.ack, &st.mediaID)
+		var savedBinding string
+		err := tx.Raw("SELECT phase,ack,media_id,binding FROM pod_formal_offline.effects WHERE effect=?", effect).Row().Scan(&st.phase, &st.ack, &st.mediaID, &savedBinding)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return errPODFormalHold
+		}
+		if err == nil && savedBinding != collection.Digest(b) {
 			return errPODFormalHold
 		}
 		return op(tx, effect, st)
@@ -138,7 +149,7 @@ func (j podFormalJournal) advance(ctx context.Context, b podFormalBinding, e uui
 			}); err != nil {
 				return errPODFormalHold
 			}
-			update = tx.Exec("INSERT INTO pod_formal_offline.effects(effect,phase) VALUES(?,?) ON CONFLICT DO NOTHING", effect, to)
+			update = tx.Exec("INSERT INTO pod_formal_offline.effects(effect,phase,binding) VALUES(?,?,?) ON CONFLICT DO NOTHING", effect, to, collection.Digest(b))
 		} else {
 			update = tx.Exec("UPDATE pod_formal_offline.effects SET phase=?,ack=?,media_id=? WHERE effect=? AND phase=?", to, ack, mediaID, effect, from)
 		}
@@ -160,7 +171,7 @@ type podFormalFake interface {
 	ticket(context.Context) error
 	bytes(context.Context, []byte) error
 	create(context.Context) (string, error)
-	read(context.Context, string) (podFormalObservation, error)
+	read(context.Context, string, string) (podFormalObservation, error)
 }
 
 func reconcilePODFormal(ctx context.Context, j podFormalJournal, b podFormalBinding, e uuid.UUID, f podFormalFake) (string, error) {
@@ -172,7 +183,7 @@ func reconcilePODFormal(ctx context.Context, j podFormalJournal, b podFormalBind
 	if err != nil {
 		return "", errPODFormalHold
 	}
-	r, err := f.read(ctx, key)
+	r, err := f.read(ctx, key, st.ack)
 	// Without a persisted ACK a same-key discovery is diagnostic only; the
 	// original effect remains held and no retry/automatic claim is permitted.
 	if err != nil || st.ack == "" || r.GID != st.ack || r.SourceKey != key || !r.Draft || r.ImageSize != b.ImageSize || r.ImageSHA != b.ImageSHA || !podFormalMediaGID.MatchString(r.MediaID) || st.phase == "confirmed" && st.mediaID != r.MediaID {
@@ -211,7 +222,7 @@ func runPODFormal(ctx context.Context, j podFormalJournal, b podFormalBinding, e
 	if err != nil {
 		return "", errPODFormalHold
 	}
-	prior, err := f.read(ctx, key)
+	prior, err := f.read(ctx, key, "")
 	if err != nil || prior != (podFormalObservation{}) {
 		return "", errPODFormalHold
 	}
