@@ -144,6 +144,7 @@ func directShopTitleOrigin(task wb.BusinessTask, p wb.ExecutionProposal, cmd wb.
 		cmd.MemberID == member && cmd.FrozenScope != nil && cmd.FrozenScope.Scope.Kind == "general" && !cmd.FrozenScope.Scope.TrialQuoteOnly &&
 		cmd.FrozenScope.StoreChoice != nil && cmd.FrozenScope.StoreChoice.Kind == "store" && cmd.FrozenScope.StoreChoice.Store != nil && cmd.WorkScope.RevisionTaskID == "" &&
 		cmd.WorkScope.PlainReply == "" && cmd.WorkScope.DirectContentVersion == wb.DirectContentVersion &&
+		cmd.WorkScope.HistoryStartSequence == cmd.SourceSequence &&
 		cmd.FrozenScope.StoreChoice.Matches(cmd.WorkScope.StoreChoice)
 }
 
@@ -151,11 +152,13 @@ type shopReceiptProof struct {
 	receipt shopTitleReceipt
 	source  agent.WorkbenchContextRef
 	binding agent.Binding
-	through uint64
 }
 
 // Reauthorize the exact historical product revision, never today's head.
-// Reading an old receipt must not require today's model to be enabled.
+// These receipts only admit the direct, single-turn title contract: the
+// qualifying command's frozen shop and product binding are its dependencies,
+// not products or stores from preceding turns. The original send, confirm and
+// ordinary Chat history retain their existing broader authorization.
 func (a *aiWorkbenchApplication) checkReceiptSource(ctx context.Context, owner wb.Scope, member string, shop wb.SelectedStoreScope, proof shopReceiptProof) error {
 	fresh, err := a.checkReceiptChat(ctx, owner, member, proof.source.ConversationID)
 	if err != nil {
@@ -171,9 +174,6 @@ func (a *aiWorkbenchApplication) checkReceiptSource(ctx context.Context, owner w
 	}
 	if frozen.StoreChoice == nil || frozen.StoreChoice.Store == nil || !sameTitleShop(shop, *frozen.StoreChoice.Store) {
 		return wb.ErrNotFound
-	}
-	if err := a.authorizeProductHistory(fresh, owner, proof.source.ConversationID, proof.through, i); err != nil {
-		return shopReadError(err)
 	}
 	if err := a.agent.workbenchAuthorizeBinding(fresh, i, proof.binding); err != nil {
 		return shopReadError(err)
@@ -203,16 +203,15 @@ func (a *aiWorkbenchApplication) originalShopTitle(ctx context.Context, owner wb
 	if err != nil {
 		return none, shopReadError(err)
 	}
-	history, cmd, err := a.store.HistoryForCommand(ctx, owner, orig.WorkbenchContextRef.CommandKey)
+	// VisitShopTitleCandidates joins the exact source and following TEXT
+	// assistant message. Read the checked command, not the Chat prefix.
+	cmd, err := a.store.GetCommand(ctx, owner, orig.WorkbenchContextRef.CommandKey)
 	if err != nil {
 		return none, shopReadError(err)
 	}
 	var req agent.Request
 	if json.Unmarshal(orig.ExecutionRequest, &req) != nil || !directShopTitleOrigin(orig, p, cmd, req, member) ||
 		cmd.FrozenScope.Digest() != orig.WorkbenchContextRef.Digest || !sameTitleShop(shop, *cmd.FrozenScope.StoreChoice.Store) {
-		return none, wb.ErrNotFound
-	}
-	if _, err = cmd.ProductTaskContext(history); err != nil {
 		return none, wb.ErrNotFound
 	}
 	seq, err := a.store.AssistantSequence(ctx, owner, p.ConversationID, p.AssistantMessageID)
@@ -229,7 +228,7 @@ func (a *aiWorkbenchApplication) originalShopTitle(ctx context.Context, owner wb
 	if field != nil {
 		return none, wb.ErrNotFound
 	}
-	proof := shopReceiptProof{source: orig.WorkbenchContextRef, binding: req.Binding, through: seq}
+	proof := shopReceiptProof{source: orig.WorkbenchContextRef, binding: req.Binding}
 	if err = a.checkReceiptSource(ctx, owner, member, shop, proof); err != nil {
 		return none, err
 	}

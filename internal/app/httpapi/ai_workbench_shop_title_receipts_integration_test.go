@@ -171,10 +171,10 @@ func (x *shopTitleFixture) exercise(t *testing.T, ctx context.Context, f *acquis
 	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 	var version atomic.Uint64
 	version.Store(1)
-	var lostStore, disconnected, newObservation, outage atomic.Bool
+	var lostStore, lostSouth, disconnected, newObservation, outage atomic.Bool
 	var connReads, revokeAt atomic.Int32
 	app.scopes.reader.Store = func(ctx context.Context, owner aiworkbench.Scope, id string) (aiworkbench.StoreScopeFacts, error) {
-		if _, e := app.scopeIdentity(ctx, owner, authz.PermissionWorkbenchStoreRead); e != nil || lostStore.Load() || id != north && id != south {
+		if _, e := app.scopeIdentity(ctx, owner, authz.PermissionWorkbenchStoreRead); e != nil || lostStore.Load() || id == south && lostSouth.Load() || id != north && id != south {
 			return aiworkbench.StoreScopeFacts{}, aiworkbench.ErrNotFound
 		}
 		return aiworkbench.StoreScopeFacts{ID: id, Name: map[string]string{north: "北岸店", south: "南岸店"}[id], Platform: "shopify", Region: "US", Version: version.Load()}, nil
@@ -216,10 +216,9 @@ func (x *shopTitleFixture) exercise(t *testing.T, ctx context.Context, f *acquis
 	}
 	title := reviewproposal.ContentSelection{Title: true, TargetLanguage: "en-US"}
 	description := reviewproposal.ContentSelection{Description: true, TargetLanguage: "en-US"}
-	prepare := func(shop string, field reviewproposal.ContentSelection) (string, string) {
-		path := workbenchChatBase + "/" + create()
+	prepareIn := func(path, shop, content string, field reviewproposal.ContentSelection) string {
 		selected.Parameters = field
-		body, e := json.Marshal(workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: true, StoreChoice: choose(shop)})
+		body, e := json.Marshal(workbenchMessageBody{Content: content, TaskSelection: &selected, PrepareProductContent: true, StoreChoice: choose(shop)})
 		require.NoError(t, e)
 		var plan struct {
 			ProposalID string
@@ -230,7 +229,11 @@ func (x *shopTitleFixture) exercise(t *testing.T, ctx context.Context, f *acquis
 		var result struct{ Task workbenchTaskView }
 		require.NoError(t, json.Unmarshal(post(path+"/proposals/"+plan.ProposalID+"/confirm", ""), &result))
 		require.NotEmpty(t, result.Task.ID)
-		return path, result.Task.ID
+		return result.Task.ID
+	}
+	prepare := func(shop string, field reviewproposal.ContentSelection) (string, string) {
+		path := workbenchChatBase + "/" + create()
+		return path, prepareIn(path, shop, directContentFixtureMessage, field)
 	}
 	actor, org := "admin", "B"
 	get := func(path, id string, choice *aiworkbench.StoreChoiceInput, expected string, want int, change ...func(*http.Request)) []byte {
@@ -538,4 +541,85 @@ func (x *shopTitleFixture) exercise(t *testing.T, ctx context.Context, f *acquis
 	require.Equal(t, before, calls.Load())
 	require.Equal(t, planningBefore, plans.Load())
 	require.Equal(t, charge, snapshotOwnedChannelPointLedger(t, f.owner))
+
+	// Two different products/shops authorized at send time in the SAME Chat.
+	// The second direct title consumes its own turn, not the previous task.
+	{
+		app.agent.ownProducts = store
+		unread := workbenchChatBase + "/" + create()
+		sameChat := workbenchChatBase + "/" + create()
+		prior := directContentFixtureMessage + " 优先表达保温杯容量"
+		later := directContentFixtureMessage + " 优先表达马克杯把手"
+		selected.Subject = aiworkbench.Subject{Kind: "own_product", ID: otherProduct.ItemID, CatalogVersion: strconv.FormatUint(otherItem.Item.Source.Version, 10), PublicationID: otherItem.Item.Source.PublicationID}
+		southID := prepareIn(sameChat, south, prior, title)
+		southChoice := choose(south)
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+		require.True(t, ok)
+		effective, err := app.agent.ownSource(ctx, identity, firstSubject.ID, nil)
+		require.NoError(t, err)
+		selected.Subject = aiworkbench.Subject{Kind: "own_product", ID: firstSubject.ID, CatalogVersion: effective.Binding.CatalogVersion, PublicationID: effective.Binding.PublicationID}
+		northID := prepareIn(sameChat, north, later, title)
+		second, err := app.store.ReadTask(ctx, scope, northID)
+		require.NoError(t, err)
+		hist, cmd, err := app.store.HistoryForCommand(ctx, scope, second.WorkbenchContextRef.CommandKey)
+		require.NoError(t, err)
+		require.True(t, cmd.DirectContentAccepted())
+		require.Greater(t, cmd.SourceSequence, uint64(1))
+		require.Equal(t, cmd.SourceSequence, cmd.WorkScope.HistoryStartSequence)
+		input, err := cmd.ProductTaskContext(hist)
+		require.NoError(t, err)
+		require.Equal(t, []string{later}, input.UserRequirements)
+		require.Equal(t, "北岸店", input.StoreName)
+		before := shopTitleReadEvidence(t, f.owner)
+		count, planCount := calls.Load(), plans.Load()
+		money := snapshotOwnedChannelPointLedger(t, f.owner)
+		northReceipt := get(unread, northID, target, member, 200)
+		require.Contains(t, string(northReceipt), `"status":"pending_review"`)
+		northList := get(unread, "", target, member, 200)
+		require.Contains(t, string(northList), northID)
+		get(unread, southID, southChoice, member, 200)
+
+		// Revoke only the unused South shop; the North receipt survives.
+		lostSouth.Store(true)
+		get(unread, southID, southChoice, member, 404)
+		require.JSONEq(t, string(northList), string(get(unread, "", target, member, 200)))
+		require.JSONEq(t, string(northReceipt), string(get(unread, northID, target, member, 200)))
+		lostSouth.Store(false)
+
+		// Revoke only the earlier product independently; do not consult it.
+		past := &shopTitleEvidenceReader{ownProductReader: store, revokedItem: otherProduct.ItemID}
+		app.agent.ownProducts = past
+		get(unread, southID, southChoice, member, 404)
+		past.revokedReads.Store(0)
+		require.JSONEq(t, string(northReceipt), string(get(unread, northID, target, member, 200)))
+		require.Zero(t, past.revokedReads.Load(), "the exact North lookup never consults the preceding South product")
+		require.EqualValues(t, 2, past.reads.Load(), "check the original product on admission and just before replying")
+		require.Contains(t, string(get(unread, "", target, member, 200)), northID)
+
+		// Revoke the product the North task actually consumed; hide it.
+		app.agent.ownProducts = &shopTitleEvidenceReader{ownProductReader: store, revokedItem: firstSubject.ID}
+		get(unread, northID, target, member, 404)
+		require.NotContains(t, string(get(unread, "", target, member, 200)), northID)
+		get(unread, southID, southChoice, member, 200)
+		app.agent.ownProducts = store
+		require.Equal(t, before, shopTitleReadEvidence(t, f.owner))
+		require.Equal(t, count, calls.Load())
+		require.Equal(t, planCount, plans.Load())
+		require.Equal(t, money, snapshotOwnedChannelPointLedger(t, f.owner))
+
+		// A legacy or non-exact window must never inherit single-turn authority.
+		// Only synthetic rows are changed; the other shop remains readable.
+		for _, invalidWindow := range []string{"null", "1", "\"3\""} {
+			out := f.owner.Exec(`UPDATE ai_workbench.commands SET work_scope=jsonb_set(work_scope,'{history_start_sequence}',?::jsonb)
+                WHERE organization_id=? AND actor_id=? AND idempotency_key=?`, invalidWindow, scope.OrganizationID, scope.ActorID, cmd.IdempotencyKey)
+			require.NoError(t, out.Error)
+			require.EqualValues(t, 1, out.RowsAffected)
+			get(unread, northID, target, member, 404)
+			require.NotContains(t, string(get(unread, "", target, member, 200)), northID)
+			get(unread, southID, southChoice, member, 200)
+		}
+		require.Equal(t, count, calls.Load())
+		require.Equal(t, planCount, plans.Load())
+		require.Equal(t, money, snapshotOwnedChannelPointLedger(t, f.owner))
+	}
 }

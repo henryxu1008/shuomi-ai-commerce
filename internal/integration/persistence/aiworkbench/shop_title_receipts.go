@@ -14,7 +14,9 @@ import (
 
 // VisitShopTitleCandidates visits IDs, not grants, newest first until visit
 // signals that enough authorized receipts have been found. A general Chat's
-// store lives on the original message, not its conversation.
+// store lives on the original message, not its conversation. The exact TEXT
+// user/assistant pair and a proven single-user-turn window are required here;
+// neither earlier message bodies nor earlier product/store owners are read.
 // Do not cast untrusted JSON to UUID, numeric or boolean SQL types.
 func (s *Store) VisitShopTitleCandidates(ctx context.Context, owner aiworkbench.Scope, member string, shop aiworkbench.SelectedStoreScope, taskID string, visit func(string) (bool, error)) error {
 	if s == nil || s.db == nil || ctx == nil || visit == nil || !validScope(owner) || !validName(member) ||
@@ -36,15 +38,16 @@ func (s *Store) VisitShopTitleCandidates(ctx context.Context, owner aiworkbench.
                 'ConversationID',m.conversation_id::text,'CommandKey',m.idempotency_key::text,'Digest',m.scope_digest::text)
             AND m.member_id=? AND m.operation=? AND m.state='COMPLETE' AND m.mode='READY'`, agent.WorkbenchProductTaskContextContract, member, messageOperation).
 		Joins(`JOIN ai_workbench.messages u ON (u.id,u.organization_id,u.owner_user_id,u.conversation_id,u.sequence)=
-            (m.user_message_id,m.organization_id,m.actor_id,m.conversation_id,m.source_sequence) AND u.author_kind='USER'
+            (m.user_message_id,m.organization_id,m.actor_id,m.conversation_id,m.source_sequence) AND u.author_kind='USER' AND u.message_kind='TEXT'
             JOIN ai_workbench.messages a ON (a.id,a.organization_id,a.owner_user_id,a.conversation_id,a.sequence-1)=
-            (m.assistant_message_id,m.organization_id,m.actor_id,m.conversation_id,m.source_sequence) AND a.author_kind='ASSISTANT'`).
+            (m.assistant_message_id,m.organization_id,m.actor_id,m.conversation_id,m.source_sequence) AND a.author_kind='ASSISTANT' AND a.message_kind='TEXT'`).
 		Where(`t.organization_id=? AND t.owner_user_id=? AND t.source_kind='CHAT_PROPOSAL' AND t.kind=?
             AND t.target_platform='product' AND p.context_kind='own_product'
             AND jsonb_typeof(p.execution_model_profile)='object'
             AND m.planner_invocation_id IS NULL
             AND m.work_scope->>'direct_content_version'=? AND m.work_scope->'revision_task_id' IS NULL
             AND m.work_scope->'product_task_context'='true'::jsonb
+            AND m.work_scope->'history_start_sequence'=to_jsonb(m.source_sequence)
             AND m.work_scope#>>'{task_selection,subject,kind}'='own_product'
             AND m.work_scope#>'{task_selection,parameters}'=p.content_selection
             AND p.content_selection=jsonb_build_object('title',true,'targetLanguage',p.content_selection->'targetLanguage')
