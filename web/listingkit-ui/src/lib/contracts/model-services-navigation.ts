@@ -8,6 +8,30 @@ export const platformProductImagesPath = platformModelServicesPath + "?setup=pro
 export const platformMultimodalModelsPath = platformModelServicesPath + "?section=multimodal";
 export const platformSearchServicesPath = platformModelServicesPath + "?section=search";
 
+export const platformBusinessApprovalsHref = platformModelServicesPath + "?section=chat-features";
+
+export const platformServiceTypes = ["text", "vision", "generation", "editing", "search"] as const;
+export type PlatformServiceType = (typeof platformServiceTypes)[number];
+
+export function readPlatformServiceType(value: unknown) {
+  return platformServiceTypes.find(type => type === value);
+}
+
+export function platformServiceTypeFromSearch(params: Pick<URLSearchParams, "getAll"> | null) {
+  const values = params?.getAll("serviceType");
+  return values?.length === 1 ? readPlatformServiceType(values[0]) : undefined;
+}
+
+// Presentation context for known platform links only; it never selects a write target.
+export function withPlatformServiceType(href: string, type?: PlatformServiceType) {
+  return !type || type === "text" ? href : href + (href.includes("?") ? "&" : "?") + "serviceType=" + type;
+}
+
+export function platformWorkspaceType(section: PlatformModelSection | undefined, type?: PlatformServiceType):PlatformServiceType {
+  if (section === "multimodal") return "vision";
+  if (section === "images") return type === "editing" ? "editing" : "generation";
+  return section === "search" ? "search" : type ?? "text";
+}
 export function readPlatformModelSection(query: { section?: unknown; setup?: unknown }) {
   if (query.setup === "product-images") return "images";
   const section = query.section;

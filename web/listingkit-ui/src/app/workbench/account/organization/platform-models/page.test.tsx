@@ -53,3 +53,16 @@ it("keeps the fixed Brave account route independent of business approvals",async
  await PlatformModelsPage({searchParams:Promise.resolve({section:"search",providerStep:"brave-search"})});
  expect(auth).toHaveBeenLastCalledWith(platform+"?section=search");
 });
+
+it("carries the selected service and exact image account through sign-in without switching defaults",async()=>{
+ const connectionId="uc-00000000-0000-8000-8000-000000000001";
+ const scoped=await PlatformModelsPage({searchParams:Promise.resolve({setup:"product-images",serviceType:"editing",providerChannel:connectionId,imageService:"grsai"})});
+ expect(auth).toHaveBeenLastCalledWith(imageSetup+"&providerChannel="+connectionId+"&imageService=grsai&serviceType=editing");
+ expect(scoped.props.imageTarget).toEqual({connectionId,service:"grsai"});
+ const invalid=await PlatformModelsPage({searchParams:Promise.resolve({setup:"product-images",providerChannel:[connectionId,"forged"],serviceType:"editing"})});
+ expect(invalid.props.imageTarget).toBeNull();
+ expect(auth).toHaveBeenLastCalledWith(imageSetup+"&providerChannel=unavailable&serviceType=editing");
+ const duplicate=await PlatformModelsPage({searchParams:Promise.resolve({serviceType:["generation","search"]})});
+ expect(duplicate.props.platformService).toBeUndefined();
+ expect(auth).toHaveBeenLastCalledWith(platform);
+});

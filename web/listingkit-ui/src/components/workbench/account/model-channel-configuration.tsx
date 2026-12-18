@@ -2,8 +2,8 @@
 
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import Link from "next/link";
-import {platformModelPricesPath,platformModelServicesPath} from "@/lib/contracts/model-services-navigation";
-import {platformProviderHref} from "@/lib/contracts/provider-workspace-navigation";
+import {platformModelPricesPath,platformModelServicesPath,withPlatformServiceType,type PlatformServiceType} from "@/lib/contracts/model-services-navigation";
+import {platformProviderHref,type ProviderWorkspaceLocation} from "@/lib/contracts/provider-workspace-navigation";
 import {grsaiChinaImageURL} from "@/lib/contracts/managed-model-channels";
 import {platformImageSettingsEntries,platformImageServiceLabel,platformProviderImageServices,type PlatformImageService} from "./platform-image-settings-entries";
 import {disabledSearch,usePlatformSearchCredential} from "./search-service-settings";
@@ -685,10 +685,13 @@ export function UnavailablePlatformProvider() {
  </div>;
 }
 
-export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved,imagePurpose,onManageImagePrices,renderTextPrice,disabled=false,initialTextView="models",workspace=false,providers=false,selectedChannel,imageAccount,imageService}:{
+function PlatformUsageDetails({workspace,hasAction,identity,children}:{workspace:boolean;hasAction:boolean;identity:string;children:ReactNode}){
+ return workspace&&hasAction?<details className={styles.platformUsageDetails} key={identity}><summary>核对用量</summary>{children}</details>:<>{children}</>;
+}
+export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved,imagePurpose,onManageImagePrices,renderTextPrice,disabled=false,initialTextView="models",workspace=false,providers=false,selectedChannel,imageAccount,imageService,platformService}:{
  scope:ModelRouteScope;member:string;organizations?:{id:string;name:string}[];onSaved:()=>Promise<unknown>;
  imagePurpose?:"generation"|"planning";onManageImagePrices?:()=>void;disabled?:boolean;initialTextView?:"models"|"channels";workspace?:boolean;
- providers?:boolean;selectedChannel?:string;imageAccount?:string;imageService?:PlatformImageService;
+ providers?:boolean;selectedChannel?:string;imageAccount?:string;imageService?:PlatformImageService;platformService?:PlatformServiceType;
  renderTextPrice?:(target:PlatformTextPriceTarget|null,onSaved:()=>Promise<void>,onClose:()=>void,channelName?:string)=>ReactNode;
 }) {
  const list=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),retry:false,gcTime:0});
@@ -696,8 +699,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const [imageProvider,setImageProvider]=useState<"openai"|"grsai">(imageService==="grsai"?"grsai":"openai");
  const [serviceSetup,setServiceSetup]=useState<{id:string;service:PlatformImageService}>();
  const searchKey=usePlatformSearchCredential(scope,member,providers&&!disabled);
- const providerHref=platformProviderHref({step:"list"});
- const braveHref=platformProviderHref({step:"brave-search"});
+ const providerViewHref=(location:ProviderWorkspaceLocation)=>withPlatformServiceType(platformProviderHref(location),platformService);
+ const providerHref=providerViewHref({step:"list"});
+ const braveHref=providerViewHref({step:"brave-search"});
  const allowAccountManagement=providers||!workspace&&!imagePurpose;
  const planningImages=imagePurpose==="planning";
  const grsaiImages=!planningImages&&imageProvider==="grsai";
@@ -737,7 +741,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   setSelected(connectionId);focusHeading.current=true;
   // Reopening or refreshing must target this exact account, never a label or a secret.
   if(providers&&window.location.pathname===platformModelServicesPath){
-   window.history.replaceState(null,"",platformProviderHref({step:"detail",connectionId}));
+   window.history.replaceState(null,"",providerViewHref({step:"detail",connectionId}));
   }
  }
  const command=useConfigurationCommand(scope,member,async(receiptPath,result)=>{
@@ -855,6 +859,23 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    scope={scope} member={member} connectionId={connection.connectionId} model={name} modelVersion={model.version}
    credentialRevision={connection.revision} canStart={textWrite&&!blocked&&connection.keyPresent}/>:null;
  }
+ const modelCapabilities=(detailModel&&row&&connection)?<>
+    {!workspace&&<h3 className={styles.detailTitle}>能力配置</h3>}
+    <p>{detailResponses?"Responses":"Chat Completions"} · 文本接口；登记不代表已核验。</p>
+    <p>目录只提供型号名称。专项能力需有当前渠道和型号的核验记录，启用后需要重新核对企业选用。</p>
+    {detailResponses&&!additionalModel(row,detailModel.model)&&([
+     {profile:"product-planning",name:"商品规划",available:row.planningAvailable,configured:row.planningConfigured},
+     {profile:"project-selling-points",name:"项目卖点规划与生成",available:row.sellingPointsAvailable,configured:row.sellingPointsConfigured},
+    ]).map(({profile,name,available,configured})=>{
+     const enabled=configured?.includes(detailModel.model),verified=available?.includes(detailModel.model);
+     return <div key={profile} className={styles.actions}>
+      <span>{name} · {enabled?"已配置":"未配置"} · {verified?"已有适用证明":"缺少有效证明"}</span>
+      {!enabled&&verified&&textWrite&&<Button variant="outline" disabled={blocked||!connection.keyPresent}
+       onClick={()=>void command.providerModel(connection.connectionId,connection.revision,row.revision,detailModel.model,profile,"configure")}>启用{name}</Button>}
+     </div>
+    })}
+    {!openAIProbeModel(detailModel.model)&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>当前型号没有可执行的主动测试。</p>}
+ </>:null;
  const scopedPriceWrite=textWrite&&!price.isError&&!price.isPending&&price.data?.platformPriceWriteAllowed!==false;
  const evidenceMissing=detailResponses&&!!detailModel&&!row?.verifiedTextModels?.includes(detailModel.model);
  function changeModelSearch(value:string) {
@@ -1045,32 +1066,18 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     </Button>}
     {!!detailModel.organizations.length&&!linkedPrice&&!price.isPending&&!price.isError&&<p>请到「参考价格与汇率」检查已关联价目。</p>}
    </section>
-   <section className={styles.modelCard} aria-label="型号能力">
-    <h3 className={styles.detailTitle}>能力配置</h3>
-    <p>{detailResponses?"Responses":"Chat Completions"} · 文本输入与文本输出</p>
-    <p>目录只提供型号名称。专项能力需有当前渠道和型号的核验记录，启用后需要重新核对企业选用。</p>
-    {detailResponses&&!additionalModel(row,detailModel.model)&&([
-     {profile:"product-planning",name:"商品规划",available:row.planningAvailable,configured:row.planningConfigured},
-     {profile:"project-selling-points",name:"项目卖点规划与生成",available:row.sellingPointsAvailable,configured:row.sellingPointsConfigured},
-    ]).map(({profile,name,available,configured})=>{
-     const enabled=configured?.includes(detailModel.model),verified=available?.includes(detailModel.model);
-     return <div key={profile} className={styles.actions}>
-      <span>{name} · {enabled?"已配置":"未配置"} · {verified?"已有适用证明":"缺少有效证明"}</span>
-      {!enabled&&verified&&textWrite&&<Button variant="outline" disabled={blocked||!connection.keyPresent}
-       onClick={()=>void command.providerModel(connection.connectionId,connection.revision,row.revision,detailModel.model,profile,"configure")}>启用{name}</Button>}
-     </div>
-    })}
-    {!openAIProbeModel(detailModel.model)&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>当前型号没有可执行的主动测试。</p>}
-   </section>
-   {detailResponses&&<section className={styles.modelCard} aria-label="型号调用与用量">
+   {(detailResponses||workspace)&&<section className={styles.modelCard} aria-label="型号调用与用量">
     <h3 className={styles.detailTitle}><Activity size={18} aria-hidden="true"/>用量核对</h3>
-    <p>{!evidenceMissing?"已核对这个服务；开放前还会检查企业是否可以用于这项业务。":row.verifiedOpenAITextProbes?.includes(detailModel.model)?
+    <p>{!detailResponses?"此型号没有独立的用量核对入口。":!evidenceMissing?"已核对这个服务；开放前还会检查企业是否可以用于这项业务。":row.verifiedOpenAITextProbes?.includes(detailModel.model)?
      "文字已核验。业务使用仍需相应的用途、参考价和企业开放。":"尚未确认这个服务能否用于当前任务。"}</p>
+    {detailResponses&&<PlatformUsageDetails workspace={workspace} identity={id+":"+connection.revision+":"+detailModel.model}
+     hasAction={!!openAIProbeModel(detailModel.model)||bailianText&&!!list.data.bailianVerificationAvailable}>
     {openAIProbeModel(detailModel.model)?renderOpenAIProbe(detailModel.model):
      evidenceMissing&&!(bailianText&&list.data.bailianVerificationAvailable)&&<p>请先由平台维护人员核对该型号的调用和用量，再向企业开放。</p>}
     {bailianText&&list.data.bailianVerificationAvailable&&<BailianVerification key={id+":"+connection.revision}
      scope={scope} member={member} connectionId={connection.connectionId} revision={connection.revision}
      shortTaskAvailable={list.data.bailianShortTaskVerificationAvailable} canStart={textWrite&&!blocked&&connection.keyPresent&&!price.isError&&!!linkedPrice&&!missingFX}/>}
+    </PlatformUsageDetails>}
    </section>}
    <section className={styles.modelCard} aria-label="型号开放企业">
     <h3 className={styles.detailTitle}><Building2 size={18} aria-hidden="true"/>企业开放</h3>
@@ -1082,6 +1089,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      {detailModel.organizations.length?"调整开放企业":"选择开放企业"}
     </Button>}
    </section>
+   {workspace?<details className={styles.platformModelMore}><summary>能力配置</summary><div className={styles.modelCard} aria-label="型号能力">
+    {modelCapabilities}
+   </div></details>:<section className={styles.modelCard} aria-label="型号能力">{modelCapabilities}</section>}
     </div>:detail?<p role="alert">该型号已不在当前渠道中，请重新选择。</p>:null}
    </div>
   </>:textView==="add"?<>
@@ -1142,7 +1152,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
      {!responsesText&&!imageOnly&&<Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
      {allowAccountManagement?<><Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"更换服务密钥":"重新填写密钥"}</Button>
       {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}</>:
-      <Button asChild variant="outline"><Link href={platformProviderHref({step:"detail",connectionId:id})} prefetch={false}>管理此账号</Link></Button>}
+      <Button asChild variant="outline"><Link href={providerViewHref({step:"detail",connectionId:id})} prefetch={false}>管理此账号</Link></Button>}
     </>}
    </div>
   </div>:channelWorkspace?null:<>
