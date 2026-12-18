@@ -10,7 +10,7 @@ export const platformSearchServicesPath = platformModelServicesPath + "?section=
 
 export const platformBusinessApprovalsHref = platformModelServicesPath + "?section=chat-features";
 
-export const platformServiceTypes = ["text", "vision", "generation", "editing", "search"] as const;
+const platformServiceTypes = ["text", "vision", "generation", "editing", "search"] as const;
 export type PlatformServiceType = (typeof platformServiceTypes)[number];
 
 export function readPlatformServiceType(value: unknown) {
