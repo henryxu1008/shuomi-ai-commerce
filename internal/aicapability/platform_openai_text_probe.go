@@ -4,8 +4,6 @@ import (
 	"encoding/hex"
 	"net/url"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // This is a platform-maintenance diagnostic, not a customer activation, quote,
@@ -65,8 +63,25 @@ type OpenAIFixedMiniReceipt struct {
 }
 
 func ValidOpenAIFixedMiniRequestKey(v string) bool {
-	u, e := uuid.Parse(v)
-	return e == nil && u.Version() == 4 && u.String() == v
+	// Preserve the original receipt format: lowercase canonical UUID with
+	// version 4, without changing the accepted variant nibble.
+	if len(v) != 36 || v[14] != '4' {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 func OpenAIFixedMiniInvocationID(connection string) string {
 	return ScopedCommandID("oaip-", OpenAIFixedMiniDiagnosticVersion, connection, OpenAIFixedMiniDiagnosticModel, "one")
