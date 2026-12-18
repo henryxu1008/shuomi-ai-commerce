@@ -42,6 +42,8 @@ type PlatformChannels struct {
 	PlatformGRSaiImageRegistration    bool
 	IsolatedPlatformTextTitle         *IsolatedPlatformTextTitle
 	OpenAITextProbe                   *PlatformOpenAITextProbe
+	// Deliberately absent from normal startup: no trusted production bounds or tariff evidence.
+	OpenAIFixedMiniDiagnostic *FixedMiniDiagnostic
 	// Empty in normal startup. Once published, the stable connection remains
 	// protected in RouteConfig even if this activation setting is absent.
 	PlatformGRSaiAutoFillConnection string
