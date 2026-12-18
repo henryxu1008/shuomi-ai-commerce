@@ -28,6 +28,36 @@ func (s *Store) LockPlatformSelection(ctx context.Context, connection string) er
 	return nil
 }
 
+// LockRegisteredChatCredential reads only registration and public credential
+// metadata with the original channel mutation lock held until Publish commits.
+func (s *Store) LockRegisteredChatCredential(ctx context.Context, org, id string) (credential.Registration, credential.Metadata, error) {
+	var reg credential.Registration
+	var meta credential.Metadata
+	if _, ok := s.db.Statement.ConnPool.(gorm.TxCommitter); !ok || !credential.ValidID(org) || org == credential.PlatformOwner || !credential.IsRegisteredConnection(id) {
+		return reg, meta, d.ErrUnavailable
+	}
+	// Same lock as Key rotation/disable, after the route command lock and
+	// before the route current row. Channel writes never wait on either.
+	if s.db.WithContext(ctx).Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "channel-current:"+org+":"+id).Error != nil {
+		return reg, meta, d.ErrOutcomeUnknown
+	}
+	channels, err := channelstore.New(s.db, nil)
+	if err != nil {
+		return reg, meta, d.ErrUnavailable
+	}
+	reg, err = channels.Registration(ctx, org, id)
+	if err == nil {
+		meta, err = channels.Metadata(ctx, org, id)
+	}
+	if errors.Is(err, credential.ErrNotFound) {
+		return reg, meta, d.ErrConflict
+	}
+	if err != nil {
+		return reg, meta, d.ErrUnavailable
+	}
+	return reg, meta, nil
+}
+
 func (s *Store) LockManagedSelection(ctx context.Context, org, id string) error {
 	if _, ok := s.db.Statement.ConnPool.(gorm.TxCommitter); !ok {
 		return d.ErrUnavailable

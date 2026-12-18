@@ -123,7 +123,11 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 		standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if input.Budget != (aicapability.TextBudgetRequest{}) && input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 &&
+	registeredPlain := input.Profile.RegisteredPlainChatProfile() && input.PlainReplyPurpose() && input.Budget.AllocationVersion == aicapability.RegisteredPlainChatAllocationV1 && route.CredentialOwner == ""
+	if aicapability.RegisteredPlainReplyPolicy(input.Profile.AdapterPolicyVersion) && !registeredPlain {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Budget != (aicapability.TextBudgetRequest{}) && input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 && !registeredPlain &&
 		!aicapability.MultiImageAllocation(input.Budget.AllocationVersion) &&
 		input.Budget.AllocationVersion != aicapability.ImageAnalysisAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
@@ -316,6 +320,9 @@ func (e *Executor) GenerateWithGate(ctx context.Context, input aicapability.Text
 // before resource reservation. Both gates must be bounded and side-effect free.
 func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.TextInputIdentity, expected aicapability.TextQuote,
 	validate func(string) error, beforeReserve func(context.Context) error, beforeSend func(context.Context) (func(), error)) (TextOutput, error) {
+	if officialPlainResponsesPolicy(input.Profile.AdapterPolicyVersion) && (validate == nil || beforeReserve == nil || beforeSend == nil) {
+		return TextOutput{}, ErrNotDispatched
+	}
 	intakeProposal := input.IntakeProposal()
 	if intakeProposal && (validate == nil || beforeSend == nil || e.BaseTransport == nil) {
 		return TextOutput{}, ErrNotDispatched
@@ -433,14 +440,16 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{operation: input.Operation, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
+	guardCfg := GuardConfig{registeredResponsesReasoning: p.RegisteredResponsesReasoning, operation: input.Operation, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
 	if input.ChatPlainReply {
-		guardCfg.decisionFormat = aicapability.PlainReplyFormat
+		if !p.RegisteredPlainChatProfile() {
+			guardCfg.decisionFormat = aicapability.PlainReplyFormat
+		}
 		guardCfg.plainMessages = input.PlainMessages()
 	}
 	guardCfg.skillAuthoringDirectOpenAI = !usageOnly && (input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || input.Operation == aicapability.OperationAIWorkbenchChatIntent) &&

@@ -61,7 +61,7 @@ func (s Scope) Valid() bool {
 		}
 		return credential.IsRegisteredConnection(strings.TrimPrefix(s.Capability, "ai.models.platform-channel.")) && strings.HasPrefix(s.Capability, "ai.models.platform-channel.")
 	}
-	if IsEnterpriseBailianCatalogDraftScope(s) {
+	if IsEnterpriseBailianCatalogDraftScope(s) || s.Capability == RegisteredPlainChatCapability {
 		return true
 	}
 	switch aicapability.Operation(s.Capability) {
@@ -172,6 +172,7 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
+	RegisteredPlainChat                 *RegisteredPlainChat                 `json:"registeredPlainChat,omitempty"`
 	EnterpriseBailianCatalogDrafts      *EnterpriseBailianCatalogDraftRecord `json:"enterpriseBailianCatalogDrafts,omitempty"`
 	PlatformTextSellingPointsGrant      *PlatformTextPurposeGrant            `json:"platformTextSellingPointsGrant,omitempty"`
 	PlatformTextDescriptionGrant        *PlatformTextPurposeGrant            `json:"platformTextDescriptionGrant,omitempty"`

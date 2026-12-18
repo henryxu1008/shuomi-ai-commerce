@@ -263,7 +263,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		if showShopTitleReceipts {
 			page["shopTitleReceiptsAvailable"] = true
 		}
-		if ready && !quoteOnly && !controlledChat && a.plainReplyPreviewEnabled(scope.OrganizationID) {
+		if ready && !quoteOnly && !controlledChat && a.plainReplyPreviewRoute(ctx, scope.OrganizationID, nil) {
 			page["plainReplyStreamingAvailable"] = true
 		}
 		linkCount := 0

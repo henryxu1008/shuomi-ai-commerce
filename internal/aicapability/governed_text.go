@@ -33,31 +33,33 @@ func ValidOwnedTextUsageMapping(version string) bool {
 // ModelProfile is a non-secret, immutable use-time snapshot of the approved
 // organization route and all limits that affect dispatch or settlement.
 type ModelProfile struct {
-	BillingMode              ModelBillingMode `json:",omitempty"`
-	ThinkingMode             string           `json:",omitempty"`
-	ImagePromptTokenEstimate int64            `json:",omitempty"`
-	ClientName               string
-	ConnectionID             string `json:",omitempty"`
-	ProviderID               string
-	AdapterKind              string
-	ModelID                  string
-	EndpointIdentityDigest   string
-	CredentialVersion        string
-	RoutingPolicyVersion     string
-	AdapterPolicyVersion     string
-	PromptVersion            string
-	OutputSchemaVersion      string
-	UsageMappingVersion      string
-	CostPricingVersion       string
-	OfficialTariff           OfficialModelTariff
-	Currency                 string
-	InputMicrosPerMillion    int64
-	OutputMicrosPerMillion   int64
-	MaximumPromptTokens      int64
-	MaximumCompletionTokens  int64
-	MaximumInputBytes        int
-	MaximumOutputBytes       int
-	DeadlineBound            time.Duration
+	BillingMode                  ModelBillingMode `json:",omitempty"`
+	RegisteredResponsesEvidence  string           `json:",omitempty"`
+	RegisteredResponsesReasoning string           `json:",omitempty"`
+	ThinkingMode                 string           `json:",omitempty"`
+	ImagePromptTokenEstimate     int64            `json:",omitempty"`
+	ClientName                   string
+	ConnectionID                 string `json:",omitempty"`
+	ProviderID                   string
+	AdapterKind                  string
+	ModelID                      string
+	EndpointIdentityDigest       string
+	CredentialVersion            string
+	RoutingPolicyVersion         string
+	AdapterPolicyVersion         string
+	PromptVersion                string
+	OutputSchemaVersion          string
+	UsageMappingVersion          string
+	CostPricingVersion           string
+	OfficialTariff               OfficialModelTariff
+	Currency                     string
+	InputMicrosPerMillion        int64
+	OutputMicrosPerMillion       int64
+	MaximumPromptTokens          int64
+	MaximumCompletionTokens      int64
+	MaximumInputBytes            int
+	MaximumOutputBytes           int
+	DeadlineBound                time.Duration
 }
 
 func validTextFact(value string, max int) bool {
@@ -96,6 +98,13 @@ func (p ModelProfile) ValidateShape() error {
 	if p.AdapterKind != "openai-compatible" && p.AdapterKind != "claude-native" && p.AdapterKind != "google-interactions" &&
 		p.AdapterKind != "google-generate-content" && p.AdapterKind != "qwen-compatible" && p.AdapterKind != "grsai-responses" &&
 		p.AdapterKind != "openai-responses" && p.AdapterKind != "bailian-responses" && p.AdapterKind != GRSaiProductVisionAdapter {
+		return ErrTextProfile
+	}
+	if p.AdapterPolicyVersion == RegisteredPlainResponsesPolicy {
+		if !validRegisteredResponsesEvidence(p.RegisteredResponsesEvidence) || !ValidRegisteredResponsesReasoning(p.RegisteredResponsesReasoning) {
+			return ErrTextProfile
+		}
+	} else if p.RegisteredResponsesEvidence != "" || p.RegisteredResponsesReasoning != "" {
 		return ErrTextProfile
 	}
 	if p.AdapterKind == "google-generate-content" {
@@ -307,7 +316,11 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			return TextQuote{}, ErrTextEnvelope
 		}
 	}
-	if input.ChatPlainReply || input.Profile.PromptVersion == PlainReplyPrompt || input.Profile.OutputSchemaVersion == PlainReplyOutput {
+	if RegisteredPlainReplyPolicy(input.Profile.AdapterPolicyVersion) || input.Profile.PromptVersion == RegisteredPlainChatPrompt || input.Profile.OutputSchemaVersion == RegisteredPlainChatOutput || input.Budget.AllocationVersion == RegisteredPlainChatAllocationV1 {
+		if !input.PlainReplyPurpose() || !input.Profile.RegisteredPlainChatProfile() || input.Budget.AllocationVersion != RegisteredPlainChatAllocationV1 || input.Budget.ModelCallsRemaining != 1 || input.TaskBudget.ModelCalls != 1 || !input.TaskBudget.ValidFor(input.Profile) {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	} else if input.ChatPlainReply || input.Profile.PromptVersion == PlainReplyPrompt || input.Profile.OutputSchemaVersion == PlainReplyOutput {
 		if !input.PlainReplyPurpose() || input.Profile.PromptVersion != PlainReplyPrompt || input.Profile.OutputSchemaVersion != PlainReplyOutput ||
 			!input.Profile.SupportsMiniTextAllocation() || input.Profile.BillingMode != ModelUsageOnly || !IsScopedCommandID("um-", input.Profile.ClientName) ||
 			input.Budget.AllocationVersion != MiniTextAllocationV1 || input.Budget.ModelCallsRemaining != 1 || input.TaskBudget.ModelCalls != 1 || !input.TaskBudget.ValidFor(input.Profile) {
@@ -442,7 +455,9 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
 		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, nil, nil}
 	if input.ChatPlainReply {
-		envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
+		if !input.Profile.RegisteredPlainChatProfile() {
+			envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
+		}
 		envelope.System, envelope.Prompt = "", ""
 		envelope.PlainMessages = input.PlainMessages()
 	}
@@ -533,7 +548,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		promptBound += SingleImagePromptTokenBound
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
 	}
-	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && !multiImageBudget && !imageAnalysisBudget {
+	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && input.Budget.AllocationVersion != RegisteredPlainChatAllocationV1 && !multiImageBudget && !imageAnalysisBudget {
 		quote, err := quoteDynamicText(input, profileDigest, wire, wireBound-len(wire)-framingBytes)
 		if err != nil {
 			return TextQuote{}, err
@@ -598,7 +613,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		}
 		return bindTextTaskBudget(quote, input.TaskBudget)
 	}
-	if input.Budget.AllocationVersion == MiniTextAllocationV1 {
+	if input.Budget.AllocationVersion == MiniTextAllocationV1 || input.Budget.AllocationVersion == RegisteredPlainChatAllocationV1 {
 		quote, err := quoteMiniText(input, profileDigest, wire, promptBound)
 		if err != nil {
 			return TextQuote{}, err

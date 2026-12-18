@@ -19,6 +19,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	channelcred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
@@ -28,6 +30,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
@@ -174,6 +177,7 @@ type productContentHTTPFixture struct {
 	descriptionRelease chan struct{}
 	ownTitleWire       chan []byte
 	plainReply         bool
+	registeredChat     bool
 	titleHistory       *titleHistoryFixture
 	transport          func(*testing.T, *atomic.Int32) http.RoundTripper
 	exercise           func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
@@ -548,6 +552,17 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	require.Equal(t, wantPlanning, wm.(aiWorkbenchModule).PlanningReadiness(ctx, "B"))
 	require.Equal(t, "UNAVAILABLE", wm.(aiWorkbenchModule).TitleReadiness(ctx, "B"))
 	routes := append(m.routes, wm.(aiWorkbenchModule).routes...)
+	if contentFixture != nil && contentFixture.registeredChat {
+		reader := a.config.CurrentTextPolicies.(qualified.SharedTextReader)
+		service := reader.Service.(*d.SharedModelService)
+		channels := newHTTPChannelFixture(f.owner).owner
+		manager, setupErr := channelcred.NewManagement(channels, channels, nil)
+		require.NoError(t, setupErr)
+		manager = manager.WithRegistrations(channels, channels)
+		service.RegisteredChat = &d.RegisteredChatSettings{OrganizationID: "B", Configurable: true, Reader: service.Repository, Writer: service.Repository, Management: manager, Metadata: channels, Registrations: channels}
+		settings := modelRoutePricingModule{authorizer: auth, organizationResolver: deps.organizationResolver, services: ModelRoutePricingDependencies{Shared: service, Credentials: manager}}
+		routes = append(routes, settings.routes()...)
+	}
 	if qwenDaily {
 		routes = append(routes, ownContentAgentRoutes(a)...)
 	}

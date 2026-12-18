@@ -13,7 +13,7 @@ import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {platformPublishReceipt,platformRegisteredTextSettingsIntent,matchesPlatformRegisteredTextSettings,currentModelPurposes,modelPurposeConfirmation,modelPurposeReceipt,currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
+import {currentRegisteredChat,matchesRegisteredChatSelection,registeredChatProfile,registeredChatReceipt,registeredChatSelection,platformPublishReceipt,platformRegisteredTextSettingsIntent,matchesPlatformRegisteredTextSettings,currentModelPurposes,modelPurposeConfirmation,modelPurposeReceipt,currentImagePurposeChoices,currentPlatformProductImageDefault,currentTextChoice,platformChannelList,selectionEndpoint,
  storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,purposeApprovalConfirmation,storeRouteChoiceApprovalReceipt,
  matchesStoreRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,currentAcquisitionTitleApproval,acquisitionTitleApprovalReceipt,
  matchesAcquisitionTitleApprovalReceipt} from "@/lib/contracts/platform-model-channels";
@@ -31,6 +31,7 @@ import {currentExchangeRate,pricePeriod} from "./model-price-period";
 const intentSchema=z.strictObject({
  modelChoice:modelPurposeConfirmation.optional(),
  registeredTextSettings:platformRegisteredTextSettingsIntent.optional(),
+ registeredChat:registeredChatSelection.optional(),
  providerModel:z.strictObject({
   connectionId:z.string().regex(/^uc-[a-f0-9-]{36}$/),model:z.string().max(128),action:z.enum(["register","configure"]),
   expectedConnectionRevision:z.string(),expectedRevision:z.string(),capabilityProfile:z.string(),registeredText:z.literal(true).optional(),
@@ -84,6 +85,7 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
   if(intent.providerModel&&(family!=="platform"||intent.receiptPath!=="/platform-channels/"+intent.providerModel.connectionId+(intent.providerModel.registeredText?"/registered-text-receipts/":"/receipts/")+intent.key))return;
   if(intent.registeredTextSettings&&(family!=="platform"||intent.receiptPath!=="/platform-channels/"+intent.registeredTextSettings.connectionId+"/registered-text-receipts/"+intent.key))return;
   if(!endpoint||active.current||body===undefined&&endpoint.receiptKey!==intent.key)return;
+  if(family==="registered-chat"&&(!intent.registeredChat||intent.receiptPath!==registeredChatPath+"/receipts/"+intent.key||path!==(body===undefined?intent.receiptPath:registeredChatPath+"/select")))return;
   if(family==="enterprise-model-purposes"&&(!intent.modelChoice||intent.receiptPath!==purposePath+"/receipts/"+intent.key))return;
   if(titleApproval&&(!intent.approval||intent.receiptPath!==acquisitionTitleApprovalPath+"/receipts/"+intent.key))return;
   const controller=new AbortController();
@@ -100,6 +102,12 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
     const receipt=modelPurposeReceipt.parse(result);
     if(!intent.modelChoice||receipt.requestKey!==intent.key||receipt.organizationId!==scope.organizationId||receipt.actorId!==scope.userId||
      receipt.purpose!==intent.modelChoice.purpose||JSON.stringify(receipt.reference)!==JSON.stringify(intent.modelChoice.reference))
+     throw new ModelRouteError("OUTCOME_UNKNOWN");
+   }
+   if(intent.registeredChat){
+    const receipt=registeredChatReceipt.parse(result);
+    if(receipt.requestKey!==intent.key||receipt.actorId!==scope.userId||receipt.memberId!==member||receipt.organizationId!==scope.organizationId||
+     !matchesRegisteredChatSelection(intent.registeredChat,receipt.result))
      throw new ModelRouteError("OUTCOME_UNKNOWN");
    }
    if(intent.approval){
@@ -154,7 +162,11 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
    const key=crypto.randomUUID();
    const approval=path===storeRouteChoiceApprovalPath+"/publish"||titleApproval?purposeApprovalConfirmation.parse(body):undefined;
    const modelChoice=family==="enterprise-model-purposes"?modelPurposeConfirmation.parse(body):undefined;
-   const intent={key,receiptPath:receiptPrefix+key,approval,modelChoice,...(settings?{registeredTextSettings:platformRegisteredTextSettingsIntent.parse(settings)}:{})};
+   const registeredChat=family==="registered-chat"?registeredChatSelection.parse("useDefault" in body
+    ?{useDefault:body.useDefault}
+    :{connectionId:(body as z.infer<typeof registeredChatProfile>).connectionId,model:(body as z.infer<typeof registeredChatProfile>).model,protocol:(body as z.infer<typeof registeredChatProfile>).protocol}
+   ):undefined;
+    const intent={key,receiptPath:receiptPrefix+key,approval,modelChoice,registeredChat,...(settings?{registeredTextSettings:platformRegisteredTextSettingsIntent.parse(settings)}:{})};
    pending.persist(intent);
    return run(intent,path,{...body,expectedMemberId:member});
   } catch {setMessage("暂无法记录本次操作，请重新打开页面。")}
@@ -360,6 +372,113 @@ function ChoiceDetails({option}:{option:ModelOption}) {
   {option.billingMode==="usage_only"&&<span className="block">不消耗硕米 AI 点数</span>}
   {price&&<span className="block">文字参考价（每百万计费单位） · 输入 {formatCurrencyMicros(price.rates.inputText)} {price.currency} · 输出 {formatCurrencyMicros(price.rates.outputText)} {price.currency}</span>}
  </>;
+}
+
+const registeredChatPath="/enterprise/registered-chat";
+function registeredChatModelLabel(model:string){
+ // A saved provider/model reference is not a display label. Keep the wire value unchanged.
+ return /^settings\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(model)?"已选用模型，名称待确认":model;
+}
+function useRegisteredChatView(scope:ModelRouteScope){
+ return useQuery({queryKey:["model-services",scope,"registered-chat"],queryFn:({signal})=>modelRouteRequest(scope,registeredChatPath,currentRegisteredChat,{signal}),retry:false,gcTime:0});
+}
+export function EnterpriseRegisteredChat({scope,member,disabled=false,onSaved}:{scope:ModelRouteScope;member:string;disabled?:boolean;onSaved:()=>Promise<unknown>}){
+ const [connection,setConnection]=useState("");
+ const [model,setModel]=useState("");
+ const [explicitProtocol,setExplicitProtocol]=useState<z.infer<typeof registeredChatProfile>["protocol"]>();
+ const [useDefault,setUseDefault]=useState(false);
+ const [openedRevision,setOpenedRevision]=useState<string>();
+ const [credentialAtChoice,setCredentialAtChoice]=useState<string>();
+ const trigger=useRef<HTMLButtonElement>(null);
+ const query=useRegisteredChatView(scope);
+ const command=useConfigurationCommand(scope,member,async()=>{
+  const updated=await query.refetch();await onSaved();if(updated.error)throw updated.error;
+  setOpenedRevision(undefined);
+ },"registered-chat","这个服务连接已变化。请核对服务账号后重新选择。");
+ const view=query.data?.view;
+ const chosen=view?.channels.find(row=>row.connectionId===connection);
+ const responsesEligible=chosen?.responsesModels?.includes(model.trim())??false;
+ const savedResponsesUnavailable=view?.models.some(row=>row.connectionId===connection&&row.model===model.trim()&&row.protocol==="responses"&&!row.ready)??false;
+ const savedLegacyReady=view?.models.some(row=>row.connectionId===connection&&row.model===model.trim()&&
+  (row.protocol==="chat-completions"&&row.ready||row.savedLegacyReady))??false;
+ const legacyEligible=savedLegacyReady||!!chosen?.chatCompletionsModels?.includes(model.trim());
+ const protocol=explicitProtocol??(responsesEligible?"responses":"chat-completions");
+ const profile=chosen?.officialOpenAI&&(protocol==="responses"?responsesEligible:explicitProtocol==="chat-completions"&&legacyEligible)?
+  registeredChatProfile.safeParse({connectionId:chosen.connectionId,model:model.trim(),protocol}):undefined;
+ const changed=openedRevision!==undefined&&(view?.revision!==openedRevision||
+  credentialAtChoice!==undefined&&chosen?.credentialRevision!==credentialAtChoice);
+ const locked=disabled||command.blocked||query.isFetching||query.isError||!member||changed;
+ function chooseChannel(id:string,name:string,nextProtocol?:typeof protocol){
+  setConnection(id);setModel(name);setExplicitProtocol(nextProtocol);
+  setCredentialAtChoice(view?.channels.find(item=>item.connectionId===id)?.credentialRevision);
+  command.clearFeedback();
+ }
+ function chooseExisting(value:string){
+  setUseDefault(value==="default");
+  const found=view?.models[Number(value)];
+  chooseChannel(found?.connectionId??"",found?.model??"",found?.protocol);
+ }
+ const form=<>
+  {<><p>普通聊天目前只支持企业自有账号。平台开放给任务和文案的模型不在这里选用。</p>
+   <p>仅影响新发的普通文字聊天。失效时不会自动换账号，也不会改任务或文案设置。</p></>}
+  {changed&&<p role="alert">配置或企业账号已变化，请返回后重新选择。</p>}
+  {!view?<p role={query.isError?"alert":"status"}>{query.isError?"暂时无法读取普通聊天设置。":"正在读取普通聊天设置。"}</p>:
+   !view.channels.length&&!view.models.length?<p>请先在「服务提供方」保存一个支持文字对话的企业自有账号。</p>:
+   <form className={styles.form} onSubmit={event=>{
+    event.preventDefault();
+    if(locked)return;
+    if(useDefault){
+     if(view.current)void command.send(registeredChatPath+"/select",registeredChatPath+"/receipts/",{useDefault:true,expectedRevision:view.revision});
+     return;
+    }
+    if(!profile?.success||!chosen)return;
+    void command.send(registeredChatPath+"/select",registeredChatPath+"/receipts/",{...profile.data,expectedCredentialRevision:chosen.credentialRevision,expectedRevision:view.revision});
+   }}>
+    {view.models.length>0&&<label className={styles.field}>已保存型号
+     <select aria-label="已保存型号" disabled={locked} onChange={event=>chooseExisting(event.target.value)} value={useDefault?"default":view.models.findIndex(row=>row.connectionId===connection&&row.model===model&&row.protocol===protocol).toString()}>
+      <option value="-1">选择已有型号或填写新型号</option>
+      <option value="default">使用原默认</option>
+      {view.models.map((row,index)=><option value={index} key={row.connectionId+":"+row.model+":"+row.protocol}>{view.channels.find(item=>item.connectionId===row.connectionId)?.label??"原服务账号"} · {registeredChatModelLabel(row.model)}{row.protocol==="responses"?" · Responses":""}{row.ready?"":"（连接已变化）"}</option>)}
+     </select></label>}
+    {useDefault?<p>保留所有已保存型号。恢复原默认后，之后的新消息使用原来的设置。</p>:<>
+    <label className={styles.field}>服务账号<select aria-label="服务账号" required disabled={locked} value={connection} onChange={event=>{setUseDefault(false);chooseChannel(event.target.value,"")}}>
+     <option value="">选择已保存的账号</option>
+     {view.channels.map(row=><option key={row.connectionId} value={row.connectionId}>{row.label}</option>)}
+    </select></label>
+    <label className={styles.field}>型号 ID<input aria-label="型号 ID" required maxLength={128} autoComplete="off" spellCheck={false} value={model} disabled={locked||!chosen} onChange={event=>{setModel(event.target.value);setExplicitProtocol(undefined)}}/></label>
+    {responsesEligible&&<><p>接口：{protocol==="responses"?"Responses":"Chat Completions（旧接口）"}。型号有文字与流式能力记录，不代表此账号已实际连通。</p>
+    {legacyEligible&&<details><summary>高级：旧接口</summary><label className={styles.field}><input type="checkbox" checked={protocol==="chat-completions"} disabled={locked}
+     onChange={event=>setExplicitProtocol(event.target.checked?"chat-completions":"responses")}/>使用旧接口 Chat Completions</label></details>}</>}
+    {chosen?.officialOpenAI&&model.trim()&&(!responsesEligible||savedResponsesUnavailable)&&explicitProtocol!=="chat-completions"&&
+     <p role="status">{savedLegacyReady?"Responses 当前不可用。可以手动切回已保存的旧接口。":"这个型号还没有文字与流式能力记录，不能选用 Responses。账号保存不代表型号可用。"}</p>}
+    {chosen?.officialOpenAI&&(!responsesEligible||savedResponsesUnavailable)&&savedLegacyReady&&explicitProtocol!=="chat-completions"&&
+     <Button type="button" variant="outline" disabled={locked} onClick={()=>setExplicitProtocol("chat-completions")}>切回旧接口</Button>}
+    <p>输入提供方给出的精确型号 ID；如果有带日期的版本，优先用那个编号。不需要重新填密钥。</p>
+    {chosen&&<p>{"模型调用费用由所选企业账号承担"}。</p>}</>}
+    <div className={styles.actions}>
+     {<Button type="button" variant="outline" disabled={command.busy} onClick={()=>setOpenedRevision(undefined)}>取消</Button>}
+     <Button type="submit" disabled={locked||(useDefault?!view.current:!profile?.success)}>保存并选用</Button>
+    </div>
+   </form>}
+  {query.isError&&<Button variant="outline" onClick={()=>void query.refetch()}>重新读取</Button>}
+  {command.message&&<p role="status">{command.message}</p>}
+  {command.hasPending&&<Button type="button" variant="outline" disabled={command.busy} onClick={command.verify}>查询本次保存结果</Button>}
+ </>;
+ const current=view?.current;
+ return <Card className={styles.panel} role="region" aria-label="普通聊天模型">
+  <h2>普通聊天</h2>
+  <p>{current?<><strong>{registeredChatModelLabel(current.model)}</strong>{current.protocol==="responses"?" · Responses":" · Chat Completions"}
+    {!current.ready?"（当前不可用）":""}</>:"未单独设置，沿用原来的普通聊天配置。"}</p>
+  <Button ref={trigger} variant="outline" aria-label="选择普通聊天模型" disabled={!view||query.isFetching||disabled} onClick={()=>{
+   if(!view)return;
+   chooseChannel(current?.connectionId??"",current?.model??"",current?.protocol);
+   setUseDefault(false);setOpenedRevision(view.revision);
+  }}>选择普通聊天模型</Button>
+  {openedRevision!==undefined&&<AccountDialog title="选择普通聊天模型" onClose={()=>{if(!command.busy)setOpenedRevision(undefined)}} returnFocusRef={trigger}>{form}</AccountDialog>}
+  {openedRevision===undefined&&query.isError&&<Button variant="outline" onClick={()=>void query.refetch()}>重新读取</Button>}
+  {openedRevision===undefined&&command.message&&<p role="status">{command.message}</p>}
+  {openedRevision===undefined&&command.hasPending&&<Button variant="outline" disabled={command.busy} onClick={command.verify}>查询本次保存结果</Button>}
+ </Card>;
 }
 
 export function EnterpriseTextChoice({scope,member,focusId,onSaved}:{scope:ModelRouteScope;member:string;focusId?:string;onSaved:()=>Promise<unknown>}) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
@@ -21,10 +22,22 @@ func (a *aiWorkbenchApplication) plainReplyPreviewEnabled(org string) bool {
 		a.plan.text != nil && a.plan.text.BaseTransport != nil
 }
 
+func (a *aiWorkbenchApplication) plainReplyPreviewRoute(ctx context.Context, org string, frozen *aicapability.ModelProfile) bool {
+	if a.plainReplyPreviewEnabled(org) && (frozen == nil || !frozen.RegisteredPlainResponsesProfile()) {
+		return true
+	}
+	if !a.plainReplyEnabled(org) {
+		return false
+	}
+	route, err := a.plan.routes.Resolve(ctx, plainReplyRoute(org))
+	return err == nil && route.Profile.RegisteredPlainResponsesProfile() &&
+		(frozen == nil || route.Profile == *frozen)
+}
+
 func (a *aiWorkbenchApplication) openPlainReplyPreview(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, in aiworkbench.MessageInput) (*plainReplyHTTPPreview, context.Context) {
 	values := c.Request.Header.Values("Accept")
-	if len(values) != 1 || values[0] != "text/event-stream" || !a.plainReplyPreviewEnabled(scope.OrganizationID) ||
-		in.PlainReply != aiworkbench.PlainReplyVersion || !in.ValidSelection() {
+	if len(values) != 1 || values[0] != "text/event-stream" || in.PlainReply != aiworkbench.PlainReplyVersion ||
+		!in.ValidSelection() || !a.plainReplyPreviewRoute(ctx, scope.OrganizationID, nil) {
 		return nil, ctx
 	}
 	preview := &plainReplyHTTPPreview{request: c}

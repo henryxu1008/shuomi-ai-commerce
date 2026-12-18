@@ -630,9 +630,9 @@ it("fills an example into the local draft without submitting and keeps existing 
   expect(fixture.request.mock.calls.every(([request]) => ["scope-options","image-question-readiness"].includes(request.route))).toBe(true);
 });
 
-it("accepts a local draft before creating a general conversation without sending a message", async () => {
+it("keeps a local draft instead of sending when the new general conversation has no reply model", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
-  fixture.request.mockImplementation(async ({ route }) => route === "scope-options" ? scopeOptions : route === "conversation-create" ? { conversation } : Promise.reject(new Error("unexpected request")));
+  fixture.request.mockImplementation(async ({ route }) => route === "scope-options" ? scopeOptions : route === "conversation-create" ? { conversation } : route === "conversation-read" ? {conversation:{...conversation,businessScope:scopeOptions.options[0].scope},plainReplyAvailable:false,messages:[],proposals:[],before:""} : Promise.reject(new Error("unexpected request")));
   render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
   await waitFor(()=>expect(screen.getByLabelText("需求")).toBeEnabled());
   fireEvent.change(screen.getByLabelText("需求"), { target: { value: "请整理商品描述" } });
@@ -641,7 +641,7 @@ it("accepts a local draft before creating a general conversation without sending
   expect(fixture.request.mock.calls.every(([input]) => ["scope-options","image-question-readiness"].includes(input.route))).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "开始对话" }));
   await waitFor(() => expect(fixture.push).toHaveBeenCalled());
-  expect(fixture.request.mock.calls.map(([input]) => input.route).filter(route=>route!=="image-question-readiness")).toEqual(["scope-options", "conversation-create"]);
+  expect(fixture.request.mock.calls.map(([input]) => input.route).filter(route=>route!=="image-question-readiness")).toEqual(["scope-options", "conversation-create", "conversation-read"]);
 });
 
 it("keeps the first Choice message on its original intent key when creating a conversation", async () => {
@@ -730,7 +730,7 @@ it("restores the unsent input after an unknown create and hands it to the same c
   let attempts = 0;
   fixture.request.mockImplementation(async ({ route }) => {
     if(route === "scope-options") return scopeOptions;
-    if(route === "conversation-read") return {conversation,messages:[],proposals:[],before:""};
+    if(route === "conversation-read") return {conversation:{...conversation,businessScope:scopeOptions.options[0].scope},plainReplyAvailable:false,messages:[],proposals:[],before:""};
     if(route === "conversation-create") { if(attempts++ === 0) throw new AIWorkbenchError("OUTCOME_UNKNOWN"); return {conversation}; }
     throw new Error("unexpected request");
   });

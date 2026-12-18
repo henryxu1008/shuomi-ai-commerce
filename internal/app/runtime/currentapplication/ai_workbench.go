@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	modelconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einorouter"
@@ -19,24 +20,26 @@ import (
 // AIWorkbenchConfig uses the Product Agent's logical database with its own
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
-	PlainReplyOrganizationID   string                          `json:"plainReplyOrganizationId,omitempty"`
-	OwnProductAnalysis         *aiworkbench.OwnProductAnalysis `json:"ownProductAnalysis,omitempty"`
-	ChatImageTextPolicies      map[string]governed.RoutePolicy `json:"chatImageTextPolicies,omitempty"`
-	ChatImageStorage           *KnowledgeStorageConfig         `json:"chatImageStorage,omitempty"`
-	PublicWebSearch            bool                            `json:"publicWebSearch,omitempty"`
-	Schedules                  *AIWorkbenchSchedulesConfig     `json:"schedules,omitempty"`
-	ChatTurnsEnabled           bool                            `json:"chatTurnsEnabled,omitempty"`
-	OwnProductIntakeEnabled    bool                            `json:"ownProductIntakeEnabled,omitempty"`
-	Enabled                    bool                            `json:"enabled"`
-	ContentTasks               bool                            `json:"contentTasks,omitempty"`
-	ConversationOnly           bool                            `json:"conversationOnly"`
-	AllowedOrganizationIDs     []string                        `json:"allowedOrganizationIds,omitempty"`
-	Database                   DatabaseConfig                  `json:"database"`
-	PlanningTextPolicies       map[string]governed.RoutePolicy `json:"planningTextPolicies"`
-	StoreRouteTextPolicies     map[string]governed.RoutePolicy `json:"storeRouteTextPolicies,omitempty"`
-	ChatIntentTextPolicies     map[string]governed.RoutePolicy `json:"chatIntentTextPolicies,omitempty"`
-	SkillAuthoringTextPolicies map[string]governed.RoutePolicy `json:"skillAuthoringTextPolicies,omitempty"`
-	ProjectPlanTextPolicies    map[string]governed.RoutePolicy `json:"projectPlanTextPolicies,omitempty"`
+	RegisteredOfficialResponsesModels []modelconfig.RegisteredOfficialResponsesModel `json:"registeredOfficialResponsesModels,omitempty"`
+	RegisteredPlainChatEnabled        bool                                           `json:"registeredPlainChatEnabled,omitempty"`
+	PlainReplyOrganizationID          string                                         `json:"plainReplyOrganizationId,omitempty"`
+	OwnProductAnalysis                *aiworkbench.OwnProductAnalysis                `json:"ownProductAnalysis,omitempty"`
+	ChatImageTextPolicies             map[string]governed.RoutePolicy                `json:"chatImageTextPolicies,omitempty"`
+	ChatImageStorage                  *KnowledgeStorageConfig                        `json:"chatImageStorage,omitempty"`
+	PublicWebSearch                   bool                                           `json:"publicWebSearch,omitempty"`
+	Schedules                         *AIWorkbenchSchedulesConfig                    `json:"schedules,omitempty"`
+	ChatTurnsEnabled                  bool                                           `json:"chatTurnsEnabled,omitempty"`
+	OwnProductIntakeEnabled           bool                                           `json:"ownProductIntakeEnabled,omitempty"`
+	Enabled                           bool                                           `json:"enabled"`
+	ContentTasks                      bool                                           `json:"contentTasks,omitempty"`
+	ConversationOnly                  bool                                           `json:"conversationOnly"`
+	AllowedOrganizationIDs            []string                                       `json:"allowedOrganizationIds,omitempty"`
+	Database                          DatabaseConfig                                 `json:"database"`
+	PlanningTextPolicies              map[string]governed.RoutePolicy                `json:"planningTextPolicies"`
+	StoreRouteTextPolicies            map[string]governed.RoutePolicy                `json:"storeRouteTextPolicies,omitempty"`
+	ChatIntentTextPolicies            map[string]governed.RoutePolicy                `json:"chatIntentTextPolicies,omitempty"`
+	SkillAuthoringTextPolicies        map[string]governed.RoutePolicy                `json:"skillAuthoringTextPolicies,omitempty"`
+	ProjectPlanTextPolicies           map[string]governed.RoutePolicy                `json:"projectPlanTextPolicies,omitempty"`
 
 	OptionalProjectPlanOrganizations  []string `json:"optionalProjectPlanOrganizations,omitempty"`
 	EstimatedProjectPlanOrganizations []string `json:"estimatedProjectPlanOrganizations,omitempty"`
@@ -88,6 +91,12 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	}
 	if org := w.PlainReplyOrganizationID; org != "" && (!w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.ModelRoutePricing == nil || !slices.Contains(w.AllowedOrganizationIDs, org) || w.PlanningTextPolicies[org].Profile.PromptVersion == "") {
 		return errors.New("ordinary Chat replies require an admitted organization with current model pricing")
+	}
+	if len(w.RegisteredOfficialResponsesModels) > 0 && (!w.RegisteredPlainChatEnabled || !modelconfig.ValidRegisteredOfficialResponsesModels(w.RegisteredOfficialResponsesModels)) {
+		return errors.New("registered official OpenAI Responses needs an enabled ordinary Chat and unique text-streaming model evidence")
+	}
+	if w.RegisteredPlainChatEnabled && (w.PlainReplyOrganizationID == "" || !cfg.channelManagementEnabled()) {
+		return errors.New("registered ordinary Chat requires a single admitted organization and existing channel management")
 	}
 	if w.ChatTurnsEnabled && (!w.Enabled || w.ConversationOnly || cfg.ModelRoutePricing == nil) {
 		return errors.New("Chat turns require an enabled priced-model workbench")
