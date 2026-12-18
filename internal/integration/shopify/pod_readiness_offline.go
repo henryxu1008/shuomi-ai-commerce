@@ -77,7 +77,7 @@ func (r *PODOfflineReadinessReader) Inspect(ctx context.Context, expected Instal
 		return OfflineDefinitionMissing, true
 	}
 	if d.ID != definitionID || d.Namespace != b.namespace() || d.Key != podDraftIdentityKey || d.OwnerType != "PRODUCT" || d.Type.Name != "id" ||
-		!d.Capabilities.UniqueValues.Enabled || d.Access.Admin != "PRIVATE" || d.Access.Storefront != "NONE" || d.Access.CustomerAccount != "NONE" {
+		!d.Capabilities.UniqueValues.Enabled || d.Access.Admin != "MERCHANT_READ" || d.Access.Storefront != "NONE" || d.Access.CustomerAccount != "NONE" {
 		return OfflineDefinitionMismatch, true
 	}
 	return OfflineReadinessConfirmed, true

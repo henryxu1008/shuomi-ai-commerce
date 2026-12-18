@@ -50,10 +50,24 @@ func newPODDraftProtocol(transport *http.Client) podDraftProtocol {
 	return podDraftProtocol{&AdminClient{http: boundedClient(transport), responseVersion: podDraftAPIVersion}}
 }
 
+// PODOpaqueID is independent of every Shuomi product, store and member key.
+// Its wire value is deliberately unavailable to callers of this package.
+type PODOpaqueID struct{ value string }
+
+func ParsePODOpaqueID(raw string) (PODOpaqueID, error) {
+	if !sourceKeyPattern.MatchString(raw) {
+		return PODOpaqueID{}, ErrInvalidRequest
+	}
+	return PODOpaqueID{value: raw}, nil
+}
+
+func (PODOpaqueID) String() string   { return "POD opaque ID [redacted]" }
+func (PODOpaqueID) GoString() string { return "POD opaque ID [redacted]" }
+
 type podDraftBinding struct {
 	installation Installation
 	definitionID string
-	sourceKey    string
+	opaqueID     PODOpaqueID
 }
 
 func (b podDraftBinding) namespace() string {
@@ -61,7 +75,7 @@ func (b podDraftBinding) namespace() string {
 }
 
 func (p podDraftProtocol) checkBinding(ctx context.Context, b podDraftBinding, token string, write bool) error {
-	if p.client == nil || !validGID(b.definitionID, "MetafieldDefinition") || !sourceKeyPattern.MatchString(b.sourceKey) {
+	if p.client == nil || !validGID(b.definitionID, "MetafieldDefinition") {
 		return ErrInvalidRequest
 	}
 	current, scopes, err := p.client.readInstallationScopes(ctx, b.installation.Domain, token, b.installation.AppID)
@@ -96,7 +110,7 @@ func (p podDraftProtocol) checkBinding(ctx context.Context, b podDraftBinding, t
 	d := data.Definition
 	if d == nil || d.ID != b.definitionID || d.Namespace != b.namespace() || d.Key != podDraftIdentityKey ||
 		d.OwnerType != "PRODUCT" || d.Type.Name != "id" || !d.Capabilities.UniqueValues.Enabled ||
-		d.Access.Admin != "PRIVATE" || d.Access.Storefront != "NONE" || d.Access.CustomerAccount != "NONE" {
+		d.Access.Admin != "MERCHANT_READ" || d.Access.Storefront != "NONE" || d.Access.CustomerAccount != "NONE" {
 		return ErrInstallationUnavailable
 	}
 	return nil
@@ -115,11 +129,12 @@ type podDraftIDInput struct {
 }
 
 func (p podDraftProtocol) createDraft(ctx context.Context, b podDraftBinding, token string, approved Draft) (string, error) {
-	if approved.SourceKey != b.sourceKey || approved.Currency != b.installation.Currency ||
+	if approved.SourceKey != "" || b.opaqueID == (PODOpaqueID{}) || approved.Currency != b.installation.Currency ||
 		len(approved.Images) != 1 || !ValidStagedDraftImageResource(approved.Images[0].URL) ||
 		approved.InventoryLocation != "" || len(approved.InventoryIDs) != 0 {
 		return "", ErrInvalidRequest
 	}
+	approved.SourceKey = b.opaqueID.value
 	input, err := approved.input()
 	if err != nil {
 		return "", err
@@ -129,7 +144,7 @@ func (p podDraftProtocol) createDraft(ctx context.Context, b podDraftBinding, to
 	}
 	variables := map[string]podDraftCreateInput{"input": {
 		draftInput: input,
-		Metafields: []podDraftIDInput{{b.namespace(), podDraftIdentityKey, "id", b.sourceKey}},
+		Metafields: []podDraftIDInput{{b.namespace(), podDraftIdentityKey, "id", b.opaqueID.value}},
 	}}
 	var data struct {
 		Result *struct {
@@ -195,14 +210,14 @@ type podDraftEvidence struct {
 }
 
 func (p podDraftProtocol) readOriginal(ctx context.Context, b podDraftBinding, token, expectedACK string) (podDraftEvidence, error) {
-	if expectedACK != "" && !validGID(expectedACK, "Product") {
+	if b.opaqueID == (PODOpaqueID{}) || expectedACK != "" && !validGID(expectedACK, "Product") {
 		return podDraftEvidence{}, ErrInvalidRequest
 	}
 	if err := p.checkBinding(ctx, b, token, false); err != nil {
 		return podDraftEvidence{}, err
 	}
 	vars := map[string]any{
-		"identifier": map[string]any{"customId": map[string]string{"namespace": b.namespace(), "key": podDraftIdentityKey, "value": b.sourceKey}},
+		"identifier": map[string]any{"customId": map[string]string{"namespace": b.namespace(), "key": podDraftIdentityKey, "value": b.opaqueID.value}},
 		"namespace":  b.namespace(), "key": podDraftIdentityKey,
 	}
 	var data struct {
@@ -233,7 +248,7 @@ func (p podDraftProtocol) readOriginal(ctx context.Context, b podDraftBinding, t
 	if !decodeAdminJSON(data.Product, &product) || !validGID(product.ID, "Product") ||
 		expectedACK != "" && product.ID != expectedACK || product.Status != "DRAFT" || product.Metafield == nil ||
 		product.Metafield.Namespace != b.namespace() || product.Metafield.Key != podDraftIdentityKey ||
-		product.Metafield.Type != "id" || product.Metafield.Value != b.sourceKey ||
+		product.Metafield.Type != "id" || product.Metafield.Value != b.opaqueID.value ||
 		product.Media == nil || product.Media.PageInfo == nil || product.Media.PageInfo.HasNextPage == nil ||
 		*product.Media.PageInfo.HasNextPage || len(product.Media.Nodes) != 1 {
 		return podDraftEvidence{}, ErrDraftUnverified

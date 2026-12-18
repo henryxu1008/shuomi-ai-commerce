@@ -3,10 +3,12 @@
 package listingapp
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	effectsstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
+	admin "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/jackc/pgx/v5"
@@ -28,15 +31,18 @@ import (
 )
 
 type podFormalFakeFixture struct {
-	mode                     string
-	image                    string
-	size                     int64
-	ticketN, bytesN, createN atomic.Int32
-	observePhase             func(string)
-	afterRead                func()
+	mode                            string
+	image                           string
+	size                            int64
+	ticketN, bytesN, createN, readN atomic.Int32
+	observePhase                    func(string)
+	afterRead                       func()
 }
 
-func (f *podFormalFakeFixture) ticket(_ context.Context) error {
+func (f *podFormalFakeFixture) ticket(_ context.Context, _ admin.PODOpaqueID, fresh func() error) error {
+	if err := fresh(); err != nil {
+		return err
+	}
 	f.observePhase("ticket")
 	f.ticketN.Add(1)
 	if f.mode == "lost_ticket" {
@@ -63,11 +69,12 @@ func (f *podFormalFakeFixture) create(_ context.Context) (string, error) {
 	}
 	return "gid://shopify/Product/15", nil
 }
-func (f *podFormalFakeFixture) read(_ context.Context, key, _ string) (podFormalObservation, error) {
+func (f *podFormalFakeFixture) read(_ context.Context, key admin.PODOpaqueID, _ string) (podFormalObservation, error) {
+	f.readN.Add(1)
 	if f.createN.Load() == 0 && f.mode != "legacy" {
 		return podFormalObservation{}, nil
 	}
-	out := podFormalObservation{GID: "gid://shopify/Product/15", SourceKey: key, MediaID: "gid://shopify/MediaImage/16", Draft: true, ImageSHA: f.image, ImageSize: f.size}
+	out := podFormalObservation{GID: "gid://shopify/Product/15", OpaqueID: key, MediaID: "gid://shopify/MediaImage/16", Draft: true, ImageSHA: f.image, ImageSize: f.size}
 	if f.mode == "bad_media" {
 		out.ImageSHA = collection.Digest("different image")
 	}
@@ -119,8 +126,11 @@ func TestPODFormalOfflinePG(t *testing.T) {
 		}
 		return nil
 	}
-	one, two := podFormalJournal{first, auth}, podFormalJournal{second, auth}
+	one, two := podFormalJournal{db: first, authorize: auth}, podFormalJournal{db: second, authorize: auth}
 	f := &podFormalFakeFixture{mode: mode, image: sha, size: b.ImageSize}
+	if mode == "entropy" {
+		one.entropy = bytes.NewReader(nil)
+	}
 	f.observePhase = func(want string) {
 		// Separate PG client proves the state is committed before each fake effect.
 		st, e := two.read(ctx, b, epoch)
@@ -134,6 +144,19 @@ func TestPODFormalOfflinePG(t *testing.T) {
 	_, err = one.read(ctx, b, epoch)
 	require.ErrorIs(t, err, errPODFormalHold, "missing schema proof must deny")
 	require.NoError(t, bootstrapPODFormal(ctx, first, b, epoch))
+	if mode == "collision" {
+		other := b
+		other.ProductKey = "user_input:" + collection.PODShopifyDraftSourcePlatform + ":" + uuid.NewString()
+		otherEffect, e := other.key()
+		require.NoError(t, e)
+		seeded := bytes.Repeat([]byte{0x7a}, 32)
+		require.NoError(t, first.Exec("INSERT INTO pod_formal_offline.bootstrap(effect,epoch,binding,contract) VALUES(?,?,?,2)", otherEffect, epoch, other.bootstrapHash()).Error)
+		require.NoError(t, first.Exec("INSERT INTO pod_formal_offline.effects(effect,phase,binding,opaque_id) VALUES(?,?,?,?)", otherEffect, "ticket", collection.Digest(other), fmt.Sprintf("%x", seeded)).Error)
+		one.entropy = bytes.NewReader(seeded)
+	}
+	if mode == "old_contract" {
+		require.NoError(t, first.Exec("ALTER TABLE pod_formal_offline.bootstrap RENAME COLUMN contract TO previous_contract").Error)
+	}
 	if mode == "complete" {
 		var wg sync.WaitGroup
 		for _, j := range []podFormalJournal{one, two} {
@@ -148,11 +171,11 @@ func TestPODFormalOfflinePG(t *testing.T) {
 	pool, err := first.DB()
 	require.NoError(t, err)
 	require.NoError(t, pool.Close())
-	restarted := podFormalJournal{open(), auth}
+	restarted := podFormalJournal{db: open(), authorize: auth}
 	id, err := runPODFormal(ctx, restarted, b, epoch, f, png)
 	want := map[string][3]int32{
 		"complete": {1, 1, 1}, "lost_ticket": {1, 0, 0}, "lost_bytes": {1, 1, 0}, "lost_ack": {1, 1, 1},
-		"invalid_ack": {1, 1, 1}, "bad_media": {1, 1, 1}, "legacy": {0, 0, 0}, "revoked": {1, 0, 0}, "no_approval": {0, 0, 0},
+		"invalid_ack": {1, 1, 1}, "bad_media": {1, 1, 1}, "legacy": {0, 0, 0}, "entropy": {0, 0, 0}, "collision": {0, 0, 0}, "old_contract": {0, 0, 0}, "revoked": {1, 0, 0}, "no_approval": {0, 0, 0},
 	}[mode]
 	require.Equal(t, want, [3]int32{f.ticketN.Load(), f.bytesN.Load(), f.createN.Load()})
 	if mode == "complete" {
@@ -162,6 +185,28 @@ func TestPODFormalOfflinePG(t *testing.T) {
 		require.NoError(t, e)
 		require.Equal(t, "confirmed", st.phase)
 		require.Equal(t, "gid://shopify/MediaImage/16", st.mediaID)
+		stored := st.opaque
+		require.True(t, stored != (admin.PODOpaqueID{}), "no persistent opaque mapping")
+		matched, er := two.read(ctx, b, epoch)
+		require.NoError(t, er)
+		require.True(t, matched.opaque == stored, "two pools disagree on durable opaque mapping")
+		require.True(t, strings.Contains(fmt.Sprint(stored), "redacted"), "opaque identity formatting is not redacted")
+		// Separate fresh synthetic effect in the same disposable v2 schema.
+		other := b
+		other.Merchant.Shopify.ShopKey = uuid.NewString()
+		otherEffect, e := other.key()
+		require.NoError(t, e)
+		require.NoError(t, second.Exec("INSERT INTO pod_formal_offline.bootstrap(effect,epoch,binding,contract) VALUES(?,?,?,2)", otherEffect, epoch, other.bootstrapHash()).Error)
+		otherJournal := podFormalJournal{db: second, authorize: func(_ context.Context, _ *gorm.DB, want podFormalBinding) error {
+			if want != other {
+				return errPODFormalHold
+			}
+			return nil
+		}}
+		require.NoError(t, otherJournal.advance(ctx, other, epoch, "", "ticket", "", ""))
+		next, e := otherJournal.read(ctx, other, epoch)
+		require.NoError(t, e)
+		require.True(t, next.opaque != (admin.PODOpaqueID{}) && next.opaque != stored, "distinct scoped effect reused opaque mapping")
 		f.afterRead = func() { permits.Store(false) }
 		denied, e := runPODFormal(ctx, restarted, b, epoch, f, png)
 		require.ErrorIs(t, e, errPODFormalHold)
@@ -181,6 +226,11 @@ func TestPODFormalOfflinePG(t *testing.T) {
 	} else {
 		require.ErrorIs(t, err, errPODFormalHold)
 		require.Empty(t, id)
+	}
+	if mode == "entropy" || mode == "collision" || mode == "old_contract" {
+		require.Zero(t, f.readN.Load(), "blocked first claim reached remote read")
+		_, e := restarted.read(ctx, b, epoch)
+		require.ErrorIs(t, e, errPODFormalHold, "reconnect reopened failed admission")
 	}
 	if mode == "lost_ack" || mode == "invalid_ack" || mode == "bad_media" {
 		st, e := restarted.read(ctx, b, epoch)

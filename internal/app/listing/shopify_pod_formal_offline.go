@@ -4,14 +4,17 @@ package listingapp
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"io"
 	"regexp"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
@@ -48,13 +51,15 @@ type podFormalJournal struct {
 	// Supplied by the isolated product/store owners. It must read inside tx
 	// and reject if any authorization, target head or private artifact drifted.
 	authorize func(context.Context, *gorm.DB, podFormalBinding) error
+	entropy   io.Reader
 }
 
 const podFormalSchema = `CREATE SCHEMA pod_formal_offline;
-CREATE TABLE pod_formal_offline.bootstrap (effect text PRIMARY KEY, epoch uuid NOT NULL, binding text NOT NULL);
+CREATE TABLE pod_formal_offline.bootstrap (effect text PRIMARY KEY, epoch uuid NOT NULL, binding text NOT NULL, contract smallint NOT NULL CHECK(contract=2), barred boolean NOT NULL DEFAULT false);
 CREATE TABLE pod_formal_offline.effects (
  effect text PRIMARY KEY REFERENCES pod_formal_offline.bootstrap(effect),
  binding text NOT NULL,
+ opaque_id text NOT NULL UNIQUE CHECK(opaque_id ~ '^[0-9a-f]{64}$'),
 phase text NOT NULL CHECK(phase IN ('ticket','bytes','create','ack','confirmed','ack_blocked')),
  ack text NOT NULL DEFAULT '',
  media_id text NOT NULL DEFAULT '',
@@ -84,11 +89,14 @@ func bootstrapPODFormal(ctx context.Context, db *gorm.DB, b podFormalBinding, ep
 		if err := tx.Exec(podFormalSchema).Error; err != nil {
 			return err
 		}
-		return tx.Exec("INSERT INTO pod_formal_offline.bootstrap(effect,epoch,binding) VALUES(?,?,?)", effect, epoch, b.bootstrapHash()).Error
+		return tx.Exec("INSERT INTO pod_formal_offline.bootstrap(effect,epoch,binding,contract) VALUES(?,?,?,2)", effect, epoch, b.bootstrapHash()).Error
 	})
 }
 
-type podFormalState struct{ phase, ack, mediaID string }
+type podFormalState struct {
+	phase, ack, mediaID string
+	opaque              shopify.PODOpaqueID
+}
 
 func (j podFormalJournal) transact(ctx context.Context, b podFormalBinding, epoch uuid.UUID, write bool, op func(*gorm.DB, string, podFormalState) error) error {
 	effect, err := b.key()
@@ -109,17 +117,20 @@ func (j podFormalJournal) transact(ctx context.Context, b podFormalBinding, epoc
 			return errPODFormalHold
 		}
 		var proof bool
-		if tx.Raw("SELECT EXISTS (SELECT 1 FROM pod_formal_offline.bootstrap WHERE effect=? AND epoch=? AND binding=?)", effect, epoch, b.bootstrapHash()).Row().Scan(&proof) != nil || !proof {
+		if tx.Raw("SELECT EXISTS (SELECT 1 FROM pod_formal_offline.bootstrap WHERE effect=? AND epoch=? AND binding=? AND contract=2 AND NOT barred)", effect, epoch, b.bootstrapHash()).Row().Scan(&proof) != nil || !proof {
 			return errPODFormalHold
 		}
 		var st podFormalState
-		var savedBinding string
-		err := tx.Raw("SELECT phase,ack,media_id,binding FROM pod_formal_offline.effects WHERE effect=?", effect).Row().Scan(&st.phase, &st.ack, &st.mediaID, &savedBinding)
+		var savedBinding, rawID string
+		err := tx.Raw("SELECT phase,ack,media_id,binding,opaque_id FROM pod_formal_offline.effects WHERE effect=?", effect).Row().Scan(&st.phase, &st.ack, &st.mediaID, &savedBinding, &rawID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return errPODFormalHold
 		}
-		if err == nil && savedBinding != collection.Digest(b) {
-			return errPODFormalHold
+		if err == nil {
+			st.opaque, err = shopify.ParsePODOpaqueID(rawID)
+			if err != nil || savedBinding != collection.Digest(b) {
+				return errPODFormalHold
+			}
 		}
 		return op(tx, effect, st)
 	})
@@ -135,9 +146,18 @@ func (j podFormalJournal) advance(ctx context.Context, b podFormalBinding, e uui
 	if !valid || (to == "confirmed") != podFormalMediaGID.MatchString(mediaID) {
 		return errPODFormalHold
 	}
-	return j.transact(ctx, b, e, true, func(tx *gorm.DB, effect string, st podFormalState) error {
+	blocked := false
+	err := j.transact(ctx, b, e, true, func(tx *gorm.DB, effect string, st podFormalState) error {
 		if st.phase != from || from == "ack" && st.ack != ack {
 			return errPODFormalHold
+		}
+		bar := func() error {
+			u := tx.Exec("UPDATE pod_formal_offline.bootstrap SET barred=true WHERE effect=? AND contract=2 AND NOT barred", effect)
+			if u.Error != nil || u.RowsAffected != 1 {
+				return errPODFormalHold
+			}
+			blocked = true
+			return nil
 		}
 		var update *gorm.DB
 		if from == "" {
@@ -149,29 +169,45 @@ func (j podFormalJournal) advance(ctx context.Context, b podFormalBinding, e uui
 			}); err != nil {
 				return errPODFormalHold
 			}
-			update = tx.Exec("INSERT INTO pod_formal_offline.effects(effect,phase,binding) VALUES(?,?,?) ON CONFLICT DO NOTHING", effect, to, collection.Digest(b))
+			entropy := j.entropy
+			if entropy == nil {
+				entropy = rand.Reader
+			}
+			var opaque [32]byte
+			if _, err := io.ReadFull(entropy, opaque[:]); err != nil {
+				return bar()
+			}
+			update = tx.Exec("INSERT INTO pod_formal_offline.effects(effect,phase,binding,opaque_id) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", effect, to, collection.Digest(b), hex.EncodeToString(opaque[:]))
 		} else {
 			update = tx.Exec("UPDATE pod_formal_offline.effects SET phase=?,ack=?,media_id=? WHERE effect=? AND phase=?", to, ack, mediaID, effect, from)
+		}
+		if from == "" && update.Error == nil && update.RowsAffected == 0 {
+			return bar()
 		}
 		if update.Error != nil || update.RowsAffected != 1 {
 			return errPODFormalHold
 		}
 		return nil
 	})
+	if blocked {
+		return errPODFormalHold
+	}
+	return err
 }
 
 type podFormalObservation struct {
-	GID, SourceKey, MediaID string
-	Draft                   bool
-	ImageSize               int64
-	ImageSHA                string
+	GID, MediaID string
+	OpaqueID     shopify.PODOpaqueID
+	Draft        bool
+	ImageSize    int64
+	ImageSHA     string
 }
 
 type podFormalFake interface {
-	ticket(context.Context) error
+	ticket(context.Context, shopify.PODOpaqueID, func() error) error
 	bytes(context.Context, []byte) error
 	create(context.Context) (string, error)
-	read(context.Context, string, string) (podFormalObservation, error)
+	read(context.Context, shopify.PODOpaqueID, string) (podFormalObservation, error)
 }
 
 func reconcilePODFormal(ctx context.Context, j podFormalJournal, b podFormalBinding, e uuid.UUID, f podFormalFake) (string, error) {
@@ -179,14 +215,10 @@ func reconcilePODFormal(ctx context.Context, j podFormalJournal, b podFormalBind
 	if err != nil || (st.phase != "create" && st.phase != "ack" && st.phase != "confirmed") {
 		return "", errPODFormalHold
 	}
-	key, err := submission.ShopifyDraftSourceKey(b.Merchant, b.ProductKey)
-	if err != nil {
-		return "", errPODFormalHold
-	}
-	r, err := f.read(ctx, key, st.ack)
+	r, err := f.read(ctx, st.opaque, st.ack)
 	// Without a persisted ACK a same-key discovery is diagnostic only; the
 	// original effect remains held and no retry/automatic claim is permitted.
-	if err != nil || st.ack == "" || r.GID != st.ack || r.SourceKey != key || !r.Draft || r.ImageSize != b.ImageSize || r.ImageSHA != b.ImageSHA || !podFormalMediaGID.MatchString(r.MediaID) || st.phase == "confirmed" && st.mediaID != r.MediaID {
+	if err != nil || st.ack == "" || r.GID != st.ack || r.OpaqueID != st.opaque || !r.Draft || r.ImageSize != b.ImageSize || r.ImageSHA != b.ImageSHA || !podFormalMediaGID.MatchString(r.MediaID) || st.phase == "confirmed" && st.mediaID != r.MediaID {
 		return "", errPODFormalHold
 	}
 	if st.phase == "ack" && j.advance(ctx, b, e, "ack", "confirmed", st.ack, r.MediaID) != nil {
@@ -195,7 +227,7 @@ func reconcilePODFormal(ctx context.Context, j podFormalJournal, b podFormalBind
 	// The observation can outlive a permission or binding revision. Recheck
 	// immediately before releasing even an already-confirmed result.
 	current, err := j.read(ctx, b, e)
-	if err != nil || current.phase != "confirmed" || current.ack != st.ack || current.mediaID != r.MediaID {
+	if err != nil || current.phase != "confirmed" || current.ack != st.ack || current.mediaID != r.MediaID || current.opaque != st.opaque {
 		return "", errPODFormalHold
 	}
 	return st.ack, nil
@@ -216,17 +248,20 @@ func runPODFormal(ctx context.Context, j podFormalJournal, b podFormalBinding, e
 	if st.phase != "" {
 		return reconcilePODFormal(ctx, j, b, e, f)
 	}
-	// Preflight can block a preexisting product. It is not authorization; the
-	// first effect still requires the persisted bootstrap and transactional lock.
-	key, err := submission.ShopifyDraftSourceKey(b.Merchant, b.ProductKey)
-	if err != nil {
+	// The claim and random ID are durable before any product lookup. Missing
+	// remote data is only an observation, never evidence of historical absence.
+	if j.advance(ctx, b, e, "", "ticket", "", "") != nil {
 		return "", errPODFormalHold
 	}
-	prior, err := f.read(ctx, key, "")
+	st, err = j.read(ctx, b, e)
+	if err != nil || st.phase != "ticket" || st.opaque == (shopify.PODOpaqueID{}) {
+		return "", errPODFormalHold
+	}
+	prior, err := f.read(ctx, st.opaque, "")
 	if err != nil || prior != (podFormalObservation{}) {
 		return "", errPODFormalHold
 	}
-	if j.advance(ctx, b, e, "", "ticket", "", "") != nil || f.ticket(ctx) != nil {
+	if f.ticket(ctx, st.opaque, func() error { return j.freshTicket(ctx, b, e, st.opaque) }) != nil {
 		return "", errPODFormalHold
 	}
 	if j.advance(ctx, b, e, "ticket", "bytes", "", "") != nil || f.bytes(ctx, approvedPNG) != nil {
@@ -244,4 +279,15 @@ func runPODFormal(ctx context.Context, j podFormalJournal, b podFormalBinding, e
 		return "", errPODFormalHold
 	}
 	return reconcilePODFormal(ctx, j, b, e, f)
+}
+
+// Verify the original committed claim and current owner immediately before
+// the first external ticket, after the remote absence/definition checks.
+func (j podFormalJournal) freshTicket(ctx context.Context, b podFormalBinding, e uuid.UUID, want shopify.PODOpaqueID) error {
+	return j.transact(ctx, b, e, true, func(_ *gorm.DB, _ string, st podFormalState) error {
+		if want == (shopify.PODOpaqueID{}) || st.phase != "ticket" || st.opaque != want {
+			return errPODFormalHold
+		}
+		return nil
+	})
 }

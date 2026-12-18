@@ -40,7 +40,7 @@ const selected=process.env.SHUOMI_POD_APPROVED_PNG;
 const png=selected||join(tmp,"synthetic-approved.png");
 const synthetic=selected?{}:{POD_E2E_SYNTHETIC_IMAGE:"true"};
 const pngSHA=selected?"ea4bea8d0641172da9fa8d9bb9dfb8f851e48e277c39622c72550aee9cf28920":"3c33df41995e90ea03a1953a81d26eaf4bcfd1b876eeada778c50e27832bb7f6";
-const suite=draft?["normal","lost","before_claim","stale","head","revoke","image"]:
+const suite=draft?["normal","lost","before_claim","stale","preflight_drift","head","revoke","image"]:
  ["normal","mobile","missing","binding","role","expired","shop","installation","app","scope_write","scope_unknown","credential_write","credential_unknown","credential_expired","undefined","legacy","owner","public","mid_revoke","version"];
 const requested=process.argv.slice(3),cases=requested.length?requested:suite,off=cases.length===1&&cases[0]==="off";
 if(cases.some(s=>!suite.includes(s))&&!dry&&!off)throw Error("unknown/mixed cases; use off or default separately");
@@ -107,7 +107,7 @@ try{
    const log=join(tmp,scenario+".go.log");
    rmSync(stop,{force:true});rmSync(fault,{force:true});
    if(scenario==="before_claim")writeFileSync(fault,"fixture pre-claim failure");
-   const mode={stale:"before_first",head:"during_confirmed_read",revoke:"during_confirmed_revoke",image:"during_confirmed_image"}[scenario]??"";
+   const mode={stale:"before_first",preflight_drift:"during_preflight",head:"during_confirmed_read",revoke:"during_confirmed_revoke",image:"during_confirmed_image"}[scenario]??"";
    const extra=draft?{POD_PREP_TEST_DSN:await docker.start("issue398_owner","pod_prep_fixture"),POD_SELECTED_PNG:png,...synthetic,POD_FORMAL_HEAD_MODE:mode,POD_PREVIEW_LOST_ACK:scenario==="lost"?"true":"false"}:{POD_READINESS_SCENARIO:scenario};
    worker=running(exe,["-test.run="+test,"-test.count=1","-test.v"],repo,{...base,...extra,
     POD_PREVIEW_GO_ADDR:"127.0.0.1:"+gp,POD_PREVIEW_BROKER_KEY:broker,POD_PREVIEW_IDENTITY_FILE:identity,POD_PREVIEW_STOP_FILE:stop},log);
@@ -124,7 +124,7 @@ try{
     if(worker.exitCode!==0)throw Error("Go fixture failed");
     if(draft){
      const m=output.match(/offline effects: ticket=(\d+) upload=(\d+) create=(\d+) original-read=(\d+)/);
-     const n=["before_claim","stale","off"].includes(scenario)?0:1;
+     const n=["before_claim","stale","preflight_drift","off"].includes(scenario)?0:1;
      if(!m||[+m[1],+m[2],+m[3]].some(v=>v!==n))throw Error("unexpected draft effect count");
      console.log(JSON.stringify({scenario,tickets:+m[1],uploads:+m[2],drafts:+m[3],reads:+m[4],pgPoolReopened:output.includes("new backend connection verified")}));
     }else{
@@ -136,9 +136,12 @@ try{
    }
   }
   if(draft&&!off){
-   const dsn=await docker.start("pod_formal_owner","pod_formal_fixture");
-   exec(exe,["-test.run=^TestPODFormalOfflinePG$","-test.count=1","-test.v"],repo,{...base,POD_FORMAL_DSN:dsn,POD_FORMAL_MODE:"complete",POD_SELECTED_PNG:png,...synthetic});
-   docker?.stop();
+   for(const mode of ["complete","lost_ack","legacy","entropy","collision","old_contract"]){
+    const dsn=await docker.start("pod_formal_owner","pod_formal_fixture");
+    console.log("PG durable effect mode:",mode);
+    exec(exe,["-test.run=^TestPODFormalOfflinePG$","-test.count=1","-test.v"],repo,{...base,POD_FORMAL_DSN:dsn,POD_FORMAL_MODE:mode,POD_SELECTED_PNG:png,...synthetic});
+    docker.stop();
+   }
   }
  }
 }catch(e){

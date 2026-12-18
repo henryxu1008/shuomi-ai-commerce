@@ -66,7 +66,7 @@ ensure((await context.request.get(origin+"/api/workbench/context")).status()===4
    await second.getByText("离线草稿已核实").waitFor();
   }else{
    await confirm.evaluate(el=>{el.click();el.click()});
-   await page.getByText(scenario==="lost"?"结果待核对，不会重新提交":scenario==="before_claim"?"暂不能确认，不会发送":"离线草稿已核实").waitFor();
+   await page.getByText(["lost","preflight_drift"].includes(scenario)?"结果待核对，不会重新提交":scenario==="before_claim"?"暂不能确认，不会发送":"离线草稿已核实").waitFor();
   }
   await page.reload();
   if(scenario==="lost"||scenario==="before_claim") {
@@ -80,7 +80,7 @@ ensure((await context.request.get(origin+"/api/workbench/context")).status()===4
    }
    await page.getByRole("button",{name:"只读核对原结果"}).click();
    await page.getByText("结果待核对，不会重新提交").waitFor();
-  }else if(["revoke","head","image"].includes(scenario)){
+  }else if(["revoke","head","image","preflight_drift"].includes(scenario)){
    await page.getByText("暂不能确认，不会发送").waitFor();
    ensure(await page.getByText(/gid:\/\/shopify/).count()===0,"stale evidence returned a GID");
   }else{

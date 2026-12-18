@@ -36,15 +36,17 @@ var podBrowserFixture func(*testing.T, podFormalJournal, podFormalBinding, uuid.
 
 type podFormalTypedFixture struct{ p *admin.PODOfflineTransport }
 
-func (f podFormalTypedFixture) ticket(c context.Context) error           { return f.p.Ticket(c) }
+func (f podFormalTypedFixture) ticket(c context.Context, opaque admin.PODOpaqueID, fresh func() error) error {
+	return f.p.Ticket(c, opaque, fresh)
+}
 func (f podFormalTypedFixture) bytes(c context.Context, b []byte) error  { return f.p.Bytes(c, b) }
 func (f podFormalTypedFixture) create(c context.Context) (string, error) { return f.p.Create(c) }
-func (f podFormalTypedFixture) read(c context.Context, key, ack string) (podFormalObservation, error) {
+func (f podFormalTypedFixture) read(c context.Context, key admin.PODOpaqueID, ack string) (podFormalObservation, error) {
 	o, e := f.p.Read(c, key, ack)
 	if e != nil || o.ProductID == "" {
 		return podFormalObservation{}, e
 	}
-	return podFormalObservation{GID: o.ProductID, MediaID: o.MediaID, SourceKey: key, Draft: true, ImageSize: o.VerifiedImage.Size, ImageSHA: fmt.Sprintf("%x", o.VerifiedImage.Hash)}, nil
+	return podFormalObservation{GID: o.ProductID, MediaID: o.MediaID, OpaqueID: o.OpaqueID, Draft: true, ImageSize: o.VerifiedImage.Size, ImageSHA: fmt.Sprintf("%x", o.VerifiedImage.Hash)}, nil
 }
 
 func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
@@ -102,7 +104,7 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 			sepPool, e := separate.DB()
 			require.NoError(t, e)
 			defer sepPool.Close()
-			one, two := podFormalJournal{db, authorize}, podFormalJournal{separate, authorize}
+			one, two := podFormalJournal{db: db, authorize: authorize}, podFormalJournal{db: separate, authorize: authorize}
 			advanceHead := func() {
 				publisher, err := catalogstore.NewRepository(separate)
 				require.NoError(t, err)
@@ -131,7 +133,7 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 			}
 			const acl = "private"
 			var staged, original []byte
-			var filename, resource string
+			var filename, resource, remoteOpaque string
 			var tickets, uploads, creates, verifiedReads int
 			var readFence func()
 
@@ -143,12 +145,19 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
 					return nil, err
 				}
+				for _, value := range wire.Variables {
+					for _, local := range []string{key, b.ProductKey, b.Owner.OrganizationID, b.Owner.ActorID, b.Owner.MemberID, b.RecordHash, b.SnapshotHash, b.ImageSHA} {
+						if bytes.Contains(value, []byte(local)) {
+							t.Fatal("local source, ownership or approval metadata leaked to Shopify variables")
+						}
+					}
+				}
 				var payload string
 				switch {
 				case strings.Contains(wire.Query, "query ConfirmInstallation"):
 					payload = `{"shop":{"id":"gid://shopify/Shop/11","myshopifyDomain":"qa-fixture.myshopify.com","currencyCode":"USD"},"currentAppInstallation":{"id":"gid://shopify/AppInstallation/12","app":{"id":"gid://shopify/App/812"},"accessScopes":[{"handle":"read_products"},{"handle":"write_products"}]}}`
 				case strings.Contains(wire.Query, "query ReadPODDraftDefinition"):
-					payload = `{"metafieldDefinition":{"id":"gid://shopify/MetafieldDefinition/14","namespace":"app--812","key":"pod_draft_source_id","ownerType":"PRODUCT","type":{"name":"id"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"admin":"PRIVATE","storefront":"NONE","customerAccount":"NONE"}}}`
+					payload = `{"metafieldDefinition":{"id":"gid://shopify/MetafieldDefinition/14","namespace":"app--812","key":"pod_draft_source_id","ownerType":"PRODUCT","type":{"name":"id"},"capabilities":{"uniqueValues":{"enabled":true}},"access":{"admin":"MERCHANT_READ","storefront":"NONE","customerAccount":"NONE"}}}`
 				case strings.Contains(wire.Query, "mutation StageShopifyDraftImages"):
 					tickets++
 					observePhase("ticket")
@@ -180,7 +189,7 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				case strings.Contains(wire.Query, "mutation CreatePODDraft"):
 					creates++
 					observePhase("create")
-					if !strings.Contains(string(wire.Variables["input"]), resource) || !strings.Contains(string(wire.Variables["input"]), "TEE-M") || !strings.Contains(string(wire.Variables["input"]), "19.95") || !bytes.Equal(staged, file) {
+					if remoteOpaque == "" || !strings.Contains(string(wire.Variables["input"]), remoteOpaque) || !strings.Contains(string(wire.Variables["input"]), resource) || !strings.Contains(string(wire.Variables["input"]), "TEE-M") || !strings.Contains(string(wire.Variables["input"]), "19.95") || !bytes.Equal(staged, file) {
 						t.Fatal("create used different staged media")
 					}
 					original = bytes.Clone(staged)
@@ -189,9 +198,30 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 					}
 					payload = `{"productSet":{"product":{"id":"gid://shopify/Product/15"},"userErrors":[]}}`
 				case strings.Contains(wire.Query, "query ReadPODDraft"):
+					var identifier struct {
+						CustomID struct {
+							Value string `json:"value"`
+						} `json:"customId"`
+					}
+					require.NoError(t, json.Unmarshal(wire.Variables["identifier"], &identifier))
+					_, err := admin.ParsePODOpaqueID(identifier.CustomID.Value)
+					require.NoError(t, err)
+					require.True(t, key != identifier.CustomID.Value, "canonical source leaked")
+					if remoteOpaque == "" {
+						claim, err := two.read(ctx, b, epoch)
+						require.NoError(t, err)
+						opaque, parseErr := admin.ParsePODOpaqueID(identifier.CustomID.Value)
+						require.NoError(t, parseErr)
+						require.True(t, claim.phase == "ticket" && claim.opaque == opaque, "remote query before committed original identity")
+						remoteOpaque = identifier.CustomID.Value
+					}
+					require.True(t, remoteOpaque == identifier.CustomID.Value, "opaque identity changed")
+					if headMode == "during_preflight" && creates == 0 {
+						advanceHead()
+					}
 					payload = `{"productByIdentifier":null}`
 					if creates != 0 {
-						payload = fmt.Sprintf(`{"productByIdentifier":{"id":"gid://shopify/Product/15","status":"DRAFT","metafield":{"namespace":"app--812","key":"pod_draft_source_id","type":"id","value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/MediaImage/16","status":"READY","mediaContentType":"IMAGE","originalSource":{"url":"https://%s/original.png","fileSize":%d}}]}}}`, key, "shopify-shop-assets.storage.googleapis.com", len(original))
+						payload = fmt.Sprintf(`{"productByIdentifier":{"id":"gid://shopify/Product/15","status":"DRAFT","metafield":{"namespace":"app--812","key":"pod_draft_source_id","type":"id","value":%q},"media":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"gid://shopify/MediaImage/16","status":"READY","mediaContentType":"IMAGE","originalSource":{"url":"https://%s/original.png","fileSize":%d}}]}}}`, remoteOpaque, "shopify-shop-assets.storage.googleapis.com", len(original))
 					}
 				default:
 					t.Fatal("unrecognized wire request")
@@ -253,7 +283,7 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 			})
 
 			inst := admin.Installation{ShopID: b.ShopGID, Domain: "qa-fixture.myshopify.com", Currency: b.Merchant.Shopify.Currency, ID: b.InstallationGID, AppID: b.Merchant.ApplicationID}
-			d := admin.Draft{SourceKey: key, Title: s.Shopify.Title, DescriptionHTML: s.Shopify.DescriptionHTML, Currency: s.Shopify.Currency}
+			d := admin.Draft{Title: s.Shopify.Title, DescriptionHTML: s.Shopify.DescriptionHTML, Currency: s.Shopify.Currency}
 			for _, o := range s.Shopify.Options {
 				d.Options = append(d.Options, admin.DraftOption{Name: o.Name, Values: o.Values})
 			}
@@ -298,7 +328,7 @@ func TestPODFormalOfflineThroughExistingProductOwners(t *testing.T) {
 				advanceHead()
 			}
 			id, e := runPODFormal(ctx, one, b, epoch, openWire(), file)
-			if headMode == "before_first" || headMode == "during_ticket" {
+			if headMode == "before_first" || headMode == "during_ticket" || headMode == "during_preflight" {
 				require.ErrorIs(t, e, errPODFormalHold)
 				require.Empty(t, id)
 				count := 0

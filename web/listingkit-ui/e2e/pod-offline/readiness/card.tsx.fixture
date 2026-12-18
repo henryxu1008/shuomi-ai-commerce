@@ -15,8 +15,8 @@ const copy:Record<string,string>={
  CREDENTIAL_NOT_READ_ONLY:"合成凭据并非仅只读，已停止",
  INSTALLATION_UNVERIFIED:"未核实指定开发店和应用安装",
  INSTALLATION_SCOPE_NOT_READ_ONLY:"应用安装权限不是仅只读，已停止",
- DEFINITION_NOT_FOUND:"未找到专用私有字段",
- DEFINITION_UNVERIFIED:"专用私有字段的类型或归属不符",
+ DEFINITION_NOT_FOUND:"未找到专用关联字段",
+ DEFINITION_UNVERIFIED:"专用关联字段的类型或归属不符",
 };
 type Result={status:string;installation?:string;credential?:string};
 export default function PODReadinessCard(){
@@ -36,7 +36,7 @@ export default function PODReadinessCard(){
  return <ListingStagePage current="waiting" context={{}} description="按目标店铺核对商品刊登前的条件">
   <Card className="space-y-3 p-5" aria-label="Shopify 离线只读核验">
    <h2 className="text-base font-semibold">Shopify 离线只读核验</h2>
-   <p>仅使用隔离替身核对指定店铺的安装权限和私有字段。不连接真实店铺，也不创建草稿。</p>
+   <p>仅使用隔离替身核对指定店铺的安装权限和关联字段。该字段仅含随机标识：商户在后台可读、不可编辑，店面和客户不可读。不连接真实店铺，也不创建草稿。</p>
    <p role="status" aria-live="polite">{busy?"正在核验店铺…":result?(copy[result.status]??"暂时无法完成只读核验"):"尚未核验"}</p>
    {result?<dl className="space-y-1 text-sm">
     <div><dt className="inline font-semibold">安装授权：</dt><dd className="inline">{result.installation==="READ_ONLY"?"仅允许读取商品":result.installation==="NOT_READ_ONLY"?"不是仅只读":"未核实"}</dd></div>
