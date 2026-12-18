@@ -420,7 +420,9 @@ it("registers a supported Bailian vision provider only from providers",async()=>
  const dialog=within(screen.getByRole("dialog",{name:"添加平台渠道"}));
  await user.selectOptions(dialog.getByLabelText("提供方"),"bailian-responses-v1");
  await user.type(dialog.getByLabelText("渠道名称"),"百炼北京多图");
- await user.type(dialog.getByLabelText(/北京业务空间地址/),"https://fixture.cn-beijing.maas.aliyuncs.com");
+ const workspace=dialog.getByLabelText(/北京业务空间地址/);
+ expect(workspace).toHaveAccessibleDescription(/完整 HTTPS 服务地址.*不要只填写空间 ID 或通用 DashScope API 地址/);
+ await user.type(workspace,"https://fixture.cn-beijing.maas.aliyuncs.com");
  await user.type(dialog.getByLabelText("服务密钥"),"synthetic-key");
  await user.click(dialog.getByRole("button",{name:"保存"}));
  await waitFor(()=>expect(createCommands).toEqual([{expectedMemberId:"member",name:"百炼北京多图",template:"bailian-responses-v1",

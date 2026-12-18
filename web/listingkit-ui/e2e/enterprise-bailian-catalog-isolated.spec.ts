@@ -36,6 +36,7 @@ test("register a Beijing BaiLian account, load its directory and save a draft in
  await expect(keyField).toHaveValue("");
  await page.getByLabel("渠道名称",{exact:true}).fill("浏览器测试百炼");
  const workspace=page.getByLabel("北京业务空间 ID",{exact:true});
+ await expect(workspace).toHaveAccessibleDescription(/llm-.*业务空间 ID.*不要填写服务地址/);
  await workspace.fill("trial");
  await keyField.fill("synthetic-enterprise-key-A");
  await dialog.getByRole("button",{name:"保存",exact:true}).click();

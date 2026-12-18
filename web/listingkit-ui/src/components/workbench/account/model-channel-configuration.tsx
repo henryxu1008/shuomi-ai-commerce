@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import {useEffect,useId,useRef,useState,type ReactNode} from "react";
 import Link from "next/link";
 import {platformModelPricesPath,platformModelServicesPath} from "@/lib/contracts/model-services-navigation";
 import {platformProviderHref} from "@/lib/contracts/provider-workspace-navigation";
@@ -691,6 +691,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  providers?:boolean;selectedChannel?:string;imageAccount?:string;imageService?:PlatformImageService;
  renderTextPrice?:(target:PlatformTextPriceTarget|null,onSaved:()=>Promise<void>,onClose:()=>void,channelName?:string)=>ReactNode;
 }) {
+ const workspaceField=useId(),workspaceHelp=workspaceField+"-help";
  const list=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),retry:false,gcTime:0});
  const price=useQuery({queryKey:["model-services",scope,"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!!list.data,retry:false,gcTime:0});
  const [imageProvider,setImageProvider]=useState<"openai"|"grsai">(imageService==="grsai"?"grsai":"openai");
@@ -1238,10 +1239,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       {list.data.bailianResponsesRegistration&&<option value="bailian-responses-v1">{planningImages?"阿里云百炼":"阿里云百炼文本（Qwen4-Max）"}</option>}
      </select></label>}
      {!imagePurpose&&<CommonModelProviders chooseOpenAI={()=>setTemplate("openai-mini-v1")} chooseBailian={list.data.bailianResponsesRegistration?()=>setTemplate("bailian-responses-v1"):undefined}/>}
-     {template==="bailian-responses-v1"?<label className={styles.field}>北京业务空间地址
-      <input key={template} name="baseUrl" required type="url" placeholder="https://workspace.cn-beijing.maas.aliyuncs.com"/>
-      <small>从百炼的「业务空间管理」复制 API Host，粘贴时加上 HTTPS 地址前缀。</small>
-     </label>:template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input key={template} name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 {template==="platform-grsai-product-image-v1"?grsaiChinaImageURL:template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1"}</p>}
+     {template==="bailian-responses-v1"?<div className={styles.field}><label htmlFor={workspaceField}>北京业务空间地址</label>
+      <input key={template} id={workspaceField} name="baseUrl" required type="url" placeholder="https://workspace.cn-beijing.maas.aliyuncs.com" aria-describedby={workspaceHelp}/>
+      <small id={workspaceHelp}>在百炼控制台切到北京地域，打开「业务空间管理」，复制完整 HTTPS 服务地址。不要只填写空间 ID 或通用 DashScope API 地址。</small>
+     </div>:template==="openai-compatible-mini-v1"?<label className={styles.field}>服务地址<input key={template} name="baseUrl" required type="url" placeholder="https://example.com/v1"/></label>:<p>服务地址 {template==="platform-grsai-product-image-v1"?grsaiChinaImageURL:template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1"}</p>}
     </>}
     {(editor==="create"||editor==="rotate")&&<label className={styles.field}>服务密钥<input key={editor==="create"?template:editor} name="apiKey" required type="password" autoComplete="new-password" maxLength={4096}/></label>}
     {editor==="publish"&&<>
