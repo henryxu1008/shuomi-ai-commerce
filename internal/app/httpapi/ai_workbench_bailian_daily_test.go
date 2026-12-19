@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -159,6 +160,13 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	meta := f.meta
 	channel := f.revisions[d.PlatformChannelScope(meta.ConnectionID)].Payload.PlatformChannel
 	organizations := []string{"B"}
+	qaOrg, qaActor := os.Getenv("SHUOMI_TITLE_QA_ORG"), os.Getenv("SHUOMI_TITLE_QA_ACTOR")
+	qa := os.Getenv("SHUOMI_TITLE_QA_READY") != "" && t.Name() == "TestShopTitleReceiptsBrowser"
+	if qa {
+		require.NotEmpty(t, qaOrg)
+		require.NotEmpty(t, qaActor)
+		organizations = append(organizations, qaOrg)
+	}
 	if usesDualTenantPlatformTextFixture(t) {
 		organizations = append(organizations, "A")
 	}
@@ -201,6 +209,14 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	if strictShared {
 		limits[0].MaximumPromptTokens, limits[0].MaximumCompletionTokens = 5000, 720
 		definitions[0].MaximumMicropoints = 20_000_000
+	}
+	if qa {
+		for _, def := range definitions {
+			if def.Scope.Capability == string(aicapability.OperationProductContentDecision) || def.Scope.Capability == string(aicapability.OperationAIWorkbenchChatPlan) {
+				def.Scope.OrganizationID = qaOrg
+				definitions = append(definitions, def)
+			}
+		}
 	}
 	catalog, err := qualified.NewCatalog(definitions)
 	require.NoError(t, err)
@@ -255,6 +271,17 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		_, err = service.ChooseText(ctx, "B", "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: d.NoRevision, Reference: ref, Quote: quote})
 		require.NoError(t, err)
 
+	}
+	if qa {
+		shared.PurposeEnabled = func(org string, op aicapability.Operation) bool {
+			return org == qaOrg && op == aicapability.OperationProductContentDecision
+		}
+		service.Catalog = singlePublishedPurposeFixture{shared, ref}
+		view, e := service.ModelPurposes(ctx, qaOrg, aicapability.ContentTitle)
+		require.NoError(t, e)
+		require.Len(t, view.Options, 1, "isolated title purpose only")
+		_, e = service.ChooseModelPurpose(ctx, qaOrg, qaActor, uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: view.Revision, Purpose: aicapability.ContentTitle, Reference: &ref, Quote: view.Options[0].Quote}, func(context.Context) error { return nil })
+		require.NoError(t, e)
 	}
 	settings.PlatformChannels = platform
 	settings.ChannelCredentials = f
