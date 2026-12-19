@@ -30,21 +30,22 @@ func officialAdditionalTextConnection(row credential.ManagedConnection) bool {
 
 func (s *PlatformChannels) hasOpenAIEnterpriseChannel(conn string) bool {
 	target := s.FixedMiniPurposes
-	return s.TextTests != nil && s.TextTests.cfg.OpenAIEnterpriseText && target != nil && target.Valid() && target.ConnectionID == conn
+	return s.TextTests != nil && s.TextTests.cfg.OpenAIEnterpriseText && target != nil && target.Valid() && (target.ConnectionID == conn || s.TextTests.cfg.UnifiedText)
 }
 func (s *PlatformChannels) openAIEnterpriseAccount(conn string, rev int64) bool {
-	return s.hasOpenAIEnterpriseChannel(conn) && s.FixedMiniPurposes.CredentialRevision == rev &&
-		slices.Contains(s.TextTests.cfg.Accounts, TextTestAccount{ConnectionID: conn, Provider: "openai", CredentialRevision: rev})
+	return s.hasOpenAIEnterpriseChannel(conn) && (s.TextTests.cfg.UnifiedText || s.FixedMiniPurposes.CredentialRevision == rev &&
+		slices.Contains(s.TextTests.cfg.Accounts, TextTestAccount{ConnectionID: conn, Provider: "openai", CredentialRevision: rev}))
 }
 
 func (s *PlatformChannels) registeredTextView(ctx context.Context, row credential.ManagedConnection) *PlatformRegisteredTextView {
-	if !officialAdditionalTextConnection(row) {
+	preset := row.Registration != nil && s.presetEnabled(row.Registration.Template)
+	if !preset && !officialAdditionalTextConnection(row) {
 		return nil
 	}
 	out := &PlatformRegisteredTextView{Revision: d.NoRevision, Models: []d.PlatformTextModel{}}
-	if s.hasOpenAIEnterpriseChannel(row.ConnectionID) {
+	if preset || s.hasOpenAIEnterpriseChannel(row.ConnectionID) {
 		orgs := []string{}
-		if s.openAIEnterpriseAccount(row.ConnectionID, row.Revision) && row.Enabled && row.KeyPresent {
+		if (preset && s.textProvider(row) != nil || !preset && s.openAIEnterpriseAccount(row.ConnectionID, row.Revision)) && row.Enabled && row.KeyPresent {
 			now := s.Catalog.now()
 			if !now.Before(s.TextTests.cfg.From) && now.Before(s.TextTests.cfg.Until) {
 				orgs = append(orgs, s.FixedMiniPurposes.OrganizationID)

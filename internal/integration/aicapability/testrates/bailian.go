@@ -12,7 +12,20 @@ func (r *priceScope) bailianPrice(doc []byte, model string) (Price, bool) {
 	if model == "" {
 		return Price{}, false
 	}
-	var price Price
+	return r.bailianRow(bailianSheet(doc), model)
+}
+
+// Split the regional text tables once when previewing a whole directory.
+// Lazily parse only tables actually mentioned by a requested model ID.
+type bailianTab struct {
+	text   string
+	valid  bool
+	parsed bool
+	tables []*html.Node
+}
+
+func bailianSheet(doc []byte) []bailianTab {
+	var tabs []bailianTab
 	for _, section := range strings.Split("\n"+string(doc), "\n## ")[1:] {
 		switch headingTitle(section) {
 		case "文本生成-千问", "文本生成-千问-开源版", "文本生成-第三方模型":
@@ -30,20 +43,34 @@ func (r *priceScope) bailianPrice(doc []byte, model string) (Price, bool) {
 			parts := strings.Split(family, `<Tab title="华北2（北京）">`)
 			for _, part := range parts[1:] {
 				tab, _, closed := strings.Cut(part, "</Tab>")
-				if !strings.Contains(tab, model) {
-					continue
-				}
-				if !closed || len(parts) != 2 || !strings.HasSuffix(strings.TrimSpace(parts[0]), "<Tabs>") || strings.Contains(parts[0], "####") {
-					return Price{}, false
-				}
-				p, ok := r.bailianTabPrice(tab, model)
-				if !ok || price.Model != "" && p.Model != "" {
-					return Price{}, false
-				}
-				if p.Model != "" {
-					price = p
-				}
+				valid := closed && len(parts) == 2 && strings.HasSuffix(strings.TrimSpace(parts[0]), "<Tabs>") && !strings.Contains(parts[0], "####")
+				tabs = append(tabs, bailianTab{text: tab, valid: valid})
 			}
+		}
+	}
+	return tabs
+}
+
+func (r *priceScope) bailianRow(tabs []bailianTab, model string) (Price, bool) {
+	var price Price
+	for i := range tabs {
+		tab := &tabs[i]
+		if !strings.Contains(tab.text, model) {
+			continue
+		}
+		if tab.valid && !tab.parsed {
+			tab.tables, tab.valid = bailianTables(tab.text)
+			tab.parsed = true
+		}
+		if !tab.valid {
+			return Price{}, false
+		}
+		p, ok := r.bailianTabPrice(tab.tables, model)
+		if !ok || price.Model != "" && p.Model != "" {
+			return Price{}, false
+		}
+		if p.Model != "" {
+			price = p
 		}
 	}
 	return price, price.Model != ""
@@ -97,11 +124,7 @@ func bailianTables(tab string) ([]*html.Node, bool) {
 
 // A tab may mention a snapshot in an alias note without listing its price.
 // Return an empty price for those, and fail the whole lookup on conflicts.
-func (r *priceScope) bailianTabPrice(tab, model string) (Price, bool) {
-	tables, ok := bailianTables(tab)
-	if !ok {
-		return Price{}, false
-	}
+func (r *priceScope) bailianTabPrice(tables []*html.Node, model string) (Price, bool) {
 	var price Price
 	for _, table := range tables {
 		rows := bailianRows(table)

@@ -76,9 +76,11 @@ func validBailianTextReply(raw []byte, accept func(string) bool) bool {
 }
 
 func validBailianTextConfig(c GuardConfig) bool {
+	return c.Endpoint != "" && credential.BailianResponsesBaseURL(c.Endpoint) == c.Endpoint && validBoundTextConfig(c)
+}
+func validBoundTextConfig(c GuardConfig) bool {
 	if c.UsageOnly || c.BillingUsageVersion != ai.ReferenceTextTotalsV1 || c.decisionFormat != "" || c.MaximumOutputTokens <= ai.BailianPlainChatVerificationOutputTolerance || c.MaximumOutputTokens > 4096 ||
-		c.ProductPlanning || c.ProjectSellingPoints != "" || c.SingleImage != nil || c.visionText != nil || c.chatImages != nil || c.estimatedSettlement || c.directSettlement ||
-		c.Endpoint == "" || credential.BailianResponsesBaseURL(c.Endpoint) != c.Endpoint {
+		c.ProductPlanning || c.ProjectSellingPoints != "" || c.SingleImage != nil || c.visionText != nil || c.chatImages != nil || c.estimatedSettlement || c.directSettlement {
 		return false
 	}
 	if c.plainMessages == nil {

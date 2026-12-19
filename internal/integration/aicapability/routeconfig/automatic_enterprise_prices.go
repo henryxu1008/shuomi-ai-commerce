@@ -149,13 +149,19 @@ func (s *PlatformChannels) applyEnterprisePrice(ctx context.Context, t textTestT
 		now := time.Now().UTC()
 		observed := r.Until.Add(-time.Minute)
 		until := observed.Add(7 * 24 * time.Hour)
+		if !r.ValidBefore.IsZero() && r.ValidBefore.Before(until) {
+			until = r.ValidBefore
+		}
+		if !now.Before(until) {
+			return d.Payload{}, d.ErrPublicationExpired
+		}
 		if p.cfg.Until.Before(until) {
 			until = p.cfg.Until
 		}
 		source := sha256.Sum256(append(r.Document[:], r.Detail[:]...))
 		a := d.AutomaticTextPrice{ConnectionID: conn, Model: t.model, ModelVersion: t.version, CredentialRevision: m.Revision, MaxInput: r.EnterpriseMaxInput, SourceDigest: hex.EncodeToString(source[:])}
 		prior := findAuto(old, conn, t.model)
-		if prior != nil && (prior.CredentialRevision != m.Revision || prior.ModelVersion != t.version && (prior.Draft != nil || t.source != credential.OfficialMiniTemplate)) {
+		if prior != nil && (prior.CredentialRevision != m.Revision && (refresh || !p.cfg.UnifiedText) || prior.ModelVersion != t.version && (prior.Draft != nil || t.source != credential.OfficialMiniTemplate)) {
 			return d.Payload{}, d.ErrConflict
 		}
 		input := d.PlatformPricesInput{ExpectedRevision: head.ID}
@@ -171,7 +177,15 @@ func (s *PlatformChannels) applyEnterprisePrice(ctx context.Context, t textTestT
 		}
 		renew := func(expires time.Time) bool { return expires.Sub(now) < 48*time.Hour && until.After(expires) }
 		currency := "USD"
-		if m.Provider == "bailian" {
+		if t.preset {
+			profile, ok := providerpreset.PlatformTextProfile(m.Channel)
+			if !ok || profile.BillingService != m.Provider || r.Source != providerpreset.OfficialTextPriceURL(m.Provider) || r.EnterpriseMaxInput < 16384 ||
+				refresh && (prior == nil || prior.PresetProtocol != providerpreset.PresetTextPolicy) {
+				return d.Payload{}, d.ErrNeedsConfiguration
+			}
+			a.PresetProtocol = providerpreset.PresetTextPolicy
+			currency = profile.Currency
+		} else if m.Provider == "bailian" {
 			currency = "CNY"
 		}
 		// Maintenance can renew an existing qualification, never promote an
@@ -277,7 +291,7 @@ func (s *PlatformChannels) applyEnterprisePrice(ctx context.Context, t textTestT
 					if prior.PriceID != before.ID || prior.PriceVersion != before.Version || observed.Before(before.VerifiedAt) {
 						return d.Payload{}, d.ErrConflict
 					}
-					if sameOfficialRate(before, row) && prior.MaxInput == a.MaxInput && prior.OpenAIProtocol == a.OpenAIProtocol && prior.OpenAISnapshot == a.OpenAISnapshot && !renew(before.EffectiveUntil) {
+					if prior.CredentialRevision == m.Revision && prior.PresetProtocol == a.PresetProtocol && (r.ValidBefore.IsZero() || !before.EffectiveUntil.After(r.ValidBefore)) && sameOfficialRate(before, row) && prior.MaxInput == a.MaxInput && prior.OpenAIProtocol == a.OpenAIProtocol && prior.OpenAISnapshot == a.OpenAISnapshot && !renew(before.EffectiveUntil) {
 						return d.Payload{}, errPriceUnchanged
 					}
 				}
@@ -327,7 +341,7 @@ type priceLink struct {
 
 func readPriceLink(ctx context.Context, tx d.CurrentReader, t textTestTarget, template string) (priceLink, error) {
 	l := priceLink{mini: template == credential.OfficialMiniTemplate && t.model == miniModel}
-	l.registered = template == credential.OfficialMiniTemplate && !l.mini
+	l.registered = t.preset || template == credential.OfficialMiniTemplate && !l.mini
 	conn := t.meta.ConnectionID
 	c, rev, e := readPlatformChannelInScope(ctx, tx, conn, l.registered)
 	paid := template == providerpreset.PlatformBailianTextSetup && t.source == template

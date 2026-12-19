@@ -34,7 +34,10 @@ func (r *priceScope) openAIPrice(doc []byte, model string) (Price, bool) {
 	if len(model) > 128 || !openAISlug.MatchString(model) {
 		return Price{}, false
 	}
-	md := parseOpenAI(doc)
+	return r.openAIRow(parseOpenAI(doc), model)
+}
+
+func (r *priceScope) openAIRow(md openAIDoc, model string) (Price, bool) {
 	heading := md.heading(3, "Standard pricing data")
 	if heading == nil {
 		return Price{}, false

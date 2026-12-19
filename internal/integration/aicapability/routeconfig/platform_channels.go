@@ -69,6 +69,7 @@ type VerifiedPlatformPurpose struct {
 }
 
 type PlatformChannelView struct {
+	TextProvider                   *PlatformTextProvider        `json:"textProvider,omitempty"`
 	BailianEnterpriseText          bool                         `json:"bailianEnterpriseText,omitempty"`
 	VerifiedPurposes               []VerifiedPlatformPurpose    `json:"verifiedPurposes,omitempty"`
 	Services                       PlatformAccountServices      `json:"services"`
@@ -154,9 +155,11 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 	}
 	out := make([]PlatformChannelView, 0, len(rows))
 	for _, row := range rows {
-		v := PlatformChannelView{Connection: row, Revision: d.NoRevision, Services: platformAccountServices(row)}
+		v := PlatformChannelView{TextProvider: s.textProvider(row), Connection: row, Revision: d.NoRevision, Services: platformAccountServices(row)}
 		if row.Registration != nil {
-			if providerpreset.IsCredentialSetup(row.Registration.Template) {
+			if s.presetEnabled(row.Registration.Template) {
+				v.Services.Text = "organizations"
+			} else if providerpreset.IsCredentialSetup(row.Registration.Template) {
 				v.BailianChatDrafts = s.bailianDraftView(ctx, row)
 				if row.Registration.Template == providerpreset.PlatformBailianTextSetup {
 					if err := s.listBailianEnterprise(ctx, &v); err != nil {
@@ -325,6 +328,9 @@ func (s *PlatformChannels) publish(ctx context.Context, actor, key string, input
 				}
 				return s.publishBailianGrant(ctx, tx, input, revision)
 			}
+			if authorize != nil && s.presetEnabled(registration.Template) {
+				return s.presetRegistration(ctx, tx, input, revision)
+			}
 			if providerpreset.IsCredentialSetup(registration.Template) {
 				return d.Payload{}, d.ErrNeedsConfiguration
 			}
@@ -397,7 +403,7 @@ func (s *PlatformChannels) references(ctx context.Context, org string) ([]d.Mode
 	}
 	refs := []d.ModelBindingReference{}
 	for _, row := range rows {
-		if providerpreset.IsCredentialSetup(row.Template) && row.Template != providerpreset.PlatformBailianTextSetup {
+		if providerpreset.IsCredentialSetup(row.Template) && !s.presetEnabled(row.Template) && row.Template != providerpreset.PlatformBailianTextSetup {
 			continue
 		}
 		p, _, err := s.read(ctx, row.ConnectionID)
@@ -408,7 +414,7 @@ func (s *PlatformChannels) references(ctx context.Context, org string) ([]d.Mode
 			refs = append(refs, p.Reference())
 		}
 		models := p.TextModels
-		if row.Template == credential.OfficialMiniTemplate {
+		if row.Template == credential.OfficialMiniTemplate || s.presetEnabled(row.Template) {
 			text, _, e := readPlatformChannelInScope(ctx, s.Reader, row.ConnectionID, true)
 			// A bad additive model record must not hide the deployed Mini or other
 			// accounts. The explicit pmt reference still fails closed in admitted.
@@ -440,7 +446,7 @@ func (s *PlatformChannels) admitted(ctx context.Context, org string, ref d.Model
 		if e != nil {
 			return modelDefinitions{}, d.ErrUnavailable
 		}
-		registered = reg.Template == credential.OfficialMiniTemplate
+		registered = reg.Template == credential.OfficialMiniTemplate || s.presetEnabled(reg.Template)
 	}
 	p, rev, err := readPlatformChannelInScope(ctx, s.Reader, connection, registered)
 	if errors.Is(err, d.ErrNotFound) {

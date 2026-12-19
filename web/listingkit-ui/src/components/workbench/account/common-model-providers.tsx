@@ -69,7 +69,7 @@ function catalog(options:Capabilities):Provider[] {
   const setup=options.setup?.includes("platform-grsai-text-setup-v1");
   if(options.grsaiText||!setup)rows.push({brand:"grsai",name:"GRSai 文本",description:"使用平台的 GRSai 账号管理文本型号",
    tags:options.grsaiText?["文本模型","看图分析"]:["文本模型"],capabilityTemplate:"grsai-responses-v1",template:options.grsaiText?"grsai-responses-v1":undefined});
-  if(setup)rows.push({brand:"grsai",name:options.grsaiText?"GRSai 文本 · 只保存密钥":"GRSai 文本",defaultName:"GRSai 文本",
+  if(setup)rows.push({brand:"grsai",name:options.grsaiText?"GRSai 文本 · 平台账号":"GRSai 文本",defaultName:"GRSai 文本",
    description:"保存平台账号密钥，不启用型号",tags:["文本模型"],template:"platform-grsai-text-setup-v1",registrationBaseUrl:platformSetupGRSaiBase});
  }else{
   rows.push(
@@ -82,7 +82,7 @@ function catalog(options:Capabilities):Provider[] {
  const fullBailian=options.platform&&options.bailian;
  if(fullBailian||!setupBailian)rows.push({brand:"bailian",name:"阿里云百炼",description:"千问 · Qwen4-Max",
   tags:fullBailian?["文本模型","看图分析"]:["文本模型"],capabilityTemplate:"bailian-responses-v1",template:fullBailian?"bailian-responses-v1":!options.platform&&options.bailian?enterpriseBailianCatalogTemplate:undefined});
- if(setupBailian)rows.push({brand:"bailian",name:fullBailian?"阿里云百炼 · 只保存密钥":"阿里云百炼",defaultName:"阿里云百炼",
+ if(setupBailian)rows.push({brand:"bailian",name:fullBailian?"阿里云百炼 · 平台账号":"阿里云百炼",defaultName:"阿里云百炼",
   description:"保存北京业务空间账号密钥，不启用型号",tags:["文本模型"],template:"platform-bailian-text-setup-v1"});
  return [...rows,...moreProviders.map(([id,name,description,brand])=>{
   const preset=options.presets?.find(item=>item.template===id);
@@ -279,7 +279,8 @@ export function AddProvider({options,disabled,busy,feedback,onCancel,onSave,onRe
     <Address template={selected} presetBaseUrl={chosen.registrationBaseUrl} error={selected==="platform-bailian-text-setup-v1"||selected===enterpriseBailianCatalogTemplate?addressError:undefined} onChange={()=>setAddressError(undefined)}/>
     <div>
      <label>服务密钥<input type="password" name="apiKey" autoComplete="new-password" spellCheck={false} required maxLength={4096} disabled={disabled} placeholder="填写服务商提供的 API Key"/></label>
-     <small>{storageOnly?"这里只保存密钥，不会连接服务商，也不会启用模型。":"保存时不会调用模型。使用此渠道时，密钥和请求内容会发往上方地址。"}{selected==="openai-compatible-mini-v1"?"当前仅支持 "+openAIQueryModel+"。":""}</small>
+     <small>{options.platform&&(storageOnly||selected==="openai-mini-v1")?"支持目录查询的账号保存后会自动读取型号和公开参考价，不会自动测试或向企业开放。":
+      storageOnly?"这里只保存密钥，不会连接服务商，也不会启用模型。":"保存时不会调用模型。使用此渠道时，密钥和请求内容会发往上方地址。"}{selected==="openai-compatible-mini-v1"?"当前仅支持 "+openAIQueryModel+"。":""}</small>
     </div>
     {feedback}
     <footer className={styles.end}>

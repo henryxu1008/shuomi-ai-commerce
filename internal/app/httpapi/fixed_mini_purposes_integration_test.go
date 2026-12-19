@@ -322,6 +322,9 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		send := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
 			sends++
 			require.Equal(t, "/compatible-mode/v1/chat/completions", req.URL.Path)
+			if cfg.UnifiedText {
+				require.Equal(t, "Bearer synthetic-rotated-bailian", req.Header.Get("Authorization"))
+			}
 			b, e := io.ReadAll(req.Body)
 			require.NoError(t, e)
 			reply := "OK"
@@ -432,6 +435,56 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.EqualValues(t, 142858, fresh.Profile.InputMicrosPerMillion)
 		require.NotEqual(t, profiles[2].CostPricingVersion, fresh.Profile.CostPricingVersion)
 		require.Equal(t, profiles[2].OfficialTariff, fresh.Profile.OfficialTariff)
+		t.Run("rotate", func(t *testing.T) {
+			oldKey := uuid.NewString()
+			old, err := f.platform.PlatformTextTest(ctx, op, bid, model, oldKey, false, nil, auth)
+			require.NoError(t, err)
+			require.NotNil(t, old.Offer)
+			rotated, err := active.Publish(ctx, cred.PlatformOwner, op.Actor, bid, uuid.NewString(), cred.ManagementInput{Action: "set-key", ExpectedRevision: old.CredentialRevision, APIKey: "synthetic-rotated-bailian"})
+			require.NoError(t, err)
+			in.ExpectedConnectionRevision = rotated.Connection.Revision
+			require.Greater(t, in.ExpectedConnectionRevision, old.CredentialRevision)
+			_, err = f.platform.PlatformTextTest(ctx, op, bid, model, uuid.NewString(), false, nil, auth)
+			require.ErrorIs(t, err, d.ErrConflict, "the legacy draft still requires the original credential")
+
+			cfg.UnifiedText, cfg.OpenAIEnterpriseText = true, true
+			setup()
+			require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))
+			_, err = resolver.Resolve(ctx, plainReplyRoute(org))
+			require.Error(t, err, "automatic refresh must not authorize another key")
+			key := uuid.NewString()
+			next, err := f.platform.PlatformTextTest(ctx, op, bid, model, key, false, nil, auth)
+			require.NoError(t, err)
+			require.NotNil(t, next.Offer)
+			require.Equal(t, draft.ID, next.ModelVersion)
+			require.Equal(t, in.ExpectedConnectionRevision, next.CredentialRevision)
+			submit := func(key string, v qualified.TextTestView) qualified.TextTestView {
+				t.Helper()
+				cmd := &qualified.FixedMiniInput{PlatformOpenAITextProbeInput: qualified.PlatformOpenAITextProbeInput{Model: model, ModelVersion: v.ModelVersion, CredentialRevision: v.CredentialRevision, OfferID: v.Offer.ID}, QuoteToken: v.Offer.QuoteToken}
+				res, err := f.platform.PlatformTextTest(ctx, op, bid, model, key, false, cmd, auth)
+				require.NoError(t, err)
+				return res
+			}
+			require.Equal(t, "account-changed", submit(oldKey, old).Reason)
+			require.Equal(t, 3, sends)
+			_, err = resolver.Resolve(ctx, plainReplyRoute(org))
+			require.Error(t, err, "a quote alone must not reauthorize enterprise usage")
+			res := submit(key, next)
+			require.Equal(t, "verified", res.Status)
+			require.Equal(t, "automatic", res.EnterprisePrice)
+			require.Equal(t, "verified", submit(key, next).Status)
+			require.Equal(t, 4, sends)
+			rates, err := f.prices.Current(ctx)
+			require.NoError(t, err)
+			row := rates.Payload.PlatformPrices.Automatic[0]
+			require.Equal(t, draft.ID, row.ModelVersion)
+			require.Equal(t, in.ExpectedConnectionRevision, row.CredentialRevision)
+			require.Equal(t, m.PriceID, row.PriceID)
+			require.Equal(t, granted.ID, get().ID, "retesting must not change the enterprise grants")
+			nowReady, err := resolver.Resolve(ctx, plainReplyRoute(org))
+			require.NoError(t, err)
+			require.NotEqual(t, fresh.Profile.CredentialVersion, nowReady.Profile.CredentialVersion)
+		})
 		catalog.Now = func() time.Time { return now.Add(2 * time.Hour) }
 		_, e = resolver.Resolve(ctx, plainReplyRoute(org))
 		require.Error(t, e)
@@ -612,4 +665,5 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		_, e = grant(org)
 		require.Error(t, e)
 	})
+	t.Run("preset", func(t *testing.T) { exercisePlatformPresetPurposes(t, f, ledger, resolver, org, owned.Reference()) })
 }

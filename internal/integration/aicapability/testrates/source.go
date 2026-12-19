@@ -28,6 +28,7 @@ type Observation struct {
 	Source, PublicModel  string
 	Document, Detail     [sha256.Size]byte
 	Until                time.Time
+	ValidBefore          time.Time // input tariff or schedule boundary when earlier than the default publication lifetime
 }
 
 const untieredInputLimit int64 = 1_000_000_000
@@ -40,10 +41,13 @@ type priceScope struct {
 }
 
 type book struct {
-	fetching sync.Mutex
-	mu       sync.RWMutex
-	rows     map[string]Observation
-	digest   [sha256.Size]byte
+	fetching   sync.Mutex
+	mu         sync.RWMutex
+	rows       map[string]Observation
+	digest     [sha256.Size]byte
+	public     map[string]Observation
+	freshUntil time.Time
+	candidates []string
 }
 type Catalog struct {
 	client *http.Client
@@ -52,10 +56,14 @@ type Catalog struct {
 }
 
 func New(transport http.RoundTripper) *Catalog {
-	return &Catalog{
+	c := &Catalog{
 		client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		books:  map[string]*book{"openai": {}, "bailian": {}}, now: time.Now,
 	}
+	for _, provider := range presetVendors {
+		c.books[provider] = &book{}
+	}
+	return c
 }
 
 // Current is local even on cache miss. Submission, ledger transaction guards
@@ -79,7 +87,7 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 	if err != nil {
 		return nil, "price-unavailable"
 	}
-	req.Header.Set("Accept", "text/markdown")
+	req.Header.Set("Accept", documentType(url))
 	req.Header.Set("Cache-Control", "no-cache")
 	res, err := c.client.Do(req)
 	if err != nil {
@@ -87,7 +95,7 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 	}
 	defer res.Body.Close()
 	media, params, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || res.StatusCode != http.StatusOK || media != "text/markdown" || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") || res.ContentLength > limit {
+	if err != nil || res.StatusCode != http.StatusOK || len(res.Header.Values("Content-Type")) != 1 || media != documentType(url) || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") || res.ContentLength > limit {
 		return nil, "price-unavailable"
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
@@ -118,6 +126,9 @@ func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow fun
 	defer b.fetching.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	if provider != "openai" && provider != "bailian" {
+		return c.resolvePreset(ctx, b, provider, model, allow)
+	}
 	limit := int64(256 << 10)
 	r.Source = openAIURL
 	if provider == "bailian" {
@@ -130,12 +141,7 @@ func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow fun
 		return r, why
 	}
 	r.Document = sha256.Sum256(doc)
-	b.mu.Lock()
-	if b.digest != r.Document {
-		b.rows = make(map[string]Observation)
-		b.digest = r.Document
-	}
-	b.mu.Unlock()
+	b.reset(r.Document)
 	var ok bool
 	var scope priceScope
 	if provider == "openai" {

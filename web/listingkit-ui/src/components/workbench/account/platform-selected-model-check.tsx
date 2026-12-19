@@ -15,7 +15,10 @@ export function selectedModelOrigin(row:Row,model:string){
  const connection=row.connection, registration=connection.registration;
  if(!registration)return;
  const identity=[connection.connectionId,connection.revision,registration.revision,registration.template,model];
- const bailian=row.bailianChatDrafts?.models.find(item=>item.model===model&&item.credentialRevision===connection.revision);
+ // Unified re-tests keep the enrollment version. Receipts, test evidence and
+ // active rates must still match the current credential revision.
+ const canRetest=!!row.textProvider&&!!row.bailianEnterpriseText;
+ const bailian=row.bailianChatDrafts?.models.find(item=>item.model===model&&(item.credentialRevision===connection.revision||canRetest));
  if(row.bailianChatDrafts)return bailian&&!row.bailianChatDrafts.unavailable?{...origin("bailian",bailian.version),draft:true}:undefined;
  const registered=!row.registeredText?.unavailable?row.registeredText?.models.find(item=>item.model===model):undefined;
  const published=row.publication?.textModels?.find(item=>item.model===model);

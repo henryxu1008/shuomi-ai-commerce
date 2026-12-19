@@ -2,6 +2,15 @@
 
 #1420 原版状态 **只读查询 IMPLEMENTATION_READY；付费测试已搁置**。Design Basis **Independent Architecture**。用户已确认测试权限的授予方式及付费测试单次 0.30 AI 点上限。原版只细化 OpenAI 模型资料查询。用户已授权在 #1405 合入主分支后按 [#1420](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1420) 实施。首版页面依据 [「模型与服务」设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/9a089c968553995fa7fa5e18a6247816fdbf44a4/docs/architecture/domains/ai/model-and-services.md)。
 
+## 平台文字账号统一测试
+
+[#2142](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2142) · 2026-12-20 · Independent Architecture · 独立复核 **IMPLEMENTATION_READY**。限定 37544 的显式开启范围，替代下文原先只许保存、只查资料和逐账号列入测试名单的限制。目录、测试、自动参考价、企业授权仍为分别可核验的结果。未开启的环境及企业自有账号原合同不变。
+
+- 管理员保存平台账号或换 Key 成功后，页面以同源 POST 获取该账号文字目录和公开价目。也可主动刷新。仅限原组织、项目、操作人、成员、权限及授权时间窗，使用当前启用的服务端预设、凭据与登记版本。刷新与保存分开呈现，刷新失败不撤销保存。沿用下文短时目录摘要，新增须精确命中。只读查询不能触发推理。百炼按原页码，其他服务限定单次响应与最多 4096 个候选，存在后续页须标明不完整。
+- 优先固定官方账号目录。仅无目录协议或明确不支持时，可展示同一服务的公开候选，标明还未核验账号权限。无明确候选不开放手填。已登记的百炼型号更换 Key 后保留原登记身份，用新版凭据重新手测。旧回执与刷新价格均不得授权新版凭据。目录不能证明模型可用，官方价格须按[参考价合同](../../enterprise-shared-model-configuration.md)再次核实。无价、有歧义、价格档不适用、追加费用不明、协议不支持或上游不能锁定，均不发送付费请求。
+- 仅管理员本人点击「测试模型」才可按原报价及幂等命令发送固定短文本。OpenAI 和百炼沿原协议。其他预设共用限额、证据与恢复，使用已核对的原生 Messages、generateContent 或 Chat Completions。请求无业务输入、历史、工具或图片。按完整输入最多 1024 token 预留，输出依据价格向下限制到 16 至 192 token，不能容纳则拒发。保留原账号频率与金额限制，每次最高 US$0.01 或 ¥0.07，原固定 Mini 最高 US$0.000240、完整输入 128 和输出 32。测试费由平台承担。一次领取最多一次生成，成功需要可核实回复和完整用量。失败显示原因，发送结果不明保留 UNKNOWN 并查原记录，禁止自动重发。
+- 凭据读取仅适用于当前模板固定的官方 HTTPS 端点。传输逐次查 DNS，禁代理环境、跨域、跳转、重试和连接重用。默认仅公网。37544 单独允许为 Anthropic、Google、OpenRouter 和 GRSai 的官方模型域名各绑定一个本机已批准的合成 IPv4。绑定后必须仅有一个相同地址，解析变更即拒绝，即便转为公网。验证原主机名与证书，使用核对过的 IP。公开文档独立传输，仅固定资料请求，不得带凭据、用户数据或非公开型号。文档单地址绑定与模型域名绑定互不授权。MiniMax 官方价目单独核对完整十项解析结果（八个不同公网 IPv4，另一个合成 IPv4 恰好两次），只拨预先选定的一个公网地址，合成地址仅用于检测变化。无自动改绑。其他渠道及企业自有 Key 不使用上述例外。确认在拨号前拦截的本地地址变化记为未发送，其他无法证明未发送的传输错误按 UNKNOWN 处理。
+
 ## 提供方操作
 
 [#2095](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2095) 增量二 · Independent Architecture · **2026-12-15 首轮独立评审 IMPLEMENTATION_READY**。基线 `afb512455`，未发现 BLOCKER。准入仅限隔离环境的 OpenAI 官方直连目录适配、原模板登记、受控能力配置、已准入测试及证据处理。真实目录读取、其他提供方新协议、新增付费诊断、真实调用、向企业开放和部署均不在本次授权内。仅在具备下列条件的连接上扩展下文「单型号资料查询」的操作范围。复用[平台渠道及企业自有权限](platform-model-channels.md#权限与威胁边界)、[多型号发布](configurable-text-models-design.md)、[渠道凭据](channel-credentials-ui.md)和[现有平台核验](bailian-platform-verification.md)。本增量独立于[业务用途选模](platform-model-channels.md#业务用途选模)，不恢复下文搁置的付费诊断，不扩大任何已冻结的协议、证据或发送许可。

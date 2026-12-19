@@ -6,6 +6,12 @@
 >
 > 原 2026-11-04 设计/Writer 授权和共享渠道分离的阶段证据见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/5d8d6ff700a668664a22a7e6bcdbc6aec4be766f/docs/architecture/enterprise-shared-model-configuration.md#L3-L9)及 [#1093](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1093)。下文原候选、代码调查、试用与 Ready 只证明各自历史范围，现行技术不变量继续有效；不自动开放型号、发送或改变保留实例。目标界面遵循[在线原型权威](../product/final-ui-ia-authority.md)。
 
+## 多供应商文字参考价
+
+2026-12-20 [#2142](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2142) 在[统一测试](domains/ai/model-connectivity-test.md)的显式范围内扩展下节来源。使用固定官方公开价目或官方结构化目录，对照官方确切 API ID、币种、区域、标准同步档、上下文上限与有效时段。无价、重名、多档无法区分、缺少适用时间或存在无法计量的附加费均不签发。目录预览只作展示，不能授权、写价或代替执行报价。通过测试后沿原事务绑定；不接管其他手动价。新增预设的自动行不能通过普通编辑改写、删除或补造。自动价最长七天，遇分时边界提前截止，刷新失败不得延长。
+
+企业原价目、点数单位、汇率和各用途费用上限不变。新增预设沿用 `reference-text-totals-v1`，用服务返回且核验完整的实际输入和输出 token 总量及冻结标准参考价扣点，不额外减免已计入总量的缓存，不重复计算推理。不承诺与供应商折扣后账单相同。人民币参考价扣点不重复换汇。原 OpenAI 缓存拆分沿既有协议。保留预留向上取整、实际结算向下取整、不得超预留、可信用量与业务成败分离及 UNKNOWN 恢复合同。
+
 ## 平台文本测试后的自动参考价
 
 2026-12-19 依用户决定，替代[平台渠道](domains/ai/platform-model-channels.md)对本节自动价要求另行手工发布和关联的步骤，并扩展[测试价格来源](domains/ai/model-connectivity-test.md)的允许用途。原点数、汇率、用途、企业资格、选择、预留上限和历史结算不变。

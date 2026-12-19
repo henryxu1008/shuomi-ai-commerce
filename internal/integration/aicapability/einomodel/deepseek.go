@@ -33,6 +33,8 @@ func validFixedAdapterPolicy(adapter AdapterKind, provider, modelID, policy stri
 			modelID == credential.BailianResponsesModel && bailianPolicy
 	}
 	switch policy {
+	case aicapability.PlatformPresetTextPolicy:
+		return validPresetAdapter(adapter, provider, modelID)
 	case aicapability.PlatformBailianTextPolicy:
 		return adapter == AdapterOpenAICompatible && provider == credential.BailianResponsesProvider && aicapability.ValidRegisteredPlatformTextModel(modelID)
 	case aicapability.RegisteredPlainResponsesPolicy:

@@ -130,6 +130,28 @@ it("can withdraw access to a Beijing model after expiry without re-testing or ch
  expect(t.calls).toHaveLength(0);
 });
 
+it.each(["overview","account"] as const)("retests a unified Beijing registration after rotation without carrying over the prior key on %s",async entry=>{
+ const t=setupEnterpriseBailian(entry),key=crypto.randomUUID();
+ Object.assign(t.row,{textProvider:{currency:"CNY",maxCostMicros:70000}});
+ t.registry.models[0].credentialRevision="1";
+ t.link([],false);
+ t.prices.mockImplementation(()=>currentPrice({...t.target,...automatic,credentialRevision:"1",priceId:t.price.id,priceVersion:t.price.version},[t.price]));
+ const previous=JSON.stringify(["platform-text-test",scope.organizationId,scope.userId,member,connectionId,"1",t.model,t.target.modelVersion]);
+ localStorage.setItem(previous,key);
+ t.mount();
+ const test=await screen.findByRole("button",{name:"测试模型"});
+ expect(test).toBeEnabled();
+ expect(screen.getByRole("button",{name:"设置开放企业"})).toBeDisabled();
+ expect(t.calls).toHaveLength(0);
+ await t.user.click(test);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"设置开放企业"})).toBeEnabled());
+ expect(t.calls.map(c=>c.method)).toEqual(["GET","POST"]);
+ expect(t.calls[1].body).toMatchObject({model:t.model,modelVersion:t.target.modelVersion,credentialRevision});
+ expect(t.calls[1].key).not.toBe(key);
+ expect(localStorage.getItem(previous)).toBe(key);
+ expect(t.publish).not.toHaveBeenCalled();
+});
+
 it.each(["stale","read-only","untested","wrong-price"] as const)("never grants a Beijing account from a %s row",async state=>{
  const t=setupEnterpriseBailian("overview",state!=="read-only");
  t.link([],state!=="untested");
@@ -176,6 +198,53 @@ function enterpriseOpenAI(entry:"account"|"overview"){
  const select=()=>screen.findByRole("button",{name:new RegExp(model)}).then(button=>t.user.click(button));
  return {...t,registry,model,source,price,fx,select,link};
 }
+
+function enterprisePreset(entry:"overview"|"account"){
+ const t=enterpriseOpenAI(entry);
+ const template="moonshot-cn-chat-v1";
+ Object.assign(t.row.connection,{baseUrl:"https://api.moonshot.cn/v1",provider:"moonshot",channel:template,region:"cn"});
+ Object.assign(t.row.connection.registration,{template,name:"Kimi"});
+ Reflect.deleteProperty(t.row,"publication");
+ Object.assign(t.row,{textProvider:{currency:"CNY",maxCostMicros:70000},services:{text:"organizations"}});
+ Object.assign(t.price,{provider:"moonshot",region:"cn",currency:"CNY",channel:template,usageVersion:"reference-text-totals-v1"});
+ Reflect.deleteProperty(t.source,"openAIProtocol");Reflect.deleteProperty(t.source,"openAISnapshot");
+ Object.assign(t.source,{presetProtocol:"platform-text-preset-v1"});
+ Object.assign(t.result,{currency:"CNY"});
+ return t;
+}
+
+it("permits withdrawal without reopening the directory when preset access expires",async()=>{
+ const t=enterprisePreset("account");
+ t.link([tenant],false);Reflect.deleteProperty(t.row,"textProvider");
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:"调整开放企业"}));
+ expect(screen.getByRole("checkbox",{name:/org-target/})).toBeChecked();
+ await t.user.click(screen.getByRole("checkbox",{name:/org-target/}));
+ await t.user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ await waitFor(()=>expect(t.publish).toHaveBeenCalledOnce());
+ expect(t.fetch.mock.calls.some(([url])=>url.includes("directory")||url.includes("/text-test"))).toBe(false);
+});
+
+it.each(["overview","account"] as const)("tests a catalog preset manually, then grants only the selected enterprise on %s",async entry=>{
+ const t=enterprisePreset(entry);
+ t.mount();
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(t.calls).toEqual([]);
+ expect(button).toHaveAccessibleDescription(/请返回 JSON 对象，reply 为 OK。.*¥0\.07/);
+ await t.user.click(button);
+ const grant=await screen.findByRole("button",{name:"设置开放企业"});
+ expect(screen.getByText(/测试成功/)).toBeVisible();
+ expect(screen.getByText(/自动跟随官方参考价/)).toBeVisible();
+ expect(t.publish).not.toHaveBeenCalled();
+ await t.user.click(grant);
+ expect(screen.queryByRole("checkbox",{name:/outside-scope/})).toBeNull();
+ await t.user.click(screen.getByRole("checkbox",{name:/org-target/}));
+ await t.user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ await screen.findByRole("button",{name:"调整开放企业"});
+ expect(t.publish.mock.calls[0][1]).toEqual({expectedMemberId:member,expectedRevision:"registered-head",expectedConnectionRevision:credentialRevision,
+  registeredText:true,channel:{connectionId,priceId:"",organizations:[]},textModel:{model:t.model,priceId:t.price.id,organizations:[tenant]}});
+ expect(t.post).toHaveBeenCalledTimes(1);
+});
 
 it.each(["overview","account"] as const)("tests a registered OpenAI model once and grants only its verified scope on %s",async entry=>{
  const t=enterpriseOpenAI(entry);

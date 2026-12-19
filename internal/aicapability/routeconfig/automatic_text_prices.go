@@ -2,11 +2,11 @@ package routeconfig
 
 import (
 	"encoding/hex"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
@@ -14,6 +14,7 @@ import (
 // Only the service can attach observations. This metadata is deliberately
 // absent from PlatformPricesInput, including for the manual editor.
 type AutomaticTextPrice struct {
+	PresetProtocol     string             `json:"presetProtocol,omitempty"`
 	OpenAIProtocol     string             `json:"openAIProtocol,omitempty"`
 	OpenAISnapshot     string             `json:"openAISnapshot,omitempty"`
 	ConnectionID       string             `json:"connectionId"`
@@ -38,6 +39,12 @@ type DraftTextEstimate struct {
 }
 
 func (a AutomaticTextPrice) matches(p PublishedModelPrice) bool {
+	if profile, known := providerpreset.PlatformTextProfile(p.Channel); known || a.PresetProtocol != "" {
+		return known && a.PresetProtocol == providerpreset.PresetTextPolicy && a.OpenAIProtocol == "" && a.OpenAISnapshot == "" &&
+			a.Draft == nil && p.ID == a.PriceID && p.Version == a.PriceVersion && p.PlatformConnectionID == a.ConnectionID && p.Model == a.Model &&
+			p.ServiceType == "standard-sync" && p.Image == nil && p.UsageVersion == ai.ReferenceTextTotalsV1 && p.Provider == profile.BillingService &&
+			p.Currency == profile.Currency && p.Region == profile.Region && p.Rates == (ai.OfficialModelRates{InputText: p.Rates.InputText, OutputText: p.Rates.OutputText})
+	}
 	if a.OpenAIProtocol != "" {
 		if a.OpenAIProtocol != ai.PlatformOpenAITextPolicy || a.Model == ai.OpenAIFixedMiniDiagnosticModel ||
 			p.Channel != credential.OfficialOpenAIChannel || p.UsageVersion != "openai-text-v1" ||
@@ -61,7 +68,7 @@ func (s PlatformPricesSnapshot) validAutomatic(now time.Time) bool {
 	for _, a := range s.Automatic {
 		key := [2]string{a.ConnectionID, a.Model}
 		_, err := hex.DecodeString(a.SourceDigest)
-		if a.OpenAIProtocol == "" && a.OpenAISnapshot != "" || a.OpenAIProtocol != "" && a.Draft != nil || seen[key] || !credential.IsRegisteredConnection(a.ConnectionID) || !ai.ValidRegisteredPlatformTextModel(a.Model) || a.CredentialRevision < 1 ||
+		if a.PresetProtocol != "" && (a.Draft != nil || a.OpenAIProtocol != "" || a.PresetProtocol != providerpreset.PresetTextPolicy) || a.OpenAIProtocol == "" && a.OpenAISnapshot != "" || a.OpenAIProtocol != "" && a.Draft != nil || seen[key] || !credential.IsRegisteredConnection(a.ConnectionID) || !ai.ValidRegisteredPlatformTextModel(a.Model) || a.CredentialRevision < 1 ||
 			!ValidFact(a.ModelVersion, 128) || len(a.SourceDigest) != 64 || err != nil || strings.ToLower(a.SourceDigest) != a.SourceDigest || a.MaxInput < 1 || a.MaxInput > 1_000_000_000 {
 			return false
 		}

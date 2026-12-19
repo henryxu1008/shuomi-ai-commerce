@@ -1,6 +1,7 @@
 package aicapability
 
 import (
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"math/big"
 	"strings"
 	"time"
@@ -20,6 +21,12 @@ func TextTestLimit(provider, model string) int64 {
 		}
 		return 10_000
 	case "bailian":
+		return 70_000
+	}
+	if p, ok := providerpreset.PlatformTextService(provider); ok {
+		if p.Currency == "USD" {
+			return 10_000
+		}
 		return 70_000
 	}
 	return 0
@@ -54,6 +61,9 @@ func TextTestAccount(provider string) string {
 		return OpenAITextProbeAccount
 	case "bailian":
 		return "bailian-platform-text-probe-conservative-payer-v1"
+	}
+	if _, ok := providerpreset.PlatformTextService(provider); ok {
+		return provider + "-platform-text-probe-payer-v1"
 	}
 	return ""
 }

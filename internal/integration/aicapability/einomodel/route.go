@@ -166,8 +166,9 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	}
 	platformBailian := policy.Profile.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy
 	platformOpenAI := policy.Profile.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
-	if (platformBailian || platformOpenAI) && (r.current == nil || policy.CredentialOwner != credential.PlatformOwner ||
-		platformOpenAI && policy.TextPurposeSpendLimits != policy.Profile.PlatformTextLimits ||
+	platformPreset := policy.Profile.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy
+	if policy.Profile.PlatformTextPolicy() && (r.current == nil || policy.CredentialOwner != credential.PlatformOwner ||
+		(platformOpenAI || platformPreset) && policy.TextPurposeSpendLimits != policy.Profile.PlatformTextLimits ||
 		!credential.ValidID(input.OrganizationID) || input.OrganizationID == credential.PlatformOwner || policy.PlatformTextOrganization != input.OrganizationID ||
 		policy.AdmittedCredentialVersion != policy.Profile.CredentialVersion || policy.AdmittedEndpointIdentityDigest != policy.Profile.EndpointIdentityDigest ||
 		!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion == aicapability.PlainReplyOutput ||
@@ -185,7 +186,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		}
 	} else if input.ChatPlainReply {
 		owned := policy.CredentialOwner == "" && policy.Profile.OwnedPlainMini()
-		paid := policy.CredentialOwner == credential.PlatformOwner && (policy.Profile.PlatformMiniUSD() || platformBailian || platformOpenAI)
+		paid := policy.CredentialOwner == credential.PlatformOwner && (policy.Profile.PlatformMiniUSD() || policy.Profile.PlatformTextPolicy())
 		if !input.PlainReplyPurpose() || input.ModelPurpose != "" || r.current == nil || (!owned && !paid) ||
 			!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion != "ai-workbench-plan-decision-v1" {
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
@@ -284,7 +285,15 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		m, err = r.plainReplyMetadata.Metadata(ctx, owner, policy.Profile.ConnectionID)
 	} else {
 		var row credential.Secret
-		if platformBailian {
+		if platformPreset {
+			reader, ok := r.credentials.(interface {
+				ResolvePlatformPresetText(context.Context, string, string) (credential.Secret, error)
+			})
+			if !ok {
+				return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+			}
+			row, err = reader.ResolvePlatformPresetText(ctx, policy.Profile.ConnectionID, policy.Profile.CredentialVersion)
+		} else if platformBailian {
 			reader, ok := r.credentials.(interface {
 				ResolvePlatformBailianText(context.Context, string, string) (credential.Secret, error)
 			})
@@ -311,6 +320,13 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	endpoint := m.BaseURL
+	if platformPreset {
+		desc, ok := providerpreset.PlatformTextProfile(m.Channel)
+		if !ok || m != m.WithIdentity() || m.Provider != desc.BillingService || m.Region != desc.Region || m.BaseURL != desc.BaseURL() ||
+			m.Channel != policy.Profile.OfficialTariff.Channel || !ValidRouteProfile(policy.Profile, input.Operation) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+	}
 	switch AdapterKind(policy.Profile.AdapterKind) {
 	case AdapterGRSaiGenerateContent:
 		if r.current == nil || owner != credential.PlatformOwner || m.BaseURL != credential.GRSaiResponsesBaseURL ||
@@ -350,7 +366,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 				policy.Profile.ProviderID == "openai-compatible" && m.Channel != credential.CompatibleOpenAIChannel {
 				return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 			}
-		} else if (input.ChatPlainReply && !policy.Profile.PlatformMiniUSD() || policy.Profile.IntakeProposalProfile()) && (r.current == nil || policy.CredentialOwner != "" ||
+		} else if (input.ChatPlainReply && !platformPreset && !policy.Profile.PlatformMiniUSD() || policy.Profile.IntakeProposalProfile()) && (r.current == nil || policy.CredentialOwner != "" ||
 			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel ||
 			m.BaseURL != credential.OfficialOpenAIBaseURL || m.Region != "global" ||
 			!ValidRouteProfile(policy.Profile, input.Operation)) {
@@ -432,9 +448,10 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
-	if p.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || p.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy {
+	if p.PlatformTextPolicy() {
 		if p.ValidateShape() != nil || !credential.IsRegisteredConnection(p.ConnectionID) || p.MaximumCompletionTokens > 4096 ||
-			!p.PlatformOpenAIShape() && !p.PlatformBailianShape() {
+			!p.PlatformOpenAIShape() && !p.PlatformBailianShape() && !p.PlatformPresetShape() ||
+			p.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy && !validPresetAdapter(AdapterKind(p.AdapterKind), p.ProviderID, p.ModelID) {
 			return false
 		}
 		switch operation {
@@ -596,7 +613,7 @@ func platformMiniUSD(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
-	if p.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || p.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy {
+	if p.PlatformTextPolicy() {
 		return p.PlatformEnterpriseText() && ValidRouteShape(p, operation)
 	}
 	if p.BillingMode == aicapability.ModelUsageOnly {

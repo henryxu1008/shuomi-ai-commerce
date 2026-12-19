@@ -8,9 +8,39 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestPlatformPresetLedgerRequiresFrozenOriginCurrencyAndLimit(t *testing.T) {
+	for _, id := range providerpreset.Templates() {
+		profile, ok := providerpreset.PlatformTextProfile(id)
+		if !ok {
+			continue
+		}
+		f := textTestFixture()
+		f.ProviderID, f.Currency, f.ModelID = profile.BillingService, profile.Currency, "new-text-2027"
+		f.MaximumPromptTokens, f.MaximumCompletionTokens = 1024, 128
+		p := f.PlatformVerification
+		p.Account = ai.TextTestAccount(f.ProviderID)
+		p.EndpointSHA = verificationSchemaDigest(profile.BaseURL())
+		q := p.TextTest
+		q.WorstMicros, ok = ai.TextTestCost(1024, 128, 0, q.InputMicros, q.OutputMicros, q.CachedMicros)
+		require.True(t, ok)
+		require.NoError(t, validatePlatformProbeUsage(f), id)
+		f.Currency = map[string]string{"USD": "CNY", "CNY": "USD"}[profile.Currency]
+		require.Error(t, validatePlatformProbeUsage(f))
+		f.Currency = profile.Currency
+		p.EndpointSHA = verificationSchemaDigest(credential.OfficialOpenAIBaseURL)
+		require.Error(t, validatePlatformProbeUsage(f))
+		p.EndpointSHA = verificationSchemaDigest(profile.BaseURL())
+		q.InputMicros = 1_000_000_000
+		q.WorstMicros, ok = ai.TextTestCost(1024, 128, 0, q.InputMicros, q.OutputMicros, q.CachedMicros)
+		require.True(t, ok)
+		require.Error(t, validatePlatformProbeUsage(f))
+	}
+}
 
 func textTestFixture() ai.InvocationRecord {
 	now := time.Now().UTC().Truncate(time.Microsecond)

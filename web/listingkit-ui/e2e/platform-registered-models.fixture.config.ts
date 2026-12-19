@@ -19,7 +19,8 @@ const env={
 };
 Object.assign(process.env,env);
 export default defineConfig({
- testDir:".",testMatch:process.env.PLATFORM_MODELS_FIXTURE_OPENAI_PRECHECK==="1"?"platform-openai-responses-precheck-isolated.spec.ts":process.env.PLATFORM_MODELS_FIXTURE_SOL_PROBE==="1"?"platform-sol-probe-isolated.spec.ts":
+ testDir:".",testMatch:process.env.PLATFORM_MODELS_FIXTURE_TEXT_TEST==="1"?"platform-text-test-isolated.spec.ts":
+    process.env.PLATFORM_MODELS_FIXTURE_OPENAI_PRECHECK==="1"?"platform-openai-responses-precheck-isolated.spec.ts":process.env.PLATFORM_MODELS_FIXTURE_SOL_PROBE==="1"?"platform-sol-probe-isolated.spec.ts":
     process.env.PLATFORM_MODELS_FIXTURE_PLAIN_CHAT==="1"?"platform-ordinary-chat-verification-isolated.spec.ts":
     process.env.PLATFORM_MODELS_FIXTURE_BAILIAN_SETUP==="1"?"platform-bailian-saved-account-isolated.spec.ts":
     process.env.PLATFORM_MODELS_FIXTURE_BAILIAN_DIRECTORY==="1"?"platform-bailian-directory-isolated.spec.ts":

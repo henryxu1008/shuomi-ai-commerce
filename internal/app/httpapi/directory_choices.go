@@ -16,6 +16,7 @@ const (
 	platformBailian
 	enterpriseBailian
 	enterpriseCompatible
+	platformUnified
 )
 
 type directoryScope struct {
@@ -81,7 +82,7 @@ func (d *directoryChoices) begin(id authidentity.AuthenticatedIdentity, kind dir
 			return
 		}
 		switch {
-		case status == "listed" || (kind == platformOpenAI || kind == enterpriseOpenAI) && status == "partial":
+		case status == "listed" || (kind == platformOpenAI || kind == enterpriseOpenAI || kind == platformUnified) && status == "partial":
 			pending.models = make(map[[32]byte]struct{}, len(models))
 			for _, model := range models {
 				pending.models[sha256.Sum256([]byte(model))] = struct{}{}

@@ -179,7 +179,8 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	defs, scopes := resolved.values, c.Catalog.sharedScopes(org)
 	enterpriseText := resolved.enterpriseModelVersion != ""
 	paidOpenAI := enterpriseText && len(defs) > 0 && defs[0].Text != nil && defs[0].Text.Profile.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
-	paidBailian := enterpriseText && !paidOpenAI
+	paidPreset := enterpriseText && len(defs) > 0 && defs[0].Text != nil && defs[0].Text.Profile.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy
+	paidBailian := enterpriseText && !paidOpenAI && !paidPreset
 	if resolved.fixedMiniPurposes || enterpriseText {
 		scopes = []d.Scope{{OrganizationID: org, Capability: string(aicapability.OperationAIWorkbenchChatPlan)}, {OrganizationID: org, Capability: string(aicapability.OperationProductContentDecision)}}
 	}
@@ -263,6 +264,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				(resolved.fixedMiniPurposes || paidOpenAI) && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "USD" || entry.UsageVersion != "openai-text-v1") ||
 				officialResponses && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "USD" ||
 					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
+				paidPreset && (entry.PlatformConnectionID != first.ConnectionID || entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
 				(paidBailian || bailianResponses || grsaiVision) && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" ||
 					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
 				bailianVision && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" || entry.UsageVersion != "openai-text-v1") {
@@ -300,7 +302,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			automatic, automaticCredential = a, m.Reference
 		}
 		if enterpriseText {
-			if automatic == nil || automatic.ModelVersion != resolved.enterpriseModelVersion || automatic.PriceID != first.PriceID || automaticCredential != first.Text.AdmittedCredentialVersion {
+			if automatic == nil || paidPreset && automatic.PresetProtocol != aicapability.PlatformPresetTextPolicy || automatic.ModelVersion != resolved.enterpriseModelVersion || automatic.PriceID != first.PriceID || automaticCredential != first.Text.AdmittedCredentialVersion {
 				q.Reason = "MODEL_EVIDENCE_MISSING"
 				return q, nil
 			}
@@ -418,7 +420,17 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				mappingReady = p.PlatformOpenAIText() && governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability))
 				def.Text.Profile = p
 			}
-			if paidBailian {
+			if paidPreset && price.Currency == "USD" {
+				p.OfficialTariff = price
+				p.CostPricingVersion = price.PriceVersion
+				p.InputMicrosPerMillion, p.OutputMicrosPerMillion = price.Rates.InputText, price.Rates.OutputText
+				if !p.PlatformPresetText() || !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
+					q.Reason = "PRICE_OR_FX_NOT_APPLICABLE"
+					return q, nil
+				}
+				def.Text.Profile = p
+			}
+			if paidBailian || paidPreset && price.Currency == "CNY" {
 				p.OfficialTariff = price
 				if !bindBailianCost(&p, costFX, now) || !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
 					q.Reason = "PRICE_OR_FX_NOT_APPLICABLE"
@@ -555,7 +567,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					return q, nil
 				}
 			}
-			dynamicPurpose := paidOpenAI || operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
+			dynamicPurpose := paidOpenAI || paidPreset || operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
 				operation == aicapability.OperationProductImagePlanning && (p.SupportsProductImagePlanningAllocation() || grsaiVision) ||
 				operation == aicapability.OperationProductImageAnalysis && p.SupportsImageAnalysisAllocation() ||
 				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&

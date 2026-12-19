@@ -30,12 +30,12 @@ func (p ModelProfile) PlatformOpenAIText() bool {
 }
 
 func (p ModelProfile) PlatformEnterpriseText() bool {
-	return p.PlatformOpenAIText() || p.PlatformBailianText()
+	return p.PlatformOpenAIText() || p.PlatformBailianText() || p.PlatformPresetText()
 }
 
 // Constrain both fixed and variable quotes to the original consumer limits.
 // A zero point ceiling leaves the normal resource reservation in charge.
-func (p ModelProfile) platformOpenAIBudget(b TextBudgetRequest, task TextTaskBudget) TextBudgetRequest {
+func (p ModelProfile) platformTextBudget(b TextBudgetRequest, task TextTaskBudget) TextBudgetRequest {
 	cap := p.PlatformTextLimits
 	points := cap.MaximumMicropoints
 	if points == 0 {

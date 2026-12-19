@@ -77,6 +77,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/:id/name/receipts/:key", "account-name-receipt", true},
 		{"POST", "/platform-channels/:id/credentials", "credentials", true},
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
+		{"POST", "/platform-channels/:id/text-directory", "text-directory", true},
 		{"GET", "/platform-channels/:id/text-test", "text-test-read", true},
 		{"POST", "/platform-channels/:id/text-test", "text-test-start", true},
 		{"GET", "/platform-channels/:id/openai-fixed-mini-diagnostic", "openai-fixed-mini-diagnostic-read", true},
@@ -155,7 +156,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "settings-draft-read" || action == "registered-chat-list" || action == "model-purpose-list" || action == "model-purpose-options" || action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
+	isRead := action == "text-directory" || action == "settings-draft-read" || action == "registered-chat-list" || action == "model-purpose-list" || action == "model-purpose-options" || action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead || probeRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -332,6 +333,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		c.JSON(200, out)
 	}
 	switch action {
+	case "text-directory":
+		m.serveTextDirectory(c, id)
 	case "acquisition-title-approval", "acquisition-title-approval-publish", "acquisition-title-approval-receipt":
 		m.serveBailianAcquisitionTitleApproval(c, id, action, key, out)
 	case "settings-draft-read", "settings-draft-save", "settings-draft-receipt":
@@ -540,6 +543,9 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 				if input.ModelAction != "" {
 					scoped := *service
 					scoped.DirectorySelection = func(template, connection string, revision int64, model string) bool {
+						if (template == providerpreset.PresetTextPolicy || template == credential.OpenAIResponsesTemplate || template == providerpreset.PlatformBailianTextSetup) && m.choices.contains(id, platformUnified, connection, revision, model) {
+							return true
+						}
 						switch template {
 						case credential.OpenAIResponsesTemplate:
 							return m.choices.contains(id, platformOpenAI, connection, revision, model)
