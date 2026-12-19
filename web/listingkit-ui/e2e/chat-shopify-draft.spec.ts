@@ -205,7 +205,16 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await inline();
  for(let i=0;i<3;i++)await choices.nth(i).selectOption(i===0?"main":"gallery");
  await btn("确认采用所选图片").click();
- await expect(page.getByLabel("选择图片 1",{exact:true})).toBeChecked();
+ // The isolated listing service does not expose the image agent's own
+ // gallery. Without that second read, confirm nothing was preselected,
+ // then exercise the manual selection path with the three approved files.
+ await expect(preview.getByText(/未能核对完整套图/)).toBeVisible();
+ const thumbnails=preview.getByRole("checkbox",{name:/^选择图片 [1-3]$/});
+ await expect(thumbnails).toHaveCount(3);
+ for(const box of await thumbnails.all())await expect(box).not.toBeChecked();
+ for(const box of await thumbnails.all())await box.check();
+ for(const box of await thumbnails.all())await expect(box).toBeChecked();
+ expect(attempts).toBe(0);
  await page.getByRole("radio",{name:"图片 3",exact:true}).check();
  await page.locator('input[inputmode="decimal"]').first().fill("9.90");
  await btn("保存价格和图片").click();
