@@ -132,6 +132,9 @@ func newResponsesFixtureFor(t *testing.T, org string, budgets map[aicapability.O
 	shared := &qualified.SharedCatalog{Catalog: catalog, Credentials: repo, Prices: prices,
 		Managed: &qualified.ManagedDefinitions{Catalog: catalog, Bindings: repo, Registrations: channels, Metadata: channels}}
 	platform := &qualified.PlatformChannels{Reader: repo, Writer: repo, Catalog: shared, Management: management, GRSaiResponsesRegistration: true, OpenAIResponsesRegistration: true}
+	// Direct writer tests seed synthetic directory choices. The HTTP
+	// module always supplies its own requester-bound check.
+	platform.DirectorySelection = func(_, _ string, _ int64, model string) bool { return model != "" }
 	shared.Platform = platform
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
 
@@ -562,7 +565,9 @@ func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 		}})
 	}
 	status, raw = publish("gpt-6.1-sol", "", nil)
-	require.Equal(t, http.StatusConflict, status, string(raw), "the model must be registered first, independently of its name")
+	require.Equal(t, http.StatusBadRequest, status, string(raw), "fixed templates reject another model ID")
+	status, raw = publish(model, "", nil)
+	require.Equal(t, http.StatusConflict, status, string(raw), "the fixed model still needs registration")
 	publicationRevision = f.prepareModel(t, connection, publicationRevision, model, "register")
 	status, raw = publish(model, "", nil)
 	require.Equal(t, http.StatusOK, status, string(raw))

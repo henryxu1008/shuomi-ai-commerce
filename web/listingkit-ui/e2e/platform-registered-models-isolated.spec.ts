@@ -6,14 +6,14 @@ const secret="registered-platform-models-synthetic-fixture";
 test.skip(process.env.PLATFORM_MODELS_BROWSER_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,
  "isolated Gin and synthetic signed-in browser only");
 
-test("register typed and directory-selected models in a single existing platform account",async({page,context,baseURL},info)=>{
+test("register two directory-selected models in a single existing platform account",async({page,context,baseURL},info)=>{
  const origin=baseURL!,organization="fixture-maintainer",user="actor",member="fixture-member";
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://registered-platform-models.invalid","registered-platform-models-fixture"])).digest("hex").slice(0,32)+".session-token";
  const token=await encode({secret,salt,maxAge:600,token:{accessToken:user,expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,
   identity:{tenantId:organization,userId:user,userType:"zitadel",roles:[]}}});
  await context.addCookies([{name:salt,value:token,url:origin,httpOnly:true,sameSite:"Lax"},
   {name:"shuomi_effective_organization",value:organization,url:origin,httpOnly:true,sameSite:"Lax"}]);
- const connection=process.env.PLATFORM_MODELS_FIXTURE_CONNECTION!, manual=process.env.PLATFORM_MODELS_FIXTURE_MANUAL!,
+ const connection=process.env.PLATFORM_MODELS_FIXTURE_CONNECTION!, nano=process.env.PLATFORM_MODELS_FIXTURE_MANUAL!,
  directory=process.env.PLATFORM_MODELS_FIXTURE_DIRECTORY!;
  const posts:Record<string,unknown>[]=[];
  const loads:Record<string,unknown>[]=[];
@@ -50,9 +50,9 @@ test("register typed and directory-selected models in a single existing platform
  });
  const settings="/workbench/account/organization/platform-models?section=providers&providerStep=detail&providerChannel="+connection;
  const dto=page.getByRole("dialog",{name:"添加文本型号"});
- const sameAccount=page.getByRole("heading",{name:"Same OpenAI account",exact:true});
+ const sameAccount=page.getByRole("heading",{name:/^Same OpenAI account/});
  const registryRow=(id:string)=>page.getByRole("button").filter({hasText:id});
- const write=page.getByRole("button",{name:"手动添加",exact:true});
+ const write=page.getByRole("button",{name:"添加型号",exact:true});
  await page.setViewportSize({width:1440,height:920});
  await page.goto(settings);
  await expect(sameAccount).toBeVisible({timeout:65000});
@@ -65,18 +65,22 @@ test("register typed and directory-selected models in a single existing platform
     .map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
    return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
   };
-  const style=getComputedStyle(el), fg=luminance(style.color),bg=luminance(style.backgroundColor);
+  // A ghost button paints on the card. Composite the backgrounds first.
+  const layers:string[]=[];
+  for(let node:Element|null=el;node;node=node.parentElement)layers.unshift(getComputedStyle(node).backgroundColor);
+  ctx.fillStyle="white";ctx.fillRect(0,0,1,1);
+  for(const layer of layers){ctx.fillStyle=layer;ctx.fillRect(0,0,1,1);}
+  const bg=luminance("transparent"),fg=luminance(getComputedStyle(el).color);
   return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
  });
  expect(contrast).toBeGreaterThanOrEqual(4.5);
  await registryRow("gpt-6.2-sol").click();
  await page.getByRole("button",{name:"补全型号设置"}).click();
- await expect(dto.getByLabel("准确型号")).toHaveValue("gpt-6.2-sol");
- await dto.getByRole("button",{name:"取消",exact:true}).click();
- async function save(model:string,fill:boolean) {
-  const field=dto.getByLabel("准确型号");
-  if(fill)await field.fill(model);
-  else await expect(field).toHaveValue(model);
+ await expect(dto.getByRole("button",{name:"移除型号 gpt-6.2-sol"})).toBeVisible();
+ await expect(dto.getByRole("textbox")).toHaveCount(0);
+ await save("gpt-6.2-sol");
+ async function save(model:string) {
+  await expect(dto.getByRole("button",{name:"移除型号 "+model})).toBeVisible();
   const reply=page.waitForResponse(r=>r.url().endsWith("/platform-channels/"+connection+"/publish")&&r.request().method()==="POST",{timeout:20000});
   await dto.getByRole("button",{name:"添加型号",exact:true}).click();
   expect((await reply).status()).toBe(200);
@@ -87,41 +91,34 @@ test("register typed and directory-selected models in a single existing platform
  }
  const loadButton=dto.getByRole("button",{name:"从提供方加载",exact:true});
  const picker=dto.getByRole("region",{name:"从提供方选型号",exact:true});
- const precise=dto.getByLabel("准确型号");
- await write.click();
- await expect(loadButton).toBeVisible();
+ const submit=dto.getByRole("button",{name:"添加型号",exact:true});
  expect(loads).toHaveLength(0);
- await precise.fill("keep-my-manual-model");
- await loadButton.click();
+ await write.click();
+ await expect(dto.getByRole("textbox")).toHaveCount(0);
  await expect(picker.getByRole("list",{name:"账号可见的公开型号"})).toBeVisible({timeout:20000});
  expect(loads).toHaveLength(1);
  expect(await page.getByRole("dialog").count()).toBe(1);
- await expect(picker.getByRole("button",{name:"填写型号 gpt-5.4-mini-2026-03-17"})).toHaveCount(0);
- await expect(picker.getByRole("button",{name:"填写型号 gpt-image-2.6-flare"})).toHaveCount(0);
- await picker.getByRole("button",{name:"填写型号 "+directory,exact:true}).click();
- await picker.getByRole("button",{name:"填写型号 gpt-5.4-nano-2026-03-17",exact:true}).click();
- await expect(precise).toHaveValue(["keep-my-manual-model",directory,"gpt-5.4-nano-2026-03-17"].join("\n"));
- await expect(picker.getByText("已填入",{exact:true})).toHaveCount(2);
- await expect(picker.getByRole("button",{name:"填写型号 "+directory,exact:true})).toHaveCount(0);
- expect(posts).toHaveLength(0);
+ await expect(picker.getByRole("button",{name:"选择型号 gpt-5.4-mini-2026-03-17"})).toHaveCount(0);
+ await expect(picker.getByRole("button",{name:"选择型号 gpt-image-2.6-flare"})).toHaveCount(0);
+ await picker.getByRole("button",{name:"选择型号 "+directory,exact:true}).click();
+ await picker.getByRole("button",{name:"选择型号 gpt-5.4-nano-2026-03-17",exact:true}).click();
+ await expect(dto.getByRole("button",{name:/^移除型号 /})).toHaveCount(2);
+ await expect(picker.getByText("已选",{exact:true})).toHaveCount(2);
+ await expect(picker.getByRole("button",{name:"选择型号 "+directory,exact:true})).toHaveCount(0);
+ expect(posts).toHaveLength(1);
  expect(loads).toHaveLength(1);
  await page.screenshot({path:info.outputPath("directory-in-add-dialog-desktop.png"),animations:"disabled"});
- await dto.getByRole("button",{name:"取消",exact:true}).click();
- await write.click();
- await expect(precise).toHaveValue("");
- expect(loads).toHaveLength(1);
- await save(manual,true);
+ await dto.getByRole("button",{name:"移除型号 "+directory}).click();
+ await save(nano);
  await page.setViewportSize({width:390,height:844});
- await write.click();
- await expect(loadButton).toBeVisible();
  expect(loads).toHaveLength(1);
- await loadButton.click();
- await picker.getByRole("button",{name:"填写型号 "+directory,exact:true}).click({timeout:20000});
+ await write.click();
+ await picker.getByRole("button",{name:"选择型号 "+directory,exact:true}).click({timeout:20000});
  expect(loads).toHaveLength(2);
  await page.screenshot({path:info.outputPath("directory-in-add-dialog-mobile.png"),animations:"disabled"});
- await save(directory,false);
+ await save(directory);
  await page.reload();
- await expect(registryRow(manual)).toContainText("已登记 · 待核验");
+ await expect(registryRow(nano)).toContainText("已登记 · 待核验");
  await expect(registryRow(directory)).toContainText("已登记 · 待核验");
  await registryRow(directory).click();
  await page.getByRole("button",{name:"价格与企业开放"}).click();
@@ -135,10 +132,9 @@ test("register typed and directory-selected models in a single existing platform
   [503,"暂时无法读取型号目录"],["empty","没有可展示的公开型号"]] as const){
    simulatedFailure=status;
    await write.click();
-   await precise.fill("keep-my-typed-id");
-   await loadButton.click();
+   await expect(dto.getByRole("textbox")).toHaveCount(0);
    await expect(picker.getByText(hint,{exact:false})).toBeVisible();
-   await expect(precise).toHaveValue("keep-my-typed-id");
+   await expect(submit).toBeDisabled();
    await expect(picker.getByRole("list")).toHaveCount(0);
    await dto.getByRole("button",{name:"取消",exact:true}).click();
  }
@@ -148,23 +144,23 @@ test("register typed and directory-selected models in a single existing platform
  await page.reload();
  await write.click();
  await expect(picker.getByText("密钥已更新",{exact:false})).toBeVisible();
- await loadButton.click();
- await expect(precise).toBeFocused();
+ await expect(loadButton).toBeDisabled();
+ await expect(submit).toBeDisabled();
  expect(loads).toHaveLength(2);
  await dto.getByRole("button",{name:"取消",exact:true}).click();
  simulateStaleGrant=false;
  await page.reload();
- await page.getByRole("button",{name:"Same OpenAI account",exact:true}).click();
+ await page.getByRole("button",{name:/^Same OpenAI account/}).click();
  await page.getByRole("dialog",{name:"切换平台渠道"}).getByRole("button",{name:/Another official account/}).click();
  await write.click();
  await expect(picker.getByText("当前渠道尚未开放型号查询",{exact:false})).toBeVisible();
- await loadButton.click();
- await expect(precise).toBeFocused();
+ await expect(loadButton).toBeDisabled();
+ await expect(submit).toBeDisabled();
  await expect(picker.getByRole("list")).toHaveCount(0);
- expect(posts).toHaveLength(2);
+ expect(posts).toHaveLength(3);
  expect(loads).toEqual(Array(2).fill({expectedMemberId:member,expectedRevision:process.env.PLATFORM_MODELS_FIXTURE_REVISION}));
- expect(posts.map(p=>p.registeredText)).toEqual([true,true]);
+ expect(posts.map(p=>p.registeredText)).toEqual([true,true,true]);
  expect(posts.map(p=>p.expectedConnectionRevision)).toEqual(
-  Array(2).fill(process.env.PLATFORM_MODELS_FIXTURE_REVISION));
- expect(posts.map(p=>p.textModel)).toEqual([manual,directory].map(model=>({model,priceId:"",organizations:[]})));
+  Array(3).fill(process.env.PLATFORM_MODELS_FIXTURE_REVISION));
+ expect(posts.map(p=>p.textModel)).toEqual(["gpt-6.2-sol",nano,directory].map(model=>({model,priceId:"",organizations:[]})));
 });

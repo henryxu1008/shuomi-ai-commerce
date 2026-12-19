@@ -115,7 +115,7 @@ func TestPlatformOfficialModelDraftKeepsExistingUsageAndAuthorization(t *testing
 	require.NoError(t, err)
 	grant := authidentity.OrganizationGrant{AuthorizationID: member, OrganizationID: maintainer, ProjectID: project, Roles: []string{"platform_admin"}}
 	loader := &mountedGrantLoader{grants: []authidentity.OrganizationGrant{grant}}
-	module := modelRoutePricingModule{authorizer: a,
+	module := modelRoutePricingModule{authorizer: a, choices: newDirectoryChoices(),
 		organizationResolver: workbenchcontext.NewResolver(loader, project, "v1", nil),
 		services:             ModelRoutePricingDependencies{Shared: f.service, Prices: f.prices, PlatformChannels: &PlatformModelChannels{Service: f.platform, MaintainerOrganization: maintainer, ProjectID: project}},
 	}
@@ -275,11 +275,26 @@ func TestPlatformOfficialModelDraftKeepsExistingUsageAndAuthorization(t *testing
 	_, err = f.platform.Publish(ctx, "actor", uuid.NewString(), blockedPublish)
 	require.ErrorIs(t, err, d.ErrInvalid)
 
-	f.exerciseAdditionalOfficialModels(t, ctx, root, connection, member, initialCredential, old, priceRev, price, fx, choices, func(method, path, key string, input any) *httptest.ResponseRecorder {
+	f.exerciseAdditionalOfficialModels(t, ctx, module.choices.begin(identity, platformOpenAI, connection, initialCredential.Revision, 1), root, connection, member, initialCredential, old, priceRev, price, fx, choices, func(method, path, key string, input any) *httptest.ResponseRecorder {
 		return signed(identity, method, path, key, input)
 	})
 	if os.Getenv("RUN_PLATFORM_REGISTERED_MODEL_BROWSER") == "1" {
 		f.exerciseOfficialPlatformBrowser(t, module, identity, initialCredential, old, receipt.Revision)
+	} else {
+		current, err := f.platform.Reader.Current(ctx, d.PlatformRegisteredTextScope(connection))
+		require.NoError(t, err)
+		complete := exact
+		complete.CapabilityProfile = credential.OpenAIResponsesTemplate
+		complete.RegisteredText = true
+		complete.ExpectedRevision = current.ID
+		f.platform.OfficialOpenAIModelDraftConnection = second.ConnectionID
+		status(409, request(connection, uuid.NewString(), complete))
+		f.platform.OfficialOpenAIModelDraftConnection = connection
+		completeKey := uuid.NewString()
+		saved := request(connection, completeKey, complete)
+		status(200, saved)
+		require.JSONEq(t, saved.Body.String(), request(connection, completeKey, complete).Body.String())
+		require.JSONEq(t, saved.Body.String(), signed(identity, http.MethodGet, root+"/registered-text-receipts/"+completeKey, "", nil).Body.String())
 	}
 	changedCredential, err := f.management.Publish(ctx, credential.PlatformOwner, "actor", connection, uuid.NewString(),
 		credential.ManagementInput{Action: "set-key", ExpectedRevision: platform.Revision, APIKey: "synthetic-rotated-key"})
@@ -333,7 +348,7 @@ func (f *platformBrowserDirectory) InspectProvider(ctx context.Context, viewer, 
 func (f responsesFixture) exerciseOfficialPlatformBrowser(t *testing.T, module modelRoutePricingModule, id authidentity.AuthenticatedIdentity, meta credential.Metadata, legacy d.Revision, oldDraftRevision string) {
 	t.Helper()
 	// The existing directory projects only recognized public model IDs.
-	directory, manual := "gpt-4.1-2025-04-14", "manual/fixture-"+uuid.NewString()
+	directory, manual := "gpt-4.1-2025-04-14", "gpt-5.4-nano-2026-03-17"
 	stub := &platformBrowserDirectory{owner: id.EffectiveOrganizationID, connection: meta.ConnectionID, name: directory, revision: meta.Revision}
 	module.services.ModelQuery = stub
 	router := gin.New()
@@ -356,8 +371,8 @@ func (f responsesFixture) exerciseOfficialPlatformBrowser(t *testing.T, module m
 	ctx := t.Context()
 	added, err := f.platform.Reader.Current(ctx, d.PlatformRegisteredTextScope(meta.ConnectionID))
 	require.NoError(t, err)
-	require.Len(t, added.Payload.PlatformChannel.TextModels, 4)
-	for index, expected := range []string{manual, directory} {
+	require.Len(t, added.Payload.PlatformChannel.TextModels, 5)
+	for index, expected := range []string{credential.OpenAIResponsesModel, manual, directory} {
 		row := added.Payload.PlatformChannel.TextModels[index+2]
 		require.Equal(t, expected, row.Model)
 		require.Empty(t, row.PriceID)
@@ -381,7 +396,7 @@ func (platformRegisteredPointAuthorizer) AuthorizeModelInvocation(_ context.Cont
 	return nil
 }
 
-func (f responsesFixture) exerciseAdditionalOfficialModels(t *testing.T, ctx context.Context, root, connection, member string,
+func (f responsesFixture) exerciseAdditionalOfficialModels(t *testing.T, ctx context.Context, listed func(string, []string), root, connection, member string,
 	meta credential.Metadata, legacy, oldPrices d.Revision, mini d.PublishedModelPrice, fx d.PublishedFXRate, before d.TextChoiceView,
 	request func(method, path, key string, input any) *httptest.ResponseRecorder) {
 	t.Helper()
@@ -423,6 +438,9 @@ func (f responsesFixture) exerciseAdditionalOfficialModels(t *testing.T, ctx con
 	invalid = input(models[0])
 	invalid.TextModel.Organizations = []string{"org-a"}
 	check(400, post(uuid.NewString(), invalid))
+	check(409, post(uuid.NewString(), input(models[0])))
+	listed("listed", models)
+	check(409, post(uuid.NewString(), input("not-listed")))
 	firstKey := ""
 	for i, model := range models {
 		wanted, key := input(model), uuid.NewString()

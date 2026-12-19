@@ -22,6 +22,7 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -137,16 +138,22 @@ func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 			return srv.Client().Transport.RoundTrip(r)
 		})
 	}
+	var directory *qualified.ModelQuery
+	var secrets credential.SecretReader
+	var choices *directoryChoices
 	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
 		plainReply: true, registeredChat: true, transport: transport,
+		registeredDirectory: func(q *qualified.ModelQuery, s credential.SecretReader, d *directoryChoices) {
+			directory, secrets, choices = q, s, d
+		},
 		exercise: func(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, server *httptest.Server, _ *collection.Service, calls, plans *atomic.Int32) {
 			reader := app.agent.config.CurrentTextPolicies.(qualified.SharedTextReader)
 			service := reader.Service.(*d.SharedModelService)
 			settings := service.RegisteredChat
 			require.NotNil(t, settings)
 			settings.AllowManualChatCompletions = compatible
-			if !compatible {
-				for _, model := range []string{aModel, bModel, secondA} {
+			for _, model := range []string{aModel, bModel, secondA} {
+				if !compatible || model != bModel {
 					settings.OfficialResponsesModels = append(settings.OfficialResponsesModels, d.RegisteredOfficialResponsesModel{
 						Model: model, TextOnly: true, Streaming: true, ChatCompletions: true, Reasoning: aicapability.RegisteredResponsesReasoningOmit, EvidenceRevision: "synthetic-both",
 					})
@@ -163,6 +170,19 @@ func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 				template, base = credential.CompatibleMiniTemplate, "https://"+bHost+"/v1"
 			}
 			accountB := create("Synthetic second provider", template, base, bKey)
+			var directoryCalls atomic.Int32
+			if compatible {
+				require.NoError(t, directory.SetCompatibleModelDirectory("B", qualified.CompatibleModelDirectoryGrant{ConnectionID: accountB.ConnectionID, Revision: accountB.Revision}, secrets, acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
+					directoryCalls.Add(1)
+					require.Equal(t, "GET", req.Method)
+					require.Equal(t, base+"/models", req.URL.String())
+					require.Equal(t, "Bearer "+bKey, req.Header.Get("Authorization"))
+					res := httptest.NewRecorder()
+					res.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(res).Encode(map[string]any{"object": "list", "data": []any{map[string]string{"object": "model", "id": bModel}}})
+					return res.Result(), nil
+				})))
+			}
 			if !compatible && os.Getenv("SHUOMI_REGISTERED_CHAT_BROWSER") == "1" {
 				runRegisteredChatBrowserFixture(t, server.URL)
 				require.EqualValues(t, 4, calls.Load())
@@ -218,6 +238,25 @@ func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 				return key
 			}
 			initial := current()
+			if compatible {
+				// Exercise the exact directory projection without ever making an official request.
+				require.NoError(t, directory.SetOfficialModelDirectory(qualified.OfficialModelDirectoryGrant{Scope: "enterprise", OrganizationID: "B", ConnectionID: accountA.ConnectionID, Revision: accountA.Revision, Template: credential.OfficialMiniTemplate}, &directoryScopeStore{}))
+				evidence := settings.OfficialResponsesModels
+				for _, declaration := range [][]d.RegisteredOfficialResponsesModel{nil, {{Model: "invalid"}}, evidence} {
+					settings.OfficialResponsesModels = declaration
+					var offered []string
+					for _, c := range current().Channels {
+						if c.OfficialDirectory {
+							offered = append(offered, c.ConnectionID)
+						}
+					}
+					if len(declaration) == 0 {
+						require.Equal(t, []string{accountA.ConnectionID}, offered)
+					} else {
+						require.Empty(t, offered)
+					}
+				}
+			}
 			require.Equal(t, d.NoRevision, initial.Revision)
 			require.GreaterOrEqual(t, len(initial.Channels), 2)
 			request("GET", path, "admin", "A", "", nil, 404)
@@ -252,7 +291,19 @@ func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 			require.Len(t, current().Models, 2)
 			_, a3 := send("same account new model")
 			require.Contains(t, string(a3), "COMPLETE")
+			if compatible {
+				attempt := map[string]any{"connectionId": accountB.ConnectionID, "model": bModel, "protocol": d.PlainChatCompletions, "expectedRevision": current().Revision, "expectedCredentialRevision": "1", "expectedMemberId": "member-B-admin"}
+				own("POST", path+"/select", uuid.NewString(), attempt, 409)
+				require.Zero(t, directoryCalls.Load())
+				read := own("POST", modelRouteBase+"/managed-channels/"+accountB.ConnectionID+"/compatible-model-directory", "", map[string]any{"expectedRevision": "1", "expectedMemberId": "member-B-admin"}, 200)
+				require.Contains(t, string(read), bModel)
+				attempt["model"] = "not-in-list"
+				own("POST", path+"/select", uuid.NewString(), attempt, 409)
+			}
 			choose(accountB, bModel)
+			if compatible {
+				require.EqualValues(t, 1, directoryCalls.Load())
+			}
 			require.Len(t, current().Models, 3)
 			firstB, b1 := send("first B turn")
 			require.Contains(t, string(b1), "COMPLETE")
@@ -334,6 +385,18 @@ func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 			require.Equal(t, aicapability.SingleImageMiniModel, sent[6].model)
 			require.Len(t, sent[6].messages, 2, "earlier accounts are not sent to the default")
 			require.JSONEq(t, string(resultA), string(own("GET", chat+"/plain-replies/"+firstA, "", nil, 200)))
+			if compatible {
+				settings.OfficialResponsesModels = nil
+				admin := authidentity.AuthenticatedIdentity{EffectiveOrganizationID: "B", UserID: "admin", EffectiveMemberID: "member-B-admin"}
+				input := map[string]any{"connectionId": accountA.ConnectionID, "model": qualified.OpenAIQueryModel, "protocol": d.PlainChatCompletions,
+					"expectedRevision": current().Revision, "expectedCredentialRevision": "1", "expectedMemberId": "member-B-admin"}
+				choices.beginCompatible(admin, accountA.ConnectionID, 1)("empty", nil)
+				own("POST", path+"/select", uuid.NewString(), input, 409)
+				choices.begin(admin, enterpriseOpenAI, accountA.ConnectionID, 1, 1)("listed", []string{qualified.OpenAIQueryModel})
+				choose(accountA, qualified.OpenAIQueryModel)
+				choices.begin(admin, enterpriseOpenAI, accountA.ConnectionID, 1, 1)("empty", nil)
+				choose(accountA, qualified.OpenAIQueryModel)
+			}
 			raceAccount := create("Synthetic contention account", credential.OfficialMiniTemplate, "", "fixture-race-key")
 			testRegisteredChatSelectionLock(t, ctx, f, settings, raceAccount)
 			require.EqualValues(t, 7, calls.Load(), "settings/rotation never send a model request")
@@ -352,7 +415,7 @@ func testRegisteredChatSelectionLock(t *testing.T, ctx context.Context, f *acqui
 	defer pool.SetMaxOpenConns(previousMax)
 	// PostgreSQL observation, not sleeps, determines each queue order.
 	for _, rotateFirst := range []bool{true, false} {
-		view, err := settings.View(ctx, "B")
+		view, err := settings.View(ctx, "B", nil)
 		require.NoError(t, err)
 		rev := account.Revision
 		model := fmt.Sprintf("fixture-contention-%d-2026-03-17", rev)
@@ -377,7 +440,7 @@ func testRegisteredChatSelectionLock(t *testing.T, ctx context.Context, f *acqui
 		results, rotates := make(chan error, 1), make(chan error, 1)
 		key := uuid.NewString()
 		save := func() {
-			_, e := settings.Save(ctx, "B", "admin", key, input, func(context.Context) error { return nil })
+			_, e := settings.Save(ctx, "B", "admin", key, input, func(context.Context) error { return nil }, nil)
 			results <- e
 		}
 		rotate := func() {
@@ -406,7 +469,7 @@ func testRegisteredChatSelectionLock(t *testing.T, ctx context.Context, f *acqui
 			require.ErrorIs(t, e, d.ErrNotFound)
 		} else {
 			require.NoError(t, <-results)
-			v, e := settings.View(ctx, "B")
+			v, e := settings.View(ctx, "B", nil)
 			require.NoError(t, e)
 			require.NotNil(t, v.Current)
 			require.False(t, v.Current.Ready, "after the valid save, the separate rotation makes it stale")

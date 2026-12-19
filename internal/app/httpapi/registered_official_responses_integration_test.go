@@ -272,7 +272,7 @@ func TestRegisteredOfficialResponsesSwitchesTwoConfiguredTextModels(t *testing.T
 			previewless, _ := json.Marshal(map[string]any{"plainReply": aiworkbench.PlainReplyVersion, "content": "Never sent after evidence change"})
 			own("POST", chat+"/messages", uuid.NewString(), string(previewless), 409)
 			require.EqualValues(t, 4, calls.Load())
-			require.False(t, slices.ContainsFunc(revoked.Channels, func(c d.RegisteredChatChannel) bool { return c.ManualLegacyWhenResponsesDisabled }))
+			require.False(t, slices.ContainsFunc(revoked.Channels, func(c d.RegisteredChatChannel) bool { return c.CompatibleOpenAI }))
 			choose(official, "unlisted-official", d.PlainChatCompletions, 409)
 			settings.AllowManualChatCompletions = true
 			settings.OfficialResponsesModels = []d.RegisteredOfficialResponsesModel{{Model: "invalid"}}
@@ -280,11 +280,11 @@ func TestRegisteredOfficialResponsesSwitchesTwoConfiguredTextModels(t *testing.T
 			choose(compatible, modelA, d.PlainChatResponses, 409)
 			settings.OfficialResponsesModels = nil
 			require.True(t, slices.ContainsFunc(current().Channels, func(c d.RegisteredChatChannel) bool {
-				return c.ConnectionID == official.ConnectionID && c.ManualLegacyWhenResponsesDisabled
+				return c.ConnectionID == compatible.ConnectionID && c.CompatibleOpenAI && !c.OfficialOpenAI
 			}))
 			const independent = "local-existing-manual-text-2026-03-05"
 			choose(official, independent, d.PlainChatResponses, 409)
-			choose(official, independent, d.PlainChatCompletions, 200) // local manual behavior with no Responses declaration
+			choose(official, independent, d.PlainChatCompletions, 409) // compatible opt-in cannot admit a new official ID
 			require.EqualValues(t, 4, calls.Load(), "registering an existing interface does not send")
 			choose(official, modelA, d.PlainChatCompletions, 409) // no legacy binding for this exact stale model
 			choose(official, modelB, d.PlainChatCompletions, 200)
@@ -292,7 +292,7 @@ func TestRegisteredOfficialResponsesSwitchesTwoConfiguredTextModels(t *testing.T
 			require.Contains(t, send(uuid.NewString(), "Explicitly restored legacy route", false), `"state":"COMPLETE"`)
 			require.Equal(t, "/v1/chat/completions", (<-sent).Route)
 			require.EqualValues(t, 5, calls.Load())
-			require.Len(t, current().Models, 3)
+			require.Len(t, current().Models, 2)
 			require.JSONEq(t, string(legacyReceipt), string(own("GET", path+"/receipts/"+legacyKey, "", "", 200)))
 			require.Contains(t, string(own("GET", chat+"/plain-replies/"+unknown, "", "", 200)), "UNKNOWN")
 			rotated, err := settings.Management.Publish(ctx, "B", "admin", official.ConnectionID, uuid.NewString(), credential.ManagementInput{

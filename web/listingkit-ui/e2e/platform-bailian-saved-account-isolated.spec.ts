@@ -15,7 +15,7 @@ test("a saved Bailian account is visible without opening the account dropdown or
   identity:{tenantId:org,userId:user,userType:"zitadel",roles:[]}}});
  await context.addCookies([{name:salt,value:jwt,url:origin,httpOnly:true,sameSite:"Lax"},
   {name:"shuomi_effective_organization",value:org,url:origin,sameSite:"Lax"}]);
- const writes:string[]=[];
+ const writes:string[]=[],pages:number[]=[];
  let loseDraftAck=false, draftCommitted=false;
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -25,6 +25,10 @@ test("a saved Bailian account is visible without opening the account dropdown or
    aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchChatTurnsReady:false,
    aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:org,name:"平台验收",roles:["platform_admin"],
     permissions:["listingkit.platform_admin","listingkit.admin.write"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":false}}]}});
+  if(req.method()==="POST"&&url.pathname.endsWith("/bailian-model-directory")){
+   pages.push(req.postDataJSON().page);
+   return route.continue();
+  }
   if(req.method()==="POST"){
    expect(url.pathname).toMatch(/\/platform-channels\/(create|uc-[0-9a-f-]+\/publish)$/);
    writes.push(url.pathname);
@@ -48,14 +52,14 @@ test("a saved Bailian account is visible without opening the account dropdown or
  const save=page.waitForResponse(r=>r.url().endsWith("/platform-channels/create")&&r.request().method()==="POST");
  await page.getByRole("button",{name:"保存并查看渠道"}).click();
  expect((await save).status()).toBe(200);
- const heading=page.getByRole("heading",{level:2,name:"阿里云百炼",exact:true});
+ const heading=page.getByRole("heading",{level:2,name:/^阿里云百炼/});
  await expect(heading).toBeVisible();
  await expect(page).toHaveURL(url=>url.searchParams.get("providerStep")==="detail"&&
   /^uc-[0-9a-f-]+$/.test(url.searchParams.get("providerChannel")??""));
  const exact=page.url();
  await expect(page.getByText("尚未添加型号。",{exact:true})).toBeVisible();
  await expect(page.getByText("尚未向企业开放",{exact:true})).toBeVisible();
- await expect(page.getByRole("button",{name:"添加型号",exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"从提供方加载型号",exact:true})).toBeVisible();
  await expect(page.getByRole("button",{name:"测试普通聊天",exact:true})).toHaveCount(0);
  await page.reload();
  await expect(heading).toBeVisible();
@@ -73,13 +77,13 @@ test("a saved Bailian account is visible without opening the account dropdown or
  await expect(heading).toBeVisible();
  await expect(page.getByText("尚未添加型号。",{exact:true})).toBeVisible();
  expect(writes).toHaveLength(1);
- const add=page.getByRole("button",{name:"手动添加",exact:true});
+ const add=page.getByRole("button",{name:"添加型号",exact:true});
+ expect(pages).toHaveLength(0);
  await add.click();
  const dialog=page.getByRole("dialog",{name:"添加百炼型号"});
- await expect(dialog.getByText(/此账号暂不支持自动加载目录/)).toBeVisible();
- await expect(dialog.getByRole("button",{name:"从百炼加载"})).toHaveCount(0);
+ await expect(dialog.getByRole("textbox")).toHaveCount(0);
  const name="fixture-bailian-reviewed-name";
- await dialog.getByLabel("准确型号").fill(name);
+ await dialog.getByRole("button",{name:"选择型号 "+name}).click();
  const accepted=page.waitForResponse(r=>r.url().endsWith("/publish")&&r.request().method()==="POST");
  await dialog.getByRole("button",{name:"添加型号",exact:true}).click();
  expect((await accepted).status()).toBe(200);
@@ -101,7 +105,8 @@ test("a saved Bailian account is visible without opening the account dropdown or
  expect(writes).toHaveLength(2);
  await add.click();
  const recover="fixture-draft-receipt";
- await dialog.getByLabel("准确型号").fill(recover);
+ await dialog.getByRole("button",{name:"选择型号 "+recover}).click();
+ expect(pages).toEqual([1,1]);
  loseDraftAck=true;
  await dialog.getByRole("button",{name:"添加型号",exact:true}).click();
  await expect.poll(()=>draftCommitted).toBe(true);

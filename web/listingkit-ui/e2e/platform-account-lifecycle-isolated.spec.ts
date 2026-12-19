@@ -58,7 +58,8 @@ test("add and test one model, open only to A at a scoped price, select then with
  await admin.goto(platform+"?section=providers&providerStep=detail&providerChannel="+id);
  await expect(admin.getByRole("heading",{name:"First official account",exact:true})).toBeVisible({timeout:65000});
  await admin.getByRole("button",{name:"添加型号",exact:true}).click();
- await dialog.getByLabel("准确型号").fill(model);
+ await expect(dialog.getByLabel("准确型号")).toHaveCount(0);
+ await dialog.getByRole("button",{name:"选择型号 "+model}).click();
  await save("添加型号");
  await expect(dialog.getByText(model+" · 已添加",{exact:true})).toBeVisible();
  await dialog.getByRole("button",{name:"完成",exact:true}).click();

@@ -260,6 +260,15 @@ func TestEnterpriseBailianNativeCatalogUsesOwnKeyAndDraftOnly(t *testing.T) {
 	require.EqualValues(t, 2, reader.decrypt.Load())
 	post := map[string]any{"model": "synthetic-text-draft", "expectedMemberId": memberA, "expectedRevision": "NONE", "expectedCredentialRevision": "1"}
 	key := uuid.NewString()
+	status, _ = send(orgA, "POST", "/"+aid+"/bailian-drafts", key, post)
+	require.GreaterOrEqual(t, status, 400, "a denied refresh invalidates the previous page")
+	status, raw = read(orgA, memberA, aid, "1")
+	require.Equal(t, 200, status, raw)
+	require.Contains(t, raw, "synthetic-text-draft")
+	post["model"] = "synthetic-not-listed"
+	status, _ = send(orgA, "POST", "/"+aid+"/bailian-drafts", key, post)
+	require.GreaterOrEqual(t, status, 400, "a crafted ID must not become a draft")
+	post["model"] = "synthetic-text-draft"
 	status, saved := send(orgA, "POST", "/"+aid+"/bailian-drafts", key, post)
 	require.Equal(t, 200, status, saved)
 	status, raw = send(orgA, "GET", "/"+aid+"/bailian-drafts/receipts/"+key, "", nil)
@@ -279,7 +288,7 @@ func TestEnterpriseBailianNativeCatalogUsesOwnKeyAndDraftOnly(t *testing.T) {
 	bindings, e := repo.ManagedBindings(ctx, orgA)
 	require.NoError(t, e)
 	require.Empty(t, bindings, "draft must not activate a model")
-	require.EqualValues(t, 2, reader.decrypt.Load())
+	require.EqualValues(t, 3, reader.decrypt.Load())
 	m.services.Credentials = priorManager
 	m.services.ModelQuery = nil
 	compat := gin.New()
@@ -308,13 +317,13 @@ func TestEnterpriseBailianNativeCatalogUsesOwnKeyAndDraftOnly(t *testing.T) {
 	require.JSONEq(t, saved, raw)
 	status, _ = read(orgA, memberA, aid, "1")
 	require.GreaterOrEqual(t, status, 400)
-	require.EqualValues(t, 2, first.Load())
+	require.EqualValues(t, 3, first.Load())
 	router = original
 	if os.Getenv("RUN_ENTERPRISE_BAILIAN_CATALOG_BROWSER") == "1" {
 		server := httptest.NewServer(router)
 		defer server.Close()
 		runEnterpriseBailianBrowser(t, server.URL)
-		require.EqualValues(t, 3, first.Load())
+		require.EqualValues(t, 4, first.Load())
 	}
 }
 func enterpriseBailianFixtureTLS(t *testing.T, host string, handler http.Handler) (*http.Transport, func()) {

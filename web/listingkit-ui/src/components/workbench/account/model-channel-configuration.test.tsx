@@ -972,36 +972,62 @@ it("retains the withdrawn binding and verifies a lost reset response against the
  expect(writes).toBe(1);
 });
 
-it.each([true,false])("stops after a lost receipt and recovers the original key (committed %s)",async committed=>{
+it("keeps the single Responses template fixed even when directory reading is allowed",async()=>{
  const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
- const registration={organizationId,connectionId,template:"grsai-responses-v1",name:"测试渠道",revision:"1"};
- const connection={organizationId,connectionId,provider:"grsai",channel:"grsai-responses",region:"global",account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
+ const registration={organizationId,connectionId,template:"openai-responses-v1",name:"固定模板",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  expect(init.method??"GET").toBe("GET");
+  if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",preview:null,revision:null});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,openAIResponsesRegistration:true,
+   providerOperations:{directoryTemplates:[],directoryTarget:{connectionId,revision:"1"}},channels:[{connection,revision:"NONE"}],organizations:[]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformChannelConfiguration workspace initialTextView="channels"
+  providerRoute={{location:{step:"detail",connectionId},go:vi.fn()}} scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"添加型号"}));
+ const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
+ expect(dialog.queryByRole("region",{name:"从提供方选型号"})).toBeNull();
+ expect(dialog.getByText("型号 gpt-6.2-sol")).toBeVisible();
+ expect(dialog.queryByRole("textbox")).toBeNull();
+ expect(fetch.mock.calls.some(([url])=>url.includes("/model-directory"))).toBe(false);
+ client.clear();
+});
+
+it.each([true,false,"expired"] as const)("stops on an expired selection or recovers a lost receipt with the original key (%s)",async committed=>{
+ const client=prepare(),user=userEvent.setup();
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const registration={organizationId,connectionId,template:"openai-mini-v1",name:"测试渠道",revision:"1"};
+ const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",revision:"1",enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://api.openai.com/v1"};
  let revision="NONE";
  const textModels:{model:string;priceId:string;organizations:string[];version:string;publicationVersion:string}[]=[];
  const keys:string[]=[];
  let lostBody="";
  const publication={connectionId,priceId:"",organizations:[],textModels};
- const receipt=()=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:keys.at(-1),revision,result:publication});
+ const receipt=()=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:keys.at(-1),registeredText:true,credentialRevision:"1",revision,result:publication});
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
   if(url.endsWith("/platform-prices"))return Response.json({status:"EMPTY",preview:null});
+  if(url.endsWith("/model-directory"))return Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:"member",expectedRevision:"1",connectionId,
+   result:{status:"listed",checkedAt:"2026-12-15T00:00:00Z",models:["gpt-4.1-2025-04-14","gpt-5.3-codex","gpt-5.4-nano-2026-03-17"]}});
   if(url.endsWith("/publish")){
    const key=new Headers(init.headers).get("Idempotency-Key")!;
+   if(committed==="expired")return Response.json({code:"NEEDS_CONFIGURATION"},{status:409});
    if(keys.length===2){
     expect(key).toBe(keys[1]);expect(init.body).toBe(lostBody);
    }else{expect(keys).not.toContain(key);keys.push(key)}
    const body=JSON.parse(String(init.body));
    expect(body.expectedRevision).toBe(revision);expect(body.expectedConnectionRevision).toBe("1");
-   expect(body.modelAction).toBe("register");expect(body.capabilityProfile).toBe(registration.template);
-   expect(body.textModel).toEqual({model:keys.length===1?"Test.A":"Test.a",priceId:"",organizations:[]});
+   expect(body.modelAction).toBe("register");expect(body.capabilityProfile).toBe("openai-responses-v1");expect(body.registeredText).toBe(true);
+   expect(body.textModel).toEqual({model:keys.length===1?"gpt-4.1-2025-04-14":"gpt-5.3-codex",priceId:"",organizations:[]});
    if(keys.length===2&&!committed&&!lostBody){lostBody=String(init.body);throw Error("offline")}
    revision="rev-"+keys.length;
    textModels.push({...body.textModel,version:revision,publicationVersion:revision});
    if(keys.length===2&&committed)throw Error("lost");
    return receipt();
   }
-  if(url.endsWith("/receipts/"+keys.at(-1)))return committed?receipt():Response.json({code:"NOT_FOUND"},{status:404});
-  return Response.json({organizationId:scope.organizationId,canWrite:true,grsaiResponsesRegistration:true,channels:[{connection,revision,publication}],organizations:[]});
+  if(url.endsWith("/registered-text-receipts/"+keys.at(-1)))return committed?receipt():Response.json({code:"NOT_FOUND"},{status:404});
+  return Response.json({organizationId:scope.organizationId,canWrite:true,openAIResponsesRegistration:true,providerOperations:{directoryTemplates:[],directoryTarget:{connectionId,revision:"1"}},channels:[{connection,revision:"NONE",registeredText:{revision,models:textModels}}],organizations:[]});
  });
  vi.stubGlobal("fetch",fetch);
  const mount=()=>render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
@@ -1009,12 +1035,20 @@ it.each([true,false])("stops after a lost receipt and recovers the original key 
  await user.click(await screen.findByRole("button",{name:"管理渠道"}));await user.click(await screen.findByRole("button",{name:"测试渠道"}));
  await user.click(screen.getByRole("button",{name:"添加型号"}));
  const dialog=within(screen.getByRole("dialog",{name:"添加文本型号"}));
- await user.type(dialog.getByRole("textbox",{name:"准确型号"}),"Test.A{Enter}Test.A{Enter}Test.a{Enter}Later");
+ for(const model of ["gpt-4.1-2025-04-14","gpt-5.3-codex","gpt-5.4-nano-2026-03-17"]){
+  await user.click(await dialog.findByRole("button",{name:"选择型号 "+model}));
+ }
  await user.click(dialog.getByRole("button",{name:"添加型号"}));
- expect(await dialog.findByText(/Test.a · 结果待核实/)).toBeVisible();expect(dialog.getByText(/Later · 未处理/)).toBeVisible();
+ if(committed==="expired"){
+  expect(await dialog.findByText(/gpt-4.1-2025-04-14 · 添加失败，请重新获取型号列表后再选择/)).toBeVisible();
+  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(1);
+  client.clear();return;
+ }
+ expect(await dialog.findByText(/gpt-5.3-codex · 结果待核实/)).toBeVisible();expect(dialog.getByText(/gpt-5.4-nano-2026-03-17 · 未处理/)).toBeVisible();
+ expect(fetch.mock.calls.filter(([url])=>url.endsWith("/model-directory"))).toHaveLength(1);
  expect(keys).toHaveLength(2);first.unmount();mount();
  await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
- await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.endsWith("/receipts/"+keys[1]))).toBe(true));
+ await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.endsWith("/registered-text-receipts/"+keys[1]))).toBe(true));
  if(!committed)await user.click(await screen.findByRole("button",{name:"用原请求号重新提交"}));
  expect(await screen.findByText("已保存。")).toBeVisible();
  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(committed?2:3);
@@ -1336,11 +1370,12 @@ it("keeps existing Mini settings while adding another text model under the same 
  await screen.findByRole("heading",{name:"提供方模型",level:1});
  expect(screen.getByRole("heading",{name:"平台官方 OpenAI"})).toBeVisible();
  expect(await screen.findByRole("heading",{name:"gpt-5.4-mini-2026-03-17"})).toBeVisible();
- await user.click(screen.getByRole("button",{name:"手动添加"}));
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
  const drawer=within(screen.getByRole("dialog",{name:"添加文本型号"}));
  expect(drawer.getByRole("button",{name:"从提供方加载"})).toBeVisible();
  expect(drawer.getByText(/当前渠道尚未开放型号查询/)).toBeVisible();
- expect(drawer.getByRole("textbox",{name:"准确型号"})).toBeVisible();
+ expect(drawer.queryByRole("textbox",{name:"准确型号"})).toBeNull();
+ expect(drawer.getByRole("button",{name:"添加型号"})).toBeDisabled();
  await user.click(drawer.getByRole("button",{name:"取消"}));
  const settings=screen.getByRole("button",{name:"管理账号"});
  expect(screen.queryByRole("dialog",{name:"账号管理"})).toBeNull();
@@ -1400,6 +1435,7 @@ it("keeps the second model in its own editor without a shortcut to the first pri
   workspace initialTextView="channels" providerRoute={{location:{step:"detail",connectionId},go}}/></QueryClientProvider>);
  const initial=mount();
  await user.click(await screen.findByRole("button",{name:/模型二/}));
+ expect(screen.queryByRole("button",{name:"添加型号"})).toBeNull();
  await user.click(screen.getByRole("button",{name:"价格与企业开放"}));
  const dialog=within(screen.getByRole("dialog",{name:"设置文本型号"}));
  expect(dialog.getByText("型号 模型二")).toBeVisible();
@@ -1528,21 +1564,72 @@ it.each([
 });
 
 
-it.each([ [false,false,false], [true,false,true], [true,true,false] ])("limits manual official legacy configuration when Responses is disabled (%s, stale %s)",async(manual,stale,canSave)=>{
+it.each(["listed","unsupported","empty","denied","timeout","unconfirmed","throttled","unavailable","stale"])("registered Chat directory limits new compatible choices after %s",async(status)=>{
  const client=prepare(),user=userEvent.setup(),connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
- const model="local-manual-text-2026-03-05",channel={connectionId,label:"OpenAI fixture",protocol:"chat-completions",credentialRevision:"1",officialOpenAI:true,manualLegacyWhenResponsesDisabled:manual?true:undefined};
- const old={connectionId,model,protocol:"responses",ready:false};
- const fetch=vi.fn(async(_url:string,init:RequestInit={})=>{
-  expect(init.method??"GET").toBe("GET");
-  return Response.json({organizationId:scope.organizationId,view:{revision:stale?"stale-proof":"NONE",models:stale?[old]:[],current:stale?old:undefined,channels:[channel]}});
+ const official="uc-82ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const channel={connectionId,label:"兼容测试",protocol:"chat-completions",credentialRevision:"1",compatibleOpenAI:true};
+ const channels=[channel,{connectionId:official,protocol:"chat-completions",label:"官方测试",credentialRevision:"1",officialOpenAI:true,responsesModels:["official-v1"]}];
+ const requests:string[]=[];
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   requests.push(url);
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",expectedRevision:"1"});
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:"member",connectionId,
+    expectedRevision:status==="stale"?"2":"1",result:{status:status==="stale"?"empty":status,checkedAt:new Date().toISOString(),models:status==="listed"?["vendor/Test-1"]:undefined}});
+  }
+  return Response.json({organizationId:scope.organizationId,view:{revision:"NONE",models:[],channels}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseRegisteredChat scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
+ const account=await screen.findByRole("combobox",{name:"服务账号"});
+ await user.selectOptions(account,connectionId);
+ const save=screen.getByRole("button",{name:"保存并选用"});
+ expect(save).toBeDisabled();expect(screen.queryByRole("textbox")).toBeNull();expect(requests).toHaveLength(0);
+ await user.click(screen.getByRole("button",{name:"获取模型列表"}));
+ expect(requests).toEqual(["/api/model-route-pricing/managed-channels/"+connectionId+"/compatible-model-directory"]);
+ if(status==="listed"){
+  await user.selectOptions(await screen.findByRole("combobox",{name:"型号 ID"}),"vendor/Test-1");
+  expect(save).toBeEnabled();expect(screen.queryByRole("textbox")).toBeNull();
+ }else if(status==="unsupported"||status==="empty"){
+  await user.type(await screen.findByRole("textbox",{name:"型号 ID"}),"vendor/Manual-1");
+  expect(save).toBeEnabled();
+ }else{
+  await screen.findByRole("button",{name:"重新获取"});
+  expect(screen.queryByRole("textbox")).toBeNull();expect(save).toBeDisabled();
+ }
+ await user.selectOptions(account,official);
+ expect(screen.queryByRole("textbox")).toBeNull();expect(save).toBeDisabled();
+ await user.selectOptions(screen.getByRole("combobox",{name:"型号 ID"}),"official-v1");
+ expect(save).toBeEnabled();expect(screen.getByText(/接口：Responses/)).toBeVisible();
+ await user.selectOptions(account,connectionId);
+ expect(screen.queryByRole("textbox")).toBeNull();expect(save).toBeDisabled();
+ expect(requests).toHaveLength(1);
+ client.clear();
+});
+
+it.each(["listed","unsupported","empty"])("registered Chat directory never offers manual entry to official accounts with %s",async status=>{
+ const client=prepare(),user=userEvent.setup(),connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const channel={connectionId,label:"官方目录",protocol:"chat-completions",credentialRevision:"1",officialOpenAI:true,officialDirectory:true};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   expect(url).toBe("/api/model-route-pricing/managed-channels/"+connectionId+"/model-directory");
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:"member",connectionId,
+    expectedRevision:"1",result:{status,checkedAt:new Date().toISOString(),models:status==="listed"?["gpt-5.4-mini","gpt-image-2.6-flare"]:undefined}});
+  }
+  return Response.json({organizationId:scope.organizationId,view:{revision:"NONE",models:[],channels:[channel]}});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><EnterpriseRegisteredChat scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
  await user.selectOptions(await screen.findByRole("combobox",{name:"服务账号"}),connectionId);
- await user.type(screen.getByRole("textbox",{name:"型号 ID"}),model);
+ await user.click(screen.getByRole("button",{name:"获取模型列表"}));
+ await screen.findByRole("button",{name:"重新获取"});
+ expect(screen.queryByRole("textbox")).toBeNull();
  const save=screen.getByRole("button",{name:"保存并选用"});
- if(canSave){expect(save).toBeEnabled();expect(screen.getByText(/Chat Completions/)).toBeVisible();}
- else expect(save).toBeDisabled();
- expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+ expect(save).toBeDisabled();
+ if(status==="listed"){
+  expect(screen.queryByRole("option",{name:"gpt-image-2.6-flare"})).toBeNull();
+  await user.selectOptions(await screen.findByRole("combobox",{name:"型号 ID"}),"gpt-5.4-mini");
+  expect(save).toBeEnabled();expect(screen.getByText(/接口：Chat Completions/)).toBeVisible();
+ }
  client.clear();
 });

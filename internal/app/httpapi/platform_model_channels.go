@@ -538,7 +538,18 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 					return m.providerAllowed(ctx, fresh, true)
 				})
 				if input.ModelAction != "" {
-					r, err = service.PublishModel(ctx, actor, key, input.PlatformPublishInput, authorize)
+					scoped := *service
+					scoped.DirectorySelection = func(template, connection string, revision int64, model string) bool {
+						switch template {
+						case credential.OpenAIResponsesTemplate:
+							return m.choices.contains(id, platformOpenAI, connection, revision, model)
+						case providerpreset.PlatformBailianTextSetup:
+							return m.choices.contains(id, platformBailian, connection, revision, model)
+						default:
+							return false
+						}
+					}
+					r, err = scoped.PublishModel(ctx, actor, key, input.PlatformPublishInput, authorize)
 				} else if input.RegisteredText {
 					r, err = service.PublishRegisteredText(ctx, actor, key, input.PlatformPublishInput, authorize)
 				} else {

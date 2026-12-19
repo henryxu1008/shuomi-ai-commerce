@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/gin-gonic/gin"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 )
@@ -30,7 +31,11 @@ func (m modelRoutePricingModule) serveRegisteredChat(c *gin.Context, id authiden
 		return
 	}
 	if action == "registered-chat-list" {
-		view, err := settings.View(ctx, org)
+		var officialTarget func(credential.ManagedConnection) bool
+		if q, ok := m.providerInspector(); ok && m.registeredDirectoryAllowed(ctx, id) {
+			officialTarget = func(row credential.ManagedConnection) bool { return q.DirectoryTarget(org, org, row) }
+		}
+		view, err := settings.View(ctx, org, officialTarget)
 		if err != nil {
 			modelRouteFailure(c, err)
 			return
@@ -52,7 +57,21 @@ func (m modelRoutePricingModule) serveRegisteredChat(c *gin.Context, id authiden
 		if !platformDecode(c, &in, func() string { return in.ExpectedMemberID }, id) {
 			return
 		}
-		_, err := settings.Save(ctx, org, actor, key, in.RegisteredChatInput, authorize)
+		directoryAllowed := m.liveMember(c, id, m.registeredDirectoryAllowed)
+		checkDirectory := func(ctx context.Context, provider string) bool {
+			if in.RegisteredChatProfile == nil || !directoryAllowed(ctx) {
+				return false
+			}
+			switch provider {
+			case "openai":
+				return m.choices.contains(id, enterpriseOpenAI, in.ConnectionID, in.ExpectedCredentialRevision, in.Model)
+			case "openai-compatible":
+				return m.choices.compatible(id, in.ConnectionID, in.ExpectedCredentialRevision, in.Model)
+			default:
+				return false
+			}
+		}
+		_, err := settings.Save(ctx, org, actor, key, in.RegisteredChatInput, authorize, checkDirectory)
 		if err != nil {
 			modelRouteFailure(c, err)
 			return

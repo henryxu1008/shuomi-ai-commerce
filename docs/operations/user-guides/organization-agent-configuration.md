@@ -74,7 +74,9 @@ Skill V1 在同一配置数据库增加有界三层方法版本与个人方法�
 
 企业自有账号的普通聊天仍走原来的账号和用途授权。新增型号如果已有 Responses 的文字、流式能力记录，界面默认使用 Responses；已保存的 Chat Completions 保持不变。只有原来保存过的旧配置，或证据另外声明支持 Chat Completions 的型号，可以在高级选项显式选择旧接口，系统不会因为一次失败而自动换协议或补发请求。
 
-37544 原有手填方式由部署配置 `allowManualChatCompletions` 单独控制，默认关闭。仅对已启用注册账号普通聊天的指定企业有效。开启后，可在原有兼容渠道使用 Chat Completions。官方账号只有在 Responses 清单为空时才可额外手填，已失效的 Responses 型号仍须有同一账号与凭据版本的旧配置才能显式切回。关闭后，兼容渠道的选用停止生效，已保存记录保留。平台付费渠道、模型测试及目录不会开启这项权限。
+官方账号从列表选择型号。已有型号、固定候选及已核准的协议清单仍可选用。原先具备 Chat Completions 权限且 Responses 清单为空的企业，可在已获准读取目录的官方账号下点「获取模型列表」选择。撤回的 Responses 型号不能据此切换接口。
+
+指定企业在启用注册账号普通聊天并打开 `allowManualChatCompletions` 后，可继续使用已保存的兼容渠道。新增时先点「获取模型列表」。仅当兼容服务明确不提供目录或返回空列表时可以手填。其他失败请按提示核对权限、账号或网络后重试。关闭开关会保留原记录并停止使用兼容渠道。
 
 在已启用企业普通聊天的 `AIWorkbenchConfig` 中，可由运维填写 `registeredOfficialResponsesModels`。默认不填，不产生任何 Responses 资格。每条记录使用带日期的官方型号 ID（`model`），声明 `textOnly: true`、`streaming: true`、`reasoning: "none"`（显式发送）或 `"omit"`（不发送），另有旧协议能力证据时才填写 `chatCompletions: true`，并写入非空的 `evidenceRevision`。只在确认该型号的文字和流式行为之后填写；模型目录能查到、账号已保存都不是能力证据。证据变化后原选用须重新确认，不会自动回到旧接口。
 

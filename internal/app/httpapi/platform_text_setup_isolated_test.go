@@ -220,6 +220,18 @@ func TestPlatformTextSetupIsPersistentlyStorageOnly(t *testing.T) {
 
 // The browser integration exercises the actual platform routes and a fresh
 // loopback PostgreSQL. Network access and SDK verification are never composed.
+type setupCatalog struct{ channelModelQuery }
+
+func (*setupCatalog) PlatformBailianDirectoryTarget(org string, c credential.ManagedConnection) bool {
+	return org == "setup-browser-org" && c.Registration != nil && c.Registration.Template == providerpreset.PlatformBailianTextSetup
+}
+func (*setupCatalog) ListPlatformBailianDirectory(ctx context.Context, org, id string, revision int64, page int, authorize func(context.Context) bool) (qualified.PlatformBailianDirectoryResult, error) {
+	if org != "setup-browser-org" || !credential.IsRegisteredConnection(id) || revision != 1 || page != 1 || !authorize(ctx) {
+		return qualified.PlatformBailianDirectoryResult{}, qualified.ErrModelQueryForbidden
+	}
+	return qualified.PlatformBailianDirectoryResult{Page: 1, Status: "listed", Models: []string{"fixture-bailian-reviewed-name", "fixture-draft-receipt"}}, nil
+}
+
 func TestPlatformBailianSavedAccountVisibleInBrowser(t *testing.T) {
 	if os.Getenv("RUN_PLATFORM_BAILIAN_SETUP_BROWSER") != "1" {
 		t.Skip("requires the isolated platform setup browser")
@@ -267,7 +279,7 @@ func TestPlatformBailianSavedAccountVisibleInBrowser(t *testing.T) {
 	grant := authidentity.OrganizationGrant{AuthorizationID: member, OrganizationID: org, ProjectID: project, Roles: []string{"platform_admin"}}
 	load := &mountedGrantLoader{grants: []authidentity.OrganizationGrant{grant}}
 	module := modelRoutePricingModule{authorizer: auth, organizationResolver: workbenchcontext.NewResolver(load, project, "v1", nil),
-		services: ModelRoutePricingDependencies{Shared: f.service, Prices: f.prices, PlatformChannels: &PlatformModelChannels{Service: f.platform, MaintainerOrganization: org, ProjectID: project}}}
+		services: ModelRoutePricingDependencies{Shared: f.service, Prices: f.prices, ModelQuery: &setupCatalog{}, PlatformChannels: &PlatformModelChannels{Service: f.platform, MaintainerOrganization: org, ProjectID: project}}}
 	viewer := authidentity.AuthenticatedIdentity{UserID: user, HomeOrganizationID: org, EffectiveOrganizationID: org, TenantID: org, EffectiveMemberID: member,
 		Roles: grant.Roles, OrganizationGrants: []authidentity.OrganizationGrant{grant}, TokenExpiresAt: time.Now().Add(time.Hour)}
 	router := gin.New()
