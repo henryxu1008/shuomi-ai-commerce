@@ -8,16 +8,12 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/netpolicy"
 )
 
 // This proof is emitted only when the registered transport rejects an address
 // before calling the provider dialer. Generic network failures remain unknown.
 var errRegisteredAddressBlocked = errors.New("registered channel public address blocked")
-
-var publicIPv6Space = netip.MustParsePrefix("2000::/3")
-var transitionIPv6 = netip.MustParsePrefix("2002::/16")
-var specialIPv6 = netip.MustParsePrefix("2001::/23")
 
 func NewRegisteredChannelTransport() *http.Transport {
 	transport := NewSingleSendHTTPTransport()
@@ -49,8 +45,7 @@ func publicChannelDial(
 			return nil, unavailable
 		}
 		for _, ip := range ips {
-			if !ip.IsGlobalUnicast() || ip.Zone() != "" || httpimage.IsPrivateIP(ip.AsSlice()) ||
-				ip.Is6() && (!publicIPv6Space.Contains(ip) || transitionIPv6.Contains(ip) || specialIPv6.Contains(ip)) {
+			if !netpolicy.PublicChannelIP(ip) {
 				return nil, errRegisteredAddressBlocked
 			}
 		}

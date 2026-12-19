@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/netpolicy"
 )
 
 // ValidDocumentIP admits one explicit synthetic DNS answer or no exception.
@@ -40,9 +40,6 @@ func newDocumentTransport(openAIDocsIP string,
 	if !ValidDocumentIP(openAIDocsIP) {
 		return &documentTransport{}
 	}
-	public6 := netip.MustParsePrefix("2000::/3")
-	transition6 := netip.MustParsePrefix("2002::/16")
-	special6 := netip.MustParsePrefix("2001::/23")
 	tr := &http.Transport{
 		DisableKeepAlives: true, DisableCompression: true,
 		TLSHandshakeTimeout: 10 * time.Second,
@@ -63,8 +60,7 @@ func newDocumentTransport(openAIDocsIP string,
 			if host == "developers.openai.com" && len(ips) == 1 && ip.Is4() && ip.String() == openAIDocsIP {
 				continue
 			}
-			if !ip.IsGlobalUnicast() || ip.Zone() != "" || httpimage.IsPrivateIP(ip.AsSlice()) ||
-				ip.Is6() && (!public6.Contains(ip) || transition6.Contains(ip) || special6.Contains(ip)) {
+			if !netpolicy.PublicChannelIP(ip) {
 				return nil, blocked
 			}
 		}

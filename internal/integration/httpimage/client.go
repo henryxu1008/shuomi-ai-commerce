@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/netpolicy"
 )
 
 const DefaultMaxBodyBytes int64 = 32 << 20
@@ -27,39 +29,6 @@ func (e *HTTPStatusError) Error() string {
 
 const maxRedirectHops = 10
 
-var nonPublicSpecialUseNetworks = mustParseCIDRs([]string{
-	"0.0.0.0/8",
-	"100.64.0.0/10",
-	"127.0.0.0/8",
-	"169.254.0.0/16",
-	"192.0.0.0/24",
-	"192.0.2.0/24",
-	"192.88.99.0/24",
-	"198.18.0.0/15",
-	"198.51.100.0/24",
-	"203.0.113.0/24",
-	"224.0.0.0/4",
-	"240.0.0.0/4",
-	"100::/64",
-	"2001:2::/48",
-	"2001:10::/28",
-	"2001:db8::/32",
-	"3fff::/20",
-	"fec0::/10",
-})
-
-func mustParseCIDRs(rawCIDRs []string) []*net.IPNet {
-	networks := make([]*net.IPNet, 0, len(rawCIDRs))
-	for _, rawCIDR := range rawCIDRs {
-		_, network, err := net.ParseCIDR(rawCIDR)
-		if err != nil {
-			panic(fmt.Sprintf("parse non-public special-use CIDR %q: %v", rawCIDR, err))
-		}
-		networks = append(networks, network)
-	}
-	return networks
-}
-
 // ValidatePublicHTTPSURL accepts only absolute HTTPS URLs whose literal host
 // is not localhost or a private/link-local address. Redirects are validated by
 // the client returned from NewPublicImageHTTPClient as well.
@@ -75,7 +44,7 @@ func ValidatePublicHTTPSURL(rawURL string) (string, error) {
 	if isLocalHost(parsed.Hostname()) {
 		return "", &invalidPublicURLError{}
 	}
-	if ip := net.ParseIP(parsed.Hostname()); ip != nil && IsPrivateIP(ip) {
+	if ip := net.ParseIP(parsed.Hostname()); ip != nil && netpolicy.IsPrivateIP(ip) {
 		return "", &invalidPublicURLError{}
 	}
 	return parsed.String(), nil
@@ -114,7 +83,7 @@ func NewPublicImageHTTPClient() *http.Client {
 			return nil, err
 		}
 		for _, ip := range ips {
-			if IsPrivateIP(ip) {
+			if netpolicy.IsPrivateIP(ip) {
 				continue
 			}
 			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -180,21 +149,6 @@ type publicAddressUnavailableError struct{}
 
 func (*publicAddressUnavailableError) Error() string {
 	return "image host resolves only to private or unreachable addresses"
-}
-
-func IsPrivateIP(ip net.IP) bool {
-	if ip == nil {
-		return true
-	}
-	for _, network := range nonPublicSpecialUseNetworks {
-		if network.Contains(ip) {
-			return true
-		}
-	}
-	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
-		return true
-	}
-	return false
 }
 
 func isLocalHost(host string) bool {
