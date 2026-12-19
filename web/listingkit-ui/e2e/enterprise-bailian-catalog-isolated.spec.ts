@@ -44,7 +44,11 @@ test("register a Beijing BaiLian account, load its directory and save a draft in
  await workspace.fill("llm-synthetic01");
  const created=page.waitForResponse(r=>r.url().endsWith("/managed-channels/create")&&r.request().method()==="POST");
  await page.getByRole("dialog").getByRole("button",{name:"保存",exact:true}).click();
- expect((await created).status()).toBe(200);
+ const creation=await created;
+ expect(creation.status()).toBe(200);
+ const receipt=await creation.json();
+ const channel=receipt.result?.connection?.connectionId??receipt.result?.connectionId;
+ expect(channel).toMatch(/^uc-[0-9a-f-]+$/);
  await expect(page.getByRole("heading",{name:"浏览器测试百炼",exact:true})).toBeVisible();
  expect(posted).toHaveLength(1);
  await page.getByRole("button",{name:"从百炼加载型号",exact:true}).click();
@@ -60,7 +64,11 @@ test("register a Beijing BaiLian account, load its directory and save a draft in
  await page.reload();
  await page.getByRole("button",{name:"浏览器测试百炼",exact:true}).click();
  await expect(draft).toBeVisible();
- expect(posted.map(path=>path.split("/").at(-1))).toEqual(["create","bailian-model-directory","bailian-drafts"]);
+ expect(posted).toEqual([
+  "managed-channels/create",
+  `managed-channels/${channel}/bailian-model-directory`,
+  `managed-channels/${channel}/bailian-drafts`,
+ ]);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath("beijing-enterprise-draft.png"),animations:"disabled"});
 });
