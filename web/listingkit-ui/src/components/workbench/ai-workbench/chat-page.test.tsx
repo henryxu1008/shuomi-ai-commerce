@@ -3119,10 +3119,11 @@ it("allows authorized product templates without requesting knowledge bases",asyn
 });
 
 
-it.each(["title","description","plan title","plan description","wrong item","archived","bound","unavailable"])("selects the saved intake by its current subject without sending (%s)",async scenario=>{
+it.each(["title","description","direct description","combined only","plan title","plan description","wrong item","archived","bound","unavailable"])("selects the saved intake by its current subject without sending (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read","workbench.collection.manage");
   const plan=scenario.startsWith("plan ");
+  if(scenario==="direct description"||scenario==="combined only")fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
   const withStore=scenario==="plan description";
   if(withStore){
     sessionStorage.setItem("ai-workbench:store-choice:"+JSON.stringify(["user-a","org-a","conversation:"+conversationId]),JSON.stringify({kind:"store",storeId:conversationId,scopeConfirmation,connectionVersion:1}));
@@ -3135,7 +3136,7 @@ it.each(["title","description","plan title","plan description","wrong item","arc
   fixture.request.mockImplementation(async ({route})=>{
     if(route==="scope-options")return {options:[{scope:{version:"workbench-scope-v1",kind:"store",storeId:conversationId},storeName:"Shopify 1613",confirmation:scopeConfirmation}],next:"",incomplete:false};
     if(route==="conversation-read")return {conversation:scoped,ownProductIntakeAvailable:true,
-      directProductContentPurposes:!plan&&scenario!=="unavailable" ? [scenario==="description"?"product.content.description":"product.content.title"] : undefined,nativeDescriptionAvailable:scenario==="description",
+      directProductContentPurposes:!plan&&scenario!=="unavailable" ? [scenario==="combined only"?"product.content.combined":scenario.endsWith("description")?"product.content.description":"product.content.title"] : undefined,nativeDescriptionAvailable:scenario==="description",
       messages:[{ID:operationId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"录入",CreatedAt:conversation.CreatedAt,kind:"OWN_PRODUCT_INTAKE",listingBound:scenario==="bound"}],proposals:[],before:""};
     if(route==="own-intake-read")return {state:"saved",messageId:operationId,itemId,title:"Desk tray"};
     if(route==="subject-read")return {subject,productKey:"current-product"};
@@ -3144,10 +3145,11 @@ it.each(["title","description","plan title","plan description","wrong item","arc
   });
   render(tree());
   await screen.findByText(/已保存「Desk tray」/);
-  if(["archived","bound","unavailable"].includes(scenario)){
+  if(["archived","bound","unavailable","combined only"].includes(scenario)){
     expect(screen.queryByRole("button",{name:/优化英文/})).toBeNull();
     return;
   }
+  if(scenario==="direct description")expect(screen.queryByRole("button",{name:"优化英文标题"})).toBeNull();
   const description=scenario.endsWith("description");
   const prompt=screen.getByLabelText("需求");
   if(description)fireEvent.change(prompt,{target:{value:"保留用户的草稿"}});
@@ -3544,6 +3546,7 @@ it.each([
   ["描述恢复后停用","native",{description:true},undefined,"发送消息"],
   ["通用卖点","direct",{sellingPoints:true},2,"发送消息"],
   ["通用描述","direct",{description:true},undefined,"直接准备内容方案"],
+  ["通用描述恢复后停用","direct",{description:true},undefined,"直接准备内容方案"],
   ["局部标题","direct",{title:true},undefined,"发送消息"],
   ["组合无卖点","direct",{title:true,description:true},undefined,"直接准备内容方案"],
   ["组合含卖点","direct",{title:true,description:true,sellingPoints:true},3,"发送消息"],
@@ -3573,7 +3576,7 @@ it.each([
     if(api==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},
       nativeDescriptionAvailable:active&&(name==="原生描述"||name==="规划变原生"||name==="描述恢复后停用"),
       nativeSellingPointsAvailable:active&&(name==="用途变化"||route==="native"&&"sellingPoints" in fields),
-      directProductContentPurposes:route==="direct" ? [Object.keys(fields).length>1?"product.content.combined":"title" in fields?"product.content.title":"description" in fields?"product.content.description":"product.content.selling_points"] : undefined,
+      directProductContentPurposes:route==="direct" ? [!active?"product.content.title":Object.keys(fields).length>1?"product.content.combined":"title" in fields?"product.content.title":"description" in fields?"product.content.description":"product.content.selling_points"] : undefined,
       messages:[{ID:messageId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"最初的要求",CreatedAt:conversation.CreatedAt}],proposals:[],before:""};
     if(api==="task-read")return {task:{id:taskId,conversationId,kind:selection.capability,taskSelection:selection,
       projectionAvailable:true,productDetailsAvailable:true,reviewId:operationId,state:"COMPLETED",reviewState:"applied",

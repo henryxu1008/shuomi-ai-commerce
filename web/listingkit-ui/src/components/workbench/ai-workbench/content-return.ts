@@ -61,11 +61,11 @@ export function contentRevision(task: AIWorkbenchTask): ContentRevision | undefi
 }
 
 export function routeAvailable(revision: ContentRevision, available: {
-  planned:boolean; direct:boolean; nativeDescription:boolean; nativePoints:boolean;
+  planned:boolean; direct:(fields:ContentSelection)=>boolean; nativeDescription:boolean; nativePoints:boolean;
 }) {
   const {field,route} = revision;
   const native = field === "description" && available.nativeDescription || field === "sellingPoints" && available.nativePoints;
   // The server always selects a configured native single-field route first.
   if (native || route === "native") return native && route === "native";
-  return route === "planned" ? available.planned : available.direct;
+  return route === "planned" ? available.planned : available.direct(revision.parameters);
 }
