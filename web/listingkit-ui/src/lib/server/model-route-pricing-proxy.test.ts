@@ -552,6 +552,41 @@ it("binds a model choice receipt to its purpose and reference",async()=>{
  expect((await submit(input)).status).toBe(200);
 });
 
+it("reads platform text catalogs and public rates for only the requested account revision",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/platform-channels/"+connectionId+"/text-directory";
+ const input={expectedMemberId:"member",expectedRevision:"3"};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=(extra={},headers={},target=path)=>proxyModelRoutePricing(request({...input,...extra},headers,target),"token","maintainer");
+ expect((await read({apiKey:"no"})).status).toBe(400);
+ expect((await read({},{Origin:"https://untrusted.test"})).status).toBe(403);
+ expect((await read({},{purpose:"prefetch"})).status).toBe(403);
+ expect((await read({},{},path.replace("platform-channels","managed-channels"))).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ const rate={currency:"USD",inputText:30000,outputText:450000,cachedInputText:12500};
+ const model={model:"factory/Text-2",rate};
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:"member",connectionId,expectedRevision:"3",
+  result:{status:"partial",public:true,truncated:true,models:[model,{model:"future-test"}],checkedAt:new Date().toISOString()}};
+ for(const bad of [{...reply,expectedRevision:"4"},{...reply,memberId:"other"},{...reply,actorId:"other"},{...reply,organizationId:"other"},
+  {...reply,connectionId:"uc-12ff6319-fdb7-8c55-9fa6-c7c16c0048d1"},
+  ...[[model,model],[{model:"<unsafe>"}],[{...model,rate:{...rate,secret:"no"}}],[{...model,rate:{...rate,outputText:-1}}],
+    Array.from({length:4097},(_,i)=>({model:"model-"+i}))].map(models=>({...reply,result:{...reply.result,models}}))]){
+  fetch.mockResolvedValueOnce(Response.json(bad));expect((await read()).ok).toBe(false);
+ }
+ fetch.mockResolvedValueOnce(Response.json(reply));const accepted=await read();
+ expect(await accepted.json()).toEqual(reply);
+ expect(accepted.headers.get("Cache-Control")).toContain("no-store");
+ expect(new Headers(fetch.mock.calls.at(-1)![1].headers).has("Idempotency-Key")).toBe(false);
+ const paged={...reply,result:{...reply.result,page:1,hasMore:true}};
+ const models=Array.from({length:4096},(_,i)=>({model:"model-"+i+"a".repeat(110),rate}));
+ fetch.mockResolvedValueOnce(Response.json({...reply,result:{...reply.result,models}}));expect((await read()).status).toBe(200);
+ fetch.mockResolvedValueOnce(Response.json({...paged,result:{...paged.result,models:models.slice(0,21)}}));expect((await read({page:1})).ok).toBe(false);
+ fetch.mockResolvedValueOnce(Response.json(paged));expect((await read({page:1})).status).toBe(200);
+ fetch.mockResolvedValueOnce(Response.json(paged));expect((await read({page:2})).ok).toBe(false);
+ fetch.mockResolvedValueOnce(Response.json(paged));expect((await read()).ok).toBe(false);
+ expect((await read({page:101})).status).toBe(400);
+ expect((await read({expectedRevision:"4611686018427387904"})).status).toBe(400);
+});
+
 it.each(["managed-channels","platform-channels"])("restricts %s provider reads to the same session, member and saved connection",async family=>{
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/"+family+"/"+connectionId+"/model-directory";
  const input={expectedMemberId:"member",expectedRevision:"3"};

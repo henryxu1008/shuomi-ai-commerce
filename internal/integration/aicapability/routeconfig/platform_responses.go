@@ -258,8 +258,8 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 	// The original single-model templates retain their existing contract. Only
 	// the additive scope on the existing OfficialMini account accepts other IDs.
 	if input.RegisteredText {
-		if template != credential.OpenAIResponsesTemplate || !aicapability.ValidRegisteredPlatformTextModel(input.TextModel.Model) ||
-			input.TextModel.Model == aicapability.SingleImageMiniModel {
+		if template != credential.OpenAIResponsesTemplate && template != providerpreset.PresetTextPolicy || !aicapability.ValidRegisteredPlatformTextModel(input.TextModel.Model) ||
+			template == credential.OpenAIResponsesTemplate && input.TextModel.Model == aicapability.SingleImageMiniModel {
 			return d.Payload{}, d.ErrInvalid
 		}
 	} else if template == credential.OpenAIResponsesTemplate && input.TextModel.Model != credential.OpenAIResponsesModel ||
@@ -288,7 +288,7 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 	// new IDs must come from the directory for this account and key version.
 	if i < 0 && (input.RegisteredText || template == credential.GRSaiResponsesTemplate) &&
 		(s.DirectorySelection == nil || !s.DirectorySelection(template, connection, input.ExpectedConnectionRevision, input.TextModel.Model)) &&
-		!(input.RegisteredText && s.savedOfficialDraftMatches(ctx, reader, connection, input.TextModel.Model)) {
+		!(template == credential.OpenAIResponsesTemplate && input.RegisteredText && s.savedOfficialDraftMatches(ctx, reader, connection, input.TextModel.Model)) {
 		return d.Payload{}, d.ErrNeedsConfiguration
 	}
 	var before d.PlatformTextModel
@@ -483,6 +483,17 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model, optionalScope: optionalScope}
 	managed := s.Catalog.Managed
 	registration, err := managed.Registrations.Registration(ctx, credential.PlatformOwner, connection)
+	if _, preset := providerpreset.PlatformTextProfile(registration.Template); err == nil && preset {
+		result.label = registration.Name
+		if registration.OrganizationID != credential.PlatformOwner || registration.ConnectionID != connection || optionalScope != (d.Scope{}) || org == "" || org != s.PresetEnterpriseOrganization() || model.PriceID == "" || model.ProductPlanningContract != "" || model.ProjectSellingPointsContract != "" {
+			return result, nil
+		}
+		t, e := s.textTestTarget(ctx, connection, model.Model)
+		if e != nil || !t.preset || t.meta.Channel != registration.Template || t.version != model.Version || s.TextTests.eligible(t, s.Catalog.now()) != "" {
+			return result, nil
+		}
+		return s.enterpriseTextDefinitions(org, model, t, result)
+	}
 	if err == nil && registration.Template == providerpreset.PlatformBailianTextSetup {
 		return s.bailianDefinitions(ctx, org, connection, model, registration, result)
 	}

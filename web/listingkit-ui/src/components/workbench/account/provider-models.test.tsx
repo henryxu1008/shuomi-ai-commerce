@@ -137,13 +137,13 @@ it("does not show stale results after a refresh loses authority",async()=>{
  expect(screen.queryByRole("button",{name:"刷新型号"})).toBeNull();
 });
 
-it("registers only selected directory entries after confirmation and supports removing a selection",async()=>{
+it.each([false,true])("registers only confirmed OpenAI text entries, excluding image models (unified %s)",async unified=>{
  const user=userEvent.setup(),register=vi.fn(),pending=Promise.withResolvers<Response>();
  const fetch=vi.fn().mockImplementation(()=>pending.promise);
  vi.stubGlobal("fetch",fetch);
  const none=vi.fn();
  render(<DraftRegistration dynamic disabled={false} connection={platformConnection} revision="NONE" existing={[]}
-  reservedModel={model} directory={inline} register={register} refresh={none} close={none}/>);
+  reservedModel={model} directory={inline} textDirectory={unified?inline:undefined} register={register} refresh={none} close={none}/>);
  const picker=within(screen.getByRole("region",{name:"从提供方选型号"}));
  expect(screen.queryByRole("textbox")).toBeNull();
  expect(fetch).not.toHaveBeenCalled();
@@ -153,9 +153,11 @@ it("registers only selected directory entries after confirmation and supports re
  expect(picker.getByRole("button",{name:"正在加载…"})).toBeDisabled();
  await user.click(picker.getByRole("button",{name:"正在加载…"}));
  expect(fetch).toHaveBeenCalledTimes(1);
- expect(fetch.mock.calls[0][0]).toBe("/api/model-route-pricing/platform-channels/"+connectionId+"/model-directory");
+ expect(fetch.mock.calls[0][0]).toBe("/api/model-route-pricing/platform-channels/"+connectionId+(unified?"/text-directory":"/model-directory"));
  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({expectedMemberId:member,expectedRevision:revision});
- await act(async()=>pending.resolve(reply("listed",[model,"gpt-4.1-2025-04-14","gpt-5.3-codex","gpt-image-2.6-flare"])));
+ const models=[model,"gpt-4.1-2025-04-14","gpt-5.3-codex","gpt-image-2.6-flare"];
+ await act(async()=>pending.resolve(unified?reply("listed",[],{result:{status:"listed",checkedAt:new Date().toISOString(),models:models.map(model=>({model}))}}):reply("listed",models)));
+ expect(picker.getByRole("combobox",{name:"筛选服务类型"})).toBeVisible();
  expect(picker.queryByRole("button",{name:"选择型号 "+model})).toBeNull();
  expect(picker.queryByRole("button",{name:"选择型号 gpt-image-2.6-flare"})).toBeNull();
  await user.click(picker.getByRole("button",{name:"选择型号 gpt-4.1-2025-04-14"}));
@@ -208,12 +210,29 @@ it("discards and aborts a pending directory response instead of carrying it to a
  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it("keeps exact Bailian selections across pages and commits only once per choice",async()=>{
+it("searches the entire large text directory locally without rendering thousands of rows or reading again",async()=>{
+ const user=userEvent.setup();
+ const models=Array.from({length:4096},(_,i)=>({model:"Text-"+i+"z".repeat(110),rate:{currency:"USD",inputText:123456,outputText:654321}}));
+ const read=vi.fn(async()=>reply("listed",[],{result:{status:"listed",checkedAt:new Date().toISOString(),models}}));
+ vi.stubGlobal("fetch",read);
+ render(<DraftRegistration connection={platformConnection} revision="NONE" existing={[]} disabled={false} dynamic
+  consumeDirectoryRequest={vi.fn()} textDirectory={inline} register={vi.fn()} refresh={vi.fn()} close={vi.fn()}/>);
+ const picker=within(await screen.findByRole("region",{name:"从提供方选型号"}));
+ await picker.findByRole("button",{name:"选择型号 "+models[0].model});
+ expect(picker.getAllByRole("listitem").length).toBeLessThan(4096);
+ await user.type(picker.getByRole("searchbox"),"Text-4095");
+ await user.click(picker.getByRole("button",{name:"选择型号 "+models.at(-1)!.model}));
+ expect(screen.getByRole("button",{name:"添加型号"})).toBeEnabled();
+ expect(read).toHaveBeenCalledOnce();
+});
+
+it.each([true,false])("keeps exact Bailian selections across pages and commits once (unified directory %s)",async unified=>{
  const user=userEvent.setup(),register=vi.fn().mockResolvedValueOnce({revision:"draft-1"}).mockResolvedValueOnce({revision:"draft-2"});
  const read=vi.fn(async (_url:string,init:RequestInit)=>{
   const {page}=JSON.parse(String(init.body));
+  const model=page===1?"Candidate-A":"candidate-a";
   return Response.json({organizationId,memberId:member,actorId:userId,expectedRevision:revision,connectionId,
-   result:{status:"listed",page,hasMore:page===1,models:page===1?["Candidate-A"]:["candidate-a"]}});
+   result:{status:"listed",page,hasMore:page===1,...unified?{checkedAt:new Date().toISOString(),models:[{model}]}:{models:[model]}}});
  });
  vi.stubGlobal("fetch",read);
  const account:ManagedConnection={...platformConnection,provider:"bailian",channel:"platform-bailian-text-setup-v1",
@@ -222,10 +241,13 @@ it("keeps exact Bailian selections across pages and commits only once per choice
  const requested=vi.fn();
  render(<DraftRegistration connection={account} revision="NONE" existing={[]} disabled={false} dynamic bailianDraft
   consumeDirectoryRequest={requested} bailianDirectory={{scope:props.scope,member}} register={register}
+  textDirectory={unified?{scope:props.scope,member,registered:[]}:undefined}
   refresh={vi.fn().mockResolvedValue(undefined)} close={vi.fn()}/>);
  await user.click(await screen.findByRole("button",{name:"选择型号 Candidate-A"}));
  await user.click(screen.getByRole("button",{name:"下一页"}));
  await user.click(await screen.findByRole("button",{name:"选择型号 candidate-a"}));
+ expect(read.mock.calls.map(([url,init])=>[url.split("/").at(-1),JSON.parse(String(init.body)).page])).toEqual(
+  [1,2].map(page=>[unified?"text-directory":"bailian-model-directory",page]));
  expect(requested).toHaveBeenCalledOnce();
  expect(read).toHaveBeenCalledTimes(2);
  expect(register).not.toHaveBeenCalled();

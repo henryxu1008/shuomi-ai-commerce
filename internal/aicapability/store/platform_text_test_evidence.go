@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
@@ -53,7 +54,9 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 	case "bailian":
 		return f.Currency == "CNY" && f.MaximumPromptTokens == 4096 && f.MaximumCompletionTokens == 32+ai.BailianPlainChatVerificationOutputTolerance && q.InputCount == 0
 	}
-	return false
+	profile, known := providerpreset.PlatformTextService(f.ProviderID)
+	return known && f.Currency == profile.Currency && p.EndpointSHA == verificationSchemaDigest(profile.BaseURL()) &&
+		f.MaximumPromptTokens == 1024 && f.MaximumCompletionTokens >= 16 && f.MaximumCompletionTokens <= 192 && q.InputCount == 0
 }
 
 func validateTextTestUsage(f ai.InvocationRecord) error {

@@ -87,7 +87,7 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
-	if p.AdapterPolicyVersion != PlatformOpenAITextPolicy && p.PlatformTextLimits != (TextPurposeSpendLimits{}) {
+	if p.AdapterPolicyVersion != PlatformOpenAITextPolicy && p.AdapterPolicyVersion != PlatformPresetTextPolicy && p.PlatformTextLimits != (TextPurposeSpendLimits{}) {
 		return ErrTextProfile
 	}
 	for _, value := range []string{
@@ -111,7 +111,7 @@ func (p ModelProfile) ValidateShape() error {
 	} else if p.RegisteredResponsesEvidence != "" || p.RegisteredResponsesReasoning != "" {
 		return ErrTextProfile
 	}
-	if p.AdapterKind == "google-generate-content" {
+	if p.AdapterKind == "google-generate-content" && p.AdapterPolicyVersion != PlatformPresetTextPolicy {
 		if !ValidGeminiThinkingMode(p.ThinkingMode) {
 			return ErrTextProfile
 		}
@@ -348,7 +348,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			return TextQuote{}, ErrTextEnvelope
 		}
 	}
-	if (input.Profile.AdapterPolicyVersion == PlatformBailianTextPolicy || input.Profile.AdapterPolicyVersion == PlatformOpenAITextPolicy) && (!input.Profile.PlatformEnterpriseText() ||
+	if input.Profile.PlatformTextPolicy() && (!input.Profile.PlatformEnterpriseText() ||
 		input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 || input.ChatTextSkill ||
 		input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) {
 		return TextQuote{}, ErrTextEnvelope
@@ -650,8 +650,8 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		}
 		return bindTextTaskBudget(quote, input.TaskBudget)
 	}
-	if input.Profile.PlatformOpenAIText() {
-		input.Budget = input.Profile.platformOpenAIBudget(input.Budget, input.TaskBudget)
+	if input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText() {
+		input.Budget = input.Profile.platformTextBudget(input.Budget, input.TaskBudget)
 	}
 	if input.Budget.AllocationVersion == MiniTextAllocationV1 || input.Budget.AllocationVersion == RegisteredPlainChatAllocationV1 {
 		quote, err := quoteMiniText(input, profileDigest, wire, promptBound)

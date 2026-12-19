@@ -612,4 +612,5 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		_, e = grant(org)
 		require.Error(t, e)
 	})
+	t.Run("preset", func(t *testing.T) { exercisePlatformPresetPurposes(t, f, ledger, resolver, org, owned.Reference()) })
 }

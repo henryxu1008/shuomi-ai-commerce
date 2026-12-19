@@ -10,6 +10,7 @@ import "slices"
 // publisher: even a branded service can serve third-party models. Resolve
 // the publisher, actual upstream and supplier account separately.
 type Profile struct {
+	Currency       string
 	BillingService string
 	Origin         string
 	BasePath       string

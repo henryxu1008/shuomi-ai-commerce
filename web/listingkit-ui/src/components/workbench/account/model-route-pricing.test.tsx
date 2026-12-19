@@ -833,12 +833,12 @@ it.each([true,false])("shows registered channel names without moving a focused e
  expect(within(second).getByLabelText("参考价格来源")).not.toBeVisible();
 });
 
-it("keeps automatic Beijing and qualified OpenAI prices read-only while other reference prices stay editable",async()=>{
+it("keeps automatic Beijing, preset and qualified OpenAI prices read-only while other reference prices stay editable",async()=>{
  const fetch=fixture(),original=fetch.getMockImplementation()!;
  const connectionId="uc-00000000-0000-4000-8000-000000000001";
- const prices=["platform-bailian-text-setup-v1","openai-direct","openai-direct"].map((channel,i)=>({
-  channel,id:"id-"+i,version:"v"+i,model:"text-"+i,provider:i?"openai":"qwen",currency:i?"USD":"CNY",region:i?"global":"cn-beijing",
-  platformConnectionId:connectionId,serviceType:"standard-sync",usageVersion:i?"openai-text-v1":"reference-text-totals-v1",sourceUrl:i?"https://openai.com/":"https://help.aliyun.com/",
+ const prices=["platform-bailian-text-setup-v1","openai-direct","openai-direct","openrouter-chat-v1"].map((channel,i)=>({
+  channel,id:"id-"+i,version:"v"+i,model:"text-"+i,provider:i===3?"openrouter":i?"openai":"qwen",currency:i?"USD":"CNY",region:i?"global":"cn-beijing",
+  platformConnectionId:connectionId,serviceType:"standard-sync",usageVersion:i&&i!==3?"openai-text-v1":"reference-text-totals-v1",sourceUrl:i?"https://openai.com/":"https://help.aliyun.com/",
   verifiedAt:"2026-01-01T00:00:00Z",effectiveFrom:"2026-01-01T00:00:00Z",effectiveUntil:"2099-01-01T00:00:00Z",
   rates:{inputText:1,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:2,outputImage:0},
  }));
@@ -846,7 +846,9 @@ it("keeps automatic Beijing and qualified OpenAI prices read-only while other re
   ...revision("r1"),scope:{organizationId:"platform-ai-models",capability:"ai.models.official-prices"},
   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[],automatic:[
    {connectionId,model:"text-2",modelVersion:"model-v2",credentialRevision:"2",maxInput:16384,sourceDigest:"a".repeat(64),
-    priceId:"id-2",priceVersion:"v2",openAIProtocol:"platform-openai-responses-text-v1"}]}},
+    priceId:"id-2",priceVersion:"v2",openAIProtocol:"platform-openai-responses-text-v1"},
+   {connectionId,model:"text-3",modelVersion:"model-v3",credentialRevision:"2",maxInput:16384,sourceDigest:"b".repeat(64),
+    priceId:"id-3",priceVersion:"v3",presetProtocol:"platform-text-preset-v1"}]}},
  }}):original(url,init));
  const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  clients.push(client);

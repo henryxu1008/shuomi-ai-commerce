@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { providerOperations, channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection, presetRegistrationTemplates, platformTextSetupTemplates, isCredentialSetupTemplate, hasPresetCreateIdentity, validPresetCreateRequest } from "./channel-credentials";
+import { providerInput, providerOperations, channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection, presetRegistrationTemplates, platformTextSetupTemplates, isCredentialSetupTemplate, hasPresetCreateIdentity, validPresetCreateRequest } from "./channel-credentials";
 import {enterpriseBailianCatalogTemplate} from "./enterprise-bailian-catalog";
-import { modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact } from "./model-route-pricing";
+import { modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact, presetTextProtocol, officialRates, publishedModelManufacturers } from "./model-route-pricing";
 
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
 const platformOwner = "platform-model-channel-owner";
@@ -25,6 +25,23 @@ const platformModelDraftView=z.strictObject({
  value.saved?value.availableModel===undefined&&value.revision===value.saved.version:
  value.revision==="NONE"&&value.availableModel!==undefined);
 const context = {organizationId: routeFact};
+export const bailianDirectoryMaxPage=100;
+const bailianDirectoryPage=z.number().int().min(1).max(bailianDirectoryMaxPage);
+export const platformTextDirectoryInput=providerInput.extend({page:bailianDirectoryPage.optional()});
+const textCurrency=z.enum(["USD","CNY"]);
+const textProvider=z.strictObject({currency:textCurrency,maxCostMicros:z.number().int().positive()});
+const catalogRate=officialRates.pick({inputText:true,outputText:true,cachedInputText:true}).partial({cachedInputText:true}).extend({currency:textCurrency});
+export const platformTextDirectoryReply=z.strictObject({...context,actorId:routeFact,memberId:routeFact,connectionId:uc,
+ expectedRevision:platformTextDirectoryInput.shape.expectedRevision,
+ result:z.strictObject({
+  status:z.enum(["listed","partial","empty","permission-denied","invalid-key","unavailable","rate-limited","unsupported","stale"]),
+  checkedAt:z.iso.datetime({offset:true}),public:z.literal(true).optional(),truncated:z.literal(true).optional(),
+  page:bailianDirectoryPage.optional(),hasMore:z.boolean().optional(),
+  models:z.array(z.strictObject({model:platformTextModelId,rate:catalogRate.optional()})).max(4096),
+ }).refine(r=>(r.page===undefined)===(r.hasMore===undefined)&&(!r.page||r.models.length<=20)&&new Set(r.models.map(m=>m.model)).size===r.models.length&&
+  (r.models.length>0)===(r.status==="listed"||r.status==="partial")),
+});
+export type PlatformTextDirectory=z.infer<typeof platformTextDirectoryReply>["result"];
 const receipt = {...context, actorId: routeFact, requestKey: routeFact};
 const registeredChatModel=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
 export const registeredChatProfile=z.strictObject({connectionId:uc,model:registeredChatModel,protocol:z.enum(["chat-completions","responses"])});
@@ -40,8 +57,6 @@ const bailianChatDraftView=z.strictObject({
  new Set(v.models.map(m=>m.model)).size===v.models.length&&new Set(v.models.map(m=>m.version)).size===v.models.length);
 export const platformBailianChatDraftReceipt=z.strictObject({...receipt,revision:routeFact,result:bailianChatDraft.extend({connectionId:uc})})
  .refine(v=>v.revision===v.result.version);
-export const bailianDirectoryMaxPage=100;
-const bailianDirectoryPage=z.number().int().min(1).max(bailianDirectoryMaxPage);
 export const platformBailianDirectoryInput=z.strictObject({expectedMemberId:routeFact,expectedRevision:credentialRevision,page:bailianDirectoryPage});
 const platformBailianDirectoryResult=z.strictObject({page:bailianDirectoryPage,
  status:z.enum(["listed","empty","authentication-rejected","permission-denied","unavailable","unconfirmed","timeout","throttled"]),
@@ -92,7 +107,7 @@ export const platformChannelList = z.strictObject({...context, providerOperation
  openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
  bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(),
  bailianEnterpriseOrganizations:organizations.optional(),
- channels: z.array(z.strictObject({connection: platformConnection, services:z.strictObject({
+ channels: z.array(z.strictObject({connection: platformConnection, textProvider:textProvider.optional(), services:z.strictObject({
   text:z.literal("organizations").optional(), vision:z.literal("platform-default").optional(),
   images:z.enum(["platform-default","platform-option"]).optional(),
  }).optional(), publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional(),
@@ -111,8 +126,13 @@ export const platformChannelList = z.strictObject({...context, providerOperation
   row.plainChatVerificationAvailable||bailianChatDrafts.canRegister&&(!v.canWrite||!c.enabled||!c.keyPresent)))return false;
  const official=c.registration?.template==="openai-mini-v1"&&c.provider==="openai"&&c.channel==="openai-direct"&&
   c.region==="global"&&c.baseUrl==="https://api.openai.com/v1";
- return (!isCredentialSetupTemplate(c.channel)||!!bailianEnterpriseText||row.publication===undefined&&registeredText===undefined)&&
-  (!registeredText||official&&registeredText.models.every(item=>platformTextModelId.safeParse(item.model).success))&&(!entry||
+ const setup=isCredentialSetupTemplate(c.channel)&&c.channel!=="platform-bailian-text-setup-v1";
+ // A disabled or expired preset can still have enterprise grants to withdraw.
+ const preset=setup&&z.enum(publishedModelManufacturers).safeParse(c.provider).success&&
+  (!!row.textProvider||row.services?.text==="organizations"&&!!registeredText?.enterpriseOrganizations);
+ if(row.textProvider&&!(official||preset||c.channel==="platform-bailian-text-setup-v1"))return false;
+ return (!isCredentialSetupTemplate(c.channel)||!!bailianEnterpriseText||row.publication===undefined&&(preset||registeredText===undefined))&&
+  (!registeredText||(official||preset)&&registeredText.models.every(item=>platformTextModelId.safeParse(item.model).success))&&(!entry||
   official&&(entry.unavailable|| (entry.saved?entry.saved.connectionId===c.connectionId:v.canWrite&&c.enabled&&c.keyPresent)));
 }));
 const platformCreate = z.strictObject({expectedMemberId: routeFact, name: channelName, template: channelTemplate, baseUrl: channelBaseUrl.optional(), apiKey: channelAPIKey}).refine(value=>value.template!==enterpriseBailianCatalogTemplate).refine(validPresetCreateRequest);
@@ -124,7 +144,7 @@ const platformPublish=z.union([publishBase.extend({textModel:textModelInput.opti
  publishBase.extend({channel:publicationInput.extend({priceId:z.literal(""),organizations:organizations.max(0)}),
   expectedConnectionRevision:credentialRevision,textModel:registeredTextInput.extend({priceId:routeFact.max(64)})}),
  publishBase.extend({registeredText:z.literal(true),textModel:registeredTextInput,expectedConnectionRevision:credentialRevision}),
- providerCommand.extend({registeredText:z.literal(true),textModel:providerCommand.shape.textModel.extend({model:platformTextModelId}),modelAction:z.literal("register"),capabilityProfile:z.literal("openai-responses-v1")}),
+ providerCommand.extend({registeredText:z.literal(true),textModel:providerCommand.shape.textModel.extend({model:platformTextModelId}),modelAction:z.literal("register"),capabilityProfile:z.enum(["openai-responses-v1",presetTextProtocol])}),
  providerCommand.extend({modelAction:z.literal("register"),capabilityProfile:z.enum(["grsai-responses-v1","openai-responses-v1","bailian-responses-v1"])}),
  providerCommand.extend({modelAction:z.literal("register"),capabilityProfile:z.literal(bailianPlainChatDraftProfile),
   textModel:providerCommand.shape.textModel.extend({model:platformTextModelId}),

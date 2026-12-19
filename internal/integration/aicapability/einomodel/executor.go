@@ -68,7 +68,10 @@ type Executor struct {
 	// must use the shared claim, including when its policy is unavailable.
 	SharedImagePlanningPolicy func(context.Context, aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error)
 	BaseTransport             http.RoundTripper
-	Logger                    *logrus.Entry `json:"-"`
+	// PresetTransport is restricted to a qualified platform preset. Other
+	// models must never inherit a preset's DNS or credential policy.
+	PresetTransport http.RoundTripper
+	Logger          *logrus.Entry `json:"-"`
 }
 
 func endpointDigest(endpoint string) string {
@@ -130,12 +133,12 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	}
 	if input.Profile.PlatformEnterpriseText() {
 		dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
-		openAI := input.Profile.PlatformOpenAIText()
+		bounded := input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText()
 		if !dynamic && (input.ChatPlainReply || input.Budget != (aicapability.TextBudgetRequest{})) ||
-			openAI && (quote.EffectiveBudget.OutputTokens < 16 || input.Profile.PlatformTextLimits != route.TextPurposeSpendLimits) ||
+			bounded && (quote.EffectiveBudget.OutputTokens < 16 || input.Profile.PlatformTextLimits != route.TextPurposeSpendLimits) ||
 			dynamic && quote.EffectiveBudget.OutputTokens <= aicapability.BailianPlainChatVerificationOutputTolerance ||
 			input.TaskBudget != (aicapability.TextTaskBudget{}) && !input.TaskBudget.Covers(quote) ||
-			!withinPaidTextPurpose(route, input.Profile, quote, dynamic || openAI) {
+			!withinPaidTextPurpose(route, input.Profile, quote, dynamic || bounded) {
 			return QualifiedRoute{}, ErrNotDispatched
 		}
 	}
@@ -505,6 +508,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}
 	baseTransport := e.BaseTransport
+	if p.PlatformPresetText() && e.PresetTransport != nil {
+		baseTransport = e.PresetTransport
+	}
 	if baseTransport == nil && credential.IsRegisteredConnection(p.ConnectionID) {
 		baseTransport = NewRegisteredChannelTransport()
 	}

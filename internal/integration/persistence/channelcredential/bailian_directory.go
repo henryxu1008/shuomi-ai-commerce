@@ -45,7 +45,7 @@ func (s *Store) ResolvePlatformBailianText(ctx context.Context, connection, refe
 	if r.RowsAffected != 1 || at.ConnectionID != connection || at.Reference != reference || !validPlatformBailianMetadata(at) {
 		return credential.Secret{}, credential.ErrChanged
 	}
-	return s.openPlatformBailian(at, row)
+	return s.openPlatformCredential(at, row)
 }
 
 func (s *Store) resolvePlatformBailian(ctx context.Context, at credential.Metadata) (credential.Secret, error) {
@@ -61,10 +61,10 @@ func (s *Store) resolvePlatformBailian(ctx context.Context, at credential.Metada
 	if r.RowsAffected != 1 || metadata(row) != at {
 		return credential.Secret{}, credential.ErrChanged
 	}
-	return s.openPlatformBailian(at, row)
+	return s.openPlatformCredential(at, row)
 }
 
-func (s *Store) openPlatformBailian(at credential.Metadata, row ConnectionRow) (credential.Secret, error) {
+func (s *Store) openPlatformCredential(at credential.Metadata, row ConnectionRow) (credential.Secret, error) {
 	plain, err := s.protection.cipher.Open(row.ProtectionKeyID, row.SecretCiphertext, associatedData(at))
 	if err != nil || len(plain) == 0 || len(plain) > 4096 || strings.IndexFunc(string(plain), unicode.IsControl) >= 0 {
 		return credential.Secret{}, credential.ErrUnavailable

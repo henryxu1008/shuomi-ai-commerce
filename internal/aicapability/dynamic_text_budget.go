@@ -606,7 +606,7 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 		minimum := int64(1)
 		if p.PlatformBailianText() {
 			minimum += BailianPlainChatVerificationOutputTolerance
-		} else if p.PlatformOpenAIText() {
+		} else if p.PlatformOpenAIText() || p.PlatformPresetText() {
 			minimum = 16
 		}
 		output, selectedCost, points, err := fitTextOutput(minimum, upper, promptBound, budget, p.CostFor, p.OfficialTariff.ReserveTextMicropoints)

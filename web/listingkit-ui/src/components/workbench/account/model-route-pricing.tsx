@@ -894,7 +894,7 @@ export function OfficialPriceEditor({scope,canPublish:canMaintainPrice,disabled=
     a.connectionId===published.platformConnectionId&&a.model===published.model);
   const tracking=origin&&(period==="expired"?"自动参考价已过期":!connection?"自动参考价，账号待核对":
    connection.revision!==origin.credentialRevision||!connection.enabled||!connection.keyPresent?"账号已变更或停用，自动参考价已失效":"自动跟随官方参考价");
-  const managed=price.channel==="platform-bailian-text-setup-v1"||!!origin?.openAIProtocol;
+  const managed=price.channel==="platform-bailian-text-setup-v1"||!!origin?.openAIProtocol||!!origin?.presetProtocol;
   return {price,period,edited,channel,tracking,managed,status:edited?"未发布修改":period==="scheduled"?"待生效":
     period==="expired"?"已过期":period==="unknown"?"生效时间待核对":needsRate?"缺少有效汇率":"生效中"};
  });

@@ -1302,7 +1302,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				if !ledger.SharedPlatformDispatchPrepared(startupContext) {
 					return errors.New("platform test ledger unavailable")
 				}
-				platformChannels.TextTests, e = qualified.NewTextTests(*tests, ledger, channelSecrets, governed.NewRegisteredChannelTransport(), testrates.NewDocumentTransport(tests.OpenAIDocsIP))
+				platformChannels.TextTests, e = qualified.NewTextTests(*tests, ledger, channelSecrets, governed.NewRegisteredChannelTransport(), testrates.NewPinnedDocumentTransport(tests.OpenAIDocsIP, tests.DocumentPins, tests.MiniMaxDocumentSet))
 				if e != nil {
 					return e
 				}

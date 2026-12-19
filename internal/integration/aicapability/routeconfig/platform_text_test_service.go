@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -21,6 +22,10 @@ import (
 // deployment owner approves the exact payer scope and public source policy.
 // A model name is data, never an endpoint or an instruction to send.
 type TextTestConfig struct {
+	ModelPins             map[string]string               `json:"modelPins,omitempty"`
+	MiniMaxDocumentSet    []string                        `json:"miniMaxDocumentSet,omitempty"`
+	DocumentPins          map[string]string               `json:"documentPins,omitempty"`
+	UnifiedText           bool                            `json:"unifiedText,omitempty"`
 	OpenAIEnterpriseText  bool                            `json:"openAIEnterpriseText,omitempty"`
 	BailianEnterpriseText bool                            `json:"bailianEnterpriseText,omitempty"`
 	EnterpriseRates       bool                            `json:"enterpriseRates,omitempty"`
@@ -39,16 +44,27 @@ type TextTestAccount struct {
 	CredentialRevision int64  `json:"credentialRevision"`
 }
 type TextTests struct {
-	cfg       TextTestConfig
-	ledger    *store.GormInvocationRecorder
-	secrets   credential.SecretReader
-	transport http.RoundTripper
-	signer    *FixedMiniQuoteSigner
-	rates     *testrates.Catalog
+	directories     sync.Map
+	presetTransport http.RoundTripper
+	cfg             TextTestConfig
+	ledger          *store.GormInvocationRecorder
+	secrets         credential.SecretReader
+	transport       http.RoundTripper
+	signer          *FixedMiniQuoteSigner
+	rates           *testrates.Catalog
 }
 
 func (c TextTestConfig) Valid() bool {
-	if (c.BailianEnterpriseText || c.OpenAIEnterpriseText) && !c.EnterpriseRates || c.AdoptPriceVersion != "" && (!c.EnterpriseRates || !d.ValidFact(c.AdoptPriceVersion, 128)) {
+	if len(c.ModelPins) > 0 && (!c.UnifiedText || !governed.ValidPlatformPresetPins(c.ModelPins)) {
+		return false
+	}
+	if len(c.MiniMaxDocumentSet) > 0 && (!c.UnifiedText || !testrates.ValidMiniMaxDocumentSet(c.MiniMaxDocumentSet)) {
+		return false
+	}
+	if len(c.DocumentPins) > 0 && (!c.UnifiedText || !testrates.ValidDocumentPins(c.DocumentPins)) {
+		return false
+	}
+	if c.UnifiedText && (!c.OpenAIEnterpriseText || !c.BailianEnterpriseText) || (c.BailianEnterpriseText || c.OpenAIEnterpriseText) && !c.EnterpriseRates || c.AdoptPriceVersion != "" && (!c.EnterpriseRates || !d.ValidFact(c.AdoptPriceVersion, 128)) {
 		return false
 	}
 	op := c.Operator
@@ -75,7 +91,18 @@ func NewTextTests(cfg TextTestConfig, ledger *store.GormInvocationRecorder, secr
 		return nil, err
 	}
 	cfg.Accounts = slices.Clone(cfg.Accounts)
-	return &TextTests{cfg, ledger, secrets, transport, signer, testrates.New(publicDocs)}, nil
+	preset := transport
+	if len(cfg.ModelPins) > 0 {
+		preset = governed.NewPlatformPresetTransport(cfg.ModelPins)
+	}
+	return &TextTests{cfg: cfg, ledger: ledger, secrets: secrets, transport: transport, presetTransport: preset, signer: signer, rates: testrates.New(publicDocs)}, nil
+}
+
+func (s *PlatformChannels) PresetTextTransport() http.RoundTripper {
+	if s == nil || s.TextTests == nil || !s.TextTests.cfg.UnifiedText || len(s.TextTests.cfg.ModelPins) == 0 {
+		return nil
+	}
+	return s.TextTests.presetTransport
 }
 
 type TextTestOffer struct {
@@ -101,6 +128,7 @@ type TextTestView struct {
 }
 
 type textTestTarget struct {
+	preset                 bool
 	enterpriseOpenAI       bool
 	meta                   credential.Metadata
 	registration           int64
@@ -192,6 +220,21 @@ func (s *PlatformChannels) textTestTarget(ctx context.Context, conn, model strin
 		}
 		return t, d.ErrNotFound
 	default:
+		if s.presetEnabled(reg.Template) && reg.Template == meta.Channel {
+			pub, _, err := readPlatformChannelInScope(ctx, s.Reader, conn, true)
+			if err != nil {
+				return t, err
+			}
+			for _, row := range pub.TextModels {
+				if row.Model == model {
+					t.version = row.Version
+					t.source = "registered-text"
+					t.preset = true
+					return t, nil
+				}
+			}
+			return t, d.ErrNotFound
+		}
 		return t, nil // No admitted adapter. The caller returns a reason, never a quote.
 	}
 }
@@ -206,6 +249,9 @@ type textTestQuote struct {
 
 func (p *TextTests) eligible(t textTestTarget, now time.Time) string {
 	cfg, m := p.cfg, t.meta
+	if cfg.unifiedAccount(m, now) && (t.preset || t.enterpriseOpenAI || t.source == providerpreset.PlatformBailianTextSetup || t.source == credential.OfficialMiniTemplate) {
+		return ""
+	}
 	if m.Provider != "openai" && m.Provider != "bailian" || m.Provider == "openai" && (m.Channel != credential.OfficialOpenAIChannel || m.Region != "global" || m.BaseURL != credential.OfficialOpenAIBaseURL) ||
 		m.Provider == "bailian" && (m.Region != credential.BailianResponsesRegion || m.Channel != providerpreset.PlatformBailianTextSetup && m.Channel != credential.BailianResponsesChannel) {
 		return "unsupported-protocol"
@@ -228,7 +274,13 @@ func (p *TextTests) quote(t textTestTarget, key string, rate testrates.Observati
 	cap, requestOutput := ai.TextTestLimit(m.Provider, t.model), int64(192)
 	restricted := cap < ai.TextTestLimit(m.Provider, "")
 	q.currency, q.input = "USD", 128
-	if m.Provider == "bailian" {
+	if t.preset {
+		profile, ok := providerpreset.PlatformTextProfile(m.Channel)
+		if !ok || profile.BillingService != m.Provider || rate.EnterpriseMaxInput < 1024 {
+			return q, "price-missing"
+		}
+		q.currency, q.input = profile.Currency, 1024
+	} else if m.Provider == "bailian" {
 		q.currency, q.input, requestOutput = "CNY", 4096, 32
 	} else if restricted {
 		requestOutput = 32
@@ -252,7 +304,9 @@ func (p *TextTests) quote(t textTestTarget, key string, rate testrates.Observati
 	}
 	var wire governed.PlatformTestWire
 	var ok bool
-	if t.enterpriseOpenAI {
+	if t.preset {
+		wire, ok = governed.NewPresetTextTestWire(m.Channel, m.BaseURL, t.model, int(requestOutput))
+	} else if t.enterpriseOpenAI {
 		wire, ok = governed.NewPlatformOpenAITextTestWire(m.BaseURL, t.model, q.price.Snapshot, int(requestOutput))
 	} else if cfg.BailianEnterpriseText && t.source == providerpreset.PlatformBailianTextSetup {
 		wire, ok = governed.NewPlatformBailianTextTestWire(m.BaseURL, t.model, int(requestOutput))
@@ -380,6 +434,9 @@ func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpen
 	now := time.Now().UTC()
 	if in == nil {
 		upper := p.cfg.Until
+		if !rate.ValidBefore.IsZero() && rate.ValidBefore.Before(upper) {
+			upper = rate.ValidBefore
+		}
 		if rate.Until.Before(upper) {
 			upper = rate.Until
 		}
@@ -470,6 +527,13 @@ type platformBailianTestSecrets interface {
 }
 
 func (p *TextTests) resolve(ctx context.Context, m credential.Metadata) (credential.Secret, error) {
+	if _, preset := providerpreset.PlatformTextProfile(m.Channel); preset {
+		reader, ok := p.secrets.(presetSecretReader)
+		if !ok || !p.cfg.unifiedAccount(m, time.Now()) {
+			return credential.Secret{}, credential.ErrUnavailable
+		}
+		return reader.ResolvePlatformPresetText(ctx, m.ConnectionID, m.Reference)
+	}
 	if m.Channel == providerpreset.PlatformBailianTextSetup {
 		reader, ok := p.secrets.(platformBailianTestSecrets)
 		if !ok {
@@ -506,8 +570,12 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 					}
 				}
 			}
-			if t.meta.Provider == "bailian" || e.InputCount > 0 {
-				observed = governed.SendPlatformTest(ctx, q.wire, f.InvocationID, secret.APIKey, e.Expires, pass, p.transport)
+			if t.preset || t.meta.Provider == "bailian" || e.InputCount > 0 {
+				tr := p.transport
+				if t.preset {
+					tr = p.presetTransport
+				}
+				observed = governed.SendPlatformTest(ctx, q.wire, f.InvocationID, secret.APIKey, e.Expires, pass, tr)
 			}
 		}
 	}

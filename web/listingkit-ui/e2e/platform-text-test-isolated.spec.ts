@@ -5,7 +5,8 @@ import {expect,test} from "@playwright/test";
 const secret="registered-platform-models-synthetic-fixture";
 test.skip(process.env.PLATFORM_MODELS_BROWSER_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"isolated UI with synthetic platform data only");
 
-for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"OpenAI":"Bailian")+" text test, read-only recovery and enterprise access across both entries, width "+width,async({page,context,baseURL},info)=>{
+for(const provider of ["Bailian","OpenAI","Moonshot"])for(const width of [1440,390])test(provider+" text test, read-only recovery and enterprise access across both entries, width "+width,async({page,context,baseURL},info)=>{
+ const openAI=provider==="OpenAI",preset=provider==="Moonshot",registered=openAI||preset;
  const origin=baseURL!,organizationId="fixture-maintainer",actorId="actor",memberId="fixture-member";
  expect(["127.0.0.1","localhost"]).toContain(new URL(origin).hostname);
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://registered-platform-models.invalid","registered-platform-models-fixture"])).digest("hex").slice(0,32)+".session-token";
@@ -13,18 +14,19 @@ for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"Ope
   identityVersion:3,identity:{tenantId:organizationId,userId:actorId,userType:"zitadel",roles:[]}}});
  await context.addCookies([{name:salt,value:token,url:origin,httpOnly:true,sameSite:"Lax"},
   {name:"shuomi_effective_organization",value:organizationId,url:origin,httpOnly:true,sameSite:"Lax"}]);
- const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",template=openAI?"openai-mini-v1":"platform-bailian-text-setup-v1";
- const model=openAI?"future-text-2028":"qwen-future-47",currency=openAI?"USD":"CNY";
- const owner="platform-model-channel-owner",credentialRevision="2",modelVersion="saved-v1";
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",template=preset?"moonshot-cn-chat-v1":openAI?"openai-mini-v1":"platform-bailian-text-setup-v1";
+ const model=preset?"kimi-fixture-2":openAI?"future-text-2028":"qwen-future-47",currency=openAI?"USD":"CNY";
+ const owner="platform-model-channel-owner",credentialRevision=preset?"1":"2",modelVersion="saved-v1";
  const connection={organizationId:owner,connectionId,account:"default",revision:credentialRevision,enabled:true,keyPresent:true,models:[],
-  registration:{organizationId:owner,connectionId,template,name:openAI?"OpenAI 合成账号":"百炼合成账号",revision:"1"},
-  ...openAI?{provider:"openai",channel:"openai-direct",region:"global",baseUrl:"https://api.openai.com/v1"}:
+  registration:{organizationId:owner,connectionId,template,name:preset?"月之暗面":openAI?"OpenAI 合成账号":"百炼合成账号",revision:"1"},
+  ...preset?{provider:"moonshot",channel:template,region:"cn",baseUrl:"https://api.moonshot.cn/v1"}:
+   openAI?{provider:"openai",channel:"openai-direct",region:"global",baseUrl:"https://api.openai.com/v1"}:
    {provider:"bailian",channel:template,region:"cn-beijing",baseUrl:"https://isolated.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"}};
  const row={connection,revision:"NONE",bailianChatDrafts:{revision:modelVersion,canRegister:true,models:[{model,version:modelVersion,credentialRevision}]}};
  const target={connectionId,model,modelVersion,credentialRevision},scope={organizationId,actorId,memberId};
  const writes:string[]=[],quotes:string[]=[],reads:string[]=[];
  const tenant="org-target",priceId="auto-price",priceVersion="price-v2",changes:string[][]=[];
- let finished=false,enterprise=openAI,linked=false;
+ let finished=false,enterprise=registered,linked=false,created=false,enrolled=false,directories=0;
  const publication=()=>({connectionId,priceId:"",organizations:[],textModels:[
   {model,version:"linked-model-v1",publicationVersion:"head-"+changes.length,priceId,organizations:changes.at(-1)??[]}]});
  await page.route("**/*",async route=>{
@@ -37,6 +39,22 @@ for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"Ope
    aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchChatTurnsReady:false,
    aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:organizationId,name:"测试平台",roles:["platform_admin"],
     permissions:["listingkit.platform_admin","listingkit.admin.write"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":false}}]});
+  if(preset&&url.pathname.endsWith("/platform-channels"))return json({organizationId,canWrite:true,textTestAvailable:true,organizations:["outside-scope"],
+   presetRegistrationTemplates:[{template,baseUrl:connection.baseUrl}],channels:created?[{connection,revision:"NONE",services:{text:"organizations"},
+    textProvider:{currency,maxCostMicros:70000},verifiedTextModels:linked?[model]:[],registeredText:{
+     revision:enrolled?"head-"+changes.length:"NONE",enterpriseOrganizations:[tenant],models:linked?publication().textModels:enrolled?[
+      {model,version:modelVersion,priceId:"",publicationVersion:"head-0",organizations:[]}]:[]}}]:[]});
+  if(preset&&url.pathname.endsWith("/platform-channels/create")){
+   expect(req.postDataJSON()).toEqual({template,name:connection.registration.name,apiKey:"synthetic-only",expectedMemberId:memberId});
+   created=true;
+   return json({organizationId,actorId,requestKey:req.headers()["idempotency-key"],result:{registration:connection.registration,connection}});
+  }
+  if(preset&&url.pathname.endsWith("/platform-channels/"+connectionId+"/text-directory")){
+   expect(created).toBe(true);directories++;
+   expect(req.postDataJSON()).toEqual({expectedMemberId:memberId,expectedRevision:credentialRevision});
+   return json({...scope,connectionId,expectedRevision:credentialRevision,result:{status:"partial",checkedAt:new Date().toISOString(),models:[
+    {model,rate:{currency,inputText:1500000,outputText:6000000}},{model:"unpriced-fixture"}]}});
+  }
   if(openAI&&url.pathname.endsWith("/platform-channels"))return json({organizationId,canWrite:true,textTestAvailable:true,organizations:["outside-scope"],
    openAIResponsesOrganizations:["outside-scope"],channels:[{connection,revision:"mini-price-head",verifiedTextModels:linked?[model]:[],
     publication:{connectionId,priceId:"fixed-price",organizations:["fixed-tenant"]},
@@ -46,13 +64,21 @@ for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"Ope
    bailianEnterpriseOrganizations:enterprise?[tenant]:[],channels:[{...row,...enterprise?{bailianEnterpriseText:true}:{},
     ...linked?{revision:"head-"+changes.length,publication:publication(),verifiedTextModels:[model]}:{}}]});
   if(url.pathname.endsWith("/platform-channels/"+connectionId+"/publish")){
+   if(preset&&!enrolled){
+    expect(req.postDataJSON()).toEqual({expectedMemberId:memberId,expectedRevision:"NONE",expectedConnectionRevision:credentialRevision,
+     modelAction:"register",capabilityProfile:"platform-text-preset-v1",registeredText:true,channel:{connectionId,priceId:"",organizations:[]},
+     textModel:{model,priceId:"",organizations:[]}});
+    enrolled=true;
+    return json({organizationId,actorId,requestKey:req.headers()["idempotency-key"],registeredText:true,credentialRevision,revision:modelVersion,
+     result:{connectionId,priceId:"",organizations:[],textModels:[{model,version:modelVersion,publicationVersion:modelVersion,priceId:"",organizations:[]}]}});
+   }
    expect(linked).toBe(true);
    const organizations=changes.length?[]:[tenant];
    expect(req.postDataJSON()).toEqual({expectedMemberId:memberId,expectedRevision:"head-"+changes.length,expectedConnectionRevision:credentialRevision,
-    channel:{connectionId,priceId:"",organizations:[]},textModel:{model,priceId,organizations},...openAI?{registeredText:true}:{}});
+    channel:{connectionId,priceId:"",organizations:[]},textModel:{model,priceId,organizations},...registered?{registeredText:true}:{}});
    changes.push(organizations);
    return json({organizationId,actorId,requestKey:req.headers()["idempotency-key"],revision:"head-"+changes.length,result:publication(),
-    ...openAI?{registeredText:true,credentialRevision}:{}});
+    ...registered?{registeredText:true,credentialRevision}:{}});
   }
   if(url.pathname.endsWith("/platform-prices")){
    if(!linked&&reads.length<2)return json({status:"UNCONFIGURED",revision:null,preview:null});
@@ -60,15 +86,16 @@ for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"Ope
    const draft={inputText:1500000,outputText:6000000,currency:"CNY",verifiedAt,effectiveUntil:"2099-01-01T00:00:00Z"};
    const fx=openAI?[{currency,version:"fx-v1",rateDate:"2026-12-19",cnyMicrosPerCurrencyUnit:7000000,verifiedAt,
     effectiveFrom:verifiedAt,effectiveUntil:draft.effectiveUntil,sourceUrl:"https://example.invalid/fx"}]:[];
-   const price={platformConnectionId:connectionId,region:connection.region,serviceType:"standard-sync",id:priceId,version:priceVersion,provider:openAI?"openai":"qwen",
-    channel:connection.channel,model,currency,usageVersion:openAI?"openai-text-v1":"reference-text-totals-v1",sourceUrl:openAI?"https://developers.openai.com/api/docs/pricing.md":"https://help.aliyun.com/",
+   const price={platformConnectionId:connectionId,region:connection.region,serviceType:"standard-sync",id:priceId,version:priceVersion,provider:preset?"moonshot":openAI?"openai":"qwen",
+    channel:connection.channel,model,currency,usageVersion:openAI?"openai-text-v1":"reference-text-totals-v1",sourceUrl:preset?"https://example.invalid/rates":openAI?"https://developers.openai.com/api/docs/pricing.md":"https://help.aliyun.com/",
     verifiedAt,effectiveFrom:verifiedAt,effectiveUntil:draft.effectiveUntil,
     rates:{inputText:draft.inputText,outputText:draft.outputText,cachedInputText:openAI?75000:0,inputImage:0,outputImage:0,cachedInputImage:0}};
    return json({status:"READY",preview:null,revision:{id:"r2",scope:{organizationId:"platform-ai-models",capability:"ai.models.official-prices"},
     parent:"r1",schemaVersion:1,digest:"document",actorId,publishedAt:verifiedAt,key:"key",
     payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices:linked?[price]:[],fx,
      automatic:[{...target,maxInput:16384,sourceDigest:"a".repeat(64),...linked?{priceId,priceVersion}:{draft},
-      ...openAI?{openAIProtocol:"platform-openai-responses-text-v1",modelVersion:"linked-model-v1"}:{}}]}}}});
+      ...preset?{presetProtocol:"platform-text-preset-v1",modelVersion:"linked-model-v1"}:
+       openAI?{openAIProtocol:"platform-openai-responses-text-v1",modelVersion:"linked-model-v1"}:{}}]}}}});
   }
   if(url.pathname.endsWith("/platform-channels/"+connectionId+"/text-test")){
    expect(req.headers()["x-expected-member-id"]).toBe(memberId);
@@ -78,7 +105,7 @@ for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"Ope
     expect(key).toBe(quotes.at(-1));
     if(enterprise){
      linked=true;
-     if(openAI)return route.abort("failed");
+     if(registered)return route.abort("failed");
      return json({...scope,requestKey:key,result:{...target,status:"verified",response:"OK",currency:"CNY",enterprisePrice:"automatic",
       usage:{input:17,output:2,total:19},costMicros:80,latencyMs:80}});
     }
@@ -104,7 +131,21 @@ for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"Ope
   await page.goto(path+(account?"?section=providers&providerStep=detail&providerChannel="+connectionId:""));
   if(openAI)await page.getByRole("button",{name:new RegExp(model)}).click();
  }
- await navigate(true);
+ if(preset){
+  await page.goto(path+"?section=providers");
+  await page.getByRole("button",{name:"添加平台渠道"}).click();
+  await page.getByRole("button",{name:/月之暗面/}).click();
+  await page.getByLabel("服务密钥").fill("synthetic-only");
+  expect(directories).toBe(0);
+  await page.getByRole("button",{name:"保存并查看渠道"}).click();
+  const picker=page.getByRole("dialog",{name:"添加文本型号"});
+  await expect(picker.getByText(/CNY.*1\.5.*输出 6/)).toBeVisible();
+  await expect(picker.getByText(/暂无公开参考价/)).toBeVisible();
+  await picker.getByRole("button",{name:"选择型号 "+model}).click();
+  await picker.getByRole("button",{name:"添加型号",exact:true}).click();
+  await picker.getByRole("button",{name:"完成"}).click();
+  expect(directories).toBe(1);
+ }else await navigate(true);
  const testButton=page.getByRole("button",{name:"测试模型",exact:true});
  await expect(testButton).toBeEnabled();
  expect(quotes).toEqual([]);expect(writes).toEqual([]);
@@ -118,14 +159,14 @@ for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"Ope
  await expect(recover).toBeVisible();
  await recover.click();
  await expect(page.getByText(/测试成功.*OK/)).toBeVisible();
- await expect(page.getByText(openAI?/缓存输入.*0\.075/:/参考价草稿.*输入 1\.5.*输出 6/)).toBeVisible();
+ await expect(page.getByText(preset?/自动跟随官方参考价/:openAI?/缓存输入.*0\.075/:/参考价草稿.*输入 1\.5.*输出 6/)).toBeVisible();
  await expect(page.getByRole("button",{name:"选择开放企业"})).toHaveCount(0);
  expect(quotes).toEqual(writes);expect(reads).toEqual([writes[0],writes[0]]);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
  await page.screenshot({path:info.outputPath("platform-test-"+width+".png"),animations:"disabled"});
  enterprise=true;
  await navigate(true);
- if(!openAI){
+ if(!registered){
   await expect(page.getByRole("button",{name:"设置开放企业"})).toHaveCount(0);
   await testButton.click();
   await expect(page.getByText(/测试成功.*OK/)).toBeVisible();
@@ -146,7 +187,8 @@ for(const openAI of [false,true])for(const width of [1440,390])test((openAI?"Ope
  await selected.uncheck();
  await save.click();
  await expect(grant).toBeEnabled();
- expect(changes).toEqual([[tenant],[]]);expect(writes).toHaveLength(openAI?1:2);expect(quotes).toEqual(writes);
+ expect(changes).toEqual([[tenant],[]]);expect(writes).toHaveLength(registered?1:2);expect(quotes).toEqual(writes);
+ expect(directories).toBe(preset?1:0);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
  await page.screenshot({path:info.outputPath("platform-enterprise-"+width+".png"),animations:"disabled"});
 });

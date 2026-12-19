@@ -8,7 +8,7 @@ import {openAIQueryModel,isPlatformTextSetupTemplate,providerResult,type Managed
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {routeFact} from "@/lib/contracts/model-route-pricing";
 import {platformTextModelId} from "@/lib/contracts/platform-model-channels";
-import {ProviderDirectoryDialog,ProviderDirectoryPicker,useDirectoryRequest,type EnrolledModel} from "./provider-directory";
+import {PlatformTextDirectoryPicker,ProviderDirectoryDialog,ProviderDirectoryPicker,useDirectoryRequest,type EnrolledModel} from "./provider-directory";
 import {BailianDirectoryPicker} from "./bailian-directory-picker";
 import styles from "./model-route-pricing.module.css";
 import workspace from "./provider-model-workspace.module.css";
@@ -172,11 +172,14 @@ function ProviderSession({scope,member,connection,platform,operations,registered
 
 export type RegistrationOutcome={revision:string}|{failure:string};
 
-export function DraftRegistration({connection,revision:publicationRevision,existing,disabled,register,refresh,close,availableModel,dynamic=false,initialModel="",reservedModel,directory,bailianDraft=false,bailianDirectory,consumeDirectoryRequest}:{
+export const grsaiTextNotice="GRSai 文本型号仅可登记。尚未核实人民币费率和固定上游服务商，暂时不能测试或向企业开放。";
+
+export function DraftRegistration({connection,revision:publicationRevision,existing,disabled,register,refresh,close,availableModel,dynamic=false,initialModel="",reservedModel,directory,bailianDraft=false,bailianDirectory,textDirectory,consumeDirectoryRequest}:{
  connection:ManagedConnection;revision:string;existing:string[];disabled:boolean;availableModel?:string;
  register:(model:string,revision:string)=>Promise<RegistrationOutcome>;refresh:(added?:string)=>Promise<void>;close:()=>void;
  dynamic?:boolean;initialModel?:string;reservedModel?:string;bailianDraft?:boolean;
  directory?:Pick<Props,"scope"|"member"|"operations"|"registered">;
+ textDirectory?:{scope:ModelRouteScope;member:string;registered:EnrolledModel[]};
  bailianDirectory?:Pick<Props,"scope"|"member">;consumeDirectoryRequest?:()=>void;
 }){
  const fixed=dynamic?undefined:availableModel??fixedProviderModel(connection.registration?.template);
@@ -221,17 +224,23 @@ export function DraftRegistration({connection,revision:publicationRevision,exist
  }
  return <div className={styles.form}>
   <p>{connection.registration?.name} · 还可添加 {remaining} 个型号</p>
-  {dynamic&&directory&&!rows.length&&<ProviderTools {...directory} connection={connection} platform localRegistration mode="picker"
+  {textDirectory&&!rows.length&&<PlatformTextDirectoryPicker {...textDirectory} paged={bailianDraft} openAI={connection.registration?.template==="openai-mini-v1"}
+   connectionId={connection.connectionId} revision={connection.revision} selected={selected}
+   onDirectoryChange={onDirectoryChange} consumeDirectoryRequest={consumeDirectoryRequest}
+   disabled={disabled||busy} onChooseModel={selected.size<remaining?chooseFromDirectory:undefined}/>}
+  {!textDirectory&&dynamic&&directory&&!rows.length&&<ProviderTools {...directory} connection={connection} platform localRegistration mode="picker"
    disabled={disabled||busy} selected={selected} onDirectoryChange={onDirectoryChange} consumeDirectoryRequest={consumeDirectoryRequest}
    onChooseModel={selected.size<remaining?chooseFromDirectory:undefined}/>}
-  {bailianDraft&&bailianDirectory&&!rows.length&&<BailianDirectoryPicker {...bailianDirectory}
+  {!textDirectory&&bailianDraft&&bailianDirectory&&!rows.length&&<BailianDirectoryPicker {...bailianDirectory}
    connectionId={connection.connectionId} revision={connection.revision} existing={existing} selected={selected} onDirectoryChange={onDirectoryChange} consumeDirectoryRequest={consumeDirectoryRequest}
    disabled={disabled||busy} onChooseModel={selected.size<remaining?chooseFromDirectory:undefined}/>}
   {fixed?<p>型号 {fixed}</p>:!!selection.length&&!rows.length&&<ul className={styles.directory} aria-label="已选择的型号">
    {selection.map(name=><li key={name}>{name} <Button type="button" size="sm" variant="ghost"
     disabled={busy||loading||disabled} aria-label={"移除型号 "+name} onClick={()=>setSelection(current=>current.filter(id=>id!==name))}>移除</Button></li>)}
   </ul>}
-  <p>{bailianDraft?(bailianDirectory?"从目录选择型号。添加只保存草稿，不会调用或启用型号。":"当前账号尚未开放百炼目录，暂时无法添加型号。"):
+  <p>{textDirectory&&connection.registration?.template==="platform-grsai-text-setup-v1"?grsaiTextNotice:
+   textDirectory?"添加后点击「测试模型」。测试通过并关联有效参考价后，可设置开放企业。":
+   bailianDraft?(bailianDirectory?"从目录选择型号。添加只保存草稿，不会调用或启用型号。":"当前账号尚未开放百炼目录，暂时无法添加型号。"):
    availableModel?"使用当前 OpenAI 账号。添加只保存型号，不请求 OpenAI，也不会定价或向企业开放。":
    dynamic?"保存在当前账号，不请求供应商、不会产生费用。之后可以在型号详情补齐核验和参考价，再决定是否向企业开放。":"使用已接入的 Responses 文本服务。添加后不可直接使用，请先核对调用、用量和价格。"}</p>
   {!!rows.length&&<div className={styles.directory} role="status">{rows.map((row,i)=><p key={i}>{row}</p>)}</div>}

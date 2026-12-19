@@ -24,7 +24,7 @@ func (s *PlatformChannels) listBailianEnterprise(ctx context.Context, v *Platfor
 	conn := v.Connection.ConnectionID
 	org := s.BailianEnterpriseOrganization()
 	if org != "" {
-		v.BailianEnterpriseText = slices.Contains(s.TextTests.cfg.Accounts, TextTestAccount{conn, "bailian", v.Connection.Revision})
+		v.BailianEnterpriseText = v.TextProvider != nil || slices.Contains(s.TextTests.cfg.Accounts, TextTestAccount{conn, "bailian", v.Connection.Revision})
 	}
 	pub, rev, err := s.read(ctx, conn)
 	if errors.Is(err, d.ErrNotFound) {
@@ -130,7 +130,15 @@ func (s *PlatformChannels) enterpriseTextDefinitions(org string, model d.Platfor
 				BillingMode: ai.ModelPlatformPoints, Currency: "USD", UsageMappingVersion: ai.ReferenceTextTotalsV1, RoutingPolicyVersion: src.RoutingPolicyVersion, PromptVersion: src.PromptVersion, OutputSchemaVersion: src.OutputSchemaVersion,
 				MaximumPromptTokens: src.MaximumPromptTokens, MaximumCompletionTokens: src.MaximumCompletionTokens, MaximumInputBytes: src.MaximumInputBytes, MaximumOutputBytes: src.MaximumOutputBytes, DeadlineBound: src.DeadlineBound}
 			manufacturer := "qwen"
-			if t.enterpriseOpenAI {
+			if t.preset {
+				desc, ok := providerpreset.PlatformTextProfile(t.meta.Channel)
+				if !ok || t.meta.Provider != desc.BillingService || t.meta.BaseURL != desc.BaseURL() || t.meta.Region != desc.Region {
+					return r, nil
+				}
+				manufacturer = desc.BillingService
+				p.AdapterKind, p.AdapterPolicyVersion = desc.Protocol, providerpreset.PresetTextPolicy
+				p.PlatformTextLimits = ai.TextPurposeSpendLimits{MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints}
+			} else if t.enterpriseOpenAI {
 				manufacturer = "openai"
 				p.AdapterKind, p.AdapterPolicyVersion, p.UsageMappingVersion = string(governed.AdapterOpenAIResponses), ai.PlatformOpenAITextPolicy, "openai-text-v1"
 				p.PlatformTextLimits = ai.TextPurposeSpendLimits{MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints}
@@ -173,6 +181,10 @@ func bindBailianCost(p *ai.ModelProfile, rows []d.PublishedFXRate, now time.Time
 	}
 	p.InputMicrosPerMillion = ceil(p.OfficialTariff.Rates.InputText)
 	p.OutputMicrosPerMillion = ceil(p.OfficialTariff.Rates.OutputText)
+	if p.AdapterPolicyVersion == ai.PlatformPresetTextPolicy {
+		p.CostPricingVersion = ai.ScopedCommandID("cost-", "preset-usd-budget-v1", p.ConnectionID, p.OfficialTariff.PriceVersion, fx.Version)
+		return p.PlatformPresetText()
+	}
 	p.CostPricingVersion = ai.ScopedCommandID("cost-", "bailian-usd-budget-v1", p.ConnectionID, p.OfficialTariff.PriceVersion, fx.Version)
 	return p.PlatformBailianText()
 }

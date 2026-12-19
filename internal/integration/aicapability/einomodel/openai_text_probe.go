@@ -15,6 +15,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
 
 const (
@@ -24,6 +25,7 @@ const (
 )
 
 type OpenAITextProbeWire struct {
+	preset          string
 	responseModel   string
 	body            []byte
 	model           string
@@ -189,16 +191,34 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 	if w.bailianEndpoint != "" {
 		endpoint = w.bailianEndpoint
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+path, bytes.NewReader(w.body))
+	url := endpoint + path
+	var preset providerpreset.Profile
+	if w.preset != "" {
+		var ok bool
+		preset, ok = providerpreset.PlatformTextProfile(w.preset)
+		if !ok || !test || !validPresetAdapter(AdapterKind(preset.Protocol), preset.BillingService, w.model) {
+			return OpenAITextProbeObservation{}
+		}
+		url = presetEndpoint(preset, w.model)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(w.body))
 	if err != nil {
 		return OpenAITextProbeObservation{}
 	}
 	req.GetBody = nil
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
+	switch AdapterKind(preset.Protocol) {
+	case AdapterClaudeNative:
+		req.Header.Set("X-Api-Key", key)
+		req.Header.Set("Anthropic-Version", "2023-06-01")
+	case AdapterGoogleGenerateContent:
+		req.Header.Set("X-Goog-Api-Key", key)
+	default:
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	req.Header.Set("X-Client-Request-Id", id)
-	if w.plain && w.bailianEndpoint == "" && !validRegisteredPlainPath(req, req.URL.Host) {
+	if w.plain && w.preset == "" && w.bailianEndpoint == "" && !validRegisteredPlainPath(req, req.URL.Host) {
 		return OpenAITextProbeObservation{}
 	}
 	if ctx.Err() != nil || !gate(ctx) || ctx.Err() != nil {
@@ -261,6 +281,9 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 	}
 	var u ObservedUsage
 	var valid bool
+	if w.preset != "" {
+		return observePresetTest(w, raw, out)
+	}
 	if test {
 		return observePlatformTest(w, raw, out)
 	} else if w.fixedVersion == aicapability.OpenAIFixedMiniDiagnosticVersion {

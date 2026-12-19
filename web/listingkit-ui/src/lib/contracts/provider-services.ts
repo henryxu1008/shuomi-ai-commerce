@@ -39,6 +39,6 @@ const services:Record<Template,ProviderServices|undefined>={
   types:["文本生成","看图理解","图片生成","视频生成","语音转文字","语音合成","向量检索"]},
 };
 
-export function documentedProviderServices(template?:Template){
- return template?services[template]:undefined;
+export function documentedProviderServices(template?:string){
+ return template&&Object.hasOwn(services,template)?services[template as Template]:undefined;
 }

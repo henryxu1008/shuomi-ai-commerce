@@ -80,6 +80,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
   canComplete?<Button type="button" disabled={busy||!canUse} onClick={()=>onCompleteRegistration?.(selection!.name)}>补全型号设置</Button>:
   canSetPrice?<Button type="button" disabled={busy||!canUse} onClick={()=>onConfigure?.(selection!.name)}>设置参考价</Button>:
   bailianDrafts?.unavailable?"暂时无法读取型号，请刷新后再试。":
+  selection&&textTests&&current.template==="platform-grsai-text-setup-v1"?"当前仅可查看和登记文本型号。":
   selection&&textTests?"在型号详情测试文字回复。测试不会向企业开放。":
   selection?.bailianDraft?"已保存型号草稿；当前没有可执行的连接测试。":
   !selection?addHint??"当前账号不能添加型号；请核对渠道权限。":

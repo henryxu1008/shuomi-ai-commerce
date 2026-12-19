@@ -1076,8 +1076,8 @@ it("does not advertise ordinary chat or request its settings in a planning-only 
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/registered-chat"))).toBe(false);
 });
 
-it.each(["Mini","Bailian"])("chooses the platform %s once for ordinary Chat and planning through the purpose owner",async provider=>{
- const model="qwen-future-47",channel="platform-bailian-text-setup-v1";
+it.each(["Mini","Bailian","Moonshot"])("chooses the platform %s once for ordinary Chat and planning through the purpose owner",async provider=>{
+ const model=provider==="Moonshot"?"catalog-text-2":"qwen-future-47",channel=provider==="Moonshot"?"moonshot-cn-chat-v1":"platform-bailian-text-setup-v1";
  const chatOption=provider==="Mini"?sharedMini:{...sharedMini,model,channel,channelName:undefined,
   price:{...sharedMini.price,model,channel,currency:"CNY",cnyMicrosPerCurrencyUnit:1000000,usageVersion:"reference-text-totals-v1"}};
  const client=prepare(),user=userEvent.setup(),writes:unknown[]=[];
@@ -1098,7 +1098,7 @@ it.each(["Mini","Bailian"])("chooses the platform %s once for ordinary Chat and 
  const chat=within(await screen.findByRole("region",{name:/普通聊天与任务规划/}));
  await user.click(chat.getByRole("button",{name:/设置Chat/}));
  const dialog=within(screen.getByRole("dialog"));
- const mini=await dialog.findByRole("radio",{name:provider==="Mini"?/渠道甲.*从企业的硕米点数扣除.*普通聊天/:/百炼.*从企业的硕米点数扣除.*普通聊天/});
+ const mini=await dialog.findByRole("radio",{name:new RegExp((provider==="Mini"?"渠道甲":provider==="Moonshot"?"月之暗面":"百炼")+".*从企业的硕米点数扣除.*普通聊天")});
  expect(dialog.getByRole("radio",{name:/渠道乙.*仅任务规划/})).toBeEnabled();
  await user.click(mini);
  expect(dialog.getByText(/普通聊天和任务规划.*共用/)).toBeVisible();
@@ -1205,7 +1205,7 @@ it.each([
  render(<QueryClientProvider client={client}><PlatformProviderWizard onSaved={saved}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
  await user.click(screen.getByRole("button",{name:new RegExp(name)}));
- expect(screen.getByText(/这里只保存密钥/)).toBeVisible();
+ expect(screen.getByText(/自动读取型号和公开参考价/)).toBeVisible();
  expect(screen.getByText("查看渠道")).toBeVisible();
  expect(screen.queryByText("配置用途")).toBeNull();
  const key=screen.getByLabelText("服务密钥");
@@ -1249,6 +1249,89 @@ it.each([
  expect(await screen.findByText(storageMessage)).toBeVisible();
  expect(screen.getByRole("heading",{level:2,name})).toBeVisible();
  expect(fetch.mock.calls.filter(([,call])=>call?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
+it.each(["saved","drift","recovered","full"])("auto-loads a catalog only for this matching fresh Key save (%s)",async mode=>{
+ const client=prepare(),user=userEvent.setup(),saved=vi.fn(async()=>{});
+ const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d2";
+ const template="platform-grsai-text-setup-v1",model="catalog/Text-2",name="GRSai 文本";
+ const registration={template,organizationId,connectionId,name,revision:"1"};
+ const connection={organizationId,connectionId,channel:template,provider:"grsai",region:"global",account:"default",revision:"1",
+  enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
+ const row={connection,revision:"NONE",services:{text:"organizations"},textProvider:{currency:"USD",maxCostMicros:10000},
+  registeredText:{revision:"NONE",models:[] as unknown[],enterpriseOrganizations:[]}};
+ const context={organizationId:scope.organizationId,actorId:scope.userId};
+ let submitted=false,key="";
+ const directory=vi.fn((revision:string)=>Response.json({...context,memberId:"member",connectionId,expectedRevision:revision,
+  result:revision==="1"?{status:"partial",public:true,models:[{model,rate:{currency:"USD",inputText:750000,outputText:4500000}},{model:"other"}],checkedAt:new Date().toISOString()}:
+   mode==="full"?{status:"listed",models:[{model:"NewCandidate"}],checkedAt:new Date().toISOString()}:
+    {status:"permission-denied",models:[],checkedAt:new Date().toISOString()}}));
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  const requestKey=new Headers(init.headers).get("Idempotency-Key");
+  if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",revision:null,preview:null});
+  if(url.endsWith("/text-directory"))return directory(JSON.parse(String(init.body)).expectedRevision);
+  if(url.endsWith("/create")||url.includes("/create/receipts/")){
+   if(requestKey){key=requestKey;if(mode==="recovered")throw new Error("no response")}
+   submitted=true;
+   return Response.json({...context,requestKey:key,result:{registration,connection:{...connection,revision:"1"}}});
+  }
+  if(url.endsWith("/credentials")){
+   connection.revision="2";
+   if(mode==="full")Object.assign(row.registeredText,{revision:"v32",models:Array.from({length:32},(_,i)=>({
+    model:"registered-"+i,version:"v"+(i+1),publicationVersion:"v"+(i+1),priceId:"",organizations:[]}))});
+   return Response.json({...context,requestKey,result:{organizationId,actorId:scope.userId,requestKey,connectionId,action:"set-key",expectedRevision:"1",connection}});
+  }
+  if(url.endsWith("/publish")){
+   const item={model,version:"v1",publicationVersion:"v1",priceId:"",organizations:[]};
+   Object.assign(row.registeredText,{models:[item],revision:"v1"});
+   return Response.json({...context,requestKey,registeredText:true,credentialRevision:"1",revision:"v1",result:{connectionId,priceId:"",organizations:[],textModels:[item]}});
+  }
+  if(mode==="drift"&&submitted)connection.revision="2";
+  return Response.json({organizationId:scope.organizationId,canWrite:true,platformTextSetupTemplates:[template],textTestAvailable:true,
+   channels:submitted?[row]:[],organizations:[]});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><PlatformProviderWizard onSaved={saved}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
+ await user.click(screen.getByRole("button",{name:/GRSai 文本/}));
+ await user.type(screen.getByLabelText("服务密钥"),"isolated-key");
+ await user.click(screen.getByRole("button",{name:"保存并查看渠道"}));
+ if(mode==="recovered")await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
+ await waitFor(()=>expect(saved).toHaveBeenCalled());
+ await screen.findByRole("heading",{name});
+ if(mode==="drift"||mode==="recovered"){
+  expect(screen.queryByRole("dialog")).toBeNull();expect(directory).not.toHaveBeenCalled();client.clear();return;
+ }
+ const picker=within(await screen.findByRole("dialog",{name:"添加文本型号"}));
+ expect(picker.getByText(/人民币.*上游.*不能测试或向企业开放/)).toBeVisible();
+ expect(picker.queryByText(/添加后点击「测试模型」/)).toBeNull();
+ await user.click(await picker.findByRole("button",{name:"选择型号 "+model}));
+ expect(picker.getByText(/公开目录/)).toBeVisible();
+ expect(picker.getByText(/USD.*0\.75.*4\.5/)).toBeVisible();
+ expect(picker.getByText(/暂无公开参考价/)).toBeVisible();
+ expect(directory.mock.calls).toEqual([["1"]]);
+ expect(fetch.mock.calls.filter(([url])=>url.endsWith("/text-directory")).map(([,init])=>JSON.parse(String(init?.body)))).toEqual([{expectedMemberId:"member",expectedRevision:"1"}]);
+ await user.click(picker.getByRole("button",{name:"添加型号"}));
+ await user.click(await picker.findByRole("button",{name:"完成"}));
+ const publish=fetch.mock.calls.find(([url])=>url.endsWith("/publish"));
+ expect(JSON.parse(String(publish?.[1]?.body))).toMatchObject({modelAction:"register",registeredText:true,capabilityProfile:"platform-text-preset-v1",
+  expectedConnectionRevision:"1",textModel:{model,priceId:"",organizations:[]}});
+ const test=screen.getByRole("button",{name:"测试模型"});
+ expect(test).toBeDisabled();
+ expect(test).toHaveAccessibleDescription(/人民币.*上游.*不能测试或向企业开放/);
+ await user.click(screen.getByRole("button",{name:"管理账号"}));
+ await user.click(screen.getByRole("button",{name:"更换服务密钥"}));
+ await user.type(screen.getByLabelText("服务密钥"),"new-isolated-key");
+ await user.click(screen.getByRole("button",{name:"保存"}));
+ const second=within(await screen.findByRole("dialog",{name:mode==="full"?"型号与参考价":"添加文本型号"}));
+ if(mode==="full"){
+  await second.findByText("NewCandidate");
+  expect(second.queryByRole("button",{name:/添加型号|选择型号/})).toBeNull();
+ }else await second.findByText(/无权读取/);
+ expect(second.queryByText(/USD.*0\.75/)).toBeNull();
+ expect(directory.mock.calls).toEqual([["1"],["2"]]);
+ expect(fetch.mock.calls.some(([url])=>url.includes("/text-test"))).toBe(false);
  client.clear();
 });
 
@@ -1299,12 +1382,12 @@ it("keeps the full platform provider wizard available alongside storage-only set
  render(<QueryClientProvider client={client}><PlatformProviderWizard onSaved={vi.fn(async()=>{})}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
  for(const name of ["GRSai 文本","阿里云百炼"]){
-  await user.click(screen.getByRole("button",{name:new RegExp("^"+name+" (?!· 只保存密钥)")}));
-  expect(screen.queryByText(/这里只保存密钥/)).toBeNull();
+  await user.click(screen.getByRole("button",{name:new RegExp("^"+name+" (?!· 平台账号)")}));
+  expect(screen.queryByText(/自动读取型号和公开参考价/)).toBeNull();
   expect(screen.getByLabelText("渠道名称")).toHaveValue(name);
   await user.click(screen.getByRole("button",{name:"重新选择提供方"}));
-  await user.click(screen.getByRole("button",{name:new RegExp("^"+name+" · 只保存密钥")}));
-  expect(screen.getByText(/这里只保存密钥/)).toBeVisible();
+  await user.click(screen.getByRole("button",{name:new RegExp("^"+name+" · 平台账号")}));
+  expect(screen.getByText(/自动读取型号和公开参考价/)).toBeVisible();
   expect(screen.getByLabelText("渠道名称")).toHaveValue(name);
   await user.click(screen.getByRole("button",{name:"重新选择提供方"}));
  }

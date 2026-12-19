@@ -1,4 +1,5 @@
 import {z} from "zod";
+import {documentedProviderServices} from "./provider-services";
 import {aiPointUnit} from "./ai-points";
 export const routeFact=z.string().min(1).max(128).regex(/^[^\s\x00-\x1f\x7f]+$/);
 export const automaticFXStatus=z.strictObject({state:z.string().max(64),checkedAt:z.iso.datetime({offset:true}),stopRequested:z.boolean()});
@@ -7,7 +8,9 @@ const modelCategory=z.enum(["text","image-generation","multimodal"]);
 const nonnegative=z.number().int().min(0).max(1e12);
 const positive=nonnegative.refine(v=>v>0);
 export const officialRates=z.strictObject({inputText:nonnegative,cachedInputText:nonnegative,inputImage:nonnegative,cachedInputImage:nonnegative,outputText:nonnegative,outputImage:nonnegative,outputImagePerItem:nonnegative.optional()});
-export const publishedModelManufacturers=["openai","google","qwen","deepseek","anthropic","grsai","bailian"] as const;
+export const publishedModelManufacturers=["openai","google","qwen","deepseek","anthropic","grsai","bailian",
+ "volcengine","moonshot","zhipu","minimax","siliconflow","openrouter"] as const;
+export const presetTextProtocol="platform-text-preset-v1";
 const officialPrice=z.strictObject({wireModel:routeFact.optional(),unitVersion:aiPointUnit,priceVersion:routeFact,fxVersion:routeFact,currency:z.string().regex(/^[A-Z]{3}$/),cnyMicrosPerCurrencyUnit:positive,model:routeFact,channel:routeFact,usageVersion:routeFact,rates:officialRates});
 export const modelReference=z.strictObject({id:routeFact.max(64),version:routeFact});
 const sharedSelection=z.strictObject({schemaVersion:z.literal(1),unitVersion:aiPointUnit,defaultChannel:routeFact,text:modelReference,image:modelReference,multimodal:modelReference});
@@ -27,8 +30,10 @@ const automaticPrice=z.strictObject({
  sourceDigest:z.string().regex(/^[0-9a-f]{64}$/),maxInput:z.number().int().positive().max(1_000_000_000),
  priceId:routeFact.max(64).optional(),priceVersion:routeFact.optional(),
  openAIProtocol:z.literal("platform-openai-responses-text-v1").optional(),openAISnapshot:routeFact.max(128).optional(),
+ presetProtocol:z.literal(presetTextProtocol).optional(),
  draft:z.strictObject({inputText:positive,outputText:positive,currency:z.enum(["USD","CNY"]),verifiedAt:date,effectiveUntil:date}).optional(),
-}).refine(x=>(!x.openAISnapshot||!!x.openAIProtocol)&&(x.draft?!x.priceId&&!x.priceVersion&&!x.openAIProtocol:!!x.priceId&&!!x.priceVersion));
+}).refine(x=>(!x.openAISnapshot||!!x.openAIProtocol)&&!(x.openAIProtocol&&x.presetProtocol)&&
+ (x.draft?!x.priceId&&!x.priceVersion&&!x.openAIProtocol&&!x.presetProtocol:!!x.priceId&&!!x.priceVersion));
 const priceSnapshot=z.strictObject({schemaVersion:z.literal(1),unitVersion:aiPointUnit,prices:z.array(publishedPrice).max(32),fx:z.array(publishedFX).max(8),
  automatic:z.array(automaticPrice).max(128).refine(rows=>new Set(rows.map(row=>JSON.stringify([row.connectionId,row.model]))).size===rows.length).optional()});
 const partialSelection=sharedSelection.extend({schemaVersion:z.literal(2),text:modelReference.optional(),defaultChannel:routeFact.optional(),image:modelReference.optional(),multimodal:modelReference.optional(),textChannelName:z.string().max(512).optional(),textModel:routeFact.optional()});
@@ -80,7 +85,7 @@ const channelLabels=new Map([
  ["bailian-product-vision","阿里云百炼多图判断"],
 ]);
 export function modelChannelLabel(channel:string,name?:string):string{
- return name||channelLabels.get(channel)||"渠道名称未设置";
+ return name||channelLabels.get(channel)||documentedProviderServices(channel)?.name||"渠道名称未设置";
 }
 export function formatCurrencyMicros(value:number):string{const n=BigInt(value),tail=(n%BigInt(1000000)).toString().padStart(6,"0").replace(/0+$/g,"");return (n/BigInt(1000000)).toString()+(tail?"."+tail:"")}
 export function parseCurrencyMicros(value:string):number{if(!/^(0|[1-9]\d*)(\.\d{1,6})?$/.test(value))throw new Error("INVALID");const [a,b=""]=value.split("."),n=BigInt(a)*BigInt(1000000)+BigInt(b.padEnd(6,"0"));if(n>BigInt("1000000000000"))throw new Error("INVALID");return Number(n)}

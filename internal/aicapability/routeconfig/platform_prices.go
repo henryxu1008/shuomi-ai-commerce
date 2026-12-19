@@ -74,6 +74,9 @@ func officialPriceHost(raw, provider string) bool {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(raw) > 2048 {
 		return false
 	}
+	if raw == providerpreset.OfficialTextPriceURL(provider) {
+		return true
+	}
 	h := strings.ToLower(u.Hostname())
 	switch provider {
 	case "grsai":
@@ -148,6 +151,12 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 		} else if p.Channel == aicapability.BailianPlainChatVerificationPriceChannel {
 			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" || !aicapability.ValidRegisteredPlainChatModel(p.Model) ||
 				p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" || p.ServiceType != "ordinary-chat-verification" || p.Image != nil || p.UsageVersion != aicapability.ReferenceTextTotalsV1 {
+				return out, ErrInvalid
+			}
+		} else if profile, preset := providerpreset.PlatformTextProfile(p.Channel); preset {
+			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != profile.BillingService || !aicapability.ValidRegisteredPlatformTextModel(p.Model) || p.Region != profile.Region || p.Currency != profile.Currency ||
+				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != aicapability.ReferenceTextTotalsV1 || p.SourceURL != providerpreset.OfficialTextPriceURL(p.Provider) ||
+				p.Rates != (aicapability.OfficialModelRates{InputText: p.Rates.InputText, OutputText: p.Rates.OutputText}) || p.Rates.InputText <= 0 || p.Rates.OutputText <= 0 {
 				return out, ErrInvalid
 			}
 		} else if p.Channel == providerpreset.PlatformBailianTextSetup {
@@ -408,13 +417,15 @@ func (s *PlatformPricesService) publish(ctx context.Context, actor, key string, 
 		// other prices or FX, but must not create, remove or edit their evidence.
 		if old != nil {
 			for _, v := range old.Prices {
-				if (v.Channel == providerpreset.PlatformBailianTextSetup || slices.ContainsFunc(old.Automatic, func(a AutomaticTextPrice) bool { return a.OpenAIProtocol != "" && a.matches(v) })) && !slices.Contains(snapshot.Prices, v) {
+				if (v.Channel == providerpreset.PlatformBailianTextSetup || slices.ContainsFunc(old.Automatic, func(a AutomaticTextPrice) bool {
+					return (a.OpenAIProtocol != "" || a.PresetProtocol != "") && a.matches(v)
+				})) && !slices.Contains(snapshot.Prices, v) {
 					return Payload{}, ErrNeedsConfiguration
 				}
 			}
 		}
 		for _, price := range snapshot.Prices {
-			if price.Channel == providerpreset.PlatformBailianTextSetup {
+			if _, preset := providerpreset.PlatformTextProfile(price.Channel); preset || price.Channel == providerpreset.PlatformBailianTextSetup {
 				if old == nil || !slices.Contains(old.Prices, price) || !slices.ContainsFunc(snapshot.Automatic, func(a AutomaticTextPrice) bool { return a.matches(price) }) {
 					return Payload{}, ErrNeedsConfiguration
 				}
