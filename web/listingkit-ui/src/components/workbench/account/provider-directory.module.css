@@ -1,0 +1,111 @@
+.dialog {
+ --account-dialog-width: 720px;
+ overscroll-behavior: contain;
+ color: var(--foreground);
+ font-size: 14px;
+ line-height: 1.5;
+ overflow-wrap: anywhere;
+}
+.dialog > header { margin-block-end:16px; }
+.dialog.dialog > header button { width:40px; min-height:40px; flex:none; padding:0; font-size:21px; }
+.services,.account,.picker { min-width:0; display:grid; gap:12px; }
+.picker {
+ padding:12px;
+ border:1px solid var(--border);
+ border-radius:12px;
+}
+.picker p { margin:0; font-size:13px; line-height:1.5; color:var(--muted-foreground); }
+.picker p.error { color:var(--destructive); }
+.picker .rows { max-height:clamp(130px,30dvh,250px); overflow-y:auto; }
+.heading,.summary,.heading a,.summary button,.search,.state,.chips,.types,.empty {
+ display:flex;
+ align-items:center;
+ gap:7px;
+}
+.heading,.summary { justify-content:space-between; }
+.heading > div,.rows li > div { min-width:0; }
+.heading strong { display:block; overflow-wrap:anywhere; font-size:15px; font-weight:600; }
+.heading a,.summary button { font-weight:500; color:var(--primary); font-size:13px; flex:none; }
+.heading a { gap:3px; }
+.heading a:hover { text-decoration:underline; }
+.chips,.types,.summary { flex-wrap:wrap; }
+.chips { max-width: 570px; }
+.chips span,.state {
+ border-radius:6px;
+ background:var(--muted);
+ font-size:12px;
+ font-weight:500;
+ padding:3px 8px;
+}
+.account { border-top:1px solid var(--border); margin-block-start:20px; padding-block-start:18px; gap:10px; }
+.account p,.summary,.types { font-size:13px; color:var(--muted-foreground); }
+.account p { margin:0; }
+.account p.error { color:var(--destructive); }
+.controls { display:grid; gap:10px; grid-template-columns:minmax(0,1fr) minmax(135px,30%); padding-top:4px; }
+.search,.controls select {
+ border:1px solid var(--input);
+ border-radius:8px;
+ background:var(--background);
+ font-size:14px;
+ min-height:38px;
+ min-width:0;
+ padding:0 11px;
+}
+.search input {
+ min-width:0;
+ flex:1;
+ width:100%;
+ line-height:1.5;
+ border:0;
+ background:none;
+ min-height:36px;
+ outline:none;
+}
+.search > svg { color:var(--muted-foreground); flex:none; }
+.search:focus-within,.rows:focus-visible,.controls select:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.summary button { padding:4px 7px; border-radius:6px; cursor:pointer; }
+.summary button:hover,.summary button[aria-pressed=true] { background:var(--accent); }
+.rows {
+ margin:0;
+ padding:0 13px;
+ list-style:none;
+ display:block;
+ max-height:clamp(168px,40dvh,392px);
+ overflow-y:auto;
+ overscroll-behavior:contain;
+ scrollbar-gutter:stable;
+ border:1px solid var(--border);
+ border-radius:10px;
+}
+.rows li {
+ display:grid;
+ grid-template-columns:minmax(0,1fr) auto;
+ gap:12px;
+ align-items:center;
+ padding-block:12px;
+}
+.rows li + li { border-top:1px solid var(--border); }
+.rows strong { font-size:14px; font-weight:550; overflow-wrap:anywhere; }
+.types { margin-block-start:3px; gap:5px; }
+.types span + span::before { content:"·"; padding-inline-end:5px; }
+.state { justify-self:end; color:var(--muted-foreground); max-width:170px; }
+.state[data-enrolled=true] { color:var(--foreground); }
+.state[data-ready=true] { background:var(--accent); color:var(--primary); gap:3px; }
+.empty { justify-content:center; min-height:112px; flex-wrap:wrap; color:var(--muted-foreground); }
+@media(prefers-reduced-motion:no-preference){.spin { animation:turn 1.5s linear infinite; }}
+@keyframes turn { to { transform:rotate(360deg); } }
+@media (max-width: 600px) {
+ .dialog.dialog { width:100%; max-width:100%; height:100dvh; max-height:100dvh; margin:0; border:none; border-radius:0; padding:0 16px 24px; }
+ .dialog > header { position:sticky; top:0; padding:12px 0; background:var(--card); z-index:1; border-bottom:1px solid var(--border); }
+ .controls { gap:8px; grid-template-columns:minmax(0,1fr) minmax(0,43%); }
+ .controls select { padding:0 6px; }
+ .picker .heading { flex-wrap:wrap; }
+ .search,.controls select,.summary button,.dialog button { min-height:40px; }
+ .search input { font-size:16px; }
+ .account { margin-block-start:16px; padding-block-start:14px; }
+ .chips { gap:5px; }
+ .rows { padding:0 10px; max-height:none; overflow:visible; }
+ .rows li { gap:6px; }
+ .state { max-width:98px; }
+ .dialog .heading button { flex:none; }
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
@@ -20,6 +21,12 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
+	TextTests                             *qualified.TextTestConfig    `json:"textTests,omitempty"`
+	FixedMiniPurposes                     *qualified.FixedMiniPurposes `json:"fixedMiniPurposes,omitempty"`
+	fixedMini                             *qualified.FixedMiniActivation
+	OfficialOpenAIModelDraftConnection    string                                           `json:"officialOpenAIModelDraftConnection,omitempty"`
+	PlatformTextSetupTemplates            []string                                         `json:"platformTextSetupTemplates,omitempty"`
+	PresetRegistrationScopes              []providerPresetRegistrationScope                `json:"presetRegistrationScopes,omitempty"`
 	EnterpriseBailianCatalogOrganization  string                                           `json:"enterpriseBailianCatalogOrganization,omitempty"`
 	StoreRouteChoiceApprovalTarget        *d.BailianStoreRouteChoiceApproval               `json:"storeRouteChoiceApprovalTarget,omitempty"`
 	PlatformMaintainerOrganization        string                                           `json:"platformMaintainerOrganization,omitempty"`
@@ -37,6 +44,58 @@ type ModelRoutePricingConfig struct {
 	PlatformTextEvidence                  []qualified.PlatformTextEvidence                 `json:"platformTextEvidence,omitempty"`
 	OwnedImageEvidence                    []qualified.OwnedImageEvidence                   `json:"ownedImageEvidence,omitempty"`
 	AutomaticFX                           *AutomaticFXConfig                               `json:"automaticFX,omitempty"`
+}
+
+// These opt-ins are deployment configuration only, not a credential catalog
+// and not model qualification. The platform sentinel retains its existing
+// maintainer organization/project permission checks in the application.
+type providerPresetRegistrationScope struct {
+	OrganizationID string `json:"organizationId"`
+	Template       string `json:"template"`
+}
+
+func (c *Config) providerPresetScopes() ([]credential.PresetRegistrationScope, error) {
+	if c.ModelRoutePricing == nil || len(c.ModelRoutePricing.PresetRegistrationScopes) == 0 {
+		return nil, nil
+	}
+	configured := c.ModelRoutePricing.PresetRegistrationScopes
+	if !c.channelManagementEnabled() || len(configured) > 128 {
+		return nil, errors.New("provider preset registration requires bounded scopes and the existing credential writer")
+	}
+	result := make([]credential.PresetRegistrationScope, 0, len(configured))
+	seen := make(map[credential.PresetRegistrationScope]struct{}, len(configured))
+	for _, entry := range configured {
+		scope := credential.PresetRegistrationScope{OrganizationID: entry.OrganizationID, Template: entry.Template}
+		if _, ok := providerpreset.Lookup(scope.Template); !ok || !credential.ValidID(scope.OrganizationID) ||
+			scope.OrganizationID == credential.PlatformOwner && c.ModelRoutePricing.PlatformMaintainerOrganization == "" {
+			return nil, errors.New("invalid provider preset registration scope")
+		}
+		if _, duplicate := seen[scope]; duplicate {
+			return nil, errors.New("duplicate provider preset registration scope")
+		}
+		seen[scope] = struct{}{}
+		result = append(result, scope)
+	}
+	return result, nil
+}
+
+func (c *Config) platformTextSetupScopes() ([]string, error) {
+	if c == nil || c.ModelRoutePricing == nil || len(c.ModelRoutePricing.PlatformTextSetupTemplates) == 0 {
+		return nil, nil
+	}
+	flags := c.ModelRoutePricing.PlatformTextSetupTemplates
+	if !c.channelManagementEnabled() || !credential.ValidID(c.ModelRoutePricing.PlatformMaintainerOrganization) ||
+		c.ModelRoutePricing.PlatformMaintainerOrganization == credential.PlatformOwner || !credential.ValidID(c.Identity.ProjectID) || len(flags) > 2 {
+		return nil, errors.New("platform text setup requires the existing platform maintainer and credential writer")
+	}
+	seen := map[string]bool{}
+	for _, template := range flags {
+		if !providerpreset.IsPlatformTextSetup(template) || seen[template] {
+			return nil, errors.New("invalid or duplicate platform text setup template")
+		}
+		seen[template] = true
+	}
+	return slices.Clone(flags), nil
 }
 
 // Omission leaves all automatic execution disabled.
@@ -80,6 +139,24 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	if m == nil {
 		return nil, nil
 	}
+	if tests := m.TextTests; tests != nil && (!tests.Valid() || !c.channelManagementEnabled() || tests.Operator.Organization != m.PlatformMaintainerOrganization || c.ProductAgent == nil || c.validateChannelSecretReader() != nil) {
+		return nil, errors.New("platform text tests require a valid rate card, account approval and managed credentials")
+	}
+	if target := m.FixedMiniPurposes; target != nil && (!target.Valid() || !c.channelManagementEnabled() || m.PlatformMaintainerOrganization == "" || c.ProductAgent == nil || !c.ProductAgent.Enabled || !c.ProductAgent.OwnedResearchSelection || c.ProductAgent.Currency != "USD" || !slices.Contains(c.ProductAgent.AllowedOrganizationIDs, target.OrganizationID)) {
+		return nil, errors.New("fixed Mini purposes require an admitted enterprise, USD budget and managed channel")
+	}
+	if id := m.OfficialOpenAIModelDraftConnection; id != "" &&
+		(!credential.IsRegisteredConnection(id) || !c.channelManagementEnabled() ||
+			!credential.ValidID(m.PlatformMaintainerOrganization) || m.PlatformMaintainerOrganization == credential.PlatformOwner ||
+			!credential.ValidID(c.Identity.ProjectID)) {
+		return nil, errors.New("platform model draft requires one official connection and an admitted platform maintainer")
+	}
+	if _, err := c.platformTextSetupScopes(); err != nil {
+		return nil, err
+	}
+	if _, err := c.providerPresetScopes(); err != nil {
+		return nil, err
+	}
 	if org := c.enterpriseBailianCatalogOwner(); org != "" && (!credential.ValidID(org) || org == credential.PlatformOwner || !c.channelManagementEnabled() || c.ProductAgent == nil || c.validateChannelSecretReader() != nil) {
 		return nil, errors.New("enterprise Bailian catalog requires one dedicated enterprise and existing bounded credential roles")
 	}
@@ -89,6 +166,9 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			w == nil || !w.Enabled || !slices.Contains(w.AllowedOrganizationIDs, target.OrganizationID) {
 			return nil, errors.New("StoreRoute purpose publication requires a managed platform and an admitted Workbench organization")
 		}
+	}
+	if c.hasFixedMini() && (c.ProductAgent == nil || !c.channelManagementEnabled() || c.validateChannelSecretReader() != nil) {
+		return nil, errors.New("fixed Mini requires platform credential management and the restricted reader")
 	}
 	if g := m.OpenAIPlatformTextProbe; g != nil && (!g.ValidForReceiptRead() || c.ProductAgent == nil ||
 		!c.channelManagementEnabled() || !credential.ValidID(m.PlatformMaintainerOrganization) ||

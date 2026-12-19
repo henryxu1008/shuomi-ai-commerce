@@ -1,0 +1,30 @@
+.surface:global(.console-frame):not(:global([data-sidebar-collapsed])) {
+ --model-rule:var(--border);
+ --radius:14px; --control-radius:9px; --console-sidebar-width:232px; --console-header-height:68px;
+}
+:global(.light) .surface:global(.console-frame):not(:global([data-sidebar-collapsed])) {
+ --background:#f3f6fa;
+ --foreground:#172b45;
+ --card:#fff;
+ --card-foreground:#172b45;
+ --muted:#eff3f7;
+ --muted-foreground:#576d84;
+ --border:#d8e3ee;
+ --input:#d8e3ee;
+ --sidebar:#fff;
+ --sidebar-border:#d8e3ee;
+ --primary:#087b6a;
+ --primary-action:#087b6a;
+ --primary-foreground:#fff;
+ --accent:#e2f3ee;
+ --accent-foreground:#086658;
+ --ring:#087b6a;
+ --model-rule:#e2eaf1;
+}
+.surface :global(.console-content) { background:var(--background); }
+.context { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted-foreground); }
+.context a:hover { text-decoration:underline; }
+.context strong { color:var(--foreground); font-weight:650; }
+@media(max-width:600px) {
+ .context :is(a,span,svg) { display:none; }
+}

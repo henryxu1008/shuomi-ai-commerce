@@ -66,7 +66,7 @@ func buildMarketResearchApplication(ctx context.Context, parent *productAgentApp
 		}
 	}
 	// An authoritative current reader does not require a second static policy.
-	if parent == nil || (parent.config.CurrentTextPolicies == nil && len(parent.config.ResearchTextPolicies) == 0) {
+	if parent == nil || parent.config.ContentTitleOnly || parent.config.ContentOnly && !parent.config.OwnedResearchSelection || (parent.config.CurrentTextPolicies == nil && len(parent.config.ResearchTextPolicies) == 0) {
 		return a, nil
 	}
 	policies := map[governed.RouteKey]governed.RoutePolicy{}

@@ -38,6 +38,9 @@ func ComponentExecutionBinding(p aicapability.ModelProfile) string {
 // Components, provider names and SDK integer zero values confer no billing
 // qualification on their own.
 func ReferenceMappingReady(p aicapability.ModelProfile) bool {
+	if p.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy {
+		return p.PlatformBailianShape()
+	}
 	switch AdapterKind(p.AdapterKind) {
 	case AdapterOpenAIResponses:
 		return p.UsageMappingVersion == aicapability.ReferenceTextTotalsV1 && OfficialOpenAIResponsesPolicy(p.AdapterPolicyVersion)

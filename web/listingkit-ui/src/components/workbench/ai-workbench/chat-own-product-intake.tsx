@@ -9,7 +9,7 @@ import type {ProductReplySlot} from "./chat-product-reply";
 import {ChatProductSummary,type ReviewedProduct} from "./chat-product-summary";
 import {ImagePreview} from "./chat-image-draft";
 import {photoSelectionError,type StagedPhotos} from "../collections/source-image-uploader";
-import {useCallback,useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useId,useRef,useState} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {AIWorkbenchError,requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
@@ -63,10 +63,16 @@ export function ChatProductPhotos({photos,disabled,onOpened,notes,manual}:{
 }){
   const input=useRef<HTMLInputElement>(null);
   const referenceInput=useRef<HTMLInputElement>(null);
+  const linkHint=useId();
+  const referenceHint=useId();
   const {opening:busy,files,target,references}=photos;
+  const canAttachReference=files.length+references.length<4;
   return <>
-    <Button type="button" variant="outline" disabled={disabled||busy||!!target} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/>商品图片</Button>
-    <input ref={input} type="file" hidden aria-label="选择商品照片" multiple accept="image/jpeg,image/png" disabled={disabled||busy||!!target}
+    <div className="inline-flex min-w-0 flex-wrap items-center gap-1">
+      <Button type="button" variant="outline" aria-describedby={linkHint} disabled={disabled||busy||!!target} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/>商品图片</Button>
+      <span id={linkHint} className={files.length?"sr-only":"text-xs text-muted-foreground"}>商品图上传后可通过链接访问。</span>
+    </div>
+    <input ref={input} type="file" hidden aria-label="选择商品照片" aria-describedby={linkHint} multiple accept="image/jpeg,image/png" disabled={disabled||busy||!!target}
       onChange={e=>{if(e.target.files)photos.add(e.target.files);e.target.value=""}}/>
     {files.length>0&&<div className="order-first grid min-w-0 basis-full gap-2 text-sm">
       <div aria-label="待添加的商品照片" className="flex gap-2 overflow-x-auto p-1">
@@ -78,10 +84,12 @@ export function ChatProductPhotos({photos,disabled,onOpened,notes,manual}:{
            <ImagePreview compact blob={file} index={files.length+index} onRemove={disabled||busy?undefined:()=>photos.removeReference(index)}/>
            <span>仅作资料</span>
          </div>)}
-         {files.length+references.length<4&&<button type="button" className="underline underline-offset-2" disabled={disabled||busy} onClick={()=>referenceInput.current?.click()}>附资料截图</button>}
-         <input hidden ref={referenceInput} aria-label="附加私有资料截图" type="file" accept="image/jpeg,image/png" multiple disabled={disabled||busy}
+         {canAttachReference&&<span className="inline-flex flex-wrap items-center gap-1">
+           <button type="button" className="underline underline-offset-2" aria-describedby={referenceHint} disabled={disabled||busy} onClick={()=>referenceInput.current?.click()}>附资料截图</button>
+           <span id={referenceHint}>仅作资料，不进商品图库。</span>
+         </span>}
+         <input hidden ref={referenceInput} aria-label="附加私有资料截图" aria-describedby={canAttachReference?referenceHint:undefined} type="file" accept="image/jpeg,image/png" multiple disabled={disabled||busy}
            onChange={e=>{if(e.target.files)photos.addReferences(e.target.files);e.target.value=""}}/>
-         <p>可以直接发图，也可以补充文字。商品图可通过链接访问，资料截图不进商品图库。智能整理使用企业的 OpenAI 账号，费用由企业承担。</p>
         </div>
         {notesError(files,notes,references)&&<p role="status">{notesError(files,notes,references)}</p>}
         {manual&&!references.length&&<details><summary className="cursor-pointer">其他方式</summary>{manual}</details>}

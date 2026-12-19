@@ -56,7 +56,7 @@ func budgetedChatImageExecution(t *testing.T, output int64) (aicapability.TextIn
 }
 
 func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
-	for _, kind := range []string{"ok", "invalid", "zero", "unknown", "rotated", "wrong-bytes", "strict", "bound", "no-text"} {
+	for _, kind := range []string{"ok", "invalid", "zero", "unknown", "rotated", "wrong-bytes", "strict", "bound", "no-text", "expansion", "expansion-no-text"} {
 		t.Run(kind, func(t *testing.T) {
 			in := chatImageExecutionInput(t)
 			in.Operation = aicapability.OperationOwnProductIntake
@@ -69,7 +69,8 @@ func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
 			p.InputMicrosPerMillion, p.OutputMicrosPerMillion, p.ImagePromptTokenEstimate = 0, 0, 0
 			p.OfficialTariff = aicapability.OfficialModelTariff{}
 			p.PromptVersion, p.OutputSchemaVersion = "chat-own-intake-evidence-v1", "own-product-intake-proposal-v1"
-			bound := kind == "bound" || kind == "no-text"
+			expanded := kind == "expansion" || kind == "expansion-no-text"
+			bound := kind == "bound" || kind == "no-text" || expanded
 			if bound || kind == "strict" {
 				p.PromptVersion, p.OutputSchemaVersion = "chat-own-intake-evidence-v2", "own-product-intake-proposal-v2"
 				p.MaximumPromptTokens = 32000
@@ -77,7 +78,10 @@ func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
 			if bound {
 				p.OutputSchemaVersion = "own-product-intake-proposal-v2-sources-1"
 				in.Prompt = `{"photos":["P1-abcdef123456"],"references":["R1-abcdef123456"],"text":{"N1-abcdef123456":"USD 2.00","A1-abcdef123456":"in stock"},"goal":"","style":""}`
-				if kind == "no-text" {
+				if expanded {
+					p.OutputSchemaVersion = aicapability.IntakeProposalOutputExpansion
+				}
+				if kind == "no-text" || kind == "expansion-no-text" {
 					in.Prompt = strings.Replace(in.Prompt, `"N1-abcdef123456":"USD 2.00","A1-abcdef123456":"in stock"`, "", 1)
 				}
 			}
@@ -143,7 +147,14 @@ func TestIntakeProposalOwnedImagesUseExactPurpose(t *testing.T) {
 						if bound {
 							require.Contains(t, string(raw), `"enum":["P1-abcdef123456","R1-abcdef123456"]`)
 							require.Contains(t, string(raw), `"enum":["P1-abcdef123456"]`)
-							if kind == "bound" {
+							if expanded {
+								if kind == "expansion" {
+									require.Contains(t, string(raw), `"styleText":{"$ref":"#/$defs/sourceText"}`)
+								} else {
+									require.Contains(t, string(raw), `"expansion":{"type":"null"}`)
+								}
+							}
+							if kind == "bound" || kind == "expansion" {
 								require.Contains(t, string(raw), `"enum":["","A1-abcdef123456","N1-abcdef123456"]`)
 								require.Contains(t, string(raw), `"enum":["A1-abcdef123456","N1-abcdef123456"]`)
 							} else {

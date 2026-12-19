@@ -184,6 +184,36 @@ func (r *ImageSetCandidateReader) readApprovingLineage(ctx context.Context, sour
 			return bad()
 		}
 		visited[run.ID] = true
+		if g := plan.Set.Gallery; g != nil {
+			if g.Redo != nil || run.ID != approving.RunID {
+				return bad()
+			}
+			parent := current
+			if g.Preview != nil && g.Preview.SlotID == choice.SlotID {
+				first, e := r.projections.GetProjection(ctx, imageagent.RunScope{TenantID: source.TenantID, OwnerUserID: source.ActorID, RunID: g.Preview.RunID})
+				if e != nil {
+					return imageagent.RunProjection{}, e
+				}
+				if !imageagent.GalleryFirstMatches(current, first) {
+					return bad()
+				}
+				parent = first
+			}
+			if choice.RunID == parent.Run.ID {
+				return parent, nil
+			}
+			if !agentconfig.UUID(choice.RunID) {
+				return bad()
+			}
+			alternative, e := r.projections.GetProjection(ctx, imageagent.RunScope{TenantID: source.TenantID, OwnerUserID: source.ActorID, RunID: choice.RunID})
+			if e != nil {
+				return imageagent.RunProjection{}, e
+			}
+			if alternative.Run.ID != choice.RunID || !imageagent.GalleryAlternativeMatches(parent, alternative, choice.SlotID) {
+				return bad()
+			}
+			return alternative, nil
+		}
 		if run.ID == choice.RunID {
 			return current, nil
 		}

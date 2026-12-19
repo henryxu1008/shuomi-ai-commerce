@@ -1,9 +1,9 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {MaterialsPage} from "./materials-page";
 import {initialListingDraft} from "./draft-fields";
 import {SupplyAPIError} from "@/lib/api/supply-chain";
-const f=vi.hoisted(()=>({record:vi.fn(),rules:vi.fn(),prepare:vi.fn(),start:vi.fn(),read:vi.fn(),resume:vi.fn(),adopt:vi.fn(),adoption:vi.fn(),mode:"default",params:new URLSearchParams(),guards:[] as Array<()=>boolean>}));
+const f=vi.hoisted(()=>({record:vi.fn(),rules:vi.fn(),prepare:vi.fn(),start:vi.fn(),read:vi.fn(),resume:vi.fn(),adopt:vi.fn(),adoption:vi.fn(),mode:"default",authority:"ready",params:new URLSearchParams(),guards:[] as Array<()=>boolean>}));
 const id="550e8400-e29b-41d4-a716-446655440000",key="550e8400-e29b-41d4-a716-446655440001";
 const context=vi.hoisted(()=>({user:{id:"actor"},effectiveOrganization:{id:"org",name:"测试企业"},permissions:["workbench.agent.use","local_agent.write","workbench.supply.read"],isLoading:false,isSwitching:false,error:null,blockingError:null,selectionRequired:false,registerOrganizationSwitchGuard:(check:()=>boolean)=>{f.guards.push(check);return()=>{f.guards=f.guards.filter(v=>v!==check)}}}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>context}));
@@ -11,13 +11,13 @@ vi.mock("next/navigation",()=>({useSearchParams:()=>f.params}));
 vi.mock("next/link",()=>({default:({href,children}:React.ComponentProps<"a">)=><a href={href}>{children}</a>}));
 vi.mock("@/lib/api/supply-chain",async importOriginal=>({...await importOriginal<typeof import("@/lib/api/supply-chain")>(),readSupplyRecord:(...a:unknown[])=>f.record(...a),supplyRules:(...a:unknown[])=>f.rules(...a)}));
 vi.mock("@/lib/api/listing-materials",()=>({prepareMaterials:(...a:unknown[])=>f.prepare(...a),startMaterials:(...a:unknown[])=>f.start(...a),readMaterials:(...a:unknown[])=>f.read(...a),resumeMaterials:(...a:unknown[])=>f.resume(...a),adoptMaterials:(...a:unknown[])=>f.adopt(...a),readMaterialsAdoption:(...a:unknown[])=>f.adoption(...a)}));
-vi.mock("../agents/agent-configuration-hooks",()=>({configurationError:()=>"配置不可用",useConfigurationRead:(_scope:unknown,path:string)=>({data:path.includes("execution-modes")?{mode:f.mode,revision:"1"}:path.includes("templates?")?{items:[]}: {canUse:true,agent:{activation:"ENABLED"},capabilities:[{support:"REQUIRED",readiness:"AVAILABLE"}]}})}));
+vi.mock("../agents/agent-configuration-hooks",()=>({configurationError:()=>"配置不可用",useConfigurationRead:(_scope:unknown,path:string)=>({data:path.includes("execution-modes")?{mode:f.mode,revision:"1"}:path.includes("templates?")?{items:[]}:f.authority==="error"||f.authority==="pending"?undefined:{canUse:true,agent:{agentId:"listing.materials.agent",activation:"ENABLED"},capabilities:[{id:"listing.materials.inspect",support:"REQUIRED",readiness:"AVAILABLE"},{id:"text.generate",support:"REQUIRED",readiness:f.authority==="ready"?"AVAILABLE":"NEEDS_CONFIGURATION"}]},error:f.authority==="error"?new Error("denied"):undefined})}));
 const draft=initialListingDraft({product:{}} as Parameters<typeof initialListingDraft>[0]);
 const base={id,targetId:id,revision:1,effectiveVersion:"1",input:{sourceId:id,storeId:id,expectedRevision:0,effectiveVersion:"1",draft},merchant:{site:"shein-us"},source:{id},result:{ready_for_upload:false,issues:[]}};
 const ref={Kind:"agent-configuration-v1",ID:key,Digest:"a".repeat(64)},modeRef={Kind:"agent-execution-mode-v1",ID:key,Digest:"b".repeat(64)};
 function run(requestKey=key){return {runId:key,requestKey,recordId:id,phase:"human_review_required",revision:"2",configurationSnapshotRef:ref,modeSnapshotRef:modeRef,executionMode:f.mode,modeRevision:"1",before:base.input,after:{...base.input,draft:{...draft,product:{...draft.product,brand_code:"fixture-brand"}}},proposal:{brandCode:"fixture-brand",evidenceIds:["observed"]},candidateHash:"c".repeat(64),unresolved:["类目待补齐"],canRequestAdoption:f.mode!=="read_only",steps:[],tokens:30,estimatedCostMicros:20,currency:"CNY",usageStatus:"observed"}}
 beforeEach(()=>{
- f.mode="default";f.params=new URLSearchParams();f.guards=[];vi.clearAllMocks();window.history.replaceState(null,"",`/workbench/listing/materials/${id}`);
+ f.mode="default";f.authority="ready";f.params=new URLSearchParams();f.guards=[];vi.clearAllMocks();window.history.replaceState(null,"",`/workbench/listing/materials/${id}`);
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
  f.record.mockResolvedValue(base);
  f.rules.mockResolvedValue({rules:{categories:[{category_id:123,product_type_id:456,category_name:"候选类目",last_category:true,children:[]}]}});
@@ -56,6 +56,28 @@ it("replays a lost unclaimed Start with its original prepared reference after NO
  await screen.findByText("原结果尚未找到；这不表示可以更换编号重试。");
  fireEvent.click(screen.getByRole("button",{name:"重试原确认与请求"}));await screen.findByText("建议差异 · 尚未保存");
  expect(f.prepare).toHaveBeenCalledTimes(1);expect(f.start).toHaveBeenCalledTimes(2);expect(f.start.mock.calls[1].slice(0,4)).toEqual(first.slice(0,4));
+});
+it("keeps a prepared original readable and sends no further POST after readiness is withdrawn",async()=>{
+ let finishPreparation:()=>void=()=>{throw new Error("preparation has not started")};
+ f.prepare.mockImplementationOnce((_scope,_record,input)=>new Promise(resolve=>{
+  finishPreparation=()=>resolve({recordId:id,requestKey:input.requestKey,configurationSnapshotRef:ref,modeSnapshotRef:modeRef,modeRevision:"1",templateSelection:null});
+ }));
+ const view=render(<MaterialsPage recordId={id}/>);await generate();
+ await waitFor(()=>expect(f.prepare).toHaveBeenCalledOnce());
+ const original=f.prepare.mock.calls[0][2].requestKey;
+ f.authority="not-ready";view.rerender(<MaterialsPage recordId={id}/>);
+ await act(async()=>finishPreparation());await screen.findByText("平台资料智能体当前不可用，只能核对原运行和保存结果。");
+ expect(screen.queryByRole("button",{name:"重试原确认与请求"})).toBeNull();
+ f.read.mockResolvedValue({...run(original),phase:"interrupted",canResume:true,canRequestAdoption:true});
+ fireEvent.click(screen.getByRole("button",{name:"核对原运行"}));await screen.findByRole("heading",{name:"等待继续"});
+ expect(f.read).toHaveBeenLastCalledWith(expect.anything(),id,original,expect.anything());
+ expect(screen.queryByRole("button",{name:"按原编号继续"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"确认保存本地草稿"})).toBeNull();
+ f.adoption.mockResolvedValue({record:{...base,revision:2},replayed:true});
+ fireEvent.click(screen.getByRole("button",{name:"核对原保存结果"}));await screen.findByText("本地草稿已保存 · v2");
+ expect(screen.queryByRole("link",{name:"使用已保存版本继续完善"})).toBeNull();
+ expect(f.adoption).toHaveBeenLastCalledWith(expect.anything(),id,original,expect.anything());
+ expect(f.prepare).toHaveBeenCalledOnce();expect(f.start).not.toHaveBeenCalled();expect(f.resume).not.toHaveBeenCalled();expect(f.adopt).not.toHaveBeenCalled();
 });
 it("restores read-only history without generating a model call or offering adoption",async()=>{
  f.mode="read_only";f.params=new URLSearchParams({agent_key:key,agent_actor:"actor",agent_org:"org"});f.read.mockResolvedValue(run());
@@ -136,8 +158,28 @@ it("confirms a separate candidate selector without changing the saved draft or o
  expect(screen.queryByRole("button",{name:"核对原保存结果"})).toBeNull();
 });
 
+it.each(["not-ready","error","pending"])("does not query live rules from a direct category URL while authority is %s",async authority=>{
+ f.authority=authority;f.params=new URLSearchParams({purpose:"category-rules"});
+ render(<MaterialsPage recordId={id}/>);
+ await waitFor(()=>expect(f.record).toHaveBeenCalled());
+ expect(await screen.findByLabelText("候选类目")).toBeDisabled();
+ expect(screen.getByRole("button",{name:"查询候选类目规则"})).toBeDisabled();
+ expect(f.rules).not.toHaveBeenCalled();expect(f.prepare).not.toHaveBeenCalled();expect(f.start).not.toHaveBeenCalled();
+});
+it("cancels an in-flight categories request if current material readiness is revoked",async()=>{
+ f.params=new URLSearchParams({purpose:"category-rules"});
+ f.rules.mockImplementationOnce(()=>new Promise(()=>{}));
+ const view=render(<MaterialsPage recordId={id}/>);
+ await waitFor(()=>expect(f.rules).toHaveBeenCalledOnce());
+ const signal=f.rules.mock.calls[0][2] as AbortSignal;
+ expect(signal.aborted).toBe(false);
+ f.authority="not-ready";view.rerender(<MaterialsPage recordId={id}/>);
+ expect(signal.aborted).toBe(true);
+ expect(screen.getByLabelText("候选类目")).toBeDisabled();
+ expect(f.rules).toHaveBeenCalledOnce();expect(f.start).not.toHaveBeenCalled();
+});
 it("restores full-access rule history without refreshing rules or enabling saves",async()=>{
- f.mode="full_access";f.params=new URLSearchParams({agent_key:key,agent_actor:"actor",agent_org:"org"});f.read.mockResolvedValue(queryRun());
+ f.mode="full_access";f.authority="error";f.params=new URLSearchParams({agent_key:key,agent_actor:"actor",agent_org:"org"});f.read.mockResolvedValue(queryRun());
  render(<MaterialsPage recordId={id}/>);
  await screen.findByText("先核对该类目的基础填写模板。");
  expect(screen.getByText("具体属性关联条件未评价")).toBeInTheDocument();

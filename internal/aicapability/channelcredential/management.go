@@ -5,6 +5,9 @@ import (
 	"errors"
 	"sort"
 	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
 
 // ManagementWriter deliberately has no Resolve method. The browser management
@@ -69,6 +72,7 @@ type Management struct {
 	connections            []ConnectionDefinition
 	registrations          RegistrationReader
 	registrationWriter     RegistrationWriter
+	presetScopes           map[PresetRegistrationScope]struct{}
 	enterpriseCatalogOwner string
 }
 
@@ -76,12 +80,70 @@ type Management struct {
 func (m *Management) WithRegistrations(reader RegistrationReader, writer RegistrationWriter) *Management {
 	copy := *m
 	copy.registrations, copy.registrationWriter = reader, writer
+	copy.presetScopes = nil
 	copy.enterpriseCatalogOwner = ""
 	return &copy
 }
 
 func (m *Management) CanRegister() bool {
 	return m != nil && m.registrations != nil && m.registrationWriter != nil
+}
+
+// PresetRegistrationScope is trusted runtime input, never a request field.
+// It enables only new credential storage, not model selection or execution.
+type PresetRegistrationScope struct {
+	OrganizationID, Template string
+}
+
+// WithPresetRegistrationScopes returns a copy. Installer readiness and exact
+// scopes must both come from trusted application wiring, never browser input.
+func (m *Management) WithPresetRegistrationScopes(schemaReady bool, scopes []PresetRegistrationScope) (*Management, error) {
+	if m == nil || len(scopes) > 0 && (!schemaReady || !m.CanRegister()) {
+		return nil, ErrUnavailable
+	}
+	next := make(map[PresetRegistrationScope]struct{}, len(scopes))
+	for _, scope := range scopes {
+		_, known := providerpreset.Lookup(scope.Template)
+		if !known || !ValidID(scope.OrganizationID) {
+			return nil, ErrInvalid
+		}
+		next[scope] = struct{}{}
+	}
+	copy := *m
+	copy.presetScopes = next
+	return &copy, nil
+}
+
+// WithPlatformTextSetupScopes uses an independent platform-only schema group.
+// It cannot enable an existing Responses template or grant execution.
+func (m *Management) WithPlatformTextSetupScopes(schemaReady bool, templates []string) (*Management, error) {
+	if m == nil || len(templates) > 0 && (!schemaReady || !m.CanRegister()) {
+		return nil, ErrUnavailable
+	}
+	next := make(map[PresetRegistrationScope]struct{}, len(m.presetScopes)+len(templates))
+	for key := range m.presetScopes {
+		next[key] = struct{}{}
+	}
+	for _, template := range templates {
+		scope := PresetRegistrationScope{PlatformOwner, template}
+		if _, duplicate := next[scope]; duplicate || !providerpreset.IsPlatformTextSetup(template) {
+			return nil, ErrInvalid
+		}
+		next[scope] = struct{}{}
+	}
+	out := *m
+	out.presetScopes = next
+	return &out, nil
+}
+
+// CanRegisterPreset is the same gate used by create and future template
+// projection. CanRegister alone must not imply preset availability.
+func (m *Management) CanRegisterPreset(org, template string) bool {
+	if !m.CanRegister() {
+		return false
+	}
+	_, allowed := m.presetScopes[PresetRegistrationScope{org, template}]
+	return allowed
 }
 
 // WithEnterpriseBailianCatalogOwner admits mutation for exactly one current
@@ -114,18 +176,42 @@ func (m *Management) CreateRegistration(ctx context.Context, org, actor, key str
 		}
 		catalogOwner = org
 	}
-	command, err := newRegistrationCommand(org, actor, key, input, catalogOwner)
+	scope := PresetRegistrationScope{}
+	preset := providerpreset.IsCredentialSetup(input.Template)
+	if preset {
+		if !m.CanRegisterPreset(org, input.Template) {
+			return RegistrationResult{}, ErrUnavailable
+		}
+		scope = PresetRegistrationScope{org, input.Template}
+	}
+	command, err := newRegistrationCommand(org, actor, key, input, scope, catalogOwner)
 	if err != nil {
 		return RegistrationResult{}, err
 	}
-	return m.registrationWriter.CreateRegistration(ctx, command)
+	result, err := m.registrationWriter.CreateRegistration(ctx, command)
+	if err == nil && preset && (result.Registration != command.Registration || !result.PresetIdentityValid()) {
+		return RegistrationResult{}, ErrOutcomeUnknown
+	}
+	return result, err
 }
 
 func (m *Management) RegistrationReceipt(ctx context.Context, org, actor, key string) (RegistrationResult, error) {
 	if !m.CanRegister() {
 		return RegistrationResult{}, ErrUnavailable
 	}
-	return m.registrationWriter.RegistrationReceipt(ctx, org, actor, key)
+	result, err := m.registrationWriter.RegistrationReceipt(ctx, org, actor, key)
+	if err != nil {
+		return RegistrationResult{}, err
+	}
+	if !result.PresetIdentityValid() {
+		return RegistrationResult{}, ErrUnavailable
+	}
+	if providerpreset.IsCredentialSetup(result.Registration.Template) &&
+		(result.Registration.OrganizationID != org || !ValidID(actor) || !ValidID(key) ||
+			result.Registration.ConnectionID != aicapability.ScopedCommandID("uc-", "create-channel-v1", org, actor, key)) {
+		return RegistrationResult{}, ErrUnavailable
+	}
+	return result, nil
 }
 
 func (m *Management) RenameRegistration(ctx context.Context, command RenameRegistrationCommand) (Registration, error) {
@@ -246,6 +332,9 @@ func (m *Management) RegisteredConnections(ctx context.Context, org string) ([]M
 		if err != nil || metadata.OrganizationID != org || metadata.ConnectionID != registration.ConnectionID {
 			return nil, ErrUnavailable
 		}
+		if !registration.matchesPresetMetadata(metadata) {
+			return nil, ErrUnavailable
+		}
 		if registration.Template == EnterpriseBailianCatalog && !registration.Matches(metadata) {
 			return nil, ErrUnavailable
 		}
@@ -269,6 +358,7 @@ func (m *Management) Publish(ctx context.Context, org, actor, id, key string, in
 		return ManagementResult{}, ErrInvalid
 	}
 	var definition *ConnectionDefinition
+	var registered *Registration
 	for i := range m.connections {
 		if m.connections[i].OrganizationID == org && m.connections[i].ConnectionID == id {
 			definition = &m.connections[i]
@@ -290,6 +380,18 @@ func (m *Management) Publish(ctx context.Context, org, actor, id, key string, in
 		if r.Template == EnterpriseBailianCatalog && (m.enterpriseBailianReadOnly(r) || !r.Matches(v)) {
 			return ManagementResult{}, ErrUnavailable
 		}
+		if !r.matchesPresetMetadata(v) {
+			return ManagementResult{}, ErrUnavailable
+		}
+		if providerpreset.IsCredentialSetup(r.Template) && input.Action == "set-key" {
+			if !m.CanRegisterPreset(org, r.Template) {
+				return ManagementResult{}, ErrUnavailable
+			}
+			if !validPresetSecret(input.APIKey) {
+				return ManagementResult{}, ErrInvalid
+			}
+		}
+		registered = &r
 		definition = &ConnectionDefinition{OrganizationID: org, ConnectionID: id, Provider: v.Provider, Channel: v.Channel, Region: v.Region, BaseURL: v.BaseURL}
 	}
 	if definition == nil {
@@ -304,6 +406,9 @@ func (m *Management) Publish(ctx context.Context, org, actor, id, key string, in
 		return ManagementResult{}, ErrUnavailable
 	}
 	account := input.Account
+	if registered != nil && !registered.matchesPresetMetadata(current) {
+		return ManagementResult{}, ErrUnavailable
+	}
 	if e == nil {
 		if current.OrganizationID != org || current.ConnectionID != id || current.Provider != d.Provider || current.Channel != d.Channel || current.Region != d.Region || current.BaseURL != d.BaseURL || account != "" && account != current.Account {
 			return ManagementResult{}, ErrConflict
@@ -318,6 +423,15 @@ func (m *Management) Publish(ctx context.Context, org, actor, id, key string, in
 	if e != nil {
 		return ManagementResult{}, e
 	}
+	if registered != nil {
+		// Frozen replays omit BaseURL in Metadata by design. Reconstruct only
+		// from the canonical preset and verify the original identity digest.
+		v = presetReceiptMetadata(v)
+		if !registered.matchesPresetMetadata(v) {
+			return ManagementResult{}, ErrOutcomeUnknown
+		}
+	}
+
 	return managementResult(org, actor, id, key, v)
 }
 
@@ -350,5 +464,20 @@ func (m *Management) Receipt(ctx context.Context, org, actor, id, key string) (M
 	}
 	// The receipt is frozen original metadata. Do not hydrate from the current
 	// connection, definitions, Key, default selection, or a provider request.
+	if providerpreset.IsCredentialSetup(v.Channel) {
+		v = presetReceiptMetadata(v)
+		r := Registration{OrganizationID: org, ConnectionID: id, Template: v.Channel}
+		if !r.matchesPresetMetadata(v) {
+			return ManagementResult{}, ErrUnavailable
+		}
+	}
+
 	return managementResult(org, actor, id, key, v)
+}
+
+func presetReceiptMetadata(v Metadata) Metadata {
+	if p, ok := providerpreset.Lookup(v.Channel); ok && v.BaseURL == "" {
+		v.BaseURL = p.BaseURL()
+	}
+	return v
 }

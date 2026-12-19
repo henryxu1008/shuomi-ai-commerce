@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
@@ -52,6 +53,52 @@ func TestOpenAIMiniTextUsesBoundedOfficialWireForChatAndContent(t *testing.T) {
 			require.JSONEq(t, `"default"`, string(wire["service_tier"]))
 			require.JSONEq(t, `false`, string(wire["store"]))
 			require.JSONEq(t, `1`, string(wire["n"]))
+		})
+	}
+}
+
+func TestPlatformMiniUSDDispatch(t *testing.T) {
+	const suffix = "a7fb0cfe-0ec6-8a63-bd16-aae105cfd692"
+	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision} {
+		t.Run(string(op), func(t *testing.T) {
+			p := testTextProfile(credential.OfficialOpenAIBaseURL)
+			p.ProviderID, p.ModelID = "openai", aicapability.SingleImageMiniModel
+			p.ClientName, p.ConnectionID = "pm-"+suffix, "uc-"+suffix
+			p.BillingMode, p.AdapterPolicyVersion, p.UsageMappingVersion = aicapability.ModelPlatformPoints, OpenAIMiniTextAdapterPolicy, "openai-text-v1"
+			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.OfficialOpenAIChannel
+			p.CostPricingVersion = p.OfficialTariff.PriceVersion
+			p.InputMicrosPerMillion, p.OutputMicrosPerMillion = p.OfficialTariff.Rates.InputText, p.OfficialTariff.Rates.OutputText
+			require.True(t, ValidRouteProfile(p, op))
+			require.False(t, ValidRouteProfile(p, aicapability.OperationAIWorkbenchStoreRoute))
+			for _, change := range []func(*aicapability.ModelProfile){
+				func(v *aicapability.ModelProfile) { v.ClientName = "um-" + suffix },
+				func(v *aicapability.ModelProfile) { v.InputMicrosPerMillion-- },
+				func(v *aicapability.ModelProfile) { v.OutputMicrosPerMillion-- },
+				func(v *aicapability.ModelProfile) { v.CostPricingVersion = "old" },
+				func(v *aicapability.ModelProfile) { v.OfficialTariff.CNYMicrosPerCurrencyUnit = 0 },
+			} {
+				bad := p
+				change(&bad)
+				require.False(t, ValidRouteProfile(bad, op))
+			}
+			in := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: op, InvocationID: "fixture", System: "system", Prompt: "prompt", Profile: p}
+			if op == aicapability.OperationProductContentDecision {
+				in.AgentRunID = "fixture-run"
+				in.ModelPurpose = aicapability.ContentTitle
+			}
+			q, err := aicapability.QuoteText(in)
+			require.NoError(t, err)
+			route := QualifiedRoute{Profile: p, Endpoint: credential.OfficialOpenAIBaseURL, APIKey: "fixture-only"}
+			sends := 0
+			executor := &Executor{Ledger: &recordingLedger{}, Admission: NewBoundedAdmission(), Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) { return route, nil }, Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil }, BaseTransport: imageFixtureTransport(func(*http.Request) (*http.Response, error) { sends++; return singleImageResponse(), nil })}
+			_, err = executor.Generate(context.Background(), in, q, nil)
+			require.ErrorIs(t, err, ErrNotDispatched)
+			require.Zero(t, sends)
+			route.CredentialOwner = credential.PlatformOwner
+			out, err := executor.Generate(context.Background(), in, q, nil)
+			require.NoError(t, err)
+			require.NotNil(t, out.Usage.BillableUsage)
+			require.Equal(t, 1, sends)
 		})
 	}
 }
@@ -333,4 +380,102 @@ func testMiniPurposeSpendAtHandoff(t *testing.T, operation aicapability.Operatio
 		route.TextPurposeSpendLimits.MaximumMicropoints--
 		require.False(t, miniPurposeAdmitted(route, input, whole), "a fixed authoring quote must count the original paid reservation")
 	}
+}
+
+func TestOwnedDecisionRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		op             aicapability.Operation
+		prompt, schema string
+	}{
+		{aicapability.OperationProductSelectionDecision, agentconfig.SelectionPromptVersion, agentconfig.SelectionActionVersion},
+		{aicapability.OperationProductResearchDecision, agentconfig.ResearchPromptVersion, agentconfig.ResearchActionVersion},
+	} {
+		p := testTextProfile(TitlePilotOpenAIEndpoint)
+		p.ProviderID, p.ModelID = "openai", aicapability.SingleImageMiniModel
+		p.AdapterPolicyVersion, p.UsageMappingVersion = OwnedDecisionPolicy, "openai-text-v1"
+		p.PromptVersion, p.OutputSchemaVersion = tc.prompt, tc.schema
+		p.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "mini")
+		require.False(t, ValidRouteShape(p, tc.op))
+		p.BillingMode = aicapability.ModelUsageOnly
+		p.Currency, p.CostPricingVersion = "", ""
+		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 0, 0
+		p.OfficialTariff = aicapability.OfficialModelTariff{}
+		require.NoError(t, p.Validate())
+		require.True(t, ValidRouteProfile(p, tc.op))
+		legacy := p
+		legacy.AdapterPolicyVersion = OpenAIMiniTextAdapterPolicy
+		require.False(t, ValidRouteProfile(legacy, tc.op))
+		require.False(t, ValidRouteShape(p, aicapability.OperationAIWorkbenchChatPlan))
+		input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: tc.op, InvocationID: "fixture", AgentRunID: "run", System: "system", Prompt: "prompt", Profile: p}
+		_, err := aicapability.QuoteText(input)
+		require.Error(t, err)
+		input.DecisionFormat, err = OwnedDecisionFormat(tc.op, false)
+		require.NoError(t, err)
+		first, err := aicapability.QuoteText(input)
+		require.NoError(t, err)
+		input.DecisionFormat, err = OwnedDecisionFormat(tc.op, true)
+		require.NoError(t, err)
+		second, err := aicapability.QuoteText(input)
+		require.NoError(t, err)
+		require.NotEqual(t, first.InputHash, second.InputHash)
+		require.Greater(t, second.MaximumTokens, first.MaximumTokens)
+		input.Profile.MaximumPromptTokens = second.MaximumTokens - p.MaximumCompletionTokens - 1
+		_, err = aicapability.QuoteText(input)
+		require.ErrorIs(t, err, aicapability.ErrTextInputLimit)
+		for _, change := range []func(*aicapability.ModelProfile){
+			func(x *aicapability.ModelProfile) {
+				x.AdapterPolicyVersion = RegisteredCompatibleMiniPolicy
+				x.UsageMappingVersion = aicapability.ReferenceTextTotalsV1
+			},
+			func(x *aicapability.ModelProfile) { x.PromptVersion = "other" },
+			func(x *aicapability.ModelProfile) { x.OutputSchemaVersion = "other" },
+			func(x *aicapability.ModelProfile) { x.ImagePromptTokenEstimate = 1 },
+			func(x *aicapability.ModelProfile) {
+				x.EndpointIdentityDigest = endpointDigest("https://invalid.example/v1")
+			},
+		} {
+			x := p
+			change(&x)
+			require.False(t, ValidRouteShape(x, tc.op))
+		}
+	}
+}
+
+func TestOwnedDecisionWireFormatIsPurposeBound(t *testing.T) {
+	const base = `{"model":"gpt-5.4-mini-2026-03-17","messages":[{"role":"system","content":"Return JSON"},{"role":"user","content":"prompt"}],"max_completion_tokens":512,"reasoning_effort":"none","service_tier":"default","n":1,"store":false}`
+	with := func(f string) []byte { return []byte(strings.TrimSuffix(base, "}") + `,"response_format":` + f + "}") }
+	cfg := GuardConfig{Adapter: AdapterOpenAICompatible, Endpoint: TitlePilotOpenAIEndpoint, ProviderID: "openai", ModelID: aicapability.SingleImageMiniModel, AdapterPolicyVersion: OwnedDecisionPolicy, MaximumOutputTokens: 512, UsageOnly: true}
+	var good []byte
+	for _, op := range []aicapability.Operation{aicapability.OperationProductSelectionDecision, aicapability.OperationProductResearchDecision} {
+		cfg.operation = op
+		for _, observed := range []bool{false, true} {
+			f, err := OwnedDecisionFormat(op, observed)
+			require.NoError(t, err)
+			cfg.decisionFormat = f
+			good = with(f)
+			require.True(t, validWire(good, cfg))
+			require.False(t, validWire([]byte(base), cfg))
+			other, err := OwnedDecisionFormat(op, !observed)
+			require.NoError(t, err)
+			for _, wrong := range []string{`null`, `{}`, `{"type":"json_object"}`, `{"type":"json_schema"}`, other, strings.Replace(f, `"strict":true`, `"strict":false`, 1), strings.Replace(f, `"additionalProperties":false`, `"additionalProperties":true`, 1), strings.Replace(f, `"strict":true`, `"strict":true,"strict":true`, 1), f + `,"response_format":` + f} {
+				require.False(t, validWire(with(wrong), cfg), wrong)
+			}
+			cfg.decisionFormat = ""
+			require.False(t, validWire(good, cfg))
+			require.False(t, validWire([]byte(base), cfg))
+		}
+	}
+	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision} {
+		cfg.operation = op
+		cfg.AdapterPolicyVersion = OpenAIMiniTextAdapterPolicy
+		require.True(t, validWire([]byte(base), cfg))
+		require.False(t, validWire(good, cfg))
+		require.False(t, validWire(with("null"), cfg))
+	}
+	cfg.operation = aicapability.OperationProductSelectionDecision
+	cfg.UsageOnly = false
+	require.False(t, validWire(good, cfg))
+	cfg.UsageOnly = true
+	cfg.AdapterPolicyVersion = RegisteredCompatibleMiniPolicy
+	require.False(t, validWire(good, cfg))
 }

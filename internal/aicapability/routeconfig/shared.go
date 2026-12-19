@@ -109,6 +109,7 @@ func (s SharedModelSelection) CategoryDigest(category ModelCategory) (string, er
 // applicable price/FX and conservative bounds. The service never infers these
 // from a model name, a saved choice or caller-provided readiness.
 type ModelQualification struct {
+	PlainChatReady                   bool                                         `json:"-"`
 	CredentialOwner                  string                                       `json:"-"`
 	Source                           string                                       `json:"source,omitempty"`
 	ChannelName                      string                                       `json:"channelName,omitempty"`
@@ -140,17 +141,18 @@ type SharedCategoryReader interface {
 }
 
 type ModelOption struct {
-	BillingMode aicapability.ModelBillingMode     `json:"billingMode,omitempty"`
-	Source      string                            `json:"source,omitempty"`
-	Quote       string                            `json:"quote,omitempty"`
-	ChannelName string                            `json:"channelName,omitempty"`
-	Category    ModelCategory                     `json:"category"`
-	Reference   ModelBindingReference             `json:"reference"`
-	Channel     string                            `json:"channel"`
-	Model       string                            `json:"model"`
-	Ready       bool                              `json:"ready"`
-	Reason      string                            `json:"reason,omitempty"`
-	Price       *aicapability.OfficialModelTariff `json:"price,omitempty"`
+	PlainChatReady bool                              `json:"plainChatReady,omitempty"`
+	BillingMode    aicapability.ModelBillingMode     `json:"billingMode,omitempty"`
+	Source         string                            `json:"source,omitempty"`
+	Quote          string                            `json:"quote,omitempty"`
+	ChannelName    string                            `json:"channelName,omitempty"`
+	Category       ModelCategory                     `json:"category"`
+	Reference      ModelBindingReference             `json:"reference"`
+	Channel        string                            `json:"channel"`
+	Model          string                            `json:"model"`
+	Ready          bool                              `json:"ready"`
+	Reason         string                            `json:"reason,omitempty"`
+	Price          *aicapability.OfficialModelTariff `json:"price,omitempty"`
 }
 type SharedModelOptions interface {
 	Options(context.Context, string) ([]ModelOption, error)
@@ -388,7 +390,7 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 // changes cannot silently replace this model or invalidate its unchanged choice.
 // This remains configuration evidence, not a provider dispatch authorization.
 func (s *SharedModelService) ReadCategory(ctx context.Context, org string, category ModelCategory) (ModelQualification, string, error) {
-	return s.readCategory(ctx, org, category, "", s.qualify)
+	return s.readCategory(ctx, org, category, "")
 }
 
 // ReadProductImagePlanning uses the platform publication bound to this
@@ -418,7 +420,7 @@ func (s *SharedModelService) ReadProjectPlan(ctx context.Context, org string) (M
 	return s.ReadModelPurpose(ctx, org, aicapability.OperationAIWorkbenchProjectPlan, "")
 }
 
-func (s *SharedModelService) readCategory(ctx context.Context, org string, category ModelCategory, purpose string, qualify func(context.Context, string, ModelCategory, ModelBindingReference) (ModelQualification, error)) (ModelQualification, string, error) {
+func (s *SharedModelService) readCategory(ctx context.Context, org string, category ModelCategory, purpose string) (ModelQualification, string, error) {
 	if s == nil || s.Repository == nil || ctx == nil || ctx.Err() != nil || !ValidFact(org, 128) {
 		return ModelQualification{}, "", ErrUnavailable
 	}
@@ -439,7 +441,11 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 	if ref == (ModelBindingReference{}) {
 		return ModelQualification{}, "", ErrNotFound
 	}
-	q, err := qualify(ctx, org, category, ref)
+	_, explicit := p.SharedModels.ModelPurposes[purpose]
+	q, err := s.purposeBase(ctx, org, category, ref, purpose != "" && explicit)
+	if err == nil && purpose != "" {
+		q, err = s.forPurpose(ctx, org, aicapability.PurposeOperation(purpose), q)
+	}
 	if err != nil {
 		return ModelQualification{}, "", err
 	}

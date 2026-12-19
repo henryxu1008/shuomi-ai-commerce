@@ -61,6 +61,17 @@ func PreparePlatformBailianText(ctx context.Context, db *gorm.DB) (Result, error
 	return prepareChannelTemplate(ctx, db, "platform-bailian-text", channelstore.EnableBailianResponsesRegistration)
 }
 
+const ProviderPresetRegistrationTarget = "provider-preset-registration"
+const PlatformTextSetupRegistrationTarget = "platform-text-setup-registration"
+
+func PreparePlatformTextSetupRegistration(ctx context.Context, db *gorm.DB) (Result, error) {
+	return prepareChannelTemplate(ctx, db, PlatformTextSetupRegistrationTarget, channelstore.EnablePlatformTextSetupRegistration)
+}
+
+func PrepareProviderPresetRegistration(ctx context.Context, db *gorm.DB) (Result, error) {
+	return prepareChannelTemplate(ctx, db, ProviderPresetRegistrationTarget, channelstore.EnableProviderPresetRegistration)
+}
+
 const EnterpriseBailianCatalogRegistrationTarget = "enterprise-bailian-catalog-registration"
 
 func PrepareEnterpriseBailianCatalogRegistration(ctx context.Context, db *gorm.DB) (Result, error) {

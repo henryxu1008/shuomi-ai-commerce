@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	sigjson "sigs.k8s.io/json"
 )
 
@@ -86,7 +88,7 @@ func preparePlainReply(scope aiworkbench.Scope, member, invocation string, histo
 		return in, aicapability.TextQuote{}, err
 	}
 	in.System, in.Prompt, in.PlainHistory = plainReplySystem, prompt, prior
-	if snapshot.Profile.RegisteredPlainChatProfile() {
+	if snapshot.Profile.RegisteredPlainChatProfile() || snapshot.Profile.PlatformEnterpriseText() {
 		in.System = registeredPlainReplySystem
 	}
 	in.Profile, in.Budget, in.TaskBudget = snapshot.Profile, snapshot.Budget, snapshot.TaskBudget
@@ -152,8 +154,21 @@ func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbenc
 	}
 	budget := textTaskBudget(p.agent.config.Limits, profile)
 	budget.ModelCalls = min(1, budget.ModelCalls)
+	var points int64
+	if profile.BillingMode != aicapability.ModelUsageOnly {
+		if !profile.PlatformMiniUSD() && !profile.PlatformEnterpriseText() {
+			return nil, errPlainReplyUnavailable
+		}
+		points, err = p.agent.availableAgentModelPoints(fresh, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member})
+		if err != nil {
+			return nil, err
+		}
+		if points <= 0 {
+			return nil, orgresource.ErrInsufficientBalance
+		}
+	}
 	snapshot := aicapability.TextProfileSnapshot{Profile: profile, TaskBudget: budget, AllocationVersion: aicapability.MiniTextAllocationV1,
-		Budget: aicapability.MiniTextBudget(profile, budget.Tokens, budget.CostMicros, budget.ModelCalls, 0)}
+		Budget: aicapability.MiniTextBudget(profile, budget.Tokens, budget.CostMicros, budget.ModelCalls, points)}
 	if profile.RegisteredPlainChatProfile() {
 		snapshot.AllocationVersion = aicapability.RegisteredPlainChatAllocationV1
 		snapshot.Budget = aicapability.RegisteredPlainChatBudget(budget.Tokens)
@@ -245,7 +260,7 @@ func (p *workbenchPlanner) replyPlain(ctx context.Context, c aiworkbench.Plannin
 	}
 	var terminal aiworkbench.PlanTerminal
 	_, err = p.text.GenerateWithGates(ctx, input, quote, func(raw string) error {
-		if snapshot.Profile.RegisteredPlainChatProfile() {
+		if snapshot.Profile.RegisteredPlainChatProfile() || snapshot.Profile.PlatformEnterpriseText() {
 			if strings.ContainsRune(raw, 0) {
 				return aiworkbench.ErrInvalid
 			}

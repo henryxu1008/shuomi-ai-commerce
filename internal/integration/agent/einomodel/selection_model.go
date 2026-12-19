@@ -12,6 +12,7 @@ import (
 
 type SelectionModelAdmission interface {
 	ProjectEvidence(json.RawMessage) (json.RawMessage, error)
+	ProjectBoundEvidence(agent.Binding, json.RawMessage) (json.RawMessage, error)
 	ValidateAction(agent.Action) error
 }
 

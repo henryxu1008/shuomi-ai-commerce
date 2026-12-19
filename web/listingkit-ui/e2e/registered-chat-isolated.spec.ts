@@ -27,15 +27,13 @@ test("save and switch an enterprise model, then send ordinary Chat on the chosen
  });
 
  const settings="/workbench/account/organization/model-route-pricing";
- const panel=page.getByRole("region",{name:"普通聊天模型",exact:true});
- const open=async()=>{
-  const button=panel.getByRole("button",{name:"选择普通聊天模型",exact:true});
-  await expect(button).toBeEnabled({timeout:45000});
-  await button.click();
+ const panel=page.getByRole("row").filter({has:page.getByRole("rowheader",{name:/^普通聊天/})});
+ const openChoice=async ()=>{
+  await panel.getByRole("button",{name:"选择普通聊天模型",exact:true}).click();
   return page.getByRole("dialog",{name:"选择普通聊天模型"});
  };
  const connect=async (label:string,model:string)=>{
-  const dialog=await open();
+  const dialog=await openChoice();
   await dialog.getByLabel("服务账号",{exact:true}).selectOption({label});
   await dialog.getByLabel("型号 ID",{exact:true}).fill(model);
   await dialog.getByText("高级：旧接口",{exact:true}).click();
@@ -66,10 +64,14 @@ test("save and switch an enterprise model, then send ordinary Chat on the chosen
  await page.goto("/workbench/ai/chat/new");
  await send("Browser first message to account B",second,true);
  await page.goto(settings);
- const recovered=await open();
- await recovered.getByLabel("已保存型号",{exact:true}).selectOption({label:"使用原默认"});
- await recovered.getByRole("button",{name:"保存并选用"}).click();
- await expect(panel.getByText("未单独设置，沿用原来的普通聊天配置。",{exact:true})).toBeVisible();
+ let dialog=await openChoice();
+ await dialog.getByLabel("已保存型号",{exact:true}).selectOption({label:"使用原默认"});
+ await dialog.getByRole("button",{name:"保存并选用"}).click();
+ await expect(dialog).toHaveCount(0);
+ await expect(panel.getByText("沿用原设置",{exact:true}).first()).toBeVisible();
+ dialog=await openChoice();
+ await expect(dialog.getByLabel("已保存型号",{exact:true}).locator("option")).toHaveCount(4);
+ await dialog.getByRole("button",{name:"取消"}).click();
  await page.goto("/workbench/ai/chat/new");
  await send("A browser message after restoring the default","",true,"Original default restored");
  expect(new Set(sends).size).toBe(4);

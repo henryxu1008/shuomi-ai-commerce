@@ -166,7 +166,7 @@ func validDynamicContentConfiguration(id string, request agent.Request, capacity
 }
 
 func validMiniTextAllocation(agentID string, request agent.Request, profile aicapability.ModelProfile) bool {
-	return agentID == agentconfig.ContentAgentID && profile.SupportsMiniTextAllocation() &&
+	return agentID == agentconfig.ContentAgentID && profile.SupportsBoundedTextAllocation() &&
 		request.BudgetVersion == aicapability.WorkbenchTaskBudgetVersion && request.WorkbenchContextRef.Valid() &&
 		request.Binding.ContextKind == "own_product" && request.SkillVersionRef.Absent() && request.ScheduledSource.Absent() &&
 		request.EstimatedTextApproval == "" && (request.ContentSelection.TitleOnly() || request.ContentSelection.DescriptionOnly())

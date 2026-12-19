@@ -68,6 +68,8 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 		base = ReviewProposalSchema()
 	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputGallery {
 		base = GalleryProposalSchema()
+	} else if in.Profile.OutputSchemaVersion == IntakeProposalOutputExpansion {
+		base = ExpansionProposalSchema()
 	}
 	if json.Unmarshal([]byte(base), &schema) != nil {
 		return "", ErrTextEnvelope
@@ -94,6 +96,27 @@ func (in TextInputIdentity) IntakeResponseSchema() (string, error) {
 	} else {
 		defs["price"].Properties.Text.Enum = texts[1:]
 		defs["stock"].Properties.Text.Enum = texts[1:]
+	}
+	if in.Profile.OutputSchemaVersion == IntakeProposalOutputExpansion {
+		defs["shot"].Properties.ID.Enum = photos
+		exp := schema.Properties.Expansion
+		if len(texts) == 1 {
+			schema.Properties.Expansion = &intakeSchema{Type: "null"}
+		} else {
+			fields := exp.AnyOf[0].Properties
+			fields.Frames.Items.Properties.ID.Enum = photos
+			// Keep repeated text aliases within the original wire limit.
+			defs["sourceText"] = defs["price"].Properties.Text
+			defs["optionalText"] = defs["suggestion"].Properties.Text
+			fields.Text = &intakeSchema{Ref: "#/$defs/sourceText"}
+			fields.StyleText = fields.Text
+			for _, name := range []string{"price", "stock"} {
+				defs[name].Properties.Text = fields.Text
+			}
+			for _, name := range []string{"suggestion", "variant"} {
+				defs[name].Properties.Text = &intakeSchema{Ref: "#/$defs/optionalText"}
+			}
+		}
 	}
 	raw, err := json.Marshal(schema)
 	if err != nil || len(IntakeResponseFormat(string(raw))) > 16<<10 {

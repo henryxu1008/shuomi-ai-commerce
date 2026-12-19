@@ -44,10 +44,16 @@ func officialPlainResponsesWire(cfg GuardConfig) ([]byte, error) {
 		cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 || cfg.decisionFormat != "" ||
 		!aicapability.ValidRegisteredResponsesReasoning(cfg.registeredResponsesReasoning) ||
 		cfg.SingleImage != nil || cfg.chatImages != nil || cfg.visionText != nil || cfg.ProductPlanning || cfg.ProjectSellingPoints != "" ||
-		len(msgs) < 2 || len(msgs) > 2*aicapability.PlainReplyHistoryLimit+2 || len(msgs)%2 != 0 {
+		!validOfficialPlainMessages(msgs) {
 		return nil, ErrInvalid
 	}
+	return marshalPlainResponsesWire(cfg)
+}
 
+func validOfficialPlainMessages(msgs []aicapability.PlainReplyMessage) bool {
+	if len(msgs) < 2 || len(msgs) > 2*aicapability.PlainReplyHistoryLimit+2 || len(msgs)%2 != 0 {
+		return false
+	}
 	for i, m := range msgs {
 		role := "user"
 		if i == 0 {
@@ -56,9 +62,13 @@ func officialPlainResponsesWire(cfg GuardConfig) ([]byte, error) {
 			role = "assistant"
 		}
 		if role != m.Role || m.Content == "" || !utf8.ValidString(m.Content) {
-			return nil, ErrInvalid
+			return false
 		}
 	}
+	return true
+}
+
+func marshalPlainResponsesWire(cfg GuardConfig) ([]byte, error) {
 	var reasoning map[string]string
 	if cfg.registeredResponsesReasoning == aicapability.RegisteredResponsesReasoningNone {
 		reasoning = map[string]string{"effort": "none"}
@@ -71,21 +81,28 @@ func officialPlainResponsesWire(cfg GuardConfig) ([]byte, error) {
 		Background bool                             `json:"background"`
 		Tier       string                           `json:"service_tier"`
 		Reasoning  map[string]string                `json:"reasoning,omitempty"`
-	}{cfg.ModelID, msgs, cfg.MaximumOutputTokens, false, false, "default", reasoning})
+	}{cfg.ModelID, cfg.plainMessages, cfg.MaximumOutputTokens, false, false, "default", reasoning})
 	if err != nil || int64(len(body)) > cfg.MaximumRequestBytes {
 		return nil, ErrInvalid
 	}
 	return body, nil
 }
 
-func (c *officialPlainResponsesModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	if len(opts) > 0 || len(msgs) != len(c.guard.cfg.plainMessages) {
-		return nil, ErrNotDispatched
+func matchPlainMessages(msgs []*schema.Message, expected []aicapability.PlainReplyMessage) bool {
+	if len(msgs) != len(expected) {
+		return false
 	}
-	for i, m := range c.guard.cfg.plainMessages {
+	for i, m := range expected {
 		if !reflect.DeepEqual(msgs[i], &schema.Message{Role: schema.RoleType(m.Role), Content: m.Content}) {
-			return nil, ErrNotDispatched
+			return false
 		}
+	}
+	return true
+}
+
+func (c *officialPlainResponsesModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	if len(opts) > 0 || !matchPlainMessages(msgs, c.guard.cfg.plainMessages) {
+		return nil, ErrNotDispatched
 	}
 	wire, err := officialPlainResponsesWire(c.guard.cfg)
 	if err != nil {

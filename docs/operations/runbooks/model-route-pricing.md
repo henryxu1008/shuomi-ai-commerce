@@ -45,6 +45,20 @@ Key 仅输入、不回显或导出，不进入浏览器持久存储。提交后�
 
 运行装配通过私密配置的 `channelCredentials.modelQueryEnabled` 显式开启。沿用现有 `ai_channel_secret_reader`、保护材料、同一 Run DB 去密视图和可信模型绑定。仅登记为 OpenAI 官方直连、准确绑定 `gpt-5.4-mini-2026-03-17` 的文本连接可发起。关闭开关或读取器准入失败时显示当前无法检查。实际厂商验收和实例变更另行安排。[独立设计](../../architecture/domains/ai/model-connectivity-test.md)
 
+### OpenAI 账号的只读型号目录
+
+在「模型与服务 → 服务提供方」或「提供方模型」进入已保存的账号。平台维护人员从「平台模型与服务 → 提供方模型」选择渠道。「服务类型」来自各提供方的公开资料，不读取密钥；只有匹配已批准渠道的成员才有「获取型号」。用户点击后仅读一次目录。登记、选用、设价与开放均由各自的原入口办理。
+
+目录默认关闭，与单型号检查的 `modelQueryEnabled` 无关。私密配置 `channelCredentials.officialOpenAIModelDirectory` 保留原授权；`officialOpenAIPlatformModelDirectory` 可独立批准一条平台官方连接，两项不能指定同一连接或重复作用域。每项都绑定实际维护组织或企业、原连接、当前 Key 版本及模板；平台使用真实维护组织，不填写存储身份。符合权限的维护者只用当前渠道已保存的同一把 Key 查询，不需要增加一把 Key，也不在硕米目录中授予调用模型、定价或开放企业的权限。平台密钥轮换后，旧授权不会迁到新版本；核准后仅更新该项版本及重启后端，可先仅刷新页面查看入口是否恢复。认证拒绝、目录权限不足、连接失败、限流、没有可显示型号分别提示，不记录厂商原始错误或密钥。
+
+调用固定为 [OpenAI 列出模型](https://developers.openai.com/api/reference/resources/models/methods/list) 的一次 HTTPS GET，不跟随重定向、不重试、不翻页、不保存结果。仅显示账号本页返回且与 [公开证据清单](../../../internal/integration/aicapability/routeconfig/openai_public_models.txt) 完全一致的 OpenAI 公开型号；型号的所属组织不是公开标志，不参与筛选、也不会传到前台；名单之外的名称不会显示，未列出也不代表账号不可用。清单于 2026-12-16 核对：每行首项为 [官方型号资料](https://developers.openai.com/api/docs/models/all) 所列页面的准确名称，同行其余项是该页面明确列出的版本。新增型号需核对官方原页并同步前端清单，不按前缀推断。服务类型单独按准确型号匹配，有公开资料但未归类的显示「类型未确认」。这不是模型调用测试。验收时使用隔离替身，勿用真实密钥做回归测试。
+
+### 同一 OpenAI 官方账号登记文本型号
+
+平台维护者从「平台模型与服务 → 提供方模型」进入原账号。同一清单保留已设置的型号，可在此将现有官方 Responses 适配的 [GPT‑6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) 登记为草稿。提交不读取或调用 OpenAI，不更换原密钥。待核验的草稿不能关联价格、开放企业或给企业选用；目录看到的其他型号不自动加入。已选 GPT‑5.4 mini 的用途、报价、开放和实际模型保持原样。
+
+默认没有该入口。试点经独立批准后，`modelRoutePricing.officialOpenAIModelDraftConnection` 只指定一条已登记的平台官方 OpenAI 连接；不复用目录读权限作为写权限。草稿回执沿原仓库持久保存，不推进旧型号的发布版本。无数据库迁移；回退时恢复前后端的原配对版本及旧私密配置，原型号仍可读，新草稿暂不显示，重新部署本版仍能读到。没有真实调用或实际可用性证明的草稿不能代替模型核验。
+
 ### 企业模型与参考费率
 
 我的账户 → 企业空间 → 模型与费率（`/workbench/account/organization/model-route-pricing`）。企业拥有 `workbench.agent.configure` 的成员在同一处选择默认渠道和文本、图片生成、多模态理解三类共用模型，所有成员共用。保存时按类别/准确绑定版本校验完整选择快照，在原CAS事务一次保存；执行时只对实际消费类别fresh核资格和预算。未开放生图不阻止合法文字选择保存，也不因此获得执行资格；不创建第二current或pending平台。

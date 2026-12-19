@@ -38,7 +38,7 @@ func PrepareInvocationBillingMode(ctx context.Context, db *gorm.DB) (Result, err
 		}
 		if tx.Migrator().HasColumn("ai_invocations", "billing_mode") {
 			result.Outcome = "ALREADY_READY"
-			return verify(current)
+			return verify(existingInvocationContract(tx, current))
 		}
 		if err := verify(invocationContractBeforeBilling(current)); err != nil {
 			return err

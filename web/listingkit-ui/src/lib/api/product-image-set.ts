@@ -1,10 +1,23 @@
 import {z} from "zod";
 import {readBoundedStrictJSON} from "./strict-json-response";
 import {isAcquisitionUUID} from "../contracts/product-acquisition";
-import {imageMemberReadRoutes,imageSetMethods,imageSetRequestSchema,imageSetSuccessStatus,imageSetResponseMatches,type ImageSetRoute} from "../contracts/product-image-set";
+import {imageMemberReadRoutes,imageSetMethods,imageSetRequestSchema,imageSetSourcesSchema,imageSetSuccessStatus,imageSetResponseMatches,type ImageSetRoute} from "../contracts/product-image-set";
 
 export type ImageSetScope={userId:string;organizationId:string;kind:"acquisition"|"supply"|"own_product";contextId:string};
 export class ImageSetError extends Error { constructor(public code:string,public status=500,public capacityRetry=false,public winnerRunId?:string){super(code)} }
+
+export async function readSelectedProductGallery(
+ scope:Pick<ImageSetScope,"userId"|"organizationId">, itemId:string,
+ original:{productKey:string;publicationId:string;version:string},signal:AbortSignal,
+){
+ const query=new URLSearchParams({effectiveCatalogVersion:original.version}).toString();
+ const response=await imageSetRequest({...scope,kind:"own_product",contextId:itemId},"sources",imageSetSourcesSchema,{signal,query});
+ const s=response.source;
+ if(s.ProductID!==original.productKey||s.OriginalPublicationID!==original.publicationId||
+    s.OriginalVersion!==original.version||s.EffectiveVersion!==original.version||s.ApplyReceiptID)throw new ImageSetError("CONTEXT_CHANGED",409);
+ return response.selectedGallery;
+}
+
 export function imageSetBase(scope:ImageSetScope){
  if(!isAcquisitionUUID(scope.contextId)||!scope.userId||!scope.organizationId)throw new ImageSetError("INVALID_IMAGE_REQUEST",400);
  if(scope.kind==="acquisition")return `/api/workbench/sourcing/1688/acquisitions/${scope.contextId}/images`;

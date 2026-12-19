@@ -12,10 +12,13 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
 
 type PlatformChannels struct {
+	TextTests                         *TextTests
+	FixedMiniPurposes                 *FixedMiniPurposes
 	MaintainerOrganization, ProjectID string
 	ProductImageMaximumMicropoints    int64
 	GRSaiProductImageRiskPolicy       func(context.Context) (aicapability.TextEstimatePolicy, error)
@@ -25,25 +28,29 @@ type PlatformChannels struct {
 	Management                        *credential.Management
 	StoreRouteChoiceApprovalTarget    *d.BailianStoreRouteChoiceApproval
 	VerificationSecrets               credential.SecretReader
-	SharedBailianVerification         *SharedBailianVerification
-	TextEvidence                      []PlatformTextEvidence
-	OpenAITextEvidence                []OpenAITextEvidence
-	BailianTextEvidence               []BailianTextEvidence
-	ConfirmedChatVerification         *BailianConfirmedChatVerification
-	DescriptionPilot                  *BailianDescriptionPilot
-	ContentVerification               *BailianContentVerification
-	IndependentContentConfirmation    *BailianIndependentContentConfirmation
-	IndependentContentQuote           *BailianIndependentContentQuote
-	ProjectPlanPilot                  *BailianProjectPlanPilot
-	ProjectPlanPilotMaximumCostMicros int64
-	BailianResponsesRegistration      bool
-	OpenAIResponsesRegistration       bool
-	GRSaiResponsesRegistration        bool
-	PlatformGRSaiImageRegistration    bool
-	IsolatedPlatformTextTitle         *IsolatedPlatformTextTitle
 	OpenAITextProbe                   *PlatformOpenAITextProbe
 	// Deliberately absent from normal startup: no trusted production bounds or tariff evidence.
 	OpenAIFixedMiniDiagnostic *FixedMiniDiagnostic
+	// Installed only by the isolated ordinary-Chat fixture, never runtime startup.
+	OpenAIPlainChatVerification        *PlatformOpenAITextProbe
+	BailianPlainChatVerification       *PlatformBailianPlainChatVerification
+	SharedBailianVerification          *SharedBailianVerification
+	TextEvidence                       []PlatformTextEvidence
+	OpenAITextEvidence                 []OpenAITextEvidence
+	BailianTextEvidence                []BailianTextEvidence
+	ConfirmedChatVerification          *BailianConfirmedChatVerification
+	DescriptionPilot                   *BailianDescriptionPilot
+	ContentVerification                *BailianContentVerification
+	IndependentContentConfirmation     *BailianIndependentContentConfirmation
+	IndependentContentQuote            *BailianIndependentContentQuote
+	ProjectPlanPilot                   *BailianProjectPlanPilot
+	ProjectPlanPilotMaximumCostMicros  int64
+	BailianResponsesRegistration       bool
+	OpenAIResponsesRegistration        bool
+	OfficialOpenAIModelDraftConnection string
+	GRSaiResponsesRegistration         bool
+	PlatformGRSaiImageRegistration     bool
+	IsolatedPlatformTextTitle          *IsolatedPlatformTextTitle
 	// Empty in normal startup. Once published, the stable connection remains
 	// protected in RouteConfig even if this activation setting is absent.
 	PlatformGRSaiAutoFillConnection string
@@ -52,17 +59,30 @@ type PlatformChannels struct {
 	BailianAcquisitionTitleApprovalTarget *d.BailianAcquisitionTitleApproval
 }
 
+// VerifiedPlatformPurpose exposes the qualified operations only. Payer,
+// credentials, price and enterprise availability are not implied.
+type VerifiedPlatformPurpose struct {
+	Model    string                   `json:"model"`
+	Purposes []aicapability.Operation `json:"purposes"`
+}
+
 type PlatformChannelView struct {
-	Connection               credential.ManagedConnection `json:"connection"`
-	Publication              *d.PlatformChannel           `json:"publication,omitempty"`
-	Revision                 string                       `json:"revision"`
-	SellingPointsAvailable   []string                     `json:"sellingPointsAvailable,omitempty"`
-	SellingPointsConfigured  []string                     `json:"sellingPointsConfigured,omitempty"`
-	PlanningAvailable        []string                     `json:"planningAvailable,omitempty"`
-	PlanningConfigured       []string                     `json:"planningConfigured,omitempty"`
-	VerifiedTextModels       []string                     `json:"verifiedTextModels,omitempty"`
-	RegisteredText           *PlatformRegisteredTextView  `json:"registeredText,omitempty"`
-	VerifiedOpenAITextProbes []string                     `json:"verifiedOpenAITextProbes,omitempty"`
+	BailianEnterpriseText          bool                         `json:"bailianEnterpriseText,omitempty"`
+	VerifiedPurposes               []VerifiedPlatformPurpose    `json:"verifiedPurposes,omitempty"`
+	Services                       PlatformAccountServices      `json:"services"`
+	Connection                     credential.ManagedConnection `json:"connection"`
+	Publication                    *d.PlatformChannel           `json:"publication,omitempty"`
+	Revision                       string                       `json:"revision"`
+	SellingPointsAvailable         []string                     `json:"sellingPointsAvailable,omitempty"`
+	SellingPointsConfigured        []string                     `json:"sellingPointsConfigured,omitempty"`
+	PlanningAvailable              []string                     `json:"planningAvailable,omitempty"`
+	PlanningConfigured             []string                     `json:"planningConfigured,omitempty"`
+	VerifiedTextModels             []string                     `json:"verifiedTextModels,omitempty"`
+	VerifiedOpenAITextProbes       []string                     `json:"verifiedOpenAITextProbes,omitempty"`
+	PlainChatVerificationAvailable bool                         `json:"plainChatVerificationAvailable,omitempty"`
+	ModelDraft                     *PlatformModelDraftView      `json:"modelDraft,omitempty"`
+	BailianChatDrafts              *PlatformBailianDraftView    `json:"bailianChatDrafts,omitempty"`
+	RegisteredText                 *PlatformRegisteredTextView  `json:"registeredText,omitempty"`
 }
 
 type PlatformPublishInput struct {
@@ -132,7 +152,19 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 	}
 	out := make([]PlatformChannelView, 0, len(rows))
 	for _, row := range rows {
-		v := PlatformChannelView{Connection: row, Revision: d.NoRevision}
+		v := PlatformChannelView{Connection: row, Revision: d.NoRevision, Services: platformAccountServices(row)}
+		if row.Registration != nil {
+			if providerpreset.IsCredentialSetup(row.Registration.Template) {
+				v.BailianChatDrafts = s.bailianDraftView(ctx, row)
+				if row.Registration.Template == providerpreset.PlatformBailianTextSetup {
+					if err := s.listBailianEnterprise(ctx, &v); err != nil {
+						return nil, err
+					}
+				}
+				out = append(out, v)
+				continue
+			}
+		}
 		publication, rev, err := s.read(ctx, row.ConnectionID)
 		v.RegisteredText = s.registeredTextView(ctx, row)
 		if err != nil && !errors.Is(err, d.ErrNotFound) {
@@ -149,6 +181,16 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 		if v.RegisteredText != nil && !v.RegisteredText.Unavailable {
 			models = v.RegisteredText.Models
 			template = credential.OpenAIResponsesTemplate
+		}
+		if probe := s.openAIProbe(true); probe != nil {
+			v.PlainChatVerificationAvailable = slices.ContainsFunc(probe.Grant.Targets, func(target PlatformOpenAITextProbeTarget) bool {
+				return target.ConnectionID == row.ConnectionID
+			})
+		}
+		if s.BailianPlainChatVerification != nil && template == credential.BailianResponsesTemplate {
+			v.PlainChatVerificationAvailable = slices.ContainsFunc(s.BailianPlainChatVerification.Approvals, func(approval BailianPlainChatApproval) bool {
+				return approval.ConnectionID == row.ConnectionID
+			})
 		}
 		if len(models) > 0 {
 			for _, model := range models {
@@ -168,12 +210,20 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					if s.OpenAITextProbe != nil && template == credential.OpenAIResponsesTemplate && s.verifiedOpenAITextProbe(ctx, s.MaintainerOrganization, row.ConnectionID, model.Model) {
 						v.VerifiedOpenAITextProbes = append(v.VerifiedOpenAITextProbes, model.Model)
 					}
+					if v.RegisteredText != nil && v.RegisteredText.EnterpriseOrganizations != nil && len(*v.RegisteredText.EnterpriseOrganizations) == 1 &&
+						s.enterpriseTextReady(ctx, (*v.RegisteredText.EnterpriseOrganizations)[0], row.ConnectionID, model) {
+						v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
+						continue
+					}
 					evidence, ok := s.textModelEvidence(ctx, template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID)
 					if ok && (model.ProductPlanningContract == "" || model.ProductPlanningContract == evidence.ProductPlanningContract) {
 						planning := evidence.supportsProfile("product-planning")
 						selling := evidence.supportsProfile("project-selling-points") && (row.Registration.Template != credential.BailianResponsesTemplate || evidence.verifiedShortTaskPriceVersion != "")
 						if (model.ProductPlanningContract == "" || planning) && (model.ProjectSellingPointsContract == "" || selling) {
 							v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
+							if len(evidence.Purposes) > 0 {
+								v.VerifiedPurposes = append(v.VerifiedPurposes, VerifiedPlatformPurpose{Model: model.Model, Purposes: slices.Clone(evidence.Purposes)})
+							}
 						}
 						if selling {
 							v.SellingPointsAvailable = append(v.SellingPointsAvailable, model.Model)
@@ -184,6 +234,12 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					}
 				}
 			}
+		}
+		v.ModelDraft, err = s.modelDraftView(ctx, row)
+		if err != nil {
+			// Inability to read an optional held-back draft must not take the
+			// published model, the channel or another provider out of settings.
+			v.ModelDraft = &PlatformModelDraftView{Unavailable: true}
 		}
 		out = append(out, v)
 	}
@@ -201,6 +257,15 @@ func (s *PlatformChannels) Publish(ctx context.Context, actor, key string, input
 func (s *PlatformChannels) PublishModel(ctx context.Context, actor, key string, input PlatformPublishInput, authorize func(context.Context) bool) (d.Revision, error) {
 	if authorize == nil || !authorize(ctx) {
 		return d.Revision{}, ErrModelQueryForbidden
+	}
+	if input.CapabilityProfile == BailianPlainChatDraftProfile {
+		return s.registerBailianChatDraft(ctx, actor, key, input, authorize)
+	}
+	if input.CapabilityProfile == OfficialOpenAIModelDraftProfile {
+		if input.RegisteredText {
+			return d.Revision{}, d.ErrInvalid
+		}
+		return s.registerOfficialOpenAIModelDraft(ctx, actor, key, input, authorize)
 	}
 	if input.ExpectedConnectionRevision <= 0 || input.TextModel == nil || input.TextModel.PriceID != "" || len(input.TextModel.Organizations) > 0 ||
 		input.RegisteredText && input.ModelAction != "register" ||
@@ -251,6 +316,15 @@ func (s *PlatformChannels) publish(ctx context.Context, actor, key string, input
 			registration, err := s.Catalog.Managed.Registrations.Registration(ctx, credential.PlatformOwner, release.ConnectionID)
 			if err != nil {
 				return d.Payload{}, d.ErrNotFound
+			}
+			if authorize != nil && input.ModelAction == "" && !input.RegisteredText {
+				if registration.Template != providerpreset.PlatformBailianTextSetup {
+					return d.Payload{}, d.ErrInvalid
+				}
+				return s.publishBailianGrant(ctx, tx, input, revision)
+			}
+			if providerpreset.IsCredentialSetup(registration.Template) {
+				return d.Payload{}, d.ErrNeedsConfiguration
 			}
 			template := registration.Template
 			if input.RegisteredText {
@@ -321,6 +395,9 @@ func (s *PlatformChannels) references(ctx context.Context, org string) ([]d.Mode
 	}
 	refs := []d.ModelBindingReference{}
 	for _, row := range rows {
+		if providerpreset.IsCredentialSetup(row.Template) && row.Template != providerpreset.PlatformBailianTextSetup {
+			continue
+		}
 		p, _, err := s.read(ctx, row.ConnectionID)
 		if err != nil && !errors.Is(err, d.ErrNotFound) {
 			return nil, err
@@ -400,6 +477,9 @@ func (s *PlatformChannels) resolve(ctx context.Context, org string, p d.Platform
 	if err != nil || reg.OrganizationID != credential.PlatformOwner || reg.ConnectionID != p.ConnectionID {
 		return modelDefinitions{}, d.ErrUnavailable
 	}
+	if providerpreset.IsCredentialSetup(reg.Template) {
+		return modelDefinitions{owner: credential.PlatformOwner, reason: "BINDING_NOT_ADMITTED"}, nil
+	}
 	m, err := managed.Metadata.Metadata(ctx, credential.PlatformOwner, p.ConnectionID)
 	if err != nil || m.OrganizationID != credential.PlatformOwner || m.ConnectionID != p.ConnectionID {
 		return modelDefinitions{}, d.ErrUnavailable
@@ -421,6 +501,11 @@ func (s *PlatformChannels) resolve(ctx context.Context, org string, p d.Platform
 		result.values[i].ReferenceVersion = p.Reference().Version
 		result.values[i].PriceID = p.PriceID
 		result.values[i].CredentialOwner = credential.PlatformOwner
+	}
+	if target := s.FixedMiniPurposes; target != nil && target.OrganizationID == org && target.ConnectionID == p.ConnectionID {
+		if !target.restrict(&result, reg, m, p) {
+			result.reason = "OPEN_CONSUMER_MISSING"
+		}
 	}
 	return result, nil
 }

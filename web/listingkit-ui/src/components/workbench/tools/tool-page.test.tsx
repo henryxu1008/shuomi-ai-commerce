@@ -463,7 +463,7 @@ it("online-only enabled tools do not expose an unavailable local receiver", asyn
   expect(
     screen.queryByRole("link", { name: "打开插件接收页" }),
   ).not.toBeInTheDocument();
-  expect(screen.getByText("本地插件采集尚未开放")).toBeInTheDocument();
+  expect(screen.getByText("本地接收入口未开放。")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "在线采集" })).toBeInTheDocument();
 });
 it("customization submission opens its persisted demand and progress", async () => {
@@ -644,4 +644,45 @@ it("loads earlier progress without losing current detail or its write revision",
   fireEvent.click(screen.getByRole("button", { name: "加载更早进度" }));
   await screen.findByText("当前身份没有操作权限。");
   expect(screen.queryByText("进度记录 100")).not.toBeInTheDocument();
+});
+
+it.each([
+  { localCapture: false, onlineCapture: false, download: false, status: "UNAVAILABLE", expected: ["未开放", "不可下载", "未开放"] },
+  { localCapture: true, onlineCapture: false, download: false, status: "AVAILABLE", expected: ["入口已配置", "不可下载", "未开放"] },
+  { localCapture: true, onlineCapture: false, download: true, status: "AVAILABLE", expected: ["入口已配置", "可下载", "未开放"] },
+  { localCapture: false, onlineCapture: true, download: false, status: "AVAILABLE", expected: ["未开放", "不可下载", "入口已配置"] },
+])("shows actual install facts in both official box and introduction: %j", async ({expected, ...capability}) => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true, value: function (this: HTMLDialogElement) { this.open = true; },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true, value: function (this: HTMLDialogElement) { this.open = false; },
+  });
+  const fetch = vi.fn(async () => Response.json({ tools: [{...tool, ...capability}], canManage: true, canCustomize: false }));
+  vi.stubGlobal("fetch", fetch);
+  mount("official");
+  const trigger = await screen.findByRole("button", {name: "介绍"});
+  const readFacts = (root: HTMLElement) => ["本地接收", "插件包下载", "在线采集"].map(label =>
+    within(root).getByText(label, {selector: "dt"}).nextElementSibling?.textContent);
+  expect(readFacts(screen.getByLabelText("采集配置状态"))).toEqual(expected);
+  expect(screen.queryByText("已开放")).not.toBeInTheDocument();
+  if (capability.status === "UNAVAILABLE") expect(screen.queryByRole("button", {name:"立即启用"})).not.toBeInTheDocument();
+  fireEvent.click(trigger);
+  const dialog = within(screen.getByRole("dialog",{name:"商品采集插件"}));
+  expect(readFacts(dialog.getByLabelText("采集配置状态"))).toEqual(expected);
+  expect(dialog.getByText(/不代表本机已安装插件或已验证采集/)).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("does not advertise an installed plugin or link to a disabled online tool in an existing enterprise list",async()=>{
+  const fetch=vi.fn(async()=>Response.json({tools:[{...tool,onlineCapture:false,download:false,
+    activation:{toolId:tool.id,enabled:true,revision:"1",updatedAt:"2026-12-18T08:00:00Z"}}],canManage:true,canCustomize:true}));
+  vi.stubGlobal("fetch",fetch);
+  mount("mine");
+  expect(await screen.findByText(/本地接收入口已配置，不代表浏览器已安装插件/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"当前安装未配置插件包"})).toBeDisabled();
+  expect(screen.getByRole("button",{name:"当前安装未开放在线采集"})).toBeDisabled();
+  expect(screen.queryByRole("link",{name:"在线采集"})).not.toBeInTheDocument();
+  expect(screen.queryByText(/按实际成功采集数据条数扣除额度/)).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

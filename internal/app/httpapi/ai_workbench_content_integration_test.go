@@ -172,6 +172,7 @@ func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
 type productContentHTTPFixture struct {
+	nativeStartup      func(*testing.T, *acquisitionHTTPFixture, ProductAgentDependencies, AIWorkbenchDependencies)
 	shopTitleReceipts  *shopTitleFixture
 	descriptionStarted chan struct{}
 	descriptionRelease chan struct{}
@@ -493,8 +494,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		routePolicies = nil
 		runStoreRoute = false
 	}
-	wm, err := buildAIWorkbenchModule(ctx, AIWorkbenchDependencies{DB: db, PlainReplyOrganizationID: plainOrg, ContentTasks: true, ChatTurnsEnabled: chatTurns,
-		ShopTitleReceipts: contentFixture != nil && contentFixture.shopTitleReceipts != nil, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}, m.application)
+	chat := AIWorkbenchDependencies{DB: db, PlainReplyOrganizationID: plainOrg, ContentTasks: true, ChatTurnsEnabled: chatTurns,
+		ShopTitleReceipts: contentFixture != nil && contentFixture.shopTitleReceipts != nil, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}
+	if contentFixture != nil && contentFixture.nativeStartup != nil {
+		contentFixture.nativeStartup(t, f, m.application.config, chat)
+		require.Zero(t, calls.Load())
+		require.Zero(t, planningCalls.Load())
+		return
+	}
+	wm, err := buildAIWorkbenchModule(ctx, chat, m.application)
 	require.NoError(t, err)
 	app := wm.(aiWorkbenchModule).application
 	if qwenDaily && !sharedPlanning && !usesDualTenantPlatformTextFixture(t) {
@@ -2021,8 +2029,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	var pendingInput aiworkbench.MessageInput
 	if own && os.Getenv("CODEX_PRODUCT_CONTEXT_FIXTURE") == "1" {
 		owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
-		metadataOnly := *app
-		metadataOnly.plan, metadataOnly.agent = nil, nil
+		metadataOnly := aiWorkbenchApplication{store: app.store, scopes: app.scopes}
 		require.True(t, metadataOnly.productHistoryUnavailable(actor, owner, created.Conversation.ID, math.MaxInt64))
 		ownedProducts.denied.Store(true)
 		page := call("GET", workbenchChatBase+"/"+created.Conversation.ID, "", nil, 200)

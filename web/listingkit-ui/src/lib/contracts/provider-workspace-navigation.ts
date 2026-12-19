@@ -1,38 +1,70 @@
-import {platformModelServicesPath} from "./model-services-navigation";
+import {channelTemplate} from "./channel-credentials";
+import {modelServicesPath,platformModelServicesPath} from "./model-services-navigation";
+import type {z} from "zod";
 
+type ProviderTemplate=z.infer<typeof channelTemplate>;
+export type ProviderSurface="enterprise"|"platform";
 export type ProviderWorkspaceLocation =
  | {step:"list"}
- | {step:"unavailable"}
+ | {step:"add"}
  | {step:"brave-search"}
- | {step:"detail";connectionId:string};
+ | {step:"unavailable"}
+ | {step:"setup";template:ProviderTemplate}
+ | {step:"detail";connectionId:string;onboarding?:true};
 
 const registered=/^uc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function one(query:Pick<URLSearchParams,"getAll">,key:string){
+ const values=query.getAll(key);
+ return values.length===1?values[0]:undefined;
+}
 
-export function selectedProviderChannel(value: unknown){return typeof value==="string"&&registered.test(value)?value:undefined;}
+export function providerWorkspaceLocation(query:Pick<URLSearchParams,"getAll">|null):ProviderWorkspaceLocation{
+ if(!query)return {step:"list"};
+ const step=one(query,"providerStep");
+ if(step==="add")return {step};
+ if(step==="brave-search"){
+  const section=one(query,"section"),view=one(query,"view");
+  if(section==="providers"&&query.getAll("view").length===0||view==="providers"&&query.getAll("section").length===0)return {step};
+  return {step:"list"};
+ }
+ if(step==="setup"){
+  const template=channelTemplate.safeParse(one(query,"providerType"));
+  if(template.success)return {step,template:template.data};
+ }
+ if(step==="detail"){
+  const connectionId=one(query,"providerChannel");
+  if(connectionId&&registered.test(connectionId))return {step,connectionId,...(one(query,"providerFrom")==="setup"?{onboarding:true}:{})};
+  return {step:"unavailable"};
+ }
+ return {step:"list"};
+}
 
 export function providerWorkspaceLocationFromQuery(query:Record<string,string|string[]|undefined>):ProviderWorkspaceLocation{
- if(query.section!=="providers")return {step:"list"};
- if(query.providerStep===undefined&&query.providerChannel===undefined)return {step:"list"};
- if(query.providerStep==="brave-search"&&query.providerChannel===undefined)return {step:"brave-search"};
- if(query.providerStep==="detail"&&typeof query.providerChannel==="string"&&registered.test(query.providerChannel))return {step:"detail",connectionId:query.providerChannel};
- return {step:"unavailable"};
+ return providerWorkspaceLocation({getAll(key){
+  const values=query[key];
+  return Array.isArray(values)?values:values===undefined?[]:[values];
+ }});
 }
 
-export function providerWorkspaceLocationFromSearch(params:Pick<URLSearchParams,"getAll">){
- function read(key:string){
-  const values=params.getAll(key);
-  return values.length>1?values:values[0];
+export function providerWorkspaceHref(surface:ProviderSurface,location:ProviderWorkspaceLocation){
+ const platform=surface==="platform";
+ const query=new URLSearchParams({[platform?"section":"view"]:"providers"});
+ if(location.step!=="list"){
+  query.set("providerStep",location.step==="unavailable"?"detail":location.step);
+  if(location.step==="setup")query.set("providerType",location.template);
+  if(location.step==="detail"&&registered.test(location.connectionId)){
+   query.set("providerChannel",location.connectionId);
+   if(location.onboarding)query.set("providerFrom","setup");
+  }
  }
- return providerWorkspaceLocationFromQuery({section:read("section"),providerStep:read("providerStep"),providerChannel:read("providerChannel")});
+ return (platform?platformModelServicesPath:modelServicesPath)+"?"+query;
 }
 
-export function platformProviderHref(location:ProviderWorkspaceLocation){
- const query=new URLSearchParams({section:"providers"});
- if(location.step==="detail"&&registered.test(location.connectionId)){
-  query.set("providerStep","detail");
-  query.set("providerChannel",location.connectionId);
- }else if(location.step!=="list"){
-  query.set("providerStep",location.step==="brave-search"?"brave-search":"unavailable");
- }
- return platformModelServicesPath+"?"+query;
+export function selectedProviderChannel(value:unknown) {
+ return typeof value==="string"&&registered.test(value)?value:undefined;
+}
+
+export function providerModelsHref(connectionId?:string) {
+ const selected=selectedProviderChannel(connectionId);
+ return modelServicesPath+"?view=provider-models"+(selected?"&providerChannel="+selected:"");
 }

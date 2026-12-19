@@ -79,6 +79,7 @@ type ProductAgentDependencies struct {
 	Enabled                       bool
 	ContentOnly                   bool
 	ContentConfigurationOnly      bool
+	OwnedResearchSelection        bool
 	ContentImageConfigurationOnly bool
 	ContentTitleOnly              bool
 	AllowedOrganizationIDs        []string
@@ -170,10 +171,13 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 	if !cfg.Enabled || len(cfg.AllowedOrganizationIDs) == 0 || !cfg.Limits.Valid() || cfg.Limits.Runtime > 2*time.Minute || cfg.Limits.Steps > 16 || cfg.Limits.ModelCalls > 8 || productDB == nil || !cfg.ContentTitleOnly && !cfg.ContentOnly && cfg.AssetDB == nil || receipts == nil || resolver == nil || auth == nil {
 		return nil, agent.ErrUnavailable
 	}
+	if cfg.OwnedResearchSelection && (!cfg.ContentOnly || !cfg.ContentImageConfigurationOnly || cfg.CurrentTextPolicies == nil || !governed.OwnedDecisionTemplates(cfg.AllowedOrganizationIDs, cfg.ResearchTextPolicies, cfg.SelectionTextPolicies, cfg.Limits.Tokens)) {
+		return nil, agent.ErrUnavailable
+	}
 	if cfg.ContentTitleOnly && cfg.ContentOnly {
 		return nil, agent.ErrUnavailable
 	}
-	if (cfg.ContentTitleOnly || cfg.ContentOnly) && (cfg.AssetDB != nil || len(cfg.ContentTextPolicies) == 0 || len(cfg.TextPolicies) != 0 || len(cfg.MaterialsTextPolicies) != 0 || len(cfg.ResearchTextPolicies) != 0 || len(cfg.SelectionTextPolicies) != 0 || len(cfg.DiagnosisTextPolicies) != 0 || len(cfg.ImageAnalysisPolicies) != 0) {
+	if (cfg.ContentTitleOnly || cfg.ContentOnly) && (cfg.AssetDB != nil || len(cfg.ContentTextPolicies) == 0 || len(cfg.TextPolicies) != 0 || len(cfg.MaterialsTextPolicies) != 0 || !cfg.OwnedResearchSelection && (len(cfg.ResearchTextPolicies) != 0 || len(cfg.SelectionTextPolicies) != 0) || len(cfg.DiagnosisTextPolicies) != 0 || len(cfg.ImageAnalysisPolicies) != 0) {
 		return nil, agent.ErrUnavailable
 	}
 	allowedOrganizations := make(map[string]bool, len(cfg.AllowedOrganizationIDs))
@@ -208,6 +212,9 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		if cfg.Limits.Steps < 4 || cfg.Limits.ModelCalls < 2 {
 			return nil, agent.ErrUnavailable
 		}
+		if cfg.OwnedResearchSelection {
+			continue
+		}
 		profile := policy.ShapeProfile()
 		cost, err := profile.MaximumCost()
 		if !allowedOrganizations[org] || profile.PromptVersion != agentconfig.ResearchPromptVersion || profile.OutputSchemaVersion != agentconfig.ResearchActionVersion || !governed.ValidRouteShape(profile, aicapability.OperationProductResearchDecision) || profile.Currency != cfg.Limits.Currency || err != nil || profile.MaximumCompletionTokens > cfg.Limits.Tokens/2 || profile.MaximumPromptTokens > cfg.Limits.Tokens/2-profile.MaximumCompletionTokens || cost > cfg.Limits.CostMicros/2 {
@@ -218,6 +225,9 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 	for org, policy := range cfg.SelectionTextPolicies {
 		if cfg.Limits.Steps < 4 || cfg.Limits.ModelCalls < 2 {
 			return nil, agent.ErrUnavailable
+		}
+		if cfg.OwnedResearchSelection {
+			continue
 		}
 		profile := policy.ShapeProfile()
 		cost, err := profile.MaximumCost()

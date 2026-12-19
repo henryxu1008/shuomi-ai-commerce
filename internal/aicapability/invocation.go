@@ -35,16 +35,18 @@ const InvocationDirectSettlementV1 = "actual-model-usage-v1"
 // PlatformVerificationEvidence binds a platform-owned model call to the
 // original management probe without storing the request or response body.
 type PlatformVerificationEvidence struct {
-	Reference     string                   `json:"reference"`
-	ClaimRevision string                   `json:"claimRevision"`
-	Account       string                   `json:"account"`
-	ConnectionID  string                   `json:"connectionId"`
-	EndpointSHA   string                   `json:"endpointSha"`
-	SchemaSHA     string                   `json:"schemaSha,omitempty"`
-	PriceID       string                   `json:"priceId"`
-	Sent          bool                     `json:"sent"`
-	Passed        bool                     `json:"passed"`
-	OpenAI        *OpenAITextProbeEvidence `json:"openAI,omitempty"`
+	Reference     string                                `json:"reference"`
+	ClaimRevision string                                `json:"claimRevision"`
+	Account       string                                `json:"account"`
+	ConnectionID  string                                `json:"connectionId"`
+	EndpointSHA   string                                `json:"endpointSha"`
+	SchemaSHA     string                                `json:"schemaSha,omitempty"`
+	PriceID       string                                `json:"priceId"`
+	Sent          bool                                  `json:"sent"`
+	Passed        bool                                  `json:"passed"`
+	OpenAI        *OpenAITextProbeEvidence              `json:"openAI,omitempty"`
+	BailianPlain  *BailianPlainChatVerificationEvidence `json:"bailianPlain,omitempty"`
+	TextTest      *TextTestEvidence                     `json:"textTest,omitempty"`
 }
 
 // PlatformVerificationInvocationID identifies the original slot even when a

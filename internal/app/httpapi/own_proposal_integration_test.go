@@ -136,7 +136,7 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 				if continuousDraftBrowser(t) {
 					require.Equal(t, "整理成英文商品，用原图准备 Shopify 草稿", table.Text[textKey])
 					if runner.sends >= 2 {
-						expected := "19.99 美元，库存 100，编码你生成"
+						expected := "19.99 美元，库存 100，编码你生成，扩充到 8 张，浅米色家居风"
 						if runner.sends == 3 {
 							expected += "\n改成 24.99 美元，原图 1 做主图"
 						}
@@ -168,16 +168,30 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			if continuousDraftBrowser(t) && runner.sends == 3 {
 				output = strings.Replace(output, `"amount":19.99`, `"amount":24.99`, 1)
 			}
-			if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
+			expanded := profile.OutputSchemaVersion == aicapability.IntakeProposalOutputExpansion
+			if expanded || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
 				require.Contains(t, string(body), `"sceneReview"`)
 				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"sceneReview":{"decision":"recommend","id":%q,"value":"建议在自然环境中展示"}}`, table.Photos[0])
-				if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
+				if expanded || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
 					gallery := map[string]any{}
 					for _, purpose := range []string{"product_identity", "structure", "detail_closeup", "product_overview", "key_benefits"} {
 						gallery[purpose] = map[string]string{"decision": "covered", "id": table.Photos[0], "value": "足够"}
 					}
 					b, _ := json.Marshal(gallery)
 					output = strings.TrimSuffix(output, "}") + ",\"gallery\":" + string(b) + "}"
+				}
+				if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputExpansion {
+					var exp any
+					if continuousDraftBrowser(t) && runner.sends >= 2 {
+						key := "A1" + table.Photos[0][2:]
+						var frames []map[string]string
+						for i, value := range []string{"窗台", "木桌", "茶几", "餐柜", "床头", "玄关"} {
+							frames = append(frames, map[string]string{"purpose": "usage_scene", "id": table.Photos[(i%2)*2], "value": value})
+						}
+						exp = map[string]any{"text": key, "styleText": key, "total": 8, "style": "浅米色家居风", "frames": frames}
+					}
+					raw, _ := json.Marshal(exp)
+					output = strings.TrimSuffix(output, "}") + `,"expansion":` + string(raw) + "}"
 				}
 			} else if profile.OutputSchemaVersion == aicapability.IntakeProposalOutputScene {
 				output = strings.TrimSuffix(output, "}") + fmt.Sprintf(`,"scene":{"id":%q,"value":"Use in context"}}`, table.Photos[0])
@@ -475,6 +489,7 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	// Simulate the version switch after a terminal v1 failure on an existing card.
 	chat.proposals.structured = true
 	profile.PromptVersion, profile.OutputSchemaVersion = aicapability.IntakeProposalPromptV2, aicapability.IntakeProposalOutputGallery
+	profile.RoutingPolicyVersion = galleryEvidencePolicy + intakeDigest([]byte("isolated-gallery"))
 	if strings.Contains(t.Name(), "/frozen-output/") {
 		profile.OutputSchemaVersion = aicapability.IntakeProposalOutputV2
 	}
@@ -606,6 +621,10 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		require.Len(t, saved.Scene.Gallery.Shots, 6)
 		require.Equal(t, form.Common, saved.Scene.Gallery.Originals)
 		require.Equal(t, "recommend", saved.Scene.Gallery.Shots[1].Decision)
+		detail := saved.Scene.Gallery.Shots[3]
+		require.Equal(t, "detail_closeup", detail.Purpose)
+		require.Equal(t, "covered", detail.Decision)
+		require.Equal(t, cmd.Input.Photos[0].URL, detail.Image)
 		require.Equal(t, cmd.Input.Photos[0].URL, saved.Scene.Image)
 		require.NotEmpty(t, saved.Scene.PublicationID)
 		runner.hide = true
@@ -627,7 +646,11 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Equal(t, sends, runner.sends)
 	chat.proposals.allowSend = only.allowSend
 	t.Log("Reopened the confirmed v2 suggestion and recovered its one saved item with no repeat inference")
-	// A fresh v2 failure has one manual attempt, even when it also fails.
+	// Simulate a terminal failure on the original gallery route, then
+	// verify the same paid invocation after the detail policy changes.
+	currentRevision := profile.RoutingPolicyVersion
+	profile.OutputSchemaVersion = aicapability.IntakeProposalOutputGallery
+	profile.RoutingPolicyVersion = intakeDigest([]byte("frozen-gallery"))
 	runner.reject = true
 	message = uuid.NewString()
 	call("POST", root, message, nil, 200)
@@ -643,6 +666,8 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 	require.Nil(t, final.Proposal)
 	require.False(t, final.CanReanalyze)
 	require.True(t, final.CanRetryOnce)
+	profile.RoutingPolicyVersion = currentRevision
+	require.Equal(t, final, read().Draft)
 	sends++
 	manual := proposalCommand{Kind: "claim", Expected: final.Revision, Protocol: aiworkbench.OwnProposalV2, Previous: v2Key, RetryOnce: true}
 	missing := manual

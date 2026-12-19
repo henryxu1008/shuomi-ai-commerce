@@ -102,7 +102,7 @@ func (a *aiWorkbenchApplication) checkFixedProjectTitleBudget(ctx context.Contex
 }
 
 func (a *aiWorkbenchApplication) checkFixedMiniTextBudget(ctx context.Context, command aiworkbench.PlanningCommand, planned aicapability.TextProfileSnapshot) error {
-	if planned.AllocationVersion != "" || !planned.Profile.SupportsMiniTextAllocation() ||
+	if planned.AllocationVersion != "" || !planned.Profile.SupportsBoundedTextAllocation() ||
 		!miniTextBudgetScope(command.FrozenScope, command.WorkScope, true) {
 		return nil
 	}

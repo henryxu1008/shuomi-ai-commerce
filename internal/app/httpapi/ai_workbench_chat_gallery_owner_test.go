@@ -115,19 +115,19 @@ func checkGalleryOriginalOwnerProof(t *testing.T, chat *aiWorkbenchApplication, 
 			ProductID: src.ProductKey, OriginalPublicationID: src.PublicationID, OriginalVersion: 1, EffectiveVersion: 1}
 		stage := &imageagent.GalleryStage{ConversationID: conversation, MessageID: message, FirstKey: saved.Scene.PlanKey, FirstAction: saved.Scene.ConfirmKey,
 			StoryboardDigest: story.Digest, Shots: []imageagent.ImageSetSlotOriginal{{TaskID: "usage_scene", OriginalID: main.Input.OriginalID}}}
-		require.True(t, chat.verifyChatGallery(ctx, id, stage, source), "attach only the one proposed missing scene to the original live generation authorization")
+		require.NotNil(t, chat.verifyChatGallery(ctx, id, stage, source), "attach only the one proposed missing scene to the original live generation authorization")
 		wrongID, wrongSource := id, source
 		wrongID.BusinessTaskID, wrongSource.OperationID = otherBound.Items[0].ID, otherBound.Items[0].ID
-		require.False(t, chat.verifyChatGallery(ctx, wrongID, stage, wrongSource), "another preparation of the same product version cannot use this message's original key")
+		require.Nil(t, chat.verifyChatGallery(ctx, wrongID, stage, wrongSource), "another preparation of the same product version cannot use this message's original key")
 		require.Zero(t, fixture.shop.drafts, "lookups and rejected preparation binding do not send anything to a store")
 		stage.StoryboardDigest = ""
-		require.False(t, chat.verifyChatGallery(ctx, id, stage, source), "old stage shape must not bypass the new frozen plan")
+		require.Nil(t, chat.verifyChatGallery(ctx, id, stage, source), "old stage shape must not bypass the new frozen plan")
 		stage.StoryboardDigest = story.Digest
 		stage.Shots = append(stage.Shots, imageagent.ImageSetSlotOriginal{TaskID: "product_overview", OriginalID: main.Input.OriginalID})
-		require.False(t, chat.verifyChatGallery(ctx, id, stage, source), "do not add a redundant overview or generation charge")
+		require.Nil(t, chat.verifyChatGallery(ctx, id, stage, source), "do not add a redundant overview or generation charge")
 		stage.Shots = stage.Shots[:1]
 		chat.galleryStoryboardEnabled = false
-		require.False(t, chat.verifyChatGallery(ctx, id, stage, source))
+		require.Nil(t, chat.verifyChatGallery(ctx, id, stage, source))
 		chat.galleryStoryboardEnabled = true
 	} else {
 		require.Empty(t, basis.StoryboardDigest)

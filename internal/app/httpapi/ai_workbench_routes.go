@@ -555,6 +555,11 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 }
 
 func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
+	return aiWorkbenchRouteDescriptors(a, a != nil && a.shopTitleReceipts)
+}
+
+// Keep descriptor construction usable for startup contract checks without an application.
+func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bool) []httproute.Descriptor {
 	type routeSpec struct {
 		method, path, permission, action string
 		timeout                          time.Duration
@@ -625,7 +630,7 @@ func aiWorkbenchRoutes(a *aiWorkbenchApplication) []httproute.Descriptor {
 		{"POST", workbenchTaskBase + "/:task_id/restore-copy", authz.PermissionWorkbenchAgentUse, "task-restore-copy", 30 * time.Second},
 		{"POST", workbenchTaskBase + "/:task_id/review", authz.PermissionWorkbenchAgentUse, "task-review", 2 * time.Minute},
 	}
-	if a != nil && a.shopTitleReceipts {
+	if shopTitleReceipts {
 		path := workbenchChatBase + "/:conversation_id/title-receipts"
 		specs = append(specs,
 			routeSpec{"GET", path, authz.PermissionWorkbenchTaskRead, "shop-title-receipts", 8 * time.Second},

@@ -74,6 +74,8 @@ Skill V1 在同一配置数据库增加有界三层方法版本与个人方法�
 
 企业自有账号的普通聊天仍走原来的账号和用途授权。新增型号如果已有 Responses 的文字、流式能力记录，界面默认使用 Responses；已保存的 Chat Completions 保持不变。只有原来保存过的旧配置，或证据另外声明支持 Chat Completions 的型号，可以在高级选项显式选择旧接口，系统不会因为一次失败而自动换协议或补发请求。
 
+37544 原有手填方式由部署配置 `allowManualChatCompletions` 单独控制，默认关闭。仅对已启用注册账号普通聊天的指定企业有效。开启后，可在原有兼容渠道使用 Chat Completions。官方账号只有在 Responses 清单为空时才可额外手填，已失效的 Responses 型号仍须有同一账号与凭据版本的旧配置才能显式切回。关闭后，兼容渠道的选用停止生效，已保存记录保留。平台付费渠道、模型测试及目录不会开启这项权限。
+
 在已启用企业普通聊天的 `AIWorkbenchConfig` 中，可由运维填写 `registeredOfficialResponsesModels`。默认不填，不产生任何 Responses 资格。每条记录使用带日期的官方型号 ID（`model`），声明 `textOnly: true`、`streaming: true`、`reasoning: "none"`（显式发送）或 `"omit"`（不发送），另有旧协议能力证据时才填写 `chatCompletions: true`，并写入非空的 `evidenceRevision`。只在确认该型号的文字和流式行为之后填写；模型目录能查到、账号已保存都不是能力证据。证据变化后原选用须重新确认，不会自动回到旧接口。
 
 型号的能力记录不代表该账号已经实际连通，也不授予平台自测调用或其他业务的付费权限。

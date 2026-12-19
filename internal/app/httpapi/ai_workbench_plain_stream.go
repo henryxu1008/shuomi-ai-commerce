@@ -23,7 +23,7 @@ func (a *aiWorkbenchApplication) plainReplyPreviewEnabled(org string) bool {
 }
 
 func (a *aiWorkbenchApplication) plainReplyPreviewRoute(org string, profile aicapability.ModelProfile) bool {
-	return a.plainReplyEnabled(org) && (profile.RegisteredPlainResponsesProfile() || a.plainReplyPreviewEnabled(org))
+	return profile.BillingMode == aicapability.ModelUsageOnly && a.plainReplyEnabled(org) && (profile.RegisteredPlainResponsesProfile() || a.plainReplyPreviewEnabled(org))
 }
 
 func (a *aiWorkbenchApplication) openPlainReplyPreview(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, in aiworkbench.MessageInput) (*plainReplyHTTPPreview, context.Context) {

@@ -89,3 +89,26 @@ it("opens the existing image review in product details without requiring a compl
  view.rerender(<OwnProductDetailPage itemId={itemId} completionAvailable/>);
  expect(screen.queryByRole("region",{name:"整理商品图片"})).not.toBeInTheDocument();
 });
+
+it("shows the approved carousel to readers, keeps the original, and never opens editing",async()=>{
+ state.context.permissions=["workbench.collection.read","workbench.supply.read","listingkit.image_agent.read"];
+ const url="https://images.example.org/original.jpg",main="https://images.example.org/selected.jpg";
+ state.read.mockResolvedValue({item:{id:itemId,source:{kind:"own",version:"1",productKey:"original",publicationId:itemId}},product:{title:"商品",images:[{url}]}});
+ const requests=vi.spyOn(globalThis,"fetch").mockImplementation(async()=>new Response(JSON.stringify({
+  contextKind:"own_product",contextId:itemId,
+  source:{ContextKind:"own_product",OperationID:itemId,ProductID:"original",OriginalPublicationID:itemId,OriginalVersion:"1",EffectiveVersion:"1"},
+  selectedGallery:[{url:main,generated:true},{url,generated:false}],manualReplacementAvailable:false,originals:[],evidence:{}
+ }),{status:200,headers:{"content-type":"application/json"}}));
+ try{
+  const v=render(<OwnProductDetailPage itemId={itemId}/>);
+  const selected=await screen.findByRole("region",{name:"已选用的商品图片"});
+  expect(within(selected).getByRole("img",{name:"主图"})).toHaveAttribute("src",main);
+  expect(screen.getByRole("region",{name:"商品图片"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"整理商品图片"})).toBeNull();
+  expect(requests).toHaveBeenCalledTimes(1);
+  expect(requests.mock.calls[0][1]?.method).toBe("GET");
+  state.context.permissions=["workbench.collection.read"];
+  v.rerender(<OwnProductDetailPage itemId={itemId}/>);
+  expect(screen.queryByRole("region",{name:"已选用的商品图片"})).toBeNull();
+ }finally{requests.mockRestore()}
+});

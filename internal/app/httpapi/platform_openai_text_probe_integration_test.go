@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -45,7 +46,11 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 	} {
 		require.NoError(t, f.db.Exec(sql).Error)
 	}
-	ledger, err := aistore.NewStartupInvocationRecorder(ctx, f.db)
+	ledgerDB := f.db
+	if os.Getenv("RUN_PLATFORM_PLAIN_CHAT_VERIFY_BROWSER") == "1" || os.Getenv("RUN_PLATFORM_BAILIAN_PLAIN_CHAT_VERIFY_BROWSER") == "1" {
+		ledgerDB = fencePlatformOrdinaryChatFixture(t, &f)
+	}
+	ledger, err := aistore.NewStartupInvocationRecorder(ctx, ledgerDB)
 	require.NoError(t, err)
 	require.True(t, ledger.SharedPlatformDispatchPrepared(ctx))
 	const synthetic = "fixture-only-openai-platform-never-live"
@@ -56,28 +61,36 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 		return result.Connection
 	}
 	first, second := create("First official account"), create("Second official account")
-	models := []string{"fixture-probe-output-A", "fixture-probe-missing-usage", "fixture-probe-other-account", "fixture-probe-output-A", "fixture-probe-missing-usage"}
-	conns := []credential.ManagedConnection{first, first, second, second, second}
+	models := []string{"fixture-probe-output-A", "fixture-probe-missing-usage", "fixture-probe-other-account"}
+	conns := []credential.ManagedConnection{first, first, second}
+	lifecycle := os.Getenv("RUN_PLATFORM_ACCOUNT_LIFECYCLE_BROWSER") == "1"
+	if !lifecycle && os.Getenv("RUN_PLATFORM_OPENAI_PROBE_BROWSER") != "1" &&
+		os.Getenv("RUN_PLATFORM_PLAIN_CHAT_VERIFY_BROWSER") != "1" && os.Getenv("RUN_PLATFORM_BAILIAN_PLAIN_CHAT_VERIFY_BROWSER") != "1" {
+		models = append(models, models[0], models[1])
+		conns = append(conns, second, second)
+	}
 	versions := make([]string, len(models))
 	revs := map[string]string{}
 	now := time.Now().UTC()
 	g := qualified.PlatformOpenAITextProbeGrant{Version: "synthetic-platform-ceiling", ValidFrom: now.Add(-time.Hour), ValidUntil: now.Add(time.Hour), LimitUSDMicros: 600}
 	for i, m := range models {
 		c := conns[i]
-		rev := revs[c.ConnectionID]
-		if rev == "" {
-			rev = d.NoRevision
-		}
-		record, err := f.platform.PublishModel(ctx, "fixture-actor", uuid.NewString(), qualified.PlatformPublishInput{
-			ExpectedRevision: rev, RegisteredText: true, ModelAction: "register", CapabilityProfile: credential.OpenAIResponsesTemplate,
-			ExpectedConnectionRevision: c.Revision, Channel: d.PlatformChannel{ConnectionID: c.ConnectionID},
-			TextModel: &d.PlatformTextModelInput{Model: m, Organizations: []string{}},
-		}, func(context.Context) bool { return true })
-		require.NoError(t, err)
-		revs[c.ConnectionID] = record.ID
-		for _, saved := range record.Payload.PlatformChannel.TextModels {
-			if saved.Model == m {
-				versions[i] = saved.Version
+		if !lifecycle || i != 0 {
+			rev := revs[c.ConnectionID]
+			if rev == "" {
+				rev = d.NoRevision
+			}
+			record, err := f.platform.PublishModel(ctx, "fixture-actor", uuid.NewString(), qualified.PlatformPublishInput{
+				ExpectedRevision: rev, RegisteredText: true, ModelAction: "register", CapabilityProfile: credential.OpenAIResponsesTemplate,
+				ExpectedConnectionRevision: c.Revision, Channel: d.PlatformChannel{ConnectionID: c.ConnectionID},
+				TextModel: &d.PlatformTextModelInput{Model: m, Organizations: []string{}},
+			}, func(context.Context) bool { return true })
+			require.NoError(t, err)
+			revs[c.ConnectionID] = record.ID
+			for _, saved := range record.Payload.PlatformChannel.TextModels {
+				if saved.Model == m {
+					versions[i] = saved.Version
+				}
 			}
 		}
 		wire, ok := governed.NewOpenAITextProbeWire(m, 32)
@@ -226,6 +239,55 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec
+	}
+	if os.Getenv("RUN_PLATFORM_BAILIAN_PLAIN_CHAT_VERIFY_BROWSER") == "1" {
+		close(unblock)
+		runPlatformBailianPlainChatVerification(t, f, module, viewer, ledger, handler)
+		require.Zero(t, sends.Load())
+		require.Zero(t, secretReads.Load())
+		return
+	}
+	if os.Getenv("RUN_PLATFORM_PLAIN_CHAT_VERIFY_BROWSER") == "1" {
+		close(unblock)
+		runPlatformPlainChatVerification(t, f, module, viewer, ledger, first, second, models, synthetic, handler)
+		require.Zero(t, sends.Load())
+		require.Zero(t, secretReads.Load())
+		return
+	}
+	if lifecycle {
+		close(unblock)
+		runPlatformAccountLifecycle(t, f, module, viewer, first, models[0])
+		require.EqualValues(t, 1, sends.Load(), "only the explicit connection test reaches the fake provider")
+		require.EqualValues(t, 1, secretReads.Load())
+		return
+	}
+	if os.Getenv("RUN_PLATFORM_OPENAI_PROBE_BROWSER") == "1" {
+		close(unblock)
+		browser := gin.New()
+		browser.Use(func(c *gin.Context) {
+			if c.GetHeader("Authorization") != "Bearer synthetic-fixture" {
+				c.AbortWithStatus(http.StatusUnauthorized)
+				return
+			}
+			c.Request = c.Request.WithContext(authidentity.WithAuthenticatedIdentity(c.Request.Context(), viewer))
+		})
+		for _, r := range module.routes() {
+			browser.Handle(r.Method, r.Path, r.Handler)
+		}
+		backend := httptest.NewServer(browser)
+		defer backend.Close()
+		runModelSettingsBrowserFixture(t, backend.URL, "platform-registered-models.fixture.config.ts", "PLATFORM_MODELS",
+			"PLATFORM_MODELS_FIXTURE_OPENAI_PROBE=1", "PLATFORM_MODELS_FIXTURE_CONNECTION="+first.ConnectionID,
+			"PLATFORM_MODELS_FIXTURE_SECOND="+second.ConnectionID, "PLATFORM_MODELS_FIXTURE_MODEL_A="+models[0],
+			"PLATFORM_MODELS_FIXTURE_MODEL_B="+models[1], "PLATFORM_MODELS_FIXTURE_MODEL_C="+models[2])
+		require.EqualValues(t, 2, sends.Load(), "two explicit fixture runs only; no background, repeat or cross-account sends")
+		require.EqualValues(t, 2, secretReads.Load())
+		for id, before := range claims {
+			after, e := f.platform.Reader.Current(ctx, d.PlatformRegisteredTextScope(id))
+			require.NoError(t, e)
+			require.Equal(t, before, after)
+		}
+		return
 	}
 	urlFor := func(c string) string { return "/platform-channels/" + c + "/openai-text-probe" }
 	type result struct {

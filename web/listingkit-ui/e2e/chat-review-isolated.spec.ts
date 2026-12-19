@@ -657,6 +657,40 @@ for (const scenario of ["direct","retry","unavailable","mismatch","readOnly"] as
   });
 }
 
+const photoSendDisclosure="整理会把选中的图片和文字发给 OpenAI，费用由企业承担。";
+const priorPhotoParagraph="可以直接发图，也可以补充文字。";
+
+for(const start of ["new","existing"])test("does not offer to send photos in read-only "+start+" Chat",async({page,context,baseURL})=>{
+ const origin=baseURL!,id="d2943868-4e71-4a73-87f5-02283efb2202",date="2026-12-10T00:00:00Z";
+ const writes:string[]=[];
+ await signIn(context,origin);
+ await page.route("**/*",async route=>{
+  const request=route.request(),url=new URL(request.url());
+  if(url.origin!==origin)return route.abort();
+  if(!url.pathname.startsWith("/api/"))return route.continue();
+  if(request.method()!=="GET")writes.push(url.pathname);
+  if(url.pathname==="/api/workbench/context")return route.fulfill({json:{
+   user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+   aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",
+   organizations:[{id:"org",name:"Fixture",roles:["listingkit_viewer"],permissions:["workbench.chat.read","workbench.collection.read"],
+    capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":false}}]
+  }});
+  if(url.pathname==="/api/workbench/chat/conversations/"+id)return route.fulfill({json:{
+   conversation:{ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"只读样例",Favorite:false,Archived:false,
+    MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+   messages:[],proposals:[],before:"",ownProductIntakeAvailable:true
+  }});
+  return route.fulfill({status:404,json:{code:"NOT_FOUND"}});
+ });
+ await page.goto("/workbench/ai/chat/"+(start==="new"?"new":id));
+ await expect(page.getByText(start==="new"?"当前企业仅可查看已有会话。":"当前企业没有发送或确认权限，可查看已有对话和提案。")).toBeVisible();
+ await expect(page.getByRole("button",{name:"商品图片",exact:true})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"发送并整理商品"})).toHaveCount(0);
+ await expect(page.getByText(photoSendDisclosure,{exact:true})).toHaveCount(0);
+ await expect(page.getByText(priorPhotoParagraph,{exact:false})).toHaveCount(0);
+ expect(writes).toEqual([]);
+});
+
 for(const start of ["new","existing"])test("sends photos and notes from "+start+" Chat through confirmation and read-only reopen",async({page,context,baseURL},info)=>{
  const origin=baseURL!,date="2026-12-10T00:00:00Z",id="d2943868-4e71-4a73-87f5-02283efb2202";
  const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
@@ -728,16 +762,40 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  await expect(input).toBeEditable();
  const pick=page.getByLabel("选择商品照片");
  await expect(pick).toBeEnabled();
+ const productPicker=page.getByRole("button",{name:"商品图片",exact:true});
+ const sendNotice=page.getByText(photoSendDisclosure,{exact:true});
+ await expect(productPicker).toHaveAccessibleDescription("商品图上传后可通过链接访问。");
+ await expect(page.getByText("商品图上传后可通过链接访问。",{exact:true})).toBeVisible();
+ await expect(sendNotice).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"发送并整理商品"})).toHaveCount(0);
+ await expect(page.getByText(priorPhotoParagraph,{exact:false})).toHaveCount(0);
  await pick.setInputFiles([0,1,2].map(i=>({name:i+".png",mimeType:"image/png",buffer:Buffer.concat([png,Buffer.from([i])])})));
+ const referencePicker=page.getByRole("button",{name:"附资料截图",exact:true});
+ await expect(referencePicker).toHaveAccessibleDescription("仅作资料，不进商品图库。");
+ await expect(page.getByText("仅作资料，不进商品图库。",{exact:true})).toBeVisible();
  await page.getByLabel("附加私有资料截图").setInputFiles({name:"reference.png",mimeType:"image/png",buffer:png});
  const send=page.getByRole("button",{name:"发送并整理商品"});
  await expect(send).toBeEnabled();
+ await input.fill("字".repeat(1400));
+ await expect(send).toBeDisabled();
+ await expect(sendNotice).toHaveCount(0);
+ await expect(page.getByText("商品资料较长，请精简到 4096 字节以内。")).toBeVisible();
  await input.fill(notes);
  await expect(send).toBeEnabled();
+ await expect(sendNotice).toHaveCount(0);
+ await expect(page.getByText(priorPhotoParagraph,{exact:false})).toHaveCount(0);
+ await expect(page.getByText("仅作资料",{exact:true})).toBeVisible();
+ await expect(send).not.toHaveAccessibleDescription(photoSendDisclosure);
+ await expect(input).not.toHaveAccessibleDescription(photoSendDisclosure);
+ await expect(page.getByRole("dialog")).toHaveCount(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await page.screenshot({path:info.outputPath("photo-composer-before-send.png")});
  await expect(page.getByRole("button",{name:"添加自有商品"})).toHaveCount(0);
  expect(writes).toEqual([]);
  if(start==="new")await send.click();else await input.press("Enter");
  await expect(page.getByRole("button",{name:"确认采用"})).toBeVisible({timeout:15000});
+ await expect(sendNotice).toHaveCount(0);
+ await expect(page.getByRole("dialog")).toHaveCount(0);
  await expect(page.getByRole("cell",{name:"USD 9.90",exact:true})).toHaveCount(3);
  await expect(page.getByRole("textbox",{name:"补充商品资料"})).toHaveValue("");
  await expect(page.getByRole("textbox")).toHaveCount(1);

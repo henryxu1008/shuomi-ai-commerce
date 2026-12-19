@@ -14,6 +14,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -775,7 +776,9 @@ func imageSetServiceFixtureWithRepository(t *testing.T, wrap func(imageagent.Rep
 }
 
 func confirmSetInput(prepared imageagent.PreparedImageSet) imageagent.ConfirmImagePlanInput {
-	return imageagent.ConfirmImagePlanInput{RunID: prepared.Projection.Run.ID, ActionID: "b912e7d4-df80-44a5-8510-3cdf91d5b8dd", ExpectedRevision: 1, PlanDigest: prepared.PlanDigest, QuoteDigest: prepared.QuoteDigest}
+	return imageagent.ConfirmImagePlanInput{CheckGallery: func(context.Context, imageagent.ExecutionIdentity, *imageagent.GalleryStage, imageagent.ImageSourceBinding) bool {
+		return true
+	}, RunID: prepared.Projection.Run.ID, ActionID: "b912e7d4-df80-44a5-8510-3cdf91d5b8dd", ExpectedRevision: 1, PlanDigest: prepared.PlanDigest, QuoteDigest: prepared.QuoteDigest}
 }
 
 func TestConfirmImageSetRechecksTenantAdmissionButRecoversOriginalReceipts(t *testing.T) {
@@ -1521,6 +1524,10 @@ func checkInvalidGalleryBindings(t *testing.T, plan imageagent.Plan, olderVersio
 }
 
 func TestGalleryRequiresExactSettledPreviewBeforeAdmittingRemainder(t *testing.T) {
+	t.Run("fixed", func(t *testing.T) { checkGalleryStages(t, false) })
+	t.Run("expanded", func(t *testing.T) { checkGalleryStages(t, true) })
+}
+func checkGalleryStages(t *testing.T, expanded bool) {
 	s, repo, workflows, config, contexts, quotes, ctx, input := imageSetServiceFixture(t)
 	input.ContextKind = imageagent.ImageSourceListing
 	input.Route = &imageagent.ImageRouteSelection{BindingID: strings.Repeat("b", 64), RevisionID: strings.Repeat("c", 64)}
@@ -1537,25 +1544,63 @@ func TestGalleryRequiresExactSettledPreviewBeforeAdmittingRemainder(t *testing.T
 	shots := []imageagent.ImageSetSlotOriginal{{TaskID: "usage_scene", OriginalID: "source-1"}, {TaskID: "detail_closeup", OriginalID: "source-1"}}
 	firstAction := confirmSetInput(imageagent.PreparedImageSet{}).ActionID
 	g := &imageagent.GalleryStage{ConversationID: "3f6944ef-7456-4ab6-b233-dc2501c06380", MessageID: "3f6944ef-7456-4ab6-b233-dc2501c06381", FirstKey: input.RequestID, FirstAction: firstAction, Shots: shots}
+	if expanded {
+		g.Expansion = &imageagent.GalleryExpansion{Total: 8, Style: "浅米色家居风"}
+		shots = nil
+		for i, v := range []string{"暖光窗台", "亚麻沙发", "门边地毯", "床头一角", "毛绒特写"} {
+			purpose := "usage_scene"
+			if i == 4 {
+				purpose = "detail_closeup"
+			}
+			g.Expansion.Frames = append(g.Expansion.Frames, imageagent.GalleryFrame{Purpose: purpose, Value: v})
+			shots = append(shots, imageagent.ImageSetSlotOriginal{TaskID: "extra-" + strconv.Itoa(i+1), OriginalID: "source-1"})
+		}
+		g.Shots = shots
+	}
 	input.Gallery = g
 	input.SelectedTaskIDs = []string{shots[0].TaskID}
 	input.PerSlot = &imageagent.ImageSetSlotReferences{Selections: shots[:1]}
 	prepared, err := s.PrepareImageSet(ctx, input)
 	require.NoError(t, err)
+	require.Equal(t, 1, prepared.Images)
+	if expanded {
+		plan := prepared.Projection.Plan
+		require.Contains(t, plan.Slots[0].Recipe.Prompt, "浅米色家居风")
+		require.Contains(t, plan.Slots[0].Recipe.Prompt, "暖光窗台")
+		changed := plan
+		changed.Set = imageagent.CloneImageSetPlan(plan.Set)
+		changed.Set.Gallery.Expansion.Frames[0].Value = "台阶"
+		require.Error(t, imageagent.ValidateImageSetPlan(changed))
+		require.Equal(t, "暖光窗台", g.Expansion.Frames[0].Value)
+	}
 	confirmed, err := s.ConfirmImagePlan(ctx, confirmSetInput(prepared))
 	require.NoError(t, err)
 	require.Len(t, workflows.starts, 1)
 	input.RequestID = imageagent.GalleryNext(g.FirstKey)
-	input.SelectedTaskIDs = []string{shots[1].TaskID}
+	input.SelectedTaskIDs = nil
+	for _, shot := range shots[1:] {
+		input.SelectedTaskIDs = append(input.SelectedTaskIDs, shot.TaskID)
+	}
 	input.PerSlot.Selections = shots[1:]
 	_, err = s.PrepareImageSet(ctx, input)
 	require.Error(t, err)
-	proof := &imageagent.GalleryPreview{RunID: confirmed.Run.ID, PlanRevision: 1, PlanDigest: prepared.PlanDigest, SlotID: shots[0].TaskID, Attempt: 1, AssetID: "usage_scene-generated"}
+	proof := &imageagent.GalleryPreview{RunID: confirmed.Run.ID, PlanRevision: 1, PlanDigest: prepared.PlanDigest, SlotID: shots[0].TaskID, Attempt: 1, AssetID: shots[0].TaskID + "-generated"}
 	g.Preview = proof
 	_, err = s.PrepareImageSet(ctx, input)
 	require.Error(t, err)
 	closed, _ := closeImageFixture(t, ctx, repo, confirmed, imageagent.RunStatusAwaitingFinalApproval)
 	proof.ResultDigest = closed.ResultDigest
+	t.Run("cannot redo before remainder", func(t *testing.T) {
+		early := input
+		early.Gallery = imageagent.CloneImageSetPlan(closed.Plan.Set).Gallery
+		early.Gallery.Redo = proof
+		early.RequestID = early.Gallery.Alternative(proof.SlotID).RequestID
+		early.RegenerateFromRunID = closed.Run.ID
+		early.SelectedTaskIDs = []string{proof.SlotID}
+		early.PerSlot = &imageagent.ImageSetSlotReferences{Selections: shots[:1]}
+		_, e := s.PrepareImageSet(ctx, early)
+		require.Error(t, e)
+	})
 	for _, change := range []func(*imageagent.GalleryPreview){
 		func(p *imageagent.GalleryPreview) { p.AssetID = "previous" },
 		func(p *imageagent.GalleryPreview) { p.Attempt++ },
@@ -1573,10 +1618,17 @@ func TestGalleryRequiresExactSettledPreviewBeforeAdmittingRemainder(t *testing.T
 	_, err = s.PrepareImageSet(ctx, input)
 	require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
 	contexts.preparation.Source.OriginalPublicationID = "publication"
+	if expanded {
+		g.Expansion.Style = "改风格"
+		_, err = s.PrepareImageSet(ctx, input)
+		require.ErrorIs(t, err, imageagent.ErrRevisionConflict)
+		g.Expansion.Style = "浅米色家居风"
+	}
 	config.receipt = nil
 	rest, err := s.PrepareImageSet(ctx, input)
 	require.NoError(t, err)
 	require.Len(t, workflows.starts, 1)
+	require.Equal(t, len(shots)-1, rest.Images)
 	cmd := confirmSetInput(rest)
 	_, err = s.ConfirmImagePlan(ctx, cmd)
 	require.Error(t, err)
@@ -1585,10 +1637,64 @@ func TestGalleryRequiresExactSettledPreviewBeforeAdmittingRemainder(t *testing.T
 	_, err = s.ConfirmImagePlan(ctx, cmd)
 	require.Error(t, err)
 	contexts.revalidationErr = nil
-	_, err = s.ConfirmImagePlan(ctx, cmd)
+	accepted, err := s.ConfirmImagePlan(ctx, cmd)
 	require.NoError(t, err)
 	contexts.revalidationErr = imageagent.ErrRevisionConflict
 	_, err = s.ConfirmImagePlan(ctx, cmd)
 	require.NoError(t, err)
 	require.Equal(t, 2, config.admissions)
+	contexts.revalidationErr = nil
+	remainder, _ := closeImageFixture(t, ctx, repo, accepted, imageagent.RunStatusAwaitingFinalApproval)
+	require.True(t, imageagent.GalleryFirstMatches(remainder, closed))
+	if expanded {
+		partial := remainder
+		partial.Slots = append([]imageagent.SlotProjection{}, remainder.Slots...)
+		partial.Slots[0].Slot.Status = imageagent.SlotStatusBlocked
+		partial.Slots[0].ErrorCode = "closed_failure"
+		partial.Slots[0].Candidates = nil
+		partial.ResultDigest, err = imageagent.ImageSetResultDigest(partial.Plan, partial.Slots, nil)
+		require.NoError(t, err)
+		require.False(t, imageagent.CompleteGalleryStage(partial))
+	}
+	for i, parent := range []imageagent.RunProjection{remainder, closed} {
+		slot := parent.Slots[len(parent.Slots)-1]
+		g := imageagent.CloneImageSetPlan(parent.Plan.Set).Gallery
+		keys := g.Alternative(slot.Slot.ID)
+		planDigest, e := imageagent.ImageSetPlanDigest(parent.Plan)
+		require.NoError(t, e)
+		g.Redo = &imageagent.GalleryPreview{RunID: parent.Run.ID, PlanRevision: 1, PlanDigest: planDigest, ResultDigest: parent.ResultDigest, SlotID: slot.Slot.ID, Attempt: 1, AssetID: slot.Candidates[0].AssetID}
+		input.RequestID = keys.RequestID
+		input.RegenerateFromRunID = parent.Run.ID
+		input.SelectedTaskIDs = []string{slot.Slot.ID}
+		input.PerSlot.Selections = []imageagent.ImageSetSlotOriginal{{TaskID: slot.Slot.ID, OriginalID: "source-1"}}
+		config.receipt = nil
+		input.Gallery = nil
+		_, e = s.PrepareImageSet(ctx, input)
+		require.Error(t, e)
+		input.Gallery = g
+		g.Redo.Attempt++
+		_, e = s.PrepareImageSet(ctx, input)
+		require.Error(t, e)
+		g.Redo.Attempt--
+		redo, e := s.PrepareImageSet(ctx, input)
+		require.NoError(t, e)
+		require.Equal(t, 1, redo.Images)
+		require.Equal(t, 2+i, config.admissions)
+		confirm := confirmSetInput(redo)
+		_, e = s.ConfirmImagePlan(ctx, confirm)
+		require.Error(t, e)
+		confirm.ActionID = keys.ActionID
+		denied := confirm
+		denied.CheckGallery = nil
+		_, e = s.ConfirmImagePlan(ctx, denied)
+		require.Error(t, e)
+		require.Equal(t, 2+i, config.admissions)
+		next, e := s.ConfirmImagePlan(ctx, confirm)
+		require.NoError(t, e)
+		child, _ := closeImageFixture(t, ctx, repo, next, imageagent.RunStatusAwaitingFinalApproval)
+		require.True(t, imageagent.GalleryAlternativeMatches(parent, child, slot.Slot.ID))
+		require.False(t, imageagent.GalleryAlternativeMatches(parent, child, "wrong"))
+		child.Plan.Set.Gallery.MessageID = g.ConversationID
+		require.False(t, imageagent.GalleryAlternativeMatches(parent, child, slot.Slot.ID))
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 )
 
+var compiledExpansion = sync.OnceValues(func() (*js.Schema, error) { return compileIntake(aicapability.ExpansionProposalSchema()) })
 var compiledGallery = sync.OnceValues(func() (*js.Schema, error) { return compileIntake(aicapability.GalleryProposalSchema()) })
 
 var compiledIntake = sync.OnceValues(func() (*js.Schema, error) { return compileIntake(aicapability.IntakeProposalSchema()) })
@@ -50,6 +51,8 @@ func ValidProposalResponse(raw []byte, output string) bool {
 		compile = compiledReview
 	} else if output == aicapability.IntakeProposalOutputGallery {
 		compile = compiledGallery
+	} else if output == aicapability.IntakeProposalOutputExpansion {
+		compile = compiledExpansion
 	}
 	schema, e := compile()
 	return e == nil && schema.Validate(data) == nil

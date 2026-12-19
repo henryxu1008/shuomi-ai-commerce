@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
+import {CategoryIcon, StatePill} from "./model-workspace";
+import {AccountDialog} from "./account-dialog";
+import panel from "./model-workspace.module.css";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -10,10 +13,10 @@ import { Select } from "@/components/ui/select";
 import { modelRouteRequest, ModelRouteError, type ModelRouteScope } from "@/lib/api/model-route-pricing";
 import { searchKeyResponse, searchPlatformResponse, searchPublicationResponse, searchSelectionResponse, searchSettingsResponse } from "@/lib/contracts/web-search";
 import { useResourcePending } from "../resources/resource-pending";
-import {platformProviderHref} from "@/lib/contracts/provider-workspace-navigation";
-import {platformSearchServicesPath} from "@/lib/contracts/model-services-navigation";
+import {providerWorkspaceHref} from "@/lib/contracts/provider-workspace-navigation";
+import {platformSearchServicesPath,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
 
-type Props = { scope: ModelRouteScope; member: string; configure: boolean; owned: boolean; platform: boolean; canWrite: boolean; otherSearchHref?: string; platformView?:"policy"|"credential"; disabled?:boolean };
+type Props = { workspace?:boolean; inline?:boolean; disabled?:boolean; scope: ModelRouteScope; member: string; configure: boolean; owned: boolean; platform: boolean; canWrite: boolean; otherSearchHref?: string; platformView?: "policy"|"credential"|"account" };
 
 const pendingSchema = z.strictObject({ key: z.uuid(), action: z.enum(["enterprise", "platform", "platform-key", "owned-key"]) });
 type Action = z.infer<typeof pendingSchema>["action"];
@@ -22,14 +25,10 @@ const writeSchemas = { ...readSchemas, enterprise: searchSelectionResponse, plat
 
 export const disabledSearch = (error:unknown) => error instanceof ModelRouteError && error.code === "SEARCH_NOT_ENABLED";
 
-async function readSetting<T extends {organizationId:string;actorId:string;memberId:string}>(scope:ModelRouteScope, action:Action, schema:z.ZodType<T>, signal?:AbortSignal,member?:string) {
- const result=await modelRouteRequest(scope,"/search/"+action,schema,{signal});
- if(result.organizationId!==scope.organizationId||result.actorId!==scope.userId||member&&result.memberId!==member)throw new ModelRouteError("ORGANIZATION_CONTEXT_CHANGED");
- return result;
-}
-export function usePlatformSearchCredential(scope:ModelRouteScope,member:string,enabled:boolean){
- return useQuery({queryKey:["search-key",scope,member,"platform-key"],queryFn:({signal})=>
-  readSetting(scope,"platform-key",searchKeyResponse,signal,member),enabled:enabled&&!!member,retry:false,gcTime:0,refetchOnWindowFocus:false});
+async function readSetting<T extends {actorId:string;organizationId:string;memberId:string}>(scope: ModelRouteScope, action: Action, schema: z.ZodType<T>, signal?: AbortSignal,member?:string) {
+  const value=await modelRouteRequest(scope, "/search/" + action, schema, { signal });
+  if(value.organizationId!==scope.organizationId||value.actorId!==scope.userId||member&&value.memberId!==member)throw new ModelRouteError("ORGANIZATION_CONTEXT_CHANGED");
+  return value;
 }
 
 export function useSearchSettingsAvailable(scope: ModelRouteScope, configure: boolean, owned: boolean, platform: boolean) {
@@ -52,25 +51,37 @@ export function useSearchSettingsPending(scope: ModelRouteScope, member: string)
     ["search-settings", member], pendingSchema, { storage: "session" });
 }
 
-export function SearchServiceSettings({ scope, member, configure, owned, platform, canWrite, otherSearchHref, platformView="policy",disabled=false }: Props) {
-  const client=useQueryClient();
-  const platformPolicy=platform&&platformView==="policy",platformCredential=platform&&platformView==="credential";
-  const credentialHref=platformProviderHref({step:"brave-search"});
-  const select = useQuery({
+export function useEnterpriseSearch(scope:ModelRouteScope,member:string,configure:boolean) {
+  return useQuery({
     queryKey: ["search-selection", scope, member],
     queryFn: ({ signal }) => readSetting(scope, "enterprise", searchSettingsResponse, signal,member),
     enabled: configure, retry: false, gcTime: 0,
   });
+}
+
+export function usePlatformSearchCredential(scope:ModelRouteScope,member:string,enabled:boolean) {
+ return useQuery({queryKey:["search-key",scope,member,"platform-key"],queryFn:({signal})=>readSetting(scope,"platform-key",searchKeyResponse,signal,member),
+  enabled:enabled&&!!member,retry:false,gcTime:0,refetchOnWindowFocus:false});
+}
+
+export function SearchServiceSettings({ workspace=false, inline=false, disabled=false, scope, member, configure, owned, platform, canWrite, otherSearchHref, platformView="policy" }: Props) {
+  const client = useQueryClient();
+  const select = useEnterpriseSearch(scope,member,configure);
+  const platformPolicy=platform&&platformView!=="credential", platformCredential=platform&&platformView!=="policy";
+  const credentialHref=withPlatformServiceType(providerWorkspaceHref("platform",{step:"brave-search"}),"search");
   const publication = useQuery({
     queryKey: ["search-platform", scope, member],
     queryFn: ({ signal }) => readSetting(scope, "platform", searchPlatformResponse, signal,member),
     enabled: platformPolicy, retry: false, gcTime: 0,
   });
   const [selection, setSelection] = useState("");
+  const [editing, setEditing] = useState<"service"|"key">();
+  const [openedSearchRevision,setOpenedSearchRevision]=useState<number>();
   const [notice, setNotice] = useState("");
   const [missing, setMissing] = useState<string>();
   const [busy, setBusy] = useState(false);
   const running = useRef<AbortController | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => () => running.current?.abort(), []);
   const pending = useSearchSettingsPending(scope, member);
   const original = pending.command;
@@ -161,41 +172,98 @@ export function SearchServiceSettings({ scope, member, configure, owned, platfor
     }
   }
 
+  const searchChanged=inline&&editing==="service"&&openedSearchRevision!==select.data?.result.selection.revision;
   const chosen = selection || select.data?.result.selection.source || "";
-  return <section className="min-w-0 space-y-4" aria-labelledby="search-settings-title">
-    <h2 id="search-settings-title" className="text-base font-semibold">搜索服务</h2>
+  const current=select.data?.result.options.find(item=>!!item.source&&item.source===select.data?.result.selection.source);
+  const visible=workspace&&configure&&!platform&&!!select.data&&!select.isError;
+  const active=current?.available;
+  async function applySelection(action:Action,input:object) {
+    const saved=await update(action,input);
+    if(saved)setEditing(undefined);
+    return saved;
+  }
+  const services=select.data&&<>
+    <label className="block">选择搜索服务<Select value={chosen} onChange={event => setSelection(event.target.value)} disabled={locked||searchChanged}>
+      <option value="">请选择</option>
+      {(["platform","owned"] as const).map(source=>{
+       const items=select.data.result.options.filter(item=>item.source===source);
+       return items.length>0&&<optgroup key={source} label={source==="platform"?"平台已开放":"企业自有"}>
+        {items.map(item=><option key={item.source} value={item.source} disabled={!item.available}>{item.name} · 每日最多 {item.limit} 次{!item.available?" · 当前不可用":""}</option>)}
+       </optgroup>;
+      })}
+    </Select></label>
+    <Button type="button" disabled={!selection || locked || searchChanged || select.isError || select.isFetching || selection === select.data.result.selection.source ||
+      !select.data.result.options.some(option=>option.source===selection&&option.available)}
+     onClick={() => void applySelection("enterprise", { revision: select.data!.result.selection.revision, source: selection })}>保存选择</Button>
+  </>;
+  if(inline)return <div className={panel.businessAction}>
+   {select.isError&&!disabledSearch(select.error)&&<Button type="button" variant="link" onClick={()=>void select.refetch()}>重新读取</Button>}
+   {select.data&&select.data.result.options.length>0&&!select.isError&&<Button ref={trigger} type="button" variant="link"
+    disabled={locked||select.isFetching} onClick={()=>{setOpenedSearchRevision(select.data.result.selection.revision);setSelection("");setNotice("");setEditing("service")}} aria-label="选择搜索服务">更换</Button>}
+   {original?.action==="enterprise"&&<Button type="button" variant="outline" disabled={busy} onClick={()=>void update("enterprise",{},true)}>核对原操作</Button>}
+   {original?.action==="enterprise"&&missing===original.key&&<Button type="button" variant="ghost" disabled={busy} onClick={()=>void abandon(original)}>放弃核对</Button>}
+   {!editing&&notice&&<small role="status">{notice}</small>}
+   {pending.error&&<small role="alert">原操作记录暂时无法读取。</small>}
+   {editing==="service"&&<AccountDialog title="选择搜索服务" returnFocusRef={trigger} onClose={()=>{if(!busy)setEditing(undefined)}}>
+    <div className={panel.subpanel}>{services}
+     {searchChanged&&<p role="alert">搜索设置已变化，请重新打开选择。</p>}
+     <p>只更改联网搜索。{selection&&(selection==="owned"?"企业自有":"平台提供")+" · 费用待确认。"}</p>
+     {notice&&<p role="status">{notice}</p>}
+     <Button variant="outline" disabled={busy} onClick={()=>setEditing(undefined)}>取消</Button>
+    </div>
+   </AccountDialog>}
+  </div>;
+  return <section className={workspace?panel.card:"min-w-0 space-y-4"} aria-labelledby="search-settings-title">
+    <h2 id="search-settings-title" className={visible?"sr-only":"text-base font-semibold"}>搜索服务</h2>
     {original && (originalCanBeReadHere
       ? <Button type="button" variant="outline" disabled={busy} onClick={() => void update(original.action, {}, true)}>核对原操作</Button>
       : <div className="space-y-2">
           <p role="status">{originalIsPlatform?"平台搜索服务":"企业搜索服务"}有一项操作待核实，请在原设置页面核对。</p>
           {platform&&originalIsPlatform?<Button asChild variant="outline"><Link href={original.action==="platform-key"?credentialHref:platformSearchServicesPath} prefetch={false}>
-           {original.action==="platform-key"?"到提供方核对原操作":"到联网搜索核对原操作"}</Link></Button>:
+            {original.action==="platform-key"?"到提供方核对原操作":"到联网搜索核对原操作"}</Link></Button>:
            otherSearchHref&&platform!==originalIsPlatform&&<Button asChild variant="outline"><Link href={otherSearchHref} prefetch={false}>前往核对原操作</Link></Button>}
         </div>)}
     {original && originalCanBeReadHere && missing === original.key && <Button type="button" variant="ghost" disabled={busy} onClick={() => void abandon(original)}>放弃核对</Button>}
     {notice && <p role="status">{notice}</p>}
     {pending.error && <p role="alert">原操作记录暂时无法读取。</p>}
-    {configure && <div className="space-y-2">
+    {visible?<div className={panel.setting}>
+      <header>
+       <div className={panel.identity}><CategoryIcon category="search"/><h2>Chat 查询公开资料</h2></div>
+       <StatePill ready={!!active} attention={!active}>{active?"已配置":select.data.result.selection.source?"待处理":"未配置"}</StatePill>
+      </header>
+      {current?<div className={panel.selected}><strong>{current.name}</strong>
+       <p>{current.source==="owned"?"企业自有":"平台提供"} · 每日最多 {current.limit} 次</p>
+       {!active&&<p>当前服务不可用，请更换搜索服务。</p>}
+      </div>:<p>{select.data.result.selection.source?"原服务暂不可用，请切换":select.data.result.options.length?"尚未选择搜索服务。":"暂无可选的搜索服务。"}</p>}
+      <div className={panel.tools}>
+       {select.data.result.options.length>0&&<Button disabled={locked} onClick={()=>{setSelection("");setNotice("");setEditing("service")}}>选择搜索服务</Button>}
+       {owned&&<Button disabled={locked} variant={select.data.result.options.length?"outline":"default"} onClick={()=>{setNotice("");setEditing("key")}}>管理自有搜索账号</Button>}
+       <Button variant="ghost" disabled={busy||select.isFetching} onClick={()=>void select.refetch()}>重新读取</Button>
+      </div>
+      {editing&&<AccountDialog title={editing==="key"?"自有搜索账号":"选择搜索服务"} onClose={()=>{if(!busy)setEditing(undefined)}}>
+       <div className={panel.subpanel}>
+        {editing==="key"?<SearchKeyEditor scope={scope} member={member} action="owned-key" locked={locked} update={applySelection}/>:services}
+        {notice&&<p role="status">{notice}</p>}
+        <Button variant="outline" disabled={busy} onClick={()=>setEditing(undefined)}>返回</Button>
+       </div>
+      </AccountDialog>}
+    </div>:configure && <div className="space-y-2">
       <h3 className="font-medium">Chat 查公开资料</h3>
       {select.data ? <>
         <p>当前选用：{select.data.result.options.find(item => item.source === select.data.result.selection.source)?.name ??
           (select.data.result.selection.source ? "原服务暂不可用，请切换" : "尚未选择")}</p>
-        <label className="block">选择搜索服务<Select value={chosen} onChange={event => setSelection(event.target.value)} disabled={locked}>
-          <option value="">请选择</option>
-          {select.data.result.options.map(item => <option key={item.source} value={item.source}>{item.name} · {item.source === "owned" ? "企业自有" : "平台提供"} · 每日最多 {item.limit} 次</option>)}
-        </Select></label>
-        <Button type="button" disabled={!selection || locked || selection === select.data.result.selection.source} onClick={() => void update("enterprise", { revision: select.data!.result.selection.revision, source: selection })}>保存选择</Button>
+        {services}
       </> : <p role="status">{select.isPending ? "正在读取搜索服务…" : disabledSearch(select.error)?"当前环境还没开通联网搜索。聊天仍可正常使用，但不会查网页。":"暂时无法读取搜索服务，请稍后重试。"}</p>}
       {!disabledSearch(select.error)&&<Button type="button" variant="ghost" disabled={busy} onClick={() => void select.refetch()}>重新读取</Button>}
     </div>}
-    {owned && !disabledSearch(select.error) && <SearchKeyEditor scope={scope} member={member} action="owned-key" locked={locked} update={update} />}
+    {!visible && owned && !disabledSearch(select.error) && <SearchKeyEditor scope={scope} member={member} action="owned-key" locked={locked} update={update} />}
     {platformCredential&&<SearchKeyEditor scope={scope} member={member} action="platform-key" locked={locked||!canWrite} update={update}/>}
     {platformPolicy&&publication.data&&!publication.isError&&<>
-      <p><Link href={credentialHref} prefetch={false}>到服务提供方管理 Brave 搜索账号</Link></p>
+      {!platformCredential&&<p><Link href={credentialHref} prefetch={false}>到服务提供方管理 Brave 搜索账号</Link></p>}
       <SearchPlatformEditor key={publication.data.result.revision} value={publication.data.result} organizations={publication.data.organizations ?? []}
-        locked={locked||!canWrite||!publication.data.canWrite||publication.isFetching} update={update} />
+        locked={locked||!canWrite||!publication.data.canWrite||publication.isFetching} update={update}/>
     </>}
-    {platformPolicy&&publication.isError&& (disabledSearch(publication.error)?<p role="status">当前环境还没开通联网搜索。不能开放搜索，也不会产生搜索费用。</p>:<><p role="alert">暂时无法读取平台搜索设置，请稍后重试。</p><Button variant="outline" onClick={() => void publication.refetch()}>重新读取</Button></>)}
+    {platformPolicy&&publication.isError&&(disabledSearch(publication.error)?<p role="status">当前环境还没开通联网搜索，不能开放搜索，也不会产生搜索费用。</p>:<><p role="alert">暂时无法读取平台搜索设置，请稍后重试。</p><Button variant="outline" onClick={() => void publication.refetch()}>重新读取</Button></>)}
   </section>;
 }
 

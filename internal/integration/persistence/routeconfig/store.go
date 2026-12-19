@@ -259,6 +259,21 @@ func (s *Store) Publish(ctx context.Context, cmd d.Command, build func(d.Credent
 		return d.Revision{}, d.ErrUnavailable
 	}
 	defer tx.Rollback()
+	return s.publishIn(ctx, tx, cmd, build, true)
+}
+
+// PublishPriceLink borrows the transaction used by the price publication.
+// There is no independent commit or retry on this path.
+func (s *Store) PublishPriceLink(ctx context.Context, cmd d.Command, build func(d.CredentialReader, string) (d.Payload, error)) (d.Revision, error) {
+	if _, ok := s.db.Statement.ConnPool.(gorm.TxCommitter); !ok || cmd.Scope.OrganizationID != credential.PlatformOwner ||
+		!cmd.Scope.Valid() || cmd.NotAfter.IsZero() || cmd.AuthorizeWrite == nil || cmd.Input.Optional || build == nil ||
+		!d.ValidFact(cmd.Key, 128) || !d.ValidFact(cmd.ActorID, 128) || !d.ValidFact(cmd.Fingerprint, 128) {
+		return d.Revision{}, d.ErrInvalid
+	}
+	return s.publishIn(ctx, s.db, cmd, build, false)
+}
+
+func (s *Store) publishIn(ctx context.Context, tx *gorm.DB, cmd d.Command, build func(d.CredentialReader, string) (d.Payload, error), outer bool) (d.Revision, error) {
 	// Serialize the original command identity before either attempt checks its receipt.
 	if cmd.Scope.Capability == d.SharedModelCapability || cmd.Scope.Capability == d.RegisteredPlainChatCapability || cmd.Scope.OrganizationID == credential.PlatformOwner || d.IsEnterpriseBailianCatalogDraftScope(cmd.Scope) {
 		if tx.Exec("SET LOCAL lock_timeout='5s'").Error != nil ||
@@ -355,11 +370,14 @@ func (s *Store) Publish(ctx context.Context, cmd d.Command, build func(d.Credent
 	if res.Error != nil || res.RowsAffected != 1 {
 		return s.conflict(ctx, tx, cmd, res.Error)
 	}
+	if !outer {
+		return r, nil
+	}
 	commit := s.commitTransaction
 	if commit == nil {
 		commit = func(tx *gorm.DB) error { return tx.Commit().Error }
 	}
-	if d.IsEnterpriseBailianCatalogDraftScope(cmd.Scope) {
+	if d.IsEnterpriseBailianCatalogDraftScope(cmd.Scope) || cmd.Scope == d.PlatformPricesScope() && cmd.AuthorizeWrite != nil {
 		if err := cmd.AuthorizeWrite(ctx); err != nil {
 			return d.Revision{}, err
 		}

@@ -30,8 +30,19 @@ import (
 )
 
 func TestRegisteredChatSwitchesLiveProtocolAtOriginalDispatchBoundary(t *testing.T) {
+	exerciseRegisteredChatAccounts(t, false)
+}
+
+func TestRegisteredChatExplicitCompatibleAccount(t *testing.T) {
+	exerciseRegisteredChatAccounts(t, true)
+}
+
+func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 	startIsolatedChatPostgres(t)
 	aModel, bModel, secondA := "fixture-first-2026-03-17", "fixture-second-2026-03-17", "fixture-third-2026-03-17"
+	if compatible {
+		bModel = "fixture-second-compatible"
+	}
 	const aHost, bHost = "api.openai.com", "compatible.fixture.example.test"
 	const aKey, bKey = "fixture-a-key", "fixture-b-key"
 	type seen struct {
@@ -54,7 +65,11 @@ func TestRegisteredChatSwitchesLiveProtocolAtOriginalDispatchBoundary(t *testing
 			}
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
 			require.Equal(t, "/v1/chat/completions", r.URL.Path)
-			require.Equal(t, aHost, r.Host)
+			if compatible {
+				require.Equal(t, host, r.Host)
+			} else {
+				require.Equal(t, aHost, r.Host)
+			}
 			legacy := host == aHost && wire.Model == aicapability.SingleImageMiniModel && len(wire.Format) > 0
 			activeKey := key
 			if legacy {
@@ -64,9 +79,15 @@ func TestRegisteredChatSwitchesLiveProtocolAtOriginalDispatchBoundary(t *testing
 			}
 			require.Equal(t, "Bearer "+activeKey, r.Header.Get("Authorization"))
 			require.Empty(t, wire.Tools)
-			name := "max_completion_tokens"
-			n := wire.MaxCompletionTokens
-			require.Zero(t, wire.MaxTokens)
+			name := "max_tokens"
+			n := wire.MaxTokens
+			if !compatible || host == aHost {
+				name = "max_completion_tokens"
+				n = wire.MaxCompletionTokens
+				require.Zero(t, wire.MaxTokens)
+			} else {
+				require.Zero(t, wire.MaxCompletionTokens)
+			}
 			require.Positive(t, n)
 			mu.Lock()
 			sent = append(sent, seen{host, key, wire.Model, wire.Messages, name})
@@ -92,12 +113,17 @@ func TestRegisteredChatSwitchesLiveProtocolAtOriginalDispatchBoundary(t *testing
 	defer b.Close()
 	transport := func(_ *testing.T, calls *atomic.Int32) http.RoundTripper {
 		return acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
-			if req.URL.Host != aHost || req.URL.Scheme != "https" {
-				return nil, fmt.Errorf("fixture denied unknown origin")
+			srv := map[string]*httptest.Server{aHost: a, bHost: b}[req.URL.Host]
+			if !compatible {
+				if req.URL.Host != aHost {
+					return nil, fmt.Errorf("expected official host")
+				}
+				if req.Header.Get("Authorization") == "Bearer "+bKey {
+					srv = b
+				}
 			}
-			srv := a
-			if req.Header.Get("Authorization") == "Bearer "+bKey {
-				srv = b
+			if srv == nil || req.URL.Scheme != "https" {
+				return nil, fmt.Errorf("fixture denied unknown origin")
 			}
 			dst, err := url.Parse(srv.URL)
 			if err != nil {
@@ -118,10 +144,13 @@ func TestRegisteredChatSwitchesLiveProtocolAtOriginalDispatchBoundary(t *testing
 			service := reader.Service.(*d.SharedModelService)
 			settings := service.RegisteredChat
 			require.NotNil(t, settings)
-			for _, model := range []string{aModel, bModel, secondA} {
-				settings.OfficialResponsesModels = append(settings.OfficialResponsesModels, d.RegisteredOfficialResponsesModel{
-					Model: model, TextOnly: true, Streaming: true, ChatCompletions: true, Reasoning: aicapability.RegisteredResponsesReasoningOmit, EvidenceRevision: "synthetic-both",
-				})
+			settings.AllowManualChatCompletions = compatible
+			if !compatible {
+				for _, model := range []string{aModel, bModel, secondA} {
+					settings.OfficialResponsesModels = append(settings.OfficialResponsesModels, d.RegisteredOfficialResponsesModel{
+						Model: model, TextOnly: true, Streaming: true, ChatCompletions: true, Reasoning: aicapability.RegisteredResponsesReasoningOmit, EvidenceRevision: "synthetic-both",
+					})
+				}
 			}
 			create := func(name, template, base, token string) credential.ManagedConnection {
 				value, err := settings.Management.CreateRegistration(ctx, "B", "admin", uuid.NewString(), credential.RegistrationInput{Name: name, Template: template, BaseURL: base, APIKey: token})
@@ -129,8 +158,12 @@ func TestRegisteredChatSwitchesLiveProtocolAtOriginalDispatchBoundary(t *testing
 				return value.Connection
 			}
 			accountA := create("Synthetic first provider", credential.OfficialMiniTemplate, "", aKey)
-			accountB := create("Synthetic second provider", credential.OfficialMiniTemplate, "", bKey)
-			if os.Getenv("SHUOMI_REGISTERED_CHAT_BROWSER") == "1" {
+			template, base := credential.OfficialMiniTemplate, ""
+			if compatible {
+				template, base = credential.CompatibleMiniTemplate, "https://"+bHost+"/v1"
+			}
+			accountB := create("Synthetic second provider", template, base, bKey)
+			if !compatible && os.Getenv("SHUOMI_REGISTERED_CHAT_BROWSER") == "1" {
 				runRegisteredChatBrowserFixture(t, server.URL)
 				require.EqualValues(t, 4, calls.Load())
 				require.Len(t, sent, 4)
@@ -234,7 +267,16 @@ func TestRegisteredChatSwitchesLiveProtocolAtOriginalDispatchBoundary(t *testing
 			require.Equal(t, bHost, sent[3].endpoint)
 			require.Equal(t, secondA, sent[2].model)
 			require.Equal(t, "max_completion_tokens", sent[0].tokens)
-			require.Equal(t, "max_completion_tokens", sent[3].tokens)
+			if compatible {
+				require.Equal(t, "max_tokens", sent[3].tokens)
+				settings.AllowManualChatCompletions = false
+				require.False(t, current().Current.Ready)
+				_, e := reader.ReadPolicy(ctx, plainRoute)
+				require.Error(t, e)
+				settings.AllowManualChatCompletions = true
+			} else {
+				require.Equal(t, "max_completion_tokens", sent[3].tokens)
+			}
 			require.Len(t, sent[0].messages, 2)
 			require.Len(t, sent[1].messages, 4)
 			require.Equal(t, "private A turn", sent[1].messages[1].Content)
@@ -314,9 +356,7 @@ func testRegisteredChatSelectionLock(t *testing.T, ctx context.Context, f *acqui
 		require.NoError(t, err)
 		rev := account.Revision
 		model := fmt.Sprintf("fixture-contention-%d-2026-03-17", rev)
-		settings.OfficialResponsesModels = append(settings.OfficialResponsesModels, d.RegisteredOfficialResponsesModel{
-			Model: model, TextOnly: true, Streaming: true, ChatCompletions: true, Reasoning: aicapability.RegisteredResponsesReasoningOmit, EvidenceRevision: "synthetic-contention",
-		})
+		settings.OfficialResponsesModels = append(settings.OfficialResponsesModels, d.RegisteredOfficialResponsesModel{Model: model, TextOnly: true, Streaming: true, ChatCompletions: true, Reasoning: aicapability.RegisteredResponsesReasoningOmit, EvidenceRevision: "synthetic-contention"})
 		input := d.RegisteredChatInput{RegisteredChatSelection: d.RegisteredChatSelection{RegisteredChatProfile: &d.RegisteredChatProfile{
 			ConnectionID: account.ConnectionID, Model: model, Protocol: d.PlainChatCompletions,
 		}}, ExpectedRevision: view.Revision, ExpectedCredentialRevision: rev}

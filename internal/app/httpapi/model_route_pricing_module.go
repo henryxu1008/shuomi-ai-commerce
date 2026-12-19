@@ -87,6 +87,7 @@ func (m modelRoutePricingModule) routes() []httproute.Descriptor {
 	}
 	out = append(append(append(append(out, m.credentialRoutes()...), m.modelQueryRoute()), m.managedChannelRoutes()...), m.selectionRoutes()...)
 	out = append(out, m.providerOperationRoutes()...)
+	out = append(out, m.bailianDirectoryRoute())
 	out = append(out, m.enterpriseBailianDirectoryRoute())
 	return append(out, m.searchSettingsRoutes()...)
 }

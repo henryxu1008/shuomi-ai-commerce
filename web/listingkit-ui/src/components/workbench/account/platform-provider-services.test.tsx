@@ -34,6 +34,7 @@ it("projects only exact platform accounts and never infers cross-credential imag
  expect(platformProviderImageServices(account("platform-grsai-product-image-v1",{provider:"grsai",channel:"grsai-platform-product-image",baseUrl:"https://grsaiapi.com/v1"}))).toEqual([]);
  expect(platformProviderImageServices(account("platform-grsai-product-image-v1",{provider:"grsai",channel:"grsai-platform-product-image",region:"cn",baseUrl:"https://grsai.dakka.com.cn"}))).toEqual(["grsai"]);
  expect(platformProviderImageServices(account("bailian-responses-v1",{provider:"bailian",channel:"bailian-responses",region:"cn-beijing",baseUrl:"https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"}))).toEqual(["planning"]);
+ expect(platformProviderImageServices(account("platform-bailian-text-setup-v1",{provider:"bailian",channel:"bailian-responses",region:"cn-beijing",baseUrl:"https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"}))).toEqual([]);
  expect(platformProviderImageServices(account("openai-compatible-mini-v1",{provider:"bailian",channel:"bailian-responses",region:"cn-beijing",baseUrl:"https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"}))).toEqual([]);
 });
 
@@ -64,7 +65,7 @@ it("moves Brave key writes and original-key recovery to the provider and leaves 
  provider.unmount();
  const policy=mount("policy");
  expect(await screen.findByRole("link",{name:"到提供方核对原操作"})).toHaveAttribute("href",
-  "/workbench/account/organization/platform-models?section=providers&providerStep=brave-search");
+  "/workbench/account/organization/platform-models?section=providers&providerStep=brave-search&serviceType=search");
  expect(screen.queryByLabelText("Brave 搜索密钥")).not.toBeInTheDocument();
  expect(screen.queryByRole("button",{name:"核对原操作"})).not.toBeInTheDocument();
  expect(await screen.findByRole("button",{name:"保存草稿"})).toBeDisabled();

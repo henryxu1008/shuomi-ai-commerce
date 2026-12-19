@@ -20,13 +20,27 @@ function reply(item= a,result:Partial<Result>={status:"ready",offer},requestKey?
   result:{connectionId:item.connectionId,model:item.model,modelVersion:item.modelVersion,
    credentialRevision:item.credentialRevision,...result}};
 }
-function mount(props=a){
+function mount(props:typeof a&{summaryOnly?:boolean}=a){
  const q=new QueryClient();
  return render(<QueryClientProvider client={q}><PlatformOpenAITextProbe key={props.connectionId} {...props}/></QueryClientProvider>);
 }
 const writes=()=>calls.request.mock.calls.filter(c=>c[3]?.method==="POST");
 const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
-beforeEach(()=>{sessionStorage.clear();calls.request.mockReset()});
+const lockRequest=vi.fn();
+beforeEach(()=>{
+ localStorage.clear();sessionStorage.clear();calls.request.mockReset();
+ Object.defineProperty(navigator,"locks",{configurable:true,value:{request:lockRequest}});
+ lockRequest.mockReset().mockImplementation((name,_options,callback)=>callback({name}));
+});
+
+it("dates expired evidence for the same key and model without granting a retry",async()=>{
+ calls.request.mockResolvedValue(reply(a,{status:"unavailable",reason:"previous-evidence-expired",checkedAt:verified.checkedAt}));
+ const {container}=mount();
+ expect(await screen.findByText(/密钥和型号未变.*不能再次测试.*不会自动撤回企业权限/)).toBeVisible();
+ expect(container.querySelector("time")).toHaveAttribute("datetime",verified.checkedAt);
+ expect(screen.queryByRole("button",{name:/测试能否使用|确认并测试|继续原测试/})).not.toBeInTheDocument();
+ expect(writes()).toHaveLength(0);
+});
 
 it("requires explicit confirmation and shows narrow text and usage evidence with no enterprise changes",async()=>{
  calls.request.mockImplementation((_scope,_url,_schema,o)=>Promise.resolve(o.method==="POST"?reply(a,verified,o.headers["Idempotency-Key"]):reply()));
@@ -98,15 +112,91 @@ it("cannot reuse a wrong account or credential result and does not send when app
  mismatch.unmount();
  calls.request.mockResolvedValueOnce(reply(a,{status:"unavailable",reason:"no-priced-approval"}));
  mount();
- expect(await screen.findByText("当前型号尚未配置有效的测试额度与服务商参考费率。")).toBeVisible();
+ expect(await screen.findByText("当前账号和型号缺少有效的测试授权或服务商费率，不能发起新测试。")).toBeVisible();
  await waitFor(()=>expect(screen.queryByRole("button",{name:"测试能否使用"})).not.toBeInTheDocument());
  expect(writes()).toHaveLength(0);
 });
 
-it("does not offer a paid test without a reviewed input bound",async()=>{
- calls.request.mockResolvedValueOnce(reply(a,{status:"unavailable",reason:"unproven-input-bound"}));
- mount();
- expect(await screen.findByText("尚未确认该型号测试请求的最高输入用量，无法确定费用上限，未发送请求。")).toBeVisible();
+it("explains why Sol cannot offer a paid test without a reviewed input bound",async()=>{
+ const sol={...a,model:"gpt-6.2-sol",showAvailability:true};
+ calls.request.mockResolvedValueOnce(reply(sol,{status:"unavailable",reason:"unproven-input-bound"}));
+ mount(sol);
+ expect(await screen.findByRole("heading",{name:"Responses 文本核验"})).toBeVisible();
+ expect(await screen.findByText("尚未核定该型号测试的输入与费用上限，不能发起新测试。")).toBeVisible();
  expect(screen.queryByRole("button",{name:"测试能否使用"})).not.toBeInTheDocument();
+ expect(writes()).toHaveLength(0);
+});
+
+it("reads concise status without showing or sending a test from the model header",async()=>{
+ calls.request.mockResolvedValueOnce(reply(a,{status:"unavailable",reason:"no-priced-approval"}));
+ mount({...a,summaryOnly:true});
+ expect(await screen.findByText("Responses 文本：缺少有效测试授权或服务商费率。")).toBeVisible();
+ expect(screen.queryByRole("button")).not.toBeInTheDocument();
+ expect(calls.request).toHaveBeenCalledTimes(1);
+ expect(writes()).toHaveLength(0);
+});
+
+it("does not present a ready offer as actionable when the exact selected account is gated",async()=>{
+ calls.request.mockResolvedValueOnce(reply());
+ mount({...a,canStart:false,summaryOnly:true});
+ expect(await screen.findByText("Responses 文本：当前条件不允许发起测试。")).toBeVisible();
+ expect(screen.queryByRole("button")).not.toBeInTheDocument();
+ expect(writes()).toHaveLength(0);
+});
+
+it("shows the two test types independently without hiding ordinary Chat's pending result",async()=>{
+ calls.request.mockImplementation((_scope,url)=>Promise.resolve(url.includes("verification")?
+  reply(a,{status:"unknown",purpose:"ordinary-chat"}):reply(a,{status:"unavailable",reason:"no-priced-approval"})));
+ const q=new QueryClient();
+ render(<QueryClientProvider client={q}><PlatformOpenAITextProbe {...a} summaryOnly/><PlatformOpenAITextProbe {...a} summaryOnly ordinaryChat/></QueryClientProvider>);
+ expect(await screen.findByText("Responses 文本：缺少有效测试授权或服务商费率。")).toBeVisible();
+ expect(await screen.findByText("普通聊天：有原测试待核实，不会重复发送。")).toBeVisible();
+ expect(writes()).toHaveLength(0);
+});
+
+it("keeps the Sol confirmation UUID across a credential change and reads only that historical receipt",async()=>{
+ const sol={...a,model:"gpt-6.2-sol",showAvailability:true},rotated={...sol,credentialRevision:"3"};
+ let key="";
+ calls.request.mockImplementation((_scope,url,_schema,o)=>{
+  if(o.method==="POST"){key=o.headers["Idempotency-Key"];return Promise.reject(new Error("lost acknowledgement"));}
+  if(url.includes("/receipts/"))return Promise.resolve(reply(sol,{...verified,originalReceipt:true},key));
+  if(key)return Promise.resolve(reply(rotated,{status:"unavailable",reason:"original-confirmation-required",originalReceipt:true}));
+  return Promise.resolve(reply(sol,{status:"ready",offer,originalReceipt:true}));
+ });
+ const first=mount(sol);
+ fireEvent.click(await screen.findByRole("button",{name:"测试能否使用"}));click("确认并测试");
+ expect(await screen.findByRole("alert")).toHaveTextContent("不会重新发送");
+ first.unmount();
+ mount(rotated);
+ const recover=await screen.findByRole("button",{name:"查看原确认回执"});
+ await waitFor(()=>expect(recover).toBeEnabled());fireEvent.click(recover);
+ expect(await screen.findByText("这是旧配置的原回执，不代表当前配置已核验。")).toBeVisible();
+ expect(screen.getByText("测试回复：OK")).toBeVisible();
+ expect(screen.getByText("原确认回执，仅代表当次测试结果。")).toBeVisible();
+ expect(calls.request.mock.calls.at(-1)?.[1]).toBe("/platform-channels/"+sol.connectionId+"/openai-text-probe/receipts/"+key);
+ expect(writes()).toHaveLength(1);
+ expect(screen.queryByRole("button",{name:"继续原测试"})).not.toBeInTheDocument();
+});
+
+it("does not replace the original Sol UUID or POST while another tab owns confirmation",async()=>{
+ const sol={...a,model:"gpt-6.2-sol",showAvailability:true};
+ calls.request.mockResolvedValue(reply(sol,{status:"ready",offer,originalReceipt:true}));
+ lockRequest.mockImplementationOnce((_name,_options,callback)=>callback(null));
+ mount(sol);
+ fireEvent.click(await screen.findByRole("button",{name:"测试能否使用"}));click("确认并测试");
+ expect(await screen.findByRole("alert")).toHaveTextContent("另一标签页正在确认此型号");
+ expect(localStorage.length).toBe(0);
+ expect(writes()).toHaveLength(0);
+});
+
+it("does not accept a legacy Sol offer or POST without original-receipt support",async()=>{
+ const sol={...a,model:"gpt-6.2-sol",showAvailability:true};
+ calls.request.mockResolvedValue(reply(sol,{status:"ready",offer}));
+ mount(sol);
+ expect(await screen.findByRole("heading",{name:"Responses 文本核验"})).toBeVisible();
+ expect(await screen.findByText("此部署未接入原确认回执，不能发起新测试。")).toBeVisible();
+ expect(calls.request).toHaveBeenCalledTimes(1);
+ expect(screen.queryByRole("button",{name:"测试能否使用"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"确认并测试"})).not.toBeInTheDocument();
  expect(writes()).toHaveLength(0);
 });

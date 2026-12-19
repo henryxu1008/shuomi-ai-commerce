@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"gorm.io/gorm"
 )
 
@@ -91,6 +93,26 @@ func EnableBailianResponsesRegistration(ctx context.Context, db *gorm.DB) (bool,
 	return enableRegistrationTemplates(ctx, db, templateBailianResponses)
 }
 
+// EnableProviderPresetRegistration expands storage only. A caller must still
+// provide the trusted, exact set of scopes to the existing credential manager.
+func EnableProviderPresetRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
+	return enableRegistrationTemplates(ctx, db, templateProviderPresets)
+}
+
+func ProviderPresetRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templateProviderPresets != 0
+}
+
+func EnablePlatformTextSetupRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
+	return enableRegistrationTemplates(ctx, db, templatePlatformTextSetup)
+}
+
+func PlatformTextSetupRegistrationEnabled(ctx context.Context, db *gorm.DB) bool {
+	state, err := installedRegistrationTemplates(ctx, db)
+	return err == nil && state&templatePlatformTextSetup != 0
+}
+
 func EnableEnterpriseBailianCatalogRegistration(ctx context.Context, db *gorm.DB) (bool, error) {
 	return enableRegistrationTemplates(ctx, db, templateEnterpriseBailianCatalog)
 }
@@ -107,6 +129,8 @@ const (
 	templateOpenAIResponses
 	templateBailianResponses
 	templatePlatformGRSaiImage
+	templateProviderPresets
+	templatePlatformTextSetup
 	templateEnterpriseBailianCatalog
 )
 
@@ -129,6 +153,16 @@ func registrationTemplateList(mask int) string {
 	}
 	if mask&templatePlatformGRSaiImage != 0 {
 		templates = append(templates, "'"+credential.PlatformGRSaiImageTemplate+"'")
+	}
+	if mask&templateProviderPresets != 0 {
+		for _, template := range providerpreset.Templates() {
+			templates = append(templates, "'"+template+"'")
+		}
+	}
+	if mask&templatePlatformTextSetup != 0 {
+		for _, template := range providerpreset.PlatformTextSetupTemplates() {
+			templates = append(templates, "'"+template+"'")
+		}
 	}
 	if mask&templateEnterpriseBailianCatalog != 0 {
 		templates = append(templates, "'"+credential.EnterpriseBailianCatalog+"'")
@@ -208,6 +242,9 @@ func BailianResponsesRegistrationEnabled(ctx context.Context, db *gorm.DB) bool 
 	return err == nil && state&templateBailianResponses != 0
 }
 
+var registrationQuotedLiteral = regexp.MustCompile("'[^']*'")
+var registrationTemplateLiteral = regexp.MustCompile("^'[a-z0-9-]+'$")
+
 func registrationTemplateConstraint(ctx context.Context, db *gorm.DB) (string, error) {
 	if ctx == nil || ctx.Err() != nil || db == nil || db.Dialector.Name() != "postgres" {
 		return "", credential.ErrUnavailable
@@ -221,6 +258,13 @@ AND c.conname='ai_channel_registrations_template_check' AND c.contype='c' AND c.
 AND c.conkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=t.oid AND attname='template' AND NOT attisdropped)]`).Scan(&definition)
 	if q.Error != nil || q.RowsAffected != 1 {
 		return "", credential.ErrUnavailable
+	}
+	// Do not turn noncanonical literal spellings into an approved template
+	// during normalization of PostgreSQL CHECK formatting.
+	for _, literal := range registrationQuotedLiteral.FindAllString(definition, -1) {
+		if !registrationTemplateLiteral.MatchString(literal) {
+			return "", credential.ErrUnavailable
+		}
 	}
 	return strings.NewReplacer("::character varying", "", "::text[]", "", "::text", "", "(", "", ")", "", " ", "").Replace(definition), nil
 }
@@ -262,10 +306,18 @@ func (s *Store) CreateRegistration(ctx context.Context, command credential.Regis
 			return nil, credential.ErrUnavailable
 		}
 		result = credential.NewRegistrationResult(command.Registration, m)
+		if !result.PresetIdentityValid() {
+			return nil, credential.ErrUnavailable
+		}
 		return result, nil
 	}, func(row ReceiptRow) error {
 		var err error
 		result, err = decodeRegistrationReceipt(row, c.OrganizationID)
+		if err == nil {
+			if _, preset := providerpreset.Lookup(command.Registration.Template); preset && result.Registration != command.Registration {
+				return credential.ErrUnavailable
+			}
+		}
 		return err
 	})
 	if err != nil {
@@ -292,7 +344,7 @@ func decodeRegistrationReceipt(row ReceiptRow, org string) (credential.Registrat
 		!credential.IsRegisteredConnection(result.Registration.ConnectionID) ||
 		result.Registration.ConnectionID != result.Connection.ConnectionID ||
 		result.Registration.Revision != 1 || result.Connection.Revision != 1 ||
-		!result.Connection.KeyPresent || !result.Connection.Enabled {
+		!result.Connection.KeyPresent || !result.Connection.Enabled || !result.PresetIdentityValid() {
 		return credential.RegistrationResult{}, credential.ErrUnavailable
 	}
 	return result, nil

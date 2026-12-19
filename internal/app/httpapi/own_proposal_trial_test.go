@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -42,7 +43,7 @@ func TestOwnProductAnalysisQualifiesOnlyThePinnedEnterpriseConnection(t *testing
 	profile := p.ShapeProfile()
 	require.True(t, profile.IntakeProposalProfile())
 	require.Equal(t, "chat-own-intake-evidence-v2", profile.PromptVersion)
-	require.Equal(t, aicapability.IntakeProposalOutputGallery, profile.OutputSchemaVersion)
+	require.Equal(t, "own-product-intake-proposal-v2-sources-5", profile.OutputSchemaVersion)
 	require.Equal(t, connection, profile.ConnectionID)
 	t.Run("gallery envelope before claim", func(t *testing.T) {
 		var c proposalContext
@@ -60,6 +61,45 @@ func TestOwnProductAnalysisQualifiesOnlyThePinnedEnterpriseConnection(t *testing
 		c.Materials.Notes = strings.Repeat("red ", 1023) + "blue"
 		c.Materials.Answers = strings.Repeat("abc ", 1023) + "test"
 		require.NoError(t, preflightGallery(profile, c, group, 40960))
+
+		// A failed invocation is looked up by the complete frozen quote, not
+		// the latest policy or the currently displayed gallery explanation.
+		in, err := proposalTransient(c, group)
+		require.NoError(t, err)
+		var s agentconfig.Snapshot
+		s.Digest = strings.Repeat("0", 64)
+		s.Scope.OrganizationID, s.Scope.ActorID, s.MemberID = c.Card.Scope.OrganizationID, c.Card.Scope.ActorID, c.Card.Member
+		s.Request.Binding, s.Request.PromptVersion, s.Request.Limits.Tokens = in.binding, profile.PromptVersion, 40960
+		s.ExecutionModelProfile = profile
+		fresh, now, err := ownIntakeQuote(s, in, c.Request)
+		require.NoError(t, err)
+		require.NotEqual(t, structuredProposalSystem+galleryDetailAdvice, fresh.System)
+		s.ExecutionModelProfile.OutputSchemaVersion = aicapability.IntakeProposalOutputGallery
+		s.ExecutionModelProfile.RoutingPolicyVersion = galleryEvidencePolicy + strings.Repeat("f", 64)
+		prev, _, err := ownIntakeQuote(s, in, c.Request)
+		require.NoError(t, err)
+		require.Equal(t, structuredProposalSystem+galleryEvidenceAdvice, prev.System)
+		s.ExecutionModelProfile.RoutingPolicyVersion = galleryDetailPolicy + strings.Repeat("f", 64)
+		detail, prior, err := ownIntakeQuote(s, in, c.Request)
+		require.NoError(t, err)
+		require.NotEqual(t, prior.InputHash, now.InputHash)
+		require.Equal(t, structuredProposalSystem+galleryDetailAdvice, detail.System)
+		require.Equal(t, fresh.Images, detail.Images)
+		s.ExecutionModelProfile.RoutingPolicyVersion = strings.Repeat("f", 64)
+		frozen, old, err := ownIntakeQuote(s, in, c.Request)
+		require.NoError(t, err)
+		require.NotEqual(t, frozen.System, fresh.System)
+		require.NotEqual(t, old.InputHash, now.InputHash)
+		require.Equal(t, frozen.Prompt, fresh.Prompt)
+		require.Equal(t, frozen.Images, fresh.Images)
+		_, replay, err := ownIntakeQuote(s, in, c.Request)
+		require.NoError(t, err)
+		require.Equal(t, old.InputHash, replay.InputHash)
+		for _, invalid := range []string{"unexpected-" + strings.Repeat("f", 64), profile.RoutingPolicyVersion + "0", strings.ToUpper(profile.RoutingPolicyVersion)} {
+			s.ExecutionModelProfile.RoutingPolicyVersion = invalid
+			_, _, err = ownIntakeQuote(s, in, c.Request)
+			require.Error(t, err)
+		}
 		c.Materials.Notes = strings.Repeat("&", 4096)
 		require.ErrorIs(t, preflightGallery(profile, c, group, 40960), errOwnIntakeInputRejected)
 	})

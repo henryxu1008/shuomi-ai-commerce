@@ -19,6 +19,7 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
@@ -28,14 +29,15 @@ import (
 )
 
 type responsesFixture struct {
-	db         *gorm.DB
-	prices     *d.PlatformPricesService
-	service    *d.SharedModelService
-	platform   *qualified.PlatformChannels
-	channels   *channelstore.Store
-	management *credential.Management
-	request    func(action, connection, key string, input any) (int, []byte)
-	actor      authidentity.AuthenticatedIdentity
+	db           *gorm.DB
+	postgresPort int
+	prices       *d.PlatformPricesService
+	service      *d.SharedModelService
+	platform     *qualified.PlatformChannels
+	channels     *channelstore.Store
+	management   *credential.Management
+	request      func(action, connection, key string, input any) (int, []byte)
+	actor        authidentity.AuthenticatedIdentity
 }
 
 func newResponsesFixture(t *testing.T, extraOperations ...aicapability.Operation) responsesFixture {
@@ -50,7 +52,7 @@ func newResponsesFixtureWithBudgets(t *testing.T, budgets map[aicapability.Opera
 func newResponsesFixtureFor(t *testing.T, org string, budgets map[aicapability.Operation]int64, anchors map[aicapability.Operation]governed.RoutePolicy, optionalProjectPlan bool, extraOperations ...aicapability.Operation) responsesFixture {
 	t.Helper()
 	ctx := context.Background()
-	db, _ := commercialPostgres(t)
+	db, pg := commercialPostgres(t)
 	require.NoError(t, installHTTPChannelFixture(db))
 	require.NoError(t, routestore.InstallSchema(ctx, db))
 	require.NoError(t, db.Exec(`CREATE ROLE product_agent_runtime NOLOGIN;
@@ -133,8 +135,10 @@ func newResponsesFixtureFor(t *testing.T, org string, budgets map[aicapability.O
 	shared.Platform = platform
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
 
-	handler := modelRoutePricingModule{services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{Service: platform}}}
-	actor := authidentity.AuthenticatedIdentity{UserID: "platform-actor", EffectiveMemberID: "platform-member"}
+	authorizer, err := authz.NewListingKitAuthorizer(nil, nil)
+	require.NoError(t, err)
+	handler := modelRoutePricingModule{authorizer: authorizer, services: ModelRoutePricingDependencies{PlatformChannels: &PlatformModelChannels{Service: platform}}}
+	actor := authidentity.AuthenticatedIdentity{UserID: "platform-actor", EffectiveMemberID: "platform-member", EffectiveOrganizationID: org, Roles: []string{"listingkit_admin", "platform_admin"}}
 	request := func(action, connection, key string, input any) (int, []byte) {
 		t.Helper()
 		raw, err := json.Marshal(input)
@@ -147,7 +151,7 @@ func newResponsesFixtureFor(t *testing.T, org string, budgets map[aicapability.O
 		handler.servePlatformChannel(c, actor, action, key, gin.H{})
 		return rr.Code, rr.Body.Bytes()
 	}
-	return responsesFixture{db: db, prices: prices, service: service, platform: platform, channels: channels, management: management, request: request, actor: actor}
+	return responsesFixture{db: db, postgresPort: pg.Port, prices: prices, service: service, platform: platform, channels: channels, management: management, request: request, actor: actor}
 }
 
 func TestPlatformBailianTextRequiresWorkspaceEvidenceAndConnectionPrice(t *testing.T) {
@@ -558,7 +562,7 @@ func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 		}})
 	}
 	status, raw = publish("gpt-6.1-sol", "", nil)
-	require.Equal(t, http.StatusBadRequest, status, string(raw))
+	require.Equal(t, http.StatusConflict, status, string(raw), "the model must be registered first, independently of its name")
 	publicationRevision = f.prepareModel(t, connection, publicationRevision, model, "register")
 	status, raw = publish(model, "", nil)
 	require.Equal(t, http.StatusOK, status, string(raw))

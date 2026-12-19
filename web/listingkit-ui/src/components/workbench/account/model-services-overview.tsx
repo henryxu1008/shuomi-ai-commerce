@@ -1,10 +1,16 @@
 import type { z } from "zod";
 import Link from "next/link";
-import { PencilLine } from "lucide-react";
+import {ChevronRight,PencilLine,RefreshCw} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { modelChannelLabel, type ModelOption, type routeCurrent } from "@/lib/contracts/model-route-pricing";
-import type { ModelServiceCategory } from "@/lib/contracts/model-services-navigation";
+import type {ModelRouteScope} from "@/lib/api/model-route-pricing";
+import {disabledSearch,SearchServiceSettings,useEnterpriseSearch} from "./search-service-settings";
+import {defaultModelEditorId,FeeDetails,ModelName} from "./model-workspace";
+import {BusinessServiceRow,businessFeeLabel,serviceSourceLabel} from "./business-service-row";
+import panel from "./model-workspace.module.css";
+import {modelServicesHref,modelServicesPath,type ModelServiceCategory} from "@/lib/contracts/model-services-navigation";
+import {providerWorkspaceHref} from "@/lib/contracts/provider-workspace-navigation";
 import styles from "./model-route-pricing.module.css";
 
 const labels = {
@@ -27,6 +33,8 @@ type Props = {
   onCredentials: (model: ModelOption) => void;
   onRefresh: () => void;
   compact?: boolean;
+  linkDefaults?: boolean;
+  workspace?:{scope:ModelRouteScope;member:string;textChoice?:React.ReactNode;plainChat?:React.ReactNode;more?:React.ReactNode;imageChoice?:(category:Exclude<typeof categoryOrder[number],"text">)=>React.ReactNode};
 };
 
 function modelStatus(model: ModelOption | undefined, status: Props["current"], checking: boolean) {
@@ -34,6 +42,10 @@ function modelStatus(model: ModelOption | undefined, status: Props["current"], c
   if (status?.status === "UNCONFIGURED") return "尚未发布模型";
   if (!model) return status?.revision?.payload.sharedModels?.schemaVersion===2 && status.preview ? "尚未选择" : "模型配置暂时无法确认";
   if (model.ready) return "模型配置符合条件";
+  if (model.reason === "PLATFORM_ACCESS_WITHDRAWN") return "平台已收回授权，请切换。不会自动改用其他账号。";
+  if (model.reason === "PLATFORM_BINDING_REPLACED") return "平台已更新型号配置，请重新选择。";
+  if (model.reason === "PLATFORM_CHANNEL_UNAVAILABLE") return "平台账号暂不可用，请切换。";
+  if (model.reason === "MODEL_EVIDENCE_MISSING") return "该用途还未核验，请联系平台管理员。";
   if (model.reason === "OFFICIAL_PRICE_MISSING") return "缺少适用参考价";
   if (model.reason && priceReasons.has(model.reason)) return "参考价或汇率暂不适用";
   if (model.reason === "CREDENTIAL_NOT_ADMITTED") return "渠道暂不可用，请核对渠道配置";
@@ -43,27 +55,30 @@ function modelStatus(model: ModelOption | undefined, status: Props["current"], c
 
 const chatLabels: Record<ChatStatus, string> = {
   checking: "正在检查",
-  unknown: "暂时无法确认对话助手能否使用",
+  unknown: "暂时无法确认 Chat 任务规划能否使用",
   closed: "当前企业暂未开放 Chat",
-  AVAILABLE: "对话助手已选好模型",
-  NEEDS_CONFIGURATION: "对话助手需要先选模型",
-  UNAVAILABLE: "对话助手暂不可用",
+  AVAILABLE: "Chat 任务规划已选好模型",
+  NEEDS_CONFIGURATION: "Chat 任务规划需要先选模型",
+  UNAVAILABLE: "Chat 任务规划暂不可用",
 };
 
-export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false }: Props) {
+export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false, linkDefaults=false, workspace }: Props) {
   const rows = categoryOrder.map(category => {
     const model = current?.preview?.models.find(option => option.category === category);
     const qualification = modelStatus(model, current, checking);
     const ready = qualification === "模型配置符合条件";
     return { category, model, qualification, ready };
   });
-  if(compact)return <div className={styles.prototypeDefaults}>{rows.map(({category,model,qualification})=>
-    <button className={styles.prototypeDefaultCard} type="button" key={category} aria-label={"修改"+labels[category]} disabled={disabled||checking}
-     onClick={()=>model?.reason==="CREDENTIAL_NOT_ADMITTED"&&credentials?onCredentials(model):onSelectModel(category)}>
-     <span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"图片生成"}<PencilLine size={15} aria-hidden="true"/></span>
-     <strong>{model&&model.model!=="UNKNOWN"?model.model:qualification}</strong>
-     {model&&<small>{modelChannelLabel(model.channel,model.channelName)+(model.ready?(model.billingMode==="usage_only"?" · 由服务商收费":model.source==="platform"||model.billingMode==="platform_points"?" · 使用硕米 AI 点数":" · 可使用"):" · "+qualification)}</small>}
-    </button>)}</div>;
+  if(workspace)return <WorkspaceOverview {...{workspace, current, checking, chat, credentials, platformPricesHref, disabled, onRefresh, rows}}/>;
+  if(compact)return <section className={styles.prototypeDefaults} aria-label="企业默认模型" role="region">{rows.map(({category,model,qualification})=>{
+    const content=<><span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"图片生成"}<PencilLine size={15} aria-hidden="true"/></span>
+     {model?<><ModelName model={model}> · {serviceSourceLabel(model.source)}</ModelName>
+      <small>{model.ready?businessFeeLabel(model):qualification+" · 费用待确认"}</small></>:<strong>{qualification}</strong>}</>;
+    return linkDefaults&&!disabled&&!checking?<Link prefetch={false} className={styles.prototypeDefaultCard} key={category}
+      aria-label={"修改"+labels[category]} href={modelServicesPath+"?view="+(category==="text"?"text":"images#"+defaultModelEditorId(category))}>{content}</Link>:
+     <button className={styles.prototypeDefaultCard} type="button" key={category} aria-label={"修改"+labels[category]} disabled={disabled||checking}
+      onClick={()=>model?.reason==="CREDENTIAL_NOT_ADMITTED"&&credentials?onCredentials(model):onSelectModel(category)}>{content}</button>;
+   })}</section>;
   rows.sort((first, second) => Number(first.ready) - Number(second.ready));
 
   return <Card className={styles.panel}>
@@ -97,4 +112,72 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
       })}
     </div>
   </Card>;
+}
+
+type WorkspaceProps = Pick<Props,"current"|"checking"|"chat"|"credentials"|"platformPricesHref"|"disabled"|"onRefresh">&{
+ workspace:NonNullable<Props["workspace"]>;
+ rows:{category:typeof categoryOrder[number];model?:ModelOption;qualification:string;ready:boolean}[];
+};
+const businessNames={
+ text:{title:"任务与文案",description:"企业默认文本模型"},
+ multimodal:{title:"看图分析",description:"企业默认图片理解模型"},
+ "image-generation":{title:"生图与图片编辑",description:"企业默认图片生成模型"},
+};
+function WorkspaceOverview({workspace:{scope,member,textChoice,plainChat,more,imageChoice},current,checking,chat,credentials,platformPricesHref,disabled,onRefresh,rows}:WorkspaceProps){
+ const search=useEnterpriseSearch(scope,member,!disabled&&!!member);
+ const response=search.isSuccess&&!search.isFetching&&!disabled&&search.data.organizationId===scope.organizationId&&
+  search.data.actorId===scope.userId&&search.data.memberId===member?search.data.result:undefined;
+ const source=response?.selection.source;
+ const active=source?response.options.find(option=>option.source===source&&option.available):undefined;
+ const checkingSearch=!!member&&search.isFetching;
+ const searchOff=disabledSearch(search.error);
+ const unavailable=!current&&!checking;
+ const blocked=disabled||checking||unavailable;
+ return <Card className={panel.defaults}>
+   <header className={panel.header}>
+    <h2>模型配置</h2>
+    <div className={panel.tools}>
+     <button type="button" className={panel.link} aria-label="重新读取状态" title="重新读取状态" disabled={checking}
+      onClick={()=>{onRefresh();if(member&&!disabled)void search.refetch()}}><RefreshCw size={15} aria-hidden/></button>
+     <FeeDetails/>
+    </div>
+   </header>
+   {unavailable&&<p className={panel.warning} role="alert">暂时无法确认企业的模型设置。<Button variant="link" disabled={checking} onClick={onRefresh}>重新读取</Button></p>}
+   <table className={panel.table}>
+    <thead><tr>{["业务用途","型号 / 服务","来源与费用","状态","操作"].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
+    <tbody>
+    {plainChat??<BusinessServiceRow title="普通聊天" description="不执行任务的文字问答" category="text"
+     status={checking?"读取中":unavailable?"待确认":"沿用原设置"} identity={checking?"正在读取…":"未单独设置"}
+     note={!checking&&!unavailable?"这不等同于任务与文案的默认模型。":undefined}/>}
+    {rows.map(({category,model,ready,qualification})=>{
+     const credentialProblem=model?.reason==="CREDENTIAL_NOT_ADMITTED";
+     const priceProblem=model?.reason&&priceReasons.has(model.reason);
+     const action=credentialProblem&&credentials?{href:providerWorkspaceHref("enterprise",{step:"list"}),label:"查看账号"}:
+      priceProblem&&platformPricesHref?{href:platformPricesHref,label:"查看参考价"}:
+      {href:modelServicesHref(category,scope.organizationId),label:ready?"更换":"去配置"};
+     const label=checking?"读取中":unavailable?"待确认":ready?"已配置":!model?"未配置":"暂不可用";
+     const note=!checking&&!unavailable&&(!ready&&model?qualification:
+      category==="text"&&chat!=="AVAILABLE"&&chat!=="checking"&&chat!=="unknown"?chatLabels[chat]:
+      category==="image-generation"&&ready?"图片编辑以具体功能的支持情况为准。":undefined);
+     return <BusinessServiceRow key={category} {...businessNames[category]} category={category}
+      identity={model?<>{!ready&&model.model!=="UNKNOWN"&&<small>原配置</small>}<ModelName model={model}/></>:checking?"正在读取…":unavailable?"未能读取":"尚未选择"}
+      source={model?.source} fee={ready?businessFeeLabel(model):undefined} note={note||undefined} status={label}
+      ready={ready} attention={!ready&&!checking}
+      action={category==="text"&&textChoice?textChoice:blocked?undefined:category!=="text"&&!credentialProblem&&!priceProblem&&imageChoice?imageChoice(category):<Link className={panel.link}
+       aria-label={action.label+businessNames[category].title} href={action.href} prefetch={false}>{action.label}<ChevronRight size={16} aria-hidden/></Link>}/>;
+    })}
+    <BusinessServiceRow title="联网搜索" description="Chat 查询公开资料" category="search"
+     identity={active?.name??(checkingSearch?"正在读取…":source?"原服务暂不可用":response?"尚未选择搜索服务":searchOff?"当前未开通":"未能确认当前服务")}
+     source={source==="owned"?"enterprise":source==="platform"?"platform":undefined}
+     status={checkingSearch?"读取中":active?"已配置":response?source?"暂不可用":"未配置":searchOff?"未开通":"待确认"}
+     ready={!!active} attention={!checkingSearch&&!active}
+     note={source&&!active?"不会自动改用其他服务。":undefined}
+     action={member&&!disabled?<SearchServiceSettings inline workspace scope={scope} member={member} disabled={disabled}
+      configure owned={false} platform={false} canWrite={false}/>:undefined}/>
+    </tbody>
+   </table>
+   {more&&<details className={panel.businessMore}>
+    <summary>更多业务用途</summary><div>{more}</div>
+   </details>}
+ </Card>;
 }

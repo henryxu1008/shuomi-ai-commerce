@@ -101,13 +101,14 @@ type RegisteredChatInput struct {
 }
 
 type RegisteredChatChannel struct {
-	ConnectionID          string   `json:"connectionId"`
-	Label                 string   `json:"label"`
-	Protocol              string   `json:"protocol"`
-	CredentialRevision    int64    `json:"credentialRevision,string"`
-	OfficialOpenAI        bool     `json:"officialOpenAI,omitempty"`
-	ResponsesModels       []string `json:"responsesModels,omitempty"`
-	ChatCompletionsModels []string `json:"chatCompletionsModels,omitempty"`
+	ConnectionID                      string   `json:"connectionId"`
+	Label                             string   `json:"label"`
+	Protocol                          string   `json:"protocol"`
+	CredentialRevision                int64    `json:"credentialRevision,string"`
+	OfficialOpenAI                    bool     `json:"officialOpenAI,omitempty"`
+	ManualLegacyWhenResponsesDisabled bool     `json:"manualLegacyWhenResponsesDisabled,omitempty"`
+	ResponsesModels                   []string `json:"responsesModels,omitempty"`
+	ChatCompletionsModels             []string `json:"chatCompletionsModels,omitempty"`
 }
 
 type RegisteredChatOption struct {
@@ -127,14 +128,15 @@ type RegisteredChatView struct {
 // Only the single enabled enterprise may use this first ordinary Chat slice.
 // The store neither reads secrets nor makes a provider request.
 type RegisteredChatSettings struct {
-	OrganizationID          string
-	Configurable            bool
-	Reader                  CurrentReader
-	Writer                  Repository
-	Management              *credential.Management
-	Metadata                credential.MetadataReader
-	Registrations           credential.RegistrationReader
-	OfficialResponsesModels []RegisteredOfficialResponsesModel
+	OrganizationID             string
+	Configurable               bool
+	AllowManualChatCompletions bool
+	Reader                     CurrentReader
+	Writer                     Repository
+	Management                 *credential.Management
+	Metadata                   credential.MetadataReader
+	Registrations              credential.RegistrationReader
+	OfficialResponsesModels    []RegisteredOfficialResponsesModel
 }
 
 func (s *RegisteredChatSettings) Enabled(org string) bool {
@@ -145,15 +147,24 @@ func (p RegisteredChatProfile) valid() bool {
 	return credential.IsRegisteredConnection(p.ConnectionID) && aicapability.ValidRegisteredPlainChatModel(p.Model) && (p.Protocol == PlainChatCompletions || p.Protocol == PlainChatResponses)
 }
 
-func registeredChatProvider(reg credential.Registration, m credential.Metadata, org string) string {
+func (s *RegisteredChatSettings) registeredChatProvider(reg credential.Registration, m credential.Metadata, org string) string {
 	if org == credential.PlatformOwner || reg.OrganizationID != org || m.OrganizationID != org || !reg.Matches(m) || !m.Enabled || !m.KeyPresent || m.Revision <= 0 {
 		return ""
 	}
-	if reg.Template != credential.OfficialMiniTemplate || m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel ||
-		m.Region != "global" || m.BaseURL != credential.OfficialOpenAIBaseURL {
-		return ""
+	// Registration.Matches has already checked the entire registered target.
+	if reg.Template == credential.OfficialMiniTemplate && m.Provider == "openai" && m.Channel == credential.OfficialOpenAIChannel &&
+		m.Region == "global" && m.BaseURL == credential.OfficialOpenAIBaseURL {
+		return "openai"
 	}
-	return "openai"
+	if s.AllowManualChatCompletions && reg.Template == credential.CompatibleMiniTemplate && m.Channel == credential.CompatibleOpenAIChannel &&
+		m.BaseURL != "" && m.BaseURL != credential.OfficialOpenAIBaseURL && m.BaseURL == credential.CompatibleBaseURL(m.BaseURL) {
+		return "openai-compatible"
+	}
+	return ""
+}
+
+func (s *RegisteredChatSettings) manualOfficialChat() bool {
+	return s.AllowManualChatCompletions && len(s.OfficialResponsesModels) == 0
 }
 
 func (s *RegisteredChatSettings) binding(ctx context.Context, org string, p RegisteredChatProfile) (registeredChatBinding, int64, error) {
@@ -176,7 +187,7 @@ func (s *RegisteredChatSettings) binding(ctx context.Context, org string, p Regi
 }
 
 func (s *RegisteredChatSettings) registeredChatBindingFor(org string, p RegisteredChatProfile, reg credential.Registration, meta credential.Metadata) (registeredChatBinding, error) {
-	provider := registeredChatProvider(reg, meta, org)
+	provider := s.registeredChatProvider(reg, meta, org)
 	if provider == "" || !p.valid() || p.Protocol == PlainChatResponses && (provider != "openai" || meta.BaseURL != credential.OfficialOpenAIBaseURL) {
 		return registeredChatBinding{}, ErrConflict
 	}
@@ -274,17 +285,18 @@ func (s *RegisteredChatSettings) View(ctx context.Context, org string) (Register
 	sort.Strings(models)
 	sort.Strings(legacyModels)
 	for _, c := range conns {
-		if c.Registration == nil || c.Registration.Template != credential.OfficialMiniTemplate {
+		if c.Registration == nil || c.Registration.Template != credential.OfficialMiniTemplate && c.Registration.Template != credential.CompatibleMiniTemplate {
 			continue
 		}
 		meta := (credential.Metadata{OrganizationID: c.OrganizationID, ConnectionID: c.ConnectionID, Provider: c.Provider, Channel: c.Channel, Account: c.Account, Region: c.Region, BaseURL: c.BaseURL, Revision: c.Revision, Enabled: c.Enabled, KeyPresent: c.KeyPresent}).WithIdentity()
-		if registeredChatProvider(*c.Registration, meta, org) == "" {
+		if s.registeredChatProvider(*c.Registration, meta, org) == "" {
 			continue
 		}
 		eligible[c.ConnectionID] = meta
 		row := RegisteredChatChannel{ConnectionID: c.ConnectionID, Label: c.Registration.Name, Protocol: PlainChatCompletions, CredentialRevision: c.Revision}
 		if c.Registration.Template == credential.OfficialMiniTemplate && meta.BaseURL == credential.OfficialOpenAIBaseURL {
 			row.OfficialOpenAI = true
+			row.ManualLegacyWhenResponsesDisabled = s.manualOfficialChat()
 			row.ResponsesModels = models
 			row.ChatCompletionsModels = legacyModels
 			capable[c.ConnectionID] = struct{}{}
@@ -419,12 +431,6 @@ func (s *RegisteredChatSettings) Save(ctx context.Context, org, actor, key strin
 				slices.ContainsFunc(s.OfficialResponsesModels, func(m RegisteredOfficialResponsesModel) bool {
 					return m.Model == active.Model && m.ChatCompletions
 				})
-			// The new registry is not a bypass for unqualified official model IDs.
-			// Existing legacy bindings may be maintained; new old-protocol
-			// bindings require independent positive evidence for that protocol.
-			if !savedLegacy && !legacyCapability {
-				return Payload{}, ErrConflict
-			}
 			staleResponse := slices.ContainsFunc(old, func(m registeredChatBinding) bool {
 				return m.Protocol == PlainChatResponses && m.ConnectionID == active.ConnectionID && m.Model == active.Model &&
 					(!s.responsesEvidenceCurrent(m) || !sameRegisteredCredential(m, *active))
@@ -433,6 +439,12 @@ func (s *RegisteredChatSettings) Save(ctx context.Context, org, actor, key strin
 			// legacy selection for this exact still-authorized endpoint and key
 			// generation. Independent old-only registrations retain their contract.
 			if staleResponse && !slices.Contains(old, *active) {
+				return Payload{}, ErrConflict
+			}
+			// Preserve manual legacy registration on deployments that have not
+			// configured Responses. Never treat an invalid, nonempty declaration as
+			// disabled or allow this default to bypass the exact stale binding above.
+			if !s.manualOfficialChat() && !savedLegacy && !legacyCapability {
 				return Payload{}, ErrConflict
 			}
 		}

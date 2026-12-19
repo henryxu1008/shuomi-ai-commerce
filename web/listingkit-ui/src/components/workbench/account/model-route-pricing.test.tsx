@@ -18,6 +18,22 @@ const revision=(id:string,key="read-key")=>({
  payload:{bindingId:"",credentialVersion:"",rates:{},sharedModels:selection},digest:"digest",actorId:"maintainer",publishedAt:"2026-11-03T00:00:00Z",
 });
 
+it("shows three published enterprise defaults above the purpose list with actual fee facts and distinct editor destinations",async()=>{
+ const fetch=fixture(true),original=fetch.getMockImplementation()!;
+ fetch.mockImplementation((url,init)=>url===enterpriseModelsURL
+  ? Promise.resolve(Response.json({status:"READY",revision:revision("current"),modelPurposesEnabled:true,
+     preview:{ready:true,models:models(true).map(model=>model.category==="text"?{...model,source:"enterprise",billingMode:"usage_only"}:model)}}))
+  : original(url,init));
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection="purposes"/></QueryClientProvider>);
+ const defaults=within(await screen.findByRole("region",{name:"企业默认模型"}));
+ expect(await defaults.findByRole("link",{name:"修改企业默认文本模型"})).toHaveTextContent("企业向服务商付费，不扣硕米点数");
+ expect(defaults.getByRole("link",{name:"修改图片分析模型"})).toHaveAttribute("href",expect.stringMatching(/\?view=images#enterprise-default-multimodal$/));
+ expect(defaults.getByRole("link",{name:"修改图片生成模型"})).toHaveAttribute("href",expect.stringMatching(/\?view=images#enterprise-default-image-generation$/));
+ expect(defaults.getByRole("link",{name:"修改图片生成模型"})).toHaveTextContent("费用待确认");
+});
+
+
 it("keeps authorized credential settings reachable when enterprise model reads fail", async () => {
  state.context.permissions=["workbench.agent.configure","workbench.ai.credentials.manage"];
  const fetch=vi.fn(async(url:string)=>url.endsWith("/connections")
@@ -56,8 +72,8 @@ it("uses the published qualification per image model and the workbench projectio
  expect(await within(analysis).findByText("模型配置符合条件")).toBeVisible();
  expect(within(generation).getByText("缺少适用参考价")).toBeVisible();
  const chat=within(screen.getByRole("region",{name:/企业默认文本模型/}));
- expect(screen.getByText("对话助手暂不可用")).toBeVisible();
- expect(chat.queryByText("对话助手暂不可用")).toBeNull();
+ expect(screen.getByText("Chat 任务规划暂不可用")).toBeVisible();
+ expect(chat.queryByText("Chat 任务规划暂不可用")).toBeNull();
  expect(chat.getByText("gpt-5.4-mini-2026-03-17 · OpenAI 官方")).toBeVisible();
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/connections"))).toBe(false);
 });
@@ -119,7 +135,7 @@ it("shows the image generation reason and returns focus to that status after ins
  const field=await screen.findByRole("combobox",{name:"图片生成模型"});
  await user.click(view);
  expect(field).toHaveFocus();
- await user.click(screen.getByRole("button",{name:"返回使用概览"}));
+ await user.click(screen.getByRole("button",{name:"返回模型配置"}));
  expect(generation.getByRole("heading",{name:"图片生成模型"})).toHaveFocus();
  const refresh=screen.getByRole("button",{name:"重新读取状态"});
  await user.click(refresh);
@@ -190,7 +206,7 @@ it("keeps a save receipt and hides stale configuration when the workbench refres
  await userEvent.click(await screen.findByRole("button",{name:"确认发布三类模型"}));
  expect(await screen.findByText("本次已保存，当前状态暂时无法确认。")).toBeVisible();
  expect(screen.getByRole("heading",{name:"发布回执"})).toBeVisible();
- expect(screen.getByText("暂时无法确认对话助手能否使用")).toBeVisible();
+ expect(screen.getByText("暂时无法确认 Chat 任务规划能否使用")).toBeVisible();
  expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();
  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(1);
 });
@@ -226,7 +242,7 @@ it("reads again after a publish receipt arrives during an earlier manual refresh
  await act(async()=>finishPublish(Response.json({receipt:revision("saved",new Headers(write?.[1]?.headers).get("Idempotency-Key")!)})));
  expect(await screen.findByRole("heading",{name:"发布回执"})).toBeVisible();
  await act(async()=>finishFirstRead({}));
- expect(await screen.findByText("对话助手已选好模型")).toBeVisible();
+ expect(await screen.findByText("Chat 任务规划已选好模型")).toBeVisible();
  expect(screen.getByText("当前版本：saved · 已发布")).toBeVisible();
  expect(state.context.retry).toHaveBeenCalledTimes(2);
 });
@@ -246,7 +262,7 @@ it("keeps the model choice across settings areas and clears the old business ret
  const user=userEvent.setup();
  expect(screen.getByRole("link",{name:"返回原业务页面"})).toHaveAttribute("href",navigation.returnTo);
  await waitFor(()=>expect(screen.getByRole("combobox",{name:"文本模型"})).toHaveFocus());
- await user.click(screen.getByRole("button",{name:"返回使用概览"}));
+ await user.click(screen.getByRole("button",{name:"返回模型配置"}));
  expect(screen.getByRole("heading",{name:/企业默认文本模型/})).toHaveFocus();
  await user.selectOptions(await screen.findByLabelText("默认渠道"),"other");
  await user.click(screen.getByRole("button",{name:"服务账号和密钥"}));
@@ -300,12 +316,12 @@ it.each([true,false])("preserves both original business approvals on the platfor
  });
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
  const page=(open=false)=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer"
-  surface="platform" platformSection="overview" openBusinessApprovals={open}/></QueryClientProvider>;
+  surface="platform" workspaceNavigation platformSection="overview" openBusinessApprovals={open}/></QueryClientProvider>;
  const view=render(page());
  const opened=()=>within(screen.getByRole("region",{name:"业务用途授权"}));
  expect(fetch.mock.calls.filter(([url])=>url===store||url===title)).toHaveLength(0);
  expect(screen.queryByRole("region",{name:"业务用途授权"})).not.toBeInTheDocument();
- expect(screen.getByRole("link",{name:/查看店铺识别与采集商品标题授权/})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=chat-features");
+ expect(screen.getByRole("link",{name:/查看店铺识别与采集商品英文标题授权/})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=chat-features");
  view.rerender(page(true));
  expect(opened().getByRole("heading",{name:"业务用途授权"})).toHaveFocus();
  expect(await opened().findByText("尚未允许识别店铺。")).toBeVisible();
@@ -430,7 +446,9 @@ it("publishes and links a text price, then keeps the enterprise selection throug
  const user=userEvent.setup();
  await user.click(await screen.findByRole("button",{name:"添加型号"}));
  await user.click(screen.getByRole("button",{name:"百炼试用"}));
- await user.click(screen.getByRole("button",{name:"添加为草稿"}));
+ const addModel=screen.getByRole("dialog",{name:"添加文本型号"});
+ await user.type(within(addModel).getByLabelText("准确型号"),"qwen4-max");
+ await user.click(within(addModel).getByRole("button",{name:"添加型号"}));
  expect(submitted).toHaveBeenNthCalledWith(1,expect.objectContaining({expectedRevision:"NONE",
   textModel:{model:"qwen4-max",priceId:"",organizations:[]}}));
  await user.click(await screen.findByRole("button",{name:"补参考价"}));
@@ -513,16 +531,20 @@ it("navigates between independent platform model areas only with platform access
  const user=userEvent.setup();
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
  clients.push(client);
- const page=(section:"images"|"multimodal"|"overview"="images")=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection={section}/></QueryClientProvider>;
- const view=render(page());
- expect(await screen.findByRole("heading",{level:1,name:"图片服务配置"})).toBeVisible();
- expect(await screen.findByRole("link",{name:"前往提供方管理账号"})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=providers&serviceType=generation");
+ const page=(section:"images"|"multimodal"|"overview"="images",workspaceNavigation=false)=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection={section} workspaceNavigation={workspaceNavigation}/></QueryClientProvider>;
+ const base="/workbench/account/organization/platform-models";
+ const view=render(page("images",true));
+ expect(await screen.findByRole("heading",{level:1,name:"生图与图片编辑"})).toBeVisible();
+ expect(await screen.findByRole("link",{name:"前往提供方管理账号"})).toHaveAttribute("href",base+"?section=providers&serviceType=generation");
+ expect(screen.getByRole("link",{name:"返回平台模型与服务"})).toHaveAttribute("href",base+"?serviceType=generation");
  expect(screen.queryByLabelText("服务密钥")).not.toBeInTheDocument();
  expect(screen.queryByRole("region",{name:"模型参考价"})).not.toBeInTheDocument();
  expect(screen.queryByLabelText("图片模型用途")).not.toBeInTheDocument();
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/platform-product-image-planning-default"))).toBe(false);
- view.rerender(page("multimodal"));
- expect(await screen.findByRole("heading",{level:1,name:"看图配置"})).toBeVisible();
+ view.rerender(page("multimodal",true));
+ expect(await screen.findByRole("heading",{name:"多模态理解"})).toBeVisible();
+ expect(await screen.findByRole("link",{name:"前往提供方管理账号"})).toHaveAttribute("href",base+"?section=providers&serviceType=vision");
+ expect(screen.getByRole("link",{name:"返回平台模型与服务"})).toHaveAttribute("href",base+"?serviceType=vision");
  expect(await screen.findByRole("button",{name:"设置多图判断模型"})).toBeDisabled();
  expect(screen.queryByRole("button",{name:"设置生图模型"})).not.toBeInTheDocument();
  view.rerender(page("overview"));
@@ -587,6 +609,10 @@ it("recovers an original search command only on the page for that scope",async()
  expect(screen.queryByRole("button",{name:"核对原操作"})).not.toBeInTheDocument();
  expect(fetch.mock.calls.every(([url])=>!url.includes("/search/platform"))).toBe(true);
  enterprise.unmount();
+ const settings=render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure={false} owned={false} platform canWrite/></QueryClientProvider>);
+ expect(await screen.findByRole("link",{name:"到提供方核对原操作"})).toHaveAttribute("href",alternate+"&serviceType=search");
+ expect(screen.queryByRole("button",{name:"核对原操作"})).not.toBeInTheDocument();
+ settings.unmount();
  render(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="member" configure={false} owned={false} platform canWrite platformView="credential"/></QueryClientProvider>);
  await userEvent.click(await screen.findByRole("button",{name:"核对原操作"}));
  expect(fetch.mock.calls.some(([url,init])=>url.endsWith("/search/platform-key/receipts/"+key)&&init?.method!=="POST")).toBe(true);
@@ -646,7 +672,7 @@ it.each([true,false])("reports the platform save from its own readback when ente
 });
 it("opens platform prices without conferring enterprise configuration permission",async()=>{state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];const fetch=fixture();mount(true,"platform","prices");expect(await screen.findByRole("heading",{name:"模型参考价与人民币汇率"})).toBeVisible();await waitFor(()=>expect(screen.getByRole("button",{name:"添加参考价目"})).toBeEnabled());expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument();expect(fetch.mock.calls.every(([url])=>!url.includes("/enterprise"))).toBe(true)});
 it("keeps a platform reader without write authority read-only",async()=>{state.context.permissions=["listingkit.platform_admin"];fixture();mount(true,"platform","prices");expect(await screen.findByRole("heading",{name:"模型参考价与人民币汇率"})).toBeVisible();expect(screen.getByRole("button",{name:"添加参考价目"})).toBeDisabled();expect(screen.queryByLabelText("文本模型")).not.toBeInTheDocument()});
-it("shows the platform maintenance entry without probing any configuration API",async()=>{state.context.permissions=["listingkit.platform_admin"];const fetch=fixture(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><ModelRoutePricingEntry scope={scope}/></QueryClientProvider>);expect(await screen.findByRole("link",{name:"平台模型与服务"})).toBeVisible();expect(screen.queryByRole("link",{name:"企业模型与服务"})).not.toBeInTheDocument();expect(fetch).not.toHaveBeenCalled()});
+it("shows the platform maintenance entry without probing any configuration API",async()=>{state.context.permissions=["listingkit.platform_admin"];const fetch=fixture(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);render(<QueryClientProvider client={client}><ModelRoutePricingEntry scope={scope}/></QueryClientProvider>);expect(await screen.findByRole("link",{name:"平台设置"})).toBeVisible();expect(screen.queryByRole("link",{name:"企业模型与服务"})).not.toBeInTheDocument();expect(fetch).not.toHaveBeenCalled()});
 it("summarizes active prices and their exchange rates while preserving the full snapshot",async()=>{
  const fetch=fixture(),original=fetch.getMockImplementation()!;
  const now=Date.now();
@@ -751,6 +777,7 @@ it.each([true,false])("shows registered channel names without moving a focused e
   registration:{organizationId,connectionId,template:"openai-mini-v1",name:"同名渠道",revision:"1"},
  }}));
  const prices=["first-model","second-model"].map((model,index)=>({platformConnectionId:connectionIds[index],
+  version:"v1",
   id:model,model,channel:"openai-direct",provider:"openai",currency:"CNY",region:"global",serviceType:"standard-sync",
   usageVersion:"openai-text-v1",sourceUrl:"https://openai.com/",verifiedAt:at(-1),effectiveFrom:at(-1),effectiveUntil:at(1),
   rates:{inputText:1,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:2,outputImage:0},
@@ -766,6 +793,8 @@ it.each([true,false])("shows registered channel names without moving a focused e
    scope:{organizationId:"platform-ai-models",capability:"ai.models.official-prices"},
    payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{
     schemaVersion:1,unitVersion:"ai-micropoint-v1",prices:refreshed?prices.slice(1):prices,fx:[],
+    automatic:refreshed?[]:[{connectionId:connectionIds[0],model:"first-model",modelVersion:"old",credentialRevision:"1",
+     priceId:"first-model",priceVersion:"v1",maxInput:4096,sourceDigest:"f".repeat(64)}],
    }},
   },
  }):original(url,init));
@@ -777,6 +806,7 @@ it.each([true,false])("shows registered channel names without moving a focused e
  }
  const first=await screen.findByText("first-model",{exact:true});
  await user.click(first);
+ expect(within(first.closest("details")!).getByText(/自动跟随官方参考价/)).toBeVisible();
  const source=within(first.closest("details")!).getByLabelText("参考价格来源");
  if(!canPublish){
   expect(source).toBeVisible();
@@ -802,6 +832,35 @@ it.each([true,false])("shows registered channel names without moving a focused e
  expect(within(second).getByLabelText("参考价格来源")).not.toBeVisible();
 });
 
+it("keeps automatic Beijing and qualified OpenAI prices read-only while other reference prices stay editable",async()=>{
+ const fetch=fixture(),original=fetch.getMockImplementation()!;
+ const connectionId="uc-00000000-0000-4000-8000-000000000001";
+ const prices=["platform-bailian-text-setup-v1","openai-direct","openai-direct"].map((channel,i)=>({
+  channel,id:"id-"+i,version:"v"+i,model:"text-"+i,provider:i?"openai":"qwen",currency:i?"USD":"CNY",region:i?"global":"cn-beijing",
+  platformConnectionId:connectionId,serviceType:"standard-sync",usageVersion:i?"openai-text-v1":"reference-text-totals-v1",sourceUrl:i?"https://openai.com/":"https://help.aliyun.com/",
+  verifiedAt:"2026-01-01T00:00:00Z",effectiveFrom:"2026-01-01T00:00:00Z",effectiveUntil:"2099-01-01T00:00:00Z",
+  rates:{inputText:1,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:2,outputImage:0},
+ }));
+ fetch.mockImplementation(async(url,init={})=>url.endsWith("/platform-prices")?Response.json({status:"READY",preview:null,revision:{
+  ...revision("r1"),scope:{organizationId:"platform-ai-models",capability:"ai.models.official-prices"},
+  payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx:[],automatic:[
+   {connectionId,model:"text-2",modelVersion:"model-v2",credentialRevision:"2",maxInput:16384,sourceDigest:"a".repeat(64),
+    priceId:"id-2",priceVersion:"v2",openAIProtocol:"platform-openai-responses-text-v1"}]}},
+ }}):original(url,init));
+ const user=userEvent.setup(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ clients.push(client);
+ render(<QueryClientProvider client={client}><OfficialPriceEditor scope={scope} canPublish/></QueryClientProvider>);
+ for(const [index,price] of prices.entries()){
+  const text=await screen.findByText(price.model,{exact:true});
+  await user.click(text);
+  const details=within(text.closest("details")!);
+  const field=details.getByLabelText("参考价格来源");
+  if(index!==1){
+   expect(field).toBeDisabled();expect(details.getByRole("button",{name:"删除此价目"})).toBeDisabled();
+  }else expect(field).toBeEnabled();
+ }
+});
+
 it("keeps publication history collapsed and loads the whole selected snapshot as a draft",async()=>{
  const fetch=fixture(),original=fetch.getMockImplementation()!;
  const publishedAt="2026-12-04T15:40:10.123456Z";
@@ -815,7 +874,9 @@ it("keeps publication history collapsed and loads the whole selected snapshot as
  const fx={...interval,currency:"USD",rateDate:"2026-11-28",sourceUrl:"https://www.chinamoney.com.cn/",
   cnyMicrosPerCurrencyUnit:7_000_000};
  const current={schemaVersion:1,unitVersion:"ai-micropoint-v1",prices:[price],fx:[fx]};
- const previous={...current,prices:[{...price,rates:{...price.rates,inputText:1_000_000}}],fx:[{...fx,cnyMicrosPerCurrencyUnit:6_900_000}]};
+ const previous={...current,prices:[{...price,rates:{...price.rates,inputText:1_000_000}}],fx:[{...fx,cnyMicrosPerCurrencyUnit:6_900_000}],
+  automatic:[{connectionId:"uc-00000000-0000-4000-8000-000000000001",model:"saved",credentialRevision:"1",modelVersion:"s1",
+   sourceDigest:"a".repeat(64),maxInput:4096,draft:{inputText:1_000_000,outputText:4_000_000,currency:"USD",verifiedAt:interval.verifiedAt,effectiveUntil:interval.effectiveUntil}}]};
  const releases=[
   {id:"current-price-release",publishedAt,snapshot:current},
   {id:"older-price-release",publishedAt:priorPublishedAt,snapshot:previous},

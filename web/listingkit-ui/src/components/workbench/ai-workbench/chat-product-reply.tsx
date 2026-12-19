@@ -35,7 +35,7 @@ export function ProductReply({reply,message,request,title,locked,submit,text,set
   <span className="truncate text-xs text-muted-foreground">正在补充 · {title||"这件商品"}</span>
   <div className="flex min-w-0 items-end gap-2">
    <Textarea aria-label="补充商品资料" rows={1} className="min-h-10 resize-none" value={text} disabled={locked}
-    placeholder="可一起说售价、库存、规格或图片要求" onChange={e=>setText(e.target.value)}
+    placeholder="补充商品资料，或说「套图扩充到 8 张，暖色家居风」" onChange={e=>setText(e.target.value)}
     onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();send()}}}/>
    <Button type="button" size="icon" aria-label="发送商品补充" disabled={locked||!text.trim()} onClick={send}><ArrowUp aria-hidden/></Button>
   </div>

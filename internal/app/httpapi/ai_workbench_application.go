@@ -665,7 +665,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			dynamicBudget.TokensRemaining = min(dynamicBudget.TokensRemaining, taskBudget.Tokens)
 			dynamicBudget.CostMicrosRemaining = min(dynamicBudget.CostMicrosRemaining, taskBudget.CostMicros)
 		} else if miniTextBudgetScope(frozen, work, projectStep) &&
-			profile.SupportsMiniTextAllocation() && executionProfile.SupportsMiniTextAllocation() {
+			profile.SupportsBoundedTextAllocation() && executionProfile.SupportsBoundedTextAllocation() {
 			if !sameMiniTextAllocationRoute(profile, executionProfile) {
 				return unavailable()
 			}
@@ -857,7 +857,7 @@ func sameWorkbenchTextRoute(planning, execution aicapability.ModelProfile) bool 
 }
 
 func sameMiniTextAllocationRoute(planning, execution aicapability.ModelProfile) bool {
-	return planning.SupportsMiniTextAllocation() && execution.SupportsMiniTextAllocation() &&
+	return planning.SupportsBoundedTextAllocation() && execution.SupportsBoundedTextAllocation() &&
 		planning.BillingMode == execution.BillingMode && sameWorkbenchTextRoute(planning, execution) &&
 		governed.ValidRouteProfile(execution, aicapability.OperationProductContentDecision)
 }

@@ -73,6 +73,7 @@ type SceneAssessment struct {
 }
 type Proposal struct {
 	SceneReview *SceneAssessment           `json:"sceneReview,omitempty"`
+	Expansion   *GalleryExpansion          `json:"expansion,omitempty"`
 	Gallery     map[string]SceneAssessment `json:"gallery,omitempty"`
 	Scene       *SceneSuggestion           `json:"scene,omitempty"`
 	Title       *Suggestion                `json:"title,omitempty"`
@@ -101,12 +102,13 @@ func DecodeProposal(raw []byte, m Materials) (Proposal, error) {
 	var legacy struct {
 		*Proposal
 		SceneReview json.RawMessage `json:"sceneReview"`
+		Expansion   json.RawMessage `json:"expansion"`
 		Gallery     json.RawMessage `json:"gallery"`
 		Scene       json.RawMessage `json:"scene"`
 	}
 	legacy.Proposal = &p
 	issues, err := strict.UnmarshalStrict(raw, &legacy, strict.DisallowDuplicateFields, strict.DisallowUnknownFields)
-	if err != nil || len(issues) != 0 || legacy.Scene != nil || legacy.SceneReview != nil || legacy.Gallery != nil {
+	if err != nil || len(issues) != 0 || legacy.Scene != nil || legacy.SceneReview != nil || legacy.Gallery != nil || legacy.Expansion != nil {
 		return Proposal{}, ValidationIssue{"candidate", "invalid_schema"}
 	}
 	if err := p.Validate(m); err != nil {
@@ -225,6 +227,9 @@ func (p Proposal) Validate(m Materials) error {
 		default:
 			return ValidationIssue{"gaps", "invalid_value"}
 		}
+	}
+	if p.Expansion != nil && (p.Gallery == nil || !p.Expansion.valid(m, p.Photos)) {
+		return ValidationIssue{"gallery", "source_evidence"}
 	}
 	if p.Gallery != nil {
 		if len(p.Gallery) != 5 || p.SceneReview == nil && p.Scene == nil {
