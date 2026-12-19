@@ -47,7 +47,23 @@ func NewPlatformPresetTransport(pins map[string]string) http.RoundTripper {
 	return presetHTTPS{platformPresetTransport(pins, res.LookupNetIP, d.DialContext)}
 }
 
+// NewOwnedPresetTransport limits synthetic-address grants to the three
+// approved official domains. A missing pin is never a public-DNS fallback.
+func NewOwnedPresetTransport(pins map[string]string) http.RoundTripper {
+	res := &net.Resolver{StrictErrors: true}
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	return presetHTTPS{ownedPresetTransport(pins, res.LookupNetIP, d.DialContext)}
+}
+
+func ownedPresetTransport(pins map[string]string, lookup func(context.Context, string, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error)) *http.Transport {
+	return scopedPresetTransport(pins, true, lookup, dial)
+}
+
 func platformPresetTransport(pins map[string]string, lookup func(context.Context, string, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error)) *http.Transport {
+	return scopedPresetTransport(pins, false, lookup, dial)
+}
+
+func scopedPresetTransport(pins map[string]string, owned bool, lookup func(context.Context, string, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error)) *http.Transport {
 	pins = maps.Clone(pins)
 	allowed := map[string]bool{}
 	if ValidPlatformPresetPins(pins) {
@@ -65,6 +81,16 @@ func platformPresetTransport(pins map[string]string, lookup func(context.Context
 			host, port, err := net.SplitHostPort(address)
 			if err != nil || port != "443" || !allowed["https://"+host] {
 				return nil, errRegisteredAddressBlocked
+			}
+			if owned {
+				switch host {
+				case "api.anthropic.com", "generativelanguage.googleapis.com", "openrouter.ai":
+					if pins[host] == "" {
+						return nil, errRegisteredAddressBlocked
+					}
+				case "grsaiapi.com":
+					return nil, errRegisteredAddressBlocked
+				}
 			}
 			ips, err := lookup(ctx, "ip", host)
 			if err != nil || len(ips) == 0 {

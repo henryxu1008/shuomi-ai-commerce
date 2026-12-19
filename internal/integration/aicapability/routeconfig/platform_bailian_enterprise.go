@@ -111,6 +111,9 @@ func (s *PlatformChannels) bailianDefinitions(ctx context.Context, org, conn str
 }
 
 func (s *PlatformChannels) enterpriseTextDefinitions(org string, model d.PlatformTextModel, t textTestTarget, r modelDefinitions) (modelDefinitions, error) {
+	return s.buildTextDefinitions(org, model, t, r, nil)
+}
+func (s *PlatformChannels) buildTextDefinitions(org string, model d.PlatformTextModel, t textTestTarget, r modelDefinitions, proof *ownedTextProof) (modelDefinitions, error) {
 	conn := t.meta.ConnectionID
 	// Inherit the two deployed consumers' prompt contracts and ceilings, never
 	// the anchor's provider, credentials, evidence or rates.
@@ -143,8 +146,23 @@ func (s *PlatformChannels) enterpriseTextDefinitions(org string, model d.Platfor
 				p.AdapterKind, p.AdapterPolicyVersion, p.UsageMappingVersion = string(governed.AdapterOpenAIResponses), ai.PlatformOpenAITextPolicy, "openai-text-v1"
 				p.PlatformTextLimits = ai.TextPurposeSpendLimits{MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints}
 			}
+			credentialOwner := credential.PlatformOwner
+			if proof != nil {
+				if t.meta.OrganizationID != org || !t.meta.OwnedTextAccount() || proof.MaxInput < 1 {
+					return r, d.ErrNeedsConfiguration
+				}
+				ref := d.OwnedTextReference(org, conn, t.model, t.version, proof.Version)
+				p.ClientName, model.Version = ref.ID, ref.Version
+				p.BillingMode, p.Currency, p.PlatformTextLimits = ai.ModelUsageOnly, "", ai.TextPurposeSpendLimits{}
+				p.MaximumPromptTokens = min(p.MaximumPromptTokens, proof.MaxInput)
+				p.OwnedTextEvidence, p.OwnedTextSnapshot = proof.Version, proof.Snapshot
+				if t.meta.Channel == credential.EnterpriseBailianCatalog {
+					p.OwnedInferenceDigest = governed.EndpointIdentityDigest(ownedInferenceBase(t.meta))
+				}
+				credentialOwner = ""
+			}
 			policy := governed.RoutePolicy{Profile: p, AdmittedCredentialVersion: t.meta.Reference, AdmittedEndpointIdentityDigest: t.meta.EndpointDigest, PlatformTextOrganization: org}
-			r.values = append(r.values, Definition{Scope: scope, CredentialOwner: credential.PlatformOwner, ConnectionID: conn, ConnectionProvider: t.meta.Provider, ConnectionEndpoint: t.meta.BaseURL,
+			r.values = append(r.values, Definition{Scope: scope, CredentialOwner: credentialOwner, ConnectionID: conn, ConnectionProvider: t.meta.Provider, ConnectionEndpoint: t.meta.BaseURL,
 				Manufacturer: manufacturer, Region: t.meta.Region, ServiceType: "standard-sync", Channel: t.meta.Channel, PriceID: model.PriceID, ReferenceVersion: model.Version, BoundEvidenceVersion: t.version, MaximumCostMicros: anchor.MaximumCostMicros, MaximumMicropoints: anchor.MaximumMicropoints, Text: &policy})
 			break
 		}

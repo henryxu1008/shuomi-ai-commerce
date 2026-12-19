@@ -128,13 +128,14 @@ func NewBailianPlainChatVerificationWire(endpoint, model string, output int) (Op
 func (w OpenAITextProbeWire) Digest() string { return w.digest }
 
 type OpenAITextProbeObservation struct {
-	ReplyOK      bool
-	CachedTokens int64
-	Sent         bool
-	Passed       bool
-	Status       string
-	RequestHash  string
-	Usage        ObservedUsage
+	ResponseModel string
+	ReplyOK       bool
+	CachedTokens  int64
+	Sent          bool
+	Passed        bool
+	Status        string
+	RequestHash   string
+	Usage         ObservedUsage
 }
 
 func openAITextProbeContext(ctx context.Context, now, quoteExpires time.Time) (context.Context, context.CancelFunc) {

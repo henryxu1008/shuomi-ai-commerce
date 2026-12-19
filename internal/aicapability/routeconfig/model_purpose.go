@@ -94,7 +94,7 @@ func (s *SharedModelService) purposeBase(ctx context.Context, org string, catego
 	}
 	if c, ok := s.Catalog.(interface {
 		QualifyExplicitText(context.Context, string, ModelBindingReference) (ModelQualification, error)
-	}); ok && explicit && category == ModelCategoryText && PlatformConnection(ref.ID) != "" {
+	}); ok && explicit && category == ModelCategoryText && (PlatformConnection(ref.ID) != "" || OwnedTextConnection(ref) != "") {
 		q, err := c.QualifyExplicitText(ctx, org, ref)
 		return validateModelQualification(org, category, ref, q, err)
 	}

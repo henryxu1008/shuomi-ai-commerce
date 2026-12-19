@@ -4,9 +4,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
 
@@ -15,8 +15,7 @@ import (
 func validTextTestIdentity(f ai.InvocationRecord) bool {
 	p := f.PlatformVerification
 	if p == nil || p.OpenAI != nil || p.BailianPlain != nil || p.TextTest == nil || p.SchemaSHA != "" ||
-		f.Operation != ai.OperationPlatformModelVerification || f.Capability != ai.CapabilityPlatformModelVerification ||
-		f.BillingMode != ai.ModelPlatformVerification || f.PromptVersion != ai.TextTestVersion || f.Attempt != 1 || f.FallbackIndex != 0 ||
+		f.Attempt != 1 || f.FallbackIndex != 0 ||
 		f.TenantID == credential.PlatformOwner || f.StartedAt.IsZero() || !safeVerificationDigest(f.InputHash) ||
 		!credential.IsRegisteredConnection(p.ConnectionID) || !safeVerificationDigest(p.EndpointSHA) ||
 		!strings.HasPrefix(f.CredentialReference, "channel-credential-v1:") || !ai.ValidRegisteredPlatformTextModel(f.ModelID) ||
@@ -32,9 +31,18 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 			return false
 		}
 	}
-	if !ai.ValidOpenAIResponsesRequestKey(q.RequestKey) || f.InvocationID != ai.TextTestInvocationID(q.RequestKey) ||
+	if q.Owned != nil {
+		if !validOwnedTestIdentity(f, p, q) {
+			return false
+		}
+	} else if f.Operation != ai.OperationPlatformModelVerification || f.Capability != ai.CapabilityPlatformModelVerification ||
+		f.BillingMode != ai.ModelPlatformVerification || f.PromptVersion != ai.TextTestVersion ||
+		f.InvocationID != ai.TextTestInvocationID(q.RequestKey) || p.Account != ai.TextTestAccount(f.ProviderID) {
+		return false
+	}
+	if !ai.ValidOpenAIResponsesRequestKey(q.RequestKey) ||
 		!ai.IsScopedCommandID("oaip-offer-", q.OfferID) || p.Reference != q.OfferID || p.PriceID != q.OfferID || p.ClaimRevision != q.OfferID ||
-		p.Account != ai.TextTestAccount(f.ProviderID) || q.CredentialRevision <= 0 || q.RegistrationRevision <= 0 ||
+		q.CredentialRevision <= 0 || q.RegistrationRevision <= 0 ||
 		!f.StartedAt.Before(q.Expires) || q.Expires.Sub(f.StartedAt) > time.Minute || q.InputCount < 0 || q.InputCount > f.MaximumPromptTokens ||
 		q.InputMicros > 1_000_000_000_000 || q.OutputMicros > 1_000_000_000_000 {
 		return false
@@ -66,7 +74,7 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 	}
 	p := f.PlatformVerification
 	q := p.TextTest
-	if p.Passed != (f.Outcome == ai.InvocationSucceeded) || q.ReplyOK && !p.Passed {
+	if p.Passed != (f.Outcome == ai.InvocationSucceeded) || q.ReplyOK && !p.Passed || q.Owned != nil && (q.ReplyOK != p.Passed || f.ProviderID == "openai" && q.CachedTokens > 0 && q.CachedMicros == 0) {
 		return bad
 	}
 	switch f.Outcome {

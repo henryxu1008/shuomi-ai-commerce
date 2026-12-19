@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type {ReactNode} from "react";
+import type {EnterpriseTextProvider} from "@/lib/contracts/managed-model-channels";
 import {Boxes, Check, ChevronDown, KeyRound, MessageSquareText, Plus} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
@@ -14,6 +15,7 @@ import panel from "./model-workspace.module.css";
 import styles from "./provider-model-workspace.module.css";
 
 type Props={
+ textProvider?:EnterpriseTextProvider;
  channels:ManagedConnection[];
  channel?:ManagedConnection;
  model?:string;
@@ -29,7 +31,7 @@ type Props={
  children:ReactNode;
 };
 
-export function ProviderModelWorkspace({channels,channel,model,tools,blocked,canAdd,ready,missing,onChange,children,register,useModel,canConfigure}:Props) {
+export function ProviderModelWorkspace({channels,channel,model,tools,blocked,canAdd,ready,missing,onChange,children,register,useModel,canConfigure,textProvider}:Props) {
  const template=channel?.registration?.template;
  const image=template==="grsai-product-image-v1"||template==="toapis-product-image-v1";
  const preset=isPresetRegistrationTemplate(template);
@@ -65,17 +67,20 @@ export function ProviderModelWorkspace({channels,channel,model,tools,blocked,can
   </Card>
   {channel&&<div className={styles.split}>
    <div className={styles.left}>
-    <Card className={styles.list}>
+    {textProvider?<Card className={styles.list}>
+     <div className={styles.listHeader}><h2>自有文本型号</h2></div>
+     <p>已添加 {textProvider.models.length} 个，测试通过 {textProvider.models.filter(item=>item.ready).length} 个。</p>
+    </Card>:<Card className={styles.list}>
      <div className={styles.listHeader}><h2>已添加<span className={panel.count}>{model?1:0}</span></h2>{register}</div>
      {model?<div className={styles.current}>
       <Boxes size={17} aria-hidden/>
       <div><strong>{model}</strong><p>文本模型 · {ready===undefined?"已关联":ready?"可以选用":"待处理"}</p></div><Check size={16} aria-hidden/>
      </div>:<p>{image?"在商品图片任务里选择型号":preset?"模型尚未核验":"尚未关联文本模型"}</p>}
-    </Card>
+    </Card>}
     <Link className={panel.link} prefetch={false} href={manage}><KeyRound size={15} aria-hidden/>管理渠道与密钥</Link>
    </div>
    <Card className={styles.detail}>
-    {model?<><header className={styles.modelHeader}><div><h2>{model}</h2><p>{channel.registration?.name} · 企业自付</p></div>
+    {model&&!textProvider?<><header className={styles.modelHeader}><div><h2>{model}</h2><p>{channel.registration?.name} · 企业自付</p></div>
       <StatePill ready={ready} attention={ready===false}>{ready===undefined?"已关联":ready?"可以选用":"待处理"}</StatePill>
      </header>
      <section aria-label="模型能力" className={styles.capability}>

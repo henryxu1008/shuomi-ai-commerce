@@ -1,0 +1,194 @@
+package routeconfiguration
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+)
+
+func (s *PlatformChannels) OwnedTextOrganization() string {
+	if s == nil || s.TextTests == nil || !s.TextTests.cfg.OwnedText || !s.TextTests.cfg.UnifiedText || s.ProjectID == "" || s.ProjectID != s.TextTests.cfg.Operator.Project {
+		return ""
+	}
+	return s.PresetEnterpriseOrganization()
+}
+func (s *PlatformChannels) OwnedPresetTransport() http.RoundTripper {
+	if s.OwnedTextOrganization() == "" {
+		return nil
+	}
+	return s.TextTests.ownedTransport()
+}
+func (p *TextTests) ownedTransport() http.RoundTripper { return p.ownedPresetTransport }
+func ownedInferenceBase(m credential.Metadata) string {
+	if !m.OwnedTextAccount() {
+		return ""
+	}
+	if m.Channel == credential.EnterpriseBailianCatalog {
+		return credential.EnterpriseBailianInferenceBase(m.BaseURL)
+	}
+	return m.BaseURL
+}
+func (p *TextTests) resolveOwned(ctx context.Context, m credential.Metadata) (credential.Secret, error) {
+	reader, ok := p.secrets.(interface {
+		ResolveOwnedText(context.Context, credential.Metadata) (credential.Secret, error)
+	})
+	if !ok || !p.cfg.OwnedText || !m.OwnedTextAccount() {
+		return credential.Secret{}, credential.ErrUnavailable
+	}
+	return reader.ResolveOwnedText(ctx, m)
+}
+
+func (s *PlatformChannels) ownedAccount(reg credential.Registration, m credential.Metadata, now time.Time) bool {
+	if !m.OwnedTextAccount() || m.OrganizationID != s.OwnedTextOrganization() || reg.Revision < 1 || !reg.Matches(m) || s.Management == nil {
+		return false
+	}
+	cfg := s.TextTests.cfg
+	if now.Before(cfg.From) || !now.Before(cfg.Until) {
+		return false
+	}
+	switch reg.Template {
+	case credential.OfficialMiniTemplate:
+		return cfg.OpenAIEnterpriseText && s.Management.CanRegister()
+	case credential.EnterpriseBailianCatalog:
+		return cfg.BailianEnterpriseText && s.Management.CanRegisterEnterpriseBailian(m.OrganizationID)
+	default:
+		_, ok := providerpreset.PlatformTextProfile(reg.Template)
+		return ok && reg.Template == m.Channel && s.Management.CanRegisterPreset(m.OrganizationID, reg.Template)
+	}
+}
+
+type ownedTextAccount struct {
+	meta         credential.Metadata
+	registration credential.Registration
+	drafts       d.EnterpriseBailianModelDrafts
+	revision     string
+}
+
+func (s *PlatformChannels) readOwnedAccount(ctx context.Context, org, conn string) (ownedTextAccount, error) {
+	var a ownedTextAccount
+	if org == "" || org != s.OwnedTextOrganization() || !credential.IsRegisteredConnection(conn) || s.Reader == nil || s.Catalog == nil || s.Catalog.Managed == nil {
+		return a, d.ErrNeedsConfiguration
+	}
+	owner := s.Catalog.Managed
+	reg, e := owner.Registrations.Registration(ctx, org, conn)
+	if e != nil {
+		return a, e
+	}
+	m, e := owner.Metadata.Metadata(ctx, org, conn)
+	if e != nil {
+		return a, e
+	}
+	if m.OrganizationID != org || m.ConnectionID != conn || !s.ownedAccount(reg, m, time.Now()) {
+		return a, d.ErrNeedsConfiguration
+	}
+	a.registration, a.meta, a.revision = reg, m, d.NoRevision
+	scope := d.OwnedTextDraftScope(org, conn, reg.Template)
+	r, e := s.Reader.Current(ctx, scope)
+	if errors.Is(e, d.ErrNotFound) {
+		return a, nil
+	}
+	if e != nil {
+		return a, e
+	}
+	drafts, e := enterpriseBailianDraftsFromRevision(r, scope, conn)
+	if e != nil {
+		return a, e
+	}
+	a.drafts, a.revision = *drafts, r.ID
+	return a, nil
+}
+func (a ownedTextAccount) target(m d.EnterpriseBailianModelDraft) textTestTarget {
+	reg := a.registration
+	_, preset := providerpreset.PlatformTextProfile(reg.Template)
+	return textTestTarget{meta: a.meta, registration: reg.Revision, source: reg.Template, model: m.Model, version: m.Version, preset: preset, enterpriseOpenAI: reg.Template == credential.OfficialMiniTemplate}
+}
+func (s *PlatformChannels) ownedTextTarget(ctx context.Context, org, conn, model string) (textTestTarget, error) {
+	a, e := s.readOwnedAccount(ctx, org, conn)
+	if e != nil {
+		return textTestTarget{}, e
+	}
+	for _, m := range a.drafts.Models {
+		if m.Model == model && ai.ValidRegisteredPlatformTextModel(model) {
+			return a.target(m), nil
+		}
+	}
+	return textTestTarget{}, d.ErrNotFound
+}
+
+type OwnedTextModel struct {
+	d.EnterpriseBailianModelDraft
+	Ready bool `json:"ready"`
+}
+type OwnedTextProvider struct {
+	*PlatformTextProvider
+	Revision    string           `json:"revision"`
+	CanRegister bool             `json:"canRegister"`
+	Models      []OwnedTextModel `json:"models"`
+}
+
+func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, rows []credential.ManagedConnection) (map[string]OwnedTextProvider, error) {
+	providers := map[string]OwnedTextProvider{}
+	if org == "" || org != s.OwnedTextOrganization() {
+		return providers, nil
+	}
+	for _, row := range rows {
+		if row.OrganizationID != org || row.Registration == nil || !row.Enabled || !row.KeyPresent {
+			continue
+		}
+		a, e := s.readOwnedAccount(ctx, org, row.ConnectionID)
+		if errors.Is(e, d.ErrNeedsConfiguration) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		if a.meta.Revision != row.Revision || a.registration != *row.Registration {
+			return nil, d.ErrConflict
+		}
+		v := OwnedTextProvider{PlatformTextProvider: describeTextAccount(a.meta), Revision: a.revision, CanRegister: len(a.drafts.Models) < d.EnterpriseBailianModelDraftLimit, Models: []OwnedTextModel{}}
+		for _, m := range a.drafts.Models {
+			_, err := s.TextTests.ownedProof(ctx, a.target(m))
+			if err != nil && !errors.Is(err, d.ErrNotFound) {
+				return nil, err
+			}
+			v.Models = append(v.Models, OwnedTextModel{m, err == nil})
+		}
+		providers[row.ConnectionID] = v
+	}
+	return providers, nil
+}
+func (s *PlatformChannels) OwnedTextDraft(ctx context.Context, org, actor, member, conn, key string, in *EnterpriseBailianDraftInput, allow func(context.Context) error, selected func() bool) (d.EnterpriseBailianModelDraft, error) {
+	var zero d.EnterpriseBailianModelDraft
+	if allow == nil || allow(ctx) != nil || org == "" || org != s.OwnedTextOrganization() || s.Writer == nil || !credential.IsRegisteredConnection(conn) {
+		return zero, ErrModelQueryForbidden
+	}
+	if in == nil {
+		reg, e := s.Catalog.Managed.Registrations.Registration(ctx, org, conn)
+		if e != nil || reg.OrganizationID != org || reg.ConnectionID != conn {
+			return zero, d.ErrNotFound
+		}
+		scope := d.OwnedTextDraftScope(org, conn, reg.Template)
+		rev, e := s.Writer.Receipt(ctx, scope, key)
+		if e != nil {
+			return zero, e
+		}
+		return enterpriseBailianDraftReceipt(rev, scope, actor, member, conn, key)
+	}
+	a, e := s.readOwnedAccount(ctx, org, conn)
+	if e != nil {
+		return zero, e
+	}
+	current := func(c context.Context) error {
+		if !s.ownedAccount(a.registration, a.meta, time.Now()) {
+			return d.ErrConflict
+		}
+		return allow(c)
+	}
+	return writeTextDraft(ctx, s.Writer, org, actor, member, conn, key, *in, current, selected, a.registration.Template)
+}

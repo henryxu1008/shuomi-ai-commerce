@@ -19,7 +19,7 @@ export function ProviderOverviewDirectory({scope,blocked}:Props){
    <Button variant="outline" onClick={()=>void query.refetch()}>重新读取渠道</Button></div>:!query.data?<p role="status">正在读取企业渠道…</p>
    :query.data.channels.length?<div className={provider.accounts}>{query.data.channels.map(channel=>
     <Link key={channel.connectionId} className={provider.account} href={providerWorkspaceHref("enterprise",{step:"detail",connectionId:channel.connectionId})} prefetch={false}>
-     <ProviderAccountSummary channel={channel}/>
+     <ProviderAccountSummary channel={channel} textProvider={query.data?.textProviders?.[channel.connectionId]}/>
     </Link>)}</div>:<p className={provider.panel}>暂无已保存的渠道。</p>}
  </section>;
 }

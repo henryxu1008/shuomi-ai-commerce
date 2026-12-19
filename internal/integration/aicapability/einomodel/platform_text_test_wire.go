@@ -86,6 +86,7 @@ func observePlatformTest(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeO
 	if !utf8.Valid(raw) || !decodeOfficialUsage(raw, &envelope) || !matchesResponseModel(envelope.Model, cfg) {
 		return out
 	}
+	out.ResponseModel = envelope.Model
 	var replyOK bool
 	accept := func(text string) bool {
 		replyOK = strings.TrimSpace(text) == openAITextProbeReply

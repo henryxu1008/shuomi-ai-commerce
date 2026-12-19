@@ -31,6 +31,12 @@ type TextDirectoryResult struct {
 }
 
 func (s *PlatformChannels) TextDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool) (TextDirectoryResult, error) {
+	return s.textDirectory(ctx, op, conn, rev, page, authorize, false)
+}
+func (s *PlatformChannels) OwnedTextDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool) (TextDirectoryResult, error) {
+	return s.textDirectory(ctx, op, conn, rev, page, authorize, true)
+}
+func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool, owned bool) (TextDirectoryResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	result := TextDirectoryResult{Status: "unavailable", Models: []DirectoryEntry{}, CheckedAt: time.Now().UTC()}
@@ -39,37 +45,57 @@ func (s *PlatformChannels) TextDirectory(ctx context.Context, op PlatformOpenAIT
 		result.HasMore = new(bool)
 	}
 	p := s.TextTests
-	if p == nil || s.PresetEnterpriseOrganization() == "" || op != p.cfg.Operator || !s.openAIProbeActor(op, authorize, ctx) {
+	tenant := credential.PlatformOwner
+	if owned {
+		tenant = op.Organization
+	}
+	allowed := func(c context.Context) bool {
+		if owned {
+			return s.ownedTestActor(c, op, authorize)
+		}
+		return p != nil && s.PresetEnterpriseOrganization() != "" && op == p.cfg.Operator && s.openAIProbeActor(op, authorize, c)
+	}
+	if !allowed(ctx) {
 		return result, ErrModelQueryForbidden
 	}
 	if !credential.IsRegisteredConnection(conn) || rev <= 0 || page < 0 || page > PlatformBailianDirectoryMaxPage || s.Catalog == nil || s.Catalog.Managed == nil {
 		return result, credential.ErrInvalid
 	}
 	owner := s.Catalog.Managed
-	reg, e := owner.Registrations.Registration(ctx, credential.PlatformOwner, conn)
-	if e != nil || reg.ConnectionID != conn || reg.OrganizationID != credential.PlatformOwner || reg.Revision <= 0 {
+	reg, e := owner.Registrations.Registration(ctx, tenant, conn)
+	if e != nil || reg.ConnectionID != conn || reg.OrganizationID != tenant || reg.Revision <= 0 {
 		return result, credential.ErrConflict
 	}
-	m, e := owner.Metadata.Metadata(ctx, credential.PlatformOwner, conn)
-	if e != nil || m.ConnectionID != conn || m.Revision != rev || !reg.Matches(m) || !p.cfg.unifiedAccount(m, time.Now()) {
+	m, e := owner.Metadata.Metadata(ctx, tenant, conn)
+	currentAccount := func() bool {
+		if owned {
+			return s.ownedAccount(reg, m, time.Now())
+		}
+		return p.cfg.unifiedAccount(m, time.Now())
+	}
+	if e != nil || m.OrganizationID != tenant || m.ConnectionID != conn || m.Revision != rev || !reg.Matches(m) || !currentAccount() {
 		return result, credential.ErrConflict
 	}
-	bailian := reg.Template == providerpreset.PlatformBailianTextSetup
+	bailian := reg.Template == providerpreset.PlatformBailianTextSetup || owned && reg.Template == credential.EnterpriseBailianCatalog
 	if bailian != (page > 0) || !bailian && reg.Template != credential.OfficialMiniTemplate && !s.presetEnabled(reg.Template) {
 		return result, credential.ErrInvalid
 	}
 	live := func(c context.Context) bool {
-		if s.TextTests != p || !s.openAIProbeActor(op, authorize, c) || !p.cfg.unifiedAccount(m, time.Now()) {
+		if s.TextTests != p || !allowed(c) || !currentAccount() {
 			return false
 		}
-		now, e := owner.Metadata.Metadata(c, credential.PlatformOwner, conn)
+		now, e := owner.Metadata.Metadata(c, tenant, conn)
 		if e != nil || now != m {
 			return false
 		}
-		current, e := owner.Registrations.Registration(c, credential.PlatformOwner, conn)
+		current, e := owner.Registrations.Registration(c, tenant, conn)
 		return e == nil && current == reg
 	}
-	token, _ := p.directories.LoadOrStore(m.Provider, &officialModelDirectory{})
+	slot := m.Provider
+	if owned {
+		slot = tenant + "\x00" + m.Provider
+	}
+	token, _ := p.directories.LoadOrStore(slot, &officialModelDirectory{})
 	scheduler := token.(*officialModelDirectory)
 	if ok, _ := scheduler.begin(time.Now()); !ok {
 		result.Status = "rate-limited"
@@ -85,7 +111,9 @@ func (s *PlatformChannels) TextDirectory(ctx context.Context, op PlatformOpenAIT
 		result.Status = "unsupported"
 	} else {
 		var secret credential.Secret
-		if bailian {
+		if owned {
+			secret, e = p.resolveOwned(ctx, m)
+		} else if bailian {
 			reader, ok := p.secrets.(PlatformBailianDirectorySecrets)
 			if !ok {
 				return result, credential.ErrUnavailable
@@ -104,7 +132,11 @@ func (s *PlatformChannels) TextDirectory(ctx context.Context, op PlatformOpenAIT
 		read, cancelRead := context.WithTimeout(ctx, 7*time.Second)
 		if bailian {
 			directory := platformBailianDirectory{transport: p.transport}
-			out := directory.read(read, m.BaseURL, secret.APIKey, page)
+			base := m.BaseURL
+			if owned {
+				base = ownedInferenceBase(m)
+			}
+			out := directory.read(read, base, secret.APIKey, page)
 			result.Status, ids = out.Status, out.Models
 			*result.HasMore = out.HasMore
 			switch result.Status {
@@ -119,6 +151,12 @@ func (s *PlatformChannels) TextDirectory(ctx context.Context, op PlatformOpenAIT
 			tr := p.transport
 			if s.presetEnabled(reg.Template) {
 				tr = p.presetTransport
+				if owned {
+					tr = p.ownedTransport()
+					if tr == nil {
+						return result, credential.ErrUnavailable
+					}
+				}
 			}
 			ids, result.Status = readUnifiedDirectory(read, tr, m.Provider, secret.APIKey)
 		}

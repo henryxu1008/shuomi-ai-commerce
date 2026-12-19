@@ -128,7 +128,7 @@ const (
 // OfficialMiniTextShape describes the deployment anchor before channel registration.
 func (p ModelProfile) OfficialMiniTextShape() bool {
 	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
-	return p.ProviderID == "openai" && p.ModelID == SingleImageMiniModel &&
+	return !p.hasOwnedTextBinding() && p.ProviderID == "openai" && p.ModelID == SingleImageMiniModel &&
 		p.AdapterKind == "openai-compatible" && p.AdapterPolicyVersion == OpenAIMiniTextPolicy &&
 		p.UsageMappingVersion == "openai-text-v1" && p.ImagePromptTokenEstimate == 0 &&
 		p.EndpointIdentityDigest == hex.EncodeToString(endpoint[:])
@@ -597,7 +597,7 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 		return TextQuote{}, ErrTextBudgetInsufficient
 	}
 	upper := min(p.MaximumCompletionTokens, budget.TokensRemaining-promptBound)
-	if upper <= 0 {
+	if upper <= 0 || p.OwnedEnterpriseText() && (upper < 16 || p.AdapterPolicyVersion == PlatformBailianTextPolicy && upper <= BailianPlainChatVerificationOutputTolerance) {
 		return TextQuote{}, ErrTextBudgetInsufficient
 	}
 	effective := EffectiveTextBudget{ContextInputTokens: promptBound, BillableInputTokens: promptBound,

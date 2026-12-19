@@ -32,8 +32,9 @@ const (
 // only with the prepared, isolated settlement owner in this slice.
 const InvocationDirectSettlementV1 = "actual-model-usage-v1"
 
-// PlatformVerificationEvidence binds a platform-owned model call to the
-// original management probe without storing the request or response body.
+// PlatformVerificationEvidence is the ledger envelope for a management probe.
+// Only a separately versioned TextTest.Owned can carry a tenant-paid test.
+// Neither owner stores the request or response body.
 type PlatformVerificationEvidence struct {
 	Reference     string                                `json:"reference"`
 	ClaimRevision string                                `json:"claimRevision"`

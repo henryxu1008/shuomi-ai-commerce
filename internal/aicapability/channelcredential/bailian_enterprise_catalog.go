@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-// EnterpriseBailianCatalog is directory-only; it is never an inference profile.
+// EnterpriseBailianCatalog registers the directory origin. Inference requires
+// separate owned-text admission and a derived same-workspace endpoint.
 const EnterpriseBailianCatalog = "enterprise-bailian-beijing-catalog-v1"
 
 const enterpriseBailianHostSuffix = ".cn-beijing.maas.aliyuncs.com"

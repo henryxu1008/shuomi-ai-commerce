@@ -12,11 +12,16 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func lockTextTest(tx *gorm.DB, p *ai.PlatformVerificationEvidence) error {
+func lockTextTest(tx *gorm.DB, fact ai.InvocationRecord) error {
+	p := fact.PlatformVerification
+	owner := credential.PlatformOwner
+	if fact.Operation == ai.OperationOwnedTextVerification {
+		owner = fact.TenantID
+	}
 	if err := authoritativeInvocationPrimary(tx); err != nil {
 		return err
 	}
-	for _, lock := range []string{"model-shared-dispatch:" + p.Account, "channel-current:" + credential.PlatformOwner + ":" + p.ConnectionID} {
+	for _, lock := range []string{"model-shared-dispatch:" + p.Account, "channel-current:" + owner + ":" + p.ConnectionID} {
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", lock).Error; err != nil {
 			return err
 		}
@@ -34,19 +39,26 @@ func (r *GormInvocationRecorder) ClaimTextTest(ctx context.Context, fact ai.Invo
 	stop := ai.ErrSharedPlatformSendStopped
 	p := fact.PlatformVerification
 	if ctx == nil || r == nil || r.db == nil || !r.sharedPlatformDispatch || current == nil ||
-		p == nil || p.TextTest == nil || p.TextTest.InputCount != 0 || p.Sent || fact.Outcome != ai.InvocationDispatched || validatePlatformProbeUsage(fact) != nil {
+		p == nil || p.TextTest == nil || p.TextTest.InputCount != 0 || p.Sent || fact.Outcome != ai.InvocationDispatched || validateTextTestUsage(fact) != nil {
 		return false, stop
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	var claimed bool
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockTextTest(tx, p); err != nil {
+		if err := lockTextTest(tx, fact); err != nil {
 			return err
 		}
 		scoped := *r
 		scoped.db = tx
-		old, found, err := scoped.FindPlatformVerificationInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, "")
+		var old ai.InvocationRecord
+		var found bool
+		var err error
+		if fact.Operation == ai.OperationOwnedTextVerification {
+			old, found, err = scoped.FindOwnedTextTest(ctx, fact.TenantID, fact.MemberID, fact.InvocationID)
+		} else {
+			old, found, err = scoped.FindPlatformVerificationInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, "")
+		}
 		if err != nil {
 			return err
 		}
@@ -106,7 +118,7 @@ func (r *GormInvocationRecorder) CommitTextTestCount(ctx context.Context, fact a
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockTextTest(tx, p); err != nil {
+		if err := lockTextTest(tx, fact); err != nil {
 			return err
 		}
 		if err := commitTextTestCountRow(tx, fact, n); err != nil {
@@ -153,7 +165,7 @@ func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) e
 	// Older Beijing probes may have an individually named payer. Do not
 	// lose an unresolved supplier call when enabling protocol-based tests.
 	payer := tx.Model(&invocationRow{}).Where("shared_dispatch_account=?", p.Account)
-	if fact.ProviderID == "bailian" {
+	if fact.ProviderID == "bailian" && fact.BillingMode == ai.ModelPlatformVerification {
 		payer = tx.Model(&invocationRow{}).Where("(shared_dispatch_account=? OR (billing_mode=? AND provider_id=?))", p.Account, ai.ModelPlatformVerification, "bailian")
 	}
 	const limit = 10_000
@@ -180,7 +192,8 @@ func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) e
 			return ai.ErrPlatformVerificationPayerBusy
 		}
 		old, err := validateModelFact(row)
-		if err != nil || old.PlatformVerification == nil || old.Currency != fact.Currency || !old.UsageKnown {
+		if err != nil || old.PlatformVerification == nil || old.Currency != fact.Currency || !old.UsageKnown ||
+			fact.Operation == ai.OperationOwnedTextVerification && (old.Operation != fact.Operation || old.ProviderID != fact.ProviderID || old.TenantID != fact.TenantID || old.PlatformVerification.Account != p.Account) {
 			return ai.ErrPlatformVerificationPayerBusy
 		}
 		switch {

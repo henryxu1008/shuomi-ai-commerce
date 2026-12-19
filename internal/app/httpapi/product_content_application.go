@@ -108,7 +108,7 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 			route.Profile = agentconfig.ScopedContentProfileForPrompt(route.Profile, input.Profile.PromptVersion)
 		}
 		return route, err
-	}, BaseTransport: a.config.TextTransport, Authorize: func(ctx context.Context, input aicapability.TextInputIdentity) error {
+	}, BaseTransport: a.config.TextTransport, PresetTransport: a.config.PlatformChannels.PresetTextTransport(), OwnedPresetTransport: a.config.PlatformChannels.OwnedPresetTransport(), Authorize: func(ctx context.Context, input aicapability.TextInputIdentity) error {
 		if scheduledExecutionContext(ctx) {
 			return a.authorizeScheduledSend(ctx, input)
 		}

@@ -115,6 +115,9 @@ func (m modelRoutePricingModule) serveOpenAITextProbe(c *gin.Context, id authide
 }
 
 func (m modelRoutePricingModule) servePlatformTextTest(c *gin.Context, id authidentity.AuthenticatedIdentity, op qualified.PlatformOpenAITextProbeOperator, authorize func(context.Context) bool, conn string, out gin.H) {
+	m.serveAccountTextTest(c, id, op, authorize, conn, out, false)
+}
+func (m modelRoutePricingModule) serveAccountTextTest(c *gin.Context, id authidentity.AuthenticatedIdentity, op qualified.PlatformOpenAITextProbeOperator, authorize func(context.Context) bool, conn string, out gin.H, owned bool) {
 	var in *qualified.FixedMiniInput
 	var key, model string
 	receipt := false
@@ -152,7 +155,11 @@ func (m modelRoutePricingModule) servePlatformTextTest(c *gin.Context, id authid
 		}
 		model, in = req.Model, &req.FixedMiniInput
 	}
-	v, err := m.services.PlatformChannels.Service.PlatformTextTest(c.Request.Context(), op, conn, model, key, receipt, in, authorize)
+	test := m.services.PlatformChannels.Service.PlatformTextTest
+	if owned {
+		test = m.services.PlatformChannels.Service.OwnedTextTest
+	}
+	v, err := test(c.Request.Context(), op, conn, model, key, receipt, in, authorize)
 	if err != nil {
 		if errors.Is(err, qualified.ErrModelQueryForbidden) {
 			err = errModelRouteForbidden

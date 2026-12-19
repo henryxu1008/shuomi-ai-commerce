@@ -13,6 +13,16 @@ import (
 )
 
 func (m modelRoutePricingModule) serveTextDirectory(c *gin.Context, id authidentity.AuthenticatedIdentity) {
+	admission := m.services.PlatformChannels
+	token := requestBearerToken(c.GetHeader("Authorization"))
+	if !admission.allows(id) || m.organizationResolver == nil || token == "" {
+		modelRouteFailure(c, errModelRouteForbidden)
+		return
+	}
+	authorize := func(ctx context.Context) bool { return m.platformChannelWriteAllowed(ctx, id, token) }
+	m.serveAccountDirectory(c, id, authorize, false)
+}
+func (m modelRoutePricingModule) serveAccountDirectory(c *gin.Context, id authidentity.AuthenticatedIdentity, authorize func(context.Context) bool, owned bool) {
 	var in struct {
 		ExpectedMemberID string `json:"expectedMemberId"`
 		ExpectedRevision int64  `json:"expectedRevision,string"`
@@ -25,15 +35,17 @@ func (m modelRoutePricingModule) serveTextDirectory(c *gin.Context, id authident
 		return
 	}
 	admission := m.services.PlatformChannels
-	token := requestBearerToken(c.GetHeader("Authorization"))
-	if in.ExpectedMemberID != id.EffectiveMemberID || !admission.allows(id) || m.organizationResolver == nil || token == "" {
+	if in.ExpectedMemberID != id.EffectiveMemberID || !authorize(c.Request.Context()) {
 		modelRouteFailure(c, errModelRouteForbidden)
 		return
 	}
-	authorize := func(ctx context.Context) bool { return m.platformChannelWriteAllowed(ctx, id, token) }
+	kind, query := platformUnified, admission.Service.TextDirectory
+	if owned {
+		kind, query = enterpriseUnified, admission.Service.OwnedTextDirectory
+	}
 	op := qualified.PlatformOpenAITextProbeOperator{Organization: id.EffectiveOrganizationID, Project: admission.ProjectID, Actor: id.UserID, Member: id.EffectiveMemberID}
-	finish := m.choices.begin(id, platformUnified, conn, in.ExpectedRevision, in.Page)
-	result, e := admission.Service.TextDirectory(c.Request.Context(), op, conn, in.ExpectedRevision, in.Page, authorize)
+	finish := m.choices.begin(id, kind, conn, in.ExpectedRevision, in.Page)
+	result, e := query(c.Request.Context(), op, conn, in.ExpectedRevision, in.Page, authorize)
 	if errors.Is(e, qualified.ErrModelQueryForbidden) {
 		modelRouteFailure(c, errModelRouteForbidden)
 		return

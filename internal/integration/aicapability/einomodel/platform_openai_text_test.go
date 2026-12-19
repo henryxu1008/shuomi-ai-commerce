@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/stretchr/testify/require"
@@ -46,7 +47,7 @@ func paidOpenAIFixture(t *testing.T) (*OrganizationRouteResolver, *changingPolic
 }
 
 func TestPlatformOpenAITextExecution(t *testing.T) {
-	for _, kind := range []string{"plan", "content", "title", "plain", "fixed", "alias", "invalid", "retry", "wrong", "overflow", "missing", "reasoning", "audio", "tier", "limit", "unpriced", "zero", "revoked", "cap"} {
+	for _, kind := range []string{"plan", "content", "scoped", "title", "plain", "fixed", "alias", "invalid", "retry", "wrong", "overflow", "missing", "reasoning", "audio", "tier", "limit", "unpriced", "zero", "revoked", "cap"} {
 		t.Run(kind, func(t *testing.T) {
 			resolver, live, reader := paidOpenAIFixture(t)
 			in := ai.TextInputIdentity{OrganizationID: "tenant", ActorID: "actor", MemberID: "member", InvocationID: "invoke", Operation: ai.OperationAIWorkbenchChatPlan, System: "task", Prompt: "question"}
@@ -54,7 +55,7 @@ func TestPlatformOpenAITextExecution(t *testing.T) {
 				in.ChatPlainReply = true
 				in.TaskBudget = ai.TextTaskBudget{Tokens: 20000, CostMicros: 61440, ModelCalls: 1, Currency: "USD"}
 			}
-			if kind == "content" {
+			if kind == "content" || kind == "scoped" {
 				in.Operation = ai.OperationProductContentDecision
 				in.AgentRunID = "run"
 				live.policy.Profile.PromptVersion, live.policy.Profile.OutputSchemaVersion = "product-content-agent-v1", "product-content-action-v1"
@@ -78,6 +79,9 @@ func TestPlatformOpenAITextExecution(t *testing.T) {
 			route, err := resolver.Resolve(t.Context(), in)
 			require.NoError(t, err)
 			in.Profile = route.Profile
+			if kind == "scoped" {
+				in.Profile = agentconfig.ScopedContentProfile(in.Profile)
+			}
 			if kind != "fixed" && kind != "title" {
 				in.Budget = ai.MiniTextBudget(in.Profile, 20000, 61440, 1, 10000000)
 			}
@@ -85,7 +89,7 @@ func TestPlatformOpenAITextExecution(t *testing.T) {
 			require.NoError(t, err)
 			ledger := &recordingLedger{}
 			calls := 0
-			e := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: resolver.Resolve, Authorize: func(context.Context, ai.TextInputIdentity) error { return nil },
+			e := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: scopedContentResolver(resolver), Authorize: func(context.Context, ai.TextInputIdentity) error { return nil },
 				BaseTransport: openAIProbeTransport(func(req *http.Request) (*http.Response, error) {
 					calls++
 					require.Equal(t, credential.OfficialOpenAIBaseURL+"/responses", req.URL.String())

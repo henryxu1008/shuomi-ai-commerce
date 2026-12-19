@@ -13,7 +13,7 @@ import {automaticFXStatus,categorySelection} from "../contracts/model-route-pric
 import {directoryConnectionID,providerInput,providerResult,isCredentialSetupTemplate,matchesPresetCreateResult,credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
 import {readBoundedStrictJSON} from "../api/strict-json-response";
-import {textDirectoryResponseBytes} from "../api/model-route-pricing";
+import {managedChannelsResponseBytes,textDirectoryResponseBytes} from "../api/model-route-pricing";
 import {parseCommercialReadFailure} from "../api/commercial";
 import {hasTrustedSameOriginRecovery,hasTrustedSameOriginWrite} from "./same-origin-write";
 import {WORKBENCH_COOKIE_NAME} from "./workbench-proxy";
@@ -27,7 +27,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  if(request.headers.get("X-Expected-User-ID")!==userId)return routeFailure(409,"IDENTITY_CONTEXT_CHANGED");
  const url=new URL(request.url),path=url.pathname.slice("/api/model-route-pricing".length),parts=path.slice(1).split("/"),family=parts[0],op=parts[1]??"current",credentials=family==="connections",write=request.method==="POST",publish=write&&(credentials?parts[2]==="commands":op==="publish"),platform=family==="platform-prices";
  const compatibleDirectory=write&&family==="managed-channels"&&parts.length===3&&directoryConnectionID.safeParse(op).success&&parts[2]==="compatible-model-directory";
- const textDirectory=write&&family==="platform-channels"&&parts.length===3&&directoryConnectionID.safeParse(op).success&&parts[2]==="text-directory";
+ const textAccount=(family==="platform-channels"||family==="managed-channels")&&parts.length===3&&directoryConnectionID.safeParse(op).success;
+ const textDirectory=write&&textAccount&&parts[2]==="text-directory";
  const provider=textDirectory||compatibleDirectory||write&&["managed-channels","platform-channels"].includes(family)&&parts.length===3&&directoryConnectionID.safeParse(op).success&&["configuration-check","model-directory"].includes(parts[2]);
  const providerSchema=textDirectory?platformTextDirectoryReply:compatibleDirectory?compatibleDirectoryReply:providerResult;
  const providerRequest=textDirectory?platformTextDirectoryInput:providerInput;
@@ -46,8 +47,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const responsesPrecheck=request.method==="GET"&&family==="platform-channels"&&parts.length===3&&parts[2]==="openai-responses-precheck"&&directoryConnectionID.safeParse(op).success;
  const precheckTarget=responsesPrecheck?parseResponsesPrecheckTarget(url.searchParams):undefined,precheckMember=responsesPrecheck?request.headers.get("X-Expected-Member-ID"):null;
  if(responsesPrecheck&&(!precheckTarget||!routeFact.safeParse(precheckMember).success))return routeFailure(400,"INVALID");
- const diagnostic=family==="platform-channels"&&parts.length===3&&["openai-fixed-mini-diagnostic","text-test"].includes(parts[2])&&directoryConnectionID.safeParse(op).success;
- const textTest=diagnostic&&parts[2]==="text-test";
+ const textTest=textAccount&&parts[2]==="text-test";
+ const diagnostic=textTest||textAccount&&family==="platform-channels"&&parts[2]==="openai-fixed-mini-diagnostic";
  const diagnosticInput=textTest?textTestInput:miniInput,diagnosticReply=textTest?textTestReply:miniReply;
  const testMember=diagnostic?request.headers.get("X-Expected-Member-ID"):null;
  if(textTest&&!write&&!hasTrustedSameOriginRecovery(request))return routeFailure(403,"FORBIDDEN");
@@ -130,7 +131,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   const response=await fetch(origin+(publicSearch?.path??"/api/v1/model-route-pricing"+path)+url.search,{method:request.method,headers,body,signal:controller.signal,cache:"no-store",redirect:"manual"});
   if(sellerRead&&!requestedVerification&&response.status===404)return routeFailure(404,"NOT_FOUND");
 
-  const payload=await readBoundedStrictJSON(response,textDirectory?textDirectoryResponseBytes(body,256*1024):bailianDirectory?16*1024:provider?256*1024:modelQuery?16*1024:512*1024,controller.signal);controller.signal.throwIfAborted();
+  const list=request.method==="GET"&&path==="/managed-channels";
+  const payload=await readBoundedStrictJSON(response,textDirectory?textDirectoryResponseBytes(body,256*1024):bailianDirectory?16*1024:provider?256*1024:modelQuery?16*1024:list?managedChannelsResponseBytes:512*1024,controller.signal);controller.signal.throwIfAborted();
   if(response.status!==200){
    // The shared Workbench middleware uses four fields, unlike this module's
    // {code} failures. Reuse its existing envelope and code/status validation;
@@ -160,6 +162,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    const reply=diagnosticReply.parse(parsed),sent=body?diagnosticInput.parse(JSON.parse(body)):undefined,r=reply.result;
    const key=(sent?headers.get("Idempotency-Key"):url.searchParams.get("requestKey"))??undefined;
    if(reply.organizationId!==org||reply.actorId!==userId||reply.memberId!==testMember||r.connectionId!==op||reply.requestKey!==key||
+    family==="managed-channels"&&"enterprisePrice" in r||
     r.model!==(sent?.model??url.searchParams.get("model"))||
     (key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable")||
     sent&&(sent.modelVersion!==r.modelVersion||sent.credentialRevision!==r.credentialRevision))throw new Error();

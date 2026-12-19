@@ -148,6 +148,9 @@ func validateModelFact(row invocationRow) (aicapability.InvocationRecord, error)
 	if err != nil {
 		return aicapability.InvocationRecord{}, err
 	}
+	if fact.Operation == aicapability.OperationOwnedTextVerification {
+		return fact, validateTextTestUsage(fact)
+	}
 	if fact.BillingMode == aicapability.ModelUsageOnly {
 		return fact, nil
 	}
@@ -284,7 +287,7 @@ func (r *GormInvocationRecorder) ListOwnedModelUsage(ctx context.Context, org, a
 		len(org) > 128 || len(actor) > 128 || len(member) > 128 || len(id) > 128 || (id == "") != at.IsZero() || limit < 1 || limit > 50 {
 		return nil, fmt.Errorf("invalid owned model usage lookup")
 	}
-	query := r.db.WithContext(ctx).Where("tenant_id = ? AND user_id = ? AND member_id = ? AND billing_mode = ?", org, actor, member, aicapability.ModelUsageOnly)
+	query := r.db.WithContext(ctx).Where("tenant_id = ? AND user_id = ? AND member_id = ? AND billing_mode = ? AND operation IS DISTINCT FROM ?", org, actor, member, aicapability.ModelUsageOnly, aicapability.OperationOwnedTextVerification)
 	if !at.IsZero() {
 		query = query.Where("(started_at < ? OR (started_at = ? AND invocation_id < ?))", at, at, id)
 	}

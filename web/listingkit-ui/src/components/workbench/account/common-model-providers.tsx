@@ -6,7 +6,7 @@ import {useEffect,useId,useRef,useState,type ReactNode,type Ref} from "react";
 import {Aperture,ArrowLeft,ArrowRight,Blocks,Boxes,Check,ChevronRight,Info,KeyRound,PlugZap,Plus,Search} from "lucide-react";
 import {channelName,openAIQueryModel,isCredentialSetupTemplate,platformSetupGRSaiBase,canonicalSetupBase,type PlatformTextSetupTemplate,type ManagedConnection,type PresetRegistrationDescriptor} from "@/lib/contracts/channel-credentials";
 import {beijingWorkspace,enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
-import {grsaiChinaImageURL} from "@/lib/contracts/managed-model-channels";
+import {grsaiChinaImageURL,type EnterpriseTextProvider} from "@/lib/contracts/managed-model-channels";
 import {modelServicesPath} from "@/lib/contracts/model-services-navigation";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {fixedProviderModel} from "./provider-models";
@@ -132,18 +132,20 @@ function directoryProvider(channel:ManagedConnection) {
  return {name:preset?.[1]??provider?.name??"自有渠道",image:provider?.tags.includes("商品生图"),preset:!!preset};
 }
 
-export function ProviderAccountSummary({channel:c}:{channel:ManagedConnection}){
+export function ProviderAccountSummary({channel:c,textProvider}:{channel:ManagedConnection;textProvider?:EnterpriseTextProvider}){
  const {name,image,preset}=directoryProvider(c);
  return <>
   <span className={styles.heading}><ProviderMark template={c.registration?.template} size={30}/>
     <span><strong>{c.registration?.name??"未命名渠道"}</strong><small>{name} · {image?"商品生图":"文本模型"}</small></span>
     <ChevronRight size={18} aria-hidden/></span>
   <span className={styles.status}><span><KeyRound size={14} aria-hidden/>{!c.enabled?"已停用":c.keyPresent?"密钥已保存":"尚未保存密钥"}</span>
-    <span>{image?"在商品图片中选用":preset?"模型尚未核验":c.models.length?"已关联文本模型":"待关联文本模型"}</span></span>
+    <span>{textProvider?"已添加 "+textProvider.models.length+" 个 · 测试通过 "+textProvider.models.filter(item=>item.ready).length+" 个":
+     image?"在商品图片中选用":preset?"模型尚未核验":c.models.length?"已关联文本模型":"待关联文本模型"}</span></span>
  </>;
 }
 
-export function ProviderDirectory({organization,channels,disabled,add,select,query,onQuery,addRef,overviewLink=false,searchHref}:{
+export function ProviderDirectory({organization,channels,disabled,add,select,query,onQuery,addRef,overviewLink=false,searchHref,textProviders}:{
+ textProviders?:Record<string,EnterpriseTextProvider>;
  organization:string;channels:ManagedConnection[];disabled:boolean;add?:()=>void;select:(id:string)=>void;
  query:string;onQuery:(query:string)=>void;addRef:Ref<HTMLButtonElement>;overviewLink?:boolean;searchHref?:string;
 }){
@@ -160,7 +162,7 @@ export function ProviderDirectory({organization,channels,disabled,add,select,que
   <Filter label="查找渠道" placeholder="查找渠道名称、提供方或账号备注" value={query} onChange={onQuery}/>
   {entries.length?<div className={styles.accounts}>{entries.map(channel=>
     <button type="button" key={channel.connectionId} className={styles.account} onClick={()=>select(channel.connectionId)}>
-     <ProviderAccountSummary channel={channel}/>
+     <ProviderAccountSummary channel={channel} textProvider={textProviders?.[channel.connectionId]}/>
     </button>)}</div>:<p role="status" className={styles.panel}>{channels.length?"没有找到匹配的渠道。":"尚未添加自有渠道。"}</p>}
   {searchHref&&<Link className={styles.button} href={searchHref} prefetch={false}>管理企业 Brave 搜索账号<ChevronRight size={16} aria-hidden/></Link>}
   <p className={styles.note}><Info size={17}/>{add?"保存密钥不等于启用模型。符合该用途条件后，可到「模型配置」选择。":"当前无法保存账号，请核对权限或联系维护人员。"}</p>
@@ -280,7 +282,9 @@ export function AddProvider({options,disabled,busy,feedback,onCancel,onSave,onRe
     <div>
      <label>服务密钥<input type="password" name="apiKey" autoComplete="new-password" spellCheck={false} required maxLength={4096} disabled={disabled} placeholder="填写服务商提供的 API Key"/></label>
      <small>{options.platform&&(storageOnly||selected==="openai-mini-v1")?"支持目录查询的账号保存后会自动读取型号和公开参考价，不会自动测试或向企业开放。":
-      storageOnly?"这里只保存密钥，不会连接服务商，也不会启用模型。":"保存时不会调用模型。使用此渠道时，密钥和请求内容会发往上方地址。"}{selected==="openai-compatible-mini-v1"?"当前仅支持 "+openAIQueryModel+"。":""}</small>
+      !options.platform&&(storageOnly||selected==="openai-mini-v1"||selected===enterpriseBailianCatalogTemplate)?
+       "支持目录查询且有权限时，保存后会自动读取型号和公开参考价，不会自动测试或选用。":
+       "保存时不会调用模型。使用此渠道时，密钥和请求内容会发往上方地址。"}{selected==="openai-compatible-mini-v1"?"当前仅支持 "+openAIQueryModel+"。":""}</small>
     </div>
     {feedback}
     <footer className={styles.end}>

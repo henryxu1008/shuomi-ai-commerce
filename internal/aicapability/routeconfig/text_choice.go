@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
 type TextChoiceInput struct {
@@ -169,6 +170,22 @@ func lockModelChoice(ctx context.Context, tx CredentialReader, org string, ref M
 		if err := locker.LockPlatformSelection(ctx, connection); err != nil {
 			return err
 		}
+	}
+	if conn := OwnedTextConnection(ref); conn != "" {
+		locker, ok := tx.(interface {
+			LockRegisteredChatCredential(context.Context, string, string) (credential.Registration, credential.Metadata, error)
+		})
+		if !ok {
+			return ErrUnavailable
+		}
+		reg, meta, err := locker.LockRegisteredChatCredential(ctx, org, conn)
+		if err != nil {
+			return err
+		}
+		if !meta.OwnedTextAccount() || meta.OrganizationID != org || meta.ConnectionID != conn || !reg.Matches(meta) {
+			return ErrNeedsConfiguration
+		}
+		return nil
 	}
 	if IsManagedBindingID(ref.ID) {
 		locker, ok := tx.(interface {

@@ -57,7 +57,7 @@ func projectPlatformOpenAICount(w OpenAITextProbeWire) (OpenAISolCountWire, erro
 }
 
 func validPlatformOpenAIConfig(c GuardConfig) bool {
-	if c.UsageOnly || c.BillingUsageVersion != "openai-text-v1" || c.registeredResponsesReasoning != "" || c.decisionFormat != "" || c.MaximumOutputTokens < 16 || c.MaximumOutputTokens > 4096 ||
+	if c.UsageOnly != c.ownedText || c.BillingUsageVersion != "openai-text-v1" || c.registeredResponsesReasoning != "" || c.decisionFormat != "" || c.MaximumOutputTokens < 16 || c.MaximumOutputTokens > 4096 ||
 		c.ProductPlanning || c.ProjectSellingPoints != "" || c.SingleImage != nil || c.visionText != nil || c.chatImages != nil || c.estimatedSettlement || c.directSettlement ||
 		c.platformProbeMetering || c.nativeProductContentDigest != nil || c.nativeBailianContentDigest != nil || c.Endpoint != credential.OfficialOpenAIBaseURL ||
 		!ai.ValidRegisteredPlatformTextModel(c.ResponseModelID) || ai.TextTestLimit("openai", c.ResponseModelID) != ai.TextTestLimit("openai", c.ModelID) {

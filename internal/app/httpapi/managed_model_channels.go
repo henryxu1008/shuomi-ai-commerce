@@ -48,6 +48,11 @@ func (m modelRoutePricingModule) managedChannelRoutes() []httproute.Descriptor {
 		{http.MethodGet, "/:id/name/receipts/:key", "rename-receipt"},
 		{http.MethodPost, "/:id/models", "binding"},
 		{http.MethodGet, "/:id/models/receipts/:key", "binding-receipt"},
+		{http.MethodPost, "/:id/text-directory", "text-directory"},
+		{http.MethodPost, "/:id/text-drafts", "text-drafts"},
+		{http.MethodGet, "/:id/text-drafts/receipts/:key", "text-drafts-receipt"},
+		{http.MethodGet, "/:id/text-test", "text-test-read"},
+		{http.MethodPost, "/:id/text-test", "text-test-start"},
 		{http.MethodPost, "/:id/bailian-drafts", "bailian-drafts"},
 		{http.MethodGet, "/:id/bailian-drafts/receipts/:key", "bailian-drafts-receipt"},
 	} {
@@ -83,7 +88,7 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 		forbidden()
 		return
 	}
-	if c.Request.URL.RawQuery != "" || c.Request.URL.ForceQuery {
+	if c.Request.URL.RawQuery != "" && action != "text-test-read" || c.Request.URL.ForceQuery {
 		credentialHTTPFailure(c, credential.ErrInvalid)
 		return
 	}
@@ -95,6 +100,11 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 	catalog, ok := m.services.Shared.Catalog.(*qualified.SharedCatalog)
 	if !ok {
 		credentialHTTPFailure(c, credential.ErrUnavailable)
+		return
+	}
+	switch action {
+	case "text-directory", "text-drafts", "text-drafts-receipt", "text-test-read", "text-test-start":
+		m.serveOwnedAccount(c, id, action)
 		return
 	}
 	managed := catalog.Managed
@@ -139,6 +149,16 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 			"providerOperations": m.providerOperations(ctx, id, false, channels), "modelQueryTargets": m.modelQueryTargets(ctx, id, channels),
 		}
 		projectPresetRegistrationTemplates(response, manager, org, canSave)
+		if m.ownedTextAllowed(ctx, id) && m.organizationResolver != nil {
+			accounts, e := m.services.PlatformChannels.Service.OwnedTextProviders(ctx, org, channels)
+			if e != nil {
+				modelRouteFailure(c, e)
+				return
+			}
+			if len(accounts) > 0 {
+				response["textProviders"] = accounts
+			}
+		}
 		catalogWritable := canSave && manager.CanRegisterEnterpriseBailian(org)
 		if catalogWritable {
 			response["bailianAccountAvailable"] = true
