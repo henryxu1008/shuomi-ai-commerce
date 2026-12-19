@@ -160,6 +160,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           return "pending";
         }
         if (result.bound && (!matchesOrigin(result,intakeItemId) || !matchesAppliedTitle(result,appliedTitle))) {
+          setUncertain(undefined);
           setView(undefined);
           setDetails(undefined);
           setError(differentListing);
@@ -216,6 +217,9 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       }
     } catch (failure) {
       if (!signal?.aborted) {
+        if(failure instanceof AIWorkbenchError && ["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE"].includes(failure.code)){
+          if(expected==="draft")setUncertain("draft");
+        }else setUncertain(undefined);
         setView(undefined);
         setDetails(undefined);
       }
@@ -492,9 +496,9 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     view&&!view.stale&&staged("draft")&&!originalDraft&&!view.draftCanContinue&&
       (!draftAttempt||draftAttempt==="claimed"||draftAttempt==="outcome_unknown")?"draft":undefined);
   const checking=useShopifyRecheck(checkStage?JSON.stringify([authorizationKey,owner,checkStage]):undefined,async()=>{
-    if(busy||active.current||!checkStage)return;
+    if(busy||active.current||!checkStage)return false;
     await run(async signal=>{await read(signal,checkStage);});
-  });
+  },checkStage==="draft"&&(!draftAttempt||draftAttempt==="claimed"));
   function refreshListing(){
     void run(async signal=>{
       setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);
@@ -658,7 +662,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         </div>:null}
         {view.draftCanContinue&&canSubmit?<Button disabled={locked}
           onClick={()=>void run(signal=>continueOriginal("draft",signal))}>继续保存原草稿</Button>:null}
-        {staged("draft")&&!originalDraft&&!view.draftCanContinue?<p role="status">{draftAttempt==="not_sent"?"原草稿未发送。":draftAttempt==="failed_definitive"?"草稿创建失败，请核对商品资料。":draftAttempt==="cancelled"?"草稿创建已取消。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
+        {staged("draft")&&!originalDraft&&!view.draftCanContinue&&!checking?<p role="status">{draftAttempt==="not_sent"?"原草稿未发送。":draftAttempt==="failed_definitive"?"草稿创建失败，请核对商品资料。":draftAttempt==="cancelled"?"草稿创建已取消。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
         {hasResult ? <div ref={resultBlock} className="scroll-my-3"><ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
           channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/></div> : null}
         {awaitingRepair&&!view.channel?<div role="status" className="space-y-2 rounded-xl border p-4 text-sm">

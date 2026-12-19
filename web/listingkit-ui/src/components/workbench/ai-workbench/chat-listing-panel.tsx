@@ -96,13 +96,17 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
   const [revisionPreview,setRevisionPreview]=useState<{key:string;view:UploadPlanPreview}>();
   const [target,setTarget] = useState<ShopifySupplyTarget>();
   const [draft,setDraft] = useState<SupplyPublication>();
+  const submissionKey=JSON.stringify([key,authorizationKey,refs.planId,refs.sourceId,refs.storeId]);
+  const confirmation=useRef<{key:string;hash:string;recordId:string}>(undefined);
+  const [submittedDraft,setSubmittedDraft]=useState<{key:string;recordId:string}>();
+  const submitted=submittedDraft?.key===submissionKey?submittedDraft:undefined;
   const [review,setReview] = useState<ProductTitleProposal>();
   const [preview,setPreview] = useState<Preview>();
   const [lookup,setLookup] = useState<{key:string;channel?:ChannelResult;unavailable?:boolean}>();
   const [status,setStatus] = useState<SupplyPublication>();
   const [statusDenied,setStatusDenied] = useState(false);
   const checkRequest = useRef<AbortController|null>(null);
-  useEffect(()=>()=>checkRequest.current?.abort(),[]);
+  useEffect(()=>()=>checkRequest.current?.abort(),[open,enabled,authorizationKey,key,refs.sourceId,refs.storeId,refs.planId]);
   const [missingRelease,setMissingRelease] = useState<{key:string; expired:boolean}>();
 
   async function remember(next:References) {
@@ -138,6 +142,17 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
   },[referencePath,scope,readAttempt]);
 
   const command = useListingCommand(scope,(result,intent)=>{
+    // Only a receipt for the confirmed upload starts checks. A generic refresh
+    // here could replace a newer Shopify observation with just the local receipt.
+    if(intent.route==="continue-upload-plan"&&confirmation.current?.key===submissionKey){
+      const input=intent.command as {planId:string;previewHash:string};
+      if(input.planId===refs.planId&&input.previewHash===confirmation.current.hash){
+        setSubmittedDraft({key:submissionKey,recordId:confirmation.current.recordId});
+        confirmation.current=undefined;
+        setDraft(undefined);
+        return;
+      }
+    }
     if (intent.route === "save-target") {setEditing(false);setRevisionPreview(undefined);}
     if (intent.route === "transfer") {
       const request = intent.command as {itemIds?:string[]};
@@ -194,6 +209,10 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
     return ()=>controller.abort();
   },[scope,refs.itemId,refs.sourceId,selected?.id]);
   const updated=changedProduct?.itemId===refs.itemId?changedProduct:undefined;
+  const acceptPublication=useEffectEvent((publication:SupplyPublication)=>{
+    // An initial load or a title refresh can outlive the draft confirmation.
+    if(!submitted||refs.release)setDraft(publication);
+  });
   useEffect(()=>{
     if (!refs.sourceId || !refs.storeId) return;
     const abort = new AbortController(), sourceId=refs.sourceId, storeId=refs.storeId;
@@ -204,7 +223,7 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
     ]).then(([source,saved,publication])=>{
       if (abort.signal.aborted) return;
       if(source.source.id!==sourceId||source.source.collectionItemId!==refs.itemId||source.source.preparationId!==refs.preparationId||source.source.source.kind!=="own")throw new Error("source");
-      setDetail(source);setTarget(saved && "shopify" in saved?saved:undefined);setDraft(publication);
+      setDetail(source);setTarget(saved && "shopify" in saved?saved:undefined);acceptPublication(publication);
     }).catch(()=>{if (!abort.signal.aborted) {setDetail(undefined);setError("暂时无法读取这件商品和店铺的原刊登记录。");}});
     return ()=>abort.abort();
   },[scope,refs.sourceId,refs.storeId,refs.itemId,refs.preparationId,refresh,updated]);
@@ -243,7 +262,10 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
     ? {scope,source,target:savedTarget,publication:savedDraft,planId:refs.planId} : undefined;
   const revising=editable&&revisionPreview?.key===draftKey&&editableDraft(editable,revisionPreview.view)?revisionPreview.view:undefined;
   const originalDraft = savedDraft?.shopify && savedDraft.receiptId && savedDraft.recordId;
-  const checkingDraft = !originalDraft && !refs.release && (savedDraft?.shopifyAttemptStatus==="claimed" || savedDraft?.shopifyAttemptStatus==="outcome_unknown");
+  const attempt=savedDraft?.shopifyAttemptStatus;
+  // Publication reads can be empty between an accepted upload and the worker claim.
+  const queued=!!submitted && (!attempt||attempt==="not_started");
+  const checkingDraft = !originalDraft && !refs.release && (queued||attempt==="claimed"||attempt==="outcome_unknown");
   const displayTitle = statusDenied ? "" : savedTarget?.shopify.title || source?.product.title || (selected?.id===refs.itemId ? selected?.title : "");
 
 
@@ -297,12 +319,17 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
     try {
       const result=await readSupplyPublicationStatus(scope,sourceId,storeId,controller.signal,receiptId);
       if (controller.signal.aborted) return;
+      if(!receiptId&&submitted&&result.receiptId&&result.recordId!==submitted.recordId){
+        setStatusDenied(true);
+        setError("查到的草稿与本次确认的商品资料不一致，请核对原刊登记录。");
+        return;
+      }
       if (receiptId && (result.receiptId!==receiptId || result.shopify?.id!==productId)) throw new Error("receipt");
       setStatusDenied(false);
       if (originalDraft) setStatus(result);
       else setDraft(result);
     } catch (failure) {
-      if (!controller.signal.aborted && failure instanceof SupplyAPIError && (failure.code==="PERMISSION_DENIED" || failure.code==="NOT_FOUND")) {
+      if (!controller.signal.aborted && failure instanceof SupplyAPIError && [401,403,404].includes(failure.status)) {
         setStatusDenied(true);
         setError("暂时无法查看这件商品，请检查店铺权限后再查询。");
         return;
@@ -461,11 +488,11 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
   const checkingStock=originalDraft && !release && !channel && !current?.unavailable && savedTarget?.id===savedDraft?.recordId &&
     !!savedTarget?.shopify.initialInventory && !savedDraft?.shopifyInventory && !checkedDraft;
   const checking=useShopifyRecheck(ready&&open&&enabled&&!statusDenied&&(checkingDraft||checkingStock||pendingChannel)
-    ?JSON.stringify([authorizationKey,key,sourceId,storeId,release?.key,savedDraft?.shopifyAttemptId,receiptId]):undefined,async()=>{
-      if(busy||checkRequest.current)return;
+    ?JSON.stringify([authorizationKey,key,sourceId,storeId,release?.key,checkingDraft&&submitted?submitted.key:savedDraft?.shopifyAttemptId,receiptId]):undefined,async()=>{
+      if(busy||checkRequest.current)return false;
       if(checkingDraft || (checkingStock && current))await run(checkStatus);
       else if(pendingChannel&&current&&!current.unavailable)setRefresh(value=>value+1);
-    });
+    },checkingDraft&&attempt!=="outcome_unknown");
   const canUseTitle = canManage && !!refs.itemId && !!onPrepareTitle && !originalDraft && !checkingDraft && !refs.release && !refs.planId;
   if (!ready) {
     if(!enabled||!expanded&&(externalTrigger||referenceState==="loading"))return null;
@@ -551,6 +578,12 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
         draftEdit={editable?{allowed:view=>editableDraft(editable,view),open:view=>{setError("");setRevisionPreview({key:draftKey,view})}}:undefined}
         planId={refs.planId} reload={refresh} command={command} blocked={blocked} canSubmit={canSubmit}
         onOpen={()=>undefined} onLoaded={()=>undefined}
+        onDraftConfirm={({plan,items,hash})=>{
+          const line=items[0];
+          confirmation.current=plan.id===refs.planId&&plan.input.storeId===refs.storeId&&plan.input.preparationId===refs.preparationId&&
+            line&&line.item.sourceId===refs.sourceId&&line.facts.target.recordId
+            ?{key:submissionKey,hash,recordId:line.facts.target.recordId}:undefined;
+        }}
         onRecheck={onRecheckOpened && source?.adopted && !statusDenied && !savedDraft?.shopifyAttemptId ? plan=>void run(async()=>{
           const result=await requestAIWorkbench({route:"listing-recheck",method:"POST",path:referencePath+"/recheck",scope,
             body:{planId:plan.id,revision:plan.revision}});
@@ -559,8 +592,7 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
         onItem={()=>router.push(listingStageHref("missing",listingContext))}
         onOperation={operation=>router.push(listingStageHref("waiting",{...listingContext,operation}))}
         onReview={(_,operation)=>router.push(listingStageHref("review",{...listingContext,operation}))}/> : null}
-      {!originalDraft && !release && savedDraft?.shopifyAttemptStatus==="outcome_unknown" ? <p role="status">草稿创建结果待确认，请先查看最新状态。</p> : null}
-      {!originalDraft && !release && savedDraft?.shopifyAttemptStatus==="claimed" ? <p role="status">正在创建 Shopify 草稿，请稍后查看。</p> : null}
+      {!checking && checkingDraft && !statusDenied ? <p role="status">草稿创建结果待确认，请查看草稿状态。</p> : null}
       {!originalDraft && !release && savedDraft?.shopifyAttemptStatus==="not_sent" && refs.planId ? <div className="flex flex-wrap items-center gap-2">
         <p role="status">上次草稿没有发送。请前往商品刊登页面重新核对，再确认创建。</p>
         <Button asChild variant="outline"><Link href={listingStageHref("waiting",{...listingContext,plan:undefined})}>打开刊登页面</Link></Button>

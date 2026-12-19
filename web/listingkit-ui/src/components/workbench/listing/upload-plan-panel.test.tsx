@@ -54,7 +54,9 @@ it("shows the chat draft inline without internal IDs and keeps explicit approval
  f.preview.mockResolvedValue({plan:single,count:1,actionable:1,counts:{upload:1},hash:"b".repeat(64),items:[
   {item:{sourceId:source},step:"upload",facts:{shopifyConfirmation:draft}},
  ]});
- render(<UploadPlanPanel {...props} chat storePlatform="shopify"/>);
+ const onDraftConfirm=vi.fn();
+ execute.mockResolvedValue({planId:id,operationIds:[source],replayed:false});
+ render(<UploadPlanPanel {...props} chat storePlatform="shopify" onDraftConfirm={onDraftConfirm}/>);
  await waitFor(()=>expect(props.onLoaded).toHaveBeenCalled());
  expect(screen.queryByText(new RegExp(id))).toBeNull();
  await userEvent.click(screen.getByRole("button",{name:"预览草稿"}));
@@ -62,4 +64,5 @@ it("shows the chat draft inline without internal IDs and keeps explicit approval
  expect(execute).not.toHaveBeenCalled();
  await userEvent.click(screen.getByRole("button",{name:"确认创建草稿"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("continue-upload-plan",{planId:id,expectedRevision:3,previewHash:"b".repeat(64)});
+ expect(onDraftConfirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({plan:single}));
 });

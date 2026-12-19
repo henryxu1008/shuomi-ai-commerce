@@ -15,8 +15,8 @@ const chatSteps:Record<string,string>={
  succeeded:"已提交，请查看草稿状态。",asset_retained:"已保存部分素材，草稿尚未创建。",unknown:"草稿创建结果待确认，请查看草稿状态。",
  failed:"未能创建草稿，请查看刊登记录。",unavailable:"暂时无法查询，请稍后重试。",channel_exists:"店铺已有刊登记录，请先核对商品。",
 };
-type Props={chat?:boolean;draftEdit?:{allowed:(view:UploadPlanPreview)=>boolean;open:(view:UploadPlanPreview)=>void};scope:SupplyScope;storePlatform?:string;storeName?:string;planId:string;autoPreview?:string;reload:number;command:ListingCommandState;blocked:boolean;canSubmit:boolean;onOpen:(id:string)=>void;onLoaded:(plan:UploadPlan)=>void;onRecheck?:(plan:UploadPlan)=>void;onItem:(source:string)=>void;onOperation:(id:string)=>void;onReview:(source:string,operation:string)=>void};
-export function UploadPlanPanel({chat=false,draftEdit,scope,storePlatform,storeName,planId,autoPreview,reload,command,blocked,canSubmit,onOpen,onLoaded,onRecheck,onItem,onOperation,onReview}:Props){
+type Props={chat?:boolean;onDraftConfirm?:(view:UploadPlanPreview)=>void;draftEdit?:{allowed:(view:UploadPlanPreview)=>boolean;open:(view:UploadPlanPreview)=>void};scope:SupplyScope;storePlatform?:string;storeName?:string;planId:string;autoPreview?:string;reload:number;command:ListingCommandState;blocked:boolean;canSubmit:boolean;onOpen:(id:string)=>void;onLoaded:(plan:UploadPlan)=>void;onRecheck?:(plan:UploadPlan)=>void;onItem:(source:string)=>void;onOperation:(id:string)=>void;onReview:(source:string,operation:string)=>void};
+export function UploadPlanPanel({chat=false,onDraftConfirm,draftEdit,scope,storePlatform,storeName,planId,autoPreview,reload,command,blocked,canSubmit,onOpen,onLoaded,onRecheck,onItem,onOperation,onReview}:Props){
  const [storedPlan,setPlan]=useState<UploadPlan>(),[loadedKey,setLoadedKey]=useState(""),[plans,setPlans]=useState<UploadPlan[]>([]),[after,setAfter]=useState<string>(),[next,setNext]=useState<string>(),[approved,setApproved]=useState<{key:string;value:UploadPlanPreview}>(),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const loaded=useRef(onLoaded);useEffect(()=>{loaded.current=onLoaded},[onLoaded]);
  const draftLabel=storePlatform==="shopify"?"Shopify 草稿":storePlatform==="tiktokshop"?"TikTok 平台草稿":"平台草稿";
@@ -46,7 +46,14 @@ export function UploadPlanPanel({chat=false,draftEdit,scope,storePlatform,storeN
  async function inspect(){if(!plan||blocked||active.current)return;active.current=true;setBusy(true);setError("");setApproved(undefined);const c=new AbortController();request.current=c;
   try{const v=await previewUploadPlan(scope,plan.id,{expectedRevision:plan.revision},c.signal);if(!c.signal.aborted){setApproved({key:loadKey,value:v});setPlan(v.plan);setConfirm(true)}}catch{if(!c.signal.aborted)setError("资料、店铺或原操作已变化，无法继续。请刷新后重新核对。")}finally{active.current=false;if(!c.signal.aborted)setBusy(false)}
  }
- function proceed(){if(!preview||blocked||preview.actionable===0||!!preview.counts.upload&&!canSubmit||shopifyApprovalMissing)return;setConfirm(false);void command.execute("continue-upload-plan",{planId:preview.plan.id,expectedRevision:preview.plan.revision,previewHash:preview.hash,...(shopify?.initialInventoryHash?{initialInventoryHash:shopify.initialInventoryHash,sourceIds:[preview.items[0]!.item.sourceId]}:{})});setApproved(undefined);}
+ function proceed(){
+  if(!preview||blocked||preview.actionable===0||!!preview.counts.upload&&!canSubmit||shopifyApprovalMissing)return;
+  setConfirm(false);
+  setApproved(undefined);
+  if(chat&&shopify&&preview.items.length===1&&preview.items[0]?.step==="upload")onDraftConfirm?.(preview);
+  void command.execute("continue-upload-plan",{planId:preview.plan.id,expectedRevision:preview.plan.revision,previewHash:preview.hash,
+   ...(shopify?.initialInventoryHash?{initialInventoryHash:shopify.initialInventoryHash,sourceIds:[preview.items[0]!.item.sourceId]}:{})});
+ }
  const context=plan?{preparation:plan.input.preparationId,store:plan.input.storeId,plan:plan.id,mode:"platform" as const}:{};
  if (chat && storePlatform==="shopify" && planId) {
   const item = preview?.items[0];
