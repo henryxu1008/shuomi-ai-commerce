@@ -39,6 +39,10 @@ func proposalToDraftFixture(t *testing.T) bool {
 	return strings.Contains(t.Name(), "/own-proposal/to-draft/")
 }
 
+func proposalToChannelFixture(t *testing.T) bool {
+	return strings.Contains(t.Name(), "/own-proposal/to-draft/channel/")
+}
+
 func isChatOwnIntakeFixture(t *testing.T) bool {
 	return strings.Contains(t.Name(), "/own-proposal/") || strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake/") || strings.HasPrefix(t.Name(), titleToShopifyTestName+"/own-intake-inventory/")
 }
@@ -181,6 +185,13 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.Equal(t, variantPic.URL, product.Product.Variants[0].Images[0].URL)
 	require.True(t, product.Product.Variants[0].OwnStockDeclared)
 	require.Equal(t, &stock, product.Product.Variants[0].Stock)
+	if proposalToChannelFixture(t) {
+		require.NotNil(t, result.Scene)
+		require.NotNil(t, result.Scene.Gallery)
+		require.Equal(t, product.Item.Source.PublicationID, result.Scene.PublicationID)
+		checkGalleryOriginalOwnerProof(t, chat, fixture, media, created.Conversation.ID, message, result, input)
+		require.Zero(t, fixture.shop.drafts)
+	}
 	listingPath := chatPath + "/listing/messages/" + message
 	bind := bindMessageListingInput{ItemID: uuid.NewString(), StoreID: fixture.shop.binding.StoreID}
 	call(http.MethodPost, listingPath, uuid.NewString(), bind, http.StatusNotFound)
@@ -245,7 +256,7 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.NoError(t, json.Unmarshal(call(http.MethodPost, listinghttp.ListingBasePath+"/upload-plans/"+prepared.PlanID+"/preview",
 		"", advance, http.StatusOK), &preview))
 	require.Zero(t, fixture.shop.drafts)
-	if proposalToDraftFixture(t) {
+	if fixture.shop.firstDraft != nil {
 		sent, _, _ := fixture.shop.firstDraft.provider.outcome()
 		require.Zero(t, sent, "preview must not send a Shopify draft")
 	}
@@ -290,7 +301,7 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		require.NoError(t, err)
 	}
 	require.Equal(t, preparation.ItemSucceeded, processed.Status, processed.Note)
-	if proposalToDraftFixture(t) {
+	if fixture.shop.firstDraft != nil {
 		var first, reopened messageListingView
 		require.NoError(t, json.Unmarshal(call("GET", listingPath, "", nil, 200), &first))
 		require.NotNil(t, first.Draft)
@@ -358,6 +369,10 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 		require.Equal(t, map[string]int{"TRAY-01": 34, "TRAY-38": 33, "TRAY-40": 33}, got)
 	}
 	require.Equal(t, command.Product.Title, fixture.shop.observedDraft.Title)
+	if proposalToChannelFixture(t) {
+		require.Equal(t, "Cotton tray", fixture.shop.observedDraft.Title)
+		require.Equal(t, "<p>Tray with raised rim</p>", fixture.shop.observedDraft.DescriptionHTML)
+	}
 	require.Equal(t, "TRAY-01", fixture.shop.observedDraft.Variants[0].SKU)
 	require.Equal(t, "9.90", fixture.shop.observedDraft.Variants[0].Price)
 	require.Len(t, fixture.shop.observedDraft.Images, 3)
@@ -578,6 +593,19 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	require.True(t, published.Channel.Published)
 	require.Equal(t, channel.ProductID, published.Channel.ProductID)
 	require.Equal(t, channel.PublicationID, published.Channel.PublicationID)
+	if proposalToChannelFixture(t) {
+		var reopened messageListingView
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &reopened))
+		require.Equal(t, result.ItemID, reopened.ItemID)
+		require.Equal(t, listing.SourceID, reopened.SourceID)
+		require.Equal(t, bind.StoreID, reopened.StoreID)
+		require.NotNil(t, reopened.Draft)
+		require.Equal(t, processed.ResultReference, reopened.Draft.ReceiptID)
+		require.NotNil(t, reopened.Channel)
+		require.True(t, reopened.Channel.Published)
+		require.Equal(t, channel.ProductID, reopened.Channel.ProductID)
+		require.Equal(t, channel.PublicationID, reopened.Channel.PublicationID)
+	}
 	require.Equal(t, []int{1, 1, 1}, []int{fixture.shop.drafts, fixture.shop.activates, fixture.shop.publishes})
 	require.JSONEq(t, string(saved), string(call(http.MethodGet, path, "", nil, http.StatusOK)))
 }

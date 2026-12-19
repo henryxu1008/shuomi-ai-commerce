@@ -58,6 +58,9 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 				t.Run("to-draft/0", func(t *testing.T) {
 					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 				})
+				t.Run("to-draft/channel/0", func(t *testing.T) {
+					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+				})
 				t.Run("to-draft/temporal/0", func(t *testing.T) {
 					if os.Getenv("CHAT_SHOPIFY_TEMPORAL_TEST") != "1" {
 						t.Skip("set CHAT_SHOPIFY_TEMPORAL_TEST=1 to start an isolated Temporal container")
@@ -187,7 +190,9 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		Shopify: storecenter.ShopifyMerchantBinding{ShopKey: uuid.NewString(), Currency: "USD"}}
 	shop := &titleListingStore{binding: binding, window: storeapp.ShopifyChannelWindow{Channel: wire.OnlineStorePublication{
 		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
-	if strings.Contains(t.Name(), "/first-isolated-draft/") || proposalToDraftFixture(t) {
+	// The draft-only provider has no channel permissions. The end-to-end
+	// case uses the same isolated Online Store as the manual intake cases.
+	if strings.Contains(t.Name(), "/first-isolated-draft/") || proposalToDraftFixture(t) && !proposalToChannelFixture(t) {
 		installFirstShopifyDraftSchema(t, ctx, ownerDB)
 		shop.firstDraft = newFirstShopifyDraftFixture(t, ctx, ownerDB, scope, false)
 		if proposalToDraftFixture(t) {
@@ -986,6 +991,13 @@ func (s *titleListingStore) ShopifyTargetBinding(ctx context.Context, scope coll
 }
 
 func (s *titleListingStore) ShopifyLocationOptions(ctx context.Context, scope collection.Scope, b storecenter.ProductMerchantBinding) ([]listingapp.InventoryLocationChoice, error) {
+	if s.firstDraft == nil {
+		location, err := s.ShopifyLocation(ctx, scope, b, fixtureLocation.ID, "preview")
+		if err != nil {
+			return nil, err
+		}
+		return []listingapp.InventoryLocationChoice{{InventoryLocation: location, Hash: location.Hash()}}, nil
+	}
 	return (listingapp.OfficialTargetMerchantStore{Access: s.firstDraft.access}).ShopifyLocationOptions(ctx, scope, b)
 }
 func (s *titleListingStore) ShopifyLocation(ctx context.Context, scope collection.Scope, b storecenter.ProductMerchantBinding, id, purpose string) (shopify.InventoryLocation, error) {

@@ -37,6 +37,19 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
+// Only an unambiguous shared carousel has one order for the whole product.
+// An explicitly chosen cover takes precedence over its position in the set.
+function approvedCarousel(assets: ApprovedImage[]) {
+ if (!assets.length || assets.length > SHOPIFY_MAX_DRAFT_IMAGES ||
+     new Set(assets.map(a => a.id)).size !== assets.length ||
+     new Set(assets.map(a => a.url)).size !== assets.length ||
+     assets.filter(a => a.role === "main").length > 1) return;
+ const ordered = [...assets].sort((a,b) => (a.presentation?.order ?? 0) - (b.presentation?.order ?? 0));
+ if (!ordered.every(({presentation:p}, i) => p?.group === "carousel" && p.order === i + 1 &&
+     !p.color && !p.variant_id)) return;
+ return ordered.sort((a,b) => Number(b.role === "main") - Number(a.role === "main")).map(a => a.id);
+}
+
 export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled:blocked, reviewed, takeApproval, onConfirmedTarget, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: {
  scope: SupplyScope;
  source: SupplySourceDetail;
@@ -144,9 +157,13 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   const matches=usableImages?.filter(asset=>asset.url===original.url);
   return matches?.length===1?[matches[0]]:[];
  });
- const suggested=Array.from(new Set(originals.sort((a,b)=>Number(b.role==="main")-Number(a.role==="main")).map(asset=>asset.id)));
+ const imagePrefill = prefill && !!currentRules?.value && !priorTargetRevision && !requiredMainImageId;
+ const hasLayout = imagePrefill && images?.some(image=>image.presentation);
+ const carousel = hasLayout && usableImages?.length===images?.length && usableImages ? approvedCarousel(usableImages) : undefined;
+ const originalIds = new Set(originals.sort((a,b)=>Number(b.role==="main")-Number(a.role==="main")).map(asset=>asset.id));
+ const suggested = hasLayout ? carousel?.every(id=>originalIds.has(id)) ? carousel : [] : [...originalIds];
  const selectedImages = editedImages ?? existing?.input.shopify.imageIds ??
-  (requiredMainImageId ? [requiredMainImageId] : prefill && suggested.length<=SHOPIFY_MAX_DRAFT_IMAGES ? suggested : []);
+  (requiredMainImageId ? [requiredMainImageId] : imagePrefill && suggested.length<=SHOPIFY_MAX_DRAFT_IMAGES ? suggested : []);
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
  const variantImageIds = variants.map((_, index) => imageIds.includes(variantImages[index]) ? variantImages[index] : "");
  const locations=currentRules?.value?.locations??[];
@@ -302,7 +319,10 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   </fieldset>}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片{!reviewed&&"（可选）"}</legend>
-   {prefill && !editedImages && imageIds.length>0 && <p className="text-sm text-muted-foreground">已选中 {imageIds.length} 张采用的原图，可取消或调整顺序。</p>}
+   {imagePrefill && !editedImages && imageIds.length>0 && <p className="text-sm text-muted-foreground">已选中 {imageIds.length} 张采用的原图，可取消或调整顺序。</p>}
+   {hasLayout && !editedImages && !suggested.length && (carousel ?
+    <Button type="button" variant="outline" size="sm" onClick={()=>setSelectedImages(carousel)}>使用已采用套图（{carousel.length} 张）</Button>
+    : <p className="text-sm text-muted-foreground">无法确定整套图片的顺序，请手动选择要发送的图片。</p>)}
    {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">
     <p>部分已选图片或规格配图已失效，请核对后再保存。</p>
     <Button type="button" variant="outline" size="sm" onClick={() => {

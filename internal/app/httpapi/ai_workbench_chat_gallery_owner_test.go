@@ -17,6 +17,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -149,6 +150,27 @@ func checkGalleryOriginalOwnerProof(t *testing.T, chat *aiWorkbenchApplication, 
 	wrongSource := basis.Source
 	wrongSource.PublicationID = uuid.NewString()
 	require.ErrorIs(t, engine.AuthorizeGalleryHistory(ctx, wrongSource), asset.ErrGalleryNotFound)
+	if proposalToChannelFixture(t) {
+		// The private preview is not a listing approval. Keep this product
+		// unchanged for the explicit original-image selection and publish.
+		require.NoError(t, assetstore.InstallChatGallerySchema(ctx, fixture.ownerDB))
+		repo, err := assetstore.NewChatGalleryRepository(ctx, fixture.ownerDB)
+		require.NoError(t, err)
+		service := asset.GalleryDelivery{Proofs: engine, Records: repo, Objects: imageapp.DeliveryStorage{}}
+		for _, slot := range basis.Slots {
+			preview, err := service.Preview(ctx, scope, asset.GalleryPreviewRequest{
+				BasisDigest: basis.Digest(), Edit: asset.GallerySlotEdit{Role: slot.Role},
+			})
+			if slot.Role == asset.GalleryScene || slot.Role == asset.GallerySpecs {
+				require.ErrorIs(t, err, asset.ErrGalleryIncomplete)
+				continue
+			}
+			require.NoError(t, err, slot.Role)
+			require.NotEmpty(t, preview.PNG)
+			require.NotEqual(t, slot.Input.SHA256, preview.File.Digest)
+		}
+		return
+	}
 	var mutation collection.Mutation
 	require.NoError(t, json.Unmarshal(input.Command, &mutation))
 	mutation.Action = "revise_product"

@@ -762,13 +762,16 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canDisplayConversation = !conversationProblem;
   const directPurposes = newest?.directProductContentPurposes ?? [];
   const directContentAvailable = canUse && contentTasks && directPurposes.length > 0;
-  const selectedFields = [parameters.title, parameters.description, parameters.sellingPoints, parameters.seoKeywords].filter(Boolean).length;
-  const directPurpose = selectedFields > 1 ? "product.content.combined" :
-    parameters.title ? "product.content.title" : parameters.description ? "product.content.description" :
-    parameters.sellingPoints ? "product.content.selling_points" : "product.content.seo_keywords";
+  function directAvailableFor(fields: Partial<ContentSelection>) {
+    const count = [fields.title, fields.description, fields.sellingPoints, fields.seoKeywords].filter(Boolean).length;
+    if (!directContentAvailable || !count) return false;
+    return directPurposes.includes(count > 1 ? "product.content.combined" :
+      fields.title ? "product.content.title" : fields.description ? "product.content.description" :
+      fields.sellingPoints ? "product.content.selling_points" : "product.content.seo_keywords");
+  }
   const canExecuteProject = projectAvailable && contentTasks && execution.permissions.includes("workbench.project.read") &&
     (directContentAvailable || canPlan && execution.aiWorkbenchExecutionReadiness === "AVAILABLE");
-  const explicitOwnContent = directContentAvailable && selectedFields > 0 && directPurposes.includes(directPurpose) && subject?.kind === "own_product" &&
+  const explicitOwnContent = directAvailableFor(parameters) && subject?.kind === "own_product" &&
     (current?.businessScope?.kind === "general" || projectTask) &&
     !templateId && !knowledgeBaseId;
   const explicitContentWithoutSellingPoints = explicitOwnContent && !parameters.sellingPoints &&
@@ -1268,7 +1271,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const messageContextUnavailable = !plainInput && !pendingMessage && !canSendChatTurn &&
     (!contextReady || contentTasks && (!conversationStore.ready || conversationStore.choice?.kind === "store" && !subject));
   const plannedContentAvailable=canPlan&&execution.aiWorkbenchExecutionReadiness==="AVAILABLE";
-  const returnRoutes={planned:plannedContentAvailable,direct:directContentAvailable,
+  const returnRoutes={planned:plannedContentAvailable,direct:directAvailableFor,
     nativeDescription:nativeDescriptionAvailable,nativePoints:nativeSellingPointsAvailable};
   // Refocusing the tab can refresh the available routes after the product
   // was restored. Keep a pending retry's original payload untouched.
@@ -1651,8 +1654,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!verificationConfirmationOnly;
   const showWelcomeExamples = welcome && canReadProducts && canChooseSaved && !content.trim() && !deferredDraft;
   const canChooseContentRoute=plannedContentAvailable||directContentAvailable||nativeDescriptionAvailable||nativeSellingPointsAvailable;
-  const canPrepareTitle=directContentAvailable||plannedContentAvailable;
-  const canPrepareDescription=nativeDescriptionAvailable||plannedContentAvailable;
+  const canPrepareTitle=plannedContentAvailable||directAvailableFor({title:true});
+  const canPrepareDescription=nativeDescriptionAvailable||plannedContentAvailable||directAvailableFor({description:true});
   const canRestoreRevision=canChooseSaved&&canReadProducts&&canChooseContentRoute&&
     conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
     !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory;

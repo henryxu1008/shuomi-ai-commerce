@@ -2,7 +2,7 @@ import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/reac
 import {afterEach, expect, it, vi} from "vitest";
 import {confirmShopifyDraftMedia, previewShopifyDraftMedia, readSupplyPublicationStatus, shopifySupplyRules, supplyInventory} from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
-import {publicationSchema, type ShopifySupplyTarget, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
+import {inventorySchema, publicationSchema, type ShopifySupplyTarget, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {ShopifyDraftEditor, ShopifyDraftResult} from "./shopify-draft";
 import {ShopifyMediaPreviewPanel} from "./shopify-media-preview";
 import {shopifyMediaPreviewSchema} from "@/lib/contracts/shopify-media-preview";
@@ -509,6 +509,60 @@ it.each(["different currency","ambiguous image","manual","wrong order","differen
  fireEvent.submit(input.closest("form")!);
  expect(takeApproval).not.toHaveBeenCalled();
  expect(approveUploaded).not.toHaveBeenCalled();
+ expect(execute).not.toHaveBeenCalled();
+});
+
+function chatGallery(scenario: string) {
+ const url = "https://cdn.example.org/";
+ const adopted = scenario === "adopted" ? {version:"2",applyReceiptId:storeId,title:"Reviewed tray"} : undefined;
+ const source:SupplySourceDetail = {
+  source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+  product:{title:"Tray",variants:[{sku:"A",price:{amount:9.9,currency:"USD"}}]},
+  images:["a","b","c"].map(id=>({id,url:url+id,width:16,height:20,uploaded:true})),
+  adopted,
+ };
+ const inventory = inventorySchema.parse({
+  scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:adopted?.version??"1"},
+  assets:[
+   {id:"a",url:url+"a",role:"gallery",presentation:{group:"carousel",order:3}},
+   {id:"b",url:url+"b",role:"main",presentation:{group:"carousel",order:2}},
+   {id:"c",url:url+(scenario==="originals"?"c":"generated"),role:"gallery",presentation:{
+    group:"carousel",order:scenario==="gap"?4:1,...(scenario==="variant"?{variant_id:"A"}:{})}},
+  ],
+ });
+ vi.mocked(supplyInventory).mockResolvedValue(inventory);
+ vi.mocked(shopifySupplyRules).mockResolvedValue({merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:1}}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ const execute=vi.fn();
+ render(<ShopifyDraftEditor chat scope={mediaScope} source={source} storeId={storeId} storeName="开发店"
+   priorTargetRevision={scenario==="prior"?2:undefined} command={{execute,busy:false}} disabled={false}/>);
+ return execute;
+}
+
+it.each(["originals","adopted"])("keeps the approved cover and ordered gallery on a new Chat target (%s)",async scenario=>{
+ const execute=chatGallery(scenario);
+ await screen.findByRole("checkbox",{name:"选择图片 3"});
+ if(scenario==="adopted"){
+  expect(screen.queryAllByRole("checkbox",{checked:true})).toHaveLength(0);
+  fireEvent.click(await screen.findByRole("button",{name:/使用已采用套图/}));
+  expect(supplyInventory).toHaveBeenCalledWith(mediaScope,expect.objectContaining({effectiveCatalogVersion:"2",applyReceiptId:storeId}),expect.any(AbortSignal));
+ }
+ expect(screen.getByRole("checkbox",{name:"选择图片 2"}).closest("label")).toHaveTextContent("主图");
+ fireEvent.click(screen.getByRole("radio",{name:"图片 2"}));
+ expect(execute).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
+ expect(execute).toHaveBeenCalledExactlyOnceWith("save-target",expect.objectContaining({
+  effectiveVersion:scenario==="adopted"?"2":"1",
+  shopify:expect.objectContaining({imageIds:["b","c","a"],variantImageIds:["c"]}),
+ }));
+});
+
+it.each(["gap","variant","prior"])("does not silently send part of an approved Chat gallery (%s)",async scenario=>{
+ const execute=chatGallery(scenario);
+ const photo=await screen.findByRole("checkbox",{name:"选择图片 1"});
+ expect(screen.queryAllByRole("checkbox",{checked:true})).toHaveLength(0);
+ expect(screen.queryByRole("button",{name:/使用已采用套图/})).toBeNull();
+ fireEvent.click(photo);
+ expect(photo).toBeChecked();
  expect(execute).not.toHaveBeenCalled();
 });
 
