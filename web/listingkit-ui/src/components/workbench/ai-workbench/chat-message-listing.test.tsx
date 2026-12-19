@@ -777,6 +777,110 @@ it("does not unlock draft creation on an inconclusive automatic read",async()=>{
  cleanup();
 });
 
+const tick=async(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
+const pendingDraft={...selection,planId:second,targetId,stages:["draft"],draft:{sourceId,storeId,shopifyAttemptStatus:"claimed"}};
+const readyDraft={...originalResult,planId:second};
+const verifiedDraft={...draft,shopifyStatus:{id:draft.shopify.id,status:"DRAFT",media:["READY"]}};
+
+it.each([7375,8249,23500,59900])("automatically verifies a draft receipt arriving after %i ms without resubmission",async latency=>{
+  vi.useFakeTimers();
+  try{
+    const start=Date.now();
+    fixture.request.mockResolvedValueOnce({...pendingDraft,draft:undefined,draftCanContinue:true})
+      .mockImplementation(async()=>Date.now()-start>=latency ? readyDraft : pendingDraft);
+    fixture.status.mockResolvedValue(verifiedDraft);
+    open(first);
+    await tick(0);
+    fireEvent.click(screen.getByRole("button",{name:"继续保存原草稿"}));
+    await tick(0);
+    // Flush React between reads so the receipt can cancel subsequent checks.
+    for(let ms=0;ms<(latency<10000?12000:70000);ms+=1000)await tick(1000);
+    expect(screen.queryByText("已向 Shopify 核对，商品仍为草稿。")).toBeInTheDocument();
+    expect(fixture.status).toHaveBeenCalledExactlyOnceWith(scope,sourceId,storeId,expect.any(AbortSignal),draftId);
+    const calls=fixture.request.mock.calls.map(([input])=>input);
+    expect(calls.filter(input=>input.method!=="GET")).toEqual([expect.objectContaining({method:"POST",path:path(first)+"/continue-draft"})]);
+    expect(calls.filter(input=>input.method==="GET").every(input=>input.path===path(first))).toBe(true);
+    await tick(120000);
+    expect(fixture.request).toHaveBeenCalledTimes(calls.length);
+  }finally{vi.useRealTimers();}
+});
+
+it("keeps draft checks bounded and offers a manual refresh only as fallback",async()=>{
+  vi.useFakeTimers();
+  try{
+    fixture.request.mockResolvedValue(pendingDraft);
+    open(first);
+    await tick(0);
+    expect(screen.getByText(/正在自动核对 Shopify 草稿/)).toBeVisible();
+    expect(screen.queryByText(/草稿创建结果待确认，请查看最新状态/)).toBeNull();
+    await tick(120000);
+    expect(screen.getByText(/草稿创建结果待确认，请查看最新状态/)).toBeVisible();
+    const attempts=fixture.request.mock.calls.length;
+    expect(attempts).toBeLessThanOrEqual(11);
+    await tick(120000);
+    expect(fixture.request).toHaveBeenCalledTimes(attempts);
+    fixture.request.mockResolvedValue(readyDraft);
+    fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+    await tick(0);
+    expect(screen.getByText("已创建 Shopify 草稿")).toBeVisible();
+    expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
+  }finally{vi.useRealTimers();}
+});
+
+it("resumes a hidden draft without spending its checks or reading after unmount",async()=>{
+  vi.useFakeTimers();
+  const visibility=vi.spyOn(document,"visibilityState","get").mockReturnValue("hidden");
+  try{
+    fixture.request.mockResolvedValue(pendingDraft);
+    const panel=open(first);
+    await tick(0);
+    await tick(90000);
+    expect(fixture.request).toHaveBeenCalledOnce();
+    visibility.mockReturnValue("visible");
+    fireEvent(document,new Event("visibilitychange"));
+    await tick(900);
+    expect(fixture.request).toHaveBeenCalledTimes(2);
+    panel.unmount();
+    await tick(120000);
+    expect(fixture.request).toHaveBeenCalledTimes(2);
+  }finally{visibility.mockRestore();vi.useRealTimers();}
+});
+
+it("does not overlap a slow manual read or spend the draft budget while busy",async()=>{
+  vi.useFakeTimers();
+  try{
+    const pending=Promise.withResolvers<typeof pendingDraft>();
+    fixture.request.mockResolvedValueOnce(pendingDraft).mockReturnValueOnce(pending.promise).mockResolvedValue(readyDraft);
+    open(first);
+    await tick(0);
+    fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+    await tick(70000);
+    expect(fixture.request).toHaveBeenCalledTimes(2);
+    await act(async()=>{pending.resolve(pendingDraft);});
+    await tick(1000);
+    expect(screen.getByText("已创建 Shopify 草稿")).toBeVisible();
+    expect(fixture.request).toHaveBeenCalledTimes(3);
+  }finally{vi.useRealTimers();}
+});
+
+it("keeps checking the original draft after one unavailable read but stops on revocation",async()=>{
+  vi.useFakeTimers();
+  try{
+    const unavailable=Object.assign(new Error(),{code:"DEPENDENCY_UNAVAILABLE"});
+    const denied=Object.assign(new Error(),{code:"PERMISSION_DENIED"});
+    fixture.request.mockResolvedValueOnce(pendingDraft).mockRejectedValueOnce(unavailable).mockRejectedValue(denied);
+    open(first);
+    await tick(0);
+    await tick(800);
+    await tick(2000);
+    expect(screen.getByRole("alert")).toHaveTextContent("当前账号无权进行这项操作");
+    await tick(120000);
+    expect(fixture.request).toHaveBeenCalledTimes(3);
+    expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
+    expect(fixture.status).not.toHaveBeenCalled();
+  }finally{vi.useRealTimers();}
+});
+
 it("stops checking after three reads, retaining a manual check and never replaying",async()=>{
  vi.useFakeTimers();
  try{

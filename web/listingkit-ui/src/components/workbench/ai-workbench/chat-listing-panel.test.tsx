@@ -41,8 +41,18 @@ vi.mock("@/lib/api/ai-workbench",()=>({requestAIWorkbench:(input:{route:string})
   }})}));
 vi.mock("../listing/use-listing-command",()=>({useListingCommand:(_:unknown,done:typeof fixture.afterTransfer)=>{fixture.afterTransfer=done;return {ready:true,pending:fixture.pending,execute:fixture.operation}}}));
 vi.mock("../listing/command-feedback",()=>({ListingCommandFeedback:()=>null}));
-vi.mock("../listing/upload-plan-panel",()=>({UploadPlanPanel:({onOperation}:{onOperation:(id:string)=>void})=>
-  <button onClick={()=>onOperation(fixture.taskId)}>查看原操作</button>}));
+vi.mock("../listing/upload-plan-panel",()=>({UploadPlanPanel:({onOperation,onDraftConfirm,planId}:{
+  onOperation:(id:string)=>void;onDraftConfirm?:(view:unknown)=>void;planId:string;
+})=><>
+  <button onClick={()=>onOperation(fixture.taskId)}>查看原操作</button>
+  <button onClick={()=>{
+    const hash="a".repeat(64);
+    onDraftConfirm?.({plan:{id:planId,input:{storeId:fixture.storeId,preparationId:fixture.preparationId}},hash,
+      items:[{item:{sourceId:fixture.sourceId},facts:{target:{recordId:fixture.reviewId}}}]});
+    fixture.afterTransfer({planId,operationIds:[fixture.taskId],replayed:false},
+      {route:"continue-upload-plan",command:{planId,previewHash:hash,expectedRevision:1}});
+  }}>确认创建草稿</button>
+</>}));
 vi.mock("../listing/shopify-draft",()=>({
   ShopifyDraftEditor:({appliedProposal,imagesAvailable}:{appliedProposal?:{proposal_id:string};imagesAvailable?:boolean})=><div>{imagesAvailable&&<button>图片任务</button>}{appliedProposal?"采用过的标题":"原商品资料"}</div>,
   ShopifyDraftResult:()=><div>原草稿</div>,
@@ -235,7 +245,7 @@ it("keeps a draft with an unknown outcome read only even without a local plan",a
   remember();
   fixture.readDraft.mockResolvedValue({sourceId,storeId,shopifyAttemptStatus:"outcome_unknown"});
   open();
-  await screen.findByText(/草稿创建结果待确认/);
+  await screen.findByText(/正在自动核对 Shopify 结果/);
   expect(screen.queryByRole("button",{name:"核对 Shopify 草稿资料"})).toBeNull();
   expect(screen.getByRole("button",{name:"查看草稿状态"})).toBeEnabled();
   expect(fixture.operation).not.toHaveBeenCalled();
@@ -339,6 +349,63 @@ it("clears product details and the admin link after read access is denied",async
   expect(screen.queryByRole("link",{name:"查看 Shopify 后台"})).toBeNull();
   expect(screen.queryByText("Thermos")).toBeNull();
   expect(screen.queryByText(/Shopify 商品编号/)).toBeNull();
+});
+
+it("waits for a submitted draft before checking an initially empty publication",async()=>{
+  vi.useFakeTimers();
+  try{
+    fixture.listingReference.mockResolvedValue({reference:{...retained,planId:fixture.taskId},revision:1});
+    fixture.lookup.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+    fixture.readDraftStatus.mockResolvedValueOnce({sourceId,storeId,shopifyAttemptStatus:"not_started"})
+      .mockResolvedValue({sourceId,storeId,shopifyAttemptStatus:"claimed"});
+    const advance=async(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
+    open();
+    await advance(0);
+    await advance(10000);
+    expect(fixture.readDraftStatus).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button",{name:"确认创建草稿"}));
+    await advance(0);
+    await advance(8200);
+    expect(fixture.readDraftStatus).toHaveBeenCalled();
+    expect(screen.queryByRole("button",{name:"确认创建草稿"})).toBeNull();
+    fixture.readDraftStatus.mockResolvedValue({sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify:{id:"gid://shopify/Product/55"}});
+    await advance(4000);
+    expect(screen.getByText("已创建 Shopify 草稿")).toBeVisible();
+    const checks=fixture.readDraftStatus.mock.calls.length;
+    await advance(90000);
+    expect(fixture.readDraftStatus).toHaveBeenCalledTimes(checks);
+    expect(fixture.operation).not.toHaveBeenCalled();
+    expect(fixture.confirm).not.toHaveBeenCalled();
+  }finally{vi.useRealTimers();}
+});
+
+it.each(["early","late","initial","other target"])("only follows the confirmed target despite a competing publication read (%s)",async order=>{
+  vi.useFakeTimers();
+  try{
+    const shopify={id:"gid://shopify/Product/55"};
+    const original={sourceId,storeId,receiptId,recordId:fixture.reviewId,shopify};
+    const verified={...original,shopifyStatus:{...shopify,status:"DRAFT",media:["READY"]}};
+    fixture.listingReference.mockResolvedValue({reference:{...retained,planId:fixture.taskId},revision:1});
+    fixture.lookup.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+    fixture.readDraftStatus.mockResolvedValue(order==="other target"?{...verified,recordId:fixture.taskId}:verified);
+    const late=Promise.withResolvers<typeof original>();
+    if(order==="initial")fixture.readDraft.mockResolvedValueOnce(late.promise);
+    open();
+    await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+    expect(fixture.readDraft).toHaveBeenCalledOnce();
+    fixture.readDraft.mockResolvedValue(order==="early"?original:late.promise);
+    fireEvent.click(screen.getByRole("button",{name:"确认创建草稿"}));
+    await act(async()=>{await vi.advanceTimersByTimeAsync(0);});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(1000);});
+    await act(async()=>{late.resolve(original);});
+    await act(async()=>{await vi.advanceTimersByTimeAsync(70000);});
+    expect(fixture.readDraftStatus).toHaveBeenCalledOnce();
+    if(order==="other target"){
+      expect(screen.getByRole("alert")).toBeVisible();
+      expect(screen.queryByText("已创建 Shopify 草稿")).toBeNull();
+    }else expect(screen.getByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible();
+    expect(fixture.confirm).not.toHaveBeenCalled();
+  }finally{vi.useRealTimers();}
 });
 
 it("reads an unresolved draft automatically without starting an operation",async()=>{
