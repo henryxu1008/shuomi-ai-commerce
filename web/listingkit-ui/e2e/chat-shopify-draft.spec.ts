@@ -27,17 +27,12 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  // Inspect only completed responses, and finish reading each body before reload.
  page.on("requestfinished",async req=>{
    const path=new URL(req.url()).pathname;
-   if(path!=="/api/workbench/collections/media"&&!path.startsWith(chatPath+"/listing/messages/"))return;
+   if(!path.startsWith(chatPath+"/listing/messages/")||req.method()!=="GET")return;
    const response=await req.response();
    if(!response?.ok())return;
-   if(path==="/api/workbench/collections/media" && req.method()==="POST"){
-     photos.set((await response.json()).url,req.postDataBuffer()!);
-   }
-   if(path.startsWith(chatPath+"/listing/messages/")&&req.method()==="GET"){
-     listingReads.push(response.json().then(result=>{
-       if(result.draft?.receiptId)receipts.set(path,result.draft.receiptId);
-     }));
-   }
+   listingReads.push(response.json().then(result=>{
+     if(result.draft?.receiptId)receipts.set(path,result.draft.receiptId);
+   }));
  });
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),p=url.pathname;
@@ -48,6 +43,13 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
     return image?route.fulfill({contentType:"image/png",body:image}):route.abort();
   }
   if(!p.startsWith("/api/"))return route.continue();
+  // Match the bytes to the actual upload receipt before the page can use its
+  // thumbnail. A detached requestfinished listener can lag behind the UI.
+  if(p==="/api/workbench/collections/media" && req.method()==="POST"){
+    const response=await route.fetch({maxRetries:0,maxRedirects:0});
+    if(response.ok())photos.set((await response.json()).url,req.postDataBuffer()!);
+    return route.fulfill({response});
+  }
   const json=(data:unknown,status=200)=>route.fulfill({status,json:data});
   if(p==="/api/workbench/context")return json({
     user:{id:"admin"},homeOrganizationId:"B",effectiveOrganizationId:"B",effectiveMemberId:"member-B-admin",selectionRequired:false,
@@ -87,7 +89,7 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await expect(btn("发送并整理商品")).toBeEnabled();
  await btn("发送并整理商品").click();
  await expect(btn("确认采用")).toBeVisible({timeout:9000});
- await expect.poll(()=>photos.size).toBe(3);
+ expect(photos.size).toBe(3);
  expect([...photos.values()]).toEqual(expect.arrayContaining(files.slice(0,3).map(file=>file.buffer)));
  const sku=continuous?"SM-"+card.slice(0,8).toUpperCase()+"-1":"TRAY-01";
  let selectedPhoto:string|null=null;
