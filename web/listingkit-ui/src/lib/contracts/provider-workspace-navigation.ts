@@ -8,6 +8,8 @@ export type ProviderWorkspaceLocation =
 
 const registered=/^uc-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+export function selectedProviderChannel(value: unknown){return typeof value==="string"&&registered.test(value)?value:undefined;}
+
 export function providerWorkspaceLocationFromQuery(query:Record<string,string|string[]|undefined>):ProviderWorkspaceLocation{
  if(query.section!=="providers")return {step:"list"};
  if(query.providerStep===undefined&&query.providerChannel===undefined)return {step:"list"};

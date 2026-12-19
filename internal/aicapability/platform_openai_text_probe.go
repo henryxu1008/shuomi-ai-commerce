@@ -10,6 +10,10 @@ import (
 // point debit or any of the existing Bailian verification modes.
 const (
 	OpenAITextProbeVersion                = "openai-platform-responses-text-v1"
+	OpenAIFixedMiniDiagnosticPurpose      = "fixed-mini-text"
+	OpenAIFixedMiniDiagnosticVersion      = "openai-platform-fixed-mini-chat-completions-v1"
+	OpenAIFixedMiniResponsesVersion       = "openai-platform-fixed-mini-responses-v2"
+	OpenAIFixedMiniDiagnosticModel        = SingleImageMiniModel
 	OpenAITextProbeAccount                = "openai-platform-text-probe-conservative-payer-v1"
 	OpenAITextProbeMaximumInput           = 128
 	OpenAITextProbeMaximumOutput          = 32
@@ -50,15 +54,57 @@ func (p OpenAITextProbePrice) Cost(input, output int64) (int64, bool) {
 	return (input*p.InputUSDMicros + output*p.OutputUSDMicros + 999_999) / 1_000_000, true
 }
 
+type OpenAIFixedMiniReceipt struct {
+	RequestKey           string    `json:"requestKey"`
+	Project              string    `json:"project"`
+	RegistrationRevision int64     `json:"registrationRevision"`
+	OfferID              string    `json:"offerId"`
+	Expires              time.Time `json:"expires"`
+}
+
+func ValidOpenAIFixedMiniRequestKey(v string) bool {
+	// Preserve the original receipt format: lowercase canonical UUID with
+	// version 4, without changing the accepted variant nibble.
+	if len(v) != 36 || v[14] != '4' {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return false
+			}
+		}
+	}
+	return true
+}
+func OpenAIFixedMiniInvocationID(connection string) string {
+	return ScopedCommandID("oaip-", OpenAIFixedMiniDiagnosticVersion, connection, OpenAIFixedMiniDiagnosticModel, "one")
+}
+
+// OpenAIFixedMiniReference retains the historical reference identity even when
+// the protocol changes, so an original-key receipt is never a new attempt.
+func OpenAIFixedMiniReference(connection, credentialReference, endpointDigest, modelRevision string) string {
+	return ScopedCommandID("oaip-ref-", OpenAIFixedMiniDiagnosticVersion, connection, credentialReference, endpointDigest+":"+modelRevision)
+}
+
 type OpenAITextProbeEvidence struct {
-	GrantVersion       string               `json:"grantVersion"`
-	GrantFingerprint   string               `json:"grantFingerprint"`
-	CredentialRevision int64                `json:"credentialRevision"`
-	ModelRevision      string               `json:"modelRevision"`
-	BoundsProofVersion string               `json:"boundsProofVersion"`
-	WireSHA            string               `json:"wireSha"`
-	Price              OpenAITextProbePrice `json:"price"`
-	WorstCaseUSDMicros int64                `json:"worstCaseUsdMicros"`
+	Mini               *OpenAIFixedMiniReceipt `json:"mini,omitempty"`
+	Purpose            string                  `json:"purpose,omitempty"`
+	PriceHead          string                  `json:"priceHead,omitempty"`
+	GrantVersion       string                  `json:"grantVersion"`
+	GrantFingerprint   string                  `json:"grantFingerprint"`
+	CredentialRevision int64                   `json:"credentialRevision"`
+	ModelRevision      string                  `json:"modelRevision"`
+	BoundsProofVersion string                  `json:"boundsProofVersion"`
+	WireSHA            string                  `json:"wireSha"`
+	Price              OpenAITextProbePrice    `json:"price"`
+	WorstCaseUSDMicros int64                   `json:"worstCaseUsdMicros"`
 }
 
 func OpenAITextProbeReference(connection, credentialReference, endpointDigest, model, modelRevision string) string {
@@ -70,8 +116,14 @@ func OpenAITextProbeInvocationID(reference string) string {
 	return ScopedCommandID("oaip-", OpenAITextProbeVersion, reference, "one", "standard-responses")
 }
 
+// MiniProbeReview is server-owned, never populated from configuration. A paid
+// fixed Mini attempt requires independently reviewed framing AND tariff.
+type MiniProbeReview func(wireSHA, proof string, input, output int64) (OpenAITextProbePrice, bool)
+
 type OpenAITextProbeBudgetPolicy struct {
-	Bounds           OpenAITextProbeBounds `json:"-"`
+	MiniWireApproved func(connection, version string, evidence OpenAITextProbeEvidence, input, output int64) bool `json:"-"`
+	MiniReview       MiniProbeReview                                                                              `json:"-"`
+	Bounds           OpenAITextProbeBounds                                                                        `json:"-"`
 	GrantVersion     string
 	GrantFingerprint string
 	ValidFrom        time.Time

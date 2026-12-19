@@ -25,8 +25,31 @@ func validOpenAITextProbeIdentity(f aicapability.InvocationRecord) bool {
 	q := p.OpenAI
 	endpoint := sha256.Sum256([]byte(credential.OfficialOpenAIBaseURL))
 	want := aicapability.OpenAITextProbeReference(p.ConnectionID, f.CredentialReference, p.EndpointSHA, f.ModelID, q.ModelRevision)
+	version, invocation := aicapability.OpenAITextProbeVersion, aicapability.OpenAITextProbeInvocationID(want)
+	switch q.Purpose {
+	case "":
+		if q.PriceHead != "" || q.Mini != nil {
+			return false
+		}
+	case aicapability.OpenAIFixedMiniDiagnosticPurpose:
+		version = f.PromptVersion
+		if version != aicapability.OpenAIFixedMiniDiagnosticVersion && version != aicapability.OpenAIFixedMiniResponsesVersion {
+			return false
+		}
+		want = aicapability.OpenAIFixedMiniReference(p.ConnectionID, f.CredentialReference, p.EndpointSHA, q.ModelRevision)
+		invocation = aicapability.OpenAIFixedMiniInvocationID(p.ConnectionID)
+		if q.Mini == nil || !aicapability.ValidOpenAIFixedMiniRequestKey(q.Mini.RequestKey) || !routeconfig.ValidFact(q.Mini.Project, 128) ||
+			q.Mini.RegistrationRevision <= 0 || !aicapability.IsScopedCommandID("oaip-offer-", q.Mini.OfferID) ||
+			!f.StartedAt.Before(q.Mini.Expires) || q.Mini.Expires.After(q.Price.ValidUntil) || !routeconfig.ValidFact(q.PriceHead, 128) ||
+			q.PriceHead == routeconfig.NoRevision || f.ModelID != aicapability.OpenAIFixedMiniDiagnosticModel ||
+			f.MaximumPromptTokens != aicapability.OpenAITextProbeMaximumInput || f.MaximumCompletionTokens != aicapability.OpenAITextProbeMaximumOutput {
+			return false
+		}
+	default:
+		return false
+	}
 	cost, costOK := q.Price.Cost(f.MaximumPromptTokens, f.MaximumCompletionTokens)
-	return p.Reference == want && f.InvocationID == aicapability.OpenAITextProbeInvocationID(want) &&
+	return p.Reference == want && f.InvocationID == invocation &&
 		p.ClaimRevision == q.GrantVersion && p.Account == aicapability.OpenAITextProbeAccount && p.EndpointSHA == hex.EncodeToString(endpoint[:]) &&
 		p.SchemaSHA == "" && p.PriceID == q.Price.Reference && q.Price.Model == f.ModelID &&
 		q.WireSHA == f.InputHash && safeVerificationDigest(q.WireSHA) && credential.IsRegisteredConnection(p.ConnectionID) &&
@@ -36,7 +59,7 @@ func validOpenAITextProbeIdentity(f aicapability.InvocationRecord) bool {
 		f.MaximumPromptTokens > 0 && f.MaximumCompletionTokens >= 16 && aicapability.ValidRegisteredPlatformTextModel(f.ModelID) &&
 		f.Operation == aicapability.OperationPlatformModelVerification && f.Capability == aicapability.CapabilityPlatformModelVerification &&
 		f.BillingMode == aicapability.ModelPlatformVerification && f.ProviderID == "openai" && f.Currency == "USD" &&
-		f.PromptVersion == aicapability.OpenAITextProbeVersion && f.ConfigurationVersion == q.ModelRevision &&
+		f.PromptVersion == version && f.ConfigurationVersion == q.ModelRevision &&
 		f.PolicyVersion == q.GrantVersion && f.Attempt == 1 && f.FallbackIndex == 0 &&
 		f.TenantID != credential.PlatformOwner && routeconfig.ValidFact(f.TenantID, 128) &&
 		routeconfig.ValidFact(f.UserID, 128) && routeconfig.ValidFact(f.MemberID, 128) &&
@@ -97,6 +120,7 @@ func validateOpenAITextProbeUsage(f aicapability.InvocationRecord) error {
 
 var ErrOpenAITextProbeBudget = errors.New("platform OpenAI test budget unavailable")
 var ErrOpenAITextProbePending = errors.New("platform OpenAI test cost awaits confirmation")
+var ErrOpenAIFixedMiniRequestKey = errors.New("fixed Mini request key already used")
 
 // FindOpenAITextProbe is called only after the live platform-maintainer
 // authorization and exact current registered target have been resolved. The
@@ -166,6 +190,18 @@ func (r *GormInvocationRecorder) ClaimOpenAITextProbe(ctx context.Context, fact 
 		if err != nil || billing != platformVerificationBillingModeCheck {
 			return aicapability.ErrSharedPlatformSendStopped
 		}
+		if evidence := fact.PlatformVerification.OpenAI; evidence.Mini != nil {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "channel-current:"+credential.PlatformOwner+":"+fact.PlatformVerification.ConnectionID).Error; err != nil {
+				return err
+			}
+			// Keep the currently authorized tariff publication fixed through the
+			// payer claim. Never hold any database lock over the provider call.
+			var currentPrice string
+			err := tx.Raw("SELECT revision_id FROM public.ai_route_config_current WHERE organization_id=? AND capability=? FOR SHARE", routeconfig.PlatformPricesOrganization, routeconfig.PlatformPricesCapability).Scan(&currentPrice).Error
+			if err != nil || currentPrice != evidence.PriceHead {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
+		}
 		var now time.Time
 		if err = tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
 			return err
@@ -183,10 +219,36 @@ func (r *GormInvocationRecorder) ClaimOpenAITextProbe(ctx context.Context, fact 
 			return err
 		}
 		evidence := fact.PlatformVerification.OpenAI
-		rate, proven := policy.Bounds.ReviewedRate(fact.ModelID, evidence.Price.ServiceTier, fact.InputHash, evidence.BoundsProofVersion,
-			fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
-		if !proven || !evidence.Price.MatchesReviewed(rate) || policy.ValidFrom.Before(evidence.Price.ValidFrom) || policy.ValidUntil.After(evidence.Price.ValidUntil) {
-			return aicapability.ErrSharedPlatformSendStopped
+		if evidence.Purpose == aicapability.OpenAIFixedMiniDiagnosticPurpose {
+			// The same payer transaction arbitrates both the stable business slot and
+			// original-key reuse, even across two same-named connections or grant epochs.
+			var existingKey bool
+			err = tx.Raw(`SELECT EXISTS(SELECT 1 FROM ai_invocations
+      WHERE shared_dispatch_account=? AND prompt_version IN (?,?)
+      AND (official_tariff_json::jsonb #>> '{probe,openAI,mini,requestKey}')=?)`,
+				aicapability.OpenAITextProbeAccount, aicapability.OpenAIFixedMiniDiagnosticVersion, aicapability.OpenAIFixedMiniResponsesVersion, evidence.Mini.RequestKey).Scan(&existingKey).Error
+			if err != nil {
+				return err
+			}
+			if existingKey {
+				return ErrOpenAIFixedMiniRequestKey
+			}
+			if policy.MiniReview == nil || policy.MiniWireApproved == nil ||
+				!policy.MiniWireApproved(fact.PlatformVerification.ConnectionID, fact.PromptVersion, *evidence, fact.MaximumPromptTokens, fact.MaximumCompletionTokens) {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
+			rate, ok := policy.MiniReview(fact.InputHash, evidence.BoundsProofVersion, fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+			if !ok || !evidence.Price.MatchesReviewed(rate) || policy.ValidFrom.Before(evidence.Price.ValidFrom) || policy.ValidUntil.After(evidence.Price.ValidUntil) ||
+				evidence.Mini.Expires.After(rate.ValidUntil) || evidence.Mini.Expires.After(policy.ValidUntil) || !now.Before(evidence.Mini.Expires) {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
+		}
+		if evidence.Mini == nil {
+			rate, proven := policy.Bounds.ReviewedRate(fact.ModelID, evidence.Price.ServiceTier, fact.InputHash, evidence.BoundsProofVersion,
+				fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+			if !proven || !evidence.Price.MatchesReviewed(rate) || policy.ValidFrom.Before(evidence.Price.ValidFrom) || policy.ValidUntil.After(evidence.Price.ValidUntil) {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
 		}
 		if !policy.Active(now) || !evidence.Price.Active(now) {
 			return ErrOpenAITextProbeBudget

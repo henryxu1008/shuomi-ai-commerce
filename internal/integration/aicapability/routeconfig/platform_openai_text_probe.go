@@ -121,10 +121,12 @@ type PlatformOpenAITextProbe struct {
 type PlatformOpenAITextProbeOperator struct{ Organization, Project, Actor, Member string }
 
 type PlatformOpenAITextProbeOffer struct {
-	ID                 string `json:"id"`
-	ModelVersion       string `json:"modelVersion"`
-	CredentialRevision int64  `json:"credentialRevision,string"`
-	WorstCaseUSDMicros int64  `json:"worstCaseUsdMicros"`
+	QuoteToken         string     `json:"quoteToken,omitempty"`
+	QuoteExpires       *time.Time `json:"quoteExpires,omitempty"`
+	ID                 string     `json:"id"`
+	ModelVersion       string     `json:"modelVersion"`
+	CredentialRevision int64      `json:"credentialRevision,string"`
+	WorstCaseUSDMicros int64      `json:"worstCaseUsdMicros"`
 }
 
 type PlatformOpenAITextProbeInput struct {
@@ -135,6 +137,7 @@ type PlatformOpenAITextProbeInput struct {
 }
 
 type PlatformOpenAITextProbeView struct {
+	MiniProtocol       string                        `json:"miniProtocol,omitempty"`
 	ConnectionID       string                        `json:"connectionId"`
 	Model              string                        `json:"model"`
 	ModelVersion       string                        `json:"modelVersion"`
@@ -245,6 +248,10 @@ func (p *PlatformOpenAITextProbe) result(ctx context.Context, org string, t open
 		meta.OpenAI.ModelRevision != t.model.Version || f.ModelID != t.model.Model {
 		return view, false, d.ErrUnavailable
 	}
+	return renderOpenAITextProbeFact(view, f)
+}
+
+func renderOpenAITextProbeFact(view PlatformOpenAITextProbeView, f aicapability.InvocationRecord) (PlatformOpenAITextProbeView, bool, error) {
 	if !f.FinishedAt.IsZero() {
 		at := f.FinishedAt
 		view.CheckedAt = &at
@@ -395,6 +402,22 @@ func (s *PlatformChannels) VerifyOpenAITextProbe(ctx context.Context, op Platfor
 			observation = governed.SendOpenAITextProbe(ctx, w, fact.InvocationID, secret.APIKey, quoteExpires, sameTarget, p.Transport)
 		}
 	}
+	recordOpenAITextProbeObservation(ctx, p.Ledger, fact, c, observation)
+	// Only the reread stored result is authoritative, including an ACK lost
+	// after a committed terminal; no in-memory result becomes verification.
+	v, found, readErr := p.result(ctx, op.Organization, t)
+	if _, identityErr := s.currentOpenAIProbeTarget(ctx, op, t, authorize); identityErr != nil {
+		return out, identityErr
+	}
+	if found && readErr == nil {
+		return v, nil
+	}
+	out.Status = "unknown"
+	return out, nil
+}
+
+func recordOpenAITextProbeObservation(ctx context.Context, ledger openAITextProbeLedger, fact aicapability.InvocationRecord,
+	c PlatformOpenAITextProbeTarget, observation governed.OpenAITextProbeObservation) {
 	// An authorized send belongs to the original payer even if the browser
 	// disconnected or the viewer's membership changed during the response.
 	fact.PlatformVerification.Sent = observation.Sent
@@ -422,19 +445,8 @@ func (s *PlatformChannels) VerifyOpenAITextProbe(ctx context.Context, op Platfor
 		}
 	}
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	_ = p.Ledger.RecordInvocation(finish, fact)
+	_ = ledger.RecordInvocation(finish, fact)
 	cancel()
-	// Only the reread stored result is authoritative, including an ACK lost
-	// after a committed terminal; no in-memory result becomes verification.
-	v, found, readErr := p.result(ctx, op.Organization, t)
-	if _, identityErr := s.currentOpenAIProbeTarget(ctx, op, t, authorize); identityErr != nil {
-		return out, identityErr
-	}
-	if found && readErr == nil {
-		return v, nil
-	}
-	out.Status = "unknown"
-	return out, nil
 }
 
 func (s *PlatformChannels) verifiedOpenAITextProbe(ctx context.Context, org, connection, model string) bool {

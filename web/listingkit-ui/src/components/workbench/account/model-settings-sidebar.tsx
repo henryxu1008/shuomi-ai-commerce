@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import {useSearchParams} from "next/navigation";
-import {ArrowLeft,Boxes,Building2,Clock3,Globe,ImageIcon,LayoutGrid,Link2,MessageSquareText,Server,SlidersHorizontal,Tag} from "lucide-react";
-import {modelServicesPath,platformModelServicesPath,platformModelPricesPath,platformMultimodalModelsPath,platformProductImagesPath,platformSearchServicesPath,readPlatformModelSection} from "@/lib/contracts/model-services-navigation";
+import {ArrowLeft,Boxes,Building2,Clock3,Globe,ImageIcon,LayoutGrid,Link2,MessageSquareText,Server,SlidersHorizontal} from "lucide-react";
+import {modelServicesPath,platformModelServicesPath,platformServiceTypeFromSearch,platformWorkspaceType,readPlatformModelSection,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
 import styles from "./model-route-pricing.module.css";
 
 export function ModelSettingsSidebar({platform,permissions,onNavigate,label}:{platform:boolean;permissions:string[];onNavigate?:()=>void;label:string}) {
@@ -14,14 +14,11 @@ export function ModelSettingsSidebar({platform,permissions,onNavigate,label}:{pl
  const configure=permissions.includes("workbench.agent.configure");
  const manageModels=permissions.includes("workbench.ai.channels.manage");
  const manage=permissions.includes("workbench.ai.credentials.manage")||permissions.includes("workbench.ai.channels.manage");
+ const service=platformWorkspaceType(platformSection,platformServiceTypeFromSearch(search));
  const groups=platform?[
   {label:"平台设置",items:[
-   {id:"overview",label:"服务总览",href:platformModelServicesPath,Icon:Server},
-   {id:"providers",label:"提供方模型",href:platformModelServicesPath+"?section=providers",Icon:Boxes},
-   {id:"prices",label:"参考价格与汇率",href:platformModelPricesPath,Icon:Tag},
-   {id:"multimodal",label:"看图分析",href:platformMultimodalModelsPath,Icon:ImageIcon},
-   {id:"images",label:"生图与图片编辑",href:platformProductImagesPath,Icon:ImageIcon},
-   {id:"search",label:"联网搜索",href:platformSearchServicesPath,Icon:Globe},
+   {id:"overview",label:"平台模型与服务",href:withPlatformServiceType(platformModelServicesPath,service),Icon:Server},
+   {id:"providers",label:"提供方模型",href:withPlatformServiceType(platformModelServicesPath+"?section=providers",service),Icon:Boxes},
   ]},
  ]:[
   {label:"模型与服务",items:[
@@ -38,7 +35,7 @@ export function ModelSettingsSidebar({platform,permissions,onNavigate,label}:{pl
   ]:[]},
   ...(permissions.includes("listingkit.platform_admin")?[{label:"管理",items:[{id:"platform",label:"平台模型与服务",href:platformModelServicesPath,Icon:Building2}]}]:[]),
  ];
- const selected=platform?platformSection:enterpriseView;
+ const selected=platform?(platformSection==="providers"?"providers":"overview"):enterpriseView;
  return <nav className={styles.modelNavigation} aria-label={label}>
   <Link href={platform?modelServicesPath:"/workbench/account/organization"} prefetch={false} onClick={onNavigate}><ArrowLeft size={17} aria-hidden="true"/><span>{platform?"返回企业视角":"返回企业空间"}</span></Link>
   {groups.filter(group=>group.items.length).map(group=><div key={group.label}>

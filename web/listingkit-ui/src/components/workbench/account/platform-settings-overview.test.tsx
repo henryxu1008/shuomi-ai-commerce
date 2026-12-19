@@ -1,7 +1,8 @@
 import {beforeEach,describe,expect,it,vi} from "vitest";
 import {act,render,screen,within,waitFor} from "@testing-library/react";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
-import {PlatformSettingsOverview,platformImageOverviewState} from "./platform-settings-overview";
+import {PlatformServiceOverview,PlatformServiceTabs} from "./platform-service-types";
+import {platformImageOverviewState} from "./platform-settings-overview";
 import {ModelSettingsSidebar} from "./model-settings-sidebar";
 import {ModelRouteError} from "@/lib/api/model-route-pricing";
 import {type z} from "zod";
@@ -28,91 +29,89 @@ const fx:PriceInput["fx"]=[{currency:"USD",rateDate:"2026-12-16",cnyMicrosPerCur
 const base="/workbench/account/organization/platform-models";
 beforeEach(()=>{vi.resetAllMocks();state.query=""});
 describe("one platform settings",()=>{
- it("keeps one navigation group, canonical link and directly reachable service areas",()=>{
-  state.query="setup=product-images";
+ it("keeps only the two platform links and returns from an editor to its service",()=>{
+  state.query="setup=product-images&serviceType=editing";
   render(<ModelSettingsSidebar platform label="平台设置导航" permissions={["listingkit.platform_admin"]}/>);
   const nav=within(screen.getByRole("navigation",{name:"平台设置导航"}));
-  expect(nav.getAllByText("平台设置")).toHaveLength(1);
-  expect(nav.queryByText("平台管理")).not.toBeInTheDocument();
-  expect(nav.getByRole("link",{name:"服务总览"})).toHaveAttribute("href",base);
-  expect(nav.getByRole("link",{name:"生图与图片编辑"})).toHaveAttribute("aria-current","page");
-  expect(nav.getByRole("link",{name:"提供方模型"})).toHaveAttribute("href",base+"?section=providers");
-  expect(nav.getByRole("link",{name:"返回企业视角"})).toHaveAttribute("href","/workbench/account/organization/model-route-pricing");
+  expect(nav.getAllByText("平台设置",{exact:true})).toHaveLength(1);
+  expect(nav.queryByText("平台管理",{exact:true})).not.toBeInTheDocument();
+  expect(nav.queryByText("服务设置")).not.toBeInTheDocument();
+  expect(nav.getByRole("link",{name:"平台模型与服务"})).toHaveAttribute("href",base+"?serviceType=editing");
+  expect(nav.getByRole("link",{name:"平台模型与服务"})).toHaveAttribute("aria-current","page");
+  expect(nav.getByRole("link",{name:"提供方模型"})).toHaveAttribute("href",base+"?section=providers&serviceType=editing");
+  expect(nav.getAllByRole("link")).toHaveLength(3);
  });
- it("selects the overview for the retired area and exposes no duplicate approval navigation",()=>{
-  state.query="section=chat-features";
-  render(<ModelSettingsSidebar platform label="平台设置导航" permissions={["listingkit.platform_admin"]}/>);
-  const nav=within(screen.getByRole("navigation",{name:"平台设置导航"}));
-  expect(nav.getByRole("link",{name:"服务总览"})).toHaveAttribute("aria-current","page");
-  expect(nav.queryByRole("link",{name:"Chat 专项能力开通"})).not.toBeInTheDocument();
-  expect(nav.getByRole("link",{name:"提供方模型"})).toBeVisible();
+ it("provides five individually addressable service types without starting reads or writes",()=>{
+  render(<PlatformServiceTabs kind="editing"/>);
+  const nav=within(screen.getByRole("navigation",{name:"平台服务类型"}));
+  expect(nav.getByRole("link",{name:"文本模型"})).toHaveAttribute("href",base);
+  expect(nav.getByRole("link",{name:"看图理解"})).toHaveAttribute("href",base+"?serviceType=vision");
+  expect(nav.getByRole("link",{name:"图片生成"})).toHaveAttribute("href",base+"?serviceType=generation");
+  expect(nav.getByRole("link",{name:"图片编辑"})).toHaveAttribute("aria-current","page");
+  expect(nav.getByRole("link",{name:"联网搜索"})).toHaveAttribute("href",base+"?serviceType=search");
+  expect(state.request).not.toHaveBeenCalled();
  });
- it("only calls read APIs and distinguishes connected missing prices, unavailable, and search not enabled",async()=>{
-  state.request.mockImplementation((_scope,path)=>{
-   if(path==="/platform-channels")return Promise.resolve({organizationId:scope.organizationId,channels:[row]});
-   if(path==="/platform-prices")return Promise.resolve({revision:null});
-   if(path.startsWith("/platform-product-image"))return Promise.resolve({organizationId:scope.organizationId,result:{enabled:false}});
-   if(path.startsWith("/search/"))return Promise.reject(new ModelRouteError("SEARCH_NOT_ENABLED",503));
-   return Promise.reject(new ModelRouteError("FORBIDDEN",403));
-  });
+ function mountService(kind: "vision"|"generation"|"editing"|"search", q=new QueryClient(), member="operator-member"){
+  return render(<QueryClientProvider client={q}><PlatformServiceOverview scope={scope} kind={kind} member={member} disabled={false}/></QueryClientProvider>);
+ }
+ const from="2020-01-01T00:00:00Z",until="2035-01-01T00:00:00Z";
+ const imagePrice:PriceInput["prices"][number]={...price,model:"gpt-image-2.5-flare-2026-09-08",serviceType:"image-sync",
+  usageVersion:"reference-images-totals-v1",effectiveFrom:from,effectiveUntil:until,
+  image:{width:1024,height:1024,quality:"auto",referenceEstimate:{inputTokens:100,outputTokens:100,operationScope:"product-image-effects-v1",
+   size:"1024x1024",quality:"auto",allowAutoSize:true,maximumPromptBytes:100,maximumReferenceImages:1,maximumReferenceBytes:100,maximumReferencePixels:100}}};
+ const defaults={enabled:true,connectionId:row.connection.connectionId,priceId:imagePrice.id,deadlineSeconds:30};
+ function readImage(_scope:unknown,path:string,options?:RequestInit){
+  expect(options?.method).toBeUndefined();
+  if(path==="/platform-channels")return Promise.resolve({organizationId:scope.organizationId,channels:[row]});
+  if(path==="/platform-prices")return Promise.resolve({revision:{payload:{platformPrices:{prices:[imagePrice],fx:[{...fx[0],effectiveFrom:from,effectiveUntil:until}]}}}});
+  if(path==="/platform-product-image-grsai")return Promise.reject(new ModelRouteError("FORBIDDEN",403));
+  return Promise.resolve({organizationId:scope.organizationId,result:path==="/platform-product-image-default"?defaults:{enabled:false}});
+ }
+ it("shows confirmed generation and an unknown secondary account without lending readiness to editing",async()=>{
+  state.request.mockImplementation(readImage);
+  const generation=mountService("generation");
+  const detail=within(screen.getByRole("article",{name:"图片生成详情"}));
+  expect(await detail.findByText("已发布配置")).toBeVisible();
+  expect(await screen.findByText("部分已发布配置；其余渠道待确认。")).toBeVisible();
+  const destination=base+"?setup=product-images&providerChannel="+row.connection.connectionId;
+  expect(detail.getByRole("link",{name:"查看使用条件"})).toHaveAttribute("href",destination+"&serviceType=generation");
+  expect(detail.getByRole("link",{name:"查看所用连接"})).toHaveAttribute("href",base+"?section=providers&providerStep=detail&providerChannel="+row.connection.connectionId+"&serviceType=generation");
+  generation.unmount();
+  mountService("editing");
+  const editing=within(screen.getByRole("article",{name:"图片编辑详情"}));
+  expect(await editing.findByText(/gpt-image-2.5-flare-2026-09-08.*不代表编辑价格/)).toBeVisible();
+  expect(editing.getByText(/不单独开通企业权限/)).toBeVisible();
+  expect(editing.getByRole("link",{name:"查看共用生图设置"})).toHaveAttribute("href",destination+"&serviceType=editing");
+  expect(editing.queryByText("已发布配置")).toBeNull();
+ });
+ it("rechecks the current price window and never borrows another membership's connected accounts",async()=>{
+  state.request.mockImplementation(readImage);
   const q=new QueryClient();
-  render(<QueryClientProvider client={q}><PlatformSettingsOverview scope={scope} member="operator-member"/></QueryClientProvider>);
-  const overview=within(screen.getByRole("region",{name:"平台服务总览"}));
-  expect(await overview.findByRole("link",{name:/看图分析.*缺参考价/})).toHaveAttribute("href",base+"?section=multimodal");
-  expect(await overview.findByRole("link",{name:/生图与图片编辑.*缺参考价/})).toHaveAttribute("href",base+"?setup=product-images");
-  expect(await overview.findByRole("link",{name:/联网搜索.*未开通/})).toBeVisible();
-  expect(overview.queryByRole("link",{name:/Chat 专项能力开通/})).not.toBeInTheDocument();
-  expect(state.request.mock.calls.some(c=>/platform-store-route-choice|platform-acquisition-title/.test(c[1]))).toBe(false);
+  mountService("generation",q);
+  const detail=within(screen.getByRole("article",{name:"图片生成详情"}));
+  expect(await detail.findByText("已发布配置")).toBeVisible();
+  const key=["model-services",scope,"prices","operator-member"];
+  act(()=>{q.setQueryData(key,q.getQueryData(key),{updatedAt:Date.parse(until)});});
+  expect(await detail.findByText("缺参考价")).toBeVisible();
+  state.request.mockImplementation((_scope,path)=>path==="/platform-channels"?Promise.reject(new ModelRouteError("FORBIDDEN",403)):readImage(_scope,path));
+  const other=mountService("vision",q,"other-member");
+  const vision=within(screen.getByRole("article",{name:"看图理解详情"}));
+  await waitFor(()=>expect(vision.getAllByText("状态待确认").length).toBeGreaterThan(0));
+  expect(vision.queryByText("OpenAI")).toBeNull();
+  other.unmount();q.clear();
+ });
+ it("keeps the search account and usage editor distinct and rejects another member's receipt",async()=>{
+  state.request.mockImplementation((_scope,path)=>{
+   if(path==="/search/platform")return Promise.resolve({organizationId:scope.organizationId,actorId:scope.userId,memberId:"former",result:{published:true}});
+   return Promise.resolve({organizationId:scope.organizationId,actorId:scope.userId,memberId:"former",result:{enabled:true,keyPresent:true}});
+  });
+  mountService("search");
+  const search=within(screen.getByRole("article",{name:"联网搜索详情"}));
+  await waitFor(()=>expect(search.getAllByText("状态待确认").length).toBeGreaterThan(0));
+  expect(search.queryByText("已发布配置")).toBeNull();
+  expect(search.getByRole("link",{name:"查看搜索账号"})).toHaveAttribute("href",base+"?section=providers&providerStep=brave-search&serviceType=search");
+  expect(search.getByRole("link",{name:"查看用量设置"})).toHaveAttribute("href",base+"?section=search&serviceType=search");
   expect(state.request.mock.calls.every(c=>c[3]?.method===undefined)).toBe(true);
- });
- it("does not reuse a previous membership's results or equate a reference price with FX",async()=>{
-  const q=new QueryClient();
-  q.setQueryData(["model-services",scope,"platform-channels"],{organizationId:scope.organizationId,channels:[row]});
-  q.setQueryData(["model-services",scope,"platform-channels","prior-member"],{organizationId:scope.organizationId,channels:[row]});
-  state.request.mockImplementation((_scope,path)=>{
-   if(path==="/platform-prices")return Promise.resolve({revision:{payload:{platformPrices:{prices:[{...price,effectiveFrom:"2020-01-01T00:00:00Z",effectiveUntil:"2035-01-01T00:00:00Z"}],fx:[]}}}});
-   return Promise.reject(new ModelRouteError("FORBIDDEN",403));
-  });
-  render(<QueryClientProvider client={q}><PlatformSettingsOverview scope={scope} member="new-member"/></QueryClientProvider>);
-  const overview=within(screen.getByRole("region",{name:"平台服务总览"}));
-  expect(overview.queryByRole("link",{name:/提供方模型.*个渠道/})).not.toBeInTheDocument();
-  expect(await overview.findByRole("link",{name:/参考价格与汇率.*有参考价 · 待补汇率/})).toBeVisible();
-  expect(await overview.findByRole("link",{name:/提供方模型.*状态待确认/})).toBeVisible();
-  expect(overview.queryByText("已配置")).not.toBeInTheDocument();
- });
- it("evaluates price periods at the latest price snapshot across refreshes",async()=>{
-  const q=new QueryClient();
-  const member="operator-member",key=["model-services",scope,"prices",member];
-  const active={...price,effectiveFrom:"2020-01-01T00:00:00Z",effectiveUntil:"2100-01-01T00:00:00Z"};
-  const result={revision:{payload:{platformPrices:{prices:[active],fx:[]}}}};
-  state.request.mockImplementation((_scope,path)=>path==="/platform-prices"?Promise.resolve(result):
-   Promise.reject(new ModelRouteError("FORBIDDEN",403)));
-  render(<QueryClientProvider client={q}><PlatformSettingsOverview scope={scope} member={member}/></QueryClientProvider>);
-  const overview=within(screen.getByRole("region",{name:"平台服务总览"}));
-  expect(await overview.findByRole("link",{name:/参考价格与汇率.*有参考价 · 待补汇率/})).toBeVisible();
-  act(()=>{q.setQueryData(key,result,{updatedAt:Date.parse(active.effectiveUntil)});});
-  expect(await overview.findByRole("link",{name:/参考价格与汇率.*未配置/})).toBeVisible();
- });
- it("keeps unknown when another image service failed to load",async()=>{
-  const q=new QueryClient();
-  const from="2020-01-01T00:00:00Z",until="2035-01-01T00:00:00Z";
-  const imagePrice:PriceInput["prices"][number]={...price,model:"gpt-image-2.5-flare-2026-09-08",
-   serviceType:"image-sync",usageVersion:"reference-images-totals-v1",effectiveFrom:from,effectiveUntil:until,
-   image:{width:1024,height:1024,quality:"auto",referenceEstimate:{inputTokens:100,outputTokens:100,operationScope:"product-image-effects-v1",
-    size:"1024x1024",quality:"auto",allowAutoSize:true,maximumPromptBytes:100,maximumReferenceImages:1,
-    maximumReferenceBytes:100,maximumReferencePixels:100}}};
-  state.request.mockImplementation((_scope,path)=>{
-   if(path==="/platform-channels")return Promise.resolve({organizationId:scope.organizationId,channels:[row]});
-   if(path==="/platform-prices")return Promise.resolve({revision:{payload:{platformPrices:{prices:[imagePrice],fx:[{...fx[0],effectiveFrom:from,effectiveUntil:until}]}}}});
-   if(path==="/platform-product-image-grsai")return Promise.reject(new ModelRouteError("FORBIDDEN",403));
-   if(path==="/platform-product-image-default")return Promise.resolve({organizationId:scope.organizationId,
-    result:{enabled:true,connectionId:row.connection.connectionId,priceId:price.id,deadlineSeconds:30}});
-   return Promise.resolve({organizationId:scope.organizationId,result:{enabled:false}});
-  });
-  render(<QueryClientProvider client={q}><PlatformSettingsOverview scope={scope} member="operator-member"/></QueryClientProvider>);
-  const overview=within(screen.getByRole("region",{name:"平台服务总览"}));
-  await waitFor(()=>expect(state.request.mock.calls.some(c=>c[1]==="/platform-product-image-grsai")).toBe(true));
-  expect(await overview.findByRole("link",{name:/生图与图片编辑.*部分已发布 · 状态待确认/})).toBeVisible();
  });
  it("checks the exact account for both a candidate and a published image analysis price",()=>{
   const connectionId="uc-00000000-0000-8000-8000-000000000002";
