@@ -815,6 +815,11 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Equal(t, 1, sends)
 		require.Equal(t, 1, counts)
 		check(true)
+		sharedOptions, e := f.service.Catalog.Options(ctx, org)
+		require.NoError(t, e)
+		for _, option := range sharedOptions {
+			require.Empty(t, d.OwnedTextConnection(option.Reference), "purpose-only models must not appear in the shared image editor")
+		}
 		for _, purpose := range []string{string(chat), ai.ContentTitle, string(title)} {
 			view, e := f.service.ModelPurposes(ctx, org, purpose)
 			require.NoError(t, e)

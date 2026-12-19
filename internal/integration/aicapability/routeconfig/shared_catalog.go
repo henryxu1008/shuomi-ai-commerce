@@ -791,7 +791,8 @@ func (c *SharedCatalog) options(ctx context.Context, org string, only d.ModelCat
 		}
 	}
 	if c.Platform != nil {
-		if only == "" || only == d.ModelCategoryText {
+		// These references can be used only for explicit text purposes.
+		if only == d.ModelCategoryText {
 			if err := c.Platform.addOwnedReferences(ctx, org, refs[d.ModelCategoryText]); err != nil {
 				return nil, err
 			}
