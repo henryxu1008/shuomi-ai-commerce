@@ -59,9 +59,10 @@ func (p RoutePolicy) ShapeProfile() aicapability.ModelProfile {
 }
 
 type OrganizationRouteResolver struct {
-	credentials credential.SecretReader
-	policies    map[RouteKey]RoutePolicy
-	current     RoutePolicyReader
+	credentials        credential.SecretReader
+	plainReplyMetadata credential.MetadataReader
+	policies           map[RouteKey]RoutePolicy
+	current            RoutePolicyReader
 }
 
 type RoutePolicyReader interface {
@@ -75,6 +76,27 @@ func NewManagedOrganizationRouteResolver(credentials credential.SecretReader, cu
 		return nil, ErrInvalid
 	}
 	return &OrganizationRouteResolver{credentials: credentials, current: current}, nil
+}
+
+// WithPlainReplyMetadata binds the independent nonsecret credential projection.
+// Never fall back to the secret reader for Chat discovery, quoting or preview.
+func (r *OrganizationRouteResolver) WithPlainReplyMetadata(reader credential.MetadataReader) *OrganizationRouteResolver {
+	if r == nil {
+		return nil
+	}
+	copy := *r
+	copy.plainReplyMetadata = reader
+	return &copy
+}
+
+// PlainReplyProfile returns the same ordinary Chat profile as dispatch, but
+// cannot fetch an API key. The caller must first authorize the current owner.
+func (r *OrganizationRouteResolver) PlainReplyProfile(ctx context.Context, input aicapability.TextInputIdentity) (aicapability.ModelProfile, error) {
+	if !input.PlainReplyPurpose() || input.ModelPurpose != "" {
+		return aicapability.ModelProfile{}, ErrNotDispatched
+	}
+	route, _, err := r.resolve(ctx, input, true)
+	return route.Profile, err
 }
 
 func EndpointIdentityDigest(endpoint string) string { return endpointDigest(endpoint) }
@@ -103,14 +125,14 @@ func NewOrganizationRouteResolver(credentials credential.SecretReader, policies 
 }
 
 func (r *OrganizationRouteResolver) Resolve(ctx context.Context, input aicapability.TextInputIdentity) (QualifiedRoute, error) {
-	route, _, err := r.resolve(ctx, input)
+	route, _, err := r.resolve(ctx, input, false)
 	return route, err
 }
 
 // Readiness reads the same scoped policy and credential as Resolve. It is a
 // current configuration hint, never execution authorization or provider health.
 func (r *OrganizationRouteResolver) Readiness(ctx context.Context, input aicapability.TextInputIdentity) RouteReadiness {
-	route, status, err := r.resolve(ctx, input)
+	route, status, err := r.resolve(ctx, input, false)
 	if err == nil && input.Operation == aicapability.OperationAIWorkbenchChatIntent && route.Profile.RequiresWorkbenchSkillBudget() &&
 		!route.WorkbenchSkillEstimateReady(input.Operation, time.Now()) {
 		return RouteNeedsConfiguration
@@ -118,8 +140,8 @@ func (r *OrganizationRouteResolver) Readiness(ctx context.Context, input aicapab
 	return status
 }
 
-func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapability.TextInputIdentity) (QualifiedRoute, RouteReadiness, error) {
-	if r == nil || r.credentials == nil || ctx == nil || ctx.Err() != nil {
+func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapability.TextInputIdentity, metadataOnly bool) (QualifiedRoute, RouteReadiness, error) {
+	if r == nil || r.credentials == nil || metadataOnly && r.plainReplyMetadata == nil || ctx == nil || ctx.Err() != nil {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
 	if input.ModelPurpose != "" && aicapability.PurposeOperation(input.ModelPurpose) != input.Operation {
@@ -238,15 +260,23 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		}
 		owner = policy.CredentialOwner
 	}
-	row, err := r.credentials.Resolve(ctx, owner, policy.Profile.ConnectionID, policy.Profile.CredentialVersion)
+	var m credential.Metadata
+	var apiKey string
+	var err error
+	if metadataOnly {
+		m, err = r.plainReplyMetadata.Metadata(ctx, owner, policy.Profile.ConnectionID)
+	} else {
+		var row credential.Secret
+		row, err = r.credentials.Resolve(ctx, owner, policy.Profile.ConnectionID, policy.Profile.CredentialVersion)
+		m, apiKey = row.Metadata, row.APIKey
+	}
 	if err != nil {
 		if err == credential.ErrChanged || err == credential.ErrNotFound {
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
-	m := row.Metadata
-	if !m.Enabled || !m.KeyPresent || m.OrganizationID != owner || m.ConnectionID != policy.Profile.ConnectionID || strings.TrimSpace(row.APIKey) == "" || m.Reference != policy.AdmittedCredentialVersion ||
+	if !m.Enabled || !m.KeyPresent || m.OrganizationID != owner || m.ConnectionID != policy.Profile.ConnectionID || !metadataOnly && strings.TrimSpace(apiKey) == "" || m.Reference != policy.AdmittedCredentialVersion ||
 		policy.Profile.AdapterKind != aicapability.GRSaiProductVisionAdapter && endpointDigest(m.BaseURL) != policy.AdmittedEndpointIdentityDigest {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
@@ -307,7 +337,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	default:
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
-	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: endpoint, APIKey: row.APIKey,
+	route := QualifiedRoute{CredentialOwner: policy.CredentialOwner, Profile: policy.Profile, Endpoint: endpoint, APIKey: apiKey,
 		ProductPlanningReady: policy.ProductPlanningReady, ProjectSellingPointsPublished: policy.ProjectSellingPointsPublished,
 		ProjectSellingPointsReady: policy.ProjectSellingPointsReady, TextCapacity: policy.TextCapacity,
 		TextPurposeSpendLimits: policy.TextPurposeSpendLimits, ApprovedResponseWireDigest: policy.ApprovedResponseWireDigest}
@@ -322,7 +352,13 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		}
 		route.Profile = profile
 	}
-	if !sameRoute(route, route) {
+	if metadataOnly {
+		// Check the same profile and effective endpoint without ever building a
+		// usable provider credential or invoking a signing/sending path.
+		if _, err := route.Profile.Digest(); err != nil || endpointDigest(route.Endpoint) != route.Profile.EndpointIdentityDigest {
+			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
+		}
+	} else if !sameRoute(route, route) {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
 	if route.Profile.SupportsWorkbenchProjectPlanEstimate(input.Operation) && !route.WorkbenchProjectPlanEstimateReady(time.Now()) {

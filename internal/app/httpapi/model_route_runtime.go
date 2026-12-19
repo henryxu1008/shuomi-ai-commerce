@@ -10,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 )
 
 func newProductTextRouteResolver(cfg ProductAgentDependencies, policies map[governed.RouteKey]governed.RoutePolicy) (*governed.OrganizationRouteResolver, error) {
@@ -18,7 +19,17 @@ func newProductTextRouteResolver(cfg ProductAgentDependencies, policies map[gove
 		current = unavailableSharedTextReader{}
 	}
 	reader := workbenchPilotTextReader{current: current, platform: cfg.PlatformChannels, imageTrial: cfg.ImagePlanningTrial, imageTrialPolicy: cfg.ImagePlanningTrialPolicy}
-	return governed.NewManagedOrganizationRouteResolver(cfg.ChannelCredentials, protectedLegacyTextReader{reader: reader, platform: cfg.PlatformChannels})
+	resolver, err := governed.NewManagedOrganizationRouteResolver(cfg.ChannelCredentials, protectedLegacyTextReader{reader: reader, platform: cfg.PlatformChannels})
+	if err != nil {
+		return nil, err
+	}
+	// Use the existing product-agent projection role. The separate execution
+	// reader is deliberately not granted access to this metadata view.
+	metadata, err := channelstore.New(cfg.RunDB, nil)
+	if err == nil {
+		resolver = resolver.WithPlainReplyMetadata(metadata)
+	}
+	return resolver, nil
 }
 
 type descriptionPilotScopeKey struct{}

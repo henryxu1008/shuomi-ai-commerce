@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
@@ -110,6 +111,21 @@ func quotePlainWindow(scope aiworkbench.Scope, member, invocation string, histor
 	return 0, aicapability.TextQuote{}, aiworkbench.ErrInvalid
 }
 
+func (a *aiWorkbenchApplication) checkPlainReplyConversation(ctx context.Context, scope aiworkbench.Scope, id string) (context.Context, aiworkbench.Conversation, string, error) {
+	original, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+	if !ok {
+		return ctx, aiworkbench.Conversation{}, "", aiworkbench.ErrNotFound
+	}
+	fresh, conversation, member, err := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatUse, false)
+	if err != nil {
+		return fresh, conversation, member, err
+	}
+	if member != original.EffectiveMemberID {
+		return ctx, aiworkbench.Conversation{}, "", aiworkbench.ErrNotFound
+	}
+	return fresh, conversation, member, nil
+}
+
 func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
 	a := p.workbench
 	if !a.plainReplyEnabled(scope.OrganizationID) {
@@ -118,7 +134,7 @@ func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbenc
 	if !input.ValidSelection() || input.PlainReply != aiworkbench.PlainReplyVersion || c.BusinessScope == nil || c.BusinessScope.Kind != "general" || c.BusinessScope.TrialQuoteOnly {
 		return nil, aiworkbench.ErrInvalid
 	}
-	fresh, conversation, member, err := a.checkGeneralConversation(ctx, scope, c.ID, authz.PermissionWorkbenchChatUse, false)
+	fresh, conversation, member, err := a.checkPlainReplyConversation(ctx, scope, c.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,15 +146,15 @@ func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbenc
 	if err != nil {
 		return nil, err
 	}
-	route, err := p.routes.Resolve(fresh, plainReplyRoute(scope.OrganizationID))
+	profile, err := p.routes.PlainReplyProfile(fresh, plainReplyRoute(scope.OrganizationID))
 	if err != nil {
 		return nil, errPlainReplyUnavailable
 	}
-	budget := textTaskBudget(p.agent.config.Limits, route.Profile)
+	budget := textTaskBudget(p.agent.config.Limits, profile)
 	budget.ModelCalls = min(1, budget.ModelCalls)
-	snapshot := aicapability.TextProfileSnapshot{Profile: route.Profile, TaskBudget: budget, AllocationVersion: aicapability.MiniTextAllocationV1,
-		Budget: aicapability.MiniTextBudget(route.Profile, budget.Tokens, budget.CostMicros, budget.ModelCalls, 0)}
-	if route.Profile.RegisteredPlainChatProfile() {
+	snapshot := aicapability.TextProfileSnapshot{Profile: profile, TaskBudget: budget, AllocationVersion: aicapability.MiniTextAllocationV1,
+		Budget: aicapability.MiniTextBudget(profile, budget.Tokens, budget.CostMicros, budget.ModelCalls, 0)}
+	if profile.RegisteredPlainChatProfile() {
 		snapshot.AllocationVersion = aicapability.RegisteredPlainChatAllocationV1
 		snapshot.Budget = aicapability.RegisteredPlainChatBudget(budget.Tokens)
 	}
@@ -157,7 +173,7 @@ func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbenc
 		if err != nil {
 			return aiworkbench.PreparedPlan{}, aiworkbench.ErrInvalid
 		}
-		return aiworkbench.PreparedPlan{HistoryStartSequence: first, FrozenScope: &f, MemberID: member, InputHash: quote.InputHash, ModelProfile: raw, Deadline: time.Now().Add(route.Profile.DeadlineBound)}, nil
+		return aiworkbench.PreparedPlan{HistoryStartSequence: first, FrozenScope: &f, MemberID: member, InputHash: quote.InputHash, ModelProfile: raw, Deadline: time.Now().Add(profile.DeadlineBound)}, nil
 	}, nil
 }
 
@@ -178,31 +194,53 @@ func (p *workbenchPlanner) replyPlain(ctx context.Context, c aiworkbench.Plannin
 	}
 	ctx, cancel := context.WithDeadline(ctx, c.Deadline)
 	defer cancel()
-	check := func(gate context.Context) error {
-		fresh, conversation, member, err := a.checkGeneralConversation(gate, c.Scope, c.ConversationID, authz.PermissionWorkbenchChatUse, false)
+	authorize := func(gate context.Context) (context.Context, error) {
+		if gate.Err() != nil {
+			return nil, governed.ErrNotDispatched
+		}
+		fresh, conversation, member, err := a.checkPlainReplyConversation(gate, c.Scope, c.ConversationID)
 		if err == nil {
 			fresh, err = a.scopeIdentity(fresh, c.Scope, authz.PermissionWorkbenchChatRead)
 		}
 		if err != nil || member != c.MemberID || *conversation.BusinessScope != c.FrozenScope.Scope || a.scopes.reader.Check(fresh, *c.FrozenScope, member, true) != nil ||
 			!textTaskBudget(p.agent.config.Limits, snapshot.Profile).Covers(quote) {
-			return governed.ErrNotDispatched
+			return nil, governed.ErrNotDispatched
 		}
-		return nil
+		return fresh, nil
 	}
-	if preview, ok := ctx.Value(plainReplyHTTPPreviewKey{}).(*plainReplyHTTPPreview); ok {
-		if !a.plainReplyPreviewRoute(ctx, c.Scope.OrganizationID, &snapshot.Profile) {
-			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
-		}
+	check := func(gate context.Context) error {
+		_, err := authorize(gate)
+		return err
+	}
+	fresh, err := authorize(ctx)
+	if err != nil {
+		return aiworkbench.PlanTerminal{}, err
+	}
+	profile, err := p.routes.PlainReplyProfile(fresh, plainReplyRoute(c.Scope.OrganizationID))
+	if err != nil || profile != snapshot.Profile {
+		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+	}
+	if preview, ok := ctx.Value(plainReplyHTTPPreviewKey{}).(*plainReplyHTTPPreview); ok && a.plainReplyPreviewRoute(c.Scope.OrganizationID, profile) {
 		ctx = governed.WithPlainReplyPreview(ctx, func(gate context.Context, text string) {
-			if !preview.closed {
-				// A delayed model chunk may arrive after losing the role,
-				// conversation, scope/member, or after browser cancellation.
-				if gate.Err() != nil || !a.plainReplyPreviewRoute(gate, c.Scope.OrganizationID, &snapshot.Profile) || check(gate) != nil {
-					preview.closed = true
-					return
-				}
-				preview.write("answer_delta", gin.H{"text": text})
+			if preview.closed {
+				return
 			}
+			// A late chunk cannot even inspect the current route until the current
+			// actor/member, conversation and frozen scope have been reauthorized.
+			fresh, err := authorize(gate)
+			if err == nil {
+				var current aicapability.ModelProfile
+				current, err = p.routes.PlainReplyProfile(fresh, plainReplyRoute(c.Scope.OrganizationID))
+				if err == nil && (current != snapshot.Profile || !a.plainReplyPreviewRoute(c.Scope.OrganizationID, current)) {
+					err = governed.ErrNotDispatched
+				}
+			}
+			if err != nil {
+				preview.closed = true
+				cancel()
+				return
+			}
+			preview.write("answer_delta", gin.H{"text": text})
 		})
 	}
 	var terminal aiworkbench.PlanTerminal

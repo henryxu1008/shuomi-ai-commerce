@@ -240,7 +240,16 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		contentAvailability = a.directProductContentAvailability(ctx, conversation)
 	}
 	ordinary := a.plainReplyEnabled(scope.OrganizationID) && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" && !conversation.Archived && !verificationConfirmationOnly
-	ready := ordinary && a.plan.routes.Readiness(ctx, plainReplyRoute(scope.OrganizationID)) == governed.RouteAvailable
+	var ready bool
+	var plainProfile aicapability.ModelProfile
+	if ordinary {
+		fresh, _, member, gateErr := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, false)
+		if gateErr == nil && member == identity.EffectiveMemberID {
+			var routeErr error
+			plainProfile, routeErr = a.plan.routes.PlainReplyProfile(fresh, plainReplyRoute(scope.OrganizationID))
+			ready = routeErr == nil
+		}
+	}
 	if ordinary || messageListingAvailable {
 		var ids []string
 		for _, m := range projected {
@@ -263,7 +272,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		if showShopTitleReceipts {
 			page["shopTitleReceiptsAvailable"] = true
 		}
-		if ready && !quoteOnly && !controlledChat && a.plainReplyPreviewRoute(ctx, scope.OrganizationID, nil) {
+		if ready && !quoteOnly && !controlledChat && a.plainReplyPreviewRoute(scope.OrganizationID, plainProfile) {
 			page["plainReplyStreamingAvailable"] = true
 		}
 		linkCount := 0
