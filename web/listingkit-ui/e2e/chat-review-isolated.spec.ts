@@ -872,7 +872,8 @@ for(const width of [390,1440])for(const [label,fields,choiceRoute,count] of [
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品文案",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:3,CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
         messages:[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"请优化"+label,CreatedAt:at}],
-        proposals:[],before:"",directProductContentAvailable:width===1440||choiceRoute==="direct"?true:undefined,
+        proposals:[],before:"",directProductContentPurposes:choiceRoute==="direct"?["product.content.combined"]:
+          label==="标题"&&width===1440?["product.content.title"]:undefined,
         nativeDescriptionAvailable:label==="描述"?true:undefined,nativeSellingPointsAvailable:label==="卖点"?true:undefined,
       });
       if(url.pathname==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:changed?{...current,catalogVersion:"9"}:current,productKey:"sample"});
@@ -1058,7 +1059,8 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
             {ID:plain.assistantMessageId,ConversationID:conversation,Sequence:plain.sourceSequence+1,Author:"ASSISTANT",Content:combined?"请确认需要换回上版的内容。":previous?"请核对两版的第一条卖点。":"请核对原文和修改范围。",ordinaryReply:true,CreatedAt:at}]:[])],
         proposals:reject?[]:[{id:proposalId,digest:"a".repeat(64),kind:"product.content.localize",goalSummary:"准备商品文案",
           sourceSequence:1,humanReviewRequired:true,detailsAvailable:true,executionProfileReady:true,executionAuthorized:true,titleProfileReady:false,
-          taskSelection:task().taskSelection,confirmedTaskId:confirmed?taskId:undefined}],before:"",directProductContentAvailable:true,
+          taskSelection:task().taskSelection,confirmedTaskId:confirmed?taskId:undefined}],before:"",
+        directProductContentPurposes:["product.content.combined","product.content.selling_points"],
         ...(!confirmed?{}:running?{contentProgressLinks:[{...link,summary:{parameters:selection,state:"RUNNING"}}]}:
           submitted?{contentReviewLinks:[{...link,reviewId,summary:{parameters:selection,
             state:state==="applied"||state==="rejected"?"COMPLETED":"WAITING_CONFIRMATION",reviewState:state,

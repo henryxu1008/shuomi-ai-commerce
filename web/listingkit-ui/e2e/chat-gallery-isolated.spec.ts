@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { encode } from "@auth/core/jwt";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 const secret = "codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE !== "1" || process.env.AUTH_SECRET !== secret, "requires the isolated synthetic UI fixture");
@@ -77,6 +77,7 @@ for (const [width, useStoryboard] of [[1440,false],[390,false],[1440,true],[390,
   const api = "/api/workbench/supply-preparations";
   const writes: string[] = [];
   const reads: string[] = [];
+  let stage:"plan"|"first"|"complete"=useStoryboard?"plan":"first";
   let allow = true;
   let changeBinding = false;
   let denyReads = false;
@@ -84,6 +85,8 @@ for (const [width, useStoryboard] of [[1440,false],[390,false],[1440,true],[390,
   let releaseDenial: (()=>void) | undefined;
   let delayRemaining = false;
   let releaseRemaining: (()=>void) | undefined;
+  let delayInventory = false;
+  let releaseInventory: (()=>void) | undefined;
   await page.route("**/*", async route=>{
    const req=route.request(),u=new URL(req.url()),path=u.pathname;
    if(u.origin!==origin) return route.abort();
@@ -117,12 +120,18 @@ for (const [width, useStoryboard] of [[1440,false],[390,false],[1440,true],[390,
      if(delayDenial)await new Promise<void>(resolve=>{releaseDenial=resolve});
      return json({code:"FORBIDDEN"},403);
     }
+    if(path.endsWith("/runs/"+(useStoryboard?firstRun:lastRun)+"/inventory")){
+     if(delayInventory)await new Promise<void>(resolve=>{releaseInventory=resolve});
+     return json({target:{head:{action_id:"",payload_hash:""},approval_action_id:"",assets:[]},generic:null});
+    }
     if(path.endsWith("/"+planKey)||path.endsWith("/"+firstRun)){
+     if(stage==="plan")return json({code:"IMAGE_NOT_FOUND"},404);
      reads.push("first");const run=makeRun(true);
      if(useStoryboard&&changeBinding)run.plan.gallery.storyboardDigest="e".repeat(64);
      return json(run);
     }
     if(path.endsWith("/"+remainingKey)||path.endsWith("/"+lastRun)){
+     if(stage!=="complete")return json({code:"IMAGE_NOT_FOUND"},404);
      if(delayRemaining)await new Promise<void>(resolve=>{releaseRemaining=resolve});
      reads.push("remaining");const run=makeRun(false);
      if(changeBinding && "preview" in run.plan.gallery)run.plan.gallery.preview!.assetId="unrelated-asset";
@@ -133,85 +142,117 @@ for (const [width, useStoryboard] of [[1440,false],[390,false],[1440,true],[390,
   });
   await page.goto("/workbench/ai/chat/"+conversationId);
   const card=page.getByRole("region",{name:"商品套图",exact:true});
-  const workspace=page.getByRole("region",{name:"会话消息",exact:true});
+  const selection=card.getByRole("region",{name:"选用商品图"});
+  const recheck=card.getByRole("button",{name:"查看原进度",exact:true}).first();
+  const hasChanged=card.getByRole("alert").filter({hasText:"补图方案已变化"});
+  const shot=(name:string)=>selection.getByRole("button",{name:"查看"+name,exact:true});
+  const sceneShot=shot("使用场景，第 2 张");
+  const showBenefits=shot("卖点特写，第 4 张");
+  async function checkImage(image:Locator,src:string){
+   await expect(image).toBeVisible();
+   expect(await image.evaluate((img:HTMLImageElement)=>img.src)).toBe(new URL(src,origin).href);
+   await expect.poll(()=>image.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
+  }
+  async function checkSelection(){
+   await expect(selection.getByRole("button",{name:"核对所选图片"})).toBeEnabled({timeout:25_000});
+   await expect(selection.getByText(useStoryboard?"已选 2 / 2":"已选 4 / 4")).toBeVisible();
+   await expect(shot("原图 1，主图")).toHaveAttribute("aria-pressed","true");
+   await checkImage(sceneShot.getByRole("img"),firstSlot.candidates[0].url);
+   await expect(card.getByRole("alert")).toHaveCount(0);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+   expect(writes).toEqual([]);
+  }
   if(useStoryboard){
+   // The plan belongs to the saved card before generation. A completed single
+   // shot goes straight to selection, without a remaining-images request.
    const plan=card.getByLabel("按商品编排");
    await expect(plan.getByText("按家居收纳编排。建议确认后补 1 张。")).toBeVisible({timeout:25_000});
    await expect(plan.getByRole("listitem")).toHaveCount(5);
    await expect(plan.getByText("材质或结构特写 · 暂不出图")).toBeVisible();
    await expect(plan.getByText("Width 42 cm")).toBeVisible();
-   await expect(card.getByAltText("生成的使用场景")).toBeVisible();
-   expect(await card.getByAltText("生成的使用场景").evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth>0)).toBe(true);
-   expect(reads).not.toContain("remaining");
-   expect(writes).toEqual([]);
+   await expect(card.getByRole("button",{name:"准备首张"})).toBeVisible();
    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
    await card.scrollIntoViewIfNeeded();
    await page.screenshot({path:info.outputPath("gallery-storyboard-"+width+".png"),fullPage:false});
+   stage="complete";
    await page.reload();
-   await expect(card.getByAltText("生成的使用场景")).toBeVisible();
+   await checkSelection();
+   await page.reload();
+   await checkSelection();
    changeBinding=true;
-   await card.getByRole("button",{name:"查看原进度",exact:true}).first().click();
-   await expect(card.getByRole("alert").filter({hasText:"补图方案已变化"})).toBeVisible();
-   await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
-   await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+   await page.reload();
+   await expect(hasChanged).toBeVisible();
+   await expect(card.locator("img")).toHaveCount(0);
    await expect(plan.getByText("Width 42 cm")).toHaveCount(0);
+   expect(reads).not.toContain("remaining");
    expect(writes).toEqual([]);
    return;
   }
-  const showBenefits=card.getByRole("button",{name:"查看卖点特写"});
-  await expect(card.getByAltText("生成的材质微距")).toBeVisible({timeout:25_000});
-  expect(await workspace.getByRole("region",{name:"商品套图",exact:true}).count()).toBe(1);
-  await expect(card.getByAltText("生成的使用场景")).toBeVisible();
-  await showBenefits.focus();await page.keyboard.press("Enter");
-  await expect(showBenefits).toHaveAttribute("aria-pressed","true");
-  await expect(card.getByAltText("生成的卖点特写")).toBeVisible();
-  expect(await card.getByAltText("生成的卖点特写").evaluate((image:HTMLImageElement)=>image.complete&&image.naturalWidth>0)).toBe(true);
-  await expect(card.getByAltText("生成的材质微距")).toHaveCount(0);
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  expect(writes).toEqual([]);
-  expect(reads).toContain("remaining");
-  await card.scrollIntoViewIfNeeded();
-  await page.screenshot({path:info.outputPath("chat-gallery-"+width+".png"),fullPage:false});
-  await page.reload();
-  await expect(card.getByAltText("生成的材质微距")).toBeVisible();
-  expect(writes).toEqual([]);
+
+  // The first shot can be previewed before the remaining set is available.
+  const workspace=page.getByRole("region",{name:"会话消息",exact:true});
+  await checkImage(card.getByAltText("生成的使用场景"),firstSlot.candidates[0].url);
+  await expect(workspace.getByRole("region",{name:"商品套图",exact:true})).toHaveCount(1);
+  await expect(card.getByRole("button",{name:"核对余图"})).toBeVisible();
+  stage="complete";
   changeBinding=true;
-  await card.getByRole("button",{name:"查看原进度",exact:true}).first().click({timeout:4500});
-  await expect(card.getByRole("alert").filter({hasText:"补图方案已变化"})).toBeVisible();
-  await expect(showBenefits).toHaveCount(0);
-  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
-  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
-  const recheck=card.getByRole("button",{name:"查看原进度",exact:true}).first();
+  await recheck.click();
+  await expect(hasChanged).toBeVisible();
+  await expect(card.locator("img")).toHaveCount(0);
+  await expect(selection).toHaveCount(0);
   await page.evaluate(()=>{
    sessionStorage.removeItem("fixture-stale-frame");
-   const visible=()=>{if(document.querySelector(`img[alt="生成的使用场景"],img[alt="商品原图 1"]`))sessionStorage.setItem("fixture-stale-frame","shown")};
+   const visible=()=>{if(document.querySelector('section[aria-label="商品套图"] img'))sessionStorage.setItem("fixture-stale-frame","shown")};
    const checks=new MutationObserver(visible);checks.observe(document.body,{childList:true,subtree:true});
    window.addEventListener("fixture-stop-gallery-observer",()=>checks.disconnect(),{once:true});
   });
   delayRemaining=true;
   await recheck.click();
   await expect.poll(()=>!!releaseRemaining).toBe(true);
-  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
-  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
-  expect(await page.evaluate(()=>sessionStorage.getItem("fixture-stale-frame"))).toBeNull();
+  await expect(card.locator("img")).toHaveCount(0);
   delayRemaining=false;releaseRemaining!();
-  await expect(card.getByRole("alert").filter({hasText:"补图方案已变化"})).toBeVisible();
-  await page.evaluate(()=>window.dispatchEvent(new Event("fixture-stop-gallery-observer")));
+  await expect(hasChanged).toBeVisible();
+  await expect(card.locator("img")).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem("fixture-stale-frame"))).toBeNull();
   changeBinding=false;
+  delayInventory=true;
   await recheck.click();
-  await expect(showBenefits).toBeVisible();
+  await expect.poll(()=>!!releaseInventory).toBe(true);
+  await expect(card.locator("img")).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem("fixture-stale-frame"))).toBeNull();
+  await page.evaluate(()=>window.dispatchEvent(new Event("fixture-stop-gallery-observer")));
+  delayInventory=false;releaseInventory!();
+  await checkSelection();
+  expect(reads).toContain("remaining");
+  const detail=shot("材质微距，第 3 张");
+  await checkImage(detail.getByRole("img"),slot("detail_closeup").candidates[0].url);
+  await detail.click();
+  await expect(detail).toHaveAttribute("aria-pressed","true");
+  await showBenefits.focus();await page.keyboard.press("Enter");
+  await expect(showBenefits).toHaveAttribute("aria-pressed","true");
+  await expect(detail).toHaveAttribute("aria-pressed","false");
+  await expect(selection.getByText("卖点特写 · AI 生成")).toBeVisible();
+  await selection.getByRole("button",{name:"放大对照原图"}).click();
+  const dialog=page.getByRole("dialog",{name:"放大对照原图"});
+  await checkImage(dialog.getByAltText("卖点特写"),slot("key_benefits").candidates[0].url);
+  await checkImage(dialog.getByAltText("参考原图"),"/api/image-proxy?url="+encodeURIComponent(photo));
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({path:info.outputPath("chat-gallery-"+width+".png"),fullPage:false});
+  await page.reload();
+  await checkSelection();
+  await expect(detail).toBeVisible();
   denyReads=true;
   delayDenial=true;
-  await recheck.click();
+  await page.reload();
   await expect.poll(()=>!!releaseDenial).toBe(true);
-  await expect(showBenefits).toHaveCount(0);
-  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
-  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  await expect(selection).toHaveCount(0);
+  await expect(card.locator("img")).toHaveCount(0);
   releaseDenial!();
   await expect(card.getByRole("alert")).toBeVisible();
-  await expect(showBenefits).toHaveCount(0);
-  await expect(card.getByAltText("生成的使用场景")).toHaveCount(0);
-  await expect(card.getByAltText("商品原图 1")).toHaveCount(0);
+  await expect(selection).toHaveCount(0);
+  await expect(card.locator("img")).toHaveCount(0);
   allow=false;
   await page.reload();
   await expect(page.getByText("另外一条消息")).toBeVisible();
