@@ -85,6 +85,51 @@ async function openSwitchDialog(user: ReturnType<typeof userEvent.setup>) {
 
 describe("WorkspaceAppShell", () => {
   it.each([
+    ["model-route-pricing","workbench.agent.configure","企业模型配置分区","移动企业模型配置","按业务选模型"],
+    ["platform-models","listingkit.platform_admin","平台模型配置分区","移动平台模型配置","平台模型与服务"],
+  ])("uses a single authorized sidebar inside the existing frame for %s", async (section,permission,desktop,mobile,entry) => {
+    navigation.pathname="/workbench/account/organization/"+section;
+    const context={...ACTIVE_CONTEXT,organizations:[{...ACTIVE_CONTEXT.organizations[0],permissions:[permission]},ACTIVE_CONTEXT.organizations[1]]};
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json(context)));
+    renderShell();
+    const content=await screen.findByText("organization child");
+    expect(content.closest(".console-frame")).toHaveClass(cockpitTheme.chrome);
+    expect(screen.queryByRole("navigation",{name:"工作台导航"})).not.toBeInTheDocument();
+    const nav=screen.getByRole("navigation",{name:desktop});
+    expect(nav.closest("#workbench-desktop-navigation")).toBeInTheDocument();
+    expect(within(nav).getByRole("link",{name:entry})).toBeVisible();
+    if (section === "platform-models") {
+      expect(within(nav).getByText("平台设置")).toBeVisible();
+      const areaLinks = within(nav).getAllByRole("link").slice(1);
+      expect(areaLinks.map(link => link.getAttribute("aria-label"))).toEqual(["平台模型与服务", "提供方模型"]);
+    }
+    const user=userEvent.setup();
+    const trigger=screen.getByRole("button",{name:"打开工作台导航"});
+    await user.click(trigger);
+    expect(within(screen.getByRole("navigation",{name:mobile})).getByRole("link",{name:entry})).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("navigation",{name:mobile})).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+
+  it.each(["model-route-pricing","platform-models"])("keeps the workspace frame on model configuration (%s)", async (section) => {
+    navigation.pathname = "/workbench/account/organization/" + section;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(ACTIVE_CONTEXT)));
+    renderShell();
+    const content = await screen.findByText("organization child");
+    expect(content.closest(".console-frame")).toHaveClass(cockpitTheme.chrome);
+    expect(screen.getByRole("navigation",{name:"工作台导航"})).toBeVisible();
+    expect(screen.queryByRole("navigation",{name:"模型设置"})).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button",{name:"打开工作台导航"}));
+    expect(screen.getByRole("navigation",{name:"移动工作台导航"})).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button",{name:"显示主题"}));
+    expect(screen.getByRole("combobox",{name:"配色方案"})).toBeVisible();
+  });
+
+  it.each([
     ["/workbench/plans", true],
     ["/workbench/plans/usage", false],
   ])("preserves the plans overview shell layout and theme preferences (%s)", async (pathname, usesOverviewLayout) => {

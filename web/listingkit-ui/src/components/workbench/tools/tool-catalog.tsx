@@ -34,6 +34,14 @@ export function matchesToolKeyword(tool: Tool, keyword: string, tags?: string) {
     .some(value => value.toLocaleLowerCase().includes(keyword));
 }
 
+export function CaptureReadiness({ tool }: { tool: Tool }) {
+  return <dl className={styles.captureReadiness} aria-label="采集配置状态">
+    <div><dt>本地接收</dt><dd>{tool.localCapture ? "入口已配置" : "未开放"}</dd></div>
+    <div><dt>插件包下载</dt><dd>{tool.download ? "可下载" : "不可下载"}</dd></div>
+    <div><dt>在线采集</dt><dd>{tool.onlineCapture ? "入口已配置" : "未开放"}</dd></div>
+  </dl>;
+}
+
 export function ToolIntroduction({ tool, status, onClose }: {
   tool: Tool;
   status: string;
@@ -46,7 +54,10 @@ export function ToolIntroduction({ tool, status, onClose }: {
         <div><dt>分类</dt><dd>{tool.category}</dd></div>
         <div><dt>当前状态</dt><dd>{status}</dd></div>
       </dl>
-      {tool.id === "product-acquisition" && <p>可通过本地插件或当前安装开放的在线入口采集，结果统一在「我的数据」查看。</p>}
+      {tool.id === "product-acquisition" && <>
+        <CaptureReadiness tool={tool} />
+        <p>入口已配置不代表本机已安装插件或已验证采集。成功保存的结果可在「我的数据」查看。</p>
+      </>}
     </div>
   </ResourceDialog>;
 }

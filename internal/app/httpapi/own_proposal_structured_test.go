@@ -195,6 +195,53 @@ func TestSceneReviewSeparateFromMainPhoto(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestGalleryReferencesOnePrimaryFromValidatedEvidence(t *testing.T) {
+	m := intake.Materials{Photos: []string{strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)}}
+	wire := `{"title":null,"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":"P2@","use":"common","reason":"in use","variant":0},{"id":"P4@","use":"skip","reason":"blur","variant":0},{"id":"P3@","use":"common","reason":"weave","variant":0},{"id":"P1@","use":"common","reason":"front","variant":0}],"questions":[],"gaps":[],"sceneReview":{"decision":"covered","value":"in use","id":"P2@"}`
+	shown := map[string]any{}
+	for _, name := range []string{"structure", "detail_closeup", "product_overview", "key_benefits"} {
+		shown[name] = map[string]string{"id": "P3@", "decision": "covered", "value": "visible"}
+	}
+	raw := func(id, action string) []byte {
+		shown["product_identity"] = map[string]string{"id": id, "decision": action, "value": "clear"}
+		data, err := json.Marshal(shown)
+		require.NoError(t, err)
+		return []byte(strings.ReplaceAll(wire+`,"gallery":`+string(data)+"}", "@", sourcePrefix("new")))
+	}
+	hash := strings.Repeat("f", 64)
+	decode := func(payload []byte, policy string) (intake.Proposal, error) {
+		return decodeProposalVersion(payload, m, aicapability.ModelProfile{RoutingPolicyVersion: policy, PromptVersion: aicapability.IntakeProposalPromptV2, OutputSchemaVersion: aicapability.IntakeProposalOutputGallery}, "new")
+	}
+	current := "gallery-evidence-v2-" + hash
+	body := raw("P1@", "covered")
+	frozen, err := decode(body, hash)
+	require.NoError(t, err)
+	for _, v := range []string{galleryDetailPolicy + hash, hash} {
+		prior, e := decode(body, v)
+		require.NoError(t, e)
+		require.Equal(t, frozen, prior)
+	}
+	p, err := decode(body, current)
+	require.NoError(t, err)
+	require.Equal(t, []intake.PhotoChoice{frozen.Photos[3], frozen.Photos[1], frozen.Photos[0], frozen.Photos[2]}, p.Photos)
+	require.Equal(t, p.Photos[0].ID, p.Gallery["product_identity"].ID)
+	require.Equal(t, m.Photos[2], p.Gallery["detail_closeup"].ID)
+	require.Equal(t, m.Photos[1], p.SceneReview.ID)
+	require.NoError(t, p.Validate(m))
+	reopened, e := decode(body, current)
+	require.NoError(t, e)
+	require.Equal(t, p, reopened)
+	for _, action := range []string{"recommend", "unsure", "unnecessary", "photograph"} {
+		other, e := decode(raw("P1@", action), current)
+		require.NoError(t, e)
+		require.Equal(t, frozen.Photos, other.Photos)
+	}
+	for _, id := range []string{"P4@", "P5@", "P1-foreign"} {
+		_, e := decode(raw(id, "covered"), current)
+		require.Error(t, e)
+	}
+}
+
 func TestGalleryReferencesOnlyCurrentCommonOriginals(t *testing.T) {
 	m := intake.Materials{Photos: []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}, References: []string{strings.Repeat("c", 64)}}
 	wire := `{"title":null,"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":"P1@","use":"common","reason":"front","variant":0},{"id":"P2@","use":"skip","reason":"blur","variant":0}],"questions":[],"gaps":[],"sceneReview":{"decision":"recommend","value":"仅有正面图，卧室能展示使用环境","id":"P1@"}}`
@@ -218,4 +265,45 @@ func TestGalleryReferencesOnlyCurrentCommonOriginals(t *testing.T) {
 		_, err = decode(strings.Replace(wire, `"id":"P1@","value":"放大织纹"`, `"id":"`+id+`","value":"放大织纹"`, 1))
 		require.Error(t, err)
 	}
+}
+
+func TestRequestedGalleryExpansionBindsUserTextAndCommonImages(t *testing.T) {
+	m := intake.Materials{Notes: "库存 18", Answers: "扩充到 3 张，暖色家居风", Photos: []string{strings.Repeat("a", 64), strings.Repeat("b", 64)}, References: []string{strings.Repeat("c", 64)}}
+	profile := aicapability.ModelProfile{PromptVersion: aicapability.IntakeProposalPromptV2, OutputSchemaVersion: "own-product-intake-proposal-v2-sources-5", RoutingPolicyVersion: "gallery-expand-v1-" + strings.Repeat("f", 64)}
+	shots := map[string]any{}
+	for _, r := range []string{"product_identity", "structure", "detail_closeup", "product_overview", "key_benefits"} {
+		shots[r] = map[string]string{"id": "P1@", "value": "已覆盖", "decision": "covered"}
+	}
+	b, _ := json.Marshal(shots)
+	decode := func(exp string) (intake.Proposal, error) {
+		wire := `{"title":null,"description":null,"brand":null,"attributes":[],"variants":[],"photos":[{"id":"P1@","use":"common","reason":"front","variant":0},{"id":"P2@","use":"skip","reason":"blur","variant":0}],"questions":[],"gaps":[],"sceneReview":{"decision":"covered","id":"P1@","value":"实景"},"gallery":` + string(b) + `,"expansion":` + exp + `}`
+		return decodeProposalVersion([]byte(strings.ReplaceAll(wire, "@", sourcePrefix("new"))), m, profile, "new")
+	}
+	exp := `{"total":3,"style":"暖色家居风","text":"A1@","styleText":"A1@","frames":[{"purpose":"usage_scene","id":"P1@","value":"靠窗摆放"},{"purpose":"usage_scene","id":"P1@","value":"床头摆放"}]}`
+	p, err := decode(exp)
+	require.NoError(t, err)
+	raw, _ := json.Marshal(p)
+	require.Contains(t, string(raw), "床头摆放")
+	require.NotContains(t, string(raw), "P1-")
+	_, err = decode("null")
+	require.NoError(t, err)
+	for _, repl := range [][2]string{{"P1@", "P2@"}, {"P1@", "R1@"}, {"3", "4"}, {"暖色", "冷色"}, {"A1@", "N1@"}, {"靠窗", "床头"}, {"usage_scene", "custom"}} {
+		_, err = decode(strings.Replace(exp, repl[0], repl[1], 1))
+		require.Error(t, err, repl)
+	}
+	for _, bad := range []string{"售价 3.50，暖色家居风", "目标 3.4，暖色家居风", "-3，暖色家居风", "SKU-3，暖色家居风"} {
+		m.Answers = bad
+		_, err = decode(exp)
+		require.Error(t, err, bad)
+	}
+	m.Notes = "扩充到三张"
+	m.Answers = "暖色家居风"
+	_, err = decode(strings.Replace(exp, `"text":"A1@"`, `"text":"N1@"`, 1))
+	require.NoError(t, err)
+	m.Notes, m.Answers = m.Answers, m.Notes
+	_, err = decode(strings.Replace(exp, `"styleText":"A1@"`, `"styleText":"N1@"`, 1))
+	require.NoError(t, err)
+	m.Answers = "扩充到 13 张，暖色家居风"
+	_, err = decode(exp)
+	require.Error(t, err)
 }

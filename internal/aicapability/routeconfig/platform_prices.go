@@ -5,7 +5,9 @@ import (
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -52,6 +54,7 @@ type PublishedFXRate struct {
 	EffectiveUntil           time.Time `json:"effectiveUntil"`
 }
 type PlatformPricesSnapshot struct {
+	Automatic     []AutomaticTextPrice  `json:"automatic,omitempty"`
 	SchemaVersion int                   `json:"schemaVersion"`
 	UnitVersion   string                `json:"unitVersion"`
 	Prices        []PublishedModelPrice `json:"prices"`
@@ -142,6 +145,16 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 				p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != aicapability.BailianSystemOneChoiceUsageV1 {
 				return out, ErrInvalid
 			}
+		} else if p.Channel == aicapability.BailianPlainChatVerificationPriceChannel {
+			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" || !aicapability.ValidRegisteredPlainChatModel(p.Model) ||
+				p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" || p.ServiceType != "ordinary-chat-verification" || p.Image != nil || p.UsageVersion != aicapability.ReferenceTextTotalsV1 {
+				return out, ErrInvalid
+			}
+		} else if p.Channel == providerpreset.PlatformBailianTextSetup {
+			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" || !aicapability.ValidRegisteredPlatformTextModel(p.Model) ||
+				p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" || p.ServiceType != "standard-sync" || p.Image != nil || p.UsageVersion != aicapability.ReferenceTextTotalsV1 {
+				return out, ErrInvalid
+			}
 		} else if p.Channel == credential.BailianResponsesChannel {
 			if !credential.IsRegisteredConnection(p.PlatformConnectionID) || p.Provider != "qwen" ||
 				p.Model != credential.BailianResponsesModel || p.Region != credential.BailianResponsesRegion || p.Currency != "CNY" ||
@@ -219,12 +232,13 @@ func FreezePlatformPrices(in PlatformPricesInput, revision string, previous *Pla
 			}
 		}
 	}
+	out.inheritAutomatic(previous)
 	return out, nil
 }
 
 // Validate verifies stored facts without replacing their frozen versions.
 func (s PlatformPricesSnapshot) Validate(now time.Time) error {
-	if s.SchemaVersion != 1 || s.UnitVersion != aicapability.AIPointMicrounitV1 {
+	if s.SchemaVersion != 1 || s.UnitVersion != aicapability.AIPointMicrounitV1 || !s.validAutomatic(now) {
 		return ErrInvalid
 	}
 	in := PlatformPricesInput{Prices: append([]PublishedModelPrice(nil), s.Prices...), FX: append([]PublishedFXRate(nil), s.FX...)}
@@ -371,7 +385,7 @@ func (s *PlatformPricesService) publish(ctx context.Context, actor, key string, 
 		old = previous.Payload.PlatformPrices
 	}
 	cmd := Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: fingerprint, Input: Input{ExpectedRevision: input.ExpectedRevision}, NotAfter: notAfter}
-	return s.Repository.Publish(ctx, cmd, func(_ CredentialReader, revision string) (Payload, error) {
+	return s.Repository.Publish(ctx, cmd, func(reader CredentialReader, revision string) (Payload, error) {
 		if readErr != nil && !errors.Is(readErr, ErrNotFound) {
 			return Payload{}, readErr
 		}
@@ -389,6 +403,41 @@ func (s *PlatformPricesService) publish(ctx context.Context, actor, key string, 
 		snapshot, err := FreezePlatformPrices(input, revision, old, now)
 		if err != nil {
 			return Payload{}, err
+		}
+		// The editor may carry forward qualified automatic rows while changing
+		// other prices or FX, but must not create, remove or edit their evidence.
+		if old != nil {
+			for _, v := range old.Prices {
+				if (v.Channel == providerpreset.PlatformBailianTextSetup || slices.ContainsFunc(old.Automatic, func(a AutomaticTextPrice) bool { return a.OpenAIProtocol != "" && a.matches(v) })) && !slices.Contains(snapshot.Prices, v) {
+					return Payload{}, ErrNeedsConfiguration
+				}
+			}
+		}
+		for _, price := range snapshot.Prices {
+			if price.Channel == providerpreset.PlatformBailianTextSetup {
+				if old == nil || !slices.Contains(old.Prices, price) || !slices.ContainsFunc(snapshot.Automatic, func(a AutomaticTextPrice) bool { return a.matches(price) }) {
+					return Payload{}, ErrNeedsConfiguration
+				}
+				continue
+			}
+			if !credential.IsRegisteredConnection(price.PlatformConnectionID) {
+				continue
+			}
+			if reader == nil {
+				return Payload{}, ErrUnavailable
+			}
+			meta, e := reader.Credential(ctx, credential.PlatformOwner, price.PlatformConnectionID)
+			if e != nil {
+				return Payload{}, e
+			}
+			if price.Channel == aicapability.BailianPlainChatVerificationPriceChannel &&
+				(meta.Provider != credential.BailianResponsesProvider || meta.Channel != credential.BailianResponsesChannel ||
+					meta.Region != credential.BailianResponsesRegion || meta.EndpointDigest == "") {
+				return Payload{}, ErrNeedsConfiguration
+			}
+			if providerpreset.IsPlatformTextSetup(meta.Channel) {
+				return Payload{}, ErrNeedsConfiguration
+			}
 		}
 		return Payload{PlatformPrices: &snapshot}, nil
 	})

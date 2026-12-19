@@ -53,10 +53,16 @@ func main() {
 }
 
 func execute() error {
+	if len(os.Args) > 1 && os.Args[1] == "inspect-platform-chat-verification" {
+		return inspectPlatformChatVerification(os.Args[2:], os.Stdout)
+	}
 	manifestPath := flag.String("config", "", "absolute path to the private current-application JSON manifest")
 	inspectModules := flag.Bool("inspect-modules", false, "read-only native module schema and runtime privilege inspection; never starts workers")
 	shutdownFile := flag.String("shutdown-file", "", "optional absolute path to a private graceful-shutdown trigger")
 	flag.Parse()
+	if flag.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments")
+	}
 	if *manifestPath == "" {
 		return fmt.Errorf("-config is required")
 	}
@@ -361,10 +367,11 @@ func execute() error {
 				if p.ImagePlanningTrialPolicy != nil {
 					imageTrialPolicy = *p.ImagePlanningTrialPolicy
 				}
-				options = append(options, httpapi.WithProductAgent(httpapi.ProductAgentDependencies{BailianAcquisitionTitle: p.BailianAcquisitionTitle, ConfirmedSellingPointScope: p.ConfirmedSellingPointScope, ImagePlanningTrial: p.ImagePlanningTrial, ImagePlanningTrialPolicy: imageTrialPolicy, PlatformChannels: features.PlatformChannels, ScriptSandbox: p.ScriptSandbox, ScriptTrialIdentity: p.ScriptTrialIdentity, TitlePilotOperator: operator, ChannelCredentials: features.ChannelCredentials, CurrentTextPolicies: features.CurrentTextPolicies, RunDB: features.ProductAgentDB, ReviewDB: features.ProductReviewDB, AssetDB: features.ProductAgentAssetDB, Ledger: ledger, TextPolicies: p.TextPolicies, ContentTextPolicies: p.ContentTextPolicies, MaterialsTextPolicies: p.MaterialsTextPolicies, SelectionTextPolicies: p.SelectionTextPolicies, ResearchTextPolicies: p.ResearchTextPolicies, DiagnosisTextPolicies: p.DiagnosisTextPolicies, ImageAnalysisPolicies: p.ImageAnalysisPolicies, Enabled: true, ContentTitleOnly: p.ContentTitleOnly, ContentOnly: p.ContentOnly, ContentConfigurationOnly: p.ContentConfigurationOnly, ContentImageConfigurationOnly: p.ContentImageConfigurationOnly, AllowedOrganizationIDs: p.AllowedOrganizationIDs, Limits: p.Limits()}))
+				options = append(options, httpapi.WithProductAgent(httpapi.ProductAgentDependencies{BailianAcquisitionTitle: p.BailianAcquisitionTitle, ConfirmedSellingPointScope: p.ConfirmedSellingPointScope, ImagePlanningTrial: p.ImagePlanningTrial, ImagePlanningTrialPolicy: imageTrialPolicy, PlatformChannels: features.PlatformChannels, ScriptSandbox: p.ScriptSandbox, ScriptTrialIdentity: p.ScriptTrialIdentity, TitlePilotOperator: operator, ChannelCredentials: features.ChannelCredentials, CurrentTextPolicies: features.CurrentTextPolicies, RunDB: features.ProductAgentDB, ReviewDB: features.ProductReviewDB, AssetDB: features.ProductAgentAssetDB, Ledger: ledger, TextPolicies: p.TextPolicies, ContentTextPolicies: p.ContentTextPolicies, MaterialsTextPolicies: p.MaterialsTextPolicies, SelectionTextPolicies: p.SelectionTextPolicies, ResearchTextPolicies: p.ResearchTextPolicies, DiagnosisTextPolicies: p.DiagnosisTextPolicies, ImageAnalysisPolicies: p.ImageAnalysisPolicies, Enabled: true, ContentTitleOnly: p.ContentTitleOnly, ContentOnly: p.ContentOnly, ContentConfigurationOnly: p.ContentConfigurationOnly, ContentImageConfigurationOnly: p.ContentImageConfigurationOnly, OwnedResearchSelection: p.OwnedResearchSelection, AllowedOrganizationIDs: p.AllowedOrganizationIDs, Limits: p.Limits()}))
 			}
 			if features.AIWorkbench != nil && features.AIWorkbench.Enabled {
 				chat := httpapi.AIWorkbenchDependencies{Search: features.Search, PlainReplyOrganizationID: features.AIWorkbench.PlainReplyOrganizationID, ChatTurnsEnabled: features.AIWorkbench.ChatTurnsEnabled, DB: features.AIWorkbenchDB, PlanningTextPolicies: features.AIWorkbench.PlanningTextPolicies, StoreRouteTextPolicies: features.AIWorkbench.StoreRouteTextPolicies, ChatIntentTextPolicies: features.AIWorkbench.ChatIntentTextPolicies, ConversationOnly: features.AIWorkbench.ConversationOnly, ContentTasks: features.AIWorkbench.ContentTasks, AllowedOrganizationIDs: features.AIWorkbench.AllowedOrganizationIDs}
+				chat.ShopTitleReceipts = features.AIWorkbench.ShopTitleReceipts
 				chat.StoreRouteChoice = features.AIWorkbench.StoreRouteChoice
 				if chat.StoreRouteChoice != nil && features.ProductAgent != nil && !features.ProductAgent.Enabled {
 					ledger, err := aistore.NewStartupInvocationRecorder(ctx, features.ProductAgentDB)

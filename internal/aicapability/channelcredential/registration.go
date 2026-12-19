@@ -6,8 +6,11 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
 
 const BraveWebSearchConnection = "brave-web-search-v1"
@@ -35,7 +38,7 @@ const (
 )
 
 // PlatformOwner is reserved for platform-owned channels, never an IdP organization.
-const PlatformOwner = "platform-model-channel-owner"
+const PlatformOwner = aicapability.PlatformChannelOwner
 const PlatformGRSaiImageTemplate = "platform-grsai-product-image-v1"
 
 type RegistrationInput struct {
@@ -58,6 +61,7 @@ type Registration struct {
 type RegistrationCommand struct {
 	Command
 	Registration           Registration
+	presetScope            PresetRegistrationScope
 	enterpriseCatalogOwner string
 }
 
@@ -100,14 +104,14 @@ func (cmd RegistrationCommand) Validate() error {
 		Template: cmd.Registration.Template, Name: cmd.Registration.Name,
 		Account: cmd.Account, APIKey: cmd.Secret,
 	}
-	if input.Template == CompatibleMiniTemplate || input.Template == BailianResponsesTemplate ||
+	if input.Template == CompatibleMiniTemplate || input.Template == BailianResponsesTemplate || input.Template == providerpreset.PlatformBailianTextSetup ||
 		input.Template == GRSaiImageTemplate && cmd.BaseURL == aicapability.GRSaiProductImageChinaBaseURL {
 		input.BaseURL = cmd.BaseURL
 	}
 	if input.Template == EnterpriseBailianCatalog {
 		input.Workspace = enterpriseBailianWorkspace(cmd.BaseURL)
 	}
-	expected, err := newRegistrationCommand(cmd.OrganizationID, cmd.ActorID, cmd.Key, input, cmd.enterpriseCatalogOwner)
+	expected, err := newRegistrationCommand(cmd.OrganizationID, cmd.ActorID, cmd.Key, input, cmd.presetScope, cmd.enterpriseCatalogOwner)
 	if err != nil || expected != cmd {
 		return ErrInvalid
 	}
@@ -119,10 +123,20 @@ func IsRegisteredConnection(id string) bool {
 }
 
 func NewRegistrationCommand(org, actor, key string, input RegistrationInput) (RegistrationCommand, error) {
-	return newRegistrationCommand(org, actor, key, input, "")
+	return newRegistrationCommand(org, actor, key, input, PresetRegistrationScope{}, "")
 }
 
-func newRegistrationCommand(org, actor, key string, input RegistrationInput, enterpriseCatalogOwner string) (RegistrationCommand, error) {
+func newRegistrationCommand(org, actor, key string, input RegistrationInput, scope PresetRegistrationScope, enterpriseCatalogOwner string) (RegistrationCommand, error) {
+	preset := providerpreset.IsCredentialSetup(input.Template)
+	if preset {
+		if providerpreset.IsPlatformTextSetup(input.Template) && org != PlatformOwner || scope != (PresetRegistrationScope{OrganizationID: org, Template: input.Template}) ||
+			!validPresetSecret(input.APIKey) {
+			return RegistrationCommand{}, ErrInvalid
+		}
+	} else if scope != (PresetRegistrationScope{}) {
+
+		return RegistrationCommand{}, ErrInvalid
+	}
 	if input.Template == EnterpriseBailianCatalog && (enterpriseCatalogOwner != org || org == PlatformOwner) ||
 		input.Template != EnterpriseBailianCatalog && enterpriseCatalogOwner != "" {
 		return RegistrationCommand{}, ErrInvalid
@@ -146,10 +160,16 @@ func newRegistrationCommand(org, actor, key string, input RegistrationInput, ent
 		return RegistrationCommand{}, err
 	}
 	return RegistrationCommand{
-		Command: cmd, enterpriseCatalogOwner: enterpriseCatalogOwner,
+		Command:                cmd,
+		presetScope:            scope,
+		enterpriseCatalogOwner: enterpriseCatalogOwner,
 		Registration: Registration{OrganizationID: org, ConnectionID: id, Template: input.Template,
 			Name: input.Name, Revision: 1},
 	}, nil
+}
+
+func validPresetSecret(secret string) bool {
+	return utf8.ValidString(secret) && strings.IndexFunc(secret, unicode.IsControl) < 0
 }
 
 var bailianResponsesHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cn-beijing\.maas\.aliyuncs\.com$`)
@@ -221,7 +241,7 @@ func (r Registration) Matches(m Metadata) bool {
 		return false
 	}
 	input := RegistrationInput{Template: r.Template}
-	if input.Template == CompatibleMiniTemplate || input.Template == BailianResponsesTemplate ||
+	if input.Template == CompatibleMiniTemplate || input.Template == BailianResponsesTemplate || input.Template == providerpreset.PlatformBailianTextSetup ||
 		input.Template == GRSaiImageTemplate && m.BaseURL == aicapability.GRSaiProductImageChinaBaseURL {
 		input.BaseURL = m.BaseURL
 	}
@@ -287,8 +307,57 @@ func registrationEndpoint(org string, input RegistrationInput) (registrationTarg
 			return registrationTarget{}, ErrInvalid
 		}
 		base, channel, provider = aicapability.ToAPIsProductImageBaseURL, ToAPIsImageChannel, aicapability.ToAPIsProductImageProvider
+	case providerpreset.PlatformBailianTextSetup:
+		base = BailianResponsesBaseURL(input.BaseURL)
+		if org != PlatformOwner || base == "" {
+			return registrationTarget{}, ErrInvalid
+		}
+		channel, provider, region = input.Template, BailianResponsesProvider, BailianResponsesRegion
+	case providerpreset.PlatformGRSaiTextSetup:
+		if org != PlatformOwner || input.BaseURL != "" {
+			return registrationTarget{}, ErrInvalid
+		}
+		base, channel, provider = GRSaiResponsesBaseURL, input.Template, "grsai"
 	default:
-		return registrationTarget{}, ErrInvalid
+		p, ok := providerpreset.Lookup(input.Template)
+		if !ok || input.BaseURL != "" {
+			return registrationTarget{}, ErrInvalid
+		}
+		base, channel, provider, region = p.BaseURL(), input.Template, p.BillingService, p.Region
 	}
 	return registrationTarget{base, channel, provider, region}, nil
+}
+
+// matchesPresetMetadata applies the new exact binding only to preset-tagged
+// records. It leaves existing registrations and their historical receipts alone.
+func (r Registration) matchesPresetMetadata(m Metadata) bool {
+	registeredPreset := providerpreset.IsCredentialSetup(r.Template)
+	channelPreset := providerpreset.IsCredentialSetup(m.Channel)
+	if !registeredPreset && !channelPreset {
+		return true
+	}
+	return registeredPreset && channelPreset && r.Matches(m)
+}
+
+// PresetIdentityValid verifies a safe create result, including its nested
+// registration and canonical endpoint. Non-preset results use the original
+// validation contract of their existing caller.
+func (r RegistrationResult) PresetIdentityValid() bool {
+	c := r.Connection
+	outerPreset := providerpreset.IsCredentialSetup(r.Registration.Template)
+	channelPreset := providerpreset.IsCredentialSetup(c.Channel)
+	innerPreset := false
+	if c.Registration != nil {
+		innerPreset = providerpreset.IsCredentialSetup(c.Registration.Template)
+	}
+	if !outerPreset && !channelPreset && !innerPreset {
+		return true
+	}
+	if c.Registration == nil || *c.Registration != r.Registration || !ValidID(c.Account) || !c.Enabled || !c.KeyPresent ||
+		c.Revision != 1 || r.Registration.Revision != 1 || len(c.Models) != 0 {
+		return false
+	}
+	m := (Metadata{OrganizationID: c.OrganizationID, ConnectionID: c.ConnectionID, Provider: c.Provider, Channel: c.Channel,
+		Region: c.Region, BaseURL: c.BaseURL, Account: c.Account, Revision: c.Revision, Enabled: c.Enabled, KeyPresent: c.KeyPresent}).WithIdentity()
+	return r.Registration.matchesPresetMetadata(m)
 }

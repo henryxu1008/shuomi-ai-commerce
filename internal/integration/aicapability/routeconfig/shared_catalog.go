@@ -84,6 +84,14 @@ func (c *SharedCatalog) ValidateDefaultChannel(ctx context.Context, org, channel
 	return d.ErrNeedsConfiguration
 }
 func (c *SharedCatalog) QualifyModel(ctx context.Context, org string, category d.ModelCategory, ref d.ModelBindingReference) (d.ModelQualification, error) {
+	return c.qualifyModel(ctx, org, category, ref, false)
+}
+
+func (c *SharedCatalog) QualifyExplicitText(ctx context.Context, org string, ref d.ModelBindingReference) (d.ModelQualification, error) {
+	return c.qualifyModel(ctx, org, d.ModelCategoryText, ref, true)
+}
+
+func (c *SharedCatalog) qualifyModel(ctx context.Context, org string, category d.ModelCategory, ref d.ModelBindingReference, explicit bool) (d.ModelQualification, error) {
 	q := d.ModelQualification{OrganizationID: org, Category: category, Reference: ref, Reason: "BINDING_NOT_ADMITTED"}
 	if c == nil || c.Catalog == nil || ctx == nil || ctx.Err() != nil {
 		return q, d.ErrUnavailable
@@ -98,6 +106,9 @@ func (c *SharedCatalog) QualifyModel(ctx context.Context, org string, category d
 		resolved, err := c.Platform.admitted(ctx, org, ref, d.Scope{})
 		if err != nil {
 			return q, err
+		}
+		if (resolved.fixedMiniPurposes || resolved.enterpriseModelVersion != "") && !explicit {
+			resolved.reason = "OPEN_CONSUMER_MISSING"
 		}
 		return c.qualifyDefinitions(ctx, org, category, ref, resolved)
 	}
@@ -166,6 +177,12 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		return q, nil
 	}
 	defs, scopes := resolved.values, c.Catalog.sharedScopes(org)
+	enterpriseText := resolved.enterpriseModelVersion != ""
+	paidOpenAI := enterpriseText && len(defs) > 0 && defs[0].Text != nil && defs[0].Text.Profile.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
+	paidBailian := enterpriseText && !paidOpenAI
+	if resolved.fixedMiniPurposes || enterpriseText {
+		scopes = []d.Scope{{OrganizationID: org, Capability: string(aicapability.OperationAIWorkbenchChatPlan)}, {OrganizationID: org, Capability: string(aicapability.OperationProductContentDecision)}}
+	}
 	if resolved.optionalScope != (d.Scope{}) {
 		scopes = []d.Scope{resolved.optionalScope}
 	}
@@ -203,7 +220,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		return q, nil
 	}
 	q.BoundEvidenceVersion = first.BoundEvidenceVersion
-	officialResponses := first.Text != nil && governed.OfficialOpenAIResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
+	officialResponses := !paidOpenAI && first.Text != nil && governed.OfficialOpenAIResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
 	bailianResponses := first.Text != nil && governed.IsBailianBusinessResponsesPolicy(first.Text.Profile.AdapterPolicyVersion)
 	grsaiVision := first.Text != nil && first.Text.Profile.AdapterPolicyVersion == aicapability.GRSaiPublicProductImageAdapterPolicy &&
 		ref.ID == d.PlatformProductImagePlanningDefaultBinding && resolved.owner == credential.PlatformOwner
@@ -212,7 +229,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	usageOnly := resolved.billingMode == aicapability.ModelUsageOnly
 	now := c.now()
 	var price aicapability.OfficialModelTariff
+	var automatic *d.AutomaticTextPrice
+	var automaticCredential string
 	var priceUntil time.Time
+	var costFX []d.PublishedFXRate
 	var referenceEstimate aicapability.ReferenceImageEstimate
 	if trial := first.PrivateTrialPrice; !usageOnly && trial != nil {
 		if len(defs) != 1 || now.Before(trial.NotBefore) || !now.Before(trial.NotAfter) {
@@ -240,9 +260,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		}
 		for _, entry := range published.Payload.PlatformPrices.Prices {
 			if entry.PlatformConnectionID != "" && (resolved.owner != credential.PlatformOwner || entry.PlatformConnectionID != first.ConnectionID) ||
+				(resolved.fixedMiniPurposes || paidOpenAI) && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "USD" || entry.UsageVersion != "openai-text-v1") ||
 				officialResponses && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "USD" ||
 					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
-				(bailianResponses || grsaiVision) && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" ||
+				(paidBailian || bailianResponses || grsaiVision) && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" ||
 					entry.UsageVersion != aicapability.ReferenceTextTotalsV1) ||
 				bailianVision && (entry.PlatformConnectionID != first.ConnectionID || entry.Currency != "CNY" || entry.UsageVersion != "openai-text-v1") {
 				continue
@@ -266,6 +287,35 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			return q, nil
 		}
 		price, err = published.Payload.PlatformPrices.Resolve(first.PriceID, priceModel, q.Channel, now)
+		if a := findAuto(published.Payload.PlatformPrices, first.ConnectionID, priceModel); a != nil && a.Draft == nil && a.PriceVersion == price.PriceVersion {
+			if c.Managed == nil || c.Managed.Metadata == nil || !resolved.fixedMiniPurposes && !officialResponses && !bailianResponses && !enterpriseText {
+				q.Reason = "PRICE_APPLICABILITY_MISSING"
+				return q, nil
+			}
+			m, e := c.Managed.Metadata.Metadata(ctx, credential.PlatformOwner, first.ConnectionID)
+			if e != nil || m.Revision != a.CredentialRevision || !m.Enabled || !m.KeyPresent {
+				q.Reason = "CREDENTIAL_NOT_ADMITTED"
+				return q, nil
+			}
+			automatic, automaticCredential = a, m.Reference
+		}
+		if enterpriseText {
+			if automatic == nil || automatic.ModelVersion != resolved.enterpriseModelVersion || automatic.PriceID != first.PriceID || automaticCredential != first.Text.AdmittedCredentialVersion {
+				q.Reason = "MODEL_EVIDENCE_MISSING"
+				return q, nil
+			}
+			if paidOpenAI {
+				if automatic.OpenAIProtocol != aicapability.PlatformOpenAITextPolicy {
+					q.Reason = "MODEL_EVIDENCE_MISSING"
+					return q, nil
+				}
+				if snapshot := automatic.OpenAISnapshot; snapshot != "" {
+					price.Model, price.WireModel = snapshot, q.Model
+				}
+			} else {
+				costFX = published.Payload.PlatformPrices.FX
+			}
+		}
 		if err != nil || resolved.verifiedShortTaskPriceVersion != "" && price.PriceVersion != resolved.verifiedShortTaskPriceVersion {
 			q.Reason = "PRICE_OR_FX_NOT_APPLICABLE"
 			return q, nil
@@ -303,6 +353,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		if err != nil {
 			return q, err
 		}
+		if automatic != nil && (automaticCredential == "" || row.Reference != automaticCredential) || resolved.fixedMiniPurposes && row.Reference != def.Text.AdmittedCredentialVersion {
+			q.Reason = "CREDENTIAL_NOT_ADMITTED"
+			return q, nil
+		}
 		binding, err := qualifyDefinition(def, ref.ID, row)
 		if err != nil {
 			q.Reason = "CREDENTIAL_NOT_ADMITTED"
@@ -335,6 +389,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			q.Image = &image
 		} else {
 			p := *binding.Text
+			if automatic != nil && (p.MaximumPromptTokens <= 0 || p.MaximumPromptTokens > automatic.MaxInput) {
+				q.Reason = "PRICE_APPLICABILITY_MISSING"
+				return q, nil
+			}
 			p.BillingMode = resolved.billingMode
 			if usageOnly {
 				p.Currency, p.CostPricingVersion = "", ""
@@ -353,6 +411,21 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 			// Each mapping has explicit fields and applicability. Reference
 			// totals cannot qualify an unopened image or vision consumer.
 			mappingReady := p.AdapterKind == string(governed.AdapterOpenAICompatible) && price.UsageVersion == "openai-text-v1"
+			if paidOpenAI {
+				p.OfficialTariff = price
+				p.CostPricingVersion = price.PriceVersion
+				p.InputMicrosPerMillion, p.OutputMicrosPerMillion = price.Rates.InputText, price.Rates.OutputText
+				mappingReady = p.PlatformOpenAIText() && governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability))
+				def.Text.Profile = p
+			}
+			if paidBailian {
+				p.OfficialTariff = price
+				if !bindBailianCost(&p, costFX, now) || !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
+					q.Reason = "PRICE_OR_FX_NOT_APPLICABLE"
+					return q, nil
+				}
+				def.Text.Profile = p
+			}
 			if price.IsReferenceEstimate() {
 				mappingReady = governed.ReferenceMappingReady(p)
 			}
@@ -361,6 +434,16 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			p.OfficialTariff = price
+			if resolved.fixedMiniPurposes {
+				p.CostPricingVersion = price.PriceVersion
+				if automatic != nil {
+					p.InputMicrosPerMillion, p.OutputMicrosPerMillion = price.Rates.InputText, price.Rates.OutputText
+				}
+				if !governed.ValidRouteProfile(p, aicapability.Operation(def.Scope.Capability)) {
+					q.Reason = "COST_BOUND_MISSING"
+					return q, nil
+				}
+			}
 			publicImagePlanning := def.Scope.Capability == string(aicapability.OperationProductImagePlanning) &&
 				resolved.owner == credential.PlatformOwner && ref.ID == d.PlatformProductImagePlanningDefaultBinding
 			if publicImagePlanning {
@@ -442,7 +525,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 				return q, nil
 			}
 			costLimit := def.MaximumCostMicros
-			if p.AdapterPolicyVersion == governed.OpenAIMiniTextAdapterPolicy && !p.CNYRatesCoverUSDTariff() {
+			if p.AdapterPolicyVersion == governed.OpenAIMiniTextAdapterPolicy && !resolved.fixedMiniPurposes && !p.CNYRatesCoverUSDTariff() {
 				q.Reason = "COST_BOUND_MISSING"
 				return q, nil
 			}
@@ -472,7 +555,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					return q, nil
 				}
 			}
-			dynamicPurpose := operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
+			dynamicPurpose := paidOpenAI || operation == aicapability.OperationAIWorkbenchChatImages && p.SupportsChatImageAllocation() ||
 				operation == aicapability.OperationProductImagePlanning && (p.SupportsProductImagePlanningAllocation() || grsaiVision) ||
 				operation == aicapability.OperationProductImageAnalysis && p.SupportsImageAnalysisAllocation() ||
 				(operation == aicapability.OperationAIWorkbenchStoreRoute || operation == aicapability.OperationAIWorkbenchSkillAuthoring) &&
@@ -499,7 +582,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 					return q, nil
 				}
 			}
-			if dynamicPurpose || bailianResponses && operation == aicapability.OperationProductContentDecision &&
+			if paidBailian || dynamicPurpose || bailianResponses && operation == aicapability.OperationProductContentDecision &&
 				def.Text.TextCapacity.UsesEstimate() {
 				// Retain the existing configured ceiling for the scoped Chat
 				// verification. This does not change ordinary category admission.
@@ -556,6 +639,9 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	}{defs, price, components, resolved.owner, resolved.publication})
 	sum := sha256.Sum256(raw)
 	q.ProfileVersion = hex.EncodeToString(sum[:])
+	if chat, ok := q.TextProfiles[string(aicapability.OperationAIWorkbenchChatPlan)]; ok && chat.OutputSchemaVersion == "ai-workbench-plan-decision-v1" {
+		q.PlainChatReady = resolved.fixedMiniPurposes && chat.PlatformMiniUSD() || enterpriseText && chat.PlatformEnterpriseText() || chat.OwnedPlainMini()
+	}
 	q.Ready, q.Reason = true, ""
 	return q, nil
 }
@@ -747,6 +833,9 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	if err != nil {
 		return governed.RoutePolicy{}, err
 	}
+	if key.ChatPlainReply && q.CredentialOwner == credential.PlatformOwner && !q.PlainChatReady {
+		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+	}
 	p, ok := q.TextProfiles[string(key.Operation)]
 	if !ok {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
@@ -756,7 +845,11 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	if key.Operation == aicapability.OperationAIWorkbenchChatPlan {
 		strictBounds = q.StrictProductPlanningBounds
 	}
-	return governed.RoutePolicy{TextPurposeSpendLimits: q.TextPurposeSpendLimits[string(key.Operation)], StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
+	var bailianOrganization string
+	if p.PlatformEnterpriseText() && q.CredentialOwner == credential.PlatformOwner {
+		bailianOrganization = key.OrganizationID
+	}
+	return governed.RoutePolicy{PlatformTextOrganization: bailianOrganization, TextPurposeSpendLimits: q.TextPurposeSpendLimits[string(key.Operation)], StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],
 		ProductPlanningReady:             q.ProductPlanningReady && key.Operation == aicapability.OperationAIWorkbenchChatPlan,
 		ProjectSellingPointsPublished:    q.ProjectSellingPointsPublished,
 		ProjectSellingPointsReady:        q.ProjectSellingPointsReady,

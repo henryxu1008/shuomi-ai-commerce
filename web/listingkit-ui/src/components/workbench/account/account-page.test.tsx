@@ -62,7 +62,7 @@ describe("AccountPage read-only projection", () => {
     for (const name of ["管理成员", "查看额度", "查看记录"]) {
       expect(management.getByRole("link", { name })).toHaveAttribute("data-slot", "button");
     }
-    for (const name of ["企业模型与服务", "平台模型与服务", "内核发行管理", "查看价格"]) {
+    for (const name of ["企业模型与服务", "平台设置", "内核发行管理", "查看价格"]) {
       expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("heading", { name: "数据条数价格" })).not.toBeInTheDocument();
@@ -84,7 +84,7 @@ describe("AccountPage read-only projection", () => {
     expect(model.parentElement?.parentElement).toBe(pricing.parentElement?.parentElement);
     for (const [name, route] of [
       ["企业模型与服务", "model-route-pricing"],
-      ["平台模型与服务", "platform-models"],
+      ["平台设置", "platform-models"],
       ["内核发行管理", "kernel-releases"],
       ["查看价格", "data-row-pricing"],
     ]) {

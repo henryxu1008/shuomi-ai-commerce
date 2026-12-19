@@ -1,21 +1,34 @@
 "use client";
 
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type ReactNode} from "react";
+import {Boxes,LayoutGrid,Settings2,ShieldCheck} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {openAIQueryModel,providerResult,type ManagedConnection,type ProviderOperations,type ProviderResult} from "@/lib/contracts/channel-credentials";
+import {openAIQueryModel,isPlatformTextSetupTemplate,providerResult,type ManagedConnection,type ProviderOperations,type ProviderResult} from "@/lib/contracts/channel-credentials";
+import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {routeFact} from "@/lib/contracts/model-route-pricing";
+import {platformTextModelId} from "@/lib/contracts/platform-model-channels";
+import {ProviderDirectoryDialog,ProviderDirectoryPicker,type EnrolledModel} from "./provider-directory";
+import {BailianDirectoryPicker} from "./bailian-directory-picker";
 import styles from "./model-route-pricing.module.css";
+import workspace from "./provider-model-workspace.module.css";
 
 const labels:Record<ProviderResult["status"],string>={
- configured:"已核对启用状态、Key 版本、服务地址与连接方式。", "metadata-only":"已核对启用状态、Key 版本和服务地址。当前用途的适配条件尚未确认。",
+ configured:"已核对启用状态、密钥版本、服务地址与连接方式。", "metadata-only":"已核对启用状态、密钥版本和服务地址。当前用途的适配条件尚未确认。",
  mismatch:"服务地址或渠道与原登记不一致，请检查连接。",disabled:"渠道已停用。","missing-key":"请先保存服务密钥。",
- unsupported:"当前渠道尚未支持读取目录。",denied:"没有读取目录的权限。",throttled:"目录请求受限，请稍后再试。",
- unavailable:"暂时无法获取目录。",timeout:"本次读取超时，未确认结果。",unconfirmed:"目录格式或大小不符合要求，未导入。",
- partial:"仅显示提供方返回的这一页。",listed:"已读取提供方目录。",empty:"本次目录为空，已登记型号保持不变。",
+ unsupported:"当前渠道尚未开放型号查询。",denied:"当前密钥没有读取型号目录的权限，请核对服务商账号和授权。",
+ throttled:"查询过于频繁，请稍后再试。",unavailable:"暂时无法读取型号，请稍后重试。",timeout:"读取超时，请稍后重试。",
+ unconfirmed:"无法确认服务商返回的内容，请稍后重试。",
+ partial:"只显示本次返回的部分公开型号，未列出不代表账号没有权限。",
+ listed:"仅列出账号可见的公开型号，不会自动启用。",
+ empty:"没有可展示的公开型号，已登记的设置保持不变。",
+ "directory-authorization-stale":"密钥已更新，请由平台维护人员恢复型号查询权限。已登记的型号不受影响。",
+ "directory-authentication-rejected":"OpenAI 未接受当前密钥，请核对该密钥是否仍有效。",
+ "directory-permission-denied":"当前密钥无权读取型号目录，请核对 OpenAI 项目的型号读取权限。",
+ "directory-network-error":"服务器暂时无法连接 OpenAI，请检查网络后再试。",
 };
 
-function fixedProviderModel(template?:string){
+export function fixedProviderModel(template?:string){
  if(template==="openai-responses-v1")return "gpt-6.2-sol";
  if(template==="bailian-responses-v1")return "qwen4-max";
  if(template==="openai-mini-v1"||template==="openai-compatible-mini-v1")return openAIQueryModel;
@@ -23,105 +36,176 @@ function fixedProviderModel(template?:string){
 
 type Props={
  scope:ModelRouteScope;member:string;connection:ManagedConnection;platform?:boolean;operations:ProviderOperations;
- registered:string[];disabled:boolean;onPick?:(models:string[])=>void;
+ compact?:boolean;registered:EnrolledModel[];disabled:boolean;
+ mode?:"all"|"directory"|"settings"|"account-check"|"picker"|"platform-toolbar"|"toolbar-check";credentialActions?:ReactNode;localRegistration?:boolean;directoryInRegistration?:boolean;
+ selected?:ReadonlySet<string>;onChooseModel?:(model:string)=>void;onManualFallback?:()=>void;
 };
 
 export function ProviderTools(props:Props){
- const {scope,connection,member,operations,platform}=props;
- const session=JSON.stringify([scope.userId,scope.organizationId,member,platform,connection.connectionId,connection.revision,connection.registration?.revision,operations]);
+ const {scope,connection,member,operations,platform,disabled}=props;
+ // The dialog and its request are private to a single settings view. A role,
+ // credential or account change must discard both, even on an unchanged URL.
+ const session=JSON.stringify([scope.userId,scope.organizationId,member,platform,disabled,
+  connection.organizationId,connection.connectionId,connection.revision,connection.registration,connection.enabled,
+  connection.keyPresent,connection.channel,connection.provider,connection.baseUrl,connection.region,operations]);
  return <ProviderSession key={session} {...props}/>;
 }
 
-function ProviderSession({scope,member,connection,platform,operations,registered,disabled,onPick}:Props){
+function ProviderSession({scope,member,connection,platform,operations,registered,disabled,compact,mode="all",credentialActions,localRegistration,directoryInRegistration,selected,onChooseModel,onManualFallback}:Props){
  const [busy,setBusy]=useState<"check"|"list">();
  const [check,setCheck]=useState<ProviderResult>();
  const [page,setPage]=useState<ProviderResult>();
  const [error,setError]=useState("");
- const [search,setSearch]=useState("");
- const [picked,setPicked]=useState<string[]>([]);
+ const [open,setOpen]=useState(false);
+ const [stale,setStale]=useState(false);
+ const trigger=useRef<HTMLButtonElement>(null);
  const request=useRef<AbortController|null>(null);
  useEffect(()=>()=>request.current?.abort(),[]);
- const template=connection.registration!.template;
- const fixed=fixedProviderModel(template);
- const canRead=!!operations&&!!member;
- const available=canRead&&operations.directoryTemplates.includes(template);
- const reason=!canRead?"这个账号暂时不能检查设置或查询型号。":
-  !connection.enabled?"渠道已停用，不能向提供方发送请求。":!connection.keyPresent?"请先保存服务密钥。":
-  !available?"这个服务暂不支持自动查找型号。":"";
- const chosen=picked.filter(model=>!registered.includes(model));
+ const reg=connection.registration;
+ if(!reg&&mode!=="settings"&&mode!=="account-check"&&mode!=="platform-toolbar"&&mode!=="toolbar-check")return null;
+ const profile=documentedProviderServices(reg?.template);
+ const owner=platform?"platform-model-channel-owner":scope.organizationId;
+ const canCheck=!!operations&&!!member&&scope.organizationId!=="platform-model-channel-owner"&&
+  connection.organizationId===owner&&reg?.organizationId===owner&&reg.connectionId===connection.connectionId&&!isPlatformTextSetupTemplate(reg.template);
+ const target=operations?.directoryTarget,maintenance=operations?.directoryNeedsMaintenance;
+ const official=(reg?.template==="openai-mini-v1"||platform&&reg?.template==="openai-responses-v1")&&
+  connection.provider==="openai"&&connection.channel==="openai-direct"&&connection.baseUrl==="https://api.openai.com/v1"&&connection.region==="global";
+ const available=canCheck&&official&&connection.enabled&&connection.keyPresent&&
+  target?.connectionId===connection.connectionId&&target.revision===connection.revision;
+ const reason=!connection.enabled?"渠道已停用，不能查询型号。":!connection.keyPresent?"请先保存服务密钥。":
+  !official?(directoryInRegistration?"从「添加型号」打开百炼目录。":"此服务商的账号型号暂不能自动查询。"):!canCheck?"当前账号没有查询型号的权限。":
+  platform&&maintenance?.connectionId===connection.connectionId&&maintenance?.revision===connection.revision?
+   labels["directory-authorization-stale"]:"当前渠道尚未开放型号查询。";
+ function close(){
+  request.current?.abort();request.current=null;
+  setBusy(undefined);setPage(undefined);setOpen(false);if(!stale)setError("");
+ }
  async function inspect(list:boolean){
-  if(request.current||disabled||!canRead||list&&reason)return;
+  if(request.current||disabled||stale||!canCheck||list&&!available)return;
   const controller=new AbortController();request.current=controller;
   setBusy(list?"list":"check");setError("");
-  if(list){setPage(undefined);setPicked([]);setSearch("")}else setCheck(undefined);
+  if(list){setPage(undefined);setOpen(true)}else setCheck(undefined);
   try{
    const path=(platform?"/platform-channels/":"/managed-channels/")+connection.connectionId+(list?"/model-directory":"/configuration-check");
    const reply=await modelRouteRequest(scope,path,providerResult,{method:"POST",headers:{"Content-Type":"application/json"},
     signal:controller.signal,body:JSON.stringify({expectedMemberId:member,expectedRevision:connection.revision})});
    if(controller.signal.aborted)return;
    if(reply.organizationId!==scope.organizationId||reply.actorId!==scope.userId||reply.memberId!==member||
-    reply.connectionId!==connection.connectionId||reply.expectedRevision!==connection.revision)throw new Error();
+    reply.connectionId!==connection.connectionId||reply.expectedRevision!==connection.revision)throw new ModelRouteError("CONFLICT",409);
    if(list)setPage(reply.result);else setCheck(reply.result);
   }catch(err){
    if(controller.signal.aborted)return;
    setPage(undefined);setCheck(undefined);
-   setError(err instanceof ModelRouteError&&err.status===403?"权限已变化，请重新打开设置。":
-    err instanceof ModelRouteError&&err.status===409?"渠道已变更，请刷新后再试。":"暂时无法确认结果，请稍后重试。");
-  }finally{if(!controller.signal.aborted)setBusy(undefined);request.current=null}
+   const status=err instanceof ModelRouteError?err.status:0;
+   setStale([401,403,404,409].includes(status));
+   setError(status===401?mode==="picker"?"登录状态已失效，请重新登录后再试。":"权限已变化，请重新打开设置。":
+    status===403?list&&(mode==="directory"||mode==="picker")?"当前登录账号没有读取此渠道型号的权限。":"权限已变化，请重新打开设置。":
+    status===409||status===404?"渠道或读取权限已变更，请刷新后再试。":"暂时无法读取型号目录，请稍后重试。");
+  }finally{
+   if(request.current===controller){setBusy(undefined);request.current=null}
+  }
  }
- const matches=page?.models?.filter(model=>model.toLowerCase().includes(search.trim().toLowerCase()))??[];
- return <section className={styles.modelCard} aria-label="检查连接与读取型号">
-  <h3 className={styles.detailTitle}>连接与型号</h3>
-  <p>这里可以核对已填写的服务设置、查看服务商提供的型号，不会发送消息给模型。</p>
+ const showCheck=canCheck&&mode!=="directory"&&mode!=="picker",showDirectory=!!profile&&mode!=="settings"&&mode!=="account-check";
+ if(!showCheck&&!showDirectory&&!credentialActions&&mode!=="platform-toolbar"&&mode!=="toolbar-check")return null;
+ const waiting=busy==="list";
+ const supported=available&&!localRegistration?fixedProviderModel(reg?.template):undefined;
+ const scopeHint=localRegistration?"仅显示账号可见的公开型号。可添加项以当前页面为准，目录可见不代表可以调用。":
+  supported?"仅显示账号可见且有公开资料的型号。硕米在此渠道仅支持配置 "+supported+" 的文本服务。":"";
+ const message=waiting?"正在读取当前账号的公开型号…":page?
+  (page.status==="listed"&&scopeHint?scopeHint:labels[page.status]+(page.status==="partial"?scopeHint:""))+
+  (page.retryAfter?" 请在 "+new Date(page.retryAfter).toLocaleTimeString("zh-CN")+" 后重试。":""):reason;
+ const checkAction=showCheck&&<Button type="button" variant="outline" disabled={disabled||stale||!!busy}
+  title="只核对已保存的设置，不访问服务商" onClick={()=>void inspect(false)}>
+  <ShieldCheck size={15} aria-hidden/>{busy==="check"?"检查中…":mode==="toolbar-check"?"核对连接设置":"配置检查"}</Button>;
+ if(mode==="picker"){
+  const choose=onChooseModel&&available&&!disabled&&!stale&&!waiting?(name:string)=>{
+   if(!page?.models?.includes(name)||!platformTextModelId.safeParse(name).success)return;
+   onChooseModel(name);
+  }:undefined;
+  const unavailableReason=!available||disabled||stale?
+   (disabled&&available?"渠道设置正在更新，请稍后再试。":reason)+"也可在下方手填型号。":undefined;
+  return <ProviderDirectoryPicker busy={waiting} attempted={open} availabilityHint={unavailableReason}
+   message={unavailableReason??message} error={error}
+   result={page} registered={registered} selected={selected} onChooseModel={choose}
+   onLoad={()=>{setOpen(true);if(available&&!disabled&&!stale)void inspect(true);else onManualFallback?.();}}/>;
+ }
+ const feedback=<>{!open&&error&&<p role="alert">{error}</p>}
+  {check&&<p role="status">配置检查 · {new Date(check.checkedAt).toLocaleString("zh-CN")} · {labels[check.status]}</p>}</>;
+ if(mode==="toolbar-check")return <div className={workspace.checkTool}>
+  {showCheck?checkAction:<Button type="button" variant="outline" disabled title="此渠道尚无配置检查入口"><ShieldCheck size={15} aria-hidden/>核对连接设置</Button>}
+  {!showCheck&&<small>当前渠道未开放配置检查。</small>}{feedback}</div>;
+ if(mode==="platform-toolbar")return <div className={workspace.directoryTool}>
+  <Button ref={trigger} type="button" disabled={disabled||!available||stale||!!busy} title={available?"读取当前账号的可见型号，不调用模型":reason}
+   aria-haspopup="dialog" onClick={()=>void inspect(true)}><Boxes size={15} aria-hidden/>获取模型列表</Button>
+  {!available&&<small>{reason}</small>}{feedback}
+  {open&&showDirectory&&profile&&reg&&<ProviderDirectoryDialog trigger={trigger} profile={profile} account={reg.name} registered={registered} supported={supported} result={page} error={error} busy={waiting} message={message}
+   onRefresh={available&&!stale?()=>void inspect(true):undefined} onClose={close}
+   onChooseModel={onChooseModel&&!disabled&&!stale&&!waiting?name=>{if(!page?.models?.includes(name)||!platformTextModelId.safeParse(name).success)return;close();onChooseModel(name)}:undefined}/>}
+ </div>;
+ if(mode==="account-check")return <div className={workspace.settingActions}>{checkAction}{feedback}</div>;
+ if(mode==="settings")return <details className={workspace.channelSettings}>
+  <summary><Settings2 aria-hidden size={15}/>渠道设置</summary>
+  <div className={workspace.settingActions}>{checkAction}{credentialActions}</div>{feedback}
+ </details>;
+ return <section className={compact?workspace.tools:styles.modelCard} aria-label={mode==="directory"?"型号目录":"提供方服务与设置"}>
   <div className={styles.actions}>
-   <Button type="button" variant="outline" disabled={!canRead||disabled||!!busy} onClick={()=>void inspect(false)}>{busy==="check"?"检查中…":"配置检查"}</Button>
-   <Button type="button" variant="outline" disabled={!!reason||disabled||!!busy} onClick={()=>void inspect(true)}>{busy==="list"?"读取中…":"获取型号"}</Button>
+   {checkAction}
+   {showDirectory&&(available?<Button ref={trigger} type="button" variant={mode==="directory"?"ghost":"outline"} disabled={disabled||stale||!!busy}
+    aria-haspopup="dialog" title="用已保存的密钥读取公开型号，不调用模型" onClick={()=>void inspect(true)}>
+    <Boxes size={15} aria-hidden/>{mode==="directory"?"查看可见型号":"获取型号"}
+   </Button>:<Button ref={trigger} type="button" variant={mode==="directory"?"ghost":"outline"} disabled={disabled||!!busy} aria-haspopup="dialog" onClick={()=>setOpen(true)}>
+    <LayoutGrid aria-hidden size={15}/>服务类型
+   </Button>)}
   </div>
-  {reason&&<p>{reason}{onPick&&connection.enabled&&connection.keyPresent?"可手动登记型号。":""}</p>}
-  {error&&<p role="alert">{error}</p>}
-  {[check,page].map((r,i)=>r&&<p key={i} role="status">{i?"目录":"配置检查"} · {new Date(r.checkedAt).toLocaleString("zh-CN")} · {labels[r.status]}
-   {r.retryAfter&&" 请在 "+new Date(r.retryAfter).toLocaleString("zh-CN")+" 后重试。"}</p>)}
-  {!!page?.models?.length&&<>
-   <label className={styles.field}>搜索本次目录<input type="search" value={search} onChange={event=>setSearch(event.target.value)}/></label>
-   <div className={styles.directory}>
-    {matches.length===0&&<p>未找到匹配的型号。</p>}
-    {matches.map(model=>{
-     const reason=registered.includes(model)?"已登记":fixed!==model?"缺少适用的型号模板":!onPick?"当前无法登记":"";
-     return <label key={model}><input type="checkbox" disabled={!!reason||disabled||!!busy} checked={chosen.includes(model)}
-      onChange={e=>setPicked(e.target.checked?[...chosen,model]:chosen.filter(x=>x!==model))}/>{model} · {reason||"可登记"}</label>
-    })}
-   </div>
-   {onPick&&<Button type="button" disabled={!chosen.length||disabled||!!busy} onClick={()=>onPick(chosen)}>添加勾选项（{chosen.length}）</Button>}
-  </>}
+  {mode==="directory"&&!available&&<p>{reason}</p>}
+  {feedback}
+  {open&&showDirectory&&profile&&reg&&<ProviderDirectoryDialog trigger={trigger} profile={profile} account={reg.name} registered={registered} supported={supported}
+   error={error} message={message} result={page} busy={waiting} onClose={close}
+   onChooseModel={onChooseModel&&!disabled&&!stale&&!waiting?name=>{if(!page?.models?.includes(name)||!platformTextModelId.safeParse(name).success)return;close();onChooseModel(name)}:undefined}
+   onRefresh={available&&!stale?()=>void inspect(true):undefined}/>}
  </section>;
 }
 
 export type RegistrationOutcome={revision:string}|{failure:string};
 
-export function DraftRegistration({connection,revision:publicationRevision,initial,existing,disabled,register,refresh,close,dynamic=false}:{
- connection:ManagedConnection;revision:string;initial:string[];existing:string[];disabled:boolean;
- register:(model:string,revision:string)=>Promise<RegistrationOutcome>;refresh:(added?:string)=>Promise<void>;close:()=>void;dynamic?:boolean;
+export function DraftRegistration({connection,revision:publicationRevision,existing,disabled,register,refresh,close,availableModel,dynamic=false,initialModel="",reservedModel,directory,bailianDraft=false,bailianDirectory}:{
+ connection:ManagedConnection;revision:string;existing:string[];disabled:boolean;availableModel?:string;
+ register:(model:string,revision:string)=>Promise<RegistrationOutcome>;refresh:(added?:string)=>Promise<void>;close:()=>void;
+ dynamic?:boolean;initialModel?:string;reservedModel?:string;bailianDraft?:boolean;
+ directory?:Pick<Props,"scope"|"member"|"operations"|"registered">;
+ bailianDirectory?:Pick<Props,"scope"|"member">;
 }){
- const fixed=dynamic?undefined:fixedProviderModel(connection.registration?.template);
- const [value,setValue]=useState(initial.join("\n"));
+ const fixed=dynamic?undefined:availableModel??fixedProviderModel(connection.registration?.template);
+ const [value,setValue]=useState(initialModel);
+ const manual=useRef<HTMLTextAreaElement>(null);
  const [rows,setRows]=useState<string[]>([]);
  const [busy,setBusy]=useState(false);
  const stop=useRef(false);
  const running=useRef(false);
  useEffect(()=>()=>{stop.current=true},[]);
  const remaining=(fixed?1:32)-existing.length;
+ const selected=new Set(value.split(/\r?\n/).map(id=>id.trim()).filter(Boolean));
+ function chooseFromDirectory(name:string) {
+  if(disabled||running.current||rows.length||selected.has(name)||existing.includes(name)||name===reservedModel||selected.size>=remaining)return;
+  setValue(previous=>{
+   const current=new Set(previous.split(/\r?\n/).map(id=>id.trim()).filter(Boolean));
+   if(current.has(name)||current.size>=remaining)return previous;
+   const candidate=previous+(previous&&!/[\r\n]$/.test(previous)?"\n":"")+name;
+   return candidate.length<=4096?candidate:previous;
+  });
+ }
  async function add(revision:string){
   if(disabled||running.current)return;
   running.current=true;setBusy(true);stop.current=false;
   const models=(fixed?[fixed]:value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
   const statuses=models.map(()=>"未处理");
-  const seen=new Set(existing);
+  const seen=new Set(reservedModel?[...existing,reservedModel]:existing);
   const report=()=>setRows(models.map((model,i)=>model+" · "+statuses[i]));
   let count=0;
   for(const [i,model] of models.entries()){
    if(stop.current)break;
    if(seen.has(model)){statuses[i]="已存在";continue}
-   if(!(dynamic?/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(model):routeFact.safeParse(model).success&&new TextEncoder().encode(model).length<=128)){statuses[i]="无法登记，请检查型号";continue}
+   if(!(dynamic?platformTextModelId:routeFact).safeParse(model).success||new TextEncoder().encode(model).length>128){statuses[i]="无法登记，请检查型号";continue}
    if(count>=remaining){statuses[i]="无法登记，渠道已满";continue}
    statuses[i]="正在添加";report();
    const result=await register(model,revision);
@@ -134,8 +218,18 @@ export function DraftRegistration({connection,revision:publicationRevision,initi
  }
  return <div className={styles.form}>
   <p>{connection.registration?.name} · 还可添加 {remaining} 个型号</p>
-  {fixed?<p>型号 {fixed}</p>:<label className={styles.field}>准确型号<textarea rows={4} maxLength={4096} value={value} disabled={busy||!!rows.length} placeholder="每行一个型号，区分大小写" onChange={e=>setValue(e.target.value)}/></label>}
-  <p>使用渠道固定的 Responses 文本输入和文本输出。添加后为未开放的草稿，请在型号详情核对能力、价格和用量。</p>
+  {dynamic&&directory&&!rows.length&&<ProviderTools {...directory} connection={connection} platform localRegistration mode="picker"
+   disabled={disabled||busy} selected={selected} onManualFallback={()=>manual.current?.focus()}
+   onChooseModel={selected.size<remaining?chooseFromDirectory:undefined}/>}
+  {bailianDraft&&bailianDirectory&&!rows.length&&<BailianDirectoryPicker {...bailianDirectory}
+   connectionId={connection.connectionId} revision={connection.revision} existing={existing} selected={selected}
+   disabled={disabled||busy} onChooseModel={selected.size<remaining?chooseFromDirectory:undefined}/>}
+  {fixed?<p>型号 {fixed}</p>:<label className={styles.field}>准确型号
+   <textarea ref={manual} rows={4} maxLength={4096} value={value} disabled={busy||!!rows.length} placeholder="可手填，每行一个型号，区分大小写" onChange={e=>setValue(e.target.value)}/>
+  </label>}
+  <p>{bailianDraft?(bailianDirectory?"从目录选择或手填准确型号。添加只保存草稿，不会调用或启用型号。":"填入百炼控制台显示的型号 ID。此账号暂不支持自动加载目录；添加只保存草稿，不会调用或启用型号。"):
+   availableModel?"使用当前 OpenAI 账号。添加只保存型号，不请求 OpenAI，也不会定价或向企业开放。":
+   dynamic?"保存在当前账号，不请求供应商、不会产生费用。之后可以在型号详情补齐核验和参考价，再决定是否向企业开放。":"使用已接入的 Responses 文本服务。添加后不可直接使用，请先核对调用、用量和价格。"}</p>
   {!!rows.length&&<div className={styles.directory} role="status">{rows.map((row,i)=><p key={i}>{row}</p>)}</div>}
   <div className={styles.actions}>
    {!rows.length&&<Button disabled={disabled||busy||remaining<=0||!fixed&&!value.trim()} onClick={()=>void add(publicationRevision)}>{dynamic?"添加型号":"添加为草稿"}</Button>}

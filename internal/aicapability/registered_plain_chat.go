@@ -55,7 +55,7 @@ func (p ModelProfile) RegisteredPlainChatProfile() bool {
 		protocolOK = p.hasRegisteredOfficialEndpoint()
 	}
 	return protocolOK && p.PromptVersion == RegisteredPlainChatPrompt && p.OutputSchemaVersion == RegisteredPlainChatOutput &&
-		p.AdapterKind == "openai-compatible" && p.hasRegisteredOfficialEndpoint() &&
+		p.AdapterKind == "openai-compatible" && (p.hasRegisteredOfficialEndpoint() || p.ProviderID == "openai-compatible") &&
 		p.BillingMode == ModelUsageOnly && p.UsageMappingVersion == ReferenceTextTotalsV1 &&
 		IsScopedCommandID("um-", p.ClientName) && IsScopedCommandID("uc-", p.ConnectionID) && ValidRegisteredPlainChatModel(p.ModelID) &&
 		ok && len(ref) == 64 && refErr == nil && len(p.EndpointIdentityDigest) == 64 && digestErr == nil &&
@@ -95,6 +95,9 @@ func RegisteredPlainChatBudget(tokens int64) TextBudgetRequest {
 
 // Keep only exact registered owner, model and credential history across an explicit protocol change.
 func (p ModelProfile) AcceptsPlainReplyHistory(prior ModelProfile) bool {
+	if p.BillingMode == ModelPlatformPoints || prior.BillingMode == ModelPlatformPoints {
+		return (p.PlatformMiniUSD() || p.PlatformEnterpriseText()) && p == prior
+	}
 	if p.RegisteredPlainResponsesProfile() || prior.RegisteredPlainResponsesProfile() {
 		if p.RegisteredPlainResponsesProfile() && prior.RegisteredPlainResponsesProfile() &&
 			(p.RegisteredResponsesEvidence != prior.RegisteredResponsesEvidence || p.RegisteredResponsesReasoning != prior.RegisteredResponsesReasoning) {

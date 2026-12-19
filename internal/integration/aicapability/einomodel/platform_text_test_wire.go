@@ -1,0 +1,134 @@
+package einomodel
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+)
+
+// PlatformTestWire only exposes a digest. The endpoint, fixed prompt and
+// count projection cannot be supplied by a browser or a model settings draft.
+type PlatformTestWire struct{ wire OpenAITextProbeWire }
+
+func (w PlatformTestWire) Digest() string { return w.wire.Digest() }
+
+func NewPlatformTestWire(provider, base, model, responseModel string, output int) (PlatformTestWire, bool) {
+	var wire OpenAITextProbeWire
+	var ok bool
+	if !aicapability.ValidRegisteredPlatformTextModel(model) || responseModel != "" && !aicapability.ValidRegisteredPlatformTextModel(responseModel) {
+		return PlatformTestWire{}, false
+	}
+	switch provider {
+	case "openai":
+		if base != credential.OfficialOpenAIBaseURL || output < 16 || output > 192 {
+			return PlatformTestWire{}, false
+		}
+		wire, ok = newResponsesProbeWire(model, output, miniInstruction, aicapability.TextTestVersion)
+	case "bailian":
+		wire, ok = NewBailianPlainChatVerificationWire(base, model, output)
+		wire.fixedVersion = aicapability.TextTestVersion
+	}
+	if !ok {
+		return PlatformTestWire{}, false
+	}
+	wire.responseModel = responseModel
+	return PlatformTestWire{wire}, true
+}
+
+func CountPlatformTestInput(ctx context.Context, w PlatformTestWire, key string, gate func(context.Context) bool, transport http.RoundTripper) (int64, string) {
+	p := w.wire
+	if p.fixedVersion != aicapability.TextTestVersion || p.plain || p.bailianEndpoint != "" || key == "" || gate == nil || transport == nil {
+		return 0, "input-count-failed"
+	}
+	var count OpenAISolCountWire
+	var err error
+	if p.openaiJSON {
+		count, err = projectPlatformOpenAICount(p)
+	} else {
+		count, err = projectResponseCount(p.body, p.digest, p.model, miniInstruction, int64(p.output))
+	}
+	if err != nil {
+		return 0, "input-count-failed"
+	}
+	return countResponseInput(ctx, count, key, gate, transport)
+}
+
+func SendPlatformTest(ctx context.Context, w PlatformTestWire, id, key string, expires time.Time, gate func(context.Context) bool, transport http.RoundTripper) OpenAITextProbeObservation {
+	if w.wire.fixedVersion != aicapability.TextTestVersion || expires.IsZero() {
+		return OpenAITextProbeObservation{}
+	}
+	return sendPlatformTextProbe(ctx, w.wire, id, key, expires, gate, transport)
+}
+
+func observePlatformTest(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeObservation) OpenAITextProbeObservation {
+	out.Status = "probe_usage_unverified"
+	var envelope struct {
+		Model   string `json:"model"`
+		Status  string `json:"status"`
+		Choices []struct {
+			Finish string `json:"finish_reason"`
+		} `json:"choices"`
+		Usage struct {
+			InputDetails struct {
+				Cached int64 `json:"cached_tokens"`
+			} `json:"input_tokens_details"`
+			PromptDetails struct {
+				Cached int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+		} `json:"usage"`
+	}
+	cfg := GuardConfig{ModelID: w.model, ResponseModelID: w.responseModel, Adapter: AdapterOpenAIResponses, AdapterPolicyVersion: OpenAIRegisteredResponsesPolicy, MaximumOutputTokens: w.output, platformProbeMetering: true}
+	if !utf8.Valid(raw) || !decodeOfficialUsage(raw, &envelope) || !matchesResponseModel(envelope.Model, cfg) {
+		return out
+	}
+	var replyOK bool
+	accept := func(text string) bool {
+		replyOK = strings.TrimSpace(text) == openAITextProbeReply
+		return strings.TrimSpace(text) != ""
+	}
+	var usage ObservedUsage
+	var valid, truncated bool
+	cached := envelope.Usage.InputDetails.Cached
+	if w.plain {
+		if !plainChatVerificationDefaultTier(raw) || w.bailianJSON && !bailianNonThinkingUsage(raw) {
+			return out
+		}
+		usage = observeReferenceTextUsage(raw)
+		valid = checkChatReply(raw, accept)
+		if w.bailianJSON {
+			valid = validBailianTextReply(raw, exactPlatformTestReply)
+			replyOK = valid
+		}
+		truncated = len(envelope.Choices) == 1 && envelope.Choices[0].Finish == "length"
+		cached = envelope.Usage.PromptDetails.Cached
+	} else {
+		if !fixedMiniResponseEnvelope(raw) {
+			return out
+		}
+		if w.openaiJSON {
+			cfg.AdapterPolicyVersion = aicapability.PlatformOpenAITextPolicy
+			valid = checkResponsesReply(raw, envelope.Model, exactPlatformTestReply)
+			replyOK = valid
+		} else {
+			valid = checkResponsesReply(raw, envelope.Model, accept)
+		}
+		usage, _ = observeResponsesTextUsage(raw, cfg)
+		truncated = envelope.Status == "incomplete"
+	}
+	if !usage.Known || usage.BillableUsage == nil || usage.PromptTokens < 1 || cached < 0 || cached > int64(usage.PromptTokens) {
+		return out
+	}
+	out.Usage, out.CachedTokens = usage, cached
+	out.Status = "probe_reply_unverified"
+	if truncated {
+		out.Status = "probe_truncated"
+	} else if valid && usage.CompletionTokens > 0 {
+		out.Passed, out.ReplyOK, out.Status = true, replyOK, ""
+	}
+	return out
+}

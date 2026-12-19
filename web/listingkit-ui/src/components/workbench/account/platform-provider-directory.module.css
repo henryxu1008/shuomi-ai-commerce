@@ -1,0 +1,100 @@
+/* Shared visual rhythm for the two platform provider directory views. */
+.pageHeader {display:flex;align-items:center;justify-content:space-between;gap:12px 18px;flex-wrap:wrap;}
+.pageHeader>div {min-width:0;}
+.pageHeader h1 {font-size:24px;line-height:1.35;font-weight:700;overflow-wrap:anywhere;}
+.pageHeader p {margin-top:4px;color:var(--muted-foreground);font-size:14px;line-height:1.55;}
+.addAction {min-height:44px;}
+.back {display:inline-flex;align-items:center;justify-self:start;gap:6px;min-height:38px;color:var(--primary);font-size:13px;}
+.addPage.addPage {gap:14px;}
+.addPage .progress {
+ justify-content:flex-start;gap:14px;margin:0;padding:0 0 12px;border-color:var(--border);min-width:0;
+}
+.addPage .progress li {font-size:13px;color:var(--muted-foreground);}
+.addPage .progress li[data-complete=true] {color:var(--foreground);}
+.addPage .progress li+li::before {width:clamp(9px,3vw,40px);}
+.addPage .progress b {height:22px;width:22px;font-size:12px;}
+.catalogSurface {display:grid;align-content:start;gap:14px;min-width:0;}
+.catalogTools {
+ display:grid;grid-template-columns:minmax(240px,.7fr) minmax(0,1.3fr);gap:10px 16px;
+ align-items:start;min-width:0;
+}
+.catalogTools label,.catalogTools input {min-height:44px;}
+.catalogTools [role=group] {align-items:center;min-height:44px;gap:5px;}
+.catalogTools [role=group] :is(button,summary) {min-height:36px;display:inline-flex;align-items:center;}
+.catalogTools [role=group] summary::after {content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(45deg);margin-left:7px;margin-bottom:3px;}
+.catalogTools [role=group] details[open] summary::after {transform:rotate(225deg);margin-bottom:0;}
+.catalogTools [role=group] details[open] {flex-basis:100%;}
+.capabilityNote {display:flex;align-items:flex-start;gap:7px;color:var(--muted-foreground);font-size:12px;line-height:1.6;}
+.capabilityNote svg {flex:none;margin-top:2px;}
+.available {display:grid;gap:9px;min-width:0;}
+.available h2,.accountGroup h2 {font-size:14px;font-weight:650;line-height:1.45;}
+.available h2 span,.accountGroup h2 span {margin-left:4px;font-size:12px;color:var(--muted-foreground);font-variant-numeric:tabular-nums;font-weight:500;}
+.catalogGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.catalogSurface .catalogCard {
+ display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;min-width:0;
+ border-color:var(--border);border-radius:12px;gap:11px;padding:14px;background:var(--card);box-shadow:none;
+}
+.catalogSurface .catalogCard:disabled {background:color-mix(in srgb,var(--muted) 36%,var(--card));}
+.catalogSurface .catalogCard:hover:not(:disabled) {border-color:var(--primary);background:var(--accent);box-shadow:none;}
+.catalogSurface .catalogCard>svg {margin:0;align-self:center;}
+.catalogIdentity {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;}
+.catalogSurface .catalogIdentity small {margin:0;font-size:13px;line-height:1.5;}
+.catalogSurface .catalogIdentity strong {font-size:14px;font-weight:650;}
+.catalogSurface .catalogIdentity>span {margin:3px 0 0;gap:4px;}
+.catalogSurface .catalogIdentity>span span {padding:1px 6px;border-radius:5px;font-size:11px;line-height:1.65;}
+.addPage .wizard {max-width:720px;padding:20px 22px;gap:14px;}
+.accountSurface,.accountIndex,.accountGroup {display:grid;min-width:0;}
+.accountSurface,.accountIndex {gap:16px;}
+.accountTools {display:flex;gap:6px;align-items:center;max-width:420px;}
+.accountSearch {min-width:0;flex:1;display:flex;align-items:center;gap:8px;padding-inline:12px;background:var(--card);border:1px solid var(--border);border-radius:9px;color:var(--muted-foreground);}
+.accountSearch input {width:100%;min-width:0;min-height:42px;background:transparent;outline:none;color:var(--foreground);font-size:13px;}
+.accountSearch:focus-within {outline:2px solid var(--ring);outline-offset:1px;}
+.accountSearch svg {flex:none;}
+.accountSearch input::-webkit-search-cancel-button {display:none;}
+.clear {display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:8px;color:var(--muted-foreground);}
+.clear:hover {background:var(--muted);color:var(--foreground);}
+.accountGroup {gap:8px;}
+.accountRows {border:1px solid var(--border);border-radius:12px;background:var(--card);padding-inline:4px;}
+.accountRows li+li {border-top:1px solid var(--border);}
+.accountRow {
+ display:grid;grid-template-columns:auto minmax(130px,.8fr) minmax(87px,.32fr) minmax(0,1.15fr) auto;
+ gap:6px 13px;align-items:center;min-width:0;width:100%;min-height:66px;padding:9px 12px;text-align:left;border-radius:8px;
+}
+.accountRow:not(:disabled):hover {background:var(--accent);}
+.accountRow:disabled {color:var(--muted-foreground);}
+.accountName,.accountModels {display:grid;gap:2px;min-width:0;overflow-wrap:anywhere;}
+.accountName strong,.searchServiceRow h3 {font-size:14px;line-height:1.45;font-weight:650;}
+.accountModels {font-size:12px;line-height:1.45;color:var(--muted-foreground);}
+.accountSurface .accountModels small,.accountSurface .accountName small {margin:0;font-size:12px;}
+.mark {display:grid;place-items:center;flex:none;width:35px;height:35px;border-radius:8px;background:var(--muted);color:var(--foreground);}
+.accountState {justify-self:start;max-width:100%;padding:2px 7px;border-radius:5px;background:var(--muted);color:var(--muted-foreground);font-size:11px;line-height:1.5;}
+.accountState[data-ready=true] {color:var(--primary);background:var(--accent);}
+.rowNext {display:inline-flex;gap:3px;align-items:center;color:var(--primary);font-size:12px;white-space:nowrap;}
+.searchServiceRow {width:min(100%,720px);display:grid;grid-template-columns:auto minmax(0,1fr) auto;min-width:0;align-items:center;gap:12px;padding:12px 16px;border:1px solid var(--border);border-radius:12px;background:var(--card);}
+.searchServiceRow p {color:var(--muted-foreground);font-size:12px;line-height:1.5;overflow-wrap:anywhere;}
+.searchServiceRow a {justify-self:end;min-height:40px;}
+.empty {padding:12px;background:var(--card);color:var(--muted-foreground);border:1px dashed var(--border);border-radius:9px;font-size:13px;}
+@media(max-width:940px){.catalogTools{grid-template-columns:minmax(0,1fr);gap:6px;}}
+@media(max-width:730px){
+ .pageHeader h1{font-size:22px}.pageHeader p{font-size:13px}
+ .catalogGrid{grid-template-columns:minmax(0,1fr)}
+ .catalogTools [role=group] :is(button,summary){min-height:44px}
+ .addPage .progress{gap:5px}.addPage .progress li{font-size:12px}
+ .addPage .progress li+li::before{width:8px;margin-right:1px}
+ .addPage .wizard{padding:14px}
+ .accountTools{max-width:none}
+ .accountRow{grid-template-columns:auto minmax(0,1fr) auto 16px;gap:4px 8px;padding:10px}
+ .accountRow .mark{grid-row:1/3}
+ .accountName{grid-column:2}
+ .accountState{grid-column:3;grid-row:1;justify-self:end}
+ .accountModels{grid-column:2/4;grid-row:2}
+ .rowNext{grid-column:4;grid-row:1/3}.rowNext span{display:none}
+ .searchServiceRow{padding:10px 14px;grid-template-columns:auto minmax(0,1fr)}
+ .searchServiceRow a{grid-column:2;justify-self:start;min-height:44px;max-width:100%;height:auto;white-space:normal}
+}
+@media(max-width:350px){
+ .accountRow{grid-template-columns:auto minmax(0,1fr) 16px}
+ .accountState{grid-column:2;grid-row:2;justify-self:start}
+ .accountModels{grid-column:2;grid-row:3}
+ .rowNext{grid-column:3;grid-row:1/4}
+}

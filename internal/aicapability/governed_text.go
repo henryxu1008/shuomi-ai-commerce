@@ -33,11 +33,12 @@ func ValidOwnedTextUsageMapping(version string) bool {
 // ModelProfile is a non-secret, immutable use-time snapshot of the approved
 // organization route and all limits that affect dispatch or settlement.
 type ModelProfile struct {
-	BillingMode                  ModelBillingMode `json:",omitempty"`
-	RegisteredResponsesEvidence  string           `json:",omitempty"`
-	RegisteredResponsesReasoning string           `json:",omitempty"`
-	ThinkingMode                 string           `json:",omitempty"`
-	ImagePromptTokenEstimate     int64            `json:",omitempty"`
+	PlatformTextLimits           TextPurposeSpendLimits `json:",omitzero"`
+	BillingMode                  ModelBillingMode       `json:",omitempty"`
+	RegisteredResponsesEvidence  string                 `json:",omitempty"`
+	RegisteredResponsesReasoning string                 `json:",omitempty"`
+	ThinkingMode                 string                 `json:",omitempty"`
+	ImagePromptTokenEstimate     int64                  `json:",omitempty"`
 	ClientName                   string
 	ConnectionID                 string `json:",omitempty"`
 	ProviderID                   string
@@ -86,6 +87,9 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
+	if p.AdapterPolicyVersion != PlatformOpenAITextPolicy && p.PlatformTextLimits != (TextPurposeSpendLimits{}) {
+		return ErrTextProfile
+	}
 	for _, value := range []string{
 		p.ClientName, p.ProviderID, p.ModelID, p.EndpointIdentityDigest,
 		p.CredentialVersion, p.RoutingPolicyVersion, p.AdapterPolicyVersion,
@@ -214,6 +218,8 @@ func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (i
 }
 
 type TextInputIdentity struct {
+	// Server-selected provider schema, frozen into the quote and byte bounds.
+	DecisionFormat      string `json:"-"`
 	ModelPurpose        string `json:",omitempty"`
 	DirectImagePlanning bool   `json:"-"`
 	EstimateApproval    string `json:"-"`
@@ -277,6 +283,8 @@ func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completio
 	return p.textReferenceCost(promptTokens, completionTokens)
 }
 
+const OwnedDecisionPolicy = "openai-mini-owned-decision-v1"
+
 type PlainReplyTurn struct{ User, Assistant string }
 type PlainReplyMessage struct {
 	Role    string `json:"role"`
@@ -299,10 +307,23 @@ const PlainReplyPrompt = "chat-plain-roles-v6"
 const PlainReplyOutput = "chat-plain-answer-v4"
 const PlainReplyFormat = `{"type":"json_schema","json_schema":{"name":"plain_reply","schema":{"properties":{"answer":{"type":"string"},"listingRequest":{"type":"boolean"},"revisionHint":{"enum":["none","title","description","sellingPoints","clarify","point-1","point-2","point-3","point-4","point-5","point-6","point-7","point-8","point-9","point-10","continue","previous","previous-title","previous-description","previous-sellingPoints","previous-point-1","previous-point-2","previous-point-3","previous-point-4","previous-point-5","previous-point-6","previous-point-7","previous-point-8","previous-point-9","previous-point-10"],"type":"string"}},"additionalProperties":false,"required":["answer","listingRequest","revisionHint"],"type":"object"},"strict":true}}`
 
+// PlatformMiniUSD requires the exact account attached to the selected platform
+// channel. The live credential owner and enterprise grant are checked separately.
+func (p ModelProfile) PlatformMiniUSD() bool {
+	t := p.OfficialTariff
+	return p.SupportsMiniTextAllocation() && p.ClientName == "pm-"+strings.TrimPrefix(p.ConnectionID, "uc-") &&
+		p.BillingMode == ModelPlatformPoints && p.Currency == "USD" && t.Channel == "openai-direct" &&
+		t.Currency == "USD" && t.Model == p.ModelID && t.WireModel == "" && t.UsageVersion == "openai-text-v1" &&
+		p.CostPricingVersion == t.PriceVersion && p.InputMicrosPerMillion == t.Rates.InputText && p.OutputMicrosPerMillion == t.Rates.OutputText && p.Validate() == nil
+}
+func (p ModelProfile) OwnedPlainMini() bool {
+	return p.BillingMode == ModelUsageOnly && IsScopedCommandID("um-", p.ClientName) && p.SupportsMiniTextAllocation()
+}
+
 func (input TextInputIdentity) PlainReplyPurpose() bool {
 	return input.ChatPlainReply && input.Operation == OperationAIWorkbenchChatPlan && !input.ChatTextSkill &&
 		!input.ChatGeneralProduct && !input.ChatGeneralProductFacts && !input.ChatProjectStep && !input.ProductPlanning &&
-		input.Image == nil && len(input.Images) == 0 && !input.DirectImagePlanning && input.TaskBinding == "" && input.EstimateApproval == ""
+		input.Image == nil && len(input.Images) == 0 && !input.DirectImagePlanning && input.DecisionFormat == "" && input.TaskBinding == "" && input.EstimateApproval == ""
 }
 
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
@@ -322,10 +343,22 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		}
 	} else if input.ChatPlainReply || input.Profile.PromptVersion == PlainReplyPrompt || input.Profile.OutputSchemaVersion == PlainReplyOutput {
 		if !input.PlainReplyPurpose() || input.Profile.PromptVersion != PlainReplyPrompt || input.Profile.OutputSchemaVersion != PlainReplyOutput ||
-			!input.Profile.SupportsMiniTextAllocation() || input.Profile.BillingMode != ModelUsageOnly || !IsScopedCommandID("um-", input.Profile.ClientName) ||
+			input.ModelPurpose != "" || (!input.Profile.OwnedPlainMini() && !input.Profile.PlatformMiniUSD() && !input.Profile.PlatformEnterpriseText()) ||
 			input.Budget.AllocationVersion != MiniTextAllocationV1 || input.Budget.ModelCallsRemaining != 1 || input.TaskBudget.ModelCalls != 1 || !input.TaskBudget.ValidFor(input.Profile) {
 			return TextQuote{}, ErrTextEnvelope
 		}
+	}
+	if (input.Profile.AdapterPolicyVersion == PlatformBailianTextPolicy || input.Profile.AdapterPolicyVersion == PlatformOpenAITextPolicy) && (!input.Profile.PlatformEnterpriseText() ||
+		input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 || input.ChatTextSkill ||
+		input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
+		if input.DecisionFormat == "" || input.Profile.BillingMode != ModelUsageOnly || (input.Operation != OperationProductSelectionDecision && input.Operation != OperationProductResearchDecision) {
+			return TextQuote{}, ErrTextEnvelope
+		}
+	} else if input.DecisionFormat != "" {
+		return TextQuote{}, ErrTextEnvelope
 	}
 	if err := input.Profile.Validate(); err != nil {
 		return TextQuote{}, err
@@ -450,16 +483,20 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		Image          *SingleImageInput   `json:",omitempty"`
 		Images         []SingleImageInput  `json:",omitempty"`
 		ModelPurpose   string              `json:",omitempty"`
+		DecisionFormat json.RawMessage     `json:",omitempty"`
 		ResponseFormat json.RawMessage     `json:",omitempty"`
 		PlainMessages  []PlainReplyMessage `json:",omitempty"`
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
-		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, nil, nil}
+		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, json.RawMessage(input.DecisionFormat), nil, nil}
 	if input.ChatPlainReply {
-		if !input.Profile.RegisteredPlainChatProfile() {
+		if !input.Profile.RegisteredPlainChatProfile() && !input.Profile.PlatformEnterpriseText() {
 			envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
 		}
 		envelope.System, envelope.Prompt = "", ""
 		envelope.PlainMessages = input.PlainMessages()
+	} else if input.Profile.PlatformEnterpriseText() {
+		envelope.System += PlatformTextJSONInstruction
+		envelope.ResponseFormat = json.RawMessage(`{"type":"json_object"}`)
 	}
 	if proposal && input.Profile.PromptVersion == IntakeProposalPromptV2 {
 		schema, err := input.IntakeResponseSchema()
@@ -612,6 +649,9 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			return TextQuote{}, err
 		}
 		return bindTextTaskBudget(quote, input.TaskBudget)
+	}
+	if input.Profile.PlatformOpenAIText() {
+		input.Budget = input.Profile.platformOpenAIBudget(input.Budget, input.TaskBudget)
 	}
 	if input.Budget.AllocationVersion == MiniTextAllocationV1 || input.Budget.AllocationVersion == RegisteredPlainChatAllocationV1 {
 		quote, err := quoteMiniText(input, profileDigest, wire, promptBound)

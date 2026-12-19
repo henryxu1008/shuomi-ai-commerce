@@ -601,7 +601,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	}
 	if p := supplied.productAgent; p != nil && (p.ContentConfigurationOnly || p.ContentImageConfigurationOnly) {
 		chat := supplied.aiWorkbench
-		if !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
+		if p.OwnedResearchSelection && (supplied.marketResearchDB == nil || supplied.productCollections != 1) || !p.ContentOnly || chat == nil || !chat.ContentTasks || chat.ConversationOnly ||
 			len(p.AllowedOrganizationIDs) != 1 || len(chat.AllowedOrganizationIDs) != 1 ||
 			p.AllowedOrganizationIDs[0] != chat.AllowedOrganizationIDs[0] ||
 			p.ContentConfigurationOnly && (supplied.imageAgents != 0 || p.ContentImageConfigurationOnly) || supplied.agentCustomizations != 0 {
@@ -1074,7 +1074,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	}
 	var productRuntime *productAgentApplication
 	if supplied.toolMarket != nil {
-		module, err := buildToolMarket(ctx, *supplied.toolMarket, *workbench.authDependencies, authorizer, tm.Readiness{LocalCapture: factories.buildBrowserCapture != nil, OnlineCapture: factories.buildAcquisition != nil})
+		readiness := tm.Readiness{LocalCapture: factories.buildBrowserCapture != nil}
+		if acquisitionModuleIndex >= 0 {
+			// Product history can be mounted without a provider. Only a
+			// concrete acquisition module with a provider can dispatch.
+			acquisition, ok := modules[acquisitionModuleIndex].(productAcquisitionModule)
+			readiness.OnlineCapture = ok && acquisition.provider != nil
+		}
+		module, err := buildToolMarket(ctx, *supplied.toolMarket, *workbench.authDependencies, authorizer, readiness)
 		if err != nil {
 			return nil, fmt.Errorf("build current tool market: %w", err)
 		}
@@ -1821,6 +1828,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		ContentTitleOnly:     supplied.productAgent != nil && supplied.productAgent.ContentTitleOnly,
 		ContentOnly:          supplied.productAgent != nil && supplied.productAgent.ContentOnly,
 		AIWorkbench:          supplied.aiWorkbench != nil,
+		ShopTitleReceipts:    projectChat != nil && projectChat.shopTitleReceipts,
 		ProjectCenter:        supplied.projectCenterDB != nil,
 		MarketResearch:       supplied.marketResearchDB != nil,
 		ResearchFixture:      supplied.researchFixture != nil,
@@ -2009,6 +2017,7 @@ type currentApplicationOptionalRoutes struct {
 	ContentTitleOnly     bool
 	ContentOnly          bool
 	AIWorkbench          bool
+	ShopTitleReceipts    bool
 	ProjectCenter        bool
 	MarketResearch       bool
 	ResearchFixture      bool
@@ -2024,6 +2033,10 @@ type currentApplicationOptionalRoutes struct {
 }
 
 func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, includeAudit, includeAcquisition, includeReferrals, includeMembership, includeAccountProfile, includeAllocation, includeBrowser bool, optional currentApplicationOptionalRoutes) error {
+	if optional.ShopTitleReceipts && !optional.AIWorkbench {
+		return errors.New("Shopify title receipts require AI Workbench")
+	}
+	workbenchDescriptors := aiWorkbenchRouteDescriptors(nil, optional.ShopTitleReceipts)
 	if optional.OwnedModelUsage && !optional.Resources {
 		return errors.New("owned model usage requires commercial resources")
 	}
@@ -2416,7 +2429,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 		}
 	}
 	if optional.AIWorkbench {
-		for _, r := range aiWorkbenchRoutes(nil) {
+		for _, r := range workbenchDescriptors {
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 	}
@@ -2882,7 +2895,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 				return errors.New("AI Workbench loses scoped permission boundary")
 			}
 			var matched bool
-			for _, expectedRoute := range aiWorkbenchRoutes(nil) {
+			for _, expectedRoute := range workbenchDescriptors {
 				if expectedRoute.Method == descriptor.Method && expectedRoute.Path == descriptor.Path {
 					matched = true
 					if descriptor.Permission != expectedRoute.Permission || descriptor.RequestTimeout != expectedRoute.RequestTimeout || descriptor.OrganizationTargetResolver != nil {

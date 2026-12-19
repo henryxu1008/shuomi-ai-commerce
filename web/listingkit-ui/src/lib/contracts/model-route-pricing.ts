@@ -11,7 +11,8 @@ export const publishedModelManufacturers=["openai","google","qwen","deepseek","a
 const officialPrice=z.strictObject({wireModel:routeFact.optional(),unitVersion:aiPointUnit,priceVersion:routeFact,fxVersion:routeFact,currency:z.string().regex(/^[A-Z]{3}$/),cnyMicrosPerCurrencyUnit:positive,model:routeFact,channel:routeFact,usageVersion:routeFact,rates:officialRates});
 export const modelReference=z.strictObject({id:routeFact.max(64),version:routeFact});
 const sharedSelection=z.strictObject({schemaVersion:z.literal(1),unitVersion:aiPointUnit,defaultChannel:routeFact,text:modelReference,image:modelReference,multimodal:modelReference});
-export const modelOption=z.strictObject({category:modelCategory,reference:modelReference,source:z.enum(["platform","enterprise"]).optional(),billingMode:z.enum(["platform_points","usage_only"]).optional(),quote:routeFact.optional(),channel:routeFact,channelName:z.string().min(1).max(520).optional(),model:routeFact,ready:z.boolean(),reason:routeFact.optional(),price:officialPrice.optional()}).refine(v=>(!v.price||(v.price.wireModel??v.price.model)===v.model&&v.price.channel===v.channel)&&(v.billingMode!=="usage_only"||v.source==="enterprise"&&!v.price)&&(v.billingMode!=="platform_points"||v.source==="platform"&&!!v.price));
+export const modelOption=z.strictObject({category:modelCategory,reference:modelReference,source:z.enum(["platform","enterprise"]).optional(),billingMode:z.enum(["platform_points","usage_only"]).optional(),quote:routeFact.optional(),channel:routeFact,channelName:z.string().min(1).max(520).optional(),model:routeFact,ready:z.boolean(),plainChatReady:z.boolean().optional(),reason:routeFact.optional(),price:officialPrice.optional()}).refine(v=>(!v.price||(v.price.wireModel??v.price.model)===v.model&&v.price.channel===v.channel)&&(v.billingMode!=="usage_only"||v.source==="enterprise"&&!v.price)&&(v.billingMode!=="platform_points"||v.source==="platform"&&!!v.price)&&
+ (!v.plainChatReady||v.category==="text"&&v.ready&&!!v.billingMode));
 const preview=z.strictObject({ready:z.boolean(),models:z.array(modelOption).max(3)}).refine(v=>v.ready===(v.models.length===3&&v.models.every(m=>m.ready))&&new Set(v.models.map(m=>m.category)).size===v.models.length);
 const date=z.iso.datetime({offset:true}).refine(value=>!/\.\d{10}/.test(value));
 const interval={sourceUrl:z.url().max(2048),verifiedAt:date,effectiveFrom:date,effectiveUntil:date};
@@ -19,7 +20,17 @@ const referenceImageEstimate=z.strictObject({inputTokens:z.number().int().min(1)
 const publishedPrice=z.strictObject({platformConnectionId:routeFact.optional(),id:routeFact.max(64),version:routeFact.optional(),region:routeFact.max(64),serviceType:routeFact.max(64),image:z.strictObject({width:z.number().int().positive().max(8192),height:z.number().int().positive().max(8192),quality:routeFact.max(64),referenceEstimate:referenceImageEstimate.optional()}).optional(),provider:z.enum(publishedModelManufacturers),channel:routeFact,model:routeFact,currency:z.string().regex(/^[A-Z]{3}$/),usageVersion:routeFact,rates:officialRates,...interval});
 const publishedFX=z.strictObject({version:routeFact.optional(),currency:z.string().regex(/^[A-Z]{3}$/),cnyMicrosPerCurrencyUnit:positive,rateDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),...interval});
 export const priceInput=z.strictObject({expectedRevision:routeFact,prices:z.array(publishedPrice).max(32),fx:z.array(publishedFX).max(8)}).refine(v=>v.prices.every(p=>!p.version)&&v.fx.every(f=>!f.version));
-const priceSnapshot=z.strictObject({schemaVersion:z.literal(1),unitVersion:aiPointUnit,prices:z.array(publishedPrice).max(32),fx:z.array(publishedFX).max(8)});
+// Automatic provenance belongs to the server snapshot only. Neither manual
+// publication nor preview inputs can supply, edit or transfer it.
+const automaticPrice=z.strictObject({
+ connectionId:z.string().regex(/^uc-[0-9a-f-]{36}$/),model:routeFact,credentialRevision:z.string().regex(/^[1-9]\d{0,18}$/),modelVersion:routeFact,
+ sourceDigest:z.string().regex(/^[0-9a-f]{64}$/),maxInput:z.number().int().positive().max(1_000_000_000),
+ priceId:routeFact.max(64).optional(),priceVersion:routeFact.optional(),
+ openAIProtocol:z.literal("platform-openai-responses-text-v1").optional(),openAISnapshot:routeFact.max(128).optional(),
+ draft:z.strictObject({inputText:positive,outputText:positive,currency:z.enum(["USD","CNY"]),verifiedAt:date,effectiveUntil:date}).optional(),
+}).refine(x=>(!x.openAISnapshot||!!x.openAIProtocol)&&(x.draft?!x.priceId&&!x.priceVersion&&!x.openAIProtocol:!!x.priceId&&!!x.priceVersion));
+const priceSnapshot=z.strictObject({schemaVersion:z.literal(1),unitVersion:aiPointUnit,prices:z.array(publishedPrice).max(32),fx:z.array(publishedFX).max(8),
+ automatic:z.array(automaticPrice).max(128).refine(rows=>new Set(rows.map(row=>JSON.stringify([row.connectionId,row.model]))).size===rows.length).optional()});
 const partialSelection=sharedSelection.extend({schemaVersion:z.literal(2),text:modelReference.optional(),defaultChannel:routeFact.optional(),image:modelReference.optional(),multimodal:modelReference.optional(),textChannelName:z.string().max(512).optional(),textModel:routeFact.optional()});
 const choices=z.union([sharedSelection,partialSelection]);
 export const productContentPurpose=z.enum([
@@ -64,6 +75,7 @@ const channelLabels=new Map([
  ["grsai-product-image","GRSai 商品图片"],
  ["toapis-product-image","ToAPIs 商品图片"],
  ["bailian-beijing","阿里云百炼（北京）"],
+ ["platform-bailian-text-setup-v1","阿里云百炼（北京）"],
  ["bailian-responses","阿里云百炼文本"],
  ["bailian-product-vision","阿里云百炼多图判断"],
 ]);

@@ -112,6 +112,11 @@ func (e *Executor) admitted(ctx context.Context, input aicapability.TextInputIde
 }
 
 func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInputIdentity, quote aicapability.TextQuote) (QualifiedRoute, error) {
+	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {
+		if _, ok := matchDecision(input.Operation, input.DecisionFormat); !ok {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+	}
 	if !dispatchContextActive(ctx) || !ValidRouteProfile(input.Profile, input.Operation) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
@@ -120,8 +125,19 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	}
 	route, err := e.Resolve(ctx, admissionMetadata(input))
 	if err != nil || input.Profile.BillingMode == aicapability.ModelUsageOnly && route.CredentialOwner != "" ||
-		standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
+		(standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) || platformMiniUSD(input.Profile)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if input.Profile.PlatformEnterpriseText() {
+		dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
+		openAI := input.Profile.PlatformOpenAIText()
+		if !dynamic && (input.ChatPlainReply || input.Budget != (aicapability.TextBudgetRequest{})) ||
+			openAI && (quote.EffectiveBudget.OutputTokens < 16 || input.Profile.PlatformTextLimits != route.TextPurposeSpendLimits) ||
+			dynamic && quote.EffectiveBudget.OutputTokens <= aicapability.BailianPlainChatVerificationOutputTolerance ||
+			input.TaskBudget != (aicapability.TextTaskBudget{}) && !input.TaskBudget.Covers(quote) ||
+			!withinPaidTextPurpose(route, input.Profile, quote, dynamic || openAI) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
 	}
 	registeredPlain := input.Profile.RegisteredPlainChatProfile() && input.PlainReplyPurpose() && input.Budget.AllocationVersion == aicapability.RegisteredPlainChatAllocationV1 && route.CredentialOwner == ""
 	if aicapability.RegisteredPlainReplyPolicy(input.Profile.AdapterPolicyVersion) && !registeredPlain {
@@ -203,11 +219,15 @@ func miniPurposeAdmitted(route QualifiedRoute, input aicapability.TextInputIdent
 	if input.Profile.BillingMode == aicapability.ModelUsageOnly {
 		return true
 	}
+	return withinPaidTextPurpose(route, input.Profile, quote, dynamic)
+}
+
+func withinPaidTextPurpose(route QualifiedRoute, profile aicapability.ModelProfile, quote aicapability.TextQuote, dynamic bool) bool {
 	points := quote.EffectiveBudget.MaximumMicropoints
 	if !dynamic {
 		var err error
-		output := input.Profile.MaximumCompletionTokens
-		points, err = input.Profile.OfficialTariff.ReserveTextMicropoints(quote.MaximumTokens-output, output)
+		output := profile.MaximumCompletionTokens
+		points, err = profile.OfficialTariff.ReserveTextMicropoints(quote.MaximumTokens-output, output)
 		if err != nil {
 			return false
 		}
@@ -239,9 +259,16 @@ func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextIn
 	return input
 }
 
+func wireSystem(input aicapability.TextInputIdentity) string {
+	if input.Profile.PlatformEnterpriseText() && !input.ChatPlainReply {
+		return input.System + aicapability.PlatformTextJSONInstruction
+	}
+	return input.System
+}
+
 func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuote, now time.Time) aicapability.InvocationRecord {
 	p := input.Profile
-	promptBytes := []byte(input.System + "\x00" + input.Prompt)
+	promptBytes := []byte(wireSystem(input) + "\x00" + input.Prompt)
 	if input.ChatPlainReply {
 		promptBytes, _ = json.Marshal(input.PlainMessages())
 	}
@@ -440,17 +467,21 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{registeredResponsesReasoning: p.RegisteredResponsesReasoning, operation: input.Operation, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
+	guardCfg := GuardConfig{registeredResponsesReasoning: p.RegisteredResponsesReasoning, operation: input.Operation, decisionFormat: input.DecisionFormat, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
+	guardCfg.platformCachedPrice = p.PlatformOpenAIText() && p.OfficialTariff.Rates.CachedInputText > 0
 	if input.ChatPlainReply {
-		if !p.RegisteredPlainChatProfile() {
+		if !p.RegisteredPlainChatProfile() && !p.PlatformEnterpriseText() {
 			guardCfg.decisionFormat = aicapability.PlainReplyFormat
+			guardCfg.platformPlainMini = route.CredentialOwner == credential.PlatformOwner && input.PlainReplyPurpose() && p.PlatformMiniUSD()
 		}
 		guardCfg.plainMessages = input.PlainMessages()
+	} else if p.PlatformEnterpriseText() {
+		guardCfg.responsesInput = &boundVisionText{System: wireSystem(input), Prompt: input.Prompt}
 	}
 	guardCfg.skillAuthoringDirectOpenAI = !usageOnly && (input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || input.Operation == aicapability.OperationAIWorkbenchChatIntent) &&
 		guardCfg.Adapter == AdapterOpenAICompatible && route.Endpoint == TitlePilotOpenAIEndpoint &&
@@ -459,10 +490,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if effective := quote.EffectiveBudget; effective.OutputTokens != 0 {
 		guardCfg.MaximumOutputTokens = int(effective.OutputTokens)
 		guardCfg.MaximumRequestBytes = effective.WireBytes
-		if isResponsesTextAdapter(guardCfg.Adapter) {
+		if isResponsesTextAdapter(guardCfg.Adapter) && !p.PlatformOpenAIText() {
 			guardCfg.responsesInput = &boundVisionText{System: input.System, Prompt: input.Prompt}
 		}
-	} else if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || isResponsesTextAdapter(guardCfg.Adapter) {
+	} else if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || officialMiniPolicy(p.AdapterPolicyVersion) || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || p.PlatformBailianText() || isResponsesTextAdapter(guardCfg.Adapter) {
 		// Keep the actual SDK wire and framing within the amount quoted and reserved.
 		guardCfg.MaximumRequestBytes = min(guardCfg.MaximumRequestBytes, quote.MaximumTokens-p.MaximumCompletionTokens-128)
 	}
@@ -652,7 +683,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			} else if input.ChatPlainReply {
 				output, generationErr = generatePlainMessages(ctx, component, guard)
 			} else {
-				output, generationErr = GenerateText(ctx, component, input.System, input.Prompt, guard)
+				output, generationErr = GenerateText(ctx, component, wireSystem(input), input.Prompt, guard)
 			}
 		}()
 	}

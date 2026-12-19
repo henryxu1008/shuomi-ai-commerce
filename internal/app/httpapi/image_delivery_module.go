@@ -306,3 +306,27 @@ func writeDeliveryError(c *gin.Context, err error) {
 	}
 	c.JSON(status, gin.H{"code": code})
 }
+
+// Only a complete public carousel for the current own product may replace
+// the default view. Do not project SKU, color, detail or historical images.
+func (a *fullImageApplication) selectedProductGallery(ctx context.Context, id imageagent.ExecutionIdentity, b imageagent.ImageSourceBinding) []gin.H {
+	scope := asset.InventoryScope{TenantID: id.TenantID, ProductKey: b.ProductID, TargetPlatform: "product", SourceSnapshotVersion: b.EffectiveVersion}
+	current, err := a.inventories.ReadImageSetInventory(ctx, scope)
+	if err != nil || current.Scope != scope || !current.Head.Valid() || current.ApprovalActionID == "" || current.Head.ActionID != current.ApprovalActionID {
+		return nil
+	}
+	source := asset.SourceSelection{ContextKind: string(b.ContextKind), TenantID: id.TenantID, ActorID: id.UserID, MemberID: id.MemberID, ItemID: b.OperationID, ProductKey: b.ProductID, OriginalPublicationID: b.OriginalPublicationID, OriginalSnapshotVersion: b.OriginalVersion, EffectiveCatalogVersion: b.EffectiveVersion, ApplyReceiptID: b.ApplyReceiptID}
+	images, err := imageapp.ReadProductImageSelection(ctx, a.approvals, source, current.ApprovalActionID)
+	if err != nil || len(images) != len(current.Assets) {
+		return nil
+	}
+	out := make([]gin.H, len(images))
+	for _, image := range images {
+		p := image.Presentation
+		if p == nil || p.Group != "carousel" || p.VariantID != "" || p.Color != "" || p.Order < 1 || p.Order > len(out) || out[p.Order-1] != nil {
+			return nil
+		}
+		out[p.Order-1] = gin.H{"url": image.URL, "generated": image.GenerationEvidence != nil}
+	}
+	return out
+}

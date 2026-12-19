@@ -99,8 +99,7 @@ function galleryStage(scene:SavedScene,fixed:Fixed,first?:ImageSetRun):Stage|und
   return {taskId:purpose,originalId:match[0].id};
  });
  if(!shots.length)throw new SceneIssue(changed);
- const stage:Stage={conversationId:gallery.conversationId,messageId:gallery.messageId,firstKey:scene.planKey,firstAction:scene.confirmKey,shots,
-  ...(gallery.storyboard?{storyboardDigest:gallery.storyboard.digest}:{})};
+ const stage:Stage={conversationId:gallery.conversationId,messageId:gallery.messageId,firstKey:scene.planKey,firstAction:scene.confirmKey,shots,expansion:gallery.expansion,...(gallery.storyboard?{storyboardDigest:gallery.storyboard.digest}:{})};
  if(first){
   const slot=first.slots[0];
   if(shots.length<2||first.status!=="awaiting_final_approval"||!first.approvalAvailable||!first.resultDigest||
@@ -153,29 +152,38 @@ export async function scenePlan(fixed:Fixed,scene:SavedScene,signal:AbortSignal,
  return {body,option,fixed,scene,desired,first};
 }
 type Plan=Awaited<ReturnType<typeof scenePlan>>;
-type Binding=Pick<Plan,"fixed"|"scene">&{first?:ImageSetRun};
-export function verifyScene(run:ImageSetRun,{fixed,scene,first}:Binding,live?:Plan){
+export type Alternative={parent:ImageSetRun;slotId:string;requestId:string;actionId:string};
+type Binding=Pick<Plan,"fixed"|"scene">&{first?:ImageSetRun;alternative?:Alternative};
+export function redoStage(stage:Stage,redo:Alternative){
+ const {parent,slotId}=redo,slot=parent.slots.find(s=>s.slotId===slotId);
+ if(!slot||slot.status!=="accepted"||slot.candidates.length!==1||!parent.resultDigest)throw new SceneIssue(changed);
+ return {...stage,redo:{runId:parent.runId,planRevision:parent.planRevision,planDigest:parent.planDigest,resultDigest:parent.resultDigest,
+  slotId,attempt:slot.attempt,assetId:slot.candidates[0].assetId}};
+}
+export function verifyScene(run:ImageSetRun,{fixed,scene,first,alternative}:Binding,live?:Plan){
  const option=live?.option;
  if(live && (run.slots[0]?.recipe.Background!==live.desired.image.background||run.template?.templateId!==live.body.template?.templateId||run.template?.revision!==live.body.template?.revision||
    run.plan.Route?.BindingID!==option?.route?.BindingID||run.plan.Route?.RevisionID!==option?.route?.RevisionID||
    run.modeRevision!==live.body.expectedModeRevision||run.slots[0]?.recipe.Quote.Model!==option?.model||
    run.slots[0]?.recipe.Quote.Resolution!==option?.resolution||run.slots[0]?.recipe.Quote.Quality!==option?.quality))throw new SceneIssue(changed);
  const {Source:s,Target:t,Route:r}=run.plan;
- const stage=galleryStage(scene,fixed,first);
+ const base=galleryStage(scene,fixed,first);
+ const stage=base&&alternative?redoStage(base,alternative):base;
  if(JSON.stringify(run.plan.gallery)!==JSON.stringify(stage))throw new SceneIssue(changed);
- const shots=stage?(first?stage.shots.slice(1):stage.shots.slice(0,1)):[{taskId:task.id,originalId:fixed.original}];
- const action=first?scene.gallery?.remainingAction:scene.confirmKey;
+ const shots=stage?(alternative?stage.shots.filter(s=>s.taskId===alternative.slotId):first?stage.shots.slice(1):stage.shots.slice(0,1)):[{taskId:task.id,originalId:fixed.original}];
+ const action=alternative?.actionId??(first?scene.gallery?.remainingAction:scene.confirmKey);
+ if(alternative&&(run.plan.Regeneration?.RunID!==alternative.parent.runId||run.plan.Regeneration.ColorRework||shots.length!==1||run.template?.templateId!==alternative.parent.template?.templateId||run.template?.revision!==alternative.parent.template?.revision||r?.BindingID!==alternative.parent.plan.Route?.BindingID||r?.RevisionID!==alternative.parent.plan.Route?.RevisionID))throw new SceneIssue(changed);
  if(first&&(first.template?.templateId!==run.template?.templateId||first.template?.revision!==run.template?.revision||
   first.plan.Route?.BindingID!==r?.BindingID||first.plan.Route?.RevisionID!==r?.RevisionID))throw new SceneIssue(changed);
  if(run.images!==shots.length||run.slots.length!==shots.length||run.unitVersion!==providerImageUsageUnit||run.points!=="0"||
    !run.template||
    s.OperationID!==fixed.scope.contextId||s.ContextKind!=="supply"||s.ProductID!==fixed.product||
    s.OriginalPublicationID!==scene.publicationId||s.OriginalVersion!==scene.version||s.EffectiveVersion!==scene.version||s.ApplyReceiptID||
-   t.Platform!=="product"||t.StoreID||t.Site||t.RecordID||t.CategoryID||run.plan.Regeneration||run.plan.Method||run.plan.ColorImages||
+   t.Platform!=="product"||t.StoreID||t.Site||t.RecordID||t.CategoryID||(!alternative&&run.plan.Regeneration)||run.plan.Method||run.plan.ColorImages||
    !run.plan.PerSlotReferences||run.plan.Text.Mode!=="none"||!r||
    run.slots.some((slot,i)=>{
     const q=slot.recipe.Quote;
-    return slot.slotId!==shots[i].taskId||slot.recipe.Purpose!==(stage?shots[i].taskId:task.purpose)||!!slot.recipe.VisibleText?.length||
+    return slot.slotId!==shots[i].taskId||slot.recipe.Purpose!==(stage?.expansion?.frames[stage.shots.indexOf(shots[i])]?.purpose??(stage?shots[i].taskId:task.purpose))||!!slot.recipe.VisibleText?.length||
      slot.recipe.References.length!==1||slot.recipe.References[0].AssetID!==shots[i].originalId||q?.Provider!=="openai"||!q.Model||q.BillingMode!=="usage_only"||
      stage&&slot.recipe.Background!==scene.gallery?.image.background||
      live&&(q.Model!==option?.model||q.Resolution!==option?.resolution||q.Quality!==option?.quality);
@@ -186,7 +194,7 @@ export function verifyScene(run:ImageSetRun,{fixed,scene,first}:Binding,live?:Pl
 export async function readScene(plan:Binding,signal:AbortSignal){
  let run:ImageSetRun;
  try{
-  run=await imageSetRequest(plan.fixed.scope,"verify-prepare",imageSetRunSchema,{requestKey:plan.first?plan.scene.gallery!.remainingKey:plan.scene.planKey,signal});
+  run=await imageSetRequest(plan.fixed.scope,"verify-prepare",imageSetRunSchema,{requestKey:plan.alternative?.requestId??(plan.first?plan.scene.gallery!.remainingKey:plan.scene.planKey),signal});
  }catch(e){
   if(e instanceof ImageSetError&&e.status===404&&e.code==="IMAGE_NOT_FOUND")return;
   throw e;
@@ -195,7 +203,7 @@ export async function readScene(plan:Binding,signal:AbortSignal){
  const desired=plan.scene.gallery??(isHome(current,plan.scene)?plan.scene.home:preset);
  if(!desired||!current.memberTemplate||!matchesGenericImagePreset({image:current.memberTemplate,lifecycle:"ACTIVE",targetPlatform:"product"},desired)||
     current.slots[0]?.recipe.Background!==desired.image.background||
-    current.planDigest!==run.planDigest||current.quoteDigest!==run.quoteDigest||current.planRevision!==run.planRevision)throw new SceneIssue(changed);
+    current.runId!==run.runId||current.planDigest!==run.planDigest||current.quoteDigest!==run.quoteDigest||current.planRevision!==run.planRevision)throw new SceneIssue(changed);
  return verifyScene(current,plan);
 }
 

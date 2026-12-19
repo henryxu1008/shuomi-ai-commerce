@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -150,8 +151,29 @@ func proposalQuote(s agentconfig.Snapshot, in ownIntakeTransient, text aicapabil
 			text.System += sceneAdvice
 		} else if s.ExecutionModelProfile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview {
 			text.System += sceneReviewAdvice
+		} else if s.ExecutionModelProfile.OutputSchemaVersion == aicapability.IntakeProposalOutputExpansion {
+			digest, ok := strings.CutPrefix(s.ExecutionModelProfile.RoutingPolicyVersion, galleryExpansionPolicy)
+			if !ok || !agentconfig.ImageDigest(digest) {
+				return text, aicapability.TextQuote{}, agent.ErrUnavailable
+			}
+			text.System = galleryExpansionSystem
 		} else if s.ExecutionModelProfile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {
-			text.System += galleryAdvice
+			revision := s.ExecutionModelProfile.RoutingPolicyVersion
+			digest, current := strings.CutPrefix(revision, galleryEvidencePolicy)
+			var detail bool
+			if !current {
+				digest, detail = strings.CutPrefix(revision, galleryDetailPolicy)
+			}
+			switch {
+			case !agentconfig.ImageDigest(digest):
+				return text, aicapability.TextQuote{}, agent.ErrUnavailable
+			case current:
+				text.System += galleryEvidenceAdvice
+			case detail:
+				text.System += galleryDetailAdvice
+			default:
+				text.System += galleryAdvice
+			}
 		}
 	}
 	q, err := aicapability.QuoteText(text)

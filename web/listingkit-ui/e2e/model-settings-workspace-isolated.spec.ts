@@ -15,40 +15,53 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  const path="/workbench/account/organization/model-route-pricing";
  const model={category:"text",reference:{id:"fixture-model",version:"v1"},channel:"openai-direct",channelName:"Fixture OpenAI",model:"fixture-mini",ready:false,reason:"OFFICIAL_PRICE_MISSING"};
  const base={purpose:"product.content.combined",category:"text",current:model,default:model,specified:false};
- const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1",organizationId="platform-model-channel-owner";
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",organizationId="platform-model-channel-owner";
  const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",revision:"1",enabled:true,keyPresent:true,models:[],baseUrl:"https://api.openai.com/v1",registration:{organizationId,connectionId,template:"openai-mini-v1",name:"Fixture OpenAI",revision:"1"}};
- const secondId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d2";
- const bailian={...connection,connectionId:secondId,provider:"bailian",channel:"bailian-responses",region:"cn-beijing",
-  baseUrl:"https://fixture.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
-  registration:{...connection.registration,connectionId:secondId,template:"bailian-responses-v1",name:"Fixture 百炼"}};
- const effectiveFrom=new Date(Date.now()-60_000).toISOString(),effectiveUntil=new Date(Date.now()+3_600_000).toISOString();
- const mini={id:"mini",provider:"openai",channel:"openai-direct",region:"global",model:"gpt-5.4-mini-2026-03-17",
-  currency:"USD",serviceType:"standard-sync",usageVersion:"openai-text-v1",sourceUrl:"https://developers.openai.com/api/docs/pricing",
-  verifiedAt:effectiveFrom,effectiveFrom,effectiveUntil,rates:{inputText:750000,cachedInputText:0,inputImage:0,cachedInputImage:0,outputText:4500000,outputImage:0}};
- const vision={...mini,id:"qwen-vision",platformConnectionId:secondId,provider:"qwen",channel:"bailian-product-vision",region:"cn-beijing",
-  currency:"CNY",model:"qwen3.8-flash",sourceUrl:"https://help.aliyun.com/zh/model-studio/qwen3-8-flash",
-  rates:{...mini.rates,inputText:800000,cachedInputText:100000,outputText:2700000}};
- let canWrite=false,hasVision=false;
  const writes:string[]=[];
+ let directoryReads=0;
+ let providerAdmin=false;
+ let limited=false,wrongScope=false,detailCase=false,inspectorOnly=false;
+ const bindingId="um-92ff6319-fdb7-5c55-9fa6-c7c16c0048d2";
+ const secondId="uc-52ff6319-fdb7-4c55-9fa6-c7c16c0048d2";
+ const active={category:"text",reference:{id:bindingId,version:"v1"},channel:"openai-direct",channelName:"运营团队 · OpenAI",
+  model:"gpt-5.4-mini-2026-03-17",ready:true,source:"enterprise",billingMode:"usage_only",quote:"only-this-quote"};
+ const own={...connection,organizationId:"org",account:"设计团队",registration:{...connection.registration,organizationId:"org",name:"运营团队 · OpenAI"}};
+ const image={...own,connectionId:secondId,provider:"grsai",channel:"grsai-product-image",baseUrl:"https://grsaiapi.com",
+  registration:{...own.registration,name:"设计团队 · GRSai",template:"grsai-product-image-v1",connectionId:secondId}};
+ const setups=[
+  ["platform-grsai-text-setup-v1","GRSai 文本","grsai","global","https://grsaiapi.com/v1",secondId],
+  ["platform-bailian-text-setup-v1","阿里云百炼","bailian","cn-beijing","https://example-workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",connectionId],
+ ].map(([template,label,provider,region,baseUrl,id])=>({revision:"NONE",connection:{...connection,connectionId:id,channel:template,provider,region,baseUrl,
+  registration:{...connection.registration,connectionId:id,name:label,template}}}));
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname;
   if(url.origin!==origin)return route.abort();
   if(!path.startsWith("/api/"))return route.continue();
   const json=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
+  if(detailCase&&!wrongScope&&!limited&&path==="/api/model-route-pricing/managed-channels/"+connectionId+"/model-directory"&&req.method()==="POST"){
+   expect(req.postDataJSON()).toEqual({expectedMemberId:"member",expectedRevision:"1"});
+   directoryReads++;
+   return json({organizationId:"org",actorId:"user",memberId:"member",connectionId,expectedRevision:"1",
+    result:{status:"listed",checkedAt:new Date().toISOString(),models:[active.model,"gpt-image-2.6-flare","gpt-5.3-codex"]}});
+  }
   if(req.method()!=="GET"){writes.push(path);return json({code:"READ_ONLY"},403)}
-  if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,organizations:[{id:"org",name:"Synthetic",roles:["listingkit_admin"],permissions:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","listingkit.platform_admin","listingkit.admin.write"]}]});
-  if(path==="/api/model-route-pricing/enterprise")return json({status:"UNCONFIGURED",revision:null,preview:null,modelPurposesEnabled:true});
+  if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,organizations:[{id:"org",name:"Synthetic",roles:["listingkit_admin"],permissions:inspectorOnly?["workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test"]:limited?["workbench.agent.configure"]:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test","listingkit.platform_admin","listingkit.admin.write"]}]});
+  if(path==="/api/model-route-pricing/enterprise")return json({status:"UNCONFIGURED",revision:null,preview:null,modelPurposesEnabled:true,...(detailCase?{textChoiceEnabled:true}:{})});
+  if(path.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:"r1",options:[active]}});
   if(path.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:"r1",rows:[base,{...base,purpose:"product.content.title",specified:true}],options:[]}});
   if(path.startsWith("/api/model-route-pricing/search/"))return json({code:"SEARCH_NOT_ENABLED"},503);
   if(path.endsWith("/enterprise/history"))return json({revisions:[],nextCursor:""});
-  if(path.endsWith("/managed-channels"))return json({organizationId:"org",channels:[],bindings:[],bindingTemplates:[],canSave:false,canRename:false,canAttach:false,modelQueryTargets:null});
-  if(path.endsWith("/platform-channels"))return json({organizationId:"org",canWrite,channels:[{connection,revision:"1"},{connection:bailian,revision:"1"}],organizations:[]});
-  if(path.endsWith("/platform-prices"))return json({status:"READY",preview:null,revision:{id:"prices",scope:{organizationId,capability:"ai.models.official-prices"},
-   parent:"NONE",schemaVersion:1,digest:"digest",actorId:"user",publishedAt:effectiveFrom,key:"price-key",
-   payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices:hasVision?[mini,vision]:[mini],fx:[]}}}});
-  if(path.endsWith("/platform-product-image-planning-default"))return json({organizationId:"org",revision:"NONE",result:{enabled:false}});
-  if(path.endsWith("/platform-store-route-choice"))return json({organizationId:"org",revision:"NONE",result:{enabled:false,validUntil:"0001-01-01T00:00:00Z"},target:null});
-  if(path.endsWith("/platform-acquisition-title"))return json({organizationId:"org",revision:"NONE",result:{enabled:false,organizationId:""},target:null});
+  // Directory-only deployments have no credential writer.
+  if(path.endsWith("/connections"))return json({organizationId:"org",canManage:!detailCase,connections:[]});
+  if(path.endsWith("/managed-channels"))return json({organizationId:wrongScope?"other":"org",
+   channels:wrongScope?[]:detailCase?[{...own,models:[{id:bindingId,version:"v1",model:active.model,category:"text"}]},image]:providerAdmin?[own]:[],
+   ...(detailCase&&!wrongScope&&!limited?{bindingReadiness:[{bindingId,ready:true,reason:""}],providerOperations:{directoryTemplates:[],directoryTarget:{connectionId,revision:"1"}}}:{}),
+   bindings:detailCase&&!wrongScope?[{organizationId:"org",bindingId,connectionId,enabled:true,template:"openai-mini-v1"}]:[],
+   bindingTemplates:[],
+   canSave:providerAdmin,canRename:providerAdmin,canAttach:providerAdmin,grsaiImageRegistration:providerAdmin,toapisImageRegistration:providerAdmin,modelQueryTargets:null});
+  if(path.endsWith("/platform-channels"))return json({organizationId:"org",canWrite:providerAdmin,
+   channels:detailCase?setups:[{connection,revision:"1"}],organizations:[],
+   ...(detailCase?{bailianVerificationAvailable:true,platformTextSetupTemplates:setups.map(item=>item.connection.channel)}:{})});
   return json({code:"NOT_FOUND"},404);
  });
  await page.goto(path+"?view=purposes");
@@ -61,7 +74,8 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
   return page.getByRole("navigation",{name:/^\u6a21\u578b\u8bbe\u7f6e$/});
  };
  const initial=await sidebar();
- await expect(initial.getByRole("link",{name:/\u6309\u4e1a\u52a1\u9009\u6a21\u578b/})).toHaveAttribute("aria-current","page",{timeout:30000});
+ await expect(initial.getByRole("link",{name:"模型配置",exact:true})).toHaveAttribute("aria-current","page",{timeout:30000});
+ await expect(initial.getByRole("link",{name:"平台设置",exact:true})).toHaveCount(0);
  if(mode==="mobile")await page.keyboard.press("Escape");
  const search=page.getByRole("searchbox",{name:/\u641c\u7d22\u4e1a\u52a1\u7528\u9014/});
  await expect(search).toBeVisible();
@@ -71,104 +85,155 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await expect(page.getByRole("button",{name:/^\u8bbe\u7f6e\u7ec4\u5408/})).toBeVisible();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath("purposes.png"),animations:"disabled"});
- await (await sidebar()).getByRole("link",{name:"企业文本模型",exact:true}).click();
- await page.getByRole("link",{name:"返回使用概览",exact:true}).click();
- await expect(page.getByRole("heading",{level:2,name:"使用概览",exact:true})).toBeVisible();
- await (await sidebar()).getByRole("link",{name:/^自有账号可用模型$/}).click();
- await expect(page.getByRole("heading",{level:1,name:/^自有账号可用模型$/})).toBeVisible();
+ await page.goto(path+"?view=text");
+ await page.getByRole("link",{name:"返回模型配置",exact:true}).click();
+ await expect(page.getByRole("heading",{level:2,name:"模型配置",exact:true})).toBeVisible();
+ await page.goto(path+"?view=provider-models");
+ await expect(page.getByRole("heading",{level:1,name:/^提供方模型$/})).toBeVisible();
  await expect(page.getByText(/暂无企业自助渠道/)).toBeVisible();
  await (await sidebar()).getByRole("link",{name:/^变更记录$/}).click();
  await expect(page.getByText(/暂无发布记录/)).toBeVisible();
- await (await sidebar()).getByRole("link",{name:/^\u5e73\u53f0\u6a21\u578b\u4e0e\u670d\u52a1$/}).click();
- await expect(page.getByRole("heading",{level:1,name:"平台设置",exact:true})).toBeVisible();
- const approvals=page.getByRole("region",{name:"业务用途授权"});
- await expect(approvals.getByRole("button",{name:"管理授权"})).toHaveAttribute("aria-expanded","false");
- await expect(approvals.getByRole("heading",{name:"聊天中识别店铺"})).toHaveCount(0);
- const modelUrl=page.url();
- const filter=page.getByRole("searchbox",{name:"搜索型号或渠道"});
- await filter.fill("Fixture OpenAI");
- await page.getByRole("button",{name:"查看平台服务账号"}).click();
- await expect(page.getByRole("heading",{name:"Fixture OpenAI",exact:true})).toBeVisible();
- await page.getByRole("button",{name:"返回文本型号"}).click();
- await expect(filter).toHaveValue("Fixture OpenAI");
- await expect(page).toHaveURL(modelUrl);
- await (await sidebar()).getByRole("link",{name:"提供方模型",exact:true}).click();
- await expect(page.getByRole("heading",{level:1,name:"提供方模型",exact:true})).toBeVisible();
- await expect(page.getByRole("button",{name:/Fixture OpenAI/})).toHaveAttribute("aria-pressed","true");
+ const platformPath="/workbench/account/organization/platform-models?section=providers";
+ await page.goto(platformPath);
+ await page.getByRole("button",{name:/Fixture OpenAI/}).click();
  await expect(page.getByRole("heading",{name:"Fixture OpenAI",exact:true})).toBeVisible();
  await page.screenshot({path:info.outputPath("platform-providers.png"),animations:"disabled"});
- const rotate=page.getByRole("button",{name:"更换服务密钥"});
- await expect(rotate).toHaveCount(0);
- const providers="/workbench/account/organization/platform-models?section=providers";
- const account=(id:string)=>providers+"&providerStep=detail&providerChannel="+id;
- canWrite=true;
- await page.goto(account(connectionId));
- await expect(rotate).toBeVisible();
- await page.getByRole("button",{name:/Fixture 百炼/}).click();
- await expect(page).toHaveURL(account(secondId));
- await (await sidebar()).getByRole("link",{name:"服务总览",exact:true}).click();
- await expect(page).toHaveURL("/workbench/account/organization/platform-models");
- await page.goBack();
- await expect(page).toHaveURL(account(secondId));
- await expect(page.getByRole("heading",{name:"Fixture 百炼",exact:true})).toBeVisible();
- await page.reload();
- await expect(page.getByRole("heading",{name:"Fixture 百炼",exact:true})).toBeVisible();
- await expect(rotate).toBeVisible();
- await page.getByRole("button",{name:"配置看图分析"}).click();
- await expect(page.getByText("请先在参考价格与汇率区发布适用的多图判断模型价目。")).toBeVisible();
- await expect(page.getByRole("button",{name:"设置多图判断模型"})).toBeDisabled();
- hasVision=true;
- await page.reload();
- await page.getByRole("button",{name:"配置看图分析"}).click();
- await page.getByRole("button",{name:"设置多图判断模型"}).click();
- const dialog=page.getByRole("dialog",{name:"设置多图判断模型"});
- await expect(dialog.getByRole("combobox",{name:"平台多图判断渠道"})).toHaveValue(secondId);
- await expect(dialog.getByRole("combobox",{name:"适用参考价"})).toHaveValue("qwen-vision");
- await expect(dialog.getByRole("option",{name:/USD/})).toHaveCount(0);
- await expect(dialog.getByRole("button",{name:"发布默认模型"})).toBeEnabled();
- await page.keyboard.press("Escape");
- await page.getByRole("button",{name:"返回提供方账号"}).click();
- await expect(page.getByRole("heading",{name:"Fixture 百炼",exact:true})).toBeVisible();
- await page.goto("/workbench/account/organization/platform-models?section=multimodal");
- await page.getByRole("button",{name:"设置多图判断模型"}).click();
- const chooseAccount=dialog.getByRole("combobox",{name:"平台多图判断渠道"});
- const choosePrice=dialog.getByRole("combobox",{name:"适用参考价"});
- await expect(chooseAccount).toHaveValue("");
- await expect(dialog.getByRole("button",{name:"发布默认模型"})).toBeDisabled();
- await chooseAccount.selectOption(connectionId);
- await expect(choosePrice).toHaveValue("mini");
- await expect(dialog.getByRole("option",{name:/qwen-vision/})).toHaveCount(0);
- await chooseAccount.selectOption(secondId);
- await expect(choosePrice).toHaveValue("qwen-vision");
- await expect(dialog.getByRole("option",{name:/mini/})).toHaveCount(0);
- await page.keyboard.press("Escape");
- for(const id of ["not-valid","uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d9"]){
-  await page.goto(account(id));
-  await expect(page.getByText("该提供方账号不存在或无权查看。")).toBeVisible();
-  await expect(rotate).toHaveCount(0);
-  await expect(page.getByRole("heading",{name:"Fixture OpenAI"})).toHaveCount(0);
-  await page.getByRole("link",{name:"返回提供方列表"}).click();
-  await expect(page).toHaveURL(providers);
-  await expect(page.getByRole("heading",{name:"Fixture OpenAI",exact:true})).toBeVisible();
- }
- canWrite=false;
- const platformNav=await sidebar();
- await expect(platformNav.getByRole("link",{name:"Chat 专项能力开通",exact:true})).toHaveCount(0);
- await platformNav.getByRole("link",{name:"服务总览",exact:true}).click();
- await approvals.getByRole("button",{name:"管理授权"}).click();
- await expect(approvals.getByRole("heading",{name:"聊天中识别店铺",exact:true})).toBeVisible();
- await expect(approvals.getByRole("heading",{name:"聊天中生成英文商品标题",exact:true})).toBeVisible();
- await page.goto("/workbench/account/organization/platform-models?section=chat-features");
- await expect(page.getByRole("heading",{level:1,name:"平台设置",exact:true})).toBeVisible();
- await expect(approvals.getByRole("button",{name:"收起授权"})).toHaveAttribute("aria-expanded","true");
- await page.reload();
- await expect(approvals.getByRole("heading",{name:"聊天中识别店铺",exact:true})).toBeVisible();
- await expect(approvals.getByRole("heading",{name:"聊天中生成英文商品标题",exact:true})).toBeVisible();
- await expect(approvals.getByText("尚未允许识别店铺。", {exact:true})).toBeVisible();
- await expect(approvals.getByText("尚未开放生成英文标题。", {exact:true})).toBeVisible();
- await page.screenshot({path:info.outputPath("business-approvals.png"),animations:"disabled"});
- await (await sidebar()).getByRole("link",{name:"联网搜索",exact:true}).click();
+ await page.goto("/workbench/account/organization/platform-models?section=search");
  await expect(page.getByText(/还没开通联网搜索/)).toBeVisible();
  await expect(page.getByRole("textbox",{name:/搜索密钥/})).toHaveCount(0);
+ await page.goto(platformPath);
+ await expect(page.getByRole("button",{name:/Fixture OpenAI/})).toBeVisible();
+ await expect(page.getByRole("button",{name:"添加平台渠道"})).toHaveCount(0);
+ providerAdmin=true;
+ await page.reload();
+ await page.getByRole("button",{name:"添加平台渠道"}).click();
+ await expect(page.getByRole("button",{name:/阿里云百炼/})).toBeDisabled();
+ await expect(page.getByRole("button",{name:/ToAPIs/})).toHaveCount(0);
+ await page.getByRole("button",{name:/OpenAI 兼容接口/}).click();
+ await expect(page.getByLabel("服务基础地址")).toBeEditable();
+ await page.getByRole("button",{name:"取消"}).click();
+ await expect(page.getByRole("button",{name:/Fixture OpenAI/})).toBeVisible();
+
+ await page.goto(path+"?view=providers");
+ const query=page.getByRole("searchbox",{name:"查找渠道"});
+ await query.fill("不匹配");
+ await expect(page.getByText("没有找到匹配的渠道。")).toBeVisible();
+ await query.fill("设计团队");
+ await expect(page.getByRole("button",{name:/运营团队/})).toBeVisible();
+ await query.clear();
+ await page.screenshot({path:info.outputPath("enterprise-providers.png"),animations:"disabled"});
+ await page.getByRole("button",{name:"添加提供方"}).click();
+ await expect(page.getByRole("heading",{level:1})).toHaveText("添加提供方");
+ await expect(page.getByRole("dialog")).toHaveCount(0);
+ const official=page.getByRole("button",{name:/OpenAI 官方/});
+ const compatible=page.getByRole("button",{name:/OpenAI 兼容接口/});
+ const first=await official.boundingBox(),second=await compatible.boundingBox();
+ expect(first&&second&&Math.abs(first.y-second.y)<1).toBe(mode==="desktop");
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.screenshot({path:info.outputPath("select-provider.png"),animations:"disabled"});
+ await page.getByRole("button",{name:"商品生图",exact:true}).click();
+ await expect(official).toHaveCount(0);
+ await expect(page.getByRole("button",{name:/ToAPIs/})).toBeEnabled();
+ const providers=page.getByRole("searchbox",{name:"搜索提供方"});
+ await providers.fill("gpt-image-2.5");
+ await expect(page.getByRole("button",{name:/ToAPIs/})).toHaveCount(0);
+ await page.getByRole("button",{name:/GRSai/}).click();
+ await page.getByLabel("服务节点").selectOption({label:"中国大陆 · grsai.dakka.com.cn"});
+ await page.getByLabel("服务密钥",{exact:true}).fill("synthetic-key-never-submit");
+ await page.getByRole("button",{name:"重新选择提供方"}).click();
+ await expect(providers).toHaveValue("gpt-image-2.5");
+ await providers.fill("unknown");
+ await page.getByRole("button",{name:"清空筛选"}).click();
+ await expect(page.getByRole("button",{name:/DeepSeek/})).toBeDisabled();
+ await official.click();
+ await expect(page.getByLabel("渠道名称",{exact:true})).toHaveValue("OpenAI 官方 · Synthetic");
+ await expect(page.getByLabel("服务密钥",{exact:true})).toHaveValue("");
+ await expect(page.getByLabel("服务地址",{exact:true})).not.toBeEditable();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.screenshot({path:info.outputPath("connect-provider.png"),animations:"disabled"});
+ await page.getByRole("button",{name:"取消"}).click();
+ await page.getByRole("button",{name:/运营团队/}).click();
+ await page.getByRole("button",{name:"返回提供方",exact:true}).click();
+ await expect(query).toBeVisible();
+ // Deep-link through the real navigation and recover choice after reload.
+ detailCase=true;
+ await page.goto(path);
+ await page.getByRole("button",{name:"费用说明",exact:true}).click();
+ await expect(page.getByRole("dialog",{name:"费用说明"})).toContainText("不代表免费");
+ await page.keyboard.press("Escape");
+ await page.goto(path+"?view=providers&providerStep=detail&providerChannel="+connectionId);
+ await expect(page.getByRole("heading",{name:"运营团队 · OpenAI",exact:true})).toBeVisible();
+ await expect(page.getByRole("link",{name:"管理型号与能力",exact:true})).toHaveCount(0);
+ expect(directoryReads).toBe(0);
+ const getModels=page.getByRole("button",{name:"获取型号",exact:true});
+ await expect(getModels).toBeEnabled();
+ await getModels.click();
+ const directory=page.getByRole("dialog",{name:"型号与服务"});
+ const models=directory.getByRole("list",{name:"账号可见的公开型号"});
+ await expect(models.getByRole("listitem")).toHaveCount(3);
+ await expect(models.getByRole("listitem").filter({hasText:active.model})).toContainText("可选用");
+ await expect(models.getByText("未登记",{exact:true})).toHaveCount(2);
+ await expect(directory.getByRole("checkbox")).toHaveCount(0);
+ await page.screenshot({path:info.outputPath("account-directory.png"),animations:"disabled"});
+ const only=directory.getByRole("button",{name:/仅看已登记/});
+ await only.click();await expect(models.getByRole("listitem")).toHaveCount(1);await only.click();
+ await directory.getByRole("combobox",{name:"筛选服务类型"}).selectOption("unknown");
+ await expect(models).toContainText("gpt-5.3-codex");
+ await expect(models).not.toContainText(active.model);
+ await page.keyboard.press("Escape");
+ await expect(getModels).toBeFocused();
+ await page.goto(path+"?view=provider-models&providerChannel="+connectionId);
+ const picker=page.getByRole("combobox",{name:"选择企业渠道"});
+ await expect(picker).toHaveValue(connectionId);
+ await picker.selectOption(secondId);
+ await expect(getModels).toHaveCount(0);
+ await expect(page.getByText("gpt-5.3-codex")).toHaveCount(0);
+ await expect(page).toHaveURL(origin+path+"?view=provider-models&providerChannel="+secondId);
+ await page.reload();
+ await expect(picker).toHaveValue(secondId);
+ await expect(page.getByRole("button",{name:"去选用模型"})).toHaveCount(0);
+ await picker.selectOption(connectionId);
+ await page.getByRole("button",{name:"去选用模型"}).click();
+ const chooser=page.getByRole("dialog",{name:"切换企业文本模型"});
+ await expect(chooser.getByRole("radio")).toBeChecked();
+ await expect(chooser.getByRole("button",{name:"确认切换"})).toBeEnabled();
+ await chooser.getByRole("button",{name:"取消"}).click();
+ await page.getByRole("button",{name:"返回提供方模型"}).click();
+ await expect(picker).toHaveValue(connectionId);
+ // Neither save-only template may expose test, registration or publication.
+ for(const {connection:account} of setups) {
+  await page.goto(platformPath+"&providerStep=detail&providerChannel="+account.connectionId);
+  await expect(page.getByRole("heading",{level:1,name:account.registration.name,exact:true})).toBeVisible();
+  const saveOnly=account.registration.template==="platform-bailian-text-setup-v1"?/百炼账号已保存。当前尚未开放在此账号登记和测试型号/:/只保存密钥，不能添加、测试或使用模型/;
+  await expect(page.getByText(saveOnly)).toBeVisible();
+  await expect(page.getByRole("button",{name:/配置检查|获取型号|核对用量|添加型号|开放企业|测试模型|测试连接/})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"更换服务密钥"})).toBeHidden();
+  await page.getByRole("button",{name:"管理账号"}).click();
+  const management=page.getByRole("dialog",{name:"账号管理"});
+  await expect(management.getByRole("button",{name:"更换服务密钥"})).toBeVisible();
+  await management.getByRole("button",{name:"关闭账号管理"}).click();
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ }
+ wrongScope=true;
+ await page.goto(path+"?view=provider-models");
+ await expect(page.getByRole("alert").filter({hasText:"暂时无法读取企业渠道"})).toBeVisible();
+ wrongScope=false;
+ await page.getByRole("button",{name:"重新读取",exact:true}).click();
+ await expect(picker).toHaveValue(connectionId);
+ inspectorOnly=true;
+ await page.reload();
+ await expect(picker).toHaveValue(connectionId);
+ await expect(page.getByRole("button",{name:"去选用模型"})).toHaveCount(0);
+ await getModels.click();
+ await expect(models.getByRole("listitem").filter({hasText:active.model})).toContainText("已核验 · 由企业配置人选用");
+ await expect(models.getByText("可选用",{exact:true})).toHaveCount(0);
+ await expect.poll(()=>directory.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+ inspectorOnly=false;limited=true;
+ await page.reload();
+ await expect(directory).toHaveCount(0);
+ await expect(page.getByText("当前账号没有此项设置的权限")).toBeVisible();
+ await expect(picker).toHaveCount(0);
+ await expect(page.getByText("运营团队 · OpenAI",{exact:true})).toHaveCount(0);
+ expect(directoryReads).toBe(2);
  expect(writes).toEqual([]);
 });

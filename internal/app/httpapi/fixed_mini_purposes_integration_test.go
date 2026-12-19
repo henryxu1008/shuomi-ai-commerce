@@ -1,0 +1,615 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"context"
+	"fmt"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
+	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
+	"gorm.io/gorm"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
+	"github.com/stretchr/testify/require"
+)
+
+func TestFixedMiniEnterprisePurposes(t *testing.T) {
+	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
+	f := newResponsesFixture(t)
+	const org = "B"
+	const price = "mini-account-price"
+	chat, content, research, selection := ai.OperationAIWorkbenchChatPlan, ai.OperationProductContentDecision, ai.OperationProductResearchDecision, ai.OperationProductSelectionDecision
+	var defs []qualified.Definition
+	for _, spec := range []struct {
+		op             ai.Operation
+		prompt, schema string
+	}{
+		{chat, "ai-workbench-chat-plan-v4", "ai-workbench-plan-decision-v1"},
+		{content, "product-content-agent-v1", "product-content-action-v1"},
+		{selection, "product-selection-prompt-v1", "product-selection-action-v1"},
+		{research, "market-research-prompt-v1", "market-research-action-v1"},
+	} {
+		profile := ai.ModelProfile{ClientName: "fixture-" + string(spec.op), ProviderID: "openai", ModelID: ai.SingleImageMiniModel,
+			AdapterKind: "openai-compatible", RoutingPolicyVersion: "route", AdapterPolicyVersion: ai.OpenAIMiniTextPolicy, UsageMappingVersion: "openai-text-v1", PromptVersion: spec.prompt, OutputSchemaVersion: spec.schema,
+			MaximumPromptTokens: 16384, MaximumCompletionTokens: 4096, MaximumInputBytes: 65536, MaximumOutputBytes: 16384, DeadlineBound: 30 * time.Second}
+		if spec.op == research || spec.op == selection {
+			profile.BillingMode = ai.ModelUsageOnly
+			profile.AdapterPolicyVersion = governed.OwnedDecisionPolicy
+		} else {
+			profile.Currency, profile.CostPricingVersion = "USD", "mini-usd"
+			profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = 750000, 4500000
+		}
+		defs = append(defs, qualified.Definition{Scope: d.Scope{OrganizationID: org, Capability: string(spec.op)}, Text: &governed.RoutePolicy{Profile: profile, AdmittedEndpointIdentityDigest: governed.EndpointIdentityDigest(cred.OfficialOpenAIBaseURL)}, MaximumCostMicros: 61440})
+	}
+	c, err := qualified.NewCatalog(defs)
+	require.NoError(t, err)
+	repo := f.platform.Writer.(*routestore.Store)
+	local, err := f.management.CreateRegistration(ctx, org, "admin", uuid.NewString(), cred.RegistrationInput{Name: "Owned", Template: cred.OfficialMiniTemplate, APIKey: "synthetic-owned"})
+	require.NoError(t, err)
+	owned, err := repo.WriteManagedBinding(ctx, d.ManagedBindingCommand{OrganizationID: org, ActorID: "admin", ConnectionID: local.Connection.ConnectionID, RequestKey: uuid.NewString(), Input: d.ManagedBindingInput{Action: "attach", ExpectedRevision: local.Connection.Revision}}, func(string) error { return nil })
+	require.NoError(t, err)
+	catalog := f.platform.Catalog
+	catalog.Managed.Catalog, catalog.Catalog = c, c
+	catalog.PurposeEnabled = func(string, ai.Operation) bool { return true }
+	choices, err := f.service.TextChoices(ctx, org)
+	require.NoError(t, err)
+	require.Len(t, choices.Options, 1)
+	_, err = f.service.ChooseText(ctx, org, "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: choices.Revision, Reference: owned.Reference(), Quote: choices.Options[0].Quote})
+	require.NoError(t, err)
+	reg, err := f.management.CreateRegistration(ctx, cred.PlatformOwner, "platform", uuid.NewString(), cred.RegistrationInput{Name: "Platform Mini", Template: cred.OfficialMiniTemplate, APIKey: "fixture-platform-key"})
+	require.NoError(t, err)
+	conn := reg.Connection.ConnectionID
+	book := d.PlatformPricesInput{ExpectedRevision: d.NoRevision, Prices: []d.PublishedModelPrice{{
+		ID: price, PlatformConnectionID: conn, Provider: "openai", Model: ai.SingleImageMiniModel, Channel: cred.OfficialOpenAIChannel, Region: "global", ServiceType: "standard-sync", Currency: "USD", UsageVersion: "openai-text-v1", Rates: ai.OfficialModelRates{InputText: 750000, CachedInputText: 75000, OutputText: 4500000}, SourceURL: "https://developers.openai.com/api/docs/models/gpt-5.4-mini", VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour),
+	}}, FX: []d.PublishedFXRate{{Currency: "USD", CNYMicrosPerCurrencyUnit: 6706000, SourceURL: "https://www.chinamoney.com.cn/", RateDate: now.Format("2006-01-02"), VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}}}
+	_, err = f.prices.Publish(ctx, "platform", uuid.NewString(), book)
+	require.NoError(t, err)
+	pub := d.PlatformChannel{ConnectionID: conn, PriceID: price, Organizations: []string{}}
+	publish := func(rev string) (d.Revision, error) {
+		return f.platform.Publish(ctx, "platform", uuid.NewString(), qualified.PlatformPublishInput{ExpectedRevision: rev, Channel: pub})
+	}
+	staged, err := publish(d.NoRevision)
+	require.NoError(t, err)
+	pub.Organizations = []string{org}
+	_, err = publish(staged.ID)
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	f.platform.FixedMiniPurposes = &qualified.FixedMiniPurposes{OrganizationID: org, ConnectionID: conn, CredentialRevision: reg.Connection.Revision, PriceID: price}
+	for _, tc := range []struct {
+		name   string
+		change func(*qualified.Definition)
+	}{
+		{"cost", func(d *qualified.Definition) { d.MaximumCostMicros = 30719 }},
+		{"points", func(d *qualified.Definition) { d.MaximumMicropoints = 1 }},
+		{"rate", func(d *qualified.Definition) { d.Text.Profile.InputMicrosPerMillion-- }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := append([]qualified.Definition(nil), defs...)
+			copyPolicy := *bad[1].Text
+			bad[1].Text = &copyPolicy
+			tc.change(&bad[1])
+			other, e := qualified.NewCatalog(bad)
+			require.NoError(t, e)
+			catalog.Catalog, catalog.Managed.Catalog = other, other
+			defer func() { catalog.Catalog, catalog.Managed.Catalog = c, c }()
+			_, e = publish(staged.ID)
+			require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+		})
+	}
+	catalog.Now = func() time.Time { return now.Add(2 * time.Hour) }
+	_, err = publish(staged.ID)
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	catalog.Now = nil
+	pub.Organizations = []string{org, "unlisted"}
+	_, err = publish(staged.ID)
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	pub.Organizations = []string{org}
+	published, err := publish(staged.ID)
+	require.NoError(t, err)
+	require.Equal(t, pub.Organizations, published.Payload.PlatformChannel.Organizations)
+	ref := pub.Reference()
+	allow := func(context.Context) error { return nil }
+	choices, err = f.service.TextChoices(ctx, org)
+	require.NoError(t, err)
+	_, err = f.service.ChooseText(ctx, org, "admin", uuid.NewString(), d.TextChoiceInput{ExpectedRevision: choices.Revision, Reference: ref, Quote: "forged"})
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	choose := func(purpose string) {
+		t.Helper()
+		view, e := f.service.ModelPurposes(ctx, org, purpose)
+		require.NoError(t, e)
+		for _, opt := range view.Options {
+			if opt.Reference == ref {
+				require.Equal(t, purpose == string(chat), opt.PlainChatReady)
+				require.NotEmpty(t, opt.Quote)
+				_, e = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: purpose, ExpectedRevision: view.Revision, Reference: &ref, Quote: opt.Quote}, allow)
+				require.NoError(t, e)
+				return
+			}
+		}
+		t.Fatalf("missing fixed Mini for %s", purpose)
+	}
+	choose(string(chat))
+	choose(ai.ContentTitle)
+	all, err := f.service.ModelPurposes(ctx, org, "")
+	require.NoError(t, err)
+	for _, row := range all.Rows {
+		require.NotNil(t, row.Default)
+		require.Equal(t, owned.Reference(), row.Default.Reference)
+		if row.Purpose == string(chat) || row.Purpose == ai.ContentTitle {
+			require.True(t, row.Current.Ready)
+			require.Equal(t, row.Purpose == string(chat), row.Current.PlainChatReady)
+			if row.Purpose == string(chat) {
+				require.True(t, row.Default.PlainChatReady)
+			}
+			require.Equal(t, ref, row.Current.Reference)
+		} else {
+			require.Equal(t, owned.Reference(), row.Current.Reference)
+		}
+	}
+	choices, err = f.service.TextChoices(ctx, org)
+	require.NoError(t, err)
+	require.Len(t, choices.Options, 1)
+	require.Equal(t, owned.Reference(), choices.Options[0].Reference)
+	for _, op := range []ai.Operation{research, selection} {
+		view, e := f.service.ModelPurposes(ctx, org, string(op))
+		require.NoError(t, e)
+		require.Len(t, view.Options, 1)
+		require.Equal(t, owned.Reference(), view.Options[0].Reference)
+		_, e = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: string(op), ExpectedRevision: view.Revision, Reference: &ref, Quote: "forged"}, allow)
+		require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+	}
+	resolver, err := governed.NewManagedOrganizationRouteResolver(f.channels, qualified.SharedTextReader{Service: f.service})
+	require.NoError(t, err)
+	resolver = resolver.WithPlainReplyMetadata(f.channels)
+	var selected []ai.ModelProfile
+	for _, op := range []ai.Operation{chat, content} {
+		input := ai.TextInputIdentity{OrganizationID: org, Operation: op}
+		if op == content {
+			input.ModelPurpose = ai.ContentTitle
+		}
+		route, e := resolver.Resolve(ctx, input)
+		require.NoError(t, e)
+		require.Equal(t, cred.PlatformOwner, route.CredentialOwner)
+		p := route.Profile
+		require.True(t, governed.ValidRouteProfile(p, op))
+		cost, e := p.MaximumCost()
+		require.NoError(t, e)
+		require.EqualValues(t, 30720, cost)
+		require.EqualValues(t, 6706000, p.OfficialTariff.CNYMicrosPerCurrencyUnit)
+		selected = append(selected, p)
+	}
+	require.True(t, sameMiniTextAllocationRoute(selected[0], selected[1]))
+	plain, e := resolver.Resolve(ctx, plainReplyRoute(org))
+	require.NoError(t, e)
+	require.True(t, plain.Profile.AcceptsPlainReplyHistory(plain.Profile))
+	prior := plain.Profile
+	prior.CredentialVersion = "another-generation"
+	require.False(t, plain.Profile.AcceptsPlainReplyHistory(prior))
+	prior.BillingMode = ai.ModelUsageOnly
+	require.False(t, prior.AcceptsPlainReplyHistory(plain.Profile))
+	require.False(t, plain.Profile.AcceptsPlainReplyHistory(prior))
+	t.Run("plain-reply", func(t *testing.T) { exercisePlainReplyHTTP(t, resolver) })
+	ledger := fixturePlatformTestLedger(t, &f)
+	t.Run("official-price-following", func(t *testing.T) {
+		read := func() d.Revision {
+			got, e := f.prices.Current(ctx)
+			require.NoError(t, e)
+			return got
+		}
+		head := read()
+		book.ExpectedRevision = head.ID
+		book.Prices[0].EffectiveUntil = now.Add(6 * 24 * time.Hour)
+		head, e = f.prices.Publish(ctx, "platform", uuid.NewString(), book)
+		require.NoError(t, e)
+		old := head.Payload.PlatformPrices
+		seed := old.Prices[0].Version
+		cfg := qualified.TextTestConfig{From: now.Add(-time.Minute), Until: now.Add(30 * 24 * time.Hour), Version: "price-follow-test", Source: "official-public-v1", EnterpriseRates: true,
+			Accounts: []qualified.TextTestAccount{{ConnectionID: conn, Provider: "openai", CredentialRevision: reg.Connection.Revision}},
+			Operator: qualified.PlatformOpenAITextProbeOperator{Actor: "admin", Organization: "admin-org", Project: "project", Member: "member"}}
+		refresh := func(rate string) error {
+			docs := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+				require.Empty(t, req.Header.Get("Authorization"))
+				body := strings.ReplaceAll(officialPricingFixture(t, req), "$0.75", "$"+rate)
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			noSend := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+				t.Fatal("price refresh sent a generation")
+				return nil, nil
+			})
+			tests, err := qualified.NewTextTests(cfg, ledger, f.channels, noSend, docs)
+			require.NoError(t, err)
+			f.platform.TextTests = tests
+			return f.platform.RefreshEnterprisePrices(ctx)
+		}
+		require.NoError(t, refresh("0.75"))
+		require.Equal(t, head.ID, read().ID)
+		cfg.AdoptPriceVersion = seed
+		require.Error(t, refresh("0.80"))
+		require.Equal(t, head.ID, read().ID)
+		require.NoError(t, refresh("0.75"))
+		adopted := read()
+		require.NotEqual(t, head.ID, adopted.ID)
+		require.Equal(t, old.Prices, adopted.Payload.PlatformPrices.Prices)
+		require.Len(t, adopted.Payload.PlatformPrices.Automatic, 1)
+		require.NoError(t, refresh("0.75"))
+		require.Equal(t, adopted.ID, read().ID)
+		require.NoError(t, refresh("0.80"))
+		next := read()
+		updated := next.Payload.PlatformPrices.Prices[0]
+		require.Equal(t, price, updated.ID)
+		require.NotEqual(t, seed, updated.Version)
+		require.EqualValues(t, 800000, updated.Rates.InputText)
+		require.EqualValues(t, 75000, updated.Rates.CachedInputText)
+		require.Equal(t, old.FX, next.Payload.PlatformPrices.FX)
+		original, err := f.prices.Repository.Revision(ctx, d.PlatformPricesScope(), head.ID)
+		require.NoError(t, err)
+		require.Equal(t, old, original.Payload.PlatformPrices)
+		for _, op := range []ai.Operation{chat, content} {
+			input := ai.TextInputIdentity{OrganizationID: org, Operation: op}
+			if op == content {
+				input.ModelPurpose = ai.ContentTitle
+			}
+			live, err := resolver.Resolve(ctx, input)
+			require.NoError(t, err)
+			require.EqualValues(t, 800000, live.Profile.InputMicrosPerMillion)
+			require.Equal(t, updated.Version, live.Profile.CostPricingVersion)
+		}
+		live, err := resolver.Resolve(ctx, plainReplyRoute(org))
+		require.NoError(t, err)
+		require.True(t, live.Profile.PlatformMiniUSD())
+		require.EqualValues(t, 750000, plain.Profile.OfficialTariff.Rates.InputText)
+		// Restoring a manual price creates a different version. The original
+		// authorization must never pick it back up, even at the same amount.
+		book.ExpectedRevision = next.ID
+		manual, err := f.prices.Publish(ctx, "platform", uuid.NewString(), book)
+		require.NoError(t, err)
+		require.Empty(t, manual.Payload.PlatformPrices.Automatic)
+		require.NoError(t, refresh("0.75"))
+		require.Equal(t, manual.ID, read().ID)
+	})
+	other, e := catalog.QualifyModel(ctx, "unlisted", d.ModelCategoryText, ref)
+	require.NoError(t, e)
+	require.False(t, other.Ready)
+	f.platform.FixedMiniPurposes.CredentialRevision++
+	_, _, err = f.service.ReadModelPurpose(ctx, org, chat, "")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	f.platform.FixedMiniPurposes.CredentialRevision--
+	pub.Organizations = []string{}
+	_, err = publish(published.ID)
+	require.NoError(t, err)
+	_, _, err = f.service.ReadModelPurpose(ctx, org, chat, "")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	q, _, err := f.service.ReadModelPurpose(ctx, org, research, "")
+	require.NoError(t, err)
+	require.Equal(t, owned.Reference(), q.Reference)
+	t.Run("bailian", func(t *testing.T) {
+		const model = "future-bailian"
+		require.NoError(t, f.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL ROLE product_agent_owner").Error; err != nil {
+				return err
+			}
+			_, err := channelstore.EnablePlatformTextSetupRegistration(ctx, tx)
+			return err
+		}))
+		active, e := f.management.WithPlatformTextSetupScopes(true, providerpreset.PlatformTextSetupTemplates())
+		require.NoError(t, e)
+		f.platform.Management = active
+		op := qualified.PlatformOpenAITextProbeOperator{Organization: "fixture-maintainer-org", Project: "fixture-maintainer-project", Member: "fixture-maintainer-member", Actor: "fixture-maintainer-user"}
+		f.platform.MaintainerOrganization, f.platform.ProjectID = op.Organization, op.Project
+		acc, e := active.CreateRegistration(ctx, cred.PlatformOwner, op.Actor, uuid.NewString(), cred.RegistrationInput{Name: "Platform Bailian", Template: providerpreset.PlatformBailianTextSetup, APIKey: "synthetic-for-unit-tests", BaseURL: "https://workspace-example.cn-beijing.maas.aliyuncs.com/"})
+		require.NoError(t, e)
+		bid := acc.Connection.ConnectionID
+		auth := func(context.Context) bool { return true }
+		in := qualified.PlatformPublishInput{ExpectedRevision: d.NoRevision, ExpectedConnectionRevision: 1, ModelAction: "register", CapabilityProfile: qualified.BailianPlainChatDraftProfile, Channel: d.PlatformChannel{ConnectionID: bid, Organizations: []string{}}, TextModel: &d.PlatformTextModelInput{Model: model, Organizations: []string{}}}
+		draft, e := f.platform.PublishModel(ctx, op.Actor, uuid.NewString(), in, auth)
+		require.NoError(t, e)
+		cfg := qualified.TextTestConfig{Operator: op, From: now.Add(-time.Minute), Until: now.Add(7 * 24 * time.Hour), Version: "test-bailian", Source: "official-public-v1", EnterpriseRates: true, Accounts: []qualified.TextTestAccount{{ConnectionID: bid, Provider: "bailian", CredentialRevision: 1}}}
+		docs := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+			require.Empty(t, req.Header.Get("Authorization"))
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(officialPricingFixture(t, req)))}, nil
+		})
+		sends := 0
+		send := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+			sends++
+			require.Equal(t, "/compatible-mode/v1/chat/completions", req.URL.Path)
+			b, e := io.ReadAll(req.Body)
+			require.NoError(t, e)
+			reply := "OK"
+			if cfg.BailianEnterpriseText {
+				require.Contains(t, string(b), "json_object")
+				reply = `{"reply":"OK"}`
+			}
+			body := fmt.Sprintf(`{"object":"chat.completion","model":%q,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":%q}}],"usage":{"prompt_tokens":24,"completion_tokens":2,"total_tokens":26}}`, model, reply)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		setup := func() {
+			f.platform.TextTests, e = qualified.NewTextTests(cfg, ledger, f.channels, send, docs)
+			require.NoError(t, e)
+		}
+		test := func(want string) {
+			key := uuid.NewString()
+			v, e := f.platform.PlatformTextTest(ctx, op, bid, model, key, false, nil, auth)
+			require.NoError(t, e)
+			require.NotNil(t, v.Offer, "%+v", v)
+			require.Equal(t, draft.ID, v.ModelVersion)
+			cmd := &qualified.FixedMiniInput{PlatformOpenAITextProbeInput: qualified.PlatformOpenAITextProbeInput{Model: model, ModelVersion: v.ModelVersion, CredentialRevision: v.CredentialRevision, OfferID: v.Offer.ID}, QuoteToken: v.Offer.QuoteToken}
+			v, e = f.platform.PlatformTextTest(ctx, op, bid, model, key, false, cmd, auth)
+			require.NoError(t, e)
+			require.Equal(t, "verified", v.Status, "%+v", v)
+			require.Equal(t, want, v.EnterprisePrice, "%+v", v)
+		}
+		setup()
+		test("draft")
+		cfg.BailianEnterpriseText = true
+		setup()
+		require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))
+		_, e = repo.Current(ctx, d.PlatformChannelScope(bid))
+		require.ErrorIs(t, e, d.ErrNotFound)
+		test("automatic")
+		get := func() d.Revision {
+			r, e := repo.Current(ctx, d.PlatformChannelScope(bid))
+			require.NoError(t, e)
+			return r
+		}
+		head := get()
+		m := head.Payload.PlatformChannel.TextModels[0]
+		require.Empty(t, m.Organizations)
+		require.NotEmpty(t, m.PriceID)
+		ref = m.Reference(bid)
+		in.ExpectedRevision, in.ModelAction, in.CapabilityProfile = head.ID, "", ""
+		in.TextModel.PriceID = m.PriceID
+		grant := func(orgs ...string) (d.Revision, error) {
+			in.TextModel.Organizations = append([]string{}, orgs...)
+			return f.platform.PublishBailianEnterprise(ctx, op.Actor, uuid.NewString(), in, auth)
+		}
+		_, e = grant("unlisted")
+		require.Error(t, e)
+		listed, e := f.platform.List(ctx)
+		require.NoError(t, e)
+		for _, row := range listed {
+			if row.Connection.ConnectionID == bid {
+				require.True(t, row.BailianEnterpriseText)
+				require.Contains(t, row.VerifiedTextModels, model)
+			}
+		}
+		granted, e := grant(org)
+		require.NoError(t, e)
+		test("automatic")
+		require.Equal(t, granted.ID, get().ID)
+		require.Equal(t, 3, sends)
+		choose(string(chat))
+		choose(ai.ContentTitle)
+		var profiles []ai.ModelProfile
+		for _, key := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org)} {
+			route, e := resolver.Resolve(ctx, key)
+			require.NoError(t, e, "operation %v plain %v", key.Operation, key.ChatPlainReply)
+			require.True(t, route.Profile.PlatformBailianText())
+			require.Equal(t, model, route.Profile.ModelID)
+			require.EqualValues(t, 149121, route.Profile.InputMicrosPerMillion)
+			require.EqualValues(t, 1000000, route.Profile.OfficialTariff.Rates.InputText)
+			profiles = append(profiles, route.Profile)
+		}
+		require.True(t, sameMiniTextAllocationRoute(profiles[0], profiles[1]))
+		t.Run("plain ledger", func(t *testing.T) { exercisePlainProvider(t, resolver, model) })
+		for _, op := range []ai.Operation{research, selection} {
+			q, _, e := f.service.ReadModelPurpose(ctx, org, op, "")
+			require.NoError(t, e)
+			require.Equal(t, owned.Reference(), q.Reference)
+		}
+		// Keep the automatic evidence immutable through the ordinary editor.
+		rates, e := f.prices.Current(ctx)
+		require.NoError(t, e)
+		snapshot := rates.Payload.PlatformPrices
+		require.Len(t, snapshot.Automatic, 1)
+		require.Equal(t, draft.ID, snapshot.Automatic[0].ModelVersion)
+		manual := d.PlatformPricesInput{ExpectedRevision: rates.ID, Prices: append([]d.PublishedModelPrice(nil), snapshot.Prices...), FX: append([]d.PublishedFXRate(nil), snapshot.FX...)}
+		for i := range manual.Prices {
+			manual.Prices[i].Version = ""
+		}
+		manual.FX[0].Version = ""
+		manual.FX[0].CNYMicrosPerCurrencyUnit = 7000000
+		last := len(manual.Prices) - 1
+		require.Equal(t, m.PriceID, manual.Prices[last].ID)
+		manual.Prices[last].Rates.InputText++
+		_, e = f.prices.Publish(ctx, "platform", uuid.NewString(), manual)
+		require.Error(t, e)
+		manual.Prices[last].Rates.InputText--
+		changed, e := f.prices.Publish(ctx, "platform", uuid.NewString(), manual)
+		require.NoError(t, e)
+		require.Equal(t, snapshot.Automatic, changed.Payload.PlatformPrices.Automatic)
+		fresh, e := resolver.Resolve(ctx, plainReplyRoute(org))
+		require.NoError(t, e)
+		require.EqualValues(t, 142858, fresh.Profile.InputMicrosPerMillion)
+		require.NotEqual(t, profiles[2].CostPricingVersion, fresh.Profile.CostPricingVersion)
+		require.Equal(t, profiles[2].OfficialTariff, fresh.Profile.OfficialTariff)
+		catalog.Now = func() time.Time { return now.Add(2 * time.Hour) }
+		_, e = resolver.Resolve(ctx, plainReplyRoute(org))
+		require.Error(t, e)
+		in.ExpectedRevision = granted.ID
+		_, e = grant()
+		require.NoError(t, e)
+		catalog.Now = nil
+		_, e = resolver.Resolve(ctx, plainReplyRoute(org))
+		require.Error(t, e)
+	})
+	t.Run("openai registered", func(t *testing.T) {
+		model := "future-openai"
+		snapshot := model + "-2026-10-02"
+		op := qualified.PlatformOpenAITextProbeOperator{Organization: "fixture-maintainer-org", Project: "fixture-maintainer-project", Member: "fixture-maintainer-member", Actor: "fixture-maintainer-user"}
+		f.platform.MaintainerOrganization, f.platform.ProjectID = op.Organization, op.Project
+		auth := func(context.Context) bool { return true }
+		in := qualified.PlatformPublishInput{ExpectedRevision: d.NoRevision, ExpectedConnectionRevision: reg.Connection.Revision, RegisteredText: true, ModelAction: "register", CapabilityProfile: cred.OpenAIResponsesTemplate, Channel: d.PlatformChannel{ConnectionID: conn, Organizations: []string{}}, TextModel: &d.PlatformTextModelInput{Model: model, Organizations: []string{}}}
+		_, e := f.platform.PublishModel(ctx, op.Actor, uuid.NewString(), in, auth)
+		require.NoError(t, e)
+		cfg := qualified.TextTestConfig{Operator: op, From: now.Add(-time.Minute), Until: now.Add(7 * 24 * time.Hour), Version: "test-openai", Source: "official-public-v1", EnterpriseRates: true, Accounts: []qualified.TextTestAccount{{ConnectionID: conn, Provider: "openai", CredentialRevision: reg.Connection.Revision}}}
+		docs := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+			require.Empty(t, req.Header.Get("Authorization"))
+			fixture := req.Clone(req.Context())
+			fixture.URL.Path = strings.ReplaceAll(req.URL.Path, "/models/"+model+".md", "/models/future-openai.md")
+			doc := strings.ReplaceAll(officialPricingFixture(t, fixture), "future-openai", model)
+			body := strings.ReplaceAll(doc, "Default snapshot: \x60"+model, "Default snapshot: \x60"+snapshot)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		counts, sends := 0, 0
+		send := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+			b, e := io.ReadAll(req.Body)
+			require.NoError(t, e)
+			require.Equal(t, cfg.OpenAIEnterpriseText, strings.Contains(string(b), "json_object"))
+			var body string
+			switch req.URL.Path {
+			case "/v1/responses/input_tokens":
+				counts++
+				body = `{"object":"response.input_tokens","input_tokens":24}`
+			case "/v1/responses":
+				sends++
+				reply := "OK"
+				if cfg.OpenAIEnterpriseText {
+					reply = `{"reply":"OK"}`
+				}
+				body = fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":24,"input_tokens_details":{"cached_tokens":2},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}}`, snapshot, reply)
+			default:
+				t.Fatal("unexpected path")
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		setup := func() {
+			f.platform.TextTests, e = qualified.NewTextTests(cfg, ledger, f.channels, send, docs)
+			require.NoError(t, e)
+		}
+		test := func() {
+			t.Helper()
+			key := uuid.NewString()
+			v, e := f.platform.PlatformTextTest(ctx, op, conn, model, key, false, nil, auth)
+			require.NoError(t, e)
+			require.NotNil(t, v.Offer, "%+v", v)
+			cmd := &qualified.FixedMiniInput{PlatformOpenAITextProbeInput: qualified.PlatformOpenAITextProbeInput{Model: model, ModelVersion: v.ModelVersion, CredentialRevision: v.CredentialRevision, OfferID: v.Offer.ID}, QuoteToken: v.Offer.QuoteToken}
+			v, e = f.platform.PlatformTextTest(ctx, op, conn, model, key, false, cmd, auth)
+			require.NoError(t, e)
+			require.Equal(t, "verified", v.Status, "%+v", v)
+			require.Equal(t, "automatic", v.EnterprisePrice, "%+v", v)
+			receipt, e := f.platform.PlatformTextTest(ctx, op, conn, model, key, true, nil, auth)
+			require.NoError(t, e)
+			require.Equal(t, "verified", receipt.Status)
+		}
+		get := func() d.Revision {
+			head, e := repo.Current(ctx, d.PlatformRegisteredTextScope(conn))
+			require.NoError(t, e)
+			return head
+		}
+		setup()
+		test()
+		head := get()
+		m := head.Payload.PlatformChannel.TextModels[0]
+		require.Empty(t, m.Organizations)
+		require.NotEmpty(t, m.PriceID)
+		in.ExpectedRevision, in.ModelAction, in.CapabilityProfile = head.ID, "", ""
+		in.TextModel.PriceID = m.PriceID
+		grant := func(orgs ...string) (d.Revision, error) {
+			in.TextModel.Organizations = append([]string{}, orgs...)
+			return f.platform.PublishRegisteredText(ctx, op.Actor, uuid.NewString(), in, auth)
+		}
+		cfg.OpenAIEnterpriseText = true
+		setup()
+		require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))
+		_, e = grant(org)
+		require.Error(t, e, "old short response or price-only refresh granted access")
+		test()
+		require.Equal(t, head.ID, get().ID)
+		_, e = grant("unlisted")
+		require.Error(t, e)
+		listed, e := f.platform.List(ctx)
+		require.NoError(t, e)
+		found := false
+		for _, row := range listed {
+			if row.Connection.ConnectionID == conn {
+				found = true
+				require.Contains(t, row.VerifiedTextModels, model)
+				require.NotNil(t, row.RegisteredText.EnterpriseOrganizations)
+				require.Equal(t, []string{org}, *row.RegisteredText.EnterpriseOrganizations)
+			}
+		}
+		require.True(t, found)
+		granted, e := grant(org)
+		require.NoError(t, e)
+		ref = m.Reference(conn)
+		choose(string(chat))
+		choose(ai.ContentTitle)
+		var profiles []ai.ModelProfile
+		for _, key := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org)} {
+			route, e := resolver.Resolve(ctx, key)
+			require.NoError(t, e, "op=%s plain=%v", key.Operation, key.ChatPlainReply)
+			require.True(t, route.Profile.PlatformOpenAIText())
+			require.Equal(t, model, route.Profile.ModelID)
+			require.Equal(t, snapshot, route.Profile.OfficialTariff.Model)
+			require.EqualValues(t, 100000, route.Profile.OfficialTariff.Rates.CachedInputText)
+			profiles = append(profiles, route.Profile)
+		}
+		require.True(t, sameMiniTextAllocationRoute(profiles[0], profiles[1]))
+		t.Run("cached ledger", func(t *testing.T) { exercisePlainProvider(t, resolver, model) })
+		for _, op := range []ai.Operation{research, selection} {
+			q, _, e := f.service.ReadModelPurpose(ctx, org, op, "")
+			require.NoError(t, e)
+			require.Equal(t, owned.Reference(), q.Reference)
+		}
+		snapshot = model + "-2026-11-03"
+		setup()
+		require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))
+		_, e = resolver.Resolve(ctx, plainReplyRoute(org))
+		require.Error(t, e, "a new alias target needs a new successful test")
+		require.Equal(t, 2, sends)
+		test()
+		require.Equal(t, granted.ID, get().ID)
+		latest, e := resolver.Resolve(ctx, plainReplyRoute(org))
+		require.NoError(t, e)
+		require.Equal(t, snapshot, latest.Profile.OfficialTariff.Model)
+		in.ExpectedRevision = granted.ID
+		_, e = grant()
+		require.NoError(t, e)
+		_, e = resolver.Resolve(ctx, plainReplyRoute(org))
+		require.Error(t, e)
+		require.Equal(t, 3, sends)
+		require.Equal(t, 3, counts)
+
+		// A brand new name needs exactly one test. The price link itself
+		// revises the model and must not invalidate its original receipt.
+		model = "new-openai-model"
+		snapshot = model
+		in.ExpectedRevision, in.ModelAction, in.CapabilityProfile = get().ID, "register", cred.OpenAIResponsesTemplate
+		in.TextModel = &d.PlatformTextModelInput{Model: model, Organizations: []string{}}
+		_, e = f.platform.PublishModel(ctx, op.Actor, uuid.NewString(), in, auth)
+		require.NoError(t, e)
+		setup()
+		test()
+		head = get()
+		in.ExpectedRevision, in.ModelAction, in.CapabilityProfile = head.ID, "", ""
+		for _, row := range head.Payload.PlatformChannel.TextModels {
+			if row.Model == model {
+				require.Empty(t, row.Organizations)
+				in.TextModel.PriceID = row.PriceID
+			}
+		}
+		require.NotEmpty(t, in.TextModel.PriceID)
+		granted, e = grant(org)
+		require.NoError(t, e)
+		require.Equal(t, 4, sends)
+		require.Equal(t, 4, counts)
+		in.ExpectedRevision = granted.ID
+		cfg.OpenAIEnterpriseText = false
+		setup()
+		_, e = grant()
+		require.NoError(t, e, "switch off must not block revocation")
+		in.ExpectedRevision = get().ID
+		_, e = grant(org)
+		require.Error(t, e)
+	})
+}

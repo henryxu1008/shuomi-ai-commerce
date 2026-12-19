@@ -59,6 +59,14 @@ import {textFailureMessage, textFailureReason} from "./text-failure-feedback";
 import {ChatMessageActions} from "./chat-message-actions";
 import {PlainReplyPreview,usePlainReplyPreview} from "./chat-plain-reply-preview";
 import styles from "./chat-page.module.css";
+function putVoiceText(input:HTMLTextAreaElement|null,text:string,onChange:(value:string)=>void) {
+  if(!input)return;
+  const cursor=input.selectionEnd;
+  input.setRangeText(text,cursor,cursor,"end");
+  // Update the controlled input from the native text insertion.
+  input.value=input.value;
+  onChange(input.value);
+}
 function libraryReturn(path:string,search:{toString:()=>string}){const q=new URLSearchParams(search.toString());for(const k of [...q.keys()])if(!["projectId","storeId","operationId","projectTask","recheckStore"].includes(k))q.delete(k);return path+(q.size?"?"+q.toString():"");}
 
 const conversationLists = {
@@ -275,14 +283,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
     try { sessionStorage.setItem(draftKey, value); setDraftError(""); }
     catch { setDraftError("当前浏览器无法保存草稿，请检查浏览器存储设置。"); }
   }
-  function insertVoiceText(text: string) {
-    const input = composeInput.current;
-    if (!input) return;
-    const position = input.selectionEnd;
-    input.setRangeText(text, position, position, "end");
-    input.value = input.value;
-    updateCompose(input.value);
-  }
+  function insertVoiceText(text:string) {putVoiceText(composeInput.current,text,updateCompose);}
   function continueInProject() {
     const id = targetProject?.scope.projectId;
     if (!id || !isAcquisitionUUID(id) || !canExecuteProject || draftReady!==draftKey || pendingChecked!==createStorageKey || pendingError || createIntent || projectSaveLocked || draftError) return;
@@ -794,6 +795,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     canUse&&current?.businessScope?.kind==="general"&&!current.Archived&&!projectTask,authorizationKey);
   const canChatTurn=canUse&&Boolean(current?.businessScope)&&execution.aiWorkbenchChatTurnsReady&&(execution.aiWorkbenchChatIntentReadiness==="AVAILABLE"||!!revisionContext);
   const [plainDraftNotSent,setPlainDraftNotSent]=useState(false);
+  const [detailVoiceActive,setDetailVoiceActive]=useState(false);
   const draftHandoff = useRef(false);
   const userEdited = useRef(false);
   useEffect(()=>{let active=true;queueMicrotask(()=>{if(!active || !newest || newest.scopeUnavailable || draftHandoff.current || messageChecked!==messageStorageKey || messageRecoveryError)return;try{const saved=readLocalDraft(sessionStorage.getItem(conversationDraftKey(scope,id)));const resolved=readLocalDraft(sessionStorage.getItem(resolvedDraftKey(scope,id)));const pendingRaw=sessionStorage.getItem(pendingComposeStorageKey(scope));if(saved && pendingRaw){const pending=JSON.parse(pendingRaw) as PendingCreate;if(pending.owner?.userId===scope.userId && pending.owner?.organizationId===scope.organizationId && pending.conversationId===id && pending.key===saved.id){sessionStorage.removeItem(pendingComposeStorageKey(scope));if(pending.context)sessionStorage.removeItem(composeDraftKey(scope,pending.context));}}const messageRaw=sessionStorage.getItem(activeMessageKey);if(messageRaw){const message=JSON.parse(messageRaw) as PendingMessage;if(saved && message.draftId!==saved.id)setDeferredDraft(saved);if(message.draftId && message.draftSlot)activeDraft.current={id:message.draftId,slot:message.draftSlot};}else if(resolved){activeDraft.current={id:resolved.id,slot:"resolved"};if(saved)setDeferredDraft(saved);if(!userEdited.current){setContent(resolved.text);setClarifySkillPurpose(!!resolved.clarifySkillPurpose);setCreatorSelected(!!resolved.clarifySkillPurpose);setRevisionContext(resolved.skillRevision);setHasRecoveredRevision(Boolean(resolved.skillRevision));}}else if(saved){activeDraft.current={id:saved.id,slot:"handoff"};setPlainDraftNotSent(saved.plainNotSent===true);if(!userEdited.current){setContent(saved.text);setClarifySkillPurpose(!!saved.clarifySkillPurpose);setCreatorSelected(!!saved.clarifySkillPurpose);setRevisionContext(saved.skillRevision);setHasRecoveredRevision(Boolean(saved.skillRevision));}}draftHandoff.current=true;setDraftHydrated(true);setDraftSaveError("");}catch{setDraftSaveError("本地草稿不可读取，请保留记录并检查浏览器存储。");}});return()=>{active=false};},[newest,messageStorageKey,messageChecked,messageRecoveryError,activeMessageKey,scope,id,draftRetry]);
@@ -1328,7 +1330,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     (projectTask && !canGenerateProject || projectAvailable && (awaitingConfirm || visibleSkill === "create-project"));
   const incompatibleReferences=!pendingMessage&&contentTasks&&Boolean(templateId||knowledgeBaseId)&&
     (!subject||skillAuthoringSelected||!!textSkill||!!library.launch);
-  const messageSendDisabled = retainedOrdinaryDraft || countBlocked || returnUnavailable || incompatibleReferences || photosBusy || reviewLocked || skillAuthoringSelected && !pendingMessage && !canChatTurn ||
+  const messageSendDisabled = countBlocked || detailVoiceActive || retainedOrdinaryDraft || returnUnavailable || incompatibleReferences || photosBusy || reviewLocked || skillAuthoringSelected && !pendingMessage && !canChatTurn ||
     Boolean(library.launch || library.error) && !pendingMessage || pending || imageDraftLocked || projectSaveLocked ||
     projectOrCreationBlocksSend || !draftHydrated || messageChecked !== messageStorageKey || Boolean(messageRecoveryError) ||
     Boolean(draftSaveError) && !pendingMessage || messageContextUnavailable || subjectRequired || !content.trim() ||
@@ -1339,7 +1341,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false, retryOriginalPlain = false) {
-    if (retainedOrdinaryDraft || retryOriginalPlain && !canRetryOriginalPlain) return;
+    if (detailVoiceActive||retainedOrdinaryDraft||retryOriginalPlain && !canRetryOriginalPlain) return;
     if (reviewLocked||photosBusy||incompatibleReferences||returnUnavailable||countBlocked||confirmedCount && verifiedGeneration.current!==focusGeneration.current) return;
     if (!pendingMessage && requiresSellingPointsCount && !directCount) {
       setError("请填写大于 0 的整数作为卖点条数。");
@@ -2115,6 +2117,11 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       <div className={styles.toolbar}>
       {docked&&controls}
       <ChatImagePicker label={canSaveIntake?"看图提问":undefined} draft={conversationImages} disabled={photosBusy||pending||Boolean(pendingMessage)||Boolean(conversationImages.pending)}/>
+      {docked&&(plainInput||retainedOrdinaryDraft)&&!pendingMessage&&!organizePhotos&&<div className={styles.voiceControl}>
+       <ChatVoiceInput identity={JSON.stringify([scope.userId,scope.organizationId,authorizationKey,id])}
+        disabled={!execution.effectiveMemberId||!!execution.error||execution.isSwitching||pending||!draftHydrated||imageDraftLocked||photosBusy||reviewLocked}
+        onText={text=>putVoiceText(composerInput.current,text,value=>updateConversationDraft(value,true))} onActiveChange={setDetailVoiceActive}/>
+      </div>}
       {organizePhotos?<Button disabled={organizeLocked} className={styles.send} title="发送并整理商品" aria-label="发送并整理商品" onClick={()=>void organizeProduct()}><ArrowUp aria-hidden/></Button>:
        (conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
         <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={reviewLocked||pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>:

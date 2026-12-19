@@ -1,0 +1,328 @@
+package testrates
+
+import (
+	"bytes"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	table "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/text"
+)
+
+var (
+	openAIMarkdown = goldmark.New(goldmark.WithExtensions(extension.Table)).Parser()
+	openAISlug     = regexp.MustCompile(`^[a-z0-9]+([.-][a-z0-9]+)*$`)
+)
+
+// A dated request can locate a candidate public page. Only the explicit
+// default snapshot on that page can authorize the alias-to-date mapping.
+func openAIDated(slug, id string) bool {
+	suffix, ok := strings.CutPrefix(id, slug+"-")
+	if !ok || len(suffix) != len(time.DateOnly) {
+		return false
+	}
+	_, err := time.Parse(time.DateOnly, suffix)
+	return err == nil
+}
+
+func (r *priceScope) openAIPrice(doc []byte, model string) (Price, bool) {
+	if len(model) > 128 || !openAISlug.MatchString(model) {
+		return Price{}, false
+	}
+	md := parseOpenAI(doc)
+	heading := md.heading(3, "Standard pricing data")
+	if heading == nil {
+		return Price{}, false
+	}
+	tier := heading.PreviousSibling()
+	if tier == nil || tier.Kind() != ast.KindParagraph || md.raw(tier) != "Standard" {
+		return Price{}, false
+	}
+	unit := tier.PreviousSibling()
+	if unit == nil || (unit.Kind() != ast.KindCodeBlock && unit.Kind() != ast.KindParagraph) || md.raw(unit) != "Prices per 1M tokens." {
+		return Price{}, false
+	}
+	var p Price
+	n := heading.NextSibling()
+	for i, fields := range [][]string{
+		{
+			"Model", "Short context input", "Short context output", "Short context cached input",
+			"Short context 30m write", "Short context 12h write", "Long context input", "Long context output",
+			"Long context cached input", "Long context 30m write", "Long context 12h write",
+		},
+		{"Model", "Input", "Output", "Cached input"},
+	} {
+		rows := md.rows(n, fields...)
+		if len(rows) == 0 {
+			return Price{}, false
+		}
+		for _, row := range rows {
+			slug := row["Model"]
+			if i == 0 {
+				slug = strings.TrimSuffix(slug, " (<272K context length)")
+			}
+			if !openAISlug.MatchString(slug) {
+				return Price{}, false
+			}
+			if slug != model && !openAIDated(slug, model) {
+				continue
+			}
+			if p.Model != "" {
+				return Price{}, false
+			}
+			input, inOK := dollars(row[fields[1]])
+			output, outOK := dollars(row[fields[2]])
+			cached, cacheOK := dollars(row[fields[3]])
+			if !inOK || !outOK || (!cacheOK && row[fields[3]] != "-") || cached > input {
+				return Price{}, false
+			}
+			p = Price{Provider: "openai", Model: slug, Input: input, Output: output, Cached: cached}
+			if i == 1 {
+				r.maxInput = untieredInputLimit
+			} else if md.standardShortTier(unit, row) {
+				r.maxInput = 272_000
+			}
+		}
+		n = n.NextSibling()
+	}
+	if extraTable(n) {
+		return Price{}, false
+	}
+	return p, p.Model != ""
+}
+
+// Require the explicit inclusive input boundary in the Standard section,
+// including cached tokens. A model label alone is not a pricing rule.
+func (md openAIDoc) standardShortTier(unit ast.Node, row map[string]string) bool {
+	const prefix = "For models and service tiers with **Long** rates"
+	const rule = prefix + ", use **Short** for requests with up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply to all input and output tokens in that request."
+	n := unit.PreviousSibling()
+	if n != nil && n.Kind() == ast.KindParagraph && md.raw(n) == "Speed" {
+		n = n.PreviousSibling()
+	}
+	if n == nil || n.Kind() != ast.KindParagraph || md.raw(n) != rule || bytes.Count(md.source, []byte(prefix)) != 1 {
+		return false
+	}
+	longInput, inOK := dollars(row["Long context input"])
+	_, outOK := dollars(row["Long context output"])
+	for _, key := range []string{"cached input", "30m write", "12h write"} {
+		short, long := row["Short context "+key], row["Long context "+key]
+		if short == "-" && long == "-" {
+			continue
+		}
+		_, shortOK := dollars(short)
+		rate, longOK := dollars(long)
+		if !shortOK || !longOK || key == "cached input" && rate > longInput {
+			return false
+		}
+	}
+	return inOK && outOK
+}
+
+func dollars(value string) (int64, bool) {
+	amount, ok := strings.CutPrefix(value, "$")
+	if !ok {
+		return 0, false
+	}
+	return micros(amount)
+}
+
+func (r *priceScope) verifyOpenAI(p Price, detail []byte, model string) (Price, bool) {
+	if p.Provider != "openai" || !openAISlug.MatchString(p.Model) {
+		return Price{}, false
+	}
+	md := parseOpenAI(detail)
+	snapshot, ok := md.textModel(p.Model)
+	if !ok || (model != p.Model && model != snapshot) || !md.responses() || !md.sameRates(p, r) {
+		return Price{}, false
+	}
+	p.Model = model
+	p.Snapshot = ""
+	if snapshot != model {
+		p.Snapshot = snapshot
+	}
+	return p, true
+}
+
+type openAIDoc struct {
+	source []byte
+	root   ast.Node
+}
+
+func parseOpenAI(doc []byte) openAIDoc {
+	return openAIDoc{doc, openAIMarkdown.Parse(text.NewReader(doc))}
+}
+
+func (md openAIDoc) raw(n ast.Node) string {
+	if n == nil || n.Type() != ast.TypeBlock {
+		return ""
+	}
+	return strings.TrimSpace(string(n.Lines().Value(md.source)))
+}
+
+func (md openAIDoc) heading(level int, title string) ast.Node {
+	var section ast.Node
+	for n := md.root.FirstChild(); n != nil; n = n.NextSibling() {
+		if h, ok := n.(*ast.Heading); ok && h.Level == level && md.raw(h) == title {
+			if section != nil {
+				return nil
+			}
+			section = n
+		}
+	}
+	return section
+}
+
+func extraTable(n ast.Node) bool {
+	for ; n != nil && n.Kind() != ast.KindHeading; n = n.NextSibling() {
+		if n.Kind() == table.KindTable {
+			return true
+		}
+	}
+	return false
+}
+
+// Bind by header, never by position. GFM can silently discard surplus cells
+// and synthesize missing ones, neither of which is safe for a rate table.
+func (md openAIDoc) rows(n ast.Node, fields ...string) []map[string]string {
+	if n == nil || n.Kind() != table.KindTable {
+		return nil
+	}
+	var keys []string
+	var rows []map[string]string
+	for r := n.FirstChild(); r != nil; r = r.NextSibling() {
+		if r.ChildCount() != len(fields) {
+			return nil
+		}
+		row := map[string]string{}
+		i := 0
+		for c := r.FirstChild(); c != nil; c = c.NextSibling() {
+			v := md.raw(c)
+			if v == "" || c.Lines().Len() != 1 {
+				return nil
+			}
+			if c.NextSibling() == nil {
+				rest, _, _ := bytes.Cut(md.source[c.Lines().At(0).Stop:], []byte("\n"))
+				if strings.TrimSpace(string(rest)) != "|" {
+					return nil
+				}
+			}
+			if r == n.FirstChild() {
+				if !slices.Contains(fields, v) || slices.Contains(keys, v) {
+					return nil
+				}
+				keys = append(keys, v)
+			} else {
+				row[keys[i]] = v
+			}
+			i++
+		}
+		if r != n.FirstChild() {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+func (md openAIDoc) textModel(slug string) (string, bool) {
+	found := false
+	for n := md.root.FirstChild(); n != nil; n = n.NextSibling() {
+		if n.Kind() == ast.KindParagraph && strings.HasPrefix(md.raw(n), "Status:") {
+			status, _, _ := strings.Cut(md.raw(n), "\n")
+			if strings.TrimSpace(status) != "Status: Deprecated" {
+				return "", false
+			}
+		}
+		if n.Kind() == ast.KindParagraph && strings.HasPrefix(md.raw(n), "Model ID:") {
+			if found || md.raw(n) != "Model ID: `"+slug+"`" {
+				return "", false
+			}
+			found = true
+		}
+	}
+	h := md.heading(2, "Model details")
+	if !found || h == nil || h.NextSibling() == nil || h.NextSibling().Kind() != ast.KindList {
+		return "", false
+	}
+	details := map[string]string{}
+	for item := h.NextSibling().FirstChild(); item != nil; item = item.NextSibling() {
+		key, tail, _ := strings.Cut(md.raw(item.FirstChild()), ":")
+		if key != "Default snapshot" && key != "Input modalities" && key != "Output modalities" {
+			continue
+		}
+		value, ok := strings.CutPrefix(tail, " ")
+		if _, dup := details[key]; dup || !ok || value == "" || item.ChildCount() != 1 {
+			return "", false
+		}
+		details[key] = value
+	}
+	if !slices.Contains(strings.Split(details["Input modalities"], ", "), "text") || details["Output modalities"] != "text" {
+		return "", false
+	}
+	raw := details["Default snapshot"]
+	if raw == "" || raw == "`"+slug+"`" {
+		return slug, true
+	}
+	id := strings.Trim(raw, "`")
+	return id, raw == "`"+id+"`" && openAIDated(slug, id)
+}
+
+func (md openAIDoc) responses() bool {
+	h := md.heading(2, "Endpoints")
+	if h == nil {
+		return false
+	}
+	supported := false
+	for _, row := range md.rows(h.NextSibling(), "Endpoint", "Route", "Support") {
+		byName := row["Endpoint"] == "Responses"
+		byRoute := row["Route"] == "`v1/responses`"
+		if byName || byRoute {
+			if supported || !byName || !byRoute || row["Support"] != "Supported" {
+				return false
+			}
+			supported = true
+		}
+	}
+	return supported && !extraTable(h.NextSibling().NextSibling())
+}
+
+func (md openAIDoc) sameRates(p Price, scope *priceScope) bool {
+	pricing, h := md.heading(2, "Pricing"), md.heading(3, "Text tokens")
+	if pricing == nil || h == nil {
+		return false
+	}
+	parent := h.PreviousSibling()
+	for parent != nil && parent.Kind() != ast.KindHeading {
+		parent = parent.PreviousSibling()
+	}
+	if parent != pricing {
+		return false
+	}
+	n := h.NextSibling()
+	if n != nil && n.Kind() == ast.KindParagraph && md.raw(n) == "Standard rates for `"+p.Model+"` (short context)." {
+		if scope.maxInput == untieredInputLimit {
+			scope.maxInput = 0
+		}
+		n = n.NextSibling()
+	}
+	seen := map[string]int64{}
+	for _, row := range md.rows(n, "Metric", "Price", "Unit") {
+		metric := row["Metric"]
+		amount, ok := dollars(row["Price"])
+		if !ok || seen[metric] != 0 || row["Unit"] != "1M tokens" {
+			return false
+		}
+		switch metric {
+		case "Input", "Output", "Cached input", "Cache writes":
+			seen[metric] = amount
+		default:
+			return false
+		}
+	}
+	return p.Input > 0 && p.Output > 0 && seen["Input"] == p.Input && seen["Output"] == p.Output && seen["Cached input"] == p.Cached && !extraTable(n.NextSibling())
+}

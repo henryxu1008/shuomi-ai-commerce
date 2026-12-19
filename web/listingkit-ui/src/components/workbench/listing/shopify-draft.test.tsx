@@ -2,7 +2,7 @@ import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/reac
 import {afterEach, expect, it, vi} from "vitest";
 import {confirmShopifyDraftMedia, previewShopifyDraftMedia, readSupplyPublicationStatus, shopifySupplyRules, supplyInventory} from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
-import {publicationSchema, type ShopifySupplyTarget, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
+import {inventorySchema, publicationSchema, type ShopifySupplyTarget, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {ShopifyDraftEditor, ShopifyDraftResult} from "./shopify-draft";
 import {ShopifyMediaPreviewPanel} from "./shopify-media-preview";
 import {shopifyMediaPreviewSchema} from "@/lib/contracts/shopify-media-preview";
@@ -184,7 +184,7 @@ it.each([[undefined,false,undefined],[4,false,undefined],[undefined,true,undefin
 it("requires an explicit location and keeps declared zero separate from missing stock", async () => {
  const source:SupplySourceDetail={source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,
   source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
-  product:{title:"Slippers",variants:[{sku:"S"},{sku:"M"}]},images:[]};
+  product:{title:"Slippers",variants:[{sku:"S",source_id:"one"},{sku:"M",source_id:"two"}]},images:[]};
  const location={id:"gid://shopify/Location/7",name:"Main",city:"Paris",hash:"a".repeat(64)};
  vi.mocked(shopifySupplyRules).mockImplementation(async (_,inbound)=>({merchant:{store_id:storeId},
   shopify:{currency:"USD",productCheck:{priceCount:2},...(Object.hasOwn(inbound.shopify,"inventoryLocations")?
@@ -214,7 +214,7 @@ it("requires an explicit location and keeps declared zero separate from missing 
 function stockEditor(){
  const source:SupplySourceDetail={source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,
   source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
-  product:{title:"Slippers",variants:[{sku:"S"}]},images:[]};
+  product:{title:"Slippers",variants:[{sku:"S",source_id:"one"}]},images:[]};
  const location={id:"gid://shopify/Location/7",name:"Toronto",hash:"a".repeat(64)};
  const merchant:ShopifySupplyTarget["merchant"]={organization_id:"org",store_id:storeId,platform:"shopify",site:"shopify",
   store_version:1,connection_revision:1,application_revision:"1",application_id:"demo",application_type:"",
@@ -512,6 +512,120 @@ it.each(["different currency","ambiguous image","manual","wrong order","differen
  expect(execute).not.toHaveBeenCalled();
 });
 
+
+function chatGallery(count=8) {
+ const originalURLs=[1,2,3].map(n=>"https://fixture-images.test/real-"+n+".jpg");
+ const urls=[originalURLs[1],originalURLs[2],...Array.from({length:count-3},(_,i)=>"https://fixture-images.test/scene-"+i+".jpg"),originalURLs[0]];
+ const source:SupplySourceDetail={
+  source:{id:sourceId,preparationId:sourceId,collectionItemId:sourceId,collectionRevision:1,
+   source:{productKey:"fixture",publicationId:sourceId,version:"1",kind:"own"}},
+  product:{title:"Slippers",variants:[{sku:"S",price:{amount:9.9,currency:"USD"}}]},
+  images:originalURLs.map((url,i)=>({id:String(i),url,width:16,height:20,uploaded:true})),
+ };
+ const assets=urls.map((url,i)=>({id:"photo-"+(i+1),role:i===count-1?"main":"gallery",url,
+  presentation:{group:"carousel",order:i+1} as {group:string;order:number;color?:string;variant_id?:string}}));
+ const projection={contextKind:"own_product",contextId:sourceId,manualReplacementAvailable:false,originals:[],evidence:{},
+  source:{ContextKind:"own_product",OperationID:sourceId,ProductID:"fixture",OriginalPublicationID:sourceId,OriginalVersion:"1",EffectiveVersion:"1"},
+  selectedGallery:urls.map(url=>({url,generated:!originalURLs.includes(url)}))};
+ const read=vi.spyOn(globalThis,"fetch").mockImplementation(async()=>Response.json(projection));
+ const merchant:ShopifySupplyTarget["merchant"]={organization_id:"org",store_id:storeId,platform:"shopify",site:"shopify",
+  store_version:1,connection_revision:1,application_revision:"1",application_id:"demo",application_type:"",
+  supplier_identity_hash:"a".repeat(64),service_expires_at:"2027-01-01T00:00:00Z",shopify:{shopKey:storeId,currency:"USD"}};
+ const execute=vi.fn();
+ function open({existing,priorRevision,requiredMainImageId,chat=true}:{existing?:ShopifySupplyTarget;priorRevision?:number;requiredMainImageId?:string;chat?:boolean}={}){
+  vi.mocked(shopifySupplyRules).mockResolvedValue({merchant,shopify:{currency:"USD",priorRevision,productCheck:{priceCount:1}}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
+  vi.mocked(supplyInventory).mockResolvedValue(inventorySchema.parse({
+   scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"},
+   assets:[...assets].reverse(),
+  }));
+  return render(<ShopifyDraftEditor chat={chat} scope={mediaScope} source={source} storeId={storeId} storeName="开发店"
+   existing={existing} requiredMainImageId={requiredMainImageId} priorTargetRevision={requiredMainImageId?2:undefined} command={{execute,busy:false}} disabled={false}/>);
+ }
+ return {open,assets,projection,source,merchant,execute,read};
+}
+
+it.each([3,8,12])("preselects the complete confirmed own carousel in Chat presentation order (%i photos)",async count=>{
+ const {open,assets,execute,read}=chatGallery(count);
+ open();
+ const boxes=await screen.findAllByRole("checkbox",{name:/选择图片/});
+ expect(boxes.filter(box=>(box as HTMLInputElement).checked)).toHaveLength(count);
+ expect(read).toHaveBeenCalledTimes(1);
+ expect(execute).not.toHaveBeenCalled();
+ expect(screen.getByText(/已带入自有商品的.*张图片/)).toBeVisible();
+ expect(screen.getByText("主图").closest("label")!.querySelector("img")).toHaveAttribute("src",assets[0].url);
+ fireEvent.click(screen.getByRole("radio",{name:"图片 2"}));
+ fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
+ expect(execute).toHaveBeenCalledExactlyOnceWith("save-target",{sourceId,storeId,expectedRevision:0,effectiveVersion:"1",
+  shopify:{currency:"USD",prices:["9.90"],imageIds:assets.map(a=>a.id),variantImageIds:[assets[1].id]}});
+});
+
+it("keeps manual deselection and SKU mapping ahead of the default Chat gallery",async()=>{
+ const {open,assets,execute}=chatGallery();
+ open();
+ await screen.findByText(/已带入自有商品的.*张图片/);
+ fireEvent.click(screen.getByRole("radio",{name:"图片 2"}));
+ fireEvent.click(screen.getByText("主图").closest("label")!.querySelector("input")!);
+ fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
+ expect(execute.mock.calls[0][1].shopify).toEqual({currency:"USD",prices:["9.90"],imageIds:assets.slice(1).map(a=>a.id),variantImageIds:[assets[1].id]});
+});
+
+it.each(["wrong publication","wrong version","missing","different order","variant","color","detail","duplicate position","duplicate ID","duplicate URL","insecure","design","too many","read denied"])("does not silently use part of a Chat carousel on %s",async reason=>{
+ const {assets,projection,open,read,execute}=chatGallery(reason==="too many"?13:8);
+ if(reason==="wrong publication")projection.source.OriginalPublicationID=storeId;
+ if(reason==="wrong version")projection.source.EffectiveVersion="2";
+ if(reason==="missing")projection.selectedGallery.pop();
+ if(reason==="different order")projection.selectedGallery.reverse();
+ if(reason==="variant")assets[2].presentation.variant_id="M";
+ if(reason==="color")assets[2].presentation.color="Blue";
+ if(reason==="detail")assets[2].presentation.group="detail";
+ if(reason==="duplicate position")assets[2].presentation.order=1;
+ if(reason==="duplicate ID")assets[2].id=assets[0].id;
+ if(reason==="duplicate URL")projection.selectedGallery[2].url=assets[2].url=assets[0].url;
+ if(reason==="insecure")assets[2].url="http://fixture-images.test/scene.jpg";
+ if(reason==="design")assets[2].role="design";
+ if(reason==="read denied")read.mockResolvedValue(Response.json({}, {status:403}));
+ open();
+ await screen.findAllByRole("checkbox",{name:/选择图片/});
+ expect(screen.queryAllByRole("checkbox",{name:/选择图片/,checked:true})).toHaveLength(0);
+ expect(screen.getByText(/未自动选图/)).toBeVisible();
+ expect(execute).not.toHaveBeenCalled();
+});
+
+it("does not infer upload order for a reordered original-only carousel missing its selection record",async()=>{
+ const {open,projection,assets,execute}=chatGallery(3);
+ assets.forEach(a=>{a.role="gallery"});
+ Reflect.deleteProperty(projection,"selectedGallery");
+ open();
+ await screen.findAllByRole("checkbox",{name:/选择图片/});
+ expect(screen.queryAllByRole("checkbox",{name:/选择图片/,checked:true})).toHaveLength(0);
+ expect(screen.getByText(/未自动选图/)).toBeVisible();
+ expect(execute).not.toHaveBeenCalled();
+});
+
+it("honors a separately chosen main for ordinary uploaded originals without an own gallery",async()=>{
+ const {open,projection,execute,assets}=chatGallery(3);
+ Reflect.deleteProperty(projection,"selectedGallery");
+ open();
+ await screen.findByText(/张采用的原图/);
+ fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
+ expect(execute.mock.calls[0][1].shopify.imageIds).toEqual([assets[2].id,assets[0].id,assets[1].id]);
+});
+
+it.each(["saved","prior","required","outside Chat"])("preserves %s image selection instead of applying carousel defaults",async mode=>{
+ const {open,assets,merchant,source,execute}=chatGallery();
+ const existing:ShopifySupplyTarget={id:sourceId,targetId:sourceId,revision:2,source:source.source,merchant,effectiveVersion:"1",
+  productHash:"a".repeat(64),inventoryHash:"a".repeat(64),rulesHash:"a".repeat(64),createdAt:"2026-12-01T00:00:00Z",
+  shopify:{title:"Slippers",currency:"USD",variants:[{sku:"S",price:"9.90"}]},
+  input:{sourceId,storeId,effectiveVersion:"1",expectedRevision:1,shopify:{currency:"USD",prices:["9.90"],imageIds:[assets[3].id]}}};
+ open({chat:mode!=="outside Chat",existing:mode==="saved"?existing:undefined,priorRevision:mode==="prior"?2:undefined,requiredMainImageId:mode==="required"?assets[4].id:undefined});
+ await screen.findByRole("textbox");
+ await screen.findAllByRole("checkbox",{name:/选择图片/});
+ if(mode==="required")expect(screen.getByRole("textbox")).toHaveValue("9.90");
+ const checked=screen.queryAllByRole("checkbox",{name:/选择图片/,checked:true});
+ expect(checked.map(box=>box.closest("label")!.querySelector("img")!.getAttribute("src"))).toEqual(mode==="saved"?[assets[3].url]:mode==="required"?[assets[4].url]:[]);
+ expect(execute).not.toHaveBeenCalled();
+});
+
 it("prepares matching own prices and approved originals for Chat without sending or overwriting changes",async()=>{
  const url="https://cdn.example.org/item.jpg";
  const source:SupplySourceDetail={
@@ -536,4 +650,32 @@ it("prepares matching own prices and approved originals for Chat without sending
  expect(fields[0]).toHaveValue("11.25");
  expect(main).not.toBeChecked();
  expect(execute).not.toHaveBeenCalled();
+});
+
+it("requires a decision for a new Chat target with declared stock, including zero, before reading locations",async()=>{
+ const {open,source,execute}=chatGallery();
+ Object.assign(source.product.variants![0],{stock:0,own_stock_declared:true,source_id:"one"});
+ open();
+ const save=await screen.findByRole("button",{name:"保存价格和图片"});
+ const skip=screen.getByRole("radio",{name:"本次不设置库存"});
+ expect(skip).not.toBeChecked();
+ expect(screen.getByRole("radio",{name:/选择发货地点/})).not.toBeChecked();
+ expect(save).toBeDisabled();
+ fireEvent.click(skip);
+ await waitFor(()=>expect(save).toBeEnabled());
+ expect(shopifySupplyRules).toHaveBeenCalledOnce();
+ expect(vi.mocked(shopifySupplyRules).mock.calls[0][1].shopify).not.toHaveProperty("inventoryLocations");
+ fireEvent.click(save);
+ expect(execute).toHaveBeenCalledOnce();
+ expect(execute.mock.calls[0][1].shopify).not.toHaveProperty("initialInventory");
+});
+
+it("rejects a matching SKU with another source row when restoring an existing draft",async()=>{
+ const {location,editor,rules}=stockEditor();
+ const value=rules([location]);
+ value.shopify.stock![0].sourceId="another";
+ vi.mocked(shopifySupplyRules).mockResolvedValue(value);
+ render(editor());
+ expect(await screen.findByText(/库存规格与商品不一致/)).toBeVisible();
+ expect(screen.getByRole("button",{name:/保存.*库存/})).toBeDisabled();
 });

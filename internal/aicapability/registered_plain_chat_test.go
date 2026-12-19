@@ -1,8 +1,6 @@
 package aicapability
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -11,10 +9,9 @@ import (
 )
 
 func TestRegisteredPlainChatQuoteDoesNotRequireAPredefinedModel(t *testing.T) {
-	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
 	profile := ModelProfile{
-		BillingMode: ModelUsageOnly, ClientName: ScopedCommandID("um-", "test-profile", "org", "actor", "model"), ProviderID: "openai", AdapterKind: "openai-compatible", ModelID: "fixture-registry/model-made-at-runtime:3.14",
-		ConnectionID: ScopedCommandID("uc-", "test-connection", "org", "actor", "model"), EndpointIdentityDigest: hex.EncodeToString(endpoint[:]), CredentialVersion: "channel-credential-v1:" + strings.Repeat("b", 64),
+		BillingMode: ModelUsageOnly, ClientName: ScopedCommandID("um-", "test-profile", "org", "actor", "model"), ProviderID: "openai-compatible", AdapterKind: "openai-compatible", ModelID: "fixture-registry/model-made-at-runtime:3.14",
+		ConnectionID: ScopedCommandID("uc-", "test-connection", "org", "actor", "model"), EndpointIdentityDigest: strings.Repeat("a", 64), CredentialVersion: "channel-credential-v1:" + strings.Repeat("b", 64),
 		RoutingPolicyVersion: "configuration-v2", AdapterPolicyVersion: RegisteredPlainChatPolicy, PromptVersion: RegisteredPlainChatPrompt, OutputSchemaVersion: RegisteredPlainChatOutput,
 		UsageMappingVersion: ReferenceTextTotalsV1, MaximumPromptTokens: RegisteredPlainChatInputCap, MaximumCompletionTokens: RegisteredPlainChatOutputCap,
 		MaximumInputBytes: RegisteredPlainChatWireCap, MaximumOutputBytes: RegisteredPlainChatResponseCap, DeadlineBound: RegisteredPlainChatDeadline,

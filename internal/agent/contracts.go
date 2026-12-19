@@ -330,6 +330,9 @@ type Validator interface {
 type DomainValidator interface {
 	ValidateDomain(context.Context, Request, DomainProposal, []Observation) (Validation, error)
 }
+
+func StepCallID(runID string, step int) string { return runID + ":step:" + strconv.Itoa(step) }
+
 type Observation struct {
 	Step                 int
 	Tool                 commercetool.ToolRef

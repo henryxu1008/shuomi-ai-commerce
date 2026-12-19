@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"slices"
 	"strings"
 	"time"
@@ -318,6 +319,15 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 		}
 	}
 	model := release.TextModels[i]
+	if input.RegisteredText && before.PriceID != "" && before.PriceID != model.PriceID {
+		book, e := reader.Current(ctx, d.PlatformPricesScope())
+		if e != nil && !errors.Is(e, d.ErrNotFound) {
+			return d.Payload{}, d.ErrNeedsConfiguration
+		}
+		if a := findAuto(book.Payload.PlatformPrices, connection, model.Model); a != nil && a.OpenAIProtocol != "" && a.PriceID == before.PriceID {
+			return d.Payload{}, d.ErrNeedsConfiguration
+		}
+	}
 	if input.RegisteredText && model.PriceID != "" && before.PriceID != model.PriceID {
 		published, err := reader.Current(ctx, d.PlatformPricesScope())
 		if err != nil || published.Payload.PlatformPrices == nil {
@@ -418,6 +428,17 @@ func (s *PlatformChannels) textModelEvidence(ctx context.Context, template, conn
 		for _, row := range s.OpenAITextEvidence {
 			if row.ConnectionID == connection && row.CredentialReference == credentialReference && row.Model == model &&
 				ValidateOpenAITextEvidence([]OpenAITextEvidence{row}) == nil {
+				// A separate response proof cannot replace a tested enterprise
+				// protocol, including after that feature has been disabled.
+				if priceID != "" && s.Reader != nil {
+					book, err := s.Reader.Current(ctx, d.PlatformPricesScope())
+					if err != nil && !errors.Is(err, d.ErrNotFound) {
+						return PlatformTextEvidence{}, false
+					}
+					if a := findAuto(book.Payload.PlatformPrices, connection, model); a != nil && a.OpenAIProtocol != "" && a.PriceID == priceID {
+						return PlatformTextEvidence{}, false
+					}
+				}
 				evidence := row.qualification()
 				evidence.adapterPolicy = row.OpenAIWirePolicy
 				if evidence.adapterPolicy == "" {
@@ -455,6 +476,9 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 		publication: model.PublicationVersion, reason: "MODEL_EVIDENCE_MISSING", model: model.Model, optionalScope: optionalScope}
 	managed := s.Catalog.Managed
 	registration, err := managed.Registrations.Registration(ctx, credential.PlatformOwner, connection)
+	if err == nil && registration.Template == providerpreset.PlatformBailianTextSetup {
+		return s.bailianDefinitions(ctx, org, connection, model, registration, result)
+	}
 	if err != nil || (!isPlatformResponsesTemplate(registration.Template) && registration.Template != credential.OfficialMiniTemplate) || registration.ConnectionID != connection || registration.OrganizationID != credential.PlatformOwner {
 		return result, d.ErrUnavailable
 	}
@@ -490,6 +514,13 @@ func (s *PlatformChannels) resolveTextModelForScope(ctx context.Context, org, co
 	}
 	evidence, verified := s.textModelEvidence(ctx, effectiveTemplate, connection, metadata.Reference, model.Model, metadata.BaseURL, model.PriceID)
 	if !verified {
+		if registration.Template == credential.OfficialMiniTemplate && optionalScope == (d.Scope{}) && s.openAIEnterpriseAccount(connection, metadata.Revision) &&
+			org == s.FixedMiniPurposes.OrganizationID && model.PriceID != "" && model.ProductPlanningContract == "" && model.ProjectSellingPointsContract == "" {
+			t, e := s.textTestTarget(ctx, connection, model.Model)
+			if e == nil && t.enterpriseOpenAI && t.meta == metadata && t.version == model.Version && s.TextTests.eligible(t, s.Catalog.now()) == "" {
+				return s.enterpriseTextDefinitions(org, model, t, result)
+			}
+		}
 		return result, nil
 	}
 	if adapter == governed.AdapterOpenAIResponses {

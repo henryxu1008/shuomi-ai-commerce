@@ -23,20 +23,58 @@ func (m modelRoutePricingModule) serveOpenAITextProbe(c *gin.Context, id authide
 	authorize := func(ctx context.Context) bool { return m.platformChannelWriteAllowed(ctx, id, token) }
 	op := qualified.PlatformOpenAITextProbeOperator{Organization: id.EffectiveOrganizationID, Project: admission.ProjectID, Actor: id.UserID, Member: id.EffectiveMemberID}
 	conn := c.Param("id")
+	if action == "text-test-read" || action == "text-test-start" {
+		m.servePlatformTextTest(c, id, op, authorize, conn, out)
+		return
+	}
 	if action == "openai-fixed-mini-diagnostic-read" || action == "openai-fixed-mini-diagnostic-start" {
+		// Once the common test is enabled, older tabs may only read receipts.
+		if admission.Service.TextTests != nil && c.Request.Method == http.MethodPost {
+			modelRouteFailure(c, d.ErrConflict)
+			return
+		}
 		m.serveFixedMiniDiagnostic(c, id, op, authorize, conn, out)
 		return
 	}
 	var v qualified.PlatformOpenAITextProbeView
 	var err error
-	if action == "openai-text-probe-read" && c.Request.Method == http.MethodGet {
+	if action == "openai-responses-original-receipt" {
+		if len(c.Request.Header.Values("X-Expected-Member-ID")) != 1 || c.GetHeader("X-Expected-Member-ID") != id.EffectiveMemberID {
+			modelRouteFailure(c, errModelRouteForbidden)
+			return
+		}
+		v, err = admission.Service.OpenAIResponsesOriginalReceipt(c.Request.Context(), op, conn, c.Param("key"), authorize)
+		if err != nil {
+			if errors.Is(err, qualified.ErrModelQueryForbidden) {
+				err = errModelRouteForbidden
+			}
+			modelRouteFailure(c, err)
+			return
+		}
+		out["actorId"], out["memberId"], out["result"] = id.UserID, id.EffectiveMemberID, v
+		c.JSON(http.StatusOK, out)
+		return
+	}
+	plain := action == "openai-plain-chat-verification-read" || action == "openai-plain-chat-verification-start"
+	bailianRead, bailianWrite := action == "bailian-plain-chat-verification-read", action == "bailian-plain-chat-verification-start"
+	modelAllowed := aicapability.ValidRegisteredPlatformTextModel
+	if plain || bailianRead || bailianWrite {
+		modelAllowed = aicapability.ValidRegisteredPlainChatModel
+	}
+	if (action == "openai-text-probe-read" || action == "openai-plain-chat-verification-read" || bailianRead) && c.Request.Method == http.MethodGet {
 		q, e := url.ParseQuery(c.Request.URL.RawQuery)
-		if e != nil || len(q) != 1 || len(q["model"]) != 1 || !aicapability.ValidRegisteredPlatformTextModel(q.Get("model")) {
+		if e != nil || len(q) != 1 || len(q["model"]) != 1 || !modelAllowed(q.Get("model")) {
 			modelRouteFailure(c, d.ErrInvalid)
 			return
 		}
-		v, err = admission.Service.ViewOpenAITextProbe(c.Request.Context(), op, conn, q.Get("model"), authorize)
-	} else if action == "openai-text-probe-start" && c.Request.Method == http.MethodPost {
+		if bailianRead {
+			v, err = admission.Service.BailianPlainChatVerificationCommand(c.Request.Context(), op, conn, q.Get("model"), nil, authorize)
+		} else if plain {
+			v, err = admission.Service.ViewOpenAIPlainChatVerification(c.Request.Context(), op, conn, q.Get("model"), authorize)
+		} else {
+			v, err = admission.Service.ViewOpenAITextProbe(c.Request.Context(), op, conn, q.Get("model"), authorize)
+		}
+	} else if (action == "openai-text-probe-start" || action == "openai-plain-chat-verification-start" || bailianWrite) && c.Request.Method == http.MethodPost {
 		var req struct {
 			qualified.PlatformOpenAITextProbeInput
 			ExpectedMemberID string `json:"expectedMemberId"`
@@ -48,12 +86,19 @@ func (m modelRoutePricingModule) serveOpenAITextProbe(c *gin.Context, id authide
 		if !platformDecode(c, &req, func() string { return req.ExpectedMemberID }, id) {
 			return
 		}
-		if !aicapability.ValidRegisteredPlatformTextModel(req.Model) || !d.ValidFact(req.ModelVersion, 128) ||
+		if !modelAllowed(req.Model) || !d.ValidFact(req.ModelVersion, 128) ||
 			req.CredentialRevision <= 0 || !aicapability.IsScopedCommandID("oaip-offer-", req.OfferID) {
 			modelRouteFailure(c, d.ErrInvalid)
 			return
 		}
-		v, err = admission.Service.VerifyOpenAITextProbe(c.Request.Context(), op, conn, req.PlatformOpenAITextProbeInput, authorize)
+		if bailianWrite {
+			v, err = admission.Service.BailianPlainChatVerificationCommand(c.Request.Context(), op, conn, req.Model, &req.PlatformOpenAITextProbeInput, authorize)
+		} else if plain {
+			v, err = admission.Service.VerifyOpenAIPlainChatVerification(c.Request.Context(), op, conn, req.PlatformOpenAITextProbeInput, authorize)
+		} else {
+			req.OriginalRequestKey = c.GetHeader("Idempotency-Key")
+			v, err = admission.Service.VerifyOpenAITextProbe(c.Request.Context(), op, conn, req.PlatformOpenAITextProbeInput, authorize)
+		}
 	} else {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
@@ -64,6 +109,59 @@ func (m modelRoutePricingModule) serveOpenAITextProbe(c *gin.Context, id authide
 		}
 		modelRouteFailure(c, err)
 		return
+	}
+	out["actorId"], out["memberId"], out["result"] = id.UserID, id.EffectiveMemberID, v
+	c.JSON(http.StatusOK, out)
+}
+
+func (m modelRoutePricingModule) servePlatformTextTest(c *gin.Context, id authidentity.AuthenticatedIdentity, op qualified.PlatformOpenAITextProbeOperator, authorize func(context.Context) bool, conn string, out gin.H) {
+	var in *qualified.FixedMiniInput
+	var key, model string
+	receipt := false
+	if c.Request.Method == http.MethodGet {
+		if len(c.Request.Header.Values("X-Expected-Member-ID")) != 1 || c.GetHeader("X-Expected-Member-ID") != id.EffectiveMemberID {
+			modelRouteFailure(c, errModelRouteForbidden)
+			return
+		}
+		q, e := url.ParseQuery(c.Request.URL.RawQuery)
+		if e != nil || len(q) != 2 || len(q["model"]) != 1 || len(q["offerKey"])+len(q["requestKey"]) != 1 {
+			modelRouteFailure(c, d.ErrInvalid)
+			return
+		}
+		model, key = q.Get("model"), q.Get("offerKey")
+		if q.Has("requestKey") {
+			receipt = true
+			key = q.Get("requestKey")
+		}
+	} else {
+		key = c.GetHeader("Idempotency-Key")
+		if len(c.Request.Header.Values("Idempotency-Key")) != 1 {
+			modelRouteFailure(c, d.ErrInvalid)
+			return
+		}
+		var req struct {
+			qualified.FixedMiniInput
+			ExpectedMemberID string `json:"expectedMemberId"`
+		}
+		if !platformDecode(c, &req, func() string { return req.ExpectedMemberID }, id) {
+			return
+		}
+		if req.QuoteToken == "" || len(req.QuoteToken) > 128 || !d.ValidFact(req.ModelVersion, 128) || req.CredentialRevision <= 0 || !aicapability.IsScopedCommandID("oaip-offer-", req.OfferID) {
+			modelRouteFailure(c, d.ErrInvalid)
+			return
+		}
+		model, in = req.Model, &req.FixedMiniInput
+	}
+	v, err := m.services.PlatformChannels.Service.PlatformTextTest(c.Request.Context(), op, conn, model, key, receipt, in, authorize)
+	if err != nil {
+		if errors.Is(err, qualified.ErrModelQueryForbidden) {
+			err = errModelRouteForbidden
+		}
+		modelRouteFailure(c, err)
+		return
+	}
+	if receipt || in != nil {
+		out["requestKey"] = key
 	}
 	out["actorId"], out["memberId"], out["result"] = id.UserID, id.EffectiveMemberID, v
 	c.JSON(http.StatusOK, out)

@@ -1,0 +1,447 @@
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {cleanup,render,screen,waitFor} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
+import {PlatformChannelConfiguration} from "./model-channel-configuration";
+
+const scope={userId:"operator",organizationId:"org-a"},member="member";
+const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",organizationId="platform-model-channel-owner";
+const mini="gpt-5.4-mini-2026-03-17",credentialRevision="2";
+const clients:QueryClient[]=[];
+beforeEach(()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false;}});
+ Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async(name:string,options:unknown,run:(lock:object)=>Promise<void>)=>run({name})}});
+});
+afterEach(()=>{
+ cleanup();clients.splice(0).forEach(client=>client.clear());localStorage.clear();sessionStorage.clear();
+ Reflect.deleteProperty(navigator,"locks");vi.unstubAllGlobals();
+});
+
+function setup(entry:"overview"|"account",model:string,bailian=false,canWrite=true){
+ const template=bailian?"platform-bailian-text-setup-v1":"openai-mini-v1",modelVersion=model===mini?"channel-v1":"saved-v1";
+ const registration={organizationId,connectionId,template,name:bailian?"百炼":"OpenAI",revision:"1"};
+ const connection={organizationId,connectionId,account:"default",revision:credentialRevision,enabled:true,keyPresent:true,models:[],registration,
+  ...bailian?{provider:"bailian",channel:template,region:"cn-beijing",baseUrl:"https://isolated.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"}:
+   {provider:"openai",channel:"openai-direct",region:"global",baseUrl:"https://api.openai.com/v1"}};
+ const row={connection,revision:"channel-v1",...bailian?{bailianChatDrafts:{revision:modelVersion,canRegister:true,models:[{model,version:modelVersion,credentialRevision}]}}:
+  model===mini?{}:{registeredText:{revision:modelVersion,models:[{model,version:modelVersion,priceId:"",publicationVersion:"p1",organizations:[]}]}}};
+ const target={connectionId,model,modelVersion,credentialRevision};
+ const offer={modelVersion,id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",
+  quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()};
+ const result={...target,status:"verified",currency:bailian?"CNY":"USD",usage:{input:17,output:2,total:19},costMicros:80,latencyMs:80};
+ const reply=(value:object,key?:string)=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:member,requestKey:key,result:value});
+ const post=vi.fn(async(key:string)=>reply(result,key));
+ const prices=vi.fn(()=>Response.json({status:"UNCONFIGURED",preview:null,revision:null}));
+ const list={organizationId:scope.organizationId,canWrite,textTestAvailable:true,channels:[row],organizations:["outside-scope"]};
+ const publish=vi.fn<(key:string,body:unknown)=>Promise<Response>>().mockResolvedValue(Response.json({code:"INVALID"},{status:400}));
+ const quote=vi.fn(async()=>reply({...target,status:"ready",offer}));
+ const read=vi.fn(async(key:string)=>reply({...target,status:"unknown",reason:"not-recorded"},key));
+ const calls:{key:string;method:string;model:string|null;body?:unknown;member:string|null}[]=[];
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(url.includes("/text-test")){
+   const params=new URL(url,"https://example.invalid").searchParams,headers=new Headers(init.headers);
+   const key=headers.get("Idempotency-Key")??params.get("offerKey")??params.get("requestKey")??"";
+   calls.push({key,method:init.method??"GET",model:params.get("model"),member:headers.get("X-Expected-Member-ID"),body:init.body?JSON.parse(String(init.body)):undefined});
+   return init.method==="POST"?post(key):params.has("requestKey")?read(key):quote();
+  }
+  if(url.endsWith("/platform-prices"))return prices();
+  if(url.endsWith("/platform-channels"))return Response.json(list);
+  if(url.endsWith("/publish"))return publish(new Headers(init.headers).get("Idempotency-Key")!,JSON.parse(String(init.body)));
+  return Response.json({code:"NOT_FOUND"},{status:404});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const mount=()=>{
+  const client=new QueryClient();clients.push(client);
+  return render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member={member} onSaved={async()=>{}}
+   workspace {...(entry==="account"?{initialTextView:"channels" as const,providerRoute:{location:{step:"detail" as const,connectionId},go:vi.fn()}}:{})}/></QueryClientProvider>);
+ };
+ return {calls,fetch,reply,result,offer,target,post,quote,read,mount,prices,row,list,publish,user:userEvent.setup()};
+}
+
+const verifiedAt="2026-01-01T00:00:00Z",effectiveUntil="2099-01-08T00:00:00Z";
+const automatic={sourceDigest:"b".repeat(64),maxInput:4096};
+const draft={inputText:1500000,outputText:6000000,currency:"CNY",verifiedAt,effectiveUntil};
+const tenant="org-target";
+function setupEnterpriseBailian(entry:"overview"|"account",canWrite=true){
+ const model="qwen-future-47",t=setup(entry,model,true,canWrite);
+ Object.assign(t.list,{bailianEnterpriseOrganizations:[tenant]});
+ Object.assign(t.row,{bailianEnterpriseText:true});
+ if(!("bailianChatDrafts" in t.row))throw Error("Missing test model");
+ if(!canWrite)t.row.bailianChatDrafts.canRegister=false;
+ const price={platformConnectionId:connectionId,region:"cn-beijing",serviceType:"standard-sync",id:"price-id",version:"v2",provider:"qwen",
+  channel:"platform-bailian-text-setup-v1",model,currency:"CNY",usageVersion:"reference-text-totals-v1",sourceUrl:"https://help.aliyun.com/",
+  verifiedAt,effectiveFrom:verifiedAt,effectiveUntil,rates:{inputText:1500000,outputText:6000000,cachedInputText:0,inputImage:0,outputImage:0,cachedInputImage:0}};
+ function link(orgs:string[]=[],verified=true){
+  const publication={connectionId,priceId:"",organizations:[],textModels:[
+   {model,version:"publication-model-v2",publicationVersion:"pub-v3",priceId:price.id,organizations:orgs}]};
+  Object.assign(t.row,{revision:"pub-v3",publication,verifiedTextModels:verified?[model]:[]});
+  t.prices.mockImplementation(()=>currentPrice({...t.target,...automatic,priceId:price.id,priceVersion:price.version},[price]));
+  return publication;
+ }
+ t.post.mockImplementation(async key=>{
+  link();
+  return t.reply({...t.result,response:"OK",enterprisePrice:"automatic"},key);
+ });
+ t.publish.mockImplementation(async(key,body)=>{
+  const orgs=(body as {textModel:{organizations:string[]}}).textModel.organizations;
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:key,revision:"pub-v4",result:link(orgs)});
+ });
+ return {...t,model,link,price,registry:t.row.bailianChatDrafts};
+}
+
+it.each(["overview","account"] as const)("links a tested Beijing model and grants access only with an explicit selection on %s",async entry=>{
+ const t=setupEnterpriseBailian(entry);
+ t.mount();
+ const test=await screen.findByRole("button",{name:"测试模型"});
+ expect(test).toHaveAccessibleDescription(/reply.*OK/);
+ expect(screen.queryByText(/完成型号登记后再设置价格/)).toBeNull();
+ expect(screen.queryByRole("button",{name:"设置开放企业"})).toBeNull();
+ await t.user.click(test);
+ const open=await screen.findByRole("button",{name:"设置开放企业"});
+ expect(screen.getByText(/测试成功/)).toBeVisible();
+ expect(screen.queryByRole("link",{name:"价格与企业开放"})).toBeNull();
+ if(entry==="account")expect(screen.queryByText("连接未测试")).toBeNull();
+ expect(screen.getAllByRole("button",{name:new RegExp(t.model)})).toHaveLength(1);
+ expect(t.publish).not.toHaveBeenCalled();
+ await t.user.click(open);
+ expect(screen.queryByRole("checkbox",{name:/outside-scope/})).toBeNull();
+ await t.user.click(screen.getByRole("checkbox",{name:/org-target/}));
+ await t.user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ await waitFor(()=>expect(t.publish).toHaveBeenCalledTimes(1));
+ expect(t.publish.mock.calls[0][1]).toEqual({expectedMemberId:member,expectedRevision:"pub-v3",expectedConnectionRevision:credentialRevision,
+  channel:{connectionId,priceId:"",organizations:[]},textModel:{model:t.model,priceId:t.price.id,organizations:[tenant]}});
+ await screen.findByRole("button",{name:"调整开放企业"});
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
+ await waitFor(()=>expect(t.post).toHaveBeenCalledTimes(2));
+ expect(t.calls[3].body).toMatchObject({modelVersion:"saved-v1"});
+});
+
+it("can withdraw access to a Beijing model after expiry without re-testing or changing its price",async()=>{
+ const t=setupEnterpriseBailian("account");
+ t.link([tenant],false);
+ t.price.effectiveUntil="2026-01-02T00:00:00Z";
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:"调整开放企业"}));
+ await t.user.click(screen.getByRole("checkbox",{name:/org-target/}));
+ await t.user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ await waitFor(()=>expect(t.publish).toHaveBeenCalledTimes(1));
+ expect(t.publish.mock.calls[0][1]).toMatchObject({textModel:{priceId:t.price.id,organizations:[]}});
+ expect(t.calls).toHaveLength(0);
+});
+
+it.each(["stale","read-only","untested","wrong-price"] as const)("never grants a Beijing account from a %s row",async state=>{
+ const t=setupEnterpriseBailian("overview",state!=="read-only");
+ t.link([],state!=="untested");
+ if(state==="stale")t.registry.models[0].credentialRevision="1";
+ if(state==="wrong-price")t.prices.mockImplementation(()=>currentPrice({...t.target,...automatic,priceId:t.price.id,priceVersion:"stale"},[t.price]));
+ t.mount();
+ await screen.findByRole("heading",{name:t.model});
+ const access=screen.queryByRole("button",{name:"设置开放企业"});
+ if(access)expect(access).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"补参考价"})).toBeNull();
+ expect(t.publish).not.toHaveBeenCalled();
+});
+function currentPrice(source:object|undefined,prices:object[]=[],fx:object[]=[]){
+ return Response.json({status:"READY",preview:null,revision:{id:"r2",scope:{organizationId:"platform-ai-models",capability:"ai.models.official-prices"},
+  parent:"r1",schemaVersion:1,digest:"digest",actorId:"admin",publishedAt:verifiedAt,key:"key",
+  payload:{bindingId:"",credentialVersion:"",rates:{},platformPrices:{schemaVersion:1,unitVersion:"ai-micropoint-v1",prices,fx,automatic:source?[source]:[]}}}});
+}
+
+function enterpriseOpenAI(entry:"account"|"overview"){
+ const model="future-text-2028",t=setup(entry,model);
+ if(!("registeredText" in t.row))throw Error("Expected a registered text model");
+ const registry={...t.row.registeredText,enterpriseOrganizations:[tenant]};
+ Object.assign(t.list,{openAIResponsesOrganizations:["outside-scope"]});
+ Object.assign(t.row,{registeredText:registry,publication:{connectionId,priceId:"fixed-mini",organizations:["fixed-organization"]}});
+ const price={platformConnectionId:connectionId,region:"global",serviceType:"standard-sync",id:"auto-openai",version:"price-v2",provider:"openai",
+  channel:"openai-direct",model,currency:"USD",usageVersion:"openai-text-v1",sourceUrl:"https://developers.openai.com/api/docs/pricing.md",
+  verifiedAt,effectiveFrom:verifiedAt,effectiveUntil,rates:{inputText:1000000,outputText:4500000,cachedInputText:75000,inputImage:0,outputImage:0,cachedInputImage:0}};
+ const fx=[{currency:"USD",version:"fx-v1",cnyMicrosPerCurrencyUnit:7000000,rateDate:"2026-01-01",verifiedAt,effectiveFrom:verifiedAt,effectiveUntil,
+  sourceUrl:"https://example.invalid/fx"}];
+ const source={...t.target,...automatic,modelVersion:"linked-v2",priceId:price.id,priceVersion:price.version,
+  openAIProtocol:"platform-openai-responses-text-v1",openAISnapshot:model+"-2028-01-02"};
+ function link(organizations:string[]=[],verified=true){
+  registry.revision="registered-head";
+  Object.assign(registry.models[0],{priceId:price.id,version:source.modelVersion,organizations});
+  Object.assign(t.row,{verifiedTextModels:verified?[model]:[]});
+  t.prices.mockImplementation(()=>currentPrice(source,[price],fx));
+ }
+ t.post.mockImplementation(async key=>{link();return t.reply({...t.result,response:"OK",enterprisePrice:"automatic"},key)});
+ t.publish.mockImplementation(async(key,body)=>{
+  link((body as {textModel:{organizations:string[]}}).textModel.organizations);
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:key,revision:"next-head",registeredText:true,credentialRevision,
+   result:{connectionId,organizations:[],priceId:"",textModels:registry.models}});
+ });
+ const select=()=>screen.findByRole("button",{name:new RegExp(model)}).then(button=>t.user.click(button));
+ return {...t,registry,model,source,price,fx,select,link};
+}
+
+it.each(["overview","account"] as const)("tests a registered OpenAI model once and grants only its verified scope on %s",async entry=>{
+ const t=enterpriseOpenAI(entry);
+ t.mount();await t.select();
+ const test=screen.getByRole("button",{name:"测试模型"});
+ expect(test).toHaveAccessibleDescription(/reply.*OK.*0\.01/);
+ expect(screen.queryByRole("button",{name:/补参考价|核对用量|价格与企业开放/})).toBeNull();
+ await t.user.click(test);
+ const grant=await screen.findByRole("button",{name:"设置开放企业"});
+ expect(screen.getByText(/测试成功/)).toBeVisible();
+ expect(screen.getByText(/缓存输入.*0\.075/)).toBeVisible();
+ expect(t.publish).not.toHaveBeenCalled();
+ await t.user.click(grant);
+ expect(screen.queryByRole("checkbox",{name:/outside-scope|fixed-organization/})).toBeNull();
+ await t.user.click(screen.getByRole("checkbox",{name:/org-target/}));
+ await t.user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ await screen.findByRole("button",{name:"调整开放企业"});
+ expect(t.publish.mock.calls[0][1]).toEqual({expectedMemberId:member,expectedRevision:"registered-head",expectedConnectionRevision:credentialRevision,
+  registeredText:true,channel:{connectionId,priceId:"",organizations:[]},textModel:{model:t.model,priceId:t.price.id,organizations:[tenant]}});
+ expect(t.post).toHaveBeenCalledTimes(1);
+ await t.user.click(screen.getByRole("button",{name:new RegExp(mini)}));
+ expect(screen.getByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/请只回复 OK.*0\.000240/);
+ expect(screen.queryByText(/自动参考价未生效/)).toBeNull();
+});
+
+it.each(["unverified","legacy-price","no-fx","stale-model","no-tenant","channel-deactivated"])("allows only withdrawal of an existing OpenAI enterprise grant when %s",async issue=>{
+ const t=enterpriseOpenAI("account");t.link([tenant],issue!=="unverified");
+ if(issue==="no-tenant")t.registry.enterpriseOrganizations=[];
+ if(issue==="channel-deactivated")Reflect.deleteProperty(t.registry,"enterpriseOrganizations");
+ if(issue==="no-fx")t.fx.length=0;
+ if(issue==="stale-model")t.source.modelVersion="prior";
+ if(issue==="legacy-price"){
+  t.price.usageVersion="reference-text-totals-v1";
+  Object.assign(t.source,{openAIProtocol:undefined,openAISnapshot:undefined});
+ }
+ t.mount();await t.select();
+ await t.user.click(screen.getByRole("button",{name:"调整开放企业"}));
+ const save=screen.getByRole("button",{name:"保存开放范围"});
+ expect(save).toBeDisabled();
+ await t.user.click(screen.getByRole("checkbox",{name:/org-target/}));
+ await t.user.click(save);
+ await waitFor(()=>expect(t.publish).toHaveBeenCalledTimes(1));
+ expect(t.publish.mock.calls[0][1]).toMatchObject({registeredText:true,textModel:{priceId:t.price.id,organizations:[]}});
+ expect(t.post).not.toHaveBeenCalled();
+});
+
+it("recovers the original registered OpenAI test after the automatic price advanced the model version",async()=>{
+ const t=enterpriseOpenAI("overview"),key=crypto.randomUUID();
+ t.link();
+ Object.assign(t.source,{openAISnapshot:undefined});
+ localStorage.setItem(JSON.stringify(["platform-text-test",scope.organizationId,scope.userId,member,connectionId,credentialRevision,t.model,t.target.modelVersion]),key);
+ t.read.mockImplementation(async k=>t.reply({...t.result,response:"OK"},k));
+ t.mount();await t.select();
+ await t.user.click(screen.getByRole("button",{name:"查看测试结果"}));
+ await screen.findByText(/测试成功.*OK/);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"设置开放企业"})).toBeEnabled());
+ expect(t.read).toHaveBeenCalledWith(key);expect(t.post).not.toHaveBeenCalled();
+});
+
+it("keeps the previous manual price workflow for registered OpenAI models",async()=>{
+ const t=enterpriseOpenAI("overview");t.link([],false);
+ t.price.usageVersion="reference-text-totals-v1";
+ t.prices.mockImplementation(()=>currentPrice(undefined,[t.price],t.fx));t.mount();await t.select();
+ expect(await screen.findByRole("button",{name:"核对用量"})).toBeVisible();
+ expect(screen.getByRole("button",{name:"选择开放企业"})).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"设置开放企业"})).toBeNull();
+});
+
+it.each(["overview","account"] as const)("refreshes linked prices on %s without losing success when publication changes the channel revision",async entry=>{
+ const t=setup(entry,mini);
+ const price={platformConnectionId:connectionId,region:"global",serviceType:"standard-sync",id:"p1",version:"v2",provider:"openai",
+  channel:"openai-direct",model:mini,currency:"USD",usageVersion:"openai-text-v1",sourceUrl:"https://developers.openai.com/api/docs/pricing.md",
+  verifiedAt,effectiveFrom:verifiedAt,effectiveUntil,rates:{inputText:750000,outputText:4500000,cachedInputText:75000,inputImage:0,outputImage:0,cachedInputImage:0}};
+ t.post.mockImplementationOnce(async key=>{
+  Object.assign(t.row,{revision:"channel-v2",publication:{connectionId,priceId:price.id,organizations:[]}});
+  t.prices.mockImplementation(()=>currentPrice({...t.target,...automatic,priceId:price.id,priceVersion:price.version},[price]));
+  return t.reply({...t.result,enterprisePrice:"automatic"},key);
+ });
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+ await screen.findByText(/输入 0\.75.*输出 4\.5/);
+ expect(screen.getByText(/测试成功/)).toBeVisible();
+ expect(screen.getAllByText(/自动跟随/).length).toBeGreaterThan(0);
+ expect(t.post).toHaveBeenCalledTimes(1);expect(t.read).not.toHaveBeenCalled();
+ expect(t.prices).toHaveBeenCalledTimes(2);
+ expect(t.fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
+});
+
+it.each(["overview","account"] as const)("shows recovered draft prices only for the exact unapproved model on %s",async entry=>{
+ const t=setup(entry,"qwen-draft",true);
+ t.post.mockRejectedValueOnce(new Error("lost"));
+ t.read.mockImplementationOnce(async key=>{
+  t.prices.mockImplementation(()=>currentPrice({...t.target,...automatic,draft}));
+  return t.reply(t.result,key);
+ });
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+ expect(await screen.findByText(/参考价草稿.*输入 1\.5.*输出 6/)).toBeVisible();
+ expect(screen.getByText(/测试成功/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"选择开放企业"})).toBeNull();
+ expect(t.post).toHaveBeenCalledTimes(1);
+});
+
+it.each([{credentialRevision:"1"},{modelVersion:"stale"},{draft:{...draft,effectiveUntil:"2026-01-02T00:00:00Z"}}])("hides expired or stale draft amounts %j",async mismatch=>{
+ const t=setup("overview","qwen-draft",true);
+ t.prices.mockImplementation(()=>currentPrice({...t.target,...automatic,draft,...mismatch}));t.mount();
+ await screen.findByText(/草稿已失效|草稿已过期/);
+ expect(screen.queryByText(/输入 1\.5/)).toBeNull();
+ expect(t.post).not.toHaveBeenCalled();
+});
+
+it("does not offer a manual price when the Beijing automatic price is pending",async()=>{
+ const t=setupEnterpriseBailian("account");
+ t.post.mockImplementationOnce(async key=>t.reply({...t.result,response:"OK",enterprisePrice:"pending"},key));
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+ expect(await screen.findByText(/测试成功/)).toBeVisible();
+ expect(screen.queryByText(/手动补/)).toBeNull();
+ expect(screen.queryByRole("button",{name:"设置开放企业"})).toBeNull();
+});
+
+it("keeps the successful reply and manual option when automatic pricing is pending",async()=>{
+ const t=setup("overview",mini);
+ t.post.mockImplementationOnce(async key=>t.reply({...t.result,enterprisePrice:"pending"},key));
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+ await screen.findByText(/测试成功/);
+ expect(screen.getByText(/参考价.*手动补/)).toBeVisible();
+ expect(screen.getByRole("button",{name:"补参考价"})).toBeEnabled();
+ expect(t.post).toHaveBeenCalledTimes(1);
+});
+
+it.each(["overview","account"] as const)("tests a saved Beijing draft on %s without enterprise pricing or a second confirmation",async entry=>{
+ const model="qwen-future-47",t=setup(entry,model,true);t.mount();
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(button).toHaveAccessibleDescription(/OK.*平台.*0.07/);
+ expect(t.calls).toHaveLength(0);
+ await t.user.dblClick(button);
+ expect(await screen.findByText(/测试成功/)).toHaveTextContent("收到");
+ expect(screen.queryByRole("dialog")).toBeNull();
+ const key=t.calls[0].key;
+ expect(key).toMatch(/^[a-f0-9-]{36}$/);
+ expect(t.calls).toEqual([{method:"GET",key,member,model},{method:"POST",key,member,model:null,body:{model,modelVersion:"saved-v1",
+  credentialRevision,expectedMemberId:member,offerId:t.offer.id,quoteToken:t.offer.quoteToken}}]);
+ await t.user.click(button);
+ await waitFor(()=>expect(t.post).toHaveBeenCalledTimes(2));
+ expect(t.calls[2].key).not.toBe(key);
+});
+
+it("keeps a lost text-test receipt across remounts and never repeats an uncertain POST",async()=>{
+ const t=setup("overview",mini);
+ t.post.mockRejectedValueOnce(new Error("lost"));
+ const page=t.mount();
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(button).toHaveAccessibleDescription(/0.000240/);
+ await t.user.click(button);
+ await screen.findByText(/待核实/);
+ page.unmount();t.mount();
+ const review=await screen.findByRole("button",{name:/查看测试结果/});
+ t.read.mockImplementationOnce(async key=>t.reply({...t.result,response:"OK"},key));
+ await t.user.click(review);
+ expect(await screen.findByText(/测试成功.*OK/)).toBeVisible();
+ expect(t.post).toHaveBeenCalledTimes(1);
+ expect(t.quote).toHaveBeenCalledTimes(1);
+ expect(new Set(t.calls.map(c=>c.key)).size).toBe(1);
+});
+
+it("recovers only the original receipt after a price association changes the Mini revision across reloads",async()=>{
+ const t=setup("overview",mini);
+ t.post.mockRejectedValueOnce(new Error("lost"));
+ const page=t.mount();
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+ await screen.findByText(/待核实/);
+ page.unmount();
+ const other=[scope.organizationId,scope.userId,member,connectionId,credentialRevision,mini].map((_,index,identity)=>{
+  const fields=[...identity];fields[index]+="-different";
+  return JSON.stringify(["platform-text-test",...fields,t.target.modelVersion]);
+ });
+ for(const slot of other)localStorage.setItem(slot,crypto.randomUUID());
+ t.row.revision="channel-v2";
+ t.read.mockImplementationOnce(async key=>t.reply({...t.result,response:"OK"},key));
+ t.mount();
+ const button=await screen.findByRole("button",{name:"查看测试结果"});
+ await t.user.click(button);
+ await screen.findByText(/测试成功.*OK/);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toBeEnabled());
+ expect(t.post).toHaveBeenCalledTimes(1);
+ expect(t.quote).toHaveBeenCalledTimes(1);
+ expect(new Set(t.calls.map(c=>c.key)).size).toBe(1);
+ expect(localStorage.length).toBe(other.length);
+ for(const slot of other)expect(localStorage.getItem(slot)).not.toBeNull();
+});
+
+it("only reads old Mini history; a new intentional test uses the separate universal route",async()=>{
+ const old=crypto.randomUUID(),t=setup("account",mini);
+ localStorage.setItem(JSON.stringify(["mini-test",scope.organizationId,scope.userId,member,connectionId,credentialRevision,mini]),old);
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:/查看.*历史.*结果/}));
+ expect(t.calls).toHaveLength(0);
+ const legacy=t.fetch.mock.calls.filter(([url])=>url.includes("/openai-fixed-mini-diagnostic"));
+ expect(legacy).toHaveLength(1);expect(legacy[0][0]).toContain("requestKey="+old);
+ expect(legacy[0][1]?.method??"GET").toBe("GET");
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
+ await screen.findByText(/测试成功/);
+ expect(t.post).toHaveBeenCalledTimes(1);
+});
+
+it("rejects a changed model version and a missing price without posting or redisplaying raw provider data",async()=>{
+ const model="future/model-v2",t=setup("account",model);t.mount();
+ await t.user.click(await screen.findByRole("button",{name:new RegExp(model)}));
+ const button=screen.getByRole("button",{name:"测试模型"});
+ t.quote.mockImplementationOnce(async()=>t.reply({...t.target,status:"ready",modelVersion:"other",offer:{...t.offer,modelVersion:"other"}}));
+ await t.user.click(button);
+ await screen.findByText(/已变化.*未发送/);
+ t.quote.mockImplementationOnce(async()=>t.reply({...t.target,status:"unavailable",reason:"price-missing"}));
+ await t.user.click(button);
+ await screen.findByText(/官方.*价格.*未发送/);
+ t.quote.mockImplementationOnce(async()=>t.reply({...t.target,status:"unavailable",reason:"price-unavailable"}));
+ await t.user.click(button);
+ await screen.findByText(/暂时无法获取官方价格.*未发送/);
+ expect(t.post).not.toHaveBeenCalled();
+});
+
+it("shows the same test cap for the Mini alias and does not send when the rate expires",async()=>{
+ const model="gpt-5.4-mini",t=setup("account",model);t.mount();
+ await t.user.click(await screen.findByRole("button",{name:/^gpt-5\.4-mini\s/}));
+ const button=screen.getByRole("button",{name:"测试模型"});
+ expect(button).toHaveAccessibleDescription(/0\.000240/);
+ t.quote.mockImplementationOnce(async()=>t.reply({...t.target,status:"unavailable",reason:"price-expired"}));
+ await t.user.click(button);
+ await screen.findByText(/报价已失效.*未发送/);
+ expect(t.post).not.toHaveBeenCalled();
+});
+
+it("does not submit an offer after a different account model is selected",async()=>{
+ const model="fresh-v3",t=setup("account",model);
+ let release!:(reply:Response)=>void;
+ t.quote.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve}));
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:new RegExp(model)}));
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
+ await waitFor(()=>expect(t.quote).toHaveBeenCalledTimes(1));
+ await t.user.click(screen.getByRole("button",{name:new RegExp(mini)}));
+ release(t.reply({...t.target,status:"ready",offer:t.offer}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/0.000240/));
+ expect(t.post).not.toHaveBeenCalled();
+});
+
+it("rejects a quote when the user has left the text tab, before writing an intent",async()=>{
+ const t=setup("overview",mini);
+ t.quote.mockImplementationOnce(async()=>{
+  window.history.pushState(null,"","?serviceType=images");
+  return t.reply({...t.target,status:"ready",offer:t.offer});
+ });
+ const before=window.location.href;
+ try{
+  t.mount();
+  await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toBeEnabled());
+  expect(t.post).not.toHaveBeenCalled();
+  expect(localStorage.length).toBe(0);
+ }finally{window.history.replaceState(null,"",before)}
+});
+
+it("does not offer test dispatch to a read-only operator",async()=>{
+ const t=setup("overview",mini,false,false);t.mount();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toBeDisabled();
+ expect(t.calls).toHaveLength(0);
+});

@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Isolated Edge screenshots should show the application without the Next development badge.
+  ...(process.env.PLATFORM_PROVIDER_FIDELITY_EVIDENCE==="1"?{devIndicators:false as const}:{}),
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   output: "standalone",
   logging: {

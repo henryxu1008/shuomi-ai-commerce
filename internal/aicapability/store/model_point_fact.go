@@ -164,11 +164,11 @@ func validateModelFact(row invocationRow) (aicapability.InvocationRecord, error)
 }
 
 const (
-	InvocationBillingModeConstraint      = "ai_invocations_billing_mode_check"
-	InvocationBillingModeCheck           = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text])))"
-	platformVerificationBillingModeCheck = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text, 'platform_verification'::text])))"
-	InvocationSettlementDueColumn        = "settlement_due_at"
-	InvocationSettlementDueIndex         = "idx_ai_invocations_settlement_due"
+	InvocationBillingModeConstraint                = "ai_invocations_billing_mode_check"
+	InvocationBillingModeCheck                     = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text])))"
+	InvocationPlatformVerificationBillingModeCheck = "CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text, 'platform_verification'::text])))"
+	InvocationSettlementDueColumn                  = "settlement_due_at"
+	InvocationSettlementDueIndex                   = "idx_ai_invocations_settlement_due"
 )
 
 // Startup verifies a freshly installed schema. It never alters an old ledger.
@@ -228,11 +228,20 @@ func verifyModelPointInvocationColumns(ctx context.Context, db *gorm.DB, allowDi
 		if err != nil {
 			return err
 		}
-		if check != InvocationBillingModeCheck && !(allowDirect && present[SharedDispatchAccountColumn] && check == platformVerificationBillingModeCheck) {
+		if check != InvocationBillingModeCheck && !(allowDirect && present[SharedDispatchAccountColumn] && check == InvocationPlatformVerificationBillingModeCheck) {
 			return fmt.Errorf("current invocation billing constraint differs")
 		}
 	}
 	return nil
+}
+
+// ReadInvocationBillingConstraint is catalog-only; schema preparation uses
+// it to reject a missing, drifting or unvalidated constraint.
+func ReadInvocationBillingConstraint(ctx context.Context, db *gorm.DB) (string, error) {
+	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" {
+		return "", fmt.Errorf("invocation billing constraint is unavailable")
+	}
+	return readInvocationBillingCheck(db.WithContext(ctx))
 }
 
 func readInvocationBillingCheck(db *gorm.DB) (string, error) {

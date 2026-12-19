@@ -1,3 +1,4 @@
+import {galleryExpansion} from "./gallery-expansion";
 import { imageSetTemplateSchema } from "./image-set-configuration";
 import { deliverySourceSchema } from "./image-delivery";
 import { z } from "zod";
@@ -48,12 +49,17 @@ const galleryStoryboard=z.strictObject({
   facts:z.array(z.strictObject({label:z.string().max(24),value:z.string().max(43)})).max(3).optional(),
  })).length(5).refine(entries=>entries.every((entry,i)=>entry.role===galleryRoles[i]&&(entry.action==="missing")!==Boolean(entry.image))),
 });
+const savedShots=z.array(z.strictObject({purpose:z.string(),decision:z.enum(["covered","recommend","photograph","unnecessary","unsure"]),
+ value:z.string().min(1),image:ownIntakeImage.shape.url.optional()}));
 const savedGallery=z.strictObject({conversationId:z.uuid(),messageId:z.uuid(),
  key:z.uuid(),image:imageSetTemplateSchema,originals:z.array(ownIntakeImage.shape.url).min(1),
- remainingKey:z.uuid(),remainingAction:z.uuid(),storyboard:galleryStoryboard.optional(),
- shots:z.array(z.strictObject({purpose:z.string(),decision:z.enum(["covered","recommend","photograph","unnecessary","unsure"]),
- value:z.string().min(1),image:ownIntakeImage.shape.url.optional()})).length(6),
-});
+ remainingKey:z.uuid(),remainingAction:z.uuid(),expansion:galleryExpansion.optional(),storyboard:galleryStoryboard.optional(),
+ assessment:savedShots.length(6).optional(),
+ shots:savedShots.min(1).max(11),
+}).refine(g=>g.expansion?
+ g.expansion.total===g.shots.length+g.originals.length&&new Set(g.originals).size===g.originals.length&&g.shots.length===g.expansion.frames.length&&
+ g.shots.every((s,i)=>s.decision==="recommend"&&s.purpose==="extra-"+(i+1)&&s.value===g.expansion?.frames[i].value&&g.originals.includes(s.image??""))
+ :g.shots.length===6).refine(g=>!(g.expansion&&g.storyboard));
 const savedScene=z.strictObject({gallery:savedGallery.optional(),manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
 export type SavedScene=z.infer<typeof savedScene>;
 const ownIntakeView = z.discriminatedUnion("state",[

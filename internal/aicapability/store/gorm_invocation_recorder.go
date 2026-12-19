@@ -354,7 +354,7 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 				at := record.FinishedAt.UTC().Truncate(time.Microsecond)
 				dueAt = &at
 			}
-			updated, err := r.commitInvocationTerminal(ctx, row, dueAt)
+			updated, err := r.commitInvocationTerminal(ctx, row, dueAt, existing.OfficialTariffJSON)
 			if err != nil {
 				return err
 			}
@@ -434,6 +434,13 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 			return false
 		}
 		observed.Probe.Sent, observed.Probe.Passed = initial.Probe.Sent, initial.Probe.Passed
+		// InputCount can only change through CommitTextTestCount. Only the
+		// reply and observed cache usage arrive with the generation result.
+		if a, b := initial.Probe.TextTest, observed.Probe.TextTest; a != nil && b != nil {
+			if original.Outcome == string(aicapability.InvocationDispatched) {
+				b.ReplyOK, b.CachedTokens = a.ReplyOK, a.CachedTokens
+			}
+		}
 		if !reflect.DeepEqual(initial, observed) {
 			return false
 		}
@@ -735,8 +742,12 @@ func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow
 	official := []byte("null")
 	if record.PlatformVerification != nil {
 		version := platformVerificationPricingVersion
-		if record.PlatformVerification.OpenAI != nil {
+		if record.PlatformVerification.TextTest != nil {
+			version = aicapability.TextTestVersion
+		} else if record.PlatformVerification.OpenAI != nil {
 			version = aicapability.OpenAITextProbeVersion
+		} else if record.PlatformVerification.BailianPlain != nil {
+			version = aicapability.BailianPlainChatVerificationVersion
 		}
 		official, _ = json.Marshal(platformVerificationPricing{Version: version, Tariff: record.OfficialTariff, Probe: *record.PlatformVerification})
 	} else if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {

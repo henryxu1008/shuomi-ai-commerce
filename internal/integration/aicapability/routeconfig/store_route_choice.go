@@ -8,6 +8,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 )
@@ -141,6 +142,10 @@ func (s *PlatformChannels) verifyStoreRouteChoicePayer(ctx context.Context, paye
 	}
 	matched := false
 	for _, c := range append(connections, static...) {
+		// An exact setup-only identity cannot dispatch or compete for a payer.
+		if c.Registration != nil && c.Channel == c.Registration.Template && providerpreset.IsPlatformTextSetup(c.Channel) {
+			continue
+		}
 		bailianAlias := payer.provider == credential.BailianResponsesProvider && (c.Provider == "qwen" || c.Account == payer.account)
 		if !c.Enabled || c.Provider != payer.provider && !bailianAlias {
 			continue

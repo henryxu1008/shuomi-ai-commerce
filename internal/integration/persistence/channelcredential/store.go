@@ -11,6 +11,7 @@ import (
 	"time"
 
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
@@ -89,9 +90,31 @@ func receipt(db *gorm.DB, org, actor, key, fingerprint string) (credential.Metad
 	if e != nil {
 		return credential.Metadata{}, e
 	}
-	var m credential.Metadata
-	if len(r.Payload) > 16384 || json.Unmarshal(r.Payload, &m) != nil || m.OrganizationID != org || m.Revision < 1 || m.Reference == "" {
-		return m, credential.ErrUnavailable
+	return decodeMutationReceipt(r, org)
+}
+
+// Persist the canonical dynamic workspace only in the new frozen receipts.
+// The original Metadata JSON and browser mutation response are unchanged.
+type setupMutationReceipt struct {
+	credential.Metadata
+	Base string `json:"setupBaseUrl,omitempty"`
+}
+
+func decodeMutationReceipt(r ReceiptRow, org string) (credential.Metadata, error) {
+	var stored setupMutationReceipt
+	if len(r.Payload) > 16384 || json.Unmarshal(r.Payload, &stored) != nil ||
+		stored.OrganizationID != org || stored.Revision < 1 || stored.Reference == "" {
+		return credential.Metadata{}, credential.ErrUnavailable
+	}
+	m := stored.Metadata
+	if providerpreset.IsPlatformTextSetup(m.Channel) {
+		m.BaseURL = stored.Base
+		reg := credential.Registration{OrganizationID: m.OrganizationID, ConnectionID: m.ConnectionID, Template: m.Channel}
+		if !reg.Matches(m) {
+			return credential.Metadata{}, credential.ErrUnavailable
+		}
+	} else if stored.Base != "" {
+		return credential.Metadata{}, credential.ErrUnavailable
 	}
 	return m, nil
 }
@@ -144,7 +167,7 @@ func (s *Store) resolve(ctx context.Context, org, id, reference string, director
 		return credential.Secret{}, credential.ErrNotFound
 	}
 	m := metadata(r)
-	if directory == nil && m.Channel == credential.EnterpriseBailianCatalog ||
+	if providerpreset.IsPlatformTextSetup(m.Channel) || directory == nil && m.Channel == credential.EnterpriseBailianCatalog ||
 		directory != nil && (!m.EnterpriseBailianCatalogAccount() || m != *directory) ||
 		reference == "" || reference != m.Reference || !r.Enabled || !m.KeyPresent {
 		return credential.Secret{}, credential.ErrChanged
@@ -187,11 +210,16 @@ func (s *Store) publish(ctx context.Context, c credential.Command, recordSearchV
 				return nil, credential.ErrUnavailable
 			}
 		}
+		if err == nil && providerpreset.IsPlatformTextSetup(result.Channel) {
+			return setupMutationReceipt{Metadata: result, Base: result.BaseURL}, nil
+		}
 		return result, err
 	}, func(row ReceiptRow) error {
-		if json.Unmarshal(row.Payload, &result) != nil || result.OrganizationID != c.OrganizationID || result.ConnectionID != c.ConnectionID || result.Revision < 1 || result.Reference == "" {
+		v, e := decodeMutationReceipt(row, c.OrganizationID)
+		if e != nil || v.ConnectionID != c.ConnectionID {
 			return credential.ErrUnavailable
 		}
+		result = v
 		return nil
 	})
 	if err != nil {

@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils/cn";
 import overview from "./overview-page-layout.module.css";
 
 export function ConsolePage({
-  title, description, breadcrumbs, actions, children, className, layout,
+  title, description, breadcrumbs, actions, children, className, layout, hidePageHeader,
 }: {
   title: string;
   description?: ReactNode;
@@ -14,6 +14,7 @@ export function ConsolePage({
   children?: ReactNode;
   className?: string;
   layout?: "overview";
+  hidePageHeader?: boolean;
 }) {
   const useOverviewLayout = layout === "overview";
   const heading = (
@@ -43,7 +44,7 @@ export function ConsolePage({
   );
   return (
     <section className={cn("console-page", useOverviewLayout && overview.canvas, className)}>
-      {useOverviewLayout ? <div className={overview.titlePanel}>{heading}</div> : heading}
+      {hidePageHeader ? null : useOverviewLayout ? <div className={overview.titlePanel}>{heading}</div> : heading}
       {children}
     </section>
   );

@@ -11,7 +11,13 @@ import (
 )
 
 func registeredPlainEndpoint(provider, base string) bool {
-	return provider == "openai" && base == credential.OfficialOpenAIBaseURL
+	switch provider {
+	case "openai":
+		return base == credential.OfficialOpenAIBaseURL
+	case "openai-compatible":
+		return credential.CompatibleBaseURL(base) == base && base != ""
+	}
+	return false
 }
 
 func validRegisteredPlainPath(req *http.Request, host string) bool {
@@ -34,8 +40,10 @@ func validRegisteredPlainWire(raw []byte, cfg GuardConfig) bool {
 		!slices.Equal(v.Messages, cfg.plainMessages) || len(v.Messages) < 2 {
 		return false
 	}
-	return cfg.ProviderID == "openai" && v.MaxTokens == nil && v.MaxCompletionTokens != nil &&
-		*v.MaxCompletionTokens == cfg.MaximumOutputTokens && v.Store != nil && !*v.Store
+	if cfg.ProviderID == "openai" {
+		return v.MaxTokens == nil && v.MaxCompletionTokens != nil && *v.MaxCompletionTokens == cfg.MaximumOutputTokens && v.Store != nil && !*v.Store
+	}
+	return v.MaxTokens != nil && *v.MaxTokens == cfg.MaximumOutputTokens && v.MaxCompletionTokens == nil && v.Store == nil
 }
 
 func registeredPlainResponseModel(raw []byte, model string) bool {

@@ -245,6 +245,12 @@ func LoadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := cfg.applyFixedMiniEnvironment(os.Getenv(fixedMiniEnvironment)); err != nil {
+		return nil, err
+	}
+	if err := cfg.applyPlatformBailianDirectoryEnvironment(os.Getenv(platformBailianDirectoryEnvironment)); err != nil {
+		return nil, err
+	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}

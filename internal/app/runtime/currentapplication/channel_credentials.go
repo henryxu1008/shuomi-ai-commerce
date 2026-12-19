@@ -14,6 +14,7 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 	"gorm.io/gorm"
 )
@@ -21,11 +22,14 @@ import (
 // ChannelCredentialsConfig is private deployment input. The metadata/config
 // lifecycle never needs to instantiate this secret reader or decrypt a Key.
 type ChannelCredentialsConfig struct {
-	ModelQueryEnabled bool            `json:"modelQueryEnabled,omitempty"`
-	Reader            DatabaseConfig  `json:"reader"`
-	ManagementWriter  *DatabaseConfig `json:"managementWriter,omitempty"`
-	ProtectionKeyID   string          `json:"protectionKeyId"`
-	ProtectionKey     string          `json:"protectionKey"`
+	OfficialOpenAIDirectory         *qualified.OfficialModelDirectoryGrant   `json:"officialOpenAIModelDirectory,omitempty"`
+	OfficialOpenAIPlatformDirectory *qualified.OfficialModelDirectoryGrant   `json:"officialOpenAIPlatformModelDirectory,omitempty"`
+	PlatformBailianDirectory        *qualified.PlatformBailianDirectoryGrant `json:"platformBailianModelDirectory,omitempty"`
+	ModelQueryEnabled               bool                                     `json:"modelQueryEnabled,omitempty"`
+	Reader                          DatabaseConfig                           `json:"reader"`
+	ManagementWriter                *DatabaseConfig                          `json:"managementWriter,omitempty"`
+	ProtectionKeyID                 string                                   `json:"protectionKeyId"`
+	ProtectionKey                   string                                   `json:"protectionKey"`
 }
 
 func (c *ChannelCredentialsConfig) protection() (*channelstore.Protection, error) {
@@ -151,6 +155,9 @@ func SaveChannelCredential(ctx context.Context, cfg *Config, input ChannelCreden
 }
 
 func (c *Config) validateChannelCredentials() error {
+	if err := c.validateOfficialDirectoryGrants(); err != nil {
+		return err
+	}
 	if c != nil && c.ChannelCredentials != nil && c.ChannelCredentials.ManagementWriter != nil {
 		w := c.ChannelCredentials.ManagementWriter
 		if c.ProductAgent == nil || c.ModelRoutePricing == nil || w.validate("channel management writer") != nil || w.User != "title_credential_writer" || w.MaxConnections > 2 || !sameDatabaseTarget(*w, c.ProductAgent.Database) {
@@ -169,7 +176,7 @@ func (c *Config) validateChannelCredentials() error {
 			}
 		}
 	}
-	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !c.hasOpenAIPlatformTextProbe()) {
+	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !(c.ModelRoutePricing != nil && c.ModelRoutePricing.TextTests != nil) && !c.hasFixedMini() && !c.hasOpenAIPlatformTextProbe()) {
 		return nil
 	}
 	return c.validateChannelSecretReader()
@@ -194,7 +201,7 @@ func (c *Config) channelManagementEnabled() bool {
 }
 
 func openChannelCredentials(ctx context.Context, c *Config, open func(context.Context, DatabaseConfig) (*gorm.DB, error)) (credential.SecretReader, *gorm.DB, error) {
-	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !c.channelModelQueryEnabled() && !c.hasOpenAIPlatformTextProbe() && c.enterpriseBailianCatalogOwner() == "") {
+	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !c.channelModelQueryEnabled() && !c.hasOfficialDirectoryGrant() && !(c.ModelRoutePricing != nil && c.ModelRoutePricing.TextTests != nil) && !c.hasFixedMini() && !c.hasOpenAIPlatformTextProbe() && c.enterpriseBailianCatalogOwner() == "") {
 		return nil, nil, nil
 	}
 	if open == nil || c.validateChannelCredentials() != nil || (!c.needsChannelSecrets() && c.validateChannelSecretReader() != nil) {

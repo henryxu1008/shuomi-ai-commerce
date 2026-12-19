@@ -168,6 +168,9 @@ func existingInvocationContract(db *gorm.DB, current relationContract) relationC
 		current = invocationContractWithSettlement(current)
 		if db.Migrator().HasColumn("ai_invocations", aistore.SharedDispatchAccountColumn) {
 			current = invocationContractWithSharedDispatch(current)
+			if mode, err := aistore.ReadInvocationBillingConstraint(db.Statement.Context, db); err == nil && mode == aistore.InvocationPlatformVerificationBillingModeCheck {
+				current = invocationContractWithPlatformVerification(current)
+			}
 		}
 	}
 	return current

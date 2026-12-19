@@ -1,6 +1,7 @@
 {
   "organizationId": "fixture-maintainer",
   "canWrite": true,
+  "platformAccountNameAvailable": true,
   "channels": [],
   "organizations": [],
   "providerOperations": null

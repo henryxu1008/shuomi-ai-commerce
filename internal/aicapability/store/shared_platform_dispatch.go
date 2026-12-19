@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"gorm.io/gorm"
 )
 
@@ -23,7 +24,7 @@ const (
 func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context, fact aicapability.InvocationRecord,
 	policy aicapability.SharedPlatformSendPolicy, current func(context.Context) (aicapability.SharedPlatformSendPolicy, error),
 ) (bool, error) {
-	isProbe := validPlatformProbeIdentity(fact) && fact.PlatformVerification.OpenAI == nil && fact.PlatformVerification.Account == policy.Account
+	isProbe := validPlatformProbeIdentity(fact) && fact.PlatformVerification.OpenAI == nil && fact.PlatformVerification.TextTest == nil && fact.PlatformVerification.Account == policy.Account
 	isVision := fact.Operation == aicapability.OperationProductImagePlanning
 	isDirect := fact.SettlementVersion == aicapability.InvocationDirectSettlementV1 && fact.AllowsDirectModelSettlement() &&
 		(fact.Operation == aicapability.OperationProductContentDecision || isVision || fact.IsDirectStoreRouteDecision())
@@ -47,7 +48,7 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 			if err != nil {
 				return err
 			}
-			if check != platformVerificationBillingModeCheck {
+			if check != InvocationPlatformVerificationBillingModeCheck {
 				return aicapability.ErrSharedPlatformSendStopped
 			}
 		}
@@ -79,7 +80,27 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 		if live != policy || policy.MaxInFlight != 1 {
 			return aicapability.ErrSharedPlatformSendStopped
 		}
-		if err := checkSharedDispatchActivity(tx, policy); err != nil {
+		var minimum []int64
+		if isProbe && fact.PlatformVerification.BailianPlain != nil {
+			e := fact.PlatformVerification
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "channel-current:"+credential.PlatformOwner+":"+e.ConnectionID).Error; err != nil {
+				return err
+			}
+			if err := requirePlatformPriceHead(ctx, tx, e.BailianPlain.PriceHead); err != nil {
+				return err
+			}
+			var now time.Time
+			if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
+				return err
+			}
+			fresh, err := current(ctx)
+			if err != nil || fresh != policy || now.IsZero() || !now.Before(e.BailianPlain.AuthorizationUntil) ||
+				now.Before(e.BailianPlain.PriceFrom) || !now.Before(e.BailianPlain.PriceUntil) {
+				return aicapability.ErrSharedPlatformSendStopped
+			}
+			minimum = append(minimum, e.BailianPlain.WorstCaseMicropoints)
+		}
+		if err := checkSharedDispatchActivity(tx, policy, minimum...); err != nil {
 			return err
 		}
 		acquired, err := scoped.claimInvocation(ctx, fact)
@@ -108,7 +129,7 @@ func (r *GormInvocationRecorder) ClaimSharedPlatformDispatch(ctx context.Context
 
 var errSharedPayerInFlight = errors.New("shared payer has in-flight or unsettled usage")
 
-func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatformSendPolicy) error {
+func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatformSendPolicy, minimum ...int64) error {
 	var now time.Time
 	if err := tx.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
 		return err
@@ -124,7 +145,11 @@ func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatform
 	if now.IsZero() {
 		return aicapability.ErrSharedPlatformSendStopped
 	}
-	if active.SettlementPending || active.InFlight >= policy.MaxInFlight {
+	var overrun bool
+	if err := tx.Raw("SELECT EXISTS(SELECT 1 FROM public.ai_invocations WHERE shared_dispatch_account=? AND error_code='probe_usage_bound_exceeded')", policy.Account).Scan(&overrun).Error; err != nil {
+		return err
+	}
+	if overrun || active.SettlementPending || active.InFlight >= policy.MaxInFlight {
 		return errSharedPayerInFlight
 	}
 	// Bound one authorization read. Excess evidence fails closed instead
@@ -161,6 +186,9 @@ func checkSharedDispatchActivity(tx *gorm.DB, policy aicapability.SharedPlatform
 			return aicapability.ErrSharedPlatformSendStopped
 		}
 		left -= actual
+	}
+	if len(minimum) > 1 || len(minimum) == 1 && (minimum[0] <= 0 || left < minimum[0]) {
+		return aicapability.ErrSharedPlatformSendStopped
 	}
 	return rows.Err()
 }

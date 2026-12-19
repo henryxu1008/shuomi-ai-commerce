@@ -32,6 +32,12 @@ type intakeSchema struct {
 }
 
 type intakeFields struct {
+	Expansion       *intakeSchema `json:"expansion,omitempty"`
+	Total           *intakeSchema `json:"total,omitempty"`
+	Style           *intakeSchema `json:"style,omitempty"`
+	StyleText       *intakeSchema `json:"styleText,omitempty"`
+	Frames          *intakeSchema `json:"frames,omitempty"`
+	Purpose         *intakeSchema `json:"purpose,omitempty"`
 	Title           *intakeSchema `json:"title,omitempty"`
 	Description     *intakeSchema `json:"description,omitempty"`
 	Brand           *intakeSchema `json:"brand,omitempty"`
@@ -82,6 +88,8 @@ func withProposalField(base, key, raw string) string {
 		schema.Properties.Scene = &scene
 	case "sceneReview":
 		schema.Properties.SceneReview = &scene
+	case "expansion":
+		schema.Properties.Expansion = &scene
 	case "gallery":
 		schema.Properties.Gallery = &scene
 	default:
@@ -127,6 +135,12 @@ var galleryProposalSchema = sync.OnceValue(func() string {
 	schema.Properties.SceneReview = &intakeSchema{Ref: "#/$defs/shot"}
 	data, _ := json.Marshal(schema)
 	return string(data)
+})
+
+func ExpansionProposalSchema() string { return expansionProposalSchema() }
+
+var expansionProposalSchema = sync.OnceValue(func() string {
+	return withProposalField(GalleryProposalSchema(), "expansion", `{"anyOf":[{"type":"object","properties":{"total":{"type":"integer"},"style":{"type":"string"},"styleText":{"type":"string"},"text":{"type":"string"},"frames":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"purpose":{"type":"string","enum":["usage_scene","structure","product_overview","key_benefits","detail_closeup"]},"value":{"type":"string"}},"required":["id","purpose","value"],"additionalProperties":false}}},"required":["total","style","styleText","text","frames"],"additionalProperties":false},{"type":"null"}]}`)
 })
 
 func GalleryProposalFormat() string { return IntakeResponseFormat(GalleryProposalSchema()) }
