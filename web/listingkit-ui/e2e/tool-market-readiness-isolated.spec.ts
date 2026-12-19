@@ -8,6 +8,10 @@ const tool={
  status:"AVAILABLE",reason:"",activation:null,localCapture:true,onlineCapture:false,download:false,
 };
 const permissions=["workbench.tools.read","workbench.tools.manage","workbench.tools.customize"];
+test.skip(process.env.TOOL_MARKET_UI_FIXTURE !== "1" ||
+  process.env.AUTH_SECRET !== "tool-market-ui-synthetic-fixture-only",
+  "requires the isolated tool market with a synthetic session");
+
 test("shows actual local, download and online statuses without calling acquisition",async({page,context,baseURL},info)=>{
  const origin=baseURL!;
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://tool-market-ui.invalid","tool-market-ui-fixture"])).digest("hex").slice(0,32)+".session-token";

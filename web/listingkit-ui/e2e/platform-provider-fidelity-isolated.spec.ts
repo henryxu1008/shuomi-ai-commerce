@@ -2,13 +2,18 @@ import {createHash} from "node:crypto";
 import {encode} from "@auth/core/jwt";
 import {expect,test} from "@playwright/test";
 const path="/workbench/account/organization/platform-models",mini="gpt-5.4-mini-2026-03-17",org="fixture-maintainer";
+test.skip(process.env.PLATFORM_MODELS_BROWSER_FIXTURE !== "1" ||
+  process.env.PLATFORM_PROVIDER_FIDELITY_EVIDENCE !== "1" ||
+  process.env.AUTH_SECRET !== "registered-platform-models-synthetic-fixture",
+  "requires the isolated provider accounts and disposable PostgreSQL");
+
 test("platform provider model: durable saved preferences, exact account and registration, safe unavailable actions",async({page,context,baseURL},info)=>{
  const origin=baseURL!,a=process.env.PROVIDER_FIXTURE_A!,b=process.env.PROVIDER_FIXTURE_B!;
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://registered-platform-models.invalid","registered-platform-models-fixture"])).digest("hex").slice(0,32)+".session-token";
  const jwt=await encode({secret:"registered-platform-models-synthetic-fixture",salt,maxAge:600,token:{accessToken:"actor",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:org,userId:"actor",userType:"zitadel",roles:[]}}});
  await context.addCookies([{name:salt,value:jwt,url:origin,httpOnly:true,sameSite:"Lax"},{name:"shuomi_effective_organization",value:org,url:origin,sameSite:"Lax"}]);
  await page.addInitScript(()=>localStorage.setItem("listingkit-theme","light"));
- const writes:string[]=[],receipts:string[]=[],external:string[]=[],other:string[]=[],probeReads:string[]=[];let drop=false,readOnlyList=false;
+ const writes:string[]=[],receipts:string[]=[],external:string[]=[],other:string[]=[],probeReads:string[]=[],prechecks:URL[]=[];let drop=false,readOnlyList=false;
  await page.route("**/*",async route=>{const req=route.request(),u=new URL(req.url());
   if(u.origin!==origin){external.push(u.host);return route.abort()}
   if(u.pathname==="/api/workbench/context")return route.fulfill({json:{user:{id:"actor"},homeOrganizationId:org,effectiveOrganizationId:org,effectiveMemberId:"fixture-member",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchChatTurnsReady:false,aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:org,name:"隔离平台",roles:["platform_admin"],permissions:["listingkit.platform_admin","listingkit.admin.write"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":false}}]}});
@@ -17,6 +22,7 @@ test("platform provider model: durable saved preferences, exact account and regi
    return route.fulfill({response,json:{...await response.json(),canWrite:false}});
   }
   if(u.pathname.includes("/model-settings-draft/receipts/"))receipts.push(u.pathname.split("/").at(-1)!);
+  if(req.method()==="GET"&&u.pathname.endsWith("/openai-responses-precheck"))prechecks.push(u);
   if(req.method()==="GET"&&u.pathname.endsWith("/openai-text-probe"))probeReads.push(u.pathname+"?"+u.searchParams.get("model"));
   if(req.method()==="POST"&&u.pathname.startsWith("/api/")){
    if(u.pathname.endsWith("/model-settings-draft/save")){
@@ -36,7 +42,9 @@ test("platform provider model: durable saved preferences, exact account and regi
  await page.getByRole("button",{name:/^查看 OpenAI 官方/}).click();
  await expect(page).toHaveURL(origin+fixture(a));await expect(auto).toBeEnabled();await expect(save).toBeDisabled();await expect(region.getByText("未保存草稿，当前显示自动")).toBeVisible();
  await expect(page.getByRole("heading",{name:mini})).toBeVisible();await expect(page.getByRole("heading",{name:"图片服务"})).toHaveCount(0);
- await expect(page.getByRole("button",{name:"测试模型",exact:true})).toBeEnabled();
+ const miniTest=page.getByRole("button",{name:"测试模型",exact:true});
+ await expect(miniTest).toBeDisabled();
+ await expect(miniTest).toHaveAccessibleDescription("请先关联该型号的参考价。");
  await expect(page.getByRole("button",{name:"获取模型列表"})).toBeEnabled();
  await capture("implementation-provider-1440.png");
  await page.setViewportSize({width:390,height:844});
@@ -70,13 +78,21 @@ test("platform provider model: durable saved preferences, exact account and regi
  await expect(diagnostics.getByRole("heading",{name:"Responses 文本核验"})).toBeVisible();
  await expect(diagnostics.getByText(/缺少有效的测试授权或服务商费率，不能发起新测试/)).toBeVisible();
  const order=await diagnostics.locator("p").allTextContents();
- expect(order.findIndex(line=>line.includes("暂不能测试"))).toBeLessThan(order.findIndex(line=>line.includes("只核对型号登记")));
+ const unavailable=order.findIndex(line=>line.includes("暂不能测试"));
+ expect(unavailable).toBeGreaterThanOrEqual(0);
+ expect(order.findIndex(line=>line.includes("查看登记、接口与测试条件，不请求服务商。"))).toBeGreaterThan(unavailable);
  await expect(diagnostics.getByText("此型号尚未关联参考价；参考价不等于测试授权。")).toBeVisible();
 
  await expect(diagnostics.getByRole("button",{name:"测试能否使用"})).toHaveCount(0);
  expect(other.filter(url=>url.endsWith("/configuration-check"))).toHaveLength(1);
+ expect(prechecks).toHaveLength(0);
  await diagnostics.getByRole("button",{name:"检查本地配置"}).click();
- await expect(diagnostics.getByText(/未调用模型，未验证密钥可用性/)).toBeVisible();
+ await expect(diagnostics.getByText("型号：已正式登记。",{exact:true})).toBeVisible();
+ await expect(diagnostics.getByText("本次只查本地记录，未请求服务商、未验证密钥，也没有收费。")).toBeVisible();
+ expect(prechecks).toHaveLength(1);
+ expect(prechecks[0].pathname).toBe("/api/model-route-pricing/platform-channels/"+a+"/openai-responses-precheck");
+ expect(prechecks[0].searchParams.get("model")).toBe("gpt-6.2-sol");
+ for(const key of ["registrationRevision","credentialRevision","modelVersion"])expect(prechecks[0].searchParams.get(key)).toBeTruthy();
  await capture("selected-model-local-check-390.png");
  await page.setViewportSize({width:1440,height:900});
  await centered();await capture("selected-model-local-check-1440.png");
@@ -95,6 +111,6 @@ test("platform provider model: durable saved preferences, exact account and regi
  const authorizedReads=probeReads.length;
  readOnlyList=true;await page.reload();await model("gpt-6.2-sol").click();
  await expect(trigger).toHaveAccessibleDescription("当前账号没有查看测试状态的权限。");
- expect(probeReads).toHaveLength(authorizedReads);
- expect(writes).toHaveLength(2);expect(new Set(writes).size).toBe(2);expect(other).toEqual(["/api/model-route-pricing/platform-channels/"+a+"/configuration-check","/api/model-route-pricing/platform-channels/"+a+"/model-directory","/api/model-route-pricing/platform-channels/"+a+"/publish","/api/model-route-pricing/platform-channels/"+a+"/configuration-check"]);expect(external).toEqual([]);
+ expect(probeReads).toHaveLength(authorizedReads);expect(prechecks).toHaveLength(1);
+ expect(writes).toHaveLength(2);expect(new Set(writes).size).toBe(2);expect(other).toEqual(["/api/model-route-pricing/platform-channels/"+a+"/configuration-check","/api/model-route-pricing/platform-channels/"+a+"/model-directory","/api/model-route-pricing/platform-channels/"+a+"/publish"]);expect(external).toEqual([]);
 });

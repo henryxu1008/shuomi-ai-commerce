@@ -77,7 +77,7 @@ func TestProviderCapabilityWorkbenchEdge(t *testing.T) {
 	backend := httptest.NewServer(g)
 	defer backend.Close()
 	runModelSettingsBrowserFixture(t, backend.URL, "platform-provider-fidelity.fixture.config.ts", "PLATFORM_MODELS", "PROVIDER_FIXTURE_A="+a, "PROVIDER_FIXTURE_B="+b)
-	require.EqualValues(t, 2, directory.checked.Load(), "explicit local configuration check only")
+	require.EqualValues(t, 1, directory.checked.Load(), "only the toolbar checks the account; the selected model uses the read-only Responses precheck")
 	require.EqualValues(t, 1, directory.calls.Load(), "directory never runs until requested")
 	for id, digest := range map[string]string{a: aDigest, b: bDigest} {
 		row, e := f.platform.Reader.Current(ctx, d.PlatformChannelScope(id))

@@ -3,6 +3,11 @@ import {encode} from "@auth/core/jwt";
 import {expect,test} from "@playwright/test";
 
 const path="/workbench/account/organization/platform-models",org="fixture-maintainer";
+test.skip(process.env.PLATFORM_MODELS_BROWSER_FIXTURE !== "1" ||
+  process.env.PLATFORM_PROVIDER_FIDELITY_EVIDENCE !== "1" ||
+  process.env.AUTH_SECRET !== "registered-platform-models-synthetic-fixture",
+  "requires the isolated provider accounts and disposable PostgreSQL");
+
 test("platform account list and add catalog preserve interaction at desktop and mobile widths",async({page,context,baseURL},info)=>{
  const origin=baseURL!,a=process.env.PROVIDER_FIXTURE_A!,b=process.env.PROVIDER_FIXTURE_B!;
  const baseline=process.env.PLATFORM_PROVIDER_SURFACES_BASELINE==="1";

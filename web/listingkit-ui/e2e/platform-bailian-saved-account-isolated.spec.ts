@@ -3,6 +3,11 @@ import {encode} from "@auth/core/jwt";
 import {expect,test} from "@playwright/test";
 
 const secret="registered-platform-models-synthetic-fixture";
+test.skip(process.env.PLATFORM_MODELS_BROWSER_FIXTURE !== "1" ||
+  process.env.PLATFORM_MODELS_FIXTURE_BAILIAN_SETUP !== "1" ||
+  process.env.AUTH_SECRET !== "registered-platform-models-synthetic-fixture",
+  "requires the isolated Bailian registration and disposable PostgreSQL");
+
 test("a saved Bailian account is visible without opening the account dropdown or claiming that a model works",async({page,context,baseURL},info)=>{
  const origin=baseURL!,org="setup-browser-org",user="setup-browser-admin",member="setup-browser-member";
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://registered-platform-models.invalid","registered-platform-models-fixture"])).digest("hex").slice(0,32)+".session-token";
@@ -43,12 +48,13 @@ test("a saved Bailian account is visible without opening the account dropdown or
  const save=page.waitForResponse(r=>r.url().endsWith("/platform-channels/create")&&r.request().method()==="POST");
  await page.getByRole("button",{name:"保存并查看渠道"}).click();
  expect((await save).status()).toBe(200);
- const heading=page.getByRole("heading",{level:1,name:"阿里云百炼",exact:true});
+ const heading=page.getByRole("heading",{level:2,name:"阿里云百炼",exact:true});
  await expect(heading).toBeVisible();
+ await expect(page).toHaveURL(url=>url.searchParams.get("providerStep")==="detail"&&
+  /^uc-[0-9a-f-]+$/.test(url.searchParams.get("providerChannel")??""));
  const exact=page.url();
- expect(exact).toMatch(/providerStep=detail&providerChannel=uc-/);
  await expect(page.getByText("尚未添加型号。",{exact:true})).toBeVisible();
- await expect(page.getByText(/百炼账号已保存。可手填型号草稿/)).toBeVisible();
+ await expect(page.getByText("尚未向企业开放",{exact:true})).toBeVisible();
  await expect(page.getByRole("button",{name:"添加型号",exact:true})).toBeVisible();
  await expect(page.getByRole("button",{name:"测试普通聊天",exact:true})).toHaveCount(0);
  await page.reload();
@@ -71,7 +77,7 @@ test("a saved Bailian account is visible without opening the account dropdown or
  await add.click();
  const dialog=page.getByRole("dialog",{name:"添加百炼型号"});
  await expect(dialog.getByText(/此账号暂不支持自动加载目录/)).toBeVisible();
- await expect(dialog.getByRole("button",{name:"从提供方加载"})).toHaveCount(0);
+ await expect(dialog.getByRole("button",{name:"从百炼加载"})).toHaveCount(0);
  const name="fixture-bailian-reviewed-name";
  await dialog.getByLabel("准确型号").fill(name);
  const accepted=page.waitForResponse(r=>r.url().endsWith("/publish")&&r.request().method()==="POST");
@@ -86,7 +92,9 @@ test("a saved Bailian account is visible without opening the account dropdown or
  await page.reload();
  await expect(heading).toBeVisible();
  await expect(model).toBeVisible();
- await expect(model).toContainText("已登记，未测试");await expect(page.getByText("此型号尚未开放测试",{exact:true})).toBeVisible();
+ await expect(model).toContainText("已登记，未测试");
+ await expect(page.getByText("此型号只有登记草稿，暂不能调用测试。",{exact:true})).toBeVisible();
+ await expect(page.getByText("只登记在当前百炼账号；未调用提供方，未向企业开放。",{exact:true})).toBeVisible();
  await expect(page.getByRole("button",{name:"价格与企业开放"})).toHaveCount(0);
  await expect(page.getByRole("button",{name:"测试普通聊天"})).toHaveCount(0);
  await page.screenshot({path:info.outputPath("bailian-draft-on-existing-account.png"),animations:"disabled"});

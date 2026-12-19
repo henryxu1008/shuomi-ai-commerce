@@ -2,6 +2,11 @@ import {createHash} from "node:crypto";
 import {encode} from "@auth/core/jwt";
 import {expect,test} from "@playwright/test";
 
+test.skip(process.env.PLATFORM_MODELS_BROWSER_FIXTURE !== "1" ||
+  process.env.PLATFORM_MODELS_FIXTURE_BAILIAN_DIRECTORY !== "1" ||
+  process.env.AUTH_SECRET !== "registered-platform-models-synthetic-fixture",
+  "requires the isolated Bailian catalog and disposable PostgreSQL");
+
 test("read the saved Bailian workspace catalog, paginate, and explicitly save an untested draft",async({page,context,baseURL},info)=>{
  const origin=baseURL!,org="bailian-dir-fixture-org",user="bailian-dir-fixture-admin",member="bailian-dir-fixture-member";
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://registered-platform-models.invalid","registered-platform-models-fixture"])).digest("hex").slice(0,32)+".session-token";
