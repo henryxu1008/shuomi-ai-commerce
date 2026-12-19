@@ -150,6 +150,9 @@ func (s *PlatformChannels) registerBailianChatDraft(ctx context.Context, actor, 
 		if len(out.Models) >= d.PlatformBailianChatDraftLimit || slices.ContainsFunc(out.Models, func(m d.PlatformBailianChatDraft) bool { return m.Model == model }) {
 			return d.Payload{}, d.ErrConflict
 		}
+		if s.DirectorySelection == nil || !s.DirectorySelection(reg.Template, connection, meta.Revision, model) {
+			return d.Payload{}, d.ErrNeedsConfiguration
+		}
 		out.Models = append(out.Models, d.PlatformBailianChatDraft{Model: model, Version: revision, CredentialRevision: meta.Revision})
 		if !out.Valid(connection, revision) {
 			return d.Payload{}, d.ErrUnavailable

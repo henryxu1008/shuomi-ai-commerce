@@ -53,6 +53,10 @@ Key 仅输入、不回显或导出，不进入浏览器持久存储。提交后�
 
 调用固定为 [OpenAI 列出模型](https://developers.openai.com/api/reference/resources/models/methods/list) 的一次 HTTPS GET，不跟随重定向、不重试、不翻页、不保存结果。仅显示账号本页返回且与 [公开证据清单](../../../internal/integration/aicapability/routeconfig/openai_public_models.txt) 完全一致的 OpenAI 公开型号；型号的所属组织不是公开标志，不参与筛选、也不会传到前台；名单之外的名称不会显示，未列出也不代表账号不可用。清单于 2026-12-16 核对：每行首项为 [官方型号资料](https://developers.openai.com/api/docs/models/all) 所列页面的准确名称，同行其余项是该页面明确列出的版本。新增型号需核对官方原页并同步前端清单，不按前缀推断。服务类型单独按准确型号匹配，有公开资料但未归类的显示「类型未确认」。这不是模型调用测试。验收时使用隔离替身，勿用真实密钥做回归测试。
 
+### 企业自有兼容账号的只读目录
+
+在已获准使用自有普通聊天的指定企业，`aiWorkbench.registeredPlainChatEnabled` 和 `aiWorkbench.allowManualChatCompletions` 必须都已启用。仅在核实该网关及项目的只读目录、数据处理范围和无推理费用条件后，才可于 `aiWorkbench.compatibleModelDirectory` 指定已保存兼容账号的 `connectionId` 和当前数字版本 `revision`。未配置或换 Key 后不发送，服务端不接受页面临时提交的地址或密钥。由管理员主动获取，不会因保存账号、刷新或普通聊天而读取目录。详见[型号来源约束](../../architecture/domains/ai/model-connectivity-test.md#文字型号的登记来源)。
+
 ### 同一 OpenAI 官方账号登记文本型号
 
 平台维护者从「平台模型与服务 → 提供方模型」进入原账号。同一清单保留已设置的型号，可在此将现有官方 Responses 适配的 [GPT‑6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) 登记为草稿。提交不读取或调用 OpenAI，不更换原密钥。待核验的草稿不能关联价格、开放企业或给企业选用；目录看到的其他型号不自动加入。已选 GPT‑5.4 mini 的用途、报价、开放和实际模型保持原样。

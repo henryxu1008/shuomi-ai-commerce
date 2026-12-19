@@ -447,7 +447,8 @@ it("publishes and links a text price, then keeps the enterprise selection throug
  await user.click(await screen.findByRole("button",{name:"添加型号"}));
  await user.click(screen.getByRole("button",{name:"百炼试用"}));
  const addModel=screen.getByRole("dialog",{name:"添加文本型号"});
- await user.type(within(addModel).getByLabelText("准确型号"),"qwen4-max");
+ expect(within(addModel).queryByRole("textbox")).toBeNull();
+ expect(within(addModel).getByText("型号 qwen4-max")).toBeVisible();
  await user.click(within(addModel).getByRole("button",{name:"添加型号"}));
  expect(submitted).toHaveBeenNthCalledWith(1,expect.objectContaining({expectedRevision:"NONE",
   textModel:{model:"qwen4-max",priceId:"",organizations:[]}}));

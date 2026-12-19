@@ -35,7 +35,7 @@ test("save and switch an enterprise model, then send ordinary Chat on the chosen
  const connect=async (label:string,model:string)=>{
   const dialog=await openChoice();
   await dialog.getByLabel("服务账号",{exact:true}).selectOption({label});
-  await dialog.getByLabel("型号 ID",{exact:true}).fill(model);
+  await dialog.getByLabel("型号 ID",{exact:true}).selectOption(model);
   await dialog.getByText("高级：旧接口",{exact:true}).click();
   await dialog.getByLabel("使用旧接口 Chat Completions",{exact:true}).check();
   const request=page.waitForResponse(r=>r.url().endsWith("/api/model-route-pricing/enterprise/registered-chat/select")&&r.request().method()==="POST");

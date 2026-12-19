@@ -64,6 +64,9 @@ func TestOpenAIPlatformTextSelfVerificationSignedHTTP(t *testing.T) {
 	models := []string{"fixture-probe-output-A", "fixture-probe-missing-usage", "fixture-probe-other-account"}
 	conns := []credential.ManagedConnection{first, first, second}
 	lifecycle := os.Getenv("RUN_PLATFORM_ACCOUNT_LIFECYCLE_BROWSER") == "1"
+	if lifecycle {
+		models[0] = "gpt-4.1-2025-04-14"
+	}
 	if !lifecycle && os.Getenv("RUN_PLATFORM_OPENAI_PROBE_BROWSER") != "1" &&
 		os.Getenv("RUN_PLATFORM_PLAIN_CHAT_VERIFY_BROWSER") != "1" && os.Getenv("RUN_PLATFORM_BAILIAN_PLAIN_CHAT_VERIFY_BROWSER") != "1" {
 		models = append(models, models[0], models[1])

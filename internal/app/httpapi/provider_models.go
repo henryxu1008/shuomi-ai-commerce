@@ -132,6 +132,14 @@ func (m modelRoutePricingModule) serveProviderOperation(c *gin.Context, platform
 	if platform {
 		owner = credential.PlatformOwner
 	}
+	var finish func(string, []string)
+	if list {
+		kind := enterpriseOpenAI
+		if platform {
+			kind = platformOpenAI
+		}
+		finish = m.choices.begin(id, kind, connection, body.ExpectedRevision, 1)
+	}
 	result, err := q.InspectProvider(ctx, id.EffectiveOrganizationID, owner, connection, body.ExpectedRevision, list, m.liveMember(c, id, allowed))
 	if errors.Is(err, qualified.ErrModelQueryForbidden) {
 		modelRouteFailure(c, errModelRouteForbidden)
@@ -140,6 +148,9 @@ func (m modelRoutePricingModule) serveProviderOperation(c *gin.Context, platform
 	if err != nil {
 		credentialHTTPFailure(c, err)
 		return
+	}
+	if finish != nil {
+		finish(result.Status, result.Models)
 	}
 	c.JSON(200, gin.H{"organizationId": id.EffectiveOrganizationID, "actorId": id.UserID, "memberId": id.EffectiveMemberID, "connectionId": connection, "expectedRevision": strconv.FormatInt(body.ExpectedRevision, 10), "result": result})
 }

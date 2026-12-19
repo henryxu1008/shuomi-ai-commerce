@@ -132,6 +132,9 @@ func newResponsesFixtureFor(t *testing.T, org string, budgets map[aicapability.O
 	shared := &qualified.SharedCatalog{Catalog: catalog, Credentials: repo, Prices: prices,
 		Managed: &qualified.ManagedDefinitions{Catalog: catalog, Bindings: repo, Registrations: channels, Metadata: channels}}
 	platform := &qualified.PlatformChannels{Reader: repo, Writer: repo, Catalog: shared, Management: management, GRSaiResponsesRegistration: true, OpenAIResponsesRegistration: true}
+	// Direct writer tests seed synthetic directory choices. The HTTP
+	// module always supplies its own requester-bound check.
+	platform.DirectorySelection = func(_, _ string, _ int64, model string) bool { return model != "" }
 	shared.Platform = platform
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
 

@@ -821,3 +821,22 @@ it("proxies the read-only Responses precheck without accepting a forged proof, w
  expect(opts.body).toBeUndefined();
  expect(new Headers(opts.headers).get("X-Expected-Member-ID")).toBe("member");
 });
+
+it("keeps compatible directory replies separate from official IDs, accounts and credentials",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/managed-channels/"+connectionId+"/compatible-model-directory";
+ const input={expectedMemberId:"member",expectedRevision:"3"};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=(target=path,extra={},headers={})=>proxyModelRoutePricing(request({...input,...extra},headers,target),"token","maintainer");
+ expect((await read(path,{baseUrl:"https://example.org/v1"})).ok).toBe(false);
+ expect((await read(path,{},{purpose:"prefetch"})).status).toBe(403);
+ expect((await read(path.replace("managed-channels","platform-channels"))).ok).toBe(false);
+ expect(fetch).not.toHaveBeenCalled();
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:"member",connectionId,expectedRevision:"3",
+  result:{status:"listed",models:["vendor/Text"],checkedAt:new Date().toISOString()}};
+ for(const bad of [{...reply,memberId:"old"},{...reply,expectedRevision:"1"},{...reply,result:{...reply.result,status:"empty"}},
+  {...reply,result:{...reply.result,models:["<unsafe>"]}},{...reply,result:{...reply.result,status:"partial"}}]){
+  fetch.mockResolvedValueOnce(Response.json(bad));expect((await read()).ok).toBe(false);
+ }
+ fetch.mockResolvedValueOnce(Response.json(reply));expect((await read(path.replace("compatible-model-directory","model-directory"))).ok).toBe(false);
+ fetch.mockResolvedValueOnce(Response.json(reply));expect(await (await read()).json()).toEqual(reply);
+});

@@ -50,6 +50,7 @@ func WithModelRoutePricing(deps ModelRoutePricingDependencies) CurrentApplicatio
 }
 
 type modelRoutePricingModule struct {
+	choices              *directoryChoices
 	services             ModelRoutePricingDependencies
 	authorizer           *authz.ListingKitAuthorizer
 	organizationResolver organizationIdentityResolver
@@ -64,6 +65,9 @@ func (m modelRoutePricingModule) Register(r *kernelmodule.Registry) error {
 	return nil
 }
 func (m modelRoutePricingModule) routes() []httproute.Descriptor {
+	if m.choices == nil {
+		m.choices = newDirectoryChoices()
+	}
 	specs := []struct{ method, path, op string }{{"GET", "", "capabilities"}}
 	specs = append(specs, struct{ method, path, op string }{"GET", "/platform-prices/automatic-fx", "fx-status"}, struct{ method, path, op string }{"POST", "/platform-prices/automatic-fx/prepare", "fx-prepare"}, struct{ method, path, op string }{"POST", "/platform-prices/automatic-fx/start", "fx-start"}, struct{ method, path, op string }{"POST", "/platform-prices/automatic-fx/stop", "fx-stop"})
 	for _, family := range []string{"enterprise", "platform-prices"} {
@@ -87,6 +91,7 @@ func (m modelRoutePricingModule) routes() []httproute.Descriptor {
 	}
 	out = append(append(append(append(out, m.credentialRoutes()...), m.modelQueryRoute()), m.managedChannelRoutes()...), m.selectionRoutes()...)
 	out = append(out, m.providerOperationRoutes()...)
+	out = append(out, m.compatibleDirectoryRoute())
 	out = append(out, m.bailianDirectoryRoute())
 	out = append(out, m.enterpriseBailianDirectoryRoute())
 	return append(out, m.searchSettingsRoutes()...)

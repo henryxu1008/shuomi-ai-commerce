@@ -8,7 +8,7 @@ import {publicSearchEndpoint} from "../contracts/web-search";
 import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,matchesStoreRouteChoiceApprovalReceipt,
  publishStoreRouteChoiceApproval,selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,
  storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,acquisitionTitleApprovalReceipt,
- matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval,matchesRegisteredChatSelection,registeredChatReceipt,officialOpenAIModelDraftProfile,platformModelDraftReceipt,platformPublishReceipt,matchesPlatformRegisteredTextSettings,bailianPlainChatDraftProfile,platformBailianChatDraftReceipt,platformBailianDirectoryInput,platformBailianDirectoryReply,platformAccountNameInput,platformAccountNameReceipt,matchesPlatformAccountName} from "../contracts/platform-model-channels";
+ compatibleDirectoryReply,matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval,matchesRegisteredChatSelection,registeredChatReceipt,officialOpenAIModelDraftProfile,platformModelDraftReceipt,platformPublishReceipt,matchesPlatformRegisteredTextSettings,bailianPlainChatDraftProfile,platformBailianChatDraftReceipt,platformBailianDirectoryInput,platformBailianDirectoryReply,platformAccountNameInput,platformAccountNameReceipt,matchesPlatformAccountName} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {directoryConnectionID,providerInput,providerResult,isCredentialSetupTemplate,matchesPresetCreateResult,credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -25,7 +25,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  if(!token||!userId)return routeFailure(401,"AUTHENTICATION_REQUIRED");
  if(request.headers.get("X-Expected-User-ID")!==userId)return routeFailure(409,"IDENTITY_CONTEXT_CHANGED");
  const url=new URL(request.url),path=url.pathname.slice("/api/model-route-pricing".length),parts=path.slice(1).split("/"),family=parts[0],op=parts[1]??"current",credentials=family==="connections",write=request.method==="POST",publish=write&&(credentials?parts[2]==="commands":op==="publish"),platform=family==="platform-prices";
- const provider=write&&["managed-channels","platform-channels"].includes(family)&&parts.length===3&&directoryConnectionID.safeParse(op).success&&["configuration-check","model-directory"].includes(parts[2]);
+ const compatibleDirectory=write&&family==="managed-channels"&&parts.length===3&&directoryConnectionID.safeParse(op).success&&parts[2]==="compatible-model-directory";
+ const provider=compatibleDirectory||write&&["managed-channels","platform-channels"].includes(family)&&parts.length===3&&directoryConnectionID.safeParse(op).success&&["configuration-check","model-directory"].includes(parts[2]);
  const platformBailianDirectory=write&&family==="platform-channels"&&parts.length===3&&directoryConnectionID.safeParse(op).success&&parts[2]==="bailian-model-directory";
  const enterpriseBailianDirectory=write&&family==="managed-channels"&&parts.length===3&&parts[2]==="bailian-model-directory"&&enterpriseBailianConnection.safeParse(op).success;
  const bailianDirectory=platformBailianDirectory||enterpriseBailianDirectory;
@@ -61,7 +62,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  else if(responsesPrecheck)output=openAIResponsesPrecheckReply;
  else if(settingsDraft)output=modelSettingsReply;
  else if(openAIProbe)output=platformOpenAIProbeReply;
- else if(provider)output=providerResult;
+ else if(provider)output=compatibleDirectory?compatibleDirectoryReply:providerResult;
  else if(bailianDirectory)output=enterpriseBailianDirectory?enterpriseBailianDirectoryReply:platformBailianDirectoryReply;
  else if(publicSearch)output=publicSearch.output;
  else if(flow)output=flow.nativeOutput??flow.output;
@@ -171,7 +172,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    return Response.json(reply,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
   }
   if(provider){
-   const sent=providerInput.parse(JSON.parse(body!)),reply=providerResult.parse(parsed);
+   const sent=providerInput.parse(JSON.parse(body!)),reply=(compatibleDirectory?compatibleDirectoryReply:providerResult).parse(parsed);
    if(reply.organizationId!==org||reply.actorId!==userId||reply.memberId!==sent.expectedMemberId||reply.expectedRevision!==sent.expectedRevision||reply.connectionId!==op||
     parts[2]==="configuration-check"&&!["configured","metadata-only","mismatch","disabled","missing-key"].includes(reply.result.status)||
     parts[2]==="model-directory"&&["configured","metadata-only"].includes(reply.result.status)||

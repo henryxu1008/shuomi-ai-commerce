@@ -64,6 +64,7 @@ func runPlatformAccountLifecycle(t *testing.T, f responsesFixture, module modelR
 	}
 	var resolved, probed atomic.Bool
 	assertPlainDenied("org-a", resolver)
+	module.services.ModelQuery = &platformBrowserDirectory{owner: viewer.EffectiveOrganizationID, connection: first.ConnectionID, revision: first.Revision, name: model}
 	handlers := map[string]http.Handler{}
 	register := func(actor authidentity.AuthenticatedIdentity, token string) {
 		isolated := module

@@ -31,7 +31,9 @@ import {currentRegisteredChat,matchesRegisteredChatSelection,registeredChatProfi
  storeRouteChoiceApprovalPath,currentStoreRouteChoiceApproval,purposeApprovalConfirmation,storeRouteChoiceApprovalReceipt,
  matchesStoreRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,currentAcquisitionTitleApproval,acquisitionTitleApprovalReceipt,
  matchesAcquisitionTitleApprovalReceipt,platformRegisteredTextSettingsIntent,matchesPlatformRegisteredTextSettings} from "@/lib/contracts/platform-model-channels";
-import {openAIQueryModel,isPresetRegistrationTemplate,isPlatformTextSetupTemplate,canonicalSetupBase,presetRegistrationIntent,matchesPresetCreateResult,type PresetRegistrationIntent} from "@/lib/contracts/channel-credentials";
+import {officialOpenAIModelServices} from "@/lib/contracts/official-openai-services";
+import {compatibleDirectoryReply} from "@/lib/contracts/platform-model-channels";
+import {providerResult,openAIQueryModel,isPresetRegistrationTemplate,isPlatformTextSetupTemplate,canonicalSetupBase,presetRegistrationIntent,matchesPresetCreateResult,type PresetRegistrationIntent} from "@/lib/contracts/channel-credentials";
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
@@ -438,6 +440,21 @@ function registeredChatModelLabel(model:string){
 function useRegisteredChatView(scope:ModelRouteScope,enabled=true,refetchOnMount=true){
  return useQuery({queryKey:["model-services",scope,"registered-chat"],queryFn:({signal})=>readWorkspace(scope,registeredChatPath,currentRegisteredChat,{signal}),enabled,refetchOnMount,retry:false,gcTime:0});
 }
+type ChatCatalog=z.infer<typeof providerResult>["result"];
+function directoryNotice(status:ChatCatalog["status"]|"forbidden",compatible:boolean){
+ switch(status){
+  case "empty":return compatible?"账号返回的型号列表为空，可以手填准确型号。":"账号没有可显示的型号，请核对目录权限。";
+  case "unsupported":return compatible?"此兼容服务不提供型号列表，可以手填准确型号。":"此账号未启用型号目录，请联系管理员核对。";
+  case "partial":return "仅显示提供方返回的部分型号。";
+  case "listed":return "";
+  case "denied":return "服务商拒绝读取型号，请检查密钥和目录权限。";
+  case "forbidden":return "此账号暂未获准读取服务目录，请联系管理员核对权限。";
+  case "throttled":return "请求过于频繁，请稍后重新获取。";
+  case "timeout":return "读取型号超时，请稍后重试。";
+  case "unconfirmed":return "服务商返回的列表不完整或格式有误，请核对服务地址后重试。";
+  default:return "获取型号失败，请核对账号设置和网络后重试。";
+ }
+}
 export function EnterpriseRegisteredChat({scope,member,disabled=false,onSaved,inline=false,inPurpose=false,sharedEnabled=false}:{
  scope:ModelRouteScope;member:string;disabled?:boolean;onSaved:()=>Promise<unknown>;inline?:boolean;inPurpose?:boolean;sharedEnabled?:boolean;
 }){
@@ -467,15 +484,50 @@ export function EnterpriseRegisteredChat({scope,member,disabled=false,onSaved,in
  const savedLegacyReady=view?.models.some(row=>row.connectionId===connection&&row.model===model.trim()&&
   (row.protocol==="chat-completions"&&row.ready||row.savedLegacyReady))??false;
  const legacyEligible=savedLegacyReady||!!chosen?.chatCompletionsModels?.includes(model.trim());
- const manualLegacy=!!chosen?.officialOpenAI&&!!chosen.manualLegacyWhenResponsesDisabled&&!savedResponsesUnavailable;
+ const hasDirectory=!!(chosen?.officialDirectory||chosen?.compatibleOpenAI);
+ const target=JSON.stringify([scope.userId,scope.organizationId,member,connection,chosen?.credentialRevision,view?.revision]);
+ const [catalog,setCatalog]=useState<{target:string;status:ChatCatalog["status"]|"forbidden"|"loading";models?:string[]}>();
+ const request=useRef<AbortController|null>(null);
+ useEffect(()=>()=>{request.current?.abort();request.current=null;},[target,openedRevision]);
+ const result=catalog?.target===target?catalog:undefined;
+ const manual=chosen?.compatibleOpenAI&&(result?.status==="empty"||result?.status==="unsupported");
+ const textOptions=result?.models?.filter(name=>{
+  const services=officialOpenAIModelServices(name);
+  return !services.length||services.includes("text");
+ });
+ const fromDirectory=chosen?.officialDirectory&&!savedResponsesUnavailable&&textOptions?.includes(model);
+ const officialModels=[...new Set([...(chosen?.responsesModels??[]),...(chosen?.chatCompletionsModels??[]),...(textOptions??[]),
+  ...(view?.models.filter(item=>item.connectionId===connection).map(item=>item.model)??[])])];
+ const compatibleEligible=chosen?.compatibleOpenAI&&(savedLegacyReady||manual||result?.models?.includes(model));
  const protocol=explicitProtocol??(responsesEligible?"responses":"chat-completions");
  const profile=chosen&&(chosen.officialOpenAI?
-  protocol==="responses"?responsesEligible:manualLegacy||explicitProtocol==="chat-completions"&&legacyEligible
-  :protocol==="chat-completions")?registeredChatProfile.safeParse({connectionId:chosen.connectionId,model:model.trim(),protocol}):undefined;
+  protocol==="responses"?responsesEligible:fromDirectory||explicitProtocol==="chat-completions"&&legacyEligible
+  :compatibleEligible&&protocol==="chat-completions")?registeredChatProfile.safeParse({connectionId:chosen.connectionId,model:model.trim(),protocol}):undefined;
  const changed=inline&&openedRevision!==undefined&&(view?.revision!==openedRevision||
   credentialAtChoice!==undefined&&chosen?.credentialRevision!==credentialAtChoice);
  const locked=disabled||command.blocked||query.isFetching||query.isError||!member||changed;
+ async function loadChatDirectory(){
+  if(locked||!chosen||!hasDirectory||request.current)return;
+  const controller=new AbortController();
+  request.current=controller;
+  setModel("");setExplicitProtocol(undefined);setCatalog({target,status:"loading"});
+  command.clearFeedback();
+  try{
+   const endpoint=chosen.compatibleOpenAI?"/compatible-model-directory":"/model-directory";
+   const reply=await modelRouteRequest<z.infer<typeof providerResult>>(scope,"/managed-channels/"+connection+endpoint,chosen.compatibleOpenAI?compatibleDirectoryReply:providerResult,{
+    method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
+    body:JSON.stringify({expectedRevision:chosen.credentialRevision,expectedMemberId:member}),
+   });
+   if(controller.signal.aborted)return;
+   if(reply.organizationId!==scope.organizationId||reply.actorId!==scope.userId||reply.memberId!==member||
+    reply.connectionId!==connection||reply.expectedRevision!==chosen.credentialRevision)throw new Error();
+   setCatalog({target,...reply.result});
+  }catch(error){
+   if(!controller.signal.aborted)setCatalog({target,status:error instanceof ModelRouteError&&error.status===403?"forbidden":"unavailable"});
+  }finally{if(request.current===controller)request.current=null}
+ }
  function chooseChannel(id:string,name:string,nextProtocol?:typeof protocol){
+  request.current?.abort();request.current=null;setCatalog(undefined);
   setConnection(id);setModel(name);setExplicitProtocol(nextProtocol);
   setCredentialAtChoice(view?.channels.find(item=>item.connectionId===id)?.credentialRevision);
   command.clearFeedback();
@@ -502,7 +554,7 @@ export function EnterpriseRegisteredChat({scope,member,disabled=false,onSaved,in
    }}>
     {view.models.length>0&&<label className={styles.field}>已保存型号
      <select aria-label="已保存型号" disabled={locked} onChange={event=>chooseExisting(event.target.value)} value={useDefault?"default":view.models.findIndex(row=>row.connectionId===connection&&row.model===model&&row.protocol===protocol).toString()}>
-      <option value="-1">选择已有型号或填写新型号</option>
+      <option value="-1">选择已有型号或从列表添加</option>
       <option value="default">{plan?"恢复与任务规划共用":"使用原默认"}</option>
       {view.models.map((row,index)=><option value={index} key={row.connectionId+":"+row.model+":"+row.protocol}>{view.channels.find(item=>item.connectionId===row.connectionId)?.label??"原服务账号"} · {registeredChatModelLabel(row.model)}{row.protocol==="responses"?" · Responses":""}{row.ready?"":"（连接已变化）"}</option>)}
      </select></label>}
@@ -511,16 +563,30 @@ export function EnterpriseRegisteredChat({scope,member,disabled=false,onSaved,in
      <option value="">选择已保存的账号</option>
      {view.channels.map(row=><option key={row.connectionId} value={row.connectionId}>{row.label}</option>)}
     </select></label>
-    <label className={styles.field}>型号 ID<input aria-label="型号 ID" required maxLength={128} autoComplete="off" spellCheck={false} value={model} disabled={locked||!chosen} onChange={event=>{setModel(event.target.value);setExplicitProtocol(undefined)}}/></label>
-    {manualLegacy&&<p>接口：Chat Completions（原接口）</p>}
+    {hasDirectory&&<>
+     <Button type="button" variant="outline" disabled={locked||result?.status==="loading"} onClick={()=>void loadChatDirectory()}>
+      {result?.status==="loading"?"正在获取…":result?"重新获取":"获取模型列表"}
+     </Button>
+     {result&&result.status!=="loading"&&result.status!=="listed"&&<p role="status">{directoryNotice(result.status,!!chosen?.compatibleOpenAI)}</p>}
+     {manual&&<label className={styles.field}>型号 ID<input aria-label="型号 ID" required maxLength={128} autoComplete="off" spellCheck={false} value={model}
+      disabled={locked} onChange={event=>{setModel(event.target.value);setExplicitProtocol(undefined)}}/></label>}
+    </>}
+    {chosen?.officialDirectory&&result?.status==="listed"&&!textOptions?.length&&<p role="status">目录中没有可选的文字型号。</p>}
+    {fromDirectory&&<p>接口：Chat Completions。目录可见不代表已测试通过。</p>}
+    {chosen?.officialOpenAI&&!hasDirectory&&!officialModels.length&&<p role="status">此账号暂无已确认支持普通聊天的型号，请联系管理员核对型号和接口配置。</p>}
+    {(chosen?.officialOpenAI&&officialModels.length>0||chosen?.compatibleOpenAI&&result?.models)&&
+     <label className={styles.field}>型号<select aria-label="型号 ID" required disabled={locked} value={model}
+      onChange={event=>{setModel(event.target.value);setExplicitProtocol(undefined)}}>
+      <option value="">请选择型号</option>
+      {(chosen.officialOpenAI?officialModels:result?.models??[]).map(name=><option key={name} value={name}>{registeredChatModelLabel(name)}</option>)}
+     </select></label>}
     {responsesEligible&&<><p>接口：{protocol==="responses"?"Responses":"Chat Completions（旧接口）"}。型号有文字与流式能力记录，不代表此账号已实际连通。</p>
     {legacyEligible&&<details><summary>高级：旧接口</summary><label className={styles.field}><input type="checkbox" checked={protocol==="chat-completions"} disabled={locked}
      onChange={event=>setExplicitProtocol(event.target.checked?"chat-completions":"responses")}/>使用旧接口 Chat Completions</label></details>}</>}
-    {chosen?.officialOpenAI&&!manualLegacy&&model.trim()&&(!responsesEligible||savedResponsesUnavailable)&&explicitProtocol!=="chat-completions"&&
+    {chosen?.officialOpenAI&&!fromDirectory&&model.trim()&&(!responsesEligible||savedResponsesUnavailable)&&explicitProtocol!=="chat-completions"&&
      <p role="status">{savedLegacyReady?"Responses 当前不可用。可以手动切回已保存的旧接口。":"这个型号还没有文字与流式能力记录，不能选用 Responses。账号保存不代表型号可用。"}</p>}
-    {chosen?.officialOpenAI&&!manualLegacy&&(!responsesEligible||savedResponsesUnavailable)&&savedLegacyReady&&explicitProtocol!=="chat-completions"&&
+    {chosen?.officialOpenAI&&(!responsesEligible||savedResponsesUnavailable)&&savedLegacyReady&&explicitProtocol!=="chat-completions"&&
      <Button type="button" variant="outline" disabled={locked} onClick={()=>setExplicitProtocol("chat-completions")}>切回旧接口</Button>}
-    <p>输入提供方给出的精确型号 ID；如果有带日期的版本，优先用那个编号。不需要重新填密钥。</p>
     {chosen&&<p>{businessFeeLabel({source:"enterprise",billingMode:"usage_only"})}。</p>}</>}
     <div className={styles.actions}>
      {inline&&<Button type="button" variant="outline" disabled={command.busy} onClick={()=>setOpenedRevision(undefined)}>取消</Button>}
@@ -920,7 +986,9 @@ function textRegistrationRows(row:PlatformChannelRow){
  return row.registeredText?.models??row.publication?.textModels??[];
 }
 function canRegisterTextModels(row:PlatformChannelRow){
- return isResponsesChannel(row)||!!row.registeredText&&!row.registeredText.unavailable;
+ const template=row.connection.registration?.template;
+ return (template==="openai-responses-v1"||template==="bailian-responses-v1")&&!row.publication?.textModels?.some(item=>item.model===fixedProviderModel(template))||
+  !!row.registeredText&&!row.registeredText.unavailable;
 }
 
 function listedTextModels(row:PlatformChannelRow) {
@@ -1028,8 +1096,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const [closedDefault,setClosedDefault]=useState(false);
  const focusHeading=useRef(false);
  const modelList=useRef<HTMLDivElement>(null);
- const [textModelName,setTextModelName]=useState("");
- const [registrationValue,setRegistrationValue]=useState("");
+ const [registrationStart,setRegistrationStart]=useState<{model?:string;loadDirectory?:boolean}>({});
  const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number;model?:string;priceRevision?:string;
   draftOption?:{model:string;revision:string};registeredText?:true;bailianDraft?:true}>();
  const textTests=list.data?.textTestAvailable===true;
@@ -1174,6 +1241,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   return {name:item.model,state};
  }):[];
  const editingText=textModels.find(item=>item.model===opened?.model);
+ const textModelName=editingText?.model??"";
  const detailName=providerRoute&&editor==="organizations"?opened?.model:activeDetail?.model;
  const detailModel=detailName&&row?listedTextModels(row).find(item=>item.model===detailName):undefined;
  const overviewTextModels=textTests?accountDisplayTextModels:displayedTextModels;
@@ -1367,11 +1435,14 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    ...(registeredText||targetRow.bailianEnterpriseText?{expectedConnectionRevision}:{}),
   });
  }
- const duplicateText=editor==="text-model"&&!editingText&&textModels.some(item=>item.model===textModelName.trim());
+ const missingText=editor==="text-model"&&!!opened?.model&&!editingText;
  const textModelPrices=editor==="text-model"&&opened&&row?pricesFor(textPriceTarget(row,textModelName.trim()),opened.at):[];
  const organizationCount=new Set([...(row?.publication?.organizations??[]), ...textModels.flatMap(item=>item.organizations)]).size;
  function openTextModel(target:NonNullable<typeof row>,now:()=>number,name="",initial="") {
-  setTextModelName(name);setRegistrationValue(initial);
+  const grant=list.data?.providerOperations?.directoryTarget;
+  const hasDirectory=target.bailianChatDrafts?.directoryAvailable||
+   grant?.connectionId===target.connection.connectionId&&grant.revision===target.connection.revision;
+  setRegistrationStart({model:initial,loadDirectory:!name&&!initial&&hasDirectory});
   openEdit("text-model",target,now,name||undefined);
  }
  const channelPrices=editor==="publish"&&opened&&row?pricesFor(textPriceTarget(row,openAIQueryModel),opened.at,true):[];
@@ -1409,10 +1480,15 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   {missingEditorFX&&<p role="status">缺少有效汇率，请在「参考价格与汇率」中核对。</p>}
   <EnterpriseAccessFields {...access} organizations={organizations} checked={selectedAccess} setChecked={setSelectedAccess}/>
  </>;
- const cannotSubmit=blocked||drifted||duplicateText||!!invalidAddition||!list.data.canWrite||
+ const cannotSubmit=blocked||drifted||missingText||!!invalidAddition||!list.data.canWrite||
   editor==="organizations"&&!!accessProblem&&selectedAccess.size>0||
   editor==="rotate"&&preset&&!presetWritable||editor==="disable"&&!connection?.enabled||
   (editor==="organizations"||editor==="link-price")&&(!detailModel||!canManageAccess);
+ function priceAvailableAtSubmit(channel:PlatformChannelRow,model:string,priceID:string,opening:boolean,now:()=>number){
+  const at=now();
+  return !price.isError&&!accessProblem&&pricesFor(textPriceTarget(channel,model),at,!isResponsesModel(channel,model)&&!enterpriseBailian)
+   .some(item=>item.id===priceID&&(!opening||hasExchangeRate(item.currency,at)));
+ }
  const imageConfig=imageDefault.data?.result;
  const imageRevision=imageDefault.data?.revision;
  const {officialChannels:imageAccounts,imageChannels,imagePrices,pricesFor:pricesForImageChannel}=platformImageSettingsEntries(
@@ -1518,15 +1594,16 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const PlatformFrame=providerRoute||priceWorkspace?"section":Card;
  const canRegisterHere=!!row&&canRegisterTextModels(row);
  const canAddDraft=!!providerRoute&&!row?.registeredText&&!!row?.modelDraft?.availableModel;
- const canAddBailianDraft=!!providerRoute&&!!row?.bailianChatDrafts?.canRegister&&list.data.canWrite&&!!member&&!!connection?.enabled&&connection.keyPresent;
+ const canAddBailianDraft=!!providerRoute&&!!row?.bailianChatDrafts?.canRegister&&!!row.bailianChatDrafts.directoryAvailable&&list.data.canWrite&&!!member&&!!connection?.enabled&&connection.keyPresent;
  const canAddModel=canAddBailianDraft||textWrite&&!!connection?.keyPresent&&(canAddDraft||canRegisterHere&&textModels.length<32);
- const registrationHint=preset||canAddModel?undefined:row?.registeredText?.unavailable?
+ const registrationHint=row?.bailianChatDrafts?.canRegister&&!row.bailianChatDrafts.directoryAvailable?"当前账号尚未开放百炼目录，暂时无法添加型号。":
+  grsai?"当前渠道尚未开放型号目录，暂时无法添加型号。":preset||canAddModel?undefined:row?.registeredText?.unavailable?
   "暂时无法读取新增型号，已有型号不受影响。":!connection?.enabled?"此渠道已停用，暂不能添加型号。":
   !connection.keyPresent?"此渠道还没有保存服务密钥。":
   !textWrite?"当前账号没有添加型号的权限。":
   canRegisterHere?"此渠道已达到可登记的型号上限。":
   row?.modelDraft?.saved?undefined:"此渠道暂不支持添加其他文本型号。";
- const localRegistration=canRegisterHere||canAddDraft;
+ const localRegistration=officialAdditional||canAddDraft;
  const directoryTarget=list.data.providerOperations?.directoryTarget;
  const canLoadModels=!!row&&!!connection&&!!(
   canAddBailianDraft&&row.bailianChatDrafts?.directoryAvailable||
@@ -1534,7 +1611,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    connection.organizationId==="platform-model-channel-owner"&&connection.registration?.organizationId===connection.organizationId&&
    connection.registration?.connectionId===id&&connection.provider==="openai"&&connection.channel==="openai-direct"&&
    connection.baseUrl==="https://api.openai.com/v1"&&connection.region==="global"&&
-   (connection.registration?.template==="openai-mini-v1"||officialText)&&
+   connection.registration?.template==="openai-mini-v1"&&officialAdditional&&
    directoryTarget?.connectionId===id&&directoryTarget?.revision===connection.revision
  );
  // The pricing workspace opens the old Mini first; an extra model never links to that price.
@@ -1794,7 +1871,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     addHint={registrationHint} listHeading={providerModelsHeading} priceHref={providerPricingHref}
     directory={canAddBailianDraft&&row.bailianChatDrafts?.directoryAvailable?<Button type="button" disabled={blocked} onClick={()=>openTextModel(row,Date.now)}>获取模型列表</Button>:<ProviderTools compact platform mode="platform-toolbar" scope={scope} member={member} connection={connection}
      directoryInRegistration={row.bailianChatDrafts?.directoryAvailable} operations={list.data.providerOperations} registered={directoryEnrollment} disabled={blocked} localRegistration={localRegistration}
-     onChooseModel={canAddModel&&canRegisterHere?name=>openTextModel(row,Date.now,"",name):undefined}/>}
+     onChooseModel={canAddModel&&officialAdditional?name=>openTextModel(row,Date.now,"",name):undefined}/>}
     accountManagement={{canWrite:!!(list.data.canWrite&&member),
      nameEditor:list.data.platformAccountNameAvailable&&list.data.canWrite&&member&&connection.registration?{
       scope,member,registration:connection.registration,refresh:async()=>{const latest=await list.refetch();if(latest.error)throw latest.error},
@@ -1901,17 +1978,19 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   {editor==="text-model"&&!opened?.model&&row&&connection&&id?<AccountDialog title={opened?.bailianDraft?"添加百炼型号":opened?.draftOption?"添加 OpenAI 型号":"添加文本型号"} onClose={closeModelRegistration}>
    {commandFeedback}
    {drifted&&<p role="status">渠道已更新，请在型号列表中查看最新配置。</p>}
-   <DraftRegistration key={JSON.stringify([id,connection.revision,scope.userId,scope.organizationId,member])}
+   <DraftRegistration key={JSON.stringify([id,connection.revision,scope.userId,scope.organizationId,member,list.data.providerOperations,row.bailianChatDrafts?.directoryAvailable])}
     connection={connection} revision={opened?.draftOption?.revision??opened?.revision??row.revision}
     existing={opened?.bailianDraft?(row.bailianChatDrafts?.models.map(model=>model.model)??[]):
      opened?.draftOption?(row.modelDraft?.saved?[row.modelDraft.saved.model]:[]):textModels.map(model=>model.model)}
-    availableModel={opened?.draftOption?.model} dynamic={!!opened?.bailianDraft||!opened?.draftOption&&canRegisterHere}
-    bailianDraft={opened?.bailianDraft} initialModel={registrationValue}
+    availableModel={opened?.draftOption?.model} dynamic={!!opened?.bailianDraft||!!opened?.registeredText}
+    bailianDraft={opened?.bailianDraft} initialModel={registrationStart.model}
+    consumeDirectoryRequest={registrationStart.loadDirectory&&canLoadModels?()=>setRegistrationStart({}):undefined}
     bailianDirectory={opened?.bailianDraft&&row.bailianChatDrafts?.directoryAvailable?{scope,member}:undefined}
     reservedModel={opened?.registeredText?openAIQueryModel:undefined}
     directory={canRegisterHere&&!opened?.bailianDraft?{scope,member,operations:list.data.providerOperations,
      registered:listedTextModels(row).map(item=>directoryEnrollment.find(entry=>entry.name===item.model)??{name:item.model,state:"已登记"})}:undefined}
     disabled={blocked||drifted||!(opened?.bailianDraft?canAddBailianDraft:textWrite)||!connection.keyPresent||
+     !opened?.bailianDraft&&!opened?.draftOption&&!canRegisterHere||
      !!opened?.draftOption&&opened.draftOption.model!==row.modelDraft?.availableModel}
     register={(model,revision)=>command.providerModel(id,connection.revision,revision,model,
      opened?.bailianDraft?bailianPlainChatDraftProfile:opened?.registeredText?"openai-responses-v1":
@@ -1943,10 +2022,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       const retainedPrice=editor==="publish"&&!selectedOrganizations.length?row.publication?.priceId:"";
       const selectedPrice=editor==="organizations"?detailModel?.priceId:String(data.get("price")||retainedPrice||"");
       if(selectedPrice===undefined)return;
-      const at=Date.now();
-      if((editor==="link-price"||selectedOrganizations.length>0)&&(price.isError||!!accessProblem||
-        !pricesFor(textPriceTarget(row,model),at,!isResponsesModel(row,model)&&!enterpriseBailian).some(item=>item.id===selectedPrice&&
-          (!selectedOrganizations.length||hasExchangeRate(item.currency,at))))){
+      if((editor==="link-price"||selectedOrganizations.length>0)&&!priceAvailableAtSubmit(row,model,selectedPrice,!!selectedOrganizations.length,Date.now)){
        setPriceUnavailable(true);
        void price.refetch();
        return;
@@ -1975,8 +2051,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     </>}
     {editor==="text-model"&&<>
      {connection&&<p>渠道 {channelLabel(connection)}</p>}
-     {editingText?<p>型号 {textModelName}</p>:
-      <label className={styles.field}>准确型号<input required maxLength={128} value={textModelName} onChange={event=>{setTextModelName(event.target.value);setSelectedAccess(new Set());setEditorPriceID("")}}/></label>}
+     {editingText&&<p>型号 {textModelName}</p>}
      {textView!=="add"&&<><label className={styles.field}>适用参考价<select key={textModelName} name="price" value={editorPriceID} onChange={event=>setEditorPriceID(event.target.value)}>
       <option value="">尚未关联</option>
       {editingText?.priceId&&!textModelPrices.some(item=>item.id===editingText.priceId)&&
@@ -2008,7 +2083,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     {commandFeedback}
     <div className={styles.actions}>
      <Button type="button" variant="outline" onClick={()=>setEditor(undefined)}>取消</Button>
-     {duplicateText&&<p role="alert">该型号已添加，请从型号列表打开设置。</p>}
+     {missingText&&<p role="alert">该型号已不在当前渠道中，请重新选择。</p>}
      {priceUnavailable&&<p role="alert">参考价或汇率暂不可用，请核对价格与汇率或调整开放范围。</p>}
      {drifted&&<p role="alert">此渠道已有更新，请关闭后重新打开。</p>}
      {invalidAddition&&<p role="alert">开放条件已变化，请取消不符合条件的新增企业后再保存。</p>}

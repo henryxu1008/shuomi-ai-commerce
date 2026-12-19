@@ -30,7 +30,11 @@ type fidelityProviderInspection struct {
 
 func (f *fidelityProviderInspection) InspectProvider(ctx context.Context, viewer, owner, conn string, rev int64, list bool, authorize func(context.Context) bool) (q.ProviderResult, error) {
 	if list {
-		return f.platformBrowserDirectory.InspectProvider(ctx, viewer, owner, conn, rev, list, authorize)
+		result, err := f.platformBrowserDirectory.InspectProvider(ctx, viewer, owner, conn, rev, list, authorize)
+		if err == nil {
+			result.Models = append(result.Models, "gpt-6.2-sol")
+		}
+		return result, err
 	}
 	if viewer != f.owner || owner != c.PlatformOwner || conn != f.connection || rev != f.revision || !authorize(ctx) {
 		return q.ProviderResult{}, q.ErrModelQueryForbidden
@@ -78,7 +82,7 @@ func TestProviderCapabilityWorkbenchEdge(t *testing.T) {
 	defer backend.Close()
 	runModelSettingsBrowserFixture(t, backend.URL, "platform-provider-fidelity.fixture.config.ts", "PLATFORM_MODELS", "PROVIDER_FIXTURE_A="+a, "PROVIDER_FIXTURE_B="+b)
 	require.EqualValues(t, 1, directory.checked.Load(), "only the toolbar checks the account; the selected model uses the read-only Responses precheck")
-	require.EqualValues(t, 1, directory.calls.Load(), "directory never runs until requested")
+	require.EqualValues(t, 2, directory.calls.Load(), "only the two explicit directory reads")
 	for id, digest := range map[string]string{a: aDigest, b: bDigest} {
 		row, e := f.platform.Reader.Current(ctx, d.PlatformChannelScope(id))
 		require.NoError(t, e)

@@ -65,11 +65,19 @@ export function matchesRegisteredChatSelection(expected:unknown,result:z.infer<t
  return !("useDefault" in expected)&&"connectionId" in expected&&"model" in expected&&"protocol" in expected&&
   result.connectionId===expected.connectionId&&result.model===expected.model&&result.protocol===expected.protocol;
 }
+export const compatibleDirectoryReply=z.strictObject({...context,actorId:routeFact,memberId:routeFact,connectionId:uc,expectedRevision:credentialRevision,
+ result:z.strictObject({
+  status:z.enum(["listed","empty","unsupported","denied","throttled","timeout","unconfirmed","unavailable"]),
+  models:z.array(registeredChatModel).min(1).max(1024).refine(ids=>new Set(ids).size===ids.length).optional(),
+  checkedAt:z.iso.datetime(),retryAfter:z.iso.datetime().optional(),
+ }).refine(result=>(result.status==="listed")===!!result.models&&(!result.retryAfter||result.status==="throttled")),
+});
 export const currentRegisteredChat=z.strictObject({...context,view:z.strictObject({
  revision:routeFact,models:z.array(registeredChatOption).max(32),current:registeredChatOption.optional(),
  channels:z.array(z.strictObject({connectionId:uc,label:channelName,protocol:z.literal("chat-completions"),credentialRevision:credentialRevision,
-  officialOpenAI:z.literal(true).optional(),manualLegacyWhenResponsesDisabled:z.literal(true).optional(),responsesModels:z.array(registeredChatModel).max(32).optional(),chatCompletionsModels:z.array(registeredChatModel).max(32).optional(),
- }).refine(channel=>!channel.manualLegacyWhenResponsesDisabled||(channel.officialOpenAI&&!channel.responsesModels?.length&&!channel.chatCompletionsModels?.length))).max(128),
+  officialOpenAI:z.literal(true).optional(),officialDirectory:z.literal(true).optional(),compatibleOpenAI:z.literal(true).optional(),responsesModels:z.array(registeredChatModel).max(32).optional(),chatCompletionsModels:z.array(registeredChatModel).max(32).optional(),
+ }).refine(channel=>(!channel.compatibleOpenAI||!channel.officialOpenAI)&&(!channel.officialDirectory||channel.officialOpenAI)&&
+  (!(channel.compatibleOpenAI||channel.officialDirectory)||!channel.responsesModels?.length&&!channel.chatCompletionsModels?.length))).max(128),
 }).refine(view=>view.revision==="NONE"?view.current===undefined&&view.models.length===0:
  view.models.length>0&&(!view.current||view.models.some(m=>m.connectionId===view.current!.connectionId&&m.model===view.current!.model&&m.protocol===view.current!.protocol&&m.ready===view.current!.ready&&m.savedLegacyReady===view.current!.savedLegacyReady)))});
 

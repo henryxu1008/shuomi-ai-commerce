@@ -8,7 +8,7 @@ import {openAIQueryModel,isPlatformTextSetupTemplate,providerResult,type Managed
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {routeFact} from "@/lib/contracts/model-route-pricing";
 import {platformTextModelId} from "@/lib/contracts/platform-model-channels";
-import {ProviderDirectoryDialog,ProviderDirectoryPicker,type EnrolledModel} from "./provider-directory";
+import {ProviderDirectoryDialog,ProviderDirectoryPicker,useDirectoryRequest,type EnrolledModel} from "./provider-directory";
 import {BailianDirectoryPicker} from "./bailian-directory-picker";
 import styles from "./model-route-pricing.module.css";
 import workspace from "./provider-model-workspace.module.css";
@@ -38,7 +38,7 @@ type Props={
  scope:ModelRouteScope;member:string;connection:ManagedConnection;platform?:boolean;operations:ProviderOperations;
  compact?:boolean;registered:EnrolledModel[];disabled:boolean;
  mode?:"all"|"directory"|"settings"|"account-check"|"picker"|"platform-toolbar"|"toolbar-check";credentialActions?:ReactNode;localRegistration?:boolean;directoryInRegistration?:boolean;
- selected?:ReadonlySet<string>;onChooseModel?:(model:string)=>void;onManualFallback?:()=>void;
+ selected?:ReadonlySet<string>;onChooseModel?:(model:string)=>void;consumeDirectoryRequest?:()=>void;onDirectoryChange?:(state:"loading"|"loaded"|"failed")=>void;
 };
 
 export function ProviderTools(props:Props){
@@ -51,7 +51,7 @@ export function ProviderTools(props:Props){
  return <ProviderSession key={session} {...props}/>;
 }
 
-function ProviderSession({scope,member,connection,platform,operations,registered,disabled,compact,mode="all",credentialActions,localRegistration,directoryInRegistration,selected,onChooseModel,onManualFallback}:Props){
+function ProviderSession({scope,member,connection,platform,operations,registered,disabled,compact,mode="all",credentialActions,localRegistration,directoryInRegistration,selected,onChooseModel,onDirectoryChange,consumeDirectoryRequest}:Props){
  const [busy,setBusy]=useState<"check"|"list">();
  const [check,setCheck]=useState<ProviderResult>();
  const [page,setPage]=useState<ProviderResult>();
@@ -61,6 +61,7 @@ function ProviderSession({scope,member,connection,platform,operations,registered
  const trigger=useRef<HTMLButtonElement>(null);
  const request=useRef<AbortController|null>(null);
  useEffect(()=>()=>request.current?.abort(),[]);
+ useDirectoryRequest(consumeDirectoryRequest,()=>void inspect(true));
  const reg=connection.registration;
  if(!reg&&mode!=="settings"&&mode!=="account-check"&&mode!=="platform-toolbar"&&mode!=="toolbar-check")return null;
  const profile=documentedProviderServices(reg?.template);
@@ -84,7 +85,7 @@ function ProviderSession({scope,member,connection,platform,operations,registered
   if(request.current||disabled||stale||!canCheck||list&&!available)return;
   const controller=new AbortController();request.current=controller;
   setBusy(list?"list":"check");setError("");
-  if(list){setPage(undefined);setOpen(true)}else setCheck(undefined);
+  if(list){setPage(undefined);setOpen(true);onDirectoryChange?.("loading")}else setCheck(undefined);
   try{
    const path=(platform?"/platform-channels/":"/managed-channels/")+connection.connectionId+(list?"/model-directory":"/configuration-check");
    const reply=await modelRouteRequest(scope,path,providerResult,{method:"POST",headers:{"Content-Type":"application/json"},
@@ -92,10 +93,13 @@ function ProviderSession({scope,member,connection,platform,operations,registered
    if(controller.signal.aborted)return;
    if(reply.organizationId!==scope.organizationId||reply.actorId!==scope.userId||reply.memberId!==member||
     reply.connectionId!==connection.connectionId||reply.expectedRevision!==connection.revision)throw new ModelRouteError("CONFLICT",409);
-   if(list)setPage(reply.result);else setCheck(reply.result);
+   if(list){
+    setPage(reply.result);
+    onDirectoryChange?.(reply.result.models?.length?"loaded":"failed");
+   }else setCheck(reply.result);
   }catch(err){
    if(controller.signal.aborted)return;
-   setPage(undefined);setCheck(undefined);
+   setPage(undefined);setCheck(undefined);if(list)onDirectoryChange?.("failed");
    const status=err instanceof ModelRouteError?err.status:0;
    setStale([401,403,404,409].includes(status));
    setError(status===401?mode==="picker"?"登录状态已失效，请重新登录后再试。":"权限已变化，请重新打开设置。":
@@ -123,11 +127,11 @@ function ProviderSession({scope,member,connection,platform,operations,registered
    onChooseModel(name);
   }:undefined;
   const unavailableReason=!available||disabled||stale?
-   (disabled&&available?"渠道设置正在更新，请稍后再试。":reason)+"也可在下方手填型号。":undefined;
+   (disabled&&available?"渠道设置正在更新，请稍后再试。":reason):undefined;
   return <ProviderDirectoryPicker busy={waiting} attempted={open} availabilityHint={unavailableReason}
    message={unavailableReason??message} error={error}
    result={page} registered={registered} selected={selected} onChooseModel={choose}
-   onLoad={()=>{setOpen(true);if(available&&!disabled&&!stale)void inspect(true);else onManualFallback?.();}}/>;
+   onLoad={()=>{setOpen(true);if(available&&!disabled&&!stale)void inspect(true);}}/>;
  }
  const feedback=<>{!open&&error&&<p role="alert">{error}</p>}
   {check&&<p role="status">配置检查 · {new Date(check.checkedAt).toLocaleString("zh-CN")} · {labels[check.status]}</p>}</>;
@@ -168,36 +172,35 @@ function ProviderSession({scope,member,connection,platform,operations,registered
 
 export type RegistrationOutcome={revision:string}|{failure:string};
 
-export function DraftRegistration({connection,revision:publicationRevision,existing,disabled,register,refresh,close,availableModel,dynamic=false,initialModel="",reservedModel,directory,bailianDraft=false,bailianDirectory}:{
+export function DraftRegistration({connection,revision:publicationRevision,existing,disabled,register,refresh,close,availableModel,dynamic=false,initialModel="",reservedModel,directory,bailianDraft=false,bailianDirectory,consumeDirectoryRequest}:{
  connection:ManagedConnection;revision:string;existing:string[];disabled:boolean;availableModel?:string;
  register:(model:string,revision:string)=>Promise<RegistrationOutcome>;refresh:(added?:string)=>Promise<void>;close:()=>void;
  dynamic?:boolean;initialModel?:string;reservedModel?:string;bailianDraft?:boolean;
  directory?:Pick<Props,"scope"|"member"|"operations"|"registered">;
- bailianDirectory?:Pick<Props,"scope"|"member">;
+ bailianDirectory?:Pick<Props,"scope"|"member">;consumeDirectoryRequest?:()=>void;
 }){
  const fixed=dynamic?undefined:availableModel??fixedProviderModel(connection.registration?.template);
- const [value,setValue]=useState(initialModel);
- const manual=useRef<HTMLTextAreaElement>(null);
+ const [selection,setSelection]=useState<string[]>(initialModel?[initialModel]:[]);
+ const [loading,setLoading]=useState(false);
+ const selected=new Set(selection);
+ function onDirectoryChange(state:"loading"|"loaded"|"failed"){
+  setLoading(state==="loading");
+  if(state==="failed")setSelection([]);
+ }
  const [rows,setRows]=useState<string[]>([]);
  const [busy,setBusy]=useState(false);
  const stop=useRef(false);
  const running=useRef(false);
  useEffect(()=>()=>{stop.current=true},[]);
- const remaining=(fixed?1:32)-existing.length;
- const selected=new Set(value.split(/\r?\n/).map(id=>id.trim()).filter(Boolean));
+ const remaining=fixed?(existing.includes(fixed)?0:1):32-existing.length;
  function chooseFromDirectory(name:string) {
-  if(disabled||running.current||rows.length||selected.has(name)||existing.includes(name)||name===reservedModel||selected.size>=remaining)return;
-  setValue(previous=>{
-   const current=new Set(previous.split(/\r?\n/).map(id=>id.trim()).filter(Boolean));
-   if(current.has(name)||current.size>=remaining)return previous;
-   const candidate=previous+(previous&&!/[\r\n]$/.test(previous)?"\n":"")+name;
-   return candidate.length<=4096?candidate:previous;
-  });
+  if(disabled||running.current||rows.length||existing.includes(name)||name===reservedModel)return;
+  setSelection(current=>current.includes(name)||current.length>=remaining?current:[...current,name]);
  }
+ const models=fixed?[fixed]:selection;
  async function add(revision:string){
-  if(disabled||running.current)return;
+  if(disabled||running.current||loading||!models.length||models.length>remaining)return;
   running.current=true;setBusy(true);stop.current=false;
-  const models=(fixed?[fixed]:value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean));
   const statuses=models.map(()=>"未处理");
   const seen=new Set(reservedModel?[...existing,reservedModel]:existing);
   const report=()=>setRows(models.map((model,i)=>model+" · "+statuses[i]));
@@ -219,20 +222,21 @@ export function DraftRegistration({connection,revision:publicationRevision,exist
  return <div className={styles.form}>
   <p>{connection.registration?.name} · 还可添加 {remaining} 个型号</p>
   {dynamic&&directory&&!rows.length&&<ProviderTools {...directory} connection={connection} platform localRegistration mode="picker"
-   disabled={disabled||busy} selected={selected} onManualFallback={()=>manual.current?.focus()}
+   disabled={disabled||busy} selected={selected} onDirectoryChange={onDirectoryChange} consumeDirectoryRequest={consumeDirectoryRequest}
    onChooseModel={selected.size<remaining?chooseFromDirectory:undefined}/>}
   {bailianDraft&&bailianDirectory&&!rows.length&&<BailianDirectoryPicker {...bailianDirectory}
-   connectionId={connection.connectionId} revision={connection.revision} existing={existing} selected={selected}
+   connectionId={connection.connectionId} revision={connection.revision} existing={existing} selected={selected} onDirectoryChange={onDirectoryChange} consumeDirectoryRequest={consumeDirectoryRequest}
    disabled={disabled||busy} onChooseModel={selected.size<remaining?chooseFromDirectory:undefined}/>}
-  {fixed?<p>型号 {fixed}</p>:<label className={styles.field}>准确型号
-   <textarea ref={manual} rows={4} maxLength={4096} value={value} disabled={busy||!!rows.length} placeholder="可手填，每行一个型号，区分大小写" onChange={e=>setValue(e.target.value)}/>
-  </label>}
-  <p>{bailianDraft?(bailianDirectory?"从目录选择或手填准确型号。添加只保存草稿，不会调用或启用型号。":"填入百炼控制台显示的型号 ID。此账号暂不支持自动加载目录；添加只保存草稿，不会调用或启用型号。"):
+  {fixed?<p>型号 {fixed}</p>:!!selection.length&&!rows.length&&<ul className={styles.directory} aria-label="已选择的型号">
+   {selection.map(name=><li key={name}>{name} <Button type="button" size="sm" variant="ghost"
+    disabled={busy||loading||disabled} aria-label={"移除型号 "+name} onClick={()=>setSelection(current=>current.filter(id=>id!==name))}>移除</Button></li>)}
+  </ul>}
+  <p>{bailianDraft?(bailianDirectory?"从目录选择型号。添加只保存草稿，不会调用或启用型号。":"当前账号尚未开放百炼目录，暂时无法添加型号。"):
    availableModel?"使用当前 OpenAI 账号。添加只保存型号，不请求 OpenAI，也不会定价或向企业开放。":
    dynamic?"保存在当前账号，不请求供应商、不会产生费用。之后可以在型号详情补齐核验和参考价，再决定是否向企业开放。":"使用已接入的 Responses 文本服务。添加后不可直接使用，请先核对调用、用量和价格。"}</p>
   {!!rows.length&&<div className={styles.directory} role="status">{rows.map((row,i)=><p key={i}>{row}</p>)}</div>}
   <div className={styles.actions}>
-   {!rows.length&&<Button disabled={disabled||busy||remaining<=0||!fixed&&!value.trim()} onClick={()=>void add(publicationRevision)}>{dynamic?"添加型号":"添加为草稿"}</Button>}
+   {!rows.length&&<Button disabled={disabled||busy||remaining<=0||loading||!models.length||models.length>remaining} onClick={()=>void add(publicationRevision)}>{availableModel?"添加为草稿":"添加型号"}</Button>}
    {busy?<Button variant="outline" onClick={()=>{stop.current=true}}>停止后续添加</Button>:<Button variant="outline" onClick={close}>{rows.length?"完成":"取消"}</Button>}
   </div>
  </div>

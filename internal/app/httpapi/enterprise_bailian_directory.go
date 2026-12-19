@@ -62,6 +62,7 @@ func (m modelRoutePricingModule) serveEnterpriseBailianDirectory(c *gin.Context)
 		credentialHTTPFailure(c, credential.ErrUnavailable)
 		return
 	}
+	finish := m.choices.begin(id, enterpriseBailian, connection, input.ExpectedRevision, input.Page)
 	result, err := query.ListEnterpriseBailianDirectory(ctx, id.EffectiveOrganizationID, connection, input.ExpectedRevision, input.Page, m.liveMember(c, id, allowed))
 	if errors.Is(err, qualified.ErrModelQueryForbidden) {
 		modelRouteFailure(c, errModelRouteForbidden)
@@ -71,6 +72,7 @@ func (m modelRoutePricingModule) serveEnterpriseBailianDirectory(c *gin.Context)
 		credentialHTTPFailure(c, err)
 		return
 	}
+	finish(result.Status, result.Models)
 	c.JSON(http.StatusOK, gin.H{"organizationId": id.EffectiveOrganizationID, "actorId": id.UserID, "memberId": id.EffectiveMemberID,
 		"connectionId": connection, "expectedRevision": strconv.FormatInt(input.ExpectedRevision, 10), "result": result})
 }

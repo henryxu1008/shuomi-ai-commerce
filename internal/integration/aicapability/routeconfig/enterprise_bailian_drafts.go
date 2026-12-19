@@ -63,7 +63,7 @@ func ReadEnterpriseBailianDrafts(ctx context.Context, db d.CurrentReader, c cred
 	return v
 }
 
-func WriteEnterpriseBailianDraft(ctx context.Context, db d.Repository, org, actor, member, connection, key string, in EnterpriseBailianDraftInput, authorize func(context.Context) error) (d.EnterpriseBailianModelDraft, error) {
+func WriteEnterpriseBailianDraft(ctx context.Context, db d.Repository, org, actor, member, connection, key string, in EnterpriseBailianDraftInput, authorize func(context.Context) error, selected func() bool) (d.EnterpriseBailianModelDraft, error) {
 	var zero d.EnterpriseBailianModelDraft
 	scope := d.EnterpriseBailianCatalogDraftScope(org, connection)
 	if ctx == nil || db == nil || !scope.Valid() || org == credential.PlatformOwner || !credential.IsRegisteredConnection(connection) ||
@@ -119,6 +119,9 @@ func WriteEnterpriseBailianDraft(ctx context.Context, db d.Repository, org, acto
 			if m.Model == in.Model {
 				return d.Payload{}, d.ErrConflict
 			}
+		}
+		if selected == nil || !selected() {
+			return d.Payload{}, d.ErrNeedsConfiguration
 		}
 		out.Models = append(out.Models, d.EnterpriseBailianModelDraft{Model: in.Model, Version: revision, CredentialRevision: meta.Revision})
 		if !out.Valid(connection, revision) {

@@ -140,7 +140,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
      <div className={platform.line}>
       <h2 ref={listHeading} tabIndex={-1}>已添加 <small className={platform.count}>{models.length}</small></h2>
       {onAdd&&!needsRegistration&&<Button size="sm" variant="ghost" disabled={busy} onClick={onAdd}>
-       <Plus size={15} aria-hidden/>{addLabel??"手动添加"}</Button>}
+       <Plus size={15} aria-hidden/>{addLabel??"添加型号"}</Button>}
      </div>
      {!models.length&&<p>{bailianSetup?"尚未添加型号。":storageOnly?"暂无可用型号":"尚未添加文本型号。"}</p>}
      {addHint&&<p>{addHint}</p>}

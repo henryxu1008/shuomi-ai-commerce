@@ -26,6 +26,14 @@ test("read the saved Bailian workspace catalog, paginate, and explicitly save an
   if(req.method()==="POST"){
    expect(url.pathname).toMatch(/\/platform-channels\/uc-[0-9a-f-]+\/(name|bailian-model-directory|publish)$/);
    posts.push(url.pathname.split("/").at(-1)!);
+   if(url.pathname.endsWith("/bailian-model-directory")&&posts.filter(x=>x==="bailian-model-directory").length===1){
+    const response=await route.fetch({maxRetries:0});
+    expect(response.status()).toBe(200);
+    const value=await response.json();
+    expect(value.result).toMatchObject({page:1,hasMore:true,models:["text-candidate-one"]});
+    expect(JSON.stringify(value)).not.toMatch(/NOT-A-PLATFORM-TARIFF|ignored upstream name|synthetic-exact-workspace-key/);
+    return route.fulfill({response});
+   }
    if(url.pathname.endsWith("/name")){
     const input=req.postDataJSON();
     expect(input).toEqual({expectedMemberId:member,input:{name:"百炼 · 店铺运营",expectedRevision:"1"}});
@@ -42,11 +50,8 @@ test("read the saved Bailian workspace catalog, paginate, and explicitly save an
  await page.goto(overview);
  const list=page.getByRole("navigation",{name:"平台提供方账号"});
  await list.getByRole("button",{name:"查看 另一个百炼账号"}).click();
- await page.getByRole("button",{name:"手动添加",exact:true}).click();
- let dialog=page.getByRole("dialog",{name:"添加百炼型号"});
- await expect(dialog.getByRole("button",{name:"从百炼加载"})).toHaveCount(0);
- await expect(dialog.getByLabel("准确型号")).toBeEditable();
- await dialog.getByRole("button",{name:"取消",exact:true}).click();
+ await expect(page.getByRole("button",{name:"添加型号",exact:true})).toHaveCount(0);
+ await expect(page.getByText(/尚未开放百炼目录/).first()).toBeVisible();
  const management=page.getByRole("dialog",{name:"账号管理"});
  const manage=page.getByRole("button",{name:"管理账号",exact:true});
  await manage.click();
@@ -90,16 +95,12 @@ test("read the saved Bailian workspace catalog, paginate, and explicitly save an
  expect(posts).toEqual(["name"]); // no second write, no supplier call for rename
  const toolbarDirectory=page.getByRole("button",{name:"获取模型列表",exact:true}),toolbarCheck=page.getByRole("button",{name:"核对连接设置",exact:true});
  if(width===390){const d=await toolbarDirectory.boundingBox(),c=await toolbarCheck.boundingBox();expect(d!.width).toBeGreaterThan(110);expect(d!.x+d!.width).toBeLessThan(391);expect(Math.abs(d!.y-c!.y)).toBeLessThan(35);}
- await toolbarDirectory.click();
- dialog=page.getByRole("dialog",{name:"添加百炼型号"});
- await expect(dialog.getByRole("button",{name:"从百炼加载"})).toBeVisible();
  expect(posts).toEqual(["name"]);
  const first=page.waitForResponse(res=>res.url().endsWith("/bailian-model-directory")&&res.request().method()==="POST");
- await dialog.getByRole("button",{name:"从百炼加载"}).click();
+ await toolbarDirectory.click();
+ const dialog=page.getByRole("dialog",{name:"添加百炼型号"});
  const read=await first;
  expect(read.status()).toBe(200);
- const value=await read.json();expect(value.result).toMatchObject({page:1,hasMore:true,models:["text-candidate-one"]});
- expect(JSON.stringify(value)).not.toMatch(/NOT-A-PLATFORM-TARIFF|ignored upstream name|synthetic-exact-workspace-key/);
  await expect(dialog.getByRole("button",{name:"选择型号 text-candidate-one"})).toBeVisible();
  await expect(dialog.getByText("image-only-candidate")).toHaveCount(0);
  await expect(dialog.getByText(/不代表当前密钥能调用/)).toBeVisible();
@@ -109,7 +110,8 @@ test("read the saved Bailian workspace catalog, paginate, and explicitly save an
  await expect(dialog.getByRole("button",{name:"选择型号 text-candidate-two"})).toBeVisible();
  await expect(dialog.getByRole("button",{name:"下一页",exact:true})).toBeDisabled();
  await dialog.getByRole("button",{name:"选择型号 text-candidate-two"}).click();
- await expect(dialog.getByLabel("准确型号")).toHaveValue("text-candidate-two");
+ await expect(dialog.getByRole("button",{name:"移除型号 text-candidate-two"})).toBeVisible();
+ await expect(dialog.getByRole("textbox")).toHaveCount(0);
  expect(posts).toEqual(["name","bailian-model-directory","bailian-model-directory"]); // no auto-publish
  await dialog.getByRole("button",{name:"添加型号",exact:true}).click();
  await expect(dialog.getByText("text-candidate-two · 已添加",{exact:true})).toBeVisible();
@@ -118,13 +120,12 @@ test("read the saved Bailian workspace catalog, paginate, and explicitly save an
  await expect(page.getByText("已登记，未测试",{exact:true}).first()).toBeVisible();
  await page.reload();
  await expect(page.getByText("text-candidate-two",{exact:true}).first()).toBeVisible();
- await page.getByRole("button",{name:"手动添加",exact:true}).click();
- const after=page.getByRole("dialog",{name:"添加百炼型号"});
  await page.waitForTimeout(3100);
- await after.getByRole("button",{name:"从百炼加载"}).click();
+ await page.getByRole("button",{name:"添加型号",exact:true}).click();
+ const after=page.getByRole("dialog",{name:"添加百炼型号"});
  await expect(after.getByText(/当前密钥没有读取百炼目录的权限/)).toBeVisible();
  await expect(after.getByText("UPSTREAM-BODY-NOT-FOR-UI")).toHaveCount(0);
- await after.getByLabel("准确型号").fill("manual-only-candidate");
- await expect(after.getByLabel("准确型号")).toHaveValue("manual-only-candidate");
+ await expect(after.getByRole("textbox")).toHaveCount(0);
+ await expect(after.getByRole("button",{name:"添加型号",exact:true})).toBeDisabled();
  expect(posts).toEqual(["name","bailian-model-directory","bailian-model-directory","publish","bailian-model-directory"]);
 });

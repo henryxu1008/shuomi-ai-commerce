@@ -20,6 +20,7 @@ import (
 // AIWorkbenchConfig uses the Product Agent's logical database with its own
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
+	CompatibleModelDirectory          *qualified.CompatibleModelDirectoryGrant       `json:"compatibleModelDirectory,omitempty"`
 	RegisteredOfficialResponsesModels []modelconfig.RegisteredOfficialResponsesModel `json:"registeredOfficialResponsesModels,omitempty"`
 	AllowManualChatCompletions        bool                                           `json:"allowManualChatCompletions,omitempty"`
 	RegisteredPlainChatEnabled        bool                                           `json:"registeredPlainChatEnabled,omitempty"`
@@ -100,6 +101,9 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	}
 	if w.AllowManualChatCompletions && !w.RegisteredPlainChatEnabled {
 		return errors.New("manual Chat Completions requires registered plain chat")
+	}
+	if err := w.validateCompatibleDirectory(cfg); err != nil {
+		return err
 	}
 	if len(w.RegisteredOfficialResponsesModels) > 0 && (!w.RegisteredPlainChatEnabled || !modelconfig.ValidRegisteredOfficialResponsesModels(w.RegisteredOfficialResponsesModels)) {
 		return errors.New("registered official OpenAI Responses needs an enabled ordinary Chat and unique text-streaming model evidence")

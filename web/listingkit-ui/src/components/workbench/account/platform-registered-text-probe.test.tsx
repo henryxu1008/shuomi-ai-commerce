@@ -10,7 +10,7 @@ it("keeps the original platform account and verifies an additional model only af
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}}),user=userEvent.setup();
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
- const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="fixture-another-official-model", member="member";
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="gpt-4.1-2025-04-14", member="member";
  const organizationId="platform-model-channel-owner",scope={organizationId:"maintainer-org",userId:"maintainer"};
  const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"fixture",
   baseUrl:"https://api.openai.com/v1",revision:"2",enabled:true,keyPresent:true,models:[],
@@ -23,6 +23,8 @@ it("keeps the original platform account and verifies an additional model only af
  const path="/api/model-route-pricing/platform-channels/"+connectionId;
  vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit={})=>{
   const key=new Headers(init.headers).get("Idempotency-Key"),identity={organizationId:scope.organizationId,actorId:scope.userId};
+  if(url===path+"/model-directory")return Response.json({...identity,connectionId,expectedRevision:"2",memberId:member,
+   result:{status:"listed",checkedAt:"2026-12-16T00:00:00Z",models:[model]}});
   if(init.method==="POST")writes.push(url);
   if(url===path+"/publish"){
    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:member,expectedRevision:"NONE",expectedConnectionRevision:"2",
@@ -43,7 +45,7 @@ it("keeps the original platform account and verifies an additional model only af
   }
   if(url.endsWith("/platform-prices"))return Response.json({status:"UNCONFIGURED",revision:null,preview:null});
   if(url.endsWith("/platform-channels"))return Response.json({organizationId:scope.organizationId,canWrite:true,organizations:[],
-   channels:[{connection,publication:legacy,revision:"legacy-revision",
+   providerOperations:{directoryTemplates:[],directoryTarget:{connectionId,revision:"2"}},channels:[{connection,publication:legacy,revision:"legacy-revision",
     registeredText:added?{revision:"registered-rev",models:release.textModels}:{revision:"NONE",models:[]},
     ...(verified?{verifiedOpenAITextProbes:[model]}:{})}]});
   return Response.json({code:"UNAVAILABLE"},{status:503});
@@ -53,7 +55,7 @@ it("keeps the original platform account and verifies an additional model only af
  await user.click(screen.getByRole("button",{name:/^添加型号$/}));
  await user.click(await screen.findByRole("button",{name:/^现有 OpenAI 账号$/}));
  const registration=await screen.findByRole("dialog",{name:"添加文本型号"});
- await user.type(within(registration).getByLabelText("准确型号"),model);
+ await user.click(await within(registration).findByRole("button",{name:"选择型号 "+model}));
  await user.click(within(registration).getByRole("button",{name:/^添加型号$/}));
  await user.click(await screen.findByRole("button",{name:"测试能否使用"}));
  expect(writes).toEqual([path+"/publish"]);
