@@ -307,7 +307,8 @@ func exerciseSharedSellingPointsFixture(t *testing.T, ctx context.Context, f *ac
 			require.NoError(t, json.Unmarshal(dualTitleHTTP(t, server, owner, "POST", pendingClaim, uuid.NewString(), "", 200), &blocked))
 			require.NotEmpty(t, blocked.Task.ID)
 			require.False(t, blocked.Task.CanReview)
-			require.NotNil(t, claimedID.Load())
+			require.NotNil(t, claimedID.Load(), "payer claim callback not reached: task=%s/%s/%s, receipts=%d, secret reads=%d",
+				blocked.Task.State, blocked.Task.AgentPhase, blocked.Task.Reason, len(blocked.Task.UsageReceipts), credentials.reads.Load())
 			blockedFact, err := app.agent.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, *claimedID.Load())
 			require.NoError(t, err)
 			require.Equal(t, blocked.Task.ID, blockedFact.BusinessTaskID)

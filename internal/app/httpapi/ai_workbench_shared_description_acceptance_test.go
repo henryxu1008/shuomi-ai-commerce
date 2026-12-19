@@ -57,7 +57,7 @@ func isSharedDescriptionAcceptance(t *testing.T) bool {
 func configureSharedDescriptionFixture(t *testing.T, settings *ProductAgentDependencies) {
 	t.Helper()
 	settings.platformTextDescription = true
-	settings.Ledger = &sharedDescriptionClaimFixture{GormInvocationRecorder: settings.Ledger.(*aistore.GormInvocationRecorder)}
+	settings.Ledger = &sharedDescriptionClaimFixture{GormInvocationRecorder: settings.Ledger.(*aistore.GormInvocationRecorder), t: t}
 	routes := settings.PlatformChannels.Reader.(dualTenantTitleRoutes)
 	pub, err := routes.Current(t.Context(), qualification.PlatformTextDefaultScope())
 	require.NoError(t, err)
@@ -72,6 +72,7 @@ func configureSharedDescriptionFixture(t *testing.T, settings *ProductAgentDepen
 
 type sharedDescriptionClaimFixture struct {
 	*aistore.GormInvocationRecorder
+	t          *testing.T
 	afterClaim atomic.Pointer[func(aicapability.InvocationRecord)]
 }
 
@@ -82,6 +83,10 @@ func (f *sharedDescriptionClaimFixture) ClaimSharedPlatformDispatch(ctx context.
 	if err == nil && claimed {
 		if hook := f.afterClaim.Swap(nil); hook != nil {
 			(*hook)(subject)
+			// A timed-out dispatch can also produce a NOT_SENT receipt.
+			if err := ctx.Err(); err != nil {
+				f.t.Errorf("dispatch context expired during the after-claim hook: %v", err)
+			}
 		}
 	}
 	return claimed, err

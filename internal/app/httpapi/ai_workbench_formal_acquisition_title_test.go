@@ -140,7 +140,7 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	beforePrepare := strings.HasSuffix(t.Name(), "/reactivated-before-prepare")
 	readOnly := strings.HasSuffix(t.Name(), "/read-only-after-claim")
 	withdrawn := strings.HasSuffix(t.Name(), "/withdrawn-after-claim")
-	var changed atomic.Bool
+	var claimObserved, changed atomic.Bool
 	if beforePrepare || readOnly || withdrawn || strings.HasSuffix(t.Name(), "/reactivated-after-claim") {
 		proposal, err := app.store.GetProposal(ctx, org, planned.ProposalID)
 		require.NoError(t, err)
@@ -157,10 +157,7 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 				if err := db.WithContext(gate).Table("ai_invocations").Where("shared_dispatch_account=?", nativeTitleFixturePayer).Count(&claims).Error; err != nil || claims == 0 {
 					return err
 				}
-			}
-			if withdrawn {
-				changed.Store(true)
-				return qualification.ErrNotFound
+				claimObserved.Store(true)
 			}
 			if readOnly {
 				revision, err := strconv.ParseUint(proposal.ObservedModeRevision, 10, 64)
@@ -174,10 +171,18 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 				if err != nil {
 					return err
 				}
-			} else if err := reactivateAgent(gate, app.agent, agent.Scope{OrganizationID: org.OrganizationID, ActorID: org.ActorID}, proposal.ObservedAgentRevision); err != nil {
+			} else if !withdrawn {
+				if err := reactivateAgent(gate, app.agent, agent.Scope{OrganizationID: org.OrganizationID, ActorID: org.ActorID}, proposal.ObservedAgentRevision); err != nil {
+					return err
+				}
+			}
+			if err := gate.Err(); err != nil {
 				return err
 			}
 			changed.Store(true)
+			if withdrawn {
+				return qualification.ErrNotFound
+			}
 			return nil
 		}
 		channels.Reader = reader
@@ -208,7 +213,9 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	var confirmed struct{ Task workbenchTaskView }
 	require.NoError(t, json.Unmarshal(call("POST", confirmPath, confirmation, "", 200), &confirmed))
 	if reader.beforeRead != nil {
-		require.True(t, changed.Load(), "the grant must actually change during confirmation")
+		require.True(t, claimObserved.Load(), "payer claim not observed: task=%s/%s/%s, SDK calls=%d",
+			confirmed.Task.State, confirmed.Task.AgentPhase, confirmed.Task.Reason, calls.Load())
+		require.True(t, changed.Load(), "observed payer claim but failed to change the grant")
 		require.NotEmpty(t, confirmed.Task.ID)
 		require.False(t, confirmed.Task.CanReview)
 		require.Zero(t, calls.Load())
