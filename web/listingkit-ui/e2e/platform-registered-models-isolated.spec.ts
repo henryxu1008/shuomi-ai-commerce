@@ -67,7 +67,7 @@ test("register two directory-selected models in a single existing platform accou
   };
   // A ghost button paints on the card. Composite the backgrounds first.
   const layers:string[]=[];
-  for(let node:HTMLElement|null=el;node;node=node.parentElement)layers.unshift(getComputedStyle(node).backgroundColor);
+  for(let node:Element|null=el;node;node=node.parentElement)layers.unshift(getComputedStyle(node).backgroundColor);
   ctx.fillStyle="white";ctx.fillRect(0,0,1,1);
   for(const layer of layers){ctx.fillStyle=layer;ctx.fillRect(0,0,1,1);}
   const bg=luminance("transparent"),fg=luminance(getComputedStyle(el).color);
