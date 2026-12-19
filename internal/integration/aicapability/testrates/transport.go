@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/netpolicy"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/internal/netpolicy"
 )
 
 // ValidDocumentIP admits one explicit synthetic DNS answer or no exception.

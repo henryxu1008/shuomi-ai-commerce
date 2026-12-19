@@ -8,7 +8,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/netpolicy"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/internal/netpolicy"
 )
 
 // This proof is emitted only when the registered transport rejects an address

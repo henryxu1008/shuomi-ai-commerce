@@ -8,14 +8,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/internal/netpolicy"
 )
 
 func TestIsPrivateIPRejectsIPv6SiteLocalAndSpecialUseRanges(t *testing.T) {
 	for _, raw := range []string{"fec0::1", "2001:db8::1"} {
 		ip := net.ParseIP(raw)
-		if !netpolicy.IsPrivateIP(ip) {
+		if !IsPrivateIP(ip) {
 			t.Fatalf("IsPrivateIP(%q) = false, want special-use IPv6 address rejected", raw)
 		}
 	}
