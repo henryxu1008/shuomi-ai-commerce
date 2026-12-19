@@ -202,7 +202,7 @@ for(const mode of ["desktop","mobile"])test("one official OpenAI channel keeps e
  await expect(page.getByText(/密钥已更新，请由平台维护人员恢复型号查询权限/)).toBeVisible();
  await expect(page.getByRole("button",{name:"获取模型列表"})).toBeDisabled();
  expect(postEvents).toEqual([]);
- const add=page.getByRole("button",{name:"手动添加",exact:true});
+ const add=page.getByRole("button",{name:"添加型号",exact:true});
  await expect(add).toHaveCount(1);
  await fit();
  await page.screenshot({path:info.outputPath("one-account-before.png"),animations:"disabled"});

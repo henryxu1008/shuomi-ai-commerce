@@ -34,9 +34,19 @@ func TestRegisteredPlatformTextKeptOnExistingOfficialAccount(t *testing.T) {
 	_, err = f.platform.PublishModel(ctx, actor, uuid.NewString(), input, deny)
 	require.ErrorIs(t, err, qualified.ErrModelQueryForbidden)
 	key := uuid.NewString()
+	choices := newDirectoryChoices()
+	f.platform.DirectorySelection = func(template, channel string, version int64, model string) bool {
+		return template == credential.OpenAIResponsesTemplate && choices.contains(f.actor, platformOpenAI, channel, version, model)
+	}
+	_, err = f.platform.PublishModel(ctx, actor, key, input, allow)
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	choices.begin(f.actor, platformOpenAI, connection, input.ExpectedConnectionRevision, 1)("listed", []string{"fixture-new-text-1", "another-fixture-model"})
 	first, err := f.platform.PublishModel(ctx, actor, key, input, allow)
 	require.NoError(t, err)
+	directory := f.platform.DirectorySelection
+	f.platform.DirectorySelection = nil
 	same, err := f.platform.PublishModel(ctx, actor, key, input, allow)
+	f.platform.DirectorySelection = directory
 	require.NoError(t, err)
 	require.Equal(t, first.ID, same.ID)
 	replay, err := f.platform.RegisteredTextReceipt(ctx, connection, actor, key)

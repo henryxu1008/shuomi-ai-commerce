@@ -41,7 +41,7 @@ test("Edge: configure two official OpenAI Responses models from the ordinary Cha
    await expect(account.locator("option").filter({hasText:"Compatible provider fixture"})).toHaveCount(0);
   }
   await account.selectOption({label:"OpenAI text fixture"});
-  await dialog.getByLabel("型号 ID",{exact:true}).fill(model);
+  await dialog.getByLabel("型号 ID",{exact:true}).selectOption(model);
   await expect(dialog.getByText(/接口：Responses/)).toBeVisible();
   const stored=page.waitForResponse(r=>r.url().endsWith("/api/model-route-pricing/enterprise/registered-chat/select")&&r.request().method()==="POST");
   await dialog.getByRole("button",{name:"保存并选用"}).click();
@@ -61,7 +61,7 @@ test("Edge: configure two official OpenAI Responses models from the ordinary Cha
  const recovery=await open();
  const field=recovery.getByLabel("型号 ID",{exact:true});
  await expect(field).toHaveValue(revoked);
- await field.fill("");await field.fill(revoked);
+ await field.selectOption("");await field.selectOption(revoked);
  const fallback=recovery.getByRole("button",{name:"切回旧接口",exact:true});
  await expect(fallback).toBeVisible();
  await fallback.click();

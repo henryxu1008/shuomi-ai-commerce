@@ -1,6 +1,6 @@
 "use client";
 
-import {useId,useState,type RefObject} from "react";
+import {useEffect,useEffectEvent,useId,useState,type RefObject} from "react";
 import {ArrowUpRight,Check,RefreshCw,Search} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import type {ProviderResult} from "@/lib/contracts/channel-credentials";
@@ -10,6 +10,18 @@ import {AccountDialog} from "./account-dialog";
 import styles from "./provider-directory.module.css";
 
 export type EnrolledModel={name:string;state:string;ready?:boolean};
+
+// The add button requests a single read. A directory panel mounted for any
+// other reason (including preselected models) never requests a directory.
+export function useDirectoryRequest(consume:(()=>void)|undefined,load:()=>void){
+ const requested=!!consume;
+ const run=useEffectEvent(()=>{if(consume){consume();load()}});
+ useEffect(()=>{
+  if(!requested)return;
+  const timer=window.setTimeout(()=>run(),0);
+  return ()=>window.clearTimeout(timer);
+ },[requested]);
+}
 
 export function ServiceSummary({profile}:{profile:ProviderServices}){
  return <section className={styles.services} aria-label="提供方服务类型">
@@ -55,12 +67,12 @@ export function ProviderDirectoryPicker({busy,attempted,availabilityHint,message
  return <section className={styles.picker} aria-label="从提供方选型号">
   <div className={styles.heading}>
    <strong>从提供方选型号</strong>
-   <Button type="button" variant="outline" size="sm" aria-describedby={status} disabled={busy} onClick={onLoad}>
+   <Button type="button" variant="outline" size="sm" aria-describedby={status} disabled={busy||!!availabilityHint} onClick={onLoad}>
     <RefreshCw size={14} aria-hidden className={busy?styles.spin:undefined}/>{busy?"正在加载…":"从提供方加载"}
    </Button>
   </div>
   <p id={status} className={error?styles.error:undefined} role={error?"alert":"status"}>
-   {error||(attempted?message:availabilityHint??"加载后可选型号，选中只填入下方，不会自动添加。")}
+   {error||(attempted?message:availabilityHint??"从目录选择型号，确认后再添加。")}
   </p>
   {!!result?.models?.length&&<DirectoryRows models={result.models} registered={registered} selected={selected} onChooseModel={onChooseModel}/>}
  </section>;
@@ -108,8 +120,8 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel}:{
     </div></div>
     <span className={styles.state} data-ready={!!record?.ready} data-enrolled={!!record}>
      {record?.ready&&<Check size={13} aria-hidden/>}
-     {record?.state??(selected?.has(name)?<><Check size={13} aria-hidden/>已填入</>:
-      onChooseModel?types.length>0&&!types.includes("text")?"非文本型号":<Button type="button" variant="ghost" size="sm" aria-label={"填写型号 "+name} onClick={()=>onChooseModel(name)}>填写型号</Button>:"未登记")}
+     {record?.state??(selected?.has(name)?<><Check size={13} aria-hidden/>已选</>:
+      onChooseModel?types.length>0&&!types.includes("text")?"非文本型号":<Button type="button" variant="ghost" size="sm" aria-label={"选择型号 "+name} onClick={()=>onChooseModel(name)}>选择型号</Button>:"未登记")}
     </span>
    </li>)}
   </ul>:<div className={styles.empty}>

@@ -3,6 +3,7 @@ import {cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {ManagedModelChannels} from "./managed-model-channels";
+import {EnterpriseBailianDraftEditor} from "./enterprise-bailian-draft-editor";
 
 afterEach(()=>{
  cleanup();
@@ -168,12 +169,36 @@ it("creates an enterprise Beijing Bailian account as a separate disabled model-d
  client.clear();
 });
 
+it("only accepts an exact enterprise Bailian directory choice and supports retry",async()=>{
+ const user=userEvent.setup(),save=vi.fn();
+ const scope={organizationId:"org-a",userId:"operator"},memberId="member-a",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const props={scope,connectionId,memberId,credentialRevision:"1",disabled:false,accountSaved:true,
+  draft:{revision:"NONE",models:[],canRegister:true},save};
+ const read=vi.fn().mockResolvedValueOnce(Response.json({}, {status:503})).mockResolvedValueOnce(Response.json({
+  organizationId:scope.organizationId,actorId:scope.userId,memberId,connectionId,expectedRevision:"1",
+  result:{page:1,status:"listed",models:["Qwen-Fixture"],hasMore:false}}));
+ vi.stubGlobal("fetch",read);
+ const {rerender}=render(<EnterpriseBailianDraftEditor {...props} directory={false}/>);
+ expect(screen.queryByRole("button",{name:"添加型号"})).toBeNull();
+ rerender(<EnterpriseBailianDraftEditor {...props} directory/>);
+ const load=screen.getByRole("button",{name:"从百炼加载型号"});
+ await user.click(load);
+ expect(await screen.findByRole("alert")).not.toHaveTextContent("手填");
+ expect(screen.queryByRole("button",{name:"手动填写型号"})).toBeNull();
+ await user.click(load);
+ await user.click(await screen.findByRole("button",{name:"Qwen-Fixture"}));
+ expect(screen.queryByRole("textbox")).toBeNull();
+ expect(save).not.toHaveBeenCalled();
+ await user.click(screen.getByRole("button",{name:"保存型号草稿"}));
+ expect(save).toHaveBeenCalledExactlyOnceWith("Qwen-Fixture","NONE");
+});
+
 it("explains when text-model association is not provided by the environment",async()=>{
  const organizationId="org-a",userId="operator",memberId="member-a",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
  const template="openai-mini-v1",registration={organizationId,connectionId,template,name:"仅保存账号",revision:"1"};
  const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",
   revision:"1",keyPresent:true,enabled:true,models:[],baseUrl:"https://api.openai.com/v1",registration};
- const fetch=vi.fn(async(_url:string,_init?:RequestInit)=>Response.json({organizationId,channels:[connection],bindings:[],
+ const fetch=vi.fn<(url:string,init?:RequestInit)=>Promise<Response>>(async()=>Response.json({organizationId,channels:[connection],bindings:[],
   bindingTemplates:[],canSave:true,canRename:true,canAttach:false,modelQueryTargets:[]}));
  vi.stubGlobal("fetch",fetch);
  const client=new QueryClient(),user=userEvent.setup();

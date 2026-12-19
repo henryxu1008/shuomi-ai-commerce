@@ -1,0 +1,63 @@
+package httpapi
+
+import (
+	"testing"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCatalogChoiceIsExactShortLivedAndScoped(t *testing.T) {
+	now := time.Now()
+	d := newDirectoryChoices()
+	d.now = func() time.Time { return now }
+	id := authidentity.AuthenticatedIdentity{EffectiveOrganizationID: "enterprise", UserID: "admin", EffectiveMemberID: "m"}
+	first := d.begin(id, platformBailian, "account", 4, 1)
+	first("listed", []string{"first", "Second"})
+	d.begin(id, platformBailian, "account", 4, 2)("listed", []string{"third"})
+	for _, model := range []string{"first", "Second", "third"} {
+		require.True(t, d.contains(id, platformBailian, "account", 4, model))
+	}
+	require.False(t, d.contains(id, platformBailian, "account", 4, "second"))
+	require.False(t, d.contains(id, enterpriseBailian, "account", 4, "first"))
+	require.False(t, d.contains(id, platformOpenAI, "account", 4, "first"))
+	require.False(t, d.contains(id, platformBailian, "account", 3, "first"))
+	require.False(t, d.contains(id, platformBailian, "other", 4, "first"))
+	for _, change := range []func(*authidentity.AuthenticatedIdentity){
+		func(v *authidentity.AuthenticatedIdentity) { v.UserID = "other" },
+		func(v *authidentity.AuthenticatedIdentity) { v.EffectiveMemberID = "other" },
+		func(v *authidentity.AuthenticatedIdentity) { v.EffectiveOrganizationID = "other" },
+	} {
+		other := id
+		change(&other)
+		require.False(t, d.contains(other, platformBailian, "account", 4, "first"))
+	}
+	now = now.Add(10 * time.Minute)
+	require.False(t, d.contains(id, platformBailian, "account", 4, "first"))
+}
+func TestCompatibleChoiceOnlyOnAuthoritativeAbsence(t *testing.T) {
+	d := newDirectoryChoices()
+	id := authidentity.AuthenticatedIdentity{EffectiveOrganizationID: "enterprise", UserID: "admin", EffectiveMemberID: "member"}
+	start := func() func(string, []string) { return d.beginCompatible(id, "id", 1) }
+	allows := func(model string) bool { return d.compatible(id, "id", 1, model) }
+	require.False(t, allows("x"))
+	start()("unsupported", nil)
+	require.True(t, allows("x"))
+	older := start()
+	require.False(t, allows("x"))
+	start()("listed", []string{"a"})
+	older("empty", nil)
+	require.False(t, allows("x"))
+	require.True(t, allows("a"))
+	require.False(t, d.compatible(id, "id", 2, "a"))
+	require.False(t, d.contains(id, platformOpenAI, "id", 1, "a"))
+	for _, status := range []string{"partial", "denied", "timeout", "throttled", "unavailable", "unconfirmed", "listed"} {
+		start()("empty", nil)
+		require.True(t, allows("x"))
+		start()(status, nil)
+		require.False(t, allows("x"))
+	}
+	start()("empty", []string{"a"})
+	require.False(t, allows("x"))
+}

@@ -7,6 +7,21 @@ import (
 	"gorm.io/gorm"
 )
 
+func (w *AIWorkbenchConfig) validateCompatibleDirectory(cfg *Config) error {
+	if w == nil || w.CompatibleModelDirectory == nil {
+		return nil
+	}
+	if !w.RegisteredPlainChatEnabled || !w.AllowManualChatCompletions || !w.CompatibleModelDirectory.Valid(w.PlainReplyOrganizationID) ||
+		cfg == nil || cfg.ProductAgent == nil || cfg.ChannelCredentials == nil {
+		return credential.ErrInvalid
+	}
+	return cfg.validateChannelSecretReader()
+}
+
+func (c *Config) hasCompatibleDirectoryGrant() bool {
+	return c != nil && c.AIWorkbench != nil && c.AIWorkbench.CompatibleModelDirectory != nil
+}
+
 func (c *Config) officialDirectoryGrants() [2]*qualified.OfficialModelDirectoryGrant {
 	if c == nil || c.ChannelCredentials == nil {
 		return [2]*qualified.OfficialModelDirectoryGrant{}
@@ -85,6 +100,18 @@ func prepareChannelModelQuery(cfg *Config, catalog *qualified.Catalog, managed *
 			query = managed.LocalProviderCheck()
 		}
 		if err := query.SetPlatformBailianDirectory(*grant, reader, nil); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.hasCompatibleDirectoryGrant() {
+		w := cfg.AIWorkbench
+		if err := w.validateCompatibleDirectory(cfg); err != nil {
+			return nil, err
+		}
+		if query == nil {
+			query = managed.LocalProviderCheck()
+		}
+		if err := query.SetCompatibleModelDirectory(w.PlainReplyOrganizationID, *w.CompatibleModelDirectory, secrets, nil); err != nil {
 			return nil, err
 		}
 	}

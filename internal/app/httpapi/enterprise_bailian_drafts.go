@@ -24,7 +24,7 @@ func (m modelRoutePricingModule) serveEnterpriseBailianDrafts(c *gin.Context, id
 		return
 	}
 	allowed := func(ctx context.Context, current authidentity.AuthenticatedIdentity) bool {
-		return current.EffectiveOrganizationID != credential.PlatformOwner &&
+		return current.EffectiveOrganizationID != credential.PlatformOwner && (action != "bailian-drafts" || m.modelQueryAllowed(ctx, current)) &&
 			authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchChannelsManage) &&
 			authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchCredentialsManage)
 	}
@@ -56,7 +56,9 @@ func (m modelRoutePricingModule) serveEnterpriseBailianDrafts(c *gin.Context, id
 			credentialHTTPFailure(c, credential.ErrInvalid)
 			return
 		}
-		result, err = qualified.WriteEnterpriseBailianDraft(ctx, db, org, actor, member, connection, key, body.EnterpriseBailianDraftInput, check)
+		result, err = qualified.WriteEnterpriseBailianDraft(ctx, db, org, actor, member, connection, key, body.EnterpriseBailianDraftInput, check, func() bool {
+			return m.choices.contains(id, enterpriseBailian, connection, body.ExpectedCredentialRevision, body.Model)
+		})
 	} else {
 		result, err = qualified.ReadEnterpriseBailianDraftReceipt(ctx, db, org, actor, member, connection, key)
 	}

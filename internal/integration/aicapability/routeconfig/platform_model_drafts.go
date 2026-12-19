@@ -34,6 +34,20 @@ func modelDraftFromRevision(r d.Revision, connection string) (*d.PlatformModelDr
 	return r.Payload.PlatformModelDraft, nil
 }
 
+// Completing a saved, server-defined draft does not select a new model.
+// Check its original scope in the publishing transaction, never the client view.
+func (s *PlatformChannels) savedOfficialDraftMatches(ctx context.Context, tx d.CurrentReader, connection, model string) bool {
+	if connection != s.OfficialOpenAIModelDraftConnection || model != credential.OpenAIResponsesModel {
+		return false
+	}
+	r, err := tx.Current(ctx, d.PlatformModelDraftScope(connection))
+	if err != nil {
+		return false
+	}
+	draft, err := modelDraftFromRevision(r, connection)
+	return err == nil && draft.Model == model
+}
+
 func (s *PlatformChannels) modelDraftView(ctx context.Context, c credential.ManagedConnection) (*PlatformModelDraftView, error) {
 	if s.OfficialOpenAIModelDraftConnection != c.ConnectionID || c.Registration == nil || c.Registration.Template != credential.OfficialMiniTemplate {
 		return nil, nil

@@ -172,16 +172,17 @@ func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
 type productContentHTTPFixture struct {
-	nativeStartup      func(*testing.T, *acquisitionHTTPFixture, ProductAgentDependencies, AIWorkbenchDependencies)
-	shopTitleReceipts  *shopTitleFixture
-	descriptionStarted chan struct{}
-	descriptionRelease chan struct{}
-	ownTitleWire       chan []byte
-	plainReply         bool
-	registeredChat     bool
-	titleHistory       *titleHistoryFixture
-	transport          func(*testing.T, *atomic.Int32) http.RoundTripper
-	exercise           func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
+	nativeStartup       func(*testing.T, *acquisitionHTTPFixture, ProductAgentDependencies, AIWorkbenchDependencies)
+	shopTitleReceipts   *shopTitleFixture
+	descriptionStarted  chan struct{}
+	descriptionRelease  chan struct{}
+	ownTitleWire        chan []byte
+	plainReply          bool
+	registeredChat      bool
+	registeredDirectory func(*qualified.ModelQuery, channelcred.SecretReader, *directoryChoices)
+	titleHistory        *titleHistoryFixture
+	transport           func(*testing.T, *atomic.Int32) http.RoundTripper
+	exercise            func(*testing.T, context.Context, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, *collection.Service, *atomic.Int32, *atomic.Int32)
 }
 
 func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m productAgentModule, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, configuration *configstore.Store, operationID string, calls, sharedPlannerCalls *atomic.Int32, own, automatic, fullRuntime, scheduled, managedCompatible, ownedRuntime, platformRuntime bool, pilotScenario string, kf *consumerKnowledgeFixture, sharedPlanning bool, selectSharedPlanning func(testing.TB, string), miniAllocation, turnBudgetFixture, testStoreBudget, standaloneSkillBudget, chatImageBudgetFixture bool, contentFixture *productContentHTTPFixture) {
@@ -569,6 +570,12 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		manager = manager.WithRegistrations(channels, channels)
 		service.RegisteredChat = &d.RegisteredChatSettings{OrganizationID: "B", Configurable: true, Reader: service.Repository, Writer: service.Repository, Management: manager, Metadata: channels, Registrations: channels}
 		settings := modelRoutePricingModule{authorizer: auth, organizationResolver: deps.organizationResolver, services: ModelRoutePricingDependencies{Shared: service, Credentials: manager}}
+		if contentFixture.registeredDirectory != nil {
+			query := (&qualified.ManagedDefinitions{Metadata: channels, Registrations: channels}).LocalProviderCheck()
+			settings.choices = newDirectoryChoices()
+			contentFixture.registeredDirectory(query, channels, settings.choices)
+			settings.services.ModelQuery = query
+		}
 		routes = append(routes, settings.routes()...)
 	}
 	if qwenDaily {

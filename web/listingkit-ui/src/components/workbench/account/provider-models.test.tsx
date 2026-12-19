@@ -137,7 +137,7 @@ it("does not show stale results after a refresh loses authority",async()=>{
  expect(screen.queryByRole("button",{name:"刷新型号"})).toBeNull();
 });
 
-it("keeps the provider picker and manual entry together, making no background request or write",async()=>{
+it("registers only selected directory entries after confirmation and supports removing a selection",async()=>{
  const user=userEvent.setup(),register=vi.fn(),pending=Promise.withResolvers<Response>();
  const fetch=vi.fn().mockImplementation(()=>pending.promise);
  vi.stubGlobal("fetch",fetch);
@@ -145,9 +145,10 @@ it("keeps the provider picker and manual entry together, making no background re
  render(<DraftRegistration dynamic disabled={false} connection={platformConnection} revision="NONE" existing={[]}
   reservedModel={model} directory={inline} register={register} refresh={none} close={none}/>);
  const picker=within(screen.getByRole("region",{name:"从提供方选型号"}));
- const manual=screen.getByRole("textbox",{name:"准确型号"});
+ expect(screen.queryByRole("textbox")).toBeNull();
  expect(fetch).not.toHaveBeenCalled();
- await user.type(manual,"manual/fixture");
+ const submit=screen.getByRole("button",{name:"添加型号"});
+ expect(submit).toBeDisabled();
  await user.click(picker.getByRole("button",{name:"从提供方加载"}));
  expect(picker.getByRole("button",{name:"正在加载…"})).toBeDisabled();
  await user.click(picker.getByRole("button",{name:"正在加载…"}));
@@ -155,13 +156,16 @@ it("keeps the provider picker and manual entry together, making no background re
  expect(fetch.mock.calls[0][0]).toBe("/api/model-route-pricing/platform-channels/"+connectionId+"/model-directory");
  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({expectedMemberId:member,expectedRevision:revision});
  await act(async()=>pending.resolve(reply("listed",[model,"gpt-4.1-2025-04-14","gpt-5.3-codex","gpt-image-2.6-flare"])));
- expect(picker.queryByRole("button",{name:"填写型号 "+model})).toBeNull();
- expect(picker.queryByRole("button",{name:"填写型号 gpt-image-2.6-flare"})).toBeNull();
- await user.click(picker.getByRole("button",{name:"填写型号 gpt-4.1-2025-04-14"}));
- await user.click(picker.getByRole("button",{name:"填写型号 gpt-5.3-codex"}));
- expect(manual).toHaveValue("manual/fixture\ngpt-4.1-2025-04-14\ngpt-5.3-codex");
- expect(picker.getAllByText("已填入")).toHaveLength(2);
+ expect(picker.queryByRole("button",{name:"选择型号 "+model})).toBeNull();
+ expect(picker.queryByRole("button",{name:"选择型号 gpt-image-2.6-flare"})).toBeNull();
+ await user.click(picker.getByRole("button",{name:"选择型号 gpt-4.1-2025-04-14"}));
+ await user.click(picker.getByRole("button",{name:"选择型号 gpt-5.3-codex"}));
+ await user.click(screen.getByRole("button",{name:"移除型号 gpt-4.1-2025-04-14"}));
+ expect(picker.getAllByText("已选")).toHaveLength(1);
  expect(register).not.toHaveBeenCalled();
+ register.mockResolvedValue({revision:"r1"});
+ await user.click(submit);
+ expect(register).toHaveBeenCalledExactlyOnceWith("gpt-5.3-codex","NONE");
  expect(fetch).toHaveBeenCalledTimes(1);
  expect(JSON.stringify([localStorage,sessionStorage])).not.toContain("gpt-5.3-codex");
 });
@@ -180,7 +184,8 @@ it("shows stale, disabled, and another account's grant as different inline state
   const area=within(screen.getByRole("region",{name:"从提供方选型号"}));
   expect(area.getByRole("status")).toHaveTextContent(message);
   await user.click(area.getByRole("button",{name:"从提供方加载"}));
-  expect(screen.getByRole("textbox",{name:"准确型号"})).toHaveFocus();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByRole("button",{name:"添加型号"})).toBeDisabled();
   expect(area.queryByRole("list")).toBeNull();
   made.unmount();
  }
@@ -203,10 +208,35 @@ it("discards and aborts a pending directory response instead of carrying it to a
  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it("keeps exact Bailian selections across pages and commits only once per choice",async()=>{
+ const user=userEvent.setup(),register=vi.fn().mockResolvedValueOnce({revision:"draft-1"}).mockResolvedValueOnce({revision:"draft-2"});
+ const read=vi.fn(async (_url:string,init:RequestInit)=>{
+  const {page}=JSON.parse(String(init.body));
+  return Response.json({organizationId,memberId:member,actorId:userId,expectedRevision:revision,connectionId,
+   result:{status:"listed",page,hasMore:page===1,models:page===1?["Candidate-A"]:["candidate-a"]}});
+ });
+ vi.stubGlobal("fetch",read);
+ const account:ManagedConnection={...platformConnection,provider:"bailian",channel:"platform-bailian-text-setup-v1",
+  region:"cn-beijing",baseUrl:"https://test-workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+  registration:{...platformConnection.registration!,name:"已有百炼",template:"platform-bailian-text-setup-v1"}};
+ const requested=vi.fn();
+ render(<DraftRegistration connection={account} revision="NONE" existing={[]} disabled={false} dynamic bailianDraft
+  consumeDirectoryRequest={requested} bailianDirectory={{scope:props.scope,member}} register={register}
+  refresh={vi.fn().mockResolvedValue(undefined)} close={vi.fn()}/>);
+ await user.click(await screen.findByRole("button",{name:"选择型号 Candidate-A"}));
+ await user.click(screen.getByRole("button",{name:"下一页"}));
+ await user.click(await screen.findByRole("button",{name:"选择型号 candidate-a"}));
+ expect(requested).toHaveBeenCalledOnce();
+ expect(read).toHaveBeenCalledTimes(2);
+ expect(register).not.toHaveBeenCalled();
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
+ expect(register.mock.calls).toEqual([["Candidate-A","NONE"],["candidate-a","draft-1"]]);
+});
+
 it.each([
- ["permission-denied","当前密钥没有读取百炼目录的权限。你仍可手填型号。"],
- ["authentication-rejected","百炼未接受当前密钥。你仍可手填型号。"],
-] as const)("removes earlier Bailian candidates after a business-level %s response while preserving manual input",async(status,notice)=>{
+ ["permission-denied","当前密钥没有读取百炼目录的权限。"],
+ ["authentication-rejected","百炼未接受当前密钥。"],
+] as const)("removes earlier Bailian candidates after a business-level %s response without a manual bypass",async(status,notice)=>{
  const fixture=(page:number,answer:string,models:string[],hasMore:boolean)=>Response.json({
   organizationId,memberId:member,actorId:userId,expectedRevision:revision,connectionId,
   result:{status:answer,page,hasMore,models},
@@ -221,18 +251,16 @@ it.each([
  const register=vi.fn().mockResolvedValue({revision:"draft-1"});
  render(<DraftRegistration connection={account} revision="NONE" existing={[]} disabled={false} dynamic bailianDraft
   bailianDirectory={{scope:props.scope,member}} register={register} refresh={vi.fn().mockResolvedValue(undefined)} close={vi.fn()}/>);
- const manual=screen.getByLabelText("准确型号");
- await user.type(manual,"manual-untested-draft");
+ expect(screen.queryByRole("textbox")).toBeNull();
  await user.click(screen.getByRole("button",{name:"从百炼加载"}));
- expect(await screen.findByRole("button",{name:"选择型号 workspace-old-candidate"})).toBeEnabled();
+ await user.click(await screen.findByRole("button",{name:"选择型号 workspace-old-candidate"}));
+ expect(screen.getByRole("button",{name:"添加型号"})).toBeEnabled();
  await user.click(screen.getByRole("button",{name:"下一页"}));
  expect(await screen.findByText(notice)).toBeVisible();
  expect(screen.queryByRole("button",{name:"选择型号 workspace-old-candidate"})).not.toBeInTheDocument();
  expect(screen.queryByRole("button",{name:"下一页"})).not.toBeInTheDocument();
- expect(manual).toHaveValue("manual-untested-draft");
- expect(manual).toBeEnabled();
+ expect(screen.queryByRole("textbox")).toBeNull();
+ expect(screen.getByRole("button",{name:"添加型号"})).toBeDisabled();
  expect(register).not.toHaveBeenCalled();
- await user.click(screen.getByRole("button",{name:"添加型号"}));
- expect(register).toHaveBeenCalledExactlyOnceWith("manual-untested-draft","NONE");
  expect(read.mock.calls.map(([,options])=>JSON.parse(options.body).page)).toEqual([1,2]);
 });

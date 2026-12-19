@@ -101,14 +101,15 @@ type RegisteredChatInput struct {
 }
 
 type RegisteredChatChannel struct {
-	ConnectionID                      string   `json:"connectionId"`
-	Label                             string   `json:"label"`
-	Protocol                          string   `json:"protocol"`
-	CredentialRevision                int64    `json:"credentialRevision,string"`
-	OfficialOpenAI                    bool     `json:"officialOpenAI,omitempty"`
-	ManualLegacyWhenResponsesDisabled bool     `json:"manualLegacyWhenResponsesDisabled,omitempty"`
-	ResponsesModels                   []string `json:"responsesModels,omitempty"`
-	ChatCompletionsModels             []string `json:"chatCompletionsModels,omitempty"`
+	ConnectionID          string   `json:"connectionId"`
+	Label                 string   `json:"label"`
+	Protocol              string   `json:"protocol"`
+	CredentialRevision    int64    `json:"credentialRevision,string"`
+	OfficialOpenAI        bool     `json:"officialOpenAI,omitempty"`
+	OfficialDirectory     bool     `json:"officialDirectory,omitempty"`
+	CompatibleOpenAI      bool     `json:"compatibleOpenAI,omitempty"`
+	ResponsesModels       []string `json:"responsesModels,omitempty"`
+	ChatCompletionsModels []string `json:"chatCompletionsModels,omitempty"`
 }
 
 type RegisteredChatOption struct {
@@ -161,10 +162,6 @@ func (s *RegisteredChatSettings) registeredChatProvider(reg credential.Registrat
 		return "openai-compatible"
 	}
 	return ""
-}
-
-func (s *RegisteredChatSettings) manualOfficialChat() bool {
-	return s.AllowManualChatCompletions && len(s.OfficialResponsesModels) == 0
 }
 
 func (s *RegisteredChatSettings) binding(ctx context.Context, org string, p RegisteredChatProfile) (registeredChatBinding, int64, error) {
@@ -261,7 +258,11 @@ func (s *RegisteredChatSettings) Resolve(ctx context.Context, org string) (aicap
 	return registeredChatModelProfile(org, fresh, r.ID), nil
 }
 
-func (s *RegisteredChatSettings) View(ctx context.Context, org string) (RegisteredChatView, error) {
+func (s *RegisteredChatSettings) officialDirectoryEnabled() bool {
+	return s.AllowManualChatCompletions && len(s.OfficialResponsesModels) == 0
+}
+
+func (s *RegisteredChatSettings) View(ctx context.Context, org string, officialTarget func(credential.ManagedConnection) bool) (RegisteredChatView, error) {
 	out := RegisteredChatView{Revision: NoRevision, Channels: []RegisteredChatChannel{}, Models: []RegisteredChatOption{}}
 	if !s.Enabled(org) {
 		return out, ErrNotFound
@@ -296,10 +297,12 @@ func (s *RegisteredChatSettings) View(ctx context.Context, org string) (Register
 		row := RegisteredChatChannel{ConnectionID: c.ConnectionID, Label: c.Registration.Name, Protocol: PlainChatCompletions, CredentialRevision: c.Revision}
 		if c.Registration.Template == credential.OfficialMiniTemplate && meta.BaseURL == credential.OfficialOpenAIBaseURL {
 			row.OfficialOpenAI = true
-			row.ManualLegacyWhenResponsesDisabled = s.manualOfficialChat()
+			row.OfficialDirectory = s.officialDirectoryEnabled() && officialTarget != nil && officialTarget(c)
 			row.ResponsesModels = models
 			row.ChatCompletionsModels = legacyModels
 			capable[c.ConnectionID] = struct{}{}
+		} else {
+			row.CompatibleOpenAI = true
 		}
 		out.Channels = append(out.Channels, row)
 	}
@@ -368,7 +371,7 @@ func showRegisteredChatProfile(models []registeredChatBinding, active *registere
 	})
 }
 
-func (s *RegisteredChatSettings) Save(ctx context.Context, org, actor, key string, in RegisteredChatInput, authorize func(context.Context) error) (Revision, error) {
+func (s *RegisteredChatSettings) Save(ctx context.Context, org, actor, key string, in RegisteredChatInput, authorize func(context.Context) error, checkDirectory func(context.Context, string) bool) (Revision, error) {
 	if !s.Enabled(org) {
 		return Revision{}, ErrNotFound
 	}
@@ -383,7 +386,19 @@ func (s *RegisteredChatSettings) Save(ctx context.Context, org, actor, key strin
 	scope := RegisteredPlainChatScope(org)
 	raw, _ := json.Marshal(in)
 	digest := sha256.Sum256(raw)
-	return s.Writer.Publish(ctx, Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: hex.EncodeToString(digest[:]), AuthorizeWrite: authorize, Input: Input{ExpectedRevision: in.ExpectedRevision}}, func(tx CredentialReader, _ string) (Payload, error) {
+	// Determine the need for evidence under the credential and selection locks.
+	// Replays, exact saved bindings and restoring the default never need a lookup.
+	directoryProvider := ""
+	check := func(ctx context.Context) error {
+		if err := authorize(ctx); err != nil {
+			return err
+		}
+		if directoryProvider != "" && (checkDirectory == nil || !checkDirectory(ctx, directoryProvider)) {
+			return ErrConflict
+		}
+		return nil
+	}
+	return s.Writer.Publish(ctx, Command{Scope: scope, ActorID: actor, Key: key, Fingerprint: hex.EncodeToString(digest[:]), AuthorizeWrite: check, Input: Input{ExpectedRevision: in.ExpectedRevision}}, func(tx CredentialReader, _ string) (Payload, error) {
 		r, ok := tx.(interface {
 			CurrentReader
 			LockRegisteredChatCredential(context.Context, string, string) (credential.Registration, credential.Metadata, error)
@@ -423,6 +438,9 @@ func (s *RegisteredChatSettings) Save(ctx context.Context, org, actor, key strin
 			}
 			return Payload{RegisteredPlainChat: &RegisteredPlainChat{Models: old, UseDefault: true}}, nil
 		}
+		if active.ProviderID == "openai-compatible" && !slices.Contains(old, *active) {
+			directoryProvider = active.ProviderID
+		}
 		if active.Protocol == PlainChatCompletions && active.ProviderID == "openai" {
 			savedLegacy := slices.ContainsFunc(old, func(m registeredChatBinding) bool {
 				return m.RegisteredChatProfile == active.RegisteredChatProfile && m.ProviderID == active.ProviderID && m.EndpointDigest == active.EndpointDigest
@@ -441,11 +459,11 @@ func (s *RegisteredChatSettings) Save(ctx context.Context, org, actor, key strin
 			if staleResponse && !slices.Contains(old, *active) {
 				return Payload{}, ErrConflict
 			}
-			// Preserve manual legacy registration on deployments that have not
-			// configured Responses. Never treat an invalid, nonempty declaration as
-			// disabled or allow this default to bypass the exact stale binding above.
-			if !s.manualOfficialChat() && !savedLegacy && !legacyCapability {
-				return Payload{}, ErrConflict
+			if !savedLegacy && !legacyCapability {
+				if !s.officialDirectoryEnabled() {
+					return Payload{}, ErrConflict
+				}
+				directoryProvider = active.ProviderID
 			}
 		}
 		idx := slices.IndexFunc(old, func(m registeredChatBinding) bool { return m.RegisteredChatProfile == active.RegisteredChatProfile })

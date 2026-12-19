@@ -57,7 +57,12 @@ test("platform provider model: durable saved preferences, exact account and regi
  drop=true;await save.click();await region.getByRole("button",{name:"查询原回执"}).click();await expect(save).toBeDisabled();expect(writes).toHaveLength(1);expect(receipts).toContain(writes[0]);
  await page.reload();await expect(yes).toBeEnabled();await expect(yes).toHaveAttribute("aria-pressed","true");
  await page.setViewportSize({width:390,height:844});
- await page.getByRole("button",{name:"手动添加"}).click();const modal=page.getByRole("dialog");await modal.getByLabel("准确型号").fill("gpt-6.2-sol");await modal.getByRole("button",{name:"添加型号",exact:true}).click();await expect(modal.getByText("gpt-6.2-sol · 已添加",{exact:true})).toBeVisible();await modal.getByRole("button",{name:"完成"}).click();
+ await page.getByRole("button",{name:"获取模型列表"}).click();
+ await directory.getByRole("button",{name:"选择型号 gpt-6.2-sol",exact:true}).click();
+ const modal=page.getByRole("dialog",{name:"添加文本型号"});
+ await expect(modal.getByRole("button",{name:"移除型号 gpt-6.2-sol"})).toBeVisible();
+ await expect(modal.getByRole("textbox")).toHaveCount(0);
+ await modal.getByRole("button",{name:"添加型号",exact:true}).click();await expect(modal.getByText("gpt-6.2-sol · 已添加",{exact:true})).toBeVisible();await modal.getByRole("button",{name:"完成"}).click();
  await model("gpt-6.2-sol").click();await expect(page.getByRole("heading",{name:"gpt-6.2-sol"})).toBeVisible();
  const trigger=page.getByRole("button",{name:"测试模型",exact:true});
  await expect(trigger).toHaveAccessibleDescription("Responses 文本：缺少有效测试授权或服务商费率。");
@@ -112,5 +117,5 @@ test("platform provider model: durable saved preferences, exact account and regi
  readOnlyList=true;await page.reload();await model("gpt-6.2-sol").click();
  await expect(trigger).toHaveAccessibleDescription("当前账号没有查看测试状态的权限。");
  expect(probeReads).toHaveLength(authorizedReads);expect(prechecks).toHaveLength(1);
- expect(writes).toHaveLength(2);expect(new Set(writes).size).toBe(2);expect(other).toEqual(["/api/model-route-pricing/platform-channels/"+a+"/configuration-check","/api/model-route-pricing/platform-channels/"+a+"/model-directory","/api/model-route-pricing/platform-channels/"+a+"/publish"]);expect(external).toEqual([]);
+ expect(writes).toHaveLength(2);expect(new Set(writes).size).toBe(2);expect(other).toEqual(["/api/model-route-pricing/platform-channels/"+a+"/configuration-check","/api/model-route-pricing/platform-channels/"+a+"/model-directory","/api/model-route-pricing/platform-channels/"+a+"/model-directory","/api/model-route-pricing/platform-channels/"+a+"/publish"]);expect(external).toEqual([]);
 });

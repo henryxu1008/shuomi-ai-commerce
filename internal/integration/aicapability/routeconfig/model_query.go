@@ -44,6 +44,7 @@ type ModelQuery struct {
 	platformDirectory          *officialModelDirectory
 	platformBailianDirectory   *platformBailianDirectory
 	enterpriseBailianDirectory *enterpriseBailianDirectory
+	compatibleDirectory        *compatibleDirectory
 }
 
 func (q *ModelQuery) WithManagedDefinitions(definitions *ManagedDefinitions) *ModelQuery {
