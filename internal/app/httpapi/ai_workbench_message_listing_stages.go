@@ -563,6 +563,9 @@ func (a *aiWorkbenchApplication) runMessageListingStage(c *gin.Context, ctx cont
 // This rejection is emitted only before the message stage can be frozen.
 var errMessageListingTargetRejected = errors.New("message listing target rejected before save")
 
+// The preview changed before this command could reserve a draft stage.
+var errMessageListingDraftPreviewChanged = errors.New("message listing draft preview changed before submission")
+
 func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Context, owner collection.Scope, selection aiworkbench.MessageListingSelection, view messageListingView, input any) error {
 	supply := a.messageListings.supply
 	switch in := input.(type) {
@@ -637,12 +640,15 @@ func (a *aiWorkbenchApplication) preflightMessageListingStage(ctx context.Contex
 		}
 		preview, err := supply.UploadPlans.Preview(ctx, in.PlanID, in.UploadPlanContinueInput)
 		if err != nil {
+			if errors.Is(err, preparation.ErrConflict) {
+				return errMessageListingDraftPreviewChanged
+			}
 			return err
 		}
 		if preview.Hash != in.PreviewHash || len(preview.Items) != 1 || preview.Items[0].Step != preparation.OperationUpload ||
 			preview.Items[0].Facts.ShopifyConfirmation == nil || !in.MatchesInventory(preview.Items[0]) ||
 			view.TargetID != "" && view.TargetID != preview.Items[0].Facts.Target.RecordID {
-			return aiworkbench.ErrProposalStale
+			return errMessageListingDraftPreviewChanged
 		}
 	case *listingapp.ShopifyChannelInput:
 		if view.Repair != nil && view.Repair.State != "complete" || len(in.PreviewHash) != 64 || in.ExpiresAt.IsZero() || view.Draft == nil || view.Draft.Shopify == nil ||

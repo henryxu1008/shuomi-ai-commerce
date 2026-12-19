@@ -277,6 +277,18 @@ func checkOwnIntakeHTTP(t *testing.T, chat *aiWorkbenchApplication, server *http
 	}
 	draftKey := uuid.NewString()
 	draft := messageListingDraftInput{PlanID: prepared.PlanID, UploadPlanContinueInput: advance}
+	if proposalToChannelFixture(t) {
+		stale := draft
+		stale.PreviewHash = strings.Repeat("0", 64)
+		require.JSONEq(t, `{"code":"PROPOSAL_STALE","commandAccepted":false}`, string(call(http.MethodPost, listingPath+"/draft", draftKey, stale, http.StatusConflict)))
+		var original messageListingView
+		require.NoError(t, json.Unmarshal(call(http.MethodGet, listingPath, "", nil, http.StatusOK), &original))
+		require.NotContains(t, original.Stages, aiworkbench.MessageListingDraft)
+		require.Nil(t, original.Draft)
+		_, err := fixture.listing.UploadPlans.ReadConfirmedContinuation(fixture.ctx, prepared.PlanID, draftKey, stale.UploadPlanContinueInput)
+		require.ErrorIs(t, err, preparation.ErrNotFound)
+		require.Zero(t, fixture.shop.drafts)
+	}
 	var workflowRecovery *draftWorkflowRecovery
 	if strings.Contains(t.Name(), "/to-draft/temporal/") {
 		workflowRecovery = startDraftWorkflowRecovery(t, fixture)

@@ -146,6 +146,8 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 					} else {
 						require.Len(t, table.Text, 1)
 					}
+				} else if firstConfirmDraftBrowser(t) {
+					require.Equal(t, "SKU TRAY-01，售价 9.90 USD。不设置库存，只创建 Shopify 草稿。", table.Text[textKey])
 				} else if strings.Contains(t.Name(), "/to-draft/browser/") {
 					require.Empty(t, table.Text)
 				} else {
@@ -169,6 +171,11 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 			}
 			if continuousDraftBrowser(t) && runner.sends == 3 {
 				output = strings.Replace(output, `"amount":19.99`, `"amount":24.99`, 1)
+			}
+			if firstConfirmDraftBrowser(t) {
+				key := "N1" + table.Photos[0][2:]
+				output = strings.Replace(output, `"sku":"","price":null`, fmt.Sprintf(`"sku":"TRAY-01","price":{"amount":9.9,"currency":"USD","text":%q}`, key), 1)
+				output = strings.Replace(output, `"text":"","sku":`, fmt.Sprintf(`"text":%q,"sku":`, key), 1)
 			}
 			expanded := profile.OutputSchemaVersion == aicapability.IntakeProposalOutputExpansion
 			if expanded || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputReview || profile.OutputSchemaVersion == aicapability.IntakeProposalOutputGallery {

@@ -67,7 +67,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 					}
 					testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 				})
-				for _, browser := range []string{"0", "continuous/0"} {
+				for _, browser := range []string{"0", "first-confirm/0", "first-confirm-recovery/0", "continuous/0"} {
 					t.Run("to-draft/browser/"+browser, func(t *testing.T) {
 						if os.Getenv("CHAT_SHOPIFY_BROWSER_TEST") != "1" {
 							t.Skip("set CHAT_SHOPIFY_BROWSER_TEST=1 for the isolated Next.js and Temporal test")
