@@ -129,3 +129,72 @@ func TestOpenAITextProbeExpiredQuoteIsNotSent(t *testing.T) {
 		require.False(t, got.Usage.Known)
 	}
 }
+
+func TestFixedMiniResponsesCannotReuseOtherSendersOrReceipts(t *testing.T) {
+	const model = aicapability.OpenAIFixedMiniDiagnosticModel
+	id := aicapability.OpenAIFixedMiniInvocationID("synthetic-account")
+	v2, ok := NewFixedMiniTextProbeWire(aicapability.OpenAIFixedMiniResponsesVersion)
+	require.True(t, ok)
+	v1, ok := NewFixedMiniTextProbeWire(aicapability.OpenAIFixedMiniDiagnosticVersion)
+	require.True(t, ok)
+	generic, ok := NewOpenAITextProbeWire(model, 32)
+	require.True(t, ok)
+	require.NotEqual(t, generic.Digest(), v2.Digest(), "the two purposes have independent wires")
+	require.NotEqual(t, v1.Digest(), v2.Digest())
+	deadline := time.Now().Add(time.Minute)
+	gate := func(context.Context) bool { return true }
+	never := openAIProbeTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("wrong sender or expired approval")
+		return nil, nil
+	})
+	require.False(t, SendOpenAITextProbe(t.Context(), v2, id, "fake", deadline, gate, never).Sent)
+	require.False(t, SendApprovedOpenAIMiniDiagnostic(t.Context(), generic, id, "fake", deadline, gate, never).Sent)
+	require.False(t, SendApprovedOpenAIMiniDiagnostic(t.Context(), v2, id, "fake", time.Now().Add(-time.Second), gate, never).Sent)
+	good := `{"id":"resp_fake","object":"response","model":"gpt-5.4-mini-2026-03-17","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":24,"output_tokens":2,"total_tokens":26}}`
+	for _, tc := range []struct {
+		name, raw     string
+		passed, usage bool
+		mime          []string
+	}{
+		{"valid", good, true, true, []string{"application/json; charset=UTF-8"}},
+		{"another model", strings.Replace(good, model, "gpt-other", 1), false, false, []string{"application/json"}},
+		{"another tier", strings.Replace(good, "default", "priority", 1), false, false, []string{"application/json"}},
+		{"bad usage", strings.Replace(good, `"total_tokens":26`, `"total_tokens":99`, 1), false, false, []string{"application/json"}},
+		{"tool", strings.Replace(good, `"type":"message"`, `"type":"function_call"`, 1), false, false, []string{"application/json"}},
+		{"refusal", strings.Replace(good, "output_text", "refusal", 1), false, true, []string{"application/json"}},
+		{"old response", `{"object":"chat.completion","model":"gpt-5.4-mini-2026-03-17","service_tier":"default","choices":[{"message":{"content":"OK"}}],"usage":{"prompt_tokens":24,"completion_tokens":2,"total_tokens":26}}`, false, false, []string{"application/json"}},
+		{"valid with explicit null error", strings.Replace(good, `"id":"resp_fake"`, `"id":"resp_fake","error":null`, 1), true, true, []string{"application/json"}},
+		{"error with plausible usage", strings.Replace(good, `"id":"resp_fake"`, `"id":"resp_fake","error":{"code":"fixture"}`, 1), false, false, []string{"application/json"}},
+		{"missing object", strings.Replace(good, `"object":"response",`, "", 1), false, false, []string{"application/json"}},
+		{"wrong object with plausible response", strings.Replace(good, `"object":"response"`, `"object":"chat.completion"`, 1), false, false, []string{"application/json"}},
+		{"non-json content type", good, false, false, []string{"text/plain"}},
+		{"missing content type", good, false, false, nil},
+		{"ambiguous content type", good, false, false, []string{"application/json", "text/html"}},
+		{"non UTF-8 JSON", good, false, false, []string{"application/json; charset=iso-8859-1"}},
+		{"malformed JSON", good + "garbage", false, false, []string{"application/json"}},
+		{"invalid UTF8 bytes", strings.Replace(good, "resp_fake", "resp_\xff", 1), false, false, []string{"application/json"}},
+		{"duplicate object", strings.Replace(good, `"object":"response"`, `"object":"response","object":"response"`, 1), false, false, []string{"application/json"}},
+		{"lost", "", false, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sends := 0
+			obs := SendApprovedOpenAIMiniDiagnostic(t.Context(), v2, id, "fake", deadline, gate, openAIProbeTransport(func(req *http.Request) (*http.Response, error) {
+				sends++
+				require.Equal(t, "https://api.openai.com/v1/responses", req.URL.String())
+				raw, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				require.Equal(t, v2.body, raw)
+				require.Nil(t, req.GetBody)
+				require.JSONEq(t, `{"model":"gpt-5.4-mini-2026-03-17","instructions":"Reply with plain text. Do not use tools.","input":"Reply only with OK.","max_output_tokens":32,"store":false,"background":false,"service_tier":"default"}`, string(raw))
+				if tc.raw == "" {
+					return nil, errors.New("fixture timeout")
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": tc.mime}, Body: io.NopCloser(strings.NewReader(tc.raw))}, nil
+			}))
+			require.Equal(t, 1, sends)
+			require.True(t, obs.Sent)
+			require.Equal(t, tc.passed, obs.Passed)
+			require.Equal(t, tc.usage, obs.Usage.Known)
+		})
+	}
+}

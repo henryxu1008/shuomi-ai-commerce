@@ -7,8 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -21,24 +24,55 @@ const (
 )
 
 type OpenAITextProbeWire struct {
-	body   []byte
-	model  string
-	output int
-	digest string
+	body         []byte
+	model        string
+	output       int
+	digest       string
+	fixedVersion string
 }
 
 func NewOpenAITextProbeWire(model string, output int) (OpenAITextProbeWire, bool) {
 	if !aicapability.ValidRegisteredPlatformTextModel(model) || output < 16 || output > aicapability.OpenAITextProbeMaximumOutput {
 		return OpenAITextProbeWire{}, false
 	}
+	return newResponsesProbeWire(model, output, openAITextProbeInstruction, "")
+}
+func newResponsesProbeWire(model string, output int, instruction, version string) (OpenAITextProbeWire, bool) {
 	p := responsesTextRequest(ComponentConfig{ModelID: model, Adapter: AdapterOpenAIResponses,
-		AdapterPolicyVersion: OpenAIRegisteredResponsesPolicy, MaximumOutputTokens: output}, openAITextProbeInstruction, openAITextProbeInput)
+		AdapterPolicyVersion: OpenAIRegisteredResponsesPolicy, MaximumOutputTokens: output}, instruction, openAITextProbeInput)
 	raw, err := json.Marshal(p)
 	if err != nil || len(raw) > 1024 {
 		return OpenAITextProbeWire{}, false
 	}
 	digest := sha256.Sum256(raw)
-	return OpenAITextProbeWire{body: raw, model: model, output: output, digest: hex.EncodeToString(digest[:])}, true
+	return OpenAITextProbeWire{body: raw, model: model, output: output, digest: hex.EncodeToString(digest[:]), fixedVersion: version}, true
+}
+
+func NewFixedMiniTextProbeWire(version string) (OpenAITextProbeWire, bool) {
+	const instruction = "Reply with plain text. Do not use tools."
+	const model = aicapability.OpenAIFixedMiniDiagnosticModel
+	const output = aicapability.OpenAITextProbeMaximumOutput
+	switch version {
+	case aicapability.OpenAIFixedMiniResponsesVersion:
+		return newResponsesProbeWire(model, output, instruction, version)
+	case aicapability.OpenAIFixedMiniDiagnosticVersion:
+		// Preserve the exact field order and bytes of the approved v1 wire.
+		body := struct {
+			Model    string                           `json:"model"`
+			Messages []aicapability.PlainReplyMessage `json:"messages"`
+			Output   int                              `json:"max_completion_tokens"`
+			Store    bool                             `json:"store"`
+			Tier     string                           `json:"service_tier"`
+		}{model, []aicapability.PlainReplyMessage{{Role: "system", Content: instruction}, {Role: "user", Content: openAITextProbeInput}}, output, false, "default"}
+		raw, err := json.Marshal(body)
+		if err != nil || len(raw) > 1024 {
+			return OpenAITextProbeWire{}, false
+		}
+		h := sha256.Sum256(raw)
+		return OpenAITextProbeWire{body: raw, model: model, output: output, digest: hex.EncodeToString(h[:]), fixedVersion: version}, true
+	default:
+		return OpenAITextProbeWire{}, false
+	}
 }
 
 func (w OpenAITextProbeWire) Digest() string { return w.digest }
@@ -64,12 +98,31 @@ func openAITextProbeContext(ctx context.Context, now, quoteExpires time.Time) (c
 // Its normal transport does public TLS DNS and host verification. The test
 // composition may provide a local synthetic round tripper instead.
 func SendOpenAITextProbe(ctx context.Context, w OpenAITextProbeWire, id, key string, quoteExpires time.Time, gate func(context.Context) bool, transport http.RoundTripper) OpenAITextProbeObservation {
+	if w.fixedVersion != "" {
+		return OpenAITextProbeObservation{}
+	}
+	return sendApprovedPlatformProbe(ctx, w, id, key, quoteExpires, gate, transport)
+}
+
+func SendApprovedOpenAIMiniDiagnostic(ctx context.Context, w OpenAITextProbeWire, id, key string, expires time.Time, gate func(context.Context) bool, transport http.RoundTripper) OpenAITextProbeObservation {
+	if (w.fixedVersion != aicapability.OpenAIFixedMiniResponsesVersion && w.fixedVersion != aicapability.OpenAIFixedMiniDiagnosticVersion) ||
+		w.model != aicapability.OpenAIFixedMiniDiagnosticModel || w.output != aicapability.OpenAITextProbeMaximumOutput || expires.IsZero() {
+		return OpenAITextProbeObservation{}
+	}
+	return sendApprovedPlatformProbe(ctx, w, id, key, expires, gate, transport)
+}
+
+func sendApprovedPlatformProbe(ctx context.Context, w OpenAITextProbeWire, id, key string, quoteExpires time.Time, gate func(context.Context) bool, transport http.RoundTripper) OpenAITextProbeObservation {
 	if ctx == nil || w.digest == "" || key == "" || transport == nil || gate == nil || !aicapability.IsScopedCommandID("oaip-", id) {
 		return OpenAITextProbeObservation{}
 	}
 	ctx, cancel := openAITextProbeContext(ctx, time.Now(), quoteExpires)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, credential.OfficialOpenAIBaseURL+"/responses", bytes.NewReader(w.body))
+	path := "/responses"
+	if w.fixedVersion == aicapability.OpenAIFixedMiniDiagnosticVersion {
+		path = "/chat/completions"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, credential.OfficialOpenAIBaseURL+path, bytes.NewReader(w.body))
 	if err != nil {
 		return OpenAITextProbeObservation{}
 	}
@@ -108,24 +161,91 @@ func SendOpenAITextProbe(ctx context.Context, w OpenAITextProbeWire, id, key str
 	default:
 		return out
 	}
+	if w.fixedVersion == aicapability.OpenAIFixedMiniResponsesVersion && !fixedMiniResponseJSON(resp.Header) {
+		out.Status = "probe_usage_unverified"
+		return out
+	}
 	const maxReply = 64 << 10
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 	if err != nil || len(raw) > maxReply {
 		return out
 	}
-	u, _ := observeResponsesTextUsage(raw, GuardConfig{ModelID: w.model, Adapter: AdapterOpenAIResponses,
-		AdapterPolicyVersion: OpenAIRegisteredResponsesPolicy, MaximumOutputTokens: w.output, platformProbeMetering: true})
+	var u ObservedUsage
+	var valid bool
+	if w.fixedVersion == aicapability.OpenAIFixedMiniDiagnosticVersion {
+		var identity struct {
+			Model string `json:"model"`
+			Tier  string `json:"service_tier"`
+		}
+		if decodeOfficialUsage(raw, &identity) && identity.Model == w.model && identity.Tier == "default" {
+			u = observeReferenceTextUsage(raw)
+			valid = validPlainChatVerificationReply(raw)
+		}
+	} else {
+		if w.fixedVersion == aicapability.OpenAIFixedMiniResponsesVersion && !fixedMiniResponseEnvelope(raw) {
+			out.Status = "probe_usage_unverified"
+			return out
+		}
+		u, _ = observeResponsesTextUsage(raw, GuardConfig{ModelID: w.model, Adapter: AdapterOpenAIResponses,
+			AdapterPolicyVersion: OpenAIRegisteredResponsesPolicy, MaximumOutputTokens: w.output, platformProbeMetering: true})
+		valid = validOpenAITextProbeReply(raw, w.model)
+	}
 	if !u.Known || u.BillableUsage == nil || u.PromptTokens <= 0 {
 		out.Status = "probe_usage_unverified"
 		return out
 	}
 	out.Usage = u
 	out.Status = "probe_reply_unverified"
-	if validOpenAITextProbeReply(raw, w.model) && u.CompletionTokens > 0 {
+	if valid && u.CompletionTokens > 0 {
 		out.Passed = true
 		out.Status = ""
 	}
 	return out
+}
+
+func fixedMiniResponseJSON(header http.Header) bool {
+	values := header.Values("Content-Type")
+	if len(values) != 1 {
+		return false
+	}
+	media, params, err := mime.ParseMediaType(values[0])
+	return err == nil && media == "application/json" &&
+		(params["charset"] == "" || strings.EqualFold(params["charset"], "utf-8"))
+}
+
+func fixedMiniResponseEnvelope(raw []byte) bool {
+	var envelope struct {
+		Object string          `json:"object"`
+		Error  json.RawMessage `json:"error"`
+	}
+	return utf8.Valid(raw) && decodeOfficialUsage(raw, &envelope) && envelope.Object == "response" &&
+		(len(envelope.Error) == 0 || bytes.Equal(envelope.Error, []byte("null")))
+}
+
+func validPlainChatVerificationReply(raw []byte) bool {
+	var reply struct {
+		Object      string          `json:"object"`
+		ServiceTier string          `json:"service_tier"`
+		Error       json.RawMessage `json:"error"`
+		Choices     []struct {
+			Index   *int   `json:"index"`
+			Finish  string `json:"finish_reason"`
+			Message struct {
+				Role    string            `json:"role"`
+				Content string            `json:"content"`
+				Refusal json.RawMessage   `json:"refusal"`
+				Tools   []json.RawMessage `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	null := func(b []byte) bool { return len(b) == 0 || bytes.Equal(b, []byte("null")) }
+	if !decodeOfficialUsage(raw, &reply) || reply.Object != "chat.completion" ||
+		(reply.ServiceTier != "" && reply.ServiceTier != "default") || !null(reply.Error) || len(reply.Choices) != 1 {
+		return false
+	}
+	c := reply.Choices[0]
+	return c.Index != nil && *c.Index == 0 && c.Finish == "stop" && c.Message.Role == "assistant" &&
+		c.Message.Content == openAITextProbeReply && null(c.Message.Refusal) && len(c.Message.Tools) == 0
 }
 
 func validOpenAITextProbeReply(raw []byte, model string) bool {

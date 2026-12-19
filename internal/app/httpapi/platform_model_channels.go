@@ -68,6 +68,8 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/:id/registered-text-receipts/:key", "registered-text-receipt", true},
 		{"POST", "/platform-channels/:id/credentials", "credentials", true},
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
+		{"GET", "/platform-channels/:id/openai-fixed-mini-diagnostic", "openai-fixed-mini-diagnostic-read", true},
+		{"POST", "/platform-channels/:id/openai-fixed-mini-diagnostic", "openai-fixed-mini-diagnostic-start", true},
 		{"GET", "/platform-channels/:id/openai-text-probe", "openai-text-probe-read", true},
 		{"POST", "/platform-channels/:id/openai-text-probe", "openai-text-probe-start", true},
 		{"GET", "/platform-channels/:id/bailian-verification", "bailian-verification-read", true},
@@ -110,6 +112,11 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 }
 
 func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, platform bool) {
+	if action == "openai-fixed-mini-diagnostic-start" {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+		defer cancel()
+		c.Request = c.Request.WithContext(ctx)
+	}
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "no-store")
 	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt" || action == "account-name-receipt" || action == "registered-text-receipt")
@@ -120,7 +127,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	}
 	sellingPointsRead := c.Request.Method == http.MethodGet &&
 		(action == "bailian-selling-points-plan-verification-read" || action == "bailian-selling-points-content-verification-read")
-	probeRead := action == "openai-text-probe-read" && c.Request.Method == http.MethodGet
+	probeRead := (action == "openai-text-probe-read" || action == "openai-fixed-mini-diagnostic-read") && c.Request.Method == http.MethodGet
 	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" && (!(sellingPointsRead || probeRead) || len(c.Request.URL.RawQuery) > 512) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
@@ -308,7 +315,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		m.servePlatformAccountName(c, id, service.Management, action, key, out)
 	case "store-route-choice-approval", "store-route-choice-approval-publish", "store-route-choice-approval-receipt":
 		m.serveBailianStoreRouteChoiceApproval(c, id, action, key, out)
-	case "openai-text-probe-read", "openai-text-probe-start":
+	case "openai-text-probe-read", "openai-text-probe-start", "openai-fixed-mini-diagnostic-read", "openai-fixed-mini-diagnostic-start":
 		m.serveOpenAITextProbe(c, id, action, out)
 	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start",
 		"bailian-product-planning-verification-read", "bailian-product-planning-verification-start",
