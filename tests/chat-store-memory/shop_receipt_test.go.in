@@ -1,0 +1,229 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	wb "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+)
+
+var shopSyntheticDisconnect, shopSyntheticInterrupt atomic.Bool
+
+// Compare exact contents, not only row counts. Never print row contents.
+func shopReadEvidence(t *testing.T, db *gorm.DB) map[string]string {
+	t.Helper()
+	digest := map[string]string{}
+	for _, name := range []string{"ai_workbench.conversations", "ai_workbench.messages", "ai_workbench.commands",
+		"ai_workbench.execution_proposals", "ai_workbench.business_tasks", "ai_workbench.task_action_receipts",
+		"product_agent_runs", "product_agent_tool_calls", "agent_configuration.execution_mode_snapshots",
+		"agent_configuration.start_snapshots", "sm4.title_preferences", "sm4.title_receipts"} {
+		var hash string
+		require.NoError(t, db.Raw("SELECT encode(sha256(convert_to(COALESCE(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb)::text,'UTF8')),'hex') FROM "+name+" r").Scan(&hash).Error)
+		require.Len(t, hash, 64)
+		digest[name] = hash
+	}
+	return digest
+}
+
+func testShopReceipt(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, server *httptest.Server, id string,
+	choice, south *wb.StoreChoiceInput, connection, version *atomic.Uint64, lostStore *atomic.Bool,
+	otherActor func(string, string) (string, *wb.StoreChoiceInput), ids ...string) {
+	t.Helper()
+	require.Len(t, ids, 6)
+	owner := wb.Scope{OrganizationID: "B", ActorID: "admin"}
+	path := workbenchChatBase + "/" + id + "/shop-title-tasks"
+	query := func(task string, shop *wb.StoreChoiceInput) string {
+		t.Helper()
+		b, e := json.Marshal(shopReceiptQuery{TaskID: task, Choice: shop})
+		require.NoError(t, e)
+		return string(b)
+	}
+	do := func(body string, status ...int) []byte {
+		t.Helper()
+		code, data, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", "", body)
+		require.NoError(t, err)
+		require.Contains(t, status, code, string(data))
+		return data
+	}
+	lookup := func(task string) []byte {
+		t.Helper()
+		return do(query(task, choice), 200)
+	}
+	for _, who := range []struct{ actor, org string }{{"admin2", "B"}, {"admin", "A"}} {
+		own, selected := otherActor(who.actor, who.org)
+		p := workbenchChatBase + "/" + own + "/shop-title-tasks"
+		code, raw, err := acquisitionHTTPRequest(server, "POST", p, who.actor, who.org, "", query(ids[0], selected))
+		require.NoError(t, err)
+		require.Equal(t, 404, code, string(raw))
+		require.NotContains(t, string(raw), ids[0])
+		code, raw, err = acquisitionHTTPRequest(server, "POST", p, who.actor, who.org, "", query("", selected))
+		require.NoError(t, err)
+		require.Equal(t, 200, code, string(raw))
+		require.JSONEq(t, `{"items":[]}`, string(raw))
+	}
+	f.grants.shopRejoined.Store(true)
+	do(query(ids[0], choice), 404)
+	own, replacement := otherActor("admin", "B")
+	code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase+"/"+own+"/shop-title-tasks", "admin", "B", "", query(ids[0], replacement))
+	require.NoError(t, err)
+	require.Equal(t, 404, code, string(raw))
+	f.grants.shopRejoined.Store(false)
+
+	db := f.owner
+	auditBefore := shopReadEvidence(t, db)
+	ledgerBefore := snapshotOwnedChannelPointLedger(t, db)
+	expected := []string{"WAITING_CONFIRMATION", "WAITING_CONFIRMATION", "ERROR", "WAITING_CONFIRMATION", "UNKNOWN", "PAUSED"}
+	items := map[string]shopReceipt{}
+	for idx, task := range ids {
+		require.NotEmpty(t, task)
+		var item shopReceipt
+		b := lookup(task)
+		require.NoError(t, json.Unmarshal(b, &item))
+		require.Equal(t, task, item.TaskID)
+		require.Equal(t, expected[idx], item.State)
+		require.NotEmpty(t, item.MessageID)
+		require.NotEmpty(t, item.ConversationID)
+		require.NotEmpty(t, item.RunID)
+		public, e := json.Marshal(item)
+		require.NoError(t, e)
+		require.JSONEq(t, string(public), string(b))
+		for _, forbidden := range []string{"titlePreference", "model", "concise", "plain", "description",
+			"sourceId", "canStart", "canReview", "canResume", "canReconcile", "resumeOwnTitle",
+			"appliedContent", "billing", "productKey", "proof", directContentFixtureMessage} {
+			require.NotContains(t, string(b), forbidden)
+		}
+		items[task] = item
+	}
+	pageData := lookup("")
+	var page struct{ Items []shopReceipt }
+	require.NoError(t, json.Unmarshal(pageData, &page))
+	require.Len(t, page.Items, len(ids))
+	public, err := json.Marshal(map[string]any{"items": page.Items})
+	require.NoError(t, err)
+	require.JSONEq(t, string(public), string(pageData))
+	seen := map[string]bool{}
+	for _, entry := range page.Items {
+		require.Equal(t, items[entry.TaskID], entry)
+		require.False(t, seen[entry.TaskID])
+		seen[entry.TaskID] = true
+	}
+	require.JSONEq(t, string(pageData), string(lookup("")))
+	// Simultaneous clicks on an unknown receipt must not acquire a retry.
+	body := query(ids[4], choice)
+	type readResult struct {
+		status int
+		raw    []byte
+		err    error
+	}
+	done := make(chan readResult, 2)
+	for n := 0; n < 2; n++ {
+		go func() {
+			status, raw, e := acquisitionHTTPRequest(server, "POST", path, "admin", "B", "", body)
+			done <- readResult{status, raw, e}
+		}()
+	}
+	exact := lookup(ids[4])
+	for n := 0; n < 2; n++ {
+		r := <-done
+		require.NoError(t, r.err)
+		require.Equal(t, 200, r.status)
+		require.JSONEq(t, string(exact), string(r.raw))
+	}
+	do(query(uuid.NewString(), choice), 404)
+	do(query(ids[1], south), 404)
+	require.JSONEq(t, `{"items":[]}`, string(do(query("", south), 200)))
+	do(query(ids[0], nil), 400)
+	listQuery := query("", choice)
+	for _, extra := range []string{`"after":"old"`, `"cursor":"general"`, `"confirm":true`, `"actor":"admin"`, `"resume":true`, `"taskId":"bad"`, `"taskId":null`, `"taskId":""`} {
+		do(listQuery[:len(listQuery)-1]+","+extra+"}", 400)
+	}
+	lostStore.Store(true)
+	do(body, 404)
+	lostStore.Store(false)
+	f.grants.revoked.Store(true)
+	do(body, 403, 404)
+	f.grants.revoked.Store(false)
+	// The same North store is currently connected, but this is a new connection.
+	connection.Store(2)
+	changed := *choice
+	changed.ConnectionVersion = 2
+	do(query(ids[0], &changed), 404)
+	require.JSONEq(t, `{"items":[]}`, string(do(query("", &changed), 200)))
+	connection.Store(1)
+	version.Store(2)
+	do(query(ids[0], choice), 404)
+	version.Store(1)
+	require.Equal(t, auditBefore, shopReadEvidence(t, db))
+	require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
+
+	original, err := app.store.ReadTask(ctx, owner, ids[0])
+	require.NoError(t, err)
+	proposal, err := app.store.GetProposal(ctx, owner, original.ProposalID)
+	require.NoError(t, err)
+	cmd, err := app.store.GetCommand(ctx, owner, original.WorkbenchContextRef.CommandKey)
+	require.NoError(t, err)
+	var req agent.Request
+	require.NoError(t, json.Unmarshal(original.ExecutionRequest, &req))
+	require.True(t, taskMatchesOrigin(original, proposal, cmd, req, cmd.MemberID))
+	require.False(t, taskMatchesOrigin(original, proposal, cmd, req, "other-member"))
+	for _, alter := range []func(*wb.BusinessTask){
+		func(v *wb.BusinessTask) { v.ScheduledOccurrenceID = uuid.NewString() },
+		func(v *wb.BusinessTask) { v.ConversationID = uuid.NewString() },
+		func(v *wb.BusinessTask) { v.SourceMessageID = uuid.NewString() },
+		func(v *wb.BusinessTask) { v.ProposalID = uuid.NewString() },
+		func(v *wb.BusinessTask) { v.ProposalDigest = "broken" },
+		func(v *wb.BusinessTask) { v.ExecutionRequestKey = uuid.NewString() },
+		func(v *wb.BusinessTask) { v.ConfigurationSnapshotRef.Digest = "broken" },
+	} {
+		copy := original
+		alter(&copy)
+		require.False(t, taskMatchesOrigin(copy, proposal, cmd, req, cmd.MemberID))
+	}
+	wrong := cmd
+	wrong.WorkScope.DirectContentVersion = ""
+	require.False(t, taskMatchesOrigin(original, proposal, wrong, req, cmd.MemberID))
+	wrong = cmd
+	wrong.WorkScope.RevisionTaskID = uuid.NewString()
+	require.False(t, taskMatchesOrigin(original, proposal, wrong, req, cmd.MemberID))
+
+	// Exercise the real projection function with in-memory owner states.
+	// The lost-response receipt above is an actual PG row, not a simulation.
+	now := time.Now()
+	sample := agent.Record{State: agent.State{Request: req, RunID: uuid.NewString(), Phase: agent.Interrupted,
+		Deadline: now.Add(time.Minute), Scope: agent.Scope{OrganizationID: "B", ActorID: "admin"}}}
+	for _, tc := range []struct {
+		run  *agent.Record
+		want string
+	}{{nil, "UNKNOWN"}, {&sample, "PAUSED"}} {
+		projected, e := wb.ProjectTask(original, tc.run, "", now)
+		require.NoError(t, e)
+		require.True(t, projected.CanResume || projected.CanStart)
+		view := readOnlyReceipt(original, wb.AuthorizedTaskProjection{TaskProjection: projected, Run: tc.run})
+		require.Equal(t, tc.want, view.State)
+		encoded, e := json.Marshal(view)
+		require.NoError(t, e)
+		require.NotContains(t, string(encoded), "canResume")
+		require.NotContains(t, string(encoded), "canStart")
+	}
+	hidden := items[ids[3]].ConversationID
+	source, err := app.store.Get(ctx, owner, hidden)
+	require.NoError(t, err)
+	yes := true
+	source, err = app.store.SetMetadata(ctx, owner, hidden, source.MetadataRevision, wb.MetadataChange{Archived: &yes})
+	require.NoError(t, err)
+	archivedBefore := shopReadEvidence(t, db)
+	require.NotContains(t, string(lookup("")), ids[3])
+	do(query(ids[3], choice), 404)
+	require.Equal(t, archivedBefore, shopReadEvidence(t, db))
+	require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, db))
+	t.Log("B: six disambiguated task receipts including a persisted interruption. Unknown after a lost response is read-only even across double-click and refresh. Cross-store, member, version, source archive, altered lineage rejected. Twelve domain tables and eight ledger tables unchanged across reads.")
+}
