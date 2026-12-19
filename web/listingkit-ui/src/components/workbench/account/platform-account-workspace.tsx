@@ -2,7 +2,7 @@
 
 import {useId,useRef,useState,type ReactNode,type RefObject} from "react";
 import Link from "next/link";
-import {ArrowRight, Box, Check, ChevronDown, Plus, Settings2, SlidersHorizontal, TestTube2, Unplug} from "lucide-react";
+import {ArrowRight, Box, Check, ChevronDown, Plus, Search, Settings2, SlidersHorizontal, TestTube2, Unplug, X} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import {AccountDialog} from "./account-dialog";
@@ -21,7 +21,7 @@ import styles from "./provider-model-workspace.module.css";
 import platform from "./platform-model-workspace.module.css";
 
 type Channel={id:string;label:string;template?:string;endpoint?:string;enabled:boolean;hasKey:boolean};
-type AccountModel={name:string;purposes?:string[];verified:boolean;textProbeVerified?:boolean;hasPrice:boolean;count:number;draftOnly?:true;verify?:boolean;bailianDraft?:true;accountVersionChanged?:boolean};
+type AccountModel={name:string;status?:string;purposes?:string[];verified:boolean;textProbeVerified?:boolean;hasPrice:boolean;count:number;draftOnly?:true;verify?:boolean;bailianDraft?:true;accountVersionChanged?:boolean};
 type Props={
  channels:Channel[];current:Channel;models:AccountModel[];
  busy:boolean;directory:ReactNode;accountCheck:ReactNode;toolbarCheck?:ReactNode;canVerify:boolean;canConfigure:boolean;
@@ -47,6 +47,10 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
  const [diagnostic,setDiagnostic]=useState<string>();const testTrigger=useRef<HTMLButtonElement>(null),testStatusID=useId();
  const [choose,setChoose]=useState(false);
  const [filter,setFilter]=useState("");
+ const [modelQuery,setModelQuery]=useState("");
+ const modelInput=useRef<HTMLInputElement>(null);
+ const query=modelQuery.trim().toLowerCase();
+ const visibleModels=models.filter(item=>item.name.toLowerCase().includes(query));
  const [accountOpen,setAccountOpen]=useState(false);
  const accountTrigger=useRef<HTMLButtonElement>(null);
  const selection=models.find(item=>item.name===selectedModel)??models[0];
@@ -64,6 +68,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
   setFilter("");setChoose(true);
  }
  function status(model:AccountModel){
+  if(model.status)return model.status;
   return model.bailianDraft&&!textTests?"已登记，未测试":!current.enabled?"渠道已停用":model.draftOnly?"已登记 · 未开放":!current.hasKey?"待补密钥":model.count?"已开放 "+model.count+" 家":
    model.textProbeVerified&&!model.verified?"文字已核验 · 未开放":model.verify===true&&!model.verified?"已登记 · 待核验":!model.hasPrice?"待关联参考价":(model.verify??canVerify)&&!model.verified?"用量待核对":"未开放";
  }
@@ -72,7 +77,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
  const canSetPrice=showFirstUse&&!!selection&&!enterpriseAccess&&!selection.draftOnly&&!selection.hasPrice&&!!onConfigure;
  const canComplete=showFirstUse&&!!selection?.draftOnly&&!selection.bailianDraft&&!!onCompleteRegistration;
  const modelStatus=bailianDrafts?.unavailable?"暂时无法读取型号":
-  !selection?"尚未添加型号":selection.verified?selection.name+" · 已核验":
+  !selection?"尚未添加型号":selection.status?selection.name+" · "+selection.status:selection.verified?selection.name+" · 已核验":
   selection.textProbeVerified?selection.name+" · 文字已核验，业务用途待核验":selection.name+" · 已登记，未核验";
  const usageStatus=bailianDrafts?.unavailable?"暂时无法确认企业开放状态":
   selection?.count?"已设置向 "+selection.count+" 家企业开放":"尚未向企业开放";
@@ -82,6 +87,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
   canSetPrice?<Button type="button" disabled={busy||!canUse} onClick={()=>onConfigure?.(selection!.name)}>设置参考价</Button>:
   bailianDrafts?.unavailable?"暂时无法读取型号，请刷新后再试。":
   selection&&textTests&&textRegistrationOnlyNotice(current.template)?"当前仅可查看和登记文本型号。":
+  selection&&textTests&&enterpriseAccess?"在型号详情查看测试、参考价和开放范围。测试不会自动开放。":
   selection&&textTests?"在型号详情测试文字回复。测试不会向企业开放。":
   selection?.bailianDraft?"已保存型号草稿；当前没有可执行的连接测试。":
   !selection?addHint??"当前账号不能添加型号；请核对渠道权限。":
@@ -97,7 +103,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
     <button ref={accountTrigger} type="button" title="管理账号" aria-label="管理账号" aria-haspopup="dialog" disabled={busy} onClick={()=>setAccountOpen(true)}><Settings2 size={15} aria-hidden/></button></div>
     <p>{imageOnly?"图片模型":storageOnly&&!bailianSetup?"服务账号":"文本模型"}{current.endpoint?" · "+current.endpoint.replace(/^https?:\/\//,""):""}</p>
    </div></div>
-   <div className={css.actions}><StatePill attention={!current.enabled||!current.hasKey}>{!current.enabled||!current.hasKey?state(current):
+   <div className={css.actions}><StatePill attention={!current.enabled||!current.hasKey}>{textTests||!current.enabled||!current.hasKey?state(current):
     enterpriseAccess?models.some(m=>m.verified)?"已有型号通过测试":"按型号测试":"连接未测试"}</StatePill>
     <div className={css.localCheck}>{toolbarCheck??<Button type="button" variant="outline" disabled title="此账号没有连接配置检查入口"><Unplug size={15} aria-hidden/>核对连接设置</Button>}</div><div className={css.directorySlot}>{directory}</div></div>
   </Card>
@@ -146,7 +152,16 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
      </div>
      {!models.length&&<p>{bailianSetup?"尚未添加型号。":storageOnly?"暂无可用型号":"尚未添加文本型号。"}</p>}
      {addHint&&<p>{addHint}</p>}
-     <div className={css.listScroller}>{models.map(model=><button type="button" key={model.name} aria-pressed={selection===model}
+     {(models.length>4||modelQuery)&&<div className={css.modelSearch}>
+      <Search size={15} aria-hidden/>
+      <input ref={modelInput} type="search" aria-label="查找已添加模型" placeholder="查找已添加模型" value={modelQuery}
+       onChange={event=>setModelQuery(event.currentTarget.value)}/>
+      {modelQuery&&<button type="button" aria-label="清空型号搜索" onClick={()=>{setModelQuery("");modelInput.current?.focus()}}>
+       <X size={15} aria-hidden/>
+      </button>}
+     </div>}
+     {!!models.length&&!visibleModels.length&&<p role="status">没有匹配的型号。</p>}
+     <div className={css.listScroller} role="group" aria-label="已添加的型号">{visibleModels.map(model=><button type="button" key={model.name} aria-pressed={selection===model}
       className={platform.option} onClick={()=>onSelectModel(model.name)}>
       <Box size={17} aria-hidden/><span><strong>{model.name}</strong><small>{status(model)}</small></span>
       {selection===model&&<Check aria-hidden size={15}/>}
@@ -157,7 +172,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
    <div className={styles.left}>
     <Card className={styles.detail}>
      {selection?<><header className={css.detailHead}><div><h2>{selection.name}</h2>
-      {(selection.verified||selection.textProbeVerified)&&<p>{selection.verified?"业务用途已核验":"文字与用量已核验"}</p>}</div>
+      {selection.status?<p>{selection.status}</p>:(selection.verified||selection.textProbeVerified)&&<p>{selection.verified?"业务用途已核验":"文字与用量已核验"}</p>}</div>
       {renderDirectTest?.(selection)??<>
       <Button ref={testTrigger} size="sm" variant="outline" type="button" aria-haspopup="dialog" aria-describedby={testStatusID}
        disabled={busy||(!hasRealProbe&&!renderLocalModelCheck)}
@@ -172,8 +187,8 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
        disabled={busy} onClick={()=>setDiagnostic(selection.name)}>核对用量与用途</Button>}
       </header>
       {renderPreferences?.(selection.name)??<PreferencesForm model={selection.name} unavailable="此型号没有可保存的独立登记记录。"/>}
-      <footer className={css.priceFoot}><div>{!!selection.count&&<strong>已向 {selection.count} 家企业开放</strong>}
-       <strong>{renderPrice(selection.name)??"待定价"}</strong>
+      <footer className={css.priceFoot}><div>{!!selection.count&&<strong>已设置向 {selection.count} 家企业开放</strong>}
+       <strong>{renderPrice(selection.name)??(enterpriseAccess?"待自动关联参考价":"待定价")}</strong>
        {enterpriseAccess??
         <p>{selection.bailianDraft&&!textTests?"只登记在当前百炼账号；未调用提供方，未向企业开放。":selection.draftOnly?"仅登记型号，尚不能向企业开放。":"核对该型号的参考价和用量后，才能向企业开放。"}</p>}</div>
        {enterpriseAccess?null:selection.draftOnly&&onCompleteRegistration&&!selection.bailianDraft&&!canComplete?<Button type="button" variant="outline" disabled={busy||!canUse} onClick={()=>onCompleteRegistration(selection.name)}>补全型号设置</Button>:

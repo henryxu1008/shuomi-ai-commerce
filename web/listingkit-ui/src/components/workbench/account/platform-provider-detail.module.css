@@ -22,5 +22,15 @@ dialog.modelTestDialog>header button{flex:none}
  dialog.modelTestDialog[open]{width:calc(100% - 24px);max-height:calc(100dvh - 24px);padding:16px}
 }
 .directorySlot{min-width:0}
+.modelSearch{display:flex;align-items:center;gap:8px;min-width:0;width:100%;padding-left:10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--muted-foreground)}
+.modelSearch:focus-within{border-color:var(--ring);outline:2px solid color-mix(in srgb,var(--ring) 30%,transparent)}
+.modelSearch input{min-width:0;flex:1;height:36px;color:var(--foreground);font-size:14px;outline:none}
+.modelSearch input::-webkit-search-cancel-button{display:none}
+.modelSearch button{display:grid;place-items:center;width:36px;height:36px;border-radius:7px}
+.modelSearch button:hover{background:var(--muted);color:var(--foreground)}
+.modelTestStatus [role=status]:not(:empty){font-weight:600;color:var(--foreground);margin-top:4px}
+.detailHead h2,.priceFoot>div{overflow-wrap:anywhere;min-width:0}
+.priceFoot>div{display:grid;gap:6px;justify-items:start}
+@media(max-width:730px){.modelSearch input,.modelSearch button{height:42px}.modelSearch input{font-size:16px}.modelSearch button{width:42px}}
 @media(max-width:730px){.accountBar .actions>.directorySlot{grid-row:2;grid-column:4/span 3}.directorySlot button{width:100%}}
 .diagnosticFacts{width:100%;display:grid;gap:6px;border:1px solid var(--border);border-radius:8px;background:color-mix(in srgb,var(--muted) 35%,var(--card));padding:9px 11px;font-size:13px;line-height:1.42}.diagnosticFacts ul{display:grid;gap:4px}.diagnosticFacts p{margin:0}

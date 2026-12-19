@@ -94,7 +94,7 @@ it.each(["overview","account"] as const)("links a tested Beijing model and grant
  const t=setupEnterpriseBailian(entry);
  t.mount();
  const test=await screen.findByRole("button",{name:"测试模型"});
- expect(test).toHaveAccessibleDescription(/reply.*OK/);
+ expect(test).toHaveAccessibleDescription(/回复 OK.*一次.*平台最多支付 ¥0\.07/);
  expect(screen.queryByText(/完成型号登记后再设置价格/)).toBeNull();
  expect(screen.queryByRole("button",{name:"设置开放企业"})).toBeNull();
  await t.user.click(test);
@@ -230,9 +230,12 @@ it.each(["overview","account"] as const)("tests a catalog preset manually, then 
  t.mount();
  const button=await screen.findByRole("button",{name:"测试模型"});
  expect(t.calls).toEqual([]);
- expect(button).toHaveAccessibleDescription(/请返回 JSON 对象，reply 为 OK。.*¥0\.07/);
+ expect(button).toHaveAccessibleDescription(/回复 OK.*一次.*平台最多支付 ¥0\.07/);
+ expect(button).not.toHaveAccessibleDescription(/JSON|reply/);
+ expect(screen.getByRole("button",{pressed:true,name:new RegExp(t.model)})).toHaveTextContent("待测试");
  await t.user.click(button);
  const grant=await screen.findByRole("button",{name:"设置开放企业"});
+ expect(screen.getByRole("button",{pressed:true,name:new RegExp(t.model)})).toHaveTextContent("已通过测试");
  expect(screen.getByText(/测试成功/)).toBeVisible();
  expect(screen.getByText(/自动跟随官方参考价/)).toBeVisible();
  expect(t.publish).not.toHaveBeenCalled();
@@ -250,7 +253,7 @@ it.each(["overview","account"] as const)("tests a registered OpenAI model once a
  const t=enterpriseOpenAI(entry);
  t.mount();await t.select();
  const test=screen.getByRole("button",{name:"测试模型"});
- expect(test).toHaveAccessibleDescription(/reply.*OK.*0\.01/);
+ expect(test).toHaveAccessibleDescription(/回复 OK.*核对输入、生成回复各一次.*0\.01/);
  expect(screen.queryByRole("button",{name:/补参考价|核对用量|价格与企业开放/})).toBeNull();
  await t.user.click(test);
  const grant=await screen.findByRole("button",{name:"设置开放企业"});
@@ -281,6 +284,7 @@ it.each(["unverified","legacy-price","no-fx","stale-model","no-tenant","channel-
   Object.assign(t.source,{openAIProtocol:undefined,openAISnapshot:undefined});
  }
  t.mount();await t.select();
+ if(issue==="stale-model")expect(screen.getByRole("button",{pressed:true,name:new RegExp(t.model)})).toHaveTextContent("待重新测试");
  await t.user.click(screen.getByRole("button",{name:"调整开放企业"}));
  const save=screen.getByRole("button",{name:"保存开放范围"});
  expect(save).toBeDisabled();

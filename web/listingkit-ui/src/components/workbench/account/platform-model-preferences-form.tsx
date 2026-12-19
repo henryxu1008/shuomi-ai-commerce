@@ -28,7 +28,7 @@ export function PreferencesForm({view,busy,pending,error,save,recover,refresh,ca
  const voidFailure=()=>{};
  return <section aria-label="型号能力配置草稿" className={css.prefSection}>
   <div className={css.capArea}><div className={css.capHead}><h3>模型能力</h3><button type="button" className={css.reset} disabled={disabled||(!current.manual&&eq(values,{}))} onClick={()=>revise({value:{},length:"",manual:false})}><RotateCcw size={14} aria-hidden/>恢复自动</button></div>
-  <p className={css.caption}>自动参考提供方资料，未声明的能力保持未知。手动标注只存为此账号、此型号的草稿，不会改变调用。</p>
+  <p className={css.caption}>自动参考提供方资料。手动标注仅存为草稿，不会改变调用。</p>
   <div className={css.grid}>{caps.map(([key,label,Icon])=><div key={key} className={css.capRow}><span id={id+key}><Icon size={15} aria-hidden/>{label}</span>
    <div className={css.segments} role="group" aria-labelledby={id+key}>{modes.map(([mode,label])=><button key={label} type="button" disabled={disabled} aria-pressed={values[key]===mode} onClick={()=>patch(key,mode)}>{label}</button>)}</div></div>)}
    <div className={css.field}><label htmlFor={id+"length-mode"}>上下文长度 <small>tokens</small></label><select id={id+"length-mode"} disabled={disabled} value={current.manual?"manual":"auto"} onChange={e=>revise({manual:e.target.value==="manual"})}><option value="auto">提供方默认</option><option value="manual">手动填写</option></select>

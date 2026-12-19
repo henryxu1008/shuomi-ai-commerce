@@ -34,6 +34,53 @@ it("shows three published enterprise defaults above the purpose list with actual
 });
 
 
+function workspaceFixture(view:"purposes"|"overview",revisionId="current"){
+ const fetch=fixture(true),original=fetch.getMockImplementation()!;
+ const own={...models(true)[0],source:"enterprise",billingMode:"usage_only"};
+ fetch.mockImplementation(async(url,init)=>{
+  if(url===enterpriseModelsURL)return Response.json({status:"READY",revision:revision("current"),modelPurposesEnabled:true,textChoiceEnabled:true,
+    preview:{ready:true,models:models(true)}});
+  if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId:"org-a",view:{revision:revisionId,current:own,options:[own]}});
+  if(url.endsWith("/enterprise/model-purposes"))return Response.json({organizationId:"org-a",view:{revision:"current",rows:[
+   {purpose:"product.content.title",category:"text",specified:true,current:own},
+   {purpose:"product.content.description",category:"text",specified:false},
+  ],options:[]}});
+  return original(url,init);
+ });
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection={view==="overview"?undefined:view}/></QueryClientProvider>);
+ return fetch;
+}
+
+it("shows a scoped purpose summary without exposing owned accounts to a model-only editor",async()=>{
+ const requests=workspaceFixture("overview");
+ const link=await screen.findByRole("link",{name:"按业务选模型"});
+ await waitFor(()=>expect(link).toHaveTextContent("1 项跟随默认 · 1 项单独指定 · 1 项待处理"));
+ expect(link).toHaveAttribute("href",expect.stringContaining("?view=purposes"));
+ expect(screen.queryByRole("link",{name:"管理提供方"})).not.toBeInTheDocument();
+ expect(requests.mock.calls.some(([url])=>url.endsWith("/managed-channels"))).toBe(false);
+});
+
+it.each(["current","outdated"])("opens default editors in place and matches current billing facts only for revision %s",async(id)=>{
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+ const user=userEvent.setup(),requests=workspaceFixture("purposes",id);
+ const cards=within(await screen.findByRole("region",{name:"企业默认模型"}));
+ const text=await waitFor(()=>{
+  const trigger=cards.getByRole("button",{name:"修改企业默认文本模型"});
+  expect(trigger).toBeEnabled();
+  return trigger;
+ });
+ expect(text).toHaveTextContent(id==="current"?"企业向服务商付费，不扣硕米点数":"费用待确认");
+ await user.click(text);
+ const dialog=await screen.findByRole("dialog",{name:"切换企业文本模型"});
+ await user.click(within(dialog).getByRole("button",{name:"取消"}));
+ await waitFor(()=>expect(text).toHaveFocus());
+ await user.click(cards.getByRole("button",{name:"修改图片生成模型"}));
+ expect(await screen.findByRole("dialog",{name:"更换默认生图模型"})).toBeVisible();
+ expect(requests.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
 it("keeps authorized credential settings reachable when enterprise model reads fail", async () => {
  state.context.permissions=["workbench.agent.configure","workbench.ai.credentials.manage"];
  const fetch=vi.fn(async(url:string)=>url.endsWith("/connections")

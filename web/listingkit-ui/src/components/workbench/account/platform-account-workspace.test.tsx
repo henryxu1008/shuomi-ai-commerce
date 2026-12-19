@@ -30,6 +30,24 @@ it.each([[false,"添加型号"],[true,"从提供方加载型号"]] as const)(
   expect(onAdd).toHaveBeenCalledOnce();
 });
 
+it("keeps the selected model and its controls when filtering or clearing the added list",async()=>{
+ const user=userEvent.setup(),choose=vi.fn();
+ const alpha={name:"alpha",verified:true,hasPrice:true,count:1},beta={...alpha,name:"beta"};
+ const models=[alpha,beta,...["gamma","delta","epsilon"].map(name=>({...alpha,name}))];
+ render(<PlatformAccountWorkspace {...props({models,selectedModel:"beta",onSelectModel:choose})}/>);
+ const search=screen.getByRole("searchbox",{name:"查找已添加模型"});
+ await user.type(search,"ALP");
+ expect(screen.queryByRole("button",{name:/beta/})).not.toBeInTheDocument();
+ expect(screen.getByRole("button",{name:/alpha/})).toBeVisible();
+ await user.type(search,"nonmatch");
+ expect(screen.getByText("没有匹配的型号。")).toBeVisible();
+ expect(screen.getByRole("heading",{name:"beta"})).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"清空型号搜索"}));
+ expect(search).toHaveFocus();
+ expect(screen.getByRole("button",{name:/beta/})).toHaveAttribute("aria-pressed","true");
+ expect(choose).not.toHaveBeenCalled();
+});
+
 it("does not advertise registration for an unsupported or disabled account",()=>{
  const current={id:"account-a",label:"测试账号",template:"platform-bailian-text-setup-v1",enabled:true,hasKey:true};
  const {rerender}=render(<PlatformAccountWorkspace {...props()}/>);
