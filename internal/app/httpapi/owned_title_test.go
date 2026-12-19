@@ -1,15 +1,18 @@
 package httpapi
 
 import (
+	"context"
+	"testing"
+	"time"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	g "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/stretchr/testify/require"
-	"testing"
-	"time"
 )
 
 func TestOwnedTitleScope(t *testing.T) {
@@ -76,4 +79,56 @@ func TestSharedTitleUsesScopedEnterpriseWithoutStaticPolicy(t *testing.T) {
 	}
 	cfg.OwnedTitleOptimization = false
 	require.ErrorIs(t, read(policy), d.ErrNeedsConfiguration)
+}
+
+type titleReaderFailure struct{ err error }
+
+func (r titleReaderFailure) ReadPolicy(context.Context, g.RouteKey) (g.RoutePolicy, error) {
+	return g.RoutePolicy{}, r.err
+}
+
+func TestSharedTitleReadinessMissingAndFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reader g.RoutePolicyReader
+		want   g.RouteReadiness
+	}{
+		{"no current eligible model", protectedTextLegacyPolicy{}, g.RouteNeedsConfiguration},
+		{"revoked or over budget", titleReaderFailure{d.ErrNeedsConfiguration}, g.RouteNeedsConfiguration},
+		{"repository failure", titleReaderFailure{d.ErrUnavailable}, g.RouteUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &protectedTextLegacySecretReader{}
+			reader := workbenchPilotTextReader{product: &ProductAgentDependencies{ContentOnly: true, OwnedTitleOptimization: true, AllowedOrganizationIDs: []string{"org"}}, current: tc.reader}
+			resolver, err := g.NewManagedOrganizationRouteResolver(spy, protectedLegacyTextReader{reader: reader})
+			require.NoError(t, err)
+			key := ai.TextInputIdentity{OrganizationID: "org", Operation: ai.OperationProductAgentDecision}
+			require.Equal(t, tc.want, resolver.Readiness(t.Context(), key))
+			_, err = resolver.Resolve(t.Context(), key)
+			require.ErrorIs(t, err, g.ErrNotDispatched)
+			key.OrganizationID = "other"
+			require.Equal(t, g.RouteUnavailable, resolver.Readiness(t.Context(), key))
+			require.Zero(t, spy.reads)
+		})
+	}
+}
+
+func TestSharedTitleRoutesGlobalAdmission(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		cfg := ProductAgentDependencies{ContentOnly: true, ContentImageConfigurationOnly: true, OwnedTitleOptimization: enabled}
+		routes := append(agentAndPointRoutes(false, false), collectionhttp.Routes(nil, nil)...)
+		routes = append(routes, productAgentProfileRoutes(nil, cfg.contentRoutesOnly())...)
+		routes = append(routes, ownContentAgentRoutes(nil)...)
+		routes = append(routes, productReviewRoutes(nil, nil)...)
+		routes = append(routes, aiWorkbenchRoutes(nil)...)
+		options := currentApplicationOptionalRoutes{ProductAgent: true, ContentOnly: cfg.ContentOnly && cfg.contentRoutesOnly(), Collections: true, AIWorkbench: true}
+		check := func() error {
+			return validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, options)
+		}
+		require.NoError(t, check())
+		if enabled {
+			options.ContentOnly = true
+			require.Error(t, check(), "original scope would reject the enabled title routes")
+		}
+	}
 }

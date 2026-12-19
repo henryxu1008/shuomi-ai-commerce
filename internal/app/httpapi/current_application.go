@@ -1829,7 +1829,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		OwnIntake:            intakeRuntime != nil,
 		ProductAgent:         supplied.productAgent != nil,
 		ContentTitleOnly:     supplied.productAgent != nil && supplied.productAgent.ContentTitleOnly,
-		ContentOnly:          supplied.productAgent != nil && supplied.productAgent.ContentOnly,
+		ContentOnly:          supplied.productAgent != nil && supplied.productAgent.ContentOnly && supplied.productAgent.contentRoutesOnly(),
 		AIWorkbench:          supplied.aiWorkbench != nil,
 		ShopTitleReceipts:    projectChat != nil && projectChat.shopTitleReceipts,
 		ProjectCenter:        supplied.projectCenterDB != nil,

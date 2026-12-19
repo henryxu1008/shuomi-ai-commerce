@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -62,6 +63,11 @@ func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.R
 			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 		}
 		policy, err := r.current.ReadPolicy(ctx, key)
+		// Preserve the shared reader's unconfigured result for the scoped
+		// title consumer. Resolution still stops before any credential read.
+		if errors.Is(err, d.ErrNeedsConfiguration) || err == nil && policy.Profile == (aicapability.ModelProfile{}) {
+			return governed.RoutePolicy{}, nil
+		}
 		if err != nil {
 			return governed.RoutePolicy{}, err
 		}
