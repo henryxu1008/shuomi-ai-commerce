@@ -964,6 +964,7 @@ it("retains the withdrawn binding and verifies a lost reset response against the
  await user.click(dialog.getByRole("button",{name:"保存选择"}));
  await dialog.findByText(/结果暂未确认/);
  page.unmount();mount();
+ expect(await screen.findByText(/生成商品标题.*恢复跟随.*待核实/)).toBeVisible();
  await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
  await screen.findByText(/结果暂未确认/);
  await user.click(screen.getByRole("button",{name:"查询本次结果"}));
@@ -1103,7 +1104,7 @@ it.each(["Mini","Bailian","Moonshot"])("chooses the platform %s once for ordinar
  await user.click(mini);
  expect(dialog.getByText(/普通聊天和任务规划.*共用/)).toBeVisible();
  expect(writes).toHaveLength(0);
- await user.click(dialog.getByRole("button",{name:"保存选择"}));
+ await user.click(dialog.getByRole("button",{name:"确认指定"}));
  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
  expect(writes).toEqual([["/api/model-route-pricing/enterprise/model-purposes/select",
   {purpose:chatPlan,expectedMemberId:"member",expectedRevision:"r1",reference:ref,quote:a.quote}]]);
@@ -1113,6 +1114,27 @@ it.each(["Mini","Bailian","Moonshot"])("chooses the platform %s once for ordinar
  expect(selected.getByText(/从企业的硕米点数扣除/)).toBeVisible();
  expect(selected.getByRole("button",{name:/设置Chat/})).toHaveTextContent("单独指定");
  expect(screen.queryByText("型号未确认")).toBeNull();
+ client.clear();
+});
+
+it("keeps a Chat override accessible in the shared chooser without duplicating the default action",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  expect(init.method??"GET").toBe("GET");
+  const view=url.endsWith("/registered-chat")?{...noDedicatedChat,channels:[{connectionId,label:"自有账号",protocol:"chat-completions",credentialRevision:"1"}]}:
+   {revision:"r1",rows:[{purpose:chatPlan,category:"text",current:sharedMini,default:sharedMini,specified:false}],options:[]};
+  return Response.json({organizationId:scope.organizationId,view});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} plainChat presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const chat=within(await screen.findByRole("region",{name:/普通聊天与任务规划/}));
+ expect(chat.getAllByRole("button")).toHaveLength(1);
+ await user.click(chat.getByRole("button",{name:/设置Chat/}));
+ const chooser=within(screen.getByRole("dialog"));
+ await user.click(await chooser.findByRole("button",{name:"选择普通聊天模型"}));
+ expect(screen.getByRole("dialog",{name:"选择普通聊天模型"})).toHaveTextContent("单独指定自有账号");
+ expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
  client.clear();
 });
 
@@ -1136,9 +1158,9 @@ it("keeps an unavailable dedicated account separate until its owner explicitly r
  expect(chat.getByText(/dedicated-v1/)).toBeVisible();
  expect(chat.queryByText(/从企业的硕米点数扣除/)).toBeNull();
  expect(await screen.findByRole("region",{name:"Chat 任务规划"})).toHaveTextContent(a.model);
- await user.click(chat.getByRole("button",{name:"选择普通聊天模型"}));
+ await user.click(chat.getByRole("button",{name:"恢复与任务规划共用"}));
  const dialog=within(screen.getByRole("dialog"));
- await user.selectOptions(dialog.getByRole("combobox",{name:"已保存型号"}),"default");
+ expect(dialog.getByRole("combobox",{name:"已保存型号"})).toHaveValue("default");
  expect(dialog.getByText(/从企业的硕米点数扣除/)).toBeVisible();
  expect(writes).toHaveLength(0);
  await user.click(dialog.getByRole("button",{name:"保存并选用"}));
@@ -1169,8 +1191,68 @@ it("filters and searches the dedicated purpose workspace without changing config
  await user.type(search,"no-such-model");
  expect(screen.queryByRole("button",{name:/^设置组合/})).toBeNull();
  expect(screen.getByRole("status")).toHaveTextContent(/未找到/);
- await user.clear(search);
+ await user.click(screen.getByRole("button",{name:"查看全部用途"}));
+ expect(search).toHaveValue("");
+ expect(screen.getByRole("button",{name:"全部 2"})).toHaveAttribute("aria-pressed","true");
  expect(screen.getByRole("button",{name:/^设置组合/})).toBeVisible();
+ await user.type(search,"文本模型");
+ expect(screen.getByRole("button",{name:"设置生成商品标题"})).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"清空搜索"}));
+ expect(search).toHaveValue("");
+ expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
+ client.clear();
+});
+
+it("previews a restore, avoids re-saving the same pin, and distinguishes pinning the default",async()=>{
+ const client=prepare(),user=userEvent.setup(),purpose="product.content.title";
+ const row={purpose,category:"text",current:a,default:b,specified:true};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  expect(init.method??"GET").toBe("GET");
+  return Response.json({organizationId:scope.organizationId,view:{revision:"r1",rows:[row],options:url.includes("/options/")?[a,b]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"恢复跟随 · 生成商品标题"}));
+ const dialog=within(screen.getByRole("dialog",{name:"生成商品标题 · 选择模型"}));
+ expect(await dialog.findByRole("radio",{name:/跟随企业设置.*渠道乙/})).toBeChecked();
+ expect(dialog.getByRole("button",{name:"恢复跟随企业设置"})).toBeEnabled();
+ await user.click(dialog.getByRole("radio",{name:/渠道甲.*当前指定/}));
+ expect(dialog.getByRole("button",{name:"确认选择"})).toBeDisabled();
+ await user.click(dialog.getByRole("radio",{name:/^渠道乙/}));
+ expect(dialog.getByText(/与企业默认相同.*不会随/)).toBeVisible();
+ expect(dialog.getByRole("button",{name:"确认指定"})).toBeEnabled();
+ expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
+ client.clear();
+});
+
+it("counts real image choices, keeps platform defaults distinct and searches by selected model",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const option={reference:{id:"platform-product-image-planning-default",version:"v1"},model:"image-test",channelName:"百炼"};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  expect(init.method??"GET").toBe("GET");
+  const view=url.endsWith("/image-purpose-choices")?{revision:"v1",choices:[
+   {purpose:"product.image.planning",selected:option,unavailable:true},
+   {purpose:"product.image.single-fill",option:{...option,model:"fill-test"},qualification:"pair",unavailable:false},
+  ]}:{revision:"v1",rows:[{purpose:"product.content.title",category:"text",current:a,specified:false}],options:[]};
+  return Response.json({organizationId:scope.organizationId,view});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} pictures presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ expect(await screen.findByRole("button",{name:"全部 3"})).toBeVisible();
+ expect(screen.getByText("判断商品原图")).toBeVisible();
+ expect(screen.getByText("补一张缺少的商品图")).toBeVisible();
+ expect(screen.getByText(/跟随平台默认/)).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"跟随默认 2"}));
+ expect(screen.getByText("补一张缺少的商品图")).toBeVisible();
+ expect(screen.getByText("生成商品标题")).toBeVisible();
+ expect(screen.queryByText("判断商品原图")).toBeNull();
+ await user.click(screen.getByRole("button",{name:"待处理 1"}));
+ expect(screen.getByText("判断商品原图")).toBeVisible();
+ expect(screen.queryByText("补一张缺少的商品图")).toBeNull();
+ await user.click(screen.getByRole("button",{name:"全部 3"}));
+ await user.type(screen.getByRole("searchbox"),"fill-test");
+ expect(screen.getByText("补一张缺少的商品图")).toBeVisible();
+ expect(screen.queryByText("判断商品原图")).toBeNull();
  expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
  client.clear();
 });

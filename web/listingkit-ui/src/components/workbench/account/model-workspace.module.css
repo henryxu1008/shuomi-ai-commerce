@@ -42,7 +42,8 @@
  font-size: 13px;
 }
 .shortcut svg:last-child { margin-left: auto; }
-.shortcut span { color: var(--foreground); }
+.shortcut > span { color: var(--foreground); }
+.shortcut .attention { font-weight: 600; color: var(--foreground); }
 .shortcut strong { font-weight: 650; }
 .icon {
  display: inline-grid;
@@ -134,7 +135,7 @@
  .table td:nth-child(2) strong { font-size:13px; }
  .pill { padding: 3px 7px; }
  .shortcut { display: grid; gap: 6px 9px; grid-template-columns:auto minmax(0,1fr) auto; }
- .shortcut span { grid-column:2; font-size:12px; }
+ .shortcut > span { grid-column:2; font-size:12px; }
  .defaults > .shortcut { padding:12px 16px; }
  .shortcut svg:last-child { grid-area: 1 / 3; }
 }

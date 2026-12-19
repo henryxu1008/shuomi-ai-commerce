@@ -117,7 +117,7 @@ export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterp
   platformSection==="search"?"设置平台搜索服务、使用上限和适用企业。":
   platformSection==="images"||platformSection==="multimodal"?"设置平台提供的图片服务及适用企业。":
   workspaceNavigation&&platformSection==="overview"?"按服务类型查看型号、配置和可用状态。":"按渠道和型号维护参考价、用量核对与企业开放范围。":
-  enterpriseSection==="purposes"?"各项用途默认跟随企业设置。单独指定后，切换企业默认模型不会改变该项选择。":
+  enterpriseSection==="purposes"?"单独指定的用途不会随默认模型切换。更改只影响新任务。":
   enterpriseSection==="provider-models"?"按企业自有渠道管理型号。关联型号不会改变企业默认设置。":
   enterpriseSection==="text"?"调整企业默认文本模型。仅影响跟随企业设置的用途。":
   enterpriseSection==="images"?"分别设置图片理解和图片生成的企业默认模型。":
@@ -267,10 +267,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>,
     plainChat:allowChatSelection?<EnterpriseRegisteredChat inline sharedEnabled={published.data?.modelPurposesEnabled} scope={scope} member={member}
      disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>:undefined,
-    more:published.data?.modelPurposesEnabled||published.data?.imagePurposeChoiceEnabled?<>
-     {published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope} member={member} disabled={blocked} onSaved={()=>refresh(true)} plainChat={allowChatSelection} presentation="overview"/>}
-     {published.data?.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope} member={member} disabled={blocked} onSaved={()=>refresh(true)}/>}
-    </>:undefined,
+    more:!blocked&&!published.isError&&!published.isFetching&&<PurposeShortcut scope={scope}
+     text={published.data?.modelPurposesEnabled} image={published.data?.imagePurposeChoiceEnabled} plainChat={allowChatSelection}/>,
     imageChoice:textChoiceEnabled&&!published.isError?category=><EnterpriseImageDefaultAction scope={scope} category={category}
      disabled={blocked||published.isFetching} onSaved={()=>refresh(true)}/>:undefined,
    }}
@@ -279,7 +277,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
    credentials={channels} disabled={blocked}
    onSelectModel={()=>{}} onCredentials={()=>{}} onRefresh={()=>void refresh()}/>}
-   {!configure&&channels&&<ProviderOverviewDirectory scope={scope} blocked={blocked}/>}
+   {channels&&<ProviderOverviewDirectory scope={scope} blocked={blocked}/>}
  </div>;
 
  const platformTextControls=(<PlatformChannelConfiguration workspace key="platform-channels" activeChannelId={activeChannelId} providerRoute={providerRoute} initialTextView={providerRoute||platformSection==="providers"?"channels":"models"} scope={scope} member={context.effectiveMemberId??""}
@@ -297,6 +295,11 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {context.error&&<p role="alert">当前企业状态读取失败，请重新读取后继续。</p>}
    {configure&&(!enterpriseSection||dedicatedPurposes)&&<div ref={overview} tabIndex={-1} aria-label={dedicatedPurposes?undefined:"使用概览"}>
      <ModelServicesOverview compact={dedicatedPurposes} linkDefaults={workspace}
+       defaultEditor={dedicatedPurposes&&workspace&&textChoiceEnabled&&!published.isError?{scope,render:(category,card)=>
+        category==="text"?<EnterpriseTextChoice inline workspace card={card} scope={scope} member={member}
+         disabled={blocked||published.isFetching} onSaved={()=>refresh(true)}/>:
+        <EnterpriseImageDefaultAction scope={scope} card={card} category={category}
+         disabled={blocked||published.isFetching} onSaved={()=>refresh(true)}/>}:undefined}
        current={!context.error&&!published.isError&&!published.isFetching?published.data:undefined}
        checking={checking||published.isFetching}
        chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
@@ -347,7 +350,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
     !published.data?<ConsoleState kind="loading" title="正在读取业务用途"/>:
     <EnterpriseModelPurposes scope={scope} member={member} disabled={blocked||published.isFetching} presentation="workspace"
      choicesAvailable={!!published.data.modelPurposesEnabled} plainChat={allowChatSelection} onSaved={()=>refresh(true)}
-     pictures={published.data.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope} member={member} disabled={blocked} onSaved={()=>refresh(true)}/>}/>)}
+     pictures={published.data.imagePurposeChoiceEnabled}/>)}
    {area==="enterprise"&&!enterpriseSection&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope}
      member={member} disabled={blocked} plainChat={allowChatSelection} onSaved={()=>refresh(true)}/>}
    {area==="enterprise"&&!enterpriseSection&&published.data?.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope}
@@ -385,13 +388,16 @@ function EnterpriseHistory({scope,current,unconfirmed}:{scope:ModelRouteScope;cu
 }
 
 function PublishStatus({state,disabled=false}:{state:ReturnType<typeof usePublish>;disabled?:boolean}){return <>{state.failure?<p role="alert" className={styles.error}>{message(state.failure)}</p>:null}{state.pending.command||state.pending.error?<Card className={styles.panel}><h2>发布结果待核实</h2><p>请求编号：{state.pending.command?.key??"记录读取失败"}。请查询本次结果，确认后再提交其他修改。</p><Button disabled={disabled||state.busy||!state.pending.command} onClick={()=>void state.verify()}>查询本次发布结果</Button></Card>:null}{state.receipt?<Card className={styles.panel} role="status"><h2>发布回执</h2><p>{state.receipt.id} · {state.receipt.publishedAt}</p><p>这是本次发布结果，实际当前版本以重新读取为准。</p></Card>:null}</>}
-function EnterpriseImageDefaultAction({scope,category,disabled,onSaved}:{
+function EnterpriseImageDefaultAction({scope,category,disabled,onSaved,card}:{
+ card?:React.ReactNode;
  scope:ModelRouteScope;category:Exclude<typeof categories[number],"text">;disabled:boolean;onSaved:()=>Promise<void>;
 }) {
  const [open,setOpen]=useState(false);
  const trigger=useRef<HTMLButtonElement>(null);
  const title=category==="multimodal"?"更换默认看图模型":"更换默认生图模型";
- return <><Button ref={trigger} variant="link" disabled={disabled} aria-label={title} onClick={()=>setOpen(true)}>更换</Button>
+ return <>{card?<button ref={trigger} type="button" disabled={disabled} className={styles.prototypeDefaultCard}
+   aria-label={category==="multimodal"?"修改图片分析模型":"修改图片生成模型"} onClick={()=>setOpen(true)}>{card}</button>:
+   <Button ref={trigger} variant="link" disabled={disabled} aria-label={title} onClick={()=>setOpen(true)}>更换</Button>}
   {open&&<AccountDialog title={title} returnFocusRef={trigger} onClose={()=>setOpen(false)}>
    <EnterpriseModelEditor scope={scope} imageOnly workspace compactImage={category} disabled={disabled} onSaved={onSaved}/>
   </AccountDialog>}

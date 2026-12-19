@@ -316,6 +316,9 @@
 .prototypeDefaultCard:focus-visible,.prototypePurposeTools button:focus-visible {
  outline: 2px solid var(--ring); outline-offset: 2px;
 }
+.prototypeTextDefault { min-width:0; display:grid; }
+.prototypeTextDefault > .prototypeDefaultCard { width:100%; }
+.prototypeTextDefault > p { padding: 5px 12px; font-size: 13px; }
 .prototypeDefaults { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 15px; }
 .prototypeDefaultCard { display: grid; gap: 7px; text-align:left; min-width:0; padding: 17px 19px; border: 1px solid var(--border);
  border-radius: 14px; background: var(--card); color: var(--card-foreground); }
@@ -346,7 +349,7 @@
 @media(max-width:700px) {
  .prototypeDefaults { grid-template-columns:minmax(0,1fr); gap:0; border:1px solid var(--border); border-radius:12px; overflow:hidden; }
  .prototypeDefaultCard { border:0; border-radius:0; grid-template-columns:minmax(145px,1fr) minmax(0,1.2fr); gap:3px 10px; padding:11px 14px; }
- .prototypeDefaultCard + .prototypeDefaultCard { border-top:1px solid var(--border); }
+ .prototypeDefaults > * + .prototypeDefaultCard { border-top:1px solid var(--border); }
  .prototypeDefaultCard > span:first-child { grid-row:1/3; align-self:center; }
  .prototypeDefaultCard > small { grid-column:2; }
  .prototypePurposeTools { align-items:stretch; flex-direction:column; gap:9px; padding:12px; }

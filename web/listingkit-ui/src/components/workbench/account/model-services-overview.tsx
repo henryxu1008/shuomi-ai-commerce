@@ -1,3 +1,4 @@
+import {Fragment} from "react";
 import type { z } from "zod";
 import Link from "next/link";
 import {ChevronRight,PencilLine,RefreshCw} from "lucide-react";
@@ -5,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { modelChannelLabel, type ModelOption, type routeCurrent } from "@/lib/contracts/model-route-pricing";
 import type {ModelRouteScope} from "@/lib/api/model-route-pricing";
+import {useTextChoice} from "./model-workspace-data";
 import {disabledSearch,SearchServiceSettings,useEnterpriseSearch} from "./search-service-settings";
 import {defaultModelEditorId,FeeDetails,ModelName} from "./model-workspace";
 import {BusinessServiceRow,businessFeeLabel,serviceSourceLabel} from "./business-service-row";
@@ -34,6 +36,7 @@ type Props = {
   onRefresh: () => void;
   compact?: boolean;
   linkDefaults?: boolean;
+  defaultEditor?:{scope:ModelRouteScope;render:(category:typeof categoryOrder[number],content:React.ReactNode)=>React.ReactNode};
   workspace?:{scope:ModelRouteScope;member:string;textChoice?:React.ReactNode;plainChat?:React.ReactNode;more?:React.ReactNode;imageChoice?:(category:Exclude<typeof categoryOrder[number],"text">)=>React.ReactNode};
 };
 
@@ -62,9 +65,17 @@ const chatLabels: Record<ChatStatus, string> = {
   UNAVAILABLE: "Chat 任务规划暂不可用",
 };
 
-export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false, linkDefaults=false, workspace }: Props) {
+export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false, linkDefaults=false, defaultEditor, workspace }: Props) {
+  const text=useTextChoice(workspace?.scope??defaultEditor?.scope, !!current?.textChoiceEnabled&&!checking&&!disabled);
+  const choice=text.isSuccess&&!text.isFetching&&text.data.view.revision===current?.revision?.id?text.data.view.current:undefined;
   const rows = categoryOrder.map(category => {
-    const model = current?.preview?.models.find(option => option.category === category);
+    const published = current?.preview?.models.find(option => option.category === category);
+    // The preview can omit the payer. Use only the same published choice and never infer fees from a name.
+    const same=category==="text"&&current?.textChoiceEnabled&&published?.ready&&choice?.ready&&
+      published.reference.id===choice.reference.id&&published.reference.version===choice.reference.version&&
+      published.channel===choice.channel&&published.model===choice.model&&
+      (!published.source||published.source===choice.source)&&(!published.billingMode||published.billingMode===choice.billingMode);
+    const model=same?{...published,source:choice.source,billingMode:choice.billingMode}:published;
     const qualification = modelStatus(model, current, checking);
     const ready = qualification === "模型配置符合条件";
     return { category, model, qualification, ready };
@@ -74,6 +85,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
     const content=<><span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"图片生成"}<PencilLine size={15} aria-hidden="true"/></span>
      {model?<><ModelName model={model}> · {serviceSourceLabel(model.source)}</ModelName>
       <small>{model.ready?businessFeeLabel(model):qualification+" · 费用待确认"}</small></>:<strong>{qualification}</strong>}</>;
+    if(defaultEditor)return <Fragment key={category}>{defaultEditor.render(category,content)}</Fragment>;
     return linkDefaults&&!disabled&&!checking?<Link prefetch={false} className={styles.prototypeDefaultCard} key={category}
       aria-label={"修改"+labels[category]} href={modelServicesPath+"?view="+(category==="text"?"text":"images#"+defaultModelEditorId(category))}>{content}</Link>:
      <button className={styles.prototypeDefaultCard} type="button" key={category} aria-label={"修改"+labels[category]} disabled={disabled||checking}
@@ -176,8 +188,6 @@ function WorkspaceOverview({workspace:{scope,member,textChoice,plainChat,more,im
       configure owned={false} platform={false} canWrite={false}/>:undefined}/>
     </tbody>
    </table>
-   {more&&<details className={panel.businessMore}>
-    <summary>更多业务用途</summary><div>{more}</div>
-   </details>}
+   {more}
  </Card>;
 }
