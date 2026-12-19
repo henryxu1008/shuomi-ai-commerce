@@ -90,7 +90,10 @@ func TestGenerationFactGormFencePreservesKnownSuccess(t *testing.T) {
 
 func generationTestDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "image-agent.db")+"?_busy_timeout=5000&_journal_mode=WAL"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	// SQLite ignores FOR UPDATE. Acquire the writer before reading so competing
+	// recoveries wait at BEGIN instead of trying to upgrade a WAL snapshot.
+	dsn := filepath.Join(t.TempDir(), "image-agent.db") + "?_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, AutoMigrate(db))
 	sqlDB, err := db.DB()
