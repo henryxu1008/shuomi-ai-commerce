@@ -10,7 +10,9 @@ import (
 )
 
 func TestFormalBailianAcquisitionTitleHTTP(t *testing.T) {
-	admin, conn := commercialPostgres(t, "postgres:17.2-alpine")
+	// This suite never restarts PostgreSQL. Keep its disposable data off the
+	// shared Docker disk while exercising real transactions and write deadlines.
+	admin, conn := startCommercialPostgres(t, "postgres:17.2-alpine", "--tmpfs", "/var/lib/postgresql/data:rw,size=1024m")
 	require.NoError(t, admin.Exec("CREATE ROLE issue398_owner LOGIN CREATEDB CREATEROLE SUPERUSER PASSWORD 'title-cutover-fixture'").Error)
 	t.Setenv("ISSUE398_TEST_DSN", fmt.Sprintf("host=127.0.0.1 port=%d user=issue398_owner password=title-cutover-fixture dbname=issue347 sslmode=disable", conn.Port))
 	t.Run("legacy-confirmation", func(t *testing.T) { testProductAgentOwners(t, "content flow chat") })
