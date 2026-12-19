@@ -30,3 +30,21 @@ func (s *Store) ResolvePlatformPresetText(ctx context.Context, connection, refer
 	}
 	return s.openPlatformCredential(at, row)
 }
+
+// ResolveOwnedText is only used after the route owner has checked the
+// exact registration and live authorization. Match the *entire* metadata
+// projection from the same row as the ciphertext before opening it.
+func (s *Store) ResolveOwnedText(ctx context.Context, expected credential.Metadata) (credential.Secret, error) {
+	if s == nil || s.protection == nil || ctx == nil || ctx.Err() != nil || !expected.OwnedTextAccount() {
+		return credential.Secret{}, credential.ErrChanged
+	}
+	var row ConnectionRow
+	r := s.db.WithContext(ctx).Where("organization_id=? AND connection_id=? AND enabled=TRUE", expected.OrganizationID, expected.ConnectionID).Limit(1).Find(&row)
+	if r.Error != nil {
+		return credential.Secret{}, credential.ErrUnavailable
+	}
+	if r.RowsAffected != 1 || metadata(row) != expected {
+		return credential.Secret{}, credential.ErrChanged
+	}
+	return s.openPlatformCredential(expected, row)
+}

@@ -310,7 +310,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	if err != nil {
 		return nil, err
 	}
-	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: resolver.Resolve, BaseTransport: a.config.TextTransport, PresetTransport: a.config.PlatformChannels.PresetTextTransport(),
+	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: resolver.Resolve, BaseTransport: a.config.TextTransport, PresetTransport: a.config.PlatformChannels.PresetTextTransport(), OwnedPresetTransport: a.config.PlatformChannels.OwnedPresetTransport(),
 		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
 			identity, err := a.freshChatIdentity(ctx)
 			if err != nil || identity.TenantID != in.OrganizationID || identity.UserID != in.ActorID || identity.EffectiveMemberID != in.MemberID {

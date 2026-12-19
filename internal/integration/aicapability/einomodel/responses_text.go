@@ -243,7 +243,10 @@ func DynamicResponsesWireDigest(input aicapability.TextInputIdentity, quote aica
 }
 
 func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapability.TextQuote) ([]byte, error) {
-	platformOpenAI := input.Profile.PlatformOpenAIText()
+	if input.Profile.OwnedEnterpriseText() && input.Profile.AdapterPolicyVersion != aicapability.PlatformOpenAITextPolicy {
+		return nil, nil
+	}
+	platformOpenAI := input.Profile.PlatformOpenAIText() || input.Profile.OwnedEnterpriseText()
 	if platformOpenAI && input.ChatPlainReply {
 		return marshalPlainResponsesWire(GuardConfig{ModelID: input.Profile.ModelID, plainMessages: input.PlainMessages(),
 			MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens), MaximumRequestBytes: quote.EffectiveBudget.WireBytes})
@@ -444,7 +447,7 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		}
 	}
 	if platform && (!fixedMiniResponseEnvelope(raw) || u == nil || u.Input == nil || *u.Input <= 0 || u.InputDetails == nil ||
-		!observedCounter(u.InputDetails.Cached, *u.Input) || !cfg.platformProbeMetering && *u.InputDetails.Cached > 0 && !cfg.platformCachedPrice) {
+		!observedCounter(u.InputDetails.Cached, *u.Input) || !cfg.platformProbeMetering && !cfg.ownedText && *u.InputDetails.Cached > 0 && !cfg.platformCachedPrice) {
 		return ObservedUsage{}, response.ID
 	}
 	outputLimit, totalLimit := int64(cfg.MaximumOutputTokens), int64(2<<30)

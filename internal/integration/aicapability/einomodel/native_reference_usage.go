@@ -3,6 +3,9 @@ package einomodel
 import "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 
 func matchesResponseModel(actual string, cfg GuardConfig) bool {
+	if cfg.ownedText && cfg.Adapter == AdapterOpenAIResponses {
+		return actual != "" && actual == cfg.ResponseModelID
+	}
 	return actual != "" && (actual == cfg.ModelID || cfg.ResponseModelID != "" && actual == cfg.ResponseModelID)
 }
 

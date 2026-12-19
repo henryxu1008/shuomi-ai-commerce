@@ -63,15 +63,15 @@ func (r *GormInvocationRecorder) SharedPlatformDispatchPrepared(ctx context.Cont
 }
 
 func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, row invocationRow, dueAt *time.Time, originalPricing string) (bool, error) {
-	platformProbe := row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformVerification
-	if platformProbe && !r.sharedPlatformDispatch {
+	probe := verificationRow(row)
+	if probe && !r.sharedPlatformDispatch {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
 	write := func(tx *gorm.DB) *gorm.DB {
 		match := tx.Model(&invocationRow{}).Where("invocation_id = ? AND outcome = ?", row.InvocationID, string(aicapability.InvocationDispatched))
-		if platformProbe {
+		if probe {
 			match = match.Where("shared_dispatch_account IS NOT NULL AND shared_usage_observed_at IS NULL")
-			if row.PromptVersion == aicapability.TextTestVersion {
+			if row.PromptVersion == aicapability.TextTestVersion || row.PromptVersion == aicapability.OwnedTextTestVersion {
 				// An older terminal writer may have read before the count committed.
 				match = match.Where("official_tariff_json = ?", originalPricing)
 			}
@@ -83,7 +83,7 @@ func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, r
 		}
 		return match.Select("*").Omit("BillingMode").Updates(&row)
 	}
-	if dueAt == nil && !(platformProbe && row.UsageKnown) {
+	if dueAt == nil && !(probe && row.UsageKnown) {
 		result := write(r.db.WithContext(ctx))
 		return result.RowsAffected == 1, result.Error
 	}

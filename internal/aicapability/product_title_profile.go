@@ -25,7 +25,7 @@ func (p ModelProfile) SharedProductTitleShape() bool {
 		return false
 	}
 	if p.PlatformTextPolicy() {
-		return p.PlatformOpenAIShape() || p.PlatformBailianShape() || p.PlatformPresetShape()
+		return p.OwnedEnterpriseText() || p.PlatformOpenAIShape() || p.PlatformBailianShape() || p.PlatformPresetShape()
 	}
 	if p.BillingMode == ModelUsageOnly && IsScopedCommandID("um-", p.ClientName) {
 		return p.OfficialMiniTextShape() || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy &&

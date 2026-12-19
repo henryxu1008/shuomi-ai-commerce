@@ -62,19 +62,20 @@ function describe(result:TextTestResult){
  return outcome+detail;
 }
 type Props={
+ owner?:"enterprise"|"platform";
  scope:ModelRouteScope;member:string;connectionId:string;revision:string;model:string;modelVersion:string;
  disabled:boolean;unavailable?:string;terms:string;automaticPriceOnly?:boolean;onVerified:()=>Promise<boolean>;
 };
-export function PlatformTextTest({scope,member,connectionId,revision,model,modelVersion,disabled,unavailable,terms,automaticPriceOnly,onVerified}:Props){
+export function PlatformTextTest({scope,member,connectionId,revision,model,modelVersion,disabled,unavailable,terms,automaticPriceOnly,onVerified,owner="platform"}:Props){
  const description=useId(),active=useRef<AbortController|null>(null);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const [priceMessage,setPriceMessage]=useState("");
- const target=["platform-text-test",scope.organizationId,scope.userId,member,connectionId,revision,model];
+ const target=[owner+"-text-test",scope.organizationId,scope.userId,member,connectionId,revision,model];
  const identity=JSON.stringify(target);
  const original=useStoredTestKey(identity,pendingVersion);
  const slot=JSON.stringify([...target,original??modelVersion]);
  const stored=useStoredTestKey(slot);
- const path="/platform-channels/"+connectionId+"/text-test";
+ const path=(owner==="enterprise"?"/managed-channels/":"/platform-channels/")+connectionId+"/text-test";
  useLayoutEffect(()=>()=>{active.current?.abort()},[disabled,unavailable,slot]);
  async function test(){
   if(active.current||unavailable||disabled||original==="")return;
@@ -88,7 +89,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
    const r=reply.result;
    signal.throwIfAborted();
    if(reply.actorId!==scope.userId||reply.organizationId!==scope.organizationId||reply.memberId!==member||
-      reply.requestKey!==key||r.connectionId!==connectionId||r.model!==model||r.credentialRevision!==revision||
+      reply.requestKey!==key||r.connectionId!==connectionId||r.model!==model||r.credentialRevision!==revision||owner==="enterprise"&&r.enterprisePrice||
       r.status!=="unavailable"&&r.modelVersion!==(original??modelVersion)||(key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable"))
     throw new ModelRouteError("CONFLICT");
    return r;
@@ -112,7 +113,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
       setPriceMessage(automaticPriceOnly&&result.enterprisePrice==="pending"?"自动参考价尚未就绪，请稍后刷新查看。":
        result.enterprisePrice?priceNotice[result.enterprisePrice]:"");
       const refreshed=await onVerified().catch(()=>false);
-      if(!refreshed)setPriceMessage("暂时无法确认当前参考价，请刷新页面查看。");
+      if(!refreshed)setPriceMessage(owner==="enterprise"?"暂时无法确认选用资格，请刷新页面查看。":"暂时无法确认当前参考价，请刷新页面查看。");
      }
     }
     const recover=async()=>finish(validate(await read({requestKey:key}),key));

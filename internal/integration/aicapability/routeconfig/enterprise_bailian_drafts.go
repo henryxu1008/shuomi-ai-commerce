@@ -64,8 +64,14 @@ func ReadEnterpriseBailianDrafts(ctx context.Context, db d.CurrentReader, c cred
 }
 
 func WriteEnterpriseBailianDraft(ctx context.Context, db d.Repository, org, actor, member, connection, key string, in EnterpriseBailianDraftInput, authorize func(context.Context) error, selected func() bool) (d.EnterpriseBailianModelDraft, error) {
+	return writeTextDraft(ctx, db, org, actor, member, connection, key, in, authorize, selected, "")
+}
+func writeTextDraft(ctx context.Context, db d.Repository, org, actor, member, connection, key string, in EnterpriseBailianDraftInput, authorize func(context.Context) error, selected func() bool, template string) (d.EnterpriseBailianModelDraft, error) {
 	var zero d.EnterpriseBailianModelDraft
-	scope := d.EnterpriseBailianCatalogDraftScope(org, connection)
+	scope := d.OwnedTextDraftScope(org, connection, template)
+	if template == "" {
+		scope = d.EnterpriseBailianCatalogDraftScope(org, connection)
+	}
 	if ctx == nil || db == nil || !scope.Valid() || org == credential.PlatformOwner || !credential.IsRegisteredConnection(connection) ||
 		!credential.ValidID(actor) || !credential.ValidID(member) || !credential.ValidID(key) || !d.ValidFact(in.ExpectedRevision, 128) ||
 		in.ExpectedCredentialRevision <= 0 || in.ExpectedCredentialRevision >= 1<<62 || !credential.ValidEnterpriseBailianModel(in.Model) || authorize == nil {
@@ -86,14 +92,30 @@ func WriteEnterpriseBailianDraft(ctx context.Context, db d.Repository, org, acto
 		Scope: scope, ActorID: actor, Key: key, Fingerprint: hex.EncodeToString(digest[:]), AuthorizeWrite: authorize,
 		Input: d.Input{ExpectedRevision: in.ExpectedRevision},
 	}, func(tx d.CredentialReader, revision string) (d.Payload, error) {
-		store, ok := tx.(interface {
-			d.CurrentReader
-			LockEnterpriseBailianDraftCredential(context.Context, string, string) (credential.Registration, credential.Metadata, error)
-		})
+		store, ok := tx.(d.CurrentReader)
 		if !ok {
 			return d.Payload{}, d.ErrUnavailable
 		}
-		reg, meta, err := store.LockEnterpriseBailianDraftCredential(ctx, org, connection)
+		var reg credential.Registration
+		var meta credential.Metadata
+		var err error
+		if template == "" {
+			locker, ok := tx.(interface {
+				LockEnterpriseBailianDraftCredential(context.Context, string, string) (credential.Registration, credential.Metadata, error)
+			})
+			if !ok {
+				return d.Payload{}, d.ErrUnavailable
+			}
+			reg, meta, err = locker.LockEnterpriseBailianDraftCredential(ctx, org, connection)
+		} else {
+			locker, ok := tx.(interface {
+				LockRegisteredChatCredential(context.Context, string, string) (credential.Registration, credential.Metadata, error)
+			})
+			if !ok {
+				return d.Payload{}, d.ErrUnavailable
+			}
+			reg, meta, err = locker.LockRegisteredChatCredential(ctx, org, connection)
+		}
 		if err != nil {
 			return d.Payload{}, err
 		}
@@ -101,7 +123,7 @@ func WriteEnterpriseBailianDraft(ctx context.Context, db d.Repository, org, acto
 			return d.Payload{}, err
 		}
 		if meta.OrganizationID != org || meta.ConnectionID != connection || meta.Revision != in.ExpectedCredentialRevision ||
-			!meta.EnterpriseBailianCatalogAccount() || !reg.Matches(meta) {
+			template == "" && !meta.EnterpriseBailianCatalogAccount() || template != "" && (reg.Template != template || !meta.OwnedTextAccount()) || !reg.Matches(meta) {
 			return d.Payload{}, d.ErrConflict
 		}
 		out := &d.EnterpriseBailianModelDrafts{ConnectionID: connection}

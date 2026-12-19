@@ -9,6 +9,31 @@ import (
 
 const TextTestVersion = "platform-text-reply-test-v1"
 
+const (
+	OwnedTextTestVersion                       = "enterprise-text-reply-test-v1"
+	OperationOwnedTextVerification  Operation  = "enterprise_text_verification"
+	CapabilityOwnedTextVerification Capability = "enterprise.text_verification"
+)
+
+// OwnedTextTestEvidence is never a platform offer or an enterprise tariff.
+// The original registered origin remains on the enclosing evidence. Beijing
+// generation uses a separately derived path on that same workspace host.
+type OwnedTextTestEvidence struct {
+	Template     string `json:"template"`
+	InferenceSHA string `json:"inferenceSha"`
+	Snapshot     string `json:"snapshot,omitempty"`
+	MaxInput     int64  `json:"maxInput"`
+	SourceSHA    string `json:"sourceSha"`
+}
+
+func OwnedTextTestInvocationID(org, key string) string {
+	return ScopedCommandID("pv-", OwnedTextTestVersion, org, "text-test", key)
+}
+
+func OwnedTextTestAccount(org, provider string) string {
+	return ScopedCommandID("owned-payer-", OwnedTextTestVersion, org, provider, "rolling-minute")
+}
+
 // TextTestLimit returns micros of USD (OpenAI) or CNY (Beijing). The
 // provider-wide minute allowance has no model-specific reduction. Neither
 // this cap nor a family name admits a model without an exact price entry.
@@ -35,19 +60,20 @@ func TextTestLimit(provider, model string) int64 {
 // TextTestEvidence freezes one explicit request. It never contains a prompt,
 // response body, endpoint URL, credential, or an enterprise price publication.
 type TextTestEvidence struct {
-	RequestKey           string    `json:"requestKey"`
-	Project              string    `json:"project"`
-	OfferID              string    `json:"offerId"`
-	CredentialRevision   int64     `json:"credentialRevision"`
-	RegistrationRevision int64     `json:"registrationRevision"`
-	Expires              time.Time `json:"expires"`
-	InputMicros          int64     `json:"inputMicros"`
-	OutputMicros         int64     `json:"outputMicros"`
-	CachedMicros         int64     `json:"cachedMicros"`
-	WorstMicros          int64     `json:"worstMicros"`
-	InputCount           int64     `json:"inputCount,omitempty"`
-	CachedTokens         int64     `json:"cachedTokens,omitempty"`
-	ReplyOK              bool      `json:"replyOK,omitempty"`
+	RequestKey           string                 `json:"requestKey"`
+	Project              string                 `json:"project"`
+	OfferID              string                 `json:"offerId"`
+	CredentialRevision   int64                  `json:"credentialRevision"`
+	RegistrationRevision int64                  `json:"registrationRevision"`
+	Expires              time.Time              `json:"expires"`
+	InputMicros          int64                  `json:"inputMicros"`
+	OutputMicros         int64                  `json:"outputMicros"`
+	CachedMicros         int64                  `json:"cachedMicros"`
+	WorstMicros          int64                  `json:"worstMicros"`
+	InputCount           int64                  `json:"inputCount,omitempty"`
+	CachedTokens         int64                  `json:"cachedTokens,omitempty"`
+	ReplyOK              bool                   `json:"replyOK,omitempty"`
+	Owned                *OwnedTextTestEvidence `json:"owned,omitempty"`
 }
 
 // One UUID has a single global claim, even if another target or payer is supplied.

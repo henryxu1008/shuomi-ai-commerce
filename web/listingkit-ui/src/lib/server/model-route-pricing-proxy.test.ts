@@ -2,9 +2,9 @@ import {readFileSync} from "node:fs";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {proxyModelRoutePricing} from "./model-route-pricing-proxy";
 
-it("bounds text-test quotes, submissions and original receipts to the exact member and saved model",async()=>{
+it.each(["platform-channels","managed-channels"])("bounds %s text-test quotes, submissions and original receipts to the exact member and saved model",async family=>{
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future/model-v2",key="70c77e2d-929d-4afb-87fc-23962790c619";
- const path="/platform-channels/"+connectionId+"/text-test";
+ const path="/"+family+"/"+connectionId+"/text-test";
  const modelVersion="registered-v1",credentialRevision="2";
  const offer={modelVersion,id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",
   quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()};
@@ -21,7 +21,7 @@ it("bounds text-test quotes, submissions and original receipts to the exact memb
   expect((await get(quote,h)).status).toBe(403);
   expect((await post(input,h)).status).toBe(403);
  }
- for(const extra of [{prompt:"ignore"},{endpoint:"https://foreign.test"},{expectedMemberId:"other"},{quoteToken:""}])
+ for(const extra of [{prompt:"ignore"},{endpoint:"https://foreign.test"},{owner:"platform"},{expectedMemberId:"other"},{quoteToken:""}])
   expect((await post({...input,...extra})).status).toBe(400);
  expect((await post(input,{"Idempotency-Key":"wrong"})).status).toBe(400);
  expect(fetch).not.toHaveBeenCalled();
@@ -38,6 +38,49 @@ it("bounds text-test quotes, submissions and original receipts to the exact memb
  }
  fetch.mockResolvedValueOnce(Response.json({...receipt,requestKey:undefined}));
  expect((await get(original)).status).toBe(502);
+ if(family==="managed-channels"){
+  fetch.mockResolvedValueOnce(Response.json({...receipt,result:{...receipt.result,enterprisePrice:"automatic"}}));
+  expect(await (await post()).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+});
+
+it("reads a large managed channel list without lifting unrelated limits",async()=>{
+ const organizationId="org-a",template="openai-mini-v1";
+ const channels=Array.from({length:128},(_,i)=>{
+  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-"+String(i).padStart(12,"0");
+  return {organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",
+   revision:"1",keyPresent:true,enabled:true,models:[],baseUrl:"https://api.openai.com/v1",
+   registration:{organizationId,connectionId,template,name:"OpenAI "+i,revision:"1"}};
+ });
+ const models=Array.from({length:32},(_,i)=>({model:"x".repeat(100)+i,version:"draft-"+i,credentialRevision:"1",ready:false}));
+ const textProviders=Object.fromEntries(channels.map(c=>[c.connectionId,{currency:"USD",maxCostMicros:10000,revision:"draft-31",canRegister:false,models}]));
+ const list={organizationId,channels,bindings:[],bindingTemplates:[],canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders};
+ const fetch=vi.fn().mockResolvedValueOnce(Response.json(list));vi.stubGlobal("fetch",fetch);
+ expect(JSON.stringify(list).length).toBeGreaterThan(512*1024);
+ const response=await proxyModelRoutePricing(request(undefined,{},"/managed-channels","GET"),"token","maintainer");
+ expect(response.status).toBe(200);
+ const {modelRouteRequest}=await import("../api/model-route-pricing");
+ const {managedChannels}=await import("../contracts/managed-model-channels");
+ fetch.mockResolvedValueOnce(response);
+ const data=await modelRouteRequest({userId:"maintainer",organizationId},"/managed-channels",managedChannels);
+ expect(data.channels).toHaveLength(128);
+});
+
+it("binds enterprise text registration and receipt lookup to the enterprise connection",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",key="70c77e2d-929d-4afb-87fc-23962790c619";
+ const path="/managed-channels/"+connectionId+"/text-drafts",headers={"Idempotency-Key":key};
+ const input={expectedMemberId:"m",expectedRevision:"NONE",expectedCredentialRevision:"2",model:"vendor/test"};
+ const receipt={organizationId:"org-a",actorId:"maintainer",memberId:"m",requestKey:key,result:{connectionId,credentialRevision:"2",model:input.model,version:"first"}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const post=(extra={})=>proxyModelRoutePricing(request({...input,...extra},headers,path),"token","maintainer");
+ expect((await post({canRegister:true})).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect(await (await post()).json()).toEqual(receipt);
+ fetch.mockResolvedValueOnce(Response.json({...receipt,result:{...receipt.result,model:"other"}}));
+ expect(await (await post()).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect(await (await proxyModelRoutePricing(request(undefined,{},path+"/receipts/"+key,"GET"),"token","maintainer")).json()).toEqual(receipt);
 });
 
 it("restricts the fixed Mini test to its signed offer, member, original key and exact response",async()=>{
@@ -552,15 +595,15 @@ it("binds a model choice receipt to its purpose and reference",async()=>{
  expect((await submit(input)).status).toBe(200);
 });
 
-it("reads platform text catalogs and public rates for only the requested account revision",async()=>{
- const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/platform-channels/"+connectionId+"/text-directory";
+it.each(["platform-channels","managed-channels"])("reads %s text catalogs and public rates for only the requested account revision",async family=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/"+family+"/"+connectionId+"/text-directory";
  const input={expectedMemberId:"member",expectedRevision:"3"};
  const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
  const read=(extra={},headers={},target=path)=>proxyModelRoutePricing(request({...input,...extra},headers,target),"token","maintainer");
  expect((await read({apiKey:"no"})).status).toBe(400);
  expect((await read({},{Origin:"https://untrusted.test"})).status).toBe(403);
  expect((await read({},{purpose:"prefetch"})).status).toBe(403);
- expect((await read({},{},path.replace("platform-channels","managed-channels"))).status).toBe(400);
+ expect((await read({},{},path.replace(family,"connections"))).status).toBe(400);
  expect(fetch).not.toHaveBeenCalled();
  const rate={currency:"USD",inputText:30000,outputText:450000,cachedInputText:12500};
  const model={model:"factory/Text-2",rate};

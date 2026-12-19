@@ -33,6 +33,9 @@ func ValidOwnedTextUsageMapping(version string) bool {
 // ModelProfile is a non-secret, immutable use-time snapshot of the approved
 // organization route and all limits that affect dispatch or settlement.
 type ModelProfile struct {
+	OwnedTextEvidence            string                 `json:",omitempty"`
+	OwnedTextSnapshot            string                 `json:",omitempty"`
+	OwnedInferenceDigest         string                 `json:",omitempty"`
 	PlatformTextLimits           TextPurposeSpendLimits `json:",omitzero"`
 	BillingMode                  ModelBillingMode       `json:",omitempty"`
 	RegisteredResponsesEvidence  string                 `json:",omitempty"`
@@ -87,6 +90,13 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
+	if !p.PlatformTextPolicy() || p.BillingMode != ModelUsageOnly {
+		if p.hasOwnedTextBinding() {
+			return ErrTextProfile
+		}
+	} else if !p.ownedTextShape() {
+		return ErrTextProfile
+	}
 	if p.AdapterPolicyVersion != PlatformOpenAITextPolicy && p.AdapterPolicyVersion != PlatformPresetTextPolicy && p.PlatformTextLimits != (TextPurposeSpendLimits{}) {
 		return ErrTextProfile
 	}
@@ -132,7 +142,7 @@ func (p ModelProfile) ValidateShape() error {
 		return ErrTextProfile
 	}
 	if p.BillingMode == ModelUsageOnly {
-		if p.ImagePromptTokenEstimate != 0 || p.AdapterKind != "openai-compatible" || !ValidOwnedTextUsageMapping(p.UsageMappingVersion) ||
+		if p.ImagePromptTokenEstimate != 0 || !p.PlatformTextPolicy() && p.AdapterKind != "openai-compatible" || !ValidOwnedTextUsageMapping(p.UsageMappingVersion) ||
 			p.Currency != "" || p.CostPricingVersion != "" || p.InputMicrosPerMillion != 0 || p.OutputMicrosPerMillion != 0 || p.OfficialTariff != (OfficialModelTariff{}) {
 			return ErrTextProfile
 		}
@@ -343,7 +353,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		}
 	} else if input.ChatPlainReply || input.Profile.PromptVersion == PlainReplyPrompt || input.Profile.OutputSchemaVersion == PlainReplyOutput {
 		if !input.PlainReplyPurpose() || input.Profile.PromptVersion != PlainReplyPrompt || input.Profile.OutputSchemaVersion != PlainReplyOutput ||
-			input.ModelPurpose != "" || (!input.Profile.OwnedPlainMini() && !input.Profile.PlatformMiniUSD() && !input.Profile.PlatformEnterpriseText()) ||
+			input.ModelPurpose != "" || (!input.Profile.OwnedPlainMini() && !input.Profile.PlatformMiniUSD() && !input.Profile.UnifiedEnterpriseText()) ||
 			input.Budget.AllocationVersion != MiniTextAllocationV1 || input.Budget.ModelCallsRemaining != 1 || input.TaskBudget.ModelCalls != 1 || !input.TaskBudget.ValidFor(input.Profile) {
 			return TextQuote{}, ErrTextEnvelope
 		}
@@ -358,7 +368,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts) {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Profile.PlatformTextPolicy() && (!input.Profile.PlatformEnterpriseText() ||
+	if input.Profile.PlatformTextPolicy() && (!input.Profile.UnifiedEnterpriseText() ||
 		input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 || input.ChatTextSkill ||
 		input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision && input.Operation != OperationProductAgentDecision) {
 		return TextQuote{}, ErrTextEnvelope
@@ -499,12 +509,12 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}{input.OrganizationID, input.ActorID, input.MemberID, input.Operation,
 		input.AgentRunID, input.BusinessTaskID, profileDigest, input.System, input.Prompt, input.TaskBinding, input.Image, input.Images, input.ModelPurpose, json.RawMessage(input.DecisionFormat), nil, nil}
 	if input.ChatPlainReply {
-		if !input.Profile.RegisteredPlainChatProfile() && !input.Profile.PlatformEnterpriseText() {
+		if !input.Profile.RegisteredPlainChatProfile() && !input.Profile.UnifiedEnterpriseText() {
 			envelope.ResponseFormat = json.RawMessage(PlainReplyFormat)
 		}
 		envelope.System, envelope.Prompt = "", ""
 		envelope.PlainMessages = input.PlainMessages()
-	} else if input.Profile.PlatformEnterpriseText() {
+	} else if input.Profile.UnifiedEnterpriseText() {
 		envelope.System += PlatformTextJSONInstruction
 		envelope.ResponseFormat = json.RawMessage(`{"type":"json_object"}`)
 	}
@@ -660,7 +670,18 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		}
 		return bindTextTaskBudget(quote, input.TaskBudget)
 	}
-	if input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText() {
+	if input.Profile.OwnedEnterpriseText() {
+		if input.TaskBudget != (TextTaskBudget{}) && !input.TaskBudget.ValidFor(input.Profile) {
+			return TextQuote{}, ErrTextBudgetInsufficient
+		}
+		if input.Budget == (TextBudgetRequest{}) {
+			input.Budget = MiniTextBudget(input.Profile, input.Profile.MaximumPromptTokens+input.Profile.MaximumCompletionTokens, 0, 1, 0)
+		}
+		if input.TaskBudget != (TextTaskBudget{}) {
+			input.Budget.TokensRemaining = min(input.Budget.TokensRemaining, input.TaskBudget.Tokens)
+			input.Budget.ModelCallsRemaining = min(input.Budget.ModelCallsRemaining, input.TaskBudget.ModelCalls)
+		}
+	} else if input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText() {
 		input.Budget = input.Profile.platformTextBudget(input.Budget, input.TaskBudget)
 	}
 	if input.Budget.AllocationVersion == MiniTextAllocationV1 || input.Budget.AllocationVersion == RegisteredPlainChatAllocationV1 {

@@ -54,6 +54,9 @@ func (s *PlatformChannels) textProvider(row credential.ManagedConnection) *Platf
 	if !reg.Matches(m) || !s.TextTests.cfg.unifiedAccount(m, time.Now()) {
 		return nil
 	}
+	return describeTextAccount(m)
+}
+func describeTextAccount(m credential.Metadata) *PlatformTextProvider {
 	currency := "USD"
 	if m.Provider == "bailian" {
 		currency = "CNY"

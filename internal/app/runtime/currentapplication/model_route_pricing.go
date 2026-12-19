@@ -142,6 +142,11 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	if tests := m.TextTests; tests != nil && (!tests.Valid() || !c.channelManagementEnabled() || tests.Operator.Organization != m.PlatformMaintainerOrganization || c.ProductAgent == nil || c.validateChannelSecretReader() != nil) {
 		return nil, errors.New("platform text tests require a valid rate card, account approval and managed credentials")
 	}
+	if tests := m.TextTests; tests != nil && tests.OwnedText {
+		if m.FixedMiniPurposes == nil || !m.FixedMiniPurposes.Valid() || m.EnterpriseBailianCatalogOrganization != "" && m.EnterpriseBailianCatalogOrganization != m.FixedMiniPurposes.OrganizationID {
+			return nil, errors.New("owned text requires one explicitly admitted enterprise")
+		}
+	}
 	if target := m.FixedMiniPurposes; target != nil && (!target.Valid() || !c.channelManagementEnabled() || m.PlatformMaintainerOrganization == "" || c.ProductAgent == nil || !c.ProductAgent.Enabled || !c.ProductAgent.OwnedResearchSelection || c.ProductAgent.Currency != "USD" || !slices.Contains(c.ProductAgent.AllowedOrganizationIDs, target.OrganizationID)) {
 		return nil, errors.New("fixed Mini purposes require an admitted enterprise, USD budget and managed channel")
 	}

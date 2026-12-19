@@ -313,13 +313,7 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 			return Payload{}, ErrInvalid
 		}
 		if !restricted && IsManagedBindingID(input.Selection.Text.ID) {
-			locker, ok := transaction.(interface {
-				LockManagedSelection(context.Context, string, string) error
-			})
-			if !ok {
-				return Payload{}, ErrUnavailable
-			}
-			if err := locker.LockManagedSelection(ctx, org, input.Selection.Text.ID); err != nil {
+			if err := lockModelChoice(ctx, transaction, org, input.Selection.Text); err != nil {
 				return Payload{}, err
 			}
 		}

@@ -24,6 +24,13 @@ func (m modelRoutePricingModule) serveEnterpriseBailianDrafts(c *gin.Context, id
 		return
 	}
 	allowed := func(ctx context.Context, current authidentity.AuthenticatedIdentity) bool {
+		// The Beijing template shares the same draft and receipt on both routes.
+		// Always recheck test permission for an enrolled organization.
+		platform := m.services.PlatformChannels
+		if action == "text-drafts" || action == "text-drafts-receipt" ||
+			(platform != nil && current.EffectiveOrganizationID == platform.Service.OwnedTextOrganization()) {
+			return m.ownedTextAllowed(ctx, current)
+		}
 		return current.EffectiveOrganizationID != credential.PlatformOwner && (action != "bailian-drafts" || m.modelQueryAllowed(ctx, current)) &&
 			authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchChannelsManage) &&
 			authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchCredentialsManage)
@@ -42,8 +49,8 @@ func (m modelRoutePricingModule) serveEnterpriseBailianDrafts(c *gin.Context, id
 	db := m.services.Shared.Repository
 	var result d.EnterpriseBailianModelDraft
 	var err error
-	if action == "bailian-drafts" {
-		if !m.services.Credentials.CanRegisterEnterpriseBailian(org) {
+	if action == "bailian-drafts" || action == "text-drafts" {
+		if action == "bailian-drafts" && !m.services.Credentials.CanRegisterEnterpriseBailian(org) {
 			credentialHTTPFailure(c, credential.ErrUnavailable)
 			return
 		}
@@ -56,9 +63,17 @@ func (m modelRoutePricingModule) serveEnterpriseBailianDrafts(c *gin.Context, id
 			credentialHTTPFailure(c, credential.ErrInvalid)
 			return
 		}
-		result, err = qualified.WriteEnterpriseBailianDraft(ctx, db, org, actor, member, connection, key, body.EnterpriseBailianDraftInput, check, func() bool {
-			return m.choices.contains(id, enterpriseBailian, connection, body.ExpectedCredentialRevision, body.Model)
-		})
+		if action == "text-drafts" {
+			result, err = m.services.PlatformChannels.Service.OwnedTextDraft(ctx, org, actor, member, connection, key, &body.EnterpriseBailianDraftInput, check, func() bool {
+				return m.choices.contains(id, enterpriseUnified, connection, body.ExpectedCredentialRevision, body.Model)
+			})
+		} else {
+			result, err = qualified.WriteEnterpriseBailianDraft(ctx, db, org, actor, member, connection, key, body.EnterpriseBailianDraftInput, check, func() bool {
+				return m.choices.contains(id, enterpriseBailian, connection, body.ExpectedCredentialRevision, body.Model)
+			})
+		}
+	} else if action == "text-drafts-receipt" {
+		result, err = m.services.PlatformChannels.Service.OwnedTextDraft(ctx, org, actor, member, connection, key, nil, check, nil)
 	} else {
 		result, err = qualified.ReadEnterpriseBailianDraftReceipt(ctx, db, org, actor, member, connection, key)
 	}

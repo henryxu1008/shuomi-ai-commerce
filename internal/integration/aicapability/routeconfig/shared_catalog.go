@@ -167,6 +167,16 @@ func (c *SharedCatalog) qualifyModel(ctx context.Context, org string, category d
 	}
 	defs := []Definition{}
 	scopes := c.Catalog.sharedScopes(org)
+	if conn := d.OwnedTextConnection(ref); conn != "" {
+		if category != d.ModelCategoryText {
+			return q, d.ErrInvalid
+		}
+		r, err := c.Platform.ownedDefinitions(ctx, org, conn, ref, explicit)
+		if err != nil {
+			return q, err
+		}
+		return c.qualifyDefinitions(ctx, org, category, ref, r)
+	}
 	if d.IsManagedBindingID(ref.ID) {
 		if category != d.ModelCategoryText {
 			return q, d.ErrUnavailable
@@ -408,7 +418,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		if err != nil {
 			return q, err
 		}
-		if automatic != nil && (automaticCredential == "" || row.Reference != automaticCredential) || resolved.fixedMiniPurposes && row.Reference != def.Text.AdmittedCredentialVersion {
+		if automatic != nil && (automaticCredential == "" || row.Reference != automaticCredential) || (resolved.fixedMiniPurposes || d.OwnedTextConnection(ref) != "") && row.Reference != def.Text.AdmittedCredentialVersion {
 			q.Reason = "CREDENTIAL_NOT_ADMITTED"
 			return q, nil
 		}
@@ -705,7 +715,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 	sum := sha256.Sum256(raw)
 	q.ProfileVersion = hex.EncodeToString(sum[:])
 	if chat, ok := q.TextProfiles[string(aicapability.OperationAIWorkbenchChatPlan)]; ok && chat.OutputSchemaVersion == "ai-workbench-plan-decision-v1" {
-		q.PlainChatReady = resolved.fixedMiniPurposes && chat.PlatformMiniUSD() || enterpriseText && chat.PlatformEnterpriseText() || chat.OwnedPlainMini()
+		q.PlainChatReady = resolved.fixedMiniPurposes && chat.PlatformMiniUSD() || enterpriseText && chat.UnifiedEnterpriseText() || chat.OwnedPlainMini()
 	}
 	q.Ready, q.Reason = true, ""
 	return q, nil
@@ -781,6 +791,11 @@ func (c *SharedCatalog) options(ctx context.Context, org string, only d.ModelCat
 		}
 	}
 	if c.Platform != nil {
+		if only == "" || only == d.ModelCategoryText {
+			if err := c.Platform.addOwnedReferences(ctx, org, refs[d.ModelCategoryText]); err != nil {
+				return nil, err
+			}
+		}
 		published, err := c.Platform.references(ctx, org)
 		if err != nil {
 			return nil, err
@@ -911,7 +926,7 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 		strictBounds = q.StrictProductPlanningBounds
 	}
 	var bailianOrganization string
-	if p.PlatformEnterpriseText() && q.CredentialOwner == credential.PlatformOwner {
+	if p.PlatformEnterpriseText() && q.CredentialOwner == credential.PlatformOwner || p.OwnedEnterpriseText() && q.CredentialOwner == "" {
 		bailianOrganization = key.OrganizationID
 	}
 	return governed.RoutePolicy{PlatformTextOrganization: bailianOrganization, TextPurposeSpendLimits: q.TextPurposeSpendLimits[string(key.Operation)], StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],

@@ -14,7 +14,7 @@ import styles from "./provider-directory.module.css";
 
 export type EnrolledModel={name:string;state:string;ready?:boolean};
 
-// Only an explicit selection action or a confirmed platform Key save may
+// Only an explicit selection action or a confirmed Key save may
 // request a read. Rendering or revisiting the panel alone never requests one.
 export function useDirectoryRequest(consume:(()=>void)|undefined,load:()=>void){
  const requested=!!consume;
@@ -69,7 +69,8 @@ const directoryStatus:Record<PlatformTextDirectory["status"],string>={
  unsupported:"当前渠道暂不支持查询型号目录。",stale:"账号已变更，请刷新后重试。",
 };
 type CatalogView=PlatformTextDirectory&{openAI:boolean};
-export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,registered,selected,onChooseModel,disabled,consumeDirectoryRequest,onDirectoryChange,paged,openAI}:{
+export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,registered,selected,onChooseModel,disabled,consumeDirectoryRequest,onDirectoryChange,paged,openAI,owner}:{
+ owner?:"enterprise"|"platform";
  scope:ModelRouteScope;member:string;connectionId:string;revision:string;registered:EnrolledModel[];selected:ReadonlySet<string>;
  disabled:boolean;paged:boolean;openAI:boolean;onChooseModel?:(model:string)=>void;consumeDirectoryRequest?:()=>void;
  onDirectoryChange?:(state:"loading"|"loaded"|"failed")=>void;
@@ -85,7 +86,8 @@ export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,
   const controller=new AbortController();active.current=controller;
   setLoading(true);setFailure("");setCatalog(undefined);onDirectoryChange?.("loading");
   try{
-   const reply=await modelRouteRequest(scope,"/platform-channels/"+connectionId+"/text-directory",platformTextDirectoryReply,{
+   const path=(owner==="enterprise"?"/managed-channels/":"/platform-channels/")+connectionId+"/text-directory";
+   const reply=await modelRouteRequest(scope,path,platformTextDirectoryReply,{
     method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
     body:JSON.stringify({expectedMemberId:member,expectedRevision:revision,page}),
    });

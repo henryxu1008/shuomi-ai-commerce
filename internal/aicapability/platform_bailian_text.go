@@ -41,5 +41,5 @@ func (p ModelProfile) PlatformBailianText() bool {
 }
 
 func (p ModelProfile) SupportsBoundedTextAllocation() bool {
-	return p.SupportsMiniTextAllocation() || p.PlatformEnterpriseText()
+	return p.SupportsMiniTextAllocation() || p.UnifiedEnterpriseText()
 }

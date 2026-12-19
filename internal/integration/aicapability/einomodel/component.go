@@ -212,6 +212,7 @@ type GuardConfig struct {
 	approvedResponseWireDigest string
 	platformProbeMetering      bool
 	platformCachedPrice        bool
+	ownedText                  bool
 	skillAuthoringDirectOpenAI bool
 	nativeProductContentDigest *atomic.Pointer[string]
 	nativeBailianContentDigest *string
@@ -335,7 +336,9 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		finalGate == nil {
 		return nil, ErrInvalid
 	}
-	if !validFixedAdapterPolicy(cfg.Adapter, cfg.ProviderID, cfg.ModelID, cfg.AdapterPolicyVersion) {
+	ownedMini := cfg.ownedText && cfg.UsageOnly && cfg.Adapter == AdapterOpenAIResponses && cfg.ProviderID == "openai" &&
+		cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy && cfg.ModelID == aicapability.OpenAIFixedMiniDiagnosticModel
+	if !ownedMini && !validFixedAdapterPolicy(cfg.Adapter, cfg.ProviderID, cfg.ModelID, cfg.AdapterPolicyVersion) {
 		return nil, ErrInvalid
 	}
 	if cfg.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy &&
@@ -371,7 +374,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		!SupportsProductPlanning(aicapability.ModelProfile{AdapterKind: string(cfg.Adapter), AdapterPolicyVersion: cfg.AdapterPolicyVersion})) {
 		return nil, ErrInvalid
 	}
-	if isResponsesTextAdapter(cfg.Adapter) && (cfg.UsageOnly || !platformOpenAI && cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 ||
+	if isResponsesTextAdapter(cfg.Adapter) && (cfg.UsageOnly && !cfg.ownedText || !platformOpenAI && cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 ||
 		cfg.MaximumOutputTokens > ResponsesTextMaximumOutputTokens || cfg.SingleImage != nil || cfg.chatImages != nil || cfg.visionText != nil) {
 		return nil, ErrInvalid
 	}

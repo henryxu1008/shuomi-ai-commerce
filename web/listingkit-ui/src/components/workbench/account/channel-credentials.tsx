@@ -44,7 +44,7 @@ export function ChannelCredentialsManager(props:ChannelSettingsProps){
 function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false,unconfirmed=false,onSaved,manageChannelsMemberId,canManageKeys=true,providerWorkspace=false,activeChannelId,providerRoute,directoryOrganization,searchHref,onSelectModel}:ChannelSettingsProps){
  const query=useQuery({queryKey:["model-services",scope,"connections"],queryFn:async({signal})=>{const value=await modelRouteRequest(scope,"/connections",credentialConnections,{signal});if(value.organizationId!==scope.organizationId)throw new ModelRouteError("ORGANIZATION_CONTEXT_CHANGED");return value},enabled:!unconfirmed&&canManageKeys,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["model-route-pricing","credentials","v1"],credentialPending,{storage:"session",maxLength:2048});
- const [dialog,setDialog]=useState<{connection:ManagedConnection;action:"set-key"|"disable"}|null>(null);
+ const [dialog,setDialog]=useState<{connection:ManagedConnection;action:"set-key"|"disable";onKeySaved?:(revision:string)=>Promise<void>}|null>(null);
  const [busy,setBusy]=useState(false),[failure,setFailure]=useState(""),[receipt,setReceipt]=useState<CredentialReceipt|null>(null);
  const active=useRef(true),running=useRef(false),controller=useRef<AbortController|null>(null);
  useEffect(()=>{active.current=true;return()=>{active.current=false;controller.current?.abort()}},[]);
@@ -67,6 +67,7 @@ function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false
  function check(result:CredentialReceipt,original:CredentialPending){if(!matchesCredentialReceipt(result,original))throw new ModelRouteError("OUTCOME_UNKNOWN")}
  async function save(connection:ManagedConnection,input:CredentialInput){
   if(locked||query.isError||!query.data?.canManage)return;
+  const location=window.location.href;
   const original:CredentialPending={key:crypto.randomUUID(),userId:scope.userId,organizationId:scope.organizationId,connectionId:connection.connectionId,expectedRevision:input.expectedRevision,action:input.action};
   await run(async signal=>{
    // Persist only the strict, secret-free reference before a possible dispatch.
@@ -76,7 +77,12 @@ function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false
     const body=connection.registration?{...input,expectedMemberId:manageChannelsMemberId}:input;
     const result=await modelRouteRequest(scope,"/connections/"+encodeURIComponent(original.connectionId)+"/commands",credentialReceipt,{method:"POST",headers:{"Content-Type":"application/json","Idempotency-Key":original.key},body:JSON.stringify(body),signal});
     check(result.receipt,original);
-    if(active.current){pending.clear(original);setReceipt(result.receipt);setDialog(null);await (onSaved?onSaved():query.refetch())}
+    if(active.current){
+     pending.clear(original);setReceipt(result.receipt);setDialog(null);
+     if(input.action==="set-key"&&location===window.location.href&&testMemberId&&testMemberId===manageChannelsMemberId)
+      await dialog?.onKeySaved?.(result.receipt.connection.revision);
+     await (onSaved?onSaved():query.refetch());
+    }
    }catch(error){
     if(active.current&&error instanceof ModelRouteError&&error.status<500&&definiteCodes.has(error.code))pending.clear(original);
     throw error;
@@ -100,7 +106,7 @@ function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false
   {manageChannelsMemberId&&!unconfirmed&&<ManagedModelChannels activeChannelId={activeChannelId} canEditKeys={canManageKeys&&query.isSuccess&&query.data.canManage} scope={scope} memberId={manageChannelsMemberId}
    testMemberId={canManageKeys&&query.isSuccess?testMemberId:undefined}
    providerWorkspace={providerWorkspace} providerRoute={providerRoute} directoryOrganization={directoryOrganization} searchHref={searchHref} focusModelId={focusModel?.reference.id} blocked={locked||!!dialog} onSelect={onSelectModel} onSaved={()=>onSaved?onSaved():query.refetch()}
-   onCredentials={(connection,action)=>{if(canManageKeys&&query.data?.canManage)setDialog({connection,action})}} />}
+   onCredentials={(connection,action,onKeySaved)=>{if(canManageKeys&&query.data?.canManage)setDialog({connection,action,onKeySaved})}} />}
   {!unconfirmed&&canManageKeys&&!providerWorkspace&&(query.isError||showProvisioned)&&<Card data-service-credentials="" className={styles.panel}><h2 ref={heading} tabIndex={-1}>{directoryOrganization?"其他服务密钥":"服务密钥"}</h2><p>一份服务密钥可供多个模型共用。保存时不会调用模型或扣点。</p>
    {query.isPending?<p>正在读取渠道连接…</p>:query.isError?<p role="alert">渠道连接读取失败，暂不可保存。</p>:<>
     {!query.data.canManage?<p>当前仅可查看连接状态。如需录入或更新密钥，请联系系统维护人员。</p>:null}
@@ -144,6 +150,7 @@ function CredentialDialog({connection,action,busy,locked,onClose,onSave}:{connec
   void onSave(parsed.data);
  }}>
   <p>渠道：{connection.registration?.name??connection.connectionId}。此操作影响该渠道下全部模型。</p>
+  {action==="set-key"&&connection.registration&&<p>支持目录查询且有权限时，保存后会自动读取型号和公开参考价。</p>}
   {action==="set-key"?<>{connection.revision==="0"?<label className={styles.field}>账号备注<input ref={accountInput} maxLength={128} required autoComplete="off" disabled={locked}/></label>:<p>账号备注：{connection.account}</p>}<label className={styles.field}>新的服务密钥<input ref={keyInput} type="password" required maxLength={4096} autoComplete="new-password" spellCheck={false} disabled={locked}/></label><p>Key 只输入，不回显、不导出。保存不会自动选模型、启用 AI、测试连接或扣点。</p><p>轮换只更新本系统保存的 Key，不会替你撤销厂商旧 Key；已通过最后发送门禁的原一次在途调用可能完成。</p></>:<p>停用会阻止后续准入；原记录、在途调用、待确认结果和费用预留均保留，不删除或自动重发。</p>}
   {error?<p role="alert" className={styles.error}>{error}</p>:null}
   <div className={styles.actions}><Button type="button" variant="outline" onClick={onClose}>{busy?"关闭":"取消"}</Button><Button type="submit" disabled={locked}>{busy?"正在保存…":action==="disable"?"确认停用":"确认保存密钥"}</Button></div>

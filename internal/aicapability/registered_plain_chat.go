@@ -95,7 +95,10 @@ func RegisteredPlainChatBudget(tokens int64) TextBudgetRequest {
 
 // Keep only exact registered owner, model and credential history across an explicit protocol change.
 func (p ModelProfile) AcceptsPlainReplyHistory(prior ModelProfile) bool {
-	if p.BillingMode == ModelPlatformPoints || prior.BillingMode == ModelPlatformPoints {
+	if p.hasOwnedTextBinding() || prior.hasOwnedTextBinding() {
+		return p.OwnedEnterpriseText() && p == prior
+	}
+	if p.BillingMode == ModelPlatformPoints || prior.BillingMode == ModelPlatformPoints || p.PlatformTextPolicy() || prior.PlatformTextPolicy() {
 		return (p.PlatformMiniUSD() || p.PlatformEnterpriseText()) && p == prior
 	}
 	if p.RegisteredPlainResponsesProfile() || prior.RegisteredPlainResponsesProfile() {

@@ -1,4 +1,4 @@
-import {providerOperations} from "./channel-credentials";
+import {providerOperations,isPresetRegistrationTemplate,directoryConnectionID} from "./channel-credentials";
 import {z} from "zod";
 import {routeFact} from "./model-route-pricing";
 import {channelAPIKey,channelBaseUrl,channelName,channelRegistration,channelTemplate,legacyChannelTemplate,managedConnection,modelQueryTargets,presetRegistrationTemplates,presetRegistrationIntent,hasPresetCreateIdentity,validPresetCreateRequest,isPlatformTextSetupTemplate} from "./channel-credentials";
@@ -16,6 +16,12 @@ const bailianDraftView=z.strictObject({revision:routeFact,models:z.array(bailian
 export const enterpriseBailianDraftInput=z.strictObject({...member,model:enterpriseBailianModelID,expectedRevision:routeFact,expectedCredentialRevision:revision});
 export const enterpriseBailianDraftReceipt=z.strictObject({...receipt,result:bailianDraft.extend({connectionId:enterpriseBailianConnection})});
 export type EnterpriseBailianDraftView=z.infer<typeof bailianDraftView>;
+const textProvider=z.strictObject({
+ currency:z.enum(["USD","CNY"]),maxCostMicros:z.number().int().positive(),revision:routeFact,canRegister:z.boolean(),
+ models:z.array(bailianDraft.extend({ready:z.boolean(),reason:routeFact.optional()})).max(32),
+}).refine(v=>(v.revision==="NONE"?v.models.length===0:v.models.at(-1)?.version===v.revision)&&
+ (!v.canRegister||v.models.length<32)&&new Set(v.models.map(m=>m.model)).size===v.models.length);
+export type EnterpriseTextProvider=z.infer<typeof textProvider>;
 const binding=z.strictObject({organizationId:routeFact,bindingId:bindingID,connectionId:connectionID,template:legacyChannelTemplate,enabled:z.boolean()});
 const registeredConnection=managedConnection.refine(c=>connectionID.safeParse(c.connectionId).success&&c.baseUrl&&
  c.registration?.connectionId===c.connectionId&&c.registration.organizationId===c.organizationId);
@@ -27,10 +33,15 @@ export const managedChannels=z.strictObject({
  bailianAccountAvailable:z.literal(true).optional(),
  bailianDirectoryTargets:z.array(z.strictObject({connectionId:enterpriseBailianConnection,revision})).max(128).optional(),
  bailianDrafts:z.record(enterpriseBailianConnection,bailianDraftView).optional(),
+ textProviders:z.record(directoryConnectionID,textProvider).optional(),
  bindingReadiness:z.array(z.strictObject({bindingId:bindingID,ready:z.boolean(),reason:z.string().max(64)})).max(128).optional(),
  providerOperations,modelQueryTargets:modelQueryTargets.nullable(),
 }).refine(v=>v.channels.every(c=>c.organizationId===v.organizationId)&&v.bindings.every(b=>b.organizationId===v.organizationId)&&
  (!v.bailianAccountAvailable||v.canSave)&&
+ Object.entries(v.textProviders??{}).every(([id,p])=>v.channels.some(c=>c.connectionId===id&&
+  (c.registration?.template==="openai-mini-v1"||c.registration?.template===enterpriseBailianCatalogTemplate||isPresetRegistrationTemplate(c.registration?.template))&&
+  // credentialRevision belongs to registration. A new test can verify the same draft after rotation.
+  c.enabled&&c.keyPresent&&(!p.canRegister||!c.readOnly)&&p.models.every(m=>BigInt(m.credentialRevision)<=BigInt(c.revision))))&&
  new Set(v.bailianDirectoryTargets?.map(t=>t.connectionId)).size===(v.bailianDirectoryTargets?.length??0)&&
  (v.bailianDirectoryTargets??[]).every(t=>v.channels.some(c=>c.connectionId===t.connectionId&&c.revision===t.revision&&
   c.channel===enterpriseBailianCatalogTemplate&&c.enabled&&c.keyPresent))&&
@@ -55,11 +66,11 @@ export const editBindingReceipt=z.strictObject({...receipt,result:binding}).refi
 
 export const managedChannelPending=z.strictObject({
  key:z.uuid(),userId:routeFact,organizationId:routeFact,memberId:routeFact,
- operation:z.enum(["create","name","models","bailian-drafts"]),connectionId:connectionID.optional(),presetRegistration:presetRegistrationIntent.optional(),
+ operation:z.enum(["create","name","models","bailian-drafts","text-drafts"]),connectionId:connectionID.optional(),presetRegistration:presetRegistrationIntent.optional(),
  bailianCreate:z.strictObject({name:channelName,workspace:beijingWorkspace}).optional(),
  bailianDraft:enterpriseBailianDraftInput.omit({expectedMemberId:true}).optional(),
 }).refine(v=>(v.operation==="create"?!v.connectionId&&!(v.bailianCreate&&v.presetRegistration):!!v.connectionId&&!v.bailianCreate&&!v.presetRegistration)&&
- (v.operation==="bailian-drafts")===!!v.bailianDraft);
+ (v.operation==="bailian-drafts"||v.operation==="text-drafts")===!!v.bailianDraft);
 export type ManagedChannelPending=z.infer<typeof managedChannelPending>;
 export type ManagedChannelReceipt=z.infer<typeof createChannelReceipt>|z.infer<typeof renameChannelReceipt>|z.infer<typeof editBindingReceipt>|z.infer<typeof enterpriseBailianDraftReceipt>;
 export function managedChannelPath(intent:Pick<ManagedChannelPending,"operation"|"connectionId">) {
@@ -70,10 +81,11 @@ export function managedChannelRoute(path:string,method:string) {
  if(method==="GET"&&parts.length===0)return {output:managedChannels};
  const create=parts[0]==="create";
  const operation=create?"create":parts[1];
- if(!create&&(!connectionID.safeParse(parts[0]).success||operation!=="models"&&operation!=="name"&&operation!=="bailian-drafts"))return null;
+ const draft=operation==="bailian-drafts"||operation==="text-drafts"&&directoryConnectionID.safeParse(parts[0]).success;
+ if(!create&&(!connectionID.safeParse(parts[0]).success||operation!=="models"&&operation!=="name"&&!draft))return null;
  const length=create?1:2;
- const input=create?createChannel:operation==="name"?renameChannel:operation==="bailian-drafts"?enterpriseBailianDraftInput:editBinding;
- const output=create?createChannelReceipt:operation==="name"?renameChannelReceipt:operation==="bailian-drafts"?enterpriseBailianDraftReceipt:editBindingReceipt;
+ const input=create?createChannel:operation==="name"?renameChannel:draft?enterpriseBailianDraftInput:editBinding;
+ const output=create?createChannelReceipt:operation==="name"?renameChannelReceipt:draft?enterpriseBailianDraftReceipt:editBindingReceipt;
  if(method==="POST"&&parts.length===length)return {input,output};
  if(method==="GET"&&parts.length===length+2&&parts[length]==="receipts"&&routeFact.safeParse(parts[length+1]).success)return {output,receiptKey:parts[length+1]};
  return null;

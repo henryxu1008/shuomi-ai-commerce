@@ -80,7 +80,7 @@ func NewManagedOrganizationRouteResolver(credentials credential.SecretReader, cu
 	return &OrganizationRouteResolver{credentials: credentials, current: current}, nil
 }
 
-// WithPlainReplyMetadata binds the independent nonsecret credential projection.
+// WithPlainReplyMetadata binds the nonsecret projection for plain replies and owned text.
 // Never fall back to the secret reader for Chat discovery, quoting or preview.
 func (r *OrganizationRouteResolver) WithPlainReplyMetadata(reader credential.MetadataReader) *OrganizationRouteResolver {
 	if r == nil {
@@ -167,11 +167,15 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	platformBailian := policy.Profile.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy
 	platformOpenAI := policy.Profile.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
 	platformPreset := policy.Profile.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy
-	if policy.Profile.PlatformTextPolicy() && (r.current == nil || policy.CredentialOwner != credential.PlatformOwner ||
+	ownedText := policy.Profile.OwnedEnterpriseText()
+	if policy.Profile.PlatformTextPolicy() && (r.current == nil ||
+		ownedText && (policy.CredentialOwner != "" || policy.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})) ||
+		!ownedText && policy.CredentialOwner != credential.PlatformOwner ||
 		(platformOpenAI || platformPreset) && policy.TextPurposeSpendLimits != policy.Profile.PlatformTextLimits ||
 		!credential.ValidID(input.OrganizationID) || input.OrganizationID == credential.PlatformOwner || policy.PlatformTextOrganization != input.OrganizationID ||
 		policy.AdmittedCredentialVersion != policy.Profile.CredentialVersion || policy.AdmittedEndpointIdentityDigest != policy.Profile.EndpointIdentityDigest ||
 		!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion == aicapability.PlainReplyOutput ||
+		policy.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion ||
 		input.ChatTextSkill || input.ChatProjectStep || input.ProductPlanning || input.ChatGeneralProduct || input.ChatGeneralProductFacts ||
 		input.Profile.HasProjectSellingPointsVersion() || input.DecisionFormat != "" || input.Image != nil || len(input.Images) != 0 || input.DirectImagePlanning) {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
@@ -190,7 +194,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
 	} else if input.ChatPlainReply {
-		owned := policy.CredentialOwner == "" && policy.Profile.OwnedPlainMini()
+		owned := policy.CredentialOwner == "" && (policy.Profile.OwnedPlainMini() || ownedText)
 		paid := policy.CredentialOwner == credential.PlatformOwner && (policy.Profile.PlatformMiniUSD() || policy.Profile.PlatformTextPolicy())
 		if !input.PlainReplyPurpose() || input.ModelPurpose != "" || r.current == nil || (!owned && !paid) ||
 			!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion != "ai-workbench-plan-decision-v1" {
@@ -282,6 +286,9 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 		}
 		owner = policy.CredentialOwner
+	}
+	if ownedText {
+		return r.ownedTextRoute(ctx, input.OrganizationID, policy.Profile, metadataOnly)
 	}
 	var m credential.Metadata
 	var apiKey string
@@ -468,7 +475,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 	}
 	if p.PlatformTextPolicy() {
 		if p.ValidateShape() != nil || !credential.IsRegisteredConnection(p.ConnectionID) || p.MaximumCompletionTokens > 4096 ||
-			!p.PlatformOpenAIShape() && !p.PlatformBailianShape() && !p.PlatformPresetShape() ||
+			!p.OwnedEnterpriseText() && !p.PlatformOpenAIShape() && !p.PlatformBailianShape() && !p.PlatformPresetShape() ||
 			p.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy && !validPresetAdapter(AdapterKind(p.AdapterKind), p.ProviderID, p.ModelID) {
 			return false
 		}
@@ -637,7 +644,12 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 		return p.IsSharedProductTitle()
 	}
 	if p.PlatformTextPolicy() {
-		return p.PlatformEnterpriseText() && ValidRouteShape(p, operation)
+		// Product content projects this variant only after Workbench context
+		// authorization. The stored shape and resolver still require the base.
+		if operation == aicapability.OperationProductContentDecision && p.PromptVersion == agentconfig.ScopedContentPromptVersion {
+			p.PromptVersion = agentconfig.ContentPromptVersion
+		}
+		return p.UnifiedEnterpriseText() && ValidRouteShape(p, operation)
 	}
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		return credential.IsRegisteredConnection(p.ConnectionID) &&

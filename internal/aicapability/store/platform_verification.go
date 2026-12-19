@@ -34,7 +34,7 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 		return false
 	}
 	if evidence.TextTest != nil {
-		return validTextTestIdentity(fact)
+		return evidence.TextTest.Owned == nil && validTextTestIdentity(fact)
 	}
 	if evidence.OpenAI != nil {
 		return evidence.BailianPlain == nil && validOpenAITextProbeIdentity(fact)
@@ -118,6 +118,9 @@ func validBailianPlainChatProbeIdentity(f aicapability.InvocationRecord) bool {
 
 func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
 	if fact.PlatformVerification != nil && fact.PlatformVerification.TextTest != nil {
+		if fact.PlatformVerification.TextTest.Owned != nil {
+			return aicapability.ErrInvalidInvocationUsage
+		}
 		return validateTextTestUsage(fact)
 	}
 	if fact.PlatformVerification != nil && fact.PlatformVerification.OpenAI != nil {
@@ -186,7 +189,11 @@ func decodePlatformVerificationPricing(raw []byte) (platformVerificationPricing,
 	}
 	switch {
 	case price.Probe.TextTest != nil:
-		if price.Probe.OpenAI != nil || price.Probe.BailianPlain != nil || price.Version != aicapability.TextTestVersion {
+		version := aicapability.TextTestVersion
+		if price.Probe.TextTest.Owned != nil {
+			version = aicapability.OwnedTextTestVersion
+		}
+		if price.Probe.OpenAI != nil || price.Probe.BailianPlain != nil || price.Version != version {
 			return platformVerificationPricing{}, false
 		}
 	case price.Probe.OpenAI != nil && price.Probe.BailianPlain == nil && price.Version == aicapability.OpenAITextProbeVersion:

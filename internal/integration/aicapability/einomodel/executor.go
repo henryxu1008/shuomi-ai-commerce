@@ -70,8 +70,9 @@ type Executor struct {
 	BaseTransport             http.RoundTripper
 	// PresetTransport is restricted to a qualified platform preset. Other
 	// models must never inherit a preset's DNS or credential policy.
-	PresetTransport http.RoundTripper
-	Logger          *logrus.Entry `json:"-"`
+	PresetTransport      http.RoundTripper
+	OwnedPresetTransport http.RoundTripper
+	Logger               *logrus.Entry `json:"-"`
 }
 
 func endpointDigest(endpoint string) string {
@@ -83,7 +84,7 @@ func sameRoute(a, b QualifiedRoute) bool {
 	ad, ae := a.Profile.Digest()
 	bd, be := b.Profile.Digest()
 	if a.CredentialOwner != b.CredentialOwner || ae != nil || be != nil || ad != bd || a.Endpoint != b.Endpoint ||
-		endpointDigest(a.Endpoint) != a.Profile.EndpointIdentityDigest ||
+		!a.hasBoundEndpoint() ||
 		a.APIKey == "" || b.APIKey == "" {
 		return false
 	}
@@ -128,14 +129,20 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	}
 	route, err := e.Resolve(ctx, admissionMetadata(input))
 	if err != nil || input.Profile.BillingMode == aicapability.ModelUsageOnly && route.CredentialOwner != "" ||
-		(standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) || platformMiniUSD(input.Profile)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
+		(standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) && !input.Profile.OwnedEnterpriseText() || platformMiniUSD(input.Profile)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	if input.Operation == aicapability.OperationProductAgentDecision && input.Profile.PlatformMiniUSD() &&
 		!withinPaidTextPurpose(route, input.Profile, quote, false) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
-	if input.Profile.PlatformEnterpriseText() {
+	if input.Profile.OwnedEnterpriseText() {
+		if input.Profile.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy && e.OwnedPresetTransport == nil ||
+			route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) || quote.EffectiveBudget.OutputTokens < 16 ||
+			input.TaskBudget != (aicapability.TextTaskBudget{}) && !input.TaskBudget.Covers(quote) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+	} else if input.Profile.PlatformEnterpriseText() {
 		dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
 		bounded := input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText()
 		if !dynamic && (input.ChatPlainReply || input.Budget != (aicapability.TextBudgetRequest{})) ||
@@ -267,7 +274,7 @@ func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextIn
 }
 
 func wireSystem(input aicapability.TextInputIdentity) string {
-	if input.Profile.PlatformEnterpriseText() && !input.ChatPlainReply {
+	if input.Profile.UnifiedEnterpriseText() && !input.ChatPlainReply {
 		return input.System + aicapability.PlatformTextJSONInstruction
 	}
 	return input.System
@@ -480,14 +487,18 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
+	guardCfg.ownedText = p.OwnedEnterpriseText()
+	if guardCfg.ownedText {
+		guardCfg.ResponseModelID = p.OwnedTextSnapshot
+	}
 	guardCfg.platformCachedPrice = p.PlatformOpenAIText() && p.OfficialTariff.Rates.CachedInputText > 0
 	if input.ChatPlainReply {
-		if !p.RegisteredPlainChatProfile() && !p.PlatformEnterpriseText() {
+		if !p.RegisteredPlainChatProfile() && !p.UnifiedEnterpriseText() {
 			guardCfg.decisionFormat = aicapability.PlainReplyFormat
 			guardCfg.platformPlainMini = route.CredentialOwner == credential.PlatformOwner && input.PlainReplyPurpose() && p.PlatformMiniUSD()
 		}
 		guardCfg.plainMessages = input.PlainMessages()
-	} else if p.PlatformEnterpriseText() {
+	} else if p.UnifiedEnterpriseText() {
 		guardCfg.responsesInput = &boundVisionText{System: wireSystem(input), Prompt: input.Prompt}
 	}
 	guardCfg.skillAuthoringDirectOpenAI = !usageOnly && (input.Operation == aicapability.OperationAIWorkbenchSkillAuthoring || input.Operation == aicapability.OperationAIWorkbenchChatIntent) &&
@@ -497,7 +508,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if effective := quote.EffectiveBudget; effective.OutputTokens != 0 {
 		guardCfg.MaximumOutputTokens = int(effective.OutputTokens)
 		guardCfg.MaximumRequestBytes = effective.WireBytes
-		if isResponsesTextAdapter(guardCfg.Adapter) && !p.PlatformOpenAIText() {
+		if isResponsesTextAdapter(guardCfg.Adapter) && !p.UnifiedEnterpriseText() {
 			guardCfg.responsesInput = &boundVisionText{System: input.System, Prompt: input.Prompt}
 		}
 	} else if p.AdapterPolicyVersion == TitlePilotOpenAIAdapterPolicy || officialMiniPolicy(p.AdapterPolicyVersion) || p.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy || p.PlatformBailianText() || isResponsesTextAdapter(guardCfg.Adapter) {
@@ -512,7 +523,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}
 	baseTransport := e.BaseTransport
-	if p.PlatformPresetText() && e.PresetTransport != nil {
+	if guardCfg.ownedText && p.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy {
+		baseTransport = e.OwnedPresetTransport
+	} else if p.PlatformPresetText() && e.PresetTransport != nil {
 		baseTransport = e.PresetTransport
 	}
 	if baseTransport == nil && credential.IsRegisteredConnection(p.ConnectionID) {

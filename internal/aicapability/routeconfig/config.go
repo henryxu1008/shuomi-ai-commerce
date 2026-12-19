@@ -70,7 +70,7 @@ func (s Scope) Valid() bool {
 		}
 		return credential.IsRegisteredConnection(strings.TrimPrefix(s.Capability, "ai.models.platform-channel.")) && strings.HasPrefix(s.Capability, "ai.models.platform-channel.")
 	}
-	if s.Capability == RegisteredPlainChatCapability || IsEnterpriseBailianCatalogDraftScope(s) {
+	if s.Capability == RegisteredPlainChatCapability || IsOwnedTextDraftScope(s) {
 		return true
 	}
 	switch aicapability.Operation(s.Capability) {

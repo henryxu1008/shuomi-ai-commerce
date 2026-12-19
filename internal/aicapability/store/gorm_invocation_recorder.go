@@ -27,7 +27,7 @@ type GormInvocationRecorder struct {
 }
 
 func (r *GormInvocationRecorder) ClaimInvocation(ctx context.Context, record aicapability.InvocationRecord) (bool, error) {
-	if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification {
+	if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationOwnedTextVerification {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
 	return r.claimInvocation(ctx, record)
@@ -124,7 +124,7 @@ func (r *GormInvocationRecorder) findInvocation(ctx context.Context, tenantID, m
 	if platformProbe {
 		query = query.Where("billing_mode = ?", aicapability.ModelPlatformVerification)
 	} else {
-		query = query.Where("operation IS DISTINCT FROM ?", aicapability.OperationPlatformModelVerification)
+		query = query.Where("operation IS DISTINCT FROM ? AND operation IS DISTINCT FROM ?", aicapability.OperationPlatformModelVerification, aicapability.OperationOwnedTextVerification)
 	}
 	if err := query.Take(&row).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -288,7 +288,7 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 	var dueAt *time.Time
 	lookupErr := r.db.WithContext(ctx).Where("invocation_id = ?", record.InvocationID).Take(&existing).Error
 	if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-		if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification {
+		if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationOwnedTextVerification {
 			return fmt.Errorf("invocation requires the original shared dispatch claim")
 		}
 		if (record.OfficialTariff.Valid() || record.BillingMode != "") && record.Outcome != aicapability.InvocationDispatched {
@@ -427,7 +427,7 @@ func sameImmutableInvocationFact(existing, replay invocationRow) bool {
 }
 
 func samePointDispatchMetadata(original, proposed invocationRow) bool {
-	if original.BillingMode != nil && *original.BillingMode == aicapability.ModelPlatformVerification {
+	if verificationRow(original) {
 		initial, firstOK := decodePlatformVerificationPricing([]byte(original.OfficialTariffJSON))
 		observed, secondOK := decodePlatformVerificationPricing([]byte(proposed.OfficialTariffJSON))
 		if !firstOK || !secondOK {
@@ -460,6 +460,9 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 }
 
 func validateUsage(record aicapability.InvocationRecord) error {
+	if record.Operation == aicapability.OperationOwnedTextVerification {
+		return validateTextTestUsage(record)
+	}
 	if record.PlatformVerification != nil || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationPlatformModelVerification {
 		return validatePlatformProbeUsage(record)
 	}
@@ -599,6 +602,9 @@ func validateOwnedUsage(record aicapability.InvocationRecord) error {
 }
 
 func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool {
+	if record.Operation == aicapability.OperationOwnedTextVerification {
+		return validTextTestIdentity(record)
+	}
 	if aicapability.HasIntakeVersion(record.PromptVersion, record.PromptKey) {
 		return ownedIntakeProposal(record)
 	}
@@ -744,6 +750,9 @@ func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow
 		version := platformVerificationPricingVersion
 		if record.PlatformVerification.TextTest != nil {
 			version = aicapability.TextTestVersion
+			if record.PlatformVerification.TextTest.Owned != nil {
+				version = aicapability.OwnedTextTestVersion
+			}
 		} else if record.PlatformVerification.OpenAI != nil {
 			version = aicapability.OpenAITextProbeVersion
 		} else if record.PlatformVerification.BailianPlain != nil {
@@ -823,7 +832,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 	var verification *aicapability.PlatformVerificationEvidence
 	rawPrice := []byte(row.OfficialTariffJSON)
 	switch {
-	case row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformVerification:
+	case verificationRow(row):
 		price, ok := decodePlatformVerificationPricing(rawPrice)
 		if !ok {
 			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted platform verification price or evidence")

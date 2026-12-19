@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
@@ -717,4 +718,135 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Error(t, e)
 	})
 	t.Run("preset", func(t *testing.T) { exercisePlatformPresetPurposes(t, f, ledger, resolver, org, owned.Reference()) })
+	t.Run("owned unified", func(t *testing.T) {
+		// Reuse the established fixture and its default Mini, without a platform
+		// publication or a tariff for the additional self-paid model.
+		model := "future-openai"
+		snapshot := model + "-2026-10-02"
+		owner := qualified.PlatformOpenAITextProbeOperator{Organization: org, Project: "fixture-maintainer-project", Member: "owned-member", Actor: "admin"}
+
+		cfg := qualified.TextTestConfig{Operator: qualified.PlatformOpenAITextProbeOperator{Organization: "fixture-maintainer-org", Actor: "admin", Member: "member", Project: owner.Project}, From: now.Add(-time.Minute), Until: now.Add(time.Hour), Version: "owned-roundtrip", Source: "official-public-v1", EnterpriseRates: true, OwnedText: true, UnifiedText: true, OpenAIEnterpriseText: true, BailianEnterpriseText: true, Accounts: []qualified.TextTestAccount{{ConnectionID: conn, Provider: "openai", CredentialRevision: reg.Connection.Revision}}}
+		docs := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+			require.Empty(t, req.Header.Get("Authorization"))
+			fixture := req.Clone(req.Context())
+			fixture.URL.Path = strings.ReplaceAll(req.URL.Path, "/models/"+model+".md", "/models/future-openai.md")
+			doc := strings.ReplaceAll(officialPricingFixture(t, fixture), "future-openai", model)
+			body := strings.ReplaceAll(doc, "Default snapshot: \x60"+model, "Default snapshot: \x60"+snapshot)
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		counts, sends := 0, 0
+		send := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+			require.Equal(t, "Bearer synthetic-owned", req.Header.Get("Authorization"))
+			if req.Method == "GET" && req.URL.Path == "/v1/models" {
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"future-openai","object":"model"}]}`))}, nil
+			}
+			b, e := io.ReadAll(req.Body)
+			require.NoError(t, e)
+			require.Equal(t, cfg.OpenAIEnterpriseText, strings.Contains(string(b), "json_object"))
+			var body string
+			switch req.URL.Path {
+			case "/v1/responses/input_tokens":
+				counts++
+				body = `{"object":"response.input_tokens","input_tokens":24}`
+			case "/v1/responses":
+				sends++
+				reply := "OK"
+				if cfg.OpenAIEnterpriseText {
+					reply = `{"reply":"OK"}`
+				}
+				body = fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":24,"input_tokens_details":{"cached_tokens":2},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}}`, snapshot, reply)
+			default:
+				t.Fatal("unexpected path")
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+
+		prev := *f.platform
+		t.Cleanup(func() { *f.platform = prev })
+		f.platform.ProjectID, f.platform.Management = owner.Project, f.management
+		f.platform.FixedMiniPurposes = &qualified.FixedMiniPurposes{OrganizationID: org, ConnectionID: conn, CredentialRevision: reg.Connection.Revision, PriceID: price}
+		var e error
+		f.platform.TextTests, e = qualified.NewTextTests(cfg, ledger, f.channels, send, docs)
+		require.NoError(t, e)
+		connection := local.Connection.ConnectionID
+		in := &qualified.EnterpriseBailianDraftInput{ExpectedRevision: d.NoRevision, ExpectedCredentialRevision: local.Connection.Revision, Model: model}
+		_, e = f.platform.OwnedTextDraft(ctx, org, owner.Actor, owner.Member, connection, uuid.NewString(), in, allow, func() bool { return false })
+		require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+		request := newOwnedTextHTTPClient(t, f, owner, true)
+		path := "/" + connection
+		directory := map[string]any{"expectedMemberId": owner.Member, "expectedRevision": "1"}
+		request(403, "B-other", "POST", path+"/text-directory", "", directory)
+		result := request(200, org, "POST", path+"/text-directory", "", directory)
+		require.Contains(t, result, "future-openai")
+		require.Contains(t, result, "inputText")
+		saveKey := uuid.NewString()
+		saved := request(200, org, "POST", path+"/text-drafts", saveKey, map[string]any{"expectedMemberId": owner.Member, "expectedCredentialRevision": "1", "expectedRevision": d.NoRevision, "model": model})
+		require.JSONEq(t, saved, request(200, org, "GET", path+"/text-drafts/receipts/"+saveKey, "", nil))
+		revoked := newOwnedTextHTTPClient(t, f, owner, false)
+		revoked(403, org, "GET", path+"/text-drafts/receipts/"+saveKey, "", nil)
+		revoked(403, org, "GET", path+"/bailian-drafts/receipts/"+saveKey, "", nil)
+		require.Zero(t, sends)
+		rows, e := f.management.RegisteredConnections(ctx, org)
+		require.NoError(t, e)
+		check := func(ready bool) {
+			t.Helper()
+			v, e := f.platform.OwnedTextProviders(ctx, org, rows)
+			require.NoError(t, e)
+			require.Len(t, v[connection].Models, 1)
+			require.Equal(t, ready, v[connection].Models[0].Ready)
+		}
+		check(false)
+		key := uuid.NewString()
+		var response struct {
+			Result qualified.TextTestView `json:"result"`
+		}
+		testPath := path + "/text-test"
+		require.NoError(t, json.Unmarshal([]byte(request(200, org, "GET", testPath+"?offerKey="+key+"&model="+model, "", nil)), &response))
+		offer := response.Result
+		require.NotNil(t, offer.Offer, "%+v", offer)
+		submit := map[string]any{"model": model, "modelVersion": offer.ModelVersion, "credentialRevision": "1", "offerId": offer.Offer.ID, "quoteToken": offer.Offer.QuoteToken, "expectedMemberId": owner.Member}
+		request(403, "B-other", "POST", testPath, key, submit)
+		raw := request(200, org, "POST", testPath, key, submit)
+		require.NoError(t, json.Unmarshal([]byte(raw), &response))
+		require.Equal(t, "verified", response.Result.Status, "%s", raw)
+		require.Empty(t, response.Result.EnterprisePrice)
+		require.Contains(t, request(200, org, "GET", testPath+"?requestKey="+key+"&model="+model, "", nil), "verified")
+		require.Contains(t, request(200, org, "GET", "", "", nil), "textProviders")
+		require.Equal(t, 1, sends)
+		require.Equal(t, 1, counts)
+		check(true)
+		for _, purpose := range []string{string(chat), ai.ContentTitle, string(title)} {
+			view, e := f.service.ModelPurposes(ctx, org, purpose)
+			require.NoError(t, e)
+			var candidate d.ModelOption
+			for _, o := range view.Options {
+				if o.Model == model && o.Source == "enterprise" {
+					candidate = o
+					break
+				}
+			}
+			require.True(t, candidate.Ready, "missing self-paid choice for %s", purpose)
+			require.Equal(t, ai.ModelUsageOnly, candidate.BillingMode)
+			require.Nil(t, candidate.Price)
+			require.Equal(t, purpose == string(chat), candidate.PlainChatReady)
+			_, e = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: purpose, ExpectedRevision: view.Revision, Reference: &candidate.Reference, Quote: candidate.Quote}, allow)
+			require.NoError(t, e)
+		}
+		for _, in := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org), titleInput} {
+			rt, e := resolver.Resolve(ctx, in)
+			require.NoError(t, e, "op %s", in.Operation)
+			require.True(t, rt.Profile.OwnedEnterpriseText())
+			require.Empty(t, rt.CredentialOwner)
+			require.Equal(t, connection, rt.Profile.ConnectionID)
+		}
+		for _, purpose := range []string{string(research), string(selection)} {
+			view, e := f.service.ModelPurposes(ctx, org, purpose)
+			require.NoError(t, e)
+			for _, o := range view.Options {
+				require.NotEqual(t, model, o.Model)
+			}
+		}
+		require.Equal(t, 1, sends)
+	})
+
 }

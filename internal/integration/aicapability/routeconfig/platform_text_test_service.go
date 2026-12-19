@@ -26,6 +26,7 @@ type TextTestConfig struct {
 	MiniMaxDocumentSet    []string                        `json:"miniMaxDocumentSet,omitempty"`
 	DocumentPins          map[string]string               `json:"documentPins,omitempty"`
 	UnifiedText           bool                            `json:"unifiedText,omitempty"`
+	OwnedText             bool                            `json:"ownedText,omitempty"`
 	OpenAIEnterpriseText  bool                            `json:"openAIEnterpriseText,omitempty"`
 	BailianEnterpriseText bool                            `json:"bailianEnterpriseText,omitempty"`
 	EnterpriseRates       bool                            `json:"enterpriseRates,omitempty"`
@@ -44,17 +45,21 @@ type TextTestAccount struct {
 	CredentialRevision int64  `json:"credentialRevision"`
 }
 type TextTests struct {
-	directories     sync.Map
-	presetTransport http.RoundTripper
-	cfg             TextTestConfig
-	ledger          *store.GormInvocationRecorder
-	secrets         credential.SecretReader
-	transport       http.RoundTripper
-	signer          *FixedMiniQuoteSigner
-	rates           *testrates.Catalog
+	directories          sync.Map
+	presetTransport      http.RoundTripper
+	ownedPresetTransport http.RoundTripper
+	cfg                  TextTestConfig
+	ledger               *store.GormInvocationRecorder
+	secrets              credential.SecretReader
+	transport            http.RoundTripper
+	signer               *FixedMiniQuoteSigner
+	rates                *testrates.Catalog
 }
 
 func (c TextTestConfig) Valid() bool {
+	if c.OwnedText && !c.UnifiedText {
+		return false
+	}
 	if len(c.ModelPins) > 0 && (!c.UnifiedText || !governed.ValidPlatformPresetPins(c.ModelPins)) {
 		return false
 	}
@@ -95,7 +100,11 @@ func NewTextTests(cfg TextTestConfig, ledger *store.GormInvocationRecorder, secr
 	if len(cfg.ModelPins) > 0 {
 		preset = governed.NewPlatformPresetTransport(cfg.ModelPins)
 	}
-	return &TextTests{cfg: cfg, ledger: ledger, secrets: secrets, transport: transport, presetTransport: preset, signer: signer, rates: testrates.New(publicDocs)}, nil
+	p := &TextTests{cfg: cfg, ledger: ledger, secrets: secrets, transport: transport, presetTransport: preset, signer: signer, rates: testrates.New(publicDocs)}
+	if cfg.OwnedText {
+		p.ownedPresetTransport = governed.NewOwnedPresetTransport(cfg.ModelPins)
+	}
+	return p, nil
 }
 
 func (s *PlatformChannels) PresetTextTransport() http.RoundTripper {
@@ -270,7 +279,20 @@ func (p *TextTests) eligible(t textTestTarget, now time.Time) string {
 }
 
 func (p *TextTests) quote(t textTestTarget, key string, rate testrates.Observation) (textTestQuote, string) {
+	return p.quoteFor(t, key, rate, p.cfg.Operator, false)
+}
+
+func (p *TextTests) quoteFor(t textTestTarget, key string, rate testrates.Observation, op PlatformOpenAITextProbeOperator, owned bool) (textTestQuote, string) {
 	cfg, m := p.cfg, t.meta
+	version := ai.TextTestVersion
+	base := m.BaseURL
+	if owned {
+		version = ai.OwnedTextTestVersion
+		base = ownedInferenceBase(m)
+		if base == "" || !cfg.OwnedText || m.OrganizationID != op.Organization || op.Organization == credential.PlatformOwner || op.Project != cfg.Operator.Project || m.Provider == "siliconflow" {
+			return textTestQuote{}, "unsupported-protocol"
+		}
+	}
 	q := textTestQuote{price: rate.Price}
 	if rate.Provider != m.Provider || rate.Model != t.model || rate.Snapshot != "" && (m.Provider != "openai" || ai.TextTestLimit(m.Provider, rate.Snapshot) != ai.TextTestLimit(m.Provider, t.model)) {
 		return q, "price-missing"
@@ -309,26 +331,36 @@ func (p *TextTests) quote(t textTestTarget, key string, rate testrates.Observati
 	var wire governed.PlatformTestWire
 	var ok bool
 	if t.preset {
-		wire, ok = governed.NewPresetTextTestWire(m.Channel, m.BaseURL, t.model, int(requestOutput))
+		wire, ok = governed.NewPresetTextTestWire(m.Channel, base, t.model, int(requestOutput))
 	} else if t.enterpriseOpenAI {
-		wire, ok = governed.NewPlatformOpenAITextTestWire(m.BaseURL, t.model, q.price.Snapshot, int(requestOutput))
-	} else if cfg.BailianEnterpriseText && t.source == providerpreset.PlatformBailianTextSetup {
-		wire, ok = governed.NewPlatformBailianTextTestWire(m.BaseURL, t.model, int(requestOutput))
-	} else {
+		wire, ok = governed.NewPlatformOpenAITextTestWire(base, t.model, q.price.Snapshot, int(requestOutput))
+	} else if owned && t.source == credential.EnterpriseBailianCatalog || !owned && cfg.BailianEnterpriseText && t.source == providerpreset.PlatformBailianTextSetup {
+		wire, ok = governed.NewPlatformBailianTextTestWire(base, t.model, int(requestOutput))
+	} else if !owned {
 		wire, ok = governed.NewPlatformTestWire(m.Provider, m.BaseURL, t.model, q.price.Snapshot, int(requestOutput))
 	}
 	if !ok {
 		return q, "unsupported-protocol"
 	}
 	q.wire = wire
-	raw, _ := json.Marshal([]any{cfg.Operator, cfg.Version, cfg.From, cfg.Until, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, cfg.Source, rate, q.currency, q.input, q.output, q.worst, wire.Digest()})
-	q.id = ai.ScopedCommandID("oaip-offer-", ai.TextTestVersion, cfg.Operator.Organization, cfg.Operator.Actor, string(raw))
+	if owned && rate.EnterpriseMaxInput < q.input {
+		return textTestQuote{}, "price-missing"
+	}
+	raw, _ := json.Marshal([]any{op, cfg.Version, cfg.From, cfg.Until, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, cfg.Source, rate, q.currency, q.input, q.output, q.worst, wire.Digest()})
+	q.id = ai.ScopedCommandID("oaip-offer-", version, op.Organization, op.Actor, string(raw))
 	return q, ""
 }
 
-func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key string, in *FixedMiniInput) (TextTestView, bool, error) {
+func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key string, in *FixedMiniInput, owned bool) (TextTestView, bool, error) {
 	var v TextTestView
-	f, found, err := p.ledger.FindPlatformVerificationInvocation(ctx, op.Organization, op.Member, ai.TextTestInvocationID(key), "")
+	var f ai.InvocationRecord
+	var found bool
+	var err error
+	if owned {
+		f, found, err = p.ledger.FindOwnedTextTest(ctx, op.Organization, op.Member, ai.OwnedTextTestInvocationID(op.Organization, key))
+	} else {
+		f, found, err = p.ledger.FindPlatformVerificationInvocation(ctx, op.Organization, op.Member, ai.TextTestInvocationID(key), "")
+	}
 	if err != nil || !found {
 		return v, false, err
 	}
@@ -366,30 +398,56 @@ func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOpera
 // Only a fresh offer can consult public prices. Only submission can acquire
 // a generation claim. Original UUID receipts always use the frozen rates.
 func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key string, receipt bool, in *FixedMiniInput, authorize func(context.Context) bool) (TextTestView, error) {
+	return s.textTest(ctx, op, conn, model, key, receipt, in, authorize, false)
+}
+
+func (s *PlatformChannels) textTest(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key string, receipt bool, in *FixedMiniInput, authorize func(context.Context) bool, owned bool) (TextTestView, error) {
 	var v TextTestView
-	if !s.openAIProbeActor(op, authorize, ctx) {
+	allowed := func(c context.Context) bool {
+		if owned {
+			return s.ownedTestActor(c, op, authorize)
+		}
+		return s.openAIProbeActor(op, authorize, c)
+	}
+	if !allowed(ctx) {
 		return v, ErrModelQueryForbidden
 	}
 	p := s.TextTests
 	if p == nil {
 		return v, d.ErrNotFound
 	}
-	if op != p.cfg.Operator {
+	if !owned && op != p.cfg.Operator {
 		return v, ErrModelQueryForbidden
 	}
 	if !ai.ValidOpenAIResponsesRequestKey(key) || !credential.IsRegisteredConnection(conn) || !ai.ValidRegisteredPlatformTextModel(model) || in != nil && (receipt || in.Model != model) {
 		return v, d.ErrInvalid
 	}
 	read := func(c context.Context) (TextTestView, bool, error) {
-		if !s.openAIProbeActor(op, authorize, c) {
+		if !allowed(c) || s.TextTests != p {
 			return TextTestView{}, false, ErrModelQueryForbidden
 		}
-		return p.receipt(c, op, conn, model, key, in)
+		return p.receipt(c, op, conn, model, key, in, owned)
 	}
 	if old, found, err := read(ctx); err != nil || found {
 		return old, err
 	}
-	t, err := s.textTestTarget(ctx, conn, model)
+	target := func(c context.Context) (textTestTarget, error) {
+		if owned {
+			return s.ownedTextTarget(c, op.Organization, conn, model)
+		}
+		return s.textTestTarget(c, conn, model)
+	}
+	eligible := func(t textTestTarget) string {
+		now := time.Now().UTC()
+		if !owned {
+			return p.eligible(t, now)
+		}
+		if t.meta.OrganizationID != op.Organization || t.meta.ConnectionID != conn || t.model != model || !t.meta.Enabled || !t.meta.KeyPresent || t.meta != t.meta.WithIdentity() || now.Before(p.cfg.From) || !now.Before(p.cfg.Until) {
+			return "not-configured"
+		}
+		return ""
+	}
+	t, err := target(ctx)
 	if err != nil {
 		return v, err
 	}
@@ -398,16 +456,16 @@ func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpen
 		v.Status, v.Reason = "unknown", "not-recorded"
 		return v, nil
 	}
-	if reason := p.eligible(t, time.Now().UTC()); reason != "" {
+	if reason := eligible(t); reason != "" {
 		v.Reason = reason
 		return v, nil
 	}
 	liveTarget := func(c context.Context) bool {
-		if !s.openAIProbeActor(op, authorize, c) || s.TextTests != p {
+		if !allowed(c) || s.TextTests != p {
 			return false
 		}
-		live, err := s.textTestTarget(c, conn, model)
-		return err == nil && live == t && p.eligible(live, time.Now().UTC()) == ""
+		live, err := target(c)
+		return err == nil && live == t && eligible(live) == ""
 	}
 	var rate testrates.Observation
 	if in == nil {
@@ -430,7 +488,7 @@ func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpen
 		}
 		rate = cached
 	}
-	q, reason := p.quote(t, key, rate)
+	q, reason := p.quoteFor(t, key, rate, op, owned)
 	if reason != "" {
 		v.Reason = reason
 		return v, nil
@@ -482,6 +540,13 @@ func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpen
 		ProviderID: t.meta.Provider, ModelID: model, CredentialReference: t.meta.Reference, PromptVersion: ai.TextTestVersion, ConfigurationVersion: t.version, PolicyVersion: p.cfg.Version,
 		Currency: q.currency, Outcome: ai.InvocationDispatched, Attempt: 1, MaximumPromptTokens: q.input, MaximumCompletionTokens: q.output,
 	}
+	if owned {
+		fact.Operation, fact.Capability, fact.BillingMode = ai.OperationOwnedTextVerification, ai.CapabilityOwnedTextVerification, ai.ModelUsageOnly
+		fact.PromptVersion = ai.OwnedTextTestVersion
+		fact.InvocationID = ai.OwnedTextTestInvocationID(op.Organization, key)
+		fact.PlatformVerification.Account = ai.OwnedTextTestAccount(op.Organization, t.meta.Provider)
+		e.Owned = ownedTestEvidence(t, rate)
+	}
 	claimed, err := p.ledger.ClaimTextTest(ctx, fact, current)
 	if !claimed || err != nil {
 		if old, found, e := read(ctx); e != nil || found {
@@ -508,7 +573,7 @@ func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpen
 		saveErr = p.ledger.RecordInvocation(finish, fact)
 	}
 	if old, found, e := read(finish); e != nil || found {
-		if e == nil && found && canRecord && saveErr == nil && old.Status == "verified" && p.cfg.EnterpriseRates {
+		if !owned && e == nil && found && canRecord && saveErr == nil && old.Status == "verified" && p.cfg.EnterpriseRates {
 			old.EnterprisePrice = "pending"
 			if current(finish) {
 				status, err := s.applyEnterprisePrice(finish, t, rate, key, op.Actor, false, current)
@@ -553,7 +618,13 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 	var observed governed.OpenAITextProbeObservation
 	reason := "rejected_before_dispatch"
 	if pass(ctx) {
-		secret, err := p.resolve(ctx, t.meta)
+		var secret credential.Secret
+		var err error
+		if e.Owned != nil {
+			secret, err = p.resolveOwned(ctx, t.meta)
+		} else {
+			secret, err = p.resolve(ctx, t.meta)
+		}
 		if err == nil && secret.Metadata == t.meta && secret.APIKey != "" {
 			if t.meta.Provider == "openai" {
 				count, why := governed.CountPlatformTestInput(ctx, q.wire, secret.APIKey, pass, p.transport)
@@ -576,7 +647,9 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 			}
 			if t.preset || t.meta.Provider == "bailian" || e.InputCount > 0 {
 				tr := p.transport
-				if t.preset {
+				if t.preset && e.Owned != nil {
+					tr = p.ownedTransport()
+				} else if t.preset {
 					tr = p.presetTransport
 				}
 				observed = governed.SendPlatformTest(ctx, q.wire, f.InvocationID, secret.APIKey, e.Expires, pass, tr)
@@ -603,6 +676,10 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 	e.CachedTokens = observed.CachedTokens
 	if int64(u.PromptTokens) > q.input || int64(u.CompletionTokens) > q.output {
 		f.ErrorCode = "probe_usage_bound_exceeded"
+	} else if e.Owned != nil && t.enterpriseOpenAI && observed.Passed && observed.ResponseModel != e.Owned.Snapshot {
+		// An alias echoed by the provider is not proof of the quoted snapshot.
+		// Retain its observed usage, without admitting the model.
+		f.ErrorCode = "probe_reply_unverified"
 	} else if observed.Passed {
 		f.Outcome, f.PlatformVerification.Passed, e.ReplyOK = ai.InvocationSucceeded, true, observed.ReplyOK
 	}

@@ -88,7 +88,7 @@ func preparePlainReply(scope aiworkbench.Scope, member, invocation string, histo
 		return in, aicapability.TextQuote{}, err
 	}
 	in.System, in.Prompt, in.PlainHistory = plainReplySystem, prompt, prior
-	if snapshot.Profile.RegisteredPlainChatProfile() || snapshot.Profile.PlatformEnterpriseText() {
+	if snapshot.Profile.RegisteredPlainChatProfile() || snapshot.Profile.UnifiedEnterpriseText() {
 		in.System = registeredPlainReplySystem
 	}
 	in.Profile, in.Budget, in.TaskBudget = snapshot.Profile, snapshot.Budget, snapshot.TaskBudget
@@ -260,7 +260,7 @@ func (p *workbenchPlanner) replyPlain(ctx context.Context, c aiworkbench.Plannin
 	}
 	var terminal aiworkbench.PlanTerminal
 	_, err = p.text.GenerateWithGates(ctx, input, quote, func(raw string) error {
-		if snapshot.Profile.RegisteredPlainChatProfile() || snapshot.Profile.PlatformEnterpriseText() {
+		if snapshot.Profile.RegisteredPlainChatProfile() || snapshot.Profile.UnifiedEnterpriseText() {
 			if strings.ContainsRune(raw, 0) {
 				return aiworkbench.ErrInvalid
 			}
