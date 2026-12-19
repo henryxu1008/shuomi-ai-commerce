@@ -565,7 +565,9 @@ func TestPlatformOfficialResponsesRequiresExactEvidenceAndPrice(t *testing.T) {
 		}})
 	}
 	status, raw = publish("gpt-6.1-sol", "", nil)
-	require.Equal(t, http.StatusConflict, status, string(raw), "the model must be registered first, independently of its name")
+	require.Equal(t, http.StatusBadRequest, status, string(raw), "fixed templates reject another model ID")
+	status, raw = publish(model, "", nil)
+	require.Equal(t, http.StatusConflict, status, string(raw), "the fixed model still needs registration")
 	publicationRevision = f.prepareModel(t, connection, publicationRevision, model, "register")
 	status, raw = publish(model, "", nil)
 	require.Equal(t, http.StatusOK, status, string(raw))
