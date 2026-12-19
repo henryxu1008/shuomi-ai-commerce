@@ -21,8 +21,10 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/intake"
 	"github.com/stretchr/testify/require"
@@ -176,6 +178,11 @@ func mountProposalFixture(t *testing.T, chat *aiWorkbenchApplication, fixture *t
 					gallery := map[string]any{}
 					for _, purpose := range []string{"product_identity", "structure", "detail_closeup", "product_overview", "key_benefits"} {
 						gallery[purpose] = map[string]string{"decision": "covered", "id": table.Photos[0], "value": "足够"}
+					}
+					// Match the cover in the structured assessment to the proposed
+					// photo order, including the user's later change to photo one.
+					if proposalToDraftFixture(t) && !(continuousDraftBrowser(t) && runner.sends == 3) {
+						gallery["product_identity"] = map[string]string{"decision": "covered", "id": table.Photos[2], "value": "Front"}
 					}
 					b, _ := json.Marshal(gallery)
 					output = strings.TrimSuffix(output, "}") + ",\"gallery\":" + string(b) + "}"
@@ -623,8 +630,25 @@ func checkProposalHTTP(t *testing.T, chat *aiWorkbenchApplication, fixture *titl
 		require.Equal(t, "recommend", saved.Scene.Gallery.Shots[1].Decision)
 		detail := saved.Scene.Gallery.Shots[3]
 		require.Equal(t, "detail_closeup", detail.Purpose)
-		require.Equal(t, "covered", detail.Decision)
-		require.Equal(t, cmd.Input.Photos[0].URL, detail.Image)
+		require.Equal(t, "covered", retryResult.Proposal.Result.Gallery["detail_closeup"].Decision)
+		if storyboardFixture {
+			// This storyboard requires the operator to choose the detail source,
+			// even when the model considers the first image adequate.
+			require.NotNil(t, saved.Scene.Gallery.Storyboard)
+			require.Equal(t, "photograph", detail.Decision)
+			require.Empty(t, detail.Image)
+			found := false
+			for _, slot := range saved.Scene.Gallery.Storyboard.Slots {
+				if slot.Role == asset.GalleryDetail {
+					require.Equal(t, imageagent.StoryboardMissing, slot.Action)
+					found = true
+				}
+			}
+			require.True(t, found)
+		} else {
+			require.Equal(t, "covered", detail.Decision)
+			require.Equal(t, cmd.Input.Photos[0].URL, detail.Image)
+		}
 		require.Equal(t, cmd.Input.Photos[0].URL, saved.Scene.Image)
 		require.NotEmpty(t, saved.Scene.PublicationID)
 		runner.hide = true

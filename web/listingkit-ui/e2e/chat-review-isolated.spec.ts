@@ -374,7 +374,7 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
       if(request.method()!=="GET")writes.push(url.pathname);
       if(url.pathname==="/api/workbench/context")return json({
         user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
-        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:fromComposer?"AVAILABLE":"UNAVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchTitleReadiness:"AVAILABLE",
+        aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:fromComposer&&!saved?"AVAILABLE":"UNAVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchTitleReadiness:"AVAILABLE",
         organizations:[{id:"org",name:"Fixture",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage","workbench.supply.read","workbench.supply.manage",...(width===1440?["workbench.knowledge.read"]:[])],
           capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}],
       });
@@ -395,7 +395,8 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
         conversation:{ID:conversation,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,
           MetadataRevision:1,NextSequence:2,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
         messages:opened?[{ID:message,ConversationID:conversation,Sequence:1,Author:"USER",Content:"自有商品",CreatedAt:date,kind:"OWN_PRODUCT_INTAKE"}]:[],
-        proposals:[],before:"",listingAvailable:fromComposer,ownProductIntakeAvailable:true,...(saved?{directProductContentAvailable:true}:{}),
+        proposals:[],before:"",listingAvailable:fromComposer,ownProductIntakeAvailable:true,
+        directProductContentPurposes:saved?[width===390?"product.content.description":"product.content.title"]:undefined,
       });
       if((mode==="proposal"||(mode==="reanalysis"||mode==="manual-retry"))&&url.pathname===path+"/own-product-intakes/"+message+"/proposal"){
         const {expected,kind,input,form,files,select}=request.postDataJSON();
@@ -537,7 +538,8 @@ for (const mode of ["existing","composer","proposal","reanalysis","manual-retry"
       // Reopen an already saved intake without executing any product command.
       saved=true;
       await page.reload();
-      await page.getByRole("button",{name:"优化英文标题"}).click();
+      await expect(page.getByRole("button",{name:width===390?"优化英文标题":"优化英文描述"})).toHaveCount(0);
+      await page.getByRole("button",{name:width===390?"优化英文描述":"优化英文标题"}).click();
       await expect(page.getByText(/Desk tray · 版本 2/)).toBeVisible();
       await expect(page.getByRole("textbox",{name:"需求",exact:true})).toBeFocused();
       await expect(page.getByRole("button",{name:"继续刊登到 Shopify"})).toBeVisible();

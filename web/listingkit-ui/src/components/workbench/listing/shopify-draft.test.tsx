@@ -535,7 +535,7 @@ function chatGallery(count=8) {
  function open({existing,priorRevision,requiredMainImageId,chat=true}:{existing?:ShopifySupplyTarget;priorRevision?:number;requiredMainImageId?:string;chat?:boolean}={}){
   vi.mocked(shopifySupplyRules).mockResolvedValue({merchant,shopify:{currency:"USD",priorRevision,productCheck:{priceCount:1}}} as Awaited<ReturnType<typeof shopifySupplyRules>>);
   vi.mocked(supplyInventory).mockResolvedValue(inventorySchema.parse({
-   scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:"1"},
+   scope:{tenant_id:"org",product_key:"fixture",target_platform:"product",source_snapshot_version:source.adopted?.version??"1"},
    assets:[...assets].reverse(),
   }));
   return render(<ShopifyDraftEditor chat={chat} scope={mediaScope} source={source} storeId={storeId} storeName="开发店"
@@ -557,6 +557,35 @@ it.each([3,8,12])("preselects the complete confirmed own carousel in Chat presen
  fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
  expect(execute).toHaveBeenCalledExactlyOnceWith("save-target",{sourceId,storeId,expectedRevision:0,effectiveVersion:"1",
   shopify:{currency:"USD",prices:["9.90"],imageIds:assets.map(a=>a.id),variantImageIds:[assets[1].id]}});
+});
+
+it.each(["current","old receipt","old version","different order","variant"])("requires the adopted product's own gallery before bulk selection (%s)",async reason=>{
+ const {open,source,projection,assets,read,execute}=chatGallery();
+ source.adopted={version:"2",applyReceiptId:storeId,title:"Reviewed tray"};
+ projection.source.EffectiveVersion=reason==="old version"?"1":"2";
+ Object.assign(projection.source,{ApplyReceiptID:reason==="old receipt"?sourceId:storeId});
+ if(reason==="different order")projection.selectedGallery.reverse();
+ if(reason==="variant")assets[0].presentation.variant_id="A";
+ open();
+ await screen.findByRole("checkbox",{name:"选择图片 1"});
+ expect(screen.queryAllByRole("checkbox",{name:/选择图片/,checked:true})).toHaveLength(0);
+ expect(supplyInventory).toHaveBeenCalledWith(mediaScope,expect.objectContaining({effectiveCatalogVersion:"2",applyReceiptId:storeId}),expect.any(AbortSignal));
+ if(reason!=="current"){
+  expect(screen.queryByRole("button",{name:/使用已采用套图/})).toBeNull();
+  expect(screen.getByText(/未自动选图/)).toBeVisible();
+  expect(execute).not.toHaveBeenCalled();
+  return;
+ }
+ expect(read).toHaveBeenCalledWith(expect.stringContaining("effectiveCatalogVersion=2&applyReceiptId="+storeId),expect.anything());
+ fireEvent.click(screen.getByRole("button",{name:/使用已采用套图/}));
+ expect(screen.getByText("主图").closest("label")!.querySelector("img")).toHaveAttribute("src",assets[0].url);
+ fireEvent.click(screen.getByRole("radio",{name:"图片 2"}));
+ expect(execute).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
+ expect(execute).toHaveBeenCalledExactlyOnceWith("save-target",expect.objectContaining({
+  effectiveVersion:"2",applyReceiptId:storeId,
+  shopify:expect.objectContaining({imageIds:assets.map(a=>a.id),variantImageIds:[assets[1].id]}),
+ }));
 });
 
 it("keeps manual deselection and SKU mapping ahead of the default Chat gallery",async()=>{

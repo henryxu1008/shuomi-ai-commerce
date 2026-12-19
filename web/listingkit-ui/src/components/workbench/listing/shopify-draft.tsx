@@ -47,7 +47,7 @@ function usableImage(image:ApprovedImage){
 // Ordinary uploads also have positions, but may have a separately chosen cover.
 async function confirmedCarousel(
  scope:SupplyScope, itemId:string, original:Pick<SupplySourceDetail["source"]["source"],"productKey"|"publicationId"|"version">,
- assets:ApprovedImage[], signal:AbortSignal,
+ assets:ApprovedImage[], signal:AbortSignal, adopted?:{version:string;applyReceiptId:string},
 ){
  if(!assets.some(a=>a.presentation))return;
  if(assets.length>SHOPIFY_MAX_DRAFT_IMAGES || new Set(assets.map(a=>a.id)).size!==assets.length ||
@@ -56,7 +56,7 @@ async function confirmedCarousel(
  if(!ordered.every((a,i)=>usableImage(a)&&a.presentation?.group==="carousel"&&a.presentation.order===i+1&&
     !a.presentation.color&&!a.presentation.variant_id))return [];
  try{
-  const gallery=await readSelectedProductGallery(scope,itemId,original,signal);
+  const gallery=await readSelectedProductGallery(scope,itemId,original,signal,adopted);
   if(!gallery)return;
   if(gallery.length===ordered.length&&ordered.every((a,i)=>a.url===gallery[i].url))return ordered.map(a=>a.id);
  }catch{
@@ -134,7 +134,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const newChatTarget=chat && original.kind==="own" && !existing && !previewOnly;
  const prefill=newChatTarget && !currentRules?.value?.priorRevision;
  const imagePrefill=prefill && !!currentRules?.value && !priorTargetRevision && !requiredMainImageId;
- const checkCarousel=newChatTarget&&!priorTargetRevision&&!requiredMainImageId&&!applied&&version===original.version;
+ const checkCarousel=newChatTarget&&!priorTargetRevision&&!requiredMainImageId&&(!!applied||version===original.version);
  const itemId=source.source.collectionItemId;
  const {productKey,publicationId,version:originalVersion}=original;
  const inventoryKey=JSON.stringify([scope.organizationId,scope.userId,sourceId,itemId,original.productKey,original.publicationId,original.version,version,applied,checkCarousel,imageRefresh,inventoryRevision]);
@@ -175,13 +175,14 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   if(previewOnly)return;
   const controller=new AbortController();
   void loadImages(controller.signal).then(async assets=>{
-   const carousel=checkCarousel?await confirmedCarousel(scope,itemId,{productKey,publicationId,version:originalVersion},assets,controller.signal):undefined;
+   const carousel=checkCarousel?await confirmedCarousel(scope,itemId,{productKey,publicationId,version:originalVersion},assets,controller.signal,
+    applied?{version,applyReceiptId:applied}:undefined):undefined;
    if(!controller.signal.aborted){setInventory({key:inventoryKey,assets,carousel});setImageError(false)}
   }).catch(()=>{
    if(!controller.signal.aborted){setInventory(undefined);setImageError(true)}
   });
   return ()=>controller.abort();
- },[loadImages,inventoryKey,previewOnly,checkCarousel,scope,itemId,productKey,publicationId,originalVersion]);
+ },[loadImages,inventoryKey,previewOnly,checkCarousel,scope,itemId,productKey,publicationId,originalVersion,version,applied]);
  useEffect(()=>()=>{preparing.current?.abort()},[loadImages,storeId,rulesRequest,inventoryRevision]);
  const usableImages = images?.filter(usableImage);
  const uploaded = source.images.filter(image=>image.uploaded);
@@ -193,7 +194,8 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const explicitCover=images && originals.length===images.length && new Set(originals.map(a=>a.id)).size===images.length &&
   originals.filter(a=>a.role==="main").length===1;
  const carousel=currentInventory?.carousel??(checkCarousel&&images?.some(a=>a.presentation)&&!explicitCover?[]:undefined);
- const suggested=carousel??Array.from(new Set(originals.sort((a,b)=>Number(b.role==="main")-Number(a.role==="main")).map(asset=>asset.id)));
+ const chooseCarousel=!!applied && !!carousel?.length;
+ const suggested=chooseCarousel?[]:carousel??Array.from(new Set(originals.sort((a,b)=>Number(b.role==="main")-Number(a.role==="main")).map(asset=>asset.id)));
  const selectedImages = editedImages ?? existing?.input.shopify.imageIds ??
   (requiredMainImageId ? [requiredMainImageId] : imagePrefill && suggested.length<=SHOPIFY_MAX_DRAFT_IMAGES ? suggested : []);
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
@@ -360,8 +362,9 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   </fieldset>}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片{!reviewed&&"（可选）"}</legend>
-   {imagePrefill && !editedImages && (carousel
-    ? <p className="text-sm text-muted-foreground">{carousel.length?`已带入自有商品的 ${carousel.length} 张图片，第一张为主图。`:"未能核对完整套图，未自动选图。请手动选择要发送的图片。"}</p>
+   {imagePrefill && !editedImages && (chooseCarousel
+    ? <Button type="button" variant="outline" size="sm" onClick={()=>setSelectedImages(carousel)}>使用已采用套图（{carousel.length} 张）</Button>
+    : carousel ? <p className="text-sm text-muted-foreground">{carousel.length?`已带入自有商品的 ${carousel.length} 张图片，第一张为主图。`:"未能核对完整套图，未自动选图。请手动选择要发送的图片。"}</p>
     : imageIds.length>0 && <p className="text-sm text-muted-foreground">已选中 {imageIds.length} 张采用的原图，可取消或调整顺序。</p>)}
    {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">
     <p>部分已选图片或规格配图已失效，请核对后再保存。</p>

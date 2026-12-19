@@ -9,12 +9,14 @@ export class ImageSetError extends Error { constructor(public code:string,public
 export async function readSelectedProductGallery(
  scope:Pick<ImageSetScope,"userId"|"organizationId">, itemId:string,
  original:{productKey:string;publicationId:string;version:string},signal:AbortSignal,
+ adopted?:{version:string;applyReceiptId:string},
 ){
- const query=new URLSearchParams({effectiveCatalogVersion:original.version}).toString();
+ const effectiveCatalogVersion=adopted?.version??original.version;
+ const query=new URLSearchParams({effectiveCatalogVersion,...(adopted?{applyReceiptId:adopted.applyReceiptId}:{})}).toString();
  const response=await imageSetRequest({...scope,kind:"own_product",contextId:itemId},"sources",imageSetSourcesSchema,{signal,query});
  const s=response.source;
  if(s.ProductID!==original.productKey||s.OriginalPublicationID!==original.publicationId||
-    s.OriginalVersion!==original.version||s.EffectiveVersion!==original.version||s.ApplyReceiptID)throw new ImageSetError("CONTEXT_CHANGED",409);
+    s.OriginalVersion!==original.version||s.EffectiveVersion!==effectiveCatalogVersion||s.ApplyReceiptID!==adopted?.applyReceiptId)throw new ImageSetError("CONTEXT_CHANGED",409);
  return response.selectedGallery;
 }
 
