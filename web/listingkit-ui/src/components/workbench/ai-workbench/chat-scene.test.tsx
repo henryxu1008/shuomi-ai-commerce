@@ -500,6 +500,48 @@ async function completedGallery(){
  await screen.findByRole("region",{name:"选用商品图"});
  return {a,page,calls,selected:()=>chosen,childId};
 }
+function denyGalleryRead(endpoint:string){
+ const api=globalThis.fetch;
+ let denied=true;
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit)=>{
+  if(denied&&url.split("?")[0].endsWith(endpoint))return respond({code:"FORBIDDEN"},403);
+  return api(url,init);
+ }));
+ return ()=>{denied=false};
+}
+it("requires a fresh preview after access is denied just before approval",async()=>{
+ const {calls}=await completedGallery();
+ await click("核对所选图片");
+ await screen.findByRole("button",{name:"确认保存 3 张"});
+ const restore=denyGalleryRead("/inventory");
+ await click("确认保存 3 张");
+ await screen.findByRole("alert");
+ expect(screen.queryAllByRole("img")).toHaveLength(0);
+ restore();
+ await click("查看原进度");
+ await screen.findByRole("region",{name:"选用商品图"});
+ expect(screen.queryByRole("button",{name:"确认保存 3 张"})).toBeNull();
+ expect(calls).toEqual(["preview"]);
+ await click("核对所选图片");
+ await screen.findByRole("button",{name:"确认保存 3 张"});
+ expect(calls).toEqual(["preview","preview"]);
+},15000);
+it.each(["inventory","approval"])("hides gallery photos when the %s read loses access and recovers without resubmitting",async action=>{
+ const {a,page,calls}=await completedGallery();
+ await click("核对所选图片");await click("确认保存 3 张");
+ await screen.findByText("已保存到自有商品");
+ page.unmount();
+ const restore=denyGalleryRead(action==="inventory"?"/inventory":"/approvals/"+scene.approvalKey);
+ a.open();
+ await screen.findByRole("alert");
+ expect(screen.queryAllByRole("img")).toHaveLength(0);
+ expect(screen.queryByRole("button",{name:/放大/})).toBeNull();
+ restore();
+ await click("查看原进度");
+ await screen.findByText("已保存到自有商品");
+ expect(screen.getAllByRole("img")).toHaveLength(3);
+ expect(calls).toEqual(["preview","approve"]);
+},15000);
 it("uses a new version only after selection and recovers a mixed ordered gallery when the save response is lost",async()=>{
  const {a,page,calls,selected,childId}=await completedGallery();
  await click("查看材质微距，第 2 张");

@@ -5,6 +5,7 @@ import {useEffect,useRef,useState} from "react";
 import {ArrowLeft,ArrowRight,Check,Plus,ZoomIn} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
+import {ImageSetError} from "@/lib/api/product-image-set";
 import type {ImageSetSelection} from "@/lib/contracts/product-image-set";
 import {GalleryDetail} from "./chat-gallery-detail";
 import {SceneIssue} from "./chat-scene-model";
@@ -55,6 +56,9 @@ function Selection({group,list}:{group:Group;list:Photo[]}){
   if(controller.current||op!=="read"&&(!ready||saved||saving))return;
   const task=new AbortController(),{signal}=task;
   controller.current=task;setBusy(op);setError("");
+  // A fresh read may replace the available versions. Never confirm a
+  // selection digest from before that read, even if the order looks the same.
+  if(op==="read")setPreview(undefined);
   try{
    if(op==="preview"){
     const result=await selectionPreview(group,selected,signal);
@@ -89,8 +93,9 @@ function Selection({group,list}:{group:Group;list:Photo[]}){
     setSaving(true);
     if(e instanceof SceneIssue&&e.message===unknownSave&&readCount.current++<5)return;
    }
-   if(op==="read"||op==="save")setReady(false);
-   setError(e instanceof SceneIssue?e.message:sent?unknownSave:"暂时无法核对这次操作，请查看原进度。不会自动重试。");
+   const denied=e instanceof ImageSetError&&(e.status===401||e.status===403);
+   if(op==="read"||op==="save"||denied)setReady(false);
+   setError(denied?"当前无权查看这组图片，请核对登录和商品权限。":e instanceof SceneIssue?e.message:sent?unknownSave:"暂时无法核对这次操作，请查看原进度。不会自动重试。");
   }finally{
    if(controller.current===task)controller.current=null;
    if(!signal.aborted)setBusy(undefined);
@@ -109,6 +114,9 @@ function Selection({group,list}:{group:Group;list:Photo[]}){
   const timer=setTimeout(()=>void step("read"),saving?1600:5000);
   return ()=>clearTimeout(timer);
  });
+ const problem=error&&<div role="alert" className="flex flex-wrap items-center gap-2 text-xs">{error}
+  <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={()=>void step("read")}>查看原进度</Button></div>;
+ if(!ready||busy==="read")return problem||<p role="status">{saving?"正在核对保存结果":"正在核对商品图片…"}</p>;
  const title=saved?"已保存到自有商品":saving?"正在核对保存结果":preview?"确认图片顺序":"选择商品图";
  return <section aria-label="选用商品图" className="grid min-w-0 gap-3">
   <div className="flex items-center justify-between gap-2">
@@ -159,8 +167,7 @@ function Selection({group,list}:{group:Group;list:Photo[]}){
    </div>}
   </div>
   {!locked&&focus.alternate&&!child&&<p className="text-xs text-muted-foreground">可单独重做一次，确认生成后可对照两版。</p>}
-  {error&&<div role="alert" className="flex flex-wrap items-center gap-2 text-xs">{error}
-   <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={()=>void step("read")}>查看原进度</Button></div>}
+  {problem}
   {!saved&&cannotKeepOriginals&&<p role="alert">选用原图需要管理自有商品的权限。</p>}
   {blocked&&<p role="alert">选中的图片有未加载成功的，请移出或重新打开会话核对。</p>}
   {!saved&&!saving&&<div className="flex flex-wrap items-center justify-end gap-2">

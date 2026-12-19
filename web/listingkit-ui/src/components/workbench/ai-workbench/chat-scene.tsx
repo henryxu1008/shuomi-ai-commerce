@@ -28,24 +28,31 @@ export function ChatSceneCard(props:Props){
 }
 
 function SceneGallery(props:Props&{gallery:NonNullable<SavedScene["gallery"]>}){
- const [editing,setEditing]=useState(false);
- const hasRun = galleryShots(props.scene).length>0;
- const [verified,setVerified] = useState({first:!hasRun,remainingRequired:false,remaining:false});
- const markFirst = useCallback((fresh:boolean,remainingRequired=false)=>setVerified({first:fresh,remainingRequired,remaining:false}),[]);
- const markRemaining = useCallback((fresh:boolean)=>setVerified(value=>({...value,remaining:fresh})),[]);
- const visible = verified.first && (!verified.remainingRequired || verified.remaining);
+ const count=galleryShots(props.scene).length;
+ const [first,setFirst]=useState<GalleryStage>("checking");
+ const [remaining,setRemaining]=useState<GalleryStage>("checking");
+ const markFirst=useCallback((stage:GalleryStage)=>{
+  setFirst(stage);
+  setRemaining("checking");
+ },[]);
+ // Hand completed sets to selection in the same render. A later effect
+ // would briefly mount the preview before the inventory read is authorized.
+ const current=first==="complete"&&count>1?remaining:first;
+ const visible=count===0||current!=="checking";
+ const editing=current==="complete";
  return <section aria-label="商品套图" className="mx-auto grid w-full min-w-0 max-w-xl gap-3 rounded-xl border bg-muted/20 p-3 text-sm">
   {!editing&&<GalleryPlan gallery={props.gallery} showOriginals={visible}/>}
-  {hasRun?<SceneSession {...props} editing={editing} onEditing={setEditing} galleryVisible={visible} onGalleryValidation={markFirst} onRemainingValidation={markRemaining}/>:props.scene.manual&&<SceneSession {...props} scene={{...props.scene,gallery:undefined}}/>}
+  {count>0?<SceneSession {...props} editing={editing} galleryVisible={visible} onGalleryValidation={markFirst} onRemainingValidation={setRemaining}/>:props.scene.manual&&<SceneSession {...props} scene={{...props.scene,gallery:undefined}}/>}
  </section>;
 }
 
-type GalleryValidation = {galleryVisible?:boolean;onGalleryValidation?:(fresh:boolean,remainingRequired?:boolean)=>void;onRemainingValidation?:(fresh:boolean)=>void};
-function galleryAwaitingReview(run:ImageSetRun|undefined){
- return run?.status==="awaiting_final_approval"&&run.approvalAvailable&&!run.pendingCommand&&!run.recoverableEffects?.length&&
-   run.slots.every(s=>s.status==="accepted"&&s.candidates.length===1);
+type GalleryStage="checking"|"preview"|"complete";
+type GalleryValidation = {galleryVisible?:boolean;onGalleryValidation?:(stage:GalleryStage)=>void;onRemainingValidation?:(stage:GalleryStage)=>void};
+function galleryReady(run:ImageSetRun){
+ return (run.status==="completed"||run.status==="awaiting_final_approval"&&(run.approvalAvailable||!!run.pendingCommand))&&
+   !!run.resultDigest&&!run.recoverableEffects?.length&&run.slots.every(s=>s.status==="accepted"&&s.candidates.length===1);
 }
-function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,onEditing,galleryVisible,onGalleryValidation,onRemainingValidation}:Props&{first?:ImageSetRun;previewLoaded?:boolean;editing?:boolean;onEditing?:(v:boolean)=>void}&GalleryValidation){
+function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,galleryVisible,onGalleryValidation,onRemainingValidation}:Props&{first?:ImageSetRun;previewLoaded?:boolean;editing?:boolean}&GalleryValidation){
  const {gallery}=scene;
  const planKey=first?gallery!.remainingKey:scene.planKey;
  const confirmKey=first?gallery!.remainingAction:scene.confirmKey;
@@ -77,7 +84,7 @@ function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,onE
   active.current=controller;
   setBusy(true);setProblem("");setResume(undefined);
   // Keep old data for the existing command identity, not for display during revalidation.
-  if(gallery)onGalleryValidation?.(false);
+  if(gallery)onGalleryValidation?.("checking");
   try{
    const saveOnce=(name:string,value:string)=>{
     const previous=localStorage.getItem(marker+name);
@@ -99,7 +106,7 @@ function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,onE
      if(localStorage.getItem(marker+"transfer")===JSON.stringify(source.command))setResume("transfer");
      throw new SceneIssue("尚未查到原商品转入结果，可继续核实或沿用同一次操作。");
     }
-    if(action!=="prepare"){if(!signal.aborted){setData(undefined);onGalleryValidation?.(true)}return}
+    if(action!=="prepare"){if(!signal.aborted){setData(undefined);onGalleryValidation?.("preview")}return}
     if(!transfer.ready||transfer.pending||transfer.busy)throw new SceneIssue("请先核实上一次商品操作。");
     rememberChoice();
     saveOnce("transfer",JSON.stringify(source.command));
@@ -122,7 +129,7 @@ function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,onE
     if(localStorage.getItem(marker+"plan")&&!continueOriginal){
      setResume("plan");throw new SceneIssue("尚未查到原方案。可按原图和原方案继续准备。");
     }
-    if(action!=="prepare"){if(!signal.aborted){setData(undefined);onGalleryValidation?.(true)}return}
+    if(action!=="prepare"){if(!signal.aborted){setData(undefined);onGalleryValidation?.("preview")}return}
     rememberChoice();
     const configKey=gallery?.key??scene.home?.key;
     const create=canConfigure&&configKey&&!(continueOriginal&&resume==="plan")?()=>{
@@ -193,7 +200,7 @@ function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,onE
    if(!signal.aborted){
     if(!run)setCollapsed(false);
     setData(state);
-    if(gallery)onGalleryValidation?.(true,!first&&galleryShots(scene).length>1&&galleryAwaitingReview(state.run));
+    if(gallery)onGalleryValidation?.(galleryReady(state.run)?"complete":"preview");
    }
   }catch(e){
    if(!signal.aborted)setProblem(e instanceof SceneIssue?e.message:uncertain);
@@ -218,10 +225,8 @@ function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,onE
  const generated=data?.approved??candidate?.url;
  const canChoose=run?.status==="awaiting_final_approval"&&run.candidateSelectionAvailable&&run.approvalAvailable&&slot?.status==="accepted"&&generated;
  const count=galleryShots(scene).length-1;
- const ready=!!run&&(run.status==="completed"||run.status==="awaiting_final_approval"&&(run.approvalAvailable||!!run.pendingCommand))&&
-    !!run.resultDigest&&!run.recoverableEffects?.length&&run.slots.every(s=>s.status==="accepted"&&s.candidates.length===1);
+ const ready=!!run&&galleryReady(run);
  const complete=!!gallery&&ready&&(!!first||count===0);
- useEffect(()=>{if(complete){onEditing?.(true);return ()=>onEditing?.(false)}},[complete,onEditing]);
  if(gallery){
   if(complete&&run&&data&&galleryVisible&&!busy&&!problem)return <>
    <GalleryWorkspace key={run.resultDigest} scene={scene} run={run} fixed={data.fixed} first={first}/>
@@ -256,7 +261,7 @@ function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,onE
      run.status==="awaiting_plan_approval"?<Button type="button" size="sm" disabled={busy||!run.generationAllowed||blockedByPreview} onClick={()=>void step("confirm")}>{confirm}</Button>:null}
    </div>
    </>}
-   {!problem&&!busy&&!first&&ready&&count>0&&<SceneSession onEditing={onEditing} key={run.resultDigest} scope={scope} galleryVisible={galleryVisible} onGalleryValidation={onRemainingValidation} scene={scene} itemId={itemId} member={member} first={run} previewLoaded={imageState?.key===imageKey&&imageState.loaded}/>}
+   {!problem&&!busy&&!first&&ready&&count>0&&<SceneSession key={run.resultDigest} scope={scope} galleryVisible={galleryVisible} onGalleryValidation={onRemainingValidation} scene={scene} itemId={itemId} member={member} first={run} previewLoaded={imageState?.key===imageKey&&imageState.loaded}/>}
   </div>;
  }
  if(collapsed)return <Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>setCollapsed(false)}>{!run&&scene.manual?"补场景图":"查看补图与原图"}</Button>;
