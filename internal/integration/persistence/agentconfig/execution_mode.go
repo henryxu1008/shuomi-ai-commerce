@@ -259,11 +259,15 @@ func prepareModeInTransaction(tx *gorm.DB, c agentconfig.ModeStartCommand) (agen
 }
 
 func (s *Store) LoadModeSnapshot(ctx context.Context, identity agent.ExecutionIdentity, ref agent.ModeSnapshotRef) (agentconfig.ModeSnapshot, error) {
+	return loadModeSnapshot(s.db.WithContext(ctx), identity, ref)
+}
+
+func loadModeSnapshot(db *gorm.DB, identity agent.ExecutionIdentity, ref agent.ModeSnapshotRef) (agentconfig.ModeSnapshot, error) {
 	if !identity.Valid() || !ref.Valid() {
 		return agentconfig.ModeSnapshot{}, agentconfig.ErrInvalid
 	}
 	var row modeSnapshotRow
-	err := s.db.WithContext(ctx).Where("id=? AND digest=? AND organization_id=? AND actor_id=? AND member_id=?", ref.ID, ref.Digest, identity.OrganizationID, identity.ActorID, identity.MemberID).Take(&row).Error
+	err := db.Where("id=? AND digest=? AND organization_id=? AND actor_id=? AND member_id=?", ref.ID, ref.Digest, identity.OrganizationID, identity.ActorID, identity.MemberID).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return agentconfig.ModeSnapshot{}, agentconfig.ErrNotFound
 	}

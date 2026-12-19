@@ -113,10 +113,18 @@ func (a *productAgentApplication) startTextRequest(ctx context.Context, binding 
 	return a.startTextRequestWithSkill(ctx, binding, key, baseID, expectedRevisionSet, template, expectedProfile, goalSummary, expectedModeRevision, selection, nil)
 }
 func (a *productAgentApplication) startTextRequestWithSkill(ctx context.Context, binding agent.Binding, key, baseID, expectedRevisionSet string, template *agentconfig.TemplateRef, expectedProfile aicapability.ModelProfile, goalSummary, expectedModeRevision string, selection reviewproposal.ContentSelection, method *productSkillSelection, manualOnly ...bool) (agent.Request, error) {
-	return a.prepareTextRequest(ctx, binding, key, baseID, expectedRevisionSet, template, expectedProfile, goalSummary, expectedModeRevision, selection, agent.WorkbenchContextRef{}, method, manualOnly...)
+	approval := textExecutionApproval{Profile: expectedProfile, ModeRevision: expectedModeRevision}
+	return a.prepareTextRequest(ctx, binding, key, baseID, expectedRevisionSet, template, approval, goalSummary, selection, agent.WorkbenchContextRef{}, method, manualOnly...)
 }
 
-func (a *productAgentApplication) prepareTextRequest(ctx context.Context, binding agent.Binding, key, baseID, expectedRevisionSet string, template *agentconfig.TemplateRef, expectedProfile aicapability.ModelProfile, goalSummary, expectedModeRevision string, selection reviewproposal.ContentSelection, workbench agent.WorkbenchContextRef, method *productSkillSelection, manualOnly ...bool) (agent.Request, error) {
+type textExecutionApproval struct {
+	Profile      aicapability.ModelProfile
+	ModeRevision string
+	Activation   *agentconfig.ActivationPrecondition
+}
+
+func (a *productAgentApplication) prepareTextRequest(ctx context.Context, binding agent.Binding, key, baseID, expectedRevisionSet string, template *agentconfig.TemplateRef, approval textExecutionApproval, goalSummary string, selection reviewproposal.ContentSelection, workbench agent.WorkbenchContextRef, method *productSkillSelection, manualOnly ...bool) (agent.Request, error) {
+	expectedProfile := approval.Profile
 	if len(manualOnly) > 1 || len(manualOnly) == 1 && manualOnly[0] && a.definition.ID != agentconfig.ContentAgentID {
 		return agent.Request{}, agent.ErrInvalid
 	}
@@ -182,13 +190,15 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	if err != nil {
 		return agent.Request{}, err
 	}
-	if _, err = agentconfig.ParseModeRevision(expectedModeRevision); err != nil {
+	if _, err = agentconfig.ParseModeRevision(approval.ModeRevision); err != nil {
 		return agent.Request{}, agentconfig.ErrPrecondition
 	}
 	if baseID != "" && !content {
 		request.PromptVersion = agentconfig.TitleKnowledgePromptVersion
 	}
-	input := agentconfig.StartCommand{Scope: scope, MemberID: identity.MemberID, ExpectedModeRevision: expectedModeRevision, AgentID: a.definition.ID, AgentVersion: a.definition.Version, KnowledgeBaseID: baseID, Template: template, Request: request}
+	input := agentconfig.StartCommand{Scope: scope, MemberID: identity.MemberID, ExpectedModeRevision: approval.ModeRevision,
+		ExpectedActivation: approval.Activation, AgentID: a.definition.ID, AgentVersion: a.definition.Version,
+		KnowledgeBaseID: baseID, Template: template, Request: request}
 	preview, _ := ctx.Value(workbenchQuoteKey{}).(workbenchQuote)
 	if preview.ref == workbench && preview.key == key && preview.binding == binding {
 		input.DynamicTextCapacity = preview.dynamicTextCapacity

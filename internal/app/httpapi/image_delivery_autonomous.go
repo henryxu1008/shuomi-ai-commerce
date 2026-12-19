@@ -499,13 +499,13 @@ func (r *autonomousImageRuntime) checkPlanning(ctx context.Context, task aiworkb
 			return err
 		}
 	}
-	if err := r.app.delivery.Materials.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: intent.Input.Source, Spec: asset.ImageDeliveryBatchSpec}); err != nil || (!retry && !intent.Autonomous.UsesDirectSettlement()) {
+	if err := r.app.delivery.Materials.VerifyDeliveryControl(ctx, source, asset.DeliverySelection{Source: intent.Input.Source, Spec: asset.ImageDeliveryBatchSpec}); err != nil {
 		return err
 	}
-	return r.checkPlanningRetryConfiguration(ctx, task.Scope, intent)
+	return r.checkPlanningConfiguration(ctx, task.Scope, intent, retry)
 }
 
-func (r *autonomousImageRuntime) checkPlanningRetryConfiguration(ctx context.Context, taskScope aiworkbench.Scope, intent aiworkbench.ImageTaskIntent) error {
+func (r *autonomousImageRuntime) checkPlanningConfiguration(ctx context.Context, taskScope aiworkbench.Scope, intent aiworkbench.ImageTaskIntent, retry bool) error {
 	scope := agent.Scope{OrganizationID: taskScope.OrganizationID, ActorID: taskScope.ActorID}
 	mode, err := r.app.memberConfiguration.ReadExecutionMode(ctx,
 		agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: intent.MemberID},
@@ -514,7 +514,7 @@ func (r *autonomousImageRuntime) checkPlanningRetryConfiguration(ctx context.Con
 	if err != nil || mode.Mode == agent.ModeReadOnly || mode.Revision != intent.Autonomous.ModeRevision {
 		return aiworkbench.ErrUnavailable
 	}
-	if intent.Style != nil {
+	if intent.Style != nil && (retry || intent.Autonomous.UsesDirectSettlement()) {
 		_, err = r.exactTemplate(ctx, scope, *intent.Style)
 	}
 	return err

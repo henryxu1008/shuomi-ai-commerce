@@ -47,15 +47,16 @@ func (s *listingProductAgent) titleQuote(scope agent.Scope, profile aicapability
 		AgentID, AgentVersion, Epoch, AgentRevision, TemplateID, TemplateVersion, TemplateRevision string
 	}{scope, profile, s.agent.config.Limits, s.agent.definition.ID, s.agent.definition.Version, config.ActivationEpoch, config.Revision, template.TemplateID, template.Version, template.Revision})
 }
-func (s *listingProductAgent) validateTitleSelection(ctx context.Context, scope agent.Scope, selected agentconfig.TemplateRef, quote string) (aicapability.ModelProfile, error) {
+func (s *listingProductAgent) validateTitleSelection(ctx context.Context, scope agent.Scope, selected agentconfig.TemplateRef, in preparation.OperationInput) (textExecutionApproval, error) {
 	profile, config, template, err := s.titleSelection(ctx, scope, selected)
 	if err != nil {
-		return profile, err
+		return textExecutionApproval{}, err
 	}
-	if s.titleQuote(scope, profile, config, template) != quote {
-		return profile, record.ErrConflict
+	if s.titleQuote(scope, profile, config, template) != in.TitleQuoteHash {
+		return textExecutionApproval{}, record.ErrConflict
 	}
-	return profile, nil
+	return textExecutionApproval{Profile: profile, ModeRevision: in.TitleModeRevision,
+		Activation: &agentconfig.ActivationPrecondition{Epoch: config.ActivationEpoch, Revision: config.Revision}}, nil
 }
 func (s *listingProductAgent) options(ctx context.Context, q collection.Query) (listingapp.OptimizationOptions, error) {
 	out := listingapp.OptimizationOptions{Titles: []listingapp.TitleOptimizationChoice{}, ImageReason: "当前图片智能体开放采集主图编辑，供应链图片模板尚未开放"}
@@ -122,7 +123,7 @@ func (s *listingProductAgent) authorizeRequest(ctx context.Context, in preparati
 	if err != nil || mode.Revision != in.TitleModeRevision {
 		return agentconfig.ErrChanged
 	}
-	_, err = s.validateTitleSelection(ctx, agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, agentconfig.TemplateRef{TemplateID: in.TitleTemplateID, Revision: in.TitleTemplateRevision}, in.TitleQuoteHash)
+	_, err = s.validateTitleSelection(ctx, agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, agentconfig.TemplateRef{TemplateID: in.TitleTemplateID, Revision: in.TitleTemplateRevision}, in)
 	return err
 }
 
