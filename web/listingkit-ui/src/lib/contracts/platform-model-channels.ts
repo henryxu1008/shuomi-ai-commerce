@@ -16,6 +16,29 @@ const registeredTextView=z.strictObject({revision:routeFact,models:z.array(textM
 const platformTextModelId=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
 const context = {organizationId: routeFact};
 const receipt = {...context, actorId: routeFact, requestKey: routeFact};
+const registeredChatModel=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
+export const registeredChatProfile=z.strictObject({connectionId:uc,model:registeredChatModel,protocol:z.enum(["chat-completions","responses"])});
+const registeredChatOption=registeredChatProfile.extend({ready:z.boolean(),savedLegacyReady:z.literal(true).optional()});
+const registeredChatCredentialRevision=z.string().regex(/^[1-9][0-9]{0,18}$/);
+const registeredChatDefault=z.strictObject({useDefault:z.literal(true)});
+export const registeredChatSelection=z.union([registeredChatProfile,registeredChatDefault]);
+const registeredChatPreconditions={expectedRevision:routeFact,expectedMemberId:routeFact};
+const registeredChatInput=z.union([
+ registeredChatProfile.extend({expectedCredentialRevision:registeredChatCredentialRevision,...registeredChatPreconditions}),
+ registeredChatDefault.extend(registeredChatPreconditions),
+]);
+export const registeredChatReceipt=z.strictObject({...receipt,memberId:routeFact,revision:routeFact,result:registeredChatSelection});
+export function matchesRegisteredChatSelection(expected:unknown,result:z.infer<typeof registeredChatSelection>){
+ if(!expected||typeof expected!=="object")return false;
+ if("useDefault" in result)return "useDefault" in expected&&expected.useDefault===true;
+ return !("useDefault" in expected)&&"connectionId" in expected&&"model" in expected&&"protocol" in expected&&
+  result.connectionId===expected.connectionId&&result.model===expected.model&&result.protocol===expected.protocol;
+}
+export const currentRegisteredChat=z.strictObject({...context,view:z.strictObject({
+ revision:routeFact,models:z.array(registeredChatOption).max(32),current:registeredChatOption.optional(),
+ channels:z.array(z.strictObject({connectionId:uc,label:channelName,protocol:z.literal("chat-completions"),credentialRevision:registeredChatCredentialRevision,officialOpenAI:z.literal(true).optional(),responsesModels:z.array(registeredChatModel).max(32).optional(),chatCompletionsModels:z.array(registeredChatModel).max(32).optional()})).max(128),
+}).refine(view=>view.revision==="NONE"?view.current===undefined&&view.models.length===0:
+ view.models.length>0&&(!view.current||view.models.some(m=>m.connectionId===view.current!.connectionId&&m.model===view.current!.model&&m.protocol===view.current!.protocol&&m.ready===view.current!.ready&&m.savedLegacyReady===view.current!.savedLegacyReady)))});
 
 export const currentTextChoice = z.strictObject({...context, view: z.strictObject({
  revision: routeFact, current: modelOption.optional(), options: z.array(modelOption).max(256),
@@ -244,7 +267,12 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (post && length === 3 && second === "select") return {input:selectImagePurpose,output:imagePurposeReceipt};
   if (get && length === 4 && second === "receipts" && routeFact.safeParse(third).success) return {output:imagePurposeReceipt,receiptKey:third};
  }
- if (family === "enterprise" && first === "text-choice") {
+ if (family === "enterprise" && first === "registered-chat") {
+   if (get && length === 2) return {output:currentRegisteredChat};
+   if (post && length === 3 && second === "select") return {input:registeredChatInput,output:registeredChatReceipt};
+   if (get && length === 4 && second === "receipts" && routeFact.safeParse(third).success) return {output:registeredChatReceipt,receiptKey:third};
+  }
+  if (family === "enterprise" && first === "text-choice") {
   if (get && length === 2) return {output:currentTextChoice};
   if (post && length === 3 && second === "select") return {input:selectTextChoice,output:textChoiceReceipt};
   if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:textChoiceReceipt,receiptKey:third};

@@ -25,7 +25,7 @@ import {currentExchangeRate,pricePeriod} from "./model-price-period";
 import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration,UnavailablePlatformProvider,type PlatformTextPriceTarget} from "./model-channel-configuration";
+import {EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseRegisteredChat,EnterpriseTextChoice,PlatformChannelConfiguration,UnavailablePlatformProvider,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 const defaults:RouteInput["selection"]={schemaVersion:1,unitVersion:"ai-micropoint-v1",defaultChannel:"openai-direct",text:{id:"openai-mini",version:"approved-default-v1"},image:{id:"openai-flare",version:"approved-default-v1"},multimodal:{id:"openai-mini",version:"approved-default-v1"}};
@@ -192,6 +192,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const serviceOverview=platform&&platformSection==="overview"&&platformService!=="text"&&!openBusinessApprovals;
  const platformOverviewHref=withPlatformServiceType(platformModelServicesPath,platformService);
  if(platform&&imageTarget===null)return <ConsoleState kind="unavailable" title="无法确认目标图片账号"><Link href={platformOverviewHref} prefetch={false}>返回平台模型与服务</Link></ConsoleState>;
+ const registeredChat=configure&&published.data?.registeredChatEnabled&&<EnterpriseRegisteredChat scope={scope}
+   member={context.effectiveMemberId??""} disabled={blocked||published.isError} onSaved={()=>refresh(true)}/>;
  if(platform&&platformProvider?.step==="unavailable")return <UnavailablePlatformProvider/>;
  if(platform&&platformProvider?.step==="brave-search")return <div className={styles.stack}>
    <Button asChild variant="ghost"><Link href={withPlatformServiceType(platformProviderHref({step:"list"}),platformService)} prefetch={false}><ArrowLeft aria-hidden size={16}/>返回提供方</Link></Button>
@@ -263,6 +265,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
             scope={scope} target={target} canPublish={canMaintain}
             disabled={blocked} unconfirmed={!!context.error} onSaved={onSaved} onClose={onClose}/>}/>
        : <OfficialPriceEditor scope={scope} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} />)}
+   {area==="enterprise"&&(!enterpriseSection||enterpriseSection==="text")&&registeredChat}
    {area==="enterprise"&&(!enterpriseSection||dedicatedPurposes)&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope}
      member={context.effectiveMemberId??""} disabled={blocked} presentation={dedicatedPurposes?"workspace":"section"} onSaved={()=>refresh(true)}/>}
    {area==="enterprise"&&(!enterpriseSection||dedicatedPurposes)&&published.data?.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope}

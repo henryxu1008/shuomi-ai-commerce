@@ -284,6 +284,9 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 			out["textChoiceEnabled"] = true
 		}
 		if !platform {
+			if m.services.Shared.RegisteredChat.Enabled(org) {
+				out["registeredChatEnabled"] = true
+			}
 			if len(m.services.Shared.EnabledPurposes(org)) > 0 {
 				out["modelPurposesEnabled"] = true
 			}

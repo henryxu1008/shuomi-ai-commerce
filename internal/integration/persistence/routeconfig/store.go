@@ -260,7 +260,7 @@ func (s *Store) Publish(ctx context.Context, cmd d.Command, build func(d.Credent
 	}
 	defer tx.Rollback()
 	// Serialize the original command identity before either attempt checks its receipt.
-	if cmd.Scope.Capability == d.SharedModelCapability || cmd.Scope.OrganizationID == credential.PlatformOwner || d.IsEnterpriseBailianCatalogDraftScope(cmd.Scope) {
+	if cmd.Scope.Capability == d.SharedModelCapability || cmd.Scope.Capability == d.RegisteredPlainChatCapability || cmd.Scope.OrganizationID == credential.PlatformOwner || d.IsEnterpriseBailianCatalogDraftScope(cmd.Scope) {
 		if tx.Exec("SET LOCAL lock_timeout='5s'").Error != nil ||
 			tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "model-route-command:"+cmd.Scope.OrganizationID+":"+cmd.Scope.Capability+":"+cmd.Key).Error != nil {
 			return d.Revision{}, d.ErrOutcomeUnknown

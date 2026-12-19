@@ -3,6 +3,8 @@ package aiworkbenchpersistence
 import (
 	"context"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"gorm.io/gorm"
 )
@@ -57,7 +59,7 @@ func (p plainPair) verified() (aiworkbench.PlanningCommand, PlainHint, error) {
 	return c, PlainHint{}, aiworkbench.ErrUnavailable
 }
 
-func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, member string, first, before uint64) ([]aiworkbench.Message, error) {
+func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, member string, first, before uint64, modelProfile []byte) ([]aiworkbench.Message, error) {
 	if first == before {
 		return nil, nil
 	}
@@ -67,6 +69,16 @@ func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, membe
 		Order("c.source_sequence DESC").Limit(aiworkbench.PlainReplyPairs).Scan(&pairs).Error
 	if err != nil {
 		return nil, err
+	}
+	profile, _ := aicapability.DecodeTextProfileSnapshot(modelProfile)
+	// Only a contiguous tail of the selected local account/model may be sent.
+	// Encountering a different route or a malformed captured profile ends the tail.
+	for index, p := range pairs {
+		prior, decodeErr := aicapability.DecodeTextProfileSnapshot(command(p.Receipt).ModelProfile)
+		if decodeErr != nil || !profile.Profile.AcceptsPlainReplyHistory(prior.Profile) {
+			pairs = pairs[:index]
+			break
+		}
 	}
 	history := make([]aiworkbench.Message, 0, 2*len(pairs))
 	for i := len(pairs) - 1; i >= 0; i-- {

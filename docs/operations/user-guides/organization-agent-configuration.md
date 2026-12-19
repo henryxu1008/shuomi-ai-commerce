@@ -69,3 +69,11 @@ Skill V1 在同一配置数据库增加有界三层方法版本与个人方法�
 使用任务隔离的 PostgreSQL、合成企业和 localhost 模型响应，验证了配置回执/CAS、不可变版本、默认归档限制、并发 Claim、停用 ABA、硬上限收紧、冻结配置重放，以及既有商品 → 标题建议 → 人工审核路径。Console/BFF 有身份/组织和严格载荷检查；页面测试覆盖迟到响应和 UNKNOWN 保留。桌面、手机及模板弹窗另做了 fixture 布局检查。
 
 这些是开发自检。真实企业浏览器联调、付费模型、实际部署和用户验收未执行；运行证据、准确 HEAD、CI 和独立评审状态记录在主要 PR。依赖 #541 的实际 RUN-1 环节仍按该 Issue 状态处理，不以 fixture 代替。
+
+### OpenAI 官方账号的普通文字对话
+
+企业自有账号的普通聊天仍走原来的账号和用途授权。新增型号如果已有 Responses 的文字、流式能力记录，界面默认使用 Responses；已保存的 Chat Completions 保持不变。只有原来保存过的旧配置，或证据另外声明支持 Chat Completions 的型号，可以在高级选项显式选择旧接口，系统不会因为一次失败而自动换协议或补发请求。
+
+在已启用企业普通聊天的 `AIWorkbenchConfig` 中，可由运维填写 `registeredOfficialResponsesModels`。默认不填，不产生任何 Responses 资格。每条记录使用带日期的官方型号 ID（`model`），声明 `textOnly: true`、`streaming: true`、`reasoning: "none"`（显式发送）或 `"omit"`（不发送），另有旧协议能力证据时才填写 `chatCompletions: true`，并写入非空的 `evidenceRevision`。只在确认该型号的文字和流式行为之后填写；模型目录能查到、账号已保存都不是能力证据。证据变化后原选用须重新确认，不会自动回到旧接口。
+
+型号的能力记录不代表该账号已经实际连通，也不授予平台自测调用或其他业务的付费权限。

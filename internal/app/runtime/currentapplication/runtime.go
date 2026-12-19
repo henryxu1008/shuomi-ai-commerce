@@ -1238,6 +1238,16 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			managed.OwnedImageEvidence = cfg.ModelRoutePricing.OwnedImageEvidence
 		}
 		sharedCatalog := manage.Catalog.(*qualified.SharedCatalog)
+		if chat := cfg.AIWorkbench; chat != nil && chat.PlainReplyOrganizationID != "" {
+			settings := &d.RegisteredChatSettings{OrganizationID: chat.PlainReplyOrganizationID, Configurable: chat.RegisteredPlainChatEnabled, OfficialResponsesModels: slices.Clone(chat.RegisteredOfficialResponsesModels), Reader: read.Repository, Writer: manage.Repository, Management: credentialManager}
+			if managed := sharedCatalog.Managed; managed != nil {
+				settings.Metadata, settings.Registrations = managed.Metadata, managed.Registrations
+			}
+			if settings.Configurable && !settings.Enabled(chat.PlainReplyOrganizationID) {
+				return errors.New("registered ordinary Chat is missing existing managed channel access")
+			}
+			read.RegisteredChat, manage.RegisteredChat = settings, settings
+		}
 		if cfg.ProductAgent != nil && cfg.ProductAgent.Enabled {
 			sharedCatalog.ContentTitleOnly = cfg.ProductAgent.ContentTitleOnly
 			sharedCatalog.PurposeEnabled = func(org string, op aicapability.Operation) bool {

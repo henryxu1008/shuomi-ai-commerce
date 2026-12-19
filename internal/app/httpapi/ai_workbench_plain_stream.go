@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
@@ -21,12 +22,18 @@ func (a *aiWorkbenchApplication) plainReplyPreviewEnabled(org string) bool {
 		a.plan.text != nil && a.plan.text.BaseTransport != nil
 }
 
+func (a *aiWorkbenchApplication) plainReplyPreviewRoute(org string, profile aicapability.ModelProfile) bool {
+	return a.plainReplyEnabled(org) && (profile.RegisteredPlainResponsesProfile() || a.plainReplyPreviewEnabled(org))
+}
+
 func (a *aiWorkbenchApplication) openPlainReplyPreview(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, in aiworkbench.MessageInput) (*plainReplyHTTPPreview, context.Context) {
 	values := c.Request.Header.Values("Accept")
-	if len(values) != 1 || values[0] != "text/event-stream" || !a.plainReplyPreviewEnabled(scope.OrganizationID) ||
-		in.PlainReply != aiworkbench.PlainReplyVersion || !in.ValidSelection() {
+	if len(values) != 1 || values[0] != "text/event-stream" || in.PlainReply != aiworkbench.PlainReplyVersion ||
+		!in.ValidSelection() || !a.plainReplyEnabled(scope.OrganizationID) {
 		return nil, ctx
 	}
+	// Accept is only a preference. Do not read the route (or write headers)
+	// before the planner has checked the current conversation owner.
 	preview := &plainReplyHTTPPreview{request: c}
 	return preview, context.WithValue(ctx, plainReplyHTTPPreviewKey{}, preview)
 }

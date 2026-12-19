@@ -4,7 +4,7 @@ import {publicSearchEndpoint} from "../contracts/web-search";
 import {bailianSellingPointsGenerationVerificationReceipt,currentBailianSellingPointsGenerationVerification,matchesStoreRouteChoiceApprovalReceipt,
  publishStoreRouteChoiceApproval,selectionEndpoint,sellingPointsVerificationReference,sellingPointsVerificationVersionHeader,
  storeRouteChoiceApprovalPath,storeRouteChoiceApprovalReceipt,acquisitionTitleApprovalPath,acquisitionTitleApprovalReceipt,
- matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval,platformPublishReceipt,matchesPlatformRegisteredTextSettings} from "../contracts/platform-model-channels";
+ matchesAcquisitionTitleApprovalReceipt,publishAcquisitionTitleApproval,matchesRegisteredChatSelection,registeredChatReceipt,platformPublishReceipt,matchesPlatformRegisteredTextSettings} from "../contracts/platform-model-channels";
 import {automaticFXStatus,categorySelection} from "../contracts/model-route-pricing";
 import {providerInput,providerResult,credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
@@ -139,6 +139,10 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    if(parsed.organizationId!==org)throw new Error();
    const expectedKey=flow.input?headers.get("Idempotency-Key"):flow.receiptKey;
    if(expectedKey&&(parsed.requestKey!==expectedKey||parsed.actorId!==userId))throw new Error();
+   if(body&&family==="enterprise"&&op==="registered-chat"&&parts[2]==="select"){
+     const sent=JSON.parse(body), answer=registeredChatReceipt.parse(parsed);
+     if(answer.memberId!==sent.expectedMemberId||!matchesRegisteredChatSelection(sent,answer.result))throw new Error();
+    }
    const result=parsed.result as {connectionId?:string;mode?:string;verificationReference?:string}|undefined;
    if(flow.connectionId&&result?.connectionId!==flow.connectionId)throw new Error();
    if(body&&family==="platform-channels"&&parts.length===3&&parts[2]==="publish"){

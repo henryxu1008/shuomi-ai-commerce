@@ -704,6 +704,17 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	if r.Service == nil {
 		return governed.RoutePolicy{}, d.ErrUnavailable
 	}
+	if key.ChatPlainReply && key.Operation == aicapability.OperationAIWorkbenchChatPlan && key.ModelPurpose == "" {
+		if shared, ok := r.Service.(*d.SharedModelService); ok && shared.RegisteredChat != nil {
+			profile, err := shared.RegisteredChat.Resolve(ctx, key.OrganizationID)
+			if err == nil {
+				return governed.RoutePolicy{Profile: profile, AdmittedCredentialVersion: profile.CredentialVersion, AdmittedEndpointIdentityDigest: profile.EndpointIdentityDigest}, nil
+			}
+			if !errors.Is(err, d.ErrNotFound) {
+				return governed.RoutePolicy{}, err
+			}
+		}
+	}
 	category := d.ModelCategoryText
 	if aicapability.VisionTextOperation(key.Operation) {
 		category = d.ModelCategoryMultimodal

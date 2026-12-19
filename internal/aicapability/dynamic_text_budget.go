@@ -401,9 +401,11 @@ func (s TextProfileSnapshot) valid() bool {
 			s.Capacity == (TextCapacityEvidence{}) && s.FrozenExecutionBudget == (TextBudgetRequest{}) &&
 			validTextDigest(s.EstimateApproval) && s.EstimatedMicropoints > 0 && s.MaximumMicropoints >= s.EstimatedMicropoints
 	}
-	if s.AllocationVersion == MiniTextAllocationV1 || MultiImageAllocation(s.AllocationVersion) {
+	if s.AllocationVersion == MiniTextAllocationV1 || s.AllocationVersion == RegisteredPlainChatAllocationV1 || MultiImageAllocation(s.AllocationVersion) {
 		eligible := s.Profile.SupportsMiniTextAllocation()
 		switch s.AllocationVersion {
+		case RegisteredPlainChatAllocationV1:
+			eligible = s.Profile.RegisteredPlainChatProfile() && s.TaskBudget.ModelCalls == 1 && s.Budget.ModelCallsRemaining == 1
 		case ChatImageAllocationV1:
 			eligible = s.Profile.SupportsChatImageAllocation() && s.TaskBudget != (TextTaskBudget{})
 		case ProductImagePlanningAllocationV1:
@@ -581,7 +583,8 @@ func (b TextBudgetRequest) validFixedAllocation(profile ModelProfile, version st
 
 func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byte, promptBound int64) (TextQuote, error) {
 	p, budget := input.Profile, input.Budget
-	if !p.SupportsMiniTextAllocation() ||
+	plain := budget.AllocationVersion == RegisteredPlainChatAllocationV1 && p.RegisteredPlainChatProfile() && input.PlainReplyPurpose()
+	if !plain && !p.SupportsMiniTextAllocation() ||
 		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision &&
 			input.Operation != OperationAIWorkbenchChatIntent && input.Operation != OperationAIWorkbenchSkillAuthoring &&
 			input.Operation != OperationAIWorkbenchStoreRoute) ||
@@ -589,7 +592,7 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 		input.Image != nil || len(input.Images) != 0 {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if !budget.validFixedAllocation(p, MiniTextAllocationV1) {
+	if !budget.validFixedAllocation(p, budget.AllocationVersion) || budget.AllocationVersion != MiniTextAllocationV1 && !plain {
 		return TextQuote{}, ErrTextBudgetInsufficient
 	}
 	upper := min(p.MaximumCompletionTokens, budget.TokensRemaining-promptBound)
@@ -606,7 +609,7 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 		}
 		effective.OutputTokens, effective.MaximumMicropoints, cost = output, points, selectedCost
 	}
-	hash, err := dynamicTextInputHash(MiniTextAllocationV1, envelope, budget, effective, TextEstimate{})
+	hash, err := dynamicTextInputHash(budget.AllocationVersion, envelope, budget, effective, TextEstimate{})
 	if err != nil {
 		return TextQuote{}, err
 	}

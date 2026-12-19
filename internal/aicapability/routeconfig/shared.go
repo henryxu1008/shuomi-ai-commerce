@@ -176,6 +176,7 @@ type SharedModelInput struct {
 // receipt repository. It does not dispatch, grant permissions or mint resources.
 // HTTP/runtime callers must first obtain verified identity and fresh authority.
 type SharedModelService struct {
+	RegisteredChat       *RegisteredChatSettings
 	Repository           Repository
 	PurposeSelectionOnly bool
 	Catalog              SharedModelCatalog

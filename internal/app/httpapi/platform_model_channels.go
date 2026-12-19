@@ -49,6 +49,9 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/enterprise/image-purpose-choices", "image-purpose-list", false},
 		{"POST", "/enterprise/image-purpose-choices/select", "image-purpose-select", false},
 		{"GET", "/enterprise/image-purpose-choices/receipts/:key", "image-purpose-receipt", false},
+		{"GET", "/enterprise/registered-chat", "registered-chat-list", false},
+		{"POST", "/enterprise/registered-chat/select", "registered-chat-select", false},
+		{"GET", "/enterprise/registered-chat/receipts/:key", "registered-chat-receipt", false},
 		{"GET", "/enterprise/text-choice", "list", false},
 		{"POST", "/enterprise/text-choice/select", "select", false},
 		{"GET", "/enterprise/text-choice/receipts/:key", "receipt", false},
@@ -136,7 +139,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "model-purpose-list" || action == "model-purpose-options" || action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
+	isRead := action == "registered-chat-list" || action == "model-purpose-list" || action == "model-purpose-options" || action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead || probeRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -154,6 +157,10 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	shared := m.services.Shared
 	if shared == nil {
 		modelRouteFailure(c, d.ErrUnavailable)
+		return
+	}
+	if strings.HasPrefix(action, "registered-chat-") {
+		m.serveRegisteredChat(c, id, action, actor, org, key, out)
 		return
 	}
 	if strings.HasPrefix(action, "model-purpose-") || strings.HasPrefix(action, "image-purpose-") {
