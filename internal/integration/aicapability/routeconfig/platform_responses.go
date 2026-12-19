@@ -287,7 +287,8 @@ func (s *PlatformChannels) publishTextModel(ctx context.Context, tx d.Credential
 	// Fixed templates above have exactly one server-declared candidate. Other
 	// new IDs must come from the directory for this account and key version.
 	if i < 0 && (input.RegisteredText || template == credential.GRSaiResponsesTemplate) &&
-		(s.DirectorySelection == nil || !s.DirectorySelection(template, connection, input.ExpectedConnectionRevision, input.TextModel.Model)) {
+		(s.DirectorySelection == nil || !s.DirectorySelection(template, connection, input.ExpectedConnectionRevision, input.TextModel.Model)) &&
+		!(input.RegisteredText && s.savedOfficialDraftMatches(ctx, reader, connection, input.TextModel.Model)) {
 		return d.Payload{}, d.ErrNeedsConfiguration
 	}
 	var before d.PlatformTextModel

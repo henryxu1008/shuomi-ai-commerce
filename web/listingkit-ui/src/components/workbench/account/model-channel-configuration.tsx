@@ -188,6 +188,12 @@ function useConfigurationCommand(scope:ModelRouteScope,member:string,onSaved:(re
     setMissingReceipt(intent.key);
     setMessage("暂未查到原回执。可以按原请求号重新提交同一项，已保存的结果不会重复写入。");
    }else if(code==="CONFLICT")setMessage("配置或参考价已更新，请重新读取并确认。");
+   else if(known&&code==="NEEDS_CONFIGURATION"&&intent.providerModel?.action==="register"&&
+    (intent.providerModel.registeredText||intent.providerModel.capabilityProfile===bailianPlainChatDraftProfile)){
+    const failure="添加失败，请重新获取型号列表后再选择。";
+    setMessage(failure);
+    return {failure};
+   }
    else if(code==="NEEDS_CONFIGURATION")setMessage(needsConfiguration);
    else if(code==="FORBIDDEN")setMessage("当前账号无权完成这项操作。");
    else if(code==="INVALID")setMessage("请检查填写内容。");

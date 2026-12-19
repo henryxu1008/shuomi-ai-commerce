@@ -280,6 +280,21 @@ func TestPlatformOfficialModelDraftKeepsExistingUsageAndAuthorization(t *testing
 	})
 	if os.Getenv("RUN_PLATFORM_REGISTERED_MODEL_BROWSER") == "1" {
 		f.exerciseOfficialPlatformBrowser(t, module, identity, initialCredential, old, receipt.Revision)
+	} else {
+		current, err := f.platform.Reader.Current(ctx, d.PlatformRegisteredTextScope(connection))
+		require.NoError(t, err)
+		complete := exact
+		complete.CapabilityProfile = credential.OpenAIResponsesTemplate
+		complete.RegisteredText = true
+		complete.ExpectedRevision = current.ID
+		f.platform.OfficialOpenAIModelDraftConnection = second.ConnectionID
+		status(409, request(connection, uuid.NewString(), complete))
+		f.platform.OfficialOpenAIModelDraftConnection = connection
+		completeKey := uuid.NewString()
+		saved := request(connection, completeKey, complete)
+		status(200, saved)
+		require.JSONEq(t, saved.Body.String(), request(connection, completeKey, complete).Body.String())
+		require.JSONEq(t, saved.Body.String(), signed(identity, http.MethodGet, root+"/registered-text-receipts/"+completeKey, "", nil).Body.String())
 	}
 	changedCredential, err := f.management.Publish(ctx, credential.PlatformOwner, "actor", connection, uuid.NewString(),
 		credential.ManagementInput{Action: "set-key", ExpectedRevision: platform.Revision, APIKey: "synthetic-rotated-key"})
@@ -356,8 +371,8 @@ func (f responsesFixture) exerciseOfficialPlatformBrowser(t *testing.T, module m
 	ctx := t.Context()
 	added, err := f.platform.Reader.Current(ctx, d.PlatformRegisteredTextScope(meta.ConnectionID))
 	require.NoError(t, err)
-	require.Len(t, added.Payload.PlatformChannel.TextModels, 4)
-	for index, expected := range []string{manual, directory} {
+	require.Len(t, added.Payload.PlatformChannel.TextModels, 5)
+	for index, expected := range []string{credential.OpenAIResponsesModel, manual, directory} {
 		row := added.Payload.PlatformChannel.TextModels[index+2]
 		require.Equal(t, expected, row.Model)
 		require.Empty(t, row.PriceID)

@@ -995,7 +995,7 @@ it("keeps the single Responses template fixed even when directory reading is all
  client.clear();
 });
 
-it.each([true,false])("stops after a lost receipt and recovers the original key (committed %s)",async committed=>{
+it.each([true,false,"expired"] as const)("stops on an expired selection or recovers a lost receipt with the original key (%s)",async committed=>{
  const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
  const registration={organizationId,connectionId,template:"openai-mini-v1",name:"测试渠道",revision:"1"};
@@ -1012,6 +1012,7 @@ it.each([true,false])("stops after a lost receipt and recovers the original key 
    result:{status:"listed",checkedAt:"2026-12-15T00:00:00Z",models:["gpt-4.1-2025-04-14","gpt-5.3-codex","gpt-5.4-nano-2026-03-17"]}});
   if(url.endsWith("/publish")){
    const key=new Headers(init.headers).get("Idempotency-Key")!;
+   if(committed==="expired")return Response.json({code:"NEEDS_CONFIGURATION"},{status:409});
    if(keys.length===2){
     expect(key).toBe(keys[1]);expect(init.body).toBe(lostBody);
    }else{expect(keys).not.toContain(key);keys.push(key)}
@@ -1038,6 +1039,11 @@ it.each([true,false])("stops after a lost receipt and recovers the original key 
   await user.click(await dialog.findByRole("button",{name:"选择型号 "+model}));
  }
  await user.click(dialog.getByRole("button",{name:"添加型号"}));
+ if(committed==="expired"){
+  expect(await dialog.findByText(/gpt-4.1-2025-04-14 · 添加失败，请重新获取型号列表后再选择/)).toBeVisible();
+  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(1);
+  client.clear();return;
+ }
  expect(await dialog.findByText(/gpt-5.3-codex · 结果待核实/)).toBeVisible();expect(dialog.getByText(/gpt-5.4-nano-2026-03-17 · 未处理/)).toBeVisible();
  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/model-directory"))).toHaveLength(1);
  expect(keys).toHaveLength(2);first.unmount();mount();
