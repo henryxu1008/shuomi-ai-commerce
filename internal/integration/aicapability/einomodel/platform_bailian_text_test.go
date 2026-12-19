@@ -112,7 +112,7 @@ func paidBailianThinkingResponse(t *testing.T, kind string) *http.Response {
 }
 
 func TestPlatformBailianTextExecution(t *testing.T) {
-	for _, purpose := range []string{"plain", "plan", "content", "bad-output", "no-usage", "wrong-model", "over-bound", "reasoning-count", "reasoning-text", "revoked", "spend-cap", "fixed-plan", "fixed-content", "fixed-point-cap"} {
+	for _, purpose := range []string{"plain", "plan", "content", "bad-output", "no-usage", "wrong-model", "over-bound", "reasoning-count", "reasoning-text", "revoked", "spend-cap", "fixed-plan", "fixed-content", "fixed-title", "fixed-point-cap"} {
 		t.Run(purpose, func(t *testing.T) {
 			resolver, live, _ := paidBailianFixture(t)
 			in := ai.TextInputIdentity{OrganizationID: "tenant", ActorID: "actor", MemberID: "member", InvocationID: "invoke", Operation: ai.OperationAIWorkbenchChatPlan, System: "task", Prompt: "question"}
@@ -124,6 +124,10 @@ func TestPlatformBailianTextExecution(t *testing.T) {
 				in.Operation = ai.OperationProductContentDecision
 				in.AgentRunID = "run"
 				live.policy.Profile.PromptVersion, live.policy.Profile.OutputSchemaVersion = "product-content-agent-v1", "product-content-action-v1"
+			}
+			if purpose == "fixed-title" {
+				in.Operation, in.AgentRunID = ai.OperationProductAgentDecision, "title-run"
+				live.policy.Profile.PromptVersion, live.policy.Profile.OutputSchemaVersion = "product-title-agent-v1", "product-title-action-v1"
 			}
 			route, err := resolver.Resolve(t.Context(), in)
 			require.NoError(t, err)

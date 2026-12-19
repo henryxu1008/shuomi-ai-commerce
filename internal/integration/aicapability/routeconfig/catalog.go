@@ -30,6 +30,7 @@ type ImageAdmission struct {
 }
 type Definition struct {
 	CredentialOwner                  string             `json:"-"`
+	OptionalTitle                    bool               `json:"-"`
 	OptionalProjectPlan              bool               `json:"-"`
 	RequireProjectPlanEstimate       bool               `json:"-"`
 	ProductPlanningReady             bool               `json:"-"`
@@ -61,6 +62,7 @@ type Definition struct {
 }
 type Catalog struct {
 	definitions           map[d.Scope]map[string]Definition
+	optionalTitles        map[d.Scope]bool
 	optionalProjectPlans  map[d.Scope]bool
 	estimatedProjectPlans map[d.Scope]bool
 }
@@ -70,13 +72,16 @@ func NewCatalog(defs []Definition) (*Catalog, error) {
 		return nil, d.ErrInvalid
 	}
 	c := &Catalog{definitions: map[d.Scope]map[string]Definition{},
-		optionalProjectPlans: map[d.Scope]bool{}, estimatedProjectPlans: map[d.Scope]bool{}}
+		optionalTitles: map[d.Scope]bool{}, optionalProjectPlans: map[d.Scope]bool{}, estimatedProjectPlans: map[d.Scope]bool{}}
 	for _, def := range defs {
-		if def.OptionalProjectPlan && def.Scope.Capability != string(aicapability.OperationAIWorkbenchProjectPlan) ||
+		if def.OptionalTitle && def.Scope.Capability != string(aicapability.OperationProductAgentDecision) || def.OptionalProjectPlan && def.Scope.Capability != string(aicapability.OperationAIWorkbenchProjectPlan) ||
 			def.RequireProjectPlanEstimate && !def.OptionalProjectPlan ||
-			c.definitions[def.Scope] != nil && (def.OptionalProjectPlan != c.optionalProjectPlans[def.Scope] ||
+			c.definitions[def.Scope] != nil && (def.OptionalTitle != c.optionalTitles[def.Scope] || def.OptionalProjectPlan != c.optionalProjectPlans[def.Scope] ||
 				def.RequireProjectPlanEstimate != c.estimatedProjectPlans[def.Scope]) {
 			return nil, d.ErrInvalid
+		}
+		if def.OptionalTitle {
+			c.optionalTitles[def.Scope] = true
 		}
 		if def.OptionalProjectPlan {
 			c.optionalProjectPlans[def.Scope] = true
@@ -166,7 +171,7 @@ func (c *Catalog) Scopes(org string) []d.Scope {
 }
 
 func (c *Catalog) sharedScopes(org string) []d.Scope {
-	return slices.DeleteFunc(c.Scopes(org), func(scope d.Scope) bool { return c.optionalProjectPlans[scope] })
+	return slices.DeleteFunc(c.Scopes(org), func(scope d.Scope) bool { return c.optionalProjectPlans[scope] || c.optionalTitles[scope] })
 }
 func (c *Catalog) Candidates(sc d.Scope) []string {
 	out := []string{}

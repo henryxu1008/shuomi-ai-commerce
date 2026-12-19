@@ -1248,6 +1248,12 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 		if cfg.ProductAgent != nil && cfg.ProductAgent.Enabled {
 			sharedCatalog.ContentTitleOnly = cfg.ProductAgent.ContentTitleOnly
+			if cfg.ProductAgent.OwnedTitleOptimization {
+				sharedCatalog.ExplicitTitleOrganization = cfg.ProductAgent.AllowedOrganizationIDs[0]
+				sharedCatalog.TitleMaximumTokens = cfg.ProductAgent.Tokens
+				sharedCatalog.TitleMaximumCostMicros = cfg.ProductAgent.CostMicros
+				sharedCatalog.TitleCurrency = cfg.ProductAgent.Currency
+			}
 			sharedCatalog.PurposeEnabled = func(org string, op aicapability.Operation) bool {
 				switch op {
 				case aicapability.OperationAIWorkbenchStoreRoute:
@@ -1255,7 +1261,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				case aicapability.OperationAIWorkbenchChatIntent:
 					return cfg.AIWorkbench != nil && cfg.AIWorkbench.ChatTurnsEnabled
 				case aicapability.OperationProductAgentDecision:
-					return !cfg.ProductAgent.ContentOnly
+					return !cfg.ProductAgent.ContentOnly || cfg.ProductAgent.OwnedTitleOptimization && org == cfg.ProductAgent.AllowedOrganizationIDs[0]
 				}
 				return true
 			}

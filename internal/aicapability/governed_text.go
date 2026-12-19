@@ -348,9 +348,19 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 			return TextQuote{}, ErrTextEnvelope
 		}
 	}
+	// The shared title route belongs to a product Agent Run. It never takes
+	// a workbench budget, a content-purpose override or a direct task identity.
+	if (input.Profile.PlatformTextPolicy() || input.Profile.UsesSharedMiniPolicy()) &&
+		(input.Operation == OperationProductAgentDecision || input.Profile.HasProductTitleVersion()) &&
+		(input.Operation != OperationProductAgentDecision || !input.Profile.IsSharedProductTitle() ||
+			input.BusinessTaskID != "" || input.ModelPurpose != "" || input.EstimateApproval != "" ||
+			input.Budget != (TextBudgetRequest{}) || input.TaskBudget != (TextTaskBudget{}) ||
+			input.ChatProjectStep || input.ChatGeneralProduct || input.ChatGeneralProductFacts) {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	if input.Profile.PlatformTextPolicy() && (!input.Profile.PlatformEnterpriseText() ||
 		input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 || input.ChatTextSkill ||
-		input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision) {
+		input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision && input.Operation != OperationProductAgentDecision) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {

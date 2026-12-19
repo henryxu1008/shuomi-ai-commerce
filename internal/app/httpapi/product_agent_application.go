@@ -79,6 +79,7 @@ type ProductAgentDependencies struct {
 	Enabled                       bool
 	ContentOnly                   bool
 	ContentConfigurationOnly      bool
+	OwnedTitleOptimization        bool
 	OwnedResearchSelection        bool
 	ContentImageConfigurationOnly bool
 	ContentTitleOnly              bool
@@ -171,13 +172,16 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 	if !cfg.Enabled || len(cfg.AllowedOrganizationIDs) == 0 || !cfg.Limits.Valid() || cfg.Limits.Runtime > 2*time.Minute || cfg.Limits.Steps > 16 || cfg.Limits.ModelCalls > 8 || productDB == nil || !cfg.ContentTitleOnly && !cfg.ContentOnly && cfg.AssetDB == nil || receipts == nil || resolver == nil || auth == nil {
 		return nil, agent.ErrUnavailable
 	}
+	if cfg.OwnedTitleOptimization && (!cfg.ContentOnly || !cfg.ContentImageConfigurationOnly || len(cfg.AllowedOrganizationIDs) != 1 || cfg.CurrentTextPolicies == nil || cfg.TitlePilotOperator != nil || cfg.AssetDB == nil) {
+		return nil, agent.ErrUnavailable
+	}
 	if cfg.OwnedResearchSelection && (!cfg.ContentOnly || !cfg.ContentImageConfigurationOnly || cfg.CurrentTextPolicies == nil || !governed.OwnedDecisionTemplates(cfg.AllowedOrganizationIDs, cfg.ResearchTextPolicies, cfg.SelectionTextPolicies, cfg.Limits.Tokens)) {
 		return nil, agent.ErrUnavailable
 	}
 	if cfg.ContentTitleOnly && cfg.ContentOnly {
 		return nil, agent.ErrUnavailable
 	}
-	if (cfg.ContentTitleOnly || cfg.ContentOnly) && (cfg.AssetDB != nil || len(cfg.ContentTextPolicies) == 0 || len(cfg.TextPolicies) != 0 || len(cfg.MaterialsTextPolicies) != 0 || !cfg.OwnedResearchSelection && (len(cfg.ResearchTextPolicies) != 0 || len(cfg.SelectionTextPolicies) != 0) || len(cfg.DiagnosisTextPolicies) != 0 || len(cfg.ImageAnalysisPolicies) != 0) {
+	if (cfg.ContentTitleOnly || cfg.ContentOnly) && (!cfg.OwnedTitleOptimization && (cfg.AssetDB != nil || len(cfg.TextPolicies) != 0) || len(cfg.ContentTextPolicies) == 0 || len(cfg.MaterialsTextPolicies) != 0 || !cfg.OwnedResearchSelection && (len(cfg.ResearchTextPolicies) != 0 || len(cfg.SelectionTextPolicies) != 0) || len(cfg.DiagnosisTextPolicies) != 0 || len(cfg.ImageAnalysisPolicies) != 0) {
 		return nil, agent.ErrUnavailable
 	}
 	allowedOrganizations := make(map[string]bool, len(cfg.AllowedOrganizationIDs))
@@ -406,7 +410,7 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 	principal := productAgentPrincipal{application: a, request: fresh}
 	deps := commercetool.InvocationDependencies{PrincipalResolver: principal, Authorizer: permissions, Recorder: a.store, Tracer: otel.Tracer("product-agent"), Now: time.Now, AuditTimeout: 2 * time.Second}
 	a.textAdmission = governed.NewBoundedAdmission()
-	if cfg.ContentTitleOnly || cfg.ContentOnly {
+	if cfg.contentRoutesOnly() {
 		a.content, err = buildContentProductApplication(ctx, a, reader, sources, repo, deps, contexts)
 		if err != nil {
 			return nil, err

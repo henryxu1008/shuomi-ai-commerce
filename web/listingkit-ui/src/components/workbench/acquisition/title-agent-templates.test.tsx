@@ -73,3 +73,16 @@ it("requires explicit choice when the default version is unavailable", async () 
   });
   expect(choose).toHaveBeenLastCalledWith(null);
 });
+
+it("distinguishes missing title model admission from disabled enterprise settings", async () => {
+  f.read.mockResolvedValueOnce({
+    canUse: false,
+    agent: { agentId: "product.title.agent", activation: "ENABLED" },
+    capabilities: [{ id: "text.generate", readiness: "NEEDS_CONFIGURATION" }],
+  });
+  const choose = vi.fn(), ready = vi.fn();
+  render(<TitleAgentTemplates scope={scope} onChoose={choose} onReady={ready} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/按业务选模型.*商品处理.*企业默认.*单独指定/);
+  expect(ready).toHaveBeenLastCalledWith(false);
+  expect(f.read).toHaveBeenCalledTimes(1);
+});

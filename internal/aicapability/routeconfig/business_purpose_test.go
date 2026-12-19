@@ -183,3 +183,75 @@ func TestModelPurposeMultimodalSurvivesFullCategorySave(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, defaults.Purposes, purpose)
 }
+
+type titleOnlyBindingFixture struct {
+	sharedCatalogFixture
+	withdrawn bool
+	version   string
+}
+
+func (*titleOnlyBindingFixture) ModelOperations(string) []ai.Operation {
+	return []ai.Operation{ai.OperationProductAgentDecision}
+}
+func (*titleOnlyBindingFixture) UsesTitleScope(org string) bool { return org == "org-a" }
+func (*titleOnlyBindingFixture) ExplicitTitleOptions(string) []ModelOption {
+	return []ModelOption{{Category: ModelCategoryText, Reference: ModelBindingReference{ID: "dedicated-title", Version: "v1"}}}
+}
+func (c *titleOnlyBindingFixture) QualifyTitle(ctx context.Context, org string, ref ModelBindingReference, explicit bool) (ModelQualification, error) {
+	if ref != sharedChoiceFixture().Text && (!explicit || c.withdrawn || ref != c.ExplicitTitleOptions(org)[0].Reference) {
+		return ModelQualification{}, ErrNeedsConfiguration
+	}
+	q, err := new(sharedCatalogFixture).QualifyModel(ctx, org, ModelCategoryText, ref)
+	q.ProfileVersion += c.version
+	q.TextProfiles = map[string]ai.ModelProfile{string(ai.OperationProductAgentDecision): *q.Text}
+	return q, err
+}
+func TestExplicitTitleIndependentModel(t *testing.T) {
+	const org = "org-a"
+	p := string(ai.OperationProductAgentDecision)
+	choice := sharedChoiceFixture()
+	repo := &sharedRepositoryFixture{current: Revision{ID: "revision-1", SchemaVersion: 1, Scope: Scope{OrganizationID: org, Capability: SharedModelCapability}, Payload: Payload{SharedModels: &choice}}}
+	cat := &titleOnlyBindingFixture{}
+	s := &SharedModelService{Repository: repo, Catalog: cat}
+	view, err := s.ModelPurposes(t.Context(), org, p)
+	require.NoError(t, err)
+	require.NotNil(t, view.Rows[0].Default)
+	require.True(t, view.Rows[0].Default.Ready)
+	require.Equal(t, view.Rows[0].Default, view.Rows[0].Current)
+	require.Len(t, view.Options, 2)
+	base, before, err := s.ReadModelPurpose(t.Context(), org, ai.OperationProductAgentDecision, "")
+	require.NoError(t, err)
+	require.Equal(t, choice.Text, base.Reference)
+	var opt ModelOption
+	for _, item := range view.Options {
+		if item.Reference.ID == "dedicated-title" {
+			opt = item
+		}
+	}
+	require.NotEmpty(t, opt.Quote)
+	cat.version = "-changed"
+	_, err = s.ChooseModelPurpose(t.Context(), org, "actor", "stale-title", ModelPurposeInput{Purpose: p, Reference: &opt.Reference, Quote: opt.Quote, ExpectedRevision: view.Revision}, func(context.Context) error { return nil })
+	require.ErrorIs(t, err, ErrConflict)
+	cat.version = ""
+	_, err = s.ChooseModelPurpose(t.Context(), org, "actor", "pick-title", ModelPurposeInput{Purpose: p, Reference: &opt.Reference, Quote: opt.Quote, ExpectedRevision: view.Revision}, func(context.Context) error { return nil })
+	require.NoError(t, err)
+	result, _, err := s.ReadModelPurpose(t.Context(), org, ai.OperationProductAgentDecision, "")
+	require.NoError(t, err)
+	require.True(t, result.Ready)
+	require.Equal(t, opt.Reference, result.Reference)
+	require.Equal(t, choice.Text, repo.current.Payload.SharedModels.Text)
+	cat.withdrawn = true
+	_, _, err = s.ReadModelPurpose(t.Context(), org, ai.OperationProductAgentDecision, "")
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+	view, err = s.ModelPurposes(t.Context(), org, p)
+	require.NoError(t, err)
+	require.True(t, view.Rows[0].Specified)
+	require.False(t, view.Rows[0].Current.Ready)
+	require.True(t, view.Rows[0].Default.Ready)
+	_, err = s.ChooseModelPurpose(t.Context(), org, "actor", "reset-title", ModelPurposeInput{Purpose: p, Clear: true, ExpectedRevision: view.Revision}, func(context.Context) error { return nil })
+	require.NoError(t, err)
+	restored, after, err := s.ReadModelPurpose(t.Context(), org, ai.OperationProductAgentDecision, "")
+	require.NoError(t, err)
+	require.Equal(t, base, restored)
+	require.Equal(t, before, after)
+}

@@ -367,6 +367,7 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	if c.AIWorkbench != nil {
 		for i := range defs {
 			scope := defs[i].Scope
+			defs[i].OptionalTitle = c.ProductAgent != nil && c.ProductAgent.OwnedTitleOptimization && scope.Capability == string(aicapability.OperationProductAgentDecision)
 			defs[i].OptionalProjectPlan = scope.Capability == string(aicapability.OperationAIWorkbenchProjectPlan) &&
 				slices.Contains(c.AIWorkbench.OptionalProjectPlanOrganizations, scope.OrganizationID)
 			defs[i].RequireProjectPlanEstimate = defs[i].OptionalProjectPlan &&

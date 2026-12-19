@@ -177,6 +177,11 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
+	if input.Operation == aicapability.OperationProductAgentDecision && policy.Profile.UsesSharedMiniPolicy() &&
+		(r.current == nil || !policy.Profile.IsSharedProductTitle() ||
+			policy.Profile.BillingMode == aicapability.ModelUsageOnly && policy.CredentialOwner != "") {
+		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+	}
 	if platformMiniUSD(policy.Profile) && (policy.CredentialOwner != credential.PlatformOwner || r.current == nil || !ValidRouteProfile(policy.Profile, input.Operation)) {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
@@ -319,6 +324,16 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		policy.Profile.AdapterKind != aicapability.GRSaiProductVisionAdapter && endpointDigest(m.BaseURL) != policy.AdmittedEndpointIdentityDigest {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
+	if input.Operation == aicapability.OperationProductAgentDecision && policy.Profile.UsesSharedMiniPolicy() && policy.Profile.BillingMode == aicapability.ModelUsageOnly {
+		template := credential.OfficialMiniTemplate
+		if policy.Profile.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
+			template = credential.CompatibleMiniTemplate
+		}
+		binding := credential.Registration{OrganizationID: owner, ConnectionID: policy.Profile.ConnectionID, Template: template}
+		if owner == credential.PlatformOwner || !binding.Matches(m) {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+	}
 	endpoint := m.BaseURL
 	if platformPreset {
 		desc, ok := providerpreset.PlatformTextProfile(m.Channel)
@@ -448,6 +463,9 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if p.UsesSharedMiniPolicy() && (operation == aicapability.OperationProductAgentDecision || p.HasProductTitleVersion()) {
+		return operation == aicapability.OperationProductAgentDecision && p.SharedProductTitleShape()
+	}
 	if p.PlatformTextPolicy() {
 		if p.ValidateShape() != nil || !credential.IsRegisteredConnection(p.ConnectionID) || p.MaximumCompletionTokens > 4096 ||
 			!p.PlatformOpenAIShape() && !p.PlatformBailianShape() && !p.PlatformPresetShape() ||
@@ -460,6 +478,8 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 				p.PromptVersion == aicapability.PlainReplyPrompt && p.OutputSchemaVersion == aicapability.PlainReplyOutput
 		case aicapability.OperationProductContentDecision:
 			return p.PromptVersion == agentconfig.ContentPromptVersion && p.OutputSchemaVersion == agentconfig.ContentActionVersion
+		case aicapability.OperationProductAgentDecision:
+			return p.SharedProductTitleShape()
 		default:
 			return false
 		}
@@ -613,6 +633,9 @@ func platformMiniUSD(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if operation == aicapability.OperationProductAgentDecision && p.UsesSharedMiniPolicy() {
+		return p.IsSharedProductTitle()
+	}
 	if p.PlatformTextPolicy() {
 		return p.PlatformEnterpriseText() && ValidRouteShape(p, operation)
 	}

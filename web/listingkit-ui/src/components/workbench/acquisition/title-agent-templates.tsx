@@ -54,8 +54,17 @@ export function TitleAgentTemplates({
         );
         if (controller.signal.aborted || generation.current !== token) return;
         if (entry.agent.agentId !== agentId || !entry.canUse) {
+          const titleNeedsModel =
+            agentId === "product.title.agent" &&
+            entry.agent.agentId === agentId &&
+            entry.agent.activation === "ENABLED" &&
+            entry.capabilities.some(
+              (cap) => cap.id === "text.generate" && cap.readiness === "NEEDS_CONFIGURATION",
+            );
           setFailure(
-            "当前企业智能体未启用，或当前身份、文本能力不满足执行条件。",
+            titleNeedsModel
+              ? "标题优化暂时没有可用模型。请在「按业务选模型」查看「商品处理」的企业默认模型，或单独指定可用型号。"
+              : "当前企业智能体未启用，或当前身份、文本能力不满足执行条件。",
           );
           return;
         }

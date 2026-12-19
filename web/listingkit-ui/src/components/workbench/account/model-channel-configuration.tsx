@@ -87,7 +87,10 @@ const explanation:Record<string,string>={
  CHANNEL_DISABLED:"当前渠道已停用，请切换。",
  MODEL_BINDING_DISABLED:"当前型号已停用，请切换。",
  MODEL_EVIDENCE_MISSING:"该型号的调用和用量还未核实，请联系平台管理员。",
- OPEN_CONSUMER_MISSING:"此渠道暂不能覆盖企业已启用的文本用途。",
+ OPEN_CONSUMER_MISSING:"此渠道暂不支持该用途，请选择其他可用型号。",
+ COST_BOUND_MISSING:"此型号无法在当前费用上限内使用，请选择其他可用型号。",
+ POINT_BUDGET_MISSING:"此型号缺少适用的点数额度，请联系平台管理员。",
+ POINT_BUDGET_EXCEEDED:"此型号超出当前点数上限，请选择其他可用型号。",
  OFFICIAL_PRICE_MISSING:"缺少适用参考价，请联系维护人员。",
  PRICE_OR_FX_NOT_APPLICABLE:"适用参考价或汇率暂不可用。",
 };
@@ -801,7 +804,7 @@ const purposeHelp:Record<string,string>={
  aiworkbench_chat_intent:"理解对话意图，判断下一步要做什么",
  aiworkbench_store_route:"识别本次操作涉及的店铺",
  aiworkbench_project_plan:"根据项目目标安排任务与步骤",
- product_agent_decision:"判断商品处理需求并规划下一步",
+ product_agent_decision:"用于商品标题优化，生成后由你审核",
  aiworkbench_skill_authoring:"把操作要求整理成可复用的技能",
  aiworkbench_chat_image_question:"结合对话内容理解上传的图片",
  "product.content.decision":"根据商品资料判断要生成的内容",
@@ -965,7 +968,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
     {options.isError||query.isError||stale?<p role="alert">配置或报价可能已变化，请重新读取并选择。</p>:!offer||!row?<p role="status">正在读取可选模型…</p>:<>
      {dedicated&&<p className={purposeStyles.preview} aria-live="polite">
       {(choice===null||choice===undefined&&!row.specified)?
-        row.default?.ready?"企业默认模型变更时，此用途会一起切换。":"跟随后，此用途需等企业默认模型配置完成才能使用。":
+        row.default?.ready?"企业默认模型变更时，此用途会一起切换。" :"当前默认模型暂不能用于这项业务。可以单独指定可用型号。":
         sameModel(choice??row.current,row.default)?"与企业默认相同，指定后不会随企业设置切换。":"单独指定后，此用途不会随企业默认模型切换。"}
      </p>}
      <fieldset className={styles.form}>
@@ -975,7 +978,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
         onChange={()=>setChoice(null)}/>
        <span>跟随企业设置{dedicated&&!row.specified&&<em className={purposeStyles.badge}>当前方式</em>}{row.default?<ChoiceDetails option={row.default}/>:<span className="block">尚未设置默认模型</span>}
         {plainChat&&row.purpose===chatPlan&&row.default?.ready&&<small>{row.default.plainChatReady?"支持普通聊天和任务规划":"仅任务规划可用"}</small>}
-        {!row.default?.ready&&<small>跟随后，此用途需先配置可用的企业默认模型。</small>}</span>
+        {!row.default?.ready&&<small>{explanation[row.default?.reason??""]??"跟随后，此用途需先配置可用的企业默认模型。"}</small>}</span>
       </label>
       <h3>单独指定模型</h3>
       {!row.current?.ready&&row.specified&&<p>原指定模型已失效。请重新选择，或恢复跟随企业设置。</p>}

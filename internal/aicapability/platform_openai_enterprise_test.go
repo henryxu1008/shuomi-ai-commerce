@@ -41,6 +41,27 @@ func TestPlatformOpenAIEnterpriseBudgets(t *testing.T) {
 	i.AgentRunID = "run"
 	_, e = QuoteText(i)
 	require.Error(t, e)
+	i.Operation = OperationProductAgentDecision
+	i.Profile.PromptVersion, i.Profile.OutputSchemaVersion = "product-title-agent-v1", "product-title-action-v1"
+	q, e := QuoteText(i)
+	require.NoError(t, e)
+	require.True(t, p.PlatformTextLimits.Covers(q.MaximumCostMicros, q.EffectiveBudget.MaximumMicropoints))
+	for _, change := range []func(*TextInputIdentity){
+		func(v *TextInputIdentity) { v.AgentRunID = "" },
+		func(v *TextInputIdentity) { v.BusinessTaskID = "direct" },
+		func(v *TextInputIdentity) { v.Profile.PromptVersion = "product-content-agent-v1" },
+		func(v *TextInputIdentity) { v.Profile.OutputSchemaVersion = "product-content-action-v1" },
+		func(v *TextInputIdentity) { v.Profile.ClientName = "um-" + v.Profile.ConnectionID },
+		func(v *TextInputIdentity) { v.ModelPurpose = ContentTitle },
+		func(v *TextInputIdentity) { v.Operation = OperationProductContentDecision },
+		func(v *TextInputIdentity) { v.Profile.PlatformTextLimits.MaximumCostMicros = 1 },
+		func(v *TextInputIdentity) { v.Profile.PlatformTextLimits.MaximumMicropoints = 1 },
+	} {
+		test := i
+		change(&test)
+		_, e = QuoteText(test)
+		require.Error(t, e)
+	}
 	bad := p
 	bad.OfficialTariff.WireModel = p.ModelID
 	bad.OfficialTariff.Model = "gpt-5.4-mini"

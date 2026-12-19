@@ -1203,6 +1203,32 @@ it("filters and searches the dedicated purpose workspace without changing config
  client.clear();
 });
 
+it("shows the title purpose's own eligibility without changing the unrelated content selection",async()=>{
+ const client=prepare(),user=userEvent.setup(),purpose="product_agent_decision";
+ const current={...a,ready:false,reason:"COST_BOUND_MISSING"};
+ const row={purpose,category:"text",current,default:current,specified:false};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  expect(init.method??"GET").toBe("GET");
+  const selecting=url.includes("/options/");
+  return Response.json({organizationId:scope.organizationId,view:{revision:"r1",
+   rows:selecting?[row]:[row,{purpose:"product.content.title",category:"text",current:b,default:b,specified:false}],
+   options:selecting?[b]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const button=await screen.findByRole("button",{name:"设置商品处理"});
+ expect(button).toHaveTextContent(/跟随/);
+ expect(screen.getByText(/无法在当前费用上限内使用/)).toBeVisible();
+ expect(screen.getByRole("button",{name:"设置生成商品标题"})).toBeVisible();
+ await user.click(button);
+ const dialog=within(screen.getByRole("dialog",{name:"商品处理 · 选择模型"}));
+ expect(await dialog.findByRole("radio",{name:/跟随企业设置/})).toBeChecked();
+ expect(dialog.getByText(/无法在当前费用上限内使用/)).toBeVisible();
+ expect(dialog.getByRole("radio",{name:/渠道乙/})).toBeEnabled();
+ expect(dialog.getByRole("button",{name:"确认选择"})).toBeDisabled();
+ client.clear();
+});
+
 it("previews a restore, avoids re-saving the same pin, and distinguishes pinning the default",async()=>{
  const client=prepare(),user=userEvent.setup(),purpose="product.content.title";
  const row={purpose,category:"text",current:a,default:b,specified:true};

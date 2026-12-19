@@ -84,7 +84,8 @@ func validBoundTextConfig(c GuardConfig) bool {
 		return false
 	}
 	if c.plainMessages == nil {
-		return (c.operation == ai.OperationAIWorkbenchChatPlan || c.operation == ai.OperationProductContentDecision) && c.responsesInput != nil && c.responsesInput.Prompt != "" && strings.HasSuffix(c.responsesInput.System, ai.PlatformTextJSONInstruction)
+		return (c.operation == ai.OperationAIWorkbenchChatPlan || c.operation == ai.OperationProductContentDecision || c.operation == ai.OperationProductAgentDecision) &&
+			c.responsesInput != nil && c.responsesInput.Prompt != "" && strings.HasSuffix(c.responsesInput.System, ai.PlatformTextJSONInstruction)
 	}
 	if c.responsesInput != nil || c.operation != ai.OperationAIWorkbenchChatPlan || len(c.plainMessages) < 2 || len(c.plainMessages) > 2*ai.PlainReplyHistoryLimit+2 || len(c.plainMessages)%2 != 0 {
 		return false
