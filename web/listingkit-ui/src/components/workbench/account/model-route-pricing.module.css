@@ -362,3 +362,19 @@
 @media(max-width:760px) { .prototypePlatformGrid { grid-template-columns:minmax(0,1fr); } }
 
 .providerDetail { display:grid; min-width:0; gap:14px; padding:18px; border:1px solid var(--border); border-radius:14px; background:var(--card); }
+
+/* Keep the platform model's primary actions aligned with their lifecycle row. */
+.prototypePlatformDetail > section {grid-template-columns:minmax(0,1fr) auto;gap:5px 12px}
+.prototypePlatformDetail > section :is(h3,p) {grid-column:1}
+.prototypePlatformDetail > section > button,.platformUsageDetails {grid-column:2;grid-row:1 / span 2;justify-self:end;align-self:center}
+.platformUsageDetails[open] {grid-column:1 / -1;grid-row:auto;justify-self:stretch}
+.platformUsageDetails summary,.platformModelMore summary {cursor:pointer;font-size:14px;font-weight:600}
+.platformUsageDetails:not([open]) summary {padding:8px 12px;border:1px solid var(--border);border-radius:var(--control-radius)}
+.platformUsageDetails[open] summary {margin-bottom:10px}
+.platformModelMore {border-top:1px solid var(--border);padding:12px 18px;color:var(--muted-foreground)}
+.platformModelMore > div {margin-top:10px}
+@media(max-width:760px){
+ .prototypePlatformDetail > section {grid-template-columns:minmax(0,1fr)}
+ .prototypePlatformDetail > section > button,.platformUsageDetails {grid-column:1;grid-row:auto;justify-self:start}
+ .platformUsageDetails[open] {justify-self:stretch}
+}

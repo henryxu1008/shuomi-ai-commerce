@@ -304,9 +304,10 @@ it.each([true,false])("preserves both original business approvals on the platfor
  const view=render(page());
  const opened=()=>within(screen.getByRole("region",{name:"业务用途授权"}));
  expect(fetch.mock.calls.filter(([url])=>url===store||url===title)).toHaveLength(0);
- expect(opened().queryByRole("heading",{name:"聊天中识别店铺"})).not.toBeInTheDocument();
- if(canPublish)await userEvent.click(opened().getByRole("button",{name:"管理授权"}));
- else{view.rerender(page(true));expect(opened().getByRole("heading",{name:"业务用途授权"})).toHaveFocus()}
+ expect(screen.queryByRole("region",{name:"业务用途授权"})).not.toBeInTheDocument();
+ expect(screen.getByRole("link",{name:/查看店铺识别与采集商品标题授权/})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=chat-features");
+ view.rerender(page(true));
+ expect(opened().getByRole("heading",{name:"业务用途授权"})).toHaveFocus();
  expect(await opened().findByText("尚未允许识别店铺。")).toBeVisible();
  expect(await opened().findByText("尚未开放生成英文标题。")).toBeVisible();
  expect(fetch.mock.calls.filter(([url])=>url===store||url===title).map(([url])=>url).sort()).toEqual([store,title].sort());
@@ -514,14 +515,14 @@ it("navigates between independent platform model areas only with platform access
  clients.push(client);
  const page=(section:"images"|"multimodal"|"overview"="images")=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection={section}/></QueryClientProvider>;
  const view=render(page());
- expect(await screen.findByRole("heading",{level:1,name:"生图与图片编辑"})).toBeVisible();
- expect(await screen.findByRole("link",{name:"前往提供方管理账号"})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=providers");
+ expect(await screen.findByRole("heading",{level:1,name:"图片服务配置"})).toBeVisible();
+ expect(await screen.findByRole("link",{name:"前往提供方管理账号"})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=providers&serviceType=generation");
  expect(screen.queryByLabelText("服务密钥")).not.toBeInTheDocument();
  expect(screen.queryByRole("region",{name:"模型参考价"})).not.toBeInTheDocument();
  expect(screen.queryByLabelText("图片模型用途")).not.toBeInTheDocument();
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/platform-product-image-planning-default"))).toBe(false);
  view.rerender(page("multimodal"));
- expect(await screen.findByRole("heading",{name:"多模态理解"})).toBeVisible();
+ expect(await screen.findByRole("heading",{level:1,name:"看图配置"})).toBeVisible();
  expect(await screen.findByRole("button",{name:"设置多图判断模型"})).toBeDisabled();
  expect(screen.queryByRole("button",{name:"设置生图模型"})).not.toBeInTheDocument();
  view.rerender(page("overview"));
