@@ -2,13 +2,36 @@ package einomodel
 
 import (
 	"context"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"net"
 	"net/http"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestPresetAddressChangeIsUnsentButOtherFailuresAreUnknown(t *testing.T) {
+	const id = "anthropic-official-messages-v1"
+	p, _ := providerpreset.PlatformTextProfile(id)
+	w, ok := NewPresetTextTestWire(id, p.BaseURL(), "future-model", 64)
+	require.True(t, ok)
+	attempts := 0
+	answer := netip.MustParseAddr("8.8.8.8")
+	client := presetHTTPS{platformPresetTransport(map[string]string{"api.anthropic.com": "198.18.7.1"}, func(context.Context, string, string) ([]netip.Addr, error) { return []netip.Addr{answer}, nil }, func(context.Context, string, string) (net.Conn, error) { attempts++; return nil, net.ErrClosed })}
+	call := func(id string) OpenAITextProbeObservation {
+		return SendPlatformTest(t.Context(), w, ai.TextTestInvocationID(id), "synthetic", time.Now().Add(time.Minute), func(context.Context) bool { return true }, client)
+	}
+	require.False(t, call("first").Sent)
+	require.Zero(t, attempts)
+	answer = netip.MustParseAddr("198.18.7.1")
+	out := call("second")
+	require.True(t, out.Sent)
+	require.Equal(t, "probe_unknown", out.Status)
+	require.Equal(t, 1, attempts)
+}
 
 func TestPlatformPresetPinsAreExactAndScoped(t *testing.T) {
 	const host, ip = "api.anthropic.com", "198.18.7.1"

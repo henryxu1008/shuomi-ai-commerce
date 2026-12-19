@@ -31,7 +31,7 @@ func presetReply(protocol, text string) *http.Response {
 
 func TestPresetTextTestWire(t *testing.T) {
 	for _, template := range providerpreset.Templates() {
-		if template == "openrouter-chat-v1" {
+		if template == "siliconflow-cn-chat-v1" || template == "openrouter-chat-v1" {
 			continue
 		}
 		t.Run(template, func(t *testing.T) {
@@ -131,10 +131,15 @@ func presetFixture(t *testing.T, template string) (*OrganizationRouteResolver, *
 }
 
 func TestPresetRejectsUnpinnedSupplierAndExtraSecrets(t *testing.T) {
-	resolver, live, _ := presetFixture(t, providerpreset.PlatformGRSaiTextSetup)
-	require.False(t, ValidRouteProfile(live.policy.Profile, ai.OperationAIWorkbenchChatPlan))
-	_, err := resolver.Resolve(t.Context(), ai.TextInputIdentity{OrganizationID: "tenant", Operation: ai.OperationAIWorkbenchChatPlan})
-	require.Error(t, err)
+	for _, id := range []string{providerpreset.PlatformGRSaiTextSetup, "siliconflow-cn-chat-v1"} {
+		p, _ := providerpreset.PlatformTextProfile(id)
+		_, admitted := NewPresetTextTestWire(id, p.BaseURL(), "vendor/model", 64)
+		require.False(t, admitted)
+		resolver, live, _ := presetFixture(t, id)
+		require.False(t, ValidRouteProfile(live.policy.Profile, ai.OperationAIWorkbenchChatPlan))
+		_, err := resolver.Resolve(t.Context(), ai.TextInputIdentity{OrganizationID: "tenant", Operation: ai.OperationAIWorkbenchChatPlan})
+		require.Error(t, err)
+	}
 	p, _ := providerpreset.PlatformTextService("deepseek")
 	req, err := http.NewRequest(http.MethodPost, presetEndpoint(p, "future-model"), nil)
 	require.NoError(t, err)
@@ -160,7 +165,7 @@ func TestPresetRouterBoundSupplier(t *testing.T) {
 		out := SendPlatformTest(t.Context(), w, ai.TextTestInvocationID("router"), "synthetic", time.Now().Add(time.Minute), func(context.Context) bool { return true }, openAIProbeTransport(func(req *http.Request) (*http.Response, error) {
 			var wire struct{ Provider json.RawMessage }
 			require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
-			require.JSONEq(t, "{\"order\":[\"openai\"],\"only\":[\"openai\"],\"allow_fallbacks\":false}", string(wire.Provider))
+			require.JSONEq(t, "{\"order\":[\"openai\"],\"only\":[\"openai\"],\"allow_fallbacks\":false,\"require_parameters\":true}", string(wire.Provider))
 			resp := presetReply(p.Protocol, "{\"reply\":\"OK\"}")
 			raw, _ := io.ReadAll(resp.Body)
 			reply := strings.Replace(string(raw), "future-model", model, 1)
@@ -214,7 +219,7 @@ func TestPresetGuardRejectsAmbiguousUsageAndChangedRequests(t *testing.T) {
 }
 
 func TestPresetTextPlanChatAndContent(t *testing.T) {
-	for _, template := range []string{"deepseek-official-chat-v1", "anthropic-official-messages-v1", "google-gemini-content-v1", "siliconflow-cn-chat-v1", "openrouter-chat-v1"} {
+	for _, template := range []string{"deepseek-official-chat-v1", "anthropic-official-messages-v1", "google-gemini-content-v1", "minimax-cn-chat-v1", "openrouter-chat-v1"} {
 		for _, mode := range []string{"plan", "content", "chat", "wrong-model", "missing", "wrong-reply", "revoked", "cap"} {
 			t.Run(template+"/"+mode, func(t *testing.T) {
 				resolver, live, reader := presetFixture(t, template)

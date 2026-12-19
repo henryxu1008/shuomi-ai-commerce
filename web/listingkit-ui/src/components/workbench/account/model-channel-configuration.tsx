@@ -37,7 +37,7 @@ import {providerResult,openAIQueryModel,isPresetRegistrationTemplate,isPlatformT
 import {formatCurrencyMicros,modelChannelLabel,routeCurrent,presetTextProtocol,publishedModelManufacturers,type ModelOption,type PriceInput} from "@/lib/contracts/model-route-pricing";
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
-import {DraftRegistration,ProviderTools,fixedProviderModel,grsaiTextNotice,type RegistrationOutcome} from "./provider-models";
+import {DraftRegistration,ProviderTools,fixedProviderModel,textRegistrationOnlyNotice,type RegistrationOutcome} from "./provider-models";
 import {PlatformTextDirectoryPicker} from "./provider-directory";
 import {AddProvider,ProviderMark,ProviderSteps,presetProviderName} from "./common-model-providers";
 import type {ProviderWorkspaceRoute} from "./provider-workspace-route";
@@ -1418,7 +1418,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   if(!available)return;
   const c=channel.connection;
   if(!c.enabled||!c.keyPresent)return "请先启用账号并保存密钥。";
-  if(c.registration?.template==="platform-grsai-text-setup-v1")return "GRSai 文本型号暂不能新增企业授权。";
+  if(textRegistrationOnlyNotice(c.registration?.template))return "此渠道仅可登记型号，暂不能新增企业授权。";
   if(isTextPreset(channel)&&!channel.textProvider)return "当前账号暂不支持测试和新增开放，可撤回已开放的企业。";
   const origin=selectedModelOrigin(channel,name);
   if(!origin)return "账号或型号已变化，请核对登记。";
@@ -1613,9 +1613,9 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   const fixed=template==="openai-mini-v1"&&name===openAIQueryModel;
   if(!textTests&&!fixed)return null;
   const unavailable=!list.data?.canWrite||!member?"当前账号没有测试权限。":!connection.enabled?"渠道已停用，请先启用。":
-   !connection.keyPresent?"请先保存密钥。":template==="platform-grsai-text-setup-v1"?grsaiTextNotice:
-   textPreset&&!row.textProvider?"此账号暂未开放文字测试。":
-   !textTests&&!hasPrice?"请先关联该型号的参考价。":list.isError?"未能读取账号，请刷新页面。":undefined;
+   !connection.keyPresent?"请先保存密钥。":textRegistrationOnlyNotice(template)??
+   (textPreset&&!row.textProvider?"此账号暂未开放文字测试。":
+   !textTests&&!hasPrice?"请先关联该型号的参考价。":list.isError?"未能读取账号，请刷新页面。":undefined);
   const props={scope,member,connectionId:id,revision:connection.revision,disabled:!!(blocked||disabled||list.isFetching||inlinePriceEditor),unavailable};
   const legacy=fixed&&<PlatformFixedMiniTest key={JSON.stringify([scope,member,id,connection.revision,connection.registration.revision,row.revision,unavailable])}
    {...props} historyOnly={textTests}/>;
@@ -1623,7 +1623,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   const origin=selectedModelOrigin(row,name);
   const miniLimit=name.toLowerCase()==="gpt-5.4-mini"||name.toLowerCase().startsWith("gpt-5.4-mini-");
   const structuredOpenAI=row.registeredText?.enterpriseOrganizations!==undefined&&isAdditionalTextModel(row,name);
-  const terms=textPreset&&row.textProvider?"自动查价后生成一次，平台最多支付 "+(row.textProvider.currency==="CNY"?"¥":"US$")+formatCurrencyMicros(row.textProvider.maxCostMicros)+"。":
+  const terms=textPreset&&row.textProvider?"请返回 JSON 对象，reply 为 OK。自动查价后生成一次，平台最多支付 "+(row.textProvider.currency==="CNY"?"¥":"US$")+formatCurrencyMicros(row.textProvider.maxCostMicros)+"。":
    enterpriseBailian?"请返回 JSON 对象，reply 为 OK。自动查价后生成一次，平台最多支付 ¥0.07。":
    template==="bailian-responses-v1"||template==="platform-bailian-text-setup-v1"?"请只回复 OK。自动查价后生成一次，平台最多支付 ¥0.07。":
    template==="openai-mini-v1"||template==="openai-responses-v1"?(structuredOpenAI?"请返回 JSON 对象，reply 为 OK。":"请只回复 OK。")+
@@ -1971,8 +1971,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     registered={directoryEnrollment} disabled={blocked}/>
    {setup&&!providerRoute&&<div className={styles.editorRecord}><strong>服务地址</strong><p>{connection.baseUrl}</p></div>}
    {preset?<section aria-label="模型状态">
-    <p>{textPreset&&presetTemplate==="platform-grsai-text-setup-v1"?grsaiTextNotice:
-     enterpriseBailian||textPreset?"在文本型号中测试已登记的型号，测试通过并自动关联参考价后可设置开放企业。":
+    <p>{enterpriseBailian||textPreset?textRegistrationOnlyNotice(presetTemplate)??"在文本型号中测试已登记的型号，测试通过并自动关联参考价后可设置开放企业。":
      setup?"此渠道只保存密钥，不能添加、测试或使用模型。":"模型尚未核验，暂不能选用或向企业开放。"}</p>
    </section>:responsesText?<section aria-label="文本型号">
     {textModels.length===0&&<p>尚未添加文本型号。</p>}

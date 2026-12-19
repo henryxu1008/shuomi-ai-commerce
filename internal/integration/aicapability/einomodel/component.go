@@ -458,7 +458,7 @@ func NewSingleSendHTTPTransport() *http.Transport {
 	return transport
 }
 
-func (g *GuardedClient) rejectedGRSaiBeforeDial() bool {
+func (g *GuardedClient) rejectedBeforeDial() bool {
 	return g != nil && g.addressBlocked.Load()
 }
 
@@ -581,7 +581,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	response, err := g.base.RoundTrip(req)
 	if err != nil {
 		diagnostic.emit(req.Context(), "transport", diagnosticErrorCategory(err))
-		if g.cfg.Adapter == AdapterGRSaiGenerateContent && errors.Is(err, errRegisteredAddressBlocked) {
+		if (g.cfg.Adapter == AdapterGRSaiGenerateContent || g.cfg.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy) && errors.Is(err, errRegisteredAddressBlocked) {
 			g.addressBlocked.Store(true)
 			return nil, ErrNotDispatched
 		}

@@ -701,7 +701,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		// invocation. Do not persist a synthetic terminal for it.
 		return TextOutput{}, errors.Join(ErrNotDispatched, sharedError, admissionErr)
 	}
-	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedGRSaiBeforeDial() {
+	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedBeforeDial() {
 		diagnostic.emit(ctx, "handoff", "not_dispatched")
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()

@@ -20,6 +20,29 @@ const miniPriceSample = `## 语言模型
 | **Future-X5** | 2.00 | 8.00 | 0.30 |
 `
 
+func TestChangedModelListRetiresOfferBeforeRevalidation(t *testing.T) {
+	now := time.Now().UTC()
+	sheet := "## 模型推理\n\n### 文本模型\n\n" + zhiColumns + "\n| - | - | - | - | - | - |\n| GLM-5 | 128K | 1.2 | 3 | 免费 | 0.2 |\n"
+	methods := "````yaml /openapi/openapi.json post /paas/v4/chat/completions\ncomponents:\n  schemas:\n    ChatCompletionLanguageRequest:\n      properties:\n        model:\n          type: string\n          enum: [glm-5]\n````\n"
+	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == publicIDSource("zhipu") {
+			return publicReply(methods), nil
+		}
+		require.Equal(t, providerpreset.OfficialTextPriceURL("zhipu"), r.URL.String())
+		return publicReply(sheet), nil
+	}))
+	c.now = func() time.Time { return now }
+	allow := func(context.Context) bool { return true }
+	_, why := c.Resolve(t.Context(), "zhipu", "glm-5", allow)
+	require.Empty(t, why)
+	now = now.Add(41 * time.Second)
+	methods = "invalid"
+	_, why = c.Resolve(t.Context(), "zhipu", "glm-5", allow)
+	require.Equal(t, "price-missing", why)
+	_, ok := c.Current("zhipu", "glm-5", now)
+	require.False(t, ok)
+}
+
 func TestPublicCatalogPreviewBoundToSource(t *testing.T) {
 	calls := 0
 	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {

@@ -199,7 +199,11 @@ func (s *PlatformChannels) textTestTarget(ctx context.Context, conn, model strin
 		}
 		for _, draft := range drafts.Models {
 			if draft.Model == model {
-				if draft.CredentialRevision != meta.Revision {
+				// The stored model version survives a key rotation. Only the
+				// unified test may pair it with a newer approved credential.
+				// Offers, claims and enterprise pricing still bind that revision.
+				if draft.CredentialRevision != meta.Revision && (draft.CredentialRevision > meta.Revision ||
+					s.TextTests == nil || !s.TextTests.cfg.unifiedAccount(meta, s.Catalog.now())) {
 					return t, d.ErrConflict
 				}
 				t.version = draft.Version

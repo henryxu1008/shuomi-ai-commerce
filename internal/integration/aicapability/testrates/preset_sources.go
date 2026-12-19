@@ -205,6 +205,18 @@ func (b *book) reset(digest [32]byte) {
 	}
 }
 
+// A changed companion document invalidates outstanding quotes even when
+// the replacement cannot produce a price. Endpoint documents are model-specific.
+func (b *book) observeDetail(model string, digest [32]byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, old := range b.rows {
+		if (model == "" || model == id) && old.Detail != digest {
+			delete(b.rows, id)
+		}
+	}
+}
+
 // Callers hold fetching. The public cache is separate from verified quotes.
 // Only a completed endpoint check can populate Current for OpenRouter.
 func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allow func(context.Context) bool) (map[string]Observation, string) {
@@ -229,8 +241,9 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 		if why != "" {
 			return nil, why
 		}
-		s.bindPublicIDs(provider, raw)
 		detail = sha256.Sum256(raw)
+		b.observeDetail("", detail)
+		s.bindPublicIDs(provider, raw)
 	}
 	if n := len(s.rows) + len(s.candidates); n == 0 || n > 2048 {
 		return nil, "price-missing"
@@ -278,6 +291,9 @@ func (c *Catalog) resolvePreset(ctx context.Context, b *book, provider, model st
 	if !ok {
 		return Observation{}, "price-missing"
 	}
+	if provider == "siliconflow" || provider == "grsai" {
+		return Observation{}, "unsupported-protocol"
+	}
 	if provider == "openrouter" {
 		if !routerSlug.MatchString(model) {
 			return Observation{}, "price-missing"
@@ -286,10 +302,11 @@ func (c *Catalog) resolvePreset(ctx context.Context, b *book, provider, model st
 		if why != "" {
 			return Observation{}, why
 		}
+		r.Detail = sha256.Sum256(raw)
+		b.observeDetail(model, r.Detail)
 		if !routerMatches(&r, raw) {
 			return Observation{}, "price-missing"
 		}
-		r.Detail = sha256.Sum256(raw)
 	}
 	if ctx.Err() != nil || !allow(ctx) {
 		return Observation{}, "account-changed"

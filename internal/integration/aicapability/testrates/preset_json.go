@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -209,6 +210,7 @@ func routerMatches(o *Observation, doc []byte) bool {
 				Tier          json.RawMessage `json:"service_tier"`
 				Status        *int            `json:"status"`
 				ContextLength int64           `json:"context_length"`
+				Parameters    []string        `json:"supported_parameters"`
 				MaxPrompt     *int64          `json:"max_prompt_tokens"`
 				Pricing       routerPricing   `json:"pricing"`
 			} `json:"endpoints"`
@@ -223,7 +225,7 @@ func routerMatches(o *Observation, doc []byte) bool {
 		if ep.Tag != author && !strings.HasPrefix(ep.Tag, author+"/") {
 			continue
 		}
-		if matched || ep.Tag != author || !strings.EqualFold(ep.Provider, author) || ep.Model != o.Model || ep.Status == nil || *ep.Status != 0 || string(ep.Tier) != "null" {
+		if !slices.Contains(ep.Parameters, "max_tokens") || matched || ep.Tag != author || !strings.EqualFold(ep.Provider, author) || ep.Model != o.Model || ep.Status == nil || *ep.Status != 0 || string(ep.Tier) != "null" {
 			return false
 		}
 		in, out, cache := ep.Pricing.rates()

@@ -18,7 +18,7 @@ import (
 func validPresetAdapter(adapter AdapterKind, provider, model string) bool {
 	p, ok := providerpreset.PlatformTextService(provider)
 	return ok && p.Protocol == string(adapter) && ai.ValidRegisteredPlatformTextModel(model) &&
-		(adapter != AdapterGoogleGenerateContent || validGeminiModelID(model)) && (!p.Broker || provider == "siliconflow" || provider == "openrouter" && presetRouterOwner(model) != "")
+		(adapter != AdapterGoogleGenerateContent || validGeminiModelID(model)) && (!p.Broker || provider == "openrouter" && presetRouterOwner(model) != "")
 }
 
 func presetEndpoint(p providerpreset.Profile, model string) string {
@@ -36,7 +36,7 @@ func presetChatFields(provider, model string) map[string]any {
 	switch provider {
 	case "openrouter":
 		owner := presetRouterOwner(model)
-		return map[string]any{"provider": map[string]any{"order": []string{owner}, "only": []string{owner}, "allow_fallbacks": false}}
+		return map[string]any{"provider": map[string]any{"order": []string{owner}, "only": []string{owner}, "allow_fallbacks": false, "require_parameters": true}}
 	case "deepseek":
 		return map[string]any{"thinking": map[string]string{"type": "disabled"}}
 	}

@@ -1252,19 +1252,20 @@ it.each([
  client.clear();
 });
 
-it.each(["saved","drift","recovered","full"])("auto-loads a catalog only for this matching fresh Key save (%s)",async mode=>{
+it.each(["saved","drift","recovered","full","siliconflow"])("auto-loads a catalog only for this matching fresh Key save (%s)",async mode=>{
  const client=prepare(),user=userEvent.setup(),saved=vi.fn(async()=>{});
  const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d2";
- const template="platform-grsai-text-setup-v1",model="catalog/Text-2",name="GRSai 文本";
+ const silicon=mode==="siliconflow",template=silicon?"siliconflow-cn-chat-v1":"platform-grsai-text-setup-v1",model="catalog/Text-2",name=silicon?"硅基流动":"GRSai 文本";
+ const restriction=silicon?/可查看.*参考价.*登记.*唯一.*上游.*不能测试或向企业开放/:/人民币.*上游.*不能测试或向企业开放/;
  const registration={template,organizationId,connectionId,name,revision:"1"};
- const connection={organizationId,connectionId,channel:template,provider:"grsai",region:"global",account:"default",revision:"1",
-  enabled:true,keyPresent:true,models:[],registration,baseUrl:"https://grsaiapi.com/v1"};
- const row={connection,revision:"NONE",services:{text:"organizations"},textProvider:{currency:"USD",maxCostMicros:10000},
+ const connection={organizationId,connectionId,channel:template,provider:silicon?"siliconflow":"grsai",region:silicon?"cn":"global",account:"default",revision:"1",
+  enabled:true,keyPresent:true,models:[],registration,baseUrl:silicon?"https://api.siliconflow.cn/v1":"https://grsaiapi.com/v1"};
+ const row={connection,revision:"NONE",services:{text:"organizations"},textProvider:{currency:"CNY",maxCostMicros:70000},
   registeredText:{revision:"NONE",models:[] as unknown[],enterpriseOrganizations:[]}};
  const context={organizationId:scope.organizationId,actorId:scope.userId};
  let submitted=false,key="";
  const directory=vi.fn((revision:string)=>Response.json({...context,memberId:"member",connectionId,expectedRevision:revision,
-  result:revision==="1"?{status:"partial",public:true,models:[{model,rate:{currency:"USD",inputText:750000,outputText:4500000}},{model:"other"}],checkedAt:new Date().toISOString()}:
+  result:revision==="1"?{status:"partial",public:true,models:[{model,...silicon?{rate:{currency:"CNY",inputText:750000,outputText:4500000}}:{}},{model:"other"}],checkedAt:new Date().toISOString()}:
    mode==="full"?{status:"listed",models:[{model:"NewCandidate"}],checkedAt:new Date().toISOString()}:
     {status:"permission-denied",models:[],checkedAt:new Date().toISOString()}}));
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
@@ -1288,13 +1289,14 @@ it.each(["saved","drift","recovered","full"])("auto-loads a catalog only for thi
    return Response.json({...context,requestKey,registeredText:true,credentialRevision:"1",revision:"v1",result:{connectionId,priceId:"",organizations:[],textModels:[item]}});
   }
   if(mode==="drift"&&submitted)connection.revision="2";
-  return Response.json({organizationId:scope.organizationId,canWrite:true,platformTextSetupTemplates:[template],textTestAvailable:true,
+  return Response.json({organizationId:scope.organizationId,canWrite:true,textTestAvailable:true,
+   ...silicon?{presetRegistrationTemplates:[{template,baseUrl:connection.baseUrl}]}:{platformTextSetupTemplates:[template]},
    channels:submitted?[row]:[],organizations:[]});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><PlatformProviderWizard onSaved={saved}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"添加平台渠道"}));
- await user.click(screen.getByRole("button",{name:/GRSai 文本/}));
+ await user.click(screen.getByRole("button",{name:new RegExp(name)}));
  await user.type(screen.getByLabelText("服务密钥"),"isolated-key");
  await user.click(screen.getByRole("button",{name:"保存并查看渠道"}));
  if(mode==="recovered")await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
@@ -1304,12 +1306,12 @@ it.each(["saved","drift","recovered","full"])("auto-loads a catalog only for thi
   expect(screen.queryByRole("dialog")).toBeNull();expect(directory).not.toHaveBeenCalled();client.clear();return;
  }
  const picker=within(await screen.findByRole("dialog",{name:"添加文本型号"}));
- expect(picker.getByText(/人民币.*上游.*不能测试或向企业开放/)).toBeVisible();
+ expect(picker.getByText(restriction)).toBeVisible();
  expect(picker.queryByText(/添加后点击「测试模型」/)).toBeNull();
  await user.click(await picker.findByRole("button",{name:"选择型号 "+model}));
  expect(picker.getByText(/公开目录/)).toBeVisible();
- expect(picker.getByText(/USD.*0\.75.*4\.5/)).toBeVisible();
- expect(picker.getByText(/暂无公开参考价/)).toBeVisible();
+ if(silicon)expect(picker.getByText(/CNY.*0\.75.*4\.5/)).toBeVisible();
+ expect(picker.getAllByText(/暂无公开参考价/)).toHaveLength(silicon?1:2);
  expect(directory.mock.calls).toEqual([["1"]]);
  expect(fetch.mock.calls.filter(([url])=>url.endsWith("/text-directory")).map(([,init])=>JSON.parse(String(init?.body)))).toEqual([{expectedMemberId:"member",expectedRevision:"1"}]);
  await user.click(picker.getByRole("button",{name:"添加型号"}));
@@ -1319,7 +1321,7 @@ it.each(["saved","drift","recovered","full"])("auto-loads a catalog only for thi
   expectedConnectionRevision:"1",textModel:{model,priceId:"",organizations:[]}});
  const test=screen.getByRole("button",{name:"测试模型"});
  expect(test).toBeDisabled();
- expect(test).toHaveAccessibleDescription(/人民币.*上游.*不能测试或向企业开放/);
+ expect(test).toHaveAccessibleDescription(restriction);
  await user.click(screen.getByRole("button",{name:"管理账号"}));
  await user.click(screen.getByRole("button",{name:"更换服务密钥"}));
  await user.type(screen.getByLabelText("服务密钥"),"new-isolated-key");
@@ -1329,7 +1331,7 @@ it.each(["saved","drift","recovered","full"])("auto-loads a catalog only for thi
   await second.findByText("NewCandidate");
   expect(second.queryByRole("button",{name:/添加型号|选择型号/})).toBeNull();
  }else await second.findByText(/无权读取/);
- expect(second.queryByText(/USD.*0\.75/)).toBeNull();
+ expect(second.queryByText(/CNY.*0\.75/)).toBeNull();
  expect(directory.mock.calls).toEqual([["1"],["2"]]);
  expect(fetch.mock.calls.some(([url])=>url.includes("/text-test"))).toBe(false);
  client.clear();

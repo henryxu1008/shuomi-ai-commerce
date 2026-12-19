@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -226,6 +227,10 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 	}
 	out := OpenAITextProbeObservation{Sent: true, Status: "probe_unknown"}
 	resp, err := transport.RoundTrip(req)
+	if w.preset != "" && errors.Is(err, errRegisteredAddressBlocked) {
+		// The preset transport proves that it stopped before dialing.
+		return OpenAITextProbeObservation{}
+	}
 	if err != nil || resp == nil || resp.Body == nil {
 		return out
 	}

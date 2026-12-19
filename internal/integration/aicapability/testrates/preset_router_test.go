@@ -15,7 +15,7 @@ const (
 	routerModel       = "seller/future-9.0"
 	routerSampleRates = `{"prompt":"0.000002","completion":"0.000008","input_cache_read":"0.0000005","discount":0}`
 	routerIndex       = `{"data":[{"id":"seller/future-9.0","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"context_length":200000,"pricing":` + routerSampleRates + `}]}`
-	routerEP          = `{"model_id":"seller/future-9.0","provider_name":"Seller","tag":"seller","service_tier":null,"status":0,"context_length":200000,"max_prompt_tokens":100000,"pricing":` + routerSampleRates + `}`
+	routerEP          = `{"model_id":"seller/future-9.0","provider_name":"Seller","tag":"seller","service_tier":null,"status":0,"supported_parameters":["max_tokens"],"context_length":200000,"max_prompt_tokens":100000,"pricing":` + routerSampleRates + `}`
 )
 
 func routerDetail(rows string) string {
@@ -23,6 +23,8 @@ func routerDetail(rows string) string {
 }
 func TestRouterIndexBeforeDetail(t *testing.T) {
 	var targets []string
+	endpoint := routerEP
+	now := time.Now().UTC()
 	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
 		targets = append(targets, r.URL.String())
 		require.True(t, documentRequestAllowed(r))
@@ -36,12 +38,13 @@ func TestRouterIndexBeforeDetail(t *testing.T) {
 		case providerpreset.OfficialTextPriceURL("openrouter"):
 			return reply(routerIndex), nil
 		case routerPrefix + routerModel + "/endpoints":
-			return reply(routerDetail(routerEP)), nil
+			return reply(routerDetail(endpoint)), nil
 		default:
 			t.Fatalf("unrecognized public request %q", r.URL.String())
 			return nil, nil
 		}
 	}))
+	c.now = func() time.Time { return now }
 	allow := func(context.Context) bool { return true }
 	preview := c.Preview(t.Context(), "openrouter", []string{routerModel, "private/model"}, allow)
 	require.Len(t, targets, 1)
@@ -58,6 +61,12 @@ func TestRouterIndexBeforeDetail(t *testing.T) {
 	require.Len(t, targets, 2)
 	require.NotEqual(t, [32]byte{}, p.Detail)
 	require.Equal(t, int64(100_000), p.EnterpriseMaxInput)
+	now = now.Add(41 * time.Second)
+	endpoint = strings.ReplaceAll(routerEP, "0.000008", "0.000009")
+	_, why = c.Resolve(t.Context(), "openrouter", routerModel, allow)
+	require.Equal(t, "price-missing", why)
+	_, ok = c.Current("openrouter", routerModel, now)
+	require.False(t, ok, "observed endpoint change must invalidate the unexpired offer")
 }
 func TestRouterExactProviderRate(t *testing.T) {
 	row := parseSchedule("openrouter", []byte(routerIndex), time.Now()).rows[routerModel]
@@ -65,6 +74,8 @@ func TestRouterExactProviderRate(t *testing.T) {
 	require.True(t, routerMatches(&row, []byte(proof)))
 	for _, bad := range []string{
 		routerDetail(routerEP + "," + routerEP),
+		strings.ReplaceAll(proof, "max_tokens", "temperature"),
+		strings.ReplaceAll(proof, "supported_parameters", "unsupported"),
 		routerDetail(routerEP + "," + strings.ReplaceAll(routerEP, `"tag":"seller"`, `"tag":"seller/experimental"`)),
 		strings.ReplaceAll(proof, "Seller", "Vendor"),
 		strings.ReplaceAll(proof, "0.000008", "0.000009"),

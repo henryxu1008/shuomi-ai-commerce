@@ -130,6 +130,28 @@ it("can withdraw access to a Beijing model after expiry without re-testing or ch
  expect(t.calls).toHaveLength(0);
 });
 
+it.each(["overview","account"] as const)("retests a unified Beijing registration after rotation without carrying over the prior key on %s",async entry=>{
+ const t=setupEnterpriseBailian(entry),key=crypto.randomUUID();
+ Object.assign(t.row,{textProvider:{currency:"CNY",maxCostMicros:70000}});
+ t.registry.models[0].credentialRevision="1";
+ t.link([],false);
+ t.prices.mockImplementation(()=>currentPrice({...t.target,...automatic,credentialRevision:"1",priceId:t.price.id,priceVersion:t.price.version},[t.price]));
+ const previous=JSON.stringify(["platform-text-test",scope.organizationId,scope.userId,member,connectionId,"1",t.model,t.target.modelVersion]);
+ localStorage.setItem(previous,key);
+ t.mount();
+ const test=await screen.findByRole("button",{name:"测试模型"});
+ expect(test).toBeEnabled();
+ expect(screen.getByRole("button",{name:"设置开放企业"})).toBeDisabled();
+ expect(t.calls).toHaveLength(0);
+ await t.user.click(test);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"设置开放企业"})).toBeEnabled());
+ expect(t.calls.map(c=>c.method)).toEqual(["GET","POST"]);
+ expect(t.calls[1].body).toMatchObject({model:t.model,modelVersion:t.target.modelVersion,credentialRevision});
+ expect(t.calls[1].key).not.toBe(key);
+ expect(localStorage.getItem(previous)).toBe(key);
+ expect(t.publish).not.toHaveBeenCalled();
+});
+
 it.each(["stale","read-only","untested","wrong-price"] as const)("never grants a Beijing account from a %s row",async state=>{
  const t=setupEnterpriseBailian("overview",state!=="read-only");
  t.link([],state!=="untested");
@@ -208,7 +230,7 @@ it.each(["overview","account"] as const)("tests a catalog preset manually, then 
  t.mount();
  const button=await screen.findByRole("button",{name:"测试模型"});
  expect(t.calls).toEqual([]);
- expect(button).toHaveAccessibleDescription(/¥0\.07/);
+ expect(button).toHaveAccessibleDescription(/请返回 JSON 对象，reply 为 OK。.*¥0\.07/);
  await t.user.click(button);
  const grant=await screen.findByRole("button",{name:"设置开放企业"});
  expect(screen.getByText(/测试成功/)).toBeVisible();
