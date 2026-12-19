@@ -6,7 +6,7 @@ const store=process.env.OWN_INTAKE_CHAT_STORE??"";
 test.skip(!id || !store || process.env.CHAT_SHOPIFY_BROWSER_TEST!=="1","requires the isolated Go, PostgreSQL and Temporal fixture");
 
 test("uploads photos, adopts a proposal and follows the same Shopify draft after reload",async({page,context,baseURL,request},info)=>{
- test.setTimeout(150000);
+ test.setTimeout(180000);
  page.setDefaultTimeout(15000);
  const continuous=process.env.OWN_INTAKE_CHAT_MODE==="continuous";
  const firstConfirm=process.env.OWN_INTAKE_CHAT_MODE?.startsWith("first-confirm");
@@ -261,7 +261,9 @@ test("uploads photos, adopts a proposal and follows the same Shopify draft after
  await snap("preview");
  await btn("确认创建草稿").click();
  }
- await expect(preview.getByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible({timeout:30000});
+ // The draft checks back off over about a minute, and each read has its own
+ // request time. Keep the assertion on the automatic result, without clicking.
+ await expect(preview.getByText("已向 Shopify 核对，商品仍为草稿。")).toBeVisible({timeout:75000});
  if(continuous)await expect(preview.getByText(/预期 100 件 · 店铺 100 件 · 已追踪/)).toBeVisible();
  await preview.getByText("刊登记录",{exact:true}).click({timeout:30000});
  await inline();
