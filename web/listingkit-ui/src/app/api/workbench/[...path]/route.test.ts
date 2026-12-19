@@ -81,13 +81,19 @@ it.each([
   ["target",409,"IDEMPOTENCY_CONFLICT",false,undefined],
   ["target",503,"OUTCOME_UNKNOWN",false,undefined],
   ["target-check",400,"INVALID_REQUEST",false,undefined],
-] as const)("only forwards the pre-write rejection proof from the target save (%s %s %s, proof %s)",async(action,status,code,commandAccepted,expected)=>{
+  ["draft",409,"PROPOSAL_STALE",false,false],
+  ["draft",409,"PROPOSAL_STALE",undefined,undefined],
+  ["draft",503,"OUTCOME_UNKNOWN",false,undefined],
+  ["publish",409,"PROPOSAL_STALE",false,undefined],
+] as const)("only forwards an explicit pre-write rejection proof (%s %s %s, proof %s)",async(action,status,code,commandAccepted,expected)=>{
   authState.session={accessToken:"fixture"};authState.token="fixture";authState.identity={userId:"user-a"};
   vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
   const fetcher=vi.fn<typeof fetch>().mockResolvedValue(Response.json({code,commandAccepted},{status}));
   vi.stubGlobal("fetch",fetcher);
   const path=["chat","conversations",storeId,"listing","messages",operationKey,action];
-  const command={sourceId:operationKey,storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"CAD",prices:["12.50"]}};
+  const command=action==="draft"?{planId:storeId,sourceIds:[operationKey],expectedRevision:1,previewHash:"a".repeat(64)}:
+    action==="publish"?{sourceId:operationKey,storeId,receiptId:operationKey,previewHash:"a".repeat(64),expiresAt:"2026-12-20T03:05:00Z"}:
+      {sourceId:operationKey,storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"CAD",prices:["12.50"]}};
   const headers={cookie:"shuomi_effective_organization=org-b",Origin:"http://localhost","Content-Type":"application/json",
     "Idempotency-Key":operationKey,"X-Expected-Organization-ID":"org-b","X-Expected-User-ID":"user-a"};
   const response=await call(POST,new NextRequest("http://localhost/api/workbench/"+path.join("/"),{method:"POST",headers,body:JSON.stringify(command)}),path);

@@ -170,6 +170,7 @@ type WorkbenchUpstreamRequest = {
   expectedStoreId?: string;
   requestId: string;
   sourceMutation: boolean;
+  shopifyDraftConfirmation: boolean;
 };
 
 type ParsedJSONBody = {
@@ -1274,6 +1275,7 @@ export async function buildWorkbenchUpstreamRequest(
         ? path[1]
         : undefined),
     requestId,
+    shopifyDraftConfirmation: route.requestContract==="ai-message-listing-action" && path[6]==="draft",
     sourceMutation:
       (catalogContract && request.method==="POST") ||
       (route.requestContract.startsWith("product-acquisition-plan-")&&request.method==="POST") ||
@@ -1303,6 +1305,7 @@ export async function buildWorkbenchBrowserResponse(
   expectedStoreId?: string,
   options: {
     sourceMutation?: boolean;
+    shopifyDraftConfirmation?: boolean;
     requestId?: string;
     signal?: AbortSignal;
     plainStreamEnd?: (abortUpstream: boolean) => void;
@@ -1540,8 +1543,10 @@ export async function buildWorkbenchBrowserResponse(
       if(!contract.startsWith("ai-schedule-")||contract==="ai-schedule-quote"||payload.commandAccepted!==false)return unavailable();
       response=new NextResponse(JSON.stringify({...await response.json(),commandAccepted:false}),{status:response.status,headers:response.headers});
     }
-    if ((contract === "ai-message-listing-target-save" || contract === "ai-own-intake-save" || contract==="ai-own-intake-proposal") &&
-        code === "INVALID_REQUEST" && payload.commandAccepted === false) {
+    const knownInvalidSave = (contract === "ai-message-listing-target-save" || contract === "ai-own-intake-save" || contract === "ai-own-intake-proposal") &&
+      code === "INVALID_REQUEST";
+    const knownDraftPreviewChanged = options.shopifyDraftConfirmation && contract === "ai-message-listing-action" && code === "PROPOSAL_STALE";
+    if ((knownInvalidSave || knownDraftPreviewChanged) && payload.commandAccepted === false) {
       response = new NextResponse(JSON.stringify({...await response.json(), commandAccepted:false}), {status:response.status, headers:response.headers});
     }
     if (code === "PRODUCT_RECENT_HISTORY_AVAILABLE") {

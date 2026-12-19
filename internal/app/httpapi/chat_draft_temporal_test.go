@@ -40,6 +40,10 @@ func continuousDraftBrowser(t *testing.T) bool {
 	return strings.Contains(t.Name(), "/to-draft/browser/continuous/")
 }
 
+func firstConfirmDraftBrowser(t *testing.T) bool {
+	return strings.Contains(t.Name(), "/to-draft/browser/first-confirm")
+}
+
 func checkChatDraftBrowser(t *testing.T, backend string, f *titleToShopifyFixture, chat *aiWorkbenchApplication, media productsourcing.SourceMedia, conversation string) {
 	t.Helper()
 	c := testkit.Start(t)
@@ -51,6 +55,11 @@ func checkChatDraftBrowser(t *testing.T, backend string, f *titleToShopifyFixtur
 	mode, claims := "manual", 1
 	if continuousDraftBrowser(t) {
 		mode, claims = "continuous", 3
+	} else if firstConfirmDraftBrowser(t) {
+		mode = "first-confirm"
+		if strings.Contains(t.Name(), "/first-confirm-recovery/") {
+			mode = "first-confirm-recovery"
+		}
 	}
 	runOwnIntakeBrowser(t, backend, "OWN_INTAKE_CHAT_ID="+conversation, "OWN_INTAKE_CHAT_STORE="+f.shop.binding.StoreID, "OWN_INTAKE_CHAT_MODE="+mode, "OWN_INTAKE_STORE_VERSION="+strconv.FormatInt(f.shop.binding.StoreVersion, 10))
 	require.NoError(t, f.ownerDB.Table("product_collection_items").Count(&after).Error)

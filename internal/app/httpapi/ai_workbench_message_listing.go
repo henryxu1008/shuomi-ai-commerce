@@ -246,6 +246,10 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 			err = a.runMessageListingStage(c, ctx, scope, owner, conversationID, binding, stageKind)
 		}
 		if err != nil {
+			if stageKind == aiworkbench.MessageListingDraft && errors.Is(err, errMessageListingDraftPreviewChanged) {
+				workbenchReply(c, http.StatusConflict, gin.H{"code": "PROPOSAL_STALE", "commandAccepted": false})
+				return
+			}
 			if stageKind == aiworkbench.MessageListingTarget && errors.Is(err, errMessageListingTargetRejected) {
 				workbenchReply(c, http.StatusBadRequest, gin.H{"code": "INVALID_REQUEST", "commandAccepted": false})
 				return

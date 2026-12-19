@@ -97,6 +97,7 @@ async function proxyWorkbenchRequest(
       upstreamRequest.expectedStoreId,
       {
         sourceMutation: upstreamRequest.sourceMutation,
+        shopifyDraftConfirmation: upstreamRequest.shopifyDraftConfirmation,
         requestId: upstreamRequest.requestId,
         signal: request.signal,
         plainStreamEnd: new Headers(upstreamRequest.init.headers).get("Accept")===plainReplyEventStream

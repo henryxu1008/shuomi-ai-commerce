@@ -54,6 +54,25 @@ function matchesAppliedTitle(view:View, applied?:AppliedListingTitle) {
 class TargetStorageError extends Error {}
 class TargetAlreadyPendingError extends Error {}
 
+const draftPreviewUnavailable = "商品资料已保存。暂时无法读取草稿预览，本次尚未提交 Shopify 草稿。请重新预览。";
+const draftPreviewChanged = "草稿预览已变化。本次没有提交 Shopify 草稿，请确认最新预览。";
+
+function temporaryPreviewReadFailure(error:unknown) {
+  return error instanceof SupplyAPIError &&
+    [502,503,504].includes(error.status) &&
+    ["DEPENDENCY_UNAVAILABLE","DEADLINE_EXCEEDED"].includes(error.code);
+}
+
+async function readDraftPreviewOnceMore<T>(read:()=>Promise<T>,signal:AbortSignal) {
+  try {
+    return await read();
+  } catch (error) {
+    if (!temporaryPreviewReadFailure(error)) throw error;
+    signal.throwIfAborted();
+    return await read();
+  }
+}
+
 type OriginalChoice = {draft:SupplyPublication;source:SupplySourceDetail;target?:ShopifySupplyTarget};
 
 const differentListing = "原消息的刊登记录与这次采用的商品或版本不符。请返回原消息查看原记录。";
@@ -435,27 +454,64 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   }
   async function previewDraft(current:View,signal:AbortSignal,approval?:OwnShopifyPreview){
     if(!canSubmit||!current.planId||!current.sourceId||current.stale||current.draft||current.stages?.includes("draft"))return;
-    const plan=await readUploadPlan(scope,current.planId,signal);
-    if(plan.id!==current.planId||plan.cancelled||plan.input.storeId!==current.storeId||plan.input.publicationMode!=="platform_draft")throw new Error();
-    const result=await previewUploadPlan(scope,plan.id,{expectedRevision:plan.revision,sourceIds:[current.sourceId]},signal);
-    signal.throwIfAborted();
-    const line=result.items[0];
-    if(result.plan.id!==plan.id||result.plan.revision!==plan.revision||result.items.length!==1||
-      line?.item.sourceId!==current.sourceId||line.step!=="upload"||!line.facts.shopifyConfirmation||
-      ((current.rechecked||current.targetId)&&line.facts.target.recordId!==current.targetId))throw new Error("unavailable draft");
+    const planId=current.planId;
+    let result:UploadPlanPreview;
+    try{
+      const plan=await readDraftPreviewOnceMore(()=>readUploadPlan(scope,planId,signal),signal);
+      signal.throwIfAborted();
+      if(plan.id!==planId||plan.cancelled||plan.input.storeId!==current.storeId||plan.input.publicationMode!=="platform_draft"){
+        setError("原刊登计划已变化。本次尚未提交 Shopify 草稿，请查看原刊登记录。");
+        return;
+      }
+      const selection={expectedRevision:plan.revision,sourceIds:[current.sourceId]};
+      result=await readDraftPreviewOnceMore(()=>previewUploadPlan(scope,plan.id,selection,signal),signal);
+      signal.throwIfAborted();
+      const line=result.items[0];
+      if(result.plan.id!==plan.id||result.plan.revision!==plan.revision||
+        result.plan.input.storeId!==current.storeId||result.plan.input.publicationMode!==plan.input.publicationMode||result.items.length!==1||
+        line?.item.sourceId!==current.sourceId||line.step!=="upload"||!line.facts.shopifyConfirmation||
+        ((current.rechecked||current.targetId)&&line.facts.target.recordId!==current.targetId)){
+        if(!signal.aborted)setError("当前资料无法生成有效的草稿预览。本次尚未提交 Shopify 草稿，请重新核对商品和店铺。");
+        return;
+      }
+    }catch(error){
+      if(!temporaryPreviewReadFailure(error))throw error;
+      if(!signal.aborted)setError(draftPreviewUnavailable);
+      return;
+    }
+    const confirmation=result.items[0]?.facts.shopifyConfirmation;
     if(approval){
       if(approval.storeId===current.storeId&&approval.messageId===message&&current.itemId===intakeItemId&&
          current.targetId&&result.hash&&result.plan.input.storeId===current.storeId&&
-         sameShopifyDraft(approval.draft,line.facts.shopifyConfirmation)){
-        creating.current=current;
-        const {initialInventoryHash}=line.facts.shopifyConfirmation;
-        await save("draft",{planId:plan.id,expectedRevision:plan.revision,previewHash:result.hash,
-          ...(initialInventoryHash?{initialInventoryHash}:{}),sourceIds:[current.sourceId]},signal);
+         confirmation&&sameShopifyDraft(approval.draft,confirmation)){
+        await confirmDraft(current,result,signal);
         return;
       }
       setError("店铺或商品资料与刚才确认的预览不一致，尚未创建 Shopify 草稿。请核对最新内容。");
     }
     setDraftPreview(result);
+  }
+  async function confirmDraft(current:View,preview:UploadPlanPreview,signal:AbortSignal):Promise<void>{
+    const confirmed=preview.items[0]?.facts.shopifyConfirmation;
+    if(!current.sourceId||!confirmed||preview.plan.id!==current.planId)return;
+    setDraftPreview(undefined);
+    creating.current=current;
+    try{
+      await save("draft",{planId:preview.plan.id,expectedRevision:preview.plan.revision,previewHash:preview.hash,
+        ...(confirmed.initialInventoryHash?{initialInventoryHash:confirmed.initialInventoryHash}:{}),sourceIds:[current.sourceId]},signal);
+    }catch(error){
+      if(signal.aborted||!(error instanceof AIWorkbenchError)||error.code!=="PROPOSAL_STALE"||error.commandAccepted!==false)throw error;
+      creating.current=undefined;
+      let latest:View|undefined;
+      await read(signal,undefined,undefined,value=>{latest=value;});
+      if(signal.aborted||latest?.draft||latest?.stages?.includes("draft"))return;
+      if(latest && latest.planId===current.planId && latest.targetId===current.targetId &&
+         latest.storeId===current.storeId && latest.sourceId===current.sourceId &&
+         latest.itemId===current.itemId && latest.selectedProduct.boundVersion===current.selectedProduct.boundVersion){
+        await previewDraft(latest,signal);
+      }
+      if(!signal.aborted)setError(current=>current||draftPreviewChanged);
+    }
   }
   async function continueOriginal(kind:"draft"|"publication",signal:AbortSignal){
     if(kind==="draft"&&view)creating.current=view;
@@ -652,11 +708,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           <p className="text-sm text-muted-foreground">确认后将在 {checked.shopDomain} 创建草稿，暂不发布到在线商店。</p>
           <ShopifyDraftDetails draft={checked}/>
           <div className="flex flex-wrap gap-2">
-          <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>{
-            setDraftPreview(undefined);
-            creating.current=view;
-            return save("draft",{planId:draftPreview.plan.id,expectedRevision:draftPreview.plan.revision,previewHash:draftPreview.hash,...(checked.initialInventoryHash?{initialInventoryHash:checked.initialInventoryHash}:{}),sourceIds:[view.sourceId]},signal);
-          })}>{checked.initialInventory?"确认创建 Shopify 草稿并设置首次库存":"确认创建草稿"}</Button>
+          <Button disabled={locked||!canSubmit} onClick={()=>void run(signal=>confirmDraft(view,draftPreview,signal))}>{checked.initialInventory?"确认创建 Shopify 草稿并设置首次库存":"确认创建草稿"}</Button>
           <Button variant="outline" disabled={busy} onClick={()=>setDraftPreview(undefined)}>返回核对</Button>
           </div>
         </div>:null}

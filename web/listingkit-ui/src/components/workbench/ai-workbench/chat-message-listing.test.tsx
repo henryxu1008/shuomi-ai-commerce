@@ -29,6 +29,7 @@ const fixture = vi.hoisted(()=>{
     scope:{userId:"operator",organizationId:"merchant"},
     conversation:id(1),first:id(2),second:id(3),itemId:id(4),storeId:id(5),sourceId:id(6),draftId:id(7),targetId:id(8),
     readSource:vi.fn(),record:vi.fn(),rules:vi.fn(),inventory:vi.fn(),request:vi.fn(),preview:vi.fn(),existing:vi.fn(),preparations:vi.fn(),sources:vi.fn(),readCommand:vi.fn(),status:vi.fn(),
+    plan:vi.fn(),planPreview:vi.fn(),
   };
 });
 
@@ -37,7 +38,7 @@ vi.mock("@/lib/api/workbench-stores",()=>({
   listWorkbenchStores:()=>Promise.resolve({pagination:{total:1,pageSize:100,page:1},items:[{id:fixture.storeId,platform:"shopify",name:"Shopify Test"}]}),
 }));
 vi.mock("@/lib/api/supply-chain",()=>({
-  listSupplyPreparations:fixture.preparations,listSupplySources:fixture.sources,previewUploadPlan:vi.fn(),readSupplyPreparation:vi.fn(),readUploadPlan:vi.fn(),
+  listSupplyPreparations:fixture.preparations,listSupplySources:fixture.sources,previewUploadPlan:fixture.planPreview,readSupplyPreparation:vi.fn(),readUploadPlan:fixture.plan,
   readSupplyPublication:fixture.existing,readShopifyDelivery:async()=>({enabled:false}),previewShopifyChannel:fixture.preview,
   readSupplyCommand:fixture.readCommand,
   readSupplyPublicationStatus:fixture.status,
@@ -81,6 +82,8 @@ beforeEach(()=>{
   fixture.readCommand.mockResolvedValue({record:{id:fixture.targetId}});
   fixture.request.mockReset();
   fixture.status.mockReset();
+  fixture.plan.mockReset();
+  fixture.planPreview.mockReset();
   fixture.preparations.mockResolvedValue({items:[]});
   fixture.sources.mockResolvedValue({items:[]});
   fixture.record.mockResolvedValue(undefined);
@@ -781,6 +784,90 @@ const tick=async(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)
 const pendingDraft={...selection,planId:second,targetId,stages:["draft"],draft:{sourceId,storeId,shopifyAttemptStatus:"claimed"}};
 const readyDraft={...originalResult,planId:second};
 const verifiedDraft={...draft,shopifyStatus:{id:draft.shopify.id,status:"DRAFT",media:["READY"]}};
+
+function openDraftPlan() {
+  const plan={id:second,revision:1,input:{storeId,publicationMode:"platform_draft"}};
+  const view={...selection,planId:plan.id,targetId,stages:["target","plan"]};
+  const preview={plan,hash:"a".repeat(64),items:[{item:{sourceId},step:"upload",facts:{
+    target:{recordId:targetId},shopifyConfirmation:{
+      shopDomain:"test.myshopify.com",title:"Tray",description:"Tray",currency:"USD",
+      variants:[{sku:"TRAY-01",price:"9.90"}],images:[{url:"https://images.example/white.png"}],
+    },
+  }}]};
+  fixture.plan.mockResolvedValue(plan);
+  fixture.request.mockResolvedValue(view);
+  return {plan,preview};
+}
+
+it("retries a temporarily unavailable preview on the same plan without creating a draft",async()=>{
+  const {plan,preview}=openDraftPlan();
+  fixture.planPreview.mockRejectedValueOnce(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503)).mockResolvedValueOnce(preview);
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"预览草稿"}));
+  expect(await screen.findByRole("button",{name:"确认创建草稿"})).toBeEnabled();
+  expect(fixture.planPreview).toHaveBeenCalledTimes(2);
+  for(const call of fixture.planPreview.mock.calls)expect(call).toEqual([scope,plan.id,{expectedRevision:1,sourceIds:[sourceId]},expect.any(AbortSignal)]);
+  expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
+});
+
+it("keeps the saved plan and explains when the draft preview remains unavailable",async()=>{
+  openDraftPlan();
+  fixture.planPreview.mockRejectedValue(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503));
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"预览草稿"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("商品资料已保存。暂时无法读取草稿预览，本次尚未提交 Shopify 草稿。");
+  expect(screen.getByRole("button",{name:"预览草稿"})).toBeEnabled();
+  expect(screen.queryByRole("button",{name:"确认创建草稿"})).toBeNull();
+  expect(fixture.planPreview).toHaveBeenCalledTimes(2);
+  expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
+});
+
+it("does not retry a preview that lost store access",async()=>{
+  openDraftPlan();
+  fixture.planPreview.mockRejectedValue(new SupplyAPIError("PERMISSION_DENIED",403));
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"预览草稿"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("当前账号无权");
+  expect(fixture.planPreview).toHaveBeenCalledOnce();
+  expect(fixture.request.mock.calls.every(([input])=>input.method==="GET")).toBe(true);
+});
+
+it("refreshes a definitively rejected preview and requires a new confirmation",async()=>{
+  const {preview}=openDraftPlan();
+  const updated={...preview,hash:"b".repeat(64)};
+  fixture.planPreview.mockResolvedValueOnce(preview).mockResolvedValueOnce(updated);
+  fixture.request.mockImplementation(async input=>{
+    if(input.method==="POST")throw Object.assign(new Error(),{code:"PROPOSAL_STALE",commandAccepted:false});
+    return {...selection,planId:second,targetId,stages:["target","plan"]};
+  });
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"预览草稿"}));
+  fireEvent.click(await screen.findByRole("button",{name:"确认创建草稿"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("本次没有提交 Shopify 草稿，请确认最新预览");
+  expect(await screen.findByRole("button",{name:"确认创建草稿"})).toBeEnabled();
+  expect(fixture.planPreview).toHaveBeenCalledTimes(2);
+  expect(fixture.request.mock.calls.filter(([input])=>input.method==="POST")).toHaveLength(1);
+});
+
+it("looks up the original draft after an ambiguous confirmation without repeating the preview or write",async()=>{
+  const {preview}=openDraftPlan();
+  fixture.planPreview.mockResolvedValueOnce(preview);
+  fixture.status.mockResolvedValue(verifiedDraft);
+  let sent=false;
+  fixture.request.mockImplementation(async input=>{
+    if(input.method==="POST"){
+      sent=true;
+      throw Object.assign(new Error(),{code:"OUTCOME_UNKNOWN"});
+    }
+    return sent ? readyDraft : {...selection,planId:second,targetId,stages:["target","plan"]};
+  });
+  open(first);
+  fireEvent.click(await screen.findByRole("button",{name:"预览草稿"}));
+  fireEvent.click(await screen.findByRole("button",{name:"确认创建草稿"}));
+  expect(await screen.findByText("已向 Shopify 核对，商品仍为草稿。",{}, {timeout:3000})).toBeVisible();
+  expect(fixture.planPreview).toHaveBeenCalledOnce();
+  expect(fixture.request.mock.calls.filter(([input])=>input.method==="POST")).toHaveLength(1);
+});
 
 it.each([7375,8249,23500,59900])("automatically verifies a draft receipt arriving after %i ms without resubmission",async latency=>{
   vi.useFakeTimers();

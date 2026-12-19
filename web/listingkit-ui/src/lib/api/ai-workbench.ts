@@ -57,7 +57,9 @@ async function decodeAIWorkbenchResponse<R extends AIWorkbenchRoute>(
     const scheduleRejected = input.route.startsWith("schedule-") && input.route !== "schedule-quote" && code === "SCHEDULE_COMMAND_REJECTED";
     const invalidCommandRejected = (input.route === "message-listing-target-save" || input.route === "own-intake-save" || input.route==="own-intake-proposal") &&
       response.status === 400 && code === "INVALID_REQUEST";
-    const commandRejected = (scheduleRejected || invalidCommandRejected) && payload && typeof payload === "object" &&
+    const draftPreviewChanged = input.route === "message-listing-action" && input.path.endsWith("/draft") &&
+      response.status === 409 && code === "PROPOSAL_STALE";
+    const commandRejected = (scheduleRejected || invalidCommandRejected || draftPreviewChanged) && payload && typeof payload === "object" &&
       "commandAccepted" in payload && payload.commandAccepted === false;
     const points = input.route === "confirm" && response.status === 409 && code === "CONTENT_POINTS_INSUFFICIENT" &&
       payload && typeof payload === "object" && "requiredMicropoints" in payload
